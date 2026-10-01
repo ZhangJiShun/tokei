@@ -154,8 +154,9 @@ codesign --verify --deep --strict "$APP"
 xattr -cr "$APP" 2>/dev/null || true
 echo "Built: $(pwd)/$APP"
 
-# 打包 DMG（含自定义背景 + 图标布局）
-if command -v hdiutil &>/dev/null; then
+# 打包 DMG（含自定义背景 + 图标布局）。本地开发只要 .app 时设 TOKEI_SKIP_DMG=1 跳过
+# （scripts/dev-install.sh 就是这样用的）：DMG 这一步要弹 Finder 窗口、多花十几秒。
+if [ "${TOKEI_SKIP_DMG:-0}" != "1" ] && command -v hdiutil &>/dev/null; then
     DMG="Tokei.dmg"
     rm -f "$DMG"
 
