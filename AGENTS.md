@@ -61,10 +61,14 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 
 ## 3. 仓库与同步
 
-- 远程：`origin` = `ZhangJiShun/tokei`（Jason 的 fork，**公开**；GitHub 不允许把公开 fork 改成私有），`upstream` = `cclank/tokei`。
+- 远程：
+  - `origin` = `ZhangJiShun/tokei`（Jason 的 fork，**公开**；GitHub 不允许把公开 fork 改成私有）。**不要往它推送重构分支。**
+  - `private` = `ZhangJiShun/tokei-glass`（**私有**，非 fork，2026-10-01 新建，作为重构成果的备份）。
+  - `upstream` = `cclank/tokei`（只读，拿上游更新用）。
 - 分支：
-  - **`glass-redesign`**：日常开发都在这里（界面重构 + 已合并的上游）。
+  - **`glass-redesign`**：日常开发都在这里（界面重构 + 已合并的上游）；跟踪 `private/glass-redesign`。
   - `main`：停在 `f381f62`（重构之前），不要动。
+- 备份：`git push private glass-redesign`（每次推送仍要先问用户；推之前确认 `gh api repos/ZhangJiShun/tokei-glass --jq .visibility` 还是 `private`）。
 - 同步上游（越勤越省事，别攒）：
   ```bash
   git fetch upstream
@@ -154,4 +158,4 @@ scripts/dev-install.sh --no-launch
 - 真实窗口里的毛玻璃模糊与阴影、真实菜单栏下的顶角观感、动画手感（离屏与截图工具看不到 Tokei 自己的窗口，只能用户装包后确认）。
 - 悬停卡片在真实菜单栏上的表现、不抢焦点的面板里设置页输入框能否打字。
 - 项目页在连接鼠标时系统滚动条槽可能是白底。
-- 备份：fork 是公开的，不能转私有；重构成果目前只在本机（和本机的 git 里）。需要另建私有仓库做备份时再决定，**未经用户同意不要往公开的 fork 推送重构分支**。
+- 备份：fork 是公开的、不能转私有，所以重构成果备份在私有仓库 `private`（`ZhangJiShun/tokei-glass`）。**未经用户同意不要往公开的 `origin` 推送重构分支。**
