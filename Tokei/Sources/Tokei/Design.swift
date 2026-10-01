@@ -109,6 +109,7 @@ enum Theme {
     static let qoder  = ink(0.90, 0.75, 0.35)   // 琥珀金
     static let qoderwork = ink(0.75, 0.65, 0.30)  // 暗琥珀
     static let qodercli = ink(0.96, 0.84, 0.45)  // 亮琥珀
+    static let qodercliCN = ink(0.98, 0.62, 0.35) // 橙珊瑚（国内版）
     static let hermes = ink(0.40, 0.82, 0.60)   // 翠绿
     static let zcode = ink(0.52, 0.80, 0.34)    // 青柠绿
     static let mimocode = ink(0.95, 0.50, 0.26) // 暖橙

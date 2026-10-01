@@ -434,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let showQ = ud.object(forKey: "showQoderIde") as? Bool ?? false
                     let showQW = ud.object(forKey: "showQoderWork") as? Bool ?? true
                     let showQoderCli = ud.object(forKey: "showQoderCli") as? Bool ?? true
+                    let showQoderCliCN = ud.object(forKey: "showQoderCliCN") as? Bool ?? true
                     let showZ = ud.object(forKey: "showZcode") as? Bool ?? true
                     let showM = ud.object(forKey: "showMimoCode") as? Bool ?? true
                     var total = 0
@@ -453,6 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if showQ { let r = u.qoder.ranges.get(.today); total += Int(r.in + r.out + r.cached) }
                     if showQW { let r = u.qoderwork.ranges.get(.today); total += r.totalTokens }
                     if showQoderCli { let r = u.qodercli.ranges.get(.today); total += r.totalTokens }
+                    if showQoderCliCN { let r = u.qodercliCN.ranges.get(.today); total += r.totalTokens }
                     if showZ { let r = u.zcode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
                     if showM { let r = u.mimocode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
                     // 没有任何额度读数时退回今日总量；连总量都是 0 就只留标。
@@ -469,8 +471,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let displayedMetrics = MenuBarMetricSelection.forDisplay(metrics, density: density)
         let lines = displayedMetrics.map { metric -> String in
             let name = metric.kind.displayName
+            if metric.stale && metric.remaining == nil {
+                return L("%@ 已重置，等下一次读数", name)
+            }
             if metric.remaining != nil {
-                return L("%@ 剩余 %@%%", name, metric.value)
+                return metric.stale ? L("%@ 上次读到剩余 %@%%", name, metric.value)
+                                    : L("%@ 剩余 %@%%", name, metric.value)
             }
             return "\(name) \(metric.value)"
         }
@@ -738,6 +744,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 // 离屏截图模式:Tokei --shot /path/out.png [--mode cards|quota|dashboard|projects|settings] [--scheme light|dark]
+// 加 --usage /path/usage.json 时直接渲染这份数据，不跑采集器——用来看过期、空态这类
+// 平时不好凑出来的状态。
 enum Shot {
     /// `--menubar-sample`：把菜单栏动态显示的各种状态画在深 / 浅两种菜单栏上，用来检查图标和颜色。
     /// 图标目录用环境变量 TOKEI_ICON_DIR 指过去（没打成 .app 时找不到包内资源）。
@@ -873,15 +881,32 @@ enum Shot {
         exit(0)
     }
 
+    /// 截图用的数据：加 `--usage /path/usage.json` 就直接渲染这份数据（不跑采集器），
+    /// 否则跑一遍采集器读本机真实数据。
+    static func loadUsageForShot() -> Usage? {
+        var usage: Usage?
+        if let idx = CommandLine.arguments.firstIndex(of: "--usage"),
+           CommandLine.arguments.count > idx + 1 {
+            let url = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
+            do {
+                usage = try JSONDecoder().decode(Usage.self, from: Data(contentsOf: url))
+            } catch {
+                fputs("Tokei --usage: \(error)\n", stderr)
+            }
+        } else {
+            let sem = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async { usage = DataLoader.loadSync(); sem.signal() }
+            sem.wait()
+        }
+        return usage
+    }
+
     /// `--panel-shape`：把真实面板按窗口的轮廓（四角同一圆角）裁出来，放在一条模拟菜单栏下面，
     /// 用来检查顶角、底角的样子。
     static func panelShape(path: String, scheme: ColorScheme) {
         RenderMode.offscreen = true
         NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-        var usage: Usage?
-        let sem = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async { usage = DataLoader.loadSync(); sem.signal() }
-        sem.wait()
+        let usage = loadUsageForShot()
         MainActor.assumeIsolated {
             let store = Store()
             store.usage = usage
@@ -958,10 +983,7 @@ enum Shot {
             scheme = CommandLine.arguments[i + 1] == "light" ? .light : .dark
         }
         NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-        var usage: Usage?
-        let sem = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async { usage = DataLoader.loadSync(); sem.signal() }
-        sem.wait()
+        let usage = loadUsageForShot()
         MainActor.assumeIsolated {
             let store = Store()
             store.usage = usage
@@ -1078,6 +1100,9 @@ if let idx = CommandLine.arguments.firstIndex(of: "--mode"),
 
 if let idx = CommandLine.arguments.firstIndex(of: "--expand"), CommandLine.arguments.count > idx + 1 {
     PanelView.initialExpandedTools = Set(CommandLine.arguments[idx + 1].split(separator: ",").map(String.init))
+}
+if CommandLine.arguments.contains("--expand-models") {
+    PanelView.expandModelsForShot = true
 }
 if let idx = CommandLine.arguments.firstIndex(of: "--tab"), CommandLine.arguments.count > idx + 1,
    let group = PanelView.SettingsGroup(rawValue: CommandLine.arguments[idx + 1]) {

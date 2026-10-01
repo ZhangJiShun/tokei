@@ -62,6 +62,21 @@ struct QuotaHoverSample: Identifiable {
     var id: Int { Int(timestamp.timeIntervalSince1970) / 60 }
 }
 
+/// 某个本地自然日里，一个额度窗口被用掉了多少个百分点（issue #85）。
+struct QuotaDailyConsumption: Identifiable {
+    var dayStart: Date
+    var window: String
+    /// 当天所有下降量之和。回满、滚动窗口里旧用量过期造成的上升都不抵扣。
+    var consumed: Double
+    /// 当天回满的次数（一次上升至少 `refillThreshold` 个百分点才算）。
+    var refills: Int
+    /// 这天的数说得准。采样空档跨过零点、期间又掉了额度时，说不清掉在哪天，
+    /// 界面标「约」；空档里额度没动就不影响。
+    var isComplete: Bool
+
+    var id: String { "\(Int(dayStart.timeIntervalSince1970)):\(window)" }
+}
+
 /// Precomputes all chart inputs once per SwiftUI body evaluation.
 ///
 /// This keeps rendering linear in the number of history points. Flat line
@@ -174,6 +189,86 @@ struct QuotaHistoryProjection {
         dropEvents = drops.sorted { $0.timestamp > $1.timestamp }
         self.activityEvents = activityEvents.reversed()
         self.hoverSamples = hoverSamples
+    }
+
+    /// 按本地自然日汇总每个窗口剩余额度的下降量，新 → 旧（issue #85）。
+    ///
+    /// 只用本机已有的分钟快照，不多发任何请求。同一窗口相邻两个快照之间：下降记为
+    /// 消耗，记在后一个快照所在的那天；上升不抵扣（Claude 周额度是滚动窗口，旧用量
+    /// 过期时剩余会慢慢回升，那不是「没用」），一次升够 `refillThreshold` 才算回满。
+    ///
+    /// 什么时候标「约」：只有真说不清归属时。夜里不用 Claude 时它的额度读数会过期、
+    /// 不留快照，这种空档里额度没动就谈不上归错天；只有空档跨过零点、期间又确实掉了
+    /// 额度，并且落在离当天开头 / 结尾超过 `edgeTolerance` 的位置，才标两边中受影响的
+    /// 那天。另外最早那天之前的用量本来就没记录，它开头缺采样时也标「约」。
+    static func dailyConsumption(
+        from points: [QuotaHistoryPoint],
+        tool: QuotaHistoryTool,
+        calendar: Calendar = .current,
+        refillThreshold: Double = 10,
+        edgeTolerance: TimeInterval = 2 * 3600
+    ) -> [QuotaDailyConsumption] {
+        struct Day {
+            var consumed = 0.0
+            var refills = 0
+            var first = Int.max
+            var last = Int.min
+            var uncertain = false
+        }
+        func dayStart(_ timestamp: Int) -> Date {
+            calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        }
+        var days: [String: [Date: Day]] = [:]
+        var previous: [String: (value: Double, timestamp: Int)] = [:]
+        for point in points.sorted(by: { $0.timestamp < $1.timestamp }) {
+            let today = dayStart(point.timestamp)
+            for window in tool.windowNames {
+                guard let remaining = value(for: window, point: point, tool: tool) else { continue }
+                var day = days[window]?[today] ?? Day()
+                day.first = min(day.first, point.timestamp)
+                day.last = max(day.last, point.timestamp)
+                if let prior = previous[window] {
+                    if remaining < prior.value {
+                        day.consumed += prior.value - remaining
+                        let priorDay = dayStart(prior.timestamp)
+                        if priorDay != today {
+                            // 这次下降跨过了零点：离当天开头太远，可能有一部分属于前一天
+                            if TimeInterval(point.timestamp) - today.timeIntervalSince1970 > edgeTolerance {
+                                day.uncertain = true
+                            }
+                            let priorEnd = calendar.date(byAdding: .day, value: 1, to: priorDay) ?? priorDay
+                            if priorEnd.timeIntervalSince1970 - TimeInterval(prior.timestamp) > edgeTolerance {
+                                days[window]?[priorDay]?.uncertain = true
+                            }
+                        }
+                    } else if remaining - prior.value >= refillThreshold {
+                        day.refills += 1
+                    }
+                }
+                days[window, default: [:]][today] = day
+                previous[window] = (remaining, point.timestamp)
+            }
+        }
+        // 显式写出类型：不写的话个别编译器版本会判「类型检查超时」。
+        let rows: [QuotaDailyConsumption] = days.flatMap { (window: String, byDay: [Date: Day]) -> [QuotaDailyConsumption] in
+            let oldest = byDay.keys.min()
+            return byDay.map { (start: Date, day: Day) -> QuotaDailyConsumption in
+                let missingHistory = start == oldest
+                    && TimeInterval(day.first) - start.timeIntervalSince1970 > edgeTolerance
+                return QuotaDailyConsumption(
+                    dayStart: start,
+                    window: window,
+                    consumed: day.consumed,
+                    refills: day.refills,
+                    isComplete: !day.uncertain && !missingHistory
+                )
+            }
+        }
+        return rows.sorted { (a: QuotaDailyConsumption, b: QuotaDailyConsumption) -> Bool in
+            if a.dayStart != b.dayStart { return a.dayStart > b.dayStart }
+            return (tool.windowNames.firstIndex(of: a.window) ?? 0)
+                < (tool.windowNames.firstIndex(of: b.window) ?? 0)
+        }
     }
 
     func nearestHoverSample(to date: Date) -> QuotaHoverSample? {

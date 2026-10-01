@@ -24,6 +24,7 @@ class MenuBarQuotaSourceTests(unittest.TestCase):
                     str(TOKEI_SRC / "Design.swift"),
                     str(TOKEI_SRC / "Motion.swift"),
                     str(TOKEI_SRC / "PanelTypography.swift"),
+                    str(TOKEI_SRC / "SubscriptionQuotaState.swift"),
                     str(TOKEI_SRC / "MenuBarQuota.swift"),
                     str(TOKEI_SRC / "ToolActivity.swift"),
                     str(ROOT / "tests/swift/MenuBarQuotaSourceCheck.swift"),

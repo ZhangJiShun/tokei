@@ -19,6 +19,8 @@
 #   Pi:          ~/.pi/agent/sessions/**/*.jsonl + ~/.omp/agent/sessions/**/*.jsonl
 #   WorkBuddy:   ~/.workbuddy/projects/**/*.jsonl (逐次模型调用 message.usage)
 #   WorkBuddy AI:~/.workbuddy-ai/projects/**/*.jsonl (国际版,同结构独立统计)
+#   Qoder CLI:   ~/.qoder/projects/**/*.jsonl (Agent transcript,按 request_id 跨文件去重)
+#   Qoder CN:    ~/.qoder-cn/projects/**/*.jsonl (国内版,同结构独立统计 qodercli_cn)
 #   CodeBuddy:   ~/.codebuddy/projects/**/*.jsonl (逐次模型调用 message.usage)
 #   Grok Bot:    ~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob
 #                (本地会话活动；当前快照不含 Token / 模型 / 成本)
@@ -262,6 +264,7 @@ _DEFAULT_PRICES = {
     "openai/gpt-5.5":                {"in": 5.0,   "out": 30.0, "cache_read": 0.5,    "cache_write": 0.0},
     "openai/gpt-6-astra":            {"in": 10.0,  "out": 50.0, "cache_read": 1.0,    "cache_write": 12.5},
     "openai/gpt-6-sol":              {"in": 2.0,   "out": 10.0, "cache_read": 0.2,    "cache_write": 2.5},
+    "openai/gpt-6.1-sol":            {"in": 2.0,   "out": 10.0, "cache_read": 0.1,    "cache_write": 2.5},
     "openai/gpt-6-luna":             {"in": 0.1,   "out": 0.5,  "cache_read": 0.01,   "cache_write": 0.125},
     "qwen/qwen3.8-max":              {"in": 2.0,   "out": 6.0,  "cache_read": 0.25,   "cache_write": 2.5},
     "qwen/qwen3.7-max":              {"in": 1.25,  "out": 3.75, "cache_read": 0.25,   "cache_write": 1.5625},
@@ -271,6 +274,11 @@ _DEFAULT_PRICES = {
     "x-ai/grok-4.6":                 {"in": 2.0,   "out": 6.0,  "cache_read": 0.5,    "cache_write": 0.0},
     "x-ai/grok-4.5":                 {"in": 2.0,   "out": 6.0,  "cache_read": 0.3,    "cache_write": 0.0},
     "tencent/hy3":                   {"in": 0.14,  "out": 0.58, "cache_read": 0.035,  "cache_write": 0.0},
+    # 阶跃星辰还没有官方价目表，OpenRouter 也未上架；先用 Vercel AI Gateway /
+    # EmpirioLabs 的公开价（2026-09-30 核对）。OpenRouter 一上架就以它为准。
+    "stepfun/step-5-preview":        {"in": 1.0,   "out": 2.7,  "cache_read": 0.05,   "cache_write": 0.0},
+    # MiniMax 官方按量价（platform.minimax.io，2026-09-30 核对）；OpenRouter 未收录 highspeed。
+    "minimax/minimax-m2.7-highspeed": {"in": 0.6,  "out": 2.4,  "cache_read": 0.06,   "cache_write": 0.375},
     "tencent/hy3-preview":           {"in": 0.063, "out": 0.21, "cache_read": 0.021,  "cache_write": 0.0},
 }
 
@@ -354,10 +362,10 @@ _PRICING_DB = _load_json(PRICING_FILE, {}).get("models", {})
 # 已安装版本会保留用户自己的 pricing_overrides.json。关键官方修正也随脚本内置，
 # 这样升级后立即生效；用户仍可覆盖单价，已确认的官方别名保持固定映射。
 _BUILTIN_OVERRIDE_MODELS = {
-    # OpenAI Standard API rates, verified 2026-09-23:
+    # OpenAI Standard API rates, verified 2026-09-23 (gpt-6.1-sol 2026-09-30):
     # https://developers.openai.com/api/docs/pricing
     **{model: dict(_DEFAULT_PRICES[model]) for model in (
-        "openai/gpt-6-astra", "openai/gpt-6-sol", "openai/gpt-6-luna",
+        "openai/gpt-6-astra", "openai/gpt-6-sol", "openai/gpt-6.1-sol", "openai/gpt-6-luna",
     )},
     "openai/gpt-5.6-sol": {
         "in": 4.0, "out": 20.0, "cache_read": 0.4, "cache_write": 5.0,
@@ -450,11 +458,86 @@ _FAMILY = [
 ]
 
 
+_CATALOG_INDEX = None
+# 版本线：前缀 + 主.次版本 + 档位后缀。minimax-m3.1-flash → ("minimax-m", (3, 1), "-flash")
+_MODEL_LINE_RE = re.compile(r"^(.*?)(\d+)(?:\.(\d+))?((?:-[a-z][a-z0-9.]*)*)$")
+_UNSTABLE_SUFFIX_RE = re.compile(r"(?:-(?:preview|latest|exp|\d{8}|\d{4}-\d{2}-\d{2}|\d{4}))+$")
+
+
+def _model_line(name):
+    """(前缀, 版本, 档位, 是否正式版)。preview / 日期这类后缀不算档位。"""
+    base = _UNSTABLE_SUFFIX_RE.sub("", name)
+    match = _MODEL_LINE_RE.match(base)
+    if not match:
+        return None
+    version = (int(match.group(2)), int(match.group(3) or 0))
+    return match.group(1), version, match.group(4), base == name
+
+
+def _catalog_index():
+    """价目表索引：按名字找条目、按版本线找上一个版本都用它。
+
+    OpenRouter 自己的路由占位（openrouter/auto，价格 -1）和 :batch 之类的变体不参与。
+    """
+    global _CATALOG_INDEX
+    if _CATALOG_INDEX is None:
+        suffix, lines = {}, {}
+        for catalog in (_DEFAULT_PRICES, _PRICING_DB, _OV_MODELS):
+            for model_id, price in catalog.items():
+                if ("/" not in model_id or ":" in model_id
+                        or model_id.startswith("openrouter/") or not isinstance(price, dict)):
+                    continue
+                if (price.get("in") or 0) < 0 or (price.get("out") or 0) < 0:
+                    continue
+                provider, name = model_id.lower().rsplit("/", 1)
+                suffix.setdefault(name, set()).add(model_id)
+                line = _model_line(name)
+                if line:
+                    prefix, version, tier, stable = line
+                    lines.setdefault(prefix, set()).add((provider, version, tier, stable, model_id))
+        _CATALOG_INDEX = {"suffix": suffix, "lines": lines}
+    return _CATALOG_INDEX
+
+
+def _catalog_id_for_bare_name(name):
+    """不带厂商前缀的模型名（hy4-preview、step-5-preview）到价目表里找同名条目。
+    只认唯一匹配：两个厂商都有同名模型时说不清是哪家，宁可不认。"""
+    matches = _catalog_index()["suffix"].get(name)
+    return next(iter(matches)) if matches and len(matches) == 1 else None
+
+
+def _predecessor_pricing_id(normalized):
+    """价目表里没有这个模型时，沿用同一版本线上一个版本的价（用户的规则）。
+
+    minimax-m3.1-flash-preview → minimax-m3；gpt-6.2-sol → gpt-6.1-sol；
+    deepseek-v4.2-flash → deepseek-v4.1-flash。先找同档位（-flash / -sol）里版本不高于
+    它的最近一个，没有再找同版本线的基础款；同版本时正式版优先于 preview。
+    不带厂商前缀的名字只在所有候选都来自同一家时才认。
+    """
+    if not normalized:
+        return None
+    provider, _, name = normalized.lower().rpartition("/")
+    line = _model_line(name)
+    if not line:
+        return None
+    prefix, version, tier, _stable = line
+    candidates = [c for c in _catalog_index()["lines"].get(prefix, ())
+                  if c[1] <= version and (not provider or c[0] == provider)]
+    if not provider and len({c[0] for c in candidates}) > 1:
+        return None
+    for wanted in dict.fromkeys((tier, "")):
+        same_tier = [c for c in candidates if c[2] == wanted]
+        if same_tier:
+            return max(same_tier, key=lambda c: (c[1], c[3]))[4]
+    return None
+
+
 def _normalize(model: str):
     """本地 model 名 → OpenRouter canonical id。免费档去 :free 按基础价;preview 后缀保留。"""
     m = (model or "").strip().lower()
     if not m or m == "<synthetic>":
         return None
+    m = re.sub(r"^custom[\w-]*:", "", m)             # WorkBuddy 自配模型：custom-local:step-5-preview
     m = re.sub(r"\s+", "-", m)
     m = re.sub(r"[:\-]free$", "", m)                  # 免费档按基础价
     seg = m.rsplit("/", 1)[-1]
@@ -490,7 +573,8 @@ def _normalize(model: str):
         return "tencent/hy3"
     if m in ("hy3-preview", "hy3 preview"):
         return "tencent/hy3-preview"
-    return m
+    # 其余不带厂商前缀的，按名字到价目表（OpenRouter 为主）里找
+    return _catalog_id_for_bare_name(m) or m
 
 
 def _override_alias(model: str):
@@ -509,6 +593,9 @@ def _resolve_id(model: str):
     norm = _normalize(model)
     if norm and (norm in _OV_MODELS or norm in _PRICING_DB or norm in _DEFAULT_PRICES):
         return norm
+    predecessor = _predecessor_pricing_id(norm)       # 沿用同一版本线上一个版本
+    if predecessor:
+        return predecessor
     low = s.lower()
     if "gemini" in low:                               # gemini 版本繁多,按 pro/flash 粗分回退
         return "google/gemini-3.1-pro-preview" if "pro" in low else "google/gemini-3.5-flash"
@@ -569,9 +656,24 @@ def _has_known_price(model: str):
     return _pricing_id(model) is not None
 
 
+def _in_catalog(model_id):
+    return bool(model_id) and (model_id in _OV_MODELS or model_id in _PRICING_DB
+                               or model_id in _DEFAULT_PRICES)
+
+
 def _pricing_id(model: str):
+    alias = _override_alias((model or "").strip())
+    if _in_catalog(alias):
+        return alias
+    normalized = _normalize(model)
+    if _in_catalog(normalized):
+        return normalized
+    # 价目表里没有：先沿用同一版本线上一个版本的价，再退到按家族的粗略代表
+    predecessor = _predecessor_pricing_id(normalized)
+    if predecessor:
+        return predecessor
     canonical = _known_id_or_raw(model)
-    if canonical and (canonical in _OV_MODELS or canonical in _PRICING_DB or canonical in _DEFAULT_PRICES):
+    if _in_catalog(canonical):
         return canonical
     # ZCode currently reports GLM-5.2, whose public price is not listed yet.
     # Use the documented GLM-5.1 equivalent until the pricing feed adds 5.2.
@@ -709,7 +811,8 @@ def nice_model(m: str) -> str:
         rest = m.split("/")[-1][len("minimax"):]
         parts = [part for part in re.split(r"[-\s]+", rest) if part]
         return " ".join(["MiniMax"] + [part[:1].upper() + part[1:] for part in parts])
-    name = re.sub(r"[-:](free|preview|latest)$", "", m.split("/")[-1]).replace("-", " ")
+    # 日志里有「Hy4 preview」这种空格写法，和 hy4-preview 一样去掉后缀，同一个模型只有一个名字
+    name = re.sub(r"[-: ](free|preview|latest)$", "", m.split("/")[-1], flags=re.I).replace("-", " ")
     return " ".join(w[:1].upper() + w[1:] if w[:1].isalpha() else w
                     for w in name.split())
 
@@ -1120,12 +1223,12 @@ def ledger_flush():
     try:
         fresh = _load_ledger_from_disk()
         memo = _LEDGER_CACHE["data"]
-        memo_qodercli_schema = int(memo.get("qodercli_schema", 0) or 0)
-        fresh_qodercli_schema = int(fresh.get("qodercli_schema", 0) or 0)
-        if memo_qodercli_schema > fresh_qodercli_schema:
-            fresh.setdefault("tools", {})["qodercli"] = dict(
-                memo.get("tools", {}).get("qodercli", {}))
-            fresh["qodercli_schema"] = memo_qodercli_schema
+        for schema_key, schema_tool in _ledger_schema_keys():
+            memo_schema = int(memo.get(schema_key, 0) or 0)
+            if memo_schema > int(fresh.get(schema_key, 0) or 0):
+                fresh.setdefault("tools", {})[schema_tool] = dict(
+                    memo.get("tools", {}).get(schema_tool, {}))
+                fresh[schema_key] = memo_schema
         for tool, days in memo.get("tools", {}).items():
             stored = fresh["tools"].setdefault(tool, {})
             for dk, day in days.items():
@@ -1215,6 +1318,62 @@ def _ledger_day_total(day):
     return sum(float(v) for k, v in day.items()
                if isinstance(v, (int, float)) and not isinstance(v, bool)
                and k not in ("cost", "cost_cny") and not k.startswith("_"))
+
+
+# 这些工具的旧版本遇到没有公开价的模型会按 Opus 兜底价估美元，账本里存着这些
+# 猜出来的成本（本机见过一个工具被多算四百美元）。迁一次，之后新记录本身就对。
+# 2：不带厂商前缀的模型名改按名字到价目表里查价，v1 清零的行有了价就按价补回。
+# 3：价目表里没有的沿用同一版本线上一个版本的价。
+_UNPRICED_COST_TOOLS = ("workbuddy", "workbuddy_ai", "pi", "qwencode")
+_UNPRICED_COST_SCHEMA = 3
+
+
+def _reprice_unpriced_costs(day, tool):
+    """账本某天（连同各来源）：没有公开价的模型成本清零，查得到价的按 token 重算。
+    WorkBuddy / Qwen Code 的成本本来就是 token × 单价，全部按现价重算——旧版按 Opus
+    猜的也一并改对；Pi 的日志可能自带真实成本，只补原来是 0 的。当天合计按差额调整。"""
+    models = day.get("models")
+    if isinstance(models, dict):
+        for name, usage in models.items():
+            if not isinstance(usage, dict):
+                continue
+            old = float(usage.get("cost", 0) or 0)
+            price_id = _pricing_id(name)
+            if not price_id:
+                new = 0.0
+            elif old > 0 and tool == "pi":
+                continue
+            else:
+                p = _raw_price(price_id)
+                out = usage.get("out", 0) + (usage.get("reason", 0) if tool == "qwencode" else 0)
+                new = (usage.get("in", 0) * p["in"] + out * p["out"]
+                       + usage.get("cr", 0) * p["cache_read"]
+                       + usage.get("cw", 0) * p["cache_write"]) / 1e6
+            if new != old:
+                usage["cost"] = new
+                day["cost"] = max(float(day.get("cost", 0) or 0) + new - old, 0.0)
+    for source in (day.get("_sources") or {}).values():
+        if isinstance(source, dict):
+            _reprice_unpriced_costs(source, tool)
+
+
+def _prepare_unpriced_cost_ledger(tool):
+    ledger = _load_ledger()
+    schema_key = f"{tool}_unpriced_schema"
+    if ledger.get(schema_key) == _UNPRICED_COST_SCHEMA:
+        return
+    for day in ledger.setdefault("tools", {}).get(tool, {}).values():
+        if isinstance(day, dict):
+            _reprice_unpriced_costs(day, tool)
+    ledger[schema_key] = _UNPRICED_COST_SCHEMA
+    _LEDGER_CACHE["dirty"] = True
+
+
+def _ledger_schema_keys():
+    """需要整体迁移的工具账本：(schema 键, 工具)。迁移后的成本可能更低，
+    落盘时不能被磁盘上的旧高水位合并回去。"""
+    return ([(f"{tool}_schema", tool) for tool in _QODERCLI_DIRS]
+            + [(f"{tool}_unpriced_schema", tool) for tool in _UNPRICED_COST_TOOLS])
 
 
 def _ledger_record_version(day):
@@ -1716,9 +1875,11 @@ def _merge_live_token_day(agg, day):
             agg_hours[hour] += amount
 
 
-def _format_token_models(models, include_prices=True):
+def _format_token_models(models, include_prices=True, price_model=None):
     # Raw log aliases can resolve to the same SwiftUI row ID. Merge before
     # sorting, preserving accumulated costs rather than repricing usage.
+    # price_model：该工具算成本时实际用的查价规则。给了就按它展示单价，
+    # 这样没有公开价、按别的模型估算的行也能看到是按什么价算的（pref）。
     canonical_models = {}
     for model, usage in models.items():
         model_id = _model_identity_id(model)
@@ -1729,9 +1890,17 @@ def _format_token_models(models, include_prices=True):
     sort_key = (lambda kv: -kv[1].get("cost", 0)) if include_prices else (
         lambda kv: -token_total(kv[1]))
     for model_id, v in sorted(canonical_models.items(), key=sort_key):
-        price_id = _exact_pricing_id(model_id) if include_prices else None
+        if not include_prices:
+            price_id = None
+        elif price_model is not None:
+            price_id = price_model(model_id) if model_id else None
+        else:
+            price_id = _pricing_id(model_id) if model_id else None
         p = _raw_price(price_id) if price_id else {
             "in": 0.0, "out": 0.0, "cache_read": 0.0, "cache_write": 0.0}
+        # 单价不是这个模型自己的（查不到公开价，按别的模型估算）时注明参照
+        estimated_from = (nice_model(price_id)
+                          if price_id and _model_identity_id(price_id) != model_id else None)
         result.append({"model_id": model_id, "name": nice_model(model_id),
                        "in": v.get("in", 0), "out": v.get("out", 0),
                         "cr": v.get("cr", 0), "cw": v.get("cw", 0), "reason": v.get("reason", 0),
@@ -1739,7 +1908,8 @@ def _format_token_models(models, include_prices=True):
                         "credits": v.get("credits", 0),
                         "pin": 0 if v.get("cost_cny") else p["in"],
                         "pout": 0 if v.get("cost_cny") else p["out"],
-                        "pcr": 0 if v.get("cost_cny") else p["cache_read"]})
+                        "pcr": 0 if v.get("cost_cny") else p["cache_read"],
+                        "pref": None if v.get("cost_cny") else estimated_from})
     return result
 
 
@@ -2812,13 +2982,17 @@ def _codex_migrate_event_cache(file_cache):
     return True
 
 
-def _codex_estimated_cost(model, inp, cached, out):
+def _codex_price_model(model):
+    """Codex 一个模型实际按哪个价计：成本和卡片上的单价都用它，两边才对得上。"""
     if _codex_is_reserve_model(model):
         # Reserve 单独计量,按 Luna 级别计价,不吃 gpt-5.5 兜底。
-        price_model = _CODEX_RESERVE_PRICE_MODEL
-    else:
-        price_model = model if _has_known_price(model) else "openai/gpt-5.5"
-    base = _raw_price(price_model)
+        return _CODEX_RESERVE_PRICE_MODEL
+    # 没有公开价的（如自动审批用的 codex-auto-review）按 gpt-5.5 估算
+    return model if _has_known_price(model) else "openai/gpt-5.5"
+
+
+def _codex_estimated_cost(model, inp, cached, out):
+    base = _raw_price(_codex_price_model(model))
     high_context = inp > 272_000
     input_price = base["in"] * (2 if high_context else 1)
     output_price = base["out"] * (1.5 if high_context else 1)
@@ -8479,26 +8653,33 @@ def _scan_hermes_db(db_path, _sq):
     return days
 
 
-# ---------- Qoder CLI ----------
+# ---------- Qoder CLI / Qoder CN ----------
 # Qoder CLI 与新版 Qoder App 共用 ~/.qoder/projects Agent transcript。
+# 国内版 Qoder CN 写 ~/.qoder-cn/projects，格式相同，单独成键 qodercli_cn：
+# 缓存、账本、schema 各管各的，两边不会串数。
 # 旧 Qoder Desktop 的 transcript/ 镜像由 local.db 统计，不进入此采集器。
-_QODERCLI_DIR = os.path.join(HOME, ".qoder", "projects")
+_QODERCLI_DIRS = {
+    "qodercli": (os.path.join(HOME, ".qoder", "projects"), "TOKEI_QODERCLI_DIR", "Qoder CLI"),
+    "qodercli_cn": (os.path.join(HOME, ".qoder-cn", "projects"), "TOKEI_QODERCLI_CN_DIR",
+                    "Qoder CN"),
+}
 _QODERCLI_PARSER_VERSION = 2
 _QODERCLI_LEDGER_VERSION = 1
 
 
-def _prepare_qodercli_ledger():
+def _prepare_qodercli_ledger(tool="qodercli"):
     ledger = _load_ledger()
-    if ledger.get("qodercli_schema") == _QODERCLI_LEDGER_VERSION:
+    schema_key = f"{tool}_schema"
+    if ledger.get(schema_key) == _QODERCLI_LEDGER_VERSION:
         return
-    ledger.setdefault("tools", {})["qodercli"] = {}
-    ledger["qodercli_schema"] = _QODERCLI_LEDGER_VERSION
+    ledger.setdefault("tools", {})[tool] = {}
+    ledger[schema_key] = _QODERCLI_LEDGER_VERSION
     _LEDGER_CACHE["dirty"] = True
 
 
-def _qodercli_dir():
-    return os.path.abspath(os.path.expanduser(
-        os.environ.get("TOKEI_QODERCLI_DIR", _QODERCLI_DIR)))
+def _qodercli_dir(tool="qodercli"):
+    default, env_name, _label = _QODERCLI_DIRS[tool]
+    return os.path.abspath(os.path.expanduser(os.environ.get(env_name, default)))
 
 
 def _empty_qodercli():
@@ -8725,17 +8906,17 @@ def _qodercli_usage_days(entries, use_cached=True):
     return days
 
 
-def scan_qodercli(bounds, cache):
-    _prepare_qodercli_ledger()
-    ledger_touch("qodercli")
-    fc = cache.setdefault("qodercli", {})
+def scan_qodercli(bounds, cache, tool="qodercli"):
+    _prepare_qodercli_ledger(tool)
+    ledger_touch(tool)
+    fc = cache.setdefault(tool, {})
     if fc.get("_parser") != _QODERCLI_PARSER_VERSION:
         fc.clear()
         fc["_parser"] = _QODERCLI_PARSER_VERSION
         fc["_requests"] = {}
         cache["_dirty"] = True
     request_index = fc.setdefault("_requests", {})
-    root = _qodercli_dir()
+    root = _qodercli_dir(tool)
     paths = []
     if os.path.isdir(root):
         paths = glob.glob(os.path.join(root, "*", "*.jsonl"))
@@ -8816,7 +8997,7 @@ def scan_qodercli(bounds, cache):
     for key in RANGE_KEYS:
         B[key]["sessions"] = len(range_sessions[key])
         B[key]["sub_agents"] = len(range_subagents[key])
-    for dk, day in ledger_reconcile("qodercli", live_days).items():
+    for dk, day in ledger_reconcile(tool, live_days).items():
         try:
             d = date.fromisoformat(dk)
         except ValueError:
@@ -9445,7 +9626,11 @@ def _pi_usage_cost(u, model):
     parts = sum(float(cost_obj.get(k, 0) or 0) for k in ("input", "output", "cacheRead", "cacheWrite"))
     if parts > 0:
         return parts
-    p = _raw_price(model)
+    # 日志没带成本、模型也没有公开价时不估美元（以前落到 Opus 兜底价）
+    price_id = _pricing_id(model)
+    if not price_id:
+        return 0.0
+    p = _raw_price(price_id)
     inp = _pi_usage_int(u, "input")
     out = _pi_usage_int(u, "output")
     cr = _pi_usage_int(u, "cacheRead", "cache_read")
@@ -9453,7 +9638,13 @@ def _pi_usage_cost(u, model):
     return inp / 1e6 * p["in"] + out / 1e6 * p["out"] + cr / 1e6 * p["cache_read"] + cw / 1e6 * p["cache_write"]
 
 
+# 解析口径版本。1：没有公开价的模型不再按 Opus 兜底价估美元。
+# 2：不带厂商前缀的模型名按名字到价目表里查价。3：没有的沿用上一个版本的价。
+_PI_PARSER_VERSION = 3
+
+
 def scan_pi(bounds, cache):
+    _prepare_unpriced_cost_ledger("pi")
     ledger_touch("pi")
     fc = cache.setdefault("pi", {})
     changed = False
@@ -9479,7 +9670,7 @@ def scan_pi(bounds, cache):
             continue
         sig = f"{st.st_mtime}:{st.st_size}"
         entry = fc.get(f)
-        if not entry or entry.get("sig") != sig:
+        if not entry or entry.get("sig") != sig or entry.get("parser") != _PI_PARSER_VERSION:
             days = {}
             proj = None
             sid = os.path.basename(f)
@@ -9522,7 +9713,8 @@ def scan_pi(bounds, cache):
                         day["hours"][dt.astimezone().hour] += inp + out + cr + cw + reason
             except OSError:
                 continue
-            fc[f] = {"sig": sig, "days": days, "proj": proj, "sid": sid}
+            fc[f] = {"sig": sig, "parser": _PI_PARSER_VERSION,
+                     "days": days, "proj": proj, "sid": sid}
             changed = True
 
     for p in stale:
@@ -9723,7 +9915,10 @@ def scan_prime_agent(bounds, cache):
 # 两个独立 App 共用解析逻辑,但缓存、账本和展示分别统计。
 # 每个带 usage 的 item 代表一次模型调用。providerData 中的同一份 usage 仅作字段补全，
 # 不重复累计；reasoning_tokens 已包含在 output_tokens 中。
-_WORKBUDDY_PARSER_VERSION = 2
+# 3：没有公开价的模型不再按 Opus 兜底价估美元（与 CodeBuddy 一致）。
+# 4：不带厂商前缀的模型名（Hy4 preview）按名字到价目表里查价。
+# 5：价目表里没有的沿用同一版本线上一个版本的价。
+_WORKBUDDY_PARSER_VERSION = 5
 
 
 def _workbuddy_number(obj, *keys):
@@ -9853,15 +10048,15 @@ def _workbuddy_usage_record(item, model_id_first=False):
                   ("requestModelName", "requestModelId"))
     model = (provider.get(model_keys[0]) or provider.get(model_keys[1])
              or provider.get("model") or message.get("model") or item.get("model") or "unknown")
-    price = _raw_price(str(model))
+    # 没有公开价的模型不估美元：以前会落到 Opus 兜底价，混元、Step 这类便宜模型
+    # 被算出几百美元。CodeBuddy 自带 Credit 计量，更严格，只认精确价。
+    price_id = _pricing_id(str(model))
+    if model_id_first and not _exact_pricing_id(_model_identity_id(str(model))):
+        price_id = None
+    price = _raw_price(price_id) if price_id else None
     cost = (input_tokens / 1e6 * price["in"] + output / 1e6 * price["out"]
             + cache_read / 1e6 * price["cache_read"]
-            + cache_write / 1e6 * price["cache_write"])
-    # CodeBuddy already records its native Credit value. Do not turn an
-    # unrecognised model into a guessed dollar estimate; keep the Credit
-    # total authoritative and leave USD at zero until an exact price exists.
-    if model_id_first and not _exact_pricing_id(_model_identity_id(str(model))):
-        cost = 0.0
+            + cache_write / 1e6 * price["cache_write"]) if price else 0.0
     item_id = item.get("id") or provider.get("messageId") or ""
     return {
         "date": dt.date().isoformat(),
@@ -9910,6 +10105,8 @@ def _iter_workbuddy_records(file_cache):
 
 
 def _scan_workbuddy_root(bounds, cache, root, tool_key):
+    if tool_key in _UNPRICED_COST_TOOLS:
+        _prepare_unpriced_cost_ledger(tool_key)
     ledger_touch(tool_key)
     fc = cache.setdefault(tool_key, {})
     B = _empty_token_ranges()
@@ -11452,9 +11649,11 @@ def _qwen_usage_parts(model, values):
     inp = max(input_total - cached, 0)
     out = _qwen_number(values.get("outputTokens"))
     reason = _qwen_number(values.get("thoughtsTokens"))
-    price = _raw_price(model)
+    # 没有公开价的模型不估美元（以前落到 Opus 兜底价）
+    price_id = _pricing_id(model)
+    price = _raw_price(price_id) if price_id else None
     cost = ((inp * price["in"] + cached * price["cache_read"]
-             + (out + reason) * price["out"]) / 1e6)
+             + (out + reason) * price["out"]) / 1e6) if price else 0.0
     return inp, out, cached, reason, cost
 
 
@@ -11641,6 +11840,7 @@ def _qwen_source_signature(paths):
 
 
 def scan_qwencode(bounds, cache):
+    _prepare_unpriced_cost_ledger("qwencode")
     ledger_touch("qwencode")
     fc = cache.setdefault("qwencode", {})
     B = _empty_token_ranges()
@@ -11654,10 +11854,12 @@ def scan_qwencode(bounds, cache):
             cache["_dirty"] = True
         return {"ranges": B}
 
-    if fc.get("sig") != sig or fc.get("accounting_version") != 2:
+    # 3：没有公开价的模型不再按 Opus 兜底价估美元；4：不带厂商前缀的模型名按名字查价；
+    # 5：没有的沿用上一个版本的价
+    if fc.get("sig") != sig or fc.get("accounting_version") != 5:
         entries = _qwen_entries(token_files, summary_file)
         fc.clear()
-        fc.update({"sig": sig, "entries": entries, "accounting_version": 2})
+        fc.update({"sig": sig, "entries": entries, "accounting_version": 5})
         cache["_dirty"] = True
 
     live_days = {}
@@ -13146,6 +13348,8 @@ def compute():
     qd = _safe_scan("qoderwork", lambda: scan_qoder(bounds, cache), _empty_qoder, errors)
     qi = _safe_scan("qoder_ide", lambda: scan_qoder_ide(bounds, cache), _empty_qoder_ide, errors)
     qcli = _safe_scan("qodercli", lambda: scan_qodercli(bounds, cache), _empty_qodercli, errors)
+    qcli_cn = _safe_scan("qodercli_cn", lambda: scan_qodercli(bounds, cache, tool="qodercli_cn"),
+                         _empty_qodercli, errors)
     hm = _safe_scan("hermes", lambda: scan_hermes(bounds, cache), _empty_hermes, errors)
     zc = _safe_scan("zcode", lambda: scan_zcode(bounds, cache), _empty_zcode, errors)
     dv = _safe_scan("devin", lambda: scan_devin(bounds, cache), _empty_devin, errors)
@@ -13198,7 +13402,8 @@ def compute():
         hit = (b.get("cached", 0) / b["in"] * 100) if b.get("in") else 0.0
         return {"hit": hit, "in": b.get("in", 0) - b.get("cached", 0), "cached": b.get("cached", 0),
                 "out": b.get("out", 0), "reason": b.get("reason", 0), "cost": b.get("cost", 0.0),
-                "sessions": len(b.get("sessions", set())), "models": _format_token_models(b.get("models", {}))}
+                "sessions": len(b.get("sessions", set())),
+                "models": _format_token_models(b.get("models", {}), price_model=_codex_price_model)}
 
     def gemini_range(b):
         # tokens.input 含 cached,展示口径与 Codex 一致:输入=非缓存部分
@@ -13283,6 +13488,7 @@ def compute():
         return r
 
     qcliranges = {k: qodercli_range(qcli["ranges"][k]) for k in RANGE_KEYS}
+    qclicnranges = {k: qodercli_range(qcli_cn["ranges"][k]) for k in RANGE_KEYS}
 
     def hermes_range(b):
         denom = b["cr"] + b["cw"] + b["in"]
@@ -13444,6 +13650,10 @@ def compute():
             "ranges": qcliranges,
             "model": qcli.get("model"),
         },
+        "qodercli_cn": {
+            "ranges": qclicnranges,
+            "model": qcli_cn.get("model"),
+        },
         "hermes": {
             "ranges": hranges,
         },
@@ -13518,9 +13728,13 @@ def _recalc_costs(result):
             for m in r["models"]:
                 name = m.get("name", "")
                 model_id = m.get("model_id")
-                price_id = (_exact_pricing_id(model_id) if isinstance(model_id, str) else None)
+                price_id = (_pricing_id(model_id) if isinstance(model_id, str) else None)
                 if not price_id:
                     price_id = _pricing_id(name)
+                # 单价借自别的模型（沿用上一个版本 / 家族代表）时注明参照
+                identity = model_id if isinstance(model_id, str) else _model_identity_id(name)
+                m["pref"] = (nice_model(price_id)
+                             if price_id and _model_identity_id(price_id) != identity else None)
                 authoritative_cost = float(m.get("cost", 0) or 0)
                 if tool_key == "deepseek_harness":
                     total_cost += authoritative_cost
@@ -14618,18 +14832,19 @@ def build_daily_costs(period="all", refresh=True, _cache=None):
             m["out"] += output
             m["cr"] += cached
 
-    for dk, day in _qodercli_usage_days(cache.get("qodercli", {})).items():
-        if cutoff and dk < cutoff:
-            continue
-        d = days.setdefault(dk, _empty())
-        _add_day_tokens(d, dk, "qodercli", token_total(day))
-        for model_name, usage in day.get("models", {}).items():
-            name = f"{nice_model(model_name)} (Qoder CLI)"
-            model = models.setdefault(
-                name, {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0,
-                       "reason": 0, "tool": "qodercli"})
-            for field in ("in", "out", "cr", "cw"):
-                model[field] += int(usage.get(field, 0) or 0)
+    for qcli_tool, (_root, _env, qcli_label) in _QODERCLI_DIRS.items():
+        for dk, day in _qodercli_usage_days(cache.get(qcli_tool, {})).items():
+            if cutoff and dk < cutoff:
+                continue
+            d = days.setdefault(dk, _empty())
+            _add_day_tokens(d, dk, qcli_tool, token_total(day))
+            for model_name, usage in day.get("models", {}).items():
+                name = f"{nice_model(model_name)} ({qcli_label})"
+                model = models.setdefault(
+                    name, {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0,
+                           "reason": 0, "tool": qcli_tool})
+                for field in ("in", "out", "cr", "cw"):
+                    model[field] += int(usage.get(field, 0) or 0)
 
     # --- 持久账本高水位合并:逐工具逐日取 max,被清理的历史天由账本兜底补进序列 ---
     # 同一份数据的存档与实时绝不相加:cost 直接与该工具当日成本列取 max;
@@ -15181,17 +15396,18 @@ def build_wrapped(period="all", refresh=True, _cache=None):
             nm = f"{nice_model(model_name)} (Qoder)"
             model_tok[nm] = model_tok.get(nm, 0) + tok
 
-    # --- Qoder CLI (deduplicated transcript usage, no cost) ---
-    for dk, day in _qodercli_usage_days(cache.get("qodercli", {})).items():
-        if cutoff and dk < cutoff:
-            continue
-        tok = token_total(day)
-        day_tokens[dk] = day_tokens.get(dk, 0) + tok
-        weekday[date.fromisoformat(dk).weekday()] += tok
-        add_hours(dk, day.get("hours"))
-        for model_name, usage in day.get("models", {}).items():
-            name = f"{nice_model(model_name)} (Qoder CLI)"
-            model_tok[name] = model_tok.get(name, 0) + token_total(usage)
+    # --- Qoder CLI / Qoder CN (deduplicated transcript usage, no cost) ---
+    for qcli_tool, (_root, _env, qcli_label) in _QODERCLI_DIRS.items():
+        for dk, day in _qodercli_usage_days(cache.get(qcli_tool, {})).items():
+            if cutoff and dk < cutoff:
+                continue
+            tok = token_total(day)
+            day_tokens[dk] = day_tokens.get(dk, 0) + tok
+            weekday[date.fromisoformat(dk).weekday()] += tok
+            add_hours(dk, day.get("hours"))
+            for model_name, usage in day.get("models", {}).items():
+                name = f"{nice_model(model_name)} ({qcli_label})"
+                model_tok[name] = model_tok.get(name, 0) + token_total(usage)
 
     # --- 持久账本合并:全部指标统一账本口径 ---
     # 账本是同一份数据的高水位存档:同一天取 max(账本合计, 实时值),绝不相加以免重复计数

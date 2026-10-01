@@ -138,22 +138,42 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 现在能不能真在状态栏上写出一个数字：账号有这个窗口，读数也没过期。
-    /// 设置页的提示语和预览必须用同一个判断，否则会描述一个状态栏没画的组合。
-    func isRenderable(in usage: Usage) -> Bool {
-        let reading = reading(in: usage)
-        return reading.value != nil && reading.stale != true
+    /// 该窗口的重置时刻（unix 秒）。
+    func reset(in usage: Usage) -> Int? {
+        switch self {
+        case .claude5h: return usage.claude.q5_reset
+        case .claudeWeek: return usage.claude.q7_reset
+        case .claudeFable: return usage.claude.qf_reset
+        case .codex5h: return usage.codex.r5
+        case .codexWeek: return usage.codex.rw
+        case .kimi5h: return usage.kimicode.r5
+        case .kimiSubscription: return usage.kimicode.rw
+        case .grok: return usage.grok.reset
+        }
     }
 
-    /// 勾选中且数据新鲜的窗口，按 `allCases` 顺序排好。模型里存的是已用百分比，这里换成剩余。
+    /// 状态栏上有没有这一项：账号有这个窗口就有。读数过期也照常占位（和卡片一样保留
+    /// 最后一次读数），不再整项消失——应用退出一晚、工具久没用，读数自然会过期。
+    /// 设置页的提示语和预览必须用同一个判断，否则会描述一个状态栏没画的组合。
+    func isRenderable(in usage: Usage) -> Bool {
+        reading(in: usage).value != nil
+    }
+
+    /// 勾选中的窗口，按 `allCases` 顺序排好。模型里存的是已用百分比，这里换成剩余。
+    /// 过期的读数照常显示（变淡）；窗口已经重置的不拿上一个窗口的数冒充，写「—」。
     static func metrics(in usage: Usage) -> [MenuBarMetric] {
         allCases.compactMap { source in
-            guard source.isEnabled, source.isRenderable(in: usage),
-                  let used = source.reading(in: usage).value else { return nil }
+            let reading = source.reading(in: usage)
+            guard source.isEnabled, let used = reading.value else { return nil }
+            let stale = reading.stale == true
+            if SubscriptionQuotaPresentation.hasResetSinceReading(
+                stale: stale, reset: source.reset(in: usage)) {
+                return MenuBarMetric(kind: .quota(source), value: "—", remaining: nil, stale: true)
+            }
             let remaining = 100 - used
             return MenuBarMetric(kind: .quota(source),
                                  value: String(format: "%.0f", remaining),
-                                 remaining: remaining)
+                                 remaining: remaining, stale: stale)
         }
     }
 }
@@ -188,6 +208,8 @@ struct MenuBarMetric {
     var kind: MenuBarMetricKind
     var value: String
     var remaining: Double? = nil
+    /// 过期读数：数字照常写，颜色变淡。窗口已重置时 value 为「—」、remaining 为 nil。
+    var stale = false
 }
 
 
@@ -196,8 +218,10 @@ enum MenuBarMetricSelection {
     /// 剩得最少的那个额度；没有额度读数时取第一项（比如只剩「今日总量」）。
     static func focused(in metrics: [MenuBarMetric]) -> MenuBarMetric? {
         let quotas = metrics.filter { $0.remaining != nil }
-        if !quotas.isEmpty {
-            return quotas.min { ($0.remaining ?? 0) < ($1.remaining ?? 0) }
+        // 单额度挑剩得最少的：先在新鲜读数里挑，别让一个过期的旧数字把它挤掉
+        let fresh = quotas.filter { !$0.stale }
+        if let lowest = (fresh.isEmpty ? quotas : fresh).min(by: { ($0.remaining ?? 0) < ($1.remaining ?? 0) }) {
+            return lowest
         }
         return metrics.first
     }
@@ -216,7 +240,10 @@ enum MenuBarMetricSelection {
 struct MenuBarIdlePlan: Equatable {
     struct Ring: Equatable {
         var source: MenuBarQuotaSource
-        var remaining: Double
+        /// nil = 窗口已经重置、还没有新读数（环画成淡的整圈，数字写「—」）。
+        var remaining: Double?
+        /// 过期读数：数字照常写，整个环和数字变淡。
+        var stale: Bool
         var value: String
         /// 同一个工具显示了两个窗口时才有：「5h」「周」…
         var tag: String?
@@ -242,8 +269,8 @@ struct MenuBarIdlePlan: Equatable {
         guard hasUsage else {
             return MenuBarIdlePlan(content: .mark(text: "…"), awake: keepAwake, dot: keepAwake ? .awake : .none)
         }
-        let quotas = metrics.filter { $0.remaining != nil }
-        let worst = quotas.compactMap(\.remaining).min()
+        // 告急只看新鲜读数：过期的旧数字不该拉响警告。
+        let worst = metrics.filter { !$0.stale }.compactMap(\.remaining).min()
         let warning: Dot = (worst ?? 100) <= 15 ? .critical : ((worst ?? 100) <= 30 ? .warning : .none)
         let dot: Dot = warning != .none ? warning : (keepAwake ? .awake : .none)
 
@@ -252,8 +279,9 @@ struct MenuBarIdlePlan: Equatable {
         }
         let shown = MenuBarMetricSelection.forDisplay(metrics, density: density)
         let rings: [Ring] = shown.compactMap { metric in
-            guard case .quota(let source) = metric.kind, let remaining = metric.remaining else { return nil }
-            return Ring(source: source, remaining: remaining, value: metric.value, tag: nil)
+            guard case .quota(let source) = metric.kind else { return nil }
+            return Ring(source: source, remaining: metric.remaining, stale: metric.stale,
+                        value: metric.value, tag: nil)
         }
         if rings.isEmpty {
             // 没有额度可显示：还有今日总量就写它，否则只留标。

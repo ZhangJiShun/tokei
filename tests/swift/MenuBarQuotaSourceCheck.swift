@@ -134,12 +134,20 @@ struct MenuBarQuotaSourceCheck {
                         "Kimi 5h", "Kimi 订阅", "Grok"],
                    "a nil window must drop out entirely")
 
-        // 数据过期 → 也不出现，别在状态栏上挂个陈旧数字。
+        // 数据过期 → 照常显示上次读到的数（标记 stale，状态栏变淡），不再整项消失。
         var staleCodex5h = usage
         staleCodex5h.codex.p5_stale = true
-        try expect(!MenuBarQuotaSource.metrics(in: staleCodex5h)
-                    .contains { $0.kind.displayName == "Codex 5h" },
-                   "stale window must be excluded")
+        let stale = MenuBarQuotaSource.metrics(in: staleCodex5h)
+            .first { $0.kind.displayName == "Codex 5h" }
+        try expect(stale?.value == "12" && stale?.stale == true && stale?.remaining == 12,
+                   "a stale window keeps its last reading, marked stale")
+
+        // 窗口已经重置：上一个窗口的数不能冒充，写「—」
+        staleCodex5h.codex.r5 = Int(Date().timeIntervalSince1970) - 60
+        let reset = MenuBarQuotaSource.metrics(in: staleCodex5h)
+            .first { $0.kind.displayName == "Codex 5h" }
+        try expect(reset?.value == "—" && reset?.remaining == nil && reset?.stale == true,
+                   "a window that reset since the reading shows a dash")
     }
 
     private static func checkRenderable() throws {
@@ -150,12 +158,12 @@ struct MenuBarQuotaSourceCheck {
 
         let usage = try decodeFixture(fixtureJSON)
 
-        // 过期的窗口画不出数字。设置页的提示语和预览走这个谓词，
+        // 过期的窗口照常占位。设置页的提示语和预览走这个谓词，
         // 必须和 metrics(in:) 完全一致，否则又会宣布状态栏没画的组合。
         var staleFable = usage
         staleFable.claude.qf_stale = true
-        try expect(!MenuBarQuotaSource.claudeFable.isRenderable(in: staleFable),
-                   "a stale window cannot render a number")
+        try expect(MenuBarQuotaSource.claudeFable.isRenderable(in: staleFable),
+                   "a stale window keeps its place in the menu bar")
         for source in MenuBarQuotaSource.allCases {
             let rendered = MenuBarQuotaSource.metrics(in: staleFable)
                 .contains { $0.kind == .quota(source) }
@@ -190,6 +198,13 @@ struct MenuBarQuotaSourceCheck {
 
         let icon = MenuBarMetricSelection.forDisplay(metrics, density: .icon)
         try expect(icon.map(\.value) == ["12"], "icon density must track the lowest metric")
+
+        // 单额度先在新鲜读数里挑：过期的旧数字再低也不抢位置
+        var withStale = metrics
+        withStale[2].stale = true
+        let freshFirst = MenuBarMetricSelection.forDisplay(withStale, density: .lowest)
+        try expect(freshFirst.map(\.value) == ["60"],
+                   "lowest prefers fresh readings over a stale one: \(freshFirst.map(\.value))")
     }
 
     /// 同家族的两个窗口同色；Fable 和 Claude 周同为周窗口，只能靠颜色分开。
@@ -243,6 +258,16 @@ struct MenuBarQuotaSourceCheck {
         // 保持唤醒开着、画的是环：环上的点由 awake 标志表达，标不画点
         let ringAwake = MenuBarIdlePlan.make(metrics: normal, density: .full, keepAwake: true, hasUsage: true)
         try expect(ringAwake.awake && ringAwake.dot == .none, "rings carry the awake flag, not a mark dot")
+
+        // 过期读数照常占位（环和数字变淡），窗口已重置写「—」；它们不参与告急判断
+        let staleRing = MenuBarMetric(kind: .quota(.codexWeek), value: "12", remaining: 12, stale: true)
+        let resetRing = MenuBarMetric(kind: .quota(.claude5h), value: "—", remaining: nil, stale: true)
+        let stalePlan = MenuBarIdlePlan.make(metrics: [resetRing, staleRing], density: .full, keepAwake: false, hasUsage: true)
+        guard case .rings(let dim) = stalePlan.content else { throw TestFailure.assertion("stale readings still draw rings") }
+        try expect(dim.map(\.stale) == [true, true] && dim[0].remaining == nil && dim[0].value == "—",
+                   "stale / reset readings keep their place: \(dim)")
+        let staleIcon = MenuBarIdlePlan.make(metrics: [staleRing], density: .icon, keepAwake: false, hasUsage: true)
+        try expect(staleIcon.dot == .none, "a stale low reading must not raise the alarm dot")
 
         // 没有额度可显示：有今日总量就写它，否则只留标；数据还没读到时标 + 省略号
         let total = MenuBarIdlePlan.make(metrics: [MenuBarMetric(kind: .total, value: "5.9亿")],

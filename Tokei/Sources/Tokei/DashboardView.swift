@@ -413,6 +413,7 @@ struct DashboardView: View {
         case "qoder": return Theme.qoder
         case "qoderwork": return Theme.qoderwork
         case "qodercli": return Theme.qodercli
+        case "qodercli_cn": return Theme.qodercliCN
         case "hermes": return Theme.hermes
         case "zcode": return Theme.zcode
         case "mimocode": return Theme.mimocode
@@ -1115,14 +1116,17 @@ struct DashboardView: View {
                                  input: qoder.in + qoder.cached, out: qoder.out, tokens: qoderTokens))
         }
 
-        let qodercli = usage.qodercli.ranges.get(key)
-        if !qodercli.models.isEmpty {
-            appendTokenModels(qodercli.models, tool: "qodercli", suffix: "Qoder CLI", to: &out)
-        } else if qodercli.totalTokens > 0 {
-            out.append(modelCost(name: usage.qodercli.model ?? "Qoder CLI", cost: 0,
-                                 tool: "qodercli", input: qodercli.in, out: qodercli.out,
-                                 cr: qodercli.cr, cw: qodercli.cw,
-                                 tokens: qodercli.totalTokens))
+        for (tool, name, stat) in [("qodercli", "Qoder CLI", usage.qodercli),
+                                   ("qodercli_cn", "Qoder CN", usage.qodercliCN)] {
+            let r = stat.ranges.get(key)
+            if !r.models.isEmpty {
+                appendTokenModels(r.models, tool: tool, suffix: name, to: &out)
+            } else if r.totalTokens > 0 {
+                out.append(modelCost(name: stat.model ?? name, cost: 0,
+                                     tool: tool, input: r.in, out: r.out,
+                                     cr: r.cr, cw: r.cw,
+                                     tokens: r.totalTokens))
+            }
         }
 
         appendTokenModels(usage.hermes.ranges.get(key).models, tool: "hermes", suffix: "Hermes", to: &out)
@@ -1192,6 +1196,7 @@ struct DashboardView: View {
         let qoderwork = usage.qoderwork.ranges.get(key)
         let qoder = usage.qoder.ranges.get(key)
         let qodercli = usage.qodercli.ranges.get(key)
+        let qodercliCN = usage.qodercliCN.ranges.get(key)
         return claude.in + claude.out + claude.cr + claude.cw
             + codex.tokens
             + reserve.tokens
@@ -1200,6 +1205,7 @@ struct DashboardView: View {
             + qoderwork.in + qoderwork.out
             + qoder.in + qoder.cached + qoder.out
             + qodercli.totalTokens
+            + qodercliCN.totalTokens
             + hermesTotal(usage.hermes.ranges.get(key))
             + tokenUsageTotal(usage.zcode.ranges.get(key))
             + tokenUsageTotal(usage.mimocode.ranges.get(key))

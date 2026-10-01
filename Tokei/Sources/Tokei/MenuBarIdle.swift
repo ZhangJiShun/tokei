@@ -25,7 +25,7 @@ enum MenuBarIdle {
             for (index, ring) in rings.enumerated() {
                 if index > 0 { title.append(NSAttributedString(string: "  ", attributes: [.font: valueFont])) }
                 let image = MenuBarDynamic.ringImage(
-                    tool: ring.source.tool, remaining: ring.remaining, stale: false, extraTools: 0,
+                    tool: ring.source.tool, remaining: ring.remaining, stale: ring.stale, extraTools: 0,
                     keepAwake: plan.awake && index == rings.count - 1, muted: true, tint: ring.source.nsColor)
                 appendArtwork(image, to: title)
                 title.append(NSAttributedString(string: " ", attributes: [.font: valueFont]))
@@ -34,15 +34,19 @@ enum MenuBarIdle {
                         .font: tagFont, .baselineOffset: 1, .foregroundColor: NSColor.secondaryLabelColor,
                     ]))
                 }
-                title.append(NSAttributedString(string: ring.value + "%", attributes: [
-                    .font: valueFont, .baselineOffset: 1, .foregroundColor: textColor(remaining: ring.remaining),
+                let text = ring.remaining == nil ? ring.value : ring.value + "%"
+                title.append(NSAttributedString(string: text, attributes: [
+                    .font: valueFont, .baselineOffset: 1,
+                    .foregroundColor: textColor(remaining: ring.remaining, stale: ring.stale),
                 ]))
             }
             return MenuBarPresentation(image: nil, title: title)
         }
     }
 
-    static func textColor(remaining: Double) -> NSColor {
+    /// 过期读数、已重置（没有读数）的数字变淡；新鲜读数告急时橙 / 红。
+    static func textColor(remaining: Double?, stale: Bool) -> NSColor {
+        guard let remaining, !stale else { return NSColor.labelColor.withAlphaComponent(0.4) }
         if remaining <= 15 { return .systemRed }
         if remaining <= 30 { return .systemOrange }
         return NSColor.labelColor.withAlphaComponent(0.7)
@@ -89,12 +93,12 @@ struct MenuBarIdlePreview: View {
                 ForEach(Array(rings.enumerated()), id: \.offset) { _, ring in
                     HStack(spacing: 4) {
                         Image(nsImage: MenuBarDynamic.ringImage(
-                            tool: ring.source.tool, remaining: ring.remaining, stale: false, extraTools: 0,
+                            tool: ring.source.tool, remaining: ring.remaining, stale: ring.stale, extraTools: 0,
                             keepAwake: false, muted: true, tint: ring.source.nsColor))
                         if let tag = ring.tag {
                             Text(tag).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.tSecondary)
                         }
-                        Text(ring.value + "%")
+                        Text(ring.remaining == nil ? ring.value : ring.value + "%")
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Theme.tSecondary)
                     }

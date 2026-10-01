@@ -454,6 +454,8 @@ final class SyncManager {
             u.qoder.model = mergeModelName(u.qoder.model, peer.usage.qoder.model)
             mergeRanges(&u.qodercli.ranges, peer.usage.qodercli.ranges, pairs)
             u.qodercli.model = mergeModelName(u.qodercli.model, peer.usage.qodercli.model)
+            mergeRanges(&u.qodercliCN.ranges, peer.usage.qodercliCN.ranges, pairs)
+            u.qodercliCN.model = mergeModelName(u.qodercliCN.model, peer.usage.qodercliCN.model)
             mergeRanges(&u.hermes.ranges, peer.usage.hermes.ranges, pairs)
             mergeRanges(&u.zcode.ranges, peer.usage.zcode.ranges, pairs)
             mergeRanges(&u.mimocode.ranges, peer.usage.mimocode.ranges, pairs)
@@ -749,6 +751,13 @@ final class SyncManager {
                 dst[idx].cost += m.cost
                 dst[idx].credits += m.credits
                 dst[idx].cost_cny = (dst[idx].cost_cny ?? 0) + (m.cost_cny ?? 0)
+                // 本机这条没带单价（旧版采集器）而对端带了，就用对端的，免得合并后单价消失
+                if dst[idx].pin == 0 && dst[idx].pout == 0 && (m.pin > 0 || m.pout > 0) {
+                    dst[idx].pin = m.pin
+                    dst[idx].pout = m.pout
+                    dst[idx].pcr = m.pcr
+                    dst[idx].pref = m.pref
+                }
                 if dst[idx].name == "未知" && m.name != "未知" { // l10n-ignore
                     dst[idx].name = m.name
                 }

@@ -582,6 +582,8 @@ struct TokenModelStat: Codable, Identifiable {
     var pin: Double = 0
     var pout: Double = 0
     var pcr: Double = 0
+    /// 这个模型没有公开价、按别的模型估算成本时，参照的那个模型名。
+    var pref: String? = nil
     var id: String { modelId ?? name }
 
     init(from decoder: Decoder) throws {
@@ -600,11 +602,12 @@ struct TokenModelStat: Codable, Identifiable {
         pin = try c.decodeIfPresent(Double.self, forKey: .pin) ?? 0
         pout = try c.decodeIfPresent(Double.self, forKey: .pout) ?? 0
         pcr = try c.decodeIfPresent(Double.self, forKey: .pcr) ?? 0
+        pref = try c.decodeIfPresent(String.self, forKey: .pref)
     }
 
     private enum CodingKeys: String, CodingKey {
         case modelId = "model_id"
-        case name, tokens, `in`, out, cr, cw, reason, cost, cost_cny, pin, pout, pcr
+        case name, tokens, `in`, out, cr, cw, reason, cost, cost_cny, pin, pout, pcr, pref
         case credits
     }
 }
@@ -986,6 +989,8 @@ struct Usage: Codable {
     var qoderwork: QoderStat
     var qoder: QoderIdeStat
     var qodercli: QoderStat
+    /// Qoder 国内版（~/.qoder-cn），与 Qoder CLI 同格式、单独统计。
+    var qodercliCN: QoderStat
     var hermes: HermesStat
     var zcode: TokenUsageStat
     var mimocode: TokenUsageStat
@@ -1012,7 +1017,7 @@ struct Usage: Codable {
 
     enum CodingKeys: String, CodingKey {
         case claude, codex, gemini, grok, grokBot = "grok_bot"
-        case qoder, qoderwork, qodercli, hermes, zcode, mimocode
+        case qoder, qoderwork, qodercli, qodercliCN = "qodercli_cn", hermes, zcode, mimocode
         case openclaw, pi, workbuddy, workbuddyAI = "workbuddy_ai"
         case codebuddy
         case deepseekHarness = "deepseek_harness", opencode, qwencode
@@ -1031,6 +1036,8 @@ struct Usage: Codable {
         qoder = (try? c.decodeIfPresent(QoderIdeStat.self, forKey: .qoder))
             ?? QoderIdeStat(ranges: .empty, model: nil)
         qodercli = (try? c.decodeIfPresent(QoderStat.self, forKey: .qodercli))
+            ?? QoderStat(ranges: .empty, model: nil)
+        qodercliCN = (try? c.decodeIfPresent(QoderStat.self, forKey: .qodercliCN))
             ?? QoderStat(ranges: .empty, model: nil)
         hermes = try c.decode(HermesStat.self, forKey: .hermes)
         zcode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .zcode) ?? TokenUsageStat(ranges: .empty)
@@ -1166,8 +1173,12 @@ enum Fmt {
 
 /// Cost fields retain native currencies; no exchange-rate conversion or mixed sum.
 func nativeMoney(_ usd: Double, _ cny: Double? = nil) -> String {
+    // 不到 1 分的写「<$0.01」：$0.00 看着像没算钱，其实是算了、只是很少
+    func amount(_ symbol: String, _ value: Double) -> String {
+        value > 0 && value < 0.005 ? "<\(symbol)0.01" : String(format: "\(symbol)%.2f", value)
+    }
     var parts: [String] = []
-    if usd > 0 || (cny ?? 0) <= 0 { parts.append(String(format: "$%.2f", usd)) }
-    if let cny, cny > 0 { parts.append(String(format: "¥%.2f", cny)) }
+    if usd > 0 || (cny ?? 0) <= 0 { parts.append(amount("$", usd)) }
+    if let cny, cny > 0 { parts.append(amount("¥", cny)) }
     return parts.joined(separator: " + ")
 }
