@@ -3,6 +3,8 @@
 全局规则（`~/.agents/GLOBAL_RULES.md`）优先；本文件只补充这个项目特有的情况和约定，不豁免全局的「必须先问」。
 开工前先读这份文件，再读 `CONTEXT.md`（术语表）和 `README.md`。
 
+> `CLAUDE.md` 是指向本文件的软链接（Claude Code 读 `CLAUDE.md`，Codex 读 `AGENTS.md`，两边内容一致）。**只改 `AGENTS.md`**，不要把软链接换成复制出来的文件。
+
 ---
 
 ## 1. 项目是什么
@@ -68,18 +70,56 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 - 分支：
   - **`glass-redesign`**：日常开发都在这里（界面重构 + 已合并的上游）；跟踪 `private/glass-redesign`。
   - `main`：停在 `f381f62`（重构之前），不要动。
-- 备份：`git push private glass-redesign`（每次推送仍要先问用户；推之前确认 `gh api repos/ZhangJiShun/tokei-glass --jq .visibility` 还是 `private`）。
-- 同步上游（越勤越省事，别攒）：
-  ```bash
-  git fetch upstream
-  git switch glass-redesign && git merge upstream/main
-  ```
+- 提交、备份、同步上游、恢复的具体步骤见下面的「操作手册」：**用户不需要会 git，说一句触发语，由我来做。**
 - 冲突原则：**界面取本地，功能取上游**；上游新增的可见改动，按玻璃皮肤重做。
   - 上游的 `.font(.system(size: …, design: .monospaced))` 换成本地的 `.num(...)`（标识符、路径除外）。
   - 上游若又改了 `MenuBarStyle.swift`：该文件已拆成 `MenuBarQuota.swift`（数据）+ `MenuBarIdle.swift`（绘制），把逻辑移植过去，不要恢复旧样式。
   - 上游的顶栏入口（如「额度曲线」按钮）在本地是底部标签栏，对应词条删掉；词表四份要一起改。
   - 多语言词表冲突按「取并集，再删本地已废弃的词条」处理，最后跑 `test_localization`。
 - 提交、推送、改写历史、动 `main`、推到任何远程：**都要先问**。不要提交别的工具留下的未跟踪文件：`.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md`。
+
+### 操作手册（用户不用会 git，说触发语，我来做）
+
+用户说下面这些话，就等于对**对应那一项**的明确批准；没说的就不做，也不要借机多做别的（尤其不要推送到 `origin`、不要动 `main`）。
+
+| 用户说 | 我做什么 |
+|---|---|
+| 「提交」 | 只在本地 `glass-redesign` 上提交：先 `git status`，**只加这次我改的文件**（不加 `.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md` 这类别的工具留下的文件），提交信息用中文、写清楚改了什么和为什么，末尾带 Claude 的 `Co-Authored-By` 行。 |
+| 「备份」或「提交并推送备份」 | 先「提交」（如果有未提交的改动），再 `git push private glass-redesign`；推送前确认私有仓库可见性（`gh api repos/ZhangJiShun/tokei-glass --jq .visibility` 必须是 `private`），推送后用 `git ls-remote private` 核对远端 HEAD 和本地一致。 |
+| 「同步上游」 | 见下面的同步步骤。合并提交算在这句话里；**推送备份另说**。 |
+| 「装」「安装」 | 运行 `scripts/dev-install.sh`（会退出并替换正在运行的 Tokei，旧版本先备份）。 |
+| 「回退」 | 运行 `scripts/dev-install.sh --rollback`。 |
+
+**我主动做的**：一批改动做完、`python3 -m unittest discover -s tests` 全绿之后，在汇报里问一句「要提交并备份吗？」；
+用户没回应就不提交、不推送。每攒一批（一个功能或一次修复）建议备份一次，**别攒到一天结束**。
+
+**同步上游的步骤**（用户说「同步上游」）：
+1. `git status` 确认工作区没有我没提交的改动；有就先问是否提交，不要带着未提交的改动去合并。
+2. `git fetch upstream`，`git log HEAD..upstream/main --oneline` 看上游多了什么，汇报给用户（几个提交、改了哪些文件）。
+3. `git switch glass-redesign && git merge upstream/main`；有冲突按上面的冲突原则逐个解决。
+4. 跑全部测试和 `swift build -c release`，再用离屏截图（`--shot`，必要时用 `--usage` 喂过期/空态数据）看一眼受影响的页面。
+5. 提交合并，在上面的「同步记录」表追加一行（日期、上游版本和提交、本地提交、做了什么），再提交一次。
+6. 汇报：合并了什么、哪些冲突怎么解的、哪些**未验证**；问「要备份吗？」。
+
+**什么在 git 里、什么不在（换电脑或硬盘坏了怎么办）**
+
+| 东西 | 在哪里 | 怎么保住 |
+|---|---|---|
+| 代码、测试、`AGENTS.md`、脚本 | `glass-redesign` 分支 | 推到 `private`（见上） |
+| 别的工具留下的 `.workbuddy/`、`redesign/` | 仅本机，未入库 | 不重要，不备份 |
+| 效果图 HTML（`~/Downloads/tokei-redesign-*.html`，源码在会话临时目录，会丢） | 仅本机 | 需要长期保留的定稿，复制到 `docs/design/` 并提交（先问用户） |
+| 已安装 App 的旧版本 | `~/.tokei-dev-backups/` | 只在本机；需要时 `scripts/dev-install.sh --rollback` |
+| 本地签名证书「Tokei Local Dev」 | 登录钥匙串 | **只在本机**；丢了就按 §6 重建（重建后第一次安装要重存 Provider 密钥一次）。想保住可在钥匙串访问里右键证书「导出」成 `.p12` 并设密码，**由用户自己保管，不要放进仓库** |
+| 用户的用量数据与设置 | `~/.tokei/`、App 偏好设置 | 不属于仓库，不备份 |
+
+**从备份恢复**（新电脑或重装系统后）：
+```bash
+gh auth login                       # 用 ZhangJiShun 账号登录
+git clone https://github.com/ZhangJiShun/tokei-glass.git Tokei && cd Tokei
+git remote add upstream https://github.com/cclank/tokei.git
+git switch glass-redesign           # 默认分支就是它
+scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证书，否则用 ad-hoc 签名
+```
 
 ### 同步记录（每次同步后追加一行）
 
