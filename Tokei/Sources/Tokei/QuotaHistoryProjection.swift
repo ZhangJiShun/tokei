@@ -3,6 +3,7 @@ import Foundation
 enum QuotaHistoryTool: String, CaseIterable, Identifiable {
     case claude = "Claude Code"
     case codex = "Codex"
+    case grok = "Grok"
 
     var id: String { rawValue }
 
@@ -13,6 +14,9 @@ enum QuotaHistoryTool: String, CaseIterable, Identifiable {
             return ["5 小时", "周 · 全部", "周 · Fable"] // l10n-ignore
         case .codex:
             return ["周"] // l10n-ignore
+        case .grok:
+            // Grok 的额度周期有周也有月，且没有逐模型的 token 增量，所以窗口只叫「额度」、也没有活动标记。
+            return ["额度"] // l10n-ignore
         }
     }
 }
@@ -231,7 +235,11 @@ struct QuotaHistoryProjection {
         for point: QuotaHistoryPoint,
         tool: QuotaHistoryTool
     ) -> [QuotaModelActivity] {
-        tool == .claude ? point.claudeActivity : point.codexActivity
+        switch tool {
+        case .claude: return point.claudeActivity
+        case .codex: return point.codexActivity
+        case .grok: return []
+        }
     }
 
     private static func activity(
@@ -258,6 +266,8 @@ struct QuotaHistoryProjection {
             return point.claudeFableWeekRemaining
         case (.codex, "周"): // l10n-ignore
             return point.codexWeekRemaining
+        case (.grok, "额度"): // l10n-ignore
+            return point.grokRemaining
         default:
             return nil
         }

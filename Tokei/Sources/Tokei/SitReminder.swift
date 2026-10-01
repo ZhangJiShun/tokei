@@ -123,14 +123,13 @@ struct ReminderHUDView: View {
         HStack(spacing: 11) {
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(LinearGradient(colors: [Theme.claude, Theme.claude.opacity(0.7)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(Theme.brand)
                 Image(systemName: "timer").font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.white)
             }
             .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.tPrimary)
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.tPrimary)
                 Text(message).font(.system(size: 11)).foregroundStyle(Theme.tSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -138,11 +137,10 @@ struct ReminderHUDView: View {
         }
         .padding(12)
         .frame(width: 320, height: 80, alignment: .leading)
+        // 久坐提醒也是一块系统毛玻璃，外观跟随系统。
         .background(VisualEffect())
-        .background(Theme.bg)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(Theme.claude.opacity(0.3), lineWidth: 0.75))
-        .environment(\.colorScheme, .dark)
+            .strokeBorder(Theme.cardEdge, lineWidth: 0.5))
     }
 }

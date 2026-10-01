@@ -76,7 +76,7 @@ struct WrappedView: View {
             statChips(data)
             if let peaks = data.peak_days, !peaks.isEmpty { peakDaysSection(peaks) }
             if !data.achievements.isEmpty { achievementsSection(data) }
-            Divider().opacity(0.15)
+            Rectangle().fill(Theme.separator).frame(height: 0.5)
             rhythmSection(data)
         }
         .overlay(alignment: .top) {
@@ -115,7 +115,7 @@ struct WrappedView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: "sparkles").font(.system(size: Theme.fontSize(11), weight: .bold))
-                    .foregroundStyle(Theme.claude)
+                    .foregroundStyle(Theme.tSecondary)
                 Text(L("回顾")).font(.system(size: Theme.fontSize(11), weight: .bold)).tracking(1.5)
                     .foregroundStyle(Theme.tSecondary)
                 Spacer()
@@ -124,66 +124,72 @@ struct WrappedView: View {
             HStack(spacing: 4) {
                 if !d.first_day.isEmpty {
                     Text(period == .all ? L("自 %@", d.first_day) : d.first_day)
-                        .font(.system(size: Theme.fontSize(9), design: .monospaced)).foregroundStyle(Theme.tTertiary)
+                        .font(.num(Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                 }
                 if d.active_days > 0 {
                     Text(L("· %@ 天活跃", d.active_days))
-                        .font(.system(size: Theme.fontSize(9), design: .monospaced)).foregroundStyle(Theme.tTertiary)
+                        .font(.num(Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(Fmt.human(d.total_tokens))
-                    .font(.system(size: Theme.fontSize(32), weight: .heavy, design: .rounded))
-                    .foregroundStyle(LinearGradient(colors: [Theme.claude, Theme.gemini],
-                                                    startPoint: .leading, endPoint: .trailing))
+                    .font(.num(Theme.fontSize(38), .semibold))
+                    .tracking(-1)
+                    .foregroundStyle(Theme.tPrimary)
                     .contentTransition(.numericText())
                 Text("tokens").font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
             }
             if d.total_cost > 0 {
                 Text("💡 " + funFactText(d))
                     .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Theme.tSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(Theme.outerPad)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(LinearGradient(colors: [Theme.claude.opacity(0.16), Theme.gemini.opacity(0.06)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Theme.claude.opacity(0.12), lineWidth: 0.75))
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .fill(Theme.cardFill)
+                .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge],
+                                                 startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
         )
     }
 
     // MARK: - Stat chips
     func statChips(_ d: WrappedData) -> some View {
         let avg = d.active_days > 0 ? d.total_cost / Double(d.active_days) : 0
-        return HStack(spacing: 7) {
-            chip(L("总成本"), nativeMoney(d.total_cost, d.cost_cny), Theme.claude)
-            chip(L("连续"), L("%@ 天", d.streak_cur), Theme.hermes, icon: "flame.fill")
-            chip(L("日均"), nativeMoney(avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1))), Theme.gemini)
-            chip(L("峰值日"), shortDate(d.busiest.date), Color.red.opacity(0.85))
-            chip(L("本命模型"), L10n.data(d.top_model.name), Theme.codex)
+        // 3 + 2 的网格：第二行的「本命模型」占两格（名字长），每格等宽等高，文字不再被挤成省略号。
+        return Grid(horizontalSpacing: 7, verticalSpacing: 7) {
+            GridRow {
+                chip(L("总成本"), nativeMoney(d.total_cost, d.cost_cny), Theme.claude)
+                chip(L("连续"), L("%@ 天", d.streak_cur), Theme.hermes, icon: "flame.fill")
+                chip(L("日均"), nativeMoney(avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1))), Theme.gemini)
+            }
+            GridRow {
+                chip(L("峰值日"), shortDate(d.busiest.date), Theme.warnRed)
+                chip(L("本命模型"), L10n.data(d.top_model.name), Theme.codex)
+                    .gridCellColumns(2)
+            }
         }
     }
 
     func chip(_ label: String, _ value: String, _ tint: Color, icon: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(tint.opacity(0.9))
+            Text(label).font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tSecondary)
             HStack(spacing: 3) {
                 if let icon {
                     Image(systemName: icon).font(.system(size: Theme.fontSize(10), weight: .bold)).foregroundStyle(tint)
                 }
-                Text(value).font(.system(size: Theme.fontSize(12.5), weight: .bold, design: .rounded))
-                    .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
+                Text(value).font(.num(Theme.fontSize(12.5), .semibold))
+                    .foregroundStyle(Theme.tPrimary).lineLimit(1).minimumScaleFactor(0.7)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .padding(.vertical, 7).padding(.horizontal, 9)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(tint.opacity(0.10))
+                .fill(Theme.controlFill)
         )
     }
 
@@ -236,19 +242,19 @@ struct WrappedView: View {
                 ForEach(Array(peaks.prefix(3).enumerated()), id: \.element.date) { i, p in
                     HStack(spacing: 8) {
                         Text("\(i + 1)")
-                            .font(.system(size: Theme.fontSize(10), weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
+                            .font(.num(Theme.fontSize(10), .semibold))
+                            .foregroundStyle(i == 0 ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.tPrimary))
                             .frame(width: 18, height: 18)
                             .background(
-                                Circle().fill(i == 0 ? AnyShapeStyle(Theme.claude.gradient)
-                                                     : AnyShapeStyle(Color.white.opacity(0.14)))
+                                Circle().fill(i == 0 ? AnyShapeStyle(Theme.accent)
+                                                     : AnyShapeStyle(Theme.controlFillStrong))
                             )
                         Text(peakDate(p.date))
                             .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
                             .foregroundStyle(Theme.tPrimary)
                             .lineLimit(1)
                         Text(Fmt.human(p.tokens))
-                            .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                            .font(.num(Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tSecondary)
                         Spacer(minLength: 6)
                         if let projs = p.projects, !projs.isEmpty {
@@ -284,7 +290,7 @@ struct WrappedView: View {
                 Spacer()
                 if peak >= 0 {
                     Text(L("高峰 %@", String(format: "%02d:00", peak)))
-                        .font(.system(size: Theme.fontSize(9.5), design: .monospaced)).foregroundStyle(Theme.tTertiary)
+                        .font(.num(Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
                 }
             }
             HStack(alignment: .bottom, spacing: 2) {
@@ -292,8 +298,8 @@ struct WrappedView: View {
                     let v = h < d.hours.count ? d.hours[h] : 0
                     let ratio = CGFloat(v) / CGFloat(maxH)
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(h == peak ? AnyShapeStyle(Theme.claude.gradient)
-                                        : AnyShapeStyle(Theme.claude.opacity(0.32)))
+                        .fill(h == peak ? AnyShapeStyle(Theme.accent)
+                                        : AnyShapeStyle(Theme.accent.opacity(0.38)))
                         .frame(maxWidth: .infinity)
                         .frame(height: max(2, 48 * ratio))
                 }
@@ -301,7 +307,7 @@ struct WrappedView: View {
             .frame(height: 48, alignment: .bottom)
             HStack(spacing: 0) {
                 ForEach([0, 6, 12, 18, 23], id: \.self) { h in
-                    Text("\(h)").font(.system(size: Theme.fontSize(8), design: .monospaced))
+                    Text("\(h)").font(.num(Theme.fontSize(8)))
                         .foregroundStyle(Theme.tTertiary)
                     if h != 23 { Spacer() }
                 }
@@ -321,20 +327,19 @@ struct WrappedView: View {
                 } label: {
                     Text(p.label)
                         .font(.system(size: Theme.fontSize(9), weight: p == period ? .bold : .medium))
-                        .foregroundStyle(p == period ? .white : Theme.tTertiary)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .foregroundStyle(Theme.tPrimary)
+                        .padding(.horizontal, 9).padding(.vertical, 3.5)
                         .background(
-                            p == period
-                                ? AnyShapeStyle(Theme.claude.gradient)
-                                : AnyShapeStyle(Color.clear)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(p == period ? Theme.segmentThumb : Color.clear)
+                                .shadow(color: .black.opacity(p == period ? 0.12 : 0), radius: 1, y: 0.5)
                         )
-                        .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(2)
-        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.controlFill))
     }
 
     // MARK: - helpers

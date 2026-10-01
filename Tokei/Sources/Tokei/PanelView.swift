@@ -35,6 +35,27 @@ struct PanelView: View {
     @State private var miniMaxModelsOpen = false
     @State private var openClawModelsOpen = false
     @State private var expandedModels: Set<String> = []
+    /// 离屏截图检查用（Tokei --shot out.png --expand claude,codex --tab menuBar）；平时为空 / 默认。
+    static var initialExpandedTools: Set<String> = []
+    static var initialSettingsGroup: SettingsGroup = .general
+    @State private var settingsGroup: SettingsGroup = PanelView.initialSettingsGroup
+    /// 总览列表里展开了详情的工具。
+    @State private var expandedTools: Set<String> = PanelView.initialExpandedTools
+    /// 总览表盘当前看哪个工具（记住上次的选择；失效时退回第一个有额度的工具）。
+    @AppStorage("overviewDialTool") private var dialToolID = ""
+    /// 面板背景的缓动光斑；关掉后静止。系统开了「减少动态效果」时也不动。
+    @AppStorage("panelBackdropMotion") private var backdropMotion = true
+    /// 鼠标移出面板后自动收起（默认开）。固定住的面板不收。
+    @AppStorage("panelAutoCollapse") private var panelAutoCollapse = true
+    /// 菜单栏动态显示：用哪个 AI 工具，菜单栏就换成它的图标环 + 剩余用量。
+    @AppStorage(DynamicMenuBarSettings.enabledKey) private var menuBarDynamic = true
+    @AppStorage(DynamicMenuBarSettings.holdKey) private var menuBarDynamicHold = 180.0
+    @AppStorage(DynamicMenuBarSettings.windowKey) private var menuBarDynamicWindow = DynamicWindowChoice.tightest.rawValue
+    @AppStorage(ActivityTool.claude.defaultsKey) private var dynamicClaude = true
+    @AppStorage(ActivityTool.codex.defaultsKey) private var dynamicCodex = true
+    @AppStorage(ActivityTool.kimicode.defaultsKey) private var dynamicKimi = true
+    @AppStorage(ActivityTool.grok.defaultsKey) private var dynamicGrok = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 新建的面板从哪一页开始。打开前量尺寸时按面板当前停留的页面临时设置（issue #105），
     /// 离屏截图检查各页面也用它（Tokei --shot out.png --mode settings）；平时恒为卡片页。
     static var initialMode: PanelMode = .cards
@@ -52,7 +73,21 @@ struct PanelView: View {
         let active: Bool
         let tint: Color
         var presentation: ToolCardPresentation = .standard
-        let content: AnyView
+        private let makeContent: () -> AnyView
+        /// 详情内容惰性构建：列表里折叠着的工具不会去算它那一整块视图。
+        var content: AnyView { makeContent() }
+
+        init(id: String, name: String, visible: Bool, active: Bool, tint: Color,
+             presentation: ToolCardPresentation = .standard,
+             content: @autoclosure @escaping () -> AnyView) {
+            self.id = id
+            self.name = name
+            self.visible = visible
+            self.active = active
+            self.tint = tint
+            self.presentation = presentation
+            self.makeContent = content
+        }
     }
     @AppStorage("showClaude") private var showClaude = true
     @AppStorage("showCodex") private var showCodex = true
@@ -103,6 +138,8 @@ struct PanelView: View {
     @AppStorage(MenuBarQuotaSource.kimi5h.defaultsKey) private var menuBarQuotaKimi5h = false
     @AppStorage(MenuBarQuotaSource.kimiSubscription.defaultsKey) private var menuBarQuotaKimiSubscription = false
     @AppStorage(MenuBarQuotaSource.grok.defaultsKey) private var menuBarQuotaGrok = false
+    @State private var refreshSpin = false
+    @State private var refreshClickedAt = Date.distantPast
     @State private var copyFeedback = false
     @State private var copiedToolID: String?
 
@@ -122,32 +159,13 @@ struct PanelView: View {
         )
     }
 
-    private var visibleCount: Int {
-        [showClaude, showCodex, showGemini, showCursor, showZed, showSub2API, showZai,
-         showGrok, showGrokBot, showQoder, showQoderWork, showQoderCli, showHermes,
-         showZcode, showMimoCode,
-         showOpenClaw, showPi, showWorkBuddy, showWorkBuddyAI, showDeepSeekHarness,
-         showCodeBuddy,
-         showOpenCode, showQwenCode,
-         showQwenWork, showKimiCode, showMuseCode, showCmdCode, showPrimeAgent, showDevin,
-         showMiniMax].filter { $0 }.count
-    }
     private var hasMultipleDevices: Bool { store.syncEnabled && !store.peers.isEmpty }
-    private var useWide: Bool { visibleCount > 2 }
-    private var panelWidth: CGFloat { useWide ? 640 : Theme.panelWidth }
-    private var settingsPanelWidth: CGFloat { 640 }
-    private var settingsColumnWidth: CGFloat {
-        (settingsPanelWidth - Theme.outerPad * 2 - 11) / 2
-    }
+    /// 设置页内容区宽度（面板宽度减去左右内边距）。
+    private var settingsColumnWidth: CGFloat { Theme.panelWidth - Theme.outerPad * 2 }
     private var settingsMenuPickerWidth: CGFloat { settingsColumnWidth - 40 }
 
     private var maxPanelHeight: CGFloat {
         layout.contentSize.height
-    }
-
-    private var projectPanelHeight: CGFloat {
-        let visibleRows = min(trailProjects?.count ?? 5, 7)
-        return min(maxPanelHeight, min(720, max(360, 150 + CGFloat(visibleRows) * 84)))
     }
 
     private var debugSummary: String {
@@ -159,42 +177,43 @@ struct PanelView: View {
         return [exit, json, errors].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// 每一页要多宽。首页随卡片数在窄版（322）与宽版之间变，其余页面有自己的下限。
-    private func pageWidth(for mode: PanelMode) -> CGFloat {
-        switch mode {
-        case .settings, .quotaHistory: return settingsPanelWidth
-        case .cards: return panelWidth
-        case .dashboard, .projects: return max(panelWidth, 420)
-        }
-    }
+    /// 每一页要多宽：所有页面同宽。换页不再改变宽度，也就不会触发弹窗重新摆放（issue #105）。
+    private func pageWidth(for mode: PanelMode) -> CGFloat { Theme.panelWidth }
 
     var body: some View {
         let w = pageWidth(for: mode)
         Group {
             if scrollable {
-                if mode == .projects {
-                    projectPanelContent
-                        .frame(width: w, height: projectPanelHeight)
-                        .background(Theme.bg)
-                        .background(VisualEffect())
-                        .environment(\.colorScheme, .dark)
-                        .id(appLanguage)
-                } else {
-                    // 换语言时整棵内容树重建：各页面是独立视图，输入不变时不会自己重算文案。
-                    ScrollView(.vertical, showsIndicators: false) { panelContent.id(appLanguage) }
-                        .frame(width: w)
-                        .frame(maxHeight: maxPanelHeight)
-                        .background(Theme.bg)
-                        .background(VisualEffect())
-                        .environment(\.colorScheme, .dark)
+                // 标题栏与底部标签栏固定，只有中间的内容区滚动。
+                VStack(spacing: 0) {
+                    headerBar
+                    // 每一页是自己的滚动视图（`.id(mode)`）：切页时新页淡入、旧页淡出，滚动位置回到顶部。
+                    // 动的只是内容；窗口是固定画布，大小和位置不会跟着动（见 Motion.swift）。
+                    ZStack(alignment: .top) {
+                        pageScroll
+                            .id(mode)
+                            .transition(Motion.pageTransition)
+                    }
+                    tabBar
                 }
+                // 换语言时整棵内容树重建：各页面是独立视图，输入不变时不会自己重算文案。
+                .id(appLanguage)
+                .frame(width: w)
+                .frame(maxHeight: maxPanelHeight)
             } else {
-                panelContent
-                    .id(appLanguage)
-                    .frame(width: w, alignment: .top)
-                    .background(Theme.bg)
-                    .background(VisualEffect())
-                    .environment(\.colorScheme, .dark)
+                // 量尺寸用的自然高度分支：不套滚动视图，也不钉到 layout 的尺寸上。
+                VStack(spacing: 0) {
+                    headerBar
+                    pageContent
+                        .padding(.horizontal, Theme.outerPad)
+                        .padding(.vertical, 4)
+                    tabBar
+                }
+                .id(appLanguage)
+                // 数据 / 项目 / 额度页的内容是异步加载的，量尺寸那一刻往往还是空的或很短；
+                // 不给下限的话，面板会按那个短高度打开，之后一直卡在很矮的画布上。
+                .frame(minHeight: mode == .cards || mode == .settings ? nil : 720, alignment: .top)
+                .frame(width: w, alignment: .top)
             }
         }
         .frame(
@@ -202,49 +221,98 @@ struct PanelView: View {
             height: scrollable ? layout.contentSize.height : nil,
             alignment: .top
         )
-        .background {
-            if scrollable { Theme.bg }
-        }
+        .background { PanelBackdrop(tint: backdropTint, animated: backdropAnimated) }
+        .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
         .onChange(of: mode) { next in
             layout.pageDidChange(next.rawValue, width: pageWidth(for: next))
         }
     }
 
-    private var projectPanelContent: some View {
-        VStack(alignment: .leading, spacing: 13) {
+    /// 背景渐变的颜色：跟着表盘当前的工具走；它的第一个额度告急时变橙 / 红。
+    private var backdropTint: Color {
+        guard let u = store.usage, let tool = dialTools(for: u, cards: toolCards(for: u)).first(where: { $0.id == dialToolID })
+                ?? dialTools(for: u, cards: toolCards(for: u)).first
+        else { return Theme.accent }
+        return Theme.quotaTint(remaining: tool.windows.first?.remaining ?? 100, base: tool.tint)
+    }
+
+    private var backdropAnimated: Bool {
+        backdropMotion && !reduceMotion && store.popoverVisible
+    }
+
+    /// 标题栏 + 首页多一条时间范围切换，固定在面板顶部。
+    private var headerBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
             header
+            if mode == .cards, store.usage != nil {
+                HStack(spacing: 8) {
+                    SegmentedTabs(sel: $sel)
+                    if hasMultipleDevices { deviceScopePicker }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.outerPad)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+
+    /// 底部标签栏：总览 · 额度 · 数据 · 项目 · 设置，固定在面板底部。
+    private var tabBar: some View {
+        PanelTabBar(
+            tabs: [
+                .init(id: PanelMode.cards.rawValue, icon: "square.grid.2x2", label: L("总览")),
+                .init(id: PanelMode.quotaHistory.rawValue, icon: "chart.xyaxis.line", label: L("额度")),
+                .init(id: PanelMode.dashboard.rawValue, icon: "chart.bar", label: L("数据")),
+                .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
+                .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
+            ],
+            selected: mode.rawValue
+        ) { id in
+            guard let next = PanelMode(rawValue: id), next != mode else { return }
+            withAnimation(Motion.page) { mode = next }
+        }
+    }
+
+    @ViewBuilder
+    private var pageScroll: some View {
+        if mode == .projects {
             ScrollView(.vertical, showsIndicators: true) {
                 ProjectTrailView(cached: $trailProjects)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(.horizontal, Theme.outerPad)
+                    .padding(.vertical, 4)
             }
-            footer
+        } else {
+            ScrollView(.vertical, showsIndicators: false) {
+                pageContent
+                    .padding(.horizontal, Theme.outerPad)
+                    .padding(.vertical, 4)
+            }
         }
-        .padding(Theme.outerPad)
     }
 
-    private var panelContent: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            header
+    private var pageContent: some View {
+        VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
             if mode == .quotaHistory {
                 QuotaHistoryView(history: store.quotaHistory, onLoad: store.loadQuotaDetail)
             } else if mode == .dashboard {
+                if hasMultipleDevices {
+                    HStack { Spacer(); deviceScopePicker }
+                }
                 DashboardView(store: store)
             } else if mode == .projects {
                 ProjectTrailView(cached: $trailProjects)
             } else if mode == .settings {
                 settingsContent
             } else if let u = store.usage {
-                let cards = toolCards(for: u)
-                SegmentedTabs(sel: $sel)
-                toolCardsLayout(cards.filter { $0.visible && $0.active })
-                inactiveToolsLine(cards)
+                overviewContent(u)
             } else {
                 HStack(spacing: 8) {
                     Spacer()
                     if let error = store.loadError {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Theme.claude)
+                            .foregroundStyle(Color.orange)
                         Text(error)
                             .font(.system(size: Theme.fontSize(12), weight: .medium))
                             .foregroundStyle(Theme.tSecondary)
@@ -255,9 +323,7 @@ struct PanelView: View {
                 }
                 .frame(height: 90)
             }
-            footer
         }
-        .padding(Theme.outerPad)
     }
 
     // MARK: - 品牌头部
@@ -275,27 +341,34 @@ struct PanelView: View {
     }
 
     var header: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 8) {
             Button {
-                if mode != .cards { withAnimation(.easeInOut(duration: 0.35)) { mode = .cards } }
+                if mode != .cards { withAnimation(Motion.page) { mode = .cards } }
             } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: "timer")
-                        .font(.system(size: Theme.fontSize(16), weight: .bold))
-                        .foregroundStyle(Theme.brand)
-                        .overlay(alignment: .topTrailing) {
-                            if let e = Self.festiveEmoji() {
-                                Text(e).font(.system(size: Theme.fontSize(11))).offset(x: 7, y: -7)
-                            }
+                    // 品牌 Logo：香槟金。
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Theme.brand)
+                        Image(systemName: "timer")
+                            .font(.system(size: Theme.fontSize(14), weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 28, height: 28)
+                    .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                    .overlay(alignment: .topTrailing) {
+                        if let e = Self.festiveEmoji() {
+                            Text(e).font(.system(size: Theme.fontSize(11))).offset(x: 6, y: -6)
                         }
+                    }
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Tokei")
-                            .font(.system(size: Theme.fontSize(15), weight: .bold, design: .rounded))
-                            .tracking(0.5)
+                            .font(.system(size: Theme.fontSize(14), weight: .semibold))
+                            .foregroundStyle(Theme.tPrimary)
                             .lineLimit(1)
                         Text(L("知度 · AI 用量"))
-                            .font(.system(size: Theme.fontSize(9)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .font(.system(size: Theme.fontSize(10)))
+                            .foregroundStyle(Theme.tSecondary)
                             .lineLimit(1)
                     }
                     .fixedSize(horizontal: true, vertical: false)
@@ -311,74 +384,54 @@ struct PanelView: View {
                     .foregroundStyle(.orange)
                     .help(L("多设备同步已连续失败 %@ 次：%@\n%@", store.syncFailStreak, store.syncStatus, store.syncDetail))
             }
-            Spacer()
-            if hasMultipleDevices {
-                deviceScopePicker
+            Spacer(minLength: 0)
+            HStack(spacing: 2) {
+                ToolbarIconButton(icon: store.panelPinned ? "pin.fill" : "pin", active: store.panelPinned) {
+                    store.panelPinned.toggle()
+                }
+                .tip(store.panelPinned ? L("取消固定") : L("固定面板：不自动收起"))
+                KeepAwakeMenu(ka: store.keepAwake)
+                ToolbarIconButton(icon: copyFeedback ? "checkmark" : "photo.on.rectangle",
+                                  active: copyFeedback) {
+                    copyUsageImage()
+                }
+                .tip(copyFeedback ? L("已复制") : L("复制"))
+                refreshButton
+                ToolbarIconButton(icon: "power", active: false) { NSApp.terminate(nil) }
+                    .tip(L("退出"))
             }
-            Text(store.lastUpdated)
-                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
-                .foregroundStyle(Theme.tTertiary)
-            Button {
-                withAnimation(.easeInOut(duration: 0.35)) { mode = mode == .projects ? .cards : .projects }
-            } label: {
-                Image(systemName: "folder")
-                    .font(.system(size: Theme.fontSize(11), weight: .medium))
-                    .foregroundStyle(mode == .projects ? Theme.claude : Theme.tTertiary)
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .tip(L("项目足迹"))
-            Button {
-                mode = mode == .quotaHistory ? .cards : .quotaHistory
-            } label: {
-                Image(systemName: "chart.xyaxis.line")
-                    .font(.system(size: Theme.fontSize(11), weight: .medium))
-                    .foregroundStyle(mode == .quotaHistory ? Theme.claude : Theme.tTertiary)
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .tip(L("额度曲线"))
-            Button {
-                withAnimation(.easeInOut(duration: 0.35)) { mode = mode == .dashboard ? .cards : .dashboard }
-            } label: {
-                Image(systemName: "chart.bar")
-                    .font(.system(size: Theme.fontSize(11), weight: .medium))
-                    .foregroundStyle(mode == .dashboard ? Theme.claude : Theme.tTertiary)
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .tip(L("数据面板"))
-            Button {
-                withAnimation(.easeInOut(duration: 0.35)) { mode = mode == .settings ? .cards : .settings }
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: Theme.fontSize(11), weight: .medium))
-                    .foregroundStyle(mode == .settings ? Theme.claude : Theme.tTertiary)
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .tip(L("设置"))
         }
     }
 
-    var deviceScopePicker: some View {
-        Picker("", selection: $store.showAllDevices) {
-            Text(L("本机")).tag(false)
-            Text(L("全部")).tag(true)
+    /// 刷新按钮。**只在你点它的时候转**，自动刷新（面板开着时每 10 秒一次）不转——
+    /// 数据是不是新的看按钮的提示（「刷新 · 更新 12:26:16」）。点击后至少转满 0.8 秒，
+    /// 刷新还没结束就继续转，结束了就停。
+    private var refreshButton: some View {
+        ToolbarIconButton(icon: "arrow.clockwise", active: false, spinning: refreshSpin) {
+            refreshClickedAt = Date()
+            refreshSpin = true
+            store.refresh()
+            // 兜底：刷新异常卡住时，最多转 15 秒（期间又点了一次就以新的一次为准）。
+            let clicked = refreshClickedAt
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                if refreshClickedAt == clicked { refreshSpin = false }
+            }
         }
-        .pickerStyle(.segmented)
-        .frame(width: 92)
-        .controlSize(.mini)
-        .onChange(of: store.showAllDevices) { _ in store.applyDisplayMode() }
-        .tip(L("数据范围"))
+        .onChange(of: store.isRefreshing) { refreshing in
+            guard !refreshing, refreshSpin else { return }
+            let remaining = max(0, 0.8 - Date().timeIntervalSince(refreshClickedAt))
+            DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { refreshSpin = false }
+        }
+        // 380 宽的标题栏放不下时间戳，收进刷新按钮的提示里。
+        .tip(L("刷新") + " · " + store.lastUpdated)
+    }
+
+    var deviceScopePicker: some View {
+        ChoiceSegmented(options: [(id: false, label: L("本机")), (id: true, label: L("全部"))],
+                        selection: $store.showAllDevices)
+            .frame(width: 104)
+            .onChange(of: store.showAllDevices) { _ in store.applyDisplayMode() }
+            .tip(L("数据范围"))
     }
 
     private func toolCards(for u: Usage) -> [ToolCardItem] {
@@ -563,37 +616,121 @@ struct PanelView: View {
         ]
     }
 
-    @ViewBuilder
-    private func toolCardsLayout(_ cards: [ToolCardItem]) -> some View {
-        let compactCards = cards.filter { $0.presentation == .compactStatus }
-        let standardCards = cards.filter { $0.presentation == .standard }
-        if useWide {
-            VStack(spacing: 13) {
-                if !compactCards.isEmpty {
-                    EqualHeightGrid(columns: compactCards.count == 1 ? 1 : 2) {
-                        ForEach(compactCards) { item in
-                            Card(tint: item.tint) { item.content }
-                                .id(cardContentIdentity(for: item))
-                        }
-                    }
-                }
-                if !standardCards.isEmpty {
-                    EqualHeightGrid() {
-                        ForEach(standardCards) { item in
-                            Card(tint: item.tint) { item.content }
-                                .id(cardContentIdentity(for: item))
-                        }
-                    }
-                }
-            }
-        } else {
-            VStack(spacing: 13) {
-                ForEach(compactCards + standardCards) { item in
-                    Card(tint: item.tint) { item.content }
-                        .id(cardContentIdentity(for: item))
-                }
-            }
+    // MARK: - 总览（表盘 + 头卡 + 工具列表）
+
+    /// 表盘可切换的工具：显示着、且有可读的额度窗口。
+    private func dialTools(for u: Usage, cards: [ToolCardItem]) -> [QuotaDialTool] {
+        cards.compactMap { card in
+            guard card.visible, let q = QuotaDialBuilder.windows(forToolID: card.id, usage: u) else { return nil }
+            return QuotaDialTool(id: card.id, name: card.id == "claude" ? "Claude Code" : card.name,
+                                 shortName: card.name, tint: card.tint,
+                                 windows: q.windows, plan: q.plan, updated: q.updated)
         }
+    }
+
+    /// 总览页不再是一摞卡片：表盘（额度）→ 头卡（合计）→ 工具列表（点开看原来的详情）。
+    @ViewBuilder
+    private func overviewContent(_ u: Usage) -> some View {
+        let cards = toolCards(for: u)
+        let tools = dialTools(for: u, cards: cards)
+        let lines = UsageSummaryBuilder.toolLines(usage: u, range: sel, visibility: toolVisibility)
+            .filter { $0.id != "codex_reserve" }   // Reserve 的用量并在 Codex 详情里，不单算一行
+        let lineByID = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let shown = cards.filter { $0.visible && $0.active }
+        let windowsByID = Set(tools.map(\.id))
+        let accountLevel: Set<String> = ["cursor", "zai", "qwenwork"]
+
+        let rows: [ToolListItem] = shown.map { card in
+            let line = lineByID[card.id]
+            var note: String?
+            if line == nil {
+                if accountLevel.contains(card.id) { note = L("账号级") }
+                else if let w = tools.first(where: { $0.id == card.id })?.windows.first {
+                    note = "\(w.title) \(Int(w.remaining.rounded()))%"
+                }
+            }
+            let cost = line.flatMap { l -> String? in
+                ((l.cost ?? 0) > 0 || (l.cost_cny ?? 0) > 0) ? nativeMoney(l.cost ?? 0, l.cost_cny) : nil
+            }
+            return ToolListItem(
+                id: card.id, name: card.name, tint: card.tint, sessions: line?.sessions ?? 0,
+                tokens: line.flatMap { ($0.tokens ?? 0) > 0 ? $0.tokens : nil },
+                cost: cost, note: note,
+                detail: AnyView(card.content.id(cardContentIdentity(for: card))))
+        }
+        let standard = rows.enumerated().filter { shown[$0.offset].presentation == .standard }.map(\.element)
+            .sorted { ($0.tokens ?? -1) > ($1.tokens ?? -1) }
+        let compact = rows.enumerated().filter { shown[$0.offset].presentation == .compactStatus }.map { pair -> ToolListItem in
+            var item = pair.element
+            item.note = windowsByID.contains(item.id) ? L("仅额度") : L("暂无活动")
+            return item
+        }
+
+        VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
+            if !tools.isEmpty {
+                QuotaDialSection(tools: tools,
+                                 selectedID: Binding(get: { tools.contains { $0.id == dialToolID } ? dialToolID : (tools.first?.id ?? "") },
+                                                     set: { dialToolID = $0 }))
+                    .staggerIn(0)
+            }
+            OverviewSectionTitle(title: L("%@用量", sel.label), trailing: L("点击工具展开详情"))
+                .staggerIn(1)
+            overviewHero(lines: lines, cards: cards)
+                .staggerIn(1)
+            if !standard.isEmpty {
+                OverviewSectionTitle(title: L("工具"), trailing: L("按用量排序"))
+                    .staggerIn(2)
+                ToolListSection(items: standard, expanded: $expandedTools)
+                    .staggerIn(2)
+            }
+            if !compact.isEmpty {
+                OverviewSectionTitle(title: L("仅额度 / 暂无活动"))
+                    .staggerIn(3)
+                ToolListSection(items: compact, expanded: $expandedTools)
+                    .staggerIn(3)
+            }
+            inactiveToolsLine(cards)
+                .staggerIn(4)
+            VStack(spacing: 3) {
+                disclaimer
+                if !tools.isEmpty {
+                    Text(L("表盘：外圈刻度 = 窗口已过去的时间 · 环 = 剩余额度 · 竖线 = 匀速消耗时应有的位置"))
+                        .font(.system(size: Theme.fontSize(10)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 2)
+            .staggerIn(5)
+        }
+    }
+
+    /// 全部工具合计：总量、成本、按工具的占比条（前 4 名 + 其他）。账号级用量不并入。
+    private func overviewHero(lines: [UsageSummaryBuilder.Line], cards: [ToolCardItem]) -> some View {
+        let t = UsageSummaryBuilder.totals(for: lines)
+        let tint = Dictionary(cards.map { ($0.id, $0.tint) }, uniquingKeysWith: { a, _ in a })
+        let name = Dictionary(cards.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let ranked = lines.filter { ($0.tokens ?? 0) > 0 }.sorted { ($0.tokens ?? 0) > ($1.tokens ?? 0) }
+        var segments = ranked.prefix(4).map {
+            OverviewHero.Segment(id: $0.id, name: name[$0.id] ?? $0.name,
+                                 tint: tint[$0.id] ?? Theme.tTertiary, value: Double($0.tokens ?? 0))
+        }
+        let rest = ranked.dropFirst(4).reduce(0.0) { $0 + Double($1.tokens ?? 0) }
+        if rest > 0 {
+            segments.append(.init(id: "other", name: L("其他"), tint: Theme.tTertiary, value: rest))
+        }
+        var title = L("%@ · 总用量", sel.label)
+        if store.showAllDevices && hasMultipleDevices {
+            title += L(" · %@ 台设备已合并", store.peers.count + 1)
+        }
+        return OverviewHero(
+            title: title,
+            summary: L("%@ 个工具 · %@ 个会话", t.tools, t.sessions),
+            total: Fmt.human(t.tokens),
+            cost: (t.cost > 0 || t.cost_cny > 0) ? nativeMoney(t.cost, t.cost_cny) : nil,
+            segments: segments)
     }
 
     private func cardContentIdentity(for item: ToolCardItem) -> String {
@@ -613,10 +750,9 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 11) {
             cardHead("Claude Code", tint: Theme.claude, sessions: r.sessions, toolID: "claude")
             if r.sessions > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.claude)
-                metricGrid([
-                    .init("dollarsign.circle", L("≈成本"), String(format: "$%.2f", r.cost)),
-                ], hit: r.hit, extra: [
+                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.claude,
+                             cost: String(format: "$%.2f", r.cost))
+                metricGrid([], hit: r.hit, extra: [
                     .init("arrow.down", L("输入"), Fmt.human(r.in)),
                     .init("arrow.up", L("输出"), Fmt.human(r.out)),
                     .init("bolt.fill", L("缓存读"), Fmt.human(r.cr)),
@@ -697,8 +833,8 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 11) {
             cardHead("Codex", tint: Theme.codex, sessions: r.sessions, toolID: "codex")
             if r.sessions > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.cached + r.out), caption: L("%@ 总量", sel.label), tint: Theme.codex)
-                metricGrid([.init("dollarsign.circle", L("≈成本"), String(format: "$%.2f", r.cost))],
+                CostHeadline(value: Fmt.human(r.in + r.cached + r.out), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: String(format: "$%.2f", r.cost))
+                metricGrid([],
                     hit: r.hit, extra: {
                     var items: [Metric] = [
                         .init("arrow.down", L("输入"), Fmt.human(r.in)),
@@ -759,7 +895,7 @@ struct PanelView: View {
                     Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                     Spacer()
                     Text(plan)
-                        .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
+                        .font(.num(Theme.fontSize(10), .semibold))
                         .foregroundStyle(Theme.tSecondary)
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Capsule().fill(Theme.codex.opacity(0.16)))
@@ -827,7 +963,7 @@ struct PanelView: View {
                     Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                     Spacer()
                     Text(plan.replacingOccurrences(of: "LEVEL_", with: ""))
-                        .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
+                        .font(.num(Theme.fontSize(10), .semibold))
                         .foregroundStyle(Theme.tSecondary)
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Capsule().fill(Theme.kimicode.opacity(0.16)))
@@ -862,12 +998,12 @@ struct PanelView: View {
                     .font(.system(size: Theme.fontSize(11)))
                     .foregroundStyle(Theme.tSecondary)
                 Text(L("%@ 张", cards.count))
-                    .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
+                    .font(.num(Theme.fontSize(10), .semibold))
                     .foregroundStyle(Theme.tPrimary)
                 Spacer(minLength: 6)
                 if let nearest = expirations.first {
                     Text(L("最近 %@ · 北京时间", Fmt.beijingTime(nearest)))
-                        .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                        .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                 }
                 Image(systemName: codexResetCardsOpen ? "chevron.down" : "chevron.right")
@@ -887,13 +1023,13 @@ struct PanelView: View {
                         .foregroundStyle(Theme.tTertiary)
                     Spacer()
                     Text(L("北京时间 UTC+8"))
-                        .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                        .font(.num(Theme.fontSize(9)))
                         .foregroundStyle(Theme.tTertiary)
                 }
                 ForEach(Array(expirations.enumerated()), id: \.offset) { index, expiry in
                     HStack(spacing: 7) {
                         Text("\(index + 1)")
-                            .font(.system(size: Theme.fontSize(9), weight: .semibold, design: .monospaced))
+                            .font(.num(Theme.fontSize(9), .semibold))
                             .foregroundStyle(Theme.codex)
                             .frame(width: 16, height: 16)
                             .background(Circle().fill(Theme.codex.opacity(0.14)))
@@ -902,7 +1038,7 @@ struct PanelView: View {
                             .foregroundStyle(Theme.tSecondary)
                         Spacer()
                         Text(Fmt.beijingTime(expiry, full: true))
-                            .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                            .font(.num(Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tPrimary)
                     }
                 }
@@ -937,8 +1073,8 @@ struct PanelView: View {
             if r.hasUsage {
                 cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessions,
                          toolID: "gemini")
-                CostHeadline(value: Fmt.human(r.totalTokens), caption: L("%@ 总量", usageLabel), tint: Theme.gemini)
-                metricGrid([.init("dollarsign.circle", L("≈成本"), String(format: "$%.2f", r.cost))],
+                CostHeadline(value: Fmt.human(r.totalTokens), caption: L("%@ 总量", usageLabel), tint: Theme.gemini, cost: String(format: "$%.2f", r.cost))
+                metricGrid([],
                     hit: r.hit, extra: {
                     var items: [Metric] = [
                         .init("arrow.down", L("输入"), Fmt.human(r.in)),
@@ -997,9 +1133,9 @@ struct PanelView: View {
             cardHead(title, tint: tint, sessions: r.sessions, toolID: toolID)
             if hasUsage {
                 CostHeadline(value: Fmt.human(r.totalTokens),
-                             caption: L("%@ 总量", sel.label), tint: tint)
-                metricGrid([.init("dollarsign.circle", L("≈成本"),
-                                  String(format: "$%.2f", r.cost))],
+                             caption: L("%@ 总量", sel.label), tint: tint,
+                             cost: String(format: "$%.2f", r.cost))
+                metricGrid([],
                            hit: r.hit, extra: tokenUsageMetrics(r), tint: tint)
                 if !r.models.isEmpty {
                     tokenModelDisclosure(r.models, open: modelsOpen, tint: tint)
@@ -1103,7 +1239,7 @@ struct PanelView: View {
                 }
                 if let account = quota.account, !account.isEmpty {
                     Text(account)
-                        .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                        .font(.num(Theme.fontSize(9)))
                         .foregroundStyle(Theme.tTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1129,7 +1265,7 @@ struct PanelView: View {
                         .foregroundStyle(Theme.tSecondary)
                     Spacer(minLength: 6)
                     Text(window.detail.map { L10n.data($0) } ?? L("额度比例未知"))
-                        .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                        .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                         .multilineTextAlignment(.trailing)
                 }
@@ -1148,11 +1284,11 @@ struct PanelView: View {
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(providerQuotaDetailValue(detail))
-                                .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
+                                .font(.num(Theme.fontSize(10), .semibold))
                                 .foregroundStyle(Theme.tPrimary)
                             if let secondary = detail.secondary, !secondary.isEmpty {
                                 Text(L10n.data(secondary))
-                                    .font(.system(size: Theme.fontSize(8.5), design: .monospaced))
+                                    .font(.num(Theme.fontSize(8.5)))
                                     .foregroundStyle(Theme.tTertiary)
                                     .multilineTextAlignment(.trailing)
                             }
@@ -1176,7 +1312,7 @@ struct PanelView: View {
                 Image(systemName: "clock")
                     .font(.system(size: Theme.fontSize(8.5)))
                 Text(L("额度更新于 %@", Fmt.reset(updated)))
-                    .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                    .font(.num(Theme.fontSize(9)))
                 Spacer(minLength: 4)
             }
             .foregroundStyle(Theme.tTertiary)
@@ -1185,7 +1321,7 @@ struct PanelView: View {
 
     func providerQuotaPill(_ text: String, tint: Color) -> some View {
         Text(text)
-            .font(.system(size: Theme.fontSize(9.5), weight: .semibold, design: .monospaced))
+            .font(.num(Theme.fontSize(9.5), .semibold))
             .foregroundStyle(Theme.tSecondary)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
@@ -1373,7 +1509,7 @@ struct PanelView: View {
                         Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                         Spacer()
                         Text(plan)
-                            .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
+                            .font(.num(Theme.fontSize(10), .semibold))
                             .foregroundStyle(Theme.tSecondary)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(Capsule().fill(Theme.grok.opacity(0.16)))
@@ -1426,7 +1562,7 @@ struct PanelView: View {
             Image(systemName: "clock")
                 .font(.system(size: Theme.fontSize(9)))
             Text(L("额度来源 %@ · %@", sourceLabel, updated))
-                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                .font(.num(Theme.fontSize(9.5)))
             Spacer()
         }
         .foregroundStyle(Theme.tTertiary)
@@ -1478,7 +1614,7 @@ struct PanelView: View {
                     .minimumScaleFactor(0.78)
                 Spacer(minLength: 6)
                 Text(L("占用 %@%%", String(format: "%.0f", usedPct)))
-                    .font(.system(size: Theme.fontSize(12), weight: .semibold, design: .monospaced))
+                    .font(.num(Theme.fontSize(12), .semibold))
                     .foregroundStyle(Theme.tPrimary)
             }
             MiniBar(value: max(0, min(100, 100 - usedPct)), tint: tint.opacity(0.75))
@@ -1571,7 +1707,7 @@ struct PanelView: View {
                 Spacer(minLength: 6)
                 if let remaining = segment.remaining {
                     Text(L("剩余 %@ %@", Fmt.credits(remaining), Self.qwenWorkUnitLabel(segment.unit)))
-                        .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .monospaced))
+                        .font(.num(Theme.fontSize(11), .semibold))
                         .foregroundStyle(Theme.tPrimary)
                 }
             }
@@ -1579,7 +1715,7 @@ struct PanelView: View {
             if let total = segment.total, total > 0 {
                 let used = segment.used.map(Fmt.credits) ?? "?"
                 Text(L("已用 %@ / 总量 %@", used, Fmt.credits(total)))
-                    .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                    .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
             }
 
@@ -1587,7 +1723,7 @@ struct PanelView: View {
                 HStack(spacing: 6) {
                     MiniBar(value: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
                     Text(String(format: "%.0f%%", remainingPct))
-                        .font(.system(size: Theme.fontSize(9.5), weight: .semibold, design: .monospaced))
+                        .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(remainingPct <= 15 ? Color.red : Theme.tSecondary)
                 }
             }
@@ -1613,7 +1749,7 @@ struct PanelView: View {
                 Spacer(minLength: 6)
                 if let remaining = shared.remaining {
                     Text(L("剩余 %@ %@", Fmt.credits(remaining), Self.qwenWorkUnitLabel(shared.unit)))
-                        .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .monospaced))
+                        .font(.num(Theme.fontSize(11), .semibold))
                         .foregroundStyle(Theme.tPrimary)
                 }
             }
@@ -1623,14 +1759,14 @@ struct PanelView: View {
             if let total = shared.total, total > 0 {
                 let used = shared.used.map(Fmt.credits) ?? "?"
                 Text(L("已用 %@ / 总量 %@", used, Fmt.credits(total)))
-                    .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                    .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
             }
             if let remainingPct {
                 HStack(spacing: 6) {
                     MiniBar(value: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
                     Text(String(format: "%.0f%%", remainingPct))
-                        .font(.system(size: Theme.fontSize(9.5), weight: .semibold, design: .monospaced))
+                        .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(remainingPct <= 15 ? Color.red : Theme.tSecondary)
                 }
             }
@@ -1645,7 +1781,7 @@ struct PanelView: View {
             Image(systemName: "calendar")
                 .font(.system(size: Theme.fontSize(8.5)))
             Text("\(label) · \(Fmt.reset(epoch))")
-                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                .font(.num(Theme.fontSize(9.5)))
             Spacer()
         }
         .foregroundStyle(Theme.tTertiary)
@@ -1663,7 +1799,7 @@ struct PanelView: View {
             Image(systemName: quota.stale ? "exclamationmark.triangle.fill" : "clock")
                 .font(.system(size: Theme.fontSize(9)))
             Text("\(quota.stale ? L("缓存可能已过期") : sourceLabel) · \(updated)")
-                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                .font(.num(Theme.fontSize(9.5)))
             Spacer()
         }
         .foregroundStyle(quota.stale ? Color.orange.opacity(0.88) : Theme.tTertiary)
@@ -1818,8 +1954,8 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 11) {
             cardHead("Hermes", tint: Theme.hermes, sessions: r.sessions, toolID: "hermes")
             if r.sessions > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason), caption: L("%@ 总量", sel.label), tint: Theme.hermes)
-                metricGrid([.init("dollarsign.circle", L("≈成本"), String(format: "$%.2f", r.cost))],
+                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason), caption: L("%@ 总量", sel.label), tint: Theme.hermes, cost: String(format: "$%.2f", r.cost))
+                metricGrid([],
                     hit: r.hit, extra: {
                     var items: [Metric] = [
                         .init("arrow.down", L("输入"), Fmt.human(r.in)),
@@ -1844,8 +1980,8 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 11) {
             cardHead("OpenClaw", tint: Theme.openclaw, sessions: r.sessions, toolID: "openclaw")
             if r.in + r.out + r.cr + r.cw + r.reason > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.openclaw)
-                metricGrid([.init("dollarsign.circle", L("≈成本"), String(format: "$%.2f", r.cost))],
+                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.openclaw, cost: String(format: "$%.2f", r.cost))
+                metricGrid([],
                     hit: r.hit, extra: {
                     var items: [Metric] = [
                         .init("arrow.down", L("输入"), Fmt.human(r.in)),
@@ -1903,11 +2039,12 @@ struct PanelView: View {
             cardHead(title, tint: tint, sessions: r.sessions, toolID: toolID)
             if r.sessions > 0 {
                 let total = r.in + r.out + r.cr + r.cw + (reasonIncludedInOutput ? 0 : r.reason)
-                CostHeadline(value: Fmt.human(total), caption: L("%@ 总量", sel.label), tint: tint)
+                CostHeadline(value: Fmt.human(total), caption: L("%@ 总量", sel.label), tint: tint,
+                             cost: showsCost ? nativeMoney(r.cost, r.cost_cny) : nil)
                 let creditMetrics: [Metric] = showsCredits && r.credits > 0
                     ? [.init("circle.hexagongrid.fill", "Credits", Fmt.credits(r.credits))]
                     : []
-                metricGrid(showsCost ? [.init("dollarsign.circle", L("≈成本"), nativeMoney(r.cost, r.cost_cny))] : [],
+                metricGrid([],
                     hit: r.hit, extra: creditMetrics + tokenUsageMetrics(r, inclusiveIO: inclusiveIO), tint: tint)
                 if !r.models.isEmpty {
                     tokenModelDisclosure(r.models, open: modelsOpen, tint: tint,
@@ -1999,10 +2136,10 @@ struct PanelView: View {
                     .font(.system(size: Theme.fontSize(11), weight: .semibold))
                 Spacer(minLength: 4)
             }
-            .foregroundStyle(statusTint.opacity(0.95))
+            .foregroundStyle(statusTint)
 
             Text(detail)
-                .font(.system(size: Theme.fontSize(9.5)))
+                .font(.system(size: Theme.fontSize(10.5)))
                 .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -2010,19 +2147,15 @@ struct PanelView: View {
                 Image(systemName: "clock")
                     .font(.system(size: Theme.fontSize(8.5)))
                 Text("\(source) · \(updatedLabel)")
-                    .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                    .font(.num(Theme.fontSize(10)))
                 Spacer(minLength: 4)
             }
             .foregroundStyle(Theme.tTertiary)
         }
-        .padding(9)
+        .padding(10)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(statusTint.opacity(0.07))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(statusTint.opacity(0.16), lineWidth: 0.5)
-                )
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(statusTint.opacity(0.13))
         )
     }
 
@@ -2031,10 +2164,10 @@ struct PanelView: View {
             Text("model").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
             Spacer()
             Text(model)
-                .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
+                .font(.num(Theme.fontSize(10), .semibold))
                 .foregroundStyle(Theme.tSecondary)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Capsule().fill(tint.opacity(0.16)))
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.controlFill))
         }
     }
 
@@ -2069,77 +2202,54 @@ struct PanelView: View {
     }
 
     func cardHead(_ title: String, tint: Color, sessions: Int = 0, toolID: String? = nil) -> some View {
-        HStack(spacing: 7) {
-            Circle().fill(tint.gradient).frame(width: 8, height: 8)
-                .shadow(color: tint.opacity(0.6), radius: 3)
-            Text(title).font(.system(size: Theme.fontSize(14), weight: .bold))
-            if sessions > 0 {
-                Text("\(sessions)")
-                    .font(.system(size: Theme.fontSize(10), weight: .bold, design: .rounded))
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 5).padding(.vertical, 1.5)
-                    .background(Capsule().fill(tint.opacity(0.12)))
-            }
-            Spacer()
-            if let toolID {
-                cardCopyButton(toolID: toolID, tint: tint)
-            }
-        }
+        CardHeadRow(title: title, tint: tint, sessions: sessions,
+                    copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint)) })
+    }
+
+    /// 工具名前的圆点：工具色只出现在这里、进度条和命中环上。
+    func toolDot(_ tint: Color) -> some View {
+        Circle().fill(tint).frame(width: 8, height: 8)
+            .background(Circle().fill(tint.opacity(0.22)).frame(width: 13, height: 13))
+            .frame(width: 13, height: 13)
     }
 
     // 无命中环的卡头(Grok 无缓存命中数据)。
     func cardHeadPlain(_ title: String, tint: Color, toolID: String? = nil) -> some View {
-        HStack(spacing: 7) {
-            Circle().fill(tint.gradient).frame(width: 8, height: 8)
-                .shadow(color: tint.opacity(0.6), radius: 3)
-            Text(title).font(.system(size: Theme.fontSize(14), weight: .bold))
-            Spacer()
-            if let toolID {
-                cardCopyButton(toolID: toolID, tint: tint)
-            }
-        }
+        CardHeadRow(title: title, tint: tint, sessions: 0,
+                    copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint)) })
     }
 
     @ViewBuilder
     private func cardCopyButton(toolID: String, tint: Color) -> some View {
         let done = copiedToolID == toolID
-        Button {
+        ToolbarIconButton(icon: done ? "checkmark" : "photo.on.rectangle", active: false,
+                          size: 22, iconSize: 10.5, color: done ? tint : nil) {
             copySingleToolImage(id: toolID)
-        } label: {
-            Image(systemName: done ? "checkmark" : "photo.on.rectangle")
-                .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                .foregroundStyle(done ? tint : Theme.tTertiary)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(Color.primary.opacity(done ? 0.10 : 0.06)))
-                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
         .tip(done ? L("已复制图片") : L("复制此工具用量图"))
     }
 
     @ViewBuilder
     func metricGrid(_ top: [Metric], hit: Double = 0, extra: [Metric] = [], tint: Color) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10),
-                            GridItem(.flexible(), spacing: 10)],
-                  alignment: .leading, spacing: 9) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .leading), count: 3),
+                  alignment: .leading, spacing: 10) {
             ForEach(top.indices, id: \.self) { i in
                 MetricCell(icon: top[i].icon, label: top[i].label,
                            value: top[i].value, tint: tint)
             }
-            if hit > 0 {
-                RingMetricCell(value: hit, label: "Cache Hit", tint: tint)
-            }
-            let offset = top.count + (hit > 0 ? 1 : 0)
             ForEach(extra.indices, id: \.self) { i in
                 MetricCell(icon: extra[i].icon, label: extra[i].label,
                            value: extra[i].value, tint: tint)
-                    .id(offset + i)
+                    .id(top.count + i)
+            }
+            if hit > 0 {
+                RingMetricCell(value: hit, label: "Cache Hit", tint: tint)
             }
         }
     }
 
     var thinDivider: some View {
-        Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
+        Rectangle().fill(Theme.separator).frame(height: 0.5)
     }
 
     func sessionRow(_ name: String, _ total: Int) -> some View {
@@ -2149,14 +2259,14 @@ struct PanelView: View {
             Text(L("本会话 %@", name)).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
             Spacer()
             Text(Fmt.human(total))
-                .font(.system(size: Theme.fontSize(10), weight: .medium, design: .monospaced))
+                .font(.num(Theme.fontSize(10), .medium))
                 .foregroundStyle(Theme.tSecondary)
         }
     }
 
     var disclaimer: some View {
         Text(mode == .settings ? "Made by lank" : L("成本按 API 价估算,非订阅实付"))
-            .font(.system(size: Theme.fontSize(9)))
+            .font(.system(size: Theme.fontSize(10)))
             .foregroundStyle(Theme.tTertiary)
     }
 
@@ -2219,23 +2329,23 @@ struct PanelView: View {
                                 Spacer(minLength: 6)
                                 HStack(spacing: 6) {
                                     Text(Fmt.human(total))
-                                        .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                                        .font(.num(Theme.fontSize(9.5)))
                                         .foregroundStyle(Theme.tTertiary)
                                     if hit > 0 {
                                         Text(String(format: "%.0f%%", hit))
-                                            .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                                            .font(.num(Theme.fontSize(9.5)))
                                             .foregroundStyle(Theme.tTertiary)
                                             .padding(.horizontal, 4).padding(.vertical, 1)
                                             .background(Capsule().fill(Color.primary.opacity(0.06)))
                                     }
                                     if m.cost > 0 || (m.cost_cny ?? 0) > 0 {
                                         Text(nativeMoney(m.cost, m.cost_cny))
-                                            .font(.system(size: Theme.fontSize(11.5), weight: .semibold, design: .monospaced))
+                                            .font(.num(Theme.fontSize(11.5), .semibold))
                                             .foregroundStyle(Theme.tPrimary)
                                     }
                                     if m.credits > 0 {
                                         Text("\(Fmt.credits(m.credits)) C")
-                                            .font(.system(size: Theme.fontSize(11.5), weight: .semibold, design: .monospaced))
+                                            .font(.num(Theme.fontSize(11.5), .semibold))
                                             .foregroundStyle(Theme.tPrimary)
                                     }
                                 }
@@ -2314,18 +2424,18 @@ struct PanelView: View {
                                 HStack(spacing: 6) {
                                     if m.total > 0 {
                                         Text(Fmt.human(m.total))
-                                            .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                                            .font(.num(Theme.fontSize(9.5)))
                                             .foregroundStyle(Theme.tTertiary)
                                     }
                                     if m.hit > 0 {
                                         Text(String(format: "%.0f%%", m.hit))
-                                            .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                                            .font(.num(Theme.fontSize(9.5)))
                                             .foregroundStyle(Theme.tTertiary)
                                             .padding(.horizontal, 4).padding(.vertical, 1)
                                             .background(Capsule().fill(Color.primary.opacity(0.06)))
                                     }
                                     Text(String(format: "$%.2f", m.cost))
-                                        .font(.system(size: Theme.fontSize(11.5), weight: .semibold, design: .monospaced))
+                                        .font(.num(Theme.fontSize(11.5), .semibold))
                                         .foregroundStyle(Theme.tPrimary)
                                 }
                                 .fixedSize(horizontal: true, vertical: false)
@@ -2350,7 +2460,7 @@ struct PanelView: View {
     func modelDetailRow(tokIn: Int, tokOut: Int, tokCR: Int, tokCW: Int, tokReason: Int = 0,
                          pin: Double, pout: Double, pcr: Double = 0, hit: Double = 0, tint: Color,
                          componentsAreSubtotals: Bool = false) -> some View {
-        let tagFont = Font.system(size: 9, weight: .medium, design: .monospaced)
+        let tagFont = Font.num(9, .medium)
         let labelFont = Font.system(size: 8.5)
         let bg = tint.opacity(0.08)
         let border = tint.opacity(0.18)
@@ -2466,28 +2576,33 @@ struct PanelView: View {
     /// 真没有。压暗加上下方的过期提示，足以说明「这是最后一次读到的值」。
     func quotaRow(title: String, pct: Double, detail: String? = nil, reset: Int?,
                   tint: Color, stale: Bool = false) -> some View {
+        // ≤15% 红（原有规则）；15–30% 橙（新增预警）。颜色和数字同时变化，不只靠颜色。
         let low = pct <= 15 && !stale
-        return VStack(spacing: 4) {
-            HStack {
-                Text(title).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary)
+        let warn = pct <= 30 && !low && !stale
+        let barTint = stale ? tint.opacity(0.4) : Theme.quotaTint(remaining: pct, base: tint)
+        let valueStyle: AnyShapeStyle = low ? AnyShapeStyle(Color.red)
+            : warn ? AnyShapeStyle(Color.orange)
+            : AnyShapeStyle(stale ? Theme.tTertiary : Theme.tPrimary)
+        return VStack(spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title).font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tPrimary)
                 if let d = detail {
                     Text(d)
-                        .font(.system(size: Theme.fontSize(10), design: .monospaced))
+                        .font(.num(Theme.fontSize(10.5)))
                         .foregroundStyle(Theme.tTertiary)
                 }
                 Spacer()
                 Text(SubscriptionQuotaPresentation.remainingLabel(pct))
-                    .font(.system(size: Theme.fontSize(12), weight: .semibold, design: .monospaced))
-                    .foregroundStyle(low ? AnyShapeStyle(.red)
-                                         : AnyShapeStyle(stale ? Theme.tTertiary : Theme.tPrimary))
+                    .font(.num(Theme.fontSize(12), .semibold))
+                    .foregroundStyle(valueStyle)
                 // 无重置时间时不显示「· ?」，避免分产品行误导。
                 if reset != nil {
                     Text("· \(Fmt.reset(reset))")
-                        .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                        .font(.num(Theme.fontSize(10.5)))
                         .foregroundStyle(Theme.tTertiary)
                 }
             }
-            MiniBar(value: pct, tint: low ? .red : tint.opacity(stale ? 0.4 : 1))
+            MiniBar(value: pct, tint: barTint)
         }
         .opacity(stale ? 0.65 : 1)
         .help(stale ? L("上次读到的额度，尚未刷新")
@@ -2511,7 +2626,7 @@ struct PanelView: View {
             Image(systemName: stale ? "exclamationmark.triangle.fill" : "clock")
                 .font(.system(size: Theme.fontSize(9)))
             Text("\(label) · \(updated)")
-                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                .font(.num(Theme.fontSize(9.5)))
             Spacer()
         }
         .foregroundStyle(stale ? Color.orange.opacity(0.88) : Theme.tTertiary)
@@ -2524,27 +2639,11 @@ struct PanelView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: Theme.fontSize(9)))
             Text(L("额度数据已过期 · 更新于 %@", updated))
-                .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                .font(.num(Theme.fontSize(9.5)))
             Spacer()
         }
         .foregroundStyle(Color.orange.opacity(0.88))
         .help(L("等待 Codex 写入新的额度读数"))
-    }
-
-    var footer: some View {
-        HStack(spacing: 4) {
-            disclaimer
-            Spacer()
-            KeepAwakeMenu(ka: store.keepAwake)
-            IconButton(
-                icon: copyFeedback ? "checkmark" : "photo.on.rectangle",
-                label: copyFeedback ? L("已复制") : L("复制")
-            ) {
-                copyUsageImage()
-            }
-            IconButton(icon: "arrow.clockwise", label: L("刷新")) { store.refresh() }
-            IconButton(icon: "power", label: L("退出")) { NSApp.terminate(nil) }
-        }
     }
 
     /// Generate a multi-tool share card image for the current range.
@@ -2615,7 +2714,7 @@ struct PanelView: View {
                     }
                     Image(systemName: "arrow.up")
                         .font(.system(size: Theme.fontSize(10), weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.tPrimary)
                 }
             }
             .buttonStyle(.plain)
@@ -2631,7 +2730,7 @@ struct PanelView: View {
                     .frame(width: 26, height: 26)
                     .rotationEffect(.degrees(-90))
                 Text("\(Int(p * 100))")
-                    .font(.system(size: Theme.fontSize(7), weight: .bold, design: .monospaced))
+                    .font(.num(Theme.fontSize(7), .bold))
                     .foregroundStyle(Theme.tSecondary)
             }
         case .installing:
@@ -2689,38 +2788,56 @@ struct PanelView: View {
     @AppStorage("syncInterval") private var syncInterval = SyncManager.defaultSyncInterval
     @AppStorage("sitReminderOn") private var sitReminderOn = false
     @AppStorage("sitReminderInterval") private var sitReminderInterval = 90
-    @AppStorage(MenuBarStyle.defaultsKey) private var menuBarStyle = MenuBarStyle.system.rawValue
     @AppStorage(MenuBarDensity.defaultsKey) private var menuBarDensity = MenuBarDensity.full.rawValue
     @AppStorage(PanelFontSize.defaultsKey) private var panelFontSize = PanelFontSize.small.rawValue
     /// 空字符串表示没选过，见 AppLanguage.selected。
     @AppStorage(AppLanguage.defaultsKey) private var appLanguage = ""
 
+    /// 设置页顶部的三个分组标签。每个分组是一整页，几个设置区块上下排开；区块本身一行没改。
+    enum SettingsGroup: String, CaseIterable, Identifiable {
+        case general, data, sync
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .general: return L("通用")
+            case .data: return L("数据")
+            case .sync: return L("同步与提醒")
+            }
+        }
+    }
+
     var settingsContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             settingsHeader
+                .staggerIn(0)
 
-            HStack(alignment: .top, spacing: 11) {
-                VStack(alignment: .leading, spacing: 11) {
-                    settingsAgentsSection
-                    settingsProviderQuotaSection
-                    settingsDiagnosticsSection
-                    settingsPricingSection
-                }
-                .frame(width: settingsColumnWidth, alignment: .top)
+            ChoiceSegmented(options: SettingsGroup.allCases.map { (id: $0, label: $0.title) },
+                            selection: $settingsGroup)
+                .staggerIn(0)
 
-                VStack(alignment: .leading, spacing: 11) {
-                    settingsAppearanceSection
-                    settingsMenuBarSection
-                    settingsUpdateSection
-                    settingsPrivacySection
-                    settingsSystemSection
-                    settingsReminderSection
-                    settingsSyncSection
-                    if !store.syncEnabled { settingsRemoteHintSection }
+            VStack(alignment: .leading, spacing: 14) {
+                switch settingsGroup {
+                case .general:
+                    settingsAppearanceSection.staggerIn(1)
+                    settingsMenuBarSection.staggerIn(2)
+                    settingsSystemSection.staggerIn(3)
+                    settingsUpdateSection.staggerIn(4)
+                case .data:
+                    settingsAgentsSection.staggerIn(1)
+                    settingsProviderQuotaSection.staggerIn(2)
+                    settingsPrivacySection.staggerIn(3)
+                    settingsPricingSection.staggerIn(4)
+                    settingsDiagnosticsSection.staggerIn(5)
+                case .sync:
+                    settingsSyncSection.staggerIn(1)
+                    if !store.syncEnabled { settingsRemoteHintSection.staggerIn(2) }
+                    settingsReminderSection.staggerIn(3)
                 }
-                .frame(width: settingsColumnWidth, alignment: .top)
             }
 
+            disclaimer
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
         }
         .onAppear {
             loginItem.refresh()
@@ -2783,6 +2900,11 @@ struct PanelView: View {
         }
     }
 
+    /// 动态显示的各项拼成一个值，只挂一个 onChange。
+    private var dynamicSettingsDigest: String {
+        "\(menuBarDynamic)|\(menuBarDynamicHold)|\(menuBarDynamicWindow)|\(dynamicClaude)|\(dynamicCodex)|\(dynamicKimi)|\(dynamicGrok)"
+    }
+
     /// 6 个开关拼成一个值，菜单栏刷新只挂一个 onChange。
     private var menuBarQuotaDigest: String {
         MenuBarQuotaSource.allCases
@@ -2803,62 +2925,70 @@ struct PanelView: View {
 
     var settingsAppearanceSection: some View {
         settingsSection("textformat.size", L("界面")) {
-            settingsStackedValue(L("语言")) {
-                Picker(L("语言"), selection: Binding(
-                    get: { AppLanguage.selected.rawValue },
-                    set: { value in
-                        appLanguage = value
-                        NotificationCenter.default.post(name: L10n.languageDidChange, object: nil)
-                    }
-                )) {
-                    ForEach(AppLanguage.allCases) { language in
-                        Text(language.optionName).tag(language.rawValue)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .controlSize(.mini)
-                .frame(width: settingsMenuPickerWidth)
+            settingsControlRow(L("语言")) {
+                ChoiceMenu(
+                    options: AppLanguage.allCases.map { (id: $0.rawValue, label: $0.optionName) },
+                    selection: Binding(
+                        get: { AppLanguage.selected.rawValue },
+                        set: { value in
+                            appLanguage = value
+                            NotificationCenter.default.post(name: L10n.languageDidChange, object: nil)
+                        }))
             }
-            settingsStackedValue(L("字体大小")) {
-                Picker(L("字体大小"), selection: $panelFontSize) {
-                    ForEach(PanelFontSize.allCases) { size in
-                        Text(size.label).tag(size.rawValue)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.mini)
-                .frame(width: settingsMenuPickerWidth)
+            settingsToggleRow(L("背景动效"), isOn: $backdropMotion)
+            settingsToggleRow(L("鼠标移开后自动收起"), isOn: $panelAutoCollapse)
+            settingsControlRow(L("字体大小")) {
+                ChoiceSegmented(
+                    options: PanelFontSize.allCases.map { (id: $0.rawValue, label: $0.label) },
+                    selection: $panelFontSize)
+                    .frame(width: 104)
             }
         }
     }
 
     var settingsMenuBarSection: some View {
         settingsSection("menubar.rectangle", L("菜单栏")) {
-            settingsStackedValue(L("样式")) {
-                Picker(L("菜单栏样式"), selection: $menuBarStyle) {
-                    ForEach(MenuBarStyle.allCases) { style in
-                        Text(style.label).tag(style.rawValue)
+            settingsToggleRow(L("动态显示"), isOn: $menuBarDynamic)
+            Text(L("用某个 AI 工具时，菜单栏换成它的图标和剩余用量；停手一会儿后恢复成下面的显示。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if menuBarDynamic {
+                settingsControlRow(L("停手多久后恢复")) {
+                    ChoiceSegmented(
+                        options: DynamicMenuBarSettings.holdChoices.map { (id: $0, label: L("%@ 分钟", Int($0 / 60))) },
+                        selection: $menuBarDynamicHold)
+                        .frame(width: 210)
+                }
+                settingsControlRow(L("显示哪个窗口")) {
+                    ChoiceSegmented(
+                        options: [(id: DynamicWindowChoice.tightest.rawValue, label: L("最紧张的")),
+                                  (id: DynamicWindowChoice.fiveHour.rawValue, label: "5h"),
+                                  (id: DynamicWindowChoice.week.rawValue, label: L("周"))],
+                        selection: $menuBarDynamicWindow)
+                        .frame(width: 210)
+                }
+                settingsStackedValue(L("参与的工具")) {
+                    FlowRow(spacing: 6) {
+                        ToggleChip(label: "Claude", tint: Theme.claude, isOn: $dynamicClaude)
+                        ToggleChip(label: "Codex", tint: Theme.codex, isOn: $dynamicCodex)
+                        ToggleChip(label: "Kimi", tint: Theme.kimicode, isOn: $dynamicKimi)
+                        ToggleChip(label: "Grok", tint: Theme.grok, isOn: $dynamicGrok)
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.mini)
-                .font(.system(size: Theme.fontSize(9), weight: .medium))
-                .frame(width: settingsMenuPickerWidth)
             }
-
-            settingsStackedValue(L("信息")) {
-                Picker(L("菜单栏信息量"), selection: $menuBarDensity) {
-                    ForEach(MenuBarDensity.allCases) { density in
-                        Text(density.label).tag(density.rawValue)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.mini)
-                .frame(width: settingsMenuPickerWidth)
+            Text(L("空闲时显示"))
+                .font(.system(size: Theme.fontSize(12), weight: .semibold))
+                .foregroundStyle(Theme.tPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+                .overlay(alignment: .top) { settingsRowRule.offset(y: 2) }
+            settingsControlRow(L("信息")) {
+                ChoiceSegmented(
+                    options: MenuBarDensity.allCases.map { (id: $0.rawValue, label: $0.label) },
+                    selection: $menuBarDensity)
+                    .frame(width: 220)
             }
 
             settingsStackedValue(L("额度来源")) {
@@ -2876,23 +3006,22 @@ struct PanelView: View {
                 .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(L("只影响状态栏剩余额度，与「显示卡片」无关。每项都是一个具体窗口：5h 是滚动的 5 小时窗口，周是本周配额。双额度按上面的顺序取前两项，单额度只显示剩得最少的那项。「符号」「圆点」两种样式会用沙漏标 5h、横块标周；其余样式只有数字，鼠标放到状态栏上能看到窗口全名。勾了但你的账号没有这个窗口、或者读数已过期，状态栏会跳过它。"))
+            Text(L("只影响状态栏剩余额度，与「显示卡片」无关。每项都是一个具体窗口：5h 是滚动的 5 小时窗口，周是本周配额。双额度按上面的顺序取前两项，单额度只显示剩得最少的那项；同一个工具显示两个窗口时，环旁边会标出 5h / 周，鼠标放到状态栏上能看到窗口全名。勾了但你的账号没有这个窗口、或者读数已过期，状态栏会跳过它。"))
                 .font(.system(size: Theme.fontSize(8.5)))
                 .foregroundStyle(Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Spacer()
-                MenuBarStylePreview(
-                    style: MenuBarStyle(rawValue: menuBarStyle) ?? .system,
+                MenuBarIdlePreview(
                     density: MenuBarDensity(rawValue: menuBarDensity) ?? .full,
                     sources: Array(menuBarQuotaSelectedSources.prefix(2))
                 )
                 Spacer()
             }
         }
-        .onChange(of: menuBarStyle) { _ in
-            (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
+        .onChange(of: dynamicSettingsDigest) { _ in
+            (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
         }
         .onChange(of: menuBarDensity) { _ in
             (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
@@ -2941,7 +3070,7 @@ struct PanelView: View {
                         }
                     case .downloading(let progress):
                         Text(L("下载中 %@%%", Int(progress * 100)))
-                            .font(.system(size: Theme.fontSize(9), weight: .medium, design: .monospaced))
+                            .font(.num(Theme.fontSize(9), .medium))
                             .foregroundStyle(Theme.tSecondary)
                     case .installing:
                         HStack(spacing: 5) {
@@ -2963,10 +3092,7 @@ struct PanelView: View {
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.04)))
+            .padding(.vertical, 6)
         }
     }
 
@@ -3129,13 +3255,9 @@ struct PanelView: View {
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tTertiary)
                     .frame(width: 52, alignment: .leading)
-                Picker(L("z.ai 区域"), selection: $zaiRegion) {
-                    Text("Global").tag("global")
-                    Text("BigModel CN").tag("bigmodel-cn")
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.mini)
+                ChoiceSegmented(
+                    options: [(id: "global", label: "Global"), (id: "bigmodel-cn", label: "BigModel CN")],
+                    selection: $zaiRegion)
             }
             providerSettingsField(
                 label: "API Key",
@@ -3210,7 +3332,7 @@ struct PanelView: View {
                 }
             }
             .textFieldStyle(.plain)
-            .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+            .font(.num(Theme.fontSize(9.5)))
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(
@@ -3549,7 +3671,7 @@ struct PanelView: View {
                             .font(.system(size: Theme.fontSize(10)))
                             .foregroundStyle(Theme.tTertiary)
                             .frame(width: 22, height: 22)
-                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
                     }
                     .buttonStyle(.plain)
                     .tip(L("复制诊断"))
@@ -3565,7 +3687,7 @@ struct PanelView: View {
                             Image(systemName: debugExpanded ? "chevron.down" : "chevron.right")
                                 .font(.system(size: Theme.fontSize(8), weight: .semibold))
                             Text(debugSummary)
-                                .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                                .font(.num(Theme.fontSize(9)))
                                 .lineLimit(1)
                             Spacer()
                         }
@@ -3575,7 +3697,7 @@ struct PanelView: View {
 
                     if debugExpanded {
                         Text(debugOutput)
-                            .font(.system(size: Theme.fontSize(8.5), design: .monospaced))
+                            .font(.num(Theme.fontSize(8.5)))
                             .foregroundStyle(Theme.tSecondary)
                             .lineLimit(16)
                             .fixedSize(horizontal: false, vertical: true)
@@ -3595,16 +3717,12 @@ struct PanelView: View {
                 .onChange(of: sitReminderOn) { _ in store.sitReminder.updateRunning() }
 
             if sitReminderOn {
-                HStack {
-                    Text(L("间隔")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-                    Spacer()
-                    Picker("", selection: $sitReminderInterval) {
-                        Text("45m").tag(45); Text("60m").tag(60); Text("90m").tag(90)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 130)
-                    .controlSize(.mini)
-                    .onChange(of: sitReminderInterval) { _ in store.sitReminder.updateRunning() }
+                settingsControlRow(L("间隔")) {
+                    ChoiceSegmented(
+                        options: [45, 60, 90].map { (id: $0, label: "\($0)m") },
+                        selection: $sitReminderInterval)
+                        .frame(width: 150)
+                        .onChange(of: sitReminderInterval) { _ in store.sitReminder.updateRunning() }
                 }
 
                 settingsActionButton(icon: "bell.badge", title: L("测试提醒")) {
@@ -3641,7 +3759,7 @@ struct PanelView: View {
             if store.syncEnabled {
                 settingsValueRow(L("设备名")) {
                     TextField("hostname", text: $deviceName)
-                        .font(.system(size: Theme.fontSize(10), design: .monospaced))
+                        .font(.num(Theme.fontSize(10)))
                         .textFieldStyle(.plain)
                         .frame(width: 110)
                         .multilineTextAlignment(.trailing)
@@ -3663,13 +3781,13 @@ struct PanelView: View {
 
                 settingsValueRow(L("目录")) {
                     Text(syncDir.isEmpty ? L("未设置") : (syncDir as NSString).lastPathComponent)
-                        .font(.system(size: Theme.fontSize(10), design: .monospaced))
+                        .font(.num(Theme.fontSize(10)))
                         .foregroundStyle(syncDir.isEmpty ? Theme.tTertiary : Theme.tSecondary)
                         .lineLimit(1)
                     Button(L("选择")) { pickSyncDir() }
                         .font(.system(size: Theme.fontSize(10)))
                         .buttonStyle(.plain)
-                        .foregroundStyle(Theme.claude)
+                        .foregroundStyle(Theme.accent)
                         .disabled(store.syncing)
                 }
 
@@ -3689,7 +3807,7 @@ struct PanelView: View {
                         .foregroundStyle(Theme.tTertiary)
                         .fixedSize(horizontal: true, vertical: false)
                     Toggle("", isOn: $autoSync)
-                        .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                        .toggleStyle(PanelSwitchStyle(compact: true)).labelsHidden()
                         .disabled(store.syncing)
                         .onChange(of: autoSync) { on in
                             saveSync()
@@ -3697,14 +3815,10 @@ struct PanelView: View {
                             else { store.stopAutoSync() }
                         }
                     if autoSync {
-                        Picker("", selection: $syncInterval) {
-                            ForEach(SyncManager.supportedSyncIntervals, id: \.self) { minutes in
-                                Text("\(minutes)m").tag(minutes)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 104)
-                        .controlSize(.mini)
+                        ChoiceSegmented(
+                            options: SyncManager.supportedSyncIntervals.map { (id: $0, label: "\($0)m") },
+                            selection: $syncInterval)
+                        .frame(width: 130)
                         .disabled(store.syncing)
                         .onChange(of: syncInterval) { v in
                             saveSync()
@@ -3813,7 +3927,7 @@ struct PanelView: View {
                             .font(.system(size: Theme.fontSize(10), weight: .medium)).foregroundStyle(Theme.tPrimary)
                         Spacer()
                         Text(Fmt.reset(Int(p.lastSync.timeIntervalSince1970)))
-                            .font(.system(size: Theme.fontSize(9), design: .monospaced)).foregroundStyle(Theme.tTertiary)
+                            .font(.num(Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                     }
                 }
             }
@@ -3825,20 +3939,19 @@ struct PanelView: View {
 
     var settingsHeader: some View {
         HStack(spacing: 10) {
-            ZStack {
-                Circle().fill(Theme.claude.opacity(0.16))
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: Theme.fontSize(13), weight: .semibold))
-                    .foregroundStyle(Theme.claude)
-            }
-            .frame(width: 30, height: 30)
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: Theme.fontSize(14), weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(nsColor: .systemGray)))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(L("设置"))
-                        .font(.system(size: Theme.fontSize(15), weight: .bold, design: .rounded))
+                        .font(.system(size: Theme.fontSize(15), weight: .semibold))
                         .foregroundStyle(Theme.tPrimary)
                     Text("\(Updater.releaseTag) · \(Self.buildVersion)")
-                        .font(.system(size: Theme.fontSize(8), design: .monospaced))
+                        .font(.num(Theme.fontSize(8)))
                         .foregroundStyle(Theme.tTertiary.opacity(0.6))
                 }
                 Text(L("显示、同步和诊断"))
@@ -3852,7 +3965,7 @@ struct PanelView: View {
                 GitHubIcon(size: 13)
                     .foregroundStyle(Theme.tTertiary)
                     .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
             }
             .buttonStyle(.plain)
             .tip("GitHub")
@@ -3867,7 +3980,7 @@ struct PanelView: View {
                         .font(.system(size: Theme.fontSize(10), weight: .semibold))
                         .foregroundStyle(Theme.tTertiary)
                         .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
                 }
                 .buttonStyle(.plain)
                 .tip(L("检查更新"))
@@ -3883,13 +3996,13 @@ struct PanelView: View {
             }
             updatePill
             Button {
-                withAnimation(.easeInOut(duration: 0.25)) { mode = .cards }
+                withAnimation(Motion.page) { mode = .cards }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: Theme.fontSize(10), weight: .bold))
                     .foregroundStyle(Theme.tTertiary)
                     .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
             }
             .buttonStyle(.plain)
             .tip(L("关闭设置"))
@@ -3897,31 +4010,50 @@ struct PanelView: View {
         .padding(.bottom, 2)
     }
 
+    /// 设置分组图标底色：和系统设置一样，每组一个彩色圆角方块。
+    private func settingsTileColor(_ icon: String) -> Color {
+        switch icon {
+        case "square.grid.2x2", "arrow.triangle.2.circlepath", "lock.shield": return .blue
+        case "key.horizontal.fill", "figure.walk.circle": return .orange
+        case "stethoscope": return .red
+        case "dollarsign.circle": return .green
+        case "menubar.rectangle": return .indigo
+        case "antenna.radiowaves.left.and.right": return .teal
+        default: return Color(nsColor: .systemGray)
+        }
+    }
+
+    /// 一个设置区块：标题（彩色图标 + 名称）在卡片外面，卡片铺满宽度。
     func settingsSection<C: View>(_ icon: String, _ title: String, @ViewBuilder content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: Theme.fontSize(10), weight: .bold))
-                    .foregroundStyle(Theme.claude.opacity(0.95))
-                    .frame(width: 20, height: 20)
-                    .background(Circle().fill(Theme.claude.opacity(0.10)))
+                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(settingsTileColor(icon)))
                 Text(title)
-                    .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .font(.system(size: Theme.fontSize(13), weight: .semibold))
+                    .tracking(0.4)
+                    .foregroundStyle(Theme.tPrimary)
             }
+            .padding(.horizontal, 4)
+            // 行之间的发丝线画在每行上方（偏移半个间距）；第一行的那条落在内容框外面，被裁掉。
             VStack(spacing: 6) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassCard()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.black.opacity(0.16))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.7)
-                )
-        )
+    }
+
+    /// 行与行之间的发丝线。
+    private var settingsRowRule: some View {
+        Rectangle().fill(Theme.separator).frame(height: 0.5).offset(y: -3.25)
     }
 
     func settingsActionButton(
@@ -3939,47 +4071,56 @@ struct PanelView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .frame(width: width)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Theme.controlFill))
         }
         .buttonStyle(.plain)
     }
 
     func settingsToggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack {
-            Text(title).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tPrimary)
-            Spacer()
+        HStack(spacing: 10) {
+            Text(title).font(.system(size: Theme.fontSize(12))).foregroundStyle(Theme.tPrimary)
+            Spacer(minLength: 8)
             Toggle("", isOn: isOn)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
+                .toggleStyle(PanelSwitchStyle())
                 .labelsHidden()
         }
-        .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Color.primary.opacity(0.04)))
+        .overlay(alignment: .top) { settingsRowRule }
+    }
+
+    /// 标签在左、控件在右的一行（语言、字体大小、信息、间隔…）。
+    func settingsControlRow<C: View>(_ title: String, @ViewBuilder control: () -> C) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.system(size: Theme.fontSize(12))).foregroundStyle(Theme.tPrimary)
+            Spacer(minLength: 8)
+            control()
+        }
+        .padding(.vertical, 6)
+        .overlay(alignment: .top) { settingsRowRule }
     }
 
     func settingsValueRow<C: View>(_ title: String, @ViewBuilder value: () -> C) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
+            Text(title).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary)
             Spacer()
             value()
         }
-        .padding(.horizontal, 10)
         .padding(.vertical, 5)
+        .overlay(alignment: .top) { settingsRowRule }
     }
 
+    /// 标签在上、内容在下（控件很宽或很多时用：菜单栏样式、额度来源）。
     func settingsStackedValue<C: View>(_ title: String, @ViewBuilder value: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
             Text(title)
-                .font(.system(size: Theme.fontSize(10)))
-                .foregroundStyle(Theme.tTertiary)
+                .font(.system(size: Theme.fontSize(11)))
+                .foregroundStyle(Theme.tSecondary)
             value()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
+        .overlay(alignment: .top) { settingsRowRule }
     }
 
     static func validSyncDeviceID(_ value: String) -> String? {
@@ -4714,7 +4855,7 @@ struct PanelView: View {
     func copyBlock(_ text: String) -> some View {
         HStack(alignment: .top) {
             Text(text)
-                .font(.system(size: Theme.fontSize(8), design: .monospaced))
+                .font(.num(Theme.fontSize(8)))
                 .foregroundStyle(Theme.tSecondary)
                 .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -4747,8 +4888,7 @@ struct PanelView: View {
 
     func settingsRow(_ name: String, tint: Color, isOn: Binding<Bool>) -> some View {
         HStack(spacing: 6) {
-            Circle().fill(tint.gradient).frame(width: 6, height: 6)
-                .shadow(color: tint.opacity(0.4), radius: 2)
+            Circle().fill(tint).frame(width: 7, height: 7)
             Text(name)
                 .font(.system(size: Theme.fontSize(11), weight: .medium))
                 .foregroundStyle(Theme.tPrimary)
@@ -4758,8 +4898,7 @@ struct PanelView: View {
                 .layoutPriority(1)
             Spacer(minLength: 4)
             Toggle("", isOn: isOn)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
+                .toggleStyle(PanelSwitchStyle(compact: true))
                 .labelsHidden()
                 .fixedSize()
         }
@@ -4767,7 +4906,7 @@ struct PanelView: View {
         .frame(height: 34)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
+                .fill(Theme.controlFill)
         )
     }
 }
@@ -4789,6 +4928,41 @@ struct GitHubIcon: View {
         } else {
             Image(systemName: "link")
                 .font(.system(size: size * 0.7, weight: .bold))
+        }
+    }
+}
+
+/// 工具详情的卡头：名字 + 会话数 + 复制按钮。嵌在总览列表的行里时，行头已经有名字和会话数，
+/// 这里只留右侧的复制按钮。
+private struct CardHeadRow: View {
+    var title: String
+    var tint: Color
+    var sessions: Int
+    var copyButton: AnyView?
+    @Environment(\.toolDetailEmbedded) private var embedded
+
+    var body: some View {
+        if embedded && copyButton == nil {
+            EmptyView()
+        } else {
+            HStack(spacing: 7) {
+                if !embedded {
+                    Circle().fill(tint).frame(width: 8, height: 8)
+                        .background(Circle().fill(tint.opacity(0.22)).frame(width: 13, height: 13))
+                        .frame(width: 13, height: 13)
+                    Text(title).font(.system(size: Theme.fontSize(13), weight: .semibold))
+                        .foregroundStyle(Theme.tPrimary)
+                    if sessions > 0 {
+                        Text("\(sessions)")
+                            .font(.num(Theme.fontSize(10.5), .medium))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(Capsule().fill(tint.opacity(0.16)))
+                    }
+                }
+                Spacer()
+                copyButton
+            }
         }
     }
 }

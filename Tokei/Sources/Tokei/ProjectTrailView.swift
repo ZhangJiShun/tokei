@@ -86,24 +86,32 @@ struct ProjectTrailView: View {
                 .tip(L("刷新"))
             }
             if loading || cached == nil {
-                HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
-                    .frame(height: 120)
+                VStack(spacing: 8) {
+                    SkeletonBlock(height: 84); SkeletonBlock(height: 84); SkeletonBlock(height: 84); SkeletonBlock(height: 84)
+                }
+                .transition(.opacity)
             } else if filtered.isEmpty {
                 HStack { Spacer(); Text(L("无匹配项目")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
                     .frame(height: 80)
             } else {
                 let grouped = Dictionary(grouping: filtered, by: { group(for: $0) })
+                // 行依次浮现：次序按显示顺序数，前 6 行错开，后面的和第 6 行同时。
+                let order = Dictionary(Group.allCases.flatMap { grouped[$0] ?? [] }.enumerated().map { ($1.id, $0) },
+                                       uniquingKeysWith: { first, _ in first })
                 ForEach(Group.allCases, id: \.self) { g in
                     if let items = grouped[g], !items.isEmpty {
                         sectionHeader(groupLabel(g), dormant: g == .dormant)
+                            .staggerIn(order[items[0].id] ?? 0)
                         ForEach(items) { p in
                             projectRow(p)
+                                .staggerIn(order[p.id] ?? 0)
                         }
                     }
                 }
-                footer
+                footer.staggerIn(Motion.staggerLimit)
             }
         }
+        .animation(Motion.page, value: loading)
         .onAppear { if cached == nil { loadData() } }
     }
 
@@ -147,7 +155,7 @@ struct ProjectTrailView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "folder.fill")
                         .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.claude.opacity(0.8))
+                        .foregroundStyle(Theme.accent.opacity(0.9))
                     Text(p.name)
                         .font(.system(size: Theme.fontSize(12), weight: .semibold))
                         .foregroundStyle(Theme.tPrimary)
@@ -157,7 +165,7 @@ struct ProjectTrailView: View {
                     }
                 }
                 Text(abbreviatePath(p.path))
-                    .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                    .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -172,7 +180,7 @@ struct ProjectTrailView: View {
                         .font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
                     if !p.top_model.isEmpty {
                         Text(L10n.data(p.top_model))
-                            .font(.system(size: Theme.fontSize(8), design: .monospaced))
+                            .font(.num(Theme.fontSize(8)))
                             .foregroundStyle(Theme.tTertiary)
                             .lineLimit(1)
                     }
@@ -189,7 +197,7 @@ struct ProjectTrailView: View {
                                     HStack(spacing: 3) {
                                         Circle().fill(.green).frame(width: 5, height: 5)
                                         Text("localhost:\(port)")
-                                            .font(.system(size: Theme.fontSize(9), weight: .medium, design: .monospaced))
+                                            .font(.num(Theme.fontSize(9), .medium))
                                             .foregroundStyle(Theme.hermes)
                                             .lineLimit(1)
                                     }
@@ -343,7 +351,7 @@ struct ProjectTrailView: View {
             let list = (try? JSONDecoder().decode([TrailProject].self, from: data)) ?? []
             DispatchQueue.main.async {
                 cached = list
-                loading = false
+                withAnimation(Motion.page) { loading = false }
             }
         }
     }

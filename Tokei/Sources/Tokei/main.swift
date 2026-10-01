@@ -19,6 +19,8 @@ final class Store: ObservableObject {
     // popover 的视图树启动时建好后就不再释放,面板关上也还活着。
     // 动画类视图得靠这个标志判断自己是不是真的能被看见。
     @Published var popoverVisible = false
+    /// 面板固定住：点外面、鼠标移开都不收。只在本次运行内有效，重启后回到未固定。
+    @Published var panelPinned = false
     /// 正在跑刷新。空态卡片靠它区分「这个区间真没用量」和「还没刷出来」——
     /// 两者长得一模一样，但一个是结论，一个只是还没轮到。
     @Published var isRefreshing = false
@@ -123,6 +125,7 @@ final class Store: ObservableObject {
             self.loadError = nil
             self.recordQuotaHistory(local)
             self.localUsage = local
+            (NSApp.delegate as? AppDelegate)?.observeToolTotals(local)
             var allDevices = local
             if self.syncEnabled {
                 let p: [PeerDevice]
@@ -192,6 +195,8 @@ final class Store: ObservableObject {
                 ? nil : usage.claude.qf.map { 100 - $0 },
             codexWeekRemaining: usage.codex.pw_stale == true
                 ? nil : usage.codex.pw.map { 100 - $0 },
+            grokRemaining: usage.grok.stale == true
+                ? nil : usage.grok.pct.map { 100 - $0 },
             claudeModelTotals: claudeModels,
             codexModelTotals: codexModels
         ))
@@ -258,11 +263,20 @@ final class Store: ObservableObject {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
     let panelLayout = PanelLayoutContext()
     var statusItem: NSStatusItem!
-    var popover = NSPopover()
+    var panelController: PanelController!
+    /// 「正在用哪个工具」：文件事件 + token 增量两路信号，见 ToolActivity.swift。
+    var activityTracker = ToolActivityTracker()
+    let activityWatcher = ActivityWatcher()
+    private var activityExpiryTimer: Timer?
+    private var lastActivityRootCheck = Date.distantPast
+    /// 菜单栏项的悬停卡片（代替系统提示）。
+    let hoverCard = StatusHoverCardController()
+    /// 上一次写给辅助功能的文字：没变就不重设（重设会让系统白做一遍工作）。
+    private var lastAccessibilityLabel = ""
     /// 每次右键现建，跟随当前界面语言。
     var statusMenu: NSMenu {
         let menu = NSMenu()
@@ -277,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     static let idleRefreshInterval: TimeInterval = 30
     static let visibleRefreshInterval: TimeInterval = 10
     var globalMouseMonitor: Any?
-    weak var popoverAnchorButton: NSStatusBarButton?
+    weak var panelAnchorButton: NSStatusBarButton?
 
     // 菜单栏额度颜色(与面板 Theme.claude/codex/grok 一致)。
     static let claudeColor = NSColor(red: 0.92, green: 0.52, blue: 0.40, alpha: 1)
@@ -296,6 +310,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             b.target = self
             b.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+        if let b = statusItem.button { hoverCard.attach(to: b) }
+        hoverCard.isSuppressed = { [weak self] in self?.panelController.isShown ?? false }
+        // 第一帧就要有数字：先读磁盘上的缓存，再画菜单栏（不然启动时会先画一个「…」）。
+        store.primeCachedUsage()
         updateStatusTitle()
         DispatchQueue.main.async { [weak self] in
             self?.statusItem?.isVisible = true
@@ -309,24 +327,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.store.refresh()
         }
 
-        let host = NSHostingController(rootView: PanelView(
+        let host = NSHostingView(rootView: PanelView(
             store: store,
             layout: panelLayout
         ))
-        // 页面切换只改变固定画布内部内容，禁止 preferredContentSize 驱动
-        // NSPopover 在全屏 Space 中重新选择屏幕和锚点。
+        // 页面切换只改变固定画布内部内容，窗口大小不由 SwiftUI 的内容尺寸驱动。
         host.sizingOptions = []
-        popover.contentViewController = host
-        popover.contentSize = panelLayout.contentSize
+        panelController = PanelController(content: host)
+        panelController.isPinned = { [weak self] in self?.store.panelPinned ?? false }
+        panelController.autoCollapseEnabled = {
+            (UserDefaults.standard.object(forKey: "panelAutoCollapse") as? Bool) ?? true
+        }
+        panelController.onVisibilityChange = { [weak self] visible in
+            self?.store.popoverVisible = visible
+        }
         panelLayout.onPageWidthChange = { [weak self] in
-            // 等这一轮视图更新结束再动弹窗。
+            // 等这一轮视图更新结束再动窗口。
             DispatchQueue.main.async { self?.refitPanelForPage() }
         }
-        popover.behavior = .applicationDefined
-        // SwiftUI 页面切换本身已有动画。禁用 NSPopover 的尺寸动画，避免 AppKit
-        // 在外接显示器的全屏 Space 中按错误屏幕重新计算锚点。
-        popover.animates = false
-        popover.delegate = self
 
         // 启动时先把 Qoder IDE / Grok / 千问办公额度开关落盘到 config.json,
         // 确保随后的 refresh() 触发的 Python 扫描能读到正确配置。
@@ -344,7 +362,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 store.startAutoSync(minutes: interval)
             }
         }
-        store.primeCachedUsage()
         store.refresh()
         store.sitReminder.updateRunning()
         Updater.shared.checkForUpdate()
@@ -360,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let wanted = self.store.popoverVisible
                 ? Self.visibleRefreshInterval : Self.idleRefreshInterval
             let due = max(wanted, self.store.lastRefreshDuration * 2)
+            self.refreshToolActivityRootsIfDue()
             guard Date().timeIntervalSince(self.store.lastRefreshStartedAt) >= due else { return }
             self.store.refresh()
         }
@@ -369,26 +387,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             Updater.shared.checkForUpdate()
         }
 
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            guard let self = self, self.popover.isShown else { return }
-            if let popoverWindow = self.popover.contentViewController?.view.window,
-               popoverWindow == event.window { return }
-            self.popover.close()
+        // 全局监视器只收到「别的 App 里」的点击，点面板自己不会进来。固定住的面板不收。
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self = self, self.panelController.isShown, !self.store.panelPinned else { return }
+            self.panelController.hide()
         }
+
+        setUpToolActivity()
 
         if CommandLine.arguments.contains("--autoshow") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                self?.togglePopover()
+                self?.togglePanel()
             }
         }
     }
 
     func updateStatusTitle() {
         guard let b = statusItem?.button else { return }
-        let style = MenuBarStyle.current
+        // 动态显示：正在用某个 AI 工具时，换成它的图标环 + 剩余用量。
+        if let dynamic = dynamicStatusResult() {
+            applyStatusPresentation(dynamic.presentation, hover: dynamic.hover, to: b)
+            scheduleDynamicExpiry()
+            return
+        }
+        scheduleDynamicExpiry()
         let density = MenuBarDensity.current
         var metrics: [MenuBarMetric] = []
-        var fallbackIcon = false
 
         if let u = store.usage {
             let ud = UserDefaults.standard
@@ -397,9 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if metrics.isEmpty {
                 // 用户把额度来源全部关掉时：只保留图标，不再回退显示今日 token 总量。
                 let anyQuotaSourceOn = MenuBarQuotaSource.allCases.contains { $0.isEnabled }
-                if !anyQuotaSourceOn {
-                    fallbackIcon = true
-                } else {
+                if anyQuotaSourceOn {
                     let showC = ud.object(forKey: "showClaude") as? Bool ?? true
                     let showX = ud.object(forKey: "showCodex") as? Bool ?? true
                     let showP = ud.object(forKey: "showPi") as? Bool ?? true
@@ -433,29 +455,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     if showQoderCli { let r = u.qodercli.ranges.get(.today); total += r.totalTokens }
                     if showZ { let r = u.zcode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
                     if showM { let r = u.mimocode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    // 没有任何额度读数时退回今日总量；连总量都是 0 就只留标。
                     if total > 0 {
                         metrics.append(.init(kind: .total, value: Fmt.human(total)))
-                    } else {
-                        fallbackIcon = true
                     }
                 }
             }
-        } else {
-            metrics.append(.init(kind: .total, value: "…"))
         }
-        let presentation = MenuBarTitleRenderer.render(
-            style: style,
-            density: density,
-            keepAwake: store.keepAwake.active,
-            metrics: metrics,
-            fallbackIcon: fallbackIcon
-        )
-        let displayedMetrics = MenuBarTitleRenderer.metricsForDisplay(metrics, density: density)
+        // 空闲时的样子和「正在用」是同一套图标环（静音版）；数据还没读到时只画 Tokei 标。
+        let plan = MenuBarIdlePlan.make(
+            metrics: metrics, density: density, keepAwake: store.keepAwake.active, hasUsage: store.usage != nil)
+        let presentation = MenuBarIdle.presentation(plan: plan)
+        let displayedMetrics = MenuBarMetricSelection.forDisplay(metrics, density: density)
+        let lines = displayedMetrics.map { metric -> String in
+            let name = metric.kind.displayName
+            if metric.remaining != nil {
+                return L("%@ 剩余 %@%%", name, metric.value)
+            }
+            return "\(name) \(metric.value)"
+        }
+        var footnotes: [String] = []
+        if store.keepAwake.active { footnotes.append(L("保持唤醒已开启")) }
+        applyStatusPresentation(presentation, hover: StatusHoverContent(title: "Tokei", lines: lines, footnotes: footnotes), to: b)
+    }
+
+    /// 把一份菜单栏呈现落到按钮上：图标、标题、同步失败警告、定宽、悬停卡片。
+    /// 空闲样式和动态显示共用这一段。
+    private func applyStatusPresentation(_ presentation: MenuBarPresentation, hover: StatusHoverContent,
+                                         to b: NSStatusBarButton) {
         b.image = presentation.image
         b.imageScaling = .scaleNone
         b.imagePosition = presentation.image == nil
             ? .noImage
             : (presentation.title.length == 0 ? .imageOnly : .imageLeading)
+        var hover = hover
         if store.syncFailStreak >= 3 {
             let warned = NSMutableAttributedString(attributedString: presentation.title)
             warned.append(NSAttributedString(
@@ -466,34 +499,136 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     .baselineOffset: 1,
                 ]))
             b.attributedTitle = warned
+            hover.footnotes.insert(L("多设备同步已连续失败 %@ 次，请打开设置查看", store.syncFailStreak), at: 0)
         } else {
             b.attributedTitle = presentation.title
         }
         b.contentTintColor = nil
         fitStatusItemWidth(b)
-        var summaryParts = displayedMetrics.map { metric in
-            let name = metric.kind.displayName
-            if metric.remaining != nil {
-                return L("%@ 剩余 %@%%", name, metric.value)
+        // 悬停提示交给卡片。卡片确认能收到悬停事件之前，保留系统提示作后备；
+        // 只在内容变了的时候才设置——每次重设都会让系统提示重新计时，基本弹不出来。
+        if hoverCard.hasReceivedHover {
+            if b.toolTip != nil { b.toolTip = nil }
+        } else if b.toolTip != hover.plainText {
+            b.toolTip = hover.plainText
+        }
+        hoverCard.update(hover)
+        let accessibility = hover.isEmpty ? "Tokei" : "Tokei · " + hover.accessibilityText
+        if accessibility != lastAccessibilityLabel {
+            lastAccessibilityLabel = accessibility
+            b.setAccessibilityLabel(accessibility)
+        }
+    }
+
+    // MARK: - 动态显示（用哪个工具，菜单栏就显示哪个）
+
+    private var dynamicSettings: DynamicMenuBarSettings { .load() }
+
+    func setUpToolActivity() {
+        activityWatcher.onActivity = { [weak self] event in self?.handleToolActivity(event) }
+        refreshToolActivityWatcher()
+        seedToolActivityFromLogs()
+    }
+
+    /// 启动时恢复「刚刚在用谁」：文件监听要等日志被写一次才知道，所以先读各工具会话日志的最后修改时间，
+    /// 落在「停手多久后恢复」以内的就当它正在用。这样启动那一刻就是在用的图标环，不用等几秒。
+    private func seedToolActivityFromLogs() {
+        let settings = dynamicSettings
+        guard settings.enabled else { return }
+        let roots = ActivityLogLocations.roots(home: FileManager.default.homeDirectoryForCurrentUser.path)
+            .filter { settings.tools.contains($0.tool) }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let latest = ActivityLogLocations.latestModifications(roots: roots)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                for (tool, date) in latest { self.activityTracker.note(tool, at: date) }
+                self.updateStatusTitle()
             }
-            return "\(name) \(metric.value)"
         }
-        if store.keepAwake.active {
-            summaryParts.insert(L("保持唤醒已开启"), at: 0)
+    }
+
+    /// 设置里改了动态显示的任何一项：重新核对要盯的目录，并立刻刷新菜单栏。
+    func dynamicSettingsDidChange() {
+        refreshToolActivityWatcher()
+        updateStatusTitle()
+    }
+
+    private func refreshToolActivityWatcher() {
+        let settings = dynamicSettings
+        if settings.enabled {
+            activityWatcher.refresh(tools: settings.tools)
+        } else {
+            activityWatcher.stop()
         }
-        if store.syncFailStreak >= 3 {
-            summaryParts.insert(L("多设备同步已连续失败 %@ 次，请打开设置查看", store.syncFailStreak), at: 0)
+    }
+
+    /// 定时器每 2 秒来问一次；真正去核对目录的间隔是 60 秒（比如刚装了 Kimi，会话目录后来才出现）。
+    func refreshToolActivityRootsIfDue() {
+        guard Date().timeIntervalSince(lastActivityRootCheck) >= 60 else { return }
+        lastActivityRootCheck = Date()
+        refreshToolActivityWatcher()
+    }
+
+    /// 会话日志有写入（主线程）。
+    private func handleToolActivity(_ event: ToolActivityEvent) {
+        let settings = dynamicSettings
+        guard settings.enabled, settings.tools.contains(event.tool) else { return }
+        let previous = activityTracker.lastActive[event.tool]
+        activityTracker.note(event.tool, at: event.at)
+        // 刚开始用（或隔了很久又用）：顺手刷新一次，让环里的剩余量是新的。
+        if previous == nil || event.at.timeIntervalSince(previous ?? event.at) > settings.hold {
+            store.refresh()
         }
-        let summary = summaryParts.joined(separator: " · ")
-        let accessibility = summary.isEmpty ? "Tokei" : "Tokei · \(summary)"
-        b.toolTip = accessibility
-        b.setAccessibilityLabel(accessibility)
+        // 同一个工具还在持续写入、而且就是当前显示的那个：显示内容不会变，不必每个事件都重画。
+        if activityTracker.displayed == event.tool, let previous, event.at.timeIntervalSince(previous) < 5 { return }
+        updateStatusTitle()
+    }
+
+    /// 兜底信号：完整扫描后，某工具今日 token 数比上次多了，也算「在用」。
+    /// 只看本机数据——多设备合并后别的机器的用量不该触发这台机器的菜单栏。
+    func observeToolTotals(_ usage: Usage) {
+        guard dynamicSettings.enabled else { return }
+        let lines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
+        let now = Date()
+        for tool in ActivityTool.allCases {
+            let total = lines.first { $0.id == tool.usageID }?.tokens ?? 0
+            activityTracker.observeTotal(tool, total: total, at: now)
+        }
+    }
+
+    private func dynamicStatusResult() -> MenuBarDynamic.Result? {
+        let settings = dynamicSettings
+        guard settings.enabled else { return nil }
+        let now = Date()
+        // ordered 里带粘滞：当前显示的工具 45 秒内还有活动，就不让位给别的工具。
+        let events = activityTracker.ordered(now: now, hold: settings.hold, enabled: settings.tools)
+        return MenuBarDynamic.result(
+            usage: store.usage, events: events, settings: settings, now: now,
+            keepAwake: store.keepAwake.active)
+    }
+
+    /// 只有一个定时器：到「显示内容会自己变」的那一刻（有工具被淘汰、或当前工具失去粘滞）重画一次。
+    /// 空闲时没有任何定时器，菜单栏不产生周期性开销；也没有任何动画。
+    private func scheduleDynamicExpiry() {
+        activityExpiryTimer?.invalidate()
+        activityExpiryTimer = nil
+        let settings = dynamicSettings
+        guard settings.enabled,
+              let next = activityTracker.nextChange(now: Date(), hold: settings.hold, enabled: settings.tools)
+        else { return }
+        let timer = Timer(fire: next.addingTimeInterval(0.3), interval: 0, repeats: false) { [weak self] _ in
+            self?.updateStatusTitle()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        activityExpiryTimer = timer
     }
 
     private func fitStatusItemWidth(_ button: NSStatusBarButton) {
         button.invalidateIntrinsicContentSize()
         let compactWidth = ceil(button.intrinsicContentSize.width) + 4
-        statusItem.length = max(NSStatusBar.system.thickness, compactWidth)
+        // 呼吸动画每 0.5 秒重画一次，宽度没变就别再赋值，免得状态栏无谓地重新排版。
+        let width = max(NSStatusBar.system.thickness, compactWidth)
+        if abs(statusItem.length - width) > 0.5 { statusItem.length = width }
         // 菜单栏图标是唯一入口，每次定宽都确认一次可见（issue #8）。
         statusItem.isVisible = true
     }
@@ -503,10 +638,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         statusItem?.isVisible = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.popover.isShown,
+            guard let self, !self.panelController.isShown,
                   let button = self.statusItem?.button, button.window != nil else { return }
-            self.popoverAnchorButton = button
-            self.togglePopover(anchorButton: button)
+            self.panelAnchorButton = button
+            self.togglePanel(anchorButton: button)
         }
         return false
     }
@@ -532,48 +667,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func handleStatusItemClick(_ sender: NSStatusBarButton) {
+        hoverCard.hide()
         if NSApp.currentEvent?.type == .rightMouseUp,
            let event = NSApp.currentEvent {
-            if popover.isShown { popover.performClose(nil) }
+            if panelController.isShown { panelController.hide() }
             NSMenu.popUpContextMenu(statusMenu, with: event, for: sender)
             return
         }
-        popoverAnchorButton = sender
-        togglePopover(anchorButton: sender)
+        panelAnchorButton = sender
+        togglePanel(anchorButton: sender)
     }
 
     @objc func quitApp() {
         NSApp.terminate(nil)
     }
 
-    @objc func togglePopover() {
+    @objc func togglePanel() {
         guard let b = statusItem.button else { return }
-        popoverAnchorButton = b
-        togglePopover(anchorButton: b)
+        panelAnchorButton = b
+        togglePanel(anchorButton: b)
     }
 
-    private func togglePopover(anchorButton b: NSStatusBarButton) {
-        if popover.isShown {
-            popover.performClose(nil)
+    private func togglePanel(anchorButton b: NSStatusBarButton) {
+        if panelController.isShown {
+            panelController.hide()
         } else {
             store.refresh(prewarmQuotaDetail: true)
             updatePanelLayout(for: b)
-            popover.contentSize = panelLayout.contentSize
-            popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+            panelController.show(size: panelLayout.contentSize, anchorButton: b)
         }
     }
 
-    /// 换到宽度不同的页面（issue #105）：卡片不超过两张时首页是窄版，进设置、额度曲线
-    /// 要更宽，固定画布会把内容裁掉。按新页面重新量，再像打开时一样挂到菜单栏按钮下显示。
+    /// 换到宽度不同的页面（issue #105）：按新页面重新量，再重新摆放。
     ///
-    /// 只有 PanelLayoutContext 判断宽度真的变了才会走到这里；切页签、刷新数据、宽版用户
-    /// 换页都不经过这里，画布照旧固定，不会重新挑选屏幕和锚点（issue #97）。
+    /// 现在所有页面同宽，所以平时走不到这里；只有 PanelLayoutContext 判断宽度真的变了才会来，
+    /// 切页签、刷新数据都不经过这里，画布照旧固定，不会重新挑选屏幕和锚点（issue #97）。
     private func refitPanelForPage() {
-        guard popover.isShown, let button = popoverAnchorButton ?? statusItem.button else { return }
+        guard panelController.isShown, let button = panelAnchorButton ?? statusItem.button else { return }
         updatePanelLayout(for: button)
-        popover.contentSize = panelLayout.contentSize
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        panelController.reposition(size: panelLayout.contentSize, anchorButton: button)
     }
 
     private func updatePanelLayout(for button: NSStatusBarButton) {
@@ -603,20 +735,149 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                                  height: CGFloat.greatestFiniteMagnitude))
         return size.width > 0 && size.height > 0 ? size : .zero
     }
-
-    func popoverDidShow(_ notification: Notification) {
-        store.popoverVisible = true
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        store.popoverVisible = false
-    }
 }
 
-// 离屏截图模式:Tokei --shot /path/out.png
+// 离屏截图模式:Tokei --shot /path/out.png [--mode cards|quota|dashboard|projects|settings] [--scheme light|dark]
 enum Shot {
-    static func run(path: String) {
+    /// `--menubar-sample`：把菜单栏动态显示的各种状态画在深 / 浅两种菜单栏上，用来检查图标和颜色。
+    /// 图标目录用环境变量 TOKEI_ICON_DIR 指过去（没打成 .app 时找不到包内资源）。
+    static func menuBarSample(path: String) {
         _ = NSApplication.shared
+        // 另外用真实用量数据把动态显示的结果构建一遍，打印出来核对（窗口选择、百分比、悬停提示）。
+        if CommandLine.arguments.contains("--with-usage") {
+            let usage = DataLoader.loadSync()
+            for choice in DynamicWindowChoice.allCases {
+                var settings = DynamicMenuBarSettings()
+                settings.window = choice
+                for tool in ActivityTool.allCases {
+                    let now = Date()
+                    let events = [ToolActivityEvent(tool: tool, at: now),
+                                  ToolActivityEvent(tool: tool == .claude ? .codex : .claude, at: now.addingTimeInterval(-20))]
+                    if let r = MenuBarDynamic.result(usage: usage, events: events, settings: settings, now: now,
+                                                     keepAwake: false) {
+                        print("[\(choice.rawValue)] \(tool.rawValue): title=\(r.presentation.title.string)")
+                        if choice == .tightest {
+                            print(([r.hover.title] + r.hover.lines + r.hover.footnotes).map { "    " + $0 }.joined(separator: "\n"))
+                        }
+                    }
+                }
+            }
+        }
+        struct Sample { var tool: ActivityTool; var remaining: Double?; var stale = false; var extra = 0; var keepAwake = false }
+        let samples: [Sample] = [
+            .init(tool: .claude, remaining: 49), .init(tool: .codex, remaining: 31), .init(tool: .kimicode, remaining: 12),
+            .init(tool: .grok, remaining: 76), .init(tool: .claude, remaining: 28), .init(tool: .codex, remaining: 8),
+            .init(tool: .claude, remaining: 100), .init(tool: .claude, remaining: 49, extra: 1),
+            .init(tool: .codex, remaining: nil), .init(tool: .claude, remaining: 49, stale: true),
+            .init(tool: .claude, remaining: 49, keepAwake: true),
+        ]
+        let scale: CGFloat = 4
+        let cell = NSSize(width: 74, height: 30)
+        let backgrounds: [(NSAppearance.Name, NSColor)] = [
+            (.aqua, NSColor(srgbRed: 0.93, green: 0.92, blue: 0.95, alpha: 1)),
+            (.darkAqua, NSColor(srgbRed: 0.16, green: 0.15, blue: 0.2, alpha: 1)),
+        ]
+        let width = Int(cell.width * CGFloat(samples.count) * scale)
+        let height = Int(cell.height * CGFloat(backgrounds.count) * scale)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { exit(1) }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.scaleBy(x: scale, y: scale)
+        for (row, (name, color)) in backgrounds.enumerated() {
+            let appearance = NSAppearance(named: name)!
+            let y = CGFloat(backgrounds.count - 1 - row) * cell.height
+            appearance.performAsCurrentDrawingAppearance {
+                color.setFill()
+                NSRect(x: 0, y: y, width: cell.width * CGFloat(samples.count), height: cell.height).fill()
+                for (column, sample) in samples.enumerated() {
+                    let p = MenuBarDynamic.presentation(
+                        tool: sample.tool, remaining: sample.remaining, stale: sample.stale, hasUsage: true,
+                        extraTools: sample.extra, keepAwake: sample.keepAwake)
+                    let x = CGFloat(column) * cell.width + 10
+                    p.image?.draw(at: NSPoint(x: x, y: y + (cell.height - 22) / 2), from: .zero,
+                                  operation: .sourceOver, fraction: 1)
+                    p.title.draw(at: NSPoint(x: x + 26, y: y + (cell.height - p.title.size().height) / 2))
+                }
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path))
+        }
+        exit(0)
+    }
+
+    /// `--menubar-idle-sample`：把「空闲时」的各种菜单栏样子画在深 / 浅两种菜单栏上，用来检查静音环、告急色、同工具双窗口小字。
+    static func menuBarIdleSample(path: String) {
+        _ = NSApplication.shared
+        func quota(_ source: MenuBarQuotaSource, _ remaining: Double) -> MenuBarMetric {
+            MenuBarMetric(kind: .quota(source), value: String(Int(remaining)), remaining: remaining)
+        }
+        let normal = [quota(.claude5h, 59), quota(.codexWeek, 41)]
+        let sameTool = [quota(.claude5h, 59), quota(.claudeWeek, 54)]
+        let warn = [quota(.claude5h, 12), quota(.codexWeek, 28)]
+        let total = [MenuBarMetric(kind: .total, value: "5.9亿")] // l10n-ignore
+        let samples: [MenuBarIdlePlan] = [
+            .make(metrics: normal, density: .full, keepAwake: false, hasUsage: true),
+            .make(metrics: normal, density: .lowest, keepAwake: false, hasUsage: true),
+            .make(metrics: normal, density: .icon, keepAwake: false, hasUsage: true),
+            .make(metrics: sameTool, density: .full, keepAwake: false, hasUsage: true),
+            .make(metrics: warn, density: .full, keepAwake: false, hasUsage: true),
+            .make(metrics: warn, density: .icon, keepAwake: false, hasUsage: true),
+            .make(metrics: normal, density: .full, keepAwake: true, hasUsage: true),
+            .make(metrics: normal, density: .icon, keepAwake: true, hasUsage: true),
+            .make(metrics: total, density: .full, keepAwake: false, hasUsage: true),
+            .make(metrics: [], density: .full, keepAwake: false, hasUsage: true),
+            .make(metrics: [], density: .full, keepAwake: false, hasUsage: false),
+        ]
+        let scale: CGFloat = 4
+        let cell = NSSize(width: 124, height: 30)
+        let backgrounds: [(NSAppearance.Name, NSColor)] = [
+            (.aqua, NSColor(srgbRed: 0.93, green: 0.92, blue: 0.95, alpha: 1)),
+            (.darkAqua, NSColor(srgbRed: 0.16, green: 0.15, blue: 0.2, alpha: 1)),
+        ]
+        let width = Int(cell.width * CGFloat(samples.count) * scale)
+        let height = Int(cell.height * CGFloat(backgrounds.count) * scale)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { exit(1) }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.scaleBy(x: scale, y: scale)
+        for (row, (name, color)) in backgrounds.enumerated() {
+            let appearance = NSAppearance(named: name)!
+            let y = CGFloat(backgrounds.count - 1 - row) * cell.height
+            appearance.performAsCurrentDrawingAppearance {
+                color.setFill()
+                NSRect(x: 0, y: y, width: cell.width * CGFloat(samples.count), height: cell.height).fill()
+                for (column, plan) in samples.enumerated() {
+                    let p = MenuBarIdle.presentation(plan: plan)
+                    var x = CGFloat(column) * cell.width + 10
+                    if let image = p.image {
+                        image.draw(at: NSPoint(x: x, y: y + (cell.height - image.size.height) / 2), from: .zero,
+                                   operation: .sourceOver, fraction: 1)
+                        x += image.size.width + 4
+                    }
+                    p.title.draw(at: NSPoint(x: x, y: y + (cell.height - p.title.size().height) / 2))
+                }
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path))
+        }
+        exit(0)
+    }
+
+    /// `--panel-shape`：把真实面板按窗口的轮廓（四角同一圆角）裁出来，放在一条模拟菜单栏下面，
+    /// 用来检查顶角、底角的样子。
+    static func panelShape(path: String, scheme: ColorScheme) {
+        RenderMode.offscreen = true
+        NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         var usage: Usage?
         let sem = DispatchSemaphore(value: 0)
         DispatchQueue.global().async { usage = DataLoader.loadSync(); sem.signal() }
@@ -626,7 +887,106 @@ enum Shot {
             store.usage = usage
             store.lastUpdated = L("预览")
             let content = PanelView(store: store, scrollable: false)
-                .background(Color(red: 0.22, green: 0.23, blue: 0.26))
+                .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            guard let rendered = renderer.cgImage else { exit(1) }
+            // ImageRenderer 会在图片顶部 / 底部留透明边：先裁到有内容的范围，面板顶边才真正贴着菜单栏。
+            let panel: CGImage = {
+                guard let provider = rendered.dataProvider, let data = provider.data,
+                      let bytes = CFDataGetBytePtr(data), rendered.bitsPerPixel == 32 else { return rendered }
+                let rowBytes = rendered.bytesPerRow
+                func rowIsEmpty(_ y: Int) -> Bool {
+                    for x in stride(from: 0, to: rendered.width, by: 4) where bytes[y * rowBytes + x * 4 + 3] != 0 { return false }
+                    return true
+                }
+                var top = 0, bottom = rendered.height - 1
+                while top < bottom, rowIsEmpty(top) { top += 1 }
+                while bottom > top, rowIsEmpty(bottom) { bottom -= 1 }
+                return rendered.cropping(to: CGRect(x: 0, y: top, width: rendered.width, height: bottom - top + 1)) ?? rendered
+            }()
+            let w = panel.width, h = panel.height
+            let bar = 48, margin = 40          // 菜单栏 24pt、四周留的桌面（2x 像素）
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(data: nil, width: w + margin * 2, height: h + bar + margin, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { exit(1) }
+            // 桌面
+            let desk = scheme == .light
+                ? [CGColor(red: 0.95, green: 0.89, blue: 0.84, alpha: 1), CGColor(red: 0.84, green: 0.89, blue: 0.96, alpha: 1)]
+                : [CGColor(red: 0.17, green: 0.14, blue: 0.28, alpha: 1), CGColor(red: 0.08, green: 0.16, blue: 0.32, alpha: 1)]
+            if let gradient = CGGradient(colorsSpace: cs, colors: desk as CFArray, locations: [0, 1]) {
+                ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(h + bar + margin)),
+                                       end: CGPoint(x: CGFloat(w + margin * 2), y: 0), options: [])
+            }
+            // 面板：按窗口轮廓裁切，顶边贴在菜单栏下沿
+            ctx.saveGState()
+            ctx.translateBy(x: CGFloat(margin), y: 0)
+            ctx.addPath(PanelContainerView.maskPath(
+                in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)),
+                radius: PanelContainerView.cornerRadius * 2))
+            ctx.clip()
+            ctx.draw(panel, in: CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.restoreGState()
+            // 菜单栏
+            ctx.setFillColor(scheme == .light ? CGColor(gray: 1, alpha: 0.62) : CGColor(gray: 0.08, alpha: 0.6))
+            ctx.fill(CGRect(x: 0, y: h, width: w + margin * 2, height: bar + margin))
+            if let image = ctx.makeImage(),
+               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: path))
+            }
+        }
+        exit(0)
+    }
+
+    static func run(path: String) {
+        if CommandLine.arguments.contains("--menubar-sample") { menuBarSample(path: path) }
+        if CommandLine.arguments.contains("--menubar-idle-sample") { menuBarIdleSample(path: path) }
+        if CommandLine.arguments.contains("--panel-shape") {
+            _ = NSApplication.shared
+            var scheme: ColorScheme = .dark
+            if let i = CommandLine.arguments.firstIndex(of: "--scheme"), CommandLine.arguments.count > i + 1 {
+                scheme = CommandLine.arguments[i + 1] == "light" ? .light : .dark
+            }
+            panelShape(path: path, scheme: scheme)
+        }
+        _ = NSApplication.shared
+        RenderMode.offscreen = true
+        // --scheme light|dark：指定外观；不写就跟随当前系统外观。
+        var scheme: ColorScheme = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        if let i = CommandLine.arguments.firstIndex(of: "--scheme"), CommandLine.arguments.count > i + 1 {
+            scheme = CommandLine.arguments[i + 1] == "light" ? .light : .dark
+        }
+        NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        var usage: Usage?
+        let sem = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { usage = DataLoader.loadSync(); sem.signal() }
+        sem.wait()
+        MainActor.assumeIsolated {
+            let store = Store()
+            store.usage = usage
+            store.lastUpdated = L("预览")
+            let content: AnyView
+            if CommandLine.arguments.contains("--wrapped-sample") {
+                // 数据页的内容是异步加载的，离屏截图里是空的；这个样本只用来检查「回顾」页的排版。
+                var d = WrappedData()
+                d.total_tokens = 17_430_000_000; d.total_cost = 8537.21; d.cost_cny = 1.05
+                d.active_days = 134; d.streak_cur = 33; d.streak_max = 41
+                d.busiest = WrappedBusiest(date: "2026-09-26", tokens: 1_090_000_000)
+                d.top_model = WrappedModel(name: "GPT-5.6 Luna (Codex)", tokens: 9_000_000_000)
+                d.first_day = "2026-03-23"
+                d.hours = (0..<24).map { ($0 * 37) % 90 + 5 }
+                // 离屏渲染画不出 ScrollView 的内容，所以这里不套滚动视图。
+                content = AnyView(
+                    WrappedView(data: d, period: .constant(.all))
+                        .padding(Theme.outerPad)
+                        .frame(width: Theme.panelWidth, alignment: .top)
+                        .background { OffscreenGlass() }
+                        .environment(\.colorScheme, scheme))
+            } else {
+                content = AnyView(PanelView(store: store, scrollable: false)
+                    .environment(\.colorScheme, scheme))
+            }
             let renderer = ImageRenderer(content: content)
             renderer.scale = 2
             if let cg = renderer.cgImage {
@@ -714,6 +1074,14 @@ if let idx = CommandLine.arguments.firstIndex(of: "--mode"),
         "quota": .quotaHistory, "projects": .projects,
     ]
     PanelView.initialMode = modes[CommandLine.arguments[idx + 1]] ?? .cards
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--expand"), CommandLine.arguments.count > idx + 1 {
+    PanelView.initialExpandedTools = Set(CommandLine.arguments[idx + 1].split(separator: ",").map(String.init))
+}
+if let idx = CommandLine.arguments.firstIndex(of: "--tab"), CommandLine.arguments.count > idx + 1,
+   let group = PanelView.SettingsGroup(rawValue: CommandLine.arguments[idx + 1]) {
+    PanelView.initialSettingsGroup = group
 }
 
 if let idx = CommandLine.arguments.firstIndex(of: "--shot") {

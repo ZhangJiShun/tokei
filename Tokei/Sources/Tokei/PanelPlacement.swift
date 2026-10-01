@@ -17,7 +17,24 @@ enum PanelPlacement {
     static let fallbackVisibleHeight: CGFloat = 900
     /// 还没量到内容时用的尺寸（启动那一刻）。面板真正打开前一定会按内容重量一次，
     /// 所以这只是个不至于太离谱的起点，不是目标尺寸。
-    static let provisionalSize = CGSize(width: 640, height: 640)
+    /// 宽度与 `Theme.panelWidth` 一致；这里写字面量，是为了让本文件能脱离 UI 代码单独编译、单独测试。
+    static let provisionalSize = CGSize(width: 380, height: 640)
+
+    /// 面板窗口的位置：**顶边贴着菜单栏下沿**（可见区域的上沿），水平以菜单栏按钮为中心，
+    /// 再夹进可见区域（面板本体左右各留 `edgeMargin`）。没有箭头、没有空隙。
+    ///
+    /// 位置只由「按钮所在屏幕」的可见区域决定——不让系统替我们挑屏幕和锚点，
+    /// 这样全屏 Space、外接显示器下面板也不会被甩到别处（issue #97）。
+    static func frame(size: CGSize, anchorFrame: NSRect, visibleFrame: NSRect,
+                      edgeMargin: CGFloat = 8) -> NSRect {
+        let minX = visibleFrame.minX + edgeMargin
+        let maxX = visibleFrame.maxX - edgeMargin - size.width
+        let centered = anchorFrame.midX - size.width / 2
+        // 面板比屏幕还宽（不该发生）：贴左边，至少看得到。
+        let x = maxX < minX ? visibleFrame.minX : min(max(centered, minX), maxX)
+        return NSRect(x: x.rounded(), y: (visibleFrame.maxY - size.height).rounded(),
+                      width: size.width, height: size.height)
+    }
 
     /// 这块屏幕上面板最高能有多少：按比例取，再留出上下边距，并保住最小可用高度。
     static func maximumHeight(anchorVisibleFrame: NSRect?,
@@ -57,9 +74,10 @@ final class PanelLayoutContext: ObservableObject {
 
     /// 面板当前停在哪一页（PanelView 报告，值由 App 解释）。
     ///
-    /// 卡片不超过两张时首页是 322 的窄版，而设置、额度曲线要 640，数据面板、项目要 420。
+    /// 现在所有页面同宽（Theme.panelWidth），换页不再改变宽度；`pageDidChange` 的宽度判断
+    /// 保留着，将来有页面要不同宽度时照旧生效（issue #105）。
     /// 画布在打开前按当前页量好；开着的时候只有「换页并且宽度变了」才需要重新摆放
-    /// 弹窗（issue #105）。切页签、刷新数据宽度都不变，照旧是固定画布（issue #97）。
+    /// 弹窗。切页签、刷新数据宽度都不变，照旧是固定画布（issue #97）。
     private(set) var page = "cards"
     var onPageWidthChange: (() -> Void)?
 
@@ -85,5 +103,35 @@ final class PanelLayoutContext: ObservableObject {
         guard abs(contentSize.width - nextSize.width) > 0.5
                 || abs(contentSize.height - nextSize.height) > 0.5 else { return }
         contentSize = nextSize
+    }
+}
+
+/// 鼠标移开面板后自动收起的判定。纯状态机：由调用方每隔一小会儿喂一次「鼠标在不在面板里」。
+///
+/// - 鼠标至少进来过一次才「上膛」：从键盘、从 Finder 重新打开时鼠标本来就不在面板上，不能一开就收。
+/// - 鼠标出去后要持续 `delay` 秒才收；中途回来就重新计时。
+/// - 有事情在进行（菜单展开、正在拖选、正在输入、已固定）时不收，并且清掉计时：
+///   这些事情结束后还要再等满 `delay`，而不是立刻收。
+struct PanelAutoCollapse {
+    var delay: TimeInterval = 0.6
+    private(set) var armed = false
+    private var outsideSince: TimeInterval?
+
+    mutating func reset() {
+        armed = false
+        outsideSince = nil
+    }
+
+    /// - Returns: true = 现在应该收起。
+    mutating func update(inside: Bool, suppressed: Bool, now: TimeInterval) -> Bool {
+        if inside { armed = true }
+        if inside || suppressed {
+            outsideSince = nil
+            return false
+        }
+        guard armed else { return false }
+        if outsideSince == nil { outsideSince = now }
+        // 留一点浮点误差的余地：102.6 - 102.0 在二进制里略小于 0.6。
+        return now - (outsideSince ?? now) >= delay - 1e-6
     }
 }

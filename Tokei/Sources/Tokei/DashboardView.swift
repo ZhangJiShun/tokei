@@ -84,10 +84,10 @@ private struct HeatToolCell: View {
                     .foregroundStyle(tint)
             }
             Text("\(Fmt.human(tokens)) tok")
-                .font(.system(size: Theme.fontSize(11), design: .monospaced))
+                .font(.num(Theme.fontSize(11)))
                 .foregroundStyle(Theme.tTertiary)
             Text(nativeMoney(cost, cny))
-                .font(.system(size: Theme.fontSize(12), weight: .semibold, design: .monospaced))
+                .font(.num(Theme.fontSize(12), .semibold))
                 .foregroundStyle(Theme.tSecondary)
         }
     }
@@ -119,12 +119,12 @@ struct HeatDetailCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(day.date).font(.system(size: Theme.fontSize(13), weight: .bold, design: .monospaced))
+                Text(day.date).font(.num(Theme.fontSize(13), .bold))
                     .foregroundStyle(Theme.tPrimary)
                 Spacer()
                 Text(nativeMoney(day.total, day.cost_cny))
-                    .font(.system(size: Theme.fontSize(15), weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(.num(Theme.fontSize(15), .semibold))
+                    .foregroundStyle(Theme.tPrimary)
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill").font(.system(size: Theme.fontSize(12)))
                         .foregroundStyle(Theme.tTertiary)
@@ -168,11 +168,11 @@ struct HeatDetailCard: View {
                                 .foregroundStyle(Theme.codebuddy)
                         }
                         Text("\(Fmt.human(cbTokens)) tok")
-                            .font(.system(size: Theme.fontSize(11), design: .monospaced))
+                            .font(.num(Theme.fontSize(11)))
                             .foregroundStyle(Theme.tTertiary)
                         if (day.cb_credits ?? 0) > 0 {
                             Text("\(Fmt.credits(day.cb_credits ?? 0)) Credits")
-                                .font(.system(size: Theme.fontSize(12), weight: .semibold, design: .monospaced))
+                                .font(.num(Theme.fontSize(12), .semibold))
                                 .foregroundStyle(Theme.tSecondary)
                         }
                     }
@@ -187,9 +187,9 @@ struct HeatDetailCard: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Color.black.opacity(0.3))
+            .fill(Theme.cardFill)
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Theme.claude.opacity(0.2), lineWidth: 0.5)))
+                .strokeBorder(Theme.cardEdge, lineWidth: 0.5)))
     }
 }
 
@@ -313,27 +313,35 @@ struct DashboardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if loading {
-                HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
-                    .frame(height: 200)
+                // 数据还在读：骨架屏占位，读到后淡出，内容依次浮现。
+                VStack(spacing: 10) {
+                    SkeletonBlock(height: 150, radius: Theme.cardRadius)
+                    HStack(spacing: 8) {
+                        SkeletonBlock(height: 58); SkeletonBlock(height: 58); SkeletonBlock(height: 58)
+                    }
+                    SkeletonBlock(height: 40); SkeletonBlock(height: 40); SkeletonBlock(height: 40)
+                }
+                .transition(.opacity)
             } else {
                 if let w = wrapped, w.total_tokens > 0 {
                     WrappedView(data: w, period: $wrappedPeriod) { p in loadWrapped(p) }
+                        .staggerIn(0)
                 }
                 if !models.isEmpty {
-                    Divider().opacity(0.15)
-                    modelSection
+                    Rectangle().fill(Theme.separator).frame(height: 0.5).staggerIn(1)
+                    modelSection.staggerIn(1)
                 }
                 if !providerModels.isEmpty {
-                    Divider().opacity(0.15)
-                    providerModelSection
+                    Rectangle().fill(Theme.separator).frame(height: 0.5).staggerIn(2)
+                    providerModelSection.staggerIn(2)
                 }
                 if !daily.isEmpty {
                     if let w = wrapped, !w.projects.isEmpty {
-                        Divider().opacity(0.15)
-                        projectsSection(w.projects)
+                        Rectangle().fill(Theme.separator).frame(height: 0.5).staggerIn(3)
+                        projectsSection(w.projects).staggerIn(3)
                     }
-                    Divider().opacity(0.15)
-                    heatmapSection
+                    Rectangle().fill(Theme.separator).frame(height: 0.5).staggerIn(4)
+                    heatmapSection.staggerIn(4)
                 }
             }
         }
@@ -468,13 +476,10 @@ struct DashboardView: View {
                 Text(L("活跃热力"))
                     .font(.system(size: Theme.fontSize(13), weight: .bold))
                 Spacer()
-                Picker("", selection: $heatRange) {
-                    Text(L("周")).tag(0); Text(L("月")).tag(1); Text(L("年")).tag(2)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 120)
-                .controlSize(.mini)
-                .onChange(of: heatRange) { _ in selectedCell = nil }
+                ChoiceSegmented(options: [(id: 0, label: L("周")), (id: 1, label: L("月")), (id: 2, label: L("年"))],
+                                selection: $heatRange)
+                    .frame(width: 130)
+                    .onChange(of: heatRange) { _ in selectedCell = nil }
             }
             if heatRange == 0 { weekStrip } else { heatmapGrid }
             if let sel = selectedCell, let day = daily.first(where: { $0.date == sel }) {
@@ -519,7 +524,7 @@ struct DashboardView: View {
                                 .frame(width: 20, height: 20)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                        .strokeBorder(selectedCell == ds ? Theme.claude : .clear, lineWidth: 1.5)
+                                        .strokeBorder(selectedCell == ds ? Theme.tPrimary : .clear, lineWidth: 1.5)
                                 )
                                 .onTapGesture {
                                     withAnimation(.easeOut(duration: 0.2)) {
@@ -527,12 +532,12 @@ struct DashboardView: View {
                                     }
                                 }
                             Text(String(ds.suffix(5)))
-                                .font(.system(size: Theme.fontSize(9), design: .monospaced))
+                                .font(.num(Theme.fontSize(9)))
                                 .foregroundStyle(Theme.tTertiary)
                                 .frame(width: 38, alignment: .leading)
                             if cost > 0 || (daily.first { $0.date == ds }?.cost_cny ?? 0) > 0 {
                                 Text(nativeMoney(cost, daily.first { $0.date == ds }?.cost_cny))
-                                    .font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
+                                    .font(.num(Theme.fontSize(10), .semibold))
                                     .foregroundStyle(Theme.tSecondary)
                             }
                         }
@@ -596,7 +601,7 @@ struct DashboardView: View {
                                         .frame(width: cellSize, height: cellSize)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                            .strokeBorder(selectedCell == ds ? Theme.claude : .clear, lineWidth: 2)
+                                            .strokeBorder(selectedCell == ds ? Theme.tPrimary : .clear, lineWidth: 2)
                                     )
                                     .onTapGesture {
                                         withAnimation(.easeOut(duration: 0.2)) {
@@ -624,16 +629,17 @@ struct DashboardView: View {
         }
     }
 
+    /// 热力图：单一色相（系统强调色）的 5 级深浅，浅/深色外观下都清晰。
     static let heatColors: [Color] = [
-        Color(red: 0.18, green: 0.20, blue: 0.24),       // L0: 深灰(无活动)
-        Color(red: 0.45, green: 0.32, blue: 0.22),       // L1: 暗棕
-        Color(red: 0.72, green: 0.42, blue: 0.25),       // L2: 暖铜
-        Color(red: 0.90, green: 0.55, blue: 0.30),       // L3: 亮橙
-        Color(red: 0.98, green: 0.72, blue: 0.35),       // L4: 金黄
+        Theme.controlFill,                 // L0: 无活动
+        Theme.accent.opacity(0.24),
+        Theme.accent.opacity(0.46),
+        Theme.accent.opacity(0.70),
+        Theme.accent,
     ]
 
     func heatColor(activity: Double, max: Double) -> Color {
-        if activity <= 0 || max <= 0 { return Color.primary.opacity(0.04) }
+        if activity <= 0 || max <= 0 { return Self.heatColors[0] }
         let ratio = min(activity / max, 1.0)
         if ratio < 0.15 { return Self.heatColors[1] }
         if ratio < 0.35 { return Self.heatColors[2] }
@@ -647,7 +653,7 @@ struct DashboardView: View {
             Text(L("少")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
             ForEach(0..<5, id: \.self) { i in
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(i == 0 ? Color.primary.opacity(0.04) : Self.heatColors[i])
+                    .fill(Self.heatColors[i])
                     .frame(width: 12, height: 12)
             }
             Text(L("多")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
@@ -676,7 +682,7 @@ struct DashboardView: View {
         baseProviderModels = payload.provider_models ?? []
         baseWrapped = payload.wrapped
         applyCachedScope(animated: animated)
-        loading = false
+        withAnimation(Motion.page) { loading = false }
     }
 
     func applyCachedScope(animated: Bool) {
@@ -699,11 +705,11 @@ struct DashboardView: View {
             }
             if !daily.isEmpty || !models.isEmpty || !providerModels.isEmpty
                 || wrapped != nil {
-                loading = false
+                withAnimation(Motion.page) { loading = false }
             }
         }
         if animated {
-            withAnimation(.easeInOut(duration: 0.22), update)
+            withAnimation(Motion.value, update)
         } else {
             update()
         }

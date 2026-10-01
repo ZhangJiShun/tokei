@@ -1,0 +1,221 @@
+import AppKit
+
+/// 菜单栏面板的窗口。
+///
+/// 不再用 NSPopover：它必带一个箭头，而且和菜单栏之间永远隔着一道缝。这里是一个无边框、
+/// 不抢焦点的 NSPanel，顶边直接贴在菜单栏下沿，四个角用同一个圆角半径。
+final class PanelWindow: NSPanel {
+    var onEscape: (() -> Void)?
+
+    // 无边框窗口默认拿不到键盘：输入框（设置里的地址、Key）要靠它。
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: PanelPlacement.provisionalSize.width, height: 600),
+                   styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: true)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isFloatingPanel = true
+        level = .statusBar
+        // 不随「应用失去焦点」自动隐藏：Tokei 平时就不是前台应用。
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        // 面板自己的出现 / 消失不做系统动画：页面切换时动画式布局会让 AppKit 重新挑屏幕（issue #97）。
+        animationBehavior = .none
+        // 全屏 App 所在的 Space 里也要能唤出来。
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    }
+}
+
+/// 面板的内容容器，把窗口画成面板的轮廓：四个角用同一个半径（`cornerRadius`）。
+///
+/// 底层是一整块毛玻璃（`NSVisualEffectView`，模糊窗口背后的桌面），用 `maskImage` 裁成同一个轮廓
+/// ——毛玻璃的形状只能这样裁，给它的图层加蒙版会让模糊失效。毛玻璃上面是 SwiftUI 内容，
+/// 内容用显式的形状蒙版裁（不依赖 `maskedCorners`，离屏渲染也能原样画出来，方便检查）。
+final class PanelContainerView: NSView {
+    static let cornerRadius: CGFloat = 14
+    private let glass = NSVisualEffectView()
+    private let content: NSView
+    private let maskLayer = CAShapeLayer()
+    private var maskedSize: CGSize = .zero
+
+    init(content: NSView) {
+        self.content = content
+        super.init(frame: NSRect(origin: .zero, size: content.frame.size))
+        wantsLayer = true
+
+        glass.material = .popover
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.frame = bounds
+        glass.autoresizingMask = [.width, .height]
+        addSubview(glass)
+
+        content.wantsLayer = true
+        content.layer?.mask = maskLayer
+        content.frame = bounds
+        content.autoresizingMask = [.width, .height]
+        addSubview(content)
+        updateMask()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        updateMask()
+    }
+
+    /// 面板轮廓：四个角同一半径的圆角矩形。上下两条边、四个角用的是同一条曲线，
+    /// 所以顶角和底角看起来是一样的。
+    static func maskPath(in rect: CGRect, radius r: CGFloat) -> CGPath {
+        CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+    }
+
+    private func updateMask() {
+        maskLayer.frame = bounds
+        let path = Self.maskPath(in: bounds, radius: Self.cornerRadius)
+        maskLayer.path = path
+        guard bounds.size != maskedSize, bounds.width > 0, bounds.height > 0 else { return }
+        maskedSize = bounds.size
+        glass.maskImage = NSImage(size: bounds.size, flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.addPath(path)
+            context.setFillColor(NSColor.black.cgColor)
+            context.fillPath()
+            return true
+        }
+        // 窗口阴影跟着轮廓走，轮廓变了要让系统重算。
+        window?.invalidateShadow()
+    }
+}
+
+/// 面板的显示、定位和「鼠标移开自动收起」。
+final class PanelController: NSObject {
+    let window = PanelWindow()
+
+    /// 固定住：点外面、鼠标移开都不收。
+    var isPinned: () -> Bool = { false }
+    /// 设置里的「鼠标移开自动收起」。
+    var autoCollapseEnabled: () -> Bool = { true }
+    /// 显示 / 隐藏时回调（给 Store.popoverVisible 用）。
+    var onVisibilityChange: ((Bool) -> Void)?
+
+    private weak var anchorButton: NSStatusBarButton?
+    private var collapse = PanelAutoCollapse()
+    private var collapseTimer: Timer?
+    private var menuTracking = 0
+    private var observers: [NSObjectProtocol] = []
+
+    var isShown: Bool { window.isVisible }
+
+    init(content: NSView) {
+        super.init()
+        window.contentView = PanelContainerView(content: content)
+        window.onEscape = { [weak self] in
+            guard let self, !self.isPinned() else { return }
+            self.hide()
+        }
+        // 菜单（语言下拉、防休眠右键菜单…）展开时，鼠标会离开面板去点菜单项，这时不能收。
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.menuTracking += 1
+        })
+        observers.append(center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.menuTracking = max(0, self.menuTracking - 1)
+        })
+    }
+
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    /// 按给定尺寸显示，顶边贴在按钮所在屏幕的菜单栏下沿。
+    func show(size: CGSize, anchorButton button: NSStatusBarButton) {
+        anchorButton = button
+        place(size: size, anchorButton: button)
+        collapse.reset()
+        menuTracking = 0
+        window.orderFrontRegardless()
+        window.makeKey()
+        window.invalidateShadow()
+        button.highlight(true)
+        startCollapseTimer()
+        onVisibilityChange?(true)
+    }
+
+    /// 已经显示着，按新尺寸重新摆放（只在换到宽度不同的页面时用，见 `PanelLayoutContext`）。
+    func reposition(size: CGSize, anchorButton button: NSStatusBarButton) {
+        guard isShown else { return }
+        anchorButton = button
+        place(size: size, anchorButton: button)
+        window.invalidateShadow()
+    }
+
+    func hide() {
+        guard isShown else { return }
+        stopCollapseTimer()
+        window.orderOut(nil)
+        anchorButton?.highlight(false)
+        onVisibilityChange?(false)
+    }
+
+    private func place(size: CGSize, anchorButton button: NSStatusBarButton) {
+        let screen = button.window?.screen ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchor = button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) }
+            ?? NSRect(x: visible.midX, y: visible.maxY, width: 0, height: 0)
+        let frame = PanelPlacement.frame(size: size, anchorFrame: anchor, visibleFrame: visible)
+        window.setFrame(frame, display: true, animate: false)
+    }
+
+    // MARK: 鼠标移开自动收起
+
+    private func startCollapseTimer() {
+        stopCollapseTimer()
+        guard autoCollapseEnabled() else { return }
+        // .common：滚动、拖动时 runloop 会换模式，默认模式的定时器会停摆。
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in self?.collapseTick() }
+        RunLoop.main.add(timer, forMode: .common)
+        collapseTimer = timer
+    }
+
+    private func stopCollapseTimer() {
+        collapseTimer?.invalidate()
+        collapseTimer = nil
+    }
+
+    private func collapseTick() {
+        guard isShown else { return stopCollapseTimer() }
+        // 设置里中途关掉了：停掉，不再判断。
+        guard autoCollapseEnabled() else { return stopCollapseTimer() }
+        let mouse = NSEvent.mouseLocation
+        let inside = window.frame.insetBy(dx: -10, dy: -10).contains(mouse) || isOverAnchor(mouse)
+        if collapse.update(inside: inside, suppressed: isSuppressed(), now: ProcessInfo.processInfo.systemUptime) {
+            hide()
+        }
+    }
+
+    private func isOverAnchor(_ mouse: NSPoint) -> Bool {
+        guard let button = anchorButton, let host = button.window else { return false }
+        return host.convertToScreen(button.convert(button.bounds, to: nil)).insetBy(dx: -4, dy: -4).contains(mouse)
+    }
+
+    /// 这些时候鼠标在面板外面也不能收。
+    private func isSuppressed() -> Bool {
+        if isPinned() { return true }
+        // 正在拖选文字、拖动滚动条、按着鼠标
+        if NSEvent.pressedMouseButtons != 0 { return true }
+        // 有菜单展开着
+        if menuTracking > 0 { return true }
+        // 模态窗口（选择同步目录的 NSOpenPanel 等）
+        if NSApp.modalWindow != nil || window.attachedSheet != nil { return true }
+        // 正在输入：焦点在输入框的编辑器里
+        if let editor = window.firstResponder as? NSTextView, editor.isEditable { return true }
+        return false
+    }
+}

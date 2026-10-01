@@ -68,6 +68,11 @@ cp "$PROJ_DIR/usage.30s.py" "$APP/Contents/Resources/"
 [ -f "AppIcon.icns" ] && cp "AppIcon.icns" "$APP/Contents/Resources/"
 [ -d "Sources/Tokei/Resources/sit" ] && cp -R "Sources/Tokei/Resources/sit" "$APP/Contents/Resources/"
 [ -f "Sources/Tokei/Resources/github-mark.png" ] && cp "Sources/Tokei/Resources/github-mark.png" "$APP/Contents/Resources/"
+# 菜单栏动态显示用的工具图标（LobeHub，MIT）：只带运行时用的 PNG 和许可证，不带 source/ 里的 SVG
+if [ -d "Sources/Tokei/Resources/icons" ]; then
+    mkdir -p "$APP/Contents/Resources/icons"
+    cp Sources/Tokei/Resources/icons/*.png Sources/Tokei/Resources/icons/LICENSE.txt "$APP/Contents/Resources/icons/"
+fi
 # 界面词表：中文是源语言（代码里的原文就是 key），其他语言各一份 <lang>.lproj
 for lproj in Localization/*.lproj; do
     [ -d "$lproj" ] && cp -R "$lproj" "$APP/Contents/Resources/"

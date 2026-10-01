@@ -11,11 +11,11 @@
 4. 词表里没有已经不用的旧词条。
 法、日、韩允许缺词，缺了界面回退英文。
 """
-import io
+import ast
+import functools
 import re
 import subprocess
 import tempfile
-import tokenize
 import unittest
 from pathlib import Path
 
@@ -132,45 +132,55 @@ def unwrapped_swift_chinese():
     return found
 
 
-def _python_string_template(token):
-    """Python 字符串 token → 界面 key。f-string 的 {…} 换成 %@，此时字面 % 写成 %%。"""
-    prefix = re.match(r"[rRbBfFuU]*", token).group(0).lower()
-    body = token[len(prefix):]
-    quote = body[:3] if body[:3] in ('"""', "'''") else body[0]
-    body = body[len(quote):-len(quote)]
-    if "f" not in prefix:
-        return body
-    pieces = re.split(r"(\{\{|\}\}|\{[^{}]*\})", body)
-    has_args = any(p.startswith("{") and p not in ("{{",) and p != "}}" for p in pieces)
-    out = []
-    for piece in pieces:
-        if piece == "{{":
-            out.append("{")
-        elif piece == "}}":
-            out.append("}")
-        elif piece.startswith("{"):
-            out.append("%@")
-        else:
-            out.append(piece.replace("%", "%%") if has_args else piece)
-    return "".join(out)
-
-
+@functools.lru_cache(maxsize=None)
 def collector_keys():
-    """采集器输出、会进 App 界面的中文。"""
+    """采集器输出、会进 App 界面的中文。
+
+    用 ast 而不是 tokenize：Python 3.12 起 f-string 被拆成 FSTRING_START / FSTRING_MIDDLE /
+    FSTRING_END，不再是单个 STRING token，按 token 找会漏掉全部 f-string 模板
+    （「%@ 天活跃」这类），在 3.12+ 上被误报成"词表里有已经不用的词条"。
+    ast 在各版本上结构一致。
+    """
     source = (ROOT / "usage.30s.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    nodes = list(ast.walk(tree))
+
+    # f-string 的组成部分（字面片段、格式说明）不是独立的字符串，不能再单独算一遍。
+    parts = set()
+    for node in nodes:
+        if isinstance(node, ast.JoinedStr):
+            parts.update(id(v) for v in node.values if isinstance(v, ast.Constant))
+        elif isinstance(node, ast.FormattedValue) and node.format_spec is not None:
+            parts.add(id(node.format_spec))
+    # 单独成句的三引号字符串是 docstring / 块注释，不进界面。
+    bare = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
+
     keys = {}
-    previous = None
-    for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type == tokenize.STRING and CJK.search(token.string):
-            docstring = previous is None or previous.type in (
-                tokenize.INDENT, tokenize.DEDENT, tokenize.NEWLINE, tokenize.NL)
-            triple = re.match(r"[rRbBfFuU]*('''|\"\"\")", token.string)
-            if not (docstring and triple):
-                key = _python_string_template(token.string)
-                if not COLLECTOR_IGNORE.search(token.string) and not COLLECTOR_IGNORE.search(key):
-                    keys.setdefault(key, set()).add(f"usage.30s.py:{token.start[0]}")
-        if token.type not in (tokenize.COMMENT, tokenize.NL):
-            previous = token
+    for node in nodes:
+        if id(node) in parts:
+            continue
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            key = node.value
+        elif isinstance(node, ast.JoinedStr):
+            # f-string 的 {…} 换成 %@，此时字面 % 写成 %%。
+            has_args = any(isinstance(v, ast.FormattedValue) for v in node.values)
+            key = "".join(
+                "%@" if isinstance(v, ast.FormattedValue)
+                else (v.value.replace("%", "%%") if has_args else v.value)
+                for v in node.values)
+        else:
+            continue
+        if not CJK.search(key):      # 廉价预筛：get_source_segment 每次都要重新切分整份源码
+            continue
+        # 再看源码里是不是真写了中文；'\u9fff' 这类转义写法解码后是汉字，但不是界面文案。
+        segment = ast.get_source_segment(source, node) or ""
+        if not CJK.search(segment):
+            continue
+        if id(node) in bare and re.match(r"[rRbBfFuU]*('''|\"\"\")", segment):
+            continue
+        if COLLECTOR_IGNORE.search(segment) or COLLECTOR_IGNORE.search(key):
+            continue
+        keys.setdefault(key, set()).add(f"usage.30s.py:{node.lineno}")
     return keys
 
 

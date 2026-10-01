@@ -42,7 +42,8 @@ class QoderUsageModelTests(unittest.TestCase):
     def test_qoder_cards_use_only_their_selected_ranges(self):
         source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
         cards_start = source.index("private func toolCards(for u: Usage)")
-        cards_end = source.index("private func toolCardsLayout", cards_start)
+        # toolCards 之后紧跟的是总览页（表盘 + 头卡 + 工具列表）的构建函数。
+        cards_end = source.index("private func dialTools(for u: Usage", cards_start)
         cards = source[cards_start:cards_end]
 
         self.assertIn("active: qr.calls > 0 || qr.in + qr.cached + qr.out > 0", cards)

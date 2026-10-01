@@ -101,6 +101,7 @@ struct QuotaHistoryStoreCheck {
         try expect(reloaded.points.count == 1, "points outside retention should be pruned")
 
         try checkProjection()
+        try checkGrok()
         print("quota history store checks passed")
     }
 
@@ -162,6 +163,41 @@ struct QuotaHistoryStoreCheck {
             fableMarker?.activity.map(\.model) == ["Claude Fable"],
             "Fable markers should only include Fable activity"
         )
+    }
+
+    /// Grok 的额度轨迹：能记录、能画、旧版落盘的历史文件（没有 grokRemaining 字段）照常能读。
+    private static func checkGrok() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tokei-quota-history-grok-\(UUID().uuidString)")
+        let fileURL = directory.appendingPathComponent("quota_history.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = QuotaHistoryStore(fileURL: fileURL)
+        store.record(QuotaCapture(grokRemaining: 71.5), at: base)
+        store.record(QuotaCapture(grokRemaining: 70), at: base.addingTimeInterval(61))
+        try expect(store.points.count == 2, "Grok-only captures should be recorded")
+        try expect(store.points.map(\.grokRemaining) == [71.5, 70], "Grok remaining should be stored per minute")
+
+        let projection = QuotaHistoryProjection(points: store.points, tool: .grok)
+        try expect(projection.windowNames == ["额度"], "Grok has a single, neutrally named window")
+        try expect(projection.latestValues["额度"] == 70, "projection should keep Grok's latest value")
+        try expect(projection.dropEvents.count == 1 && projection.dropEvents[0].drop == 1.5,
+                   "a Grok drop should be detected")
+        try expect(projection.activityEvents.isEmpty, "Grok has no per-model activity markers")
+        try expect(QuotaHistoryTool.allCases.map(\.rawValue) == ["Claude Code", "Codex", "Grok"],
+                   "the trajectory picker offers every tool with history")
+
+        // 旧版文件：点里没有 grokRemaining，必须还能解码。
+        let legacy = Data("""
+        {"version":1,"points":[{"timestamp":1800000000,"claudeFiveHourRemaining":80,"claudeActivity":[],"codexActivity":[]}],
+         "lastClaudeModelTotals":{},"lastCodexModelTotals":{},"hasClaudeBaseline":false,"hasCodexBaseline":false}
+        """.utf8)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try legacy.write(to: fileURL)
+        let reloaded = QuotaHistoryStore(fileURL: fileURL)
+        try expect(reloaded.points.count == 1 && reloaded.points[0].grokRemaining == nil,
+                   "history files written before Grok support must still load")
     }
 
     private static func historyPoint(

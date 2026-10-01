@@ -54,7 +54,8 @@ class PanelTypographyTests(unittest.TestCase):
         source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
         self.assertIn("@AppStorage(PanelFontSize.defaultsKey)", source)
         self.assertIn("PanelFontSize.small.rawValue", source)
-        self.assertIn('Picker(L("字体大小")', source)
+        self.assertIn('settingsControlRow(L("字体大小"))', source)
+        self.assertIn("selection: $panelFontSize", source)
 
 
 if __name__ == "__main__":

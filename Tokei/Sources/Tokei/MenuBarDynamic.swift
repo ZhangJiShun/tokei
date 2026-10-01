@@ -1,0 +1,291 @@
+import AppKit
+
+// 菜单栏「动态显示」（方案 B · 图标环）：用某个 AI 工具时，菜单栏换成
+//   [ 工具图标 + 一圈剩余额度的环 ]  49%
+// 环的长度 = 剩余额度；剩余 ≤30% 变橙、≤15% 变红。图标取自 LobeHub（见 Resources/icons/LICENSE.txt）。
+
+// MARK: - 图标
+
+enum ToolIcons {
+    private static var cache: [String: NSImage] = [:]
+
+    /// 运行时从 App 包里找；开发时（没打成 .app）可以用环境变量 TOKEI_ICON_DIR 指向图标目录。
+    static func image(_ name: String) -> NSImage? {
+        if let hit = cache[name] { return hit }
+        var candidates: [URL] = []
+        if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "icons") {
+            candidates.append(url)
+        }
+        if let dir = ProcessInfo.processInfo.environment["TOKEI_ICON_DIR"] {
+            candidates.append(URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+        }
+        for url in candidates {
+            if let image = NSImage(contentsOf: url) {
+                cache[name] = image
+                return image
+            }
+        }
+        return nil
+    }
+
+    private static var grayCache: [String: NSImage] = [:]
+
+    /// 去色版（空闲时的静音环用）。去色只在第一次用到时算一次。
+    private static func grayImage(_ name: String) -> NSImage? {
+        if let hit = grayCache[name] { return hit }
+        guard let source = image(name), let tiff = source.tiffRepresentation, let input = CIImage(data: tiff),
+              let filter = CIFilter(name: "CIColorControls") else { return nil }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(0, forKey: kCIInputSaturationKey)
+        guard let output = filter.outputImage else { return nil }
+        let gray = NSImage(size: source.size)
+        gray.addRepresentation(NSCIImageRep(ciImage: output))
+        grayCache[name] = gray
+        return gray
+    }
+
+    /// 把单色蒙版染成 `color`。颜色可以是动态色（labelColor），在真正绘制时才按菜单栏外观取值。
+    private static func tinted(_ mask: NSImage, _ color: NSColor) -> NSImage {
+        NSImage(size: mask.size, flipped: false) { rect in
+            mask.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+    }
+
+    /// 在 `rect` 里画某个工具的图标。找不到图标文件时画一个带首字母的圆，保证菜单栏永远有东西。
+    static func draw(_ tool: ActivityTool, in rect: NSRect, alpha: CGFloat, grayscale: Bool = false) {
+        switch tool {
+        case .claude:
+            draw("claude-color", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
+        case .codex:
+            draw("codex-color", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
+        case .kimicode:
+            // 彩色版里的 K 是纯白，浅色菜单栏上看不见：蓝点保留原色，字母跟随菜单栏深浅。
+            draw("kimi-dot", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
+            if let mark = image("kimi-mark") {
+                tinted(mark, .labelColor).draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+            }
+        case .grok:
+            // LobeHub 只有 Grok 的单色版：按菜单栏深浅染色。
+            if let mask = image("grok") {
+                tinted(mask, .labelColor).draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+            } else {
+                fallback(tool, in: rect, alpha: alpha)
+            }
+        }
+    }
+
+    private static func draw(_ name: String, in rect: NSRect, alpha: CGFloat, tool: ActivityTool,
+                             grayscale: Bool = false) {
+        if let icon = (grayscale ? grayImage(name) : nil) ?? image(name) {
+            icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+        } else if tool != .kimicode {
+            fallback(tool, in: rect, alpha: alpha)
+        }
+    }
+
+    private static func fallback(_ tool: ActivityTool, in rect: NSRect, alpha: CGFloat) {
+        MenuBarDynamic.color(for: tool).withAlphaComponent(alpha).setFill()
+        NSBezierPath(ovalIn: rect).fill()
+        let letter = NSAttributedString(
+            string: String(tool.displayName.prefix(1)),
+            attributes: [.font: NSFont.systemFont(ofSize: rect.height * 0.62, weight: .bold),
+                         .foregroundColor: NSColor.white.withAlphaComponent(alpha)])
+        let size = letter.size()
+        letter.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
+    }
+}
+
+// MARK: - 呈现
+
+enum MenuBarDynamic {
+    struct Result {
+        var presentation: MenuBarPresentation
+        /// 悬停卡片的内容。
+        var hover: StatusHoverContent
+    }
+
+    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+
+    static func color(for tool: ActivityTool) -> NSColor {
+        switch tool {
+        case .claude: return AppDelegate.claudeColor
+        case .codex: return AppDelegate.codexColor
+        case .kimicode: return AppDelegate.kimicodeColor
+        case .grok: return AppDelegate.grokColor
+        }
+    }
+
+    /// - Parameter events: `ToolActivityTracker.ordered` 的结果：第一项是要显示的工具，其余是同时在用的；
+    ///   为空就返回 nil（该显示空闲样式）。
+    static func result(usage: Usage?, events: [ToolActivityEvent], settings: DynamicMenuBarSettings,
+                       now: Date, keepAwake: Bool) -> Result? {
+        guard settings.enabled, let current = events.first else { return nil }
+        let tool = current.tool
+        let others = events.dropFirst().map(\.tool)
+
+        var windows: [QuotaDialWindow] = []
+        if let usage, let built = QuotaDialBuilder.windows(forToolID: tool.usageID, usage: usage) {
+            windows = built.windows
+        }
+        let picked = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) })
+        let window = picked.map { windows[$0] }
+        let usable = window.flatMap { $0.stale ? nil : $0 }
+
+        let presentation = presentation(
+            tool: tool, remaining: usable?.remaining, stale: window?.stale == true, hasUsage: usage != nil,
+            extraTools: others.count, keepAwake: keepAwake)
+        return Result(presentation: presentation,
+                      hover: hover(tool: tool, others: others, windows: windows, hold: settings.hold, now: now))
+    }
+
+    /// 一份菜单栏呈现：图标环 + 百分比。拆出来是为了离屏截图能直接喂入各种剩余量。
+    static func presentation(tool: ActivityTool, remaining: Double?, stale: Bool, hasUsage: Bool,
+                             extraTools: Int, keepAwake: Bool) -> MenuBarPresentation {
+        let image = ringImage(tool: tool, remaining: remaining, stale: stale,
+                              extraTools: extraTools, keepAwake: keepAwake)
+        let text: String
+        if !hasUsage { text = "…" }
+        else if let remaining { text = "\(Int(remaining.rounded()))%" }
+        else { text = "—" }
+        let title = NSMutableAttributedString(string: text, attributes: [
+            .font: valueFont,
+            .baselineOffset: 1,
+            .foregroundColor: titleColor(remaining: remaining),
+        ])
+        return MenuBarPresentation(image: image, title: title)
+    }
+
+    private static func titleColor(remaining: Double?) -> NSColor {
+        guard let remaining else { return .secondaryLabelColor }
+        if remaining <= 15 { return .systemRed }
+        if remaining <= 30 { return .systemOrange }
+        return .labelColor
+    }
+
+    /// 悬停卡片：工具名；每个窗口「剩余 · 重置倒计时」；页脚写「正在使用 · N 分钟无活动后恢复」和同时在用的别的工具。
+    static func hover(tool: ActivityTool, others: [ActivityTool], windows: [QuotaDialWindow],
+                      hold: TimeInterval, now: Date) -> StatusHoverContent {
+        var lines: [String] = []
+        for w in windows {
+            var line = L("%@ 剩余 %@%%", w.title, String(Int(w.remaining.rounded())))
+            if w.stale {
+                line += " · " + L("读数已过期")
+            } else if let minutes = w.minutesToReset(now: now), minutes > 0 {
+                line += " · " + L("%@ 后重置", QuotaPace.duration(minutes: minutes))
+            }
+            lines.append(line)
+        }
+        var footnotes = [L("正在使用 · %@无活动后恢复", L("%@ 分钟", Int(hold / 60)))]
+        if !others.isEmpty {
+            footnotes.append(L("同时在用：%@", others.map(\.displayName).joined(separator: "、")))
+        }
+        return StatusHoverContent(title: tool.displayName, lines: lines, footnotes: footnotes)
+    }
+
+    // MARK: 绘制
+
+    /// 22×22 的环 + 中央图标。非模板图：绘制时才取动态色，所以随菜单栏深浅自动换色。
+    ///
+    /// `muted`：空闲时的静音环——环和图标都是灰的，一眼能和「正在用」的彩色环分开；
+    /// 但额度告急（≤30%）时照样变橙 / 红，不能因为空闲就把警告藏起来。
+    /// `tint`：环的颜色，默认取工具色（同一个工具的不同窗口可以传不同的色）。
+    static func ringImage(tool: ActivityTool, remaining: Double?, stale: Bool,
+                          extraTools: Int, keepAwake: Bool,
+                          muted: Bool = false, tint: NSColor? = nil) -> NSImage {
+        let side: CGFloat = 22
+        let warned = (remaining ?? 100) <= 30
+        let grayed = muted && !warned
+        return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            let center = NSPoint(x: side / 2, y: side / 2)
+            let radius: CGFloat = 9.2
+            let lineWidth: CGFloat = 2.3
+
+            // 轨道
+            let track = NSBezierPath()
+            track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+            track.lineWidth = lineWidth
+            NSColor.labelColor.withAlphaComponent(0.2).setStroke()
+            track.stroke()
+
+            // 剩余额度：从 12 点钟方向顺时针
+            let fraction = min(1, max(0, (remaining ?? 100) / 100))
+            if fraction > 0.004 {
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: center, radius: radius, startAngle: 90,
+                              endAngle: 90 - 360 * fraction, clockwise: true)
+                arc.lineWidth = lineWidth
+                arc.lineCapStyle = .round
+                var arcColor = grayed ? NSColor.labelColor.withAlphaComponent(0.55) : (tint ?? color(for: tool))
+                if let remaining {
+                    if remaining <= 15 { arcColor = .systemRed } else if remaining <= 30 { arcColor = .systemOrange }
+                }
+                arcColor.withAlphaComponent(remaining == nil || stale ? 0.3 : 1).setStroke()
+                arc.stroke()
+            }
+
+            // 中央图标
+            let icon: CGFloat = 11
+            ToolIcons.draw(tool, in: NSRect(x: center.x - icon / 2, y: center.y - icon / 2,
+                                            width: icon, height: icon),
+                           alpha: stale ? 0.55 : (grayed ? 0.8 : 1), grayscale: grayed)
+
+            // 同时还有别的工具在用：右上角「+N」
+            if extraTools > 0 {
+                let label = NSAttributedString(
+                    string: "+\(min(extraTools, 9))",
+                    attributes: [.font: NSFont.systemFont(ofSize: 6.5, weight: .bold),
+                                 .foregroundColor: NSColor.white])
+                let size = label.size()
+                let pill = NSRect(x: side - size.width - 4, y: side - 8.5, width: size.width + 3.5, height: 8.5)
+                NSColor.controlAccentColor.setFill()
+                NSBezierPath(roundedRect: pill, xRadius: 4.25, yRadius: 4.25).fill()
+                label.draw(at: NSPoint(x: pill.minX + 1.75, y: pill.minY + (pill.height - size.height) / 2))
+            }
+
+            // 保持唤醒开着：右下角一个小绿点（和空闲样式里的「活动」点同一个意思）
+            if keepAwake {
+                NSColor.systemGreen.setFill()
+                NSBezierPath(ovalIn: NSRect(x: side - 6, y: 0.5, width: 5, height: 5)).fill()
+            }
+            return true
+        }
+    }
+}
+
+// MARK: - Tokei 标
+
+extension MenuBarDynamic {
+    /// Tokei 自己的标（秒表）。系统符号做成模板图，随菜单栏深浅自动换色。
+    /// 用在没有任何额度可显示的时候（「仅图标」、额度来源全关、数据还没读到）。
+    static func brandMark(dot: NSColor? = nil) -> NSImage {
+        let side: CGFloat = 18
+        let symbol = NSImage(systemSymbolName: "timer", accessibilityDescription: "Tokei")?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
+        guard dot != nil else {
+            let plain = symbol ?? NSImage(size: NSSize(width: side, height: side))
+            plain.isTemplate = true
+            return plain
+        }
+        // 带状态点（保持唤醒 / 额度告急）：模板图不能带颜色，所以改成绘制时取 labelColor 的非模板图。
+        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            if let symbol {
+                let mask = NSImage(size: symbol.size, flipped: false) { r in
+                    symbol.draw(in: r)
+                    NSColor.labelColor.set()
+                    r.fill(using: .sourceAtop)
+                    return true
+                }
+                let size = symbol.size
+                mask.draw(in: NSRect(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2,
+                                     width: size.width, height: size.height))
+            }
+            dot?.setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.width - 6, y: 0.5, width: 5, height: 5)).fill()
+            return true
+        }
+    }
+}
+

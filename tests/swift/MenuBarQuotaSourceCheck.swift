@@ -9,7 +9,7 @@ private func expect(_ condition: @autoclosure () -> Bool, _ message: String) thr
     if !condition() { throw TestFailure.assertion(message) }
 }
 
-/// main.swift 有顶层语句，无法 -parse-as-library 编入；这里只补 MenuBarStyle 用到的颜色常量。
+/// main.swift 有顶层语句，无法 -parse-as-library 编入；这里只补 MenuBarQuota 用到的颜色常量。
 final class AppDelegate {
     static let claudeColor = NSColor(red: 0.92, green: 0.52, blue: 0.40, alpha: 1)
     static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
@@ -30,8 +30,8 @@ struct MenuBarQuotaSourceCheck {
         try checkReading()
         try checkRenderable()
         try checkDensity()
-        try checkWindowGlyphsAreDistinct()
-        try checkRenderedColor()
+        try checkFamilyColors()
+        try checkIdlePlan()
 
         print("menu bar quota source checks passed")
     }
@@ -64,9 +64,9 @@ struct MenuBarQuotaSourceCheck {
         try expect(defaultOn == ["claude5h", "codexWeek"],
                    "only the two historically-on windows may default on: \(defaultOn)")
 
-        let windows = MenuBarQuotaSource.allCases.map(\.window)
-        try expect(windows == [.fiveHour, .week, .week, .fiveHour, .week, .fiveHour, nil, nil],
-                   "window kinds changed")
+        // 同一个工具有两个窗口同时显示时，环旁边用这个小字区分
+        let tags = MenuBarQuotaSource.allCases.map(\.windowTag)
+        try expect(tags == ["5h", "周", "Fable", "5h", "周", "5h", "订阅", nil], "window tags changed: \(tags)")
     }
 
     private static func checkDefaults() throws {
@@ -105,7 +105,7 @@ struct MenuBarQuotaSourceCheck {
         try expect(metrics.map(\.value) == ["80", "65"],
                    "default values changed: \(metrics.map(\.value))")
 
-        let full = MenuBarTitleRenderer.metricsForDisplay(metrics, density: .full)
+        let full = MenuBarMetricSelection.forDisplay(metrics, density: .full)
         try expect(full.map(\.value) == ["80", "65"], "default full layout changed")
         try expect(full.map(\.kind.nsColor) == [AppDelegate.claudeColor, AppDelegate.codexColor],
                    "default colors changed")
@@ -181,75 +181,77 @@ struct MenuBarQuotaSourceCheck {
             MenuBarMetric(kind: .quota(.grok), value: "90", remaining: 90),
         ]
 
-        let full = MenuBarTitleRenderer.metricsForDisplay(metrics, density: .full)
+        let full = MenuBarMetricSelection.forDisplay(metrics, density: .full)
         try expect(full.map(\.value) == ["80", "60"],
                    "full density must stay capped at the first two: \(full.map(\.value))")
 
-        let lowest = MenuBarTitleRenderer.metricsForDisplay(metrics, density: .lowest)
+        let lowest = MenuBarMetricSelection.forDisplay(metrics, density: .lowest)
         try expect(lowest.map(\.value) == ["12"], "lowest must pick the smallest remaining")
 
-        let icon = MenuBarTitleRenderer.metricsForDisplay(metrics, density: .icon)
+        let icon = MenuBarMetricSelection.forDisplay(metrics, density: .icon)
         try expect(icon.map(\.value) == ["12"], "icon density must track the lowest metric")
     }
 
-    /// 同家族的两个窗口同色，只能靠符号区分——这里就是在守那个符号。
-    private static func checkWindowGlyphsAreDistinct() throws {
+    /// 同家族的两个窗口同色；Fable 和 Claude 周同为周窗口，只能靠颜色分开。
+    private static func checkFamilyColors() throws {
         try expect(MenuBarQuotaSource.claude5h.nsColor == MenuBarQuotaSource.claudeWeek.nsColor,
                    "claude windows are expected to share one family color")
-
-        let fiveHour = try symbolsGlyph(.claude5h)
-        let week = try symbolsGlyph(.claudeWeek)
-        try expect(fiveHour != week,
-                   "5h and weekly must not render the same gauge, otherwise they are unreadable")
-
-        // 「圆点」样式：只有 5h 换成手绘沙漏，周窗口保留原来的文字圆点。
-        try expect(dotsTitle(.claude5h).contains("\u{FFFC}"),
-                   "dots style must draw a glyph attachment for the 5h window")
-        try expect(dotsTitle(.claudeWeek).contains("●"),
-                   "dots style must keep the plain bullet for weekly windows")
-    }
-
-    private static func checkRenderedColor() throws {
-        let rendered = MenuBarTitleRenderer.render(
-            style: .compact, density: .full, keepAwake: false,
-            metrics: [MenuBarMetric(kind: .quota(.codex5h), value: "37", remaining: 37)]
-        )
-        try expect(rendered.title.string == "37", "unexpected title: \(rendered.title.string)")
-        let color = rendered.title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
-        try expect(color == AppDelegate.codexColor,
-                   "codex5h must render in the Codex color, got \(String(describing: color))")
-
-        // Fable 和 Claude 周同为周窗口、符号一样，只能靠颜色分开。
+        try expect(MenuBarQuotaSource.codex5h.nsColor == AppDelegate.codexColor,
+                   "codex5h must use the Codex color")
         try expect(MenuBarQuotaSource.claudeFable.nsColor != MenuBarQuotaSource.claudeWeek.nsColor,
-                   "Fable needs its own color, the weekly glyph alone cannot separate them")
+                   "Fable needs its own color, the ring alone cannot separate it from the weekly window")
+        // 每个窗口属于哪个工具（环里画哪个工具的图标）
+        try expect(MenuBarQuotaSource.claudeFable.tool == .claude && MenuBarQuotaSource.kimiSubscription.tool == .kimicode
+                   && MenuBarQuotaSource.codexWeek.tool == .codex && MenuBarQuotaSource.grok.tool == .grok,
+                   "source → tool mapping changed")
     }
 
-    private static func symbolsGlyph(_ source: MenuBarQuotaSource) throws -> Data {
-        let rendered = MenuBarTitleRenderer.render(
-            style: .symbols, density: .full, keepAwake: false,
-            metrics: [MenuBarMetric(kind: .quota(source), value: "50", remaining: 50)]
-        )
-        var found: Data?
-        rendered.title.enumerateAttribute(
-            .attachment,
-            in: NSRange(location: 0, length: rendered.title.length),
-            options: []
-        ) { value, _, _ in
-            if let image = (value as? NSTextAttachment)?.image, let tiff = image.tiffRepresentation {
-                found = tiff
-            }
+    /// 空闲时菜单栏要画什么（纯数据）：几个环、有没有小字、标上的点。
+    private static func checkIdlePlan() throws {
+        func quota(_ source: MenuBarQuotaSource, _ remaining: Double) -> MenuBarMetric {
+            MenuBarMetric(kind: .quota(source), value: String(Int(remaining)), remaining: remaining)
         }
-        guard let found else {
-            throw TestFailure.assertion("no gauge image rendered for \(source.rawValue)")
-        }
-        return found
-    }
+        let normal = [quota(.claude5h, 80), quota(.codexWeek, 65)]
 
-    private static func dotsTitle(_ source: MenuBarQuotaSource) -> String {
-        MenuBarTitleRenderer.render(
-            style: .dots, density: .full, keepAwake: false,
-            metrics: [MenuBarMetric(kind: .quota(source), value: "50", remaining: 50)]
-        ).title.string
+        // 双额度：两个环，不同工具不加小字
+        let full = MenuBarIdlePlan.make(metrics: normal, density: .full, keepAwake: false, hasUsage: true)
+        guard case .rings(let rings) = full.content else { throw TestFailure.assertion("full must draw rings") }
+        try expect(rings.map(\.value) == ["80", "65"] && rings.allSatisfy { $0.tag == nil },
+                   "two different tools need no window tags: \(rings)")
+
+        // 单额度：只画剩得最少的那个
+        let lowest = MenuBarIdlePlan.make(metrics: normal, density: .lowest, keepAwake: false, hasUsage: true)
+        guard case .rings(let one) = lowest.content else { throw TestFailure.assertion("lowest must draw a ring") }
+        try expect(one.map(\.value) == ["65"], "lowest must keep the tightest window: \(one.map(\.value))")
+
+        // 同一个工具的两个窗口：要靠小字区分 5h / 周
+        let same = MenuBarIdlePlan.make(metrics: [quota(.claude5h, 80), quota(.claudeWeek, 60)],
+                                        density: .full, keepAwake: false, hasUsage: true)
+        guard case .rings(let tagged) = same.content else { throw TestFailure.assertion("same-tool must draw rings") }
+        try expect(tagged.map(\.tag) == ["5h", "周"], "same tool needs window tags: \(tagged.map(\.tag))")
+
+        // 仅图标：只有标；告急时标上有橙 / 红点，保持唤醒是绿点，告急优先
+        let icon = MenuBarIdlePlan.make(metrics: normal, density: .icon, keepAwake: false, hasUsage: true)
+        try expect(icon.content == .mark(text: nil) && icon.dot == .none, "icon density is the bare mark")
+        let awake = MenuBarIdlePlan.make(metrics: normal, density: .icon, keepAwake: true, hasUsage: true)
+        try expect(awake.dot == .awake, "keep-awake shows a green dot on the mark")
+        let warn = MenuBarIdlePlan.make(metrics: [quota(.claude5h, 28)], density: .icon, keepAwake: true, hasUsage: true)
+        try expect(warn.dot == .warning, "a low quota beats the keep-awake dot")
+        let critical = MenuBarIdlePlan.make(metrics: [quota(.claude5h, 12)], density: .icon, keepAwake: false, hasUsage: true)
+        try expect(critical.dot == .critical, "≤15% is critical")
+
+        // 保持唤醒开着、画的是环：环上的点由 awake 标志表达，标不画点
+        let ringAwake = MenuBarIdlePlan.make(metrics: normal, density: .full, keepAwake: true, hasUsage: true)
+        try expect(ringAwake.awake && ringAwake.dot == .none, "rings carry the awake flag, not a mark dot")
+
+        // 没有额度可显示：有今日总量就写它，否则只留标；数据还没读到时标 + 省略号
+        let total = MenuBarIdlePlan.make(metrics: [MenuBarMetric(kind: .total, value: "5.9亿")],
+                                         density: .full, keepAwake: false, hasUsage: true)
+        try expect(total.content == .mark(text: "5.9亿"), "falls back to the daily total")
+        let empty = MenuBarIdlePlan.make(metrics: [], density: .full, keepAwake: false, hasUsage: true)
+        try expect(empty.content == .mark(text: nil), "no metrics → bare mark")
+        let loading = MenuBarIdlePlan.make(metrics: [], density: .full, keepAwake: false, hasUsage: false)
+        try expect(loading.content == .mark(text: "…"), "no data yet → mark with an ellipsis")
     }
 
     private static func decodeFixture(_ json: String) throws -> Usage {

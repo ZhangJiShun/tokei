@@ -1081,6 +1081,16 @@ enum Fmt {
         return String(format: "%.0f", v)
     }
 
+    /// 中文按「万 / 亿」换算并保留一位小数（2.3亿、345.6万）；其他语言沿用 K / M / B。
+    /// 额度周期这类要和中文用户的直觉对上的数字用它，别处仍是 `human`。
+    static func wanYi(_ n: Int) -> String {
+        guard L10n.isChinese else { return human(n) }
+        let v = Double(n)
+        if v >= 100_000_000 { return String(format: "%.1f亿", v / 100_000_000) } // l10n-ignore
+        if v >= 10_000 { return String(format: "%.1f万", v / 10_000) } // l10n-ignore
+        return String(format: "%.0f", v)
+    }
+
     /// 千分位精确写法，如 234,567,890。分隔符固定为逗号，不随语言环境变化。
     static func grouped(_ n: Int) -> String {
         let formatter = NumberFormatter()

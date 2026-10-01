@@ -111,24 +111,30 @@ final class KeepAwake: ObservableObject {
 // footer 咖啡按钮:点击一键开关,展开选时长 / 模式 / 低电保护。
 struct KeepAwakeMenu: View {
     @ObservedObject var ka: KeepAwake
+    @State private var hover = false
     var body: some View {
         Button {
             ka.toggle()
         } label: {
+            // 标题栏里的图标按钮；防休眠开着时旁边带剩余时间。
             HStack(spacing: 4) {
                 Image(systemName: ka.active ? "cup.and.saucer.fill" : "cup.and.saucer")
-                    .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                Text(ka.active ? ka.statusLabel : L("防休眠"))
-                    .font(.system(size: Theme.fontSize(11), weight: .medium))
+                    .font(.system(size: Theme.fontSize(12), weight: .medium))
+                if ka.active {
+                    Text(ka.statusLabel)
+                        .font(.num(Theme.fontSize(10.5), .medium))
+                }
             }
-            .foregroundStyle(ka.active ? AnyShapeStyle(Theme.claude) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(ka.active ? Theme.claude.opacity(0.14) : Color.clear))
+            .foregroundStyle(ka.active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(hover ? Theme.tPrimary : Theme.tSecondary))
+            .padding(.horizontal, ka.active ? 8 : 0)
+            .frame(minWidth: 28, minHeight: 28)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(ka.active ? Theme.accent.opacity(0.15) : (hover ? Theme.controlFill : Color.clear)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(L("左键开关 · 右键配置时长/模式"))
+        .onHover { hover = $0 }
+        .help(L("防休眠") + " · " + L("左键开关 · 右键配置时长/模式"))
         .contextMenu {
             Button { ka.start(minutes: nil) } label: { Label(L("无限期"), systemImage: "infinity") }
             Button { ka.start(minutes: 15) }  label: { Text(L("15 分钟")) }

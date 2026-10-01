@@ -16,6 +16,8 @@ struct QuotaHistoryPoint: Codable, Equatable, Identifiable {
     var codexWeekRemaining: Double?
     var claudeActivity: [QuotaModelActivity] = []
     var codexActivity: [QuotaModelActivity] = []
+    /// Grok 当前额度周期的剩余百分比。可选字段：旧版落盘的历史文件里没有它，照常能读。
+    var grokRemaining: Double?
 
     var id: Int { timestamp }
 }
@@ -25,6 +27,7 @@ struct QuotaCapture {
     var claudeWeekRemaining: Double?
     var claudeFableWeekRemaining: Double?
     var codexWeekRemaining: Double?
+    var grokRemaining: Double?
     var claudeModelTotals: [String: Int]
     var codexModelTotals: [String: Int]
 
@@ -33,6 +36,7 @@ struct QuotaCapture {
         claudeWeekRemaining: Double? = nil,
         claudeFableWeekRemaining: Double? = nil,
         codexWeekRemaining: Double? = nil,
+        grokRemaining: Double? = nil,
         claudeModelTotals: [String: Int] = [:],
         codexModelTotals: [String: Int] = [:]
     ) {
@@ -40,6 +44,7 @@ struct QuotaCapture {
         self.claudeWeekRemaining = claudeWeekRemaining
         self.claudeFableWeekRemaining = claudeFableWeekRemaining
         self.codexWeekRemaining = codexWeekRemaining
+        self.grokRemaining = grokRemaining
         self.claudeModelTotals = claudeModelTotals
         self.codexModelTotals = codexModelTotals
     }
@@ -138,13 +143,15 @@ final class QuotaHistoryStore: ObservableObject {
             claudeFableWeekRemaining: normalized(capture.claudeFableWeekRemaining),
             codexWeekRemaining: normalized(capture.codexWeekRemaining),
             claudeActivity: claudeActivity,
-            codexActivity: codexActivity
+            codexActivity: codexActivity,
+            grokRemaining: normalized(capture.grokRemaining)
         )
 
         let hasUsefulData = incoming.claudeFiveHourRemaining != nil ||
             incoming.claudeWeekRemaining != nil ||
             incoming.claudeFableWeekRemaining != nil ||
             incoming.codexWeekRemaining != nil ||
+            incoming.grokRemaining != nil ||
             !incoming.claudeActivity.isEmpty ||
             !incoming.codexActivity.isEmpty
 
@@ -271,6 +278,8 @@ final class QuotaHistoryStore: ObservableObject {
             incoming.claudeFableWeekRemaining ?? existing.claudeFableWeekRemaining
         merged.codexWeekRemaining =
             incoming.codexWeekRemaining ?? existing.codexWeekRemaining
+        merged.grokRemaining =
+            incoming.grokRemaining ?? existing.grokRemaining
         merged.claudeActivity = mergeActivity(existing.claudeActivity, incoming.claudeActivity)
         merged.codexActivity = mergeActivity(existing.codexActivity, incoming.codexActivity)
         return merged

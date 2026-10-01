@@ -93,7 +93,79 @@ struct PopoverPlacementCheck {
             "an unmeasured panel falls back to the provisional size"
         )
 
+        try checkWindowFrame()
+        try checkAutoCollapse()
         print("popover placement checks passed")
+    }
+
+    /// 面板窗口：顶边贴菜单栏下沿，水平以按钮为中心，夹在可见区域内。
+    private static func checkWindowFrame() throws {
+        // 一块 1440×900 的屏幕，菜单栏 24 高 → 可见区域上沿在 y=876
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 876)
+        let size = CGSize(width: 440, height: 700)
+        let button = NSRect(x: 1000, y: 876, width: 60, height: 24)
+
+        let centered = PanelPlacement.frame(size: size, anchorFrame: button, visibleFrame: visible)
+        try expect(centered.maxY == visible.maxY, "the top edge sits flush against the menu bar, no gap")
+        try expect(centered.midX == button.midX, "the panel is centred under the status item")
+        try expect(centered.size == size, "size is passed through untouched")
+
+        // 按钮靠近右边：夹在右边缘内，留 8
+        let right = PanelPlacement.frame(size: size, anchorFrame: NSRect(x: 1400, y: 876, width: 30, height: 24),
+                                         visibleFrame: visible)
+        try expect(right.maxX == visible.maxX - 8, "clamped inside the right edge")
+        // 按钮靠近左边
+        let left = PanelPlacement.frame(size: size, anchorFrame: NSRect(x: 4, y: 876, width: 30, height: 24),
+                                        visibleFrame: visible)
+        try expect(left.minX == visible.minX + 8, "clamped inside the left edge")
+
+        // 外接显示器在主屏右边：x 用屏幕自己的坐标，不是从 0 开始
+        let secondary = NSRect(x: 1440, y: -200, width: 1920, height: 1056)
+        let onSecondary = PanelPlacement.frame(
+            size: size, anchorFrame: NSRect(x: 3300, y: 856, width: 40, height: 24), visibleFrame: secondary)
+        try expect(onSecondary.maxY == secondary.maxY, "flush to the top of the secondary screen's visible area")
+        try expect(onSecondary.maxX == secondary.maxX - 8 && onSecondary.minX > secondary.minX,
+                   "clamped on the secondary screen, not the primary one")
+
+        // 面板比屏幕还宽：贴左，不会落到屏幕外
+        let tiny = PanelPlacement.frame(size: CGSize(width: 900, height: 300), anchorFrame: button,
+                                        visibleFrame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        try expect(tiny.minX == 0, "a panel wider than the screen falls back to the left edge")
+    }
+
+    /// 鼠标移开后自动收起的状态机。
+    private static func checkAutoCollapse() throws {
+        var c = PanelAutoCollapse()
+        // 鼠标从没进来过（比如从 Finder 重新打开）：不收
+        try expect(!c.update(inside: false, suppressed: false, now: 0), "not armed yet")
+        try expect(!c.update(inside: false, suppressed: false, now: 100), "never collapses before the mouse has been inside")
+
+        // 进来过，再出去：满 0.6 秒才收
+        try expect(!c.update(inside: true, suppressed: false, now: 101), "inside")
+        try expect(!c.update(inside: false, suppressed: false, now: 102.0), "just left")
+        try expect(!c.update(inside: false, suppressed: false, now: 102.5), "0.5s outside is not enough")
+        try expect(c.update(inside: false, suppressed: false, now: 102.6), "0.6s outside collapses")
+
+        // 中途回来重新计时
+        var d = PanelAutoCollapse()
+        _ = d.update(inside: true, suppressed: false, now: 0)
+        _ = d.update(inside: false, suppressed: false, now: 1)
+        try expect(!d.update(inside: true, suppressed: false, now: 1.4), "coming back cancels the countdown")
+        try expect(!d.update(inside: false, suppressed: false, now: 1.5), "the countdown starts over")
+        try expect(!d.update(inside: false, suppressed: false, now: 2.0), "0.5s after restarting")
+        try expect(d.update(inside: false, suppressed: false, now: 2.1), "0.6s after restarting")
+
+        // 菜单展开 / 拖选 / 输入 / 已固定：不收，并且清掉计时（结束后要再等满 0.6 秒）
+        var e = PanelAutoCollapse()
+        _ = e.update(inside: true, suppressed: false, now: 0)
+        _ = e.update(inside: false, suppressed: false, now: 1)
+        try expect(!e.update(inside: false, suppressed: true, now: 5), "suppressed: never collapses")
+        try expect(!e.update(inside: false, suppressed: false, now: 5.1), "the timer was cleared while suppressed")
+        try expect(e.update(inside: false, suppressed: false, now: 5.7), "and collapses 0.6s after suppression ends")
+
+        // 重新打开：状态清零
+        e.reset()
+        try expect(!e.update(inside: false, suppressed: false, now: 50), "reset un-arms it again")
     }
 
     private static func expect(_ condition: @autoclosure () -> Bool,

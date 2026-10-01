@@ -1,0 +1,130 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ToolActivityTests(unittest.TestCase):
+    """菜单栏动态显示里「判断正在用哪个工具」的纯逻辑。"""
+
+    def test_activity_tracking_log_classification_and_window_choice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "tool-activity-check"
+            subprocess.run(
+                [
+                    "swiftc",
+                    "-parse-as-library",
+                    "-module-cache-path", str(Path(tmp) / "module-cache"),
+                    str(ROOT / "Tokei/Sources/Tokei/ToolActivity.swift"),
+                    str(ROOT / "tests/swift/ToolActivityCheck.swift"),
+                    "-o", str(binary),
+                ],
+                check=True,
+                cwd=ROOT,
+            )
+            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+            self.assertIn("tool activity checks passed", result.stdout)
+
+    def test_session_log_roots_match_the_collector(self):
+        """各工具的会话目录要和采集器认的一致，否则「在用」永远认不出来。"""
+        collector = (ROOT / "usage.30s.py").read_text()
+        activity = (ROOT / "Tokei/Sources/Tokei/ToolActivity.swift").read_text()
+        for needle in ('os.path.join(HOME, ".claude", "projects")',
+                       'os.path.join(HOME, ".codex", "sessions")',
+                       '"GROK_HOME"', '"sessions")'):
+            self.assertIn(needle, collector)
+        for needle in ('"/.claude/projects"', '"/.codex/sessions"', '"GROK_HOME"',
+                       '"/.kimi-code"', '"/.kimi"', '"TOKEI_KIMI_DIR"'):
+            self.assertIn(needle, activity)
+
+    def test_dynamic_status_is_wired_into_the_app_and_stays_cheap_when_idle(self):
+        app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        # 动态分支在前，空闲时走同一套图标环的静音版
+        self.assertIn("dynamicStatusResult()", app)
+        self.assertIn("MenuBarIdle.presentation(plan:", app)
+        self.assertNotIn("MenuBarTitleRenderer", app)
+        # 兜底信号来自本机数据，不是合并后的多设备数据
+        self.assertIn("observeToolTotals(local)", app)
+        # 空闲时不留周期性开销：只有一个「到点重画」的一次性定时器，没有任何动画
+        self.assertIn("activityExpiryTimer?.invalidate()", app)
+        self.assertNotIn("breathTimer", app)
+        self.assertNotIn("breathPhase", app)
+        # 显示哪个工具走带粘滞的 ordered()，不是「最近优先」
+        self.assertIn("activityTracker.ordered(", app)
+        dynamic = (ROOT / "Tokei/Sources/Tokei/MenuBarDynamic.swift").read_text()
+        self.assertNotIn("breath", dynamic)
+
+    def test_first_frame_is_the_new_style_not_the_old_one(self):
+        """首次启动先出现旧样式「T …」：第一帧画在读缓存之前、活动记录又是空的。"""
+        app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        launch = app[app.index("func applicationDidFinishLaunching"):]
+        # 先读缓存，再画第一帧
+        self.assertLess(launch.index("store.primeCachedUsage()"), launch.index("updateStatusTitle()"))
+        # 用各工具会话日志的最后修改时间恢复「刚刚在用谁」，放后台线程，不卡启动
+        self.assertIn("seedToolActivityFromLogs()", app)
+        self.assertIn("ActivityLogLocations.latestModifications(", app)
+        seed = app[app.index("private func seedToolActivityFromLogs"):]
+        seed = seed[:seed.index("private func refreshToolActivityWatcher")]
+        self.assertIn("DispatchQueue.global", seed)
+        self.assertIn("activityTracker.note(", seed)
+
+    def test_the_old_icon_styles_are_gone(self):
+        """旧的 7 种图标样式（经典白/彩色/刻度/圆点/数字/星轨/椰影）整体删除，只剩一套图标环。"""
+        sources = "".join(p.read_text() for p in (ROOT / "Tokei/Sources/Tokei").glob("*.swift"))
+        for gone in ("MenuBarStyle", "MenuBarArtwork", "MenuBarTitleRenderer", "menuBarStyle",
+                     "starTrail", "palm("):
+            self.assertNotIn(gone, sources, f"{gone} 应该已删除")
+        self.assertFalse((ROOT / "Tokei/Sources/Tokei/MenuBarStyle.swift").exists())
+        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        self.assertNotIn('L("样式")', panel)
+        # 「信息」「额度来源」保留：它们决定空闲时显示几个环、哪些窗口
+        self.assertIn("MenuBarDensity.allCases", panel)
+        self.assertIn("MenuBarQuotaSource.allCases", panel)
+        # 空闲环 = 动态显示的环 + 静音参数，一套绘制代码
+        dynamic = (ROOT / "Tokei/Sources/Tokei/MenuBarDynamic.swift").read_text()
+        self.assertIn("muted: Bool = false", dynamic)
+        idle = (ROOT / "Tokei/Sources/Tokei/MenuBarIdle.swift").read_text()
+        self.assertIn("MenuBarDynamic.ringImage(", idle)
+        self.assertIn("muted: true", idle)
+
+    def test_hover_card_replaces_the_flickering_system_tooltip(self):
+        """系统提示每次重设内容都会重新计时，所以不能周期性地设置；卡片确认能收到悬停事件后才撤掉它。"""
+        app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        card = (ROOT / "Tokei/Sources/Tokei/StatusHoverCard.swift").read_text()
+        self.assertIn("hoverCard.update(hover)", app)
+        self.assertIn("b.toolTip != hover.plainText", app, "只在内容变了才设置系统提示")
+        self.assertIn("hoverCard.hide()", app, "点击菜单栏项时卡片要先收起")
+        self.assertIn("hasReceivedHover", card)
+        # 卡片的大小由内容量出来：关掉 sizingOptions 会让 fittingSize 变成 0（曾经的坑）
+        self.assertNotIn("host.sizingOptions = []", card)
+        self.assertIn("ignoresMouseEvents = true", card, "卡片只是看的，不能挡住菜单栏里别的东西")
+        # macOS 26/27 的菜单栏项窗口收不到 NSTrackingArea / toolTip 事件，只有全局鼠标移动监视能用（真机实测）
+        self.assertIn("addGlobalMonitorForEvents(matching: .mouseMoved)", card)
+        self.assertNotIn("NSTrackingArea(", card)
+        self.assertIn("removeMonitor", card, "销毁时撤掉监视")
+
+    def test_refresh_button_only_spins_for_a_manual_click(self):
+        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        design = (ROOT / "Tokei/Sources/Tokei/Design.swift").read_text()
+        self.assertIn("spinning: refreshSpin", panel)
+        self.assertNotIn("store.isRefreshing && store.popoverVisible", panel, "自动刷新不再触发转动")
+        # 只转图标本身，不转整个按钮（悬停底色不能跟着歪）
+        self.assertIn("TimelineView(.animation)", design)
+        block = panel[panel.index("private var refreshButton"):]
+        block = block[:block.index("var deviceScopePicker")]
+        self.assertNotIn("repeatForever", block, "刷新按钮不用状态动画（它曾经停不下来）")
+
+    def test_icons_are_bundled_with_their_license(self):
+        icons = ROOT / "Tokei/Sources/Tokei/Resources/icons"
+        for name in ("claude-color", "codex-color", "kimi-dot", "kimi-mark", "grok"):
+            self.assertTrue((icons / f"{name}.png").is_file(), name)
+        self.assertIn("MIT", (icons / "LICENSE.txt").read_text())
+        package = (ROOT / "Tokei/package.sh").read_text()
+        self.assertIn("Resources/icons", package)
+
+
+if __name__ == "__main__":
+    unittest.main()

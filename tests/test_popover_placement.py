@@ -36,10 +36,10 @@ class PopoverPlacementTests(unittest.TestCase):
         app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
         panel_source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
 
-        self.assertIn("popoverAnchorButton = sender", app_source)
+        self.assertIn("panelAnchorButton = sender", app_source)
         self.assertIn("button.window?.screen?.visibleFrame", app_source)
         self.assertIn("host.sizingOptions = []", app_source)
-        self.assertIn("popover.contentSize = panelLayout.contentSize", app_source)
+        self.assertIn("panelController.show(size: panelLayout.contentSize", app_source)
         self.assertNotIn("reanchorPopover", app_source)
         self.assertNotIn("PanelContentSizeKey", panel_source)
         self.assertNotIn("NSScreen.main?.visibleFrame", panel_source)
@@ -53,14 +53,62 @@ class PopoverPlacementTests(unittest.TestCase):
         app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
         panel_source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
 
-        # 只有两处 show：打开面板，以及换到宽度不同的页面
-        self.assertEqual(app_source.count("popover.show(relativeTo: "), 2)
+        # 只有两处摆放：打开面板，以及换到宽度不同的页面
+        self.assertEqual(app_source.count("panelController.show(size: "), 1)
+        self.assertEqual(app_source.count("panelController.reposition(size: "), 1)
         self.assertEqual(app_source.count("refitPanelForPage()"), 2, "定义一处，只由换页回调调用")
         self.assertIn("panelLayout.onPageWidthChange", app_source)
         # 关掉时停在设置页，重开也得按设置页量
         self.assertIn("PanelView.PanelMode(rawValue: panelLayout.page)", app_source)
         self.assertIn("layout.pageDidChange(next.rawValue, width: pageWidth(for: next))",
                       panel_source)
+
+    def test_panel_sits_flush_under_the_menu_bar_without_an_arrow(self):
+        """要的是顶边直接贴着菜单栏：没有 NSPopover 的箭头，也没有那道缝。"""
+        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
+        placement = (ROOT / "Tokei/Sources/Tokei/PanelPlacement.swift").read_text()
+
+        self.assertNotIn("NSPopover", app_source)
+        self.assertNotIn("popover.", app_source)
+        self.assertIn("NSPanel", window)
+        self.assertIn(".nonactivatingPanel", window)
+        self.assertIn("visibleFrame.maxY - size.height", placement, "顶边 = 可见区域上沿 = 菜单栏下沿")
+        # 位置由按钮所在屏幕决定，不让系统挑
+        self.assertIn("button.window?.screen", window)
+        # 四个角同一个半径：不再有「外扩圆角」那块多出来的窗口区域（玻璃会把它画成残留）
+        self.assertIn("maskPath(in:", window)
+        self.assertIn("CGPath(roundedRect:", window)
+        for gone in ("flare", "外扩"):
+            self.assertNotIn(gone, window + placement + app_source, f"{gone} 已删除")
+        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        self.assertNotIn("PanelWindow.flare", panel)
+
+    def test_panel_is_real_frosted_glass_shaped_by_a_mask_image(self):
+        """玻璃皮肤：整块面板是窗口级毛玻璃，轮廓用 maskImage 裁（给它的图层加蒙版会让模糊失效）。"""
+        window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
+        self.assertIn("NSVisualEffectView()", window)
+        self.assertIn(".behindWindow", window)
+        self.assertIn("glass.maskImage", window)
+        self.assertIn("content.layer?.mask = maskLayer", window, "SwiftUI 内容用形状蒙版裁")
+        self.assertIn("invalidateShadow()", window, "轮廓变了阴影要重算")
+
+    def test_panel_collapses_on_outside_click_and_when_the_mouse_leaves(self):
+        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
+        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+
+        # 点外面收起，固定住的不收
+        self.assertIn("!self.store.panelPinned", app_source)
+        # 鼠标移开：这些时候不能收
+        for needle in ("NSEvent.pressedMouseButtons", "menuTracking", "NSApp.modalWindow",
+                       "NSTextView", "isPinned()"):
+            self.assertIn(needle, window)
+        # 定时器必须在 .common 模式（滚动、拖动时 runloop 会换模式）
+        self.assertIn("forMode: .common", window)
+        # 设置里能关；标题栏有固定图钉
+        self.assertIn('@AppStorage("panelAutoCollapse")', panel)
+        self.assertIn("store.panelPinned.toggle()", panel)
 
     def test_status_item_stays_visible_and_reopening_the_app_shows_the_panel(self):
         """macOS 26 上可变宽度初始化的状态栏项偶发被压没，进程在跑、图标却看不到（issue #8）。"""
@@ -73,21 +121,24 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertIn("func applicationShouldHandleReopen", app_source)
         self.assertIn("button.window != nil", app_source, "按钮不在窗口里时不能硬挂弹窗")
 
-    def test_switching_pages_never_animates_the_panel_layout(self):
-        """面板挂在菜单栏按钮上，开着的时候做动画式布局会让 AppKit 重新挑选屏幕
-        和锚点——全屏 Space 与外接显示器下会把面板甩到屏幕边上（issue #97）。
+    def test_content_animates_but_the_window_never_does(self):
+        """切页、数据变化可以有过渡动画，但窗口的大小和位置永远不做动画。
 
-        高亮块可以做动画，页面切换不行。两者写在同一个闭包里时 SwiftUI 会并进
-        同一个事务，所以切换必须显式关掉动画。
+        面板挂在菜单栏按钮上，窗口是固定画布：开着的时候让 AppKit 动画式地改窗口，
+        会让它重新挑选屏幕和锚点——全屏 Space 与外接显示器下会把面板甩到屏幕边上（issue #97）。
+        所以动的只能是画布里面的内容，窗口这一侧的几个入口都要守住。
         """
-        design = (ROOT / "Tokei/Sources/Tokei/Design.swift").read_text()
         app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
+        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
 
-        self.assertIn("pageChange.disablesAnimations = true", design)
-        self.assertIn("withTransaction(pageChange) { sel = k }", design)
-        # 同一件事的另外两个入口，一并守住
         self.assertIn("host.sizingOptions = []", app_source)
-        self.assertIn("popover.animates = false", app_source)
+        self.assertIn("animationBehavior = .none", window)
+        self.assertIn("setFrame(frame, display: true, animate: false)", window)
+        # 内容的过渡只在固定画布里：每页是自己的滚动视图，淡入淡出，窗口大小仍由 layout 决定
+        self.assertIn(".id(mode)", panel)
+        self.assertIn("Motion.pageTransition", panel)
+        self.assertIn("layout.pageDidChange(next.rawValue, width: pageWidth(for: next))", panel)
 
     def test_panel_size_follows_content_and_screen_not_a_hardcoded_constant(self):
         """面板高度不能是写死的数：对某台机器合适的值，换块屏幕不是浪费就是超出。
@@ -104,7 +155,7 @@ class PopoverPlacementTests(unittest.TestCase):
         # 封顶按屏幕比例，不是绝对值——否则换块屏幕不是顶满就是浪费
         self.assertIn("heightRatio", placement, "上限须按屏幕比例")
         self.assertIn("visibleHeight * heightRatio", placement)
-        # 量内容必须发生在打开之前：开着的时候改尺寸会让 NSPopover 重挑锚点
+        # 量内容必须发生在打开之前：开着的时候改尺寸会让窗口重新挑选屏幕和锚点
         self.assertIn("measuredPanelSize()", app_source)
         self.assertIn("scrollable: false", app_source, "量的是不套滚动视图的那份")
 

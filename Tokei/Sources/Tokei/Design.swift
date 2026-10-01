@@ -1,14 +1,18 @@
 import SwiftUI
 
+/// 面板背后的系统毛玻璃（`.popover` 材质，随系统深浅色和壁纸自动变化）。
+/// 面板本身的毛玻璃在窗口层画（见 PanelWindow.swift 里的 PanelContainerView，按面板轮廓裁形）；
+/// 这个视图给久坐提醒这类普通小窗用。
 struct VisualEffect: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .popover
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
-        v.material = .hudWindow
+        v.material = material
         v.blendingMode = .behindWindow
         v.state = .active
         return v
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
 }
 
 private class PassthroughView: NSView {
@@ -24,7 +28,57 @@ struct Tip: NSViewRepresentable {
 }
 
 extension View {
-    func tip(_ text: String) -> some View { overlay(Tip(text: text)) }
+    func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen { Tip(text: text) } } }
+}
+
+/// 离屏截图（`Tokei --shot`）用：ImageRenderer 画不出 AppKit 视图（毛玻璃、悬浮提示），
+/// 截图模式下改用等价的纯 SwiftUI 底（无模糊），方便逐页检查配色与排版。
+enum RenderMode { static var offscreen = false }
+
+/// 截图模式下的"壁纸 + 玻璃着色"，近似真实面板在彩色壁纸上的观感。
+struct OffscreenGlass: View {
+    var body: some View {
+        ZStack {
+            Color(light: Color(red: 0.94, green: 0.91, blue: 0.98), dark: Color(red: 0.06, green: 0.06, blue: 0.15))
+            RadialGradient(colors: [Color(light: Color(red: 1.0, green: 0.81, blue: 0.64), dark: Color(red: 0.42, green: 0.25, blue: 0.82)), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 520)
+            RadialGradient(colors: [Color(light: Color(red: 0.66, green: 0.83, blue: 1.0), dark: Color(red: 0.11, green: 0.44, blue: 0.88)), .clear],
+                           center: .topTrailing, startRadius: 0, endRadius: 520)
+            RadialGradient(colors: [Color(light: Color(red: 1.0, green: 0.70, blue: 0.84), dark: Color(red: 0.76, green: 0.19, blue: 0.54)), .clear],
+                           center: .bottomTrailing, startRadius: 0, endRadius: 620)
+            RadialGradient(colors: [Color(light: Color(red: 0.72, green: 0.94, blue: 0.85), dark: Color(red: 0.05, green: 0.56, blue: 0.49)), .clear],
+                           center: .bottomLeading, startRadius: 0, endRadius: 520)
+            Color(light: Color(red: 0.96, green: 0.96, blue: 0.98).opacity(0.62),
+                  dark: Color(red: 0.15, green: 0.15, blue: 0.16).opacity(0.58))
+        }
+    }
+}
+
+extension Color {
+    /// 0xRRGGBB。
+    init(hex: UInt32, alpha: Double = 1) {
+        self.init(.sRGB,
+                  red: Double((hex >> 16) & 0xFF) / 255,
+                  green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255,
+                  opacity: alpha)
+    }
+
+    /// 浅色 / 深色各给一个值，随系统外观（或 `.environment(\.colorScheme)`）自动切换。
+    init(light: Color, dark: Color) {
+        self.init(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return NSColor(isDark ? dark : light)
+        }))
+    }
+}
+
+extension Font {
+    /// 数字：SF 等宽数字（tabular）。刷新时不左右抖动，又不像代码字体那样"终端味"。
+    /// 只用于数值；标识符（模型名、路径、命令）仍用 `design: .monospaced`。
+    static func num(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight).monospacedDigit()
+    }
 }
 
 // 设计系统:颜色 / 间距 / 圆角集中定义,组件语义化复用。
@@ -33,159 +87,152 @@ enum Theme {
         PanelFontSize.scaled(points)
     }
 
-    static let claude = Color(red: 0.92, green: 0.52, blue: 0.40)   // 柔珊瑚
-    static let codex  = Color(red: 0.42, green: 0.68, blue: 0.98)   // 天青
-    static let gemini = Color(red: 0.62, green: 0.52, blue: 0.92)   // 薰衣草
-    static let cursor = Color(red: 0.72, green: 0.77, blue: 0.90)   // 光标银蓝
-    static let zed = Color(red: 0.93, green: 0.38, blue: 0.30)      // Zed 珊瑚红
-    static let sub2api = Color(red: 0.18, green: 0.78, blue: 0.85)  // API 青
-    static let zai = Color(red: 0.38, green: 0.67, blue: 0.98)      // GLM 蓝
-    static let grok   = Color(red: 0.65, green: 0.68, blue: 0.75)   // 冷灰银
-    static let grokBot = Color(red: 0.95, green: 0.40, blue: 0.64)  // 星莓红
-    static let qoder  = Color(red: 0.90, green: 0.75, blue: 0.35)   // 琥珀金
-    static let qoderwork = Color(red: 0.75, green: 0.65, blue: 0.30)  // 暗琥珀
-    static let qodercli = Color(red: 0.96, green: 0.84, blue: 0.45)  // 亮琥珀
-    static let hermes = Color(red: 0.40, green: 0.82, blue: 0.60)   // 翠绿
-    static let zcode = Color(red: 0.52, green: 0.80, blue: 0.34)    // 青柠绿
-    static let mimocode = Color(red: 0.95, green: 0.50, blue: 0.26) // 暖橙
-    static let openclaw = Color(red: 0.85, green: 0.45, blue: 0.68) // 玫红
-    static let pi = Color(red: 0.74, green: 0.58, blue: 0.95)       // 柔紫
-    static let primeAgent = Color(red: 0.96, green: 0.58, blue: 0.28) // 活力橙
-    static let workbuddy = Color(red: 0.25, green: 0.78, blue: 0.72) // 青绿
-    static let workbuddyAI = Color(red: 0.36, green: 0.66, blue: 0.94) // 国际版蓝
-    static let codebuddy = Color(red: 0.46, green: 0.58, blue: 0.96) // CodeBuddy 蓝紫
-    static let deepseekHarness = Color(red: 0.18, green: 0.58, blue: 0.94) // 深海蓝
-    static let opencode = Color(red: 0.55, green: 0.75, blue: 0.90) // 天蓝灰
-    static let qwencode = Color(red: 0.48, green: 0.55, blue: 0.95) // 靛蓝
-    static let qwenwork = Color(red: 0.24, green: 0.72, blue: 0.68) // 千问青
-    static let kimicode = Color(red: 0.20, green: 0.78, blue: 0.66) // 月石青
-    static let musecode = Color(red: 0.10, green: 0.42, blue: 0.92) // Meta 蓝
-    static let cmdcode = Color(red: 0.22, green: 0.68, blue: 0.32) // 终端绿
-    static let devin = Color(red: 0.42, green: 0.47, blue: 0.98)    // 深蓝紫
-    static let minimax = Color(red: 0.91, green: 0.25, blue: 0.40)  // MiniMax 玫红
-
-    static let panelWidth: CGFloat = 322
-    static let cardRadius: CGFloat = 16
-    static let outerPad: CGFloat = 15
-
-    static var brand: LinearGradient {
-        LinearGradient(colors: [claude.opacity(0.8), claude],
-                       startPoint: .leading, endPoint: .trailing)
+    /// 工具品牌色。浅色外观下向黑色混入 10%，避免琥珀、浅蓝这类亮色在白玻璃上发虚；
+    /// 深色外观保持原色。
+    private static func ink(_ r: Double, _ g: Double, _ b: Double) -> Color {
+        Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+            let base = NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua { return base }
+            return base.blended(withFraction: 0.10, of: .black) ?? base
+        }))
     }
 
-    static var bg: LinearGradient {
-        LinearGradient(colors: [Color(red: 0.20, green: 0.21, blue: 0.25).opacity(0.92),
-                                Color(red: 0.12, green: 0.13, blue: 0.16).opacity(0.95)],
+    static let claude = ink(0.92, 0.52, 0.40)   // 柔珊瑚
+    static let codex  = ink(0.42, 0.68, 0.98)   // 天青
+    static let gemini = ink(0.62, 0.52, 0.92)   // 薰衣草
+    static let cursor = ink(0.72, 0.77, 0.90)   // 光标银蓝
+    static let zed = ink(0.93, 0.38, 0.30)      // Zed 珊瑚红
+    static let sub2api = ink(0.18, 0.78, 0.85)  // API 青
+    static let zai = ink(0.38, 0.67, 0.98)      // GLM 蓝
+    static let grok   = ink(0.65, 0.68, 0.75)   // 冷灰银
+    static let grokBot = ink(0.95, 0.40, 0.64)  // 星莓红
+    static let qoder  = ink(0.90, 0.75, 0.35)   // 琥珀金
+    static let qoderwork = ink(0.75, 0.65, 0.30)  // 暗琥珀
+    static let qodercli = ink(0.96, 0.84, 0.45)  // 亮琥珀
+    static let hermes = ink(0.40, 0.82, 0.60)   // 翠绿
+    static let zcode = ink(0.52, 0.80, 0.34)    // 青柠绿
+    static let mimocode = ink(0.95, 0.50, 0.26) // 暖橙
+    static let openclaw = ink(0.85, 0.45, 0.68) // 玫红
+    static let pi = ink(0.74, 0.58, 0.95)       // 柔紫
+    static let primeAgent = ink(0.96, 0.58, 0.28) // 活力橙
+    static let workbuddy = ink(0.25, 0.78, 0.72) // 青绿
+    static let workbuddyAI = ink(0.36, 0.66, 0.94) // 国际版蓝
+    static let codebuddy = ink(0.46, 0.58, 0.96) // CodeBuddy 蓝紫
+    static let deepseekHarness = ink(0.18, 0.58, 0.94) // 深海蓝
+    static let opencode = ink(0.55, 0.75, 0.90) // 天蓝灰
+    static let qwencode = ink(0.48, 0.55, 0.95) // 靛蓝
+    static let qwenwork = ink(0.24, 0.72, 0.68) // 千问青
+    static let kimicode = ink(0.20, 0.78, 0.66) // 月石青
+    static let musecode = ink(0.10, 0.42, 0.92) // Meta 蓝
+    static let cmdcode = ink(0.22, 0.68, 0.32) // 终端绿
+    static let devin = ink(0.42, 0.47, 0.98)    // 深蓝紫
+    static let minimax = ink(0.91, 0.25, 0.40)  // MiniMax 玫红
+
+    /// 所有页面统一的面板宽度（不再有 322 / 640 两套）。
+    static let panelWidth: CGFloat = 380
+    static let cardRadius: CGFloat = 14
+    static let outerPad: CGFloat = 12
+    static let cardSpacing: CGFloat = 10
+
+    // MARK: 玻璃 Glass —— 苹果原生毛玻璃，深浅色、强调色都跟随系统
+    // 所有页面都经由这些 token 取色，换肤只需改这里。
+    /// 品牌珊瑚只留给 Logo；选中态、链接等交互色一律用系统强调色。
+    static let accent = Color.accentColor
+    static let onAccent = Color.white
+
+    static var brand: LinearGradient {
+        LinearGradient(colors: [Color(red: 0.97, green: 0.66, blue: 0.55), Color(red: 0.88, green: 0.44, blue: 0.35)],
                        startPoint: .top, endPoint: .bottom)
     }
 
-    static let tPrimary   = Color.white.opacity(0.97)
-    static let tSecondary = Color.white.opacity(0.82)
-    static let tTertiary  = Color.white.opacity(0.58)
+    // MARK: 文字层级（浅 / 深各一套，随系统切换）
+    private static let labelGray = Color(red: 60 / 255, green: 60 / 255, blue: 67 / 255)
+    private static let labelGrayDark = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255)
+    static let tPrimary   = Color(light: .black.opacity(0.86), dark: .white.opacity(0.90))
+    static let tSecondary = Color(light: labelGray.opacity(0.70), dark: labelGrayDark.opacity(0.64))
+    static let tTertiary  = Color(light: labelGray.opacity(0.54), dark: labelGrayDark.opacity(0.46))
+
+    // MARK: 材质与控件
+    /// 控件底（分段控件槽、进度条轨道、按钮）：系统填充灰。
+    private static let fillGray = Color(red: 120 / 255, green: 120 / 255, blue: 128 / 255)
+    static let controlFill = Color(light: fillGray.opacity(0.14), dark: fillGray.opacity(0.26))
+    static let controlFillStrong = Color(light: fillGray.opacity(0.22), dark: fillGray.opacity(0.36))
+    static let trackFill = Color(light: fillGray.opacity(0.16), dark: fillGray.opacity(0.30))
+    static let segmentThumb = Color(light: .white, dark: .white.opacity(0.18))
+    static let separator = Color(light: labelGray.opacity(0.16), dark: .white.opacity(0.11))
+
+    /// 卡片：玻璃上一层很淡的中性半透明。不再模糊，避免嵌套模糊。
+    static let cardFill = Color(light: .white.opacity(0.60), dark: .white.opacity(0.075))
+    static let cardFillHover = Color(light: .white.opacity(0.76), dark: .white.opacity(0.105))
+    static let cardEdge = Color(light: .black.opacity(0.055), dark: .white.opacity(0.075))
+    static let cardHighlight = Color(light: .white.opacity(0.95), dark: .white.opacity(0.11))
+
+    /// 图表悬停气泡：浅色下是白，深色下是深灰蓝；文字色随之自动切换。
+    static let bubbleFill = Color(light: .white.opacity(0.96), dark: Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.96))
+    static let bubbleEdge = Color(light: .black.opacity(0.10), dark: .white.opacity(0.14))
+    static let gridLine = Color.primary.opacity(0.08)
+
+    /// 预警色：系统的橙、红、绿。
+    static let warnOrange = Color.orange
+    static let warnRed = Color.red
+    static let okGreen = Color.green
+
+    /// 额度剩余的着色：≤15% 红（沿用原有规则），15–30% 橙（新增预警），其余用工具色。
+    static func quotaTint(remaining pct: Double, base: Color) -> Color {
+        if pct <= 15 { return warnRed }
+        if pct <= 30 { return warnOrange }
+        return base
+    }
 }
 
-// 毛玻璃之上的浮起卡片:淡色填充 + 渐变描边 + 柔和投影。
+// 毛玻璃之上的卡片:中性半透明 + 0.5pt 细边 + 顶部高光。工具色不参与卡片外观，
+// 只出现在圆点、进度条和命中环上；`tint` 参数保留，避免改动全部调用点。
+// 悬停只提亮，不缩放、不加投影——开着的时候不能做布局动画。
 struct Card<Content: View>: View {
     var tint: Color
     @ViewBuilder var content: () -> Content
     @State private var hover = false
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         content()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(13)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                    .fill(Color.black.opacity(0.26))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                            .fill(tint.opacity(0.08))
-                    )
-                    .overlay(alignment: .top) {
-                        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                            .fill(LinearGradient(
-                                colors: [Color.white.opacity(0.05), .clear],
-                                startPoint: .top, endPoint: .center))
-                    }
-            )
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(Theme.outerPad)
+            .background(shape.fill(hover ? Theme.cardFillHover : Theme.cardFill))
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(colors: [tint.opacity(0.38), tint.opacity(0.05)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        lineWidth: 0.75)
+                shape.strokeBorder(
+                    LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.5)
             )
-            .shadow(color: Color.black.opacity(hover ? 0.42 : 0.30),
-                    radius: hover ? 16 : 12, x: 0, y: hover ? 9 : 6)
-            .scaleEffect(hover ? 1.012 : 1)
             .onHover { hover = $0 }
-            .animation(.easeOut(duration: 0.18), value: hover)
+            .animation(.easeOut(duration: 0.12), value: hover)
     }
 }
 
-struct EqualHeightGrid: Layout {
-    var columns = 2
-    var hSpacing: CGFloat = 13
-    var vSpacing: CGFloat = 13
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard !subviews.isEmpty else { return .zero }
-        let colW = colWidth(in: proposal.width ?? 600)
-        var h: CGFloat = 0
-        for row in stride(from: 0, to: subviews.count, by: columns) {
-            if row > 0 { h += vSpacing }
-            h += rowHeight(row: row, colW: colW, subviews: subviews)
-        }
-        return CGSize(width: proposal.width ?? 600, height: h)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let colW = colWidth(in: bounds.width)
-        var y = bounds.minY
-        for row in stride(from: 0, to: subviews.count, by: columns) {
-            let rh = rowHeight(row: row, colW: colW, subviews: subviews)
-            for i in row..<min(row + columns, subviews.count) {
-                let x = bounds.minX + CGFloat(i - row) * (colW + hSpacing)
-                subviews[i].place(at: CGPoint(x: x, y: y), anchor: .topLeading,
-                                  proposal: .init(width: colW, height: rh))
-            }
-            y += rh + vSpacing
-        }
-    }
-
-    private func colWidth(in total: CGFloat) -> CGFloat {
-        (total - hSpacing * CGFloat(columns - 1)) / CGFloat(columns)
-    }
-    private func rowHeight(row: Int, colW: CGFloat, subviews: Subviews) -> CGFloat {
-        (row..<min(row + columns, subviews.count)).map {
-            subviews[$0].sizeThatFits(.init(width: colW, height: nil)).height
-        }.max() ?? 0
-    }
-}
-
-// 命中率环形仪表 —— 卡片视觉焦点之一。
+// 命中率环形仪表。
 struct RingGauge: View {
     var value: Double            // 0...100
     var tint: Color
     var size: CGFloat = 40
     var body: some View {
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.10), lineWidth: 4.5)
+            Circle().stroke(Theme.trackFill, lineWidth: 4.5)
             Circle()
                 .trim(from: 0, to: max(0.001, min(1, value / 100)))
-                .stroke(tint.gradient, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                .stroke(tint, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .shadow(color: tint.opacity(0.35), radius: 4)
             VStack(spacing: -1) {
                 Text("\(Int(value.rounded()))")
-                    .font(.system(size: size * 0.30, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
+                    .font(.num(size * 0.30, .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .numberTransition(Int(value.rounded()))
                 Text("%")
                     .font(.system(size: size * 0.16, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.tSecondary)
             }
         }
         .frame(width: size, height: size)
-        .animation(.easeOut(duration: 0.18), value: value)
+        .animation(Motion.ring, value: value)
     }
 }
 
@@ -196,14 +243,14 @@ struct MiniBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.09))
+                Capsule().fill(Theme.trackFill)
                 Capsule()
-                    .fill(tint.gradient)
+                    .fill(tint)
                     .frame(width: max(3, geo.size.width * min(1, value / 100)))
             }
         }
         .frame(height: 5)
-        .animation(.easeOut(duration: 0.18), value: value)
+        .animation(Motion.ring, value: value)
     }
 }
 
@@ -218,48 +265,51 @@ struct StatBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(name).font(.system(size: Theme.fontSize(11), weight: .medium))
+                Text(name).font(.system(size: Theme.fontSize(11.5), weight: .medium))
                     .foregroundStyle(Theme.tPrimary).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(Fmt.human(tokens)).font(.system(size: Theme.fontSize(9.5), design: .monospaced))
-                    .foregroundStyle(Theme.tTertiary)
-                Text(nativeMoney(cost, cost_cny)).font(.system(size: Theme.fontSize(10), weight: .semibold, design: .monospaced))
+                Text(Fmt.human(tokens)).font(.num(Theme.fontSize(10.5)))
                     .foregroundStyle(Theme.tSecondary)
+                    .numberTransition(Fmt.human(tokens))
+                Text(nativeMoney(cost, cost_cny)).font(.num(Theme.fontSize(11), .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .numberTransition(nativeMoney(cost, cost_cny))
             }
             GeometryReader { geo in
                 let ratio = maxTokens > 0 ? (Double(tokens) / maxTokens).squareRoot() : 0
-                Capsule().fill(LinearGradient(colors: [tint.opacity(0.5), tint],
-                                              startPoint: .leading, endPoint: .trailing))
-                    .frame(width: max(5, geo.size.width * CGFloat(ratio)), height: 5)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.trackFill)
+                    Capsule().fill(tint)
+                        .frame(width: max(5, geo.size.width * CGFloat(ratio)))
+                        .animation(Motion.ring, value: ratio)
+                }
             }
             .frame(height: 5)
         }
     }
 }
 
-// 指标格子:图标 + 标签 + 等宽数值。
+// 指标格子:小标签 + 数值。不再给每个指标配彩色图标——一张卡里 6 个图标只会分散注意力。
+// `icon` 参数保留，避免改动全部工具卡的调用点。
 struct MetricCell: View {
     var icon: String
     var label: String
     var value: String
     var tint: Color
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: Theme.fontSize(9.5), weight: .bold))
-                .foregroundStyle(tint)
-                .frame(width: 21, height: 21)
-                .background(Circle().fill(tint.opacity(0.10)))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(label)
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
-                Text(value)
-                    .font(.system(size: Theme.fontSize(12.5), weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Theme.tPrimary)
-            }
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: Theme.fontSize(10.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.num(Theme.fontSize(14), .semibold))
+                .foregroundStyle(Theme.tPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .numberTransition(value)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -268,49 +318,76 @@ struct RingMetricCell: View {
     var label: String
     var tint: Color
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 5) {
             ZStack {
-                Circle().stroke(Color.primary.opacity(0.10), lineWidth: 2.5)
+                Circle().stroke(Theme.trackFill, lineWidth: 3.2)
                 Circle()
                     .trim(from: 0, to: max(0.001, min(1, value / 100)))
-                    .stroke(tint.gradient, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
-            .frame(width: 21, height: 21)
+            .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(label)
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .font(.system(size: Theme.fontSize(10.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Text("\(Int(value.rounded()))%")
-                    .font(.system(size: Theme.fontSize(12.5), weight: .semibold, design: .monospaced))
+                    .font(.num(Theme.fontSize(14), .semibold))
                     .foregroundStyle(Theme.tPrimary)
+                    .numberTransition(Int(value.rounded()))
             }
             Spacer(minLength: 0)
         }
-        .animation(.easeOut(duration: 0.18), value: value)
+        .animation(Motion.ring, value: value)
     }
 }
 
-// 大号成本焦点行。
+// 大号总量 + 右侧成本。成本是仅次于总量的第二关注点，抬到和总量同一行。
 struct CostHeadline: View {
     var value: String
     var caption: String
     var tint: Color
+    var cost: String? = nil
+    var costLabel: String = L("≈成本")
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Text(value)
-                .font(.system(size: Theme.fontSize(23), weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .contentTransition(.numericText())
-            Text(caption)
-                .font(.system(size: Theme.fontSize(10)))
-                .foregroundStyle(Theme.tTertiary)
+        HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .lastTextBaseline, spacing: 7) {
+                Text(value)
+                    .font(.num(Theme.fontSize(30), .semibold))
+                    .tracking(-0.7)
+                    .foregroundStyle(Theme.tPrimary)
+                    .numberTransition(value)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(caption)
+                    .font(.system(size: Theme.fontSize(11)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+            }
             Spacer(minLength: 0)
+            if let cost {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(costLabel)
+                        .font(.system(size: Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.tSecondary)
+                        .lineLimit(1)
+                    Text(cost)
+                        .font(.num(Theme.fontSize(17), .semibold))
+                        .foregroundStyle(Theme.tPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
         }
     }
 }
 
-// 自定义滑动分段控件(替代原生 segmented),选中态滑动高亮。
+// 自定义滑动分段控件(替代原生 segmented),选中态滑动高亮。曜石外观：
+// 透明槽 + 金色发丝边，选中项是淡金滑块 + 金色文字。
 struct SegmentedTabs: View {
     @Binding var sel: RangeKey
     // 高亮跟着 sel 走会等数据重载完才动,点下去像没反应。本地状态先动,再回同步。
@@ -328,44 +405,32 @@ struct SegmentedTabs: View {
                 let on = k == highlighted
                 Text(k.label)
                     .font(.system(size: Theme.fontSize(12), weight: on ? .semibold : .regular))
-                    .foregroundStyle(on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(Theme.tPrimary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
                     .background {
                         if on {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
-                                .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Theme.segmentThumb)
+                                .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                                .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                                 .matchedGeometryEffect(id: "seg", in: ns)
                         }
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
                         guard sel != k else { return }
-                        // 高亮块照常做弹簧动画，但页面切换本身必须留在动画之外。
-                        //
-                        // 两者写在同一个闭包里时，SwiftUI 会把它们并进同一个事务，
-                        // 于是整块面板的布局跟着弹簧一起动。面板是挂在菜单栏按钮上的
-                        // NSPopover，开着的时候做动画式布局会让 AppKit 重新挑选屏幕和
-                        // 锚点——在全屏 Space 与外接显示器下会把面板甩到屏幕边上。
-                        // main.swift 里的 sizingOptions = [] 与 animates = false 堵的是
-                        // 同一件事的另外两个入口，这里是第三个。
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                            highlighted = k
-                        }
-                        var pageChange = Transaction()
-                        pageChange.disablesAnimations = true
-                        withTransaction(pageChange) { sel = k }
+                        // 高亮块用弹簧滑过去；切换范围带来的数据变化走统一的数值动画（数字滚动、环和条生长）。
+                        // 窗口是固定画布，内容怎么动都不会改变窗口的大小和位置（见 Motion.swift）。
+                        withAnimation(Motion.spring) { highlighted = k }
+                        withAnimation(Motion.value) { sel = k }
                     }
             }
         }
-        .padding(3)
+        .padding(2)
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Theme.controlFill)
         )
         .onChange(of: sel) { value in
             guard highlighted != value else { return }
@@ -374,28 +439,232 @@ struct SegmentedTabs: View {
     }
 }
 
-// 底部图标按钮,带 hover 高亮。
-struct IconButton: View {
+// 标题栏图标按钮：无底，悬停出圆角块，当前页用系统强调色。
+// `spinning` 为真时只转图标本身（底色方块不动）；用 TimelineView 按时间算角度，
+// 不靠状态动画，所以一变回 false 就立刻停在原位，不会残留、也不会倒转。
+struct ToolbarIconButton: View {
     var icon: String
-    var label: String
+    var active: Bool
+    var size: CGFloat = 28
+    var iconSize: CGFloat = 12
+    var color: Color? = nil
+    var spinning = false
     var action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: Theme.fontSize(10), weight: .semibold))
-                Text(label).font(.system(size: Theme.fontSize(11), weight: .medium))
-            }
-            .foregroundStyle(hover ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(hover ? 0.10 : 0))
-            )
-            .contentShape(Rectangle())
+            glyph
+                .frame(width: size, height: size)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(active ? Theme.accent.opacity(0.15)
+                                     : (hover ? Theme.controlFill : Color.clear))
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+    }
+
+    private var tint: Color {
+        active ? Theme.accent : (color ?? (hover ? Theme.tPrimary : Theme.tSecondary))
+    }
+
+    @ViewBuilder
+    private var glyph: some View {
+        let image = Image(systemName: icon)
+            .font(.system(size: Theme.fontSize(iconSize), weight: .medium))
+            .foregroundStyle(tint)
+        if spinning {
+            // 一秒一圈。
+            TimelineView(.animation) { context in
+                image.rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate
+                    .truncatingRemainder(dividingBy: 1) * 360))
+            }
+        } else {
+            image
+        }
+    }
+}
+
+// 通用的单选控件，替代原生 `.pickerStyle(.segmented)`：系统分段控件的样子——
+// 灰色半透明槽 + 白色（深色下白 18%）滑块，选中项文字不变色、加粗。
+// `capsule` 为 true 时是一排胶囊按钮（选中是实心强调色），用于「按工具筛选」这类选项较多的场合。
+struct ChoiceSegmented<ID: Hashable>: View {
+    var options: [(id: ID, label: String)]
+    @Binding var selection: ID
+    var capsule = false
+    @State private var hover: Int?
+    @Namespace private var thumb
+
+    var body: some View {
+        // 选中块用弹簧滑到新选项；只动这个控件自己，不牵连页面别处。
+        Group {
+            if capsule {
+                // 胶囊：选项多时自动换行。
+                FlowRow(spacing: 6) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option) } }
+            } else {
+                HStack(spacing: 2) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option) } }
+                    .padding(2)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
+            }
+        }
+        .animation(Motion.spring, value: selection)
+    }
+
+    private func cell(_ index: Int, _ option: (id: ID, label: String)) -> some View {
+        let on = option.id == selection
+        let radius: CGFloat = capsule ? 99 : 7
+        return Text(option.label)
+            .font(.system(size: Theme.fontSize(capsule ? 11.5 : 11), weight: on ? .semibold : .regular))
+            .foregroundStyle(capsule ? (on ? Theme.onAccent : Theme.tSecondary) : Theme.tPrimary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, capsule ? 12 : 4)
+            .padding(.vertical, capsule ? 5 : 4)
+            .frame(maxWidth: capsule ? nil : .infinity)
+            .background {
+                if on {
+                    if capsule {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.accent)
+                            .matchedGeometryEffect(id: "thumb", in: thumb)
+                    } else {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(Theme.segmentThumb)
+                            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+                            .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                            .matchedGeometryEffect(id: "thumb", in: thumb)
+                    }
+                } else if hover == index {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.controlFill)
+                }
+            }
+            .contentShape(Rectangle())
+            .onHover { hover = $0 ? index : (hover == index ? nil : hover) }
+            .onTapGesture { selection = option.id }
+    }
+}
+
+/// 下拉选择：灰色半透明按钮 + 系统菜单（替代原生菜单 Picker）。
+struct ChoiceMenu<ID: Hashable>: View {
+    var options: [(id: ID, label: String)]
+    @Binding var selection: ID
+    var minWidth: CGFloat = 112
+
+    var body: some View {
+        let current = options.first { $0.id == selection }?.label ?? ""
+        Menu {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button {
+                    selection = option.id
+                } label: {
+                    if option.id == selection {
+                        Label(option.label, systemImage: "checkmark")
+                    } else {
+                        Text(option.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(current)
+                    .font(.system(size: Theme.fontSize(11.5)))
+                    .foregroundStyle(Theme.tPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: Theme.fontSize(8.5), weight: .semibold))
+                    .foregroundStyle(Theme.tSecondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(minWidth: minWidth, minHeight: 26)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}
+
+/// 开关：和系统开关一个样子（开 = 系统绿，白色滑块带阴影）。自己画是为了不依赖原生开关在
+/// 非激活面板里的绘制，深浅色下也一致。
+struct PanelSwitchStyle: ToggleStyle {
+    var compact = false
+    func makeBody(configuration: Configuration) -> some View {
+        let w: CGFloat = compact ? 30 : 38, h: CGFloat = compact ? 18 : 22
+        let pad: CGFloat = 2, knob = h - pad * 2
+        return Button {
+            configuration.isOn.toggle()
+        } label: {
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule().fill(configuration.isOn ? Theme.okGreen : Theme.controlFillStrong)
+                Circle().fill(Color.white)
+                    .frame(width: knob, height: knob)
+                    .shadow(color: .black.opacity(0.28), radius: 1.5, y: 1)
+                    .padding(pad)
+            }
+            .frame(width: w, height: h)
+        }
+        .buttonStyle(.plain)
+        .animation(Motion.spring, value: configuration.isOn)
+    }
+}
+
+/// 多选用的胶囊开关：开 = 工具色圆点 + 强调色描边与淡底，关 = 灰点。
+struct ToggleChip: View {
+    var label: String
+    var tint: Color
+    @Binding var isOn: Bool
+    @State private var hover = false
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            HStack(spacing: 6) {
+                Circle().fill(isOn ? tint : Theme.tTertiary.opacity(0.5)).frame(width: 7, height: 7)
+                Text(label)
+                    .font(.system(size: Theme.fontSize(11.5), weight: isOn ? .semibold : .regular))
+                    .foregroundStyle(isOn ? Theme.tPrimary : Theme.tSecondary)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(isOn ? Theme.accent.opacity(0.14) : (hover ? Theme.controlFill : Theme.controlFill.opacity(0.6))))
+            .overlay(Capsule().strokeBorder(isOn ? Theme.accent.opacity(0.7) : Color.clear, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+}
+
+/// 一行放不下就折行的横排（图例胶囊用）。
+struct FlowRow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        return layout(width: width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = layout(width: bounds.width, subviews: subviews)
+        for (i, f) in result.frames.enumerated() {
+            subviews[i].place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY),
+                              anchor: .topLeading, proposal: .init(f.size))
+        }
+    }
+
+    private func layout(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxW: CGFloat = 0
+        for sv in subviews {
+            let s = sv.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            frames.append(CGRect(x: x, y: y, width: s.width, height: s.height))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+            maxW = max(maxW, x - spacing)
+        }
+        return (frames, CGSize(width: maxW, height: y + rowH))
     }
 }
