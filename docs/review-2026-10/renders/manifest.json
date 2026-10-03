@@ -1,0 +1,962 @@
+[
+  {
+    "file": "cards-light-zh.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      2072
+    ]
+  },
+  {
+    "file": "cards-light-en.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      2102
+    ]
+  },
+  {
+    "file": "cards-light-fr.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      2130
+    ]
+  },
+  {
+    "file": "cards-light-ja.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      2072
+    ]
+  },
+  {
+    "file": "cards-light-ko.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      2046
+    ]
+  },
+  {
+    "file": "cards-dark-zh.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      2072
+    ]
+  },
+  {
+    "file": "cards-dark-en.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      2102
+    ]
+  },
+  {
+    "file": "cards-dark-fr.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      2130
+    ]
+  },
+  {
+    "file": "cards-dark-ja.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      2072
+    ]
+  },
+  {
+    "file": "cards-dark-ko.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      2046
+    ]
+  },
+  {
+    "file": "quota-light-zh.png",
+    "mode": "quota",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1920
+    ]
+  },
+  {
+    "file": "quota-light-en.png",
+    "mode": "quota",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      1968
+    ]
+  },
+  {
+    "file": "quota-light-fr.png",
+    "mode": "quota",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      2122
+    ]
+  },
+  {
+    "file": "quota-light-ja.png",
+    "mode": "quota",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1968
+    ]
+  },
+  {
+    "file": "quota-light-ko.png",
+    "mode": "quota",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1944
+    ]
+  },
+  {
+    "file": "quota-dark-zh.png",
+    "mode": "quota",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1920
+    ]
+  },
+  {
+    "file": "quota-dark-en.png",
+    "mode": "quota",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      1968
+    ]
+  },
+  {
+    "file": "quota-dark-fr.png",
+    "mode": "quota",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      2122
+    ]
+  },
+  {
+    "file": "quota-dark-ja.png",
+    "mode": "quota",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1968
+    ]
+  },
+  {
+    "file": "quota-dark-ko.png",
+    "mode": "quota",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1944
+    ]
+  },
+  {
+    "file": "dashboard-light-zh.png",
+    "mode": "dashboard",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-light-en.png",
+    "mode": "dashboard",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-light-fr.png",
+    "mode": "dashboard",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-light-ja.png",
+    "mode": "dashboard",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-light-ko.png",
+    "mode": "dashboard",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-dark-zh.png",
+    "mode": "dashboard",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-dark-en.png",
+    "mode": "dashboard",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-dark-fr.png",
+    "mode": "dashboard",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-dark-ja.png",
+    "mode": "dashboard",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "dashboard-dark-ko.png",
+    "mode": "dashboard",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-light-zh.png",
+    "mode": "projects",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-light-en.png",
+    "mode": "projects",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-light-fr.png",
+    "mode": "projects",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-light-ja.png",
+    "mode": "projects",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-light-ko.png",
+    "mode": "projects",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-dark-zh.png",
+    "mode": "projects",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-dark-en.png",
+    "mode": "projects",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-dark-fr.png",
+    "mode": "projects",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-dark-ja.png",
+    "mode": "projects",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "projects-dark-ko.png",
+    "mode": "projects",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1440
+    ]
+  },
+  {
+    "file": "settings-light-zh.png",
+    "mode": "settings",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      2486
+    ]
+  },
+  {
+    "file": "settings-light-en.png",
+    "mode": "settings",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      2612
+    ]
+  },
+  {
+    "file": "settings-light-fr.png",
+    "mode": "settings",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      2672
+    ]
+  },
+  {
+    "file": "settings-light-ja.png",
+    "mode": "settings",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      2562
+    ]
+  },
+  {
+    "file": "settings-light-ko.png",
+    "mode": "settings",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      2514
+    ]
+  },
+  {
+    "file": "settings-dark-zh.png",
+    "mode": "settings",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      2486
+    ]
+  },
+  {
+    "file": "settings-dark-en.png",
+    "mode": "settings",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      2612
+    ]
+  },
+  {
+    "file": "settings-dark-fr.png",
+    "mode": "settings",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      2672
+    ]
+  },
+  {
+    "file": "settings-dark-ja.png",
+    "mode": "settings",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      2562
+    ]
+  },
+  {
+    "file": "settings-dark-ko.png",
+    "mode": "settings",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      2514
+    ]
+  },
+  {
+    "file": "settings-data-light-zh.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      3777
+    ]
+  },
+  {
+    "file": "settings-data-light-en.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      3917
+    ]
+  },
+  {
+    "file": "settings-data-light-fr.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      3817
+    ]
+  },
+  {
+    "file": "settings-data-light-ja.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      3917
+    ]
+  },
+  {
+    "file": "settings-data-light-ko.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      3837
+    ]
+  },
+  {
+    "file": "settings-data-dark-zh.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      3777
+    ]
+  },
+  {
+    "file": "settings-data-dark-en.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      3917
+    ]
+  },
+  {
+    "file": "settings-data-dark-fr.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      3817
+    ]
+  },
+  {
+    "file": "settings-data-dark-ja.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      3917
+    ]
+  },
+  {
+    "file": "settings-data-dark-ko.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      3837
+    ]
+  },
+  {
+    "file": "settings-sync-light-zh.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1014
+    ]
+  },
+  {
+    "file": "settings-sync-light-en.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      1014
+    ]
+  },
+  {
+    "file": "settings-sync-light-fr.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      1036
+    ]
+  },
+  {
+    "file": "settings-sync-light-ja.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1014
+    ]
+  },
+  {
+    "file": "settings-sync-light-ko.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1014
+    ]
+  },
+  {
+    "file": "settings-sync-dark-zh.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1014
+    ]
+  },
+  {
+    "file": "settings-sync-dark-en.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      1014
+    ]
+  },
+  {
+    "file": "settings-sync-dark-fr.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      1036
+    ]
+  },
+  {
+    "file": "settings-sync-dark-ja.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1014
+    ]
+  },
+  {
+    "file": "settings-sync-dark-ko.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1014
+    ]
+  },
+  {
+    "file": "wrapped-light-zh.png",
+    "mode": "wrapped",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      789
+    ]
+  },
+  {
+    "file": "expanded-light-zh.png",
+    "mode": "expanded",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      3112
+    ]
+  },
+  {
+    "file": "wrapped-light-en.png",
+    "mode": "wrapped",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      811
+    ]
+  },
+  {
+    "file": "expanded-light-en.png",
+    "mode": "expanded",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      3142
+    ]
+  },
+  {
+    "file": "wrapped-light-fr.png",
+    "mode": "wrapped",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      815
+    ]
+  },
+  {
+    "file": "expanded-light-fr.png",
+    "mode": "expanded",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      3170
+    ]
+  },
+  {
+    "file": "wrapped-light-ja.png",
+    "mode": "wrapped",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      789
+    ]
+  },
+  {
+    "file": "expanded-light-ja.png",
+    "mode": "expanded",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      3112
+    ]
+  },
+  {
+    "file": "wrapped-light-ko.png",
+    "mode": "wrapped",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      789
+    ]
+  },
+  {
+    "file": "expanded-light-ko.png",
+    "mode": "expanded",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      3086
+    ]
+  },
+  {
+    "file": "wrapped-dark-zh.png",
+    "mode": "wrapped",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      789
+    ]
+  },
+  {
+    "file": "expanded-dark-zh.png",
+    "mode": "expanded",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      3112
+    ]
+  },
+  {
+    "file": "wrapped-dark-en.png",
+    "mode": "wrapped",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      811
+    ]
+  },
+  {
+    "file": "expanded-dark-en.png",
+    "mode": "expanded",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      3142
+    ]
+  },
+  {
+    "file": "wrapped-dark-fr.png",
+    "mode": "wrapped",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      815
+    ]
+  },
+  {
+    "file": "expanded-dark-fr.png",
+    "mode": "expanded",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      3170
+    ]
+  },
+  {
+    "file": "wrapped-dark-ja.png",
+    "mode": "wrapped",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      789
+    ]
+  },
+  {
+    "file": "expanded-dark-ja.png",
+    "mode": "expanded",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      3112
+    ]
+  },
+  {
+    "file": "wrapped-dark-ko.png",
+    "mode": "wrapped",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      789
+    ]
+  },
+  {
+    "file": "expanded-dark-ko.png",
+    "mode": "expanded",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      3086
+    ]
+  },
+  {
+    "file": "empty-light-zh.png",
+    "mode": "empty",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      710
+    ]
+  },
+  {
+    "file": "shape-light-zh.png",
+    "mode": "shape",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      840,
+      2126
+    ]
+  },
+  {
+    "file": "empty-dark-zh.png",
+    "mode": "empty",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      710
+    ]
+  },
+  {
+    "file": "shape-dark-zh.png",
+    "mode": "shape",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      840,
+      2126
+    ]
+  },
+  {
+    "file": "active-menu-dark-zh.png",
+    "mode": "active-menu",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      3256,
+      240
+    ]
+  },
+  {
+    "file": "idle-menu-dark-zh.png",
+    "mode": "idle-menu",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      5456,
+      240
+    ]
+  }
+]

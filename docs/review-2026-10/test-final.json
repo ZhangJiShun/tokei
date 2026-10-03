@@ -1,0 +1,2457 @@
+{
+  "tests": 612,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "seconds": 78.965,
+  "timings": [
+    {
+      "test": "test_updater_security.UpdaterSecurityTests.test_swift_security_policy",
+      "seconds": 17.4852
+    },
+    {
+      "test": "test_activity_watcher.ActivityWatcherTests.test_file_events_are_noticed_classified_and_filtered",
+      "seconds": 12.118
+    },
+    {
+      "test": "test_usage_summary.UsageSummaryBuilderTests.test_summary_builder_period_visibility_and_totals",
+      "seconds": 4.8011
+    },
+    {
+      "test": "test_menu_bar_quota.MenuBarQuotaSourceTests.test_codex_5h_source_is_opt_in_and_does_not_disturb_weekly",
+      "seconds": 4.1317
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_anchor_screen_takes_precedence",
+      "seconds": 3.264
+    },
+    {
+      "test": "test_review_sync_merge.ReviewSyncMergeTests.test_reserve_respects_stale_range_mapping_and_peer_order",
+      "seconds": 2.7066
+    },
+    {
+      "test": "test_activity_reporter.ActivityReporterTests.test_default_on_saved_opt_out_payload_persistence_once_per_launch_and_cancellation",
+      "seconds": 2.141
+    },
+    {
+      "test": "test_usage_empty_state.UsageEmptyStateTests.test_swift_empty_state_checks",
+      "seconds": 2.1021
+    },
+    {
+      "test": "test_localization.LocalizationTests.test_the_swift_lookup_behaves",
+      "seconds": 2.1001
+    },
+    {
+      "test": "test_localization.LocalizationTests.test_every_interface_string_has_an_english_translation",
+      "seconds": 2.055
+    },
+    {
+      "test": "test_collector_script_installer.CollectorScriptInstallerTests.test_swift_collector_installer_policy",
+      "seconds": 2.0399
+    },
+    {
+      "test": "test_review_activity_boundary.ReviewActivityBoundaryTests.test_stickiness_boundary_enabled_changes_sleep_and_midnight",
+      "seconds": 1.9509
+    },
+    {
+      "test": "test_panel_typography.PanelTypographyTests.test_two_bounded_font_sizes",
+      "seconds": 1.9379
+    },
+    {
+      "test": "test_provider_quota_model.ProviderQuotaModelTests.test_swift_model_decodes_provider_quota",
+      "seconds": 1.9259
+    },
+    {
+      "test": "test_tool_activity.ToolActivityTests.test_activity_tracking_log_classification_and_window_choice",
+      "seconds": 1.9021
+    },
+    {
+      "test": "test_devin_model.DevinUsageModelTests.test_devin_stat_decodes_tokens_and_quota_independently",
+      "seconds": 1.8872
+    },
+    {
+      "test": "test_qoder_usage_model.QoderUsageModelTests.test_qoder_harness_models_keep_exact_usage_separate",
+      "seconds": 1.8845
+    },
+    {
+      "test": "test_quota_pace.QuotaPaceTests.test_pace_derivation",
+      "seconds": 1.6886
+    },
+    {
+      "test": "test_grok_bot_helper_manager.GrokBotHelperManagerTests.test_persistent_helper_is_installed_once_and_reused",
+      "seconds": 1.4737
+    },
+    {
+      "test": "test_quota_history.QuotaHistoryTests.test_minute_aggregation_activity_and_retention",
+      "seconds": 1.3024
+    },
+    {
+      "test": "test_login_item.LoginItemManagerTests.test_registration_intent_and_repair",
+      "seconds": 0.983
+    },
+    {
+      "test": "test_claude_cli_quota_bridge.ClaudeCLIQuotaBridgeTests.test_bridge_cache_and_failure_behavior",
+      "seconds": 0.9744
+    },
+    {
+      "test": "test_grok_bot_bridge.GrokBotQuotaBridgeTests.test_electron_safe_storage_fixture",
+      "seconds": 0.9733
+    },
+    {
+      "test": "test_subscription_quota_state.SubscriptionQuotaStateTests.test_swift_state_checks",
+      "seconds": 0.8263
+    },
+    {
+      "test": "test_provider_credentials.ProviderCredentialStoreTests.test_legacy_keychain_round_trip_is_noninteractive",
+      "seconds": 0.8133
+    },
+    {
+      "test": "test_provider_quota_model.ProviderQuotaModelTests.test_sync_manager_provider_config_typechecks",
+      "seconds": 0.7056
+    },
+    {
+      "test": "test_review_offscreen_safety.ReviewOffscreenSafetyTests.test_fixture_guard_runs_without_reaching_collector_body",
+      "seconds": 0.5258
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_provider_http_does_not_follow_redirects_with_credentials",
+      "seconds": 0.5172
+    },
+    {
+      "test": "test_collector_benchmark.CollectorBenchmarkTests.test_synthetic_cold_hot_append_delete_are_consistent",
+      "seconds": 0.396
+    },
+    {
+      "test": "test_grok_usage.GrokUsageTests.test_cost_flows_to_card_dashboard_wrapped_and_project",
+      "seconds": 0.0957
+    },
+    {
+      "test": "test_grok_usage.GrokUsageTests.test_daily_wrapped_and_projects_use_real_usage",
+      "seconds": 0.0786
+    },
+    {
+      "test": "test_codex_dedup.CodexTokenLineReaderTests.test_skips_large_unrelated_record_and_handles_chunk_boundaries",
+      "seconds": 0.0625
+    },
+    {
+      "test": "test_collector_benchmark.CollectorBenchmarkTests.test_worker_rejects_unmarked_home",
+      "seconds": 0.0616
+    },
+    {
+      "test": "test_localization.LocalizationTests.test_tables_hold_no_stale_entries",
+      "seconds": 0.061
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_compute_surfaces_live_quota_fields",
+      "seconds": 0.0604
+    },
+    {
+      "test": "test_codex_dedup.CodexTokenLineReaderTests.test_extracts_model_from_large_ordinal_context_without_buffering_full_line",
+      "seconds": 0.0559
+    },
+    {
+      "test": "test_localization.LocalizationTests.test_no_new_chinese_literal_bypasses_l",
+      "seconds": 0.05
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_size_limit_and_no_default_path",
+      "seconds": 0.0442
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_finds_entry_beyond_200_then_reuses_and_replaces_candidate",
+      "seconds": 0.0309
+    },
+    {
+      "test": "test_scan_cache_shards.ScanCacheShardTests.test_an_unchanged_tool_is_not_rewritten",
+      "seconds": 0.0269
+    },
+    {
+      "test": "test_updater_security.UpdaterSecurityTests.test_release_metadata_includes_dmg_sha256",
+      "seconds": 0.0232
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_openclaw_state_dir_controls_defaults_and_relative_registry_paths",
+      "seconds": 0.0215
+    },
+    {
+      "test": "test_localization.LocalizationTests.test_every_translation_keeps_the_placeholders_of_the_original",
+      "seconds": 0.0161
+    },
+    {
+      "test": "test_review_scan_updates.ReviewScanUpdateTests.test_codex_same_length_head_rewrite_matches_cold_scan",
+      "seconds": 0.0109
+    },
+    {
+      "test": "test_localization.LocalizationTests.test_keys_without_arguments_never_contain_placeholders",
+      "seconds": 0.0102
+    },
+    {
+      "test": "test_codex_dedup.CodexTokenLineReaderTests.test_model_after_large_permission_profile_across_chunks",
+      "seconds": 0.006
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_reserve_is_in_daily_wrapped_and_separate_models",
+      "seconds": 0.0059
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_sqlite_and_jsonl_choose_one_copy_per_session",
+      "seconds": 0.0059
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_discovers_relative_agent_database_and_reads_only_transcript_usage",
+      "seconds": 0.0057
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_custom_provider_hides_reserve_quota",
+      "seconds": 0.0053
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_reserve_split_from_main_usage",
+      "seconds": 0.0053
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_resumed_segments_overlap_and_incremental_append_do_not_double_count",
+      "seconds": 0.0053
+    },
+    {
+      "test": "test_tool_activity.ToolActivityTests.test_the_old_icon_styles_are_gone",
+      "seconds": 0.0052
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_agent_wal_change_invalidates_cached_usage",
+      "seconds": 0.0051
+    },
+    {
+      "test": "test_review_accounting.ReviewAccountingTests.test_raw_usage_only_is_collected_and_old_parser_cache_is_invalidated",
+      "seconds": 0.0051
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_legacy_first_overlap_keeps_response_identity_across_scans",
+      "seconds": 0.0051
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_segment_becoming_superset_rebuilds_warm_deduplication",
+      "seconds": 0.0051
+    },
+    {
+      "test": "test_dev_install.DevInstallTests.test_script_parses_and_is_executable",
+      "seconds": 0.0049
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_deleted_session_then_new_session_survives_flush_and_restart",
+      "seconds": 0.0047
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_an_undated_or_day_old_snapshot_is_not_shown_at_all",
+      "seconds": 0.0046
+    },
+    {
+      "test": "test_review_provider_security.ReviewProviderSecurityTests.test_codex_fresh_cache_requires_current_identity",
+      "seconds": 0.0044
+    },
+    {
+      "test": "test_windows_paths.WindowsPathDiscoveryTests.test_appdata_candidates_feed_each_supported_discovery_layer",
+      "seconds": 0.0043
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_a_row_without_an_identity_shows_no_account",
+      "seconds": 0.0041
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_expired_reserve_quota_resets_or_becomes_stale_from_consumption",
+      "seconds": 0.004
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_late_gpt6_model_fields_repair_cached_unknown_without_changing_tokens",
+      "seconds": 0.0039
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_old_mixed_codex_ledgers_are_replaced_not_added_to_reserve",
+      "seconds": 0.0037
+    },
+    {
+      "test": "test_hermes_usage.HermesUsageTests.test_partial_v22_migration_merges_legacy_orphans_and_current_usage",
+      "seconds": 0.0037
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_response_model_precedes_message_model_and_unknown_stays_unknown",
+      "seconds": 0.0037
+    },
+    {
+      "test": "test_project_dimension.CodexProjectBackfillTests.test_backfill_is_capped_and_newest_first",
+      "seconds": 0.0036
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_relative_agent_path_uses_openclaw_root_when_registry_is_overridden",
+      "seconds": 0.0035
+    },
+    {
+      "test": "test_zcode_mimocode.ZCodeMiMoCodeTests.test_sqlite_sources_split_tokens_cache_and_feed_dashboard",
+      "seconds": 0.0033
+    },
+    {
+      "test": "test_hermes_usage.HermesUsageTests.test_v22_usage_includes_auxiliary_tasks_without_double_counting_main",
+      "seconds": 0.0032
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_append_between_response_and_mirror_equals_cold_scan",
+      "seconds": 0.0032
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_response_first_reserve_mirror_backfills_incremental_cache",
+      "seconds": 0.003
+    },
+    {
+      "test": "test_grok_usage.GrokUsageTests.test_real_usage_is_split_deduplicated_incremental_and_old_records_are_ignored",
+      "seconds": 0.003
+    },
+    {
+      "test": "test_hermes_usage.HermesUsageTests.test_duplicate_legacy_and_current_rows_use_larger_cumulative_record",
+      "seconds": 0.003
+    },
+    {
+      "test": "test_gemini_usage.AntigravityRobustnessTests.test_db_cache_signature_covers_the_wal_file",
+      "seconds": 0.0029
+    },
+    {
+      "test": "test_minimax.MiniMaxDatabaseTests.test_only_user_workspaces_count_as_projects",
+      "seconds": 0.0029
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_a_valid_or_undated_token_still_queries_live",
+      "seconds": 0.0028
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_does_not_reuse_legacy_counts_when_new_database_read_fails",
+      "seconds": 0.0028
+    },
+    {
+      "test": "test_prime_agent_usage.PrimeAgentUsageTests.test_root_and_nested_children_are_counted_without_attribution_double_count",
+      "seconds": 0.0028
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_fork_replayed_response_and_legacy_mirror_not_counted_twice",
+      "seconds": 0.0028
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_cross_directory_copy_uses_more_complete_session_once",
+      "seconds": 0.0027
+    },
+    {
+      "test": "test_codex_dedup.ScanCacheMigrationTests.test_v13_cache_is_invalidated_for_session_metadata",
+      "seconds": 0.0027
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_parser_upgrade_rescans_unchanged_modern_wires",
+      "seconds": 0.0027
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeSqliteTests.test_database_is_cached_and_preferred_over_duplicate_legacy_json",
+      "seconds": 0.0027
+    },
+    {
+      "test": "test_gemini_usage.GeminiUsageTests.test_jsonl_updates_nested_subagents_and_migration_dedup",
+      "seconds": 0.0026
+    },
+    {
+      "test": "test_grok_usage.GrokUsageTests.test_same_inode_rewrite_invalidates_incremental_cache",
+      "seconds": 0.0026
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_truncation_and_nonfinite_numbers",
+      "seconds": 0.0026
+    },
+    {
+      "test": "test_minimax.MiniMaxDatabaseTests.test_models_survive_log_rotation_through_the_row_runs",
+      "seconds": 0.0026
+    },
+    {
+      "test": "test_quota_detail_cache.QuotaDetailCacheTests.test_missing_stale_future_corrupt_and_invalid_snapshots_collect",
+      "seconds": 0.0026
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_all_deleted_logs_use_ledger",
+      "seconds": 0.0026
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_a_future_dated_file_does_not_become_the_watermark",
+      "seconds": 0.0025
+    },
+    {
+      "test": "test_codebuddy.CodeBuddyUsageTests.test_scan_dedupes_same_generation_and_keeps_codebuddy_credits",
+      "seconds": 0.0025
+    },
+    {
+      "test": "test_gemini_usage.GeminiUsageTests.test_antigravity_sqlite_protobuf_parsing_and_scan",
+      "seconds": 0.0025
+    },
+    {
+      "test": "test_minimax.MiniMaxDatabaseTests.test_a_session_fallback_is_shown_but_never_stored_as_evidence",
+      "seconds": 0.0025
+    },
+    {
+      "test": "test_minimax.MiniMaxScanTests.test_a_log_that_lands_after_the_row_still_fills_in_the_model",
+      "seconds": 0.0025
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_legacy_only_fork_prefix_matches_new_parent_record",
+      "seconds": 0.0025
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_resumed_session_segments_with_same_thread_are_both_counted",
+      "seconds": 0.0025
+    },
+    {
+      "test": "test_workbuddy.WorkBuddyScanTests.test_domestic_and_international_editions_are_scanned_separately",
+      "seconds": 0.0025
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_env_zero_forces_offline_even_if_config_enabled",
+      "seconds": 0.0024
+    },
+    {
+      "test": "test_minimax.MiniMaxDatabaseTests.test_a_rebuilt_database_discards_the_old_row_runs",
+      "seconds": 0.0024
+    },
+    {
+      "test": "test_project_dimension.ProjectSourceRegistryTests.test_both_dimensions_read_the_same_source",
+      "seconds": 0.0024
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_concurrent_source_saves_union_sources_and_keep_larger_known_source",
+      "seconds": 0.0024
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_missing_event_sidecar_rebuilds_unchanged_file",
+      "seconds": 0.0023
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_scan_includes_active_and_archived_sessions",
+      "seconds": 0.0023
+    },
+    {
+      "test": "test_codex_limits.CodexCustomProviderTests.test_declared_but_unused_provider_block_stays_official",
+      "seconds": 0.0023
+    },
+    {
+      "test": "test_codex_limits.CodexCustomProviderTests.test_live_quota_skipped_for_custom_provider",
+      "seconds": 0.0023
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_resumed_segments_link_response_to_reserve_mirror",
+      "seconds": 0.0023
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_split_preserves_source_sessions_and_hours",
+      "seconds": 0.0023
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_response_only_and_dual_written_compaction",
+      "seconds": 0.0023
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_moving_session_to_archive_preserves_total_without_duplicates",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_scan_counts_both_pages_of_a_paginated_session",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_scan_keeps_child_increment_and_drops_replayed_history",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_reserve_reasoning_is_not_double_counted_in_wrapped",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_provider_scan_uses_native_grok_bot_without_cursor_login",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_root_wire_mirroring_agent_records_is_counted_once",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_root_wire_rescanned_when_agent_wires_change",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_qoder_usage.QoderUsageTests.test_qoder_cn_reads_its_own_directory_and_cache_key",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_scan_cache_shards.ScanCacheShardTests.test_a_legacy_single_file_is_read_and_then_migrated",
+      "seconds": 0.0022
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_ledger_preserves_usage_sessions_and_projects_after_wire_cleanup",
+      "seconds": 0.0021
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_prefers_new_database_and_accepts_current_statuses",
+      "seconds": 0.0021
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_failed_refresh_uses_matching_short_fallback_as_stale",
+      "seconds": 0.0021
+    },
+    {
+      "test": "test_scan_cache_shards.ScanCacheShardTests.test_the_manifest_is_the_only_commit_point",
+      "seconds": 0.0021
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_interleaved_responses_and_legacy_first_mirrors",
+      "seconds": 0.0021
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_a_future_dated_file_is_never_decoded_or_selected",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_cmdcode.CommandCodeScanTests.test_cost_only_is_kept_and_non_finite_cost_is_rejected",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_codebuddy.CodeBuddyUsageTests.test_same_generation_across_cloned_sessions_is_counted_once",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_codex_dedup.ScanCacheMigrationTests.test_v19_codex_events_move_to_sidecar_cache",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_pure_reserve_session_does_not_activate_main_usage_or_quota",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_devin.DevinCLIUsageTests.test_assistant_metrics_split_into_fresh_input_cache_and_output",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_two_accounts_resolve_to_the_longest_running_subscription",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_gemini_usage.AntigravityRobustnessTests.test_current_antigravity_rows_use_referenced_step_timestamp",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_hermes_usage.HermesUsageTests.test_sessions_only_database_keeps_legacy_behavior",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_panel_typography.PanelTypographyTests.test_panel_numeric_fonts_use_the_shared_scale",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_owned_response_is_not_dropped_as_replay_burst",
+      "seconds": 0.002
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_deleted_candidate_falls_back_to_remaining_cache",
+      "seconds": 0.0019
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_response_first_reserve_mirror_backfills_current_event",
+      "seconds": 0.0019
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_account_switch_never_returns_or_relabels_previous_cache",
+      "seconds": 0.0019
+    },
+    {
+      "test": "test_musecode.MuseCodeScanTests.test_completed_events_split_cache_and_dedupe_replays",
+      "seconds": 0.0019
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeSqliteTests.test_openclaw_task_cache_reads_new_wal_rows",
+      "seconds": 0.0019
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_price_update_retains_removed_models_for_historical_logs",
+      "seconds": 0.0019
+    },
+    {
+      "test": "test_scan_cache_shards.ScanCacheShardTests.test_superseded_shards_are_removed_only_after_the_grace_period",
+      "seconds": 0.0019
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_grok_files_are_incrementally_cached",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_free_plan_draws_its_message_pool",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_grok_usage.GrokUsageTests.test_usage_is_classified_by_inference_timestamp",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_protocol_1_5_scans_all_agents_and_counts_shared_session_once",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_minimax.MiniMaxLogTests.test_a_rotated_file_is_forgotten_and_a_rewritten_one_is_read_again",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_minimax.MiniMaxScanTests.test_a_version_bump_keeps_the_evidence_gathered_from_rotated_logs",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_falls_back_when_new_database_is_missing_or_has_no_task_table",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_pi_omp_usage.PiOmpUsageTests.test_omp_sessions_reasoning_and_authoritative_cost_are_collected",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_changed_price_update_preserves_token_scan_cache",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_source_accounting_upgrade_can_correct_old_overcount",
+      "seconds": 0.0018
+    },
+    {
+      "test": "test_claude_dedup.ClaudeDedupTests.test_content_blocks_count_once_and_largest_snapshot_wins",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_scan_keeps_independent_sessions_with_same_snapshot",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_scan_parses_only_appended_codex_records",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_legacy_first_reserve_mirror_is_counted_once",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_devin.DevinCLIUsageTests.test_a_store_without_the_message_table_is_empty_not_an_error",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_a_snapshot_past_ten_minutes_is_stale_and_stamped_with_the_launch",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_a_window_whose_reset_has_passed_is_dropped_not_aged",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_the_renamed_windsurf_directory_is_read_too",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_historical_usage_has_no_quota_expiry",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_an_expired_login_skips_the_request_and_says_why",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_an_expired_login_without_any_local_value_still_reports_it",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_live_api_failure_falls_back_to_local_log",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_live_api_parses_real_shape_product_usage",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_daily_and_wrapped_include_kimi_tokens_hours_and_project",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_root_wire_with_own_records_is_not_discarded",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_tokei_override_precedes_current_and_legacy_homes",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_minimax.MiniMaxDatabaseTests.test_reasoning_counts_only_when_the_raw_total_says_it_is_separate",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_refreshes_quota_cached_by_old_parser",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_qoder_usage.QoderUsageTests.test_qodercli_exact_tokens_are_normalized_and_deduped_across_files",
+      "seconds": 0.0017
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_corrupt_new_response_keeps_last_valid_snapshot",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_parser_upgrade_rescans_nonempty_model_v2_cache",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_swift_dashboard_and_panel_preserve_reserve_semantics",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_paid_plan_draws_both_percentages_and_the_overage_balance",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_wire_usage_includes_scoped_subagents_and_splits_cache",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_falls_back_when_new_task_table_has_an_incompatible_schema",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_prime_agent_usage.PrimeAgentUsageTests.test_ledger_preserves_usage_after_session_cleanup",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_scan_skips_ps_after_an_empty_result",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_qoder_usage.QoderUsageTests.test_duplicate_request_keeps_richer_metadata",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_qwencode.QwenCodeScanTests.test_daily_and_wrapped_include_qwen_cost_models_and_hours",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_status_generation_change_invalidates_fresh_cache",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_unavailable_account_clears_previous_quota",
+      "seconds": 0.0016
+    },
+    {
+      "test": "test_cmdcode.CommandCodeScanTests.test_assistant_usage_splits_cache_and_dedupes_replays",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_records_without_timestamp_do_not_poison_dedup_or_model",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_scan_attributes_each_increment_to_the_active_model",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_hidden_window_is_dropped_and_booleans_are_not_percentages",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_gemini_usage.AntigravityRobustnessTests.test_one_bad_row_does_not_discard_the_whole_database",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_confirmed_empty_native_quota_does_not_fall_back_to_cursor",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_a_token_about_to_expire_counts_as_expired",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_live_api_only_when_config_enabled",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_minimax.MiniMaxDatabaseTests.test_tokens_are_four_parallel_buckets_and_the_model_comes_from_the_log",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_minimax.MiniMaxLogTests.test_reads_incrementally_and_leaves_a_half_written_line_for_later",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_sync_preview.SyncPreviewTests.test_cleanup_also_runs_on_trial_error",
+      "seconds": 0.0015
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_a_state_poisoned_by_an_earlier_version_is_discarded",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_ordinal_parser_upgrade_rescans_model_v2_cache_from_zero",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_scan_ignores_runtime_quota_label_for_model_attribution",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_devin.DevinCLIUsageTests.test_sibling_nodes_mirroring_one_turn_are_counted_once",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_gemini_usage.AntigravityRobustnessTests.test_question_mark_in_path_cannot_override_read_only_mode",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_recent_usage_cache_survives_missing_authorization_marker",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_live_api_skipped_without_auth_token",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_live_fetch_uses_auth_and_writes_cache",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_legacy_jsonl_remains_supported_without_registry",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeSqliteTests.test_zero_cost_uses_pricing_fallback_and_refreshes_old_cache",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_cached_claude_and_codex_events_are_repriced_without_source_scan",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_zai_team_fetch_sends_scope_headers_and_type",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_scan_cache_shards.ScanCacheShardTests.test_a_missing_shard_costs_only_that_tool",
+      "seconds": 0.0014
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_a_small_clock_skew_is_still_trusted",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_cmdcode.CommandCodeScanTests.test_cloned_transcript_events_are_counted_once",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_codebuddy.CodeBuddyUsageTests.test_ledger_retains_tokens_and_credits_after_root_removal",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_local_log_is_preferred_and_live_disabled_by_default",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_another_accounts_backoff_does_not_suppress_live_fetch",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_invalid_schema_and_tools",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_a_key_from_the_other_region_falls_through_to_it",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeV2Tests.test_a_message_in_both_tables_counts_once_from_v2",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeV2Tests.test_new_sessions_written_only_to_v2_are_counted",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_prime_agent_usage.PrimeAgentUsageTests.test_explicit_session_override_wins",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_prime_agent_usage.PrimeAgentUsageTests.test_model_project_and_unchanged_cache_are_preserved",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_provider_queries_are_opt_in_except_local_antigravity",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_sub2api_fetch_sends_bearer_key_to_normalized_usage_url",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_qoder_usage.QoderUsageTests.test_qodercli_excludes_legacy_desktop_transcript_mirrors",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_quota_detail_cache.QuotaDetailCacheTests.test_view_load_waits_for_the_main_refresh",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_config_requires_private_regular_file_and_strict_loopback_url",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_scan_writes_private_token_free_cache_and_reuses_it",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_review_provider_security.ReviewProviderSecurityTests.test_grok_log_does_not_destroy_live_ttl",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_scan_cache_shards.ScanCacheShardTests.test_resetting_the_cache_clears_both_formats",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_qwen_partial_request_history_is_filled_from_summary",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_tool_activity.ToolActivityTests.test_session_log_roots_match_the_collector",
+      "seconds": 0.0013
+    },
+    {
+      "test": "test_codex_limits.CodexScanFreshnessTests.test_expired_reading_with_usage_is_reported_stale",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_deepseek_harness.DeepSeekHarnessTests.test_final_message_replaces_usage_chunk_and_splits_reasoning",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_devin.DevinCLIUsageTests.test_the_session_table_supplies_the_model_when_the_turn_names_none",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_local_log_treats_omitted_zero_percent_as_zero",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_expired_token_cannot_fall_back_to_another_accounts_cache",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_musecode.MuseCodeScanTests.test_muse_ui_totals_treat_reasoning_as_output_detail",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_summary_failure_keeps_stale_groups_not_model_rows",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_cursor_reads_app_auth_and_maps_usage_summary",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_qoder_usage.QoderUsageTests.test_legacy_qodercli_ledger_is_cleared_before_exact_usage",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_qoder_usage.QoderUsageTests.test_streaming_response_is_not_double_counted_when_request_id_arrives",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_environment_can_force_enable_or_disable",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_updater_security.UpdaterSecurityTests.test_settings_page_exposes_explicit_update_actions_for_every_state",
+      "seconds": 0.0012
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_scan_mixes_legacy_and_ordinal_records_with_model_attribution",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_codex_limits.CodexCustomProviderTests.test_custom_provider_detected_without_tomllib",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_recent_failure_uses_active_official_cache",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_codex_limits.CodexScanFreshnessTests.test_scan_reports_reading_time_and_usage_since_reset",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_scan_cache_is_written_atomically_as_valid_json",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_local_snapshots_count_activity_without_inventing_tokens",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_missing_marker_repair_failure_is_backed_off_for_five_minutes",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_app_uses_a_fixed_frame_without_reshowing_while_open",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_zed_fetch_sends_native_authorization_header",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_review_offscreen_safety.ReviewOffscreenSafetyTests.test_fixture_guard_precedes_every_raw_collector_side_effect",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_scan_cache_shards.ScanCacheShardTests.test_a_newer_legacy_file_wins_over_an_older_manifest",
+      "seconds": 0.0011
+    },
+    {
+      "test": "test_codebuddy.CodeBuddyUsageTests.test_card_remains_active_for_ledger_only_tokens",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_live_quota_rejects_cross_origin_redirect",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_official_cache_is_scoped_to_codex_account",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_grok_bot_helper_manager.GrokBotHelperManagerTests.test_release_package_contains_the_helper",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_live_fetch_rejects_redirected_response",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_live_fetch_writes_cache",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_network_failure_falls_back_to_cache_and_backs_off",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_a_rejected_key_is_not_retried_on_every_refresh",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_musecode.MuseCodeScanTests.test_millisecond_timestamps_and_flat_layout",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_unchanged_price_update_keeps_token_scan_cache",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_qwencode.QwenCodeScanTests.test_latest_summary_fills_missing_requests_without_double_counting_cache",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_disabled_by_default_never_calls_local_adapter",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_review_accounting.ReviewLedgerTests.test_failed_replace_keeps_dirty_and_previous_file_for_retry",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_review_accounting.ReviewLedgerTests.test_missing_sources_still_read_historical_ledger",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_sync_safety.SyncSnapshotSafetyTests.test_preserves_regular_unicode_device_names",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_legacy_remainder_does_not_duplicate_models_or_invent_hours",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_source_ledger_migrates_without_adding_existing_history_twice",
+      "seconds": 0.001
+    },
+    {
+      "test": "test_cmdcode.CommandCodeScanTests.test_ledger_retains_cmdcode_cost_after_source_deletion",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_cmdcode.CommandCodeScanTests.test_sidecars_are_not_read_as_transcripts",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_truncated_event_sidecar_is_not_repaired",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_expired_cached_card_is_hidden_during_failure",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_restart_reads_persistent_cache_without_another_request",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_quota_failure_uses_one_hour_stale_cache",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_configured_base_url_controls_usage_endpoint_and_redirect_host",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_expired_token_never_hits_the_network",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeV2Tests.test_a_database_without_v2_tables_still_scans",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_panel_sits_flush_under_the_menu_bar_without_an_arrow",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_provider_quota_model.ProviderQuotaModelTests.test_cursor_card_requires_selected_range_usage",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_qoder_usage_model.QoderUsageModelTests.test_qoder_cards_use_only_their_selected_ranges",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_sync_safety.SyncSnapshotSafetyTests.test_replaces_destination_symlink_without_touching_its_target",
+      "seconds": 0.0009
+    },
+    {
+      "test": "test_claude_dedup.ClaudeDedupTests.test_distinct_request_ids_remain_distinct",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_claude_dedup.ClaudeDedupTests.test_parent_entry_replaces_sidechain_replay_across_files",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_claude_dedup.ClaudeDedupTests.test_uuid_dedupes_records_without_message_id",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_codebuddy.CodeBuddyUsageTests.test_dashboard_keeps_codebuddy_credits_separate_from_usd_cost",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_live_quota_uses_initial_request_only_credentials",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_recent_failure_rejects_cache_after_window_reset",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_changed_token_retries_immediately_after_auth_failure",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_failure_uses_cache_and_backs_off",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_unauthorized_is_hidden_and_backed_off",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_deepseek_harness.DeepSeekHarnessTests.test_card_uses_harness_inclusive_input_and_output_labels",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_missing_authorization_marker_is_repaired_without_user_prompt",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_native_auth_failure_is_backed_off_for_five_minutes",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_a_missing_endpoint_falls_back_to_the_documented_one",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeSqliteTests.test_hermes_cache_is_invalidated_by_wal_changes",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_panel_collapses_on_outside_click_and_when_the_mouse_leaves",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_review_provider_security.ReviewProviderSecurityTests.test_cursor_failure_does_not_block_native_grok_bot",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_sync_preview.SyncPreviewTests.test_conflicts_are_reported_and_only_generated_worktree_removed",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_token_accounting.TokenAccountingTests.test_codex_totals_agree_in_dashboard_wrapped_and_legacy_ledger",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_tool_activity.ToolActivityTests.test_refresh_button_only_spins_for_a_manual_click",
+      "seconds": 0.0008
+    },
+    {
+      "test": "test_cmdcode.CommandCodeScanTests.test_flat_messages_and_model_changes_are_supported",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_pages_cached_before_the_upgrade_read_their_header_once",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_shorter_complete_event_sidecar_repairs_size",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_codex_limits.CodexCustomProviderTests.test_reset_cards_survive_for_custom_provider",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_account_switch_does_not_show_previous_cards",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_empty_result_uses_success_refresh_interval",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_rejects_cross_origin_redirect",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_swift_all_device_qoderwork_tokens_are_preserved",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_native_grok_bot_login_is_preferred_and_cached",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_disabled_by_env",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_redirect_off_host_is_rejected",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_dates_hours_duplicates_and_sensitive_values_are_not_printed",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_motion.MotionTests.test_pages_fade_and_cards_stagger",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_native_currency.NativeCurrencyTests.test_opencode_flush_keeps_concurrently_saved_history",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_content_animates_but_the_window_never_does",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_only_a_page_of_a_different_width_reshows_the_open_panel",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_codex_model_rows_show_the_price_their_cost_used",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_parses_process_and_quota_summary",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_scan_cache_never_hides_a_running_process",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_cursor_fetch_uses_cookie_and_normalized_legacy_user_id",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_quota_cycles.CycleSpecsTests.test_reading_seen_on_this_machine_is_persisted",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_quota_cycles.SyncSnapshotAnchorTests.test_key_is_omitted_when_there_is_nothing_to_share",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_qwencode.QwenCodeScanTests.test_request_ids_are_deduped_but_distinct_calls_are_kept",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_qwencode.QwenCodeScanTests.test_request_log_splits_cache_and_prices_thoughts_as_output",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_review_scan_updates.ReviewScanUpdateTests.test_grok_same_length_head_rewrite_is_reparsed",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_sync_preview.SyncPreviewTests.test_worktree_registration_resolves_directory_alias",
+      "seconds": 0.0007
+    },
+    {
+      "test": "test_cmdcode.CommandCodeScanTests.test_utc_zulu_timestamp_parses",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_codebuddy.CodeBuddyUsageTests.test_credit_only_event_is_preserved",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_codex_dedup.CodexTokenLineReaderTests.test_accepts_compact_json",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_codex_limits.CodexCustomProviderTests.test_is_custom_provider_with_explicit_custom",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_codex_limits.CodexCustomProviderTests.test_is_not_custom_provider_with_openai",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_account_id_falls_back_to_jwt_claim",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_legacy_daily_deadline_is_clamped_after_upgrade",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_gemini_usage.AntigravityRobustnessTests.test_random_bytes_never_become_usage_events",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_fresh_matching_cache_short_circuits_network",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_motion.MotionTests.test_first_load_shows_a_skeleton_not_a_spinner",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_openclaw_card_treats_reasoning_as_output_detail",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_pi_omp_usage.PiOmpUsageTests.test_resolved_duplicate_roots_and_first_present_reasoning_are_stable",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_provider_quota_model.ProviderQuotaModelTests.test_gemini_card_requires_selected_range_usage",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_provider_cache_is_scoped_to_credentials_without_storing_secret",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_quota_cycles.DeviceLedgerAnchorTests.test_peer_anchors_are_collected_even_when_the_snapshot_has_no_ledger",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_quota_detail_cache.QuotaDetailCacheTests.test_dirty_event_cache_forces_collection_and_reloads_cache",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_tool_activity.ToolActivityTests.test_dynamic_status_is_wired_into_the_app_and_stays_cheap_when_idle",
+      "seconds": 0.0006
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaSwiftParityTests.test_swift_ignores_future_dated_files_with_the_same_skew",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_codebuddy.CodeBuddyUsageTests.test_raw_usage_and_credit_are_normalized_without_double_counting_thoughts",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_session_meta_reads_the_page_a_continuation_follows",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_codex_dedup.CodexTokenLineReaderTests.test_accepts_mixed_legacy_and_ordinal_token_and_model_records",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_codex_dedup.CodexTokenLineReaderTests.test_accepts_reordered_top_level_fields_and_ignores_nested_type_decoys",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_codex_limits.CodexCustomProviderTests.test_is_not_custom_provider_without_config",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_account_provider_models_are_reported_without_double_counting_local_totals",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_swift_dashboard_uses_synced_grok_bot_provider_data",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_valid_cache_is_loaded_once_without_rescanning",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_the_quota_is_on_by_default_and_the_kill_switch_wins",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_gemini_usage.GeminiUsageTests.test_rewind_and_checkpoint_follow_gemini_journal_semantics",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_malformed_configured_base_url_is_rejected_without_network",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_refresh_token_is_never_read",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_duplicate_keys_are_not_silently_accepted",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_huge_integer_and_model_hours_do_not_crash_or_escape_validation",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_the_query_is_opt_in_and_needs_a_key",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_panel_typography.PanelTypographyTests.test_setting_is_persistent_and_defaults_to_small",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_price_fingerprint_keeps_all_token_scan_caches",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_qoder_usage_model.QoderUsageModelTests.test_usage_decoder_does_not_fallback_qoderwork_to_qoder",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_quota_cycles.SyncSnapshotAnchorTests.test_local_anchors_ride_along_with_the_snapshot",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_quota_detail_cache.QuotaDetailCacheTests.test_detail_loads_event_cache_once_for_both_providers",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_quota_detail_cache.QuotaDetailCacheTests.test_recent_snapshot_avoids_collection_and_preserves_quota_fields",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_review_accounting.ReviewLedgerTests.test_flock_failure_closes_open_descriptor_and_keeps_dirty",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_review_pure_boundaries.ReviewPureBoundaryTests.test_success_cache_ttl_and_clock_skew_boundaries",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_sync_preview.SyncPreviewTests.test_git_disables_hooks_and_hides_transport_errors",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_usage_empty_state.RefreshSchedulingTests.test_panel_open_refreshes_faster_than_idle",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_windows_paths.WindowsPathDiscoveryTests.test_configured_candidates_are_expanded_prioritized_and_deduped",
+      "seconds": 0.0005
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_session_meta_prefers_own_id_over_parent_session_id",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_codex_limits.CodexCustomProviderTests.test_iter_records_parses_token_count_with_ordinal_field",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_normalizes_only_available_expirations",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_preserves_cards_with_the_same_expiration",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_dev_install.DevInstallTests.test_it_builds_privately_and_skips_the_dmg",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_dev_install.DevInstallTests.test_it_prefers_a_stable_local_certificate",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_a_machine_that_never_ran_devin_reports_nothing",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_active_account_id_comes_from_plaintext_account_index",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaFetchTests.test_no_credentials_returns_none",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_kimicode.KimiCodeScanTests.test_missing_source_clears_stale_cache",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_gaps_warn_without_claiming_data_loss",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_negative_fractional_and_large_counters",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_nested_sources_and_models_have_their_numbers_checked",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_ledger_check.LedgerCheckTests.test_valid_ledger_and_subset_accounting",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_unlimited_windows_and_the_video_pool",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_musecode.MuseCodeScanTests.test_missing_source_clears_stale_cache",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_native_currency.NativeCurrencyTests.test_mixed_official_and_channel_survive_ledger_ranges_and_dashboard",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_reasoning_tokens_are_output_subset_for_totals_hours_and_cost",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeSqliteTests.test_signature_ignores_shm_metadata_changes",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_prime_agent_usage.PrimeAgentUsageTests.test_wrapped_with_prime_agent_usage_includes_tokens_and_cost",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_cursor_usage_events_map_tokens_cost_and_models",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_qoder_usage_model.QoderUsageModelTests.test_qoder_cli_exact_tokens_reach_dashboard_and_menu_bar",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_quota_cycles.CycleSpecsTests.test_peer_anchors_fill_in_history_this_machine_never_saw",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_quota_detail_cache.QuotaDetailCacheTests.test_shared_cache_preserves_deduplication_and_codex_token_units",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_qwencode.QwenCodeScanTests.test_missing_sources_clear_stale_cache",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_review_provider_security.ReviewProviderSecurityTests.test_codex_logout_does_not_return_fresh_cache",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_review_provider_security.ReviewProviderSecurityTests.test_grok_bot_failure_does_not_discard_cursor_success",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_sync_safety.SyncSnapshotSafetyTests.test_explicit_sync_snapshot_reports_writer_result",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_tool_activity.ToolActivityTests.test_icons_are_bundled_with_their_license",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_workbuddy.WorkBuddyUsageRecordTests.test_ledger_costs_are_repriced_from_tokens",
+      "seconds": 0.0004
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_invalid_native_quota_environment_falls_back_to_python_scan",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_native_quota_environment_bypasses_python_zstd_dependency",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_cmdcode.CommandCodeScanTests.test_missing_source_clears_stale_cache",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_session_meta_reads_legacy_nested_parent_id",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_expired_window_without_consumption_data_is_stale",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_missing_auth_does_not_request",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_codex_reset_cards.CodexResetCardsTests.test_nearest_expiry_refreshes_before_daily_interval",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_daily_and_wrapped_cover_gemini_grok_hermes_and_openclaw",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_missing_cache_triggers_one_fallback_scan",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_devin_model.DevinUsageModelTests.test_the_two_devin_sources_stay_separate_in_the_model",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_bridge_usage_adds_official_tokens_models_and_cost",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_minimax.MiniMaxDatabaseTests.test_a_store_without_the_usage_table_is_empty",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_an_empty_answer_is_not_available",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_quota_never_rides_along_in_sync_snapshots",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_remaining_percent_shape",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_usage_count_is_the_remaining_count",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_minimax.MiniMaxQuotaTests.test_used_over_boosted_total_percent_strings",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_model_names.ModelNameTests.test_gpt6_names_and_offline_prices",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_motion.MotionTests.test_numbers_roll_and_rings_grow",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_opencode_sqlite.OpenCodeSqliteTests.test_signature_tracks_wal_changes",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_status_item_stays_visible_and_reopening_the_app_shows_the_panel",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_uniform_codex_price_change_scales_days_without_reading_events",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_flat_quota_summary_matches_live_response",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_only_keeps_four_official_shared_windows",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_request_is_loopback_only_and_sends_csrf",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_sub2api_validates_url_and_maps_subscription_windows",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_zai_model_usage_maps_daily_ranges_and_models",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_qoder_usage.QoderUsageTests.test_qoder_cn_ledger_schema_is_independent",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_quota_cycles.CycleSpecsTests.test_stale_reading_keeps_the_stored_history",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_qwencode.QwenCodeScanTests.test_cost_recalculation_uses_exact_pretty_model_name",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_review_provider_security.ReviewProviderSecurityTests.test_provider_http_error_does_not_repeat_secret_url_or_body",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_sync_safety.SyncSnapshotSafetyTests.test_app_auto_sync_runs_after_launch_and_reports_git_result",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_sync_safety.SyncSnapshotSafetyTests.test_app_refresh_can_skip_snapshot_while_remote_json_keeps_compatibility",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_sync_safety.SyncSnapshotSafetyTests.test_rejects_path_traversal_and_control_characters",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_tool_activity.ToolActivityTests.test_hover_card_replaces_the_flickering_system_tooltip",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_usage_empty_state.RefreshSchedulingTests.test_timer_runs_in_common_mode",
+      "seconds": 0.0003
+    },
+    {
+      "test": "test_claude_cli_quota_bridge.ClaudeCLIQuotaBridgeTests.test_bridge_uses_fixed_anthropic_endpoint_and_rejects_redirects",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_codex_dedup.CodexDedupedDaysTests.test_events_without_cumulative_total_are_kept",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_a_lone_legacy_file_never_touches_the_disk",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_store_prewarms_once_after_pending_refreshes_finish",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_devin.DevinCLIUsageTests.test_no_cli_database_reports_empty_ranges",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_bridge_usage_is_kept_when_quota_is_unavailable",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_grok_bot_bridge.GrokBotQuotaBridgeTests.test_same_path_authorization_replaces_stale_code_requirement",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_localization.PackagingTests.test_the_app_bundle_ships_every_language",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_minimax.MiniMaxScanTests.test_no_database_reports_empty_ranges",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_model_names.ClaudeModelNameTests.test_every_spelling_shows_the_version",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_model_names.ModelNameTests.test_alias_buckets_merge_without_changing_usage_or_cost",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_native_currency.NativeCurrencyTests.test_opencode_partial_logs_cannot_replace_older_larger_ledger",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_native_currency.NativeCurrencyTests.test_opencode_requires_explicit_official_provider",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_packaging.UniversalBuildTests.test_both_architectures_are_built_by_default",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_panel_size_follows_content_and_screen_not_a_hardcoded_constant",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_shipped_official_overrides_match_runtime_baseline",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_unlisted_models_use_the_previous_version_of_their_line",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_project_dimension.CodexProjectBackfillTests.test_cwd_reader_only_touches_the_head_of_the_file",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_project_rules.ProjectRulesTests.test_agents_md_keeps_the_backup_and_sync_manual",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_remaining_distinguishes_zero_full_and_unknown",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_zai_maps_session_weekly_and_mcp_limits",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_zed_settings_reject_cross_origin_credentials",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_qoder_usage_model.QoderUsageModelTests.test_qoder_cli_summary_and_sync_use_cli_exact_tokens",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_qwencode.QwenCodeScanTests.test_runtime_env_has_priority_over_default_directory",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_rpc_posts_only_fixed_read_resource_and_parses_sse",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_review_accounting.ReviewLedgerTests.test_lock_failure_does_not_write_without_lock",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_review_provider_security.ReviewProviderSecurityTests.test_grok_offline_still_saves_log",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_review_scan_updates.ReviewScanUpdateTests.test_changed_cache_is_written_once_and_failure_remains_retryable",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_sync_preview.SyncPreviewTests.test_dry_run_never_creates_worktree_or_fetches",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_tool_activity.ToolActivityTests.test_first_frame_is_the_new_style_not_the_old_one",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_usage_empty_state.RefreshSchedulingTests.test_scheduling_counts_the_refresh_the_panel_itself_triggered",
+      "seconds": 0.0002
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaSwiftParityTests.test_swift_state_version_moves_with_the_collector",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_codex_dedup.CodexDedupedDaysTests.test_matching_snapshots_in_independent_sessions_are_kept",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_codex_dedup.CodexDedupedDaysTests.test_replayed_parent_snapshot_is_counted_once",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_expired_window_with_usage_is_stale",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_expired_window_without_usage_is_reset",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_legacy_primary_5h_secondary_week",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_newer_local_snapshot_wins_over_stale_official_cache",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_codex_limits.CodexQuotaValuesTests.test_week_only_primary",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_cost_recalculation.CostRecalculationTests.test_authoritative_tool_costs_are_preserved",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_qodercli_exact_usage_is_included_once_in_dashboard_and_wrapped",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_wrapped_uses_cached_grok_days",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_flash_peak_boundaries_are_evaluated_in_beijing_time",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_harness_event_cost_uses_event_timestamp",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_new_flash_peak_weekend_and_request_cost",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_nonofficial_route_uses_static_pricing",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_devin.DevinQuotaTests.test_an_unparseable_log_directory_carries_no_launch_evidence",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_gemini_usage.AntigravityRobustnessTests.test_oversized_varint_is_rejected_instead_of_hanging",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_grok_usage.GrokUsageTests.test_grok_46_uses_high_context_price_at_200k_prompt_tokens",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaStaleTests.test_fresh_reading_is_not_stale",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaSyncTests.test_sync_snapshot_keeps_usage_but_strips_account_quota",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_minimax.MiniMaxScanTests.test_model_names_keep_the_brand_casing_and_resolve_to_a_price",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_model_names.ClaudeModelNameTests.test_dated_snapshots_and_latest_price_as_their_base_model",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_model_names.ClaudeModelNameTests.test_sonnet_5_5_is_its_own_model_at_the_official_price",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_motion.MotionTests.test_the_range_switch_no_longer_disables_animations",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_musecode.MuseCodeScanTests.test_ledger_fallback_preserves_cost_without_double_counting_reasoning",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_openclaw_tasks.OpenClawTaskTests.test_new_openclaw_ledger_version_can_replace_old_duplicate_high_water",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_opencode_sqlite.SyncSnapshotBytecodeTests.test_the_sync_helper_never_writes_pycache_into_the_app_bundle",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_packaging.UniversalBuildTests.test_every_shipped_binary_is_merged_and_verified",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_popover_placement.PopoverPlacementTests.test_panel_is_real_frosted_glass_shaped_by_a_mask_image",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_project_dimension.ProjectAggregationTests.test_entry_shape_counts_one_session_per_entry",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_project_dimension.ProjectAggregationTests.test_model_labels_always_name_their_tool",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_project_dimension.ProjectAggregationTests.test_wrapped_day_names_use_the_same_projects",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_project_rules.ProjectRulesTests.test_claude_md_is_a_symlink_to_agents_md",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_antigravity_user_status_only_supplies_account_identity",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_cursor_legacy_request_quota_overrides_token_percent",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_cursor_total_spend_uses_percent_when_plan_used_is_allotment",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_provider_accounts_are_not_written_to_sync_snapshots",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_zai_team_url_replaces_existing_type_parameter",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_zed_lists_plans_for_each_organization",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_provider_quotas.ProviderQuotaTests.test_zed_maps_limited_and_unlimited_prediction_plans",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_quota_cycles.AnchorCyclesTests.test_confirmed_peer_reset_is_kept_without_local_history",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_quota_cycles.CycleSpecsTests.test_tool_with_neither_reading_nor_history_is_reported_missing",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_alias_fallback_and_shared_package_stay_separate",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_extracts_structured_and_text_mcp_envelopes",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_review_accounting.ReviewAccountingTests.test_codebuddy_unknown_successor_is_not_repriced_as_another_model",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_review_accounting.ReviewAccountingTests.test_pi_invalid_cost_falls_back_to_finite_estimate",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_review_accounting.ReviewLedgerTests.test_recovery_rejects_device_path_traversal",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_review_pure_boundaries.ReviewPureBoundaryTests.test_cache_identity_and_stale_snapshot_are_isolated",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_review_pure_boundaries.ReviewPureBoundaryTests.test_failure_backoff_is_bound_to_identity_and_time",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_review_scan_updates.ReviewScanUpdateTests.test_two_unchanged_cache_saves_do_not_serialize_again",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_sync_preview.SyncPreviewTests.test_reference_cannot_be_a_command_option",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_usage_empty_state.RefreshSchedulingTests.test_ui_can_tell_a_refresh_is_in_flight",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_workbuddy.WorkBuddyUsageRecordTests.test_anthropic_style_cache_fields_are_disjoint_without_total",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_workbuddy.WorkBuddyUsageRecordTests.test_bare_model_names_are_priced_from_the_catalog",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_workbuddy.WorkBuddyUsageRecordTests.test_models_without_a_public_price_are_not_given_a_guessed_dollar_cost",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_workbuddy.WorkBuddyUsageRecordTests.test_pi_and_qwen_do_not_guess_a_price_for_unknown_models",
+      "seconds": 0.0001
+    },
+    {
+      "test": "test_claude_quota_cache.ClaudeQuotaCacheTests.test_freshness_checks_source_age_and_each_reset",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_dedup.CodexDedupedDaysTests.test_legacy_model_cache_without_credits_accepts_new_events",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_dedup.CodexDedupedDaysTests.test_long_replay_without_parent_metadata_uses_indexed_prefix",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_continuation_pages_without_ids_are_both_kept",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_mirrors_of_one_continuation_page_count_once",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_dedup.CodexScanDedupTests.test_two_copies_of_a_first_page_still_count_once",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_limits.CodexUsedSinceTests.test_boundary_day_is_sliced_from_the_reset_hour",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_limits.CodexUsedSinceTests.test_boundary_day_without_hours_counts_the_whole_day",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_limits.CodexUsedSinceTests.test_missing_reset_time_is_unknown_not_zero",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_limits.CodexUsedSinceTests.test_reset_at_midnight_keeps_the_whole_boundary_day",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_limits.CodexUsedSinceTests.test_reset_in_the_future_reports_no_usage",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_reserve_cost_uses_luna_pricing",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_codex_reserve.CodexLunaReserveTests.test_reserve_helpers",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_cost_recalculation.CostRecalculationTests.test_deepseek_harness_preserves_timestamp_aware_cost",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_cost_recalculation.CostRecalculationTests.test_gemini_thoughts_are_priced_as_output",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_cost_recalculation.CostRecalculationTests.test_grok_cached_and_reasoning_tokens_use_their_respective_prices",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_cost_recalculation.CostRecalculationTests.test_grok_preserves_request_level_tiered_cost",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_cost_recalculation.CostRecalculationTests.test_hermes_missing_cost_uses_pricing_fallback",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_dashboard_days_are_cached_only_when_changed",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_dashboard_cache.DashboardCacheTests.test_grok_bot_provider_days_are_merged_without_deleting_history",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_harness.DeepSeekHarnessTests.test_interrupted_call_uses_usage_chunk",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_harness.DeepSeekHarnessTests.test_new_cost_version_replaces_equal_token_ledger_day",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_harness.DeepSeekHarnessTests.test_official_price_uses_historical_and_peak_windows",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_harness.DeepSeekHarnessTests.test_official_route_does_not_use_openrouter_channel_price",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_harness.DeepSeekHarnessTests.test_usage_record_prices_the_request_at_its_utc_timestamp",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_price_change_is_effective_at_midnight_and_keeps_previous_history",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_pro_remains_on_its_existing_prices_after_september_fourteenth",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_pro_uses_the_same_schedule_with_its_own_prices",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_recalculation_does_not_replace_mixed_time_cost",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_september_cutover_preserves_history_and_updates_all_flash_names",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_deepseek_time_pricing.DeepSeekTimePricingTests.test_weekend_stays_off_peak",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_dev_install.DevInstallTests.test_script_never_deletes_the_installed_app_and_can_roll_back",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_missing_included_allowance_does_not_report_fake_quota",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_grok_bot.GrokBotTests.test_quota_is_split_from_sand_usage",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_missing_percent_requires_complete_unified_period",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_normalize_clamps_invalid_percentages",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_grok_quota.GrokQuotaTests.test_normalize_marks_expired_period_stale",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaParseTests.test_five_hour_window_accepts_both_time_units",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaParseTests.test_non_five_hour_windows_are_ignored",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaParseTests.test_parses_current_ratio_pools",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaParseTests.test_parses_limit_month_alias",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaParseTests.test_parses_string_numbers_from_real_payload",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaParseTests.test_payload_without_any_quota_returns_none",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaParseTests.test_used_is_derived_when_only_remaining_is_given",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaParseTests.test_zero_limit_is_not_a_percentage",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaStaleTests.test_missing_quota_is_not_stale",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaStaleTests.test_old_reading_marks_stale_even_inside_window",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_kimi_quota.KimiQuotaStaleTests.test_window_rollover_marks_stale_instead_of_reporting_full",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_minimax.MiniMaxScanTests.test_minimax_joins_the_project_dimension",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_model_names.ModelNameTests.test_catalog_canonical_slug_resolves_without_family_guessing",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_model_names.ModelNameTests.test_existing_gpt_names_remain_compact",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_model_names.ModelNameTests.test_formatted_variants_have_unique_row_ids",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_model_names.ModelNameTests.test_gateway_prefixed_muse_models_resolve_to_meta_pricing",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_model_names.ModelNameTests.test_gpt_variants_keep_distinct_display_names",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_model_names.ModelNameTests.test_unknown_model_identity_is_preserved",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_motion.MotionTests.test_one_place_defines_every_curve",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_musecode.MuseCodeScanTests.test_normalize_maps_muse_models_to_meta_pricing",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_native_currency.NativeCurrencyTests.test_aggregate_legacy_currency_migration_drops_reconstructed_usd",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_native_currency.NativeCurrencyTests.test_cny_amount_is_not_ledger_token_volume",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_native_currency.NativeCurrencyTests.test_new_currency_revision_replaces_old_usd_source",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_native_currency.NativeCurrencyTests.test_partial_harness_migration_keeps_unattributed_history",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_confirmed_aliases_replace_stale_generated_aliases",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_pricing_cache.PricingCacheTests.test_current_official_and_snapshot_prices_resolve_exactly",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_project_dimension.ProjectAggregationTests.test_a_missing_or_placeholder_path_contributes_nothing",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_project_dimension.ProjectAggregationTests.test_day_shape_carries_project_level_usage",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_project_dimension.ProjectSourceRegistryTests.test_registry_covers_every_shape_of_harness",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_project_dimension.ProjectSourceRegistryTests.test_每个_harness_都被某个维度覆盖",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.AnchorCyclesTests.test_detail_limit_keeps_older_cycles_for_ui_disclosure",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.AnchorCyclesTests.test_idle_zero_percent_drift_does_not_open_another_cycle",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.AnchorCyclesTests.test_latest_window_already_over_is_history_not_current",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.AnchorCyclesTests.test_latest_window_still_running_is_marked_current",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.AnchorCyclesTests.test_two_future_resets_still_yield_exactly_one_current_cycle",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.AnchorCyclesTests.test_zero_percent_early_reset_starts_a_new_cycle_immediately",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.MergeQuotaAnchorsTests.test_empty_incoming_is_a_no_op",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.MergeQuotaAnchorsTests.test_junk_in_a_peer_snapshot_is_dropped_without_creating_rows",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.MergeQuotaAnchorsTests.test_lower_peer_reading_never_lowers_the_local_peak",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.MergeQuotaAnchorsTests.test_same_window_seen_on_two_machines_collapses_into_one_row",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.MergeQuotaAnchorsTests.test_unreadable_max_used_counts_as_zero_instead_of_raising",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_quota_cycles.MergeQuotaAnchorsTests.test_window_only_the_peer_saw_is_added",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_invalid_numbers_are_dropped_and_percentages_clamped",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_non_credit_segments_are_not_added_to_personal_balance",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_normalizes_real_shape_without_double_counting_alias",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_qwenwork_quota.QwenWorkQuotaTests.test_shared_add_on_alias_is_not_added_to_personal_balance",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_review_accounting.ReviewAccountingTests.test_pi_explicit_zero_cost_is_authoritative",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_review_provider_security.ReviewProviderSecurityTests.test_sync_filters_credentials_but_keeps_project_metadata",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_review_pure_boundaries.ReviewPureBoundaryTests.test_unknown_percentage_is_distinct_from_a_valid_zero",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_sync_preview.SyncPreviewTests.test_conflict_marker_count_does_not_count_middle_or_end",
+      "seconds": 0.0
+    },
+    {
+      "test": "test_workbuddy.WorkBuddyUsageRecordTests.test_openai_style_cache_is_split_and_reasoning_stays_in_output",
+      "seconds": 0.0
+    }
+  ]
+}

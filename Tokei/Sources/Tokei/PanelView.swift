@@ -2841,6 +2841,7 @@ struct PanelView: View {
                 .padding(.top, 2)
         }
         .onAppear {
+            guard !RenderMode.offscreen else { return }
             loginItem.refresh()
             loadProviderSettings()
             if let cfg = SyncManager.loadConfig() {
@@ -3345,6 +3346,7 @@ struct PanelView: View {
     }
 
     private func loadProviderSettings() {
+        guard !RenderMode.offscreen else { return }
         sub2APIBaseURL = SyncManager.providerSetting("sub2api_base_url") ?? ""
         zaiRegion = SyncManager.providerSetting("zai_region") ?? "global"
         sub2APIKeyStored = ProviderCredentialStore.token(for: .sub2api) != nil

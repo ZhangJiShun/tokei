@@ -695,6 +695,12 @@ final class DataLoader {
     }
 
     static func runScriptRaw(args: [String] = ["--json", "--no-sync-snapshot"], timeout: TimeInterval = 8) -> ScriptResult {
+        // ImageRenderer may run onAppear. A supplied fixture must not trigger
+        // background collection, native credential reads or provider requests.
+        if RenderMode.offscreen && CommandLine.arguments.contains("--usage") {
+            return ScriptResult(stdout: "", stderr: "Offscreen fixture: collection disabled",
+                                exitCode: -1, elapsed: 0, timedOut: false)
+        }
         let deepSeekSessions = prepareDeepSeekHarnessSessions()
         let proc = Process()
         if pythonPath == "/usr/bin/env" {

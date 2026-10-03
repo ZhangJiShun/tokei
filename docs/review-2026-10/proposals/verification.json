@@ -1,0 +1,51 @@
+{
+  "browser": "154.0.8037.93",
+  "desktopChecks": [
+    {
+      "scheme": "light",
+      "scene": "backup",
+      "width": 380
+    },
+    {
+      "scheme": "light",
+      "scene": "refresh",
+      "width": 380
+    },
+    {
+      "scheme": "light",
+      "scene": "notify",
+      "width": 380
+    },
+    {
+      "scheme": "dark",
+      "scene": "backup",
+      "width": 380
+    },
+    {
+      "scheme": "dark",
+      "scene": "refresh",
+      "width": 380
+    },
+    {
+      "scheme": "dark",
+      "scene": "notify",
+      "width": 380
+    }
+  ],
+  "mobileWidth": 375,
+  "horizontalOverflow": false,
+  "interactions": [
+    "backup",
+    "versions",
+    "refresh",
+    "spinner_stop",
+    "notification_opt_in",
+    "notification_preview",
+    "open_quota"
+  ],
+  "reducedMotion": true,
+  "pageErrors": [],
+  "externalRequests": [],
+  "mobileSchemeButtonNoWrap": true,
+  "htmlSHA256": "ecfac05f2cf8fc7e1977c8e34c546ca3f836e252db1a6cad9be8e80921ea1adb"
+}

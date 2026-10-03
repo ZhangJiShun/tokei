@@ -902,7 +902,7 @@ _SCAN_CACHE_FILE = _DEFAULT_SCAN_CACHE_FILE
 _SCAN_CACHE_VERSION = 21
 _SCAN_CACHE_MIGRATABLE_VERSION = 19
 _CODEX_EVENT_CACHE_SUFFIX = ".codex-events"
-_CODEX_PARSER_VERSION = 8
+_CODEX_PARSER_VERSION = 9
 _CODEX_ACCOUNTING_VERSION = 7
 
 
@@ -1149,16 +1149,19 @@ def _load_scan_cache():
 
 
 def _save_scan_cache(cache):
-    prev_keys = cache.pop("_keys", set())
+    prev_keys = cache.get("_keys", set())
     current_keys = {k for k in cache if not k.startswith("_")}
     dirty = cache.pop("_dirty", False) or current_keys != prev_keys
     if not dirty:
+        cache["_keys"] = current_keys
         return
     cache["v"] = _SCAN_CACHE_VERSION
     try:
         _write_sharded_scan_cache(cache)
     except Exception:
-        pass
+        cache["_dirty"] = True
+        return
+    cache["_keys"] = {k for k in cache if not k.startswith("_")}
 
 
 # ---------- 持久账本(来源快照 + 旧版每日高水位兼容) ----------
@@ -1194,8 +1197,9 @@ def _load_ledger_from_disk():
         cfg = _load_tokei_config() or {}
         device = (cfg.get("device_id") or "").strip()
         sync_dir = (cfg.get("sync_dir") or "").strip()
-        if device and sync_dir:
-            snap_path = os.path.join(os.path.expanduser(sync_dir), f"{device}.json")
+        own_name = _sync_snapshot_filename(device)
+        if own_name and sync_dir:
+            snap_path = os.path.join(os.path.expanduser(sync_dir), own_name)
             with open(snap_path, "r") as f:
                 backup = json.load(f).get("_ledger")
             if (isinstance(backup, dict) and backup.get("v") == _LEDGER_VERSION
@@ -1219,7 +1223,9 @@ def ledger_flush():
         lock_fd = os.open(f"{_LEDGER_FILE}.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
     except OSError:
-        lock_fd = None
+        if lock_fd is not None:
+            os.close(lock_fd)
+        return  # Never merge/write without the lock; keep dirty for a retry.
     try:
         fresh = _load_ledger_from_disk()
         memo = _LEDGER_CACHE["data"]
@@ -1253,7 +1259,8 @@ def ledger_flush():
                         or (_ledger_record_version(day) == _ledger_record_version(kept)
                             and _ledger_day_total(day) > _ledger_day_total(kept))):
                     stored[dk] = day
-        _save_ledger(fresh)
+        if not _save_ledger(fresh):
+            return
         _LEDGER_CACHE["data"] = fresh
         _LEDGER_CACHE["dirty"] = False
     finally:
@@ -1305,12 +1312,14 @@ def _save_ledger(ledger):
             json.dump(ledger, f, separators=(',', ':'))
         os.chmod(tmp, 0o600)
         os.replace(tmp, _LEDGER_FILE)
+        return True
     except Exception:
         if tmp:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
+        return False
 
 
 def _ledger_day_total(day):
@@ -2023,7 +2032,6 @@ def scan_claude(bounds, cache):
         if fc:
             fc.clear()
             cache["_dirty"] = True
-        return {"ranges": B, "cur": {"in": 0, "out": 0, "cr": 0, "cw": 0, "name": "-"}}
 
     today_d = bounds["today"].date()
     yest_d = bounds["yesterday"].date()
@@ -2320,7 +2328,7 @@ def _cached_codex_live_limits(max_age, allow_active_window=False, account_key=No
     if not fetched_at or not limits:
         return None
     cached_account_key = cached.get("account_key")
-    if account_key and cached_account_key and cached_account_key != account_key:
+    if account_key and cached_account_key != account_key:
         return None
     try:
         fetched_at = float(fetched_at)
@@ -2451,9 +2459,6 @@ def fetch_codex_live_limits():
         except Exception:
             pass
         return None
-    cached = _cached_codex_live_limits(_CODEX_QUOTA_TTL)
-    if cached:
-        return cached
     auth = _load_json(CODEX_AUTH, {})
     auth_context = _codex_auth_context(auth)
     access_token = auth_context.get("access_token")
@@ -2468,7 +2473,7 @@ def fetch_codex_live_limits():
     # 失败退避:网络不可达(如公司代理拦截)时 5 分钟内不再联网重试,
     # 否则每轮 30s 刷新都会白等约 6s 超时
     last_failure = cache_state.get("last_failure_at", 0)
-    if cache_state.get("account_key") not in (None, account_key):
+    if cache_state.get("account_key") != account_key:
         last_failure = 0
     if cache_state.get("account_key") == account_key \
             and cache_state.get("auth_key") not in (None, auth_key):
@@ -2518,7 +2523,7 @@ def fetch_codex_live_limits():
     except Exception:
         try:
             state = _load_json(CODEX_QUOTA_CACHE, {})
-            if state.get("account_key") not in (None, account_key):
+            if state.get("account_key") != account_key:
                 state = {}
             state["last_failure_at"] = datetime.now().timestamp()
             state["account_key"] = account_key
@@ -3897,7 +3902,7 @@ def scan_codex(bounds, cache):
                     and entry.get("parser_version") == _CODEX_PARSER_VERSION
                     and entry.get("accounting_version") == _CODEX_ACCOUNTING_VERSION):
                 old_offset = int(entry.get("parsed_size", 0) or 0)
-                if (entry.get("file_id") == file_id and old_offset <= complete_offset
+                if (entry.get("file_id") == file_id and old_offset < complete_offset
                         and entry.get("parsed_guard") == _codex_offset_guard(f, old_offset)
                         and event_cache_ready):
                     append_from = old_offset
@@ -4724,7 +4729,6 @@ def scan_gemini(bounds, cache):
         if fc:
             fc.clear()
             cache["_dirty"] = True
-        return _empty_gemini()
 
     stale = set(fc)
     for path in files:
@@ -4985,6 +4989,9 @@ def _grok_usage_cost(record, model):
     return cost
 
 
+_GROK_USAGE_PARSER_VERSION = 1
+
+
 def _load_grok_usage_records(cache):
     old = cache.get("grok_usage", {})
     if not isinstance(old, dict):
@@ -5000,13 +5007,15 @@ def _load_grok_usage_records(cache):
     complete_offset = _codex_complete_offset(GROK_LOG, stat.st_size)
     file_id = f"{stat.st_dev}:{stat.st_ino}"
     if (old.get("sig") == signature
+            and old.get("parser_version") == _GROK_USAGE_PARSER_VERSION
             and int(old.get("parsed_size", 0) or 0) == complete_offset):
         return list(old.get("records") or [])
 
     append_from = None
     if isinstance(old, dict):
         old_offset = int(old.get("parsed_size", 0) or 0)
-        if (old.get("file_id") == file_id and old_offset <= complete_offset
+        if (old.get("parser_version") == _GROK_USAGE_PARSER_VERSION
+                and old.get("file_id") == file_id and old_offset < complete_offset
                 and old.get("parsed_guard") == _codex_offset_guard(GROK_LOG, old_offset)):
             append_from = old_offset
 
@@ -5037,6 +5046,7 @@ def _load_grok_usage_records(cache):
 
     updated = {
         "sig": signature,
+        "parser_version": _GROK_USAGE_PARSER_VERSION,
         "file_id": file_id,
         "parsed_size": complete_offset,
         "parsed_guard": _codex_offset_guard(GROK_LOG, complete_offset),
@@ -5346,8 +5356,6 @@ def fetch_grok_live_quota():
 def scan_grok_quota():
     """默认优先本地日志;仅显式开启时才走实时 API。"""
     log_quota = _scan_grok_billing_from_log()
-    if log_quota and not log_quota.get("stale"):
-        _save_grok_quota_cache(log_quota)
 
     auth_expired = False
     if _grok_live_quota_enabled():
@@ -5355,6 +5363,10 @@ def scan_grok_quota():
         if live and live.get("pct") is not None:
             return live
         auth_expired = bool(live and live.get("auth_expired"))
+
+    # Preserve a fresh live entry until fetch has had a chance to use its TTL.
+    if log_quota and not log_quota.get("stale"):
+        _save_grok_quota_cache(log_quota)
 
     def with_auth_state(quota):
         # 实时开关开着却只能给本地值时，把原因带给界面，不装作还在查实时。
@@ -8002,13 +8014,21 @@ def scan_provider_quotas(errors=None):
     grok_bot_enabled = _provider_quota_enabled("grok_bot")
     if cursor_enabled or grok_bot_enabled:
         def cursor_bundle():
-            session = _cursor_session()
-            cursor_quota = fetch_cursor_quota(session) \
-                if cursor_enabled and session else {}
+            cursor_quota, grok_bot_quota, failures = {}, {}, {}
+            if cursor_enabled:
+                try:
+                    session = _cursor_session()
+                    cursor_quota = fetch_cursor_quota(session) if session else {}
+                except Exception as error:
+                    failures["cursor_quota"] = f"{type(error).__name__}: {error}"
             # Native Grok Bot authorization is always tried first. Its own
             # fallback can reuse Cursor when the native login is unavailable.
-            grok_bot_quota = fetch_grok_bot_quota() if grok_bot_enabled else {}
-            return cursor_quota, grok_bot_quota
+            if grok_bot_enabled:
+                try:
+                    grok_bot_quota = fetch_grok_bot_quota()
+                except Exception as error:
+                    failures["grok_bot_quota"] = f"{type(error).__name__}: {error}"
+            return cursor_quota, grok_bot_quota, failures
         scans["cursor_bundle"] = cursor_bundle
     if not scans:
         return result
@@ -8019,7 +8039,9 @@ def scan_provider_quotas(errors=None):
             try:
                 value = future.result()
                 if name == "cursor_bundle":
-                    cursor_quota, grok_bot_quota = value
+                    cursor_quota, grok_bot_quota, failures = value
+                    if errors is not None:
+                        errors.update(failures)
                     if cursor_enabled:
                         result["cursor"] = cursor_quota
                     if grok_bot_enabled:
@@ -9033,8 +9055,6 @@ def scan_hermes(bounds, cache):
         if fc:
             fc.clear()
             cache["_dirty"] = True
-        return {"ranges": {k: {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0,
-                                "sessions": 0, "models": {}} for k in RANGE_KEYS}}
 
     stale = set(fc.keys())
     for db_path in db_paths:
@@ -9620,9 +9640,13 @@ def _pi_usage_int(usage, *fields):
 
 def _pi_usage_cost(u, model):
     cost_obj = u.get("cost") or {}
-    total = float(cost_obj.get("total", 0) or 0)
-    if total > 0:
-        return total
+    if "total" in cost_obj and cost_obj["total"] is not None:
+        try:
+            total = float(cost_obj["total"])
+            if math.isfinite(total) and total >= 0:
+                return total
+        except (TypeError, ValueError, OverflowError):
+            pass
     parts = sum(float(cost_obj.get(k, 0) or 0) for k in ("input", "output", "cacheRead", "cacheWrite"))
     if parts > 0:
         return parts
@@ -9640,7 +9664,8 @@ def _pi_usage_cost(u, model):
 
 # 解析口径版本。1：没有公开价的模型不再按 Opus 兜底价估美元。
 # 2：不带厂商前缀的模型名按名字到价目表里查价。3：没有的沿用上一个版本的价。
-_PI_PARSER_VERSION = 3
+# 4：显式有限非负 total（包括零）为权威费用，不以估算覆盖。
+_PI_PARSER_VERSION = 4
 
 
 def scan_pi(bounds, cache):
@@ -9655,7 +9680,6 @@ def scan_pi(bounds, cache):
         if fc:
             fc.clear()
             cache["_dirty"] = True
-        return {"ranges": B}
 
     seen_files = set()
     for root in roots:
@@ -9918,7 +9942,8 @@ def scan_prime_agent(bounds, cache):
 # 3：没有公开价的模型不再按 Opus 兜底价估美元（与 CodeBuddy 一致）。
 # 4：不带厂商前缀的模型名（Hy4 preview）按名字到价目表里查价。
 # 5：价目表里没有的沿用同一版本线上一个版本的价。
-_WORKBUDDY_PARSER_VERSION = 5
+# 6：rawUsage-only 行也参与扫描。
+_WORKBUDDY_PARSER_VERSION = 6
 
 
 def _workbuddy_number(obj, *keys):
@@ -10131,7 +10156,7 @@ def _scan_workbuddy_root(bounds, cache, root, tool_key):
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as fh:
                 for line_no, line in enumerate(fh, 1):
-                    if '"usage"' not in line and '"cwd"' not in line:
+                    if not any(key in line for key in ('"usage"', '"rawUsage"', '"cwd"')):
                         continue
                     try:
                         item = json.loads(line)
@@ -13731,6 +13756,11 @@ def _recalc_costs(result):
                 price_id = (_pricing_id(model_id) if isinstance(model_id, str) else None)
                 if not price_id:
                     price_id = _pricing_id(name)
+                if tool_key == "codebuddy":
+                    identity_id = model_id if isinstance(model_id, str) else _model_identity_id(name)
+                    price_id = _exact_pricing_id(identity_id)
+                    if not price_id:
+                        m["cost"] = 0.0  # CodeBuddy costs are estimates; require an exact price.
                 # 单价借自别的模型（沿用上一个版本 / 家族代表）时注明参照
                 identity = model_id if isinstance(model_id, str) else _model_identity_id(name)
                 m["pref"] = (nice_model(price_id)

@@ -1,0 +1,15 @@
+{
+  "head": "0c9e52ec9f21ff9c563cbc5826e4be3db1e9bea3",
+  "uncommitted_excluded": true,
+  "dry_run": false,
+  "offline": false,
+  "conflicts": [],
+  "source": "upstream/main (live)",
+  "upstream": "ebd197fcb2373ab3545b5ae710d8a620a446c6cd",
+  "target_object_available": true,
+  "upstream_commits": [],
+  "upstream_files": [],
+  "merge_exit": 0,
+  "worktree_cleaned": true,
+  "refs_unchanged": true
+}

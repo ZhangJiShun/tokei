@@ -1,0 +1,112 @@
+{
+  "HEAD": {
+    "files": 224,
+    "records_per_file": 2200,
+    "fixture_bytes": 119752560,
+    "results": [
+      {
+        "scenario": "cold",
+        "seconds": 10.7207,
+        "peak_rss_mib": 1056.5,
+        "logical_read_bytes": {
+          "logs": 119752560,
+          "cache_and_ledger": 0
+        },
+        "log_files_opened": 224,
+        "sharded_save_calls": 2,
+        "tokens": 59136000
+      },
+      {
+        "scenario": "hot",
+        "seconds": 5.247,
+        "peak_rss_mib": 1037.23,
+        "logical_read_bytes": {
+          "logs": 0,
+          "cache_and_ledger": 164972765
+        },
+        "log_files_opened": 0,
+        "sharded_save_calls": 1,
+        "tokens": 59136000
+      },
+      {
+        "scenario": "append_one",
+        "seconds": 5.8846,
+        "peak_rss_mib": 1191.7,
+        "logical_read_bytes": {
+          "logs": 531532,
+          "cache_and_ledger": 165048620
+        },
+        "log_files_opened": 1,
+        "sharded_save_calls": 2,
+        "tokens": 59136120
+      },
+      {
+        "scenario": "delete_one",
+        "seconds": 5.8403,
+        "peak_rss_mib": 1185.91,
+        "logical_read_bytes": {
+          "logs": 0,
+          "cache_and_ledger": 164973098
+        },
+        "log_files_opened": 0,
+        "sharded_save_calls": 2,
+        "tokens": 59136120
+      }
+    ]
+  },
+  "working_tree": {
+    "files": 224,
+    "records_per_file": 2200,
+    "fixture_bytes": 119752560,
+    "results": [
+      {
+        "scenario": "cold",
+        "seconds": 10.2681,
+        "peak_rss_mib": 849.34,
+        "logical_read_bytes": {
+          "logs": 119752560,
+          "cache_and_ledger": 0
+        },
+        "log_files_opened": 224,
+        "sharded_save_calls": 1,
+        "tokens": 59136000
+      },
+      {
+        "scenario": "hot",
+        "seconds": 4.9384,
+        "peak_rss_mib": 984.14,
+        "logical_read_bytes": {
+          "logs": 0,
+          "cache_and_ledger": 165021460
+        },
+        "log_files_opened": 0,
+        "sharded_save_calls": 0,
+        "tokens": 59136000
+      },
+      {
+        "scenario": "append_one",
+        "seconds": 5.5619,
+        "peak_rss_mib": 1038.27,
+        "logical_read_bytes": {
+          "logs": 531532,
+          "cache_and_ledger": 165097315
+        },
+        "log_files_opened": 1,
+        "sharded_save_calls": 1,
+        "tokens": 59136120
+      },
+      {
+        "scenario": "delete_one",
+        "seconds": 5.5128,
+        "peak_rss_mib": 1034.17,
+        "logical_read_bytes": {
+          "logs": 0,
+          "cache_and_ledger": 165021793
+        },
+        "log_files_opened": 0,
+        "sharded_save_calls": 1,
+        "tokens": 59136120
+      }
+    ]
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "pid": 1367,
+  "note": "Read-only natural-use sampling; not controlled idle. Context switches are not wakeups.",
+  "samples": [
+    {
+      "seconds": 1.61,
+      "cpu_percent": 8.2,
+      "rss_kib": 262112,
+      "threads": 8,
+      "context_switches": 3479149
+    },
+    {
+      "seconds": 17.21,
+      "cpu_percent": 0.5,
+      "rss_kib": 260912,
+      "threads": 7,
+      "context_switches": 3481860
+    },
+    {
+      "seconds": 32.82,
+      "cpu_percent": 1.9,
+      "rss_kib": 262432,
+      "threads": 8,
+      "context_switches": 3489440
+    },
+    {
+      "seconds": 48.43,
+      "cpu_percent": 1.0,
+      "rss_kib": 261568,
+      "threads": 7,
+      "context_switches": 3492637
+    },
+    {
+      "seconds": 64.05,
+      "cpu_percent": 2.3,
+      "rss_kib": 267568,
+      "threads": 7,
+      "context_switches": 3505694
+    },
+    {
+      "seconds": 79.63,
+      "cpu_percent": 0.0,
+      "rss_kib": 267184,
+      "threads": 7,
+      "context_switches": 3506581
+    },
+    {
+      "seconds": 95.27,
+      "cpu_percent": 2.4,
+      "rss_kib": 269088,
+      "threads": 7,
+      "context_switches": 3511953
+    },
+    {
+      "seconds": 110.88,
+      "cpu_percent": 1.8,
+      "rss_kib": 284992,
+      "threads": 11,
+      "context_switches": 3538608
+    },
+    {
+      "seconds": 126.49,
+      "cpu_percent": 1.9,
+      "rss_kib": 283808,
+      "threads": 6,
+      "context_switches": 3540881
+    },
+    {
+      "seconds": 142.08,
+      "cpu_percent": 0.0,
+      "rss_kib": 277632,
+      "threads": 6,
+      "context_switches": 3547878
+    },
+    {
+      "seconds": 157.66,
+      "cpu_percent": 0.0,
+      "rss_kib": 255520,
+      "threads": 6,
+      "context_switches": 3547944
+    },
+    {
+      "seconds": 173.23,
+      "cpu_percent": 0.0,
+      "rss_kib": 265376,
+      "threads": 7,
+      "context_switches": 3552775
+    },
+    {
+      "seconds": 188.8,
+      "cpu_percent": 0.4,
+      "rss_kib": 265376,
+      "threads": 6,
+      "context_switches": 3552877
+    }
+  ]
+}
