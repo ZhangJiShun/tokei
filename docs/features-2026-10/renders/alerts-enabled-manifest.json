@@ -1,0 +1,62 @@
+[
+  {
+    "file": "settings-alerts-enabled-light-zh.png",
+    "scheme": "light",
+    "lang": "zh",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-light-en.png",
+    "scheme": "light",
+    "lang": "en",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-light-fr.png",
+    "scheme": "light",
+    "lang": "fr",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-light-ja.png",
+    "scheme": "light",
+    "lang": "ja",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-light-ko.png",
+    "scheme": "light",
+    "lang": "ko",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-dark-zh.png",
+    "scheme": "dark",
+    "lang": "zh",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-dark-en.png",
+    "scheme": "dark",
+    "lang": "en",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-dark-fr.png",
+    "scheme": "dark",
+    "lang": "fr",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-dark-ja.png",
+    "scheme": "dark",
+    "lang": "ja",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  },
+  {
+    "file": "settings-alerts-enabled-dark-ko.png",
+    "scheme": "dark",
+    "lang": "ko",
+    "notifications": "argument-domain enabled; offscreen blocked"
+  }
+]

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 private final class ClaudeQuotaNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(
@@ -36,6 +37,7 @@ enum ClaudeCLIQuotaBridge {
 
     private struct State: Codable {
         var version = 1
+        var identity: String?
         var fetchedAt = 0
         var failedAt = 0
         var blockedUntil: Int?
@@ -77,28 +79,25 @@ enum ClaudeCLIQuotaBridge {
         requester: (String) -> RequestResult
     ) -> [String: Any]? {
         var state = loadState(from: cacheURL)
+        guard let credential = credentialLoader(),
+              credentialIsUsable(credential, nowEpoch: nowEpoch) else { return nil }
+        let identity = SHA256.hash(data: Data(credential.accessToken.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        if state.identity != identity { state = State(identity: identity) }
         let fetchedAge = nowEpoch - state.fetchedAt
         if let snapshot = state.snapshot,
            -300...refreshInterval ~= fetchedAge,
            !resetReached(snapshot, nowEpoch: nowEpoch) {
-            return dictionary(from: snapshot, nowEpoch: nowEpoch)
+            return dictionary(from: snapshot, nowEpoch: nowEpoch, identity: state.identity)
         }
 
         if let blockedUntil = state.blockedUntil, blockedUntil > nowEpoch {
-            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch) }
+            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch, identity: state.identity) }
         }
 
         let failedAge = nowEpoch - state.failedAt
         if state.failedAt > 0, -300...refreshInterval ~= failedAge {
-            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch) }
-        }
-
-        guard let credential = credentialLoader(),
-              credentialIsUsable(credential, nowEpoch: nowEpoch) else {
-            state.failedAt = nowEpoch
-            state.blockedUntil = nil
-            saveState(state, to: cacheURL)
-            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch) }
+            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch, identity: state.identity) }
         }
 
         let requestResult = requester(credential.accessToken)
@@ -110,19 +109,19 @@ enum ClaudeCLIQuotaBridge {
             state.failedAt = nowEpoch
             state.blockedUntil = max(nowEpoch + refreshInterval, retryAfter ?? 0)
             saveState(state, to: cacheURL)
-            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch) }
+            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch, identity: state.identity) }
         case .failure:
             state.failedAt = nowEpoch
             state.blockedUntil = nil
             saveState(state, to: cacheURL)
-            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch) }
+            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch, identity: state.identity) }
         }
 
         guard let snapshot = snapshot(from: payload, updated: nowEpoch) else {
             state.failedAt = nowEpoch
             state.blockedUntil = nil
             saveState(state, to: cacheURL)
-            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch) }
+            return state.snapshot.map { dictionary(from: $0, nowEpoch: nowEpoch, identity: state.identity) }
         }
 
         state.fetchedAt = nowEpoch
@@ -130,7 +129,7 @@ enum ClaudeCLIQuotaBridge {
         state.blockedUntil = nil
         state.snapshot = snapshot
         saveState(state, to: cacheURL)
-        return dictionary(from: snapshot, nowEpoch: nowEpoch)
+        return dictionary(from: snapshot, nowEpoch: nowEpoch, identity: state.identity)
     }
 
     private static func loadCredential() -> Credential? {
@@ -351,8 +350,9 @@ enum ClaudeCLIQuotaBridge {
             .contains { $0 <= nowEpoch }
     }
 
-    private static func dictionary(from snapshot: Snapshot, nowEpoch: Int) -> [String: Any] {
+    private static func dictionary(from snapshot: Snapshot, nowEpoch: Int, identity: String?) -> [String: Any] {
         var result: [String: Any] = ["q_updated": snapshot.updated]
+        if let identity { result["_identity"] = identity }
         if let value = snapshot.q5 { result["q5"] = value }
         if let value = snapshot.q5Reset { result["q5_reset"] = value }
         if let value = snapshot.q7 { result["q7"] = value }

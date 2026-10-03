@@ -981,6 +981,7 @@ struct DevinStat: Codable {
 typealias MiniMaxStat = DevinStat
 
 struct Usage: Codable {
+    var quotaIdentity: [String: String] = [:]
     var claude: ClaudeStat
     var codex: CodexStat
     var gemini: GeminiStat
@@ -1016,6 +1017,7 @@ struct Usage: Codable {
     var zai: ProviderQuotaStat
 
     enum CodingKeys: String, CodingKey {
+        case quotaIdentity = "quota_identity"
         case claude, codex, gemini, grok, grokBot = "grok_bot"
         case qoder, qoderwork, qodercli, qodercliCN = "qodercli_cn", hermes, zcode, mimocode
         case openclaw, pi, workbuddy, workbuddyAI = "workbuddy_ai"
@@ -1026,6 +1028,7 @@ struct Usage: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        quotaIdentity = (try? c.decodeIfPresent([String: String].self, forKey: .quotaIdentity)) ?? [:]
         claude = try c.decode(ClaudeStat.self, forKey: .claude)
         codex = try c.decode(CodexStat.self, forKey: .codex)
         gemini = try c.decode(GeminiStat.self, forKey: .gemini)

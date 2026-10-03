@@ -17,6 +17,7 @@ struct ClaudeCLIQuotaBridgeCheck {
         try testFailureKeepsSnapshotAndBacksOff(root: root)
         try testRateLimitHonorsRetryAfter(root: root)
         try testExpiredCredentialIsRejected(root: root)
+        try testAccountSwitchNeverReusesPreviousSnapshot(root: root)
         try testRequestHeaders()
         print("claude cli quota bridge checks passed")
     }
@@ -63,13 +64,29 @@ struct ClaudeCLIQuotaBridgeCheck {
             }
         )
         try expect(number(second?["q7"]) == 34, "fresh cache should be reused")
-        try expect(credentialReads == 1, "fresh cache should avoid another Keychain read")
+        try expect(credentialReads == 2, "fresh cache must verify the current credential identity")
         try expect(requests == 1, "fresh cache should avoid another network request")
 
         let cacheText = try String(contentsOf: cache, encoding: .utf8)
         try expect(!cacheText.contains(token), "cache must not contain the access token")
         let mode = try FileManager.default.attributesOfItem(atPath: cache.path)[.posixPermissions]
         try expect((mode as? NSNumber)?.intValue == 0o600, "quota cache must be owner-only")
+    }
+
+    private static func testAccountSwitchNeverReusesPreviousSnapshot(root: URL) throws {
+        let cache = root.appendingPathComponent("account-switch.json")
+        let now = 1_800_000_000
+        let first = ClaudeCLIQuotaBridge.Credential(accessToken: "synthetic-A", expiresAtMilliseconds: nil)
+        let second = ClaudeCLIQuotaBridge.Credential(accessToken: "synthetic-B", expiresAtMilliseconds: nil)
+        _ = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now, cacheURL: cache,
+            credentialLoader: { first }, requester: { _ in .success(payload(now: now, q5: 71, q7: 50, qf: 20)) })
+        var requests = 0
+        let switched = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now + 60, cacheURL: cache,
+            credentialLoader: { second }, requester: { _ in requests += 1; return .failure })
+        try expect(switched == nil && requests == 1, "account B must never reuse A's warm quota or backoff")
+        let loggedOut = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now + 120, cacheURL: cache,
+            credentialLoader: { nil }, requester: { _ in fatalError("logged-out request") })
+        try expect(loggedOut == nil, "logout must never return another identity's cached snapshot")
     }
 
     private static func testResetForcesRefresh(root: URL) throws {

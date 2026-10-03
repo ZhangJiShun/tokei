@@ -24,6 +24,34 @@ final class Store: ObservableObject {
     /// 正在跑刷新。空态卡片靠它区分「这个区间真没用量」和「还没刷出来」——
     /// 两者长得一模一样，但一个是结论，一个只是还没轮到。
     @Published var isRefreshing = false
+    @Published var lastLocalSuccessAt: Date?
+    @Published var lastRefreshFailed = false
+    @Published var quotaNavigationTool: String?
+    let quotaAlerts = QuotaAlertCoordinator()
+    private var quotaAlertsSubscription: AnyCancellable?
+
+    init() {
+        quotaAlertsSubscription = quotaAlerts.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    var refreshDetails: String {
+        let formatter = DateFormatter(); formatter.dateFormat = "HH:mm:ss"
+        var lines = [L("本地用量") + " · " + (lastLocalSuccessAt.map { formatter.string(from: $0) } ?? L("更新时间未知"))]
+        if isRefreshing { lines[0] += " · " + L("读取中…") }
+        else if lastRefreshFailed { lines[0] += " · " + L("刷新失败，保留历史数据") }
+        let now = Int(Date().timeIntervalSince1970)
+        for sample in localUsage?.alertSamples ?? [] where sample.used != nil {
+            let status: String
+            switch PresentationFreshness.resolve(updated: sample.updated, stale: sample.stale, hasValue: sample.used != nil, reset: sample.reset, now: now) {
+            case .unknown: status = L("更新时间未知")
+            case .stale(let date): status = L("缓存可能已过期") + (date.map { " · " + formatter.string(from: Date(timeIntervalSince1970: Double($0))) } ?? "")
+            case .current(let date): status = formatter.string(from: Date(timeIntervalSince1970: Double(date)))
+            }
+            lines.append(sample.toolName + " " + sample.windowName + " · " + L("账号额度") + " · " + status
+                + (quotaAlerts.settings.enabled && sample.identity == nil ? " · " + L("身份未知，不发送提醒") : ""))
+        }
+        return lines.joined(separator: "\n")
+    }
 
     let syncManager = SyncManager()
     let quotaHistory = QuotaHistoryStore.shared
@@ -48,7 +76,7 @@ final class Store: ObservableObject {
     private(set) var lastRefreshDuration: TimeInterval = 0
 
     func applyDisplayMode(updateStatusTitle: Bool = true) {
-        usage = (syncEnabled && showAllDevices) ? (allDevicesUsage ?? localUsage) : localUsage
+        usage = ((syncEnabled && showAllDevices) ? (allDevicesUsage ?? localUsage) : localUsage)?.quotasForPresentation()
         if updateStatusTitle {
             (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
         }
@@ -99,7 +127,8 @@ final class Store: ObservableObject {
         let startedAt = lastRefreshStartedAt
         DataLoader.load { [weak self] u in
             guard let self = self else { return }
-            guard let local = u else {
+            guard let loaded = u else {
+                self.lastRefreshFailed = true
                 let hadPendingRefresh = self.refreshPending
                 let willRetry = self.usage == nil && self.retryCount < 3
                 if willRetry {
@@ -115,17 +144,21 @@ final class Store: ObservableObject {
                     self.loadError = nil
                     self.lastUpdated = L("缓存数据 · 等待刷新")
                 }
-                (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
+                self.applyDisplayMode()
                 if !willRetry { self.prewarmQuotaDetailIfReady() }
                 self.finishRefresh()
                 return
             }
+            let local = loaded.quotasForPresentation()
             self.lastRefreshDuration = Date().timeIntervalSince(startedAt)
+            self.lastLocalSuccessAt = Date()
+            self.lastRefreshFailed = false
             self.retryCount = 0
             self.loadError = nil
             self.recordQuotaHistory(local)
             self.localUsage = local
             (NSApp.delegate as? AppDelegate)?.observeToolTotals(local)
+            self.quotaAlerts.observe(local, activeTools: (NSApp.delegate as? AppDelegate)?.quotaAlertActiveTools() ?? [])
             var allDevices = local
             if self.syncEnabled {
                 let p: [PeerDevice]
@@ -300,6 +333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        store.quotaAlerts.attach()
+        store.quotaAlerts.onOpenTool = { [weak self] tool in self?.showQuotaTool(tool) }
         // macOS 26 上用可变宽度初始化时，状态栏项偶发在按钮拿到标题、图标之前就被压没，
         // 进程在跑、菜单栏却看不到图标（issue #8，用户在 26.5 上复现并验证了这套处理）。
         // 先按正方形占位并显式设为可见；拿到内容后 fitStatusItemWidth 再按内容定宽。
@@ -561,8 +596,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshToolActivityWatcher() {
         let settings = dynamicSettings
-        if settings.enabled {
-            activityWatcher.refresh(tools: settings.tools)
+        let tools = (settings.enabled ? settings.tools : []).union(quotaAlertTools)
+        if !tools.isEmpty {
+            activityWatcher.refresh(tools: tools)
         } else {
             activityWatcher.stop()
         }
@@ -578,13 +614,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 会话日志有写入（主线程）。
     private func handleToolActivity(_ event: ToolActivityEvent) {
         let settings = dynamicSettings
-        guard settings.enabled, settings.tools.contains(event.tool) else { return }
+        guard (settings.enabled && settings.tools.contains(event.tool)) || quotaAlertTools.contains(event.tool) else { return }
         let previous = activityTracker.lastActive[event.tool]
         activityTracker.note(event.tool, at: event.at)
         // 刚开始用（或隔了很久又用）：顺手刷新一次，让环里的剩余量是新的。
         if previous == nil || event.at.timeIntervalSince(previous ?? event.at) > settings.hold {
             store.refresh()
         }
+        guard settings.enabled && settings.tools.contains(event.tool) else { return }
         // 同一个工具还在持续写入、而且就是当前显示的那个：显示内容不会变，不必每个事件都重画。
         if activityTracker.displayed == event.tool, let previous, event.at.timeIntervalSince(previous) < 5 { return }
         updateStatusTitle()
@@ -593,7 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 兜底信号：完整扫描后，某工具今日 token 数比上次多了，也算「在用」。
     /// 只看本机数据——多设备合并后别的机器的用量不该触发这台机器的菜单栏。
     func observeToolTotals(_ usage: Usage) {
-        guard dynamicSettings.enabled else { return }
+        guard dynamicSettings.enabled || store.quotaAlerts.settings.enabled else { return }
         let lines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
         let now = Date()
         for tool in ActivityTool.allCases {
@@ -611,6 +648,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return MenuBarDynamic.result(
             usage: store.usage, events: events, settings: settings, now: now,
             keepAwake: store.keepAwake.active)
+    }
+
+    func quotaAlertActiveTools() -> Set<String> {
+        Set(activityTracker.active(now: Date(), hold: dynamicSettings.hold,
+                                   enabled: quotaAlertTools).map { $0.tool.usageID })
+    }
+
+    private var quotaAlertTools: Set<ActivityTool> {
+        let settings = store.quotaAlerts.settings
+        guard settings.enabled else { return [] }
+        return Set(settings.windows.compactMap { ActivityTool(rawValue: String($0.split(separator: ":").first ?? "")) })
+    }
+
+    private func showQuotaTool(_ tool: String) {
+        guard let button = statusItem.button else { return }
+        store.quotaNavigationTool = tool
+        panelAnchorButton = button
+        if !panelController.isShown {
+            showPanel(anchorButton: button)
+        }
     }
 
     /// 只有一个定时器：到「显示内容会自己变」的那一刻（有工具被淘汰、或当前工具失去粘滞）重画一次。
@@ -698,10 +755,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if panelController.isShown {
             panelController.hide()
         } else {
-            store.refresh(prewarmQuotaDetail: true)
-            updatePanelLayout(for: b)
-            panelController.show(size: panelLayout.contentSize, anchorButton: b)
+            showPanel(anchorButton: b)
         }
+    }
+
+    private func showPanel(anchorButton button: NSStatusBarButton) {
+        store.refresh(prewarmQuotaDetail: true)
+        updatePanelLayout(for: button)
+        panelController.show(size: panelLayout.contentSize, anchorButton: button)
     }
 
     /// 换到宽度不同的页面（issue #105）：按新页面重新量，再重新摆放。

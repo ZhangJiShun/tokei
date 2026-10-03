@@ -539,28 +539,8 @@ final class DataLoader {
             guard var raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
             for key in raw.keys where key.hasPrefix("_") { raw.removeValue(forKey: key) }
             if var claude = raw["claude"] as? [String: Any] {
-                let scriptHasQuota = numberValue(claude["q5"]) != nil ||
-                    numberValue(claude["q7"]) != nil ||
-                    numberValue(claude["qf"]) != nil
-                let scriptUpdated = intValue(claude["q_updated"]) ?? 0
-                if let nativeQuota = scanClaudeQuota() {
-                    let nativeHasQuota = numberValue(nativeQuota["q5"]) != nil ||
-                        numberValue(nativeQuota["q7"]) != nil ||
-                        numberValue(nativeQuota["qf"]) != nil
-                    let nativeUpdated = intValue(nativeQuota["q_updated"]) ?? 0
-                    if nativeHasQuota && (!scriptHasQuota || nativeUpdated >= scriptUpdated) {
-                        for key in [
-                            "q5", "q5_reset", "q7", "q7_reset", "qf", "qf_reset",
-                            "q_updated", "q5_stale", "q7_stale", "qf_stale",
-                        ] {
-                            if let value = nativeQuota[key] {
-                                claude[key] = value
-                            } else {
-                                claude.removeValue(forKey: key)
-                            }
-                        }
-                    }
-                }
+                ClaudeQuotaSelection.apply(to: &raw, native: scanClaudeQuota())
+                claude = raw["claude"] as? [String: Any] ?? claude
                 normalizeClaudeQuota(&claude)
                 raw["claude"] = claude
             }

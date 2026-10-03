@@ -1102,13 +1102,21 @@ def _remove_scan_cache_files():
 
 
 def _load_scan_cache():
+    # A restored ledger cannot trust the old persistent parse/event manifest.
+    # Leave the files intact and rebuild from the real local logs once.
+    generation = _load_ledger().get("_restore_generation")
+    empty = {"v": _SCAN_CACHE_VERSION, "_dirty": True, "_restore_generation": generation,
+             "_pricing_fingerprint": _PRICING_FINGERPRINT,
+             "_pricing_effective": _PRICING_EFFECTIVE, "_pricing_aliases": _OV_ALIASES}
     _migrate_legacy_scan_cache()
     try:
         c, rewrite = _read_scan_cache_file()
+        if c.get("_restore_generation") != generation:
+            return empty
         version = c.get("v")
         if version not in (_SCAN_CACHE_VERSION, _SCAN_CACHE_MIGRATABLE_VERSION):
             _remove_codex_event_cache_dir()
-            return {"v": _SCAN_CACHE_VERSION, "_dirty": True}
+            return empty
         if version == _SCAN_CACHE_MIGRATABLE_VERSION:
             c["v"] = _SCAN_CACHE_VERSION
             c["_dirty"] = True
@@ -1142,10 +1150,7 @@ def _load_scan_cache():
         return c
     except Exception:
         _remove_codex_event_cache_dir()
-        return {"v": _SCAN_CACHE_VERSION, "_dirty": True,
-                "_pricing_fingerprint": _PRICING_FINGERPRINT,
-                "_pricing_effective": _PRICING_EFFECTIVE,
-                "_pricing_aliases": _OV_ALIASES}
+        return empty
 
 
 def _save_scan_cache(cache):
@@ -1184,15 +1189,101 @@ def _load_ledger():
     return _LEDGER_CACHE["data"]
 
 
+class LedgerReadError(ValueError):
+    """History is unavailable; stop collection rather than overwrite it."""
+
+
+def _unique_ledger_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise LedgerReadError("Duplicate ledger key; original preserved")
+        result[key] = value
+    return result
+
+
+def _validate_ledger(ledger):
+    if (not isinstance(ledger, dict) or type(ledger.get("v")) is not int
+            or ledger.get("v") != _LEDGER_VERSION):
+        raise LedgerReadError("Unsupported ledger version; original preserved")
+    tools = ledger.get("tools")
+    if not isinstance(tools, dict):
+        raise LedgerReadError("Invalid ledger tools; original preserved")
+    counters = {"in", "out", "cr", "cw", "reason", "cached", "thoughts", "tokens", "est",
+                "calls", "tools", "turns", "messages", "usage_calls", "duration", "sub_agents"}
+    money = {"cost", "cost_cny", "credits"}
+    def integral(value):
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or int(value) != value:
+            raise LedgerReadError("Invalid ledger integer; original preserved")
+    def hours(values):
+        if not isinstance(values, list) or len(values) != 24:
+            raise LedgerReadError("Invalid ledger hours; original preserved")
+        for value in values:
+            integral(value)
+    for key, value in ledger.items():
+        if key.endswith("_schema"):
+            integral(value)
+    if "_restore_generation" in ledger and not isinstance(ledger["_restore_generation"], str):
+        raise LedgerReadError("Invalid restore generation; original preserved")
+
+    def record(value):
+        if not isinstance(value, dict):
+            raise LedgerReadError("Invalid ledger record; original preserved")
+        for key, item in value.items():
+            if key.endswith("_version"):
+                integral(item)
+            if key in counters | money:
+                if type(item) not in (int, float) or not math.isfinite(item) or item < 0:
+                    raise LedgerReadError("Invalid ledger metric; original preserved")
+                if key in counters and key != "duration" and int(item) != item:
+                    raise LedgerReadError("Invalid ledger counter; original preserved")
+            if isinstance(item, (int, float)) and not isinstance(item, bool):
+                if not math.isfinite(item) or item < 0:
+                    raise LedgerReadError("Invalid ledger value; original preserved")
+            if key in ("models", "_sources"):
+                if not isinstance(item, dict):
+                    raise LedgerReadError("Invalid ledger detail; original preserved")
+                for child in item.values():
+                    record(child)
+            if key == "hours":
+                hours(item)
+            if key == "model_hours":
+                if not isinstance(item, dict):
+                    raise LedgerReadError("Invalid ledger model hours; original preserved")
+                for buckets in item.values():
+                    hours(buckets)
+            if key in ("projects", "sessions", "usage_sessions"):
+                if key != "projects" and type(item) in (int, float):
+                    integral(item)
+                elif not isinstance(item, list) or any(not isinstance(x, str) for x in item):
+                    raise LedgerReadError("Invalid ledger identifiers; original preserved")
+
+    for days in tools.values():
+        if not isinstance(days, dict):
+            raise LedgerReadError("Invalid ledger days; original preserved")
+        for day, value in days.items():
+            try:
+                if date.fromisoformat(day).isoformat() != day:
+                    raise ValueError()
+            except (TypeError, ValueError):
+                raise LedgerReadError("Invalid ledger date; original preserved") from None
+            record(value)
+    return ledger
+
+
 def _load_ledger_from_disk():
+    if os.path.exists(os.path.join(os.path.dirname(_LEDGER_FILE), "restore-pending.json")):
+        raise LedgerReadError("Ledger restore unfinished; original copies preserved")
     try:
         with open(_LEDGER_FILE, "r") as f:
-            ledger = json.load(f)
-        if isinstance(ledger, dict) and ledger.get("v") == _LEDGER_VERSION:
-            return ledger
-    except (OSError, json.JSONDecodeError, ValueError):
+            ledger = json.load(f, object_pairs_hook=_unique_ledger_object)
+        return _validate_ledger(ledger)
+    except FileNotFoundError:
         pass
-    # 自愈:本地账本缺失/损坏时,从同步仓中本机快照的 _ledger 备份恢复
+    except (OSError, json.JSONDecodeError, RecursionError):
+        raise LedgerReadError("Ledger unreadable; original preserved") from None
+    # Only a missing ledger may adopt a validated own-device snapshot.
+    # Damaged/unsupported history requires an explicit restore, never self-heal.
     try:
         cfg = _load_tokei_config() or {}
         device = (cfg.get("device_id") or "").strip()
@@ -1202,10 +1293,8 @@ def _load_ledger_from_disk():
             snap_path = os.path.join(os.path.expanduser(sync_dir), own_name)
             with open(snap_path, "r") as f:
                 backup = json.load(f).get("_ledger")
-            if (isinstance(backup, dict) and backup.get("v") == _LEDGER_VERSION
-                    and backup.get("tools")):
-                _save_ledger(backup)
-                return backup
+            if isinstance(backup, dict) and backup.get("tools"):
+                return _validate_ledger(backup)
     except Exception:
         pass
     return {"v": _LEDGER_VERSION, "tools": {}}
@@ -1229,6 +1318,9 @@ def ledger_flush():
     try:
         fresh = _load_ledger_from_disk()
         memo = _LEDGER_CACHE["data"]
+        if fresh.get("_restore_generation") != memo.get("_restore_generation"):
+            _LEDGER_CACHE.update(data=fresh, dirty=False)
+            return  # A confirmed restore supersedes an in-flight scan's old memo.
         for schema_key, schema_tool in _ledger_schema_keys():
             memo_schema = int(memo.get(schema_key, 0) or 0)
             if memo_schema > int(fresh.get(schema_key, 0) or 0):
@@ -1302,6 +1394,7 @@ def _prune_ledger_sources(ledger, today=None):
 
 
 def _save_ledger(ledger):
+    _validate_ledger(ledger)
     _prune_ledger_sources(ledger)
     tmp = None
     try:
@@ -1309,7 +1402,9 @@ def _save_ledger(ledger):
         os.makedirs(directory, mode=0o700, exist_ok=True)
         fd, tmp = _tempfile.mkstemp(prefix=".ledger-", suffix=".json", dir=directory)
         with os.fdopen(fd, "w") as f:
-            json.dump(ledger, f, separators=(',', ':'))
+            json.dump(ledger, f, separators=(',', ':'), allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
         os.replace(tmp, _LEDGER_FILE)
         return True
@@ -4285,6 +4380,7 @@ def scan_codex(bounds, cache):
     # 读数时间:live 真正胜出时用抓取时刻,否则用日志里那条记录的时间。
     # live_updated 只在 if live 分支内有定义,先在外面兜底。
     limits_updated = _iso_to_epoch(selected_limits_ts)
+    quota_identity = None
     live = fetch_codex_live_limits()
     if live:
         live_limits, live_plan, live_updated = live
@@ -4292,6 +4388,10 @@ def scan_codex(bounds, cache):
             latest_limits = live_limits
             plan_type = live_plan or (live_limits or {}).get("plan_type") or plan_type
             limits_updated = int(live_updated)
+            bound_cache = _load_json(CODEX_QUOTA_CACHE, {})
+            if (bound_cache.get("limits") == live_limits
+                    and bound_cache.get("fetched_at") == live_updated):
+                quota_identity = bound_cache.get("account_key")
 
     # 窗口翻篇后本机又消耗了多少 —— 用来区分「确实回满了」和「读数已经失真」。
     # now_epoch=0 让映射函数只做槽位归类,不触发过期处理。
@@ -4341,6 +4441,7 @@ def scan_codex(bounds, cache):
         "plan": plan_type,
         "limits_updated": limits_updated,
         "limits_consumed": limits_consumed,
+        "quota_identity": quota_identity if latest_limits is not None else None,
     }
 
 
@@ -5311,15 +5412,16 @@ def fetch_grok_live_quota():
     """仅在用户开启时请求 Grok billing API;失败回退到短缓存。"""
     if not _grok_live_quota_enabled():
         return None
-    cached = _cached_grok_quota(_GROK_QUOTA_TTL)
+    token, expired = _grok_auth_state()
+    if not token or expired:
+        return {"auth_expired": True} if expired else None
+    identity = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    def fallback(age):
+        value = _cached_grok_quota(age)
+        return value if value and value.get("_identity") == identity else None
+    cached = fallback(_GROK_QUOTA_TTL)
     if cached and cached.get("source") == "live":
         return cached
-    token, expired = _grok_auth_state()
-    if not token:
-        return _cached_grok_quota(_GROK_QUOTA_FALLBACK_TTL)
-    if expired:
-        # 过期的 token 只会换来 401；以前每次刷新都白敲一次接口，再悄悄退回本地日志。
-        return {"auth_expired": True}
     try:
         import urllib.request
         req = urllib.request.Request(
@@ -5335,10 +5437,10 @@ def fetch_grok_live_quota():
         with urllib.request.urlopen(req, timeout=3) as res:
             final_url = res.geturl() if hasattr(res, "geturl") else _GROK_LIVE_BILLING_URL
             if final_url != _GROK_LIVE_BILLING_URL:
-                return _cached_grok_quota(_GROK_QUOTA_FALLBACK_TTL)
+                return fallback(_GROK_QUOTA_FALLBACK_TTL)
             payload = res.read(_GROK_BILLING_MAX_RESPONSE_BYTES + 1)
             if len(payload) > _GROK_BILLING_MAX_RESPONSE_BYTES:
-                return _cached_grok_quota(_GROK_QUOTA_FALLBACK_TTL)
+                return fallback(_GROK_QUOTA_FALLBACK_TTL)
             data = json.loads(payload)
         config = data.get("config") if isinstance(data, dict) else None
         plan = None
@@ -5346,11 +5448,12 @@ def fetch_grok_live_quota():
             plan = data.get("subscriptionTier") or data.get("plan")
         quota = _normalize_grok_billing(config, plan=plan, source="live")
         if not quota:
-            return _cached_grok_quota(_GROK_QUOTA_FALLBACK_TTL)
+            return fallback(_GROK_QUOTA_FALLBACK_TTL)
+        quota["_identity"] = identity
         _save_grok_quota_cache(quota)
         return quota
     except Exception:
-        return _cached_grok_quota(_GROK_QUOTA_FALLBACK_TTL)
+        return fallback(_GROK_QUOTA_FALLBACK_TTL)
 
 
 def scan_grok_quota():
@@ -5369,6 +5472,11 @@ def scan_grok_quota():
         _save_grok_quota_cache(log_quota)
 
     def with_auth_state(quota):
+        quota = dict(quota)
+        had_live_identity = "_identity" in quota
+        quota.pop("_identity", None)  # Log/failure fallback is not a bound live reading.
+        if quota.get("source") == "live" or had_live_identity:
+            quota["stale"] = True
         # 实时开关开着却只能给本地值时，把原因带给界面，不装作还在查实时。
         return {**quota, "auth_expired": True} if auth_expired else quota
 
@@ -13257,6 +13365,7 @@ def _claude_quota_from_environment(now=None):
         return None
     allowed = {
         "q5", "q5_reset", "q7", "q7_reset", "qf", "qf_reset", "q_updated",
+        "_identity",
     }
     snapshot = {key: payload[key] for key in allowed if key in payload}
     if not any(snapshot.get(key) is not None for key in ("q5", "q7", "qf")):
@@ -13363,6 +13472,7 @@ def scan_claude_plan():
 
 @_with_scan_cache_lock
 def compute():
+    _load_ledger()  # History failure must not be swallowed by per-tool fallbacks.
     bounds = range_bounds()
     cache = _load_scan_cache()
     errors = {}
@@ -13582,6 +13692,10 @@ def compute():
         "qwenwork_quota", scan_qwenwork_quota, lambda: {}, errors) or {}
     kimi_live = _safe_scan("kimi_quota", fetch_kimi_live_limits, lambda: None, errors)
     kimi_limits, kimi_plan, kimi_updated = kimi_live if kimi_live else (None, None, None)
+    kimi_binding_cache = _load_json(KIMI_QUOTA_CACHE, {}) if kimi_live else {}
+    kimi_binding = (kimi_binding_cache.get("auth_key")
+                    if kimi_binding_cache.get("limits") == kimi_limits
+                    and kimi_binding_cache.get("fetched_at") == kimi_updated else None)
     kimi_quota = _kimi_quota_values(kimi_limits, updated_at=kimi_updated)
     provider_quotas = scan_provider_quotas(errors)
     _cache_dashboard_days(
@@ -13609,6 +13723,14 @@ def compute():
         "codex_reset_cards", fetch_codex_reset_cards, lambda: {}, errors) or {}
 
     result = {
+        "quota_identity": {
+            key: value for key, value in (
+                ("claude", plan.get("_identity")),
+                ("codex", cx.get("quota_identity")),
+                ("grok", grok_quota.get("_identity")),
+                ("kimicode", kimi_binding),
+            ) if isinstance(value, str) and len(value) == 64
+        },
         "claude": {
             "ranges": cranges,
             "session_name": cur["name"], "session_total": cur_total,
@@ -13898,6 +14020,7 @@ def _write_sync_snapshot(sync_dir, device_id, payload):
 
 def _sync_safe_usage_payload(payload):
     snapshot = dict(payload)
+    snapshot.pop("quota_identity", None)  # Account bindings stay on this device.
     # Provider quotas are account-local, are not merged by SyncManager, and may
     # contain an email/login label. Keep them in the local cache only.
     for key in ("cursor", "zed", "sub2api", "zai", "antigravity"):

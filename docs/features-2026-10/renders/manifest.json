@@ -1,0 +1,322 @@
+[
+  {
+    "file": "cards-light-zh.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      2072
+    ]
+  },
+  {
+    "file": "cards-light-en.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      2102
+    ]
+  },
+  {
+    "file": "cards-light-fr.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      2130
+    ]
+  },
+  {
+    "file": "cards-light-ja.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      2072
+    ]
+  },
+  {
+    "file": "cards-light-ko.png",
+    "mode": "cards",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      2046
+    ]
+  },
+  {
+    "file": "cards-dark-zh.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      2072
+    ]
+  },
+  {
+    "file": "cards-dark-en.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      2102
+    ]
+  },
+  {
+    "file": "cards-dark-fr.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      2130
+    ]
+  },
+  {
+    "file": "cards-dark-ja.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      2072
+    ]
+  },
+  {
+    "file": "cards-dark-ko.png",
+    "mode": "cards",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      2046
+    ]
+  },
+  {
+    "file": "settings-data-light-zh.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      3985
+    ]
+  },
+  {
+    "file": "settings-data-light-en.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      4151
+    ]
+  },
+  {
+    "file": "settings-data-light-fr.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      4025
+    ]
+  },
+  {
+    "file": "settings-data-light-ja.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      4125
+    ]
+  },
+  {
+    "file": "settings-data-light-ko.png",
+    "mode": "settings-data",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      4045
+    ]
+  },
+  {
+    "file": "settings-data-dark-zh.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      3985
+    ]
+  },
+  {
+    "file": "settings-data-dark-en.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      4151
+    ]
+  },
+  {
+    "file": "settings-data-dark-fr.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      4025
+    ]
+  },
+  {
+    "file": "settings-data-dark-ja.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      4125
+    ]
+  },
+  {
+    "file": "settings-data-dark-ko.png",
+    "mode": "settings-data",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      4045
+    ]
+  },
+  {
+    "file": "settings-sync-light-zh.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1248
+    ]
+  },
+  {
+    "file": "settings-sync-light-en.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "en",
+    "pixels": [
+      760,
+      1248
+    ]
+  },
+  {
+    "file": "settings-sync-light-fr.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "fr",
+    "pixels": [
+      760,
+      1270
+    ]
+  },
+  {
+    "file": "settings-sync-light-ja.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1248
+    ]
+  },
+  {
+    "file": "settings-sync-light-ko.png",
+    "mode": "settings-sync",
+    "scheme": "light",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1248
+    ]
+  },
+  {
+    "file": "settings-sync-dark-zh.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      760,
+      1248
+    ]
+  },
+  {
+    "file": "settings-sync-dark-en.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "en",
+    "pixels": [
+      760,
+      1248
+    ]
+  },
+  {
+    "file": "settings-sync-dark-fr.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "fr",
+    "pixels": [
+      760,
+      1270
+    ]
+  },
+  {
+    "file": "settings-sync-dark-ja.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "ja",
+    "pixels": [
+      760,
+      1248
+    ]
+  },
+  {
+    "file": "settings-sync-dark-ko.png",
+    "mode": "settings-sync",
+    "scheme": "dark",
+    "lang": "ko",
+    "pixels": [
+      760,
+      1248
+    ]
+  },
+  {
+    "file": "shape-light-zh.png",
+    "mode": "shape",
+    "scheme": "light",
+    "lang": "zh",
+    "pixels": [
+      840,
+      2126
+    ]
+  },
+  {
+    "file": "shape-dark-zh.png",
+    "mode": "shape",
+    "scheme": "dark",
+    "lang": "zh",
+    "pixels": [
+      840,
+      2126
+    ]
+  }
+]

@@ -42,6 +42,7 @@ struct PanelView: View {
     @State private var settingsGroup: SettingsGroup = PanelView.initialSettingsGroup
     /// 总览列表里展开了详情的工具。
     @State private var expandedTools: Set<String> = PanelView.initialExpandedTools
+    @State private var notificationTool: String?
     /// 总览表盘当前看哪个工具（记住上次的选择；失效时退回第一个有额度的工具）。
     @AppStorage("overviewDialTool") private var dialToolID = ""
     /// 面板背景的缓动光斑；关掉后静止。系统开了「减少动态效果」时也不动。
@@ -231,6 +232,17 @@ struct PanelView: View {
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
         .onChange(of: mode) { next in
             layout.pageDidChange(next.rawValue, width: pageWidth(for: next))
+        }
+        .onChange(of: store.quotaNavigationTool) { tool in
+            guard let tool else { return }
+            notificationTool = tool
+            dialToolID = tool
+            expandedTools.insert(tool)
+            withAnimation(Motion.page) { mode = .cards }
+            store.quotaNavigationTool = nil
+        }
+        .onChange(of: store.popoverVisible) { visible in
+            if !visible { notificationTool = nil }
         }
     }
 
@@ -428,7 +440,7 @@ struct PanelView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { refreshSpin = false }
         }
         // 380 宽的标题栏放不下时间戳，收进刷新按钮的提示里。
-        .tip(L("刷新") + " · " + store.lastUpdated)
+        .tip(L("刷新") + " · " + store.lastUpdated + "\n" + store.refreshDetails)
     }
 
     var deviceScopePicker: some View {
@@ -621,7 +633,7 @@ struct PanelView: View {
     /// 表盘可切换的工具：显示着、且有可读的额度窗口。
     private func dialTools(for u: Usage, cards: [ToolCardItem]) -> [QuotaDialTool] {
         cards.compactMap { card in
-            guard card.visible, let q = QuotaDialBuilder.windows(forToolID: card.id, usage: u) else { return nil }
+            guard card.visible || card.id == notificationTool, let q = QuotaDialBuilder.windows(forToolID: card.id, usage: u) else { return nil }
             return QuotaDialTool(id: card.id, name: card.id == "claude" ? "Claude Code" : card.name,
                                  shortName: card.name, tint: card.tint,
                                  windows: q.windows, plan: q.plan, updated: q.updated)
@@ -636,7 +648,7 @@ struct PanelView: View {
         let lines = UsageSummaryBuilder.toolLines(usage: u, range: sel, visibility: toolVisibility)
             .filter { $0.id != "codex_reserve" }   // Reserve 的用量并在 Codex 详情里，不单算一行
         let lineByID = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let shown = cards.filter { $0.visible && $0.active }
+        let shown = cards.filter { ($0.visible && $0.active) || $0.id == notificationTool }
         let windowsByID = Set(tools.map(\.id))
         let accountLevel: Set<String> = ["cursor", "zai", "qwenwork"]
 
@@ -2778,6 +2790,16 @@ struct PanelView: View {
     @State private var miniMaxKey = ""
     @State private var miniMaxKeyStored = false
     @State private var providerSettingsResult = ""
+    @State private var dataProtectionBusy = false
+    @State private var dataProtectionResult = ""
+    @AppStorage("ledgerBackupFolder") private var ledgerBackupFolder = ""
+    @AppStorage("ledgerBackupAt") private var ledgerBackupAt = 0.0
+    @AppStorage(QuotaAlertCoordinator.enabledKey) private var quotaAlertsEnabled = false
+    @AppStorage("quotaAlertThreshold") private var quotaAlertThreshold = 15
+    @AppStorage("quotaAlertPredict") private var quotaAlertPredict = true
+    @AppStorage("quotaAlertQuiet") private var quotaAlertQuiet = true
+    @AppStorage("quotaAlertQuietStart") private var quotaAlertQuietStart = 22 * 60
+    @AppStorage("quotaAlertQuietEnd") private var quotaAlertQuietEnd = 8 * 60
     @State private var grokBotAuthorizing = false
     @State private var grokBotAuthorizationResult = ""
     @State private var zedAuthorizing = false
@@ -2824,6 +2846,7 @@ struct PanelView: View {
                     settingsSystemSection.staggerIn(3)
                     settingsUpdateSection.staggerIn(4)
                 case .data:
+                    settingsDataProtectionSection.staggerIn(1)
                     settingsAgentsSection.staggerIn(1)
                     settingsProviderQuotaSection.staggerIn(2)
                     settingsPrivacySection.staggerIn(3)
@@ -2833,6 +2856,7 @@ struct PanelView: View {
                     settingsSyncSection.staggerIn(1)
                     if !store.syncEnabled { settingsRemoteHintSection.staggerIn(2) }
                     settingsReminderSection.staggerIn(3)
+                    settingsQuotaAlertsSection.staggerIn(4)
                 }
             }
 
@@ -3712,6 +3736,157 @@ struct PanelView: View {
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.primary.opacity(0.05)))
             }
+        }
+    }
+
+    var settingsDataProtectionSection: some View {
+        settingsSection("externaldrive", L("数据保护")) {
+            HStack(spacing: 6) {
+                settingsActionButton(icon: "externaldrive.badge.plus", title: L("备份账本")) { chooseLedgerBackup() }
+                settingsActionButton(icon: "checkmark.shield", title: L("检查账本")) {
+                    runDataProtection { service in
+                        let summary = try service.check()
+                        return L("校验通过 · %@ 个工具 · %@ 条日记录", summary.tools, summary.days)
+                    }
+                }
+                settingsActionButton(icon: "arrow.uturn.backward", title: L("恢复预览")) { chooseLedgerRestore() }
+            }
+            .disabled(dataProtectionBusy)
+            if !ledgerBackupFolder.isEmpty {
+                settingsActionButton(icon: "folder", title: L("查看备份版本")) {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: ledgerBackupFolder))
+                }
+                if ledgerBackupAt > 0 {
+                    Text(L("最近备份：%@", Date(timeIntervalSince1970: ledgerBackupAt).formatted(date: .numeric, time: .shortened)))
+                        .font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tSecondary)
+                }
+            }
+            if dataProtectionBusy { ProgressView().controlSize(.small) }
+            if !dataProtectionResult.isEmpty {
+                Text(dataProtectionResult).font(.system(size: Theme.fontSize(8.5)))
+                    .foregroundStyle(Theme.tSecondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(L("手动本地备份，仅含用量账本和额度轨迹；不含密钥、配置或原始会话，不自动删除旧版本。"))
+                .font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func runDataProtection(_ operation: @escaping (LedgerBackupService) throws -> String) {
+        guard !RenderMode.offscreen, !dataProtectionBusy else { return }
+        dataProtectionBusy = true
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        DispatchQueue.global(qos: .utility).async {
+            let message: String
+            do { message = try operation(LedgerBackupService(home: home)) }
+            catch LedgerBackupError.changed { message = L("数据已变化，请重新预览后再恢复") }
+            catch LedgerBackupError.busy { message = L("数据正在使用，请稍后重试") }
+            catch LedgerBackupError.unfinished { message = L("上次恢复未完成，请重新选择有效备份并确认恢复；原始文件保护副本已保留。") }
+            catch { message = L("操作未完成，原始数据或保护副本已保留。请检查文件、版本和保存位置。") }
+            DispatchQueue.main.async { dataProtectionBusy = false; dataProtectionResult = message }
+        }
+    }
+
+    private func chooseLedgerFolder(title: String) -> URL? {
+        guard !RenderMode.offscreen else { return nil }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false; panel.canChooseDirectories = true
+        panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
+        panel.message = title
+        if !ledgerBackupFolder.isEmpty { panel.directoryURL = URL(fileURLWithPath: ledgerBackupFolder) }
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func chooseLedgerBackup() {
+        guard let parent = chooseLedgerFolder(title: L("选择本地备份保存位置")) else { return }
+        runDataProtection { service in
+            _ = try service.backup(to: parent)
+            DispatchQueue.main.async { ledgerBackupFolder = parent.path; ledgerBackupAt = Date().timeIntervalSince1970 }
+            return L("备份已保存 · 哈希校验通过")
+        }
+    }
+
+    private func chooseLedgerRestore() {
+        guard let source = chooseLedgerFolder(title: L("选择一个 Tokei 备份版本文件夹")), !dataProtectionBusy else { return }
+        dataProtectionBusy = true
+        let service = LedgerBackupService(home: FileManager.default.homeDirectoryForCurrentUser)
+        DispatchQueue.global(qos: .utility).async {
+            do {
+                let preview = try service.preview(source)
+                DispatchQueue.main.async {
+                    dataProtectionBusy = false
+                    let alert = NSAlert(); alert.alertStyle = .warning
+                    alert.messageText = L("确认恢复这份备份？")
+                    let summary = preview.backup
+                    let current = preview.current.map { L("当前：%@ 条日记录", $0.days) } ?? L("当前文件缺失或异常")
+                    alert.informativeText = current + "\n" + L("备份：%@ 至 %@ · %@ 条日记录 · %@ 个额度点", summary.first ?? "—", summary.last ?? "—", summary.days, summary.historyPoints)
+                        + "\n\n" + L("将替换本机用量账本及备份中包含的额度轨迹。恢复前会先保留当前文件；此操作不会修改凭据或同步设置。")
+                    alert.addButton(withTitle: L("取消")); alert.addButton(withTitle: L("恢复"))
+                    guard alert.runModal() == .alertSecondButtonReturn else { return }
+                    runDataProtection { service in
+                        _ = try service.restore(preview)
+                        DispatchQueue.main.async {
+                            store.quotaHistory.reloadFromDisk()
+                            store.quotaAlerts.resetBaselines()
+                            store.refresh()
+                            DashboardRepository.shared.load(.all, force: true)
+                            store.loadQuotaDetail()
+                        }
+                        return L("恢复已完成 · 原始文件保护副本已保留")
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    dataProtectionBusy = false
+                    dataProtectionResult = L("备份校验失败，未修改当前数据")
+                }
+            }
+        }
+    }
+
+    var settingsQuotaAlertsSection: some View {
+        settingsSection("bell.badge", L("额度提醒")) {
+            settingsToggleRow(L("启用系统通知"), isOn: Binding(get: { quotaAlertsEnabled }, set: { enabled in
+                store.quotaAlerts.setEnabled(enabled)
+                (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
+            }))
+            if quotaAlertsEnabled {
+                settingsControlRow(L("剩余阈值")) {
+                    ChoiceSegmented(options: [10, 15, 20].map { (id: $0, label: "\($0)%") }, selection: $quotaAlertThreshold)
+                        .frame(width: 150)
+                        .onChange(of: quotaAlertThreshold) { _ in store.quotaAlerts.resetBaselines() }
+                }
+                settingsToggleRow(L("预计提前用完时提醒"), isOn: $quotaAlertPredict)
+                    .onChange(of: quotaAlertPredict) { _ in store.quotaAlerts.resetBaselines() }
+                settingsToggleRow(L("安静时段"), isOn: $quotaAlertQuiet)
+                if quotaAlertQuiet {
+                    settingsControlRow(L("开始")) {
+                        ChoiceSegmented(options: [21, 22, 23].map { (id: $0 * 60, label: "\($0):00") }, selection: $quotaAlertQuietStart)
+                            .frame(width: 150)
+                    }
+                    settingsControlRow(L("结束")) {
+                        ChoiceSegmented(options: [6, 7, 8].map { (id: $0 * 60, label: "0\($0):00") }, selection: $quotaAlertQuietEnd)
+                            .frame(width: 150)
+                    }
+                }
+                ForEach([("claude:5h", "Claude 5h"), ("claude:week", L("Claude 周")),
+                         ("claude:fable", "Claude Fable"), ("codex:5h", "Codex 5h"), ("codex:week", L("Codex 周")),
+                         ("kimicode:5h", "Kimi 5h"), ("kimicode:subscription", L("Kimi 订阅")), ("grok:quota", "Grok")], id: \.0) { option in
+                    settingsToggleRow(option.1, isOn: Binding(get: { store.quotaAlerts.settings.windows.contains(option.0) }, set: { enabled in
+                        var windows = store.quotaAlerts.settings.windows
+                        if enabled { windows.insert(option.0) } else { windows.remove(option.0) }
+                        UserDefaults.standard.set(Array(windows).sorted(), forKey: QuotaAlertCoordinator.windowsKey)
+                        store.quotaAlerts.resetBaselines()
+                        (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
+                    }))
+                }
+            }
+            if !store.quotaAlerts.permissionStatus.isEmpty {
+                Text(store.quotaAlerts.permissionStatus).font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tSecondary)
+            }
+            Text(L("默认关闭。仅在正在使用工具且账号、读数和周期均有效时提醒；同一周期不重复发送，旧读数不用于预测。"))
+                .font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

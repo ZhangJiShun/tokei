@@ -69,6 +69,13 @@ final class QuotaHistoryStore: ObservableObject {
     private let fileURL: URL
     private let retentionSeconds: Int
     private var state: QuotaHistoryState
+    private var diskSignature: String?
+
+    private func signature() -> String? {
+        guard let values = try? FileManager.default.attributesOfItem(atPath: fileURL.path) else { return nil }
+        let modified = (values[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(values[.systemFileNumber] ?? 0):\(values[.size] ?? 0):\(modified)"
+    }
 
     init(
         fileURL: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -77,11 +84,44 @@ final class QuotaHistoryStore: ObservableObject {
     ) {
         self.fileURL = fileURL
         retentionSeconds = max(24, retentionHours) * 60 * 60
-        state = Self.loadState(from: fileURL)
+        let loaded = try? Self.loadState(from: fileURL)
+        state = loaded ?? QuotaHistoryState()
         points = state.points.sorted { $0.timestamp < $1.timestamp }
+        // A failed initial read must still be retried/protected by record().
+        if loaded != nil { diskSignature = signature() }
     }
 
     func record(_ capture: QuotaCapture, at date: Date = Date()) {
+        let directory = fileURL.deletingLastPathComponent()
+        guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent("restore-pending.json").path) else { return }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let held = try LedgerFileLock(URL(fileURLWithPath: fileURL.path + ".lock"), timeout: 0)
+            defer { withExtendedLifetime(held) {} }
+            guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent("restore-pending.json").path) else { return }
+            let incomingSignature = signature()
+            if incomingSignature != diskSignature || incomingSignature == nil {
+                state = try Self.loadState(from: fileURL)
+                points = state.points.sorted { $0.timestamp < $1.timestamp }
+                diskSignature = incomingSignature
+            }
+            recordUnlocked(capture, at: date)
+        } catch {
+            // Keep existing bytes, including damaged/unsupported history. Never
+            // turn a failed read or a restore lock into an empty writable state.
+            fputs("Tokei quota history preserved: read or lock unavailable\n", stderr)
+        }
+    }
+
+    func reloadFromDisk() {
+        guard let reloaded = try? Self.loadState(from: fileURL) else { return }
+        state = reloaded
+        points = state.points.sorted { $0.timestamp < $1.timestamp }
+        diskSignature = signature()
+    }
+
+    private func recordUnlocked(_ capture: QuotaCapture, at date: Date) {
         let minute = Int(date.timeIntervalSince1970 / 60) * 60
         let day = Int(Calendar.current.startOfDay(for: date).timeIntervalSince1970)
         let cutoff = minute - retentionSeconds
@@ -179,22 +219,18 @@ final class QuotaHistoryStore: ObservableObject {
         return points.filter { $0.timestamp >= cutoff }
     }
 
-    private static func loadState(from fileURL: URL) -> QuotaHistoryState {
+    private static func loadState(from fileURL: URL) throws -> QuotaHistoryState {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             return QuotaHistoryState()
         }
-        do {
-            let data = try Data(contentsOf: fileURL)
+            let data = try LedgerBackupService.read(fileURL)
             let decoded = try JSONDecoder().decode(QuotaHistoryState.self, from: data)
             guard decoded.version == 1 else {
-                fputs("Tokei quota history version is unsupported: \(decoded.version)\n", stderr)
-                return QuotaHistoryState()
+                throw LedgerBackupError.unsupported
             }
+            _ = try LedgerBackupService.validate(["ledger.json": Data("{\"v\":1,\"tools\":{}}".utf8),
+                                                  "quota_history.json": data])
             return decoded
-        } catch {
-            fputs("Tokei quota history load failed: \(error)\n", stderr)
-            return QuotaHistoryState()
-        }
     }
 
     private func saveState() {
@@ -202,11 +238,8 @@ final class QuotaHistoryStore: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(state)
-            try data.write(to: fileURL, options: .atomic)
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o600],
-                ofItemAtPath: fileURL.path
-            )
+            try LedgerBackupService.write(data, to: fileURL)
+            diskSignature = signature()
         } catch {
             fputs("Tokei quota history write failed: \(error)\n", stderr)
         }
