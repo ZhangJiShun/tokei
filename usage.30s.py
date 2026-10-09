@@ -1289,6 +1289,23 @@ def _validate_ledger(ledger):
     if "_restore_generation" in ledger and not isinstance(ledger["_restore_generation"], str):
         raise LedgerReadError("Invalid restore generation; original preserved")
 
+    def project_bucket(bucket):
+        # 按项目分桶的明细（OpenCode、Hermes、Devin、Grok 等）：{项目: {tokens, cost, models, sessions}}
+        if not isinstance(bucket, dict):
+            raise LedgerReadError("Invalid ledger project; original preserved")
+        for name, item in bucket.items():
+            if name == "sessions":
+                if not isinstance(item, list) or any(not isinstance(x, str) for x in item):
+                    raise LedgerReadError("Invalid ledger identifiers; original preserved")
+            elif name == "models":
+                if not isinstance(item, dict):
+                    raise LedgerReadError("Invalid ledger detail; original preserved")
+                for count in item.values():
+                    if type(count) not in (int, float) or not math.isfinite(count) or count < 0:
+                        raise LedgerReadError("Invalid ledger metric; original preserved")
+            elif type(item) not in (int, float) or not math.isfinite(item) or item < 0:
+                raise LedgerReadError("Invalid ledger metric; original preserved")
+
     def record(value):
         if not isinstance(value, dict):
             raise LedgerReadError("Invalid ledger record; original preserved")
@@ -1316,7 +1333,10 @@ def _validate_ledger(ledger):
                 for buckets in item.values():
                     hours(buckets)
             if key in ("projects", "sessions", "usage_sessions"):
-                if key != "projects" and type(item) in (int, float):
+                if key == "projects" and isinstance(item, dict):
+                    for bucket in item.values():
+                        project_bucket(bucket)
+                elif key != "projects" and type(item) in (int, float):
                     integral(item)
                 elif not isinstance(item, list) or any(not isinstance(x, str) for x in item):
                     raise LedgerReadError("Invalid ledger identifiers; original preserved")

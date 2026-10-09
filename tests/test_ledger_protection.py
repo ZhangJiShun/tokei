@@ -26,6 +26,24 @@ class LedgerProtectionTests(unittest.TestCase):
                     config.assert_not_called()
                 self.assertEqual(path.read_text(), raw)
 
+    def test_per_project_buckets_load_and_bad_buckets_are_rejected(self):
+        # OpenCode、Hermes、Devin、Grok 按项目分桶：projects 是 {项目: {...}}，不是列表
+        bucket = {"/p": {"tokens": 3, "cost": 0.5, "models": {"m": 3}, "sessions": ["s1", "s2"]}}
+        good = {"v": 1, "tools": {"opencode": {"2026-10-03": {"projects": bucket}}}}
+        bad_sessions = {"v": 1, "tools": {"opencode": {"2026-10-03": {"projects": {"/p": {"sessions": [1]}}}}}}
+        bad_models = {"v": 1, "tools": {"opencode": {"2026-10-03": {"projects": {"/p": {"models": {"m": -1}}}}}}}
+        for label, data, should_load in (("good", good, True), ("bad-sessions", bad_sessions, False),
+                                         ("bad-models", bad_models, False)):
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, 'ledger.json'); path.write_text(json.dumps(data))
+                with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)):
+                    if should_load:
+                        USAGE._load_ledger_from_disk()
+                    else:
+                        with self.assertRaises(USAGE.LedgerReadError):
+                            USAGE._load_ledger_from_disk()
+                        self.assertEqual(path.read_text(), json.dumps(data))
+
     def test_compute_stops_before_scanners_when_history_invalid(self):
         with mock.patch.object(USAGE, '_load_ledger', side_effect=USAGE.LedgerReadError('invalid')), \
              mock.patch.object(USAGE, '_load_scan_cache') as cache:
