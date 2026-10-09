@@ -284,7 +284,8 @@ struct PanelView: View {
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
                 .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
             ],
-            selected: mode.rawValue
+            selected: mode.rawValue,
+            badged: updater.upstreamUpdateTag == nil ? [] : [PanelMode.settings.rawValue]
         ) { id in
             guard let next = PanelMode(rawValue: id), next != mode else { return }
             withAnimation(Motion.page) { mode = next }
@@ -3056,61 +3057,83 @@ struct PanelView: View {
 
     var settingsUpdateSection: some View {
         settingsSection("arrow.triangle.2.circlepath", L("版本与更新")) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("当前版本 %@", Updater.releaseTag))
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.tPrimary)
-                    Text(Updater.isLocalBuild ? L("本地验证版不自动检查，可手动检查") : L("启动时自动检查，也可在这里手动检查"))
-                        .font(.system(size: Theme.fontSize(8.5)))
-                        .foregroundStyle(Theme.tTertiary)
-                }
-                Spacer()
-                switch updater.state {
-                case .idle:
-                    settingsActionButton(icon: "arrow.triangle.2.circlepath", title: L("检查更新")) {
-                        updater.checkForUpdate(userInitiated: true)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("当前版本 %@", Updater.releaseTag))
+                            .font(.system(size: Theme.fontSize(10), weight: .medium))
+                            .foregroundStyle(Theme.tPrimary)
+                        Text(updateSubtitle)
+                            .font(.system(size: Theme.fontSize(8.5)))
+                            .foregroundStyle(Theme.tTertiary)
                     }
-                case .checking:
-                    HStack(spacing: 5) {
-                        ProgressView().controlSize(.small)
-                        Text(L("正在检查"))
-                    }
-                    .font(.system(size: Theme.fontSize(9), weight: .medium))
-                    .foregroundStyle(Theme.tTertiary)
-                case .upToDate:
-                    Label(L("已是最新版本"), systemImage: "checkmark.circle.fill")
-                        .font(.system(size: Theme.fontSize(9), weight: .medium))
-                        .foregroundStyle(.green)
-                case .available(let tag, _, _):
-                    settingsActionButton(icon: "arrow.down.circle.fill", title: L("升级到 %@", tag)) {
-                        updater.performUpdate()
-                    }
-                case .downloading(let progress):
-                    Text(L("下载中 %@%%", Int(progress * 100)))
-                        .font(.num(Theme.fontSize(9), .medium))
-                        .foregroundStyle(Theme.tSecondary)
-                case .installing:
-                    HStack(spacing: 5) {
-                        ProgressView().controlSize(.small)
-                        Text(L("正在安装"))
-                    }
-                    .font(.system(size: Theme.fontSize(9), weight: .medium))
-                    .foregroundStyle(Theme.tSecondary)
-                case .failed(let message):
-                    VStack(alignment: .trailing, spacing: 3) {
-                        settingsActionButton(icon: "arrow.clockwise", title: L("重试")) {
+                    Spacer()
+                    switch updater.state {
+                    case .idle, .available:
+                        settingsActionButton(icon: "arrow.clockwise", title: L("重新检查")) {
                             updater.checkForUpdate(userInitiated: true)
                         }
-                        Text(message)
-                            .font(.system(size: Theme.fontSize(8)))
-                            .foregroundStyle(.red.opacity(0.85))
-                            .lineLimit(2)
+                    case .checking:
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.small)
+                            Text(L("正在检查"))
+                        }
+                        .font(.system(size: Theme.fontSize(9), weight: .medium))
+                        .foregroundStyle(Theme.tTertiary)
+                    case .upToDate:
+                        Label(L("已是最新版本"), systemImage: "checkmark.circle.fill")
+                            .font(.system(size: Theme.fontSize(9), weight: .medium))
+                            .foregroundStyle(.green)
+                    case .downloading(let progress):
+                        Text(L("下载中 %@%%", Int(progress * 100)))
+                            .font(.num(Theme.fontSize(9), .medium))
+                            .foregroundStyle(Theme.tSecondary)
+                    case .installing:
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.small)
+                            Text(L("正在安装"))
+                        }
+                        .font(.system(size: Theme.fontSize(9), weight: .medium))
+                        .foregroundStyle(Theme.tSecondary)
+                    case .failed(let message):
+                        VStack(alignment: .trailing, spacing: 3) {
+                            settingsActionButton(icon: "arrow.clockwise", title: L("重试")) {
+                                updater.checkForUpdate(userInitiated: true)
+                            }
+                            Text(message)
+                                .font(.system(size: Theme.fontSize(8)))
+                                .foregroundStyle(.red.opacity(0.85))
+                                .lineLimit(2)
+                        }
                     }
+                }
+                if let tag = updater.upstreamUpdateTag {
+                    // 只提示，不提供安装：同步要先合并、适配，直接安装会覆盖本地界面。
+                    HStack(alignment: .top, spacing: 8) {
+                        Circle().fill(Color.orange).frame(width: 7, height: 7).padding(.top, 4)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("上游有新版本 %@", tag))
+                                .font(.system(size: Theme.fontSize(10), weight: .semibold))
+                                .foregroundStyle(Theme.tPrimary)
+                            Text(L("同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。"))
+                                .font(.system(size: Theme.fontSize(8.5)))
+                                .foregroundStyle(Theme.tSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.10)))
                 }
             }
             .padding(.vertical, 6)
         }
+    }
+
+    private var updateSubtitle: String {
+        guard let at = updater.lastCheckedAt else { return L("启动时自动检查，也可在这里手动检查") }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return L("上次检查：%@", f.string(from: at))
     }
 
     var settingsSystemSection: some View {

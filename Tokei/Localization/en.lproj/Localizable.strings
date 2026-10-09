@@ -176,7 +176,6 @@
 "千问办公" = "QwenWork";
 "千问办公额度查询" = "QwenWork quota lookup";
 "升级 %@" = "Upgrade %@";
-"升级到 %@" = "Upgrade to %@";
 "单日 %@ token" = "%@ tokens in one day";
 "单日 %@ 个项目" = "%@ projects in one day";
 "单日 %@ 亿 token" = "%@ × 100M tokens in one day";
@@ -375,7 +374,6 @@
 "本地缓存" = "Local cache";
 "本地记录 · %@ 条消息 · %@ 次响应" = "Local log · %@ messages · %@ responses";
 "本地验证版" = "Local dev build";
-"本地验证版不自动检查，可手动检查" = "Local dev builds don't check automatically; you can check manually";
 "本年" = "This Year";
 "本月" = "This Month";
 "本机 QwenWork 接口" = "Local QwenWork endpoint";
@@ -641,3 +639,7 @@
 "最近备份：%@" = "Last backup: %@";
 "上次恢复未完成，请重新选择有效备份并确认恢复；原始文件保护副本已保留。" = "The previous restore is unfinished. Select a valid backup and confirm restore again. The original files are preserved in a safety copy.";
 "首字" = "First letter";
+"上游有新版本 %@" = "Upstream has a new version %@";
+"同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。" = "Syncing to this branch keeps the custom interface. Ask me to “sync upstream” when you're ready.";
+"上次检查：%@" = "Last checked: %@";
+"重新检查" = "Check again";

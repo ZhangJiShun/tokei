@@ -83,16 +83,18 @@ class UpdaterSecurityTests(unittest.TestCase):
 
         self.assertIn('settingsSection("arrow.triangle.2.circlepath", L("版本与更新"))', section)
         self.assertIn('Text(L("当前版本 %@", Updater.releaseTag))', section)
-        self.assertIn('case .idle:', section)
-        self.assertIn('title: L("检查更新")', section)
+        self.assertIn('case .idle, .available:', section)
+        self.assertIn('title: L("重新检查")', section)
         self.assertIn('updater.checkForUpdate(userInitiated: true)', section)
         self.assertIn('case .checking:', section)
         self.assertIn('Text(L("正在检查"))', section)
         self.assertIn('case .upToDate:', section)
         self.assertIn('"已是最新版本"', section)
-        self.assertIn('case .available(let tag, _, _):', section)
-        self.assertIn('title: L("升级到 %@", tag)', section)
-        self.assertIn('updater.performUpdate()', section)
+        # 查到上游新版只出提示，不给安装按钮：直接安装会覆盖本地玻璃界面。
+        self.assertIn('if let tag = updater.upstreamUpdateTag {', section)
+        self.assertIn('Text(L("上游有新版本 %@", tag))', section)
+        self.assertNotIn('performUpdate', section)
+        self.assertNotIn('升级到', section)
         self.assertIn('case .downloading(let progress):', section)
         self.assertIn('Text(L("下载中 %@%%", Int(progress * 100)))', section)
         self.assertIn('case .installing:', section)
@@ -115,7 +117,8 @@ class UpdaterSecurityTests(unittest.TestCase):
             / "Tokei" / "Sources" / "Tokei" / "Updater.swift"
         ).read_text(encoding="utf-8")
         # 自动检查仍跳过本地验证版；手动检查放行，升级只认手动检查查到的新版。
-        self.assertIn("guard userInitiated || !Self.isLocalBuild else { return }", updater)
+        # 本地验证版也自动检查（只出提示）；真正安装仍只认手动检查查到的新版。
+        self.assertNotIn("guard userInitiated || !Self.isLocalBuild", updater)
         self.assertIn("guard !Self.isLocalBuild || lastCheckUserInitiated else { return }", updater)
 
         main = (

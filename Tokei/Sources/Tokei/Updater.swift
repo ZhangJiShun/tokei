@@ -20,6 +20,14 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     static let isLocalBuild = Bundle.main.object(forInfoDictionaryKey: "TokeiLocalBuild") as? Bool ?? false
     static let automaticCheckInterval: TimeInterval = 6 * 3600
     @Published var state: State = .idle
+    /// 上次检查完成的时间（设置页显示用）。
+    @Published private(set) var lastCheckedAt: Date?
+
+    /// 上游有新版本时的版本号；设置页提示和底部标签圆点都用它。
+    var upstreamUpdateTag: String? {
+        if case .available(let tag, _, _) = state { return tag }
+        return nil
+    }
 
     private let apiURLs = [
         URL(string: "https://dl.lanshuagent.com/tokei/latest.json")!,
@@ -39,10 +47,9 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     static let shared = Updater()
 
-    /// 自动检查（启动、定时）跳过本地验证包：它可能含有尚未发布的修复，不能被线上旧代码悄悄替换。
-    /// 用户在设置里手动点「检查更新」时照常检查；查到新版也要再点一次「升级」才会安装。
+    /// 检查上游新版本。本地验证版也自动检查：查到新版只显示提示，不提供安装按钮，
+    /// 同步要先由人工合并、适配，不能直接覆盖本地界面（见 performUpdate 的本地版限制）。
     func checkForUpdate(userInitiated: Bool = false) {
-        guard userInitiated || !Self.isLocalBuild else { return }
         guard state == .idle || state == .upToDate || {
             if case .failed = state { return true }; return false
         }() else { return }
@@ -56,17 +63,18 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private func tryCheck(index: Int) {
         guard index < apiURLs.count else {
+            lastCheckedAt = Date()
             if let release = UpdateSecurity.newestRelease(
                 in: checkedReleases,
                 newerThan: Self.releaseTag
             ) {
                 state = .available(release.tag, release.downloadURL, release.sha256)
             } else if sawNewerIncompleteRelease {
-                setTransientState(.failed(L("更新信息不完整")), delay: 5)
+                finishFailedCheck(L("更新信息不完整"))
             } else if sawValidMetadata {
                 setTransientState(.upToDate, delay: 3)
             } else {
-                setTransientState(.failed(L("网络不可用")), delay: 5)
+                finishFailedCheck(L("网络不可用"))
             }
             return
         }
@@ -101,6 +109,15 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 self.tryCheck(index: index + 1)
             }
         }.resume()
+    }
+
+    /// 手动检查失败要告诉用户；自动检查失败保持静默，下次定时再试。
+    private func finishFailedCheck(_ message: String) {
+        if lastCheckUserInitiated {
+            setTransientState(.failed(message), delay: 5)
+        } else {
+            state = .idle
+        }
     }
 
     private func setTransientState(_ nextState: State, delay: TimeInterval) {

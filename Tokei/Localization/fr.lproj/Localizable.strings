@@ -149,7 +149,6 @@
 "千问办公" = "QwenWork";
 "千问办公额度查询" = "Consultation du quota QwenWork";
 "升级 %@" = "Mettre à jour %@";
-"升级到 %@" = "Passer à %@";
 "单额度" = "Quota unique";
 "占用 %@%%" = "Utilisation %@%%";
 "即将重置" = "Réinitialisation imminente";
@@ -334,7 +333,6 @@
 "本地缓存" = "Cache local";
 "本地记录 · %@ 条消息 · %@ 次响应" = "Journal local · %@ messages · %@ réponses";
 "本地验证版" = "Version de développement local";
-"本地验证版不自动检查，可手动检查" = "Les versions de dév local ne vérifient pas automatiquement ; vérification manuelle possible";
 "本年" = "Cette année";
 "本月" = "Ce mois";
 "本机" = "Ce Mac";
@@ -557,3 +555,7 @@
 "最近备份：%@" = "Dernière sauvegarde : %@";
 "上次恢复未完成，请重新选择有效备份并确认恢复；原始文件保护副本已保留。" = "La restauration précédente est inachevée. Sélectionnez une sauvegarde valide et confirmez à nouveau. Une copie de sécurité des fichiers originaux est conservée.";
 "首字" = "Première lettre";
+"上游有新版本 %@" = "Nouvelle version disponible en amont : %@";
+"同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。" = "La synchronisation sur cette branche garde l’interface personnalisée. Demandez « synchroniser l’amont » quand vous voulez.";
+"上次检查：%@" = "Dernière vérification : %@";
+"重新检查" = "Vérifier à nouveau";

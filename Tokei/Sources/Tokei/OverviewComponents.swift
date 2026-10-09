@@ -341,13 +341,15 @@ struct PanelTab: Identifiable, Equatable {
 struct PanelTabBar: View {
     var tabs: [PanelTab]
     var selected: String
+    /// 需要提示圆点的标签 id（例如上游有新版本时的「设置」）。
+    var badged: Set<String> = []
     var onSelect: (String) -> Void
     @Namespace private var pill
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(tabs) { tab in
-                TabBarItem(tab: tab, on: tab.id == selected, pill: pill) { onSelect(tab.id) }
+                TabBarItem(tab: tab, on: tab.id == selected, badged: badged.contains(tab.id), pill: pill) { onSelect(tab.id) }
             }
         }
         // 高亮块用弹簧滑到新标签；切页本身的淡入淡出由 PanelView 负责。
@@ -360,6 +362,7 @@ struct PanelTabBar: View {
 private struct TabBarItem: View {
     var tab: PanelTab
     var on: Bool
+    var badged: Bool
     var pill: Namespace.ID
     var action: () -> Void
     @State private var hover = false
@@ -377,6 +380,12 @@ private struct TabBarItem: View {
             .foregroundStyle(on ? Theme.accent : (hover ? Theme.tPrimary : Theme.tSecondary))
             .frame(maxWidth: .infinity)
             .padding(.top, 5).padding(.bottom, 4)
+            .overlay(alignment: .topTrailing) {
+                if badged {
+                    Circle().fill(Color.orange).frame(width: 7, height: 7)
+                        .offset(x: -12, y: 4)
+                }
+            }
             .background {
                 if on {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
