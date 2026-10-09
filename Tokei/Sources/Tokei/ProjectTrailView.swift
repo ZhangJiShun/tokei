@@ -34,7 +34,7 @@ struct ProjectTrailView: View {
         pinnedRaw = s.sorted().joined(separator: "\n")
     }
 
-    private var filtered: [TrailProject] {
+    private func filtered(pinned: Set<String>) -> [TrailProject] {
         let q = query.lowercased()
         let list = q.isEmpty ? projects : projects.filter {
             $0.name.lowercased().contains(q) || $0.path.lowercased().contains(q)
@@ -48,10 +48,8 @@ struct ProjectTrailView: View {
 
     private enum Group: String, CaseIterable { case pinned, today, week, earlier, dormant }
 
-    private func group(for p: TrailProject) -> Group {
+    private func group(for p: TrailProject, pinned: Set<String>, cal: Calendar, today: Date) -> Group {
         if pinned.contains(p.path) { return .pinned }
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
         guard let d = Self.parseDate(p.last_active) else { return .dormant }
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: today).day ?? 999
         if days == 0 { return .today }
@@ -71,7 +69,8 @@ struct ProjectTrailView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // 切页会重建此视图；按需构建和布局项目行，减少首屏工作。
+        LazyVStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 searchBar
                 Button { loadData() } label: {
@@ -90,25 +89,32 @@ struct ProjectTrailView: View {
                     SkeletonBlock(height: 84); SkeletonBlock(height: 84); SkeletonBlock(height: 84); SkeletonBlock(height: 84)
                 }
                 .transition(.opacity)
-            } else if filtered.isEmpty {
-                HStack { Spacer(); Text(L("无匹配项目")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
-                    .frame(height: 80)
             } else {
-                let grouped = Dictionary(grouping: filtered, by: { group(for: $0) })
-                // 行依次浮现：次序按显示顺序数，前 6 行错开，后面的和第 6 行同时。
-                let order = Dictionary(Group.allCases.flatMap { grouped[$0] ?? [] }.enumerated().map { ($1.id, $0) },
-                                       uniquingKeysWith: { first, _ in first })
-                ForEach(Group.allCases, id: \.self) { g in
-                    if let items = grouped[g], !items.isEmpty {
-                        sectionHeader(groupLabel(g), dormant: g == .dormant)
-                            .staggerIn(order[items[0].id] ?? 0)
-                        ForEach(items) { p in
-                            projectRow(p)
-                                .staggerIn(order[p.id] ?? 0)
+                // 同次构建只拆一次置顶列表、排一次序；分组共享当天边界。
+                let pins = pinned
+                let list = filtered(pinned: pins)
+                if list.isEmpty {
+                    HStack { Spacer(); Text(L("无匹配项目")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
+                        .frame(height: 80)
+                } else {
+                    let cal = Calendar.current
+                    let today = cal.startOfDay(for: Date())
+                    let grouped = Dictionary(grouping: list, by: { group(for: $0, pinned: pins, cal: cal, today: today) })
+                    // 行依次浮现：次序按显示顺序数，前 6 行错开，后面的和第 6 行同时。
+                    let order = Dictionary(Group.allCases.flatMap { grouped[$0] ?? [] }.enumerated().map { ($1.id, $0) },
+                                           uniquingKeysWith: { first, _ in first })
+                    ForEach(Group.allCases, id: \.self) { g in
+                        if let items = grouped[g], !items.isEmpty {
+                            sectionHeader(groupLabel(g), dormant: g == .dormant)
+                                .staggerIn(order[items[0].id] ?? 0)
+                            ForEach(items) { p in
+                                projectRow(p, isPinned: pins.contains(p.path))
+                                    .staggerIn(order[p.id] ?? 0)
+                            }
                         }
                     }
+                    footer.staggerIn(Motion.staggerLimit)
                 }
-                footer.staggerIn(Motion.staggerLimit)
             }
         }
         .animation(Motion.page, value: loading)
@@ -149,7 +155,7 @@ struct ProjectTrailView: View {
         .padding(.top, 4)
     }
 
-    func projectRow(_ p: TrailProject) -> some View {
+    func projectRow(_ p: TrailProject, isPinned: Bool) -> some View {
         HStack(spacing: 9) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -214,12 +220,12 @@ struct ProjectTrailView: View {
             }
             Spacer(minLength: 4)
             Button { togglePin(p.path) } label: {
-                Image(systemName: pinned.contains(p.path) ? "star.fill" : "star")
+                Image(systemName: isPinned ? "star.fill" : "star")
                     .font(.system(size: Theme.fontSize(10), weight: .medium))
-                    .foregroundStyle(pinned.contains(p.path) ? Theme.qoder : Theme.tTertiary)
+                    .foregroundStyle(isPinned ? Theme.qoder : Theme.tTertiary)
             }
             .buttonStyle(.plain)
-            .tip(pinned.contains(p.path) ? L("取消置顶") : L("置顶"))
+            .tip(isPinned ? L("取消置顶") : L("置顶"))
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -243,9 +249,7 @@ struct ProjectTrailView: View {
 
     var footer: some View {
         let earliest = projects.compactMap({ Self.parseDate($0.last_active) }).min()
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
-        let earliestStr = earliest.map { fmt.string(from: $0) } ?? "?"
+        let earliestStr = earliest.map { Self.dateFormatter.string(from: $0) } ?? "?"
         return Text(L("共 %@ 个项目 · 最远 %@", projects.count, earliestStr))
             .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
             .frame(maxWidth: .infinity)
@@ -339,9 +343,14 @@ struct ProjectTrailView: View {
         try? proc.run()
     }
 
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
     static func parseDate(_ s: String) -> Date? {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: s)
+        dateFormatter.date(from: s)
     }
 
     func loadData() {
