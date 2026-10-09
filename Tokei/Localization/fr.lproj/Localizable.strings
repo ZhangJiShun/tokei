@@ -142,7 +142,9 @@
 "加载中…(%@)" = "Chargement en cours… (%@)";
 "加载失败" = "Échec du chargement";
 "动态显示" = "Affichage dynamique";
-"北京时间 UTC+8" = "Heure de Pékin (UTC+8)";
+"本地 · %@" = "Local · %@";
+"%@ · %@后" = "%@ · dans %@";
+"已到期" = "Expiré";
 "区域" = "Région";
 "千问办公" = "QwenWork";
 "千问办公额度查询" = "Consultation du quota QwenWork";
@@ -312,7 +314,6 @@
 "更早" = "Plus tôt";
 "最大区间下降" = "Plus grande baisse sur la plage";
 "最紧张的" = "Le plus serré";
-"最近 %@ · 北京时间" = "Dernier %@ · Heure de Pékin";
 "最近一次 · %@" = "Dernier · %@";
 "最近额度变化" = "Changements récents de quota";
 "月" = "Mois";
@@ -333,7 +334,7 @@
 "本地缓存" = "Cache local";
 "本地记录 · %@ 条消息 · %@ 次响应" = "Journal local · %@ messages · %@ réponses";
 "本地验证版" = "Version de développement local";
-"本地验证版不检查线上更新" = "Les versions de dév local ne recherchent pas de mises à jour";
+"本地验证版不自动检查，可手动检查" = "Les versions de dév local ne vérifient pas automatiquement ; vérification manuelle possible";
 "本年" = "Cette année";
 "本月" = "Ce mois";
 "本机" = "Ce Mac";
@@ -498,7 +499,6 @@
 "额度比例未知" = "Part de quota inconnue";
 "额度窗口" = "Fenêtre de quota";
 "额度轨迹" = "Historique des quotas";
-"首字" = "Première lettre";
 "默认关闭。开启后仅在 Claude Desktop 缓存不可用时，使用 Claude Code CLI 已有登录态向 Anthropic 查询 5h、周及模型额度，并缓存 5 分钟。登录 Token 只在内存中使用，不写入 Tokei 文件。" = "Désactivé par défaut. Si activé, seulement si le cache Claude Desktop est indisponible, Tokei utilise la session Claude Code CLI pour interroger Anthropic pour 5h, hebdo et modèles (en cache 5 min). Les identifiants restent en mémoire.";
 "默认关闭。开启后，Tokei 仅连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口；千问办公可能随之向官方服务刷新额度。Tokei 不读取或保存登录凭据，需保持千问办公已登录并运行。" = "Désactivé par défaut. Si activé, Tokei se connecte uniquement au point d'accès local 127.0.0.1 de l'app QwenWork. Tokei ne stocke aucun identifiant.";
 "默认只读 ~/.grok 本地日志，不访问网络" = "Par défaut, lit uniquement les journaux locaux ~/.grok, aucun accès réseau";
@@ -556,3 +556,4 @@
 "订阅窗口" = "Fenêtre d’abonnement";
 "最近备份：%@" = "Dernière sauvegarde : %@";
 "上次恢复未完成，请重新选择有效备份并确认恢复；原始文件保护副本已保留。" = "La restauration précédente est inachevée. Sélectionnez une sauvegarde valide et confirmez à nouveau. Une copie de sécurité des fichiers originaux est conservée.";
+"首字" = "Première lettre";

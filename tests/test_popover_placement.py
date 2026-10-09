@@ -55,7 +55,8 @@ class PopoverPlacementTests(unittest.TestCase):
 
         # 只有两处摆放：打开面板，以及换到宽度不同的页面
         self.assertEqual(app_source.count("panelController.show(size: "), 1)
-        self.assertEqual(app_source.count("panelController.reposition(size: "), 1)
+        # 换页重摆一处，跟着状态栏窗口挪动一处（见 followAnchorWindow）
+        self.assertEqual(app_source.count("panelController.reposition(size: "), 2)
         self.assertEqual(app_source.count("refitPanelForPage()"), 2, "定义一处，只由换页回调调用")
         self.assertIn("panelLayout.onPageWidthChange", app_source)
         # 关掉时停在设置页，重开也得按设置页量
@@ -109,6 +110,18 @@ class PopoverPlacementTests(unittest.TestCase):
         # 设置里能关；标题栏有固定图钉
         self.assertIn('@AppStorage("panelAutoCollapse")', panel)
         self.assertIn("store.panelPinned.toggle()", panel)
+    def test_open_panel_follows_the_status_item_when_its_width_changes(self):
+        """面板开着时在设置里切到「仅图标」，菜单栏按钮变窄、图标挪了位置，面板却还停在原处。
+
+        跟着状态栏窗口的 didMove 只换定位矩形，不重新 show、不改尺寸（issue #97）。
+        """
+        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+
+        self.assertIn("NSWindow.didMoveNotification", app_source)
+        self.assertIn("self.panelController.reposition(", app_source)
+        # 打开面板、换宽页重新挂上两处之后都要接着跟踪
+        self.assertEqual(app_source.count("followAnchorWindow(of: "), 2)
+        self.assertNotIn("popover.", app_source)
 
     def test_status_item_stays_visible_and_reopening_the_app_shows_the_panel(self):
         """macOS 26 上可变宽度初始化的状态栏项偶发被压没，进程在跑、图标却看不到（issue #8）。"""

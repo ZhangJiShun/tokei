@@ -155,7 +155,6 @@ final class Store: ObservableObject {
             self.lastRefreshFailed = false
             self.retryCount = 0
             self.loadError = nil
-            self.recordQuotaHistory(local)
             self.localUsage = local
             (NSApp.delegate as? AppDelegate)?.observeToolTotals(local)
             self.quotaAlerts.observe(local, activeTools: (NSApp.delegate as? AppDelegate)?.quotaAlertActiveTools() ?? [])
@@ -178,6 +177,7 @@ final class Store: ObservableObject {
                 self.peerLoadIssues = []
             }
             self.allDevicesUsage = allDevices
+            self.recordQuotaHistory(local, claudeQuotaSource: allDevices)
             self.applyDisplayMode(updateStatusTitle: false)
             let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
             self.lastUpdated = L("更新 %@", f.string(from: Date()))
@@ -208,7 +208,9 @@ final class Store: ObservableObject {
         }
     }
 
-    private func recordQuotaHistory(_ usage: Usage) {
+    /// Codex 额度和模型 token 统计只用本机；Claude 额度本机读不到时，由其他设备合并进来，
+    /// 所以三个 Claude 额度取合并后的值（没开同步或没有 peer 时，两者相同）。
+    private func recordQuotaHistory(_ usage: Usage, claudeQuotaSource: Usage) {
         let claudeRange = usage.claude.ranges.get(.today)
         let codexRange = usage.codex.ranges.get(.today)
         let claudeModels = claudeRange.models.reduce(into: [String: Int]()) { totals, model in
@@ -220,12 +222,12 @@ final class Store: ObservableObject {
                 model.in + model.out + model.cr + model.cw
         }
         quotaHistory.record(QuotaCapture(
-            claudeFiveHourRemaining: usage.claude.q5_stale == true
-                ? nil : usage.claude.q5.map { 100 - $0 },
-            claudeWeekRemaining: usage.claude.q7_stale == true
-                ? nil : usage.claude.q7.map { 100 - $0 },
-            claudeFableWeekRemaining: usage.claude.qf_stale == true
-                ? nil : usage.claude.qf.map { 100 - $0 },
+            claudeFiveHourRemaining: claudeQuotaSource.claude.q5_stale == true
+                ? nil : claudeQuotaSource.claude.q5.map { 100 - $0 },
+            claudeWeekRemaining: claudeQuotaSource.claude.q7_stale == true
+                ? nil : claudeQuotaSource.claude.q7.map { 100 - $0 },
+            claudeFableWeekRemaining: claudeQuotaSource.claude.qf_stale == true
+                ? nil : claudeQuotaSource.claude.qf.map { 100 - $0 },
             codexWeekRemaining: usage.codex.pw_stale == true
                 ? nil : usage.codex.pw.map { 100 - $0 },
             grokRemaining: usage.grok.stale == true
@@ -325,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let visibleRefreshInterval: TimeInterval = 10
     var globalMouseMonitor: Any?
     weak var panelAnchorButton: NSStatusBarButton?
+    private var anchorWindowObservers: [NSObjectProtocol] = []
 
     // 菜单栏额度颜色(与面板 Theme.claude/codex/grok 一致)。
     static let claudeColor = NSColor(red: 0.92, green: 0.52, blue: 0.40, alpha: 1)
@@ -763,6 +766,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.refresh(prewarmQuotaDetail: true)
         updatePanelLayout(for: button)
         panelController.show(size: panelLayout.contentSize, anchorButton: button)
+        followAnchorWindow(of: button)
+    }
+
+    /// 面板开着时菜单栏按钮变宽变窄（在设置里切到「仅图标」、额度数字位数变了），状态栏
+    /// 窗口会挪到新位置，面板却还停在打开时的位置，箭头就指到了旁边的图标上。
+    ///
+    /// 跟着状态栏窗口的 didMove / didResize 只换定位矩形：不重新 show、不改尺寸（issue #97）。
+    /// 实测在改宽度的同一轮里设置没用，状态栏窗口要晚一拍才挪，所以跟着它的通知走。
+    private func followAnchorWindow(of button: NSStatusBarButton) {
+        anchorWindowObservers.forEach(NotificationCenter.default.removeObserver)
+        anchorWindowObservers = []
+        guard let window = button.window else { return }
+        anchorWindowObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
+                [weak self, weak button] _ in
+                guard let self, let button, self.panelController.isShown else { return }
+                self.panelController.reposition(size: self.panelLayout.contentSize, anchorButton: button)
+            }
+        }
     }
 
     /// 换到宽度不同的页面（issue #105）：按新页面重新量，再重新摆放。
@@ -773,6 +795,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard panelController.isShown, let button = panelAnchorButton ?? statusItem.button else { return }
         updatePanelLayout(for: button)
         panelController.reposition(size: panelLayout.contentSize, anchorButton: button)
+        followAnchorWindow(of: button)
     }
 
     private func updatePanelLayout(for button: NSStatusBarButton) {
@@ -950,7 +973,7 @@ enum Shot {
            CommandLine.arguments.count > idx + 1 {
             let url = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
             do {
-                usage = try JSONDecoder().decode(Usage.self, from: Data(contentsOf: url))
+                usage = try Usage.decode(from: Data(contentsOf: url))
             } catch {
                 fputs("Tokei --usage: \(error)\n", stderr)
             }

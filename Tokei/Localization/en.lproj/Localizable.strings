@@ -166,7 +166,9 @@
 "加载中…" = "Loading…";
 "加载中…(%@)" = "Loading… (%@)";
 "加载失败" = "Load failed";
-"北京时间 UTC+8" = "Beijing time (UTC+8)";
+"本地 · %@" = "Local · %@";
+"%@ · %@后" = "%@ · in %@";
+"已到期" = "Expired";
 "区域" = "Region";
 "十万刀" = "$100K Club";
 "十亿先生" = "Billion Club";
@@ -351,7 +353,6 @@
 "更新时间未知" = "Update time unknown";
 "更早" = "Earlier";
 "最大区间下降" = "Largest range drop";
-"最近 %@ · 北京时间" = "Latest %@ · Beijing time";
 "最近一次 · %@" = "Latest · %@";
 "最近额度变化" = "Recent quota changes";
 "月" = "Month";
@@ -374,7 +375,7 @@
 "本地缓存" = "Local cache";
 "本地记录 · %@ 条消息 · %@ 次响应" = "Local log · %@ messages · %@ responses";
 "本地验证版" = "Local dev build";
-"本地验证版不检查线上更新" = "Local dev builds do not check for online updates";
+"本地验证版不自动检查，可手动检查" = "Local dev builds don't check automatically; you can check manually";
 "本年" = "This Year";
 "本月" = "This Month";
 "本机 QwenWork 接口" = "Local QwenWork endpoint";
@@ -547,7 +548,6 @@
 "额度比例未知" = "Quota share unknown";
 "额度窗口" = "Quota window";
 "额度轨迹" = "Quota History";
-"首字" = "First letter";
 "高峰 %@" = "Peak %@";
 "默认关闭。开启后仅在 Claude Desktop 缓存不可用时，使用 Claude Code CLI 已有登录态向 Anthropic 查询 5h、周及模型额度，并缓存 5 分钟。登录 Token 只在内存中使用，不写入 Tokei 文件。" = "Off by default. When on, only if Claude Desktop cache is unavailable, Tokei uses Claude Code CLI's existing login session to query Anthropic for 5h, weekly and model quotas, cached for 5 min. Login tokens stay in memory and are never written to Tokei files.";
 "默认关闭。开启后，Tokei 仅连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口；千问办公可能随之向官方服务刷新额度。Tokei 不读取或保存登录凭据，需保持千问办公已登录并运行。" = "Off by default. When on, Tokei only connects to the guarded endpoint the QwenWork desktop app exposes on local 127.0.0.1; QwenWork may refresh quota from official services as a result. Tokei never reads or stores login credentials; keep QwenWork signed in and running.";
@@ -640,3 +640,4 @@
 "订阅窗口" = "Subscription window";
 "最近备份：%@" = "Last backup: %@";
 "上次恢复未完成，请重新选择有效备份并确认恢复；原始文件保护副本已保留。" = "The previous restore is unfinished. Select a valid backup and confirm restore again. The original files are preserved in a safety copy.";
+"首字" = "First letter";

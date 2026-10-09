@@ -683,6 +683,7 @@ struct PanelView: View {
                 QuotaDialSection(tools: tools,
                                  selectedID: Binding(get: { tools.contains { $0.id == dialToolID } ? dialToolID : (tools.first?.id ?? "") },
                                                      set: { dialToolID = $0 }))
+                    .tip(L("表盘：外圈刻度 = 窗口已过去的时间 · 环 = 剩余额度 · 竖线 = 匀速消耗时应有的位置"))
                     .staggerIn(0)
             }
             OverviewSectionTitle(title: L("%@用量", sel.label), trailing: L("点击工具展开详情"))
@@ -701,21 +702,10 @@ struct PanelView: View {
                 ToolListSection(items: compact, expanded: $expandedTools)
                     .staggerIn(3)
             }
-            inactiveToolsLine(cards)
-                .staggerIn(4)
-            VStack(spacing: 3) {
-                disclaimer
-                if !tools.isEmpty {
-                    Text(L("表盘：外圈刻度 = 窗口已过去的时间 · 环 = 剩余额度 · 竖线 = 匀速消耗时应有的位置"))
-                        .font(.system(size: Theme.fontSize(10)))
-                        .foregroundStyle(Theme.tTertiary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 2)
-            .staggerIn(5)
+            disclaimer
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
+                .staggerIn(5)
         }
     }
 
@@ -980,7 +970,8 @@ struct PanelView: View {
                     .foregroundStyle(Theme.tPrimary)
                 Spacer(minLength: 6)
                 if let nearest = expirations.first {
-                    Text(L("最近 %@ · 北京时间", Fmt.beijingTime(nearest)))
+                    // 按系统时区显示，再带上还剩多久（PR #112）
+                    Text(L("%@ · %@后", Fmt.localTime(nearest), Fmt.remaining(nearest)))
                         .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                 }
@@ -1000,7 +991,7 @@ struct PanelView: View {
                         .font(.system(size: Theme.fontSize(9.5), weight: .medium))
                         .foregroundStyle(Theme.tTertiary)
                     Spacer()
-                    Text(L("北京时间 UTC+8"))
+                    Text(Fmt.localTimeZoneCaption())
                         .font(.num(Theme.fontSize(9)))
                         .foregroundStyle(Theme.tTertiary)
                 }
@@ -1015,7 +1006,7 @@ struct PanelView: View {
                             .font(.system(size: Theme.fontSize(10.5), weight: .medium))
                             .foregroundStyle(Theme.tSecondary)
                         Spacer()
-                        Text(Fmt.beijingTime(expiry, full: true))
+                        Text(L("%@ · %@后", Fmt.localTime(expiry), Fmt.remaining(expiry)))
                             .font(.num(Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tPrimary)
                     }
@@ -2073,14 +2064,19 @@ struct PanelView: View {
         return items
     }
 
+    /// 没有本地数据的工具（原来挂在总览底部，移到设置页「数据」分组）。
     @ViewBuilder
-    private func inactiveToolsLine(_ cards: [ToolCardItem]) -> some View {
-        let inactive = cards.filter { $0.visible && !$0.active }.map(\.name)
-        if !inactive.isEmpty {
-            Text(L("未检测到本地数据: %@", inactive.joined(separator: " · ")))
-                .font(.system(size: Theme.fontSize(9)))
-                .foregroundStyle(Theme.tTertiary)
-                .frame(maxWidth: .infinity)
+    var settingsInactiveToolsSection: some View {
+        if let u = store.usage {
+            let inactive = toolCards(for: u).filter { $0.visible && !$0.active }.map(\.name)
+            if !inactive.isEmpty {
+                settingsSection("eye.slash", L("数据")) {
+                    Text(L("未检测到本地数据: %@", inactive.joined(separator: " · ")))
+                        .font(.system(size: Theme.fontSize(9)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
@@ -2846,6 +2842,7 @@ struct PanelView: View {
                     settingsSystemSection.staggerIn(3)
                     settingsUpdateSection.staggerIn(4)
                 case .data:
+                    settingsInactiveToolsSection.staggerIn(0)
                     settingsDataProtectionSection.staggerIn(1)
                     settingsAgentsSection.staggerIn(1)
                     settingsProviderQuotaSection.staggerIn(2)
@@ -3064,57 +3061,51 @@ struct PanelView: View {
                     Text(L("当前版本 %@", Updater.releaseTag))
                         .font(.system(size: Theme.fontSize(10), weight: .medium))
                         .foregroundStyle(Theme.tPrimary)
-                    Text(Updater.isLocalBuild ? L("本地验证版不检查线上更新") : L("启动时自动检查，也可在这里手动检查"))
+                    Text(Updater.isLocalBuild ? L("本地验证版不自动检查，可手动检查") : L("启动时自动检查，也可在这里手动检查"))
                         .font(.system(size: Theme.fontSize(8.5)))
                         .foregroundStyle(Theme.tTertiary)
                 }
                 Spacer()
-                if Updater.isLocalBuild {
-                    Text(L("本地验证版"))
+                switch updater.state {
+                case .idle:
+                    settingsActionButton(icon: "arrow.triangle.2.circlepath", title: L("检查更新")) {
+                        updater.checkForUpdate(userInitiated: true)
+                    }
+                case .checking:
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.small)
+                        Text(L("正在检查"))
+                    }
+                    .font(.system(size: Theme.fontSize(9), weight: .medium))
+                    .foregroundStyle(Theme.tTertiary)
+                case .upToDate:
+                    Label(L("已是最新版本"), systemImage: "checkmark.circle.fill")
                         .font(.system(size: Theme.fontSize(9), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
-                } else {
-                    switch updater.state {
-                    case .idle:
-                        settingsActionButton(icon: "arrow.triangle.2.circlepath", title: L("检查更新")) {
-                            updater.checkForUpdate()
-                        }
-                    case .checking:
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.small)
-                            Text(L("正在检查"))
-                        }
-                        .font(.system(size: Theme.fontSize(9), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
-                    case .upToDate:
-                        Label(L("已是最新版本"), systemImage: "checkmark.circle.fill")
-                            .font(.system(size: Theme.fontSize(9), weight: .medium))
-                            .foregroundStyle(.green)
-                    case .available(let tag, _, _):
-                        settingsActionButton(icon: "arrow.down.circle.fill", title: L("升级到 %@", tag)) {
-                            updater.performUpdate()
-                        }
-                    case .downloading(let progress):
-                        Text(L("下载中 %@%%", Int(progress * 100)))
-                            .font(.num(Theme.fontSize(9), .medium))
-                            .foregroundStyle(Theme.tSecondary)
-                    case .installing:
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.small)
-                            Text(L("正在安装"))
-                        }
-                        .font(.system(size: Theme.fontSize(9), weight: .medium))
+                        .foregroundStyle(.green)
+                case .available(let tag, _, _):
+                    settingsActionButton(icon: "arrow.down.circle.fill", title: L("升级到 %@", tag)) {
+                        updater.performUpdate()
+                    }
+                case .downloading(let progress):
+                    Text(L("下载中 %@%%", Int(progress * 100)))
+                        .font(.num(Theme.fontSize(9), .medium))
                         .foregroundStyle(Theme.tSecondary)
-                    case .failed(let message):
-                        VStack(alignment: .trailing, spacing: 3) {
-                            settingsActionButton(icon: "arrow.clockwise", title: L("重试")) {
-                                updater.checkForUpdate()
-                            }
-                            Text(message)
-                                .font(.system(size: Theme.fontSize(8)))
-                                .foregroundStyle(.red.opacity(0.85))
-                                .lineLimit(2)
+                case .installing:
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.small)
+                        Text(L("正在安装"))
+                    }
+                    .font(.system(size: Theme.fontSize(9), weight: .medium))
+                    .foregroundStyle(Theme.tSecondary)
+                case .failed(let message):
+                    VStack(alignment: .trailing, spacing: 3) {
+                        settingsActionButton(icon: "arrow.clockwise", title: L("重试")) {
+                            updater.checkForUpdate(userInitiated: true)
                         }
+                        Text(message)
+                            .font(.system(size: Theme.fontSize(8)))
+                            .foregroundStyle(.red.opacity(0.85))
+                            .lineLimit(2)
                     }
                 }
             }

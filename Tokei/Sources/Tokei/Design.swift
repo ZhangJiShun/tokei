@@ -297,6 +297,8 @@ struct MetricCell: View {
     var label: String
     var value: String
     var tint: Color
+    /// 有说明时标签后面带个提示图标，悬停整格显示说明。
+    var help: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
