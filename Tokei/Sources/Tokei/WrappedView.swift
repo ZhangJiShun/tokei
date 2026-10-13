@@ -3,16 +3,20 @@ import SwiftUI
 struct WrappedAchievement: Codable, Identifiable {
     var icon: String; var title: String; var desc: String
     var tint: String = "coral"
-    /// 带「亿」的描述另附原始数和模板，其他语言按 K / M / B 重写，见 displayDesc。
+    /// 带「亿」的描述另附原始数和模板：数字一律由 Fmt.human 重写（和回顾大数字同一个四舍五入），见 displayDesc。
     var tokens: Int? = nil
     var tokens_template: String? = nil
     var id: String { title }
 
     var displayDesc: String {
-        if !L10n.isChinese, let tokens, let template = tokens_template {
+        // 采集器自己拼的是「217 亿 token」（取整、带空格），回顾大数字是「217.4亿」：
+        // 有原始数和模板时，各语言都用 Fmt.human 重写，保证两处数字一致。
+        if let tokens, let template = tokens_template {
             return L(template, Fmt.human(tokens))
         }
-        return L10n.data(desc)
+        // 老缓存里没有原始数时退回采集器的句子，至少去掉数字和单位之间的空格。
+        return L10n.data(desc).replacingOccurrences(
+            of: "(\\d) (亿|万)", with: "$1$2", options: .regularExpression) // l10n-ignore
     }
 }
 
@@ -162,12 +166,14 @@ struct WrappedView: View {
         // 3 + 2 的网格：第二行的「本命模型」占两格（名字长），每格等宽等高，文字不再被挤成省略号。
         return Grid(horizontalSpacing: 7, verticalSpacing: 7) {
             GridRow {
-                chip(L("总成本"), nativeMoney(d.total_cost, d.cost_cny), Theme.claude)
-                chip(L("连续"), L("%@ 天", d.streak_cur), Theme.hermes, icon: "flame.fill")
-                chip(L("日均"), nativeMoney(avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1))), Theme.gemini)
+                chip(L("总成本"), moneyText(d.total_cost, d.cost_cny), Theme.claude)
+                    .moneyTip(d.total_cost, d.cost_cny)
+                chip(L("当前连续"), L("%@ 天", d.streak_cur), Theme.hermes, icon: "flame.fill")
+                chip(L("日均"), moneyText(avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1))), Theme.gemini)
+                    .moneyTip(avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1)))
             }
             GridRow {
-                chip(L("峰值日"), shortDate(d.busiest.date), Theme.warnRed)
+                chip(L("峰值日"), peakDate(d.busiest.date), Theme.warnRed)
                 chip(L("本命模型"), L10n.data(d.top_model.name), Theme.codex)
                     .gridCellColumns(2)
             }
@@ -175,13 +181,18 @@ struct WrappedView: View {
     }
 
     func chip(_ label: String, _ value: String, _ tint: Color, icon: String? = nil) -> some View {
+        chip(label, Text(value), tint, icon: icon)
+    }
+
+    /// 值可以是带配色的 Text（如美元加人民币分级显示）。
+    func chip(_ label: String, _ value: Text, _ tint: Color, icon: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tSecondary)
             HStack(spacing: 3) {
                 if let icon {
                     Image(systemName: icon).font(.system(size: Theme.fontSize(10), weight: .bold)).foregroundStyle(tint)
                 }
-                Text(value).font(.num(Theme.fontSize(12.5), .semibold))
+                value.font(.num(Theme.fontSize(12.5), .semibold))
                     .foregroundStyle(Theme.tPrimary).lineLimit(1).minimumScaleFactor(0.7)
             }
         }
@@ -257,7 +268,8 @@ struct WrappedView: View {
                             .font(.num(Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tSecondary)
                         Spacer(minLength: 6)
-                        if let projs = p.projects, !projs.isEmpty {
+                        let projs = readableProjects(p.projects)
+                        if !projs.isEmpty {
                             Text(projs.joined(separator: " · "))
                                 .font(.system(size: Theme.fontSize(9)))
                                 .foregroundStyle(Theme.tTertiary)
@@ -271,6 +283,11 @@ struct WrappedView: View {
                 }
             }
         }
+    }
+
+    /// 项目名里夹着原始会话 ID（`2026-10-03-scys-5552…` 这类以日期开头的）的不展示，看不懂又会被截断。
+    func readableProjects(_ names: [String]?) -> [String] {
+        (names ?? []).filter { $0.range(of: #"^\d{4}-\d{2}-\d{2}"#, options: .regularExpression) == nil }
     }
 
     // "2026-07-21" → "7月21日";异常输入原样返回。

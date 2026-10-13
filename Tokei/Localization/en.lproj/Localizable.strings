@@ -32,7 +32,7 @@
 "%@%% 在凌晨" = "%@%% after midnight";
 "%@%% 在清晨" = "%@%% early morning";
 "%@/%@ 次" = "%@/%@ requests";
-"%@剩余" = "%@ remaining";
+"%@ 剩余" = "%@ remaining";
 "%@周前" = "%@w ago";
 "%@天" = "%@ days";
 "%@天前" = "%@d ago";
@@ -183,7 +183,7 @@
 "即将重置" = "Resetting soon";
 "双额度" = "Dual quota";
 "双额度显示：%@。" = "Dual quota: %@.";
-"双额度显示：%@；%@ 放不下。" = "Dual quota: %@; %@ does not fit.";
+"双额度只显示前两项：%@；已省略：%@。" = "Dual shows the first two: %@; omitted: %@.";
 "取消" = "Cancel";
 "取消置顶" = "Unpin";
 "取订阅期最长的一个" = "Using the longest subscription";
@@ -212,9 +212,9 @@
 "周 · Fable 剩余" = "Week · Fable remaining";
 "周 · Fable" = "Week · Fable";
 "周 · 全部" = "Week · All";
-"周 · 全部剩余" = "Week · All remaining";
+"周 · 全部 剩余" = "Week · All remaining";
 "周" = "Week";
-"周剩余" = "Week remaining";
+"周 剩余" = "Week remaining";
 "周期额度" = "Period quota";
 "周末占 %@%%" = "Weekends %@%%";
 "周末战士" = "Weekend Warrior";
@@ -222,7 +222,7 @@
 "周额度" = "Weekly quota";
 "命中" = "Hits";
 "响应" = "Responses";
-"回满 ×%@" = "refilled ×%@";
+"回升 ×%@" = "Recovered ×%@";
 "回顾" = "Review";
 "团队共享资源包" = "Team shared resource pack";
 "团队账号个人可用积分" = "Team account personal credits";
@@ -234,7 +234,6 @@
 "在设置的「隐私与额度」中开启查询后显示。" = "Shown after enabling lookup in Settings → “Privacy & Quota”.";
 "坚持" = "Consistent";
 "基于系统空闲判断连续用机时长，看视频或开会不操作会被当作离开。" = "Continuous screen time is judged by system idle; watching videos or being in meetings without input counts as away.";
-"复制" = "Copy";
 "复制此工具用量图" = "Copy this tool's usage chart";
 "复制诊断" = "Copy diagnostics";
 "复制路径" = "Copy path";
@@ -336,7 +335,6 @@
 "时间范围" = "Time range";
 "昨天" = "Yesterday";
 "昨日" = "Yesterday";
-"显示、同步和诊断" = "Display, sync & diagnostics";
 "显示卡片" = "Show cards";
 "暂无数据" = "No data yet";
 "暂时无法读取" = "Temporarily unavailable";
@@ -353,7 +351,7 @@
 "最近一次 · %@" = "Latest · %@";
 "最近额度变化" = "Recent quota changes";
 "月" = "Month";
-"月剩余" = "Month remaining";
+"月 剩余" = "Month remaining";
 "月额度" = "Monthly quota";
 "有 %@ 个设备快照读取异常" = "%@ device snapshots failed to load";
 "未打包" = "Unpackaged";
@@ -465,7 +463,7 @@
 "补全 %@ 个模型" = "Backfilled %@ models";
 "视频额度" = "Video quota";
 "订阅周期" = "Billing cycle";
-"订阅额度剩余" = "Subscription quota remaining";
+"订阅额度 剩余" = "Subscription quota remaining";
 "设备名" = "Device name";
 "设备名不合法" = "Invalid device name";
 "设备名不能为空，且不能包含斜杠或控制字符" = "Device name cannot be empty and cannot contain slashes or control characters";
@@ -512,7 +510,7 @@
 "远程采集" = "Remote collection";
 "连续 %@ 天 24/7" = "%@ days of 24/7 in a row";
 "连续 %@ 天" = "%@-day streak";
-"连续" = "Streak";
+"当前连续" = "Current streak";
 "退出" = "Quit";
 "选择" = "Choose";
 "选择同步目录" = "Choose sync directory";
@@ -534,7 +532,7 @@
 "预览" = "Preview";
 "额度" = "Quota";
 "额度数据" = "Quota data";
-"额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回满不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。" = "Quota curves come from periodic local snapshots. Daily usage is the sum of drops in remaining quota that day (refills don't offset it); days not sampled at both ends are marked \"~\". Model markers come from local session token increases in the same minute and only indicate related activity, not official per-model billing.";
+"额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回升不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。" = "Quota curves come from periodic local snapshots. Daily usage is the sum of drops in remaining quota that day (refills don't offset it); days not sampled at both ends are marked \"~\". Model markers come from local session token increases in the same minute and only indicate related activity, not official per-model billing.";
 "额度更新" = "Quota updated";
 "额度更新于 %@" = "Quota updated %@";
 "额度有效期" = "Quota validity";
@@ -557,7 +555,6 @@
 "数据" = "Data";
 "暂无活动" = "No activity";
 "点击工具展开详情" = "Click a tool for details";
-"表盘：外圈刻度 = 窗口已过去的时间 · 环 = 剩余额度 · 竖线 = 匀速消耗时应有的位置" = "Dial: outer ticks = time elapsed in the window · rings = quota remaining · marker = where an even pace would be";
 "订阅" = "Plan";
 "账号级" = "Account-level";
 "项目" = "Projects";
@@ -665,3 +662,12 @@
 "开启后用 Grok Bot 自身登录态查询官方额度和 Token，缓存 5 分钟。首次授权一次，之后重启和升级无需再确认；Token 只在助手内存中使用。" = "When on, uses Grok Bot's own login to query official quota and tokens, cached for 5 minutes. Authorize once; restarts and upgrades won't ask again. The token stays in the helper's memory only.";
 "默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。" = "Off by default. When on, connects only to the protected interface the QwenWork desktop app serves on 127.0.0.1; no login credentials are read or saved. The app must stay signed in and running.";
 "千问办公可能随之向官方服务刷新额度。" = "QwenWork may refresh its quota from the official service as a result.";
+"%@ 个会话" = "%@ sessions";
+"复制用量图" = "Copy usage image";
+"表盘：\n外圈刻度 = 窗口已过去的时间\n环 = 剩余额度\n竖线 = 匀速消耗时应有的位置" = "Dial:\nouter ticks = time elapsed in the window\nring = quota remaining\nmarker = where steady use would be";
+"已隐藏 %@ 个不足 1 天的碎片周期" = "%@ fragment cycles under 1 day hidden";
+"显示 %@ 个临时目录项目" = "Show %@ temporary-folder projects";
+"隐藏临时目录项目" = "Hide temporary-folder projects";
+"当天额度回升的次数（滚动窗口里旧用量过期时会回升）" = "Times the quota went back up that day (old usage expiring from the rolling window)";
+"用量趋势" = "Usage trend";
+"美元与人民币各自计价，不折算" = "USD and CNY are priced separately, not converted";

@@ -86,9 +86,10 @@ private struct HeatToolCell: View {
             Text("\(Fmt.human(tokens)) tok")
                 .font(.num(Theme.fontSize(11)))
                 .foregroundStyle(Theme.tTertiary)
-            Text(nativeMoney(cost, cny))
+            moneyText(cost, cny)
                 .font(.num(Theme.fontSize(12), .semibold))
                 .foregroundStyle(Theme.tSecondary)
+                .moneyTip(cost, cny)
         }
     }
 }
@@ -122,7 +123,7 @@ struct HeatDetailCard: View {
                 Text(day.date).font(.num(Theme.fontSize(13), .bold))
                     .foregroundStyle(Theme.tPrimary)
                 Spacer()
-                Text(nativeMoney(day.total, day.cost_cny))
+                moneyText(day.total, day.cost_cny)
                     .font(.num(Theme.fontSize(15), .semibold))
                     .foregroundStyle(Theme.tPrimary)
                 Button(action: onClose) {
@@ -541,7 +542,7 @@ struct DashboardView: View {
                                 .foregroundStyle(Theme.tTertiary)
                                 .frame(width: 38, alignment: .leading)
                             if cost > 0 || (daily.first { $0.date == ds }?.cost_cny ?? 0) > 0 {
-                                Text(nativeMoney(cost, daily.first { $0.date == ds }?.cost_cny))
+                                moneyText(cost, daily.first { $0.date == ds }?.cost_cny)
                                     .font(.num(Theme.fontSize(10), .semibold))
                                     .foregroundStyle(Theme.tSecondary)
                             }

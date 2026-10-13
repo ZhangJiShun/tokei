@@ -155,9 +155,10 @@ struct QuotaHistoryView: View {
                             .foregroundStyle(Theme.tPrimary)
                             .frame(width: 64, alignment: .trailing)
                         if row.refills > 0 {
-                            Text(L("回满 ×%@", row.refills))
+                            Text(L("回升 ×%@", row.refills))
                                 .font(.system(size: Theme.fontSize(9)))
                                 .foregroundStyle(Theme.tTertiary)
+                                .tip(L("当天额度回升的次数（滚动窗口里旧用量过期时会回升）"))
                         }
                         Spacer()
                     }
@@ -169,7 +170,7 @@ struct QuotaHistoryView: View {
     private var footnote: some View {
         Text(span.showsDailyTokens
              ? L("长跨度画的是每日真实 token 消耗，已合并所有设备的账本（CLI 清理旧日志也不缩水）；额度百分比快照只保留 7 天，画不了这么长。")
-             : L("额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回满不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。"))
+             : L("额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回升不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。"))
             .font(.system(size: Theme.fontSize(9.5)))
             .foregroundStyle(Theme.tTertiary)
             .fixedSize(horizontal: false, vertical: true)
@@ -363,13 +364,16 @@ struct QuotaHistoryView: View {
         _ cycles: [QuotaCycle],
         compactTitle: Bool
     ) -> some View {
-        let peak = max(cycles.map(\.tokens).max() ?? 1, 1)
-        let uneven = cycles.contains { $0.durationDays < 6.5 }
+        // 不足 1 天的碎片周期（多半是重置时间被反复重锚产生的）不展示，只在底部注明数量。
+        let shownCycles = cycles.filter { $0.durationDays >= 1.0 }
+        let fragmentCount = cycles.count - shownCycles.count
+        let peak = max(shownCycles.map(\.tokens).max() ?? 1, 1)
+        let uneven = shownCycles.contains { $0.durationDays < 6.5 }
         let expanded = expandedCycleHistory.contains(tool)
         let visibleCycles = expanded
-            ? cycles
-            : Array(cycles.prefix(Self.collapsedCycleLimit))
-        let hiddenCount = max(0, cycles.count - Self.collapsedCycleLimit)
+            ? shownCycles
+            : Array(shownCycles.prefix(Self.collapsedCycleLimit))
+        let hiddenCount = max(0, shownCycles.count - Self.collapsedCycleLimit)
         return VStack(alignment: .leading, spacing: 6) {
             Text(compactTitle ? L("过去几个周期") : L("%@ 过去几个周期", cycleName(tool)))
                 .font(.system(size: Theme.fontSize(11), weight: .semibold))
@@ -438,6 +442,11 @@ struct QuotaHistoryView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 2)
+            }
+            if fragmentCount > 0 {
+                Text(L("已隐藏 %@ 个不足 1 天的碎片周期", "\(fragmentCount)"))
+                    .font(.system(size: Theme.fontSize(9)))
+                    .foregroundStyle(Theme.tTertiary)
             }
         }
     }
@@ -537,7 +546,7 @@ struct QuotaHistoryView: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("额度轨迹"))
+                Text(span.showsDailyTokens ? L("用量趋势") : L("额度轨迹"))
                     .font(.system(size: Theme.fontSize(14), weight: .bold))
                     .foregroundStyle(Theme.tPrimary)
                 Text(span.showsDailyTokens ? L("按天聚合 · 真实 token 消耗") : L("按分钟聚合 · 剩余额度"))
@@ -738,7 +747,7 @@ struct QuotaHistoryView: View {
     }
 
     private func summaryTitle(for window: String) -> String {
-        window == "5 小时" ? L("5h 剩余") : L("%@剩余", L(window)) // l10n-ignore
+        window == "5 小时" ? L("5h 剩余") : L("%@ 剩余", L(window)) // l10n-ignore
     }
 
     private static let timeFormatter: DateFormatter = {

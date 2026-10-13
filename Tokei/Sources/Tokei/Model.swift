@@ -1258,10 +1258,12 @@ enum Fmt {
     static func human(_ n: Int) -> String {
         let v = Double(n)
         if L10n.isChinese {
+            if v >= 999_950_000_000 { return String(format: "%.1f万亿", v / 1_000_000_000_000) } // l10n-ignore
             if v >= 99_995_000 { return String(format: "%.1f亿", v / 100_000_000) } // l10n-ignore
             if v >= 9_995 { return String(format: "%.1f万", v / 10_000) } // l10n-ignore
             return String(format: "%.0f", v)
         }
+        if v >= 999_950_000_000 { return String(format: "%.1fT", v / 1_000_000_000_000) }
         if v >= 999_950_000 { return String(format: "%.1fB", v / 1_000_000_000) }
         if v >= 999_500 { return String(format: "%.1fM", v / 1_000_000) }
         if v >= 1_000 { return String(format: "%.0fK", v / 1_000) }
@@ -1379,14 +1381,22 @@ enum Fmt {
     }
 }
 
-/// Cost fields retain native currencies; no exchange-rate conversion or mixed sum.
-func nativeMoney(_ usd: Double, _ cny: Double? = nil) -> String {
+/// 金额拆成「主」「次」两段：有美元时 主=美元、次=「+ ¥x」；只有人民币时 主=人民币、次=nil。
+func nativeMoneyParts(_ usd: Double, _ cny: Double? = nil) -> (primary: String, secondary: String?) {
     // 不到 1 分的写「<$0.01」：$0.00 看着像没算钱，其实是算了、只是很少
     func amount(_ symbol: String, _ value: Double) -> String {
         value > 0 && value < 0.005 ? "<\(symbol)0.01" : String(format: "\(symbol)%.2f", value)
     }
-    var parts: [String] = []
-    if usd > 0 || (cny ?? 0) <= 0 { parts.append(amount("$", usd)) }
-    if let cny, cny > 0 { parts.append(amount("¥", cny)) }
-    return parts.joined(separator: " + ")
+    let cnyValue = cny ?? 0
+    let showUSD = usd > 0 || cnyValue <= 0
+    if showUSD {
+        return (amount("$", usd), cnyValue > 0 ? "+ " + amount("¥", cnyValue) : nil)
+    }
+    return (amount("¥", cnyValue), nil)
+}
+
+/// Cost fields retain native currencies; no exchange-rate conversion or mixed sum.
+func nativeMoney(_ usd: Double, _ cny: Double? = nil) -> String {
+    let p = nativeMoneyParts(usd, cny)
+    return p.primary + (p.secondary.map { " " + $0 } ?? "")
 }

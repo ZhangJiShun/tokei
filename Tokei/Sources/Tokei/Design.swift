@@ -35,6 +35,17 @@ extension View {
     }
     /// 只有图标的按钮：提示文字同时是 VoiceOver 读出的名字。
     func iconTip(_ text: String) -> some View { tip(text).accessibilityLabel(text) }
+    /// 同时有美元和人民币时，悬停说明「+」的含义。
+    func moneyTip(_ usd: Double, _ cny: Double?) -> some View {
+        optionalTip(usd > 0 && (cny ?? 0) > 0 ? L("美元与人民币各自计价，不折算") : nil)
+    }
+}
+
+/// 美元为主色、人民币降为次要色的金额文字；只有一种货币时和 Text(nativeMoney(...)) 外观一致。
+func moneyText(_ usd: Double, _ cny: Double? = nil) -> Text {
+    let p = nativeMoneyParts(usd, cny)
+    guard let s = p.secondary else { return Text(p.primary) }
+    return Text(p.primary) + Text(" " + s).foregroundColor(Theme.tSecondary).fontWeight(.regular)
 }
 
 /// 离屏截图（`Tokei --shot`）用：ImageRenderer 画不出 AppKit 视图（毛玻璃、悬浮提示），
@@ -278,7 +289,7 @@ struct StatBar: View {
                 Text(Fmt.human(tokens)).font(.num(Theme.fontSize(10.5)))
                     .foregroundStyle(Theme.tSecondary)
                     .numberTransition(Fmt.human(tokens))
-                Text(nativeMoney(cost, cost_cny)).font(.num(Theme.fontSize(11), .semibold))
+                moneyText(cost, cost_cny).font(.num(Theme.fontSize(11), .semibold))
                     .foregroundStyle(Theme.tPrimary)
                     .numberTransition(nativeMoney(cost, cost_cny))
             }

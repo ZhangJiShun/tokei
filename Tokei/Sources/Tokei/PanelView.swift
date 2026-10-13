@@ -413,7 +413,7 @@ struct PanelView: View {
                                   active: copyFeedback) {
                     copyUsageImage()
                 }
-                .iconTip(copyFeedback ? L("已复制") : L("复制"))
+                .iconTip(copyFeedback ? L("已复制") : L("复制用量图"))
                 refreshButton
                 ToolbarIconButton(icon: "power", active: false) { NSApp.terminate(nil) }
                     .iconTip(L("退出"))
@@ -783,7 +783,7 @@ struct PanelView: View {
                              tint: Theme.claude, stale: c.q5_stale == true)
                 }
                 if let q7 = c.q7 {
-                    quotaRow(title: L("周 · 全部剩余"), pct: 100 - q7, reset: c.q7_reset,
+                    quotaRow(title: L("周 · 全部 剩余"), pct: 100 - q7, reset: c.q7_reset,
                              tint: Theme.claude, stale: c.q7_stale == true)
                 }
                 if let qf = c.qf {
@@ -843,7 +843,7 @@ struct PanelView: View {
                          tint: Theme.codex, stale: x.p5_stale == true)
             }
             if let pw = x.pw {
-                quotaRow(title: L("周剩余"), pct: 100 - pw, reset: x.rw,
+                quotaRow(title: L("周 剩余"), pct: 100 - pw, reset: x.rw,
                          tint: Theme.codex, stale: x.pw_stale == true)
             }
             // Reserve 常驻:额度行跟 5h/周排在一起;按模型紧跟额度行,不跟重置卡/plan隔开。
@@ -918,7 +918,7 @@ struct PanelView: View {
             }
             if let pw = x.pw {
                 // 接口只给了这一档的重置时刻,没有说周期是周还是月,所以标题不写周期名。
-                quotaRow(title: L("订阅额度剩余"), pct: 100 - pw, reset: x.rw,
+                quotaRow(title: L("订阅额度 剩余"), pct: 100 - pw, reset: x.rw,
                          tint: Theme.kimicode, stale: x.pw_stale == true)
             }
             if x.hasStaleQuota {
@@ -1447,7 +1447,7 @@ struct PanelView: View {
 
             if let pct = g.pct {
                 thinDivider
-                let title = (g.window == "month") ? L("月剩余") : L("周剩余")
+                let title = (g.window == "month") ? L("月 剩余") : L("周 剩余")
                 // 总剩余：同一周额度池。分产品 usagePercent 是该产品在池内的占用占比，不是独立额度剩余。
                 quotaRow(title: title, pct: 100 - pct, reset: g.reset,
                          tint: Theme.grok, stale: g.stale == true)
@@ -2236,7 +2236,7 @@ struct PanelView: View {
                     .id(top.count + i)
             }
             if hit > 0 {
-                RingMetricCell(value: hit, label: "Cache Hit", tint: tint)
+                RingMetricCell(value: hit, label: L("缓存命中"), tint: tint)
             }
         }
     }
@@ -2334,7 +2334,7 @@ struct PanelView: View {
                                             .background(Capsule().fill(Color.primary.opacity(0.06)))
                                     }
                                     if m.cost > 0 || (m.cost_cny ?? 0) > 0 {
-                                        Text(nativeMoney(m.cost, m.cost_cny))
+                                        moneyText(m.cost, m.cost_cny)
                                             .font(.num(Theme.fontSize(11.5), .semibold))
                                             .foregroundStyle(Theme.tPrimary)
                                     }
@@ -2949,7 +2949,7 @@ struct PanelView: View {
         let shown = selected.prefix(2).map(\.label).joined(separator: " · ")
         if selected.count > 2 {
             let hidden = selected.dropFirst(2).map(\.label).joined(separator: "、")
-            return L("双额度显示：%@；%@ 放不下。", shown, hidden)
+            return L("双额度只显示前两项：%@；已省略：%@。", shown, hidden)
         }
         return L("双额度显示：%@。", shown)
     }
@@ -4193,7 +4193,8 @@ struct PanelView: View {
 
     var settingsHeader: some View {
         HStack(spacing: 10) {
-            // 标题、版本、副标题合成一行（原来是齿轮方块 + 两行字，多占约 30pt）。
+            // 标题和版本合成一行（原来是齿轮方块 + 两行字，多占约 30pt）。副标题已去掉：
+            // 加上 GitHub 按钮、「本地验证版」和关闭键，「大」字号下一行放不下。
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(L("设置"))
                     .font(.system(size: Theme.fontSize(15), weight: .semibold))
@@ -4202,11 +4203,6 @@ struct PanelView: View {
                     .font(.num(Theme.fontSize(8)))
                     .foregroundStyle(Theme.tTertiary.opacity(0.6))
                     .lineLimit(1)
-                Text(L("显示、同步和诊断"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .lineLimit(1)
-                    .layoutPriority(-1)
             }
             Spacer()
             Button {

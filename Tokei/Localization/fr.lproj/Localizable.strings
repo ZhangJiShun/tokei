@@ -24,7 +24,7 @@
 "%@ 真实用量" = "Utilisation réelle %@";
 "%@ 账号总量" = "%@ total du compte";
 "%@ 过去几个周期" = "%@ cycles passés";
-"%@剩余" = "%@ restant";
+"%@ 剩余" = "%@ restant";
 "%@天" = "%@ jours";
 "%@暂无活动，显示%@最近记录" = "Aucune activité pour %@, affichage des %@ récents enregistrements";
 "%@暂无用量，额度状态如下" = "Pas encore d'utilisation pour %@, état du quota ci-dessous";
@@ -153,7 +153,7 @@
 "参与的工具" = "Outils concernés";
 "双额度" = "Double quota";
 "双额度显示：%@。" = "Affichage double quota : %@.";
-"双额度显示：%@；%@ 放不下。" = "Double quota : %@ ; %@ ne rentre pas.";
+"双额度只显示前两项：%@；已省略：%@。" = "Double : les deux premiers : %@ ; omis : %@.";
 "取消" = "Annuler";
 "取消固定" = "Détacher";
 "取消置顶" = "Détacher";
@@ -184,11 +184,11 @@
 "周 · Fable" = "Semaine · Fable";
 "周 · Fable 剩余" = "Semaine · Fable restante";
 "周 · 全部" = "Semaine · Tout";
-"周 · 全部剩余" = "Semaine · Tout restant";
-"周剩余" = "Semaine restante";
+"周 · 全部 剩余" = "Semaine · Tout restant";
+"周 剩余" = "Semaine restante";
 "命中" = "Succès";
 "响应" = "Réponses";
-"回满 ×%@" = "rechargé ×%@";
+"回升 ×%@" = "Remontées ×%@";
 "回顾" = "Bilan";
 "团队共享资源包" = "Pack de ressources partagé de l'équipe";
 "团队账号个人可用积分" = "Crédits personnels du compte d'équipe";
@@ -199,7 +199,6 @@
 "在终端打开" = "Ouvrir dans Terminal";
 "在设置的「隐私与额度」中开启查询后显示。" = "Affiché après activation dans Réglages → « Confidentialité et quotas ».";
 "基于系统空闲判断连续用机时长，看视频或开会不操作会被当作离开。" = "Le temps d'écran continu est évalué par l'inactivité système ; regarder des vidéos ou être en réunion sans frappe compte comme absent.";
-"复制" = "Copier";
 "复制此工具用量图" = "Copier le graphique d'utilisation de cet outil";
 "复制诊断" = "Copier les diagnostics";
 "复制路径" = "Copier le chemin";
@@ -293,7 +292,6 @@
 "时间范围" = "Plage horaire";
 "昨天" = "Hier";
 "昨日" = "Hier";
-"显示、同步和诊断" = "Affichage, synchronisation et diagnostics";
 "显示卡片" = "Afficher les cartes";
 "显示哪个窗口" = "Fenêtre de quota affichée";
 "暂无数据" = "Aucune donnée";
@@ -311,7 +309,7 @@
 "最近一次 · %@" = "Dernier · %@";
 "最近额度变化" = "Changements récents de quota";
 "月" = "Mois";
-"月剩余" = "Mois restant";
+"月 剩余" = "Mois restant";
 "有 %@ 个设备快照读取异常" = "%@ instantanés d'appareils n'ont pas pu être chargés";
 "未打包" = "Non empaqueté";
 "未授权，或 Grok Bot 尚未登录" = "Non autorisé, ou Grok Bot n'est pas connecté";
@@ -413,9 +411,8 @@
 "自动" = "Auto";
 "菜单栏" = "Barre des menus";
 "补全 %@ 个模型" = "%@ modèles complétés";
-"表盘：外圈刻度 = 窗口已过去的时间 · 环 = 剩余额度 · 竖线 = 匀速消耗时应有的位置" = "Cadran : graduations = temps écoulé dans la fenêtre · anneaux = quota restant · repère = position à rythme constant";
 "订阅" = "Abonnement";
-"订阅额度剩余" = "Quota d'abonnement restant";
+"订阅额度 剩余" = "Quota d'abonnement restant";
 "设备名" = "Nom de l'appareil";
 "设备名不合法" = "Nom d'appareil invalide";
 "设备名不能为空，且不能包含斜杠或控制字符" = "Le nom de l'appareil ne peut pas être vide ni contenir de barres obliques ou caractères de contrôle";
@@ -459,7 +456,7 @@
 "这些花费 ≈ %@ 顿火锅 🍲" = "Ces dépenses ≈ %@ repas fondue 🍲";
 "远程 Linux" = "Linux distant";
 "远程采集" = "Collecte à distance";
-"连续" = "Série";
+"当前连续" = "Série en cours";
 "退出" = "Quitter";
 "选择" = "Choisir";
 "选择同步目录" = "Choisir le répertoire de synchronisation";
@@ -481,7 +478,7 @@
 "项目排行" = "Classement des projets";
 "预览" = "Aperçu";
 "额度数据" = "Données de quota";
-"额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回满不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。" = "Les courbes de quota proviennent d'instantanés locaux périodiques. L'usage quotidien est la somme des baisses du quota restant ce jour-là (les recharges ne le compensent pas) ; les jours non échantillonnés aux deux extrémités sont marqués « ~ ». Les marqueurs de modèle viennent des hausses de tokens des sessions locales dans la même minute et indiquent seulement une activité liée, pas une facturation officielle par modèle.";
+"额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回升不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。" = "Les courbes de quota proviennent d'instantanés locaux périodiques. L'usage quotidien est la somme des baisses du quota restant ce jour-là (les recharges ne le compensent pas) ; les jours non échantillonnés aux deux extrémités sont marqués « ~ ». Les marqueurs de modèle viennent des hausses de tokens des sessions locales dans la même minute et indiquent seulement une activité liée, pas une facturation officielle par modèle.";
 "额度更新" = "Mises à jour du quota";
 "额度更新于 %@" = "Quota mis à jour à %@";
 "额度有效期" = "Validité du quota";
@@ -598,3 +595,12 @@
 "读" = "cache";
 "额度" = "Quota";
 "高峰 %@" = "Pic %@";
+"%@ 个会话" = "%@ sessions";
+"复制用量图" = "Copier l'image d'usage";
+"表盘：\n外圈刻度 = 窗口已过去的时间\n环 = 剩余额度\n竖线 = 匀速消耗时应有的位置" = "Cadran :\ngraduations = temps écoulé de la fenêtre\nanneau = quota restant\nrepère = position à rythme constant";
+"已隐藏 %@ 个不足 1 天的碎片周期" = "%@ cycles fragmentés de moins d'un jour masqués";
+"显示 %@ 个临时目录项目" = "Afficher %@ projets en dossier temporaire";
+"隐藏临时目录项目" = "Masquer les projets en dossier temporaire";
+"当天额度回升的次数（滚动窗口里旧用量过期时会回升）" = "Nombre de remontées du quota ce jour (l'ancien usage sort de la fenêtre glissante)";
+"用量趋势" = "Tendance d'usage";
+"美元与人民币各自计价，不折算" = "USD et CNY sont comptés séparément, sans conversion";

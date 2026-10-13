@@ -37,6 +37,14 @@ struct FmtTimeCheck {
         try expect(Fmt.span(minutes: 1440 + 29) == "1d0h", "一天零几分钟按小时四舍五入")
         try expect(Fmt.span(minutes: -3) == "0m", "负数不崩")
         try expect(Fmt.countdown(nil) == "—", "没有重置时间写破折号，不写问号")
+        let both = nativeMoneyParts(126.24, 0.21)
+        try expect(both.primary == "$126.24" && both.secondary == "+ ¥0.21", "双币种：主=美元，次=+ 人民币")
+        let cnyOnly = nativeMoneyParts(0, 2.28)
+        try expect(cnyOnly.primary == "¥2.28" && cnyOnly.secondary == nil, "只有人民币：主=人民币，无次段")
+        let usdOnly = nativeMoneyParts(5)
+        try expect(usdOnly.primary == "$5.00" && usdOnly.secondary == nil, "只有美元：主=美元，无次段")
+        try expect(nativeMoney(126.24, 0.21) == "$126.24 + ¥0.21", "nativeMoney 双币种输出不变")
+        try expect(nativeMoney(0.001) == "<$0.01", "nativeMoney 不到一分的写法不变")
         print("fmt time checks passed")
     }
 }

@@ -331,7 +331,7 @@ struct QuotaDialSection: View {
                 Image(systemName: "info.circle")
                     .font(.system(size: Theme.fontSize(11)))
                     .foregroundStyle(Theme.tTertiary)
-                    .iconTip(L("表盘：外圈刻度 = 窗口已过去的时间 · 环 = 剩余额度 · 竖线 = 匀速消耗时应有的位置"))
+                    .iconTip(L("表盘：\n外圈刻度 = 窗口已过去的时间\n环 = 剩余额度\n竖线 = 匀速消耗时应有的位置"))
                 Spacer(minLength: 4)
                 if let badge = staleBadge(tool) {
                     // 偏旧：借用时间戳的位置，变成橙色的「N 小时前读到」，不多占一行。

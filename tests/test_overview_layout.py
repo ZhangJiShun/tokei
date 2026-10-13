@@ -31,7 +31,7 @@ class OverviewLayoutTests(unittest.TestCase):
     def test_dial_legend_lives_in_an_info_icon_not_on_the_whole_dial(self):
         panel, dial = read("PanelView.swift"), read("QuotaDial.swift")
         self.assertNotIn('.tip(L("表盘：外圈刻度', panel, "不再整块表盘挂提示")
-        self.assertIn('.iconTip(L("表盘：外圈刻度', dial)
+        self.assertIn('.iconTip(L("表盘：\\n外圈刻度', dial)
         self.assertIn('Image(systemName: "info.circle")', dial)
 
     def test_settings_header_has_no_gear_tile_and_one_line_title(self):
@@ -39,11 +39,40 @@ class OverviewLayoutTests(unittest.TestCase):
         start = panel.index("var settingsHeader: some View {")
         header = panel[start:start + 1400]
         self.assertNotIn("gearshape.fill", header)
-        self.assertIn('Text(L("显示、同步和诊断"))', header)
-        self.assertIn(".layoutPriority(-1)", header, "窄时先截断副标题")
+        self.assertNotIn("显示、同步和诊断", header, "副标题已去掉：「大」字号下和 GitHub 按钮、版本标签挤不下")
+        self.assertIn("Updater.releaseTag", header, "版本号完整保留")
+
+    def test_small_text_bugs_found_on_a_real_run(self):
+        """真机逐页点检发现的几处小问题，各留一条守卫。"""
+        over, panel = read("OverviewComponents.swift"), read("PanelView.swift")
+        self.assertIn("filter { $0.percent > 0 }", over, "四舍五入为 0% 的图例项不显示")
+        for name in ("PanelView.swift", "UsageShareImage.swift"):
+            self.assertNotIn('label: "Cache Hit"', read(name), "中文界面里不能硬编码英文")
+        self.assertNotIn('sessions")', read("ProjectTrailView.swift"), "项目页的会话数走 L()")
+        self.assertIn('L("%@ 个会话"', read("ProjectTrailView.swift"))
+        wrapped = read("WrappedView.swift")
+        self.assertIn("peakDate(d.busiest.date)", wrapped, "峰值日和巅峰日同一种日期写法")
+        self.assertIn("readableProjects(p.projects)", wrapped, "巅峰日不展示原始会话 ID")
+        self.assertIn("if let tokens, let template = tokens_template {\n            return L(template, Fmt.human(tokens))", wrapped,
+                      "成就里的数字和回顾大数字走同一个 Fmt.human，四舍五入一致")
+        self.assertIn('(\\\\d) (亿|万)', wrapped, "没有原始数的老缓存：至少去掉数字和单位之间的空格")
+        self.assertIn('L("复制用量图")', panel, "相机按钮的提示要说清复制什么")
+        self.assertIn('settingsRow("Gemini / Antigravity", tint: Theme.gemini', panel, "Antigravity 字样保留，长标签靠自动缩小字号放下")
+        self.assertIn("表盘：\\n外圈刻度", read("QuotaDial.swift"), "ⓘ 提示分行，不在词中间断开")
 
     def test_dark_segment_thumb_is_brighter(self):
         self.assertIn("dark: .white.opacity(0.30)", read("Design.swift"))
+
+    def test_same_name_projects_show_the_parent_folder(self):
+        """同名项目才在名字后追加灰色的上级目录名；美元加人民币的次段降色，并有悬停说明。"""
+        project = read("ProjectTrailView.swift")
+        self.assertIn("parentFolderName", project)
+        self.assertIn("duplicateNames", project)
+        self.assertIn("moneyText(", read("Design.swift"))
+        self.assertIn("moneyText(", read("DashboardView.swift"))
+        self.assertIn("moneyText(", project)
+        self.assertIn('"美元与人民币各自计价，不折算"', (SRC.parent.parent / "Localization" / "en.lproj" / "Localizable.strings").read_text(),
+                      "悬停说明的词条要在 en 词表里")
 
 
 if __name__ == "__main__":

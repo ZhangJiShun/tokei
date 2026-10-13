@@ -55,7 +55,10 @@ struct LocalizationCheck {
         expect(Fmt.human(1_500) == "1500" && Fmt.human(12_345) == "1.2万", "Chinese small counts: \(Fmt.human(12_345))")
         expect(Fmt.human(99_999_999) == "1.0亿", "Chinese rounds up into 亿: \(Fmt.human(99_999_999))")
         expect(Fmt.human(430_000_000) == "4.3亿", "Chinese 亿: \(Fmt.human(430_000_000))")
+        expect(Fmt.human(2_104_300_000_000) == "2.1万亿", "Chinese 万亿 for 1000亿+: \(Fmt.human(2_104_300_000_000))")
+        expect(Fmt.human(999_900_000_000) == "9999.0亿", "just below 万亿 stays 亿: \(Fmt.human(999_900_000_000))")
         L10n.forcedLanguage = .en
+        expect(Fmt.human(2_104_300_000_000) == "2.1T", "English T for trillions: \(Fmt.human(2_104_300_000_000))")
         expect(Fmt.weekdayLabels.first == "Mon" && Fmt.weekdayLabels.count == 7,
                "English weekdays start on Monday: \(Fmt.weekdayLabels)")
         L10n.forcedLanguage = .zh

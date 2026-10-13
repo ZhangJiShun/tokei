@@ -20,6 +20,7 @@ struct ProjectTrailView: View {
     @Binding var cached: [TrailProject]?
     @State private var loading = false
     @State private var query = ""
+    @State private var showTemporary = false
     @AppStorage("pinnedProjects") private var pinnedRaw = ""
 
     private var projects: [TrailProject] { cached ?? [] }
@@ -34,10 +35,22 @@ struct ProjectTrailView: View {
         pinnedRaw = s.sorted().joined(separator: "\n")
     }
 
+    /// 临时目录里的项目（系统临时文件夹、测试或脚本跑出来的），默认不在项目页列出。
+    static func isTemporary(_ path: String) -> Bool {
+        ["/private/tmp/", "/tmp/", "/private/var/folders/", "/var/folders/"]
+            .contains { path.hasPrefix($0) }
+    }
+
+    /// 搜索时不隐藏，让用户能搜到；置顶的项目也不隐藏。
+    private func isHiddenTemporary(_ p: TrailProject, pinned: Set<String>) -> Bool {
+        !showTemporary && !pinned.contains(p.path) && Self.isTemporary(p.path)
+    }
+
     private func filtered(pinned: Set<String>) -> [TrailProject] {
         let q = query.lowercased()
-        let list = q.isEmpty ? projects : projects.filter {
-            $0.name.lowercased().contains(q) || $0.path.lowercased().contains(q)
+        let list = projects.filter { p in
+            if q.isEmpty { return !isHiddenTemporary(p, pinned: pinned) }
+            return p.name.lowercased().contains(q) || p.path.lowercased().contains(q)
         }
         return list.sorted { a, b in
             let ap = pinned.contains(a.path), bp = pinned.contains(b.path)
@@ -101,6 +114,7 @@ struct ProjectTrailView: View {
                     let today = cal.startOfDay(for: Date())
                     let grouped = Dictionary(grouping: list, by: { group(for: $0, pinned: pins, cal: cal, today: today) })
                     // 行依次浮现：次序按显示顺序数，前 6 行错开，后面的和第 6 行同时。
+                    let dupNames = duplicateNames
                     let order = Dictionary(Group.allCases.flatMap { grouped[$0] ?? [] }.enumerated().map { ($1.id, $0) },
                                            uniquingKeysWith: { first, _ in first })
                     ForEach(Group.allCases, id: \.self) { g in
@@ -108,13 +122,14 @@ struct ProjectTrailView: View {
                             sectionHeader(groupLabel(g), dormant: g == .dormant)
                                 .staggerIn(order[items[0].id] ?? 0)
                             ForEach(items) { p in
-                                projectRow(p, isPinned: pins.contains(p.path))
+                                projectRow(p, isPinned: pins.contains(p.path), dupNames: dupNames)
                                     .staggerIn(order[p.id] ?? 0)
                             }
                         }
                     }
                     footer.staggerIn(Motion.staggerLimit)
                 }
+                temporaryToggle(pinned: pins)
             }
         }
         .animation(Motion.page, value: loading)
@@ -155,16 +170,37 @@ struct ProjectTrailView: View {
         .padding(.top, 4)
     }
 
-    func projectRow(_ p: TrailProject, isPinned: Bool) -> some View {
+    /// 名字重复的项目（如两个都叫 Tokei）的名字集合；只有这些行才追加上级目录名。
+    private var duplicateNames: Set<String> {
+        var counts: [String: Int] = [:]
+        for p in projects { counts[p.name, default: 0] += 1 }
+        return Set(counts.filter { $0.value >= 2 }.keys)
+    }
+
+    /// 路径的上级目录名：/Users/jason/Documents/项目/Tokei → 项目；段数不足返回空串。
+    private func parentFolderName(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2 else { return "" }
+        return String(parts[parts.count - 2])
+    }
+
+    /// 项目名；重名时后面接灰色的「 · 上级目录名」。
+    private func nameLabel(_ p: TrailProject, duplicated: Bool) -> Text {
+        let main = Text(p.name).foregroundColor(Theme.tPrimary)
+        let parent = duplicated ? parentFolderName(p.path) : ""
+        guard !parent.isEmpty else { return main }
+        return main + Text(" · " + parent).foregroundColor(Theme.tTertiary).fontWeight(.regular)
+    }
+
+    func projectRow(_ p: TrailProject, isPinned: Bool, dupNames: Set<String>) -> some View {
         HStack(spacing: 9) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: "folder.fill")
                         .font(.system(size: Theme.fontSize(10), weight: .medium))
                         .foregroundStyle(Theme.accent.opacity(0.9))
-                    Text(p.name)
+                    nameLabel(p, duplicated: dupNames.contains(p.name))
                         .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                        .foregroundStyle(Theme.tPrimary)
                         .lineLimit(1)
                     ForEach(p.tools, id: \.self) { t in
                         Circle().fill(toolColor(t)).frame(width: 5, height: 5)
@@ -179,11 +215,12 @@ struct ProjectTrailView: View {
                     Text(Fmt.relativeDate(p.last_active))
                         .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                     Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
-                    Text("\(p.sessions) sessions")
+                    Text(L("%@ 个会话", "\(p.sessions)"))
                         .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                     Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
-                    Text(nativeMoney(p.cost, p.cost_cny))
+                    moneyText(p.cost, p.cost_cny)
                         .font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
+                        .moneyTip(p.cost, p.cost_cny)
                     if !p.top_model.isEmpty {
                         Text(L10n.data(p.top_model))
                             .font(.num(Theme.fontSize(8)))
@@ -244,6 +281,27 @@ struct ProjectTrailView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(p.path, forType: .string)
             }
+        }
+    }
+
+    /// 列表末尾的临时目录开关：收起时显示被隐藏的数量，展开后可再收起。搜索时不显示。
+    @ViewBuilder
+    func temporaryToggle(pinned: Set<String>) -> some View {
+        let n = projects.filter { Self.isTemporary($0.path) && !pinned.contains($0.path) }.count
+        if query.isEmpty, n > 0 {
+            Button {
+                withAnimation(Motion.expand) { showTemporary.toggle() }
+            } label: {
+                Text(showTemporary
+                     ? L("隐藏临时目录项目")
+                     : L("显示 %@ 个临时目录项目", "\(n)") + " ›")
+                    .font(.system(size: Theme.fontSize(10)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 

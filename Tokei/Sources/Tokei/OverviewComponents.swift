@@ -110,6 +110,10 @@ struct OverviewHero: View {
 
     /// 只在「小于 5% 的至少有两项」时合并；只有一项就保持原样，不为合并而合并。
     static func legend(_ segments: [Segment], sum: Double) -> [LegendItem] {
+        legendItems(segments, sum: sum).filter { $0.percent > 0 }   // 四舍五入后是 0% 的不列出
+    }
+
+    private static func legendItems(_ segments: [Segment], sum: Double) -> [LegendItem] {
         func percent(_ v: Double) -> Double { v / sum * 100 }
         let small = segments.filter { percent($0.value) < mergeBelowPercent }
         guard small.count >= 2 else {
