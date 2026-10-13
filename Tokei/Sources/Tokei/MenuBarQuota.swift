@@ -299,4 +299,9 @@ struct MenuBarIdlePlan: Equatable {
 struct MenuBarPresentation {
     var image: NSImage?
     var title: NSAttributedString
+    /// 内容指纹：所有决定画面的输入拼成的字符串。和上一次相同就不必重设图标和标题（重设会让状态项重新排版）。
+    /// 空串 = 不参与去重。
+    var signature: String = ""
+    /// 布局种类（在用 / 空闲几个环 / 只有标）。同一种布局内宽度只增不减，避免 100%→99% 时菜单栏图标左右抖。
+    var layout: String = ""
 }

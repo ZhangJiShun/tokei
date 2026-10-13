@@ -298,6 +298,19 @@ final class Store: ObservableObject {
     }
 }
 
+/// 菜单栏状态项相关的时间常数。集中放这里，注释里引用名字而不是写死数字。
+/// （「停手多久恢复」是用户设置，见 `DynamicMenuBarSettings.hold`；粘滞 `ToolActivityTracker.stickiness`。）
+private enum StatusTiming {
+    /// 常驻 tick 的间隔：只用来调度刷新和核对目录，不直接重画菜单栏。
+    static let tick: TimeInterval = 2
+    /// 真正去核对会话目录的最小间隔（比如刚装了 Kimi，会话目录后来才出现）。
+    static let rootCheckInterval: TimeInterval = 60
+    /// 同一个工具、同一个正在显示的状态下，两次日志事件间隔小于它就不重画。
+    static let sameToolRedrawThrottle: TimeInterval = 5
+    /// 到期定时器比理论时刻晚一点触发，避免卡在边界上再画一次旧的。
+    static let expirySlack: TimeInterval = 0.3
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
     let panelLayout = PanelLayoutContext()
@@ -312,6 +325,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hoverCard = StatusHoverCardController()
     /// 上一次写给辅助功能的文字：没变就不重设（重设会让系统白做一遍工作）。
     private var lastAccessibilityLabel = ""
+    private var lastPresentationKey = ""
+    /// 同一种布局内的最大宽度。内容变短（100%→99%）时宽度不回缩，菜单栏里别的图标就不会跟着左右抖。
+    private var statusWidthLayout = ""
+    private var statusWidthFloor: CGFloat = 0
     /// 每次右键现建，跟随当前界面语言。
     var statusMenu: NSMenu {
         let menu = NSMenu()
@@ -408,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 用 .common 模式而不是 Timer.scheduledTimer 的默认 .default：
         // 后者在你滚动或拖动面板时 runloop 进入 .eventTracking，定时器直接停摆——
         // 越是盯着面板翻看越不更新。这里每 2 秒空转一次，到点了才真去刷。
-        let tick = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+        let tick = Timer(timeInterval: StatusTiming.tick, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             // 想要的节奏，再按上次耗时退避：一次刷新至少要留出同样长的空闲，
             // 否则扫描慢的机器上刷新会连成一片。快的机器不受影响。
@@ -527,28 +544,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 空闲样式和动态显示共用这一段。
     private func applyStatusPresentation(_ presentation: MenuBarPresentation, hover: StatusHoverContent,
                                          to b: NSStatusBarButton) {
-        b.image = presentation.image
-        b.imageScaling = .scaleNone
-        b.imagePosition = presentation.image == nil
-            ? .noImage
-            : (presentation.title.length == 0 ? .imageOnly : .imageLeading)
         var hover = hover
-        if store.syncFailStreak >= 3 {
-            let warned = NSMutableAttributedString(attributedString: presentation.title)
-            warned.append(NSAttributedString(
-                string: (warned.length > 0 ? " " : "") + "⚠",
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                    .foregroundColor: NSColor.systemOrange,
-                    .baselineOffset: 1,
-                ]))
-            b.attributedTitle = warned
+        let syncWarning = store.syncFailStreak >= 3
+        if syncWarning {
             hover.footnotes.insert(L("多设备同步已连续失败 %@ 次，请打开设置查看", store.syncFailStreak), at: 0)
-        } else {
-            b.attributedTitle = presentation.title
         }
-        b.contentTintColor = nil
-        fitStatusItemWidth(b)
+        // 画面指纹没变就不重设图标和标题：重设会让状态项重新排版，每次刷新都来一遍没有意义。
+        let key = presentation.signature.isEmpty ? "" : presentation.signature + "|\(syncWarning)"
+        if key.isEmpty || key != lastPresentationKey {
+            lastPresentationKey = key
+            b.image = presentation.image
+            b.imageScaling = .scaleNone
+            b.imagePosition = presentation.image == nil
+                ? .noImage
+                : (presentation.title.length == 0 ? .imageOnly : .imageLeading)
+            if syncWarning {
+                let warned = NSMutableAttributedString(attributedString: presentation.title)
+                warned.append(NSAttributedString(
+                    string: (warned.length > 0 ? " " : "") + "⚠",
+                    attributes: [
+                        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                        .foregroundColor: NSColor.systemOrange,
+                        .baselineOffset: 1,
+                    ]))
+                b.attributedTitle = warned
+            } else {
+                b.attributedTitle = presentation.title
+            }
+            b.contentTintColor = nil
+            fitStatusItemWidth(b, layout: presentation.layout + "|\(syncWarning)")
+        }
         // 悬停提示交给卡片。卡片确认能收到悬停事件之前，保留系统提示作后备；
         // 只在内容变了的时候才设置——每次重设都会让系统提示重新计时，基本弹不出来。
         if hoverCard.hasReceivedHover {
@@ -607,9 +632,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 定时器每 2 秒来问一次；真正去核对目录的间隔是 60 秒（比如刚装了 Kimi，会话目录后来才出现）。
+    /// 定时器每 `StatusTiming.tick` 秒来问一次；真正去核对目录的间隔是 `StatusTiming.rootCheckInterval`（比如刚装了 Kimi，会话目录后来才出现）。
     func refreshToolActivityRootsIfDue() {
-        guard Date().timeIntervalSince(lastActivityRootCheck) >= 60 else { return }
+        guard Date().timeIntervalSince(lastActivityRootCheck) >= StatusTiming.rootCheckInterval else { return }
         lastActivityRootCheck = Date()
         refreshToolActivityWatcher()
     }
@@ -626,7 +651,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard settings.enabled && settings.tools.contains(event.tool) else { return }
         // 同一个工具还在持续写入、而且就是当前显示的那个：显示内容不会变，不必每个事件都重画。
-        if activityTracker.displayed == event.tool, let previous, event.at.timeIntervalSince(previous) < 5 { return }
+        if activityTracker.displayed == event.tool, let previous,
+           event.at.timeIntervalSince(previous) < StatusTiming.sameToolRedrawThrottle { return }
         updateStatusTitle()
     }
 
@@ -646,7 +672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = dynamicSettings
         guard settings.enabled else { return nil }
         let now = Date()
-        // ordered 里带粘滞：当前显示的工具 45 秒内还有活动，就不让位给别的工具。
+        // ordered 里带粘滞：当前显示的工具 `ToolActivityTracker.stickiness` 秒内还有活动，就不让位给别的工具。
         let events = activityTracker.ordered(now: now, hold: settings.hold, enabled: settings.tools)
         return MenuBarDynamic.result(
             usage: store.usage, events: events, settings: settings, now: now,
@@ -673,8 +699,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 只有一个定时器：到「显示内容会自己变」的那一刻（有工具被淘汰、或当前工具失去粘滞）重画一次。
-    /// 空闲时没有任何定时器，菜单栏不产生周期性开销；也没有任何动画。
+    /// 到期定时器：到「显示内容会自己变」的那一刻（有工具被淘汰、或当前工具失去粘滞）重画一次，
+    /// 不做任何动画。另有一个常驻的 2 秒 tick（见 applicationDidFinishLaunching）只负责调度刷新，
+    /// 不直接重画菜单栏；画面指纹没变时重画是空操作。
     private func scheduleDynamicExpiry() {
         activityExpiryTimer?.invalidate()
         activityExpiryTimer = nil
@@ -682,18 +709,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard settings.enabled,
               let next = activityTracker.nextChange(now: Date(), hold: settings.hold, enabled: settings.tools)
         else { return }
-        let timer = Timer(fire: next.addingTimeInterval(0.3), interval: 0, repeats: false) { [weak self] _ in
+        let timer = Timer(fire: next.addingTimeInterval(StatusTiming.expirySlack), interval: 0, repeats: false) { [weak self] _ in
             self?.updateStatusTitle()
         }
         RunLoop.main.add(timer, forMode: .common)
         activityExpiryTimer = timer
     }
 
-    private func fitStatusItemWidth(_ button: NSStatusBarButton) {
+    private func fitStatusItemWidth(_ button: NSStatusBarButton, layout: String) {
         button.invalidateIntrinsicContentSize()
         let compactWidth = ceil(button.intrinsicContentSize.width) + 4
-        // 呼吸动画每 0.5 秒重画一次，宽度没变就别再赋值，免得状态栏无谓地重新排版。
-        let width = max(NSStatusBar.system.thickness, compactWidth)
+        // 换了一种布局（在用 ↔ 空闲、环的个数变了）才重新量；同一种布局里宽度只增不减。
+        if layout != statusWidthLayout { statusWidthLayout = layout; statusWidthFloor = 0 }
+        statusWidthFloor = max(statusWidthFloor, compactWidth)
+        // 宽度没变就别再赋值，免得状态栏无谓地重新排版。
+        let width = max(NSStatusBar.system.thickness, statusWidthFloor)
         if abs(statusItem.length - width) > 0.5 { statusItem.length = width }
         // 菜单栏图标是唯一入口，每次定宽都确认一次可见（issue #8）。
         statusItem.isVisible = true

@@ -130,7 +130,10 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertNotIn("statusItem(withLength: NSStatusItem.variableLength)", app_source)
         self.assertGreaterEqual(app_source.count("isVisible = true"), 3, "启动、下一轮、每次定宽都确认可见")
         # squareLength 是占位常量不是宽度，定宽的下限仍用菜单栏厚度
-        self.assertIn("max(NSStatusBar.system.thickness, compactWidth)", app_source)
+        self.assertIn("max(NSStatusBar.system.thickness, statusWidthFloor)", app_source)
+        # 同一种布局内宽度只增不减，100%→99% 时菜单栏里别的图标不跟着抖；换布局才重新量
+        self.assertIn("statusWidthFloor = max(statusWidthFloor, compactWidth)", app_source)
+        self.assertIn("if layout != statusWidthLayout { statusWidthLayout = layout; statusWidthFloor = 0 }", app_source)
         self.assertIn("func applicationShouldHandleReopen", app_source)
         self.assertIn("button.window != nil", app_source, "按钮不在窗口里时不能硬挂弹窗")
 

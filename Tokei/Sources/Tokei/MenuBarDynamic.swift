@@ -132,10 +132,14 @@ enum MenuBarDynamic {
         }
         let picked = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) })
         let window = picked.map { windows[$0] }
-        let usable = window.flatMap { $0.stale ? nil : $0 }
+        // 过期读数和空闲路径一样：数字保留、变淡；窗口已经重置的不拿上一个窗口的数冒充，写「—」。
+        let resetSince = window.map {
+            SubscriptionQuotaPresentation.hasResetSinceReading(stale: $0.stale, reset: $0.reset, now: now)
+        } ?? false
+        let remaining: Double? = resetSince ? nil : window?.remaining
 
         let presentation = presentation(
-            tool: tool, remaining: usable?.remaining, stale: window?.stale == true, hasUsage: usage != nil,
+            tool: tool, remaining: remaining, stale: window?.stale == true, hasUsage: usage != nil,
             extraTools: others.count, keepAwake: keepAwake)
         return Result(presentation: presentation,
                       hover: hover(tool: tool, others: others, windows: windows, hold: settings.hold, now: now))
@@ -153,13 +157,18 @@ enum MenuBarDynamic {
         let title = NSMutableAttributedString(string: text, attributes: [
             .font: valueFont,
             .baselineOffset: 1,
-            .foregroundColor: titleColor(remaining: remaining),
+            .foregroundColor: titleColor(remaining: remaining, stale: stale),
         ])
-        return MenuBarPresentation(image: image, title: title)
+        return MenuBarPresentation(
+            image: image, title: title,
+            signature: "dyn|\(tool.rawValue)|\(text)|\(stale)|\(extraTools)|\(keepAwake)",
+            layout: "dyn")
     }
 
-    private static func titleColor(remaining: Double?) -> NSColor {
+    /// 过期读数的数字变淡（与空闲路径同一个 0.4）；没有读数用次要色；新鲜读数告急时橙 / 红。
+    private static func titleColor(remaining: Double?, stale: Bool) -> NSColor {
         guard let remaining else { return .secondaryLabelColor }
+        if stale { return NSColor.labelColor.withAlphaComponent(0.4) }
         if remaining <= 15 { return .systemRed }
         if remaining <= 30 { return .systemOrange }
         return .labelColor
@@ -170,6 +179,11 @@ enum MenuBarDynamic {
                       hold: TimeInterval, now: Date) -> StatusHoverContent {
         var lines: [String] = []
         for w in windows {
+            // 窗口已经重置：旧百分比属于上一个窗口，不能再写成「剩余」。
+            if SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now) {
+                lines.append(L("%@ 已重置，等下一次读数", w.title))
+                continue
+            }
             var line = L("%@ 剩余 %@%%", w.title, String(Int(w.remaining.rounded())))
             if w.stale {
                 line += " · " + L("读数已过期")
@@ -211,7 +225,8 @@ enum MenuBarDynamic {
             track.stroke()
 
             // 剩余额度：从 12 点钟方向顺时针
-            let fraction = min(1, max(0, (remaining ?? 100) / 100))
+            // 没有读数（已重置、还没读到）时不画弧：整圈淡环像「回满」，正是不允许的谎报。
+            let fraction = min(1, max(0, (remaining ?? 0) / 100))
             if fraction > 0.004 {
                 let arc = NSBezierPath()
                 arc.appendArc(withCenter: center, radius: radius, startAngle: 90,

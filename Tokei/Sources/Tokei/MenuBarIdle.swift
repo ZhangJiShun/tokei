@@ -19,7 +19,8 @@ enum MenuBarIdle {
                     .font: valueFont, .baselineOffset: 1, .foregroundColor: NSColor.labelColor.withAlphaComponent(0.7),
                 ]))
             }
-            return MenuBarPresentation(image: image, title: title)
+            return MenuBarPresentation(image: image, title: title,
+                                       signature: "mark|" + String(describing: plan), layout: "mark")
         case .rings(let rings):
             let title = NSMutableAttributedString()
             for (index, ring) in rings.enumerated() {
@@ -40,7 +41,8 @@ enum MenuBarIdle {
                     .foregroundColor: textColor(remaining: ring.remaining, stale: ring.stale),
                 ]))
             }
-            return MenuBarPresentation(image: nil, title: title)
+            return MenuBarPresentation(image: nil, title: title,
+                                       signature: "idle|" + String(describing: plan), layout: "idle\(rings.count)")
         }
     }
 
