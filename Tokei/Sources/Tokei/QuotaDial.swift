@@ -15,6 +15,8 @@ struct QuotaDialWindow: Identifiable, Equatable {
     /// 窗口总长（分钟）。周期长度未知的窗口（如 Kimi 订阅）为 nil：画不出刻度与配速。
     var windowMinutes: Double?
     var stale: Bool = false
+    /// 进度条按时间走而不是按用量走（如 Zed 订阅周期）：不算配速。
+    var timeBased: Bool = false
     /// 窗口自带的颜色（如 Fable 周沿用卡片上的橙色）；nil 用工具色。
     var tint: Color?
 
@@ -23,9 +25,21 @@ struct QuotaDialWindow: Identifiable, Equatable {
         return (Double(reset) - now.timeIntervalSince1970) / 60
     }
 
+    /// 重置时刻已过：这个窗口的旧读数作废（采集器也会把它标成过期），要等下次读数。
+    func resetPassed(now: Date = Date()) -> Bool {
+        guard let m = minutesToReset(now: now) else { return false }
+        return m <= 0
+    }
+
+    /// 总览里这个窗口的那一行；规则见 `QuotaPace.line`。
+    func paceLine(now: Date = Date()) -> QuotaPace.Line? {
+        QuotaPace.line(remainingPct: remaining, minutesToReset: minutesToReset(now: now),
+                       windowMinutes: windowMinutes, stale: stale, timeBased: timeBased)
+    }
+
     /// 配速：只有读数新鲜、窗口总长已知、还没过重置时刻时才有。
     func pace(now: Date = Date()) -> QuotaPace? {
-        guard !stale, let total = windowMinutes, let rem = minutesToReset(now: now) else { return nil }
+        guard !stale, !timeBased, let total = windowMinutes, let rem = minutesToReset(now: now) else { return nil }
         return QuotaPace.evaluate(remainingPct: remaining, minutesToReset: rem, windowMinutes: total)
     }
 }
@@ -115,7 +129,8 @@ enum QuotaDialBuilder {
             guard x.usage_known, let used = x.used_pct else { return nil }
             return QuotaDialWindow(id: x.id, title: L10n.data(x.title),
                                    remaining: max(0, min(100, 100 - used)), reset: x.reset,
-                                   windowMinutes: x.window_minutes.map(Double.init), stale: q.stale)
+                                   windowMinutes: x.window_minutes.map(Double.init), stale: q.stale,
+                                   timeBased: x.id == "zed-cycle")
         }
         return w.isEmpty ? nil : (w, q.plan, q.updated)
     }
@@ -214,13 +229,14 @@ struct QuotaDialView: View {
                     .stroke(Theme.trackFill, lineWidth: sw * k)
                     .frame(width: 2 * r * k, height: 2 * r * k)
                 Circle()
-                    .trim(from: 0, to: max(0.0001, min(1, w.remaining / 100)))
+                    .trim(from: 0, to: max(0.0001, min(1, w.resetPassed(now: now) ? 0 : w.remaining / 100)))
                     .stroke(dialColor(w, tool: tool.tint),
                             style: StrokeStyle(lineWidth: sw * k, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .frame(width: 2 * r * k, height: 2 * r * k)
                     // 窗口自带色、告急色保持满色；同色的几环才用透明度分层。
-                    .opacity(w.tint == nil && dialTone(w.remaining) == .ok ? tiers[i] : 1)
+                    .opacity(w.resetPassed(now: now) ? 0
+                             : w.tint == nil && dialTone(w.remaining) == .ok ? tiers[i] : 1)
                 if let pace = w.pace(now: now) {
                     PaceMarkShape(fraction: pace.expectedRemaining, radius: r, stroke: sw)
                         .stroke(Theme.tPrimary, style: StrokeStyle(lineWidth: 2.2 * k, lineCap: .round))
@@ -236,6 +252,7 @@ struct QuotaDialView: View {
     private func centre(_ w: QuotaDialWindow?, k: CGFloat, now: Date) -> some View {
         if let w {
             let rem = w.minutesToReset(now: now)
+            let reset = w.resetPassed(now: now)
             let days = (rem ?? 0) >= 1440
             let big: String = {
                 guard let rem else { return "\(Int(w.remaining.rounded()))%" }
@@ -249,24 +266,35 @@ struct QuotaDialView: View {
             }()
             let bigSize = Theme.fontSize(days ? 34 : 46) * k
             let smallSize = Theme.fontSize(11) * k
+            // 偏旧的读数整体压暗；倒计时用的是绝对重置时刻，数字保留。
             VStack(spacing: 2 * k) {
                 Text(big)
                     .font(.system(size: bigSize, weight: .light).monospacedDigit())
                     .tracking(-0.02 * bigSize)
-                    .foregroundStyle(Theme.tPrimary)
+                    .foregroundStyle(w.stale ? Theme.tTertiary : Theme.tPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .numberTransition(big)
-                if rem != nil {
-                    Text(L("后重置"))
+                if reset {
+                    // 窗口已重置：旧百分比作废，不再显示。
+                    Text(L("%@ 已重置", w.title))
                         .font(.system(size: smallSize))
                         .foregroundStyle(Theme.tSecondary)
+                    Text(L("等下次读数"))
+                        .font(.system(size: smallSize * 0.95))
+                        .foregroundStyle(Theme.tTertiary)
+                } else {
+                    if rem != nil {
+                        Text(L("后重置"))
+                            .font(.system(size: smallSize))
+                            .foregroundStyle(w.stale ? Theme.tTertiary : Theme.tSecondary)
+                    }
+                    Text(L("%@ 剩余 %@%%", w.title, "\(Int(w.remaining.rounded()))"))
+                        .font(.num(smallSize * 0.95))
+                        .foregroundStyle(Theme.tTertiary)
+                        .lineLimit(1)
+                        .numberTransition(w.remaining.rounded())
                 }
-                Text(L("%@ 剩余 %@%%", w.title, "\(Int(w.remaining.rounded()))"))
-                    .font(.num(smallSize * 0.95))
-                    .foregroundStyle(Theme.tTertiary)
-                    .lineLimit(1)
-                    .numberTransition(w.remaining.rounded())
             }
             .frame(width: 130 * k)
         }
@@ -300,8 +328,23 @@ struct QuotaDialSection: View {
                     .foregroundStyle(Theme.tPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                if let updated = tool.updated {
-                    Text(L("更新 %@", Fmt.reset(updated)) + (tool.plan.map { " · \($0)" } ?? ""))
+                if let badge = staleBadge(tool) {
+                    // 偏旧：借用时间戳的位置，变成橙色的「N 小时前读到」，不多占一行。
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                            .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
+                        Text(badge)
+                            .font(.num(Theme.fontSize(10.5)))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.warnOrange)
+                    .help(L("读数之后用掉的部分没算进来，实际剩余只会更少。下次用到这个工具时会自动刷新。"))
+                } else if let updated = tool.updated {
+                    // 窗口已重置时不是「更新」而是「读于」：这是最后一次读到的时间。
+                    let stamp = tool.windows.contains(where: { $0.stale })
+                        ? L("读于 %@", Fmt.reset(updated))
+                        : L("更新 %@", Fmt.reset(updated))
+                    Text(stamp + (tool.plan.map { " · \($0)" } ?? ""))
                         .font(.num(Theme.fontSize(10.5)))
                         .foregroundStyle(Theme.tSecondary)
                         .lineLimit(1)
@@ -316,6 +359,21 @@ struct QuotaDialSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// 偏旧提示：有读数过期但重置时刻还没到（读数只会偏高）。窗口都已重置时不显示，表盘中央已经说了。
+    private func staleBadge(_ tool: QuotaDialTool, now: Date = Date()) -> String? {
+        guard tool.windows.contains(where: { $0.stale && !$0.resetPassed(now: now) }) else { return nil }
+        guard let updated = tool.updated else { return L("读数偏旧") }
+        return Self.ageText(seconds: now.timeIntervalSince1970 - Double(updated))
+    }
+
+    static func ageText(seconds: Double) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded(.down)))
+        if minutes < 60 { return L("%@ 分钟前读到", "\(minutes)") }
+        let hours = minutes / 60
+        if hours < 48 { return L("%@ 小时前读到", "\(hours)") }
+        return L("%@ 天前读到", "\(hours / 24)")
+    }
+
     private func legend(_ tool: QuotaDialTool) -> some View {
         FlowRow(spacing: 6) {
             ForEach(Array(tool.windows.prefix(3).enumerated()), id: \.offset) { _, w in
@@ -323,7 +381,8 @@ struct QuotaDialSection: View {
                 HStack(spacing: 6) {
                     Circle().fill(dialColor(w, tool: tool.tint)).frame(width: 8, height: 8)
                     Text(w.title)
-                    Text("\(Int(w.remaining.rounded()))%").fontWeight(.semibold)
+                    let spent = w.resetPassed()
+                    Text(spent ? "—" : "\(Int(w.remaining.rounded()))%").fontWeight(.semibold)
                         .numberTransition(Int(w.remaining.rounded()))
                 }
                 .font(.num(Theme.fontSize(11.5)))
@@ -335,32 +394,21 @@ struct QuotaDialSection: View {
         }
     }
 
+    /// 每个窗口一行：左边窗口名，右边「剩余 xx% · 结论」。不依赖具体工具，规则见 `QuotaPace.line`。
     @ViewBuilder
     private func paceLines(_ tool: QuotaDialTool) -> some View {
-        let rows = tool.windows.prefix(3).map { ($0, $0.pace()) }
-        if rows.contains(where: { $0.1 != nil || $0.0.stale }) {
+        let now = Date()
+        let rows = tool.windows.prefix(3).compactMap { w in w.paceLine(now: now).map { (w, $0) } }
+        if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    let (w, pace) = row
-                    if let pace {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(w.title)
-                                .font(.system(size: Theme.fontSize(11)))
-                                .foregroundStyle(Theme.tSecondary)
-                            Spacer(minLength: 6)
-                            paceText(pace)
-                                .multilineTextAlignment(.trailing)
-                        }
-                    } else if w.stale {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(w.title)
-                                .font(.system(size: Theme.fontSize(11)))
-                                .foregroundStyle(Theme.tSecondary)
-                            Spacer(minLength: 6)
-                            Text(L("额度数据已过期"))
-                                .font(.system(size: Theme.fontSize(11)))
-                                .foregroundStyle(Theme.warnOrange)
-                        }
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(row.0.title)
+                            .font(.system(size: Theme.fontSize(11)))
+                            .foregroundStyle(Theme.tSecondary)
+                        Spacer(minLength: 6)
+                        paceText(row.1)
+                            .multilineTextAlignment(.trailing)
                     }
                 }
             }
@@ -368,17 +416,37 @@ struct QuotaDialSection: View {
         }
     }
 
-    /// 「有余量 +27% · 撑到重置」「偏快 -3% · 按此速度 4d17h 后用尽」
-    private func paceText(_ p: QuotaPace) -> some View {
-        let sign = p.deltaPoints >= 0
-            ? L("有余量 +%@", "\(p.deltaPoints)%")
-            : L("偏快 %@", "\(p.deltaPoints)%")
-        let tail = p.lastsUntilReset
-            ? L("撑到重置")
-            : L("按此速度 %@ 后用尽", QuotaPace.duration(minutes: p.minutesUntilDepleted ?? 0))
+    private func paceText(_ line: QuotaPace.Line) -> some View {
+        let head: String, tail: String
+        var headColor = Theme.tPrimary, tailColor = Theme.tSecondary
+        switch line {
+        case let .exhausted(minutes):
+            head = L("已用尽")
+            tail = minutes.map { L("%@ 后重置", QuotaPace.duration(minutes: $0)) } ?? ""
+            headColor = Theme.warnRed; tailColor = Theme.warnRed
+        case let .runsOut(remaining, minutes, tone):
+            head = L("剩余 %@", "\(remaining)%")
+            tail = L("预计 %@ 后用尽", QuotaPace.duration(minutes: minutes))
+            headColor = toneColor(tone); tailColor = toneColor(tone)
+        case let .plenty(remaining):
+            head = L("剩余 %@", "\(remaining)%")
+            tail = L("额度充足")
+        case let .lasts(remaining, tone):
+            head = L("剩余 %@", "\(remaining)%")
+            tail = L("预计可撑到重置")
+            headColor = toneColor(tone)
+        case let .notStarted(remaining):
+            head = L("剩余 %@", "\(remaining)%")
+            tail = L("窗口未开始计时")
+            headColor = Theme.tTertiary; tailColor = Theme.tTertiary
+        case let .resetIn(remaining, minutes, tone):
+            head = L("剩余 %@", "\(remaining)%")
+            tail = L("%@ 后重置", QuotaPace.duration(minutes: minutes))
+            if tone != .ok { headColor = toneColor(tone) }
+        }
         // Text 拼接上的颜色在 macOS 13 只能用 foregroundColor。
-        return (Text(sign).fontWeight(.semibold).foregroundColor(toneColor(p.tone))
-                + Text(" · " + tail).foregroundColor(p.lastsUntilReset ? Theme.tSecondary : toneColor(p.tone)))
+        return (Text(head).fontWeight(.semibold).foregroundColor(headColor)
+                + Text(tail.isEmpty ? "" : " · " + tail).foregroundColor(tailColor))
             .font(.system(size: Theme.fontSize(11.5)))
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)

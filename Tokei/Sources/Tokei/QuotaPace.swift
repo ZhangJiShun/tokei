@@ -46,6 +46,46 @@ struct QuotaPace: Equatable {
                          lastsUntilReset: lasts, minutesUntilDepleted: lasts ? nil : depletes, tone: tone)
     }
 
+    // MARK: - 总览「配速一行」
+
+    /// 一个窗口在总览里那一行的结论。与具体工具无关，只看窗口的几个字段。
+    enum Line: Equatable {
+        /// 剩余 0%；有重置时间就带倒计时。
+        case exhausted(minutesToReset: Double?)
+        /// 按已用速度撑不到重置：预计多久后用尽。
+        case runsOut(remaining: Int, minutes: Double, tone: Tone)
+        /// 撑得到重置，且剩余 >30%。
+        case plenty(remaining: Int)
+        /// 撑得到重置，但剩余 ≤30%。
+        case lasts(remaining: Int, tone: Tone)
+        /// 窗口总长已知、却没有重置时间：窗口还没开始计时。
+        case notStarted(remaining: Int)
+        /// 总长未知（算不出配速）但有重置时间：只报倒计时。
+        case resetIn(remaining: Int, minutes: Double, tone: Tone)
+    }
+
+    /// 返回 nil = 这一行不显示：读数偏旧、重置时刻已过（标题栏和表盘中央已经说明）、
+    /// 进度按时间走而不是按用量走（如 Zed 订阅周期）、或者总长和重置时间都不知道。
+    static func line(remainingPct: Double, minutesToReset: Double?, windowMinutes: Double?,
+                     stale: Bool, timeBased: Bool) -> Line? {
+        guard !stale, !timeBased, remainingPct.isFinite else { return nil }
+        if let m = minutesToReset, !(m > 0) { return nil }
+        let pct = max(0, min(100, remainingPct))
+        let shown = Int(pct.rounded())
+        if shown <= 0 { return .exhausted(minutesToReset: minutesToReset) }
+        let tone: Tone = pct <= 15 ? .crit : pct <= 30 ? .warn : .ok
+        if let total = windowMinutes, total > 0 {
+            guard let m = minutesToReset else { return .notStarted(remaining: shown) }
+            guard let pace = evaluate(remainingPct: pct, minutesToReset: m, windowMinutes: total) else { return nil }
+            if !pace.lastsUntilReset {
+                return .runsOut(remaining: shown, minutes: pace.minutesUntilDepleted ?? 0, tone: pace.tone)
+            }
+            return pct > 30 ? .plenty(remaining: shown) : .lasts(remaining: shown, tone: tone)
+        }
+        guard let m = minutesToReset else { return nil }
+        return .resetIn(remaining: shown, minutes: m, tone: tone)
+    }
+
     /// 时长的紧凑写法：`5d18h` / `2h05m` / `32m`，与菜单栏、额度行的倒计时同一风格。
     static func duration(minutes: Double) -> String {
         let m = max(0, Int(minutes.rounded()))

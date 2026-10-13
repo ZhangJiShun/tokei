@@ -18,6 +18,7 @@ struct ClaudeCLIQuotaBridgeCheck {
         try testRateLimitHonorsRetryAfter(root: root)
         try testExpiredCredentialIsRejected(root: root)
         try testAccountSwitchNeverReusesPreviousSnapshot(root: root)
+        try testStatusLine(root: root)
         try testRequestHeaders()
         print("claude cli quota bridge checks passed")
     }
@@ -218,6 +219,52 @@ struct ClaudeCLIQuotaBridgeCheck {
         )
         try expect(result == nil, "expired credentials should not produce quota")
         try expect(requests == 0, "expired credentials should not reach the network")
+    }
+
+    private static func testStatusLine(root: URL) throws {
+        let cache = root.appendingPathComponent("status.json")
+        let now = 1_800_400_000
+        try expect(ClaudeCLIQuotaBridge.status(nowEpoch: now, cacheURL: cache) == .notChecked,
+                   "no cache file means not checked yet")
+
+        // 令牌过期：记下过期时刻，不联网，也不留下令牌。
+        let expiredAt = now - 3600
+        _ = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now, cacheURL: cache,
+            credentialLoader: { .init(accessToken: "expired-status-token",
+                                      expiresAtMilliseconds: Int64(expiredAt) * 1000) },
+            requester: { _ in fatalError("expired credential must not request") })
+        try expect(ClaudeCLIQuotaBridge.status(nowEpoch: now, cacheURL: cache) == .tokenExpired(at: expiredAt),
+                   "expired token should be reported with its expiry")
+        let saved = try String(contentsOf: cache, encoding: .utf8)
+        try expect(!saved.contains("expired-status-token"), "status file must never contain the token")
+
+        // 钥匙串里没有登录信息。
+        _ = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now + 10, cacheURL: cache,
+            credentialLoader: { nil }, requester: { _ in fatalError("no credential request") })
+        try expect(ClaudeCLIQuotaBridge.status(nowEpoch: now + 10, cacheURL: cache) == .missingCredential,
+                   "missing credential should be reported")
+
+        // 令牌恢复并查询成功：标志清掉，显示上次成功时间；旧读数保留。
+        let valid = validCredential(now: now + 20)
+        _ = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now + 20, cacheURL: cache,
+            credentialLoader: { valid }, requester: { _ in .success(payload(now: now + 20, q5: 10, q7: 20, qf: nil)) })
+        try expect(ClaudeCLIQuotaBridge.status(nowEpoch: now + 20, cacheURL: cache) == .ok(lastSuccess: now + 20),
+                   "recovered token should show last success")
+
+        // 命中缓存也要清掉旧的「已过期」标志。
+        _ = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now + 30, cacheURL: cache,
+            credentialLoader: { nil }, requester: { _ in fatalError("no credential request") })
+        _ = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now + 40, cacheURL: cache,
+            credentialLoader: { valid }, requester: { _ in fatalError("warm cache must not request") })
+        try expect(ClaudeCLIQuotaBridge.status(nowEpoch: now + 40, cacheURL: cache) == .ok(lastSuccess: now + 20),
+                   "warm-cache hit must clear the missing-credential flag")
+
+        // 查询失败。
+        let failCache = root.appendingPathComponent("status-fail.json")
+        _ = ClaudeCLIQuotaBridge.fetchQuota(nowEpoch: now, cacheURL: failCache,
+            credentialLoader: { valid }, requester: { _ in .failure })
+        try expect(ClaudeCLIQuotaBridge.status(nowEpoch: now + 5, cacheURL: failCache) == .failed,
+                   "recent failure should be reported")
     }
 
     private static func testRequestHeaders() throws {

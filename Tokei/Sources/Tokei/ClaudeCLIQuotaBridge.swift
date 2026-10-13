@@ -35,13 +35,26 @@ enum ClaudeCLIQuotaBridge {
         var updated: Int
     }
 
-    private struct State: Codable {
+    private struct State: Codable, Equatable {
         var version = 1
         var identity: String?
         var fetchedAt = 0
         var failedAt = 0
         var blockedUntil: Int?
         var snapshot: Snapshot?
+        /// 设置页的状态行用：登录令牌的过期时刻（秒）、钥匙串里有没有登录信息。只记时间和标志，不记令牌。
+        /// 都是可选字段，旧版缓存文件照常能读。
+        var tokenExpiredAt: Int?
+        var credentialMissing: Bool?
+    }
+
+    /// 设置页「Claude Code CLI 额度查询」下面那一行状态。
+    enum Status: Equatable {
+        case notChecked
+        case ok(lastSuccess: Int)
+        case tokenExpired(at: Int)
+        case missingCredential
+        case failed
     }
 
     private static let lock = NSLock()
@@ -79,11 +92,24 @@ enum ClaudeCLIQuotaBridge {
         requester: (String) -> RequestResult
     ) -> [String: Any]? {
         var state = loadState(from: cacheURL)
-        guard let credential = credentialLoader(),
-              credentialIsUsable(credential, nowEpoch: nowEpoch) else { return nil }
+        guard let credential = credentialLoader() else {
+            recordCredential(&state, missing: true, expiredAt: nil, to: cacheURL)
+            return nil
+        }
+        guard credentialIsUsable(credential, nowEpoch: nowEpoch) else {
+            let expiry = credential.expiresAtMilliseconds.map { Int($0 / 1000) } ?? nowEpoch
+            recordCredential(&state, missing: false, expiredAt: expiry, to: cacheURL)
+            return nil
+        }
         let identity = SHA256.hash(data: Data(credential.accessToken.utf8))
             .map { String(format: "%02x", $0) }.joined()
         if state.identity != identity { state = State(identity: identity) }
+        if state.tokenExpiredAt != nil || state.credentialMissing != nil {
+            // 令牌恢复了：马上清掉「已过期」标志，不等下一次查询（命中缓存时不会走到后面的写盘）。
+            state.tokenExpiredAt = nil
+            state.credentialMissing = nil
+            saveState(state, to: cacheURL)
+        }
         let fetchedAge = nowEpoch - state.fetchedAt
         if let snapshot = state.snapshot,
            -300...refreshInterval ~= fetchedAge,
@@ -130,6 +156,31 @@ enum ClaudeCLIQuotaBridge {
         state.snapshot = snapshot
         saveState(state, to: cacheURL)
         return dictionary(from: snapshot, nowEpoch: nowEpoch, identity: state.identity)
+    }
+
+    /// 当前状态（给设置页）：只读缓存文件，不碰钥匙串、不联网。
+    static func currentStatus(now: Date = Date()) -> Status {
+        status(nowEpoch: Int(now.timeIntervalSince1970), cacheURL: cacheURL)
+    }
+
+    static func status(nowEpoch: Int, cacheURL: URL) -> Status {
+        let state = loadState(from: cacheURL)
+        if state.credentialMissing == true { return .missingCredential }
+        if let expired = state.tokenExpiredAt { return .tokenExpired(at: expired) }
+        if let blocked = state.blockedUntil, blocked > nowEpoch { return .failed }
+        if state.failedAt > 0, -300...refreshInterval ~= nowEpoch - state.failedAt { return .failed }
+        if state.fetchedAt > 0 { return .ok(lastSuccess: state.fetchedAt) }
+        return .notChecked
+    }
+
+    /// 登录信息不可用时只更新状态标志（保留旧读数），有变化才写盘。
+    private static func recordCredential(
+        _ state: inout State, missing: Bool, expiredAt: Int?, to url: URL
+    ) {
+        let before = state
+        state.credentialMissing = missing ? true : nil
+        state.tokenExpiredAt = expiredAt
+        if state != before { saveState(state, to: url) }
     }
 
     private static func loadCredential() -> Credential? {

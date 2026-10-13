@@ -3482,6 +3482,59 @@ struct PanelView: View {
         return host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 
+    /// 开关下面的一行实时状态：让人看得出这个查询到底有没有在工作，而不是只有开/关。
+    @ViewBuilder
+    var claudeCLIStatusLine: some View {
+        let now = Date()
+        let status = ClaudeCLIQuotaBridge.currentStatus(now: now)
+        let nowEpoch = Int(now.timeIntervalSince1970)
+        let claude = store.usage?.claude
+        let desktopFresh = claude.map {
+            $0.q5 != nil && $0.q5_stale != true && $0.q7 != nil && $0.q7_stale != true
+        } ?? false
+        let line: (color: Color, main: String, sub: String?) = {
+            if case let .ok(last) = status, nowEpoch - last <= 10 * 60 {
+                return (Theme.okGreen, L("上次成功 %@", Fmt.reset(last)), L("下一次查询约 5 分钟后。"))
+            }
+            if desktopFresh {
+                return (Theme.tTertiary, L("Claude 桌面端缓存可用，暂不需要 CLI 查询"), nil)
+            }
+            switch status {
+            case .notChecked:
+                return (Theme.tTertiary, L("尚未查询过"), L("桌面端缓存过期时才会查询。"))
+            case let .ok(last):
+                return (Theme.tTertiary, L("上次成功 %@", Fmt.reset(last)), L("桌面端缓存过期时才会再查询。"))
+            case let .tokenExpired(at):
+                return (Theme.warnOrange, L("登录令牌已于 %@ 过期", Fmt.reset(at)),
+                        L("用一次 Claude Code 后会自动续上，Tokei 随后恢复查询。"))
+            case .missingCredential:
+                return (Theme.warnOrange, L("没有找到 Claude Code 的登录信息"),
+                        L("请先在终端运行 claude 登录一次。"))
+            case .failed:
+                return (Theme.warnRed, L("上次查询失败（网络不通或被限流）"),
+                        L("约 5 分钟后自动重试；期间显示最后一次读数。"))
+            }
+        }()
+        HStack(alignment: .top, spacing: 6) {
+            Circle().fill(line.color).frame(width: 7, height: 7).padding(.top, 4)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(line.main)
+                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                if let sub = line.sub {
+                    Text(sub)
+                        .font(.system(size: Theme.fontSize(10)))
+                        .foregroundStyle(Theme.tSecondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.controlFill))
+        .padding(.bottom, 4)
+    }
+
     var settingsPrivacySection: some View {
         settingsSection("lock.shield", L("隐私与额度")) {
             settingsToggleRow(L("应用活跃统计"), isOn: $activityStatisticsEnabled)
@@ -3493,6 +3546,7 @@ struct PanelView: View {
             thinDivider
 
             settingsToggleRow(L("Claude Code CLI 额度查询"), isOn: $claudeCLIQuotaEnabled)
+            if claudeCLIQuotaEnabled { claudeCLIStatusLine }
             Text(L("默认关闭。开启后仅在 Claude Desktop 缓存不可用时，使用 Claude Code CLI 已有登录态向 Anthropic 查询 5h、周及模型额度，并缓存 5 分钟。登录 Token 只在内存中使用，不写入 Tokei 文件。"))
                 .font(.system(size: Theme.fontSize(8.5)))
                 .foregroundStyle(Theme.tTertiary)
