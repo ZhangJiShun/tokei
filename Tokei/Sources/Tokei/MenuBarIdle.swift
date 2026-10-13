@@ -16,7 +16,7 @@ enum MenuBarIdle {
             let title = NSMutableAttributedString()
             if let text {
                 title.append(NSAttributedString(string: text, attributes: [
-                    .font: valueFont, .baselineOffset: 1, .foregroundColor: NSColor.labelColor.withAlphaComponent(0.7),
+                    .font: valueFont, .foregroundColor: NSColor.labelColor.withAlphaComponent(0.7),
                 ]))
             }
             return MenuBarPresentation(image: image, title: title,
