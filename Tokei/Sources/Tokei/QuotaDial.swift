@@ -327,6 +327,11 @@ struct QuotaDialSection: View {
                     .font(.system(size: Theme.fontSize(17), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
                     .lineLimit(1)
+                // 表盘图例放在这里：悬停才出，不再整块表盘都挂着提示。
+                Image(systemName: "info.circle")
+                    .font(.system(size: Theme.fontSize(11)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .iconTip(L("表盘：外圈刻度 = 窗口已过去的时间 · 环 = 剩余额度 · 竖线 = 匀速消耗时应有的位置"))
                 Spacer(minLength: 4)
                 if let badge = staleBadge(tool) {
                     // 偏旧：借用时间戳的位置，变成橙色的「N 小时前读到」，不多占一行。
@@ -338,7 +343,7 @@ struct QuotaDialSection: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(Theme.warnOrange)
-                    .help(L("读数之后用掉的部分没算进来，实际剩余只会更少。下次用到这个工具时会自动刷新。"))
+                    .tip(L("读数之后用掉的部分没算进来，实际剩余只会更少。下次用到这个工具时会自动刷新。"))
                 } else if let updated = tool.updated {
                     // 窗口已重置时不是「更新」而是「读于」：这是最后一次读到的时间。
                     let stamp = tool.windows.contains(where: { $0.stale })
@@ -352,9 +357,11 @@ struct QuotaDialSection: View {
                     Text(plan).font(.num(Theme.fontSize(10.5))).foregroundStyle(Theme.tSecondary)
                 }
             }
-            legend(tool)
-            paceLines(tool)
+            windowRows(tool)
+            // 工具切换条：上下各留 14pt，和别的区块一致。
             complications
+                .padding(.top, 5)
+                .padding(.bottom, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -374,45 +381,42 @@ struct QuotaDialSection: View {
         return L("%@ 天前读到", "\(hours / 24)")
     }
 
-    private func legend(_ tool: QuotaDialTool) -> some View {
-        FlowRow(spacing: 6) {
+    /// 每个窗口一行：圆点（窗口色，告急变橙 / 红，偏旧变淡）+ 窗口名，右边「剩余 xx% · 结论」。
+    /// 不依赖具体工具，规则见 `QuotaPace.line`；没有结论的窗口（读数偏旧、已重置、总长和重置时间都不知道）
+    /// 也要留一行，不然它的数字就看不到了。
+    private func windowRows(_ tool: QuotaDialTool) -> some View {
+        let now = Date()
+        return VStack(alignment: .leading, spacing: 5) {
             ForEach(Array(tool.windows.prefix(3).enumerated()), id: \.offset) { _, w in
-                let tone = dialTone(w.remaining)
-                HStack(spacing: 6) {
+                HStack(alignment: .center, spacing: 8) {
                     Circle().fill(dialColor(w, tool: tool.tint)).frame(width: 8, height: 8)
                     Text(w.title)
-                    let spent = w.resetPassed()
-                    Text(spent ? "—" : "\(Int(w.remaining.rounded()))%").fontWeight(.semibold)
-                        .numberTransition(Int(w.remaining.rounded()))
+                        .font(.system(size: Theme.fontSize(11)))
+                        .foregroundStyle(Theme.tSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    windowStatus(w, now: now)
+                        .multilineTextAlignment(.trailing)
                 }
-                .font(.num(Theme.fontSize(11.5)))
-                .foregroundStyle(w.stale ? Theme.tTertiary : tone == .ok ? Theme.tPrimary : toneColor(tone))
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(Capsule().fill(Theme.controlFill))
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 每个窗口一行：左边窗口名，右边「剩余 xx% · 结论」。不依赖具体工具，规则见 `QuotaPace.line`。
     @ViewBuilder
-    private func paceLines(_ tool: QuotaDialTool) -> some View {
-        let now = Date()
-        let rows = tool.windows.prefix(3).compactMap { w in w.paceLine(now: now).map { (w, $0) } }
-        if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(row.0.title)
-                            .font(.system(size: Theme.fontSize(11)))
-                            .foregroundStyle(Theme.tSecondary)
-                        Spacer(minLength: 6)
-                        paceText(row.1)
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func windowStatus(_ w: QuotaDialWindow, now: Date) -> some View {
+        if let line = w.paceLine(now: now) {
+            paceText(line)
+        } else if SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now)
+                    || w.resetPassed(now: now) {
+            Text(L("已重置"))
+                .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
+                .foregroundStyle(Theme.tTertiary)
+        } else {
+            let tone = dialTone(w.remaining)
+            Text(L("剩余 %@", "\(Int(w.remaining.rounded()))%"))
+                .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
+                .foregroundStyle(w.stale ? Theme.tTertiary : tone == .ok ? Theme.tPrimary : toneColor(tone))
         }
     }
 

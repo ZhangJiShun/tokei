@@ -29,6 +29,10 @@ struct Tip: NSViewRepresentable {
 
 extension View {
     func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen { Tip(text: text) } } }
+    /// 有内容才挂提示（nil 时什么都不加）。
+    @ViewBuilder func optionalTip(_ text: String?) -> some View {
+        if let text { tip(text) } else { self }
+    }
     /// 只有图标的按钮：提示文字同时是 VoiceOver 读出的名字。
     func iconTip(_ text: String) -> some View { tip(text).accessibilityLabel(text) }
 }
@@ -161,7 +165,7 @@ enum Theme {
     static let controlFill = Color(light: fillGray.opacity(0.14), dark: fillGray.opacity(0.26))
     static let controlFillStrong = Color(light: fillGray.opacity(0.22), dark: fillGray.opacity(0.36))
     static let trackFill = Color(light: fillGray.opacity(0.16), dark: fillGray.opacity(0.30))
-    static let segmentThumb = Color(light: .white, dark: .white.opacity(0.18))
+    static let segmentThumb = Color(light: .white, dark: .white.opacity(0.30))
     static let separator = Color(light: labelGray.opacity(0.16), dark: .white.opacity(0.11))
 
     /// 卡片：玻璃上一层很淡的中性半透明。不再模糊，避免嵌套模糊。

@@ -684,7 +684,6 @@ struct PanelView: View {
                 QuotaDialSection(tools: tools,
                                  selectedID: Binding(get: { tools.contains { $0.id == dialToolID } ? dialToolID : (tools.first?.id ?? "") },
                                                      set: { dialToolID = $0 }))
-                    .tip(L("表盘：外圈刻度 = 窗口已过去的时间 · 环 = 剩余额度 · 竖线 = 匀速消耗时应有的位置"))
                     .staggerIn(0)
             }
             OverviewSectionTitle(title: L("%@用量", sel.label), trailing: L("点击工具展开详情"))
@@ -4194,24 +4193,20 @@ struct PanelView: View {
 
     var settingsHeader: some View {
         HStack(spacing: 10) {
-            Image(systemName: "gearshape.fill")
-                .font(.system(size: Theme.fontSize(14), weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color(nsColor: .systemGray)))
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(L("设置"))
-                        .font(.system(size: Theme.fontSize(15), weight: .semibold))
-                        .foregroundStyle(Theme.tPrimary)
-                    Text("\(Updater.releaseTag) · \(Self.buildVersion)")
-                        .font(.num(Theme.fontSize(8)))
-                        .foregroundStyle(Theme.tTertiary.opacity(0.6))
-                }
+            // 标题、版本、副标题合成一行（原来是齿轮方块 + 两行字，多占约 30pt）。
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(L("设置"))
+                    .font(.system(size: Theme.fontSize(15), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                Text("\(Updater.releaseTag) · \(Self.buildVersion)")
+                    .font(.num(Theme.fontSize(8)))
+                    .foregroundStyle(Theme.tTertiary.opacity(0.6))
+                    .lineLimit(1)
                 Text(L("显示、同步和诊断"))
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
             }
             Spacer()
             Button {

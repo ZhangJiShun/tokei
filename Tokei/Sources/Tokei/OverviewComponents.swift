@@ -97,6 +97,37 @@ struct OverviewHero: View {
     var cost: String?
     var segments: [Segment]
 
+    /// 图例的一项。占比条按真实占比分段，图例里小于 5% 的合并成「其他」（悬停看明细）。
+    struct LegendItem: Identifiable, Equatable {
+        var id: String
+        var name: String
+        var tint: Color
+        var percent: Int
+        var detail: String?
+    }
+
+    static let mergeBelowPercent = 5.0
+
+    /// 只在「小于 5% 的至少有两项」时合并；只有一项就保持原样，不为合并而合并。
+    static func legend(_ segments: [Segment], sum: Double) -> [LegendItem] {
+        func percent(_ v: Double) -> Double { v / sum * 100 }
+        let small = segments.filter { percent($0.value) < mergeBelowPercent }
+        guard small.count >= 2 else {
+            return segments.map { LegendItem(id: $0.id, name: $0.name, tint: $0.tint,
+                                             percent: Int(percent($0.value).rounded()), detail: nil) }
+        }
+        var items = segments.filter { percent($0.value) >= mergeBelowPercent }.map {
+            LegendItem(id: $0.id, name: $0.name, tint: $0.tint,
+                       percent: Int(percent($0.value).rounded()), detail: nil)
+        }
+        let rest = small.reduce(0) { $0 + $1.value }
+        items.append(LegendItem(
+            id: "_other", name: L("其他"), tint: Theme.tTertiary,
+            percent: Int(percent(rest).rounded()),
+            detail: small.map { "\($0.name) \(Int(percent($0.value).rounded()))%" }.joined(separator: " · ")))
+        return items
+    }
+
     var body: some View {
         let sum = max(1, segments.reduce(0) { $0 + $1.value })
         VStack(alignment: .leading, spacing: 0) {
@@ -157,16 +188,17 @@ struct OverviewHero: View {
                 .padding(.top, 12)
 
                 FlowRow(spacing: 14) {
-                    ForEach(segments) { s in
+                    ForEach(Self.legend(segments, sum: sum)) { item in
                         HStack(spacing: 5) {
-                            Circle().fill(s.tint).frame(width: 8, height: 8)
-                            Text(s.name).foregroundStyle(Theme.tSecondary)
-                            Text("\(Int((s.value / sum * 100).rounded()))%")
+                            Circle().fill(item.tint).frame(width: 8, height: 8)
+                            Text(item.name).foregroundStyle(Theme.tSecondary)
+                            Text("\(item.percent)%")
                                 .fontWeight(.semibold).foregroundStyle(Theme.tPrimary)
-                                .numberTransition(Int((s.value / sum * 100).rounded()))
+                                .numberTransition(item.percent)
                         }
                         .font(.num(Theme.fontSize(11)))
                         .lineLimit(1)
+                        .optionalTip(item.detail)
                     }
                 }
                 .padding(.top, 9)
