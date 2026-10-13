@@ -32,12 +32,15 @@ enum MenuBarIdle {
                 title.append(NSAttributedString(string: " ", attributes: [.font: valueFont]))
                 if let tag = ring.tag {
                     title.append(NSAttributedString(string: tag + " ", attributes: [
-                        .font: tagFont, .baselineOffset: 1, .foregroundColor: NSColor.secondaryLabelColor,
+                        .font: tagFont, .baselineOffset: 0.6, .foregroundColor: NSColor.secondaryLabelColor,
                     ]))
                 }
                 let text = ring.remaining == nil ? ring.value : ring.value + "%"
                 title.append(NSAttributedString(string: text, attributes: [
-                    .font: valueFont, .baselineOffset: 1,
+                    .font: valueFont,
+                    // 环是嵌在文字里的附件，位置按字体行高算；偏移 1 时数字比环高约 0.75pt，
+                    // 偏移 0 时低约 1.25pt。0.6 是离屏样本里量出来最接近居中的值（只低 0.25pt）。
+                    .baselineOffset: 0.6,
                     .foregroundColor: textColor(remaining: ring.remaining, stale: ring.stale),
                 ]))
             }

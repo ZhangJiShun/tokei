@@ -156,8 +156,8 @@ enum MenuBarDynamic {
         else { text = "—" }
         let title = NSMutableAttributedString(string: text, attributes: [
             .font: valueFont,
-            // 不加基线偏移：图标在左、文字在右时，系统已经把文字按行高居中；
-            // 再抬 1pt 会让数字比环高（真机量过：数字中心比环高 1pt）。
+            // 不加基线偏移：图标在左、文字在右时系统已把文字按行高居中（真机量过：抬 1pt 会比环高 1pt，
+            // 压 0.5pt 又会比环低 1.5 个像素）。
             .foregroundColor: titleColor(remaining: remaining, stale: stale),
         ])
         return MenuBarPresentation(
