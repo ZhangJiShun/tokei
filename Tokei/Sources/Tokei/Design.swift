@@ -29,6 +29,8 @@ struct Tip: NSViewRepresentable {
 
 extension View {
     func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen { Tip(text: text) } } }
+    /// 只有图标的按钮：提示文字同时是 VoiceOver 读出的名字。
+    func iconTip(_ text: String) -> some View { tip(text).accessibilityLabel(text) }
 }
 
 /// 离屏截图（`Tokei --shot`）用：ImageRenderer 画不出 AppKit 视图（毛玻璃、悬浮提示），
@@ -206,7 +208,7 @@ struct Card<Content: View>: View {
                     lineWidth: 0.5)
             )
             .onHover { hover = $0 }
-            .animation(.easeOut(duration: 0.12), value: hover)
+            .animation(Motion.hover, value: hover)
     }
 }
 
@@ -478,8 +480,8 @@ struct ToolbarIconButton: View {
         let image = Image(systemName: icon)
             .font(.system(size: Theme.fontSize(iconSize), weight: .medium))
             .foregroundStyle(tint)
-        if spinning {
-            // 一秒一圈。
+        if spinning && !Motion.reduced {
+            // 一秒一圈。减少动态效果时不转（刷新仍在进行，图标保持静止）。
             TimelineView(.animation) { context in
                 image.rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate
                     .truncatingRemainder(dividingBy: 1) * 360))

@@ -13,6 +13,9 @@ PANEL_FILES = [
     "QuotaHistoryView.swift",
     "Design.swift",
     "WrappedView.swift",
+    "OverviewComponents.swift",
+    "QuotaDial.swift",
+    "StatusHoverCard.swift",
 ]
 
 

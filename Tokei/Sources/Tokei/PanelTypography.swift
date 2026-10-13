@@ -16,7 +16,10 @@ enum PanelFontSize: String, CaseIterable, Identifiable {
         return PanelFontSize(rawValue: raw) ?? .small
     }
 
+    /// 面板里任何文字的下限（缩放之后）。再小的字在 Retina 屏上也难辨认。
+    static let minimumPoints: CGFloat = 8.5
+
     static func scaled(_ points: CGFloat) -> CGFloat {
-        points * current.scale
+        max(points * current.scale, minimumPoints)
     }
 }

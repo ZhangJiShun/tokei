@@ -31,6 +31,20 @@ enum Motion {
     static var expand: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32) }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
+    /// 鼠标悬停的高亮：很快，不拖泥带水。
+    static var hover: Animation { reduced ? fade : .easeOut(duration: 0.12) }
+    /// 庆祝类的弹出（成就徽标）：偏弹的弹簧。「减少动态效果」时调用方应直接跳过这类动画。
+    static var pop: Animation { .spring(response: 0.45, dampingFraction: 0.5) }
+    /// 更新图标的匀速自转（面板开着且没开「减少动态效果」时才用）。
+    static var spin: Animation { .linear(duration: 2.5).repeatForever(autoreverses: false) }
+    /// 成就徽标上扫过的一道微光。
+    static var shine: Animation { .easeInOut(duration: 0.8) }
+    /// 撒花的彩屑下落。
+    static func fall(duration: Double, delay: Double) -> Animation { .easeIn(duration: duration).delay(delay) }
+    /// 从顶部滑入并淡入；「减少动态效果」时只淡入。
+    static var dropIn: AnyTransition {
+        reduced ? .opacity : .opacity.combined(with: .move(edge: .top))
+    }
 
     /// 卡片错开出现：每张晚 30ms，最多错开 6 张（再往后的和第 6 张同时）。
     static let staggerStep = 0.03

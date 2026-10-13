@@ -419,7 +419,7 @@ struct QuotaHistoryView: View {
             }
             if hiddenCount > 0 {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(Motion.expand) {
                         if expanded {
                             expandedCycleHistory.remove(tool)
                         } else {
@@ -722,11 +722,12 @@ struct QuotaHistoryView: View {
     private func seriesColor(for window: String) -> Color {
         switch (tool, window) {
         case (.claude, "5 小时"): // l10n-ignore
-            return Color(red: 1.00, green: 0.43, blue: 0.28)
+            return Color(light: Color(red: 0.92, green: 0.36, blue: 0.20), dark: Color(red: 1.00, green: 0.43, blue: 0.28))
         case (.claude, "周 · 全部"): // l10n-ignore
-            return Color(red: 0.66, green: 0.55, blue: 1.00)
+            return Color(light: Color(red: 0.52, green: 0.38, blue: 0.92), dark: Color(red: 0.66, green: 0.55, blue: 1.00))
         case (.claude, "周 · Fable"): // l10n-ignore
-            return Color(red: 1.00, green: 0.72, blue: 0.16)
+            // 浅色玻璃上亮黄会发虚，浅色下换成更深的琥珀。
+            return Color(light: Color(red: 0.80, green: 0.50, blue: 0.00), dark: Color(red: 1.00, green: 0.72, blue: 0.16))
         case (.codex, "周"): // l10n-ignore
             return Theme.codex
         case (.grok, "额度"): // l10n-ignore

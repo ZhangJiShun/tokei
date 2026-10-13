@@ -34,21 +34,22 @@ final class StatusHoverModel: ObservableObject {
 private struct StatusHoverCardView: View {
     @ObservedObject var model: StatusHoverModel
 
+    // 悬停卡刻意是深色底（像系统提示），文字色因此写死成浅色，不跟随 Theme 的浅 / 深色 token。
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(model.content.title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: Theme.fontSize(13), weight: .semibold))
                 .foregroundColor(.white)
                 .padding(.bottom, 2)
             ForEach(Array(model.content.lines.enumerated()), id: \.offset) { _, line in
                 Text(line)
-                    .font(.system(size: 11.5).monospacedDigit())
+                    .font(.system(size: Theme.fontSize(11.5)).monospacedDigit())
                     .foregroundColor(Color(white: 0.67))
                     .lineSpacing(2)
             }
             ForEach(Array(model.content.footnotes.enumerated()), id: \.offset) { index, note in
                 Text(note)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: Theme.fontSize(11.5)))
                     .foregroundColor(Color(white: 0.58))
                     .padding(.top, index == 0 && !model.content.lines.isEmpty ? 5 : 1)
             }

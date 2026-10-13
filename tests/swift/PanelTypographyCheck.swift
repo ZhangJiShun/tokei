@@ -20,6 +20,14 @@ struct PanelTypographyCheck {
         try expect(PanelFontSize.large.label == "大", "large should have a user-facing label")
         try expect(PanelFontSize.allCases == [.small, .large], "only two sizes should be exposed")
 
+        // 字号下限：7pt、8pt 的标签也不会小于 8.5；正常字号不受影响，大号照常按比例放大。
+        let floor = PanelFontSize.minimumPoints
+        try expect(floor == 8.5, "the floor is 8.5pt")
+        try expect(PanelFontSize.small.scale * 7 < floor, "sanity: a 7pt label is below the floor")
+        try expect(PanelFontSize.scaled(7) >= floor && PanelFontSize.scaled(8) >= floor,
+                   "tiny labels are lifted to the floor: \(PanelFontSize.scaled(7))")
+        try expect(PanelFontSize.scaled(12) >= 12, "normal text is untouched")
+
         print("panel typography checks passed")
     }
 

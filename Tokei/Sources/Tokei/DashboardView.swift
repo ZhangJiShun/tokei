@@ -440,7 +440,7 @@ struct DashboardView: View {
         let maxTok = Double(projects.first?.tokens ?? 1)
         return VStack(alignment: .leading, spacing: 9) {
             Button {
-                withAnimation(.easeInOut(duration: 0.25)) { hideProjects.toggle() }
+                withAnimation(Motion.expand) { hideProjects.toggle() }
             } label: {
                 HStack(spacing: 5) {
                     Text(L("项目排行")).font(.system(size: Theme.fontSize(13), weight: .bold))
@@ -527,11 +527,15 @@ struct DashboardView: View {
                                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                                         .strokeBorder(selectedCell == ds ? Theme.tPrimary : .clear, lineWidth: 1.5)
                                 )
+                                .contentShape(Rectangle())
                                 .onTapGesture {
-                                    withAnimation(.easeOut(duration: 0.2)) {
+                                    withAnimation(Motion.expand) {
                                         selectedCell = selectedCell == ds ? nil : ds
                                     }
                                 }
+                                .accessibilityElement()
+                                .accessibilityLabel(ds)
+                                .accessibilityAddTraits(.isButton)
                             Text(String(ds.suffix(5)))
                                 .font(.num(Theme.fontSize(9)))
                                 .foregroundStyle(Theme.tTertiary)
@@ -604,11 +608,15 @@ struct DashboardView: View {
                                         RoundedRectangle(cornerRadius: radius, style: .continuous)
                                             .strokeBorder(selectedCell == ds ? Theme.tPrimary : .clear, lineWidth: 2)
                                     )
+                                    .contentShape(Rectangle())
                                     .onTapGesture {
-                                        withAnimation(.easeOut(duration: 0.2)) {
+                                        withAnimation(Motion.expand) {
                                             selectedCell = selectedCell == ds ? nil : ds
                                         }
                                     }
+                                    .accessibilityElement()
+                                    .accessibilityLabel(ds)
+                                    .accessibilityAddTraits(.isButton)
                                 }
                             }
                             .id(c)

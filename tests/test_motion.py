@@ -23,6 +23,29 @@ class MotionTests(unittest.TestCase):
         for newer in ("phaseAnimator", "scrollTransition", "sensoryFeedback", "KeyframeAnimator"):
             self.assertNotIn(newer, motion)
 
+    def test_no_view_writes_its_own_animation_curve(self):
+        """除 Motion.swift 外，任何文件都不许自己写 withAnimation(.easeInOut(…)) / .animation(.spring(…)) 之类。"""
+        import re
+        raw = re.compile(r"(withAnimation|\.animation)\(\s*\.(easeInOut|easeOut|easeIn|linear|spring|interactiveSpring|timingCurve|bouncy|smooth|snappy)\b")
+        offenders = []
+        for path in sorted(SRC.glob("*.swift")):
+            if path.name == "Motion.swift":
+                continue
+            for number, line in enumerate(path.read_text().splitlines(), start=1):
+                code = line.split("//")[0]
+                if raw.search(code):
+                    offenders.append(f"{path.name}:{number}")
+        self.assertEqual([], offenders, "动画曲线只能引用 Motion.swift：" + ", ".join(offenders))
+
+    def test_reduce_motion_silences_the_loud_animations(self):
+        """无限旋转、刷新转圈在系统「减少动态效果」下要停。
+        成就弹跳 / 扫光和撒花是用户明确要保留的庆祝效果（只在打开回顾页时播一次），不降级。"""
+        panel, design, wrapped = read("PanelView.swift"), read("Design.swift"), read("WrappedView.swift")
+        self.assertIn("store.popoverVisible && !Motion.reduced", panel)
+        self.assertIn("if spinning && !Motion.reduced", design)
+        self.assertIn("Motion.pop", wrapped)
+        self.assertIn("Motion.fall(", wrapped)
+
     def test_pages_fade_and_cards_stagger(self):
         panel = read("PanelView.swift")
         self.assertIn("withAnimation(Motion.page) { mode = next }", panel)

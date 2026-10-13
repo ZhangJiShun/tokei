@@ -209,7 +209,7 @@ struct WrappedView: View {
                 Spacer()
                 if hasMore {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.25)) { achievementsExpanded.toggle() }
+                        withAnimation(Motion.expand) { achievementsExpanded.toggle() }
                     } label: {
                         HStack(spacing: 3) {
                             Text(achievementsExpanded ? L("收起") : L("展开全部"))
@@ -405,10 +405,10 @@ struct BadgeView: View {
         .onAppear {
             guard isNew else { return }
             bounce = 0.7
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.5).delay(delay)) {
+            withAnimation(Motion.pop.delay(delay)) {
                 bounce = 1
             }
-            withAnimation(.easeInOut(duration: 0.8).delay(delay + 0.1)) {
+            withAnimation(Motion.shine.delay(delay + 0.1)) {
                 shimmer = 1.3
             }
         }
@@ -436,7 +436,7 @@ struct ConfettiView: View {
                         .offset(x: frac * geo.size.width,
                                 y: fall ? geo.size.height + 40 : -40)
                         .opacity(fall ? 0 : 1)
-                        .animation(.easeIn(duration: dur).delay(dly), value: fall)
+                        .animation(Motion.fall(duration: dur, delay: dly), value: fall)
                 }
             }
         }

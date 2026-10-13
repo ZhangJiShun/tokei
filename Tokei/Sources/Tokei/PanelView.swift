@@ -394,7 +394,7 @@ struct PanelView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .tip(L("主页"))
+            .iconTip(L("主页"))
             updatePill
             if store.syncFailStreak >= 3 {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -407,16 +407,16 @@ struct PanelView: View {
                 ToolbarIconButton(icon: store.panelPinned ? "pin.fill" : "pin", active: store.panelPinned) {
                     store.panelPinned.toggle()
                 }
-                .tip(store.panelPinned ? L("取消固定") : L("固定面板：不自动收起"))
+                .iconTip(store.panelPinned ? L("取消固定") : L("固定面板：不自动收起"))
                 KeepAwakeMenu(ka: store.keepAwake)
                 ToolbarIconButton(icon: copyFeedback ? "checkmark" : "photo.on.rectangle",
                                   active: copyFeedback) {
                     copyUsageImage()
                 }
-                .tip(copyFeedback ? L("已复制") : L("复制"))
+                .iconTip(copyFeedback ? L("已复制") : L("复制"))
                 refreshButton
                 ToolbarIconButton(icon: "power", active: false) { NSApp.terminate(nil) }
-                    .tip(L("退出"))
+                    .iconTip(L("退出"))
             }
         }
     }
@@ -441,7 +441,7 @@ struct PanelView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { refreshSpin = false }
         }
         // 380 宽的标题栏放不下时间戳，收进刷新按钮的提示里。
-        .tip(L("刷新") + " · " + store.lastUpdated + "\n" + store.refreshDetails)
+        .iconTip(L("刷新") + " · " + store.lastUpdated + "\n" + store.refreshDetails)
     }
 
     var deviceScopePicker: some View {
@@ -449,7 +449,7 @@ struct PanelView: View {
                         selection: $store.showAllDevices)
             .frame(width: 104)
             .onChange(of: store.showAllDevices) { _ in store.applyDisplayMode() }
-            .tip(L("数据范围"))
+            .iconTip(L("数据范围"))
     }
 
     private func toolCards(for u: Usage) -> [ToolCardItem] {
@@ -955,7 +955,7 @@ struct PanelView: View {
     func codexResetCardsRow(_ cards: CodexResetCards) -> some View {
         let expirations = cards.expires.sorted()
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(Motion.expand) {
                 codexResetCardsOpen.toggle()
             }
         } label: {
@@ -2220,7 +2220,7 @@ struct PanelView: View {
                           size: 22, iconSize: 10.5, color: done ? tint : nil) {
             copySingleToolImage(id: toolID)
         }
-        .tip(done ? L("已复制图片") : L("复制此工具用量图"))
+        .iconTip(done ? L("已复制图片") : L("复制此工具用量图"))
     }
 
     @ViewBuilder
@@ -2300,7 +2300,7 @@ struct PanelView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
                             guard hasBreakdown else { return }
-                            withAnimation(.easeInOut(duration: 0.2)) {
+                            withAnimation(Motion.expand) {
                                 if isExpanded { expandedModels.remove(m.id) }
                                 else { expandedModels.insert(m.id) }
                             }
@@ -2400,7 +2400,7 @@ struct PanelView: View {
                     let isExpanded = expandedModels.contains(m.id) || Self.expandModelsForShot
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
+                            withAnimation(Motion.expand) {
                                 if isExpanded { expandedModels.remove(m.id) }
                                 else { expandedModels.insert(m.id) }
                             }
@@ -2439,8 +2439,8 @@ struct PanelView: View {
     func modelDetailRow(tokIn: Int, tokOut: Int, tokCR: Int, tokCW: Int, tokReason: Int = 0,
                          pin: Double, pout: Double, pcr: Double = 0, hit: Double = 0, tint: Color,
                          componentsAreSubtotals: Bool = false, priceRef: String? = nil) -> some View {
-        let tagFont = Font.num(9, .medium)
-        let labelFont = Font.system(size: 8.5)
+        let tagFont = Font.num(Theme.fontSize(9), .medium)
+        let labelFont = Font.system(size: Theme.fontSize(8.5))
         let bg = tint.opacity(0.08)
         let border = tint.opacity(0.18)
         HStack(spacing: 0) {
@@ -2492,7 +2492,7 @@ struct PanelView: View {
             }
         }
         .padding(.top, 5).padding(.bottom, 2)
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .transition(Motion.dropIn)
     }
 
     func detailTag(_ value: String, label: String, tagFont: Font, labelFont: Font,
@@ -2718,11 +2718,11 @@ struct PanelView: View {
                 ZStack {
                     // 面板关着时退化成静态圆环。这棵视图树永不释放,
                     // repeatForever 会一直驱动 CoreAnimation 显示周期空烧 CPU。
-                    if store.popoverVisible {
+                    if store.popoverVisible && !Motion.reduced {
                         updateRing
                             .rotationEffect(.degrees(updateSpin ? 360 : 0))
                             .onAppear {
-                                withAnimation(.linear(duration: 2.5).repeatForever(autoreverses: false)) {
+                                withAnimation(Motion.spin) {
                                     updateSpin = true
                                 }
                             }
@@ -2736,7 +2736,7 @@ struct PanelView: View {
                 }
             }
             .buttonStyle(.plain)
-            .tip(L("升级 %@", tag))
+            .iconTip(L("升级 %@", tag))
         case .downloading(let p):
             ZStack {
                 Circle()
@@ -2772,7 +2772,7 @@ struct PanelView: View {
                     .frame(width: 26, height: 26)
             }
             .buttonStyle(.plain)
-            .tip(L("重试"))
+            .iconTip(L("重试"))
         default:
             EmptyView()
         }
@@ -3072,8 +3072,8 @@ struct PanelView: View {
                             .font(.system(size: Theme.fontSize(10), weight: .medium))
                             .foregroundStyle(Theme.tPrimary)
                         Text(updateSubtitle)
-                            .font(.system(size: Theme.fontSize(8.5)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .font(.system(size: Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tSecondary)
                     }
                     Spacer()
                     switch updater.state {
@@ -3124,7 +3124,7 @@ struct PanelView: View {
                                 .font(.system(size: Theme.fontSize(10), weight: .semibold))
                                 .foregroundStyle(Theme.tPrimary)
                             Text(L("同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。"))
-                                .font(.system(size: Theme.fontSize(8.5)))
+                                .font(.system(size: Theme.fontSize(9.5)))
                                 .foregroundStyle(Theme.tSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -3157,8 +3157,8 @@ struct PanelView: View {
             if loginItem.requiresApproval {
                 HStack(spacing: 7) {
                     Text(L("需要在系统设置中允许"))
-                        .font(.system(size: Theme.fontSize(8.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .font(.system(size: Theme.fontSize(9.5)))
+                        .foregroundStyle(Theme.tSecondary)
                     Spacer()
                     settingsActionButton(icon: "gear", title: L("打开设置")) {
                         loginItem.openSystemSettings()
@@ -3166,7 +3166,7 @@ struct PanelView: View {
                 }
             } else if let error = loginItem.errorMessage {
                 Text(error)
-                    .font(.system(size: Theme.fontSize(8.5)))
+                    .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(.red.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -3246,8 +3246,8 @@ struct PanelView: View {
     var settingsProviderQuotaSection: some View {
         settingsSection("key.horizontal.fill", L("Provider 额度")) {
             Text(L("Cursor 复用 Cursor.app 登录态；Zed 首次使用需允许 Tokei 读取其 Keychain 登录态。Tokei 不保存这些登录密钥。"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if showZed {
@@ -3262,8 +3262,8 @@ struct PanelView: View {
                     if zedAuthorizing { ProgressView().controlSize(.mini) }
                     if !zedAuthorizationResult.isEmpty {
                         Text(zedAuthorizationResult)
-                            .font(.system(size: Theme.fontSize(8.5)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .font(.system(size: Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tSecondary)
                             .lineLimit(2)
                     }
                 }
@@ -3329,8 +3329,8 @@ struct PanelView: View {
                 .font(.system(size: Theme.fontSize(10), weight: .semibold))
                 .foregroundStyle(Theme.minimax)
             Text(L("Token 统计读本机数据，无需配置。填入 Token Plan 的 Key（sk-cp-…）后才会联网查询 5 小时与周额度；中国区与国际区自动识别。"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             providerSettingsField(
                 label: "API Key",
@@ -3354,7 +3354,7 @@ struct PanelView: View {
                 Spacer()
                 if !providerSettingsResult.isEmpty {
                     Text(providerSettingsResult)
-                        .font(.system(size: Theme.fontSize(8.5)))
+                        .font(.system(size: Theme.fontSize(9.5)))
                         .foregroundStyle(providerSettingsResult == L("已保存") ? Color.green : Color.orange)
                 }
             }
@@ -3587,8 +3587,8 @@ struct PanelView: View {
                     if grokBotAuthorizing { ProgressView().controlSize(.mini) }
                     if !grokBotAuthorizationResult.isEmpty {
                         Text(grokBotAuthorizationResult)
-                            .font(.system(size: Theme.fontSize(8.5)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .font(.system(size: Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tSecondary)
                             .lineLimit(2)
                     }
                 }
@@ -3778,14 +3778,14 @@ struct PanelView: View {
                             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
                     }
                     .buttonStyle(.plain)
-                    .tip(L("复制诊断"))
+                    .iconTip(L("复制诊断"))
                 }
             }
 
             if !debugOutput.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) { debugExpanded.toggle() }
+                        withAnimation(Motion.expand) { debugExpanded.toggle() }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: debugExpanded ? "chevron.down" : "chevron.right")
@@ -3834,16 +3834,16 @@ struct PanelView: View {
                 }
                 if ledgerBackupAt > 0 {
                     Text(L("最近备份：%@", Date(timeIntervalSince1970: ledgerBackupAt).formatted(date: .numeric, time: .shortened)))
-                        .font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tSecondary)
+                        .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tSecondary)
                 }
             }
             if dataProtectionBusy { ProgressView().controlSize(.small) }
             if !dataProtectionResult.isEmpty {
-                Text(dataProtectionResult).font(.system(size: Theme.fontSize(8.5)))
+                Text(dataProtectionResult).font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary).fixedSize(horizontal: false, vertical: true)
             }
             Text(L("手动本地备份，仅含用量账本和额度轨迹；不含密钥、配置或原始会话，不自动删除旧版本。"))
-                .font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tTertiary)
+                .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -3958,10 +3958,10 @@ struct PanelView: View {
                 }
             }
             if !store.quotaAlerts.permissionStatus.isEmpty {
-                Text(store.quotaAlerts.permissionStatus).font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tSecondary)
+                Text(store.quotaAlerts.permissionStatus).font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tSecondary)
             }
             Text(L("默认关闭。仅在正在使用工具且账号、读数和周期均有效时提醒；同一周期不重复发送，旧读数不用于预测。"))
-                .font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tTertiary)
+                .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -4090,7 +4090,7 @@ struct PanelView: View {
                               : (store.syncSucceeded == true ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath"))
                         Text(store.syncStatus)
                     }
-                    .font(.system(size: Theme.fontSize(8.5), weight: .medium))
+                    .font(.system(size: Theme.fontSize(9.5), weight: .medium))
                     .foregroundStyle(store.syncSucceeded == false ? Theme.claude : Theme.hermes)
                     .help(store.syncDetail)
                 }
@@ -4101,7 +4101,7 @@ struct PanelView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                         Text(L("有 %@ 个设备快照读取异常", store.peerLoadIssues.count))
                     }
-                    .font(.system(size: Theme.fontSize(8.5), weight: .medium))
+                    .font(.system(size: Theme.fontSize(9.5), weight: .medium))
                     .foregroundStyle(Theme.claude)
                     .help(store.peerLoadIssues.map(\.summary).joined(separator: "\n"))
                 }
@@ -4131,7 +4131,7 @@ struct PanelView: View {
                         } else if hasRemote {
                             Text(L("另一台 Mac")).font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
                             Text(L("安装 Tokei.app 后选择同一个数据仓库"))
-                                .font(.system(size: Theme.fontSize(8.5))).foregroundStyle(Theme.tTertiary)
+                                .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Rectangle().fill(Color.primary.opacity(0.04)).frame(height: 1)
                             Text(L("远程 Linux")).font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
@@ -4223,12 +4223,12 @@ struct PanelView: View {
                     .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
             }
             .buttonStyle(.plain)
-            .tip("GitHub")
+            .iconTip("GitHub")
             if Updater.isLocalBuild {
                 Text(L("本地验证版"))
                     .font(.system(size: Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
-                    .tip(L("此版本包含尚未发布的改动，不检查线上更新"))
+                    .iconTip(L("此版本包含尚未发布的改动，不检查线上更新"))
             } else if case .idle = updater.state {
                 Button { updater.checkForUpdate() } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -4238,7 +4238,7 @@ struct PanelView: View {
                         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
                 }
                 .buttonStyle(.plain)
-                .tip(L("检查更新"))
+                .iconTip(L("检查更新"))
             } else if case .checking = updater.state {
                 ProgressView()
                     .controlSize(.small)
@@ -4260,7 +4260,7 @@ struct PanelView: View {
                     .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
             }
             .buttonStyle(.plain)
-            .tip(L("关闭设置"))
+            .iconTip(L("关闭设置"))
         }
         .padding(.bottom, 2)
     }
@@ -4490,7 +4490,7 @@ struct PanelView: View {
 
     func toggleDiagnostics() {
         if !debugRunning && !debugOutput.isEmpty {
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(Motion.expand) {
                 debugOutput = ""
                 debugExpanded = false
             }
