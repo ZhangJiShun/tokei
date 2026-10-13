@@ -38,13 +38,13 @@ final class SitReminder: ObservableObject {
             if workStart == nil {
                 workStart = Date()
             } else if let ws = workStart, Date().timeIntervalSince(ws) >= Double(intervalMin) * 60 {
-                ping(L("已连续用机 %@ 分钟,起来活动一下 🧍", intervalMin))
+                ping(L("已连续用机 %@ 分钟，起来活动一下 🧍", intervalMin))
                 workStart = Date()
             }
         }
     }
 
-    func testPing() { ping(L("测试提醒:久坐提醒已就绪 ✅")) }
+    func testPing() { ping(L("测试提醒：久坐提醒已就绪 ✅")) }
 
     private static let tipCount = 6
 

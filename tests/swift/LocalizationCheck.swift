@@ -24,8 +24,8 @@ struct LocalizationCheck {
 
         // 法文缺的词条回退英文，而不是中文
         L10n.forcedLanguage = .fr
-        expect(L("Grok 登录已过期") == "Grok login expired",
-               "French falls back to English: \(L("Grok 登录已过期"))")
+        expect(L("%@ 天活跃", "3") == "3 active days",
+               "French falls back to English: \(L("%@ 天活跃", "3"))")
         expect(L("设置") != "设置" && L("设置") != "Settings", "French has its own entry for 设置")
 
         // 按位置的占位符让译文可以调换语序
@@ -48,6 +48,14 @@ struct LocalizationCheck {
         L10n.forcedLanguage = .en
         expect(Fmt.human(1_500_000_000) == "1.5B", "English uses B: \(Fmt.human(1_500_000_000))")
         expect(Fmt.human(250_000_000) == "250.0M", "English keeps M below a billion")
+        expect(Fmt.human(999_960) == "1.0M" && Fmt.human(999_499) == "999K", "English rounds up across K/M without 1000K")
+        // 中文统一「万 / 亿」，不再出现 K / M，也不出现 10000.0万
+        L10n.forcedLanguage = .zh
+        expect(Fmt.human(19_800_000) == "1980.0万", "Chinese 19.8M is 1980.0万: \(Fmt.human(19_800_000))")
+        expect(Fmt.human(1_500) == "1500" && Fmt.human(12_345) == "1.2万", "Chinese small counts: \(Fmt.human(12_345))")
+        expect(Fmt.human(99_999_999) == "1.0亿", "Chinese rounds up into 亿: \(Fmt.human(99_999_999))")
+        expect(Fmt.human(430_000_000) == "4.3亿", "Chinese 亿: \(Fmt.human(430_000_000))")
+        L10n.forcedLanguage = .en
         expect(Fmt.weekdayLabels.first == "Mon" && Fmt.weekdayLabels.count == 7,
                "English weekdays start on Monday: \(Fmt.weekdayLabels)")
         L10n.forcedLanguage = .zh

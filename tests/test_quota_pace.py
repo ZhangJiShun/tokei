@@ -17,6 +17,9 @@ class QuotaPaceTests(unittest.TestCase):
                     "-parse-as-library",
                     "-module-cache-path", str(Path(tmp) / "module-cache"),
                     str(ROOT / "Tokei/Sources/Tokei/QuotaPace.swift"),
+                    # QuotaPace.duration 转发到 Fmt.span（时长写法只有一处）
+                    str(ROOT / "Tokei/Sources/Tokei/Model.swift"),
+                    str(ROOT / "Tokei/Sources/Tokei/L10n.swift"),
                     str(ROOT / "tests/swift/QuotaPaceCheck.swift"),
                     "-o", str(binary),
                 ],

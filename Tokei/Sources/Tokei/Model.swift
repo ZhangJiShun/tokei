@@ -1252,26 +1252,19 @@ enum Fmt {
             .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
     }
 
+    /// 统一的 token / 计数写法：中文按「万 / 亿」（345.6万、2.3亿），其他语言 K / M / B。
+    /// 凑整后会进位的临界值（99,995,000 → 1.0亿、999,500 → 1.0M）直接用高一档，
+    /// 不再出现「10000.0万」「1000K」。
     static func human(_ n: Int) -> String {
         let v = Double(n)
-        // 中文按「亿」进位；其他语言用国际通行的 B（十亿）。
         if L10n.isChinese {
-            if v >= 100_000_000 { return String(format: "%.1f亿", v / 100_000_000) } // l10n-ignore
-        } else if v >= 1_000_000_000 {
-            return String(format: "%.1fB", v / 1_000_000_000)
+            if v >= 99_995_000 { return String(format: "%.1f亿", v / 100_000_000) } // l10n-ignore
+            if v >= 9_995 { return String(format: "%.1f万", v / 10_000) } // l10n-ignore
+            return String(format: "%.0f", v)
         }
-        if v >= 1_000_000 { return String(format: "%.1fM", v / 1_000_000) }
+        if v >= 999_950_000 { return String(format: "%.1fB", v / 1_000_000_000) }
+        if v >= 999_500 { return String(format: "%.1fM", v / 1_000_000) }
         if v >= 1_000 { return String(format: "%.0fK", v / 1_000) }
-        return String(format: "%.0f", v)
-    }
-
-    /// 中文按「万 / 亿」换算并保留一位小数（2.3亿、345.6万）；其他语言沿用 K / M / B。
-    /// 额度周期这类要和中文用户的直觉对上的数字用它，别处仍是 `human`。
-    static func wanYi(_ n: Int) -> String {
-        guard L10n.isChinese else { return human(n) }
-        let v = Double(n)
-        if v >= 100_000_000 { return String(format: "%.1f亿", v / 100_000_000) } // l10n-ignore
-        if v >= 10_000 { return String(format: "%.1f万", v / 10_000) } // l10n-ignore
         return String(format: "%.0f", v)
     }
 
@@ -1316,22 +1309,32 @@ enum Fmt {
         return L("本地 · %@", name)
     }
 
-    /// 离到期还有多久。重置卡往往十几天后才到期，两天以上按天显示（16d6h），
-    /// 两天以内同 countdown；已经过了就是「已到期」。
-    static func remaining(_ epoch: Int, now: Date = Date()) -> String {
-        let seconds = Int(TimeInterval(epoch) - now.timeIntervalSince1970)
-        if seconds <= 0 { return L("已到期") }
-        if seconds >= 2 * 86400 { return "\(seconds / 86400)d\((seconds % 86400) / 3600)h" }
-        let h = seconds / 3600, m = (seconds % 3600) / 60
-        return h > 0 ? "\(h)h\(m)m" : "\(max(m, 1))m"
+    /// 倒计时 / 预计时长的统一写法：≥1 天 `5d18h`（按小时四舍五入），≥1 小时 `2h05m`（分钟补零），其余 `32m`。
+    /// 所有「还有多久」「多久后用尽」都走这里，别处不要再自己拼。
+    static func span(minutes: Double) -> String {
+        let m = max(0, Int(minutes.rounded()))
+        // 天级别按小时四舍五入（5d17h 而不是 5d16h59m），用整小时数换算才不会出现 "1d24h"。
+        if m >= 1440 {
+            let hours = Int((Double(m) / 60).rounded())
+            return "\(hours / 24)d\(hours % 24)h"
+        }
+        if m >= 60 { return "\(m / 60)h" + String(format: "%02d", m % 60) + "m" }
+        return "\(m)m"
     }
 
+    /// 离到期还有多久（重置卡等）；已经过了就是「已到期」。
+    static func remaining(_ epoch: Int, now: Date = Date()) -> String {
+        let seconds = TimeInterval(epoch) - now.timeIntervalSince1970
+        if seconds <= 0 { return L("已到期") }
+        return span(minutes: max(1, seconds / 60))
+    }
+
+    /// 离重置还有多久；没有时间写「—」，已经过了写「即将重置」。
     static func countdown(_ epoch: Int?) -> String {
-        guard let e = epoch else { return "?" }
-        let s = TimeInterval(e) - Date().timeIntervalSince1970
-        if s <= 0 { return L("即将重置") }
-        let h = Int(s) / 3600, m = (Int(s) % 3600) / 60
-        return h > 0 ? "\(h)h\(m)m" : "\(m)m"
+        guard let e = epoch else { return "—" }
+        let seconds = TimeInterval(e) - Date().timeIntervalSince1970
+        if seconds <= 0 { return L("即将重置") }
+        return span(minutes: max(1, seconds / 60))
     }
 
     /// 输出速度：两位数以上取整（98 tok/s），以下留一位小数（6.2 tok/s）。

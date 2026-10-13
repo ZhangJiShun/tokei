@@ -183,7 +183,7 @@ final class QuotaAlertCoordinator: NSObject, ObservableObject, UNUserNotificatio
         content.title = L("%@ 额度提醒", name)
         content.body = L("%@ 窗口剩余 %@%%", event.sample.windowName, Int((100 - event.sample.used!).rounded()))
         if let minutes = event.minutesUntilDepleted {
-            content.body += "\n" + L("按近期消耗速度，预计 %@ 分钟用完；实际速度可能变化。", minutes)
+            content.body += "\n" + L("按近期消耗速度，预计 %@ 后用尽；实际速度可能变化。", Fmt.span(minutes: Double(minutes)))
         }
         content.sound = .default
         content.userInfo = ["tokeiQuotaTool": event.sample.tool]

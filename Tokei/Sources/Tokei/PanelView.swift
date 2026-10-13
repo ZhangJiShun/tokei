@@ -659,7 +659,7 @@ struct PanelView: View {
             if line == nil {
                 if accountLevel.contains(card.id) { note = L("账号级") }
                 else if let w = tools.first(where: { $0.id == card.id })?.windows.first {
-                    note = "\(w.title) \(Int(w.remaining.rounded()))%"
+                    note = L("%@ 剩余 %@%%", w.title, "\(Int(w.remaining.rounded()))")
                 }
             }
             let cost = line.flatMap { l -> String? in
@@ -753,7 +753,7 @@ struct PanelView: View {
             cardHead("Claude Code", tint: Theme.claude, sessions: r.sessions, toolID: "claude")
             if r.sessions > 0 {
                 CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.claude,
-                             cost: String(format: "$%.2f", r.cost))
+                             cost: nativeMoney(r.cost))
                 metricGrid([], hit: r.hit, extra: [
                     .init("arrow.down", L("输入"), Fmt.human(r.in)),
                     .init("arrow.up", L("输出"), Fmt.human(r.out)),
@@ -795,7 +795,7 @@ struct PanelView: View {
             } else if r.sessions > 0 {
                 thinDivider
                 quotaStateNotice(
-                    title: L("暂未获取到额度数据"),
+                    title: L("暂未读取到额度数据"),
                     detail: claudeCLIQuotaEnabled
                         ? L("用量统计不受影响；登录态或网络恢复后会自动重试。")
                         : L("仅使用 CLI 时，可在「隐私与额度」开启 Claude Code CLI 额度查询。"),
@@ -815,7 +815,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 11) {
             cardHead("Codex", tint: Theme.codex, sessions: r.sessions, toolID: "codex")
             if r.sessions > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.cached + r.out), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: String(format: "$%.2f", r.cost))
+                CostHeadline(value: Fmt.human(r.in + r.cached + r.out), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: nativeMoney(r.cost))
                 metricGrid([],
                     hit: r.hit, extra: {
                     var items: [Metric] = [
@@ -878,7 +878,7 @@ struct PanelView: View {
             if r.sessions > 0 && !hasQuotaData {
                 thinDivider
                 quotaStateNotice(
-                    title: L("暂未获取到额度数据"),
+                    title: L("暂未读取到额度数据"),
                     detail: L("用量统计不受影响；检测到订阅周期后会自动展示。"),
                     source: L("Codex 本地状态"),
                     updated: nil,
@@ -925,7 +925,7 @@ struct PanelView: View {
             if x.hasStaleQuota {
                 staleQuotaFootnote(
                     updated: x.q_updated,
-                    help: L("Kimi Code 的登录态很快到期,过期后 Tokei 不再查询官方额度,也不会代它刷新。在 Kimi Code 里发一条消息即可让它自行刷新,额度随后恢复更新。"))
+                    help: L("Kimi Code 的登录态很快到期，过期后 Tokei 不再查询官方额度，也不会代它刷新。在 Kimi Code 里发一条消息即可让它自行刷新，额度随后恢复更新。"))
             }
             if let plan = x.plan, !plan.isEmpty {
                 HStack {
@@ -941,7 +941,7 @@ struct PanelView: View {
             if r.sessions > 0 && !x.hasQuota && !x.hasStaleQuota {
                 thinDivider
                 quotaStateNotice(
-                    title: L("暂未获取到额度数据"),
+                    title: L("暂未读取到额度数据"),
                     detail: L("用量统计不受影响；登录 Kimi Code 后会自动展示官方额度。"),
                     source: L("Kimi Code 本地登录态"),
                     updated: nil,
@@ -1043,7 +1043,7 @@ struct PanelView: View {
             if r.hasUsage {
                 cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessions,
                          toolID: "gemini")
-                CostHeadline(value: Fmt.human(r.totalTokens), caption: L("%@ 总量", usageLabel), tint: Theme.gemini, cost: String(format: "$%.2f", r.cost))
+                CostHeadline(value: Fmt.human(r.totalTokens), caption: L("%@ 总量", usageLabel), tint: Theme.gemini, cost: nativeMoney(r.cost))
                 metricGrid([],
                     hit: r.hit, extra: {
                     var items: [Metric] = [
@@ -1091,7 +1091,7 @@ struct PanelView: View {
             title: "MiniMax Code", toolID: "minimax", tint: Theme.minimax, r, quota: quota,
             modelsOpen: $miniMaxModelsOpen,
             emptyHint: L("Token 统计来自 MiniMax Code 桌面端的本地数据库；")
-                + L("在设置 → Provider 额度 填入 Token Plan Key 可显示 5 小时与周额度。"))
+                + L("在设置的「Provider 额度」中填入 Token Plan Key，可显示 5 小时与周额度。"))
     }
 
     private func tokenAndQuotaBlock(
@@ -1161,7 +1161,7 @@ struct PanelView: View {
     ) -> some View {
         var top: [Metric] = []
         if r.cost > 0 {
-            top.append(.init("dollarsign.circle", L("API 价"), String(format: "$%.2f", r.cost)))
+            top.append(.init("dollarsign.circle", L("API 价"), nativeMoney(r.cost, r.cost_cny)))
         }
         if r.requests > 0 {
             top.append(.init("arrow.triangle.2.circlepath", L("请求"), Fmt.human(r.requests)))
@@ -1392,7 +1392,7 @@ struct PanelView: View {
                     var items: [Metric] = []
                     if r.usage_available {
                         if r.cost > 0 {
-                            items.append(.init("dollarsign.circle", L("≈成本"), String(format: "$%.2f", r.cost)))
+                            items.append(.init("dollarsign.circle", L("≈成本"), nativeMoney(r.cost)))
                         }
                         items.append(.init("arrow.down", L("输入"), Fmt.human(r.in)))
                         items.append(.init("bolt.fill", L("缓存读"), Fmt.human(r.cr)))
@@ -1482,7 +1482,7 @@ struct PanelView: View {
             } else if hasUsage {
                 thinDivider
                 quotaStateNotice(
-                    title: L("暂未获取到额度数据"),
+                    title: L("暂未读取到额度数据"),
                     detail: L("用量统计不受影响；检测到订阅周期后会自动展示。"),
                     source: grokQuotaSourceLabel(g.source),
                     updated: g.q_updated,
@@ -1786,7 +1786,7 @@ struct PanelView: View {
                         .init("person.2", L("会话"), "\(r.sessions)"),
                     ]
                     if r.sub_agents > 0 {
-                        items.append(.init("point.3.connected.trianglepath.dotted", L("子agent"), "\(r.sub_agents)"))
+                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.sub_agents)"))
                     }
                     if r.messages > 0 {
                         items.append(.init("bubble.left.and.bubble.right", L("消息数"), Fmt.human(r.messages)))
@@ -1835,7 +1835,7 @@ struct PanelView: View {
                     if r.in > 0 { items.append(.init("arrow.down", L("输入"), Fmt.human(r.in))) }
                     if r.out > 0 { items.append(.init("arrow.up", L("输出"), Fmt.human(r.out))) }
                     if r.sub_agents > 0 {
-                        items.append(.init("point.3.connected.trianglepath.dotted", L("子agent"), "\(r.sub_agents)"))
+                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.sub_agents)"))
                     }
                     if r.turns > 0 {
                         items.append(.init("bubble.left.and.bubble.right", L("模型调用"), Fmt.human(r.turns)))
@@ -1888,7 +1888,7 @@ struct PanelView: View {
                         items.append(.init("wrench.and.screwdriver", L("工具调用"), Fmt.human(r.tools)))
                     }
                     if r.sub_agents > 0 {
-                        items.append(.init("point.3.connected.trianglepath.dotted", L("子agent"), "\(r.sub_agents)"))
+                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.sub_agents)"))
                     }
                     return items
                 }(), tint: tint)
@@ -1909,7 +1909,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 11) {
             cardHead("Hermes", tint: Theme.hermes, sessions: r.sessions, toolID: "hermes")
             if r.sessions > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason), caption: L("%@ 总量", sel.label), tint: Theme.hermes, cost: String(format: "$%.2f", r.cost))
+                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason), caption: L("%@ 总量", sel.label), tint: Theme.hermes, cost: nativeMoney(r.cost))
                 metricGrid([],
                     hit: r.hit, extra: {
                     var items: [Metric] = [
@@ -1935,7 +1935,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 11) {
             cardHead("OpenClaw", tint: Theme.openclaw, sessions: r.sessions, toolID: "openclaw")
             if r.in + r.out + r.cr + r.cw + r.reason > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.openclaw, cost: String(format: "$%.2f", r.cost))
+                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.openclaw, cost: nativeMoney(r.cost))
                 metricGrid([],
                     hit: r.hit, extra: {
                     var items: [Metric] = [
@@ -2072,7 +2072,7 @@ struct PanelView: View {
             let inactive = toolCards(for: u).filter { $0.visible && !$0.active }.map(\.name)
             if !inactive.isEmpty {
                 settingsSection("eye.slash", L("数据")) {
-                    Text(L("未检测到本地数据: %@", inactive.joined(separator: " · ")))
+                    Text(L("未检测到本地数据：%@", inactive.joined(separator: " · ")))
                         .font(.system(size: Theme.fontSize(9)))
                         .foregroundStyle(Theme.tTertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2181,6 +2181,8 @@ struct PanelView: View {
         var tokCR: Int = 0
         var tokCW: Int = 0
         var id: String { name }
+        /// 成本走统一的金额写法（<$0.01）。
+        var costLabel: String { nativeMoney(cost) }
     }
 
     func tokenModelTotal(_ m: TokenModelStat, reasonIncludedInOutput: Bool = false) -> Int {
@@ -2257,7 +2259,7 @@ struct PanelView: View {
     }
 
     var disclaimer: some View {
-        Text(mode == .settings ? "Made by lank" : L("成本按 API 价估算,非订阅实付"))
+        Text(mode == .settings ? "Made by lank" : L("成本按 API 价估算，非订阅实付"))
             .font(.system(size: Theme.fontSize(10)))
             .foregroundStyle(Theme.tTertiary)
     }
@@ -2415,24 +2417,7 @@ struct PanelView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .layoutPriority(1)
                                 Spacer(minLength: 6)
-                                HStack(spacing: 6) {
-                                    if m.total > 0 {
-                                        Text(Fmt.human(m.total))
-                                            .font(.num(Theme.fontSize(9.5)))
-                                            .foregroundStyle(Theme.tTertiary)
-                                    }
-                                    if m.hit > 0 {
-                                        Text(String(format: "%.0f%%", m.hit))
-                                            .font(.num(Theme.fontSize(9.5)))
-                                            .foregroundStyle(Theme.tTertiary)
-                                            .padding(.horizontal, 4).padding(.vertical, 1)
-                                            .background(Capsule().fill(Color.primary.opacity(0.06)))
-                                    }
-                                    Text(String(format: "$%.2f", m.cost))
-                                        .font(.num(Theme.fontSize(11.5), .semibold))
-                                        .foregroundStyle(Theme.tPrimary)
-                                }
-                                .fixedSize(horizontal: true, vertical: false)
+                                modelTrailing(m)
                             }
                             .contentShape(Rectangle())
                         }
@@ -2640,6 +2625,29 @@ struct PanelView: View {
                 updated: stat.q_updated,
                 help: L("Claude Code 或 Claude 桌面端下次读到额度时自动刷新"))
         }
+    }
+
+    /// 模型明细行右侧：总量、缓存命中率、成本。
+    @ViewBuilder
+    private func modelTrailing(_ m: ModelRow) -> some View {
+        HStack(spacing: 6) {
+            if m.total > 0 {
+                Text(Fmt.human(m.total))
+                    .font(.num(Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+            }
+            if m.hit > 0 {
+                Text(String(format: "%.0f%%", m.hit))
+                    .font(.num(Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+            Text(m.costLabel)
+                .font(.num(Theme.fontSize(11.5), .semibold))
+                .foregroundStyle(Theme.tPrimary)
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     /// 读数过期时的落款。照常展示最后一次读数，这里只轻轻标一下是什么时候读到的——
@@ -3030,9 +3038,9 @@ struct PanelView: View {
                 .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(L("只影响状态栏剩余额度，与「显示卡片」无关。每项都是一个具体窗口：5h 是滚动的 5 小时窗口，周是本周配额。双额度按上面的顺序取前两项，单额度只显示剩得最少的那项；同一个工具显示两个窗口时，环旁边会标出 5h / 周，鼠标放到状态栏上能看到窗口全名。勾了但你的账号没有这个窗口，状态栏会跳过它；读数过期时照常显示上次的数字（变淡），窗口已重置、还没读到新数时显示「—」。"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+            Text(L("只影响状态栏，与「显示卡片」无关。双额度取前两项，单额度只显示剩得最少的一项。")).tip(L("只影响状态栏剩余额度，与「显示卡片」无关。每项都是一个具体窗口：5h 是滚动的 5 小时窗口，周是本周额度。双额度按上面的顺序取前两项，单额度只显示剩得最少的那项；同一个工具显示两个窗口时，环旁边会标出 5h / 周，鼠标放到状态栏上能看到窗口全名。勾了但你的账号没有这个窗口，状态栏会跳过它；读数过期时照常显示上次的数字（变淡），窗口已重置、还没读到新数时显示「—」。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
@@ -3463,7 +3471,7 @@ struct PanelView: View {
                     zedAuthorizationResult = L("授权成功，正在刷新 Zed 额度")
                     store.refresh()
                 } else if interactiveSucceeded {
-                    zedAuthorizationResult = L("仅允许了本次读取，请重新授权并选择“始终允许”")
+                    zedAuthorizationResult = L("仅允许了本次读取，请重新授权并选择「始终允许」")
                 } else {
                     zedAuthorizationResult = L("未授权，或 Zed 尚未登录")
                 }
@@ -3538,34 +3546,34 @@ struct PanelView: View {
     var settingsPrivacySection: some View {
         settingsSection("lock.shield", L("隐私与额度")) {
             settingsToggleRow(L("应用活跃统计"), isOn: $activityStatisticsEnabled)
-            Text(L("用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、对话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+            Text(L("默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。")).tip(L("用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、会话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             thinDivider
 
             settingsToggleRow(L("Claude Code CLI 额度查询"), isOn: $claudeCLIQuotaEnabled)
             if claudeCLIQuotaEnabled { claudeCLIStatusLine }
-            Text(L("默认关闭。开启后仅在 Claude Desktop 缓存不可用时，使用 Claude Code CLI 已有登录态向 Anthropic 查询 5h、周及模型额度，并缓存 5 分钟。登录 Token 只在内存中使用，不写入 Tokei 文件。"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+            Text(L("默认关闭。仅在 Claude Desktop 缓存不可用时，用 Claude Code CLI 的登录态查询 5h、周及模型额度，缓存 5 分钟；Token 只在内存中使用。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             thinDivider
 
             settingsToggleRow(L("Grok 实时额度查询"), isOn: $grokLiveQuotaEnabled)
-            Text(L("默认只读本机 Grok 日志中的额度快照，不访问网络。开启后才会用本地登录凭据请求 Grok 账单接口，以便拿到最新剩余额度。"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+            Text(L("默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             thinDivider
 
             settingsToggleRow(L("Grok Bot 额度查询"), isOn: $grokBotQuotaEnabled)
-            Text(L("开启后使用 Grok Bot 自身登录态查询官方额度和 Token，并按 5 分钟缓存。首次使用时确认一次系统授权；专用只读助手会保留授权，Tokei 重启和升级无需重复确认。登录 Token 仅在助手进程内存中使用。"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+            Text(L("开启后用 Grok Bot 自身登录态查询官方额度和 Token，缓存 5 分钟。首次授权一次，之后重启和升级无需再确认；Token 只在助手内存中使用。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if grokBotQuotaEnabled {
                 HStack(spacing: 8) {
@@ -3589,9 +3597,9 @@ struct PanelView: View {
             thinDivider
 
             settingsToggleRow(L("千问办公额度查询"), isOn: $qwenWorkQuotaEnabled)
-            Text(L("默认关闭。开启后，Tokei 仅连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口；千问办公可能随之向官方服务刷新额度。Tokei 不读取或保存登录凭据，需保持千问办公已登录并运行。"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+            Text(L("默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。")).tip(L("千问办公可能随之向官方服务刷新额度。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .onChange(of: activityStatisticsEnabled) { _ in
@@ -3662,7 +3670,7 @@ struct PanelView: View {
                     grokBotAuthorizationResult = L("授权成功，可在 Grok Bot 卡片查看")
                     store.refresh()
                 } else if interactiveSucceeded {
-                    grokBotAuthorizationResult = L("仅允许了本次读取，请重新授权并选择“始终允许”")
+                    grokBotAuthorizationResult = L("仅允许了本次读取，请重新授权并选择「始终允许」")
                 } else {
                     grokBotAuthorizationResult = L("未授权，或 Grok Bot 尚未登录")
                 }
@@ -3924,7 +3932,7 @@ struct PanelView: View {
                         .frame(width: 150)
                         .onChange(of: quotaAlertThreshold) { _ in store.quotaAlerts.resetBaselines() }
                 }
-                settingsToggleRow(L("预计提前用完时提醒"), isOn: $quotaAlertPredict)
+                settingsToggleRow(L("预计提前用尽时提醒"), isOn: $quotaAlertPredict)
                     .onChange(of: quotaAlertPredict) { _ in store.quotaAlerts.resetBaselines() }
                 settingsToggleRow(L("安静时段"), isOn: $quotaAlertQuiet)
                 if quotaAlertQuiet {
@@ -3976,9 +3984,9 @@ struct PanelView: View {
                     store.sitReminder.testPing()
                 }
 
-                Text(L("基于系统空闲判断连续用机时长,看视频或开会不操作会被当作离开。"))
-                    .font(.system(size: Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                Text(L("基于系统空闲判断连续用机时长，看视频或开会不操作会被当作离开。"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -4116,10 +4124,10 @@ struct PanelView: View {
                         }
 
                         if syncDir.isEmpty {
-                            Text(L("请先点击「选择」设置同步目录(需为 Git 仓库)"))
+                            Text(L("请先点击「选择」设置同步目录（需为 Git 仓库）"))
                                 .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                                 .fixedSize(horizontal: false, vertical: true)
-                            copyBlock(L("读取 %@ 并帮我创建 Tokei 私有数据仓库,配置多设备同步", Self.skillPath))
+                            copyBlock(L("读取 %@ 并帮我创建 Tokei 私有数据仓库，配置多设备同步", Self.skillPath))
                         } else if hasRemote {
                             Text(L("另一台 Mac")).font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
                             Text(L("安装 Tokei.app 后选择同一个数据仓库"))
@@ -4131,7 +4139,7 @@ struct PanelView: View {
                         } else {
                             Text(L("数据目录未关联 Git 仓库"))
                                 .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-                            copyBlock(L("读取 %@ 并帮我创建 Tokei 私有数据仓库,配置多设备同步", Self.skillPath))
+                            copyBlock(L("读取 %@ 并帮我创建 Tokei 私有数据仓库，配置多设备同步", Self.skillPath))
                         }
                     }
                 }
@@ -4141,7 +4149,7 @@ struct PanelView: View {
 
     var settingsRemoteHintSection: some View {
         settingsSection("antenna.radiowaves.left.and.right", L("远程采集")) {
-            Text(L("多台 Mac 或远程服务器的数据可通过私有 Git 仓库同步,每台设备独立采集、自动加和。"))
+            Text(L("多台 Mac 或远程服务器的数据可通过私有 Git 仓库同步，每台设备独立采集、自动加和。"))
                 .font(.system(size: Theme.fontSize(9)))
                 .foregroundStyle(Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -4156,7 +4164,7 @@ struct PanelView: View {
                     .font(.system(size: Theme.fontSize(8))).foregroundStyle(.green)
                 Text(deviceName.isEmpty ? L("本机") : deviceName)
                     .font(.system(size: Theme.fontSize(10), weight: .medium)).foregroundStyle(Theme.tPrimary)
-                Text(L("(本机)")).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
+                Text(L("（本机）")).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
             }
             if store.peers.isEmpty {
                 HStack(spacing: 5) {

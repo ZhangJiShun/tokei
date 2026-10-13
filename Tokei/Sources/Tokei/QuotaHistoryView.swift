@@ -226,7 +226,7 @@ struct QuotaHistoryView: View {
     }
 
     private var cycleSubtitle: String {
-        var text = L("从上次额度回满算到下次回满")
+        var text = L("从上次额度重置算到下次重置")
         if let devices = detail.payload?.devices, devices.count > 1 {
             text += L(" · %@ 台设备已合并", devices.count)
         }
@@ -284,7 +284,7 @@ struct QuotaHistoryView: View {
                     .font(.system(size: Theme.fontSize(12), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
                 Spacer()
-                Text(L("%@ 后回满", Fmt.countdown(cycle.end)))
+                Text(L("%@ 后重置", Fmt.countdown(cycle.end)))
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tTertiary)
             }
@@ -296,7 +296,7 @@ struct QuotaHistoryView: View {
                     Text(L("这个周期已经用了"))
                         .font(.system(size: Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
-                    Text((cycle.approx ? "≈" : "") + Fmt.wanYi(cycle.tokens))
+                    Text((cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens))
                         .font(.num(Theme.fontSize(22), .medium))
                         .foregroundStyle(Theme.tPrimary)
                         .lineLimit(1)
@@ -307,7 +307,7 @@ struct QuotaHistoryView: View {
                         Text(L("照这个用法，整个周期约"))
                             .font(.system(size: Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tTertiary)
-                        Text(Fmt.wanYi(projected))
+                        Text(Fmt.human(projected))
                             .font(.num(Theme.fontSize(22), .medium))
                             .foregroundStyle(Theme.tSecondary)
                             .lineLimit(1)
@@ -317,7 +317,7 @@ struct QuotaHistoryView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 0) {
-                Text(Fmt.wanYi(cycle.tokens) + " tokens")
+                Text(Fmt.human(cycle.tokens) + " tokens")
                 if let used = cycle.used_pct {
                     Text(" · " + L("已用 %@%%", String(format: "%.0f", used)))
                 }
@@ -375,7 +375,7 @@ struct QuotaHistoryView: View {
                 .font(.system(size: Theme.fontSize(11), weight: .semibold))
                 .foregroundStyle(Theme.tSecondary)
             if uneven {
-                Text(L("不足 7 天的是重置时间被提前重锚，额度提前回满，长度不一样不能直接比。"))
+                Text(L("不足 7 天的是重置时间被提前重锚，额度提前重置，长度不一样不能直接比。"))
                     .font(.system(size: Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -399,7 +399,7 @@ struct QuotaHistoryView: View {
                             )
                     }
                     .frame(height: 7)
-                    Text((cycle.approx ? "≈" : "") + Fmt.wanYi(cycle.tokens))
+                    Text((cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens))
                         .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .rounded))
                         .foregroundStyle(Theme.tSecondary)
                         .lineLimit(1)

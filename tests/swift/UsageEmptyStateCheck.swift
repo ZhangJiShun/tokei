@@ -34,7 +34,7 @@ struct UsageEmptyStateCheck {
             UsageEmptyState.resolve(
                 selected: .today, refreshing: false,
                 tokens: { $0 == .yesterday ? 12_300_000 : 0 }
-            ) == .empty(recent: "昨日 12.3M"),
+            ) == .empty(recent: "昨日 1230.0万"),
             "yesterday is the first witness"
         )
         // 数量级跟着 Fmt.human 走，不自己另造一套写法。
@@ -50,7 +50,7 @@ struct UsageEmptyStateCheck {
             UsageEmptyState.resolve(
                 selected: .today, refreshing: false,
                 tokens: { key in key == .week ? 2_000 : (key == .month ? 9_000 : 0) }
-            ) == .empty(recent: "本周 2K"),
+            ) == .empty(recent: "本周 2000"),
             "week outranks month"
         )
         // 谁都没有就不给旁证，而不是编一个。

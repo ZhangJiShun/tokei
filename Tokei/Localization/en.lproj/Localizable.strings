@@ -14,7 +14,6 @@
 "%@ 会话" = "%@ sessions";
 "%@ 分钟" = "%@ min";
 "%@ 剩余 %@%%" = "%@ remaining %@%%";
-"%@ 后回满" = "%@ until reset";
 "%@ 后重置" = "Resets in %@";
 "%@ 周额度" = "%@ weekly quota";
 "%@ 响应" = "%@ responses";
@@ -43,7 +42,7 @@
 "%@月前" = "%@mo ago";
 "%@请求" = "%@ requests";
 "%@：%@失败，%@" = "%@: %@ failed, %@";
-"(本机)" = "(This Mac)";
+"（本机）" = "(This Mac)";
 "1 小时" = "1 hour";
 "15 分钟" = "15 min";
 "1周" = "1 week";
@@ -83,7 +82,7 @@
 "Grok 网页聊天" = "Grok web chat";
 "Grok 还没有周额度卡片：登录一次 grok.com 让 Tokei 抓到额度读数。" = "No Grok weekly quota card yet: sign in at grok.com once so Tokei can capture a quota reading.";
 "Kimi Code 本地登录态" = "Kimi Code local login session";
-"Kimi Code 的登录态很快到期,过期后 Tokei 不再查询官方额度,也不会代它刷新。在 Kimi Code 里发一条消息即可让它自行刷新,额度随后恢复更新。" = "Kimi Code's login session is expiring soon. After expiry Tokei stops querying official quota and will not refresh it on its behalf. Sending one message in Kimi Code lets it refresh itself, and quota updates resume.";
+"Kimi Code 的登录态很快到期，过期后 Tokei 不再查询官方额度，也不会代它刷新。在 Kimi Code 里发一条消息即可让它自行刷新，额度随后恢复更新。" = "Kimi Code's login session is expiring soon. After expiry Tokei stops querying official quota and will not refresh it on its behalf. Sending one message in Kimi Code lets it refresh itself, and quota updates resume.";
 "Kimi 订阅" = "Kimi subscription";
 "Loop滴神" = "Loop Legend";
 "Provider 额度" = "Provider Quota";
@@ -110,7 +109,7 @@
 "上次读到的额度，尚未刷新" = "Last known quota, not refreshed yet";
 "下载中 %@%%" = "Downloading %@%%";
 "不是有效 JSON 对象" = "Not a valid JSON object";
-"不足 7 天的是重置时间被提前重锚，额度提前回满，长度不一样不能直接比。" = "Cycles shorter than 7 days had their reset time re-anchored early, so quota reset early; lengths differ and cannot be compared directly.";
+"不足 7 天的是重置时间被提前重锚，额度提前重置，长度不一样不能直接比。" = "Cycles shorter than 7 days had their reset time re-anchored early, so quota reset early; lengths differ and cannot be compared directly.";
 "不限量" = "Unlimited";
 "专一" = "Focused";
 "个人可用积分" = "Personal available credits";
@@ -119,12 +118,12 @@
 "主项目占 %@%%" = "Main project %@%%";
 "久坐提醒" = "Break reminder";
 "仅使用 CLI 时，可在「隐私与额度」开启 Claude Code CLI 额度查询。" = "If you only use the CLI, enable Claude Code CLI quota lookup under “Privacy & Quota”.";
-"仅允许了本次读取，请重新授权并选择“始终允许”" = "Only one-time read access was granted; please re-authorize and choose “Always Allow”";
+"仅允许了本次读取，请重新授权并选择「始终允许」" = "Only one-time read access was granted; please re-authorize and choose “Always Allow”";
 "仅图标" = "Icon only";
 "今天" = "Today";
 "今年" = "This Year";
 "今日" = "Today";
-"从上次额度回满算到下次回满" = "From last quota reset to next reset";
+"从上次额度重置算到下次重置" = "From last quota reset to next reset";
 "价格表" = "Price table";
 "任务" = "Tasks";
 "会话" = "Sessions";
@@ -231,16 +230,16 @@
 "在 Ghostty 打开" = "Open in Ghostty";
 "在 iTerm 打开" = "Open in iTerm";
 "在终端打开" = "Open in Terminal";
-"在设置 → Provider 额度 填入 Token Plan Key 可显示 5 小时与周额度。" = "Enter a Token Plan key in Settings → Provider Quota to show the 5-hour and weekly quota.";
+"在设置的「Provider 额度」中填入 Token Plan Key，可显示 5 小时与周额度。" = "Enter a Token Plan key in Settings → Provider Quota to show the 5-hour and weekly quota.";
 "在设置的「隐私与额度」中开启查询后显示。" = "Shown after enabling lookup in Settings → “Privacy & Quota”.";
 "坚持" = "Consistent";
-"基于系统空闲判断连续用机时长,看视频或开会不操作会被当作离开。" = "Continuous screen time is judged by system idle; watching videos or being in meetings without input counts as away.";
+"基于系统空闲判断连续用机时长，看视频或开会不操作会被当作离开。" = "Continuous screen time is judged by system idle; watching videos or being in meetings without input counts as away.";
 "复制" = "Copy";
 "复制此工具用量图" = "Copy this tool's usage chart";
 "复制诊断" = "Copy diagnostics";
 "复制路径" = "Copy path";
 "多" = "More";
-"多台 Mac 或远程服务器的数据可通过私有 Git 仓库同步,每台设备独立采集、自动加和。" = "Data from multiple Macs or remote servers can sync via a private Git repo, collected independently per device and summed automatically.";
+"多台 Mac 或远程服务器的数据可通过私有 Git 仓库同步，每台设备独立采集、自动加和。" = "Data from multiple Macs or remote servers can sync via a private Git repo, collected independently per device and summed automatically.";
 "多线作战" = "Multitasker";
 "多设备同步" = "Multi-device sync";
 "多设备同步已连续失败 %@ 次，请打开设置查看" = "Multi-device sync failed %@ times in a row; open Settings to check";
@@ -253,7 +252,7 @@
 "套餐有效期" = "Plan validity";
 "套餐用量" = "Plan usage";
 "套餐积分" = "Plan credits";
-"子agent" = "Subagents";
+"子 Agent" = "Subagents";
 "字体大小" = "Font size";
 "安装 Tokei.app 后选择同一个数据仓库" = "After installing Tokei.app, select the same data repo";
 "完成" = "Done";
@@ -282,7 +281,7 @@
 "已用 %@ / 总量 %@" = "Used %@ / %@ total";
 "已用 %@%%" = "Used %@%%";
 "已用尽" = "Exhausted";
-"已连续用机 %@ 分钟,起来活动一下 🧍" = "You have been at it %@ min—get up and stretch 🧍";
+"已连续用机 %@ 分钟，起来活动一下 🧍" = "You have been at it %@ min—get up and stretch 🧍";
 "已重置" = "Reset";
 "已隐藏 %@ 个项目" = "%@ hidden projects";
 "常规额度外" = "Beyond regular quota";
@@ -290,7 +289,6 @@
 "年" = "Year";
 "广撒网" = "Wide Net";
 "应用活跃统计" = "App activity stats";
-"开启后使用 Grok Bot 自身登录态查询官方额度和 Token，并按 5 分钟缓存。首次使用时确认一次系统授权；专用只读助手会保留授权，Tokei 重启和升级无需重复确认。登录 Token 仅在助手进程内存中使用。" = "When enabled, uses Grok Bot's own login session to query official quota and tokens, cached for 5 min. Confirm the system prompt once on first use; a dedicated read-only helper keeps the authorization so restarts and upgrades need no re-confirmation. Login tokens stay in helper memory only.";
 "开放 API（api.x.ai）" = "Public API (api.x.ai)";
 "当前展示最近一次成功结果；登录态或网络恢复后会自动刷新。" = "Showing the last successful result; refreshes automatically once login or network recovers.";
 "当前时间范围内还没有检测到额度下降" = "No quota drop detected in this range yet";
@@ -300,13 +298,13 @@
 "总成本" = "Total cost";
 "总额度" = "Total quota";
 "成就" = "Achievements";
-"成本按 API 价估算,非订阅实付" = "Cost estimated at API prices, not actual subscription spend";
+"成本按 API 价估算，非订阅实付" = "Cost estimated at API prices, not actual subscription spend";
 "或在设置的「隐私与额度」开启 Claude Code CLI 额度查询。" = "Or enable Claude Code CLI quota lookup in Settings → “Privacy & Quota”.";
 "所有模型已匹配 ✓" = "All models matched ✓";
 "所有订阅的额度重置时间都拿不到，定位不了周期" = "Cannot get reset times for any subscription, so cycles cannot be located";
 "打开设置" = "Open Settings";
-"找不到 Tokei.app，请将应用移到“应用程序”后重试" = "Tokei.app not found; move the app to “Applications” and retry";
-"找不到可注册的 Tokei.app，请将应用移到“应用程序”后重试" = "No registrable Tokei.app found; move the app to “Applications” and retry";
+"找不到 Tokei.app，请将应用移到「应用程序」后重试" = "Tokei.app not found; move the app to “Applications” and retry";
+"找不到可注册的 Tokei.app，请将应用移到「应用程序」后重试" = "No registrable Tokei.app found; move the app to “Applications” and retry";
 "按分钟聚合 · 剩余额度" = "Per-minute aggregation · remaining quota";
 "按天聚合 · 真实 token 消耗" = "Per-day aggregation · actual token usage";
 "按模型 (%@)" = "By model (%@)";
@@ -342,7 +340,7 @@
 "显示卡片" = "Show cards";
 "暂无数据" = "No data yet";
 "暂时无法读取" = "Temporarily unavailable";
-"暂未获取到额度数据" = "No quota data yet";
+"暂未读取到额度数据" = "No quota data yet";
 "更新 %@" = "Updated %@";
 "更新于 %@" = "Updated %@";
 "更新信息不完整" = "Update info incomplete";
@@ -361,7 +359,7 @@
 "未打包" = "Unpackaged";
 "未授权，或 Grok Bot 尚未登录" = "Not authorized, or Grok Bot is not signed in";
 "未授权，或 Zed 尚未登录" = "Not authorized, or Zed is not signed in";
-"未检测到本地数据: %@" = "No local data found: %@";
+"未检测到本地数据：%@" = "No local data found: %@";
 "未知 (%@)" = "Unknown (%@)";
 "未知" = "Unknown";
 "未设置" = "Not set";
@@ -409,7 +407,7 @@
 "活跃时段" = "Active hours";
 "活跃热力" = "Activity heatmap";
 "测试提醒" = "Test reminder";
-"测试提醒:久坐提醒已就绪 ✅" = "Test reminder: break reminder is ready ✅";
+"测试提醒：久坐提醒已就绪 ✅" = "Test reminder: break reminder is ready ✅";
 "消息数" = "Messages";
 "消息额度" = "Message quota";
 "添加设备" = "Add device";
@@ -421,7 +419,7 @@
 "爆肝日" = "Marathon Day";
 "版本与更新" = "Version & updates";
 "用 VS Code 打开" = "Open in VS Code";
-"用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、对话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。" = "Used to count active installs. On by default; can be turned off anytime. On each launch it attempts a single report of a random install ID, Tokei version, and OS name plus major/minor version. The server records first- and last-seen times plus the most recent source IP. No accounts, projects, chats, tokens, costs, or quotas are uploaded. Takes effect on next launch after toggling; the install ID is not multi-device synced.";
+"用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、会话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。" = "Used to count active installs. On by default; can be turned off anytime. On each launch it attempts a single report of a random install ID, Tokei version, and OS name plus major/minor version. The server records first- and last-seen times plus the most recent source IP. No accounts, projects, chats, tokens, costs, or quotas are uploaded. Takes effect on next launch after toggling; the install ID is not multi-device synced.";
 "用到%@%%" = "%@%% used";
 "用量结构" = "Usage breakdown";
 "用量统计不受影响；检测到订阅周期后会自动展示。" = "Usage stats unaffected; shown automatically once a subscription cycle is detected.";
@@ -477,7 +475,7 @@
 "语言" = "Language";
 "请先在 Zed 中登录 GitHub，再到设置的「Provider 额度」中授权读取登录态。" = "Sign in to GitHub in Zed first, then authorize login-session access in Settings → “Provider Quota”.";
 "请先完成多设备同步配置" = "Complete the multi-device sync setup first";
-"请先点击「选择」设置同步目录(需为 Git 仓库)" = "Click “Choose” to set a sync directory first (must be a Git repo)";
+"请先点击「选择」设置同步目录（需为 Git 仓库）" = "Click “Choose” to set a sync directory first (must be a Git repo)";
 "请在设置的「Provider 额度」中保存 Base URL 与 Group API Key。" = "Save your Base URL and Group API Key in Settings → “Provider Quota”.";
 "请在设置的「Provider 额度」中选择区域并保存 API Key。" = "Select a region and save your API Key in Settings → “Provider Quota”.";
 "请打开一次 Devin 桌面端并登录，它会把套餐额度写入本地；" = "Open the Devin desktop app and sign in once; it writes plan quota locally;";
@@ -485,7 +483,7 @@
 "请确认 Cursor.app 已登录；Tokei 会复用其本地登录态读取额度。" = "Make sure Cursor.app is signed in; Tokei reuses its local login session to read quota.";
 "读" = "cache";
 "读取 %@ 帮我配置 Tokei 多设备同步" = "Read %@ and help me set up Tokei multi-device sync";
-"读取 %@ 并帮我创建 Tokei 私有数据仓库,配置多设备同步" = "Read %@ and help me create a private Tokei data repo with multi-device sync";
+"读取 %@ 并帮我创建 Tokei 私有数据仓库，配置多设备同步" = "Read %@ and help me create a private Tokei data repo with multi-device sync";
 "读取" = "Read";
 "读取用量失败" = "Failed to read usage";
 "调用 %@" = "%@ calls";
@@ -546,10 +544,7 @@
 "额度窗口" = "Quota window";
 "额度轨迹" = "Quota History";
 "高峰 %@" = "Peak %@";
-"默认关闭。开启后仅在 Claude Desktop 缓存不可用时，使用 Claude Code CLI 已有登录态向 Anthropic 查询 5h、周及模型额度，并缓存 5 分钟。登录 Token 只在内存中使用，不写入 Tokei 文件。" = "Off by default. When on, only if Claude Desktop cache is unavailable, Tokei uses Claude Code CLI's existing login session to query Anthropic for 5h, weekly and model quotas, cached for 5 min. Login tokens stay in memory and are never written to Tokei files.";
-"默认关闭。开启后，Tokei 仅连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口；千问办公可能随之向官方服务刷新额度。Tokei 不读取或保存登录凭据，需保持千问办公已登录并运行。" = "Off by default. When on, Tokei only connects to the guarded endpoint the QwenWork desktop app exposes on local 127.0.0.1; QwenWork may refresh quota from official services as a result. Tokei never reads or stores login credentials; keep QwenWork signed in and running.";
 "默认只读 ~/.grok 本地日志，不访问网络" = "By default only reads local ~/.grok logs, no network access";
-"默认只读本机 Grok 日志中的额度快照，不访问网络。开启后才会用本地登录凭据请求 Grok 账单接口，以便拿到最新剩余额度。" = "By default only reads quota snapshots from local Grok logs, no network access. When enabled, requests the Grok billing API with local credentials for the latest remaining quota.";
 "（当前范围无可复制的用量）" = "(No copyable usage in this range)";
 "%@ 个工具 · %@ 个会话" = "%@ tools · %@ sessions";
 "%@用量" = "Usage · %@";
@@ -584,7 +579,7 @@
 "正在使用 · %@无活动后恢复" = "In use · returns to normal after %@ idle";
 "空闲时显示" = "Shown when idle";
 "菜单栏预览" = "Menu bar preview";
-"只影响状态栏剩余额度，与「显示卡片」无关。每项都是一个具体窗口：5h 是滚动的 5 小时窗口，周是本周配额。双额度按上面的顺序取前两项，单额度只显示剩得最少的那项；同一个工具显示两个窗口时，环旁边会标出 5h / 周，鼠标放到状态栏上能看到窗口全名。勾了但你的账号没有这个窗口，状态栏会跳过它；读数过期时照常显示上次的数字（变淡），窗口已重置、还没读到新数时显示「—」。" = "Only affects the remaining-quota readout in the menu bar, not “Show cards”. Each item is a specific window: 5h is a rolling 5-hour window, weekly is this week's quota. Dual quota takes the first two in the order above; single quota shows only the lowest remaining. When two windows of the same tool are shown, a small 5h / weekly tag appears next to the ring—hover the menu bar for full window names. Checked items with no such window on your account are skipped; expired readings still show the last number (dimmed), and a window that has reset without a new reading shows “—”.";
+"只影响状态栏剩余额度，与「显示卡片」无关。每项都是一个具体窗口：5h 是滚动的 5 小时窗口，周是本周额度。双额度按上面的顺序取前两项，单额度只显示剩得最少的那项；同一个工具显示两个窗口时，环旁边会标出 5h / 周，鼠标放到状态栏上能看到窗口全名。勾了但你的账号没有这个窗口，状态栏会跳过它；读数过期时照常显示上次的数字（变淡），窗口已重置、还没读到新数时显示「—」。" = "Only affects the remaining-quota readout in the menu bar, not “Show cards”. Each item is a specific window: 5h is a rolling 5-hour window, weekly is this week's quota. Dual quota takes the first two in the order above; single quota shows only the lowest remaining. When two windows of the same tool are shown, a small 5h / weekly tag appears next to the ring—hover the menu bar for full window names. Checked items with no such window on your account are skipped; expired readings still show the last number (dimmed), and a window that has reset without a new reading shows “—”.";
 
 /* Local data protection and quota alerts */
 "%@ 窗口剩余 %@%%" = "%@ remaining: %@%%";
@@ -605,7 +600,7 @@
 "恢复已完成 · 原始文件保护副本已保留" = "Restored · Original files preserved";
 "恢复预览" = "Preview restore";
 "手动本地备份，仅含用量账本和额度轨迹；不含密钥、配置或原始会话，不自动删除旧版本。" = "Manual local backup of the ledger and quota history only. No credentials, settings or raw conversations. Older versions are kept.";
-"按近期消耗速度，预计 %@ 分钟用完；实际速度可能变化。" = "At the recent rate, estimated depletion in %@ minutes; usage may change.";
+"按近期消耗速度，预计 %@ 后用尽；实际速度可能变化。" = "At the recent rate, estimated depletion in %@ minutes; usage may change.";
 "操作未完成，原始数据或保护副本已保留。请检查文件、版本和保存位置。" = "Operation incomplete; originals or safety copies preserved. Check files, version and destination.";
 "数据保护" = "Data protection";
 "数据已变化，请重新预览后再恢复" = "Data changed; preview again before restoring";
@@ -626,7 +621,7 @@
 "通知发送失败，将在有效读数下重试" = "Notification failed; retry with valid readings";
 "通知已关闭" = "Notifications off";
 "通知已开启" = "Notifications on";
-"预计提前用完时提醒" = "Alert on early depletion";
+"预计提前用尽时提醒" = "Alert on early depletion";
 "额度提醒" = "Quota alerts";
 "默认关闭。仅在正在使用工具且账号、读数和周期均有效时提醒；同一周期不重复发送，旧读数不用于预测。" = "Off by default. Alerts require an active tool, known account, fresh reading and valid cycle. No duplicate alerts per cycle or predictions from old readings.";
 "周窗口" = "Weekly window";
@@ -663,3 +658,10 @@
 "额度充足" = "plenty left";
 "预计可撑到重置" = "should last until reset";
 "窗口未开始计时" = "window not started";
+"只影响状态栏，与「显示卡片」无关。双额度取前两项，单额度只显示剩得最少的一项。" = "Menu bar only; unrelated to “Show cards”. Dual uses the first two, single shows whichever has the least left.";
+"默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。" = "On by default; turn off anytime. Only a random install ID, app version and OS version are sent, and the server keeps the latest source IP. No accounts, projects, sessions, tokens, costs or quotas.";
+"默认关闭。仅在 Claude Desktop 缓存不可用时，用 Claude Code CLI 的登录态查询 5h、周及模型额度，缓存 5 分钟；Token 只在内存中使用。" = "Off by default. Only when the Claude Desktop cache is unavailable, uses the Claude Code CLI login to query 5h, weekly and model quotas, cached for 5 minutes. The token stays in memory only.";
+"默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。" = "Reads local logs only by default, no network. When on, uses local login credentials to call the billing API for the latest remaining quota.";
+"开启后用 Grok Bot 自身登录态查询官方额度和 Token，缓存 5 分钟。首次授权一次，之后重启和升级无需再确认；Token 只在助手内存中使用。" = "When on, uses Grok Bot's own login to query official quota and tokens, cached for 5 minutes. Authorize once; restarts and upgrades won't ask again. The token stays in the helper's memory only.";
+"默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。" = "Off by default. When on, connects only to the protected interface the QwenWork desktop app serves on 127.0.0.1; no login credentials are read or saved. The app must stay signed in and running.";
+"千问办公可能随之向官方服务刷新额度。" = "QwenWork may refresh its quota from the official service as a result.";

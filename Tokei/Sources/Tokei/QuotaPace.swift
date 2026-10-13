@@ -87,14 +87,5 @@ struct QuotaPace: Equatable {
     }
 
     /// 时长的紧凑写法：`5d18h` / `2h05m` / `32m`，与菜单栏、额度行的倒计时同一风格。
-    static func duration(minutes: Double) -> String {
-        let m = max(0, Int(minutes.rounded()))
-        // 天级别按小时四舍五入（5d17h 而不是 5d16h59m），用整小时数换算才不会出现 "1d24h"。
-        if m >= 1440 {
-            let hours = Int((Double(m) / 60).rounded())
-            return "\(hours / 24)d\(hours % 24)h"
-        }
-        if m >= 60 { return "\(m / 60)h" + String(format: "%02d", m % 60) + "m" }
-        return "\(m)m"
-    }
+    static func duration(minutes: Double) -> String { Fmt.span(minutes: minutes) }
 }
