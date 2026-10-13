@@ -63,6 +63,16 @@ class OverviewLayoutTests(unittest.TestCase):
     def test_dark_segment_thumb_is_brighter(self):
         self.assertIn("dark: .white.opacity(0.30)", read("Design.swift"))
 
+    def test_followups_from_the_second_live_check(self):
+        """装机后真机复核发现的三处遗留。"""
+        self.assertIn('cost.components(separatedBy: " + ")', read("OverviewComponents.swift"),
+                      "头卡成本：人民币放第二行，别把总量数字挤成「212…」")
+        wrapped = read("WrappedView.swift")
+        self.assertIn('#"\\d{4}-\\d{2}-\\d{2}"#', wrapped, "巅峰日：名字里夹着日期的也不展示")
+        self.assertIn('#"\\d{10,}"#', wrapped, "巅峰日：连续 10 位以上数字的不展示")
+        self.assertIn("projects.filter { !Self.isTemporary($0.path) }", read("ProjectTrailView.swift"),
+                      "页脚的项目数只算可见的")
+
     def test_same_name_projects_show_the_parent_folder(self):
         """同名项目才在名字后追加灰色的上级目录名；美元加人民币的次段降色，并有悬停说明。"""
         project = read("ProjectTrailView.swift")

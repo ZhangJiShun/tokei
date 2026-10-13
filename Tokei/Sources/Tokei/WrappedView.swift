@@ -285,9 +285,12 @@ struct WrappedView: View {
         }
     }
 
-    /// 项目名里夹着原始会话 ID（`2026-10-03-scys-5552…` 这类以日期开头的）的不展示，看不懂又会被截断。
+    /// 项目名里带着原始会话 ID（含 `2026-10-03` 这样的日期、或连续 10 位以上数字）的不展示，看不懂又会被截断。
     func readableProjects(_ names: [String]?) -> [String] {
-        (names ?? []).filter { $0.range(of: #"^\d{4}-\d{2}-\d{2}"#, options: .regularExpression) == nil }
+        (names ?? []).filter {
+            $0.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression) == nil
+                && $0.range(of: #"\d{10,}"#, options: .regularExpression) == nil
+        }
     }
 
     // "2026-07-21" → "7月21日";异常输入原样返回。

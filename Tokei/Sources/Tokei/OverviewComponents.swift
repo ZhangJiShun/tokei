@@ -158,16 +158,25 @@ struct OverviewHero: View {
                 }
                 Spacer(minLength: 0)
                 if let cost {
+                    // 美元和人民币同时有时（「$9481.57 + ¥2.28」），人民币放到第二行：
+                    // 一行写完会把左边的总量数字挤成「212…」。
+                    let parts = cost.components(separatedBy: " + ")
                     VStack(alignment: .trailing, spacing: 0) {
                         Text(L("≈成本"))
                             .font(.system(size: Theme.fontSize(11)))
                             .foregroundStyle(Theme.tSecondary)
-                        Text(cost)
+                        Text(parts[0])
                             .font(.num(Theme.fontSize(19), .semibold))
                             .foregroundStyle(Theme.tPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
-                            .numberTransition(cost)
+                            .numberTransition(parts[0])
+                        if parts.count > 1 {
+                            Text("+ " + parts.dropFirst().joined(separator: " + "))
+                                .font(.num(Theme.fontSize(11)))
+                                .foregroundStyle(Theme.tSecondary)
+                                .lineLimit(1)
+                        }
                     }
                     .fixedSize(horizontal: true, vertical: false)
                 }

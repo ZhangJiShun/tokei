@@ -306,9 +306,11 @@ struct ProjectTrailView: View {
     }
 
     var footer: some View {
-        let earliest = projects.compactMap({ Self.parseDate($0.last_active) }).min()
+        // 临时目录项目被折叠时，页脚的数量和最远日期也只算列表里看得到的。
+        let counted = showTemporary ? projects : projects.filter { !Self.isTemporary($0.path) }
+        let earliest = counted.compactMap({ Self.parseDate($0.last_active) }).min()
         let earliestStr = earliest.map { Self.dateFormatter.string(from: $0) } ?? "?"
-        return Text(L("共 %@ 个项目 · 最远 %@", projects.count, earliestStr))
+        return Text(L("共 %@ 个项目 · 最远 %@", counted.count, earliestStr))
             .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
             .frame(maxWidth: .infinity)
             .padding(.top, 4)
