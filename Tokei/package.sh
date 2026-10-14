@@ -58,7 +58,17 @@ for arch in $ARCHS; do
     swift build -c release --arch "$arch"
 done
 
-APP="Tokei.app"
+# .app 放哪里：正式打包留在 Tokei/ 下（release.sh 依赖）；本地验证（TOKEI_LOCAL_BUILD=1）默认放缓存目录，
+# 否则项目里会多一份 Tokei.app，被 Spotlight/启动台收录成"第二个 Tokei"。可用 TOKEI_APP_DIR 覆盖。
+if [ -n "${TOKEI_APP_DIR:-}" ]; then
+    APP_DIR="$TOKEI_APP_DIR"
+elif [ "$LOCAL_BUILD" = true ]; then
+    APP_DIR="$HOME/Library/Caches/tokei-package"
+else
+    APP_DIR="$(pwd)"
+fi
+mkdir -p "$APP_DIR"
+APP="$APP_DIR/Tokei.app"
 PROJ_DIR="$(dirname "$(pwd)")"
 
 rm -rf "$APP"
@@ -152,7 +162,7 @@ fi
 codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
 xattr -cr "$APP" 2>/dev/null || true
-echo "Built: $(pwd)/$APP"
+echo "Built: $APP"
 
 # 打包 DMG（含自定义背景 + 图标布局）。本地开发只要 .app 时设 TOKEI_SKIP_DMG=1 跳过
 # （scripts/dev-install.sh 就是这样用的）：DMG 这一步要弹 Finder 窗口、多花十几秒。

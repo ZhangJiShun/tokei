@@ -94,7 +94,7 @@ if [ -z "${TOKEI_CODESIGN_IDENTITY:-}" ]; then
     fi
 fi
 echo "==> 编译并打包（签名: $TOKEI_CODESIGN_IDENTITY，架构: ${TOKEI_ARCHS:-arm64}）"
-(cd "$BUILD_DIR/Tokei" && TOKEI_LOCAL_BUILD=1 TOKEI_SKIP_DMG=1 TOKEI_ARCHS="${TOKEI_ARCHS:-arm64}" ./package.sh)
+(cd "$BUILD_DIR/Tokei" && TOKEI_LOCAL_BUILD=1 TOKEI_APP_DIR="$BUILD_DIR/Tokei" TOKEI_SKIP_DMG=1 TOKEI_ARCHS="${TOKEI_ARCHS:-arm64}" ./package.sh)
 
 NEW_APP="$BUILD_DIR/Tokei/Tokei.app"
 [ -d "$NEW_APP" ] || { echo "没有生成 $NEW_APP，打包失败" >&2; exit 1; }

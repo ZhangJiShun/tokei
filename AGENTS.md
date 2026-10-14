@@ -127,6 +127,7 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 |---|---|---|---|
 | 2026-10-01 | v1.0.45（`ebd197f`，领先 12 个提交） | `f667c2c` 重构 → `2738aa9` 合并 | 11 个文件冲突已解决；上游「过期读数保留 / 已重置写 —」移植进 `MenuBarQuota`/`MenuBarIdle`；`QuotaHistoryProjection.dailyConsumption` 补了显式类型（上游原写法在本机 swiftc 下类型检查超时） |
 | 2026-10-09 | v1.0.46（`6da2b5d`，领先 19 个提交，含 PR #112/#113/#114） | `52b85ad` 合并 | 10 个文件冲突已解决，界面取本地；采纳采集器提速、速度/首字数据层、Pi/WorkBuddy 口径、多设备 Claude 额度、Usage 大栈解码修复；面板跟随锚点移植到 NSPanel；表头检查更新按钮不做（有新版本时提示，由人工叫我同步）；底部文字精简（未检测行移到设置「数据」，表盘图例改悬停提示）；暂缓：卡片速度/首字展示、首页高度按最长页签、Grok Bot 重新授权提示（待效果图）。681 个测试通过，swift build 通过，未做截图与真机验证 |
+| 2026-10-09 | 无（未同步上游，仍为 v1.0.46） | `48c3704` 账本校验修复 → `8c2fffe` 项目页切换优化 | 修复项目页空白：账本保护校验接受 OpenCode、Hermes、Devin、Grok 的按项目分桶明细（此前每轮刷新 LedgerReadError）；项目页列表改为按需构建、排序只做一次、日期格式器复用，切回项目页从约 0.9 秒降到 0.12 秒即显示（3 次 AppleScript 截图，人工判断，非精确计时）。682 个测试通过，swift build 通过。删除仓库内旧构建 `Tokei/Tokei.app`（1.0.45，已被忽略、未跟踪） |
 
 ---
 
@@ -173,7 +174,7 @@ scripts/dev-install.sh --no-launch
 - 在 `~/Library/Caches/tokei-dev-build` 里编译（保留编译缓存，不碰仓库里的 `Tokei.app`）；默认只编 Apple 芯片（`TOKEI_ARCHS=arm64`），`TOKEI_SKIP_DMG=1` 跳过 DMG。
 - 旧版本 `mv` 到 `~/.tokei-dev-backups/`（不会自动清理，需要时自己删）。
 - 攒一批改动、我这边验证过再装一次；不用每个小改动都装。
-- 要出可分发的 DMG（本地验证用）：`TOKEI_LOCAL_BUILD=1 TOKEI_ARCHS=arm64 ./package.sh`，产物复制到 `~/Downloads/` 用新文件名。
+- 要出可分发的 DMG（本地验证用）：`TOKEI_LOCAL_BUILD=1 TOKEI_ARCHS=arm64 ./package.sh`，产物复制到 `~/Downloads/` 用新文件名。本地构建的 `.app` 落在 `~/Library/Caches/tokei-package/`（不进项目目录）。**项目里（`Tokei/Tokei.app`）和 `~/Downloads/` 里不要留 `.app`**：Spotlight/启动台会把它收录成第二个 Tokei；`Tokei/.metadata_never_index` 已让 Spotlight 跳过该目录。
 
 ### 本地签名证书（已建好）
 
