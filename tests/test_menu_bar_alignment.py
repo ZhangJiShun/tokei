@@ -20,6 +20,14 @@ class MenuBarAlignmentTests(unittest.TestCase):
         self.assertIn(".baselineOffset: 0.6", block)
         self.assertNotIn(".baselineOffset: 1", block)
 
+    def test_muted_claude_icon_follows_the_menu_bar_appearance(self):
+        """空闲（静音）样式里 Claude 图标不能是去色的浅灰：亮色菜单栏上看不见。要染成 labelColor。"""
+        dyn = (SRC / "MenuBarDynamic.swift").read_text()
+        start = dyn.index("case .claude:")
+        block = dyn[start:start + 700]
+        self.assertIn("if grayscale", block)
+        self.assertIn("tinted(mask, .labelColor)", block)
+
 
 if __name__ == "__main__":
     unittest.main()

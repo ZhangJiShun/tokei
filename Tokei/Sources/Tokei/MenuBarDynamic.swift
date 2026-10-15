@@ -58,7 +58,13 @@ enum ToolIcons {
     static func draw(_ tool: ActivityTool, in rect: NSRect, alpha: CGFloat, grayscale: Bool = false) {
         switch tool {
         case .claude:
-            draw("claude-color", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
+            if grayscale, let mask = image("claude-color") {
+                // 静音（空闲）时：图标是纯色形状，直接当蒙版染成跟随菜单栏深浅的颜色。
+                // 去色后的浅灰在亮色菜单栏上几乎看不见（用户截图里中心是空的）。
+                tinted(mask, .labelColor).draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+            } else {
+                draw("claude-color", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
+            }
         case .codex:
             draw("codex-color", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
         case .kimicode:
