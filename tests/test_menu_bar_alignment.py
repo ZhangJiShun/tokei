@@ -28,6 +28,12 @@ class MenuBarAlignmentTests(unittest.TestCase):
         self.assertIn("if grayscale", block)
         self.assertIn("tinted(mask, .labelColor)", block)
 
+    def test_status_title_is_redrawn_when_the_menu_bar_appearance_changes(self):
+        """自动切换深浅色时，标题文字颜色要跟着重设：指纹里带外观，并监听按钮的 effectiveAppearance。"""
+        main = (SRC / "main.swift").read_text()
+        self.assertIn("b.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])", main)
+        self.assertIn("b.observe(\\.effectiveAppearance", main)
+
 
 if __name__ == "__main__":
     unittest.main()

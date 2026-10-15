@@ -326,6 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 上一次写给辅助功能的文字：没变就不重设（重设会让系统白做一遍工作）。
     private var lastAccessibilityLabel = ""
     private var lastPresentationKey = ""
+    private var statusAppearanceObservation: NSKeyValueObservation?
     /// 同一种布局内的最大宽度。内容变短（100%→99%）时宽度不回缩，菜单栏里别的图标就不会跟着左右抖。
     private var statusWidthLayout = ""
     private var statusWidthFloor: CGFloat = 0
@@ -365,7 +366,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             b.target = self
             b.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        if let b = statusItem.button { hoverCard.attach(to: b) }
+        if let b = statusItem.button {
+            hoverCard.attach(to: b)
+            // 菜单栏外观变了（自动切换深浅色、壁纸变了）就重画一次。
+            statusAppearanceObservation = b.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                DispatchQueue.main.async { self?.statusAppearanceDidChange() }
+            }
+        }
         hoverCard.isSuppressed = { [weak self] in self?.panelController.isShown ?? false }
         // 第一帧就要有数字：先读磁盘上的缓存，再画菜单栏（不然启动时会先画一个「…」）。
         store.primeCachedUsage()
@@ -456,6 +463,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
+
+    /// 菜单栏外观变了：重设标题，让文字颜色按新外观重新解析。
+    private func statusAppearanceDidChange() { updateStatusTitle() }
 
     func updateStatusTitle() {
         guard let b = statusItem?.button else { return }
@@ -550,7 +560,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hover.footnotes.insert(L("多设备同步已连续失败 %@ 次，请打开设置查看", store.syncFailStreak), at: 0)
         }
         // 画面指纹没变就不重设图标和标题：重设会让状态项重新排版，每次刷新都来一遍没有意义。
-        let key = presentation.signature.isEmpty ? "" : presentation.signature + "|\(syncWarning)"
+        // 菜单栏深浅也算进指纹：开着「自动切换深浅色」时，白天解析出来的文字颜色（labelColor）
+        // 到了晚上不会自己更新，必须在外观变了之后重设一次标题（否则深色菜单栏上数字是黑的）。
+        let appearance = b.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])?.rawValue ?? ""
+        let key = presentation.signature.isEmpty ? "" : presentation.signature + "|\(syncWarning)|\(appearance)"
         if key.isEmpty || key != lastPresentationKey {
             lastPresentationKey = key
             b.image = presentation.image
