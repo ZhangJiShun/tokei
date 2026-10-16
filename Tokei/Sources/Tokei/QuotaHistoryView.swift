@@ -69,7 +69,7 @@ struct QuotaHistoryView: View {
     /// 有周期数据的工具,固定顺序 —— 免得刷新一次卡片就换个位置。
     private var cycleTools: [String] {
         let present = Set((detail.payload?.cycles ?? []).map(\.tool))
-        return ["claude", "codex", "grok"].filter(present.contains)
+        return ActivityTool.cycleTools.map(\.id).filter(present.contains)
     }
 
     private var visibleCycleTools: [String] {
@@ -265,6 +265,7 @@ struct QuotaHistoryView: View {
         detail.payload?.missing ?? []
     }
 
+    /// 拿不到额度读数时怎么找回来。有专门说法的工具写在这里；没有的用通用一句，新工具不用改这里。
     private func missingHint(_ tool: String) -> String {
         switch tool {
         case "claude":
@@ -272,8 +273,10 @@ struct QuotaHistoryView: View {
                 + L("或在设置的「隐私与额度」开启 Claude Code CLI 额度查询。")
         case "grok":
             return L("Grok 还没有周额度卡片：登录一次 grok.com 让 Tokei 抓到额度读数。")
-        default:
+        case "codex":
             return L("Codex 还没有周额度卡片：跑一次 codex 让它刷新额度读数。")
+        default:
+            return L("%@ 还没有周额度卡片：用一次它，让 Tokei 读到额度。", cycleName(tool))
         }
     }
 
@@ -452,19 +455,11 @@ struct QuotaHistoryView: View {
     }
 
     private func cycleName(_ tool: String) -> String {
-        switch tool {
-        case "claude": return "Claude Code"
-        case "grok": return "Grok"
-        default: return "Codex"
-        }
+        ActivityTool(rawValue: tool)?.displayName ?? tool
     }
 
     private func cycleTint(_ tool: String) -> Color {
-        switch tool {
-        case "claude": return Theme.claude
-        case "grok": return Theme.grok
-        default: return Theme.codex
-        }
+        ActivityTool(rawValue: tool)?.panelTint ?? Theme.codex
     }
 
     private func cyclePlaceholder(_ text: String) -> some View {
@@ -480,23 +475,38 @@ struct QuotaHistoryView: View {
 
     // MARK: - 长跨度每日消耗
 
+    /// 趋势图里出现的工具：有周额度的一律显示（和以前一样）；只有趋势的（如 WorkBuddy）这个区间有用量才显示，
+    /// 没用过它的人不会看到一列 0。
+    private static func trendTools(in points: [QuotaDailyPoint]) -> [ActivityTool] {
+        ActivityTool.trendTools.filter { tool in
+            tool.quotaPage == .full || points.contains { $0.tokens(for: tool.id) > 0 }
+        }
+    }
+
     private var dailyTokensSection: some View {
         let points = recentDailyPoints
-        let claude = points.reduce(0) { $0 + $1.c }
-        let codex = points.reduce(0) { $0 + $1.x }
-        let grok = points.reduce(0) { $0 + $1.g }
+        let tools = Self.trendTools(in: points)
+        let totals = tools.map { tool in
+            (tool: tool,
+             tokens: points.reduce(0) { $0 + $1.tokens(for: tool.id) },
+             credits: points.reduce(0.0) { $0 + $1.credits(for: tool.id) })
+        }
+        let grand = totals.reduce(0) { $0 + $1.tokens }
         return Card(tint: Theme.codex) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    dailyStat("Claude Code", claude, Theme.claude)
-                    dailyStat("Codex", codex, Theme.codex)
-                    dailyStat("Grok", grok, Theme.grok)
-                    dailyStat(L("合计"), claude + codex + grok, Theme.tPrimary)
+                // 一行最多 4 个工具，更多的自动折到下一行；合计单独一行。
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: 4),
+                          alignment: .leading, spacing: 10) {
+                    ForEach(totals, id: \.tool.id) { item in
+                        dailyStat(item.tool.displayName, item.tokens, item.tool.panelTint,
+                                  credits: item.tool.metric == .credits ? item.credits : nil)
+                    }
                 }
+                dailyStat(L("合计"), grand, Theme.tPrimary)
                 if points.isEmpty {
                     dailyEmpty
                 } else {
-                    QuotaDailyChart(points: points)
+                    QuotaDailyChart(points: points, tools: tools)
                 }
             }
         }
@@ -511,7 +521,7 @@ struct QuotaHistoryView: View {
         return (detail.payload?.daily ?? []).filter { $0.d >= key }
     }
 
-    private func dailyStat(_ title: String, _ tokens: Int, _ tint: Color) -> some View {
+    private func dailyStat(_ title: String, _ tokens: Int, _ tint: Color, credits: Double? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: Theme.fontSize(9.5)))
@@ -526,6 +536,13 @@ struct QuotaHistoryView: View {
                 .foregroundStyle(Theme.tTertiary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
+            // 按积分计费的工具：token 下面再写一行积分（token 是主，积分是小字）。
+            if let credits, credits > 0 {
+                Text(L("%@ 积分", Fmt.credits(credits)))
+                    .font(.num(Theme.fontSize(8.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -772,6 +789,8 @@ struct QuotaHistoryView: View {
 /// 长跨度下画每日真实 token 消耗:额度% 快照只保留 7 天,月/年区间没有曲线可画。
 private struct QuotaDailyChart: View {
     let points: [QuotaDailyPoint]
+    /// 画哪些工具（颜色、名字都从登记表来）。
+    let tools: [ActivityTool]
 
     @State private var hover: QuotaDailyPoint?
 
@@ -785,11 +804,7 @@ private struct QuotaDailyChart: View {
     private var bars: [Bar] {
         points.flatMap { point -> [Bar] in
             guard let day = Self.dayFormatter.date(from: point.d) else { return [] }
-            return [
-                Bar(day: day, tool: "Claude Code", tokens: point.c),
-                Bar(day: day, tool: "Codex", tokens: point.x),
-                Bar(day: day, tool: "Grok", tokens: point.g),
-            ]
+            return tools.map { Bar(day: day, tool: $0.displayName, tokens: point.tokens(for: $0.id)) }
         }
     }
 
@@ -802,8 +817,8 @@ private struct QuotaDailyChart: View {
             .foregroundStyle(by: .value(L("工具"), bar.tool))
         }
         .chartForegroundStyleScale(
-            domain: ["Claude Code", "Codex", "Grok"],
-            range: [Theme.claude, Theme.codex, Theme.grok]
+            domain: tools.map(\.displayName),
+            range: tools.map(\.panelTint)
         )
         .chartLegend(position: .top, alignment: .trailing, spacing: 10)
         .chartXAxis {
@@ -868,16 +883,17 @@ private struct QuotaDailyChart: View {
             Text(point.d)
                 .font(.num(Theme.fontSize(9.5), .semibold))
                 .foregroundStyle(Theme.tPrimary)
-            hoverRow("Claude Code", point.c, Theme.claude)
-            hoverRow("Codex", point.x, Theme.codex)
-            hoverRow("Grok", point.g, Theme.grok)
-            Text(L("合计 %@", Fmt.grouped(point.total)))
+            ForEach(tools, id: \.id) { tool in
+                hoverRow(tool.displayName, point.tokens(for: tool.id), tool.panelTint,
+                         credits: tool.metric == .credits ? point.credits(for: tool.id) : nil)
+            }
+            Text(L("合计 %@", Fmt.grouped(tools.reduce(0) { $0 + point.tokens(for: $1.id) })))
                 .font(.num(Theme.fontSize(8.5)))
                 .foregroundStyle(Theme.tTertiary)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 6)
-        .frame(width: 150, alignment: .leading)
+        .frame(width: 170, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 7)
                 .fill(Theme.bubbleFill)
@@ -891,7 +907,7 @@ private struct QuotaDailyChart: View {
         .allowsHitTesting(false)
     }
 
-    private func hoverRow(_ title: String, _ tokens: Int, _ tint: Color) -> some View {
+    private func hoverRow(_ title: String, _ tokens: Int, _ tint: Color, credits: Double? = nil) -> some View {
         HStack(spacing: 4) {
             Circle()
                 .fill(tint)
@@ -900,7 +916,7 @@ private struct QuotaDailyChart: View {
                 .font(.system(size: Theme.fontSize(9)))
                 .foregroundStyle(Theme.tSecondary)
             Spacer(minLength: 4)
-            Text(Fmt.human(tokens))
+            Text(Fmt.human(tokens) + (credits.map { $0 > 0 ? " · " + L("%@ 积分", Fmt.credits($0)) : "" } ?? ""))
                 .font(.num(Theme.fontSize(9.5), .semibold))
                 .foregroundStyle(Theme.tPrimary)
         }
@@ -1080,4 +1096,19 @@ private struct QuotaHistoryChart: View {
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
+}
+
+extension ActivityTool {
+    /// 面板里这个工具的颜色。已有面板配色的工具用面板的（浅色下带一点压暗），
+    /// 新工具没单独配色时用登记表里的 RGB，不用再改这里。
+    var panelTint: Color {
+        switch id {
+        case "claude": return Theme.claude
+        case "codex": return Theme.codex
+        case "grok": return Theme.grok
+        case "kimicode": return Theme.kimicode
+        case "workbuddy": return Theme.workbuddy
+        default: return Color(nsColor: nsColor)
+        }
+    }
 }

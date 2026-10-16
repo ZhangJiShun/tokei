@@ -28,6 +28,7 @@ struct ActivityTool: Hashable, Identifiable {
     let icon: Icon
     let tint: RGB
     let metric: Metric
+    let quotaPage: QuotaPage
     let logRoots: (_ home: String, _ env: [String: String]) -> [String]
     let isActivityFile: (_ fileName: String) -> Bool
 
@@ -51,6 +52,16 @@ struct ActivityTool: Hashable, Identifiable {
         case credits
     }
 
+    /// 这个工具在额度页里出现几块（工具 id 要和采集器的 _QUOTA_TREND_TOOLS / _QUOTA_TOOLS 一致）。
+    enum QuotaPage: Hashable {
+        /// 周额度卡片、额度轨迹、用量趋势都有（有额度窗口）。
+        case full
+        /// 只出现在「用量趋势」（每天真实 token）：没有额度上限，没有周期，也不会出「缺周额度」的提示。
+        case trendOnly
+        /// 额度页里不出现。
+        case none
+    }
+
     struct RGB: Hashable {
         var r: Double, g: Double, b: Double
     }
@@ -72,21 +83,21 @@ struct ActivityTool: Hashable, Identifiable {
     static let claude = ActivityTool(
         id: "claude", usageIDs: ["claude"], name: "Claude Code", shortName: "Claude",
         defaultsKey: "menuBarDynamicClaude", icon: .shape("claude-color"),
-        tint: .init(r: 0.92, g: 0.52, b: 0.40), metric: .quota,
+        tint: .init(r: 0.92, g: 0.52, b: 0.40), metric: .quota, quotaPage: .full,
         logRoots: { home, _ in [home + "/.claude/projects"] },
         isActivityFile: { $0.hasSuffix(".jsonl") })
 
     static let codex = ActivityTool(
         id: "codex", usageIDs: ["codex"], name: "Codex", shortName: "Codex",
         defaultsKey: "menuBarDynamicCodex", icon: .color("codex-color"),
-        tint: .init(r: 0.42, g: 0.68, b: 0.98), metric: .quota,
+        tint: .init(r: 0.42, g: 0.68, b: 0.98), metric: .quota, quotaPage: .full,
         logRoots: { home, _ in [home + "/.codex/sessions"] },
         isActivityFile: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") })
 
     static let kimicode = ActivityTool(
         id: "kimicode", usageIDs: ["kimicode"], name: "Kimi Code", shortName: "Kimi",
         defaultsKey: "menuBarDynamicKimi", icon: .kimi,
-        tint: .init(r: 0.27, g: 0.78, b: 0.60), metric: .quota,
+        tint: .init(r: 0.27, g: 0.78, b: 0.60), metric: .quota, quotaPage: .none,
         logRoots: { home, env in
             if let configured = env["TOKEI_KIMI_DIR"] ?? env["KIMI_CODE_HOME"] ?? env["KIMI_SHARE_DIR"], !configured.isEmpty {
                 return [ActivityLogLocations.expand(configured, home: home) + "/sessions"]
@@ -98,7 +109,7 @@ struct ActivityTool: Hashable, Identifiable {
     static let grok = ActivityTool(
         id: "grok", usageIDs: ["grok"], name: "Grok", shortName: "Grok",
         defaultsKey: "menuBarDynamicGrok", icon: .mask("grok"),
-        tint: .init(r: 0.65, g: 0.68, b: 0.75), metric: .quota,
+        tint: .init(r: 0.65, g: 0.68, b: 0.75), metric: .quota, quotaPage: .full,
         logRoots: { home, env in
             let grokHome = env["GROK_HOME"].flatMap { $0.isEmpty ? nil : ActivityLogLocations.expand($0, home: home) }
                 ?? home + "/.grok"
@@ -112,12 +123,17 @@ struct ActivityTool: Hashable, Identifiable {
     static let workbuddy = ActivityTool(
         id: "workbuddy", usageIDs: ["workbuddy", "workbuddy_ai"], name: "WorkBuddy", shortName: "WorkBuddy",
         defaultsKey: "menuBarDynamicWorkBuddy", icon: .color("workbuddy"),
-        tint: .init(r: 0.08, g: 0.78, b: 0.63), metric: .credits,
+        tint: .init(r: 0.08, g: 0.78, b: 0.63), metric: .credits, quotaPage: .trendOnly,
         logRoots: { home, _ in [home + "/.workbuddy/projects", home + "/.workbuddy-ai/projects"] },
         isActivityFile: { $0.hasSuffix(".jsonl") })
 
     /// 登记顺序 = 设置里胶囊的顺序。
     static let all: [ActivityTool] = [.claude, .codex, .kimicode, .grok, .workbuddy]
+
+    /// 额度页里「用量趋势」出现的工具，顺序 = 统计列和图例的顺序。
+    static var trendTools: [ActivityTool] { all.filter { $0.quotaPage != .none } }
+    /// 额度页里有周额度卡片的工具。
+    static var cycleTools: [ActivityTool] { all.filter { $0.quotaPage == .full } }
 }
 
 extension ActivityTool {

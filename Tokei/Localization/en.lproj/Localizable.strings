@@ -690,3 +690,5 @@
 "长按 2 秒" = "Hold 2 s";
 "电源键和 Touch ID 键拦不住，清洁时别压它们。首次使用需要在系统设置里给「辅助功能」权限。" = "The power and Touch ID keys can't be blocked, so avoid pressing them. First use needs Accessibility permission in System Settings.";
 "今日 %@ 积分" = "Today %@ credits";
+"%@ 积分" = "%@ credits";
+"%@ 还没有周额度卡片：用一次它，让 Tokei 读到额度。" = "%@ has no weekly quota card yet: use it once so Tokei can read its quota.";

@@ -623,3 +623,5 @@
 "长按 2 秒" = "Maintenir 2 s";
 "电源键和 Touch ID 键拦不住，清洁时别压它们。首次使用需要在系统设置里给「辅助功能」权限。" = "Les touches d'alimentation et Touch ID ne peuvent pas être bloquées : évitez de les presser. La première utilisation demande l'autorisation Accessibilité dans Réglages Système.";
 "今日 %@ 积分" = "Aujourd'hui %@ crédits";
+"%@ 积分" = "%@ crédits";
+"%@ 还没有周额度卡片：用一次它，让 Tokei 读到额度。" = "%@ n'a pas encore de carte de quota hebdo : utilisez-le une fois pour que Tokei lise son quota.";

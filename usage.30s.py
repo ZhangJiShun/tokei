@@ -17089,6 +17089,17 @@ _QUOTA_ANCHOR_JITTER = 120
 _QUOTA_CYCLE_MIN_USED_PCT = 2
 # 有周额度窗口的三个工具 → 日表里的短键。
 _QUOTA_TOOLS = (("claude", "c"), ("codex", "x"), ("grok", "g"))
+# 额度页「用量趋势」（每天真实 token）里出现的工具：(工具 id, 账本里的来源 id…)。
+# 和 _QUOTA_TOOLS 的区别：这里的工具不一定有周额度（WorkBuddy 只有积分和 token，没有额度上限），
+# 所以只进趋势图，不参与周期卡、也不会触发「还没有周额度卡片」的提示。
+# 工具 id 必须和界面登记表（ToolActivity.swift 的 ActivityTool.all）里 quotaPage 不是 none 的一致，
+# 顺序 = 界面里统计列和图例的顺序（tests/test_quota_trend_tools.py 会核对）。
+_QUOTA_TREND_TOOLS = (
+    ("claude", ("claude",)),
+    ("codex", ("codex",)),
+    ("grok", ("grok",)),
+    ("workbuddy", ("workbuddy", "workbuddy_ai")),  # 国际版是同一个产品，数字按和算
+)
 
 
 def _quota_local_day_range(day_key):
@@ -17153,13 +17164,29 @@ def _quota_day_tokens(tool, entry):
 
 
 def _quota_daily_from_tools(tools):
-    """账本日表 → {日: {"c": …, "x": …, "g": …}}。"""
+    """账本日表 → {日: {"c": …, "x": …, "g": …, "t": {工具id: token}, "cr": {工具id: 积分}}}。
+
+    c / x / g 是老版界面认的三个字段（周期卡按它们算窗口 token），照旧保留；
+    t / cr 是新的、按工具 id 的字典，趋势图和统计列读它们，加新工具不用再加字段。
+    """
     out = {}
     for tool, key in _QUOTA_TOOLS:
         for day, entry in (tools.get(tool) or {}).items():
             if isinstance(entry, dict):
                 out.setdefault(day, {k: 0 for _t, k in _QUOTA_TOOLS})[key] = \
                     _quota_day_tokens(tool, entry)
+    for tool, sources in _QUOTA_TREND_TOOLS:
+        for source in sources:
+            for day, entry in (tools.get(source) or {}).items():
+                if not isinstance(entry, dict):
+                    continue
+                row = out.setdefault(day, {k: 0 for _t, k in _QUOTA_TOOLS})
+                tokens = row.setdefault("t", {})
+                tokens[tool] = tokens.get(tool, 0) + _quota_day_tokens(source, entry)
+                credits = float(entry.get("credits", 0) or 0)
+                if credits > 0:
+                    bucket = row.setdefault("cr", {})
+                    bucket[tool] = round(bucket.get(tool, 0.0) + credits, 2)
     return out
 
 
@@ -17532,6 +17559,12 @@ def build_quota_detail():
             agg = merged.setdefault(day, {key: 0 for _t, key in _QUOTA_TOOLS})
             for _tool, key in _QUOTA_TOOLS:
                 agg[key] += value.get(key, 0)
+            # 按工具 id 的 token / 积分：各设备相加。
+            for field in ("t", "cr"):
+                for tool, amount in (value.get(field) or {}).items():
+                    bucket = agg.setdefault(field, {})
+                    bucket[tool] = round(bucket.get(tool, 0) + amount, 2) if field == "cr" \
+                        else bucket.get(tool, 0) + int(amount)
 
     return {
         "daily": [dict(d=day, **value) for day, value in sorted(merged.items())],
