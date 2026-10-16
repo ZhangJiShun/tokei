@@ -25,3 +25,7 @@ their respective owners and are used here only to identify those products.
 Files: the *.png files are 128px renders of the SVGs in source/ (kimi-color.svg is
 split into kimi-dot.png and kimi-mark.png so the letter can follow the menu bar's
 light/dark appearance; grok.png is a single-colour mask tinted at draw time).
+
+
+workbuddy.png is the WorkBuddy app icon supplied by the user for personal local use in this fork;
+it is not covered by the license above.

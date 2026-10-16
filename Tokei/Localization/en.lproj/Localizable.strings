@@ -671,3 +671,4 @@
 "当天额度回升的次数（滚动窗口里旧用量过期时会回升）" = "Times the quota went back up that day (old usage expiring from the rolling window)";
 "用量趋势" = "Usage trend";
 "美元与人民币各自计价，不折算" = "USD and CNY are priced separately, not converted";
+"今日 %@ 积分" = "Today %@ credits";

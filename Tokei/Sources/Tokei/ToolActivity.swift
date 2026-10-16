@@ -6,32 +6,125 @@ import Foundation
 //   1. 会话日志有写入（文件系统事件，见 ActivityWatcher.swift）——约 1 秒内认出；
 //   2. 完整扫描后今日 token 数增加（兜底，最多延迟一个刷新周期）。
 
-/// 能触发菜单栏动态显示的工具：都有可读的额度窗口，也都有本地会话日志。
-enum ActivityTool: String, CaseIterable, Identifiable {
-    case claude, codex, kimicode, grok
-
-    var id: String { rawValue }
-
+/// 能触发菜单栏动态显示的工具。**登记表**：以后接一个新应用，只需要在 `ActivityTool.all` 里加一条，
+/// 再把图标 png 放进 Resources/icons；监听、显示、设置里的开关、悬停卡片都会自己跟上，不用再改别处。
+///
+/// 一条要说清楚这几件事：
+///   · 叫什么、图标是哪张图、环的颜色（`name` / `shortName` / `icon` / `tint`）；
+///   · 会话日志在哪个目录、哪些文件的写入算「在用」（`logRoots` / `isActivityFile`，要和采集器认的一致）；
+///   · 环里放什么：有额度窗口的画「剩余 %」（`.quota`）；没有额度的（如 WorkBuddy）只画图标，
+///     数字写今日积分（`.credits`）。
+struct ActivityTool: Hashable, Identifiable {
+    /// 登记表里的稳定标识，也是 UserDefaults 之外的各处存储键的来源，一旦发布就别改。
+    let id: String
     /// 额度窗口、卡片、用量汇总里用的工具 id（`QuotaDialBuilder` / `UsageSummaryBuilder`）。
-    var usageID: String { rawValue }
+    /// 一个工具可以对应多个统计来源（WorkBuddy 国际版是另一个 id，数字按和算）。
+    let usageIDs: [String]
+    let name: String
+    /// 设置页胶囊上的短名。
+    let shortName: String
+    /// 设置里「参与的工具」开关的存储键。默认全部参与。
+    let defaultsKey: String
+    let icon: Icon
+    let tint: RGB
+    let metric: Metric
+    let logRoots: (_ home: String, _ env: [String: String]) -> [String]
+    let isActivityFile: (_ fileName: String) -> Bool
 
-    var displayName: String {
-        switch self {
-        case .claude: return "Claude Code"
-        case .codex: return "Codex"
-        case .kimicode: return "Kimi Code"
-        case .grok: return "Grok"
-        }
+    /// 菜单栏环中央的图标怎么画（具体绘制在 MenuBarDynamic.swift 的 ToolIcons 里）。
+    enum Icon: Hashable {
+        /// 彩色 png；空闲静音时去色。
+        case color(String)
+        /// 纯色形状的 png（只有一种颜色）；空闲静音时当蒙版染成跟随菜单栏深浅的颜色，不去色（去色后浅灰在亮色菜单栏上看不见）。
+        case shape(String)
+        /// 单色蒙版，始终按菜单栏深浅染色。
+        case mask(String)
+        /// Kimi：蓝点保留原色，K 跟随菜单栏深浅。
+        case kimi
     }
 
-    /// 设置里「参与的工具」开关的存储键。默认全部参与。
-    var defaultsKey: String {
-        switch self {
-        case .claude: return "menuBarDynamicClaude"
-        case .codex: return "menuBarDynamicCodex"
-        case .kimicode: return "menuBarDynamicKimi"
-        case .grok: return "menuBarDynamicGrok"
-        }
+    /// 环里放什么。
+    enum Metric: Hashable {
+        /// 有额度窗口：画剩余 %，数字写剩余 %。
+        case quota
+        /// 没有额度上限：不画弧，数字写今日积分。
+        case credits
+    }
+
+    struct RGB: Hashable {
+        var r: Double, g: Double, b: Double
+    }
+
+    // 按身份比较：闭包不能比较。
+    static func == (a: ActivityTool, b: ActivityTool) -> Bool { a.id == b.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    // MARK: 兼容旧用法（原来是 String 枚举）
+
+    var rawValue: String { id }
+    var usageID: String { usageIDs[0] }
+    var displayName: String { name }
+
+    static var allCases: [ActivityTool] { all }
+
+    // MARK: 登记表
+
+    static let claude = ActivityTool(
+        id: "claude", usageIDs: ["claude"], name: "Claude Code", shortName: "Claude",
+        defaultsKey: "menuBarDynamicClaude", icon: .shape("claude-color"),
+        tint: .init(r: 0.92, g: 0.52, b: 0.40), metric: .quota,
+        logRoots: { home, _ in [home + "/.claude/projects"] },
+        isActivityFile: { $0.hasSuffix(".jsonl") })
+
+    static let codex = ActivityTool(
+        id: "codex", usageIDs: ["codex"], name: "Codex", shortName: "Codex",
+        defaultsKey: "menuBarDynamicCodex", icon: .color("codex-color"),
+        tint: .init(r: 0.42, g: 0.68, b: 0.98), metric: .quota,
+        logRoots: { home, _ in [home + "/.codex/sessions"] },
+        isActivityFile: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") })
+
+    static let kimicode = ActivityTool(
+        id: "kimicode", usageIDs: ["kimicode"], name: "Kimi Code", shortName: "Kimi",
+        defaultsKey: "menuBarDynamicKimi", icon: .kimi,
+        tint: .init(r: 0.27, g: 0.78, b: 0.60), metric: .quota,
+        logRoots: { home, env in
+            if let configured = env["TOKEI_KIMI_DIR"] ?? env["KIMI_CODE_HOME"] ?? env["KIMI_SHARE_DIR"], !configured.isEmpty {
+                return [ActivityLogLocations.expand(configured, home: home) + "/sessions"]
+            }
+            return [home + "/.kimi-code/sessions", home + "/.kimi/sessions"]
+        },
+        isActivityFile: { $0 == "wire.jsonl" })
+
+    static let grok = ActivityTool(
+        id: "grok", usageIDs: ["grok"], name: "Grok", shortName: "Grok",
+        defaultsKey: "menuBarDynamicGrok", icon: .mask("grok"),
+        tint: .init(r: 0.65, g: 0.68, b: 0.75), metric: .quota,
+        logRoots: { home, env in
+            let grokHome = env["GROK_HOME"].flatMap { $0.isEmpty ? nil : ActivityLogLocations.expand($0, home: home) }
+                ?? home + "/.grok"
+            return [grokHome + "/sessions"]
+        },
+        // Grok 的 summary.json、*.lock 之类会被它自己在后台改写，不能当作用户在用。
+        isActivityFile: { $0 == "events.jsonl" })
+
+    /// WorkBuddy（含国际版 WorkBuddy AI）：没有额度上限，只有积分和 token。
+    /// 会话日志和采集器读的是同一批 ~/.workbuddy/projects/**/*.jsonl（含子 Agent 的日志）。
+    static let workbuddy = ActivityTool(
+        id: "workbuddy", usageIDs: ["workbuddy", "workbuddy_ai"], name: "WorkBuddy", shortName: "WorkBuddy",
+        defaultsKey: "menuBarDynamicWorkBuddy", icon: .color("workbuddy"),
+        tint: .init(r: 0.08, g: 0.78, b: 0.63), metric: .credits,
+        logRoots: { home, _ in [home + "/.workbuddy/projects", home + "/.workbuddy-ai/projects"] },
+        isActivityFile: { $0.hasSuffix(".jsonl") })
+
+    /// 登记顺序 = 设置里胶囊的顺序。
+    static let all: [ActivityTool] = [.claude, .codex, .kimicode, .grok, .workbuddy]
+}
+
+extension ActivityTool {
+    /// 兼容旧用法 `ActivityTool(rawValue:)`；放在扩展里，免得挤掉自动生成的成员初始化函数。
+    init?(rawValue: String) {
+        guard let hit = Self.all.first(where: { $0.id == rawValue }) else { return nil }
+        self = hit
     }
 }
 
@@ -116,20 +209,9 @@ enum ActivityLogLocations {
     }
 
     static func roots(home: String, env: [String: String] = ProcessInfo.processInfo.environment) -> [Root] {
-        var roots: [Root] = [
-            .init(path: home + "/.claude/projects", tool: .claude),
-            .init(path: home + "/.codex/sessions", tool: .codex),
-        ]
-        let kimiBases: [String]
-        if let configured = env["TOKEI_KIMI_DIR"] ?? env["KIMI_CODE_HOME"] ?? env["KIMI_SHARE_DIR"], !configured.isEmpty {
-            kimiBases = [expand(configured, home: home)]
-        } else {
-            kimiBases = [home + "/.kimi-code", home + "/.kimi"]
+        ActivityTool.all.flatMap { tool in
+            tool.logRoots(home, env).map { Root(path: $0, tool: tool) }
         }
-        roots += kimiBases.map { .init(path: $0 + "/sessions", tool: .kimicode) }
-        let grokHome = env["GROK_HOME"].flatMap { $0.isEmpty ? nil : expand($0, home: home) } ?? home + "/.grok"
-        roots.append(.init(path: grokHome + "/sessions", tool: .grok))
-        return roots
     }
 
     /// 这条路径的写入算不算该工具的「活动」。
@@ -140,14 +222,9 @@ enum ActivityLogLocations {
         return isActivityFile((path as NSString).lastPathComponent, tool: root.tool) ? root.tool : nil
     }
 
-    /// 文件名是不是该工具里「随对话增长」的那种文件。
+    /// 文件名是不是该工具里「随对话增长」的那种文件（规则写在各工具的登记项里）。
     static func isActivityFile(_ name: String, tool: ActivityTool) -> Bool {
-        switch tool {
-        case .claude: return name.hasSuffix(".jsonl")
-        case .codex: return name.hasPrefix("rollout-") && name.hasSuffix(".jsonl")
-        case .kimicode: return name == "wire.jsonl"
-        case .grok: return name == "events.jsonl"
-        }
+        tool.isActivityFile(name)
     }
 
     /// 各工具会话日志里**最近一次写入**的时间。启动时用它恢复「刚刚在用谁」：
@@ -172,7 +249,7 @@ enum ActivityLogLocations {
         return latest
     }
 
-    private static func expand(_ path: String, home: String) -> String {
+    fileprivate static func expand(_ path: String, home: String) -> String {
         path.hasPrefix("~") ? home + path.dropFirst() : path
     }
 }

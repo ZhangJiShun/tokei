@@ -604,3 +604,4 @@
 "当天额度回升的次数（滚动窗口里旧用量过期时会回升）" = "Nombre de remontées du quota ce jour (l'ancien usage sort de la fenêtre glissante)";
 "用量趋势" = "Tendance d'usage";
 "美元与人民币各自计价，不折算" = "USD et CNY sont comptés séparément, sans conversion";
+"今日 %@ 积分" = "Aujourd'hui %@ crédits";

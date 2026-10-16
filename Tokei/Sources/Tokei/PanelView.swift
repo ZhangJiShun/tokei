@@ -53,10 +53,9 @@ struct PanelView: View {
     @AppStorage(DynamicMenuBarSettings.enabledKey) private var menuBarDynamic = true
     @AppStorage(DynamicMenuBarSettings.holdKey) private var menuBarDynamicHold = 180.0
     @AppStorage(DynamicMenuBarSettings.windowKey) private var menuBarDynamicWindow = DynamicWindowChoice.tightest.rawValue
-    @AppStorage(ActivityTool.claude.defaultsKey) private var dynamicClaude = true
-    @AppStorage(ActivityTool.codex.defaultsKey) private var dynamicCodex = true
-    @AppStorage(ActivityTool.kimicode.defaultsKey) private var dynamicKimi = true
-    @AppStorage(ActivityTool.grok.defaultsKey) private var dynamicGrok = true
+    /// 「参与的工具」开关：登记表里每个工具一个，存在各自的 defaultsKey 里；
+    /// 改动时加一，让设置页和菜单栏跟着刷新。
+    @State private var dynamicToolTick = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 新建的面板从哪一页开始。打开前量尺寸时按面板当前停留的页面临时设置（issue #105），
     /// 离屏截图检查各页面也用它（Tokei --shot out.png --mode settings）；平时恒为卡片页。
@@ -2932,8 +2931,14 @@ struct PanelView: View {
     }
 
     /// 动态显示的各项拼成一个值，只挂一个 onChange。
+    private func dynamicToolBinding(_ tool: ActivityTool) -> Binding<Bool> {
+        Binding(
+            get: { (UserDefaults.standard.object(forKey: tool.defaultsKey) as? Bool) ?? true },
+            set: { UserDefaults.standard.set($0, forKey: tool.defaultsKey); dynamicToolTick += 1 })
+    }
+
     private var dynamicSettingsDigest: String {
-        "\(menuBarDynamic)|\(menuBarDynamicHold)|\(menuBarDynamicWindow)|\(dynamicClaude)|\(dynamicCodex)|\(dynamicKimi)|\(dynamicGrok)"
+        "\(menuBarDynamic)|\(menuBarDynamicHold)|\(menuBarDynamicWindow)|\(dynamicToolTick)"
     }
 
     /// 6 个开关拼成一个值，菜单栏刷新只挂一个 onChange。
@@ -3002,10 +3007,10 @@ struct PanelView: View {
                 }
                 settingsStackedValue(L("参与的工具")) {
                     FlowRow(spacing: 6) {
-                        ToggleChip(label: "Claude", tint: Theme.claude, isOn: $dynamicClaude)
-                        ToggleChip(label: "Codex", tint: Theme.codex, isOn: $dynamicCodex)
-                        ToggleChip(label: "Kimi", tint: Theme.kimicode, isOn: $dynamicKimi)
-                        ToggleChip(label: "Grok", tint: Theme.grok, isOn: $dynamicGrok)
+                        ForEach(ActivityTool.all) { tool in
+                            ToggleChip(label: tool.shortName, tint: Color(nsColor: tool.nsColor),
+                                       isOn: dynamicToolBinding(tool))
+                        }
                     }
                 }
             }

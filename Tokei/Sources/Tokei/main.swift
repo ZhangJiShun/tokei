@@ -676,7 +676,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let lines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
         let now = Date()
         for tool in ActivityTool.allCases {
-            let total = lines.first { $0.id == tool.usageID }?.tokens ?? 0
+            // 一个工具可能有几个统计来源（WorkBuddy 国际版是另一个 id），按和算。
+            let total = tool.usageIDs.reduce(0) { sum, id in sum + (lines.first { $0.id == id }?.tokens ?? 0) }
             activityTracker.observeTotal(tool, total: total, at: now)
         }
     }
@@ -898,13 +899,14 @@ enum Shot {
                 }
             }
         }
-        struct Sample { var tool: ActivityTool; var remaining: Double?; var stale = false; var extra = 0; var keepAwake = false }
+        struct Sample { var tool: ActivityTool; var remaining: Double?; var stale = false; var extra = 0; var keepAwake = false; var text: String? = nil }
         let samples: [Sample] = [
             .init(tool: .claude, remaining: 49), .init(tool: .codex, remaining: 31), .init(tool: .kimicode, remaining: 12),
             .init(tool: .grok, remaining: 76), .init(tool: .claude, remaining: 28), .init(tool: .codex, remaining: 8),
             .init(tool: .claude, remaining: 100), .init(tool: .claude, remaining: 49, extra: 1),
             .init(tool: .codex, remaining: nil), .init(tool: .claude, remaining: 49, stale: true),
             .init(tool: .claude, remaining: 49, keepAwake: true),
+            .init(tool: .workbuddy, remaining: nil, text: "99"), .init(tool: .workbuddy, remaining: nil, text: "1.2万"), // l10n-ignore
         ]
         let scale: CGFloat = 4
         let cell = NSSize(width: 74, height: 30)
@@ -930,7 +932,7 @@ enum Shot {
                 for (column, sample) in samples.enumerated() {
                     let p = MenuBarDynamic.presentation(
                         tool: sample.tool, remaining: sample.remaining, stale: sample.stale, hasUsage: true,
-                        extraTools: sample.extra, keepAwake: sample.keepAwake)
+                        extraTools: sample.extra, keepAwake: sample.keepAwake, valueText: sample.text)
                     let x = CGFloat(column) * cell.width + 10
                     p.image?.draw(at: NSPoint(x: x, y: y + (cell.height - 22) / 2), from: .zero,
                                   operation: .sourceOver, fraction: 1)

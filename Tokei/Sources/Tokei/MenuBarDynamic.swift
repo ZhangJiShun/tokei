@@ -54,28 +54,29 @@ enum ToolIcons {
         }
     }
 
-    /// 在 `rect` 里画某个工具的图标。找不到图标文件时画一个带首字母的圆，保证菜单栏永远有东西。
+    /// 在 `rect` 里画某个工具的图标（怎么画由登记项的 `icon` 决定）。
+    /// 找不到图标文件时画一个带首字母的圆，保证菜单栏永远有东西。
     static func draw(_ tool: ActivityTool, in rect: NSRect, alpha: CGFloat, grayscale: Bool = false) {
-        switch tool {
-        case .claude:
-            if grayscale, let mask = image("claude-color") {
+        switch tool.icon {
+        case .shape(let name):
+            if grayscale, let mask = image(name) {
                 // 静音（空闲）时：图标是纯色形状，直接当蒙版染成跟随菜单栏深浅的颜色。
-                // 去色后的浅灰在亮色菜单栏上几乎看不见（用户截图里中心是空的）。
+                // 去色后的浅灰在亮色菜单栏上几乎看不见。
                 tinted(mask, .labelColor).draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
             } else {
-                draw("claude-color", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
+                draw(name, in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
             }
-        case .codex:
-            draw("codex-color", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
-        case .kimicode:
+        case .color(let name):
+            draw(name, in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
+        case .kimi:
             // 彩色版里的 K 是纯白，浅色菜单栏上看不见：蓝点保留原色，字母跟随菜单栏深浅。
             draw("kimi-dot", in: rect, alpha: alpha, tool: tool, grayscale: grayscale)
             if let mark = image("kimi-mark") {
                 tinted(mark, .labelColor).draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
             }
-        case .grok:
-            // LobeHub 只有 Grok 的单色版：按菜单栏深浅染色。
-            if let mask = image("grok") {
+        case .mask(let name):
+            // 只有单色版（如 Grok）：按菜单栏深浅染色。
+            if let mask = image(name) {
                 tinted(mask, .labelColor).draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
             } else {
                 fallback(tool, in: rect, alpha: alpha)
@@ -87,7 +88,7 @@ enum ToolIcons {
                              grayscale: Bool = false) {
         if let icon = (grayscale ? grayImage(name) : nil) ?? image(name) {
             icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
-        } else if tool != .kimicode {
+        } else if tool.icon != .kimi {
             fallback(tool, in: rect, alpha: alpha)
         }
     }
@@ -115,14 +116,7 @@ enum MenuBarDynamic {
 
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
 
-    static func color(for tool: ActivityTool) -> NSColor {
-        switch tool {
-        case .claude: return AppDelegate.claudeColor
-        case .codex: return AppDelegate.codexColor
-        case .kimicode: return AppDelegate.kimicodeColor
-        case .grok: return AppDelegate.grokColor
-        }
-    }
+    static func color(for tool: ActivityTool) -> NSColor { tool.nsColor }
 
     /// - Parameter events: `ToolActivityTracker.ordered` 的结果：第一项是要显示的工具，其余是同时在用的；
     ///   为空就返回 nil（该显示空闲样式）。
@@ -131,6 +125,19 @@ enum MenuBarDynamic {
         guard settings.enabled, let current = events.first else { return nil }
         let tool = current.tool
         let others = events.dropFirst().map(\.tool)
+
+        // 没有额度上限的工具（WorkBuddy）：环不画弧，数字写今日积分。
+        if tool.metric == .credits {
+            let credits = usage.map { todayCredits(of: tool, in: $0) }
+            let text = credits.map { Fmt.human(Int($0.rounded())) }
+            return Result(
+                presentation: presentation(tool: tool, remaining: nil, stale: false, hasUsage: usage != nil,
+                                           extraTools: others.count, keepAwake: keepAwake, valueText: text),
+                hover: StatusHoverContent(
+                    title: tool.displayName,
+                    lines: text.map { [L("今日 %@ 积分", $0)] } ?? [],
+                    footnotes: footnotes(others: others, hold: settings.hold)))
+        }
 
         var windows: [QuotaDialWindow] = []
         if let usage, let built = QuotaDialBuilder.windows(forToolID: tool.usageID, usage: usage) {
@@ -151,20 +158,33 @@ enum MenuBarDynamic {
                       hover: hover(tool: tool, others: others, windows: windows, hold: settings.hold, now: now))
     }
 
+    /// 今日积分（国际版等多个统计来源按和算）。新增「按积分计」的工具，在这里加它的统计来源。
+    static func todayCredits(of tool: ActivityTool, in usage: Usage) -> Double {
+        tool.usageIDs.reduce(0) { sum, id in
+            switch id {
+            case "workbuddy": return sum + usage.workbuddy.ranges.get(.today).credits
+            case "workbuddy_ai": return sum + usage.workbuddyAI.ranges.get(.today).credits
+            default: return sum
+            }
+        }
+    }
+
     /// 一份菜单栏呈现：图标环 + 百分比。拆出来是为了离屏截图能直接喂入各种剩余量。
+    /// `valueText` 非空时直接写这段文字（没有额度的工具写积分），不画弧、颜色用主色。
     static func presentation(tool: ActivityTool, remaining: Double?, stale: Bool, hasUsage: Bool,
-                             extraTools: Int, keepAwake: Bool) -> MenuBarPresentation {
+                             extraTools: Int, keepAwake: Bool, valueText: String? = nil) -> MenuBarPresentation {
         let image = ringImage(tool: tool, remaining: remaining, stale: stale,
                               extraTools: extraTools, keepAwake: keepAwake)
         let text: String
         if !hasUsage { text = "…" }
+        else if let valueText { text = valueText }
         else if let remaining { text = "\(Int(remaining.rounded()))%" }
         else { text = "—" }
         let title = NSMutableAttributedString(string: text, attributes: [
             .font: valueFont,
             // 不加基线偏移：图标在左、文字在右时系统已把文字按行高居中（真机量过：抬 1pt 会比环高 1pt，
             // 压 0.5pt 又会比环低 1.5 个像素）。
-            .foregroundColor: titleColor(remaining: remaining, stale: stale),
+            .foregroundColor: valueText != nil ? NSColor.labelColor : titleColor(remaining: remaining, stale: stale),
         ])
         return MenuBarPresentation(
             image: image, title: title,
@@ -199,11 +219,16 @@ enum MenuBarDynamic {
             }
             lines.append(line)
         }
-        var footnotes = [L("正在使用 · %@无活动后恢复", L("%@ 分钟", Int(hold / 60)))]
+        return StatusHoverContent(title: tool.displayName, lines: lines, footnotes: footnotes(others: others, hold: hold))
+    }
+
+    /// 悬停卡页脚：「正在使用 · N 分钟无活动后恢复」和同时在用的别的工具。
+    static func footnotes(others: [ActivityTool], hold: TimeInterval) -> [String] {
+        var notes = [L("正在使用 · %@无活动后恢复", L("%@ 分钟", Int(hold / 60)))]
         if !others.isEmpty {
-            footnotes.append(L("同时在用：%@", others.map(\.displayName).joined(separator: "、")))
+            notes.append(L("同时在用：%@", others.map(\.displayName).joined(separator: "、")))
         }
-        return StatusHoverContent(title: tool.displayName, lines: lines, footnotes: footnotes)
+        return notes
     }
 
     // MARK: 绘制
@@ -311,3 +336,8 @@ extension MenuBarDynamic {
     }
 }
 
+
+extension ActivityTool {
+    /// 环的颜色（取自登记项里的 RGB）。
+    var nsColor: NSColor { NSColor(red: tint.r, green: tint.g, blue: tint.b, alpha: 1) }
+}

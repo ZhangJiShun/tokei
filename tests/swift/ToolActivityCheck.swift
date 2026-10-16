@@ -131,6 +131,18 @@ struct ToolActivityCheck {
         try expect(roots.contains(.init(path: "/Users/x/.kimi-code/sessions", tool: .kimicode)), "kimi default root")
         try expect(roots.contains(.init(path: "/Users/x/.kimi/sessions", tool: .kimicode)), "kimi legacy root")
         try expect(roots.contains(.init(path: "/Users/x/.grok/sessions", tool: .grok)), "grok root")
+        try expect(roots.contains(.init(path: "/Users/x/.workbuddy/projects", tool: .workbuddy)), "workbuddy root")
+        try expect(roots.contains(.init(path: "/Users/x/.workbuddy-ai/projects", tool: .workbuddy)), "workbuddy international root")
+        // WorkBuddy：任意 jsonl（含子 Agent 日志）的写入算在用；别的文件不算
+        try expect(ActivityLogLocations.isActivityFile("4e40fe5d.jsonl", tool: .workbuddy), "workbuddy jsonl is activity")
+        try expect(!ActivityLogLocations.isActivityFile("session.lock", tool: .workbuddy), "a lock file is not activity")
+        // 登记表：id 唯一、可以从 rawValue 找回来、WorkBuddy 没有额度所以按积分显示
+        try expect(Set(ActivityTool.all.map(\.id)).count == ActivityTool.all.count, "tool ids are unique")
+        try expect(Set(ActivityTool.all.map(\.defaultsKey)).count == ActivityTool.all.count, "defaults keys are unique")
+        try expect(ActivityTool(rawValue: "workbuddy") == .workbuddy, "lookup by raw value")
+        try expect(ActivityTool(rawValue: "nope") == nil, "unknown tool")
+        try expect(ActivityTool.workbuddy.metric == .credits && ActivityTool.claude.metric == .quota, "metrics")
+        try expect(ActivityTool.workbuddy.usageIDs == ["workbuddy", "workbuddy_ai"], "both WorkBuddy editions count")
 
         let overridden = ActivityLogLocations.roots(
             home: home, env: ["GROK_HOME": "~/grokhome", "KIMI_CODE_HOME": "/data/kimi"])

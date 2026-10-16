@@ -37,8 +37,29 @@ class ToolActivityTests(unittest.TestCase):
                        '"GROK_HOME"', '"sessions")'):
             self.assertIn(needle, collector)
         for needle in ('"/.claude/projects"', '"/.codex/sessions"', '"GROK_HOME"',
-                       '"/.kimi-code"', '"/.kimi"', '"TOKEI_KIMI_DIR"'):
+                       '"/.kimi-code/sessions"', '"/.kimi/sessions"', '"TOKEI_KIMI_DIR"',
+                       '"/.workbuddy/projects"', '"/.workbuddy-ai/projects"'):
             self.assertIn(needle, activity)
+        # WorkBuddy 的目录采集器也读同一个
+        for needle in ('os.path.join(HOME, ".workbuddy", "projects")',
+                       'os.path.join(HOME, ".workbuddy-ai", "projects")'):
+            self.assertIn(needle, collector)
+
+    def test_tools_are_a_registry_not_scattered_switches(self):
+        """接新应用只改登记表：监听、绘制、设置里的胶囊都从 ActivityTool.all 生成，不再逐个工具写 switch。"""
+        activity = (ROOT / "Tokei/Sources/Tokei/ToolActivity.swift").read_text()
+        self.assertIn("static let all: [ActivityTool] = [", activity)
+        self.assertIn("ActivityTool.all.flatMap", activity, "监听目录从登记表来")
+        dyn = (ROOT / "Tokei/Sources/Tokei/MenuBarDynamic.swift").read_text()
+        self.assertIn("switch tool.icon", dyn, "绘制按登记项的 icon 类型走")
+        self.assertNotIn("case .claude:", dyn)
+        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        self.assertIn("ForEach(ActivityTool.all)", panel, "设置里的胶囊从登记表生成")
+        self.assertNotIn("dynamicClaude", panel)
+        # 登记项引用的图标文件都要存在
+        icons = ROOT / "Tokei/Sources/Tokei/Resources/icons"
+        for name in ("claude-color", "codex-color", "grok", "kimi-dot", "kimi-mark", "workbuddy"):
+            self.assertTrue((icons / f"{name}.png").exists(), name)
 
     def test_dynamic_status_is_wired_into_the_app_and_stays_cheap_when_idle(self):
         app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
