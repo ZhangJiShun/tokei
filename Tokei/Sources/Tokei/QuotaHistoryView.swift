@@ -893,7 +893,7 @@ private struct QuotaDailyChart: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 6)
-        .frame(width: 170, alignment: .leading)
+        .frame(width: 200, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 7)
                 .fill(Theme.bubbleFill)
@@ -919,6 +919,8 @@ private struct QuotaDailyChart: View {
             Text(Fmt.human(tokens) + (credits.map { $0 > 0 ? " · " + L("%@ 积分", Fmt.credits($0)) : "" } ?? ""))
                 .font(.num(Theme.fontSize(9.5), .semibold))
                 .foregroundStyle(Theme.tPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
     }
 

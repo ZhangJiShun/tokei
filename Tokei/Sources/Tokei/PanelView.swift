@@ -2816,7 +2816,7 @@ struct PanelView: View {
     @AppStorage("syncInterval") private var syncInterval = SyncManager.defaultSyncInterval
     @AppStorage("sitReminderOn") private var sitReminderOn = false
     @AppStorage("sitReminderInterval") private var sitReminderInterval = 90
-    @AppStorage(KeyboardLock.minutesKey) private var keyboardLockMinutes = 10
+    @AppStorage(KeyboardLock.minutesKey) private var keyboardLockMinutes = KeyboardLock.defaultMinutes
     @AppStorage(KeyboardLock.blockMouseKey) private var keyboardLockBlockMouse = true
     @AppStorage(KeyboardLock.holdKey) private var keyboardLockHold = true
     @AppStorage(MenuBarDensity.defaultsKey) private var menuBarDensity = MenuBarDensity.full.rawValue
@@ -4006,7 +4006,7 @@ struct PanelView: View {
         settingsSection("keyboard", L("清洁键盘")) {
             settingsControlRow(L("自动解锁时间")) {
                 ChoiceSegmented(
-                    options: [5, 10, 20].map { (id: $0, label: L("%@ 分钟", $0)) },
+                    options: KeyboardLock.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
                     selection: $keyboardLockMinutes)
                     .frame(width: 180)
             }

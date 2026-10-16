@@ -14,9 +14,13 @@ final class KeyboardLock: ObservableObject {
     static let blockMouseKey = "keyboardLockBlockMouse"
     static let holdKey = "keyboardLockHoldToUnlock"
 
+    /// 自动解锁的默认时长（分钟）和设置里的可选项；擦一下键盘用不了多久，默认取短的。
+    static let defaultMinutes = 2
+    static let minuteChoices = [2, 5, 10]
+
     static var minutes: Int {
         let v = UserDefaults.standard.integer(forKey: minutesKey)
-        return v > 0 ? v : 10
+        return v > 0 ? v : defaultMinutes
     }
     static var blockMouse: Bool { UserDefaults.standard.object(forKey: blockMouseKey) as? Bool ?? true }
     static var holdToUnlock: Bool { UserDefaults.standard.object(forKey: holdKey) as? Bool ?? true }
