@@ -408,6 +408,8 @@ struct PanelView: View {
                 }
                 .iconTip(store.panelPinned ? L("取消固定") : L("固定面板：不自动收起"))
                 KeepAwakeMenu(ka: store.keepAwake)
+                ToolbarIconButton(icon: "keyboard", active: false) { store.keyboardLock.lock() }
+                    .iconTip(L("清洁键盘：锁住键盘，用鼠标解锁"))
                 ToolbarIconButton(icon: copyFeedback ? "checkmark" : "photo.on.rectangle",
                                   active: copyFeedback) {
                     copyUsageImage()
@@ -2814,6 +2816,9 @@ struct PanelView: View {
     @AppStorage("syncInterval") private var syncInterval = SyncManager.defaultSyncInterval
     @AppStorage("sitReminderOn") private var sitReminderOn = false
     @AppStorage("sitReminderInterval") private var sitReminderInterval = 90
+    @AppStorage(KeyboardLock.minutesKey) private var keyboardLockMinutes = 10
+    @AppStorage(KeyboardLock.blockMouseKey) private var keyboardLockBlockMouse = true
+    @AppStorage(KeyboardLock.holdKey) private var keyboardLockHold = true
     @AppStorage(MenuBarDensity.defaultsKey) private var menuBarDensity = MenuBarDensity.full.rawValue
     @AppStorage(PanelFontSize.defaultsKey) private var panelFontSize = PanelFontSize.small.rawValue
     /// 空字符串表示没选过，见 AppLanguage.selected。
@@ -2860,7 +2865,8 @@ struct PanelView: View {
                     settingsSyncSection.staggerIn(1)
                     if !store.syncEnabled { settingsRemoteHintSection.staggerIn(2) }
                     settingsReminderSection.staggerIn(3)
-                    settingsQuotaAlertsSection.staggerIn(4)
+                    settingsKeyboardLockSection.staggerIn(4)
+                    settingsQuotaAlertsSection.staggerIn(5)
                 }
             }
 
@@ -3993,6 +3999,28 @@ struct PanelView: View {
                     .foregroundStyle(Theme.tSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    var settingsKeyboardLockSection: some View {
+        settingsSection("keyboard", L("清洁键盘")) {
+            settingsControlRow(L("自动解锁时间")) {
+                ChoiceSegmented(
+                    options: [5, 10, 20].map { (id: $0, label: L("%@ 分钟", $0)) },
+                    selection: $keyboardLockMinutes)
+                    .frame(width: 180)
+            }
+            settingsToggleRow(L("同时屏蔽触控板点击"), isOn: $keyboardLockBlockMouse)
+            settingsControlRow(L("解锁方式")) {
+                ChoiceSegmented(
+                    options: [(id: false, label: L("单击")), (id: true, label: L("长按 2 秒"))],
+                    selection: $keyboardLockHold)
+                    .frame(width: 150)
+            }
+            Text(L("电源键和 Touch ID 键拦不住，清洁时别压它们。首次使用需要在系统设置里给「辅助功能」权限。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

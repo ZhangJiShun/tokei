@@ -56,6 +56,7 @@ final class Store: ObservableObject {
     let syncManager = SyncManager()
     let quotaHistory = QuotaHistoryStore.shared
     let keepAwake = KeepAwake()
+    let keyboardLock = KeyboardLock()
     let sitReminder = SitReminder()
     var autoSyncTimer: Timer?
     private var autoSyncStartupWorkItem: DispatchWorkItem?
@@ -790,6 +791,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func quitApp() {
         NSApp.terminate(nil)
+    }
+
+    /// 锁键盘前先收起面板，免得它盖在遮罩下面还留着。
+    func hidePanelForKeyboardLock() {
+        if panelController.isShown { panelController.hide() }
     }
 
     @objc func togglePanel() {

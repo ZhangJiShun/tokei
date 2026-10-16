@@ -38,6 +38,10 @@ enum Motion {
     /// 更新图标的匀速自转（面板开着且没开「减少动态效果」时才用）。
     static var spin: Animation { .linear(duration: 2.5).repeatForever(autoreverses: false) }
     /// 成就徽标上扫过的一道微光。
+    /// 清洁键盘：按住解锁时进度匀速填满；松手后很快退回。
+    static func holdFill(_ seconds: Double) -> Animation { .linear(duration: seconds) }
+    static var holdRelease: Animation { .easeOut(duration: 0.2) }
+
     static var shine: Animation { .easeInOut(duration: 0.8) }
     /// 撒花的彩屑下落。
     static func fall(duration: Double, delay: Double) -> Animation { .easeIn(duration: duration).delay(delay) }
