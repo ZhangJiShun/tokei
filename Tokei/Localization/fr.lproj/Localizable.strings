@@ -398,6 +398,7 @@
 "缓存写" = "Écriture cache";
 "缓存写 %@" = "Écriture cache %@";
 "缓存命中" = "Succès de cache";
+"缓存可能已过期" = "Le cache est peut-être obsolète";
 "缓存数据 · 后台更新中" = "Données en cache · mise à jour en arrière-plan";
 "缓存数据 · 等待刷新" = "Données en cache · en attente de rafraîchissement";
 "缓存读" = "Lecture cache";
@@ -525,7 +526,6 @@
 "检查账本" = "Vérifier";
 "确认恢复这份备份？" = "Restaurer cette sauvegarde ?";
 "结束" = "Fin";
-"缓存可能已过期" = "Lecture en cache potentiellement périmée";
 "读取中…" = "Lecture…";
 "账号额度" = "Quota du compte";
 "身份未知，不发送提醒" = "Identité inconnue ; alertes suspendues";

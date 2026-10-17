@@ -449,6 +449,7 @@
 "缓存写 %@" = "Cache Write %@";
 "缓存写" = "Cache Write";
 "缓存命中" = "Cache hits";
+"缓存可能已过期" = "Cache may be stale";
 "缓存数据 · 后台更新中" = "Cached data · updating in background";
 "缓存数据 · 等待刷新" = "Cached data · waiting to refresh";
 "缓存读 %@" = "Cache Read %@";
@@ -609,7 +610,6 @@
 "检查账本" = "Check ledger";
 "确认恢复这份备份？" = "Restore this backup?";
 "结束" = "End";
-"缓存可能已过期" = "Cached reading may be outdated";
 "读取中…" = "Reading…";
 "账号额度" = "Account quota";
 "身份未知，不发送提醒" = "Identity unknown; alerts suppressed";

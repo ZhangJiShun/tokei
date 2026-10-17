@@ -4,6 +4,9 @@
 `Tokei/Localization/<lang>.lproj/Localizable.strings` 把原文映射成译文。采集器输出的
 中文标签（额度窗口名、成就等）同样是 key，界面显示时用 `L10n.data()` 翻译。
 
+Windows 版（windows/src，Tauri + React）直接读同一份词表：它的 `L("…")` 也算在用的 key
+（判断旧词条时算上）；那边是否缺词由 windows/scripts/check-i18n.mjs 检查。
+
 这里卡住四件事：
 1. 代码里用到的每一句（含采集器吐出来的）英文词表都有；
 2. 各语言占位符与原文一致（只用 %@ / %N$@）；
@@ -13,6 +16,7 @@
 """
 import ast
 import functools
+import sys
 import re
 import subprocess
 import tempfile
@@ -132,8 +136,19 @@ def unwrapped_swift_chinese():
     return found
 
 
+def collector_keys(source=None):
+    """source 缺省时读 usage.30s.py（结果缓存）；传入源码则只解析这一段（供解析器自测）。"""
+    if source is None:
+        return _collector_keys_of_file()
+    return _collector_keys(source)
+
+
 @functools.lru_cache(maxsize=None)
-def collector_keys():
+def _collector_keys_of_file():
+    return _collector_keys((ROOT / "usage.30s.py").read_text(encoding="utf-8"))
+
+
+def _collector_keys(source):
     """采集器输出、会进 App 界面的中文。
 
     用 ast 而不是 tokenize：Python 3.12 起 f-string 被拆成 FSTRING_START / FSTRING_MIDDLE /
@@ -141,7 +156,6 @@ def collector_keys():
     （「%@ 天活跃」这类），在 3.12+ 上被误报成"词表里有已经不用的词条"。
     ast 在各版本上结构一致。
     """
-    source = (ROOT / "usage.30s.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     nodes = list(ast.walk(tree))
 
@@ -208,12 +222,35 @@ def placeholders(text):
     return sorted(int(n) for n in positional) + list(range(1, sequential + 1))
 
 
+def windows_keys():
+    """Windows 版界面 `L("…")` 的字面量 key。"""
+    keys = set()
+    for path in sorted((ROOT / "windows" / "src").rglob("*.ts*")):
+        src = path.read_text(encoding="utf-8")
+        for m in re.finditer(r'\bL\(\s*"((?:[^"\\]|\\.)*)"', src):
+            keys.add(_swift_unescape(m.group(1)))
+    return keys
+
+
 def all_keys():
     keys = set(swift_keys()) | set(collector_keys()) | DYNAMIC_KEYS
     return keys
 
 
 class LocalizationTests(unittest.TestCase):
+    def test_collector_f_strings_keep_keys_across_python_versions(self):
+        source = '''
+"""说明文字不进界面。"""
+label = f"单日 {count} 亿 token"
+share = f"周末占 {ratio:.1f}%"
+escaped = f"保留 {{符号}} {count} 个"
+ignored = f"更新失败 {reason}"
+plain = "普通标签"
+'''
+        self.assertEqual(set(collector_keys(source)), {
+            "单日 %@ 亿 token", "周末占 %@%%", "保留 {符号} %@ 个", "普通标签",
+        })
+
     def test_every_interface_string_has_an_english_translation(self):
         english = load_strings("en")
         missing = sorted(all_keys() - set(english))
@@ -235,7 +272,7 @@ class LocalizationTests(unittest.TestCase):
                          "包进 L()；数据标识等刻意保留的中文在行尾写 // l10n-ignore")
 
     def test_tables_hold_no_stale_entries(self):
-        keys = all_keys()
+        keys = all_keys() | windows_keys()
         for language in LANGUAGES:
             stale = sorted(set(load_strings(language)) - keys)
             self.assertEqual(stale, [], f"{language} 词表里有已经不用的词条")
@@ -247,6 +284,7 @@ class LocalizationTests(unittest.TestCase):
             for m in re.finditer(r'\bL\("((?:[^"\\]|\\.)*)"\)', src):
                 self.assertNotIn("%@", m.group(1), f"{path.name}: {m.group(0)}")
 
+    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
     def test_the_swift_lookup_behaves(self):
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "l10n-check"

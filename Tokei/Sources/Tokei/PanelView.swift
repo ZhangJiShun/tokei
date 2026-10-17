@@ -1744,6 +1744,7 @@ struct PanelView: View {
         default: sourceLabel = L("额度数据")
         }
         let updated = quota.updated.map { Fmt.reset($0) } ?? L("更新时间未知")
+        let lead = quota.stale ? L("缓存可能已过期") : sourceLabel
         return HStack(spacing: 5) {
             Image(systemName: quota.stale ? "exclamationmark.triangle.fill" : "clock")
                 .font(.system(size: Theme.fontSize(9)))
@@ -2167,6 +2168,18 @@ struct PanelView: View {
     struct Metric { var icon, label, value: String
         init(_ i: String, _ l: String, _ v: String) { icon = i; label = l; value = v } }
 
+    private enum MetricGridCell: Identifiable {
+        case metric(Metric)
+        case cacheHit(Double)
+
+        var id: String {
+            switch self {
+            case .metric(let metric): return "metric:\(metric.icon):\(metric.label)"
+            case .cacheHit: return "cache-hit"
+            }
+        }
+    }
+
     // 模型明细行(Claude / Gemini 共用)。
     struct ModelRow: Identifiable {
         var name: String
@@ -2225,19 +2238,20 @@ struct PanelView: View {
 
     @ViewBuilder
     func metricGrid(_ top: [Metric], hit: Double = 0, extra: [Metric] = [], tint: Color) -> some View {
+        // LazyVGrid 的所有单元格共用一个列表，标识不随插入、删除或数值更新变化。
+        let cells = top.map(MetricGridCell.metric)
+            + (hit > 0 ? [.cacheHit(hit)] : [])
+            + extra.map(MetricGridCell.metric)
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .leading), count: 3),
                   alignment: .leading, spacing: 10) {
-            ForEach(top.indices, id: \.self) { i in
-                MetricCell(icon: top[i].icon, label: top[i].label,
-                           value: top[i].value, tint: tint)
-            }
-            ForEach(extra.indices, id: \.self) { i in
-                MetricCell(icon: extra[i].icon, label: extra[i].label,
-                           value: extra[i].value, tint: tint)
-                    .id(top.count + i)
-            }
-            if hit > 0 {
-                RingMetricCell(value: hit, label: L("缓存命中"), tint: tint)
+            ForEach(cells) { cell in
+                switch cell {
+                case .metric(let metric):
+                    MetricCell(icon: metric.icon, label: metric.label,
+                               value: metric.value, tint: tint)
+                case .cacheHit(let value):
+                    RingMetricCell(value: value, label: L("缓存命中"), tint: tint)
+                }
             }
         }
     }
