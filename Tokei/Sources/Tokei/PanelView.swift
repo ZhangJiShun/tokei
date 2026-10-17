@@ -759,13 +759,14 @@ struct PanelView: View {
                     .init("arrow.up", L("输出"), Fmt.human(r.out)),
                     .init("bolt.fill", L("缓存读"), Fmt.human(r.cr)),
                     .init("square.stack.3d.up.fill", L("缓存写"), Fmt.human(r.cw)),
-                ], tint: Theme.claude)
+                ] + perfMetrics(r.perf), tint: Theme.claude)
                 let claudeRows = r.models.filter { $0.name != "合成" }.map { m in // l10n-ignore
                     let denom = m.cr + m.cw + m.in
                     let hit = denom > 0 ? Double(m.cr) / Double(denom) * 100 : 0
                     return ModelRow(name: m.name, pin: m.pin, pout: m.pout, pcr: m.pcr ?? 0,
                                    cost: m.cost, total: m.total, hit: hit,
-                                   tokIn: m.in, tokOut: m.out, tokCR: m.cr, tokCW: m.cw)
+                                   tokIn: m.in, tokOut: m.out, tokCR: m.cr, tokCW: m.cw,
+                                   perf: r.perf?.model(named: m.name))
                 }
                 if !claudeRows.isEmpty {
                     modelDisclosure(claudeRows, open: $claudeModelsOpen, tint: Theme.claude)
@@ -824,11 +825,11 @@ struct PanelView: View {
                         .init("arrow.up", L("输出"), Fmt.human(r.out)),
                     ]
                     if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
-                    return items
+                    return items + perfMetrics(r.perf)
                 }(), tint: Theme.codex)
                 if !r.models.isEmpty {
                     tokenModelDisclosure(r.models, open: $codexModelsOpen, tint: Theme.codex,
-                                         reasonIncludedInOutput: true)
+                                         reasonIncludedInOutput: true, perf: r.perf)
                 }
             } else if hasQuotaData {
                 usageEmptyHint(recent: recentUsageHint { key in
@@ -1052,7 +1053,7 @@ struct PanelView: View {
                         .init("bolt.fill", L("缓存"), Fmt.human(r.cached)),
                     ]
                     if r.thoughts > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.thoughts))) }
-                    return items
+                    return items + perfMetrics(r.perf)
                 }(), tint: Theme.gemini)
                 if !r.models.isEmpty {
                     let geminiRows = r.models.map { m in
@@ -1106,10 +1107,10 @@ struct PanelView: View {
                              caption: L("%@ 总量", sel.label), tint: tint,
                              cost: estimatedCostLabel(r))
                 metricGrid([],
-                           hit: r.hit, extra: tokenUsageMetrics(r), tint: tint)
+                           hit: r.hit, extra: tokenUsageMetrics(r) + perfMetrics(r.perf), tint: tint)
                 unpricedModelsNote(r.models)
                 if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelsOpen, tint: tint)
+                    tokenModelDisclosure(r.models, open: modelsOpen, tint: tint, perf: r.perf)
                 }
             }
             if quota.available {
@@ -1416,6 +1417,8 @@ struct PanelView: View {
                     if let response = r.response, response > 0 {
                         items.append(.init("speedometer", L("响应"), String(format: "%.1fs", Double(response) / 1000)))
                     }
+                    // 首字时间 Grok 自己已有统计，这里只补输出速度
+                    items += perfMetrics(r.perf, includeTTFT: false)
                     if (r.errors ?? 0) > 0 {
                         items.append(.init("exclamationmark.triangle", L("错误"), "\(r.errors ?? 0)"))
                     }
@@ -1427,7 +1430,7 @@ struct PanelView: View {
                 metricGrid([], hit: r.usage_available ? r.hit : 0,
                            extra: grokMetrics, tint: Theme.grok)
                 if r.usage_available && !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: $grokModelsOpen, tint: Theme.grok)
+                    tokenModelDisclosure(r.models, open: $grokModelsOpen, tint: Theme.grok, perf: r.perf)
                 } else if let model = g.model, !model.isEmpty {
                     modelBadge(model, tint: Theme.grok)
                 }
@@ -1891,10 +1894,10 @@ struct PanelView: View {
                     if r.sub_agents > 0 {
                         items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.sub_agents)"))
                     }
-                    return items
+                    return items + perfMetrics(r.perf)
                 }(), tint: tint)
                 if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelsOpen, tint: tint)
+                    tokenModelDisclosure(r.models, open: modelsOpen, tint: tint, perf: r.perf)
                 } else if let model = q.model, !model.isEmpty {
                     modelBadge(model, tint: tint)
                 }
@@ -1919,10 +1922,10 @@ struct PanelView: View {
                         .init("bolt.fill", L("缓存读"), Fmt.human(r.cr)),
                     ]
                     if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
-                    return items
+                    return items + perfMetrics(r.perf)
                 }(), tint: Theme.hermes)
                 if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelsOpen, tint: Theme.hermes)
+                    tokenModelDisclosure(r.models, open: modelsOpen, tint: Theme.hermes, perf: r.perf)
                 }
             } else {
                 emptyHint
@@ -1946,11 +1949,11 @@ struct PanelView: View {
                     ]
                     if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
                     if r.tasks > 0 { items.append(.init("checklist", L("任务"), "\(r.tasks)")) }
-                    return items
+                    return items + perfMetrics(r.perf)
                 }(), tint: Theme.openclaw)
                 if !r.models.isEmpty {
                     tokenModelDisclosure(r.models, open: modelsOpen, tint: Theme.openclaw,
-                                         reasonIncludedInOutput: true)
+                                         reasonIncludedInOutput: true, perf: r.perf)
                 }
             } else if r.tasks > 0 {
                 HStack(spacing: 16) {
@@ -2001,12 +2004,13 @@ struct PanelView: View {
                     ? [.init("circle.hexagongrid.fill", "Credits", Fmt.credits(r.credits))]
                     : []
                 metricGrid([],
-                    hit: r.hit, extra: creditMetrics + tokenUsageMetrics(r, inclusiveIO: inclusiveIO), tint: tint)
+                    hit: r.hit, extra: creditMetrics + tokenUsageMetrics(r, inclusiveIO: inclusiveIO)
+                        + perfMetrics(r.perf), tint: tint)
                 if showsCost { unpricedModelsNote(r.models) }
                 if !r.models.isEmpty {
                     tokenModelDisclosure(r.models, open: modelsOpen, tint: tint,
                                          reasonIncludedInOutput: reasonIncludedInOutput,
-                                         inclusiveIO: inclusiveIO)
+                                         inclusiveIO: inclusiveIO, perf: r.perf)
                 }
             } else {
                 emptyHint
@@ -2165,8 +2169,25 @@ struct PanelView: View {
     }
 
     // MARK: - 复用片段
+
+    /// 输出速度、首字时间两格，只在有样本时出现。速度 = 输出 token 总数 ÷ 生成总时长，
+    /// 拿不到首字时间的请求速度含等待（端到端）；首字时间有长尾，取中位数。
+    func perfMetrics(_ perf: PerfStat?, includeTTFT: Bool = true) -> [Metric] {
+        guard let perf, perf.n > 0 else { return [] }
+        let includesWait = (perf.en ?? 0) > 0
+        var items: [Metric] = [.init("gauge.medium", includesWait ? L("输出速度（含等待）") : L("输出速度"), Fmt.tps(perf.tps),
+                                     help: includesWait
+                                       ? L("输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度", perf.n, perf.en ?? 0)
+                                       : L("输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算", perf.n))]
+        if includeTTFT, let ttft = perf.ttft {
+            items.append(.init("timer", L("首字时间"), Fmt.seconds(ttft),
+                               help: L("从发出请求到收到第一个 token 的时间，%@ 个请求的中位数", perf.tn ?? perf.n)))
+        }
+        return items
+    }
     struct Metric { var icon, label, value: String
-        init(_ i: String, _ l: String, _ v: String) { icon = i; label = l; value = v } }
+        var help: String?
+        init(_ i: String, _ l: String, _ v: String, help: String? = nil) { icon = i; label = l; value = v; self.help = help } }
 
     private enum MetricGridCell: Identifiable {
         case metric(Metric)
@@ -2193,6 +2214,7 @@ struct PanelView: View {
         var tokOut: Int = 0
         var tokCR: Int = 0
         var tokCW: Int = 0
+        var perf: PerfModelStat? = nil
         var id: String { name }
         /// 成本走统一的金额写法（<$0.01）。
         var costLabel: String { nativeMoney(cost) }
@@ -2248,7 +2270,7 @@ struct PanelView: View {
                 switch cell {
                 case .metric(let metric):
                     MetricCell(icon: metric.icon, label: metric.label,
-                               value: metric.value, tint: tint)
+                               value: metric.value, tint: tint, help: metric.help)
                 case .cacheHit(let value):
                     RingMetricCell(value: value, label: L("缓存命中"), tint: tint)
                 }
@@ -2282,7 +2304,8 @@ struct PanelView: View {
     func tokenModelDisclosure(_ models: [TokenModelStat], open: Binding<Bool>, tint: Color,
                               reasonIncludedInOutput: Bool = false,
                               inclusiveIO: Bool = false,
-                              periodLabel: String? = nil) -> some View {
+                              periodLabel: String? = nil,
+                              perf: PerfStat? = nil) -> some View {
         Button {
             open.wrappedValue.toggle()
         } label: {
@@ -2370,7 +2393,8 @@ struct PanelView: View {
                                            tokCR: m.cr, tokCW: m.cw,
                                            tokReason: m.reason,
                                            pin: m.pin, pout: m.pout, pcr: m.pcr, hit: hit, tint: tint,
-                                           componentsAreSubtotals: inclusiveIO, priceRef: m.pref)
+                                           componentsAreSubtotals: inclusiveIO, priceRef: m.pref,
+                                           perf: perf?.model(named: m.name))
                         }
                     }
                 }
@@ -2438,7 +2462,8 @@ struct PanelView: View {
                         .buttonStyle(.plain)
                         if isExpanded {
                             modelDetailRow(tokIn: m.tokIn, tokOut: m.tokOut, tokCR: m.tokCR, tokCW: m.tokCW,
-                                           pin: m.pin, pout: m.pout, pcr: m.pcr, hit: m.hit, tint: tint)
+                                           pin: m.pin, pout: m.pout, pcr: m.pcr, hit: m.hit, tint: tint,
+                                           perf: m.perf)
                         }
                     }
                 }
@@ -2452,7 +2477,8 @@ struct PanelView: View {
     @ViewBuilder
     func modelDetailRow(tokIn: Int, tokOut: Int, tokCR: Int, tokCW: Int, tokReason: Int = 0,
                          pin: Double, pout: Double, pcr: Double = 0, hit: Double = 0, tint: Color,
-                         componentsAreSubtotals: Bool = false, priceRef: String? = nil) -> some View {
+                         componentsAreSubtotals: Bool = false, priceRef: String? = nil,
+                         perf: PerfModelStat? = nil) -> some View {
         let tagFont = Font.num(Theme.fontSize(9), .medium)
         let labelFont = Font.system(size: Theme.fontSize(8.5))
         let bg = tint.opacity(0.08)
@@ -2473,6 +2499,25 @@ struct PanelView: View {
                 if tokReason > 0 {
                     detailTag("◉ \(Fmt.human(tokReason))", label: componentsAreSubtotals ? L("其中推理") : L("推理"),
                               tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
+                }
+                if let perf {
+                    HStack(spacing: 2) {
+                        Text((perf.en ?? 0) > 0 ? L("速度（含等待）") : L("速度")).font(labelFont).foregroundStyle(Theme.tSecondary)
+                        Text(Fmt.tps(perf.tps)).font(tagFont).foregroundStyle(tint)
+                        if let ttft = perf.ttft {
+                            Text("·").font(tagFont).foregroundStyle(tint.opacity(0.6))
+                            Text(L("首字")).font(labelFont).foregroundStyle(Theme.tSecondary)
+                            Text(Fmt.seconds(ttft)).font(tagFont).foregroundStyle(tint)
+                        }
+                    }
+                    .padding(.horizontal, 6).padding(.vertical, 2.5)
+                    .background(Capsule().fill(bg))
+                    .overlay(Capsule().strokeBorder(border, lineWidth: 0.5))
+                    .help((perf.en ?? 0) > 0
+                          ? L("输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度", perf.n, perf.en ?? 0)
+                          : perf.ttft == nil
+                            ? L("输出速度来自 %@ 个请求", perf.n)
+                            : L("输出速度来自 %@ 个请求，首字时间中位数来自其中 %@ 个", perf.n, perf.tn ?? perf.n))
                 }
                 if hit > 0 {
                     HStack(spacing: 2) {

@@ -330,6 +330,7 @@ struct MetricCell: View {
                 .numberTransition(value)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .help(help ?? "")
     }
 }
 

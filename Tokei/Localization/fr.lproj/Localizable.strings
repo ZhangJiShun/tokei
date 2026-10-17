@@ -541,7 +541,7 @@
 "订阅窗口" = "Fenêtre d’abonnement";
 "最近备份：%@" = "Dernière sauvegarde : %@";
 "上次恢复未完成，请重新选择有效备份并确认恢复；原始文件保护副本已保留。" = "La restauration précédente est inachevée. Sélectionnez une sauvegarde valide et confirmez à nouveau. Une copie de sécurité des fichiers originaux est conservée.";
-"首字" = "Première lettre";
+"首字" = "TTFT";
 "上游有新版本 %@" = "Nouvelle version disponible en amont : %@";
 "同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。" = "La synchronisation sur cette branche garde l’interface personnalisée. Demandez « synchroniser l’amont » quand vous voulez.";
 "上次检查：%@" = "Dernière vérification : %@";
@@ -625,3 +625,15 @@
 "今日 %@ 积分" = "Aujourd'hui %@ crédits";
 "%@ 积分" = "%@ crédits";
 "%@ 还没有周额度卡片：用一次它，让 Tokei 读到额度。" = "%@ n'a pas encore de carte de quota hebdo : utilisez-le une fois pour que Tokei lise son quota.";
+
+/* 输出速度与首字时间 */
+"输出速度" = "Vitesse de sortie";
+"输出速度（含等待）" = "Vitesse de sortie (attente incluse)";
+"速度" = "Vitesse";
+"速度（含等待）" = "Vitesse (attente incluse)";
+"首字时间" = "Délai du premier jeton";
+"输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度" = "Total des jetons de sortie ÷ durée enregistrée. Sur %@ requêtes, %@ incluent l'attente du premier jeton : la vitesse de génération pure n'est pas isolable.";
+"输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算" = "Total des jetons de sortie ÷ durée totale de génération, sur %@ requêtes. Sans délai du premier jeton, la durée entière de la requête est utilisée.";
+"从发出请求到收到第一个 token 的时间，%@ 个请求的中位数" = "Temps entre l'envoi de la requête et la réception du premier jeton ; médiane sur %@ requêtes.";
+"输出速度来自 %@ 个请求" = "Vitesse de sortie sur %@ requêtes";
+"输出速度来自 %@ 个请求，首字时间中位数来自其中 %@ 个" = "Vitesse de sortie sur %@ requêtes ; délai médian du premier jeton sur %@ d'entre elles";

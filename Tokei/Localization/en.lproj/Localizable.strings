@@ -625,7 +625,7 @@
 "订阅窗口" = "Subscription window";
 "最近备份：%@" = "Last backup: %@";
 "上次恢复未完成，请重新选择有效备份并确认恢复；原始文件保护副本已保留。" = "The previous restore is unfinished. Select a valid backup and confirm restore again. The original files are preserved in a safety copy.";
-"首字" = "First letter";
+"首字" = "TTFT";
 "上游有新版本 %@" = "Upstream has a new version %@";
 "同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。" = "Syncing to this branch keeps the custom interface. Ask me to “sync upstream” when you're ready.";
 "上次检查：%@" = "Last checked: %@";
@@ -692,3 +692,15 @@
 "今日 %@ 积分" = "Today %@ credits";
 "%@ 积分" = "%@ credits";
 "%@ 还没有周额度卡片：用一次它，让 Tokei 读到额度。" = "%@ has no weekly quota card yet: use it once so Tokei can read its quota.";
+
+/* 输出速度与首字时间 */
+"输出速度" = "Output speed";
+"输出速度（含等待）" = "Output speed (incl. wait)";
+"速度" = "Speed";
+"速度（含等待）" = "Speed (incl. wait)";
+"首字时间" = "Time to first token";
+"输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度" = "Total output tokens ÷ recorded duration. Of %@ requests, %@ include the wait for the first token, so pure generation speed can't be isolated.";
+"输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算" = "Total output tokens ÷ total generation time, from %@ requests. Requests without a first-token time use their whole duration.";
+"从发出请求到收到第一个 token 的时间，%@ 个请求的中位数" = "Time from sending the request to receiving the first token; median of %@ requests.";
+"输出速度来自 %@ 个请求" = "Output speed from %@ requests";
+"输出速度来自 %@ 个请求，首字时间中位数来自其中 %@ 个" = "Output speed from %@ requests; median first-token time from %@ of them";
