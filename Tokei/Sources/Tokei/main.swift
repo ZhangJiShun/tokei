@@ -31,6 +31,10 @@ final class Store: ObservableObject {
     private var quotaAlertsSubscription: AnyCancellable?
 
     init() {
+        // 清洁键盘和擦屏幕各有一层全屏遮罩，不能同时开；擦屏前先收起面板。
+        wipeScreen.isBlocked = { [weak self] in self?.keyboardLock.locked ?? false }
+        wipeScreen.hidePanel = { (NSApp.delegate as? AppDelegate)?.hidePanelForKeyboardLock() }
+        keyboardLock.isBlocked = { [weak self] in self?.wipeScreen.active ?? false }
         quotaAlertsSubscription = quotaAlerts.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
@@ -57,6 +61,7 @@ final class Store: ObservableObject {
     let quotaHistory = QuotaHistoryStore.shared
     let keepAwake = KeepAwake()
     let keyboardLock = KeyboardLock()
+    let wipeScreen = WipeScreen()
     let sitReminder = SitReminder()
     var autoSyncTimer: Timer?
     private var autoSyncStartupWorkItem: DispatchWorkItem?

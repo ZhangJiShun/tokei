@@ -704,3 +704,6 @@
 "从发出请求到收到第一个 token 的时间，%@ 个请求的中位数" = "Time from sending the request to receiving the first token; median of %@ requests.";
 "输出速度来自 %@ 个请求" = "Output speed from %@ requests";
 "输出速度来自 %@ 个请求，首字时间中位数来自其中 %@ 个" = "Output speed from %@ requests; median first-token time from %@ of them";
+"擦屏中 · 动一下鼠标或触控板即可恢复" = "Wiping screen · move the mouse or trackpad to resume";
+"擦屏幕：黑屏，动一下鼠标恢复" = "Wipe screen: go black, move the mouse to resume";
+"擦屏自动恢复时间" = "Wipe-screen auto resume";

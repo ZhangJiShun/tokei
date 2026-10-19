@@ -410,6 +410,8 @@ struct PanelView: View {
                 KeepAwakeMenu(ka: store.keepAwake)
                 ToolbarIconButton(icon: "keyboard", active: false) { store.keyboardLock.lock() }
                     .iconTip(L("清洁键盘：锁住键盘，用鼠标解锁"))
+                ToolbarIconButton(icon: "display", active: false) { store.wipeScreen.start() }
+                    .iconTip(L("擦屏幕：黑屏，动一下鼠标恢复"))
                 ToolbarIconButton(icon: copyFeedback ? "checkmark" : "photo.on.rectangle",
                                   active: copyFeedback) {
                     copyUsageImage()
@@ -2876,6 +2878,7 @@ struct PanelView: View {
     @AppStorage("sitReminderOn") private var sitReminderOn = false
     @AppStorage("sitReminderInterval") private var sitReminderInterval = 90
     @AppStorage(KeyboardLock.minutesKey) private var keyboardLockMinutes = KeyboardLock.defaultMinutes
+    @AppStorage(WipeScreenGuard.minutesKey) private var wipeScreenMinutes = WipeScreenGuard.defaultMinutes
     @AppStorage(KeyboardLock.blockMouseKey) private var keyboardLockBlockMouse = true
     @AppStorage(KeyboardLock.holdKey) private var keyboardLockHold = true
     @AppStorage(MenuBarDensity.defaultsKey) private var menuBarDensity = MenuBarDensity.full.rawValue
@@ -4067,6 +4070,12 @@ struct PanelView: View {
                 ChoiceSegmented(
                     options: KeyboardLock.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
                     selection: $keyboardLockMinutes)
+                    .frame(width: 180)
+            }
+            settingsControlRow(L("擦屏自动恢复时间")) {
+                ChoiceSegmented(
+                    options: WipeScreenGuard.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
+                    selection: $wipeScreenMinutes)
                     .frame(width: 180)
             }
             settingsToggleRow(L("同时屏蔽触控板点击"), isOn: $keyboardLockBlockMouse)

@@ -39,8 +39,11 @@ final class KeyboardLock: ObservableObject {
 
     func toggle() { locked ? unlock() : lock() }
 
+    /// 擦屏幕黑着的时候不能锁键盘（两层遮罩会打架），由外面接上。
+    var isBlocked: () -> Bool = { false }
+
     func lock() {
-        guard !locked else { return }
+        guard !locked, !isBlocked() else { return }
         guard AXIsProcessTrusted() else { askForPermission(); return }
         (NSApp.delegate as? AppDelegate)?.hidePanelForKeyboardLock()
         let screen = Self.screenUnderMouse()

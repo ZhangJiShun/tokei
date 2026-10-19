@@ -637,3 +637,6 @@
 "从发出请求到收到第一个 token 的时间，%@ 个请求的中位数" = "Temps entre l'envoi de la requête et la réception du premier jeton ; médiane sur %@ requêtes.";
 "输出速度来自 %@ 个请求" = "Vitesse de sortie sur %@ requêtes";
 "输出速度来自 %@ 个请求，首字时间中位数来自其中 %@ 个" = "Vitesse de sortie sur %@ requêtes ; délai médian du premier jeton sur %@ d'entre elles";
+"擦屏中 · 动一下鼠标或触控板即可恢复" = "Nettoyage de l'écran · bougez la souris ou le trackpad pour reprendre";
+"擦屏幕：黑屏，动一下鼠标恢复" = "Nettoyer l'écran : écran noir, bougez la souris pour reprendre";
+"擦屏自动恢复时间" = "Reprise automatique du nettoyage";
