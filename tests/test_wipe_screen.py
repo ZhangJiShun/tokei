@@ -27,6 +27,10 @@ class WipeScreenTests(unittest.TestCase):
         # 黑屏期间不让显示器空闲睡眠，恢复时释放
         self.assertIn(".idleDisplaySleepDisabled", wipe)
         self.assertIn("endActivity", wipe)
+        # 不能调用系统的隐藏 / 显示指针：后台应用调用它既藏不住，又会让恢复后指针十几二十秒不出现
+        code = "\n".join(l for l in wipe.splitlines() if not l.strip().startswith("//"))
+        self.assertNotIn("CGDisplayHideCursor", code)
+        self.assertNotIn("CGDisplayShowCursor", code)
         # 点击被遮罩吃掉，不穿透到后面的应用
         self.assertIn("return nil", wipe)
         # 保护期、阈值都来自纯逻辑

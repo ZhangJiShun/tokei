@@ -23,7 +23,6 @@ final class WipeScreen: ObservableObject {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var activity: NSObjectProtocol?
-    private var cursorHidden = false
 
     static var minutes: Int {
         WipeScreenGuard.minutes(from: UserDefaults.standard.integer(forKey: WipeScreenGuard.minutesKey))
@@ -41,9 +40,8 @@ final class WipeScreen: ObservableObject {
         // 擦屏期间别让显示器空闲睡眠（睡了再叫醒可能要输密码）。
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Wipe screen")
-        // 能藏就藏鼠标指针；后台应用不一定藏得掉，藏不掉就留一个小箭头，不影响使用。
-        CGDisplayHideCursor(CGMainDisplayID())
-        cursorHidden = true
+        // 不隐藏鼠标指针：Tokei 是后台应用，系统的隐藏指针对它不可靠——黑屏时本来就没藏住，
+        // 恢复后反而让指针要过十几二十秒才出现（真机量过：约 12~43 秒）。黑屏上留一个小箭头，不影响使用。
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, let rules = self.guardRules else { return }
             if rules.expired(at: Date()) { self.stop() }
@@ -60,7 +58,6 @@ final class WipeScreen: ObservableObject {
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil; source = nil
-        if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()); cursorHidden = false }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         windows.forEach { $0.orderOut(nil) }
