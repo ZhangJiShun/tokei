@@ -65,6 +65,8 @@ final class DataLoader {
         var qf: Double?
         var qfReset: Int?
         var updated: Int
+        /// 这条读数属于哪个账号（缓存里请求地址带的组织 ID）；旧状态文件里没有。
+        var org: String?
     }
 
     private struct ClaudeQuotaState: Codable, Equatable {
@@ -197,8 +199,29 @@ final class DataLoader {
             q7Reset: isoToEpoch(sevenDay["resets_at"] as? String),
             qf: qf,
             qfReset: isoToEpoch(fableLimit["resets_at"] as? String),
-            updated: Int(record.modified)
+            updated: Int(record.modified),
+            org: ClaudeAccounts.organizationID(in: data)
         )
+    }
+
+    private static func accountObservation(_ snapshot: ClaudeQuotaSnapshot) -> ClaudeAccountObservation? {
+        guard let org = snapshot.org else { return nil }
+        return ClaudeAccountObservation(
+            org: org, q5: snapshot.q5, q5Reset: snapshot.q5Reset, q7: snapshot.q7, q7Reset: snapshot.q7Reset,
+            qf: snapshot.qf, qfReset: snapshot.qfReset, updated: snapshot.updated)
+    }
+
+    /// 去缓存里找「别的账号」的读数：从新到旧看一批文件，每个账号只留最新的一条。
+    /// 平时只靠当前读数记账，账号换走后就看不到它了；这里隔几小时补一次，启动后第一次也会补。
+    private static func discoverClaudeAccounts(records: [ClaudeCacheRecord], now: Int) {
+        guard now - ClaudeAccounts.load().lastDiscovery >= ClaudeAccounts.discoveryInterval else { return }
+        var newest: [String: ClaudeAccountObservation] = [:]
+        for record in records.prefix(ClaudeAccounts.discoveryFileLimit) {
+            guard let snapshot = parseClaudeQuota(record), let item = accountObservation(snapshot) else { continue }
+            if let known = newest[item.org], known.updated >= item.updated { continue }
+            newest[item.org] = item
+        }
+        ClaudeAccounts.observe(Array(newest.values), discoveredAt: now)
     }
 
     private static func claudeQuotaDictionary(
@@ -359,6 +382,8 @@ final class DataLoader {
         }
         if state != original { saveClaudeQuotaState(state) }
         guard let snapshot = state.snapshot else { return nil }
+        if let item = accountObservation(snapshot) { ClaudeAccounts.observe([item]) }
+        discoverClaudeAccounts(records: records, now: nowEpoch)
         return claudeQuotaDictionary(snapshot, now: nowEpoch)
     }
 
@@ -568,6 +593,7 @@ final class DataLoader {
                 claude = raw["claude"] as? [String: Any] ?? claude
                 normalizeClaudeQuota(&claude)
                 raw["claude"] = claude
+                ClaudeAccounts.attach(to: &raw)
             }
             let cleaned = try JSONSerialization.data(withJSONObject: raw)
             let usage = try Usage.decode(from: cleaned)

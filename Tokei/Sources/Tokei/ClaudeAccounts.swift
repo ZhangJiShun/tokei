@@ -1,0 +1,193 @@
+import Foundation
+
+// Claude 桌面版可以轮流登录多个账号（每个账号一个组织 ID）。缓存里的 /usage 响应地址带着组织 ID，
+// 所以额度能按账号分开：每次读到某个账号的额度，就按组织 ID 记一份；账号换走之后，
+// 它的最后一次读数还留着（标成「读数过期」），不会在两个账号之间来回跳。
+//
+// 顶层的 `claude.q5/q7/qf…` 仍是「最新读到的那个账号」，菜单栏、通知、同步等老逻辑都不用动；
+// 这里只多给界面一份按账号拆开的列表（`claude.accounts`），不足两个账号时不输出。
+
+struct ClaudeAccountEntry: Codable, Equatable {
+    var number: Int
+    var q5: Double?
+    var q5Reset: Int?
+    var q7: Double?
+    var q7Reset: Int?
+    var qf: Double?
+    var qfReset: Int?
+    var updated: Int
+}
+
+struct ClaudeAccountRegistry: Codable, Equatable {
+    var version = 1
+    /// 键是组织 ID（小写 UUID）。
+    var accounts: [String: ClaudeAccountEntry] = [:]
+    /// 上一次到缓存里找「别的账号」的时间（秒）。
+    var lastDiscovery = 0
+}
+
+/// 一次读数：哪个账号、各窗口多少、什么时候读到。
+struct ClaudeAccountObservation: Equatable {
+    var org: String
+    var q5: Double?
+    var q5Reset: Int?
+    var q7: Double?
+    var q7Reset: Int?
+    var qf: Double?
+    var qfReset: Int?
+    var updated: Int
+}
+
+enum ClaudeAccounts {
+    /// 读数超过这么久没更新，就不再认为这个账号「当前登录」（与额度读数的过期口径一致）。
+    static let liveTTL = 30 * 60
+    /// 去缓存里找别的账号的间隔。
+    static let discoveryInterval = 6 * 60 * 60
+    /// 一次找账号最多看多少个缓存文件（按修改时间从新到旧）。
+    static let discoveryFileLimit = 4000
+
+    // MARK: 组织 ID
+
+    /// 缓存文件里请求地址形如 `…/api/organizations/<uuid>/usage`。只认这一种，别的组织路径不算。
+    static func organizationID(in data: Data) -> String? {
+        let marker = Data("organizations/".utf8)
+        let suffix = Data("/usage".utf8)
+        var from = data.startIndex
+        while let range = data.range(of: marker, in: from..<data.endIndex) {
+            let start = range.upperBound
+            guard let end = data.index(start, offsetBy: 36, limitedBy: data.endIndex) else { return nil }
+            let tail = data.index(end, offsetBy: suffix.count, limitedBy: data.endIndex)
+            if let tail, data[end..<tail] == suffix,
+               let text = String(data: data[start..<end], encoding: .utf8), isUUID(text) {
+                return text.lowercased()
+            }
+            from = range.upperBound
+        }
+        return nil
+    }
+
+    static func isUUID(_ text: String) -> Bool {
+        guard text.count == 36 else { return false }
+        for (index, ch) in text.enumerated() {
+            if [8, 13, 18, 23].contains(index) {
+                if ch != "-" { return false }
+            } else if !ch.isHexDigit {
+                return false
+            }
+        }
+        return true
+    }
+
+    // MARK: 记账
+
+    /// 记下读数。同一账号只接受更新的读数；新账号按出现先后拿到下一个编号。返回是否有变化。
+    @discardableResult
+    static func record(_ observations: [ClaudeAccountObservation], into registry: inout ClaudeAccountRegistry) -> Bool {
+        var changed = false
+        // 先到的（读数更老的）排前面，所以一次发现两个账号时，老的是 ①。
+        for item in observations.sorted(by: { ($0.updated, $0.org) < ($1.updated, $1.org) }) {
+            let hasQuota = item.q5 != nil || item.q7 != nil || item.qf != nil
+            guard hasQuota, isUUID(item.org) else { continue }
+            let org = item.org.lowercased()
+            if var entry = registry.accounts[org] {
+                guard item.updated > entry.updated else { continue }
+                entry.q5 = item.q5; entry.q5Reset = item.q5Reset
+                entry.q7 = item.q7; entry.q7Reset = item.q7Reset
+                entry.qf = item.qf; entry.qfReset = item.qfReset
+                entry.updated = item.updated
+                registry.accounts[org] = entry
+                changed = true
+            } else {
+                let number = (registry.accounts.values.map(\.number).max() ?? 0) + 1
+                registry.accounts[org] = ClaudeAccountEntry(
+                    number: number, q5: item.q5, q5Reset: item.q5Reset, q7: item.q7, q7Reset: item.q7Reset,
+                    qf: item.qf, qfReset: item.qfReset, updated: item.updated)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// 对调两个账号的编号（设置里的「⇄」）。
+    @discardableResult
+    static func swapNumbers(_ a: String, _ b: String, in registry: inout ClaudeAccountRegistry) -> Bool {
+        guard a != b, var x = registry.accounts[a], var y = registry.accounts[b] else { return false }
+        (x.number, y.number) = (y.number, x.number)
+        registry.accounts[a] = x
+        registry.accounts[b] = y
+        return true
+    }
+
+    // MARK: 输出给界面
+
+    /// 按账号拆开的额度；不足两个账号返回 nil（界面保持原样）。
+    /// 读数最新、且在 `liveTTL` 内的那个账号算「当前登录」；其余账号的所有窗口都标成过期。
+    static func payload(from registry: ClaudeAccountRegistry, now: Int) -> [[String: Any]]? {
+        guard registry.accounts.count >= 2 else { return nil }
+        let newest = registry.accounts.values.map(\.updated).max() ?? 0
+        let ordered = registry.accounts.sorted { ($0.value.number, $0.key) < ($1.value.number, $1.key) }
+        var liveAssigned = false
+        return ordered.map { org, entry in
+            let fresh = entry.updated > 0 && now - entry.updated <= liveTTL && now - entry.updated >= -300
+            let live = !liveAssigned && fresh && entry.updated == newest
+            if live { liveAssigned = true }
+            var item: [String: Any] = ["org": org, "number": entry.number, "live": live, "q_updated": entry.updated]
+            func put(_ value: Double?, _ reset: Int?, _ key: String) {
+                guard let value else { return }
+                item[key] = value
+                if let reset { item[key + "_reset"] = reset }
+                item[key + "_stale"] = !live || (reset.map { $0 <= now } ?? false)
+            }
+            put(entry.q5, entry.q5Reset, "q5")
+            put(entry.q7, entry.q7Reset, "q7")
+            put(entry.qf, entry.qfReset, "qf")
+            return item
+        }
+    }
+
+    // MARK: 存取
+
+    static var storageURL: URL {
+        if let path = ProcessInfo.processInfo.environment["TOKEI_CLAUDE_ACCOUNTS_FILE"], !path.isEmpty {
+            return URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei/claude_accounts.json")
+    }
+
+    static func load() -> ClaudeAccountRegistry {
+        guard let data = try? Data(contentsOf: storageURL),
+              let value = try? JSONDecoder().decode(ClaudeAccountRegistry.self, from: data),
+              value.version == 1 else { return ClaudeAccountRegistry() }
+        return value
+    }
+
+    static func save(_ registry: ClaudeAccountRegistry) {
+        let url = storageURL
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(registry).write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            fputs("Tokei Claude accounts write failed: \(error)\n", stderr)
+        }
+    }
+
+    /// 读到新读数后调用：记账并落盘（有变化才写）。
+    static func observe(_ observations: [ClaudeAccountObservation], discoveredAt: Int? = nil) {
+        var registry = load()
+        let original = registry
+        record(observations, into: &registry)
+        if let discoveredAt { registry.lastDiscovery = discoveredAt }
+        if registry != original { save(registry) }
+    }
+
+    /// 把按账号拆开的额度挂到 `raw["claude"]["accounts"]`；只有一个账号时什么都不挂。
+    static func attach(to raw: inout [String: Any], now: Int = Int(Date().timeIntervalSince1970)) {
+        guard var claude = raw["claude"] as? [String: Any] else { return }
+        if let list = payload(from: load(), now: now) { claude["accounts"] = list }
+        else { claude.removeValue(forKey: "accounts") }
+        raw["claude"] = claude
+    }
+}

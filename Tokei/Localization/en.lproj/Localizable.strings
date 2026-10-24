@@ -707,3 +707,15 @@
 "擦屏中 · 动一下鼠标或触控板即可恢复" = "Wiping screen · move the mouse or trackpad to resume";
 "擦屏幕：黑屏，动一下鼠标恢复" = "Wipe screen: go black, move the mouse to resume";
 "擦屏自动恢复时间" = "Wipe-screen auto resume";
+"当前登录" = "Signed in now";
+"未登录" = "Signed out";
+"桌面版现在没登录这个账号，下面是它最后一次读到的额度，重置倒计时照常走。" = "The desktop app isn't signed in to this account. These are the last quota readings; the reset countdown keeps running.";
+"读于" = "Read";
+"读数最新的账号，也就是桌面版现在登录的这个。" = "The account with the newest reading, i.e. the one the desktop app is signed in to.";
+"账号 %@" = "Account %@";
+"额度 · 按账号" = "Quota · by account";
+"Claude 账号" = "Claude accounts";
+"组织 %@" = "Organization %@";
+"编号按第一次读到的先后排" = "Numbered in the order first seen";
+"对调编号" = "Swap numbers";
+"总览里隐藏未登录的账号" = "Hide signed-out accounts in Overview";

@@ -53,6 +53,25 @@ struct QuotaDialTool: Identifiable, Equatable {
     var windows: [QuotaDialWindow]
     var plan: String?
     var updated: Int?
+    /// Claude 桌面版登录了多个账号时，这块表盘属于第几个账号（角标数字）；其余工具为 nil。
+    var accountNumber: Int?
+    /// 这个账号是否「当前登录」（读数最新）；非账号表盘为 nil。
+    var accountLive: Bool?
+}
+
+/// 账号角标：品牌色实心小圆里一个数字，跟在工具名后面或贴在图标右上角。
+struct AccountBadge: View {
+    var number: Int
+    var tint: Color
+    var size: CGFloat = 14
+    var body: some View {
+        Text("\(number)")
+            .font(.system(size: Theme.fontSize(size * 0.62), weight: .bold).monospacedDigit())
+            .foregroundStyle(Color.white)
+            .frame(width: size, height: size)
+            .background(Circle().fill(tint))
+            .accessibilityLabel(L("账号 %@", "\(number)"))
+    }
 }
 
 /// 从 `Usage` 里取各工具的额度窗口。哪些工具显示、叫什么、什么颜色，由总览的卡片列表决定。
@@ -61,21 +80,20 @@ enum QuotaDialBuilder {
         var w: [QuotaDialWindow] = []
         var plan: String?
         var updated: Int?
+        // 「claude#2」= Claude 的第 2 个账号（桌面版登录了多个账号时才有）。
+        if id.hasPrefix("claude#"), let number = Int(id.dropFirst(7)),
+           let a = u.claude.accounts?.first(where: { $0.number == number }) {
+            w = claudeWindows(q5: a.q5, q5Reset: a.q5_reset, q5Stale: a.q5_stale,
+                              q7: a.q7, q7Reset: a.q7_reset, q7Stale: a.q7_stale,
+                              qf: a.qf, qfReset: a.qf_reset, qfStale: a.qf_stale)
+            return w.isEmpty ? nil : (w, nil, a.q_updated)
+        }
         switch id {
         case "claude":
             let c = u.claude
-            if let q = c.q5 {
-                w.append(.init(id: "5h", title: "5h", remaining: 100 - q, reset: c.q5_reset,
-                               windowMinutes: 300, stale: c.q5_stale == true))
-            }
-            if let q = c.q7 {
-                w.append(.init(id: "week", title: L("周"), remaining: 100 - q, reset: c.q7_reset,
-                               windowMinutes: 10080, stale: c.q7_stale == true))
-            }
-            if let q = c.qf {
-                w.append(.init(id: "fable", title: L("周 · Fable"), remaining: 100 - q, reset: c.qf_reset,
-                               windowMinutes: 10080, stale: c.qf_stale == true, tint: Theme.warnOrange))
-            }
+            w = claudeWindows(q5: c.q5, q5Reset: c.q5_reset, q5Stale: c.q5_stale,
+                              q7: c.q7, q7Reset: c.q7_reset, q7Stale: c.q7_stale,
+                              qf: c.qf, qfReset: c.qf_reset, qfStale: c.qf_stale)
             updated = c.q_updated
         case "codex":
             let x = u.codex
@@ -122,6 +140,37 @@ enum QuotaDialBuilder {
         }
         w = w.map { var x = $0; x.remaining = max(0, min(100, x.remaining)); return x }
         return w.isEmpty ? nil : (w, plan, updated)
+    }
+
+    /// Claude 的 5h / 周 / Fable 周三个窗口；整体视图与按账号视图共用。
+    static func claudeWindows(q5: Double?, q5Reset: Int?, q5Stale: Bool?,
+                              q7: Double?, q7Reset: Int?, q7Stale: Bool?,
+                              qf: Double?, qfReset: Int?, qfStale: Bool?) -> [QuotaDialWindow] {
+        var w: [QuotaDialWindow] = []
+        if let q = q5 {
+            w.append(.init(id: "5h", title: "5h", remaining: 100 - q, reset: q5Reset,
+                           windowMinutes: 300, stale: q5Stale == true))
+        }
+        if let q = q7 {
+            w.append(.init(id: "week", title: L("周"), remaining: 100 - q, reset: q7Reset,
+                           windowMinutes: 10080, stale: q7Stale == true))
+        }
+        if let q = qf {
+            w.append(.init(id: "fable", title: L("周 · Fable"), remaining: 100 - q, reset: qfReset,
+                           windowMinutes: 10080, stale: qfStale == true, tint: Theme.warnOrange))
+        }
+        return w
+    }
+
+    /// 表盘当前选中的工具。「claude」这个旧选择在多账号时落到「当前登录」的账号上。
+    static func resolve(selection id: String, in tools: [QuotaDialTool]) -> QuotaDialTool? {
+        if let hit = tools.first(where: { $0.id == id }) { return hit }
+        let accounts = tools.filter { $0.accountNumber != nil }
+        let preferred = accounts.first(where: { $0.accountLive == true }) ?? accounts.first
+        // 旧的「claude」选择、或还没选过时，多账号落在当前登录的账号上，而不是排在最前的那个。
+        if id == "claude" || id.hasPrefix("claude#"), let preferred { return preferred }
+        if let first = tools.first, first.accountNumber != nil, let preferred { return preferred }
+        return tools.first
     }
 
     private static func provider(_ q: ProviderQuotaStat) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
@@ -308,7 +357,7 @@ struct QuotaDialSection: View {
     @Binding var selectedID: String
 
     var body: some View {
-        if let tool = tools.first(where: { $0.id == selectedID }) ?? tools.first {
+        if let tool = QuotaDialBuilder.resolve(selection: selectedID, in: tools) {
             VStack(spacing: 10) {
                 // 切换工具、或后台刷新带来新读数：环从旧值长到新值、颜色渐变、数字滚动；
                 // 右边的说明文字跟着淡换。
@@ -327,6 +376,10 @@ struct QuotaDialSection: View {
                     .font(.system(size: Theme.fontSize(17), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
                     .lineLimit(1)
+                if let number = tool.accountNumber {
+                    AccountBadge(number: number, tint: tool.tint)
+                    accountStatus(live: tool.accountLive == true)
+                }
                 // 表盘图例放在这里：悬停才出，不再整块表盘都挂着提示。
                 Image(systemName: "info.circle")
                     .font(.system(size: Theme.fontSize(11)))
@@ -364,6 +417,19 @@ struct QuotaDialSection: View {
                 .padding(.bottom, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 账号状态：当前登录（绿点）/ 未登录（橙字，读数是它最后一次读到的）。
+    private func accountStatus(live: Bool) -> some View {
+        HStack(spacing: 4) {
+            if live { Circle().fill(Theme.okGreen).frame(width: 6, height: 6) }
+            Text(live ? L("当前登录") : L("未登录"))
+                .font(.system(size: Theme.fontSize(10.5), weight: .medium))
+                .foregroundStyle(live ? Theme.okGreen : Theme.warnOrange)
+                .lineLimit(1)
+        }
+        .tip(live ? L("读数最新的账号，也就是桌面版现在登录的这个。")
+                  : L("桌面版现在没登录这个账号，下面是它最后一次读到的额度，重置倒计时照常走。"))
     }
 
     /// 偏旧提示：有读数过期但重置时刻还没到（读数只会偏高）。窗口都已重置时不显示，表盘中央已经说了。
@@ -460,7 +526,7 @@ struct QuotaDialSection: View {
     /// 5 个以内居中排成一行（每格宽度固定，和 5 个时一样大），更多的换行。
     private var complications: some View {
         let cell = (Theme.panelWidth - Theme.outerPad * 2 - 4 * 5) / 5
-        let selected = tools.first(where: { $0.id == selectedID })?.id ?? tools.first?.id
+        let selected = QuotaDialBuilder.resolve(selection: selectedID, in: tools)?.id
         let rows = stride(from: 0, to: tools.count, by: 5).map { Array(tools[$0..<min($0 + 5, tools.count)]) }
         return VStack(spacing: 6) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
@@ -503,6 +569,16 @@ private struct DialComplication: View {
                 .fill(selected || hover ? Theme.cardFillHover : Theme.cardFill))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(selected ? Theme.accent : Theme.cardEdge, lineWidth: selected ? 1.5 : 0.5))
+            .overlay(alignment: .topTrailing) {
+                if let number = tool.accountNumber {
+                    AccountBadge(number: number, tint: tool.tint).padding(.top, 6).padding(.trailing, 8)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if tool.accountLive == true {
+                    Circle().fill(Theme.okGreen).frame(width: 7, height: 7).padding(.top, 9).padding(.leading, 9)
+                }
+            }
             .animation(Motion.spring, value: selected)
             .contentShape(Rectangle())
         }

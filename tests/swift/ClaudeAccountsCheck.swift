@@ -1,0 +1,76 @@
+import Foundation
+
+@main struct ClaudeAccountsCheck {
+    static let orgA = "bdd716b7-1111-4222-8333-444455556666"
+    static let orgB = "ea7f7362-aaaa-4bbb-8ccc-ddddeeeeffff"
+
+    static func obs(_ org: String, q5: Double?, updated: Int, q7: Double? = 10, reset: Int = 5_000) -> ClaudeAccountObservation {
+        ClaudeAccountObservation(org: org, q5: q5, q5Reset: reset, q7: q7, q7Reset: reset + 100,
+                                 qf: nil, qfReset: nil, updated: updated)
+    }
+
+    static func main() {
+        // 组织 ID：缓存文件里请求地址带的那一个；别的组织路径、不完整的、非 usage 的都不认。
+        let data = Data("junk\u{0}https://claude.ai/api/organizations/\(orgB)/usage?x=1\u{0}zstd".utf8)
+        precondition(ClaudeAccounts.organizationID(in: data) == orgB)
+        precondition(ClaudeAccounts.organizationID(in: Data("organizations/\(orgB)/members".utf8)) == nil)
+        precondition(ClaudeAccounts.organizationID(in: Data("organizations/short/usage".utf8)) == nil)
+        let two = Data("organizations/\(orgA)/settings organizations/\(orgB)/usage".utf8)
+        precondition(ClaudeAccounts.organizationID(in: two) == orgB)
+
+        // 记账：一次发现两个账号时，读数更老的是 ①。
+        var registry = ClaudeAccountRegistry()
+        precondition(ClaudeAccounts.record([obs(orgB, q5: 3, updated: 2_000), obs(orgA, q5: 77, updated: 1_000)], into: &registry))
+        precondition(registry.accounts[orgA]?.number == 1)
+        precondition(registry.accounts[orgB]?.number == 2)
+        // 旧读数不覆盖新读数；新读数覆盖旧读数；没有额度数字的读数不记。
+        precondition(!ClaudeAccounts.record([obs(orgA, q5: 1, updated: 900)], into: &registry))
+        precondition(registry.accounts[orgA]?.q5 == 77)
+        precondition(!ClaudeAccounts.record([obs(orgA, q5: nil, updated: 5_000, q7: nil)], into: &registry))
+        precondition(ClaudeAccounts.record([obs(orgA, q5: 50, updated: 1_500)], into: &registry))
+        precondition(registry.accounts[orgA]?.q5 == 50)
+        // 第三个账号拿到下一个编号，不挤占已有编号。
+        let orgC = "c0ffee00-0000-4000-8000-000000000000"
+        precondition(ClaudeAccounts.record([obs(orgC, q5: 9, updated: 100)], into: &registry))
+        precondition(registry.accounts[orgC]?.number == 3)
+
+        // 输出：不足两个账号不输出；读数最新且新鲜的是当前登录，其余整体标过期。
+        var single = ClaudeAccountRegistry()
+        _ = ClaudeAccounts.record([obs(orgA, q5: 10, updated: 1_000)], into: &single)
+        precondition(ClaudeAccounts.payload(from: single, now: 1_100) == nil)
+
+        var pair = ClaudeAccountRegistry()
+        _ = ClaudeAccounts.record([obs(orgA, q5: 77, updated: 1_000, reset: 9_000),
+                                   obs(orgB, q5: 3, updated: 1_900, reset: 9_000)], into: &pair)
+        let now = 2_000
+        let list = ClaudeAccounts.payload(from: pair, now: now)!
+        precondition(list.count == 2)
+        precondition(list[0]["number"] as? Int == 1 && list[0]["live"] as? Bool == false)
+        precondition(list[0]["q5_stale"] as? Bool == true && list[0]["q7_stale"] as? Bool == true)
+        precondition(list[1]["number"] as? Int == 2 && list[1]["live"] as? Bool == true)
+        precondition(list[1]["q5_stale"] as? Bool == false)
+        // 当前登录账号的窗口自己重置时间过了，也要标过期。
+        let afterReset = ClaudeAccounts.payload(from: pair, now: 9_500)!
+        precondition(afterReset[1]["live"] as? Bool == false)   // 读数太久没更新，没人算当前登录
+        precondition(afterReset[1]["q5_stale"] as? Bool == true)
+        let expiredOnly = ClaudeAccounts.payload(from: pair, now: 9_100)!
+        precondition(expiredOnly[1]["q5_stale"] as? Bool == true)
+
+        // 对调编号。
+        precondition(ClaudeAccounts.swapNumbers(orgA, orgB, in: &pair))
+        precondition(pair.accounts[orgA]?.number == 2 && pair.accounts[orgB]?.number == 1)
+        precondition(!ClaudeAccounts.swapNumbers(orgA, "missing", in: &pair))
+
+        // 落盘往返（用环境变量指定的临时文件）。
+        let file = NSTemporaryDirectory() + "claude_accounts_check_\(UUID().uuidString).json"
+        setenv("TOKEI_CLAUDE_ACCOUNTS_FILE", file, 1)
+        defer { try? FileManager.default.removeItem(atPath: file) }
+        ClaudeAccounts.observe([obs(orgA, q5: 77, updated: 1_000), obs(orgB, q5: 3, updated: 1_900)], discoveredAt: 1_950)
+        let loaded = ClaudeAccounts.load()
+        precondition(loaded.accounts.count == 2 && loaded.lastDiscovery == 1_950)
+        var raw: [String: Any] = ["claude": ["q5": 3]]
+        ClaudeAccounts.attach(to: &raw, now: 2_000)
+        precondition(((raw["claude"] as? [String: Any])?["accounts"] as? [[String: Any]])?.count == 2)
+        print("Claude accounts checks passed")
+    }
+}

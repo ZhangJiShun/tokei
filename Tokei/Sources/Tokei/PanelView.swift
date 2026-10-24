@@ -45,6 +45,8 @@ struct PanelView: View {
     @State private var notificationTool: String?
     /// 总览表盘当前看哪个工具（记住上次的选择；失效时退回第一个有额度的工具）。
     @AppStorage("overviewDialTool") private var dialToolID = ""
+    /// 多账号时，总览的表盘切换里不显示当前没登录的账号。
+    @AppStorage("claudeHideSignedOut") private var claudeHideSignedOut = false
     /// 面板背景的缓动光斑；关掉后静止。系统开了「减少动态效果」时也不动。
     @AppStorage("panelBackdropMotion") private var backdropMotion = true
     /// 鼠标移出面板后自动收起（默认开）。固定住的面板不收。
@@ -247,8 +249,8 @@ struct PanelView: View {
 
     /// 背景渐变的颜色：跟着表盘当前的工具走；它的第一个额度告急时变橙 / 红。
     private var backdropTint: Color {
-        guard let u = store.usage, let tool = dialTools(for: u, cards: toolCards(for: u)).first(where: { $0.id == dialToolID })
-                ?? dialTools(for: u, cards: toolCards(for: u)).first
+        guard let u = store.usage,
+              let tool = QuotaDialBuilder.resolve(selection: dialToolID, in: dialTools(for: u, cards: toolCards(for: u)))
         else { return Theme.accent }
         return Theme.quotaTint(remaining: tool.windows.first?.remaining ?? 100, base: tool.tint)
     }
@@ -636,11 +638,23 @@ struct PanelView: View {
 
     /// 表盘可切换的工具：显示着、且有可读的额度窗口。
     private func dialTools(for u: Usage, cards: [ToolCardItem]) -> [QuotaDialTool] {
-        cards.compactMap { card in
-            guard card.visible || card.id == notificationTool, let q = QuotaDialBuilder.windows(forToolID: card.id, usage: u) else { return nil }
-            return QuotaDialTool(id: card.id, name: card.id == "claude" ? "Claude Code" : card.name,
-                                 shortName: card.name, tint: card.tint,
-                                 windows: q.windows, plan: q.plan, updated: q.updated)
+        cards.flatMap { card -> [QuotaDialTool] in
+            guard card.visible || card.id == notificationTool else { return [] }
+            // 桌面版登录了两个以上 Claude 账号：每个账号一块表盘，角标数字区分。
+            if card.id == "claude", let accounts = u.claude.accounts, accounts.count >= 2 {
+                return accounts.sorted { $0.number < $1.number }.compactMap { a -> QuotaDialTool? in
+                    if claudeHideSignedOut && !a.live { return nil }
+                    guard let q = QuotaDialBuilder.windows(forToolID: "claude#\(a.number)", usage: u) else { return nil }
+                    return QuotaDialTool(id: "claude#\(a.number)", name: "Claude Code",
+                                         shortName: card.name, tint: card.tint,
+                                         windows: q.windows, plan: nil, updated: q.updated,
+                                         accountNumber: a.number, accountLive: a.live)
+                }
+            }
+            guard let q = QuotaDialBuilder.windows(forToolID: card.id, usage: u) else { return [] }
+            return [QuotaDialTool(id: card.id, name: card.id == "claude" ? "Claude Code" : card.name,
+                                  shortName: card.name, tint: card.tint,
+                                  windows: q.windows, plan: q.plan, updated: q.updated)]
         }
     }
 
@@ -653,7 +667,8 @@ struct PanelView: View {
             .filter { $0.id != "codex_reserve" }   // Reserve 的用量并在 Codex 详情里，不单算一行
         let lineByID = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let shown = cards.filter { ($0.visible && $0.active) || $0.id == notificationTool }
-        let windowsByID = Set(tools.map(\.id))
+        // 多账号时表盘 id 是「claude#N」，工具列表里的 Claude 行仍按「claude」算有额度。
+        let windowsByID = Set(tools.map { $0.id.hasPrefix("claude#") ? "claude" : $0.id })
         let accountLevel: Set<String> = ["cursor", "zai", "qwenwork"]
 
         let rows: [ToolListItem] = shown.map { card in
@@ -685,7 +700,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
             if !tools.isEmpty {
                 QuotaDialSection(tools: tools,
-                                 selectedID: Binding(get: { tools.contains { $0.id == dialToolID } ? dialToolID : (tools.first?.id ?? "") },
+                                 selectedID: Binding(get: { QuotaDialBuilder.resolve(selection: dialToolID, in: tools)?.id ?? "" },
                                                      set: { dialToolID = $0 }))
                     .staggerIn(0)
             }
@@ -780,7 +795,11 @@ struct PanelView: View {
                 })
             }
 
-            if quotaState != .unavailable {
+            if quotaState != .unavailable, let accounts = c.accounts, accounts.count >= 2 {
+                // 桌面版登录了多个账号：额度按账号拆成几小块，数字角标对应表盘上的账号。
+                thinDivider
+                claudeAccountQuotas(accounts)
+            } else if quotaState != .unavailable {
                 thinDivider
                 if let q5 = c.q5 {
                     quotaRow(title: L("5h 剩余"), pct: 100 - q5, reset: c.q5_reset,
@@ -2072,6 +2091,55 @@ struct PanelView: View {
         return items
     }
 
+    /// Claude 桌面版登录了多个账号时：认出了哪几个、各自的编号和状态，可对调编号、可隐藏没登录的账号。
+    @ViewBuilder
+    var settingsClaudeAccountsSection: some View {
+        if let accounts = store.usage?.claude.accounts, accounts.count >= 2 {
+            let sorted = accounts.sorted { $0.number < $1.number }
+            settingsSection("person.2", L("Claude 账号")) {
+                ForEach(sorted) { a in
+                    HStack(spacing: 8) {
+                        AccountBadge(number: a.number, tint: Theme.claude, size: 16)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(a.live ? L("当前登录") : L("未登录"))
+                                .font(.system(size: Theme.fontSize(12)))
+                                .foregroundStyle(a.live ? Theme.okGreen : Theme.warnOrange)
+                            Text(L("组织 %@", String(a.org.prefix(8)) + "…"))
+                                .font(.num(Theme.fontSize(9.5)))
+                                .foregroundStyle(Theme.tTertiary)
+                        }
+                        Spacer(minLength: 8)
+                        if let updated = a.q_updated {
+                            Text((a.live ? L("额度更新") : L("读于")) + " · " + Fmt.reset(updated))
+                                .font(.num(Theme.fontSize(9.5)))
+                                .foregroundStyle(Theme.tTertiary)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .top) { settingsRowRule }
+                }
+                if sorted.count == 2 {
+                    HStack {
+                        Text(L("编号按第一次读到的先后排"))
+                            .font(.system(size: Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tTertiary)
+                        Spacer(minLength: 8)
+                        settingsActionButton(icon: "arrow.left.arrow.right", title: L("对调编号")) {
+                            var registry = ClaudeAccounts.load()
+                            if ClaudeAccounts.swapNumbers(sorted[0].org, sorted[1].org, in: &registry) {
+                                ClaudeAccounts.save(registry)
+                                store.refresh()
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .top) { settingsRowRule }
+                }
+                settingsToggleRow(L("总览里隐藏未登录的账号"), isOn: $claudeHideSignedOut)
+            }
+        }
+    }
+
     /// 没有本地数据的工具（原来挂在总览底部，移到设置页「数据」分组）。
     @ViewBuilder
     var settingsInactiveToolsSection: some View {
@@ -2665,6 +2733,47 @@ struct PanelView: View {
                       : (reset != nil ? L("%@ 后重置", Fmt.countdown(reset)) : ""))
     }
 
+    /// 多账号的 Claude 额度：每个账号一块（角标 + 当前登录/未登录 + 各窗口）。
+    @ViewBuilder
+    func claudeAccountQuotas(_ accounts: [ClaudeAccountStat]) -> some View {
+        let shown = accounts.sorted { $0.number < $1.number }.filter { !claudeHideSignedOut || $0.live }
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("额度 · 按账号"))
+                .font(.system(size: Theme.fontSize(10.5)))
+                .foregroundStyle(Theme.tTertiary)
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, a in
+                if index > 0 { thinDivider }
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 6) {
+                        AccountBadge(number: a.number, tint: Theme.claude)
+                        if a.live { Circle().fill(Theme.okGreen).frame(width: 6, height: 6) }
+                        Text(a.live ? L("当前登录") : L("未登录"))
+                            .font(.system(size: Theme.fontSize(11), weight: .medium))
+                            .foregroundStyle(a.live ? Theme.okGreen : Theme.warnOrange)
+                        Spacer()
+                        if let updated = a.q_updated {
+                            Text((a.live ? L("额度更新") : L("读于")) + " · " + Fmt.reset(updated))
+                                .font(.num(Theme.fontSize(9.5)))
+                                .foregroundStyle(Theme.tTertiary)
+                        }
+                    }
+                    if let q5 = a.q5 {
+                        quotaRow(title: L("5h 剩余"), pct: 100 - q5, reset: a.q5_reset,
+                                 tint: Theme.claude, stale: a.q5_stale == true)
+                    }
+                    if let q7 = a.q7 {
+                        quotaRow(title: L("周 · 全部 剩余"), pct: 100 - q7, reset: a.q7_reset,
+                                 tint: Theme.claude, stale: a.q7_stale == true)
+                    }
+                    if let qf = a.qf {
+                        quotaRow(title: L("周 · Fable 剩余"), pct: 100 - qf, reset: a.qf_reset,
+                                 tint: .orange, stale: a.qf_stale == true)
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     func claudeQuotaStatus(_ stat: ClaudeStat) -> some View {
         // 读数的来源是一起刷新的：只要还有一个窗口是新的，其余过期的只是窗口翻篇（行上写「已重置」）
@@ -2916,6 +3025,7 @@ struct PanelView: View {
                     settingsSystemSection.staggerIn(3)
                     settingsUpdateSection.staggerIn(4)
                 case .data:
+                    settingsClaudeAccountsSection.staggerIn(0)
                     settingsInactiveToolsSection.staggerIn(0)
                     settingsDataProtectionSection.staggerIn(1)
                     settingsAgentsSection.staggerIn(1)

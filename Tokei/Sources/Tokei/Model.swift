@@ -200,6 +200,26 @@ struct ClaudeStat: Codable {
     var q5_stale: Bool?
     var q7_stale: Bool?
     var qf_stale: Bool?
+    /// 桌面版轮流登录了两个以上账号时，按账号拆开的额度；顶层 q5/q7… 仍是最新读到的那个账号。
+    var accounts: [ClaudeAccountStat]?
+}
+
+/// 一个 Claude 账号（组织）的额度。编号是界面上的角标数字（①②…）。
+struct ClaudeAccountStat: Codable, Equatable, Identifiable {
+    var org: String
+    var number: Int
+    var live: Bool
+    var q5: Double?
+    var q5_reset: Int?
+    var q7: Double?
+    var q7_reset: Int?
+    var qf: Double?
+    var qf_reset: Int?
+    var q_updated: Int?
+    var q5_stale: Bool?
+    var q7_stale: Bool?
+    var qf_stale: Bool?
+    var id: String { org }
 }
 
 struct CodexRange: Codable {

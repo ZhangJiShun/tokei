@@ -640,3 +640,15 @@
 "擦屏中 · 动一下鼠标或触控板即可恢复" = "Nettoyage de l'écran · bougez la souris ou le trackpad pour reprendre";
 "擦屏幕：黑屏，动一下鼠标恢复" = "Nettoyer l'écran : écran noir, bougez la souris pour reprendre";
 "擦屏自动恢复时间" = "Reprise automatique du nettoyage";
+"当前登录" = "Connecté";
+"未登录" = "Déconnecté";
+"桌面版现在没登录这个账号，下面是它最后一次读到的额度，重置倒计时照常走。" = "L'application de bureau n'est pas connectée à ce compte. Ce sont les dernières valeurs lues ; le compte à rebours de réinitialisation continue.";
+"读于" = "Lu";
+"读数最新的账号，也就是桌面版现在登录的这个。" = "Le compte avec la lecture la plus récente, c'est-à-dire celui auquel l'application de bureau est connectée.";
+"账号 %@" = "Compte %@";
+"额度 · 按账号" = "Quota · par compte";
+"Claude 账号" = "Comptes Claude";
+"组织 %@" = "Organisation %@";
+"编号按第一次读到的先后排" = "Numérotés selon l'ordre de première lecture";
+"对调编号" = "Inverser les numéros";
+"总览里隐藏未登录的账号" = "Masquer les comptes déconnectés dans l'aperçu";
