@@ -71,6 +71,19 @@ import Foundation
         var raw: [String: Any] = ["claude": ["q5": 3]]
         ClaudeAccounts.attach(to: &raw, now: 2_000)
         precondition(((raw["claude"] as? [String: Any])?["accounts"] as? [[String: Any]])?.count == 2)
+        // 换号时间线：第一次同时发现两个账号，按读数先后各记一笔；之后最新账号变了才追加。
+        var tl = ClaudeAccountRegistry()
+        _ = ClaudeAccounts.record([obs(orgB, q5: 3, updated: 2_000), obs(orgA, q5: 77, updated: 1_000)], into: &tl)
+        precondition(tl.timeline == [ClaudeAccountSwitch(t: 1_000, org: orgA), ClaudeAccountSwitch(t: 2_000, org: orgB)])
+        _ = ClaudeAccounts.record([obs(orgB, q5: 4, updated: 2_500)], into: &tl)       // 还是 B：不追加
+        precondition(tl.timeline.count == 2)
+        _ = ClaudeAccounts.record([obs(orgA, q5: 70, updated: 3_000)], into: &tl)      // 换回 A：追加
+        precondition(tl.timeline.last == ClaudeAccountSwitch(t: 3_000, org: orgA) && tl.timeline.count == 3)
+        _ = ClaudeAccounts.record([obs(orgB, q5: 5, updated: 2_800)], into: &tl)       // 迟到的旧读数：不追加
+        precondition(tl.timeline.count == 3)
+        // 老格式的账号文件（没有 timeline / lastDiscovery）也能读。
+        let legacy = Data("{\"version\":1,\"accounts\":{}}".utf8)
+        precondition((try? JSONDecoder().decode(ClaudeAccountRegistry.self, from: legacy))?.timeline == [])
         print("Claude accounts checks passed")
     }
 }

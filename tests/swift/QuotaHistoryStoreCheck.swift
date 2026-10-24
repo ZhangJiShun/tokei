@@ -102,6 +102,7 @@ struct QuotaHistoryStoreCheck {
 
         try checkProjection()
         try checkGrok()
+        try checkClaudeAccounts()
         try checkDailyConsumption()
         print("quota history store checks passed")
     }
@@ -199,6 +200,29 @@ struct QuotaHistoryStoreCheck {
         let reloaded = QuotaHistoryStore(fileURL: fileURL)
         try expect(reloaded.points.count == 1 && reloaded.points[0].grokRemaining == nil,
                    "history files written before Grok support must still load")
+    }
+
+    /// Claude 多账号：每个点带着读数属于哪个账号，旧文件没有这个字段也能读；同一分钟里后写的账号标记覆盖前者。
+    private static func checkClaudeAccounts() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tokei-quota-history-accounts-\(UUID().uuidString)")
+        let fileURL = directory.appendingPathComponent("quota_history.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = QuotaHistoryStore(fileURL: fileURL)
+        store.record(QuotaCapture(claudeWeekRemaining: 90, claudeOrg: "org-a"), at: base)
+        store.record(QuotaCapture(claudeWeekRemaining: 88, claudeOrg: "org-a"), at: base.addingTimeInterval(61))
+        store.record(QuotaCapture(claudeWeekRemaining: 40, claudeOrg: "org-b"), at: base.addingTimeInterval(122))
+        store.record(QuotaCapture(claudeWeekRemaining: 87, claudeOrg: "org-a"), at: base.addingTimeInterval(183))
+        try expect(store.points.map(\.claudeOrg) == ["org-a", "org-a", "org-b", "org-a"],
+                   "each Claude point should remember which account it belongs to")
+        let reloaded = QuotaHistoryStore(fileURL: fileURL)
+        try expect(reloaded.points.map(\.claudeOrg) == ["org-a", "org-a", "org-b", "org-a"],
+                   "account tags should survive a reload")
+        // 只看账号 A 的点：额度下降只算 A 自己的（90 → 88 → 87），B 的 40 不混进来。
+        let onlyA = reloaded.points.filter { $0.claudeOrg == "org-a" }
+        let drops = QuotaHistoryProjection(points: onlyA, tool: .claude).dropEvents.map(\.drop)
+        try expect(drops.sorted() == [1, 2], "account A's drops must not include the other account's readings")
     }
 
     /// 每天用了多少额度（issue #85）。

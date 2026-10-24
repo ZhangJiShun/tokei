@@ -314,7 +314,9 @@ struct PanelView: View {
     private var pageContent: some View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
             if mode == .quotaHistory {
-                QuotaHistoryView(history: store.quotaHistory, onLoad: store.loadQuotaDetail)
+                QuotaHistoryView(history: store.quotaHistory,
+                                 accounts: store.usage?.claude.accounts ?? [],
+                                 onLoad: store.loadQuotaDetail)
             } else if mode == .dashboard {
                 if hasMultipleDevices {
                     HStack { Spacer(); deviceScopePicker }

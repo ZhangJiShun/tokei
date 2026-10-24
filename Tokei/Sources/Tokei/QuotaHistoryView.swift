@@ -59,17 +59,46 @@ struct QuotaHistoryView: View {
     private static let collapsedCycleLimit = 8
 
     @ObservedObject var history: QuotaHistoryStore
+    /// 桌面版登录了多个 Claude 账号时的账号列表（两个以上才有）；周期卡、轨迹按它拆开。
+    var accounts: [ClaudeAccountStat] = []
     let onLoad: () -> Void
     @ObservedObject private var detail = QuotaDetailRepository.shared
     @State private var tool: QuotaHistoryTool = .claude
+    /// 轨迹选中的 Claude 账号（组织 ID）；nil = 当前登录的那个。只在多账号时有意义。
+    @State private var account: String?
     @State private var span: QuotaHistorySpan = .day
     @State private var cycleTool: String?
     @State private var expandedCycleHistory: Set<String> = []
 
     /// 有周期数据的工具,固定顺序 —— 免得刷新一次卡片就换个位置。
     private var cycleTools: [String] {
-        let present = Set((detail.payload?.cycles ?? []).map(\.tool))
-        return ActivityTool.cycleTools.map(\.id).filter(present.contains)
+        let present = Set((detail.payload?.cycles ?? []).map(cycleKey))
+        var keys: [String] = []
+        for id in ActivityTool.cycleTools.map(\.id) {
+            if id == "claude" {
+                // 多账号：每个账号一个键（claude#1、claude#2…），按编号排。
+                keys += present.filter { $0 == "claude" || $0.hasPrefix("claude#") || $0.hasPrefix("claude@") }.sorted()
+            } else if present.contains(id) {
+                keys.append(id)
+            }
+        }
+        return keys
+    }
+
+    /// 周期属于哪块卡：普通周期就是工具 id；Claude 多账号的周期按账号编号分（claude#1），编号对不上用组织 ID 前缀。
+    private func cycleKey(_ cycle: QuotaCycle) -> String {
+        guard let org = cycle.account else { return cycle.tool }
+        if let number = accounts.first(where: { $0.org == org })?.number { return "\(cycle.tool)#\(number)" }
+        return "\(cycle.tool)@\(org.prefix(8))"
+    }
+
+    private func accountNumber(forKey key: String) -> Int? {
+        guard let hash = key.firstIndex(of: "#") else { return nil }
+        return Int(key[key.index(after: hash)...])
+    }
+
+    private func accountStat(forKey key: String) -> ClaudeAccountStat? {
+        accountNumber(forKey: key).flatMap { number in accounts.first { $0.number == number } }
     }
 
     private var visibleCycleTools: [String] {
@@ -78,12 +107,12 @@ struct QuotaHistoryView: View {
     }
 
     private func currentCycle(_ tool: String) -> QuotaCycle? {
-        (detail.payload?.cycles ?? []).first { $0.tool == tool && $0.current }
+        (detail.payload?.cycles ?? []).first { cycleKey($0) == tool && $0.current }
     }
 
     private func completedCycles(_ tool: String) -> [QuotaCycle] {
         (detail.payload?.cycles ?? [])
-            .filter { $0.tool == tool && !$0.current }
+            .filter { cycleKey($0) == tool && !$0.current }
             .sorted { $0.start > $1.start }
     }
 
@@ -170,7 +199,8 @@ struct QuotaHistoryView: View {
     private var footnote: some View {
         Text(span.showsDailyTokens
              ? L("长跨度画的是每日真实 token 消耗，已合并所有设备的账本（CLI 清理旧日志也不缩水）；额度百分比快照只保留 7 天，画不了这么长。")
-             : L("额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回升不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。"))
+             : L("额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回升不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。")
+                + (effectiveAccount != nil ? " " + L("多账号时每个账号只有它登录期间的采样，没登录的时段曲线保持最后一次读数。") : ""))
             .font(.system(size: Theme.fontSize(9.5)))
             .foregroundStyle(Theme.tTertiary)
             .fixedSize(horizontal: false, vertical: true)
@@ -220,7 +250,8 @@ struct QuotaHistoryView: View {
                 ChoiceSegmented(
                     options: [(id: String?.none, label: L("全部"))]
                         + cycleTools.map { (id: String?.some($0), label: cycleName($0)) },
-                    selection: $cycleTool, capsule: true)
+                    selection: $cycleTool, capsule: true,
+                    badge: { $0.flatMap { accountNumber(forKey: $0) } })
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -287,6 +318,14 @@ struct QuotaHistoryView: View {
                 Text(L("%@ 周额度", cycleName(cycle.tool)))
                     .font(.system(size: Theme.fontSize(12), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
+                if let number = accountNumber(forKey: cycleKey(cycle)) {
+                    AccountBadge(number: number, tint: cycleTint(cycle.tool))
+                    if let stat = accountStat(forKey: cycleKey(cycle)) {
+                        Text(stat.live ? L("当前登录") : L("未登录"))
+                            .font(.system(size: Theme.fontSize(10), weight: .medium))
+                            .foregroundStyle(stat.live ? Theme.okGreen : Theme.warnOrange)
+                    }
+                }
                 Spacer()
                 Text(L("%@ 后重置", Fmt.countdown(cycle.end)))
                     .font(.system(size: Theme.fontSize(9.5)))
@@ -300,9 +339,9 @@ struct QuotaHistoryView: View {
                     Text(L("这个周期已经用了"))
                         .font(.system(size: Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
-                    Text((cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens))
+                    Text(cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—")
                         .font(.num(Theme.fontSize(22), .medium))
-                        .foregroundStyle(Theme.tPrimary)
+                        .foregroundStyle(cycle.tokensKnown ? Theme.tPrimary : Theme.tTertiary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
@@ -321,13 +360,28 @@ struct QuotaHistoryView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 0) {
-                Text(Fmt.human(cycle.tokens) + " tokens")
+                if cycle.tokensKnown { Text(Fmt.human(cycle.tokens) + " tokens") }
                 if let used = cycle.used_pct {
-                    Text(" · " + L("已用 %@%%", String(format: "%.0f", used)))
+                    Text((cycle.tokensKnown ? " · " : "") + L("已用 %@%%", String(format: "%.0f", used)))
                 }
             }
             .font(.num(Theme.fontSize(9.5)))
             .foregroundStyle(Theme.tTertiary)
+            if let stat = accountStat(forKey: cycleKey(cycle)) {
+                if !stat.live {
+                    Text(L("未登录：额度读数停在 %@，重置倒计时照常走；登录这个账号后自动更新。",
+                           stat.q_updated.map { Fmt.reset($0) } ?? "—"))
+                        .font(.system(size: Theme.fontSize(9.5)))
+                        .foregroundStyle(Theme.warnOrange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(cycle.tokensKnown
+                     ? L("token 数按换号时间点分给账号（估算）；已用 % 来自官方额度读数，不受影响。")
+                     : L("这个周期开始时还没有换号记录，token 分不到账号；已用 % 来自官方额度读数。"))
+                    .font(.system(size: Theme.fontSize(9)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if cycle.deviceBreakdown.count > 1 {
                 Text(cycle.deviceBreakdown
                         .map { "\(L10n.data($0.name)) \(Fmt.human($0.tokens))" }
@@ -402,11 +456,11 @@ struct QuotaHistoryView: View {
                             .fill(cycleTint(tool).opacity(0.55))
                             .frame(
                                 width: geometry.size.width
-                                    * CGFloat(cycle.tokens) / CGFloat(peak)
+                                    * CGFloat(cycle.tokensKnown ? cycle.tokens : 0) / CGFloat(peak)
                             )
                     }
                     .frame(height: 7)
-                    Text((cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens))
+                    Text(cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—")
                         .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .rounded))
                         .foregroundStyle(Theme.tSecondary)
                         .lineLimit(1)
@@ -454,12 +508,18 @@ struct QuotaHistoryView: View {
         }
     }
 
+    /// 周期键（claude#2）去掉账号后缀就是工具 id。
+    private func baseTool(_ key: String) -> String {
+        String(key.prefix { $0 != "#" && $0 != "@" })
+    }
+
     private func cycleName(_ tool: String) -> String {
-        ActivityTool(rawValue: tool)?.displayName ?? tool
+        let id = baseTool(tool)
+        return ActivityTool(rawValue: id)?.displayName ?? id
     }
 
     private func cycleTint(_ tool: String) -> Color {
-        ActivityTool(rawValue: tool)?.panelTint ?? Theme.codex
+        ActivityTool(rawValue: baseTool(tool))?.panelTint ?? Theme.codex
     }
 
     private func cyclePlaceholder(_ text: String) -> some View {
@@ -573,13 +633,58 @@ struct QuotaHistoryView: View {
             // 380 宽放不下「工具 + 时间范围」两组选项并排，分成两行，各占满宽度。
             if !span.showsDailyTokens {
                 ChoiceSegmented(
-                    options: QuotaHistoryTool.allCases.map { (id: $0, label: $0.rawValue) },
-                    selection: $tool)
+                    options: trajectoryOptions,
+                    selection: trajectoryChoice,
+                    badge: { choice in
+                        if case let .claudeAccount(org) = choice { return accounts.first { $0.org == org }?.number }
+                        return nil
+                    })
             }
             ChoiceSegmented(
                 options: QuotaHistorySpan.allCases.map { (id: $0, label: $0.label) },
                 selection: $span)
         }
+    }
+
+    /// 轨迹的选项：Claude 桌面版登录了多个账号时，每个账号一项（名字后带角标），否则和以前一样。
+    fileprivate enum TrajectoryChoice: Hashable {
+        case tool(QuotaHistoryTool)
+        case claudeAccount(String)
+    }
+
+    private var trajectoryOptions: [(id: TrajectoryChoice, label: String)] {
+        var rows: [(id: TrajectoryChoice, label: String)] = []
+        for item in QuotaHistoryTool.allCases {
+            if item == .claude, accounts.count >= 2 {
+                for a in accounts.sorted(by: { $0.number < $1.number }) {
+                    rows.append((id: .claudeAccount(a.org), label: "Claude"))
+                }
+            } else {
+                rows.append((id: .tool(item), label: item.rawValue))
+            }
+        }
+        return rows
+    }
+
+    private var trajectoryChoice: Binding<TrajectoryChoice> {
+        Binding(
+            get: {
+                if tool == .claude, let org = effectiveAccount { return .claudeAccount(org) }
+                return .tool(tool)
+            },
+            set: { choice in
+                switch choice {
+                case let .tool(next): tool = next; account = nil
+                case let .claudeAccount(org): tool = .claude; account = org
+                }
+            })
+    }
+
+    /// 轨迹正在看哪个 Claude 账号：自己选过的，否则当前登录的；不是 Claude 或只有一个账号时为 nil。
+    private var effectiveAccount: String? {
+        guard tool == .claude, accounts.count >= 2 else { return nil }
+        if let account, accounts.contains(where: { $0.org == account }) { return account }
+        return (accounts.first { $0.live } ?? accounts.min { $0.number < $1.number })?.org
     }
 
     private func summary(_ projection: QuotaHistoryProjection) -> some View {
@@ -647,7 +752,9 @@ struct QuotaHistoryView: View {
             Text(L("正在开始记录额度轨迹"))
                 .font(.system(size: Theme.fontSize(12), weight: .semibold))
                 .foregroundStyle(Theme.tSecondary)
-            Text(L("Tokei 每 30 秒刷新，曲线按分钟聚合。保持应用运行后，这里会逐步出现数据。"))
+            Text(effectiveAccount != nil
+                 ? L("曲线只在这个账号登录时记录；换号之前的记录没有账号标记，画不进来。")
+                 : L("Tokei 每 30 秒刷新，曲线按分钟聚合。保持应用运行后，这里会逐步出现数据。"))
                 .font(.system(size: Theme.fontSize(10)))
                 .foregroundStyle(Theme.tTertiary)
                 .multilineTextAlignment(.center)
@@ -738,11 +845,20 @@ struct QuotaHistoryView: View {
             now: now,
             start: start,
             projection: QuotaHistoryProjection(
-                points: history.points(since: start),
+                points: scoped(history.points(since: start)),
                 tool: tool
             ),
-            daily: QuotaHistoryProjection.dailyConsumption(from: history.points, tool: tool)
+            // 账号视图里没登录的空档是常态，不算「说不清归属」，别每天都标「约」。
+            daily: QuotaHistoryProjection.dailyConsumption(
+                from: scoped(history.points), tool: tool,
+                edgeTolerance: effectiveAccount == nil ? 2 * 3600 : 400 * 86400)
         )
+    }
+
+    /// 只留这个账号登录时记下的点；没有选账号时原样返回。
+    private func scoped(_ points: [QuotaHistoryPoint]) -> [QuotaHistoryPoint] {
+        guard let org = effectiveAccount else { return points }
+        return points.filter { $0.claudeOrg == org }
     }
 
     private func seriesColor(for window: String) -> Color {

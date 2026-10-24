@@ -59,21 +59,6 @@ struct QuotaDialTool: Identifiable, Equatable {
     var accountLive: Bool?
 }
 
-/// 账号角标：品牌色实心小圆里一个数字，跟在工具名后面或贴在图标右上角。
-struct AccountBadge: View {
-    var number: Int
-    var tint: Color
-    var size: CGFloat = 14
-    var body: some View {
-        Text("\(number)")
-            .font(.system(size: Theme.fontSize(size * 0.62), weight: .bold).monospacedDigit())
-            .foregroundStyle(Color.white)
-            .frame(width: size, height: size)
-            .background(Circle().fill(tint))
-            .accessibilityLabel(L("账号 %@", "\(number)"))
-    }
-}
-
 /// 从 `Usage` 里取各工具的额度窗口。哪些工具显示、叫什么、什么颜色，由总览的卡片列表决定。
 enum QuotaDialBuilder {
     static func windows(forToolID id: String, usage u: Usage) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {

@@ -17596,6 +17596,64 @@ def _quota_tool_reading(source, tool):
     return used, int(reset), int(updated or 0)
 
 
+# ---------- Claude 多账号（桌面版轮流登录几个账号） ----------
+# 界面端（ClaudeAccounts.swift）按缓存里的组织 ID 记账，并把「从什么时候起是哪个账号在用」写进
+# ~/.tokei/claude_accounts.json。两个以上账号时，周额度的周期按账号各切各的（锚点键 claude@<组织ID>），
+# token 按这条换号时间线分给账号。第一条记录之前的时间归不了账号，那样的周期 tokens_known 为 False。
+_CLAUDE_ACCOUNTS_FILE = os.environ.get("TOKEI_CLAUDE_ACCOUNTS_FILE") or \
+    os.path.join(HOME, ".tokei", "claude_accounts.json")
+_CLAUDE_ACCOUNT_TOOL_PREFIX = "claude@"
+
+
+def _claude_accounts(payload):
+    """payload.claude.accounts 里有两个以上账号才返回（界面端只在这时才输出）；每项要有组织 ID。"""
+    accounts = ((payload or {}).get("claude") or {}).get("accounts")
+    if not isinstance(accounts, list):
+        return []
+    rows = [a for a in accounts if isinstance(a, dict) and isinstance(a.get("org"), str) and a["org"]]
+    return rows if len(rows) >= 2 else []
+
+
+def _claude_account_segments(path=None):
+    """换号时间线 → [(起, 止, 组织ID)]；止为 None 表示到现在。读不到返回 []。"""
+    try:
+        with open(path or _CLAUDE_ACCOUNTS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    rows = data.get("timeline") if isinstance(data, dict) else None
+    switches = sorted(
+        ((int(r["t"]), str(r["org"])) for r in rows or ()
+         if isinstance(r, dict) and isinstance(r.get("t"), (int, float)) and r.get("org")),
+        key=lambda item: item[0])
+    return [(t, switches[i + 1][0] if i + 1 < len(switches) else None, org)
+            for i, (t, org) in enumerate(switches)]
+
+
+def _quota_account_tokens(events, segments, org, start, end):
+    """周期 [start, end) 里属于某个账号的 token：事件时间落在它的在用时间段里才算。"""
+    spans = [(max(lo, start), min(hi if hi is not None else end, end))
+             for lo, hi, who in segments if who == org]
+    spans = [(lo, hi) for lo, hi in spans if lo < hi]
+    if not spans:
+        return 0
+    return sum(amount for ts, _day, amount in events
+               if any(lo <= ts < hi for lo, hi in spans))
+
+
+def _record_account_anchors(anchors, accounts, now):
+    """每个账号的周额度读数记成各自的锚点。没登录的账号读数停在过去，只要重置时间还没到就照记。"""
+    dirty = False
+    for account in accounts:
+        used, reset = account.get("q7"), account.get("q7_reset")
+        if not isinstance(used, (int, float)) or not isinstance(reset, (int, float)) or reset <= now:
+            continue
+        seen = int(account.get("q_updated") or 0) or now
+        dirty |= _record_quota_anchor(
+            anchors, _CLAUDE_ACCOUNT_TOOL_PREFIX + account["org"], int(reset), used, seen)
+    return dirty
+
+
 def _load_quota_anchors():
     try:
         with open(_QUOTA_ANCHOR_FILE, encoding="utf-8") as f:
@@ -17734,6 +17792,7 @@ def _quota_cycle_specs(payload, devices, peer_anchors, now):
             reading = _quota_tool_reading(snapshot if snapshot else payload, tool)
             if reading:
                 dirty |= _record_quota_anchor(anchors, tool, reading[1], reading[0], now)
+    dirty |= _record_account_anchors(anchors, _claude_accounts(payload), now)
     if dirty:
         _save_quota_anchors(anchors)
     for incoming in peer_anchors:
@@ -17780,6 +17839,13 @@ def build_quota_detail():
     devices, peer_anchors = _quota_device_ledgers()
     span = _QUOTA_WEEK_HOURS * 3600
     charted, missing, anchors = _quota_cycle_specs(payload, devices, peer_anchors, now)
+    accounts = _claude_accounts(payload)
+    account_tools = [_CLAUDE_ACCOUNT_TOOL_PREFIX + a["org"] for a in accounts
+                     if anchors.get(_CLAUDE_ACCOUNT_TOOL_PREFIX + a["org"])]
+    if accounts:
+        # 两个账号的读数混在一条「claude」锚点里，切出来的周期张冠李戴；改按账号各切各的。
+        charted = [tool for tool in charted if tool != "claude"]
+    charted = charted + account_tools
 
     planned = []
     for tool in charted:
@@ -17791,7 +17857,27 @@ def build_quota_detail():
     keys = dict(_QUOTA_TOOLS)
     events = {}
     cycles = []
+    segments = _claude_account_segments() if account_tools else []
     for tool, start, end, used, current in planned:
+        if tool.startswith(_CLAUDE_ACCOUNT_TOOL_PREFIX):
+            org = tool[len(_CLAUDE_ACCOUNT_TOOL_PREFIX):]
+            if "claude" not in events:
+                events["claude"] = _quota_claude_events(cache)
+            known = bool(segments) and start >= segments[0][0]
+            tokens = _quota_account_tokens(events["claude"], segments, org, start, end) if known else 0
+            cycles.append({
+                "tool": "claude",
+                "account": org,
+                "start": start,
+                "end": end,
+                "used_pct": used,
+                "tokens": tokens,
+                "devices": {_QUOTA_SELF_DEVICE: tokens},
+                "approx": False,
+                "tokens_known": known,
+                "current": current,
+            })
+            continue
         if tool not in events:
             # Grok 没有带时间戳的事件缓存,只能靠账本的 hours。
             events[tool] = (_quota_claude_events(cache) if tool == "claude"

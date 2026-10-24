@@ -216,6 +216,13 @@ final class Store: ObservableObject {
 
     /// Codex 额度和模型 token 统计只用本机；Claude 额度本机读不到时，由其他设备合并进来，
     /// 所以三个 Claude 额度取合并后的值（没开同步或没有 peer 时，两者相同）。
+    /// 这次记下的 Claude 额度是哪个账号的：只有两个以上账号、且额度读数来自本机当前登录的那个账号时才标。
+    private static func liveClaudeOrg(_ usage: Usage, source: Usage) -> String? {
+        guard let live = usage.claude.accounts?.first(where: { $0.live }),
+              live.q_updated == source.claude.q_updated else { return nil }
+        return live.org
+    }
+
     private func recordQuotaHistory(_ usage: Usage, claudeQuotaSource: Usage) {
         let claudeRange = usage.claude.ranges.get(.today)
         let codexRange = usage.codex.ranges.get(.today)
@@ -238,6 +245,7 @@ final class Store: ObservableObject {
                 ? nil : usage.codex.pw.map { 100 - $0 },
             grokRemaining: usage.grok.stale == true
                 ? nil : usage.grok.pct.map { 100 - $0 },
+            claudeOrg: Self.liveClaudeOrg(usage, source: claudeQuotaSource),
             claudeModelTotals: claudeModels,
             codexModelTotals: codexModels
         ))

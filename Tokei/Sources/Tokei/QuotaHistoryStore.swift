@@ -18,6 +18,8 @@ struct QuotaHistoryPoint: Codable, Equatable, Identifiable {
     var codexActivity: [QuotaModelActivity] = []
     /// Grok 当前额度周期的剩余百分比。可选字段：旧版落盘的历史文件里没有它，照常能读。
     var grokRemaining: Double?
+    /// 上面三个 Claude 额度是哪个账号（组织 ID）的读数；桌面版只登录了一个账号、或旧版落盘的点位没有。
+    var claudeOrg: String?
 
     var id: Int { timestamp }
 }
@@ -28,6 +30,7 @@ struct QuotaCapture {
     var claudeFableWeekRemaining: Double?
     var codexWeekRemaining: Double?
     var grokRemaining: Double?
+    var claudeOrg: String?
     var claudeModelTotals: [String: Int]
     var codexModelTotals: [String: Int]
 
@@ -37,6 +40,7 @@ struct QuotaCapture {
         claudeFableWeekRemaining: Double? = nil,
         codexWeekRemaining: Double? = nil,
         grokRemaining: Double? = nil,
+        claudeOrg: String? = nil,
         claudeModelTotals: [String: Int] = [:],
         codexModelTotals: [String: Int] = [:]
     ) {
@@ -45,6 +49,7 @@ struct QuotaCapture {
         self.claudeFableWeekRemaining = claudeFableWeekRemaining
         self.codexWeekRemaining = codexWeekRemaining
         self.grokRemaining = grokRemaining
+        self.claudeOrg = claudeOrg
         self.claudeModelTotals = claudeModelTotals
         self.codexModelTotals = codexModelTotals
     }
@@ -77,9 +82,16 @@ final class QuotaHistoryStore: ObservableObject {
         return "\(values[.systemFileNumber] ?? 0):\(values[.size] ?? 0):\(modified)"
     }
 
+    /// 环境变量 TOKEI_QUOTA_HISTORY_FILE 可改指到别的文件（离屏截图用假数据验证，不碰真数据）。
+    private static var defaultFileURL: URL {
+        if let path = ProcessInfo.processInfo.environment["TOKEI_QUOTA_HISTORY_FILE"], !path.isEmpty {
+            return URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei/quota_history.json")
+    }
+
     init(
-        fileURL: URL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".tokei/quota_history.json"),
+        fileURL: URL = QuotaHistoryStore.defaultFileURL,
         retentionHours: Int = 24 * 7
     ) {
         self.fileURL = fileURL
@@ -184,7 +196,8 @@ final class QuotaHistoryStore: ObservableObject {
             codexWeekRemaining: normalized(capture.codexWeekRemaining),
             claudeActivity: claudeActivity,
             codexActivity: codexActivity,
-            grokRemaining: normalized(capture.grokRemaining)
+            grokRemaining: normalized(capture.grokRemaining),
+            claudeOrg: capture.claudeOrg
         )
 
         let hasUsefulData = incoming.claudeFiveHourRemaining != nil ||
@@ -313,6 +326,7 @@ final class QuotaHistoryStore: ObservableObject {
             incoming.codexWeekRemaining ?? existing.codexWeekRemaining
         merged.grokRemaining =
             incoming.grokRemaining ?? existing.grokRemaining
+        merged.claudeOrg = incoming.claudeOrg ?? existing.claudeOrg
         merged.claudeActivity = mergeActivity(existing.claudeActivity, incoming.claudeActivity)
         merged.codexActivity = mergeActivity(existing.codexActivity, incoming.codexActivity)
         return merged

@@ -652,3 +652,8 @@
 "编号按第一次读到的先后排" = "Numérotés selon l'ordre de première lecture";
 "对调编号" = "Inverser les numéros";
 "总览里隐藏未登录的账号" = "Masquer les comptes déconnectés dans l'aperçu";
+"未登录：额度读数停在 %@，重置倒计时照常走；登录这个账号后自动更新。" = "Déconnecté : les valeurs de quota se sont arrêtées à %@ ; le compte à rebours continue. Elles se mettent à jour dès que vous vous reconnectez à ce compte.";
+"token 数按换号时间点分给账号（估算）；已用 % 来自官方额度读数，不受影响。" = "Les tokens sont attribués aux comptes selon l'heure du changement (estimation) ; le % utilisé provient de la lecture officielle du quota et n'est pas affecté.";
+"这个周期开始时还没有换号记录，token 分不到账号；已用 % 来自官方额度读数。" = "Aucun historique de changement n'existait au début de ce cycle : les tokens ne peuvent pas être attribués à un compte ; le % utilisé provient de la lecture officielle du quota.";
+"曲线只在这个账号登录时记录；换号之前的记录没有账号标记，画不进来。" = "La courbe n'est enregistrée que lorsque ce compte est connecté ; les enregistrements antérieurs n'ont pas d'étiquette de compte et ne peuvent pas être tracés.";
+"多账号时每个账号只有它登录期间的采样，没登录的时段曲线保持最后一次读数。" = "Avec plusieurs comptes, chaque compte n'a des échantillons que pendant sa connexion ; la courbe garde la dernière valeur lorsqu'il est déconnecté.";

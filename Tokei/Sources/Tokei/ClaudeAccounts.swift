@@ -18,12 +18,30 @@ struct ClaudeAccountEntry: Codable, Equatable {
     var updated: Int
 }
 
+/// 「从 t 起，当前登录的是 org」。额度页把 token 分给账号时按它切时间段。
+struct ClaudeAccountSwitch: Codable, Equatable {
+    var t: Int
+    var org: String
+}
+
 struct ClaudeAccountRegistry: Codable, Equatable {
     var version = 1
     /// 键是组织 ID（小写 UUID）。
     var accounts: [String: ClaudeAccountEntry] = [:]
     /// 上一次到缓存里找「别的账号」的时间（秒）。
     var lastDiscovery = 0
+    /// 换号时间线，按时间升序；第一条之前的时间归不了账号。
+    var timeline: [ClaudeAccountSwitch] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        accounts = try c.decodeIfPresent([String: ClaudeAccountEntry].self, forKey: .accounts) ?? [:]
+        lastDiscovery = try c.decodeIfPresent(Int.self, forKey: .lastDiscovery) ?? 0
+        timeline = try c.decodeIfPresent([ClaudeAccountSwitch].self, forKey: .timeline) ?? []
+    }
 }
 
 /// 一次读数：哪个账号、各窗口多少、什么时候读到。
@@ -104,6 +122,28 @@ enum ClaudeAccounts {
                     qf: item.qf, qfReset: item.qfReset, updated: item.updated)
                 changed = true
             }
+        }
+        if noteSwitches(in: &registry) { changed = true }
+        return changed
+    }
+
+    /// 读数最新的账号变了，就在时间线上记一笔「从那条读数的时间起是它」。
+    /// 第一次同时发现几个账号时，按读数先后各记一笔：每个账号最后一次读到的时间就是它最后一次在用的时间。
+    @discardableResult
+    static func noteSwitches(in registry: inout ClaudeAccountRegistry) -> Bool {
+        let ordered = registry.accounts.sorted { ($0.value.updated, $0.key) < ($1.value.updated, $1.key) }
+        guard !ordered.isEmpty else { return false }
+        var changed = false
+        if registry.timeline.isEmpty {
+            for (org, entry) in ordered {
+                registry.timeline.append(ClaudeAccountSwitch(t: entry.updated, org: org))
+            }
+            return true
+        }
+        if let (org, entry) = ordered.last, registry.timeline.last?.org != org,
+           entry.updated >= (registry.timeline.last?.t ?? 0) {
+            registry.timeline.append(ClaudeAccountSwitch(t: entry.updated, org: org))
+            changed = true
         }
         return changed
     }

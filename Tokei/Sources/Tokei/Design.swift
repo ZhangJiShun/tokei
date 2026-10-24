@@ -515,6 +515,8 @@ struct ChoiceSegmented<ID: Hashable>: View {
     var options: [(id: ID, label: String)]
     @Binding var selection: ID
     var capsule = false
+    /// 某个选项名字后面带的账号角标数字（Claude 多账号）；返回 nil 不带。
+    var badge: ((ID) -> Int?)? = nil
     @State private var hover: Int?
     @Namespace private var thumb
 
@@ -536,7 +538,13 @@ struct ChoiceSegmented<ID: Hashable>: View {
     private func cell(_ index: Int, _ option: (id: ID, label: String)) -> some View {
         let on = option.id == selection
         let radius: CGFloat = capsule ? 99 : 7
-        return Text(option.label)
+        return HStack(spacing: 4) {
+            Text(option.label)
+            if let number = badge?(option.id) {
+                AccountBadge(number: number, tint: capsule && on ? Theme.accent : Theme.claude,
+                             size: 13, inverted: capsule && on)
+            }
+        }
             .font(.system(size: Theme.fontSize(capsule ? 11.5 : 11), weight: on ? .semibold : .regular))
             .foregroundStyle(capsule ? (on ? Theme.onAccent : Theme.tSecondary) : Theme.tPrimary)
             .lineLimit(1)
@@ -563,6 +571,23 @@ struct ChoiceSegmented<ID: Hashable>: View {
             .contentShape(Rectangle())
             .onHover { hover = $0 ? index : (hover == index ? nil : hover) }
             .onTapGesture { selection = option.id }
+    }
+}
+
+/// 账号角标：品牌色实心小圆里一个数字，跟在工具名后面或贴在图标右上角。
+struct AccountBadge: View {
+    var number: Int
+    var tint: Color
+    var size: CGFloat = 14
+    /// 放在已选中的实心胶囊上时反白：白底、彩色数字。
+    var inverted = false
+    var body: some View {
+        Text("\(number)")
+            .font(.system(size: Theme.fontSize(size * 0.62), weight: .bold).monospacedDigit())
+            .foregroundStyle(inverted ? tint : Color.white)
+            .frame(width: size, height: size)
+            .background(Circle().fill(inverted ? Color.white.opacity(0.92) : tint))
+            .accessibilityLabel(L("账号 %@", "\(number)"))
     }
 }
 

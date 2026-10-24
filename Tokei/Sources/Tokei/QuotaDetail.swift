@@ -55,8 +55,14 @@ struct QuotaCycle: Codable, Identifiable {
     var devices: [String: Int]
     var approx: Bool
     var current: Bool
+    /// Claude 桌面版登录了多个账号时，这个周期属于哪个账号（组织 ID）；其余为 nil。
+    var account: String?
+    /// 这个周期的 token 能不能分给该账号：换号记录比周期晚才开始时说不清，为 false。
+    var tokens_known: Bool?
 
-    var id: String { "\(tool)-\(start)" }
+    var id: String { "\(tool)-\(account ?? "")-\(start)" }
+
+    var tokensKnown: Bool { tokens_known != false }
 
     /// 重锚会把周期截短,所以长度不一定是 7 天 —— 照实标出来,别当成整周比较。
     var durationDays: Double { Double(end - start) / 86400 }
@@ -93,8 +99,15 @@ final class QuotaDetailRepository: ObservableObject {
     private var forcedReloadPending = false
     private let freshness: TimeInterval = 30
 
-    init(fileURL: URL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".tokei/quota_detail.json")) {
+    /// 环境变量 TOKEI_QUOTA_DETAIL_FILE 可改指到别的文件（离屏截图用假数据验证，不碰真数据）。
+    private static var defaultFileURL: URL {
+        if let path = ProcessInfo.processInfo.environment["TOKEI_QUOTA_DETAIL_FILE"], !path.isEmpty {
+            return URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei/quota_detail.json")
+    }
+
+    init(fileURL: URL = QuotaDetailRepository.defaultFileURL) {
         self.fileURL = fileURL
         // 脚本要跑 1~3 秒,先把上次的结果摆出来,别让人对着空面板等。
         payload = (try? Data(contentsOf: fileURL))
