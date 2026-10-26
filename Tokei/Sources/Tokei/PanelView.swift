@@ -66,7 +66,7 @@ struct PanelView: View {
     static var expandModelsForShot = false
     @State private var mode: PanelMode = PanelView.initialMode
     @State private var trailProjects: [TrailProject]?
-    enum PanelMode: String { case cards, quotaHistory, dashboard, projects, settings }
+    enum PanelMode: String { case cards, quotaHistory, dashboard, projects, accounts, settings }
     private enum ToolCardPresentation: Equatable {
         case standard
         case compactStatus
@@ -283,6 +283,7 @@ struct PanelView: View {
                 .init(id: PanelMode.quotaHistory.rawValue, icon: "chart.xyaxis.line", label: L("额度")),
                 .init(id: PanelMode.dashboard.rawValue, icon: "chart.bar", label: L("数据")),
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
+                .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
                 .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
             ],
             selected: mode.rawValue,
@@ -324,6 +325,8 @@ struct PanelView: View {
                 DashboardView(store: store)
             } else if mode == .projects {
                 ProjectTrailView(cached: $trailProjects)
+            } else if mode == .accounts {
+                CodexAccountsView()
             } else if mode == .settings {
                 settingsContent
             } else if let u = store.usage {
