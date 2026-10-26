@@ -357,19 +357,23 @@ struct QuotaDialSection: View {
     private func side(_ tool: QuotaDialTool) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(tool.name)
-                    .font(.system(size: Theme.fontSize(17), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                    .lineLimit(1)
-                if let number = tool.accountNumber {
-                    AccountBadge(number: number, tint: tool.tint)
-                    accountStatus(live: tool.accountLive == true)
+                // 名字、角标、登录状态、说明图标放进同一个「垂直居中」的小组：
+                // 基线对齐会让圆形角标、带圆点的状态、图标各自偏上或偏下；右边的时间戳仍按这一组的基线对齐。
+                HStack(alignment: .center, spacing: 8) {
+                    Text(tool.name)
+                        .font(.system(size: Theme.fontSize(17), weight: .semibold))
+                        .foregroundStyle(Theme.tPrimary)
+                        .lineLimit(1)
+                    if let number = tool.accountNumber {
+                        AccountBadge(number: number, tint: tool.tint)
+                        accountStatus(live: tool.accountLive == true)
+                    }
+                    // 表盘图例放在这里：悬停才出，不再整块表盘都挂着提示。
+                    Image(systemName: "info.circle")
+                        .font(.system(size: Theme.fontSize(11)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .iconTip(L("表盘：\n外圈刻度 = 窗口已过去的时间\n环 = 剩余额度\n竖线 = 匀速消耗时应有的位置"))
                 }
-                // 表盘图例放在这里：悬停才出，不再整块表盘都挂着提示。
-                Image(systemName: "info.circle")
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .iconTip(L("表盘：\n外圈刻度 = 窗口已过去的时间\n环 = 剩余额度\n竖线 = 匀速消耗时应有的位置"))
                 Spacer(minLength: 4)
                 if let badge = staleBadge(tool) {
                     // 偏旧：借用时间戳的位置，变成橙色的「N 小时前读到」，不多占一行。
@@ -557,11 +561,6 @@ private struct DialComplication: View {
             .overlay(alignment: .topTrailing) {
                 if let number = tool.accountNumber {
                     AccountBadge(number: number, tint: tool.tint).padding(.top, 6).padding(.trailing, 8)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if tool.accountLive == true {
-                    Circle().fill(Theme.okGreen).frame(width: 7, height: 7).padding(.top, 9).padding(.leading, 9)
                 }
             }
             .animation(Motion.spring, value: selected)

@@ -644,7 +644,7 @@ struct PanelView: View {
             guard card.visible || card.id == notificationTool else { return [] }
             // 桌面版登录了两个以上 Claude 账号：每个账号一块表盘，角标数字区分。
             if card.id == "claude", let accounts = u.claude.accounts, accounts.count >= 2 {
-                return accounts.sorted { $0.number < $1.number }.compactMap { a -> QuotaDialTool? in
+                return accounts.liveFirst.compactMap { a -> QuotaDialTool? in
                     if claudeHideSignedOut && !a.live { return nil }
                     guard let q = QuotaDialBuilder.windows(forToolID: "claude#\(a.number)", usage: u) else { return nil }
                     return QuotaDialTool(id: "claude#\(a.number)", name: "Claude Code",
@@ -2738,7 +2738,7 @@ struct PanelView: View {
     /// 多账号的 Claude 额度：每个账号一块（角标 + 当前登录/未登录 + 各窗口）。
     @ViewBuilder
     func claudeAccountQuotas(_ accounts: [ClaudeAccountStat]) -> some View {
-        let shown = accounts.sorted { $0.number < $1.number }.filter { !claudeHideSignedOut || $0.live }
+        let shown = accounts.liveFirst.filter { !claudeHideSignedOut || $0.live }
         VStack(alignment: .leading, spacing: 12) {
             Text(L("额度 · 按账号"))
                 .font(.system(size: Theme.fontSize(10.5)))

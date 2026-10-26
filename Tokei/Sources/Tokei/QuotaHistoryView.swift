@@ -77,7 +77,13 @@ struct QuotaHistoryView: View {
         for id in ActivityTool.cycleTools.map(\.id) {
             if id == "claude" {
                 // 多账号：每个账号一个键（claude#1、claude#2…），按编号排。
-                keys += present.filter { $0 == "claude" || $0.hasPrefix("claude#") || $0.hasPrefix("claude@") }.sorted()
+                // 当前登录的账号排最前，其余按编号。
+                keys += present.filter { $0 == "claude" || $0.hasPrefix("claude#") || $0.hasPrefix("claude@") }
+                    .sorted { lhs, rhs in
+                        let l = (accountStat(forKey: lhs)?.live == true ? 0 : 1, lhs)
+                        let r = (accountStat(forKey: rhs)?.live == true ? 0 : 1, rhs)
+                        return l < r
+                    }
             } else if present.contains(id) {
                 keys.append(id)
             }
@@ -656,7 +662,7 @@ struct QuotaHistoryView: View {
         var rows: [(id: TrajectoryChoice, label: String)] = []
         for item in QuotaHistoryTool.allCases {
             if item == .claude, accounts.count >= 2 {
-                for a in accounts.sorted(by: { $0.number < $1.number }) {
+                for a in accounts.liveFirst {
                     rows.append((id: .claudeAccount(a.org), label: "Claude"))
                 }
             } else {

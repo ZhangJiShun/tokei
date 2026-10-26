@@ -204,6 +204,13 @@ struct ClaudeStat: Codable {
     var accounts: [ClaudeAccountStat]?
 }
 
+extension Array where Element == ClaudeAccountStat {
+    /// 当前登录的排最前，其余按编号；界面里账号的先后都按这个排，正在用的永远在最上面 / 最左边。
+    var liveFirst: [ClaudeAccountStat] {
+        sorted { ($0.live ? 0 : 1, $0.number) < ($1.live ? 0 : 1, $1.number) }
+    }
+}
+
 /// 一个 Claude 账号（组织）的额度。编号是界面上的角标数字（①②…）。
 struct ClaudeAccountStat: Codable, Equatable, Identifiable {
     var org: String
