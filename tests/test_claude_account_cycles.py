@@ -31,6 +31,22 @@ class ClaudeAccountHelpersTests(unittest.TestCase):
         self.assertEqual(USAGE._claude_accounts({"claude": {"accounts": "junk"}}), [])
         self.assertEqual([a["org"] for a in USAGE._claude_accounts(two)], [ORG_A, ORG_B])
 
+    def test_legacy_mixed_cycles_go_to_the_account_with_the_same_weekly_reset_time(self):
+        week = 7 * DAY
+        a_reset, b_reset = 40 * DAY + 5000, 40 * DAY + 90000
+        anchors = {"claude": [
+            {"reset": a_reset - 3 * week + 30, "max_used": 92.0},      # A 的老周期（差几十秒的抖动）
+            {"reset": a_reset - week, "max_used": 100.0},
+            {"reset": b_reset - week, "max_used": 15.0},               # B 的老周期
+            {"reset": a_reset - 2 * week + 40000, "max_used": 55.0},   # 谁的时刻都对不上：不认领
+            {"reset": a_reset, "max_used": 97.0}]}                     # A 已有的当前周期（下面先放进去）
+        anchors["claude@" + ORG_A] = [{"reset": a_reset, "max_used": 97.0}]
+        accounts = [_account(ORG_A, 1, 97, a_reset, 10), _account(ORG_B, 2, 0, b_reset, 10)]
+        USAGE._adopt_legacy_claude_anchors(anchors, accounts)
+        self.assertEqual(sorted(r["max_used"] for r in anchors["claude@" + ORG_A]), [92.0, 97.0, 100.0])
+        self.assertEqual([r["max_used"] for r in anchors["claude@" + ORG_B]], [15.0])
+        self.assertEqual(len(anchors["claude"]), 5)                      # 原表不动
+
     def test_signed_out_account_keeps_its_own_anchor_until_its_reset_passes(self):
         anchors = {}
         accounts = [_account(ORG_A, 1, 77, 5 * DAY, 100),          # 没登录，重置时间还没到：照记

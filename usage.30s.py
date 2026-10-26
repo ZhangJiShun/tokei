@@ -17900,6 +17900,29 @@ def _quota_anchor_cycles(anchors, tool, span, limit, now):
     return cycles[-limit:][::-1]
 
 
+def _adopt_legacy_claude_anchors(anchors, accounts):
+    """分账号之前记下的混合 claude 周期，按「每周几点重置」认领给对应的账号（只在内存里并入）。
+
+    账号的周额度每周同一时刻重置，所以旧锚点的 reset 和账号当前 reset 相差整数周，就是它的周期。
+    两个账号时刻对不上才能分开；同时对得上两个、或谁都对不上的，不认领。
+    """
+    week = _QUOTA_WEEK_HOURS * 3600
+    phases = {}
+    for account in accounts:
+        reset = account.get("q7_reset")
+        if isinstance(reset, (int, float)) and reset > 0:
+            phases[_CLAUDE_ACCOUNT_TOOL_PREFIX + account["org"]] = int(reset)
+    for row in anchors.get("claude") or []:
+        reset = int(row.get("reset", 0))
+        owners = [tool for tool, base in phases.items()
+                  if min((reset - base) % week, (base - reset) % week) <= _QUOTA_ANCHOR_JITTER]
+        if len(owners) != 1:
+            continue
+        mine = anchors.setdefault(owners[0], [])
+        if not any(abs(int(r.get("reset", 0)) - reset) <= _QUOTA_ANCHOR_JITTER for r in mine):
+            mine.append(dict(row))
+
+
 def _quota_cycle_specs(payload, devices, peer_anchors, now):
     """→ (能切出周期的工具, 一条锚点都没有的工具, 锚点表)，顺便把这次读到的锚点落盘。
 
@@ -17921,6 +17944,7 @@ def _quota_cycle_specs(payload, devices, peer_anchors, now):
         _save_quota_anchors(anchors)
     for incoming in peer_anchors:
         _merge_quota_anchors(anchors, incoming)
+    _adopt_legacy_claude_anchors(anchors, _claude_accounts(payload))
     # 当前读数断了不等于历史没了 —— 有锚点就照旧切周期,
     # 只有一条都没有才算真没有,那才需要提示怎么把额度读数找回来。
     charted = [tool for tool, _key in _QUOTA_TOOLS if anchors.get(tool)]
