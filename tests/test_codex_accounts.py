@@ -15,6 +15,7 @@ class CodexAccountsTests(unittest.TestCase):
                 str(ROOT / "Tokei/Sources/Tokei/CodexAccounts.swift"),
                 str(ROOT / "Tokei/Sources/Tokei/CodexAccountQuota.swift"),
                 str(ROOT / "Tokei/Sources/Tokei/CodexWakeup.swift"),
+                str(ROOT / "Tokei/Sources/Tokei/CodexCockpitImport.swift"),
                 str(ROOT / "tests/swift/CodexAccountsCheck.swift"), "-o", binary,
             ], capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stderr)

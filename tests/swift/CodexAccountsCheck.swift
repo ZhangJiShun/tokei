@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 @main struct CodexAccountsCheck {
     static func expect(_ ok: Bool, _ message: String) {
@@ -186,6 +187,27 @@ import Foundation
         var gotCode: String?
         _ = try store.addViaLogin(binary: devStub, path: "/usr/bin:/bin", deviceCode: true, onPrompt: { _, c in gotCode = c })
         expect(gotCode == "ABCD-EFGH1", "device code surfaced to UI")
+
+        // 从 Cockpit 导入：造一个同格式的加密目录（AES-256-GCM，密文末尾带 16 字节标签）
+        let ck = root.appendingPathComponent("cockpit")
+        try FileManager.default.createDirectory(at: ck.appendingPathComponent("codex_accounts"), withIntermediateDirectories: true)
+        let keyBytes = SymmetricKey(size: .bits256)
+        try keyBytes.withUnsafeBytes { Data($0).base64EncodedString() }.write(to: ck.appendingPathComponent("secure-account-storage.key"), atomically: true, encoding: .utf8)
+        let dAuth = try JSONSerialization.jsonObject(with: auth(email: "d@x.com", account: "acc-d", plan: "free", refresh: "2026-10-06T00:00:00Z", token: "d1")) as! [String: Any]
+        let dTokens = dAuth["tokens"] as! [String: Any]
+        let inner: [String: Any] = ["auth_mode": "oauth", "account_id": "acc-d", "token_updated_at": 1_790_000_000,
+                                    "tokens": ["id_token": dTokens["id_token"]!, "access_token": "d1", "refresh_token": "r-d1"]]
+        let sealed = try AES.GCM.seal(try JSONSerialization.data(withJSONObject: inner), using: keyBytes)
+        let envelope: [String: Any] = ["version": 1, "kind": "codex", "algorithm": "AES-256-GCM", "key_id": "x",
+            "nonce": Data(sealed.nonce).base64EncodedString(), "ciphertext": (sealed.ciphertext + sealed.tag).base64EncodedString()]
+        try JSONSerialization.data(withJSONObject: envelope).write(to: ck.appendingPathComponent("codex_accounts/codex_d.json"))
+        let beforeImport = store.list().count
+        let got = try store.importFromCockpit(dir: ck)
+        expect(got.count == 1 && got[0].email == "d@x.com" && got[0].plan == "free", "imported from cockpit")
+        expect(store.list().count == beforeImport + 1, "cockpit account stored")
+        expect(try store.importFromCockpit(dir: ck).isEmpty, "re-import skips unchanged")
+        expect(CodexAccountQuota.credentials(fromAuth: store.authForQuota(got[0].id)!)?.token == "d1", "token carried over")
+        expect(try Data(contentsOf: store.liveAuthURL) == a1, "live login untouched by import")
 
         print("Codex accounts checks passed")
     }

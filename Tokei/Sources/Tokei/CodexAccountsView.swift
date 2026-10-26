@@ -85,6 +85,17 @@ final class CodexAccountsModel: ObservableObject {
         isError = false
     }
 
+    var cockpitAvailable: Bool { CodexAccountStore.cockpitAvailable() }
+
+    /// 从 Cockpit Tools 导入已保存的 Codex 账号（只读它的数据，不改它）。
+    func importFromCockpit() {
+        run {
+            let added = try self.store.importFromCockpit()
+            if added.isEmpty { throw CodexAccountError.unknownAccount }
+        } done: { L("已从 Cockpit 导入账号，Tokei 和 Cockpit 不要同时使用同一个账号") }
+        Task { await refreshQuotas() }
+    }
+
     func cancelAddAccount() { cancelFlag.value = true }
 
     func toggleWake(_ id: String) {
@@ -256,6 +267,7 @@ struct CodexAccountsView: View {
                 Card(tint: Theme.codex) { row(record) }
             }
             addRow
+            if model.cockpitAvailable { importRow }
             if model.records.isEmpty && model.hasLiveLogin && !model.liveUnsaved {
                 Text(L("当前登录不是 ChatGPT 账号，无法保存"))
                     .font(.system(size: Theme.fontSize(11)))
@@ -264,6 +276,20 @@ struct CodexAccountsView: View {
         }
         .onAppear { model.reload() }
         .task { await model.refreshQuotas() }
+    }
+
+    private var importRow: some View {
+        Button { model.importFromCockpit() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "square.and.arrow.down")
+                Text(L("从 Cockpit Tools 导入"))
+            }
+            .font(.system(size: Theme.fontSize(11)))
+            .foregroundStyle(Theme.tTertiary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
     }
 
     private var addRow: some View {

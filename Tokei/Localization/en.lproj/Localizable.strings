@@ -768,3 +768,5 @@
 "等待授权…点击取消" = "Waiting for authorization… tap to cancel";
 "添加 Codex 账号" = "Add Codex account";
 "在打开的网页里输入代码 %@（已复制），完成授权" = "Enter code %@ (copied) on the page that just opened to finish authorizing";
+"已从 Cockpit 导入账号，Tokei 和 Cockpit 不要同时使用同一个账号" = "Imported from Cockpit. Don't use the same account in both Tokei and Cockpit at once.";
+"从 Cockpit Tools 导入" = "Import from Cockpit Tools";
