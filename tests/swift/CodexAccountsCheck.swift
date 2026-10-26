@@ -160,6 +160,22 @@ import Foundation
         store.setWake(recA.id, enabled: true)
         expect(store.loadWakeConfig().enabled[recA.id] == true, "enable persists")
 
+        // 添加账号：假的 codex login 往 CODEX_HOME 写一份 auth.json；存档新增，真实登录不动
+        let cAuth = String(decoding: auth(email: "c@x.com", account: "acc-c", plan: "plus", refresh: "2026-10-05T00:00:00Z", token: "c1"), as: UTF8.self)
+        let stub = root.appendingPathComponent("fake-codex.sh")
+        try "#!/bin/sh\nprintf '%s' '\(cAuth)' > \"$CODEX_HOME/auth.json\"\n".write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        let before = store.list().count
+        let added = try store.addViaLogin(binary: stub, path: "/usr/bin:/bin")
+        expect(added.email == "c@x.com" && store.list().count == before + 1, "added via login")
+        expect(try Data(contentsOf: store.liveAuthURL) == a1, "live login untouched by add")
+        expect(store.authForQuota(added.id) != nil, "added token stored")
+        let failStub = root.appendingPathComponent("fail-codex.sh")
+        try "#!/bin/sh\nexit 1\n".write(to: failStub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: failStub.path)
+        do { _ = try store.addViaLogin(binary: failStub, path: "/usr/bin:/bin"); expect(false, "failed login should throw") }
+        catch { expect(store.list().count == before + 1, "failed login adds nothing") }
+
         print("Codex accounts checks passed")
     }
 }

@@ -761,3 +761,9 @@
 "已发送 “hi”，用时 %@ 秒" = "Sent “hi” in %@ s";
 "立即试跑" = "Run now";
 "运行中…" = "Running…";
+"请在浏览器里完成授权…" = "Finish authorizing in your browser…";
+"已添加 %@" = "Added %@";
+"已取消添加" = "Add cancelled";
+"没有拿到登录，请重试" = "Didn't get a login. Try again.";
+"等待授权…点击取消" = "Waiting for authorization… tap to cancel";
+"添加 Codex 账号" = "Add Codex account";

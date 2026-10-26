@@ -173,3 +173,35 @@ extension CodexAccountStore {
         return finish(result.ok, result.seconds, result.note)
     }
 }
+
+extension CodexAccountStore {
+    /// 添加账号：在独立目录里跑 `codex login`（会打开浏览器让用户授权），授权完成后把登录存成账号。
+    /// 不碰 `~/.codex`，所以不会影响正在用的 Codex。同步阻塞，请在后台线程调用；`cancel` 返回 true 时中止。
+    func addViaLogin(binary: URL? = nil, path: String? = nil, timeout: TimeInterval = 300,
+                     cancel: () -> Bool = { false }) throws -> CodexAccountRecord {
+        let located = CodexWakeup.locateCodex()
+        guard let bin = binary ?? located?.binary else { throw CodexAccountError.writeFailed }
+        let home = storeRoot.appendingPathComponent("codex_wakeup_homes/login-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let process = Process()
+        process.executableURL = bin
+        process.arguments = ["login"]
+        var env = ProcessInfo.processInfo.environment
+        env["CODEX_HOME"] = home.path
+        env["PATH"] = path ?? located?.path ?? "/usr/bin:/bin"
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning && Date() < deadline && !cancel() { Thread.sleep(forTimeInterval: 0.3) }
+        if process.isRunning { process.terminate(); throw CodexAccountError.noLiveLogin }
+        guard process.terminationStatus == 0,
+              let data = try? Data(contentsOf: home.appendingPathComponent("auth.json"))
+        else { throw CodexAccountError.noLiveLogin }
+        return try saveAuth(data)
+    }
+}

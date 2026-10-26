@@ -119,6 +119,12 @@ struct CodexAccountStore {
     @discardableResult
     func saveCurrent(label: String? = nil, now: Date = Date()) throws -> CodexAccountRecord {
         guard let data = liveAuthData() else { throw CodexAccountError.noLiveLogin }
+        return try saveAuth(data, label: label, now: now)
+    }
+
+    /// 把一份 auth.json 内容存成账号（不碰 Codex 正在用的登录）。
+    @discardableResult
+    func saveAuth(_ data: Data, label: String? = nil, now: Date = Date()) throws -> CodexAccountRecord {
         guard let identity = Self.identity(fromAuth: data) else { throw CodexAccountError.notChatGPTLogin }
         try writeSecure(data, to: tokenURL(identity.id))
         var records = list()

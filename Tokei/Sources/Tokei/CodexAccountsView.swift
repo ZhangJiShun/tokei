@@ -2,6 +2,15 @@ import SwiftUI
 import AppKit
 
 /// 「账号」页：保存、切换 Codex 账号。切号只换 `~/.codex/auth.json`，Codex 重启后生效。
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return flag }
+        set { lock.lock(); flag = newValue; lock.unlock() }
+    }
+}
+
 @MainActor
 final class CodexAccountsModel: ObservableObject {
     @Published private(set) var records: [CodexAccountRecord] = []
@@ -19,6 +28,9 @@ final class CodexAccountsModel: ObservableObject {
     @Published private(set) var staleIDs: Set<String> = []
     @Published private(set) var wake = CodexWakeupConfig()
     @Published var waking: String?
+    @Published var adding = false
+    private let cancelFlag = CancelFlag()
+    private var cancelAdd: Bool { cancelFlag.value }
     @Published var showHistory = false
     @Published var restarting = false
     @Published private(set) var needsRestart = false
@@ -33,6 +45,33 @@ final class CodexAccountsModel: ObservableObject {
         readings = store.loadReadings()
         wake = store.loadWakeConfig()
     }
+
+    /// 添加账号：在独立目录里登录，浏览器授权完成后自动保存。
+    func addAccount() {
+        guard !adding else { return }
+        adding = true
+        cancelFlag.value = false
+        message = L("请在浏览器里完成授权…")
+        isError = false
+        let store = self.store, flag = cancelFlag
+        Task {
+            let outcome: Result<CodexAccountRecord, Error> = await Task.detached {
+                Result { try store.addViaLogin(cancel: { flag.value }) }
+            }.value
+            adding = false
+            switch outcome {
+            case .success(let record):
+                message = L("已添加 %@", record.email); isError = false
+            case .failure:
+                message = cancelAdd ? L("已取消添加") : L("没有拿到登录，请重试")
+                isError = true
+            }
+            reload()
+            await refreshQuotas()
+        }
+    }
+
+    func cancelAddAccount() { cancelFlag.value = true }
 
     func toggleWake(_ id: String) {
         store.setWake(id, enabled: !(wake.enabled[id] ?? false))
@@ -202,6 +241,7 @@ struct CodexAccountsView: View {
             ForEach(model.records) { record in
                 Card(tint: Theme.codex) { row(record) }
             }
+            addRow
             if model.records.isEmpty && model.hasLiveLogin && !model.liveUnsaved {
                 Text(L("当前登录不是 ChatGPT 账号，无法保存"))
                     .font(.system(size: Theme.fontSize(11)))
@@ -210,6 +250,27 @@ struct CodexAccountsView: View {
         }
         .onAppear { model.reload() }
         .task { await model.refreshQuotas() }
+    }
+
+    private var addRow: some View {
+        Button {
+            model.adding ? model.cancelAddAccount() : model.addAccount()
+        } label: {
+            HStack(spacing: 6) {
+                if model.adding { ProgressView().controlSize(.small) } else { Image(systemName: "plus") }
+                Text(model.adding ? L("等待授权…点击取消") : L("添加 Codex 账号"))
+            }
+            .font(.system(size: Theme.fontSize(12), weight: .medium))
+            .foregroundStyle(Theme.tSecondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                    .strokeBorder(Theme.separator, style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var saveBanner: some View {
