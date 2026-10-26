@@ -176,6 +176,17 @@ import Foundation
         do { _ = try store.addViaLogin(binary: failStub, path: "/usr/bin:/bin"); expect(false, "failed login should throw") }
         catch { expect(store.list().count == before + 1, "failed login adds nothing") }
 
+        // 设备码授权：从 codex 的输出里取网址和代码；假 codex 打印提示并写出登录
+        let sample = "Follow these steps\n1. Open\n   https://auth.openai.com/codex/device\n2. Enter\n   \u{1B}[94mIH4N-D2E9Y\u{1B}[0m\n"
+        let prompt = CodexWakeup.parseDevicePrompt(sample)
+        expect(prompt?.url == "https://auth.openai.com/codex/device" && prompt?.code == "IH4N-D2E9Y", "device prompt parse")
+        let devStub = root.appendingPathComponent("device-codex.sh")
+        try "#!/bin/sh\necho 'https://auth.openai.com/codex/device'\necho 'ABCD-EFGH1'\nsleep 1\nprintf '%s' '\(cAuth)' > \"$CODEX_HOME/auth.json\"\n".write(to: devStub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: devStub.path)
+        var gotCode: String?
+        _ = try store.addViaLogin(binary: devStub, path: "/usr/bin:/bin", deviceCode: true, onPrompt: { _, c in gotCode = c })
+        expect(gotCode == "ABCD-EFGH1", "device code surfaced to UI")
+
         print("Codex accounts checks passed")
     }
 }

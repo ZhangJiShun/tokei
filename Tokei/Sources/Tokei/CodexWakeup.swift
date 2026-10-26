@@ -174,10 +174,37 @@ extension CodexAccountStore {
     }
 }
 
+extension CodexWakeup {
+    /// 浏览器授权要在本机 1455 端口收回调；被别的程序（比如另一个账号管理工具）占着就走不通。
+    static func isLoginPortFree(_ port: UInt16 = 1455) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return true }
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        return withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 }
+        }
+    }
+
+    /// 从 `codex login --device-auth` 的输出里取网址和一次性代码。
+    static func parseDevicePrompt(_ output: String) -> (url: String, code: String)? {
+        let clean = output.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+        guard let urlRange = clean.range(of: "https://[^\\s]+", options: .regularExpression),
+              let codeRange = clean.range(of: "\\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\\b", options: .regularExpression)
+        else { return nil }
+        return (String(clean[urlRange]), String(clean[codeRange]))
+    }
+}
+
 extension CodexAccountStore {
-    /// 添加账号：在独立目录里跑 `codex login`（会打开浏览器让用户授权），授权完成后把登录存成账号。
+    /// 添加账号：在独立目录里跑 `codex login`，授权完成后把登录存成账号。
+    /// 浏览器授权（默认）会打开浏览器；1455 端口被占用时改用设备码授权，`onPrompt` 收到网址和一次性代码。
     /// 不碰 `~/.codex`，所以不会影响正在用的 Codex。同步阻塞，请在后台线程调用；`cancel` 返回 true 时中止。
     func addViaLogin(binary: URL? = nil, path: String? = nil, timeout: TimeInterval = 300,
+                     deviceCode: Bool? = nil, onPrompt: ((String, String) -> Void)? = nil,
                      cancel: () -> Bool = { false }) throws -> CodexAccountRecord {
         let located = CodexWakeup.locateCodex()
         guard let bin = binary ?? located?.binary else { throw CodexAccountError.writeFailed }
@@ -185,17 +212,35 @@ extension CodexAccountStore {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: home) }
+        let useDevice = deviceCode ?? !CodexWakeup.isLoginPortFree()
         let process = Process()
         process.executableURL = bin
-        process.arguments = ["login"]
+        process.arguments = useDevice ? ["login", "--device-auth"] : ["login"]
         var env = ProcessInfo.processInfo.environment
         env["CODEX_HOME"] = home.path
         env["PATH"] = path ?? located?.path ?? "/usr/bin:/bin"
         process.environment = env
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        let lock = NSLock()
+        var captured = "", prompted = false
+        if useDevice {
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = String(decoding: handle.availableData, as: UTF8.self)
+                lock.lock(); captured += chunk
+                let found = prompted ? nil : CodexWakeup.parseDevicePrompt(captured)
+                if found != nil { prompted = true }
+                lock.unlock()
+                if let found { onPrompt?(found.url, found.code) }
+            }
+        } else {
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+        }
         try process.run()
+        defer { pipe.fileHandleForReading.readabilityHandler = nil }
         let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning && Date() < deadline && !cancel() { Thread.sleep(forTimeInterval: 0.3) }
         if process.isRunning { process.terminate(); throw CodexAccountError.noLiveLogin }

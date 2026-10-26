@@ -29,6 +29,7 @@ final class CodexAccountsModel: ObservableObject {
     @Published private(set) var wake = CodexWakeupConfig()
     @Published var waking: String?
     @Published var adding = false
+    @Published private(set) var devicePrompt: (url: String, code: String)?
     private let cancelFlag = CancelFlag()
     private var cancelAdd: Bool { cancelFlag.value }
     @Published var showHistory = false
@@ -56,9 +57,12 @@ final class CodexAccountsModel: ObservableObject {
         let store = self.store, flag = cancelFlag
         Task {
             let outcome: Result<CodexAccountRecord, Error> = await Task.detached {
-                Result { try store.addViaLogin(cancel: { flag.value }) }
+                Result { try store.addViaLogin(onPrompt: { url, code in
+                    Task { @MainActor in self.showDevicePrompt(url: url, code: code) }
+                }, cancel: { flag.value }) }
             }.value
             adding = false
+            devicePrompt = nil
             switch outcome {
             case .success(let record):
                 message = L("已添加 %@", record.email); isError = false
@@ -69,6 +73,16 @@ final class CodexAccountsModel: ObservableObject {
             reload()
             await refreshQuotas()
         }
+    }
+
+    /// 设备码授权：把一次性代码复制到剪贴板，并打开授权网页。
+    func showDevicePrompt(url: String, code: String) {
+        devicePrompt = (url, code)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+        if let link = URL(string: url) { NSWorkspace.shared.open(link) }
+        message = L("在打开的网页里输入代码 %@（已复制），完成授权", code)
+        isError = false
     }
 
     func cancelAddAccount() { cancelFlag.value = true }
