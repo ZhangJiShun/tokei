@@ -192,11 +192,37 @@ class AccountCyclesDetailTests(unittest.TestCase):
         anchors = {"claude@" + ORG_A: [{"reset": reset, "max_used": 77}],
                    "claude@" + ORG_B: [{"reset": reset, "max_used": 4}]}
         segments = [(now - 600, None, ORG_B)]
-        # 日志只从 100 秒前开始，周期却是 4 天前开始的：说不清，不认领。
-        result = self._detail(payload, anchors, segments, [(now - 100, "d", 999, "/x/a.jsonl")], charted=("claude",))
+        # 日志只从 100 秒前开始，周期却是 4 天前开始的；保留期只有 1 天，说明更早的被清掉了：说不清，不认领。
+        with mock.patch.object(USAGE, "_claude_log_retention_days", return_value=1):
+            result = self._detail(payload, anchors, segments, [(now - 100, "d", 999, "/x/a.jsonl")], charted=("claude",))
         for cycle in result["cycles"]:
             self.assertFalse(cycle["tokens_known"])
             self.assertEqual(cycle["tokens"], 0)
+
+    def test_cycle_inside_the_retention_window_is_known_even_if_first_event_is_later(self):
+        now = int(USAGE.datetime.now().timestamp())
+        reset = now + 3 * DAY
+        payload = {"claude": {"accounts": [_account(ORG_A, 1, 77, reset, now - 600),
+                                           _account(ORG_B, 2, 4, reset, now - 30, live=True)]}}
+        anchors = {"claude@" + ORG_A: [{"reset": reset, "max_used": 77}],
+                   "claude@" + ORG_B: [{"reset": reset, "max_used": 4}]}
+        # 周期 4 天前开始，第一条事件 100 秒前才有（周期开头那几天没用）；保留 30 天内日志是全的，所以算已知。
+        with mock.patch.object(USAGE, "_claude_log_retention_days", return_value=30):
+            result = self._detail(payload, anchors, [(now - 600, None, ORG_B)],
+                                  [(now - 100, "d", 999, "/x/a.jsonl")], charted=("claude",))
+        self.assertTrue(all(c["tokens_known"] for c in result["cycles"]))
+
+    def test_retention_days_reads_settings_and_falls_back_to_30(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".claude"))
+            path = os.path.join(tmp, ".claude", "settings.json")
+            with mock.patch.object(USAGE, "HOME", tmp):
+                self.assertEqual(USAGE._claude_log_retention_days(), 30)           # 没文件
+                for raw, expect in (('{"cleanupPeriodDays": 90}', 90), ('{"cleanupPeriodDays": 0}', 30),
+                                    ('{"cleanupPeriodDays": true}', 30), ('{"cleanupPeriodDays": "7"}', 30),
+                                    ("not json", 30), ("{}", 30)):
+                    Path(path).write_text(raw)
+                    self.assertEqual(USAGE._claude_log_retention_days(), expect, raw)
 
     def test_single_account_keeps_the_plain_claude_cycles(self):
         now = int(USAGE.datetime.now().timestamp())

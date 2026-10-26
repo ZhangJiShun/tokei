@@ -17643,6 +17643,16 @@ _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 _SUBAGENT_MARK = os.sep + "subagents" + os.sep
 
 
+def _claude_log_retention_days():
+    """Claude Code 按文件最后修改时间清理旧会话日志，默认 30 天，可在 settings.json 里改。"""
+    try:
+        with open(os.path.join(HOME, ".claude", "settings.json"), encoding="utf-8") as f:
+            days = json.load(f).get("cleanupPeriodDays")
+    except (OSError, ValueError, AttributeError):
+        return 30
+    return days if isinstance(days, int) and not isinstance(days, bool) and days > 0 else 30
+
+
 def _claude_file_orgs(paths, cache_path=None):
     """{路径: 该文件里出现过的组织 ID 列表}。按 mtime:size 缓存，只重读变过的文件。"""
     cache_path = cache_path or _CLAUDE_SESSION_ORG_FILE
@@ -18015,8 +18025,10 @@ def build_quota_detail():
                 resolve = _claude_path_resolver(_claude_file_orgs(
                     set((cache.get("claude") or {}).keys()) | {e[3] for e in events["claude"]}))
                 earliest = min((e[0] for e in events["claude"]), default=None)
-            # 日志要覆盖到周期开头才算数：更早的日志被清掉了，就说不清。
-            known = earliest is not None and earliest <= start
+            # 日志要覆盖到周期开头才算数。被清理的文件最后修改时间都早于「现在 - 保留天数」，
+            # 所以周期开头晚于这条线，日志一定还全；更早的才要看最早的事件有没有到周期开头。
+            known = ((earliest is not None and earliest <= start)
+                     or start >= now - _claude_log_retention_days() * 86400)
             if (start, end) not in attribution:
                 attribution[(start, end)] = _quota_window_attribution(
                     events["claude"], resolve, segments, start, end)
