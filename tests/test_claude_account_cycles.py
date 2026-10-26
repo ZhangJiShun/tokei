@@ -10,6 +10,10 @@ from test_codex_limits import USAGE
 DAY = 86400
 ORG_A = "bdd716b7-1111-4222-8333-444455556666"
 ORG_B = "ea7f7362-aaaa-4bbb-8ccc-ddddeeeeffff"
+SESSION = "2059f132-ddb8-412a-8e94-58f4ce0a5e03"
+OTHER = "52c3b7b3-780e-407d-8781-12e968cb77dd"
+THIRD = "11111111-2222-4333-8444-555555555555"
+FOURTH = "66666666-7777-4888-8999-aaaaaaaaaaaa"
 
 
 def _account(org, number, q7, reset, updated, live=False):
@@ -37,17 +41,80 @@ class ClaudeAccountHelpersTests(unittest.TestCase):
         self.assertEqual(anchors["claude@" + ORG_A][0]["max_used"], 77.0)
         self.assertEqual(anchors["claude@" + ORG_A][0]["last_seen"], 100)
 
-    def test_tokens_follow_the_switch_timeline(self):
-        # A 在 [100, 200)，B 在 [200, 400)，A 又在 [400, 现在)。
+    def test_segment_org_follows_the_switch_timeline(self):
         segments = [(100, 200, ORG_A), (200, 400, ORG_B), (400, None, ORG_A)]
-        events = [(50, "d", 1000),    # 第一条记录之前：谁也不算
-                  (150, "d", 10), (250, "d", 20), (399, "d", 40), (450, "d", 80)]
-        self.assertEqual(USAGE._quota_account_tokens(events, segments, ORG_A, 0, 500), 90)
-        self.assertEqual(USAGE._quota_account_tokens(events, segments, ORG_B, 0, 500), 60)
-        # 周期窗口把时间段截短。
-        self.assertEqual(USAGE._quota_account_tokens(events, segments, ORG_A, 140, 160), 10)
-        self.assertEqual(USAGE._quota_account_tokens(events, segments, ORG_A, 400, 400), 0)
-        self.assertEqual(USAGE._quota_account_tokens(events, [], ORG_A, 0, 500), 0)
+        self.assertIsNone(USAGE._segment_org(segments, 50))
+        self.assertEqual(USAGE._segment_org(segments, 150), ORG_A)
+        self.assertEqual(USAGE._segment_org(segments, 200), ORG_B)
+        self.assertEqual(USAGE._segment_org(segments, 999), ORG_A)
+        self.assertIsNone(USAGE._segment_org([], 150))
+
+    def test_resolver_layers_tag_subagent_scratchpad(self):
+        sep = os.sep
+        main = f"/p/proj/{SESSION}.jsonl"
+        sub = f"/p/proj/{SESSION}{sep}subagents{sep}agent-1.jsonl".replace("/", sep)
+        main = main.replace("/", sep)
+        scratch = f"{sep}p{sep}tmp-{SESSION}-scratchpad-t1{sep}{OTHER}.jsonl"
+        scratch_sub = f"{sep}p{sep}tmp-{SESSION}-scratchpad-t1{sep}{OTHER}{sep}subagents{sep}agent-2.jsonl"
+        untagged = f"{sep}p{sep}proj{sep}{THIRD}.jsonl"
+        mixed = f"{sep}p{sep}proj{sep}{FOURTH}.jsonl"
+        resolve = USAGE._claude_path_resolver({
+            main: [ORG_A], sub: [], scratch: [], scratch_sub: [], untagged: [], mixed: [ORG_A, ORG_B]})
+        self.assertEqual(resolve(main), (ORG_A, "tag"))
+        self.assertEqual(resolve(sub), (ORG_A, "inherit"))
+        self.assertEqual(resolve(scratch), (ORG_A, "inherit"))
+        self.assertEqual(resolve(scratch_sub), (ORG_A, "inherit"))      # 临时会话下的子任务，沿着两层找
+        self.assertEqual(resolve(untagged), (None, None))
+        self.assertEqual(resolve(mixed), (None, None))                  # 一个文件里两个账号：不下结论
+
+    def test_window_attribution_prefers_timeline_then_tags_then_unknown(self):
+        sep = os.sep
+        main = f"{sep}p{sep}{SESSION}.jsonl"
+        sub = f"{sep}p{sep}{SESSION}{sep}subagents{sep}a.jsonl"
+        loose = f"{sep}p{sep}{THIRD}.jsonl"
+        resolve = USAGE._claude_path_resolver({main: [ORG_A], sub: [], loose: []})
+        segments = [(100, 200, ORG_B)]
+        events = [(10, "d", 1000, main),      # 周期外
+                  (50, "d", 100, main),       # 时间线之前：用自带标记
+                  (60, "d", 20, sub),         # 时间线之前：子任务继承
+                  (120, "d", 40, main),       # 时间线说 B，标记说 A：以时间线为准，记一笔冲突
+                  (150, "d", 7, loose),       # 没标记，时间线说 B
+                  (300, "d", 5, loose)]       # 时间线之后又没标记：未知
+        by_org, unknown, layers = USAGE._quota_window_attribution(events, resolve, segments, 20, 400)
+        self.assertEqual(by_org, {ORG_A: 120, ORG_B: 47})
+        self.assertEqual(unknown, 5)
+        self.assertEqual(layers, {"tag": 100, "inherit": 20, "timeline": 47, "conflict": 40})
+
+    def test_file_orgs_cache_rereads_only_changed_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp, "a.jsonl")
+            log.write_text('{"type":"bridge-session","ownerOrganizationUuid":"%s"}\n{"x":1}\n' % ORG_A)
+            cache = str(Path(tmp, "orgs.json"))
+            self.assertEqual(USAGE._claude_file_orgs([str(log)], cache), {str(log): [ORG_A]})
+            real_open = open
+            reads = []
+
+            def spy(path, *args, **kwargs):
+                reads.append(str(path))
+                return real_open(path, *args, **kwargs)
+            with mock.patch("builtins.open", spy):
+                USAGE._claude_file_orgs([str(log)], cache)
+            self.assertNotIn(str(log), reads)                            # 没变过的文件命中缓存，不重读
+            log.write_text('{"ownerOrganizationUuid":"%s"}\n' % ORG_B)
+            self.assertEqual(USAGE._claude_file_orgs([str(log)], cache), {str(log): [ORG_B]})
+            self.assertEqual(USAGE._claude_file_orgs([], cache), {})
+
+    def test_suspect_flags_cycles_far_from_the_typical_ratio(self):
+        cycles = [{"tokens": 1000, "used_pct": 10, "tokens_known": True},
+                  {"tokens": 2100, "used_pct": 20, "tokens_known": True},
+                  {"tokens": 1900, "used_pct": 20, "tokens_known": True},
+                  {"tokens": 50000, "used_pct": 10, "tokens_known": True},
+                  {"tokens": 0, "used_pct": 0, "tokens_known": True}]
+        USAGE._flag_suspect_cycles(cycles)
+        self.assertEqual([bool(c.get("suspect")) for c in cycles], [False, False, False, True, False])
+        few = [{"tokens": 1, "used_pct": 50, "tokens_known": True}]
+        USAGE._flag_suspect_cycles(few)
+        self.assertNotIn("suspect", few[0])                              # 样本太少不下结论
 
     def test_timeline_file_roundtrip_and_junk(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,11 +129,12 @@ class ClaudeAccountHelpersTests(unittest.TestCase):
 
 
 class AccountCyclesDetailTests(unittest.TestCase):
-    def _detail(self, payload, anchors, segments, events, charted=("claude", "codex")):
+    def _detail(self, payload, anchors, segments, events, charted=("claude", "codex"), file_orgs=None):
         with mock.patch.object(USAGE, "_quota_detail_inputs", return_value=(payload, {"claude": {}, "codex": {}})), \
              mock.patch.object(USAGE, "_quota_device_ledgers", return_value=([], [])), \
              mock.patch.object(USAGE, "_quota_cycle_specs", return_value=(list(charted), [], anchors)), \
              mock.patch.object(USAGE, "_claude_account_segments", return_value=segments), \
+             mock.patch.object(USAGE, "_claude_file_orgs", return_value=file_orgs or {}), \
              mock.patch.object(USAGE, "_quota_claude_events", return_value=events):
             return USAGE.build_quota_detail()
 
@@ -83,26 +151,33 @@ class AccountCyclesDetailTests(unittest.TestCase):
         }
         start = reset - 7 * DAY
         segments = [(start, start + 1000, ORG_A), (start + 1000, None, ORG_B)]
-        events = [(start + 500, "d", 700), (start + 2000, "d", 30)]
-        result = self._detail(payload, anchors, segments, events)
+        events = [(start - 5, "d", 1, "/x/old.jsonl"),        # 日志从周期开头之前就有，所以算覆盖到了
+                  (start + 500, "d", 700, "/x/a.jsonl"), (start + 2000, "d", 30, "/x/b.jsonl"),
+                  (start + 3000, "d", 9, "/x/none.jsonl")]
+        result = self._detail(payload, anchors, segments, events,
+                              file_orgs={"/x/a.jsonl": [ORG_B]})
         by_account = {c.get("account"): c for c in result["cycles"] if c["tool"] == "claude"}
         self.assertEqual(set(by_account), {ORG_A, ORG_B})          # 没有混合的 claude 周期
-        self.assertEqual(by_account[ORG_A]["tokens"], 700)
-        self.assertEqual(by_account[ORG_B]["tokens"], 30)
+        self.assertEqual(by_account[ORG_A]["tokens"], 700)            # 时间线说是 A（哪怕文件标记写着 B）
+        self.assertEqual(by_account[ORG_B]["tokens"], 30 + 9)
+        self.assertEqual(by_account[ORG_B]["attribution"],
+                         {"tag": 0, "inherit": 0, "timeline": 739, "conflict": 700})
+        self.assertEqual(by_account[ORG_B]["unattributed"], 0)
         self.assertTrue(by_account[ORG_A]["tokens_known"])
         self.assertEqual(by_account[ORG_A]["used_pct"], 77)
         self.assertFalse(by_account[ORG_A]["approx"])
         self.assertEqual([c["tool"] for c in result["cycles"] if c["tool"] == "codex"], ["codex"])
 
-    def test_cycle_that_starts_before_the_timeline_does_not_claim_tokens(self):
+    def test_cycle_before_the_logs_begin_does_not_claim_tokens(self):
         now = int(USAGE.datetime.now().timestamp())
         reset = now + 3 * DAY
         payload = {"claude": {"accounts": [_account(ORG_A, 1, 77, reset, now - 600),
                                            _account(ORG_B, 2, 4, reset, now - 30, live=True)]}}
         anchors = {"claude@" + ORG_A: [{"reset": reset, "max_used": 77}],
                    "claude@" + ORG_B: [{"reset": reset, "max_used": 4}]}
-        segments = [(now - 600, None, ORG_B)]       # 换号记录只从十分钟前开始
-        result = self._detail(payload, anchors, segments, [(now - 100, "d", 999)], charted=("claude",))
+        segments = [(now - 600, None, ORG_B)]
+        # 日志只从 100 秒前开始，周期却是 4 天前开始的：说不清，不认领。
+        result = self._detail(payload, anchors, segments, [(now - 100, "d", 999, "/x/a.jsonl")], charted=("claude",))
         for cycle in result["cycles"]:
             self.assertFalse(cycle["tokens_known"])
             self.assertEqual(cycle["tokens"], 0)

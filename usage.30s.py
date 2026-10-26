@@ -17477,8 +17477,9 @@ def _quota_day_hour_bounds(day_key, start, end):
     return lo_hour, max(hi_hour, lo_hour + 1)
 
 
-def _quota_claude_events(cache=None):
-    """去重后的 Claude 事件 → [(epoch, 本地日, tokens)]。去重逻辑与 scan_claude 一致。"""
+def _quota_claude_events(cache=None, with_path=False):
+    """去重后的 Claude 事件 → [(epoch, 本地日, tokens)]。去重逻辑与 scan_claude 一致。
+    with_path 时每条多带一个来源日志路径（给账号归属用）。"""
     file_cache = (cache if cache is not None else _load_scan_cache()).get("claude") or {}
     all_events = []
     for path, entry in file_cache.items():
@@ -17486,13 +17487,13 @@ def _quota_claude_events(cache=None):
             for event in entry.get("events", []):
                 all_events.append((path, event))
     events = []
-    for _path, event in _dedupe_claude_events(all_events):
+    for path, event in _dedupe_claude_events(all_events):
         dt = parse_ts(event.get("timestamp", ""))
         if dt is None:
             continue
         dt = dt.astimezone()
-        events.append((int(dt.timestamp()), dt.date().isoformat(),
-                       _claude_event_total(event)))
+        row = (int(dt.timestamp()), dt.date().isoformat(), _claude_event_total(event))
+        events.append(row + (path,) if with_path else row)
     return events
 
 
@@ -17630,15 +17631,138 @@ def _claude_account_segments(path=None):
             for i, (t, org) in enumerate(switches)]
 
 
-def _quota_account_tokens(events, segments, org, start, end):
-    """周期 [start, end) 里属于某个账号的 token：事件时间落在它的在用时间段里才算。"""
-    spans = [(max(lo, start), min(hi if hi is not None else end, end))
-             for lo, hi, who in segments if who == org]
-    spans = [(lo, hi) for lo, hi in spans if lo < hi]
-    if not spans:
-        return 0
-    return sum(amount for ts, _day, amount in events
-               if any(lo <= ts < hi for lo, hi in spans))
+# 会话日志里的 bridge-session 行带着 ownerOrganizationUuid（这个会话属于哪个账号）。
+# 归属顺序：①换号时间线（Tokei 亲眼看到额度读数换了账号，盖得到就以它为准）
+# ②时间线盖不到的（记录开始之前）用文件自带标记 ③子任务（<主会话>/subagents/）继承主会话
+# ④临时会话（目录名里嵌着主会话 ID）继承主会话 ⑤都没有就是「未知」。
+# 标记不放第一位：实测 10-26 换回账号 1 之后，新会话的标记仍写着账号 2（额度读数却在涨账号 1 的），标记会滞后。
+_CLAUDE_SESSION_ORG_FILE = os.environ.get("TOKEI_CLAUDE_SESSION_ORGS_FILE") or \
+    os.path.join(HOME, ".tokei", "claude_session_orgs.json")
+_CLAUDE_ORG_RE = re.compile(r'"ownerOrganizationUuid"\s*:\s*"([0-9A-Za-z-]{8,64})"')
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_SUBAGENT_MARK = os.sep + "subagents" + os.sep
+
+
+def _claude_file_orgs(paths, cache_path=None):
+    """{路径: 该文件里出现过的组织 ID 列表}。按 mtime:size 缓存，只重读变过的文件。"""
+    cache_path = cache_path or _CLAUDE_SESSION_ORG_FILE
+    try:
+        with open(cache_path, encoding="utf-8") as f:
+            stored = json.load(f).get("files")
+    except (OSError, ValueError, AttributeError):
+        stored = None
+    stored = stored if isinstance(stored, dict) else {}
+    result, fresh, changed = {}, {}, False
+    if not paths:
+        return result
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        sig = f"{st.st_mtime}:{st.st_size}"
+        hit = stored.get(path)
+        if isinstance(hit, dict) and hit.get("sig") == sig and isinstance(hit.get("orgs"), list):
+            orgs = hit["orgs"]
+        else:
+            found = set()
+            try:
+                with open(path, encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        if "ownerOrganizationUuid" in line:
+                            found.update(_CLAUDE_ORG_RE.findall(line))
+            except OSError:
+                continue
+            orgs = sorted(found)
+            changed = True
+        fresh[path] = {"sig": sig, "orgs": orgs}
+        result[path] = orgs
+    if changed or len(fresh) != len(stored):
+        try:
+            _atomic_write_json(cache_path, {"version": 1, "files": fresh})
+        except OSError:
+            pass
+    return result
+
+
+def _claude_path_resolver(file_orgs):
+    """→ resolve(路径) = (组织ID 或 None, 'tag'|'inherit'|None)。文件里出现不止一个账号时不下结论。"""
+    sessions = {}
+    for path in file_orgs:
+        parent_dir = os.path.basename(os.path.dirname(path))
+        if "scratchpad" not in parent_dir and _SUBAGENT_MARK not in path:
+            sessions.setdefault(os.path.splitext(os.path.basename(path))[0], path)
+    memo = {}
+
+    def resolve(path, depth=0):
+        if path in memo:
+            return memo[path]
+        orgs = file_orgs.get(path) or []
+        answer = (None, None)
+        if len(orgs) == 1:
+            answer = (orgs[0], "tag")
+        elif not orgs and depth < 4:
+            parent = None
+            if _SUBAGENT_MARK in path:
+                parent = path.split(_SUBAGENT_MARK)[0] + ".jsonl"
+            else:
+                folder = os.path.basename(os.path.dirname(path))
+                match = _UUID_RE.search(folder) if "scratchpad" in folder else None
+                parent = sessions.get(match.group(0)) if match else None
+            if parent and parent != path:
+                org, layer = resolve(parent, depth + 1)
+                if org:
+                    answer = (org, "inherit")
+        memo[path] = answer
+        return answer
+
+    return resolve
+
+
+def _segment_org(segments, ts):
+    for lo, hi, who in segments:
+        if lo <= ts and (hi is None or ts < hi):
+            return who
+    return None
+
+
+def _quota_window_attribution(events, resolve, segments, start, end):
+    """周期 [start, end) 里的 token 归到各账号。events 为 (时间, 日, token, 日志路径)。
+    → ({组织ID: token}, 未知 token, {层: token})；layers.conflict 是标记与时间线说法不一致的量（以时间线为准）。"""
+    by_org, unknown = {}, 0
+    layers = {"tag": 0, "inherit": 0, "timeline": 0, "conflict": 0}
+    for ts, _day, amount, path in events:
+        if not start <= ts < end:
+            continue
+        org = _segment_org(segments, ts)
+        if org:
+            layer = "timeline"
+            tagged = resolve(path)[0]
+            if tagged and tagged != org:
+                layers["conflict"] += amount
+        else:
+            org, layer = resolve(path)
+        if not org:
+            unknown += amount
+            continue
+        by_org[org] = by_org.get(org, 0) + amount
+        layers[layer] += amount
+    return by_org, unknown, layers
+
+
+def _flag_suspect_cycles(cycles, factor=3.0, min_pct=5, min_samples=3):
+    """token ÷ 已用% 和其他周期差三倍以上，多半是归属出了岔子。样本太少不下结论。"""
+    ratios = [c["tokens"] / c["used_pct"] for c in cycles
+              if c.get("tokens_known") and (c.get("used_pct") or 0) >= min_pct and c.get("tokens")]
+    if len(ratios) < min_samples:
+        return
+    ratios.sort()
+    median = ratios[len(ratios) // 2]
+    for c in cycles:
+        if c.get("tokens_known") and (c.get("used_pct") or 0) >= min_pct and c.get("tokens"):
+            ratio = c["tokens"] / c["used_pct"]
+            if ratio > median * factor or ratio < median / factor:
+                c["suspect"] = True
 
 
 def _record_account_anchors(anchors, accounts, now):
@@ -17858,13 +17982,22 @@ def build_quota_detail():
     events = {}
     cycles = []
     segments = _claude_account_segments() if account_tools else []
+    attribution = {}
     for tool, start, end, used, current in planned:
         if tool.startswith(_CLAUDE_ACCOUNT_TOOL_PREFIX):
             org = tool[len(_CLAUDE_ACCOUNT_TOOL_PREFIX):]
             if "claude" not in events:
-                events["claude"] = _quota_claude_events(cache)
-            known = bool(segments) and start >= segments[0][0]
-            tokens = _quota_account_tokens(events["claude"], segments, org, start, end) if known else 0
+                events["claude"] = _quota_claude_events(cache, with_path=True)
+                resolve = _claude_path_resolver(_claude_file_orgs(
+                    set((cache.get("claude") or {}).keys()) | {e[3] for e in events["claude"]}))
+                earliest = min((e[0] for e in events["claude"]), default=None)
+            # 日志要覆盖到周期开头才算数：更早的日志被清掉了，就说不清。
+            known = earliest is not None and earliest <= start
+            if (start, end) not in attribution:
+                attribution[(start, end)] = _quota_window_attribution(
+                    events["claude"], resolve, segments, start, end)
+            by_org, unknown, layers = attribution[(start, end)]
+            tokens = by_org.get(org, 0) if known else 0
             cycles.append({
                 "tool": "claude",
                 "account": org,
@@ -17875,6 +18008,8 @@ def build_quota_detail():
                 "devices": {_QUOTA_SELF_DEVICE: tokens},
                 "approx": False,
                 "tokens_known": known,
+                "unattributed": unknown if known else 0,
+                "attribution": layers if known else {},
                 "current": current,
             })
             continue
@@ -17895,6 +18030,7 @@ def build_quota_detail():
             "approx": approx,
             "current": current,
         })
+    _flag_suspect_cycles([c for c in cycles if c.get("account")])
 
     merged = {}
     for _name, _tools, _snapshot, daily in devices:
