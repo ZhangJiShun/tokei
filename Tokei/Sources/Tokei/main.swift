@@ -368,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        CodexWakeScheduler.shared.start()
         store.quotaAlerts.attach()
         store.quotaAlerts.onOpenTool = { [weak self] tool in self?.showQuotaTool(tool) }
         // macOS 26 上用可变宽度初始化时，状态栏项偶发在按钮拿到标题、图标之前就被压没，
@@ -1241,9 +1242,14 @@ if let idx = CommandLine.arguments.firstIndex(of: "--mode"),
    CommandLine.arguments.count > idx + 1 {
     let modes: [String: PanelView.PanelMode] = [
         "cards": .cards, "settings": .settings, "dashboard": .dashboard,
-        "quota": .quotaHistory, "projects": .projects,
+        "quota": .quotaHistory, "projects": .projects, "accounts": .accounts,
     ]
     PanelView.initialMode = modes[CommandLine.arguments[idx + 1]] ?? .cards
+}
+
+// 账号页截图用：--accounts-sample a|b|unsaved
+if let idx = CommandLine.arguments.firstIndex(of: "--accounts-sample"), CommandLine.arguments.count > idx + 1 {
+    CodexAccountsModel.sampleVariant = CommandLine.arguments[idx + 1]
 }
 
 if let idx = CommandLine.arguments.firstIndex(of: "--expand"), CommandLine.arguments.count > idx + 1 {

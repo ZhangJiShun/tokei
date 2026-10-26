@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tokei 账号管理 可交互效果图</title>
+<style>
+:root{
+  --claude:#d9775a; --codex:#5b9be0;
+  --t1:rgba(0,0,0,.86); --t2:rgba(60,60,67,.70); --t3:rgba(60,60,67,.54);
+  --card:rgba(255,255,255,.72); --edge:rgba(0,0,0,.055); --sep:rgba(60,60,67,.16);
+  --track:rgba(120,120,128,.16); --ctl:rgba(120,120,128,.14); --thumb:#fff;
+  --page:#cfd3da; --panelbg:rgba(238,236,236,.92); --sheet:rgba(250,249,249,.97);
+  --warn:#ff9f0a; --ok:#34c759; --bad:#ff3b30; --accent:#0a84ff; --tabon:rgba(10,132,255,.14);
+}
+[data-scheme=dark]{
+  --claude:#e88d70; --codex:#6fa8ec;
+  --t1:rgba(255,255,255,.90); --t2:rgba(235,235,245,.64); --t3:rgba(235,235,245,.46);
+  --card:rgba(255,255,255,.075); --edge:rgba(255,255,255,.075); --sep:rgba(255,255,255,.11);
+  --track:rgba(120,120,128,.30); --ctl:rgba(120,120,128,.26); --thumb:rgba(255,255,255,.30);
+  --page:#15161a; --panelbg:rgba(36,34,34,.94); --sheet:rgba(44,42,46,.98); --tabon:rgba(10,132,255,.28);
+}
+*{box-sizing:border-box;margin:0}
+body{font:13px/1.4 -apple-system,"SF Pro Text","PingFang SC",sans-serif;background:var(--page);color:var(--t1);padding:28px 20px 60px;display:flex;gap:36px;justify-content:center;flex-wrap:wrap;transition:background .3s}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+
+/* 左侧说明 */
+.side{width:310px;color:var(--t2)}
+.side h1{font-size:17px;color:var(--t1);margin-bottom:6px}
+.side p{margin:8px 0}.side b{color:var(--t1)}
+.ctl{display:flex;gap:6px;margin:10px 0 2px;flex-wrap:wrap}
+.pill{background:var(--ctl);color:var(--t1);padding:5px 11px;border-radius:99px}
+.pill.on{background:var(--accent);color:#fff}
+.note{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--card);border:1px solid var(--edge);font-size:12px}
+.note li{margin:4px 0 4px 16px}
+.lbl{font-size:11px;color:var(--t3);margin-top:12px}
+
+/* 面板 */
+.panel{width:380px;height:760px;border-radius:14px;overflow:hidden;position:relative;background:var(--panelbg);display:flex;flex-direction:column;
+  box-shadow:0 0 0 1px var(--edge),0 18px 50px rgba(0,0,0,.28);--tint:var(--codex)}
+.panel.claude{--tint:var(--claude)}
+.bg{position:absolute;inset:0;pointer-events:none;transition:background .6s;
+  background:radial-gradient(230px 170px at 50% 0%,color-mix(in srgb,var(--tint) 30%,transparent),transparent 72%),
+             radial-gradient(150px 120px at 82% 8%,rgba(100,130,255,.22),transparent 70%),
+             linear-gradient(180deg,color-mix(in srgb,var(--tint) 10%,transparent),transparent 60%)}
+.head{position:relative;display:flex;align-items:center;gap:8px;padding:12px 12px 8px}
+.logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(160deg,#f4936f,#d9603f);display:grid;place-items:center}
+.logo i{width:13px;height:13px;border:2px solid #fff;border-radius:50%;position:relative}
+.logo i::after{content:"";position:absolute;left:4px;top:1px;width:1.5px;height:5px;background:#fff}
+.ttl{flex:1;line-height:1.15}.ttl b{font-size:15px;display:block}.ttl small{font-size:11px;color:var(--t3)}
+.ic{display:flex;gap:11px;color:var(--t3);font-size:14px}
+.scroll{position:relative;flex:1;overflow:auto;padding:2px 12px 14px;scrollbar-width:none}
+.scroll::-webkit-scrollbar{display:none}
+.tabs{position:relative;display:flex;justify-content:space-around;padding:6px 6px 8px;border-top:1px solid var(--sep);background:rgba(255,255,255,.18)}
+.tab{flex:1;text-align:center;font-size:10.5px;color:var(--t2);padding:5px 0 3px;border-radius:10px}
+.tab.on{background:var(--tabon);color:var(--accent)}
+.tab span{display:block;font-size:17px;line-height:1.2}
+
+.seg{display:flex;background:var(--ctl);border-radius:9px;padding:2px;margin-bottom:10px}
+.seg button{flex:1;text-align:center;padding:5px 0;border-radius:7px;font-size:12px;color:var(--t1);display:flex;align-items:center;justify-content:center;gap:6px}
+.seg .on{background:var(--thumb);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+
+.h3{display:flex;justify-content:space-between;align-items:baseline;margin:2px 4px 8px}
+.h3 b{font-size:15px}.h3 span{font-size:11px;color:var(--t3)}
+
+/* 账号卡 */
+.ac{background:var(--card);border:1px solid var(--edge);border-radius:14px;padding:12px 13px;margin-bottom:10px;transition:box-shadow .2s}
+.ac.cur{box-shadow:0 0 0 1.5px color-mix(in srgb,var(--tint) 55%,transparent)}
+.ac.busy{opacity:.6;pointer-events:none}
+.ah{display:flex;align-items:center;gap:7px}
+.nm{font-size:13.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{font-size:10px;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--ctl);color:var(--t2);white-space:nowrap}
+.chip.live{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.chip.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 16%,transparent)}
+.sp{flex:1}
+.num{width:17px;height:17px;display:inline-grid;place-items:center;border-radius:50%;background:var(--claude);color:#fff;font-size:10px;font-weight:700;flex:none}
+.btn{font-size:11.5px;font-weight:500;padding:4px 11px;border-radius:99px;background:var(--ctl);color:var(--t1);white-space:nowrap}
+.btn:hover{background:var(--track)}
+.btn.pri{background:var(--accent);color:#fff}
+.btn.danger{color:var(--bad)}
+.ib{width:26px;height:26px;border-radius:50%;background:var(--ctl);color:var(--t2);display:grid;place-items:center;font-size:12px}
+.sub{font-size:11px;color:var(--t3);margin-top:1px}
+.ql{margin-top:9px}
+.ql .t{display:flex;justify-content:space-between;font-size:12px;color:var(--t2)}
+.ql .t b{color:var(--t1);font-weight:700}.ql .t .z{font-size:10.5px;color:var(--t3)}
+.ql .bb{height:5px;border-radius:3px;background:var(--track);margin-top:4px;overflow:hidden}
+.ql .bb i{display:block;height:100%;border-radius:3px;background:var(--tint2,var(--codex))}
+.claude-card .ql .bb i{background:var(--claude)}
+.ql.low .bb i{background:var(--bad)}.ql.low .t b{color:var(--bad)}
+.ql.idle .t b{color:var(--t3)}
+.upd{font-size:10.5px;color:var(--t3);margin-top:8px}.upd.ok{color:var(--ok)}.upd.warn{color:var(--warn)}
+.banner{margin-top:9px;padding:7px 9px;border-radius:9px;background:rgba(255,159,10,.14);color:var(--warn);font-size:11px;line-height:1.35;display:flex;gap:8px;align-items:center}
+.banner .btn{background:rgba(255,159,10,.22);color:var(--warn)}
+.banner.err{background:rgba(255,59,48,.12);color:var(--bad)}
+.banner.err .btn{background:rgba(255,59,48,.18);color:var(--bad)}
+
+/* 唤醒行 */
+.wk{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:9px;border-top:1px solid var(--sep);font-size:12px;color:var(--t2)}
+.wk .nx{font-size:10.5px;color:var(--t3)}
+.wk a{color:var(--accent);cursor:pointer;font-size:11px}
+.sw{width:34px;height:20px;border-radius:11px;background:var(--track);position:relative;flex:none;cursor:pointer;transition:background .2s}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .2s}
+.sw.on{background:var(--ok)}.sw.on::after{left:16px}
+
+.add{display:flex;align-items:center;justify-content:center;gap:6px;padding:12px;border:1.5px dashed var(--sep);border-radius:14px;color:var(--t2);width:100%;margin-bottom:10px}
+.add:hover{border-color:var(--accent);color:var(--accent)}
+.foot{font-size:10.5px;color:var(--t3);text-align:center;padding:2px 10px}
+
+/* 弹层 */
+.mask{position:absolute;inset:0;background:rgba(0,0,0,.28);backdrop-filter:blur(3px);display:flex;align-items:flex-end;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
+.mask.show{opacity:1;pointer-events:auto}
+.sheet{width:100%;background:var(--sheet);border-radius:16px 16px 0 0;padding:16px 14px 16px;max-height:92%;overflow:auto;transform:translateY(30px);transition:transform .25s;box-shadow:0 -8px 30px rgba(0,0,0,.2)}
+.mask.show .sheet{transform:none}
+.sheet h4{font-size:15px;margin-bottom:4px}
+.sheet p{font-size:12px;color:var(--t2);margin:4px 0 10px}
+.sheet .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.steps{margin:10px 0 2px;display:flex;flex-direction:column;gap:7px}
+.st{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--t3)}
+.st i{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--sep);display:grid;place-items:center;font-size:10px;font-style:normal;flex:none}
+.st.now{color:var(--t1)}.st.now i{border-color:var(--accent);border-top-color:transparent;animation:sp 0.8s linear infinite}
+.st.done{color:var(--t2)}.st.done i{background:var(--ok);border-color:var(--ok);color:#fff}
+@keyframes sp{to{transform:rotate(360deg)}}
+.warnbox{margin:8px 0;padding:8px 10px;border-radius:9px;background:rgba(255,159,10,.14);color:var(--warn);font-size:11.5px}
+.prog{height:6px;border-radius:3px;background:var(--track);overflow:hidden;margin:8px 0}
+.prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.field{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--sep);font-size:12.5px}
+.field:first-of-type{border-top:0}
+.field .v{background:var(--ctl);border-radius:7px;padding:3px 10px;font-size:12px;color:var(--t1)}
+.hist{margin-top:8px}.hist .hr{display:flex;gap:8px;font-size:11px;padding:4px 0;border-top:1px solid var(--sep);color:var(--t2);font-variant-numeric:tabular-nums}
+.hist .hr .ok{color:var(--ok)}.hist .hr .t{width:78px;color:var(--t3)}.hist .hr .a{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.toast{position:absolute;left:12px;right:12px;bottom:76px;background:var(--sheet);border-radius:12px;padding:10px 12px;box-shadow:0 6px 22px rgba(0,0,0,.28);font-size:12px;display:flex;align-items:center;gap:8px;transform:translateY(20px);opacity:0;pointer-events:none;transition:all .25s;z-index:10}
+.toast.show{transform:none;opacity:1;pointer-events:auto}
+.toast .ok{color:var(--ok);font-size:15px}
+.empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--t3);font-size:12px;padding:0 40px}
+.mk{outline:2px dashed #ff3b30;outline-offset:3px;border-radius:12px;position:relative}
+.mk::before{content:attr(data-t);position:absolute;right:-4px;top:-11px;background:#ff3b30;color:#fff;font-size:10px;padding:1px 6px;border-radius:99px;z-index:5}
+.hidden{display:none!important}
+</style>
+</head>
+<body data-scheme="light">
+
+<div class="side">
+  <h1>账号管理 · 可交互效果图</h1>
+  <p>样式沿用你定稿的玻璃面板（宽 380、底部 6 标签）。<b>面板里的按钮都能点</b>：切换、添加、唤醒设置、删除、会话过期等。</p>
+  <div class="ctl" id="scheme"><button class="pill on" data-s="light">浅色</button><button class="pill" data-s="dark">深色</button></div>
+
+  <div class="lbl">查看阶段（逐步叠加）</div>
+  <div class="ctl" id="phase">
+    <button class="pill" data-p="1">阶段 1</button>
+    <button class="pill" data-p="2">+ 阶段 2</button>
+    <button class="pill on" data-p="3">+ 阶段 3 完整</button>
+  </div>
+  <p style="font-size:11.5px" id="phasetxt"></p>
+
+  <div class="lbl">预览特殊状态</div>
+  <div class="ctl" id="state">
+    <button class="pill on" data-st="normal">正常</button>
+    <button class="pill" data-st="unsaved">当前登录没保存</button>
+    <button class="pill" data-st="expired">Claude 会话过期</button>
+  </div>
+
+  <div class="note"><b>怎么玩</b>
+    <ul>
+      <li>Codex 页：点「切换」、拨开关、点「唤醒设置」「＋ 添加账号」、点垃圾桶。</li>
+      <li>顶部切到 <b>Claude</b>：点「切换」会弹确认并演示「关闭 → 换登录 → 重开」。</li>
+      <li>「＋ 添加账号」会演示登录窗口 / 授权流程。</li>
+      <li>红色虚线标出的是需要你拍板的地方。</li>
+    </ul></div>
+
+  <div class="note"><b>要你拍板的 5 件事</b>
+    <ul>
+      <li><b>Codex 切换后</b>，是否提供「重启 Codex」按钮（自动重开），还是只提示「重启后生效」？</li>
+      <li><b>唤醒默认策略</b>：「5 小时重置后自动唤醒」（图中），另有每天定点 / 每隔 N 小时 / 开机时，可选。</li>
+      <li><b>Claude 切换</b>前是否弹确认（会中断正在跑的会话）。</li>
+      <li><b>Claude 额度</b>是否用「登录窗口」实时读（图中 ① ② 都显示实时）。</li>
+      <li><b>标签栏</b>：「账号」放在「项目」和「设置」之间。</li>
+    </ul></div>
+  <div class="note" style="color:var(--t3)">所有账号、邮箱、百分比都是示例数据。</div>
+</div>
+
+<div class="panel" id="panel">
+  <div class="bg"></div>
+  <div class="head">
+    <div class="logo"><i></i></div>
+    <div class="ttl"><b>Tokei</b><small>知度 · AI 用量</small></div>
+    <div class="ic"><span>⌖</span><span>☕</span><span>⌨</span><span>▭</span><span>⟳</span><span>⏻</span></div>
+  </div>
+  <div class="scroll" id="scroll"></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="toast" id="toast"></div>
+  <div class="mask" id="mask"><div class="sheet" id="sheet"></div></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const S = {
+  scheme:'light', phase:3, state:'normal', tab:'accounts', tool:'codex',
+  codex:[
+    {id:'a', email:'me@163.com', plan:'Plus', cur:true,  five:62, fiveReset:'17:42 重置（1 小时 39 分后）', week:39, weekReset:'周四 09:10 重置', wake:true,  next:'17:42', started:true},
+    {id:'b', email:'work@example.com', plan:'Pro', cur:false, five:100, fiveReset:'窗口还没开始计时', week:78, weekReset:'周六 21:30 重置', wake:false, next:'', started:false},
+  ],
+  claude:[
+    {id:1, name:'个人订阅', email:'me@gmail.com', plan:'Max 5x', cur:true,  five:52, fiveReset:'1 小时 39 分后重置', week:5, weekReset:'预计 7 小时 31 分后用尽', live:true},
+    {id:2, name:'工作订阅', email:'work@company.com', plan:'Pro', cur:false, five:88, fiveReset:'4 小时 12 分后重置', week:61, weekReset:'周五 08:00 重置', live:true},
+  ],
+  hist:[
+    {t:'今天 12:42', a:'me@163.com', ok:true, d:'3.8 秒'},
+    {t:'今天 07:41', a:'me@163.com', ok:true, d:'4.1 秒'},
+    {t:'昨天 21:40', a:'work@example.com', ok:true, d:'4.4 秒'},
+  ],
+};
+const tabs=[['overview','▦','总览'],['quota','∿','额度'],['data','▮','数据'],['project','🗀','项目'],['accounts','👥','账号'],['settings','⚙','设置']];
+const phaseText={1:'阶段 1：Codex 账号保存 / 切换，加每个账号的额度。没有唤醒，没有 Claude。',2:'阶段 2：在阶段 1 基础上，每个 Codex 账号多出「5 小时自动唤醒」开关、设置和记录。',3:'阶段 3：完整版，顶部多出 Claude 页，可一键切换桌面版并自动重开。'};
+
+function q(label,pct,reset,opts={}){
+  const cls=(opts.idle?'idle ':'')+(pct<=10?'low':'');
+  return `<div class="ql ${cls}"><div class="t"><span>${label}</span><span><b>剩余 ${pct}%</b> <span class="z">· ${reset}</span></span></div><div class="bb"><i style="width:${pct}%"></i></div></div>`;
+}
+function codexCard(a){
+  const wake = S.phase>=2 ? `<div class="wk"><div class="sw ${a.wake?'on':''}" data-act="wake" data-id="${a.id}"></div><span>5 小时重置后自动唤醒</span><span class="sp"></span><span class="nx">${a.wake?'下次 '+a.next:'已关闭'}</span>${S.phase>=2?'<a data-act="wakeset" data-id="'+a.id+'">设置</a>':''}</div>`:'';
+  const idleTip = !a.started ? `<div class="upd warn">窗口还没开始计时${S.phase>=2?'，开启唤醒后会自动发一句话开始':''}</div>`:'';
+  return `<div class="ac ${a.cur?'cur':''}" id="cx-${a.id}">
+    <div class="ah"><span class="nm">${a.email}</span><span class="chip">${a.plan}</span>${a.cur?'<span class="chip live">● 当前</span>':''}<span class="sp"></span>
+      ${a.cur?'':`<button class="btn" data-act="cxswitch" data-id="${a.id}">⇄ 切换</button>`}
+      <button class="ib" data-act="del" data-id="${a.id}" title="删除">🗑</button></div>
+    ${q('5 小时',a.five,a.fiveReset,{idle:!a.started})}${q('每周',a.week,a.weekReset)}${idleTip}${wake}</div>`;
+}
+function claudeCard(c){
+  const upd = S.state==='expired' && c.id===2
+    ? `<div class="banner err">⚠ 这个账号的登录窗口会话已过期，额度读数停在 3 小时前。<span class="sp"></span><button class="btn" data-act="relogin">重新登录</button></div>`
+    : `<div class="upd ok">● 实时 · 刚刚更新</div>`;
+  const stale = S.state==='expired' && c.id===2;
+  return `<div class="ac claude-card ${c.cur?'cur':''}" id="cl-${c.id}">
+    <div class="ah"><span class="num">${c.id}</span><span class="nm">${c.name}</span><span class="chip">${c.plan}</span>${c.cur?'<span class="chip live">● 当前登录</span>':''}<span class="sp"></span>
+      ${c.cur?'':`<button class="btn" data-act="clswitch" data-id="${c.id}">⇄ 切换并重开</button>`}
+      <button class="ib" data-act="del" data-id="c${c.id}" title="删除">🗑</button></div>
+    <div class="sub">${c.email}</div>
+    <div style="${stale?'opacity:.55':''}">${q('5 小时',c.five,c.fiveReset)}${q('每周',c.week,c.weekReset)}</div>${upd}</div>`;
+}
+function render(){
+  document.body.dataset.scheme=S.scheme;
+  const p=$('#panel'); p.classList.toggle('claude',S.tab==='accounts'&&S.tool==='claude'&&S.phase>=3);
+  if(S.phase<3) S.tool='codex';
+  $('#tabs').innerHTML=tabs.map(t=>`<button class="tab ${t[0]===S.tab?'on':''}" data-tab="${t[0]}"><span>${t[1]}</span>${t[2]}</button>`).join('');
+  let h='';
+  if(S.tab!=='accounts'){ h=`<div class="empty">这一页保持现在的样子，不改动。<br>点底部「账号」回来。</div>`; }
+  else{
+    if(S.phase>=3) h+=`<div class="seg ${S.phase>=3?'mk':''}" data-t="阶段3" id="toolseg"><button class="${S.tool==='codex'?'on':''}" data-tool="codex"><span class="dot" style="background:var(--codex)"></span>Codex</button><button class="${S.tool==='claude'?'on':''}" data-tool="claude"><span class="dot" style="background:var(--claude)"></span>Claude</button></div>`;
+    if(S.tool==='codex'){
+      h+=`<div class="h3"><b>Codex 账号</b><span>${S.codex.length} 个 · 切换后重启 Codex 生效</span></div>`;
+      if(S.state==='unsaved') h+=`<div class="ac" style="border-color:var(--warn)"><div style="font-weight:600">当前登录的账号还没保存</div><div class="sub" style="margin:3px 0 9px">Codex 现在登录的是 new@outlook.com。保存后，以后可以一键切回。</div><button class="btn pri" data-act="savecur">⤓ 保存当前登录</button></div>`;
+      h+=S.codex.map(codexCard).join('');
+      h+=`<button class="add" data-act="addcx">＋ 添加 Codex 账号</button>`;
+      if(S.phase>=2) h+=`<div class="foot">唤醒用的是各账号自己的登录，在独立目录里发一句话，不影响你正在用的 Codex。<a style="color:var(--accent);cursor:pointer" data-act="hist">查看唤醒记录</a></div>`;
+    } else {
+      h+=`<div class="h3"><b>Claude 账号</b><span>桌面版 + 命令行一起换</span></div>`;
+      h+=S.claude.map(claudeCard).join('');
+      h+=`<button class="add" data-act="addcl">＋ 添加 Claude 账号</button>`;
+      h+=`<div class="foot">额度由「登录窗口」实时读取，不用等你切到那个账号。</div>`;
+    }
+  }
+  $('#scroll').innerHTML=h;
+  $('#phasetxt').textContent=phaseText[S.phase];
+}
+
+/* 弹层 */
+function sheet(html){ $('#sheet').innerHTML=html; $('#mask').classList.add('show'); }
+function closeSheet(){ $('#mask').classList.remove('show'); }
+function toast(html,ms=3600){ const t=$('#toast'); t.innerHTML=html; t.classList.add('show'); clearTimeout(toast.t); toast.t=setTimeout(()=>t.classList.remove('show'),ms); }
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function runSteps(title,steps,delay=650){
+  const render=(i)=>`<h4>${title}</h4><div class="steps">${steps.map((s,k)=>`<div class="st ${k<i?'done':k===i?'now':''}"><i>${k<i?'✓':''}</i>${s}</div>`).join('')}</div>`;
+  for(let i=0;i<=steps.length;i++){ sheet(render(i)); await sleep(delay); }
+  closeSheet();
+}
+
+document.addEventListener('click',async e=>{
+  const el=e.target.closest('[data-act],[data-tab],[data-tool],[data-s],[data-p],[data-st]'); if(!el) return;
+  const d=el.dataset;
+  if(d.s){S.scheme=d.s;document.querySelectorAll('#scheme .pill').forEach(b=>b.classList.toggle('on',b===el));return render();}
+  if(d.p){S.phase=+d.p;document.querySelectorAll('#phase .pill').forEach(b=>b.classList.toggle('on',b===el));return render();}
+  if(d.st){S.state=d.st;document.querySelectorAll('#state .pill').forEach(b=>b.classList.toggle('on',b===el));if(d.st==='expired'&&S.phase<3){S.phase=3;document.querySelectorAll('#phase .pill').forEach(b=>b.classList.toggle('on',b.dataset.p==='3'));} if(d.st==='expired')S.tool='claude'; if(d.st==='unsaved')S.tool='codex'; return render();}
+  if(d.tab){S.tab=d.tab;return render();}
+  if(d.tool){S.tool=d.tool;return render();}
+  const id=d.id;
+  switch(d.act){
+    case 'wake':{const a=S.codex.find(x=>x.id===id);a.wake=!a.wake;a.next=a.wake?'17:42':'';render();break;}
+    case 'cxswitch':{
+      const card=$('#cx-'+id); card.classList.add('busy'); await sleep(700);
+      S.codex.forEach(x=>x.cur=x.id===id); render();
+      const a=S.codex.find(x=>x.id===id);
+      toast(`<span class="ok">✓</span><span style="flex:1">已切换到 ${a.email}，重启 Codex 后生效</span><button class="btn pri mk" data-t="待定" data-act="restartcx">重启 Codex</button>`,6000); break;}
+    case 'restartcx': toast(`<span class="ok">✓</span>Codex 已重新打开`); break;
+    case 'del':{
+      const isC=id.startsWith('c'); const name=isC?('账号 '+id.slice(1)):S.codex.find(x=>x.id===id)?.email;
+      sheet(`<h4>删除 ${name} 的存档？</h4><p>只删除 Tokei 里保存的登录，不影响${isC?' Claude':' Codex'}当前的登录。</p><div class="row"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="delok" data-id="${id}">删除</button></div>`);break;}
+    case 'delok':{ if(id.startsWith('c')) S.claude=S.claude.filter(x=>'c'+x.id!==id); else S.codex=S.codex.filter(x=>x.id!==id); closeSheet(); render(); break;}
+    case 'close': closeSheet(); break;
+    case 'savecur':{ S.codex.push({id:'n'+Date.now(),email:'new@outlook.com',plan:'Plus',cur:false,five:100,fiveReset:'窗口还没开始计时',week:100,weekReset:'周日 10:00 重置',wake:false,next:'',started:false}); S.state='normal';document.querySelectorAll('#state .pill').forEach(b=>b.classList.toggle('on',b.dataset.st==='normal')); render(); toast('<span class="ok">✓</span>已保存当前登录'); break;}
+    case 'wakeset':{
+      const a=S.codex.find(x=>x.id===id);
+      sheet(`<h4>唤醒设置 · ${a.email}</h4><p>用这个账号自己的登录，在独立目录里发一句话，开始新的 5 小时窗口。</p>
+      <div class="seg" id="kind"><button class="on" data-act="kind" data-k="reset">额度重置时</button><button data-act="kind" data-k="day">每天</button><button data-act="kind" data-k="int">每隔 N 小时</button><button data-act="kind" data-k="boot">开机时</button></div>
+      <div class="warnbox" id="kindtxt" style="background:rgba(10,132,255,.12);color:var(--accent)">检测到 5 小时窗口已重置，就发一句话开始新窗口（推荐，不浪费）。</div>
+      <div class="field"><span>唤醒用语</span><span class="v">hi</span></div>
+      <div class="field"><span>模型 / 推理档</span><span class="v">GPT-5.6 Luna · 低</span></div>
+      <div class="hist"><div style="font-size:11.5px;font-weight:600;margin:6px 0 2px">最近记录</div>${histRows()}</div>
+      <div class="row"><button class="btn" data-act="trial" data-id="${id}">立即试跑一次</button><button class="btn pri" data-act="close">完成</button></div>`);break;}
+    case 'kind':{ document.querySelectorAll('#kind button').forEach(b=>b.classList.toggle('on',b===el));
+      const m={reset:'检测到 5 小时窗口已重置，就发一句话开始新窗口（推荐，不浪费）。',day:'每天固定时间发一句话，例如 08:30。',int:'每隔固定小时数发一次，例如每 5 小时。',boot:'Tokei 启动时发一次。'}; $('#kindtxt').textContent=m[d.k];break;}
+    case 'trial':{ el.textContent='运行中…'; await sleep(1200); S.hist.unshift({t:'刚刚',a:S.codex.find(x=>x.id===id).email,ok:true,d:'4.0 秒'}); closeSheet(); render(); toast('<span class="ok">✓</span>已发送 “hi”，回复正常，用时 4.0 秒'); break;}
+    case 'hist': sheet(`<h4>唤醒记录</h4><div class="hist">${histRows()}</div><div class="row"><button class="btn pri" data-act="close">关闭</button></div>`);break;
+    case 'addcx':{
+      sheet(`<h4>添加 Codex 账号</h4><p>Tokei 在独立目录里运行 <code>codex login</code>，打开浏览器让你授权。不会动你正在用的 Codex 登录。</p><div class="row"><button class="btn" data-act="close">取消</button><button class="btn pri" data-act="addcxgo">开始登录</button></div>`);break;}
+    case 'addcxgo':{
+      await runSteps('添加 Codex 账号',['打开浏览器，请在页面里授权…','等待授权完成','保存账号'],900);
+      S.codex.push({id:'n'+Date.now(),email:'third@example.com',plan:'Plus',cur:false,five:100,fiveReset:'窗口还没开始计时',week:100,weekReset:'周日 10:00 重置',wake:false,next:'',started:false}); render(); toast('<span class="ok">✓</span>已添加 third@example.com'); break;}
+    case 'addcl':{
+      sheet(`<h4>添加 Claude 账号</h4><p>Tokei 会打开一个<b>独立的登录窗口</b>，在里面登录你的 Claude 账号。不会退出你现在用的 Claude，也不用你手动退出登录。</p>
+      <div class="warnbox">首次使用需要下载登录窗口组件（约 110 MB，Electron 官方发布，已校验）。只下载一次。</div>
+      <div class="row"><button class="btn" data-act="close">取消</button><button class="btn pri" data-act="addclgo">开始</button></div>`);break;}
+    case 'addclgo':{
+      for(let i=0;i<=100;i+=10){ sheet(`<h4>下载登录窗口组件</h4><p>正在下载并校验…</p><div class="prog"><i style="width:${i}%"></i></div><div class="sub">${Math.round(i*1.1)} / 110 MB</div>`); await sleep(160); }
+      await runSteps('添加 Claude 账号',['登录窗口已打开，请在窗口里登录 Claude','检测到登录，保存登录状态','读取这个账号的额度'],1000);
+      S.claude.push({id:3,name:'备用订阅',email:'spare@example.com',plan:'Pro',cur:false,five:100,fiveReset:'窗口还没开始计时',week:92,weekReset:'周六 12:00 重置',live:true}); render(); toast('<span class="ok">✓</span>已添加账号 ③'); break;}
+    case 'relogin':{ await runSteps('重新登录 ②',['登录窗口已打开，请在窗口里重新登录','检测到登录，更新登录状态','重新读取额度'],900); S.state='normal';document.querySelectorAll('#state .pill').forEach(b=>b.classList.toggle('on',b.dataset.st==='normal')); render(); toast('<span class="ok">✓</span>② 已恢复实时额度'); break;}
+    case 'clswitch':{
+      const c=S.claude.find(x=>x.id==id);
+      sheet(`<h4>切换到 ${c.id} · ${c.name}？</h4><p>Tokei 会按顺序做这几件事：</p>
+      <div class="steps"><div class="st"><i>1</i>保存当前账号的最新登录状态</div><div class="st"><i>2</i>退出 Claude 桌面版</div><div class="st"><i>3</i>换成 ${c.id} 的登录状态（桌面版和命令行一起换）</div><div class="st"><i>4</i>重新打开 Claude</div></div>
+      <div class="warnbox mk" data-t="待定">检测到 Claude 里有 2 个会话在运行，退出会中断它们。</div>
+      <div class="row"><button class="btn" data-act="close">取消</button><button class="btn pri" data-act="clswitchgo" data-id="${id}">切换并重开</button></div>`);break;}
+    case 'clswitchgo':{
+      await runSteps('正在切换 Claude 账号',['保存当前账号的最新登录状态','退出 Claude 桌面版','换成新账号的登录状态','重新打开 Claude'],700);
+      S.claude.forEach(x=>x.cur=x.id==id); render(); toast(`<span class="ok">✓</span>已切换到 ${id}，Claude 已重新打开`); break;}
+  }
+});
+function histRows(){return S.hist.map(h=>`<div class="hr"><span class="t">${h.t}</span><span class="a">${h.a}</span><span class="ok">✓ 成功</span><span>${h.d}</span></div>`).join('');}
+$('#mask').addEventListener('click',e=>{ if(e.target.id==='mask') closeSheet(); });
+render();
+</script>
+</body>
+</html>
