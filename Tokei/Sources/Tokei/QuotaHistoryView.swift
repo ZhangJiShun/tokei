@@ -167,7 +167,7 @@ struct QuotaHistoryView: View {
                     .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
                 Text("\(Self.eventTimeFormatter.string(from: event.timestamp)) · \(L(event.window)) · \(String(format: "%.0f%% → %.0f%%", event.previousRemaining, event.remaining))")
-                    .font(.system(size: Theme.fontSize(9.5), design: .monospaced))
+                    .font(.num(Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary)
             }
             Spacer(minLength: 4)
@@ -397,7 +397,7 @@ struct QuotaHistoryView: View {
                             .minimumScaleFactor(0.6)
                         if let projectedCost = cycle.projectedCost {
                             Text(String(format: "≈ $%.0f", projectedCost))
-                                .font(.system(size: Theme.fontSize(10), design: .monospaced))
+                                .font(.num(Theme.fontSize(10)))
                                 .foregroundStyle(Theme.tTertiary)
                         }
                     }
