@@ -207,6 +207,14 @@ enum Theme {
         if pct <= 30 { return warnOrange }
         return base
     }
+
+    /// 多窗口额度条 / 圆点的颜色（通用规则，见 `WindowTier`）：同一工具按窗口从短到长变浅；
+    /// 告急（≤30%）一律满色的橙、红；读数过期整体变淡。
+    static func quotaBarColor(remaining pct: Double, base: Color, tier: Int, stale: Bool = false) -> Color {
+        if stale { return base.opacity(WindowTier.staleOpacity) }
+        if WindowTier.isAlert(remaining: pct) { return quotaTint(remaining: pct, base: base) }
+        return base.opacity(WindowTier.opacity(tier))
+    }
 }
 
 // 毛玻璃之上的卡片:中性半透明 + 0.5pt 细边 + 顶部高光。工具色不参与卡片外观，

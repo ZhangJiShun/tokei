@@ -330,7 +330,9 @@ struct PanelView: View {
                 }
                 DashboardView(store: store)
             } else if mode == .accounts {
-                AccountsPageView(store: store)
+                AccountsPageView(store: store) {
+                    withAnimation(Motion.page) { mode = .settings }
+                }
             } else if mode == .projects {
                 ProjectTrailView(cached: $trailProjects)
             } else if mode == .settings {
@@ -2155,15 +2157,14 @@ struct PanelView: View {
                             Text(a.live ? L("当前登录") : L("未登录"))
                                 .font(.system(size: Theme.fontSize(12)))
                                 .foregroundStyle(a.live ? Theme.okGreen : Theme.warnOrange)
-                            Text(L("组织 %@", String(a.org.prefix(8)) + "…"))
+                            Text(profileLine(a))
                                 .font(.num(Theme.fontSize(9.5)))
                                 .foregroundStyle(Theme.tTertiary)
+                                .lineLimit(1).truncationMode(.middle)
                         }
                         Spacer(minLength: 8)
-                        if let updated = a.q_updated {
-                            Text((a.live ? L("额度更新") : L("读于")) + " · " + Fmt.reset(updated))
-                                .font(.num(Theme.fontSize(9.5)))
-                                .foregroundStyle(Theme.tTertiary)
+                        settingsActionButton(icon: "pencil", title: L("邮箱 / 套餐")) {
+                            ClaudeAccountProfileEditor.present(for: a) { store.refresh() }
                         }
                     }
                     .padding(.vertical, 6)
@@ -2189,6 +2190,12 @@ struct PanelView: View {
                 settingsToggleRow(L("总览里隐藏未登录的账号"), isOn: $claudeHideSignedOut)
             }
         }
+    }
+
+    /// 设置里账号行的第二行：填了邮箱 / 套餐就显示它们，没填显示组织 ID 前 8 位。
+    func profileLine(_ a: ClaudeAccountStat) -> String {
+        let parts = [a.email, a.plan?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? L("组织 %@", String(a.org.prefix(8)) + "…") : parts.joined(separator: " · ")
     }
 
     /// 没有本地数据的工具（原来挂在总览底部，移到设置页「数据」分组）。

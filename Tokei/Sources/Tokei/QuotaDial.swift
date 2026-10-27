@@ -234,7 +234,6 @@ struct QuotaDialView: View {
 
     private let radii: [Double] = [100, 84, 68]
     private let strokes: [Double] = [9, 8, 7]
-    private let tiers: [Double] = [1, 0.68, 0.46]
 
     var body: some View {
         let k = size / 260
@@ -270,7 +269,7 @@ struct QuotaDialView: View {
                     .frame(width: 2 * r * k, height: 2 * r * k)
                     // 窗口自带色、告急色保持满色；同色的几环才用透明度分层。
                     .opacity(w.resetPassed(now: now) ? 0
-                             : w.tint == nil && dialTone(w.remaining) == .ok ? tiers[i] : 1)
+                             : w.tint == nil && dialTone(w.remaining) == .ok ? WindowTier.opacity(i) : 1)
                 if let pace = w.pace(now: now) {
                     PaceMarkShape(fraction: pace.expectedRemaining, radius: r, stroke: sw)
                         .stroke(Theme.tPrimary, style: StrokeStyle(lineWidth: 2.2 * k, lineCap: .round))

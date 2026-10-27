@@ -16,6 +16,9 @@ struct ClaudeAccountEntry: Codable, Equatable {
     var qf: Double?
     var qfReset: Int?
     var updated: Int
+    /// 手填的账号名（邮箱）和套餐；记账时不动它们。
+    var email: String?
+    var plan: String?
 }
 
 /// 「从 t 起，当前登录的是 org」。额度页把 token 分给账号时按它切时间段。
@@ -158,6 +161,18 @@ enum ClaudeAccounts {
         return true
     }
 
+    /// 设置里手填的账号名（邮箱）和套餐；空白当作清除。
+    @discardableResult
+    static func setProfile(org: String, email: String, plan: String, in registry: inout ClaudeAccountRegistry) -> Bool {
+        guard var entry = registry.accounts[org] else { return false }
+        let mail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tier = plan.trimmingCharacters(in: .whitespacesAndNewlines)
+        entry.email = mail.isEmpty ? nil : mail
+        entry.plan = tier.isEmpty ? nil : tier
+        registry.accounts[org] = entry
+        return true
+    }
+
     // MARK: 输出给界面
 
     /// 按账号拆开的额度；不足两个账号返回 nil（界面保持原样）。
@@ -181,6 +196,8 @@ enum ClaudeAccounts {
             put(entry.q5, entry.q5Reset, "q5")
             put(entry.q7, entry.q7Reset, "q7")
             put(entry.qf, entry.qfReset, "qf")
+            if let email = entry.email, !email.isEmpty { item["email"] = email }
+            if let plan = entry.plan, !plan.isEmpty { item["plan"] = plan }
             return item
         }
     }

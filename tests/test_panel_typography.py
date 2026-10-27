@@ -13,6 +13,8 @@ PANEL_FILES = [
     "ProjectTrailView.swift",
     "QuotaHistoryView.swift",
     "Design.swift",
+    "AccountQuotaCards.swift",
+    "AccountSync.swift",
     "WrappedView.swift",
     "OverviewComponents.swift",
     "QuotaDial.swift",

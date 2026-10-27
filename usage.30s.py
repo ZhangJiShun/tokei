@@ -3155,6 +3155,33 @@ def _codex_auth_context(auth):
     }
 
 
+def _codex_account_info(auth=None):
+    """Codex 登录令牌里的邮箱和订阅到期时间,只给「账号」页显示。
+
+    只解码已经在本机的 id_token(不联网、不写盘);第三方提供商或读不到时返回 None。
+    """
+    if _codex_is_custom_provider():
+        return None
+    if auth is None:
+        auth = _load_json(CODEX_AUTH, {})
+    if not isinstance(auth, dict):
+        return None
+    nested = auth.get("tokens")
+    tokens = nested if isinstance(nested, dict) else {}
+    claims = _decode_jwt_claims(tokens.get("id_token") or auth.get("id_token"))
+    if not claims:
+        return None
+    email = claims.get("email")
+    auth_claim = claims.get("https://api.openai.com/auth")
+    until = auth_claim.get("chatgpt_subscription_active_until") \
+        if isinstance(auth_claim, dict) else None
+    info = {
+        "email": email if isinstance(email, str) and "@" in email else None,
+        "subscription_until": _iso_to_epoch(until) if isinstance(until, str) else None,
+    }
+    return info if info["email"] or info["subscription_until"] else None
+
+
 def fetch_codex_live_limits():
     if os.environ.get("TOKEI_CODEX_LIVE_QUOTA") == "0":
         return None
@@ -16724,6 +16751,7 @@ def compute(local_only=False):
             "q_updated": cx.get("limits_updated"),
             "p5_stale": quota["p5_stale"], "pw_stale": quota["pw_stale"],
             "plan": cx["plan"],
+            "account": _codex_account_info(),
             "reset_cards": codex_reset_cards if codex_reset_cards.get("count", 0) > 0 else None,
         },
         "gemini": {

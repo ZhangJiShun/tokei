@@ -135,81 +135,78 @@ final class AccountSync: ObservableObject {
     }
 }
 
-/// 「账号」页：Claude 账号状态 + 会话同步。
+/// 「账号」页：各工具的账号额度聚合；Claude 卡底部带会话同步。
 struct AccountsPageView: View {
     @ObservedObject var store: Store
+    var onOpenSettings: () -> Void = {}
     @StateObject private var sync = AccountSync()
+    @AppStorage("grokLiveQuotaEnabled") private var grokLiveQuotaEnabled = false
+    @AppStorage("grokBotQuotaEnabled") private var grokBotQuotaEnabled = false
+    @State private var confirming = false
+    @State private var showWhy = false
 
     var body: some View {
+        let usage = store.usage
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
-            accountsCard
-            syncSection
+            HStack(alignment: .firstTextBaseline) {
+                Text(L("账号额度")).font(.system(size: Theme.fontSize(14), weight: .semibold))
+                Spacer()
+                Text(L("读自本机缓存 · 剩余额度"))
+                    .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+            }
+            .padding(.horizontal, 4)
+            .staggerIn(0)
+
+            if let codex = usage?.codex, CodexAccountCard.hasContent(codex) {
+                CodexAccountCard(codex: codex).staggerIn(1)
+            }
+            if let claude = usage?.claude {
+                ClaudeAccountsCard(claude: claude) { syncFooter }.staggerIn(2)
+            }
+            if let grok = usage?.grok, GrokAccountCard.isVisible(grok, liveEnabled: grokLiveQuotaEnabled) {
+                GrokAccountCard(grok: grok, liveEnabled: grokLiveQuotaEnabled,
+                                onOpenSettings: onOpenSettings).staggerIn(3)
+            }
+            if let bot = usage?.grokBot.quota,
+               GrokBotAccountCard.isVisible(bot, queryEnabled: grokBotQuotaEnabled) {
+                GrokBotAccountCard(quota: bot, queryEnabled: grokBotQuotaEnabled).staggerIn(4)
+            }
         }
         .onAppear { sync.refresh() }
     }
 
-    @ViewBuilder
-    private var accountsCard: some View {
-        let accounts = (store.usage?.claude.accounts ?? []).sorted { $0.number < $1.number }
-        Card(tint: Theme.claude) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L("Claude 账号")).font(.system(size: Theme.fontSize(14), weight: .semibold))
-                    Spacer()
-                    Text(L("读自本机缓存")).font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tTertiary)
-                }
-                if accounts.isEmpty {
-                    Text(L("只读到一个账号；登录第二个账号后这里会列出两个。"))
-                        .font(.system(size: Theme.fontSize(11.5)))
-                        .foregroundStyle(Theme.tSecondary)
-                }
-                ForEach(accounts) { a in
-                    HStack(spacing: 9) {
-                        AccountBadge(number: a.number, tint: Theme.claude, size: 17)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(L("账号 %@", "\(a.number)")).font(.system(size: Theme.fontSize(13)))
-                            if let u = a.q_updated {
-                                Text(L("读于") + " · " + Fmt.reset(u))
-                                    .font(.num(Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-                            }
-                        }
-                        Spacer(minLength: 6)
-                        Text(a.live ? L("当前登录") : L("未登录"))
-                            .font(.system(size: Theme.fontSize(11)))
-                            .foregroundStyle(a.live ? Theme.okGreen : Theme.warnOrange)
-                        remain(a.q5, label: "5h")
-                        remain(a.q7, label: L("周"))
-                    }
-                    .padding(.vertical, 4)
-                }
+    // MARK: 会话同步（并在 Claude 卡底部）
+
+    private var syncFooter: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(L("会话同步"), systemImage: "arrow.left.arrow.right")
+                    .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
+                Spacer(minLength: 4)
+                syncStatusChip
+            }
+            switch sync.phase {
+            case .idle: idleBody
+            case .running(let step): runningBody(step)
+            case .done(let copied, let backup): doneBody(copied, backup)
+            case .failed(let msg): failedBody(msg)
             }
         }
     }
 
-    private func remain(_ used: Double?, label: String) -> some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            Text(used.map { "\(max(0, 100 - Int($0.rounded())))%" } ?? "—")
-                .font(.num(Theme.fontSize(13), .semibold))
-            Text(label + " " + L("剩余")).font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
-        }
-        .frame(width: 54, alignment: .trailing)
-    }
-
-    private var syncSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(L("会话同步")).font(.system(size: Theme.fontSize(14), weight: .semibold))
-                .padding(.horizontal, 4)
-            Card(tint: Theme.accent) {
-                VStack(alignment: .leading, spacing: 10) {
-                    switch sync.phase {
-                    case .idle: idleBody
-                    case .running(let step): runningBody(step)
-                    case .done(let copied, let backup): doneBody(copied, backup)
-                    case .failed(let msg): failedBody(msg)
-                    }
-                }
+    @ViewBuilder
+    private var syncStatusChip: some View {
+        switch sync.phase {
+        case .running: AccountChip(text: L("同步中"), color: Theme.warnOrange)
+        case .done: AccountChip(text: L("已完成"), color: Theme.okGreen)
+        case .failed: AccountChip(text: L("失败"), color: Theme.warnOrange)
+        case .idle:
+            if !sync.scriptAvailable {
+                AccountChip(text: L("不可用"), color: Theme.warnOrange)
+            } else if let pending = sync.pending, pending > 0 {
+                AccountChip(text: L("待补齐 %@", "\(pending)"), color: Theme.warnOrange)
+            } else if sync.pending != nil {
+                AccountChip(text: L("两边一致"), color: Theme.okGreen)
             }
         }
     }
@@ -222,15 +219,51 @@ struct AccountsPageView: View {
         } else {
             HStack(spacing: 8) {
                 ForEach(Array(sync.counts.enumerated()), id: \.offset) { i, n in
-                    stat("\(n)", L("账号 %@ 的会话", "\(i + 1)"), Theme.tPrimary)
+                    if i > 0 { Text("·").foregroundStyle(Theme.tTertiary) }
+                    AccountBadge(number: i + 1, tint: Theme.claude, size: 15)
+                    Text(L("%@ 个会话", "\(n)")).font(.num(Theme.fontSize(11.5), .semibold))
                 }
-                stat(sync.pending.map(String.init) ?? "—", L("待补齐"),
-                     (sync.pending ?? 0) > 0 ? Theme.warnOrange : Theme.okGreen)
             }
-            primaryButton(L("同步会话，然后去切换账号")) { confirmAndStart() }
-            Text(L("会先退出 Claude 桌面 App（正在跑的会话会中断），整夹备份后只复制缺的会话、不覆盖，完成后自动重新打开，再去登录另一个账号。"))
-                .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+            .font(.system(size: Theme.fontSize(11.5)))
+            if confirming {
+                confirmBox
+            } else {
+                let pending = sync.pending ?? 0
+                syncButton(pending > 0 ? L("同步 %@ 个会话，然后去切换账号", "\(pending)")
+                                       : L("同步会话，然后去切换账号"), solid: pending > 0) {
+                    withAnimation(Motion.expand) { confirming = true }
+                }
+                Button { withAnimation(Motion.expand) { showWhy.toggle() } } label: {
+                    Label(showWhy ? L("收起说明") : L("同步时会发生什么"), systemImage: "info.circle")
+                        .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+                }
+                .buttonStyle(.plain)
+                if showWhy {
+                    Text(L("会先退出 Claude 桌面 App（正在跑的会话会中断），整夹备份后只复制缺的会话、不覆盖，完成后自动重新打开，再去登录另一个账号。"))
+                        .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
+    }
+
+    private var confirmBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("现在退出 Claude 并同步会话？")).font(.system(size: Theme.fontSize(12), weight: .semibold))
+            Text(L("正在运行的 Claude 会话会中断。同步完成后会自动重新打开 Claude。"))
+                .font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                smallButton(L("同步"), solid: true) {
+                    withAnimation(Motion.expand) { confirming = false }
+                    sync.start()
+                }
+                smallButton(L("取消"), solid: false) { withAnimation(Motion.expand) { confirming = false } }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.controlFill))
     }
 
     private func runningBody(_ step: Int) -> some View {
@@ -246,9 +279,9 @@ struct AccountsPageView: View {
             stepRow(copied == 0 ? L("两个账号的会话已一致") : L("已补齐 %@ 个会话", "\(copied)"), state: 2)
             Text(L("Claude 已重新打开，现在可以切换账号登录。"))
                 .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tSecondary)
-            HStack {
-                settingsLikeButton(L("打开备份文件夹")) { sync.openBackupFolder(backup) }
-                settingsLikeButton(L("完成")) { sync.reset() }
+            HStack(spacing: 8) {
+                smallButton(L("打开备份文件夹"), solid: false) { sync.openBackupFolder(backup) }
+                smallButton(L("完成"), solid: false) { sync.reset() }
             }
         }
     }
@@ -257,18 +290,8 @@ struct AccountsPageView: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(msg, systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.warnOrange)
-            primaryButton(L("重试")) { sync.reset() }
+            smallButton(L("重试"), solid: false) { sync.reset() }
         }
-    }
-
-    private func stat(_ value: String, _ caption: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.num(Theme.fontSize(22), .semibold)).foregroundStyle(color)
-            Text(caption).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.controlFill))
     }
 
     /// state: 0 等待 · 1 进行中 · 2 完成
@@ -284,32 +307,25 @@ struct AccountsPageView: View {
         }
     }
 
-    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
+    /// 整行按钮：平时是淡色，有待补齐时变实心。
+    private func syncButton(_ title: String, solid: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.system(size: Theme.fontSize(12.5), weight: .semibold))
-                .foregroundStyle(Theme.onAccent)
+                .foregroundStyle(solid ? Theme.onAccent : Theme.accent)
                 .frame(maxWidth: .infinity).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.accent))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(solid ? Theme.accent : Theme.accent.opacity(0.14)))
         }
         .buttonStyle(.plain)
     }
 
-    private func settingsLikeButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private func smallButton(_ title: String, solid: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.system(size: Theme.fontSize(11), weight: .medium))
-                .foregroundStyle(Theme.tPrimary)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Capsule().fill(Theme.controlFill))
+                .foregroundStyle(solid ? Theme.onAccent : Theme.tPrimary)
+                .padding(.horizontal, 12).padding(.vertical, 5)
+                .background(Capsule().fill(solid ? Theme.accent : Theme.controlFill))
         }
         .buttonStyle(.plain)
-    }
-
-    private func confirmAndStart() {
-        let alert = NSAlert()
-        alert.messageText = L("现在退出 Claude 并同步会话？")
-        alert.informativeText = L("正在运行的 Claude 会话会中断。同步完成后会自动重新打开 Claude。")
-        alert.addButton(withTitle: L("同步"))
-        alert.addButton(withTitle: L("取消"))
-        if alert.runModal() == .alertFirstButtonReturn { sync.start() }
     }
 }

@@ -226,6 +226,9 @@ struct ClaudeAccountStat: Codable, Equatable, Identifiable {
     var q5_stale: Bool?
     var q7_stale: Bool?
     var qf_stale: Bool?
+    /// 设置里手填的账号名（邮箱）和套餐，日志里没有这两项。
+    var email: String?
+    var plan: String?
     var id: String { org }
 }
 
@@ -306,14 +309,21 @@ struct CodexStat: Codable {
     var p5_stale: Bool?
     var pw_stale: Bool?
     var plan: String?
+    /// 本机登录令牌里的邮箱和订阅到期时间，只给「账号」页显示。
+    var account: CodexAccountInfo?
     var reset_cards: CodexResetCards?
 
     enum CodingKeys: String, CodingKey {
         case ranges
         case reserveRanges = "reserve_ranges"
         case reserveQuota = "reserve_quota"
-        case p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, reset_cards
+        case p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, account, reset_cards
     }
+}
+
+struct CodexAccountInfo: Codable, Equatable {
+    var email: String?
+    var subscription_until: Int?
 }
 
 struct CodexResetCards: Codable {
