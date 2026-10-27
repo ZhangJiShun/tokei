@@ -5,6 +5,7 @@ import TokeiUpdateSecurity
 struct PanelView: View {
     @ObservedObject var store: Store
     @ObservedObject var layout: PanelLayoutContext = PanelLayoutContext()
+    @ObservedObject private var cycleDetail = QuotaDetailRepository.shared
     var scrollable = true
     @State private var sel: RangeKey = .today
     @State private var claudeModelsOpen = false
@@ -64,6 +65,7 @@ struct PanelView: View {
     static var initialMode: PanelMode = .cards
     /// 离屏截图（--expand-models）时把按模型列表全部展开，方便检查明细行。
     static var expandModelsForShot = false
+    static var showCodexResetForShot = false
     @State private var mode: PanelMode = PanelView.initialMode
     @State private var trailProjects: [TrailProject]?
     enum PanelMode: String { case cards, quotaHistory, dashboard, projects, settings }
@@ -123,6 +125,7 @@ struct PanelView: View {
     @AppStorage("showKimiCode") private var showKimiCode = true
     @AppStorage("showMuseCode") private var showMuseCode = true
     @AppStorage("showCmdCode") private var showCmdCode = true
+    @AppStorage("showCopilot") private var showCopilot = true
     @AppStorage("showDevin") private var showDevin = true
     @AppStorage("showMiniMax") private var showMiniMax = true
     /// 默认关闭：Grok 额度只读本地日志；开启后才用登录凭据请求实时账单接口。
@@ -133,6 +136,7 @@ struct PanelView: View {
     @AppStorage("qwenWorkQuotaEnabled") private var qwenWorkQuotaEnabled = false
     /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
     @AppStorage("claudeCLIQuotaEnabled") private var claudeCLIQuotaEnabled = false
+    @AppStorage(CodexResetMonitor.enabledKey) private var codexResetAnnouncementsEnabled = true
     @AppStorage(ActivityReporter.enabledKey) private var activityStatisticsEnabled = true
     /// 菜单栏额度来源（与显示卡片独立），每项是一个具体窗口。
     /// 只有历史上就默认开的 Claude 5h 与 Codex 周保持默认开，其余窗口默认关，避免抢占状态栏。
@@ -151,7 +155,9 @@ struct PanelView: View {
 
     private var toolVisibility: UsageToolVisibility {
         UsageToolVisibility(
-            claude: showClaude, codex: showCodex, gemini: showGemini, grok: showGrok,
+            claude: showClaude, codex: showCodex, gemini: showGemini,
+            cursor: showCursor, zed: showZed, sub2api: showSub2API, zai: showZai,
+            grok: showGrok,
             grokBot: showGrokBot,
             qoder: showQoder, qoderwork: showQoderWork, qodercli: showQoderCli,
             qodercliCN: showQoderCliCN,
@@ -161,7 +167,7 @@ struct PanelView: View {
             codebuddy: showCodeBuddy,
             deepseekHarness: showDeepSeekHarness,
             opencode: showOpenCode, qwencode: showQwenCode, kimicode: showKimiCode,
-            musecode: showMuseCode, cmdcode: showCmdCode,
+            musecode: showMuseCode, cmdcode: showCmdCode, copilot: showCopilot,
             devin: showDevin, minimax: showMiniMax
         )
     }
@@ -495,6 +501,7 @@ struct PanelView: View {
         let zaiUsage = u.zai.usage?.ranges.get(sel) ?? TokenUsageRange()
         let qcr = u.qwencode.ranges.get(sel), kcr = u.kimicode.ranges.get(sel)
         let mcr = u.musecode.ranges.get(sel), ccr = u.cmdcode.ranges.get(sel)
+        let cpr = u.copilot.ranges.get(sel)
         let dvr = u.devin.ranges.get(sel), mmr = u.minimax.ranges.get(sel)
         return [
             ToolCardItem(id: "claude", name: "Claude", visible: showClaude,
@@ -504,7 +511,8 @@ struct PanelView: View {
                          content: AnyView(claudeBlock(u.claude, cr))),
             ToolCardItem(id: "codex", name: "Codex", visible: showCodex,
                          active: xr.sessions > 0 || u.codex.p5 != nil || u.codex.pw != nil ||
-                             (u.codex.reset_cards?.count ?? 0) > 0,
+                             (u.codex.reset_cards?.count ?? 0) > 0 ||
+                             codexResetAnnouncementsEnabled || Self.showCodexResetForShot,
                          tint: Theme.codex, content: AnyView(codexBlock(u.codex, xr))),
             ToolCardItem(id: "gemini", name: "Gemini", visible: showGemini,
                          active: geminiRange.hasUsage,
@@ -517,6 +525,7 @@ struct PanelView: View {
                          content: AnyView(providerQuotaBlock(
                             "Cursor", quota: u.cursor, usage: cursorUsage,
                             modelsOpen: $cursorModelsOpen, tint: Theme.cursor,
+                            toolID: "cursor",
                             setupHint: L("请确认 Cursor.app 已登录；Tokei 会复用其本地登录态读取额度。")))),
             ToolCardItem(id: "zed", name: "Zed", visible: showZed, active: showZed,
                          tint: Theme.zed, presentation: .compactStatus,
@@ -535,6 +544,7 @@ struct PanelView: View {
                          content: AnyView(providerQuotaBlock(
                             "z.ai / GLM", quota: u.zai, usage: zaiUsage,
                             modelsOpen: $zaiModelsOpen, tint: Theme.zai,
+                            toolID: "zai",
                             setupHint: L("请在设置的「Provider 额度」中选择区域并保存 API Key。")))),
             ToolCardItem(id: "grok", name: "Grok", visible: showGrok,
                          active: kr.sessions > 0 || kr.usage_calls > 0 || u.grok.pct != nil,
@@ -633,6 +643,10 @@ struct PanelView: View {
                          tint: Theme.musecode, content: AnyView(tokenUsageBlock(title: "Muse Code", mcr, tint: Theme.musecode, modelsOpen: $museCodeModelsOpen, reasonIncludedInOutput: true, toolID: "musecode"))),
             ToolCardItem(id: "cmdcode", name: "Command Code", visible: showCmdCode, active: ccr.sessions > 0,
                          tint: Theme.cmdcode, content: AnyView(tokenUsageBlock(title: "Command Code", ccr, tint: Theme.cmdcode, modelsOpen: $cmdCodeModelsOpen, toolID: "cmdcode"))),
+            ToolCardItem(id: "copilot", name: "GitHub Copilot", visible: showCopilot,
+                         active: cpr.sessions > 0 || cpr.credits > 0,
+                         tint: Theme.copilot,
+                         content: AnyView(copilotOutputBlock(cpr))),
         ]
     }
 
@@ -810,6 +824,7 @@ struct PanelView: View {
                 if let q7 = c.q7 {
                     quotaRow(title: L("周 · 全部 剩余"), pct: 100 - q7, reset: c.q7_reset,
                              tint: Theme.claude, stale: c.q7_stale == true)
+                    cycleSpendRow("claude", reset: c.q7_reset)
                 }
                 if let qf = c.qf {
                     quotaRow(title: L("周 · Fable 剩余"), pct: 100 - qf, reset: c.qf_reset,
@@ -870,6 +885,7 @@ struct PanelView: View {
             if let pw = x.pw {
                 quotaRow(title: L("周 剩余"), pct: 100 - pw, reset: x.rw,
                          tint: Theme.codex, stale: x.pw_stale == true)
+                cycleSpendRow("codex", reset: x.rw)
             }
             // Reserve 常驻:额度行跟 5h/周排在一起;按模型紧跟额度行,不跟重置卡/plan隔开。
             if let q = x.reserveQuota, let pct = q.usedPercent {
@@ -908,6 +924,10 @@ struct PanelView: View {
                     updated: nil,
                     tint: Theme.codex
                 )
+            }
+            if codexResetAnnouncementsEnabled || Self.showCodexResetForShot {
+                thinDivider
+                CodexResetAnnouncementView(monitor: .shared, live: scrollable && store.popoverVisible)
             }
         }
     }
@@ -1085,7 +1105,8 @@ struct PanelView: View {
                         let hit = denom > 0 ? Double(m.cached) / Double(denom) * 100 : 0
                         return ModelRow(name: m.name, pin: m.pin, pout: m.pout, pcr: m.pcr ?? 0,
                                         cost: m.cost, total: total, hit: hit,
-                                        tokIn: m.in, tokOut: m.out, tokCR: m.cached, tokCW: m.thoughts)
+                                        tokIn: m.in, tokOut: m.out, tokCR: m.cached, tokCW: m.thoughts,
+                                        perf: r.perf?.model(named: m.name))
                     }
                     modelDisclosure(geminiRows, open: $geminiModelsOpen, tint: Theme.gemini,
                                     periodLabel: usageLabel)
@@ -1156,14 +1177,16 @@ struct PanelView: View {
         usage: TokenUsageRange? = nil,
         modelsOpen: Binding<Bool>? = nil,
         tint: Color,
+        toolID: String? = nil,
+        range: RangeKey? = nil,
         setupHint: String
     ) -> some View {
-        let range = usage ?? TokenUsageRange()
-        let hasUsage = range.totalTokens > 0 || range.requests > 0
+        let rangeData = usage ?? TokenUsageRange()
+        let hasUsage = rangeData.totalTokens > 0 || rangeData.requests > 0
         VStack(alignment: .leading, spacing: 11) {
-            cardHeadPlain(title, tint: tint)
+            cardHeadPlain(title, tint: tint, toolID: hasUsage ? toolID : nil, range: range)
             if hasUsage {
-                providerTokenUsageContent(range, modelsOpen: modelsOpen, tint: tint)
+                providerTokenUsageContent(rangeData, modelsOpen: modelsOpen, tint: tint)
             }
             if quota.available {
                 if hasUsage { thinDivider }
@@ -1337,8 +1360,10 @@ struct PanelView: View {
         let hasActivity = r.sessions > 0 || r.calls > 0 || r.turns > 0
         let hasUsage = usage.totalTokens > 0 || usage.requests > 0
         VStack(alignment: .leading, spacing: 11) {
-            cardHead("Grok Bot", tint: Theme.grokBot, sessions: r.sessions,
-                     toolID: hasActivity && displayedRange == sel ? "grok-bot" : nil)
+            cardHead("Grok Bot", tint: Theme.grokBot,
+                     sessions: r.sessions > 0 ? r.sessions : usage.sessions,
+                     toolID: (hasActivity || hasUsage) ? "grok-bot" : nil,
+                     range: displayedRange)
             if hasUsage {
                 if displayedRange != sel {
                     Text(L("%@暂无活动，显示%@最近记录", sel.label, displayedRange.label))
@@ -1478,6 +1503,7 @@ struct PanelView: View {
                 // 总剩余：同一周额度池。分产品 usagePercent 是该产品在池内的占用占比，不是独立额度剩余。
                 quotaRow(title: title, pct: 100 - pct, reset: g.reset,
                          tint: Theme.grok, stale: g.stale == true)
+                cycleSpendRow("grok", reset: g.reset)
                 // 周期结束后，分产品占比说的是上一个周期，不再列出
                 ForEach(periodEnded ? [] : g.products.filter { $0.pct != nil }) { product in
                     if let used = product.pct {
@@ -2012,6 +2038,26 @@ struct PanelView: View {
 
     // MARK: - Token usage cards
     @ViewBuilder
+    func copilotOutputBlock(_ r: TokenUsageRange) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            cardHead("GitHub Copilot", tint: Theme.copilot, sessions: r.sessions, toolID: "copilot")
+            if r.sessions > 0 || r.out + r.reason > 0 || r.credits > 0 {
+                CostHeadline(value: Fmt.human(r.out + r.reason), caption: "\(sel.label) · \(L("仅输出"))", tint: Theme.copilot)
+                let premium: [Metric] = r.credits > 0
+                    ? [.init("circle.hexagongrid.fill", "Premium Requests", Fmt.credits(r.credits))] : []
+                metricGrid([], hit: 0, extra: premium + [
+                    .init("arrow.up", L("输出"), Fmt.human(r.out)),
+                    .init("brain", L("推理"), Fmt.human(r.reason))
+                ], tint: Theme.copilot)
+                ForEach(r.models) { model in
+                    Text("\(L10n.data(model.name)) · \(L("仅输出")): \(Fmt.human(model.out + model.reason)) (\(L("输出")) \(Fmt.human(model.out)) · \(L("推理")) \(Fmt.human(model.reason)))")
+                        .font(.system(size: Theme.fontSize(10)))
+                        .foregroundStyle(Theme.tSecondary)
+                }
+            } else { emptyHint }
+        }
+    }
+
     func tokenUsageBlock(title: String, _ r: TokenUsageRange, tint: Color,
                          modelsOpen: Binding<Bool>, inclusiveIO: Bool = false,
                          showsCost: Bool = true, showsCredits: Bool = false,
@@ -2302,9 +2348,9 @@ struct PanelView: View {
         return denom > 0 ? Double(m.cr) / Double(denom) * 100 : 0
     }
 
-    func cardHead(_ title: String, tint: Color, sessions: Int = 0, toolID: String? = nil) -> some View {
+    func cardHead(_ title: String, tint: Color, sessions: Int = 0, toolID: String? = nil, range: RangeKey? = nil) -> some View {
         CardHeadRow(title: title, tint: tint, sessions: sessions,
-                    copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint)) })
+                    copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint, range: range)) })
     }
 
     /// 工具名前的圆点：工具色只出现在这里、进度条和命中环上。
@@ -2315,17 +2361,17 @@ struct PanelView: View {
     }
 
     // 无命中环的卡头(Grok 无缓存命中数据)。
-    func cardHeadPlain(_ title: String, tint: Color, toolID: String? = nil) -> some View {
+    func cardHeadPlain(_ title: String, tint: Color, toolID: String? = nil, range: RangeKey? = nil) -> some View {
         CardHeadRow(title: title, tint: tint, sessions: 0,
-                    copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint)) })
+                    copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint, range: range)) })
     }
 
     @ViewBuilder
-    private func cardCopyButton(toolID: String, tint: Color) -> some View {
+    private func cardCopyButton(toolID: String, tint: Color, range: RangeKey? = nil) -> some View {
         let done = copiedToolID == toolID
         ToolbarIconButton(icon: done ? "checkmark" : "photo.on.rectangle", active: false,
                           size: 22, iconSize: 10.5, color: done ? tint : nil) {
-            copySingleToolImage(id: toolID)
+            copySingleToolImage(id: toolID, range: range)
         }
         .iconTip(done ? L("已复制图片") : L("复制此工具用量图"))
     }
@@ -2766,6 +2812,7 @@ struct PanelView: View {
                     if let q7 = a.q7 {
                         quotaRow(title: L("周 · 全部 剩余"), pct: 100 - q7, reset: a.q7_reset,
                                  tint: Theme.claude, stale: a.q7_stale == true)
+                        cycleSpendRow("claude", account: a.org, reset: a.q7_reset)
                     }
                     if let qf = a.qf {
                         quotaRow(title: L("周 · Fable 剩余"), pct: 100 - qf, reset: a.qf_reset,
@@ -2773,6 +2820,40 @@ struct PanelView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// 额度行下面的「从上次重置到现在花了多少」。数据来自额度曲线页同一份周期统计，
+    /// 已合并所有设备；周期已经翻篇（还没刷到新周期）时不显示，免得算上旧周期的钱。
+    /// 多账号时按账号（组织 ID）找各自的周期。
+    @ViewBuilder
+    func cycleSpendRow(_ tool: String, account: String? = nil, reset: Int?) -> some View {
+        if let cycle = cycleDetail.payload?.currentCycle(for: tool, account: account, endingAt: reset),
+           let cost = cycle.costLabel {
+            HStack(spacing: 5) {
+                Text(L("本周期已花"))
+                    .font(.system(size: Theme.fontSize(11)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                Text(L("自 %@", Fmt.day(cycle.start)))
+                    .font(.num(Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                // 金额和 token 数不许折行，窄的时候让「自 xx-xx」去截断
+                Text("≈ \(cost)")
+                    .font(.num(Theme.fontSize(12), .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .fixedSize()
+                if cycle.tokensKnown {
+                    Text("· \(cycle.approx ? "≈" : "")\(Fmt.human(cycle.tokens))")
+                        .font(.num(Theme.fontSize(9.5)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .fixedSize()
+                }
+            }
+            .help(Fmt.reset(cycle.start) + " → " + L("上次额度重置到现在，所有设备合计，按 API 价折算"))
         }
     }
 
@@ -2854,13 +2935,14 @@ struct PanelView: View {
     }
 
     /// Generate a single-tool share card (native-style) for one agent/card.
-    private func copySingleToolImage(id: String) {
+    private func copySingleToolImage(id: String, range: RangeKey? = nil) {
+        let targetRange = range ?? sel
         guard let usage = store.usage,
               let line = UsageSummaryBuilder.line(
-                forToolID: id, usage: usage, range: sel, visibility: toolVisibility
+                forToolID: id, usage: usage, range: targetRange, visibility: toolVisibility
               ) else { return }
         let ok = UsageShareImage.copyToPasteboard(
-            line: line, range: sel, updated: store.lastUpdated
+            line: line, range: targetRange, updated: store.lastUpdated
         )
         guard ok else { return }
         copyFeedback = false
@@ -2951,7 +3033,7 @@ struct PanelView: View {
     }
 
     @ObservedObject private var updater = Updater.shared
-    @ObservedObject private var loginItem = LoginItemManager.shared
+    @ObservedObject private var loginItem = Shot.isOffline ? Shot.offlineLoginItem : LoginItemManager.shared
     @State private var priceUpdating = false
     @State private var priceResult = ""
     @State private var debugRunning = false
@@ -3390,6 +3472,7 @@ struct PanelView: View {
                 settingsRow("Kimi Code", tint: Theme.kimicode, isOn: $showKimiCode)
                 settingsRow("Muse Code", tint: Theme.musecode, isOn: $showMuseCode)
                 settingsRow("Command Code", tint: Theme.cmdcode, isOn: $showCmdCode)
+                settingsRow("GitHub Copilot", tint: Theme.copilot, isOn: $showCopilot)
                 settingsRow("Devin", tint: Theme.devin, isOn: $showDevin)
                 settingsRow("MiniMax Code", tint: Theme.minimax, isOn: $showMiniMax)
             }
@@ -3746,6 +3829,14 @@ struct PanelView: View {
 
             thinDivider
 
+            settingsToggleRow(L("Codex 额外重置动态"), isOn: $codexResetAnnouncementsEnabled)
+            Text(L("默认开启，可随时关闭。每 10 分钟从 AIHOT 获取公开重置公告，不发送登录凭据或用量。预计时间仅供参考，不预测未公布的下一次重置；个人额度以 Codex 为准。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            thinDivider
+
             settingsToggleRow(L("Grok 实时额度查询"), isOn: $grokLiveQuotaEnabled)
             Text(L("默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。"))
                 .font(.system(size: Theme.fontSize(9.5)))
@@ -3788,6 +3879,9 @@ struct PanelView: View {
         }
         .onChange(of: activityStatisticsEnabled) { _ in
             ActivityReporter.shared.preferencesChanged()
+        }
+        .onChange(of: codexResetAnnouncementsEnabled) { enabled in
+            CodexResetMonitor.shared.refresh(enabled: enabled && showCodex)
         }
         .onChange(of: claudeCLIQuotaEnabled) { _ in
             store.refresh()
@@ -4738,7 +4832,7 @@ struct PanelView: View {
                          "zcode", "mimocode", "openclaw", "pi", "workbuddy", "workbuddy_ai",
                          "codebuddy",
                          "deepseek_harness",
-                         "opencode", "qwencode", "qwenwork", "kimicode", "musecode", "cmdcode", "prime_agent",
+                         "opencode", "qwencode", "qwenwork", "kimicode", "musecode", "cmdcode", "copilot", "prime_agent",
                          "devin", "minimax"]
                 .filter { json[$0] != nil }
                 .joined(separator: ",")

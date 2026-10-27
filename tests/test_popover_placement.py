@@ -112,6 +112,7 @@ class PopoverPlacementTests(unittest.TestCase):
         # 设置里能关；标题栏有固定图钉
         self.assertIn('@AppStorage("panelAutoCollapse")', panel)
         self.assertIn("store.panelPinned.toggle()", panel)
+
     def test_open_panel_follows_the_status_item_when_its_width_changes(self):
         """面板开着时在设置里切到「仅图标」，菜单栏按钮变窄、图标挪了位置，面板却还停在原处。
 

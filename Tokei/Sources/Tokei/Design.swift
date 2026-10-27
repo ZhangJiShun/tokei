@@ -27,8 +27,13 @@ struct Tip: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) { v.toolTip = text }
 }
 
+/// `ImageRenderer` 离屏截图时 NSView 工具提示 overlay 会渲染成破损图标，需跳过。
+enum OffscreenRender {
+    static var suppressTips = false
+}
+
 extension View {
-    func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen { Tip(text: text) } } }
+    func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen && !OffscreenRender.suppressTips { Tip(text: text) } } }
     /// 有内容才挂提示（nil 时什么都不加）。
     @ViewBuilder func optionalTip(_ text: String?) -> some View {
         if let text { tip(text) } else { self }
@@ -143,6 +148,7 @@ enum Theme {
     static let kimicode = ink(0.20, 0.78, 0.66) // 月石青
     static let musecode = ink(0.10, 0.42, 0.92) // Meta 蓝
     static let cmdcode = ink(0.22, 0.68, 0.32) // 终端绿
+    static let copilot = ink(0.54, 0.34, 0.90) // GitHub Copilot 紫（#8957E5 系）
     static let devin = ink(0.42, 0.47, 0.98)    // 深蓝紫
     static let minimax = ink(0.91, 0.25, 0.40)  // MiniMax 玫红
 

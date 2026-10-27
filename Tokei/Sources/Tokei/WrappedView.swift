@@ -178,6 +178,7 @@ struct WrappedView: View {
                     .gridCellColumns(2)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     func chip(_ label: String, _ value: String, _ tint: Color, icon: String? = nil) -> some View {

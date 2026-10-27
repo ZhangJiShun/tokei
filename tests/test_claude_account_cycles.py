@@ -90,13 +90,13 @@ class ClaudeAccountHelpersTests(unittest.TestCase):
         loose = f"{sep}p{sep}{THIRD}.jsonl"
         resolve = USAGE._claude_path_resolver({main: [ORG_A], sub: [], loose: []})
         segments = [(100, 200, ORG_B)]
-        events = [(10, "d", 1000, main),      # 周期外
-                  (50, "d", 100, main),       # 时间线之前：用自带标记
-                  (60, "d", 20, sub),         # 时间线之前：子任务继承
-                  (120, "d", 40, main),       # 时间线说 B，标记说 A：以时间线为准，记一笔冲突
-                  (150, "d", 7, loose),       # 没标记，时间线说 B
-                  (300, "d", 5, loose)]       # 时间线之后又没标记：未知
-        by_org, unknown, layers = USAGE._quota_window_attribution(events, resolve, segments, 20, 400)
+        events = [(10, "d", 1000, None, main),      # 周期外
+                  (50, "d", 100, None, main),       # 时间线之前：用自带标记
+                  (60, "d", 20, None, sub),         # 时间线之前：子任务继承
+                  (120, "d", 40, None, main),       # 时间线说 B，标记说 A：以时间线为准，记一笔冲突
+                  (150, "d", 7, None, loose),       # 没标记，时间线说 B
+                  (300, "d", 5, None, loose)]       # 时间线之后又没标记：未知
+        by_org, unknown, layers, _cost = USAGE._quota_window_attribution(events, resolve, segments, 20, 400)
         self.assertEqual(by_org, {ORG_A: 120, ORG_B: 47})
         self.assertEqual(unknown, 5)
         self.assertEqual(layers, {"tag": 100, "inherit": 20, "timeline": 47, "conflict": 40})
@@ -167,9 +167,9 @@ class AccountCyclesDetailTests(unittest.TestCase):
         }
         start = reset - 7 * DAY
         segments = [(start, start + 1000, ORG_A), (start + 1000, None, ORG_B)]
-        events = [(start - 5, "d", 1, "/x/old.jsonl"),        # 日志从周期开头之前就有，所以算覆盖到了
-                  (start + 500, "d", 700, "/x/a.jsonl"), (start + 2000, "d", 30, "/x/b.jsonl"),
-                  (start + 3000, "d", 9, "/x/none.jsonl")]
+        events = [(start - 5, "d", 1, None, "/x/old.jsonl"),        # 日志从周期开头之前就有，所以算覆盖到了
+                  (start + 500, "d", 700, None, "/x/a.jsonl"), (start + 2000, "d", 30, None, "/x/b.jsonl"),
+                  (start + 3000, "d", 9, None, "/x/none.jsonl")]
         result = self._detail(payload, anchors, segments, events,
                               file_orgs={"/x/a.jsonl": [ORG_B]})
         by_account = {c.get("account"): c for c in result["cycles"] if c["tool"] == "claude"}
@@ -184,6 +184,24 @@ class AccountCyclesDetailTests(unittest.TestCase):
         self.assertFalse(by_account[ORG_A]["approx"])
         self.assertEqual([c["tool"] for c in result["cycles"] if c["tool"] == "codex"], ["codex"])
 
+    def test_account_cycle_cost_follows_the_same_attribution_as_tokens(self):
+        now = int(USAGE.datetime.now().timestamp())
+        reset = now + 3 * DAY
+        payload = {"claude": {"accounts": [_account(ORG_A, 1, 77, reset, now - 600),
+                                           _account(ORG_B, 2, 4, reset, now - 30, live=True)]}}
+        anchors = {"claude@" + ORG_A: [{"reset": reset, "max_used": 77}],
+                   "claude@" + ORG_B: [{"reset": reset, "max_used": 4}]}
+        start = reset - 7 * DAY
+        segments = [(start, start + 1000, ORG_A), (start + 1000, None, ORG_B)]
+        events = [(start + 500, "d", 700, 2.5, "/x/a.jsonl"),
+                  (start + 2000, "d", 30, 0.25, "/x/b.jsonl"),
+                  (start + 3000, "d", 9, None, "/x/b.jsonl")]   # 这条没有成本：B 的成本就不给半截的数
+        result = self._detail(payload, anchors, segments, events, charted=("claude",))
+        by_account = {c.get("account"): c for c in result["cycles"] if c["tool"] == "claude"}
+        self.assertEqual(by_account[ORG_A]["cost"], 2.5)
+        self.assertIsNone(by_account[ORG_B]["cost"])
+        self.assertEqual(by_account[ORG_A]["window"], "week")
+
     def test_cycle_before_the_logs_begin_does_not_claim_tokens(self):
         now = int(USAGE.datetime.now().timestamp())
         reset = now + 3 * DAY
@@ -194,7 +212,7 @@ class AccountCyclesDetailTests(unittest.TestCase):
         segments = [(now - 600, None, ORG_B)]
         # 日志只从 100 秒前开始，周期却是 4 天前开始的；保留期只有 1 天，说明更早的被清掉了：说不清，不认领。
         with mock.patch.object(USAGE, "_claude_log_retention_days", return_value=1):
-            result = self._detail(payload, anchors, segments, [(now - 100, "d", 999, "/x/a.jsonl")], charted=("claude",))
+            result = self._detail(payload, anchors, segments, [(now - 100, "d", 999, None, "/x/a.jsonl")], charted=("claude",))
         for cycle in result["cycles"]:
             self.assertFalse(cycle["tokens_known"])
             self.assertEqual(cycle["tokens"], 0)
@@ -209,7 +227,7 @@ class AccountCyclesDetailTests(unittest.TestCase):
         # 周期 4 天前开始，第一条事件 100 秒前才有（周期开头那几天没用）；保留 30 天内日志是全的，所以算已知。
         with mock.patch.object(USAGE, "_claude_log_retention_days", return_value=30):
             result = self._detail(payload, anchors, [(now - 600, None, ORG_B)],
-                                  [(now - 100, "d", 999, "/x/a.jsonl")], charted=("claude",))
+                                  [(now - 100, "d", 999, None, "/x/a.jsonl")], charted=("claude",))
         self.assertTrue(all(c["tokens_known"] for c in result["cycles"]))
 
     def test_retention_days_reads_settings_and_falls_back_to_30(self):
