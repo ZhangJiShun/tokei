@@ -68,7 +68,7 @@ struct PanelView: View {
     static var showCodexResetForShot = false
     @State private var mode: PanelMode = PanelView.initialMode
     @State private var trailProjects: [TrailProject]?
-    enum PanelMode: String { case cards, quotaHistory, dashboard, projects, settings }
+    enum PanelMode: String { case cards, quotaHistory, dashboard, accounts, projects, settings }
     private enum ToolCardPresentation: Equatable {
         case standard
         case compactStatus
@@ -281,13 +281,14 @@ struct PanelView: View {
         .padding(.bottom, 6)
     }
 
-    /// 底部标签栏：总览 · 额度 · 数据 · 项目 · 设置，固定在面板底部。
+    /// 底部标签栏：总览 · 额度 · 数据 · 账号 · 项目 · 设置，固定在面板底部。
     private var tabBar: some View {
         PanelTabBar(
             tabs: [
                 .init(id: PanelMode.cards.rawValue, icon: "square.grid.2x2", label: L("总览")),
                 .init(id: PanelMode.quotaHistory.rawValue, icon: "chart.xyaxis.line", label: L("额度")),
                 .init(id: PanelMode.dashboard.rawValue, icon: "chart.bar", label: L("数据")),
+                .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
                 .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
             ],
@@ -328,6 +329,8 @@ struct PanelView: View {
                     HStack { Spacer(); deviceScopePicker }
                 }
                 DashboardView(store: store)
+            } else if mode == .accounts {
+                AccountsPageView(store: store)
             } else if mode == .projects {
                 ProjectTrailView(cached: $trailProjects)
             } else if mode == .settings {
