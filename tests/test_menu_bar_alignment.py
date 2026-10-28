@@ -5,12 +5,14 @@ SRC = Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei"
 
 
 class MenuBarAlignmentTests(unittest.TestCase):
-    def test_active_style_text_is_not_offset(self):
-        """「在用」样式（图标在左、数字在右）：系统已居中，不加偏移（抬 1pt 比环高，压 0.5pt 比环低）。"""
+    def test_active_style_text_sits_half_a_point_low(self):
+        """「在用」样式（图标在左、数字在右）：数字压 0.5pt 才和外圈环中心对齐（macOS 27 真机截图量得：
+        不偏移时数字比环中心高 1 像素）。不要抬到 +1pt（会比环高）。"""
         dyn = (SRC / "MenuBarDynamic.swift").read_text()
         start = dyn.index("let title = NSMutableAttributedString(string: text")
-        code = "\n".join(l for l in dyn[start:start + 700].splitlines() if not l.strip().startswith("//"))
-        self.assertNotIn(".baselineOffset", code)
+        code = "\n".join(l for l in dyn[start:start + 1000].splitlines() if not l.strip().startswith("//"))
+        self.assertIn(".baselineOffset: -0.5", code)
+        self.assertNotIn(".baselineOffset: 1", code)
 
     def test_idle_rings_text_is_centered_on_the_ring_attachment(self):
         """空闲样式的环是嵌在文字里的附件：数字偏移 0.6（离屏样本量出来最接近居中），不是 1。"""
@@ -34,6 +36,13 @@ class MenuBarAlignmentTests(unittest.TestCase):
         main = (SRC / "main.swift").read_text()
         self.assertIn("b.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])", main)
         self.assertIn("b.observe(\\.effectiveAppearance", main)
+
+    def test_status_title_colors_are_resolved_in_the_buttons_own_appearance(self):
+        """深色壁纸的菜单栏上数字不能是黑的：动态色要按按钮自己的外观解析成固定色再设给标题。"""
+        main = (SRC / "main.swift").read_text()
+        self.assertIn("static func resolvedTitle(", main)
+        self.assertIn("performAsCurrentDrawingAppearance", main[main.index("static func resolvedTitle("):][:600])
+        self.assertIn("Self.resolvedTitle(presentation.title, in: b.effectiveAppearance)", main)
 
 
 if __name__ == "__main__":

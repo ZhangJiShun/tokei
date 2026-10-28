@@ -182,8 +182,10 @@ enum MenuBarDynamic {
         else { text = "—" }
         let title = NSMutableAttributedString(string: text, attributes: [
             .font: valueFont,
-            // 不加基线偏移：图标在左、文字在右时系统已把文字按行高居中（真机量过：抬 1pt 会比环高 1pt，
-            // 压 0.5pt 又会比环低 1.5 个像素）。
+            // 压 0.5pt（2 倍屏正好 1 像素）：2026-10-28 在 macOS 27 的真机截图上量到，不加偏移时数字
+            // 比外圈环中心高 1 像素（环 32.5、数字 31.5）；之前量过抬 1pt 会比环高 1pt、压 0.5pt 比环低 1.5 像素
+            // （当时的系统版本）。再有偏差就拿截图按同样的量法重新核对，别凭感觉来回改。
+            .baselineOffset: -0.5,
             .foregroundColor: valueText != nil ? NSColor.labelColor : titleColor(remaining: remaining, stale: stale),
         ])
         return MenuBarPresentation(

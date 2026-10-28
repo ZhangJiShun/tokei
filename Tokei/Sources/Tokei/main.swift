@@ -579,6 +579,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyStatusPresentation(presentation, hover: StatusHoverContent(title: "Tokei", lines: lines, footnotes: footnotes), to: b)
     }
 
+    /// 把标题里的动态前景色（labelColor 等）按给定外观解析成固定颜色；附件（环的图片）原样保留。
+    static func resolvedTitle(_ title: NSAttributedString, in appearance: NSAppearance) -> NSAttributedString {
+        let resolved = NSMutableAttributedString(attributedString: title)
+        appearance.performAsCurrentDrawingAppearance {
+            resolved.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: resolved.length),
+                                        options: []) { value, range, _ in
+                guard let color = value as? NSColor, let fixed = NSColor(cgColor: color.cgColor) else { return }
+                resolved.addAttribute(.foregroundColor, value: fixed, range: range)
+            }
+        }
+        return resolved
+    }
+
     /// 把一份菜单栏呈现落到按钮上：图标、标题、同步失败警告、定宽、悬停卡片。
     /// 空闲样式和动态显示共用这一段。
     private func applyStatusPresentation(_ presentation: MenuBarPresentation, hover: StatusHoverContent,
@@ -600,8 +613,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             b.imagePosition = presentation.image == nil
                 ? .noImage
                 : (presentation.title.length == 0 ? .imageOnly : .imageLeading)
+            // 文字颜色（labelColor 这类动态色）按「按钮自己的外观」解析成固定颜色再交给按钮：
+            // 直接交动态色时，它按设置标题那一刻的外观解析（跟着系统外观，不跟菜单栏实际深浅），
+            // 浅色模式 + 深色壁纸的菜单栏上就会是黑字（环是绘制时才取色，所以环是对的、数字看不见）。
+            let title = Self.resolvedTitle(presentation.title, in: b.effectiveAppearance)
             if syncWarning {
-                let warned = NSMutableAttributedString(attributedString: presentation.title)
+                let warned = NSMutableAttributedString(attributedString: title)
                 warned.append(NSAttributedString(
                     string: (warned.length > 0 ? " " : "") + "⚠",
                     attributes: [
@@ -611,7 +628,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     ]))
                 b.attributedTitle = warned
             } else {
-                b.attributedTitle = presentation.title
+                b.attributedTitle = title
             }
             b.contentTintColor = nil
             fitStatusItemWidth(b, layout: presentation.layout + "|\(syncWarning)")
