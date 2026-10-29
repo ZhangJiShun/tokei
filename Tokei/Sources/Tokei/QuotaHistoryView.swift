@@ -347,7 +347,7 @@ struct QuotaHistoryView: View {
 
     private func cycleCard(_ cycle: QuotaCycle) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Text(cycle.isMonthly ? L("%@ 月额度", cycleName(cycle.tool))
                      : L("%@ 周额度", cycleName(cycle.tool)))
                     .font(.system(size: Theme.fontSize(12), weight: .semibold))
