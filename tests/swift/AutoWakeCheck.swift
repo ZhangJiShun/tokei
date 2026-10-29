@@ -181,6 +181,41 @@ struct AutoWakeCheck {
         check(identity?.email == "a@b.c" && identity?.orgId == "bdd716b7-0000-4000-8000-000000000001", "identity parses org id lowercased")
         check(AutoWakeEngine.accountIdentity("{\"loggedIn\": true, \"email\": \"a@b.c\", \"orgId\": \"nope\"}")?.orgId == nil, "bad org id dropped")
 
+        // MARK: 发消息返回流里的 rate_limit_event
+        let eventLine = "{\"type\": \"rate_limit_event\", \"rate_limit_info\": {\"status\": \"allowed\", \"resetsAt\": 1793274000, \"rateLimitType\": \"five_hour\", \"unifiedWindows\": {\"five_hour\": {\"utilization\": 0.64, \"resetsAt\": 1793274000, \"status\": \"allowed\"}, \"seven_day\": {\"utilization\": 0.16, \"resetsAt\": 1793595600, \"status\": \"allowed\"}}}}"
+        let stream = "{\"type\": \"system\"}\n" + eventLine + "\n{\"type\": \"result\"}\n"
+        let ev = AutoWakeUsageParser.parseRateLimitEvent(stream)
+        check(ev?.recognized == true && ev?.session?.resetEpoch == 1793274000, "event five_hour reset")
+        check(abs((ev?.session?.usedPercent ?? 0) - 64) < 0.001 && abs((ev?.week?.usedPercent ?? 0) - 16) < 0.001, "event utilization fraction becomes percent")
+        check(ev?.week?.resetEpoch == 1793595600, "event week reset")
+        check(AutoWakeUsageParser.parseRateLimitEvent("{\"type\": \"system\"}\nnot json") == nil, "no event -> nil")
+
+        // 读不到额度：窗口按已知信息早已结束（或从没读到过）就直接唤醒；窗口还没结束则不动
+        var endedKnown = AutoWakeAccountState(); endedKnown.status = .active; endedKnown.lastKnownReset = t0
+        var limitedReading = AutoWakeUsageParser.Reading(); limitedReading.unavailable = true
+        check(AutoWakePlanner.decide(endedKnown, reading: limitedReading, now: t0 + 120).action == .wake, "limited + window ended -> wake")
+        check(AutoWakePlanner.decide(.init(), reading: limitedReading, now: t0).action == .wake, "limited + never known -> wake as probe")
+        check(AutoWakePlanner.decide(endedKnown, reading: limitedReading, now: t0 + 60).action == .none, "limited inside grace -> wait")
+        check(AutoWakePlanner.wakeDue(endedKnown, now: t0 + 120) && !AutoWakePlanner.wakeDue(endedKnown, now: t0 + 119), "wakeDue after grace")
+        var idleKnown = endedKnown; idleKnown.status = .idle
+        check(!AutoWakePlanner.wakeDue(idleKnown, now: t0 + 500), "wakeDue only for active windows")
+
+        // 引擎：窗口结束后直接唤醒，不先读 /usage；用返回流里的事件确认，不再回读 /usage
+        var seenArgs: [[String]] = []
+        let directRunner: AutoWakeEngine.Runner = { args, _ in
+            seenArgs.append(args)
+            if args == AutoWakeEngine.authStatusArguments { return .init(status: 0, text: "{\"loggedIn\": true, \"email\": \"a@b.c\"}") }
+            if args == AutoWakeEngine.wakeArguments {
+                let reset = t0 + 120 + 18000
+                return .init(status: 0, text: "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{\"five_hour\":{\"utilization\":0,\"resetsAt\":\(reset)},\"seven_day\":{\"utilization\":0.1,\"resetsAt\":\(t0 + 400000)}}}}\n")
+            }
+            return .init(status: 1, text: "unexpected")
+        }
+        let direct = AutoWakeEngine.step(state: endedKnown, configDir: "/x", now: { t0 + 120 }, verifyDelay: 0, runner: directRunner)
+        check(direct.woke && direct.state.lastWakeOK == true && direct.state.lastKnownReset == t0 + 120 + 18000, "direct wake confirmed by event")
+        check(!seenArgs.contains(AutoWakeEngine.usageArguments), "direct wake never touches the usage endpoint")
+        check(direct.reading?.week?.resetEpoch == t0 + 400000, "event reading is handed back for the accounts page")
+
         if failures == 0 { print("auto wake checks passed") } else { exit(1) }
     }
 }

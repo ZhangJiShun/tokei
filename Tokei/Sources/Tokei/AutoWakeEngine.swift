@@ -21,6 +21,8 @@ enum AutoWakeEngine {
         "--tools", "",
         "--system-prompt", "Reply briefly.",
         "--no-session-persistence",
+        // 返回流里带 rate_limit_event（新窗口的重置时间），用它确认，不用再去问被限流的额度接口。
+        "--output-format", "stream-json", "--verbose",
     ]
     static let usageArguments = ["-p", "/usage"]
     static let authStatusArguments = ["auth", "status"]
@@ -46,17 +48,22 @@ enum AutoWakeEngine {
         runner: Runner
     ) -> StepResult {
         var state = old
-        var started = now()
+        let started = now()
+
+        if let identity = accountIdentity(runner(authStatusArguments, configDir)?.text) {
+            state.email = identity.email
+            if let org = identity.orgId { state.orgId = org }
+        }
+        // 窗口结束超过宽限期：直接唤醒，不先读额度接口。
+        if !force, AutoWakePlanner.wakeDue(state, now: started) {
+            return wake(state: state, configDir: configDir, now: now, verifyDelay: verifyDelay, sleep: sleep, runner: runner)
+        }
 
         guard let usage = runner(usageArguments, configDir) else {
             state.status = .error
             state.lastCheckAt = started
             state.nextCheck = started + AutoWakePlanner.unreadableRecheck
             return StepResult(state: state, action: .none, woke: false, reading: nil)
-        }
-        if let identity = accountIdentity(runner(authStatusArguments, configDir)?.text) {
-            state.email = identity.email
-            if let org = identity.orgId { state.orgId = org }
         }
 
         let reading = AutoWakeUsageParser.parse(usage.text, now: Date(timeIntervalSince1970: TimeInterval(started)))
@@ -65,18 +72,35 @@ enum AutoWakeEngine {
         guard decision.action == .wake else {
             return StepResult(state: decision.state, action: decision.action, woke: false, reading: reading)
         }
+        return wake(state: decision.state, configDir: configDir, now: now, verifyDelay: verifyDelay,
+                    sleep: sleep, runner: runner, fallbackReading: reading)
+    }
 
-        let wake = runner(wakeArguments, configDir)
-        let woke = wake?.status == 0
-        if woke { sleep(verifyDelay) }
-        started = now()
+    /// 发一条唤醒消息并确认：优先用返回流里的 rate_limit_event；没有才等一会儿再回读额度接口。
+    private static func wake(
+        state: AutoWakeAccountState,
+        configDir: String,
+        now: () -> Int,
+        verifyDelay: TimeInterval,
+        sleep: (TimeInterval) -> Void,
+        runner: Runner,
+        fallbackReading: AutoWakeUsageParser.Reading? = nil
+    ) -> StepResult {
+        let sent = runner(wakeArguments, configDir)
+        let woke = sent?.status == 0
         var after: AutoWakeUsageParser.Reading?
-        if woke, let again = runner(usageArguments, configDir) {
-            after = AutoWakeUsageParser.parse(again.text, now: Date(timeIntervalSince1970: TimeInterval(started)))
+        if woke {
+            if let text = sent?.text, let event = AutoWakeUsageParser.parseRateLimitEvent(text) {
+                after = event
+            } else {
+                sleep(verifyDelay)
+                if let again = runner(usageArguments, configDir) {
+                    after = AutoWakeUsageParser.parse(again.text, now: Date(timeIntervalSince1970: TimeInterval(now())))
+                }
+            }
         }
-        let outcome = AutoWakePlanner.afterWake(
-            decision.state, commandSucceeded: woke, reading: after, now: started)
-        return StepResult(state: outcome.state, action: outcome.action, woke: true, reading: after ?? reading)
+        let outcome = AutoWakePlanner.afterWake(state, commandSucceeded: woke, reading: after, now: now())
+        return StepResult(state: outcome.state, action: outcome.action, woke: true, reading: after ?? fallbackReading)
     }
 
     /// `claude auth status` 的 JSON 里取邮箱和组织 ID。已退出登录时都没有。

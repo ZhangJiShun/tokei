@@ -42,6 +42,40 @@ enum AutoWakeUsageParser {
         return reading
     }
 
+    /// 发消息时返回流里的 `rate_limit_event`：带着当前 5 小时窗口和周窗口的重置时间与已用比例（小数 0～1）。
+    /// 走的是发消息的接口，不受额度查询接口限流影响，所以唤醒后直接拿它确认新窗口。
+    static func parseRateLimitEvent(_ text: String) -> Reading? {
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("{"), line.contains("rate_limit_event"),
+                  let data = line.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["type"] as? String == "rate_limit_event",
+                  let info = object["rate_limit_info"] as? [String: Any] else { continue }
+            let windows = info["unifiedWindows"] as? [String: Any] ?? [:]
+            func parse(_ key: String) -> Window? {
+                guard let item = windows[key] as? [String: Any] else { return nil }
+                let reset = (item["resetsAt"] as? NSNumber)?.intValue
+                let used = (item["utilization"] as? NSNumber).map { number -> Double in
+                    let value = number.doubleValue
+                    return value <= 1 ? value * 100 : value
+                }
+                return reset == nil && used == nil ? nil : Window(usedPercent: used, resetEpoch: reset)
+            }
+            var reading = Reading()
+            reading.session = parse("five_hour")
+            reading.week = parse("seven_day")
+            if reading.session == nil, info["rateLimitType"] as? String == "five_hour",
+               let reset = (info["resetsAt"] as? NSNumber)?.intValue {
+                reading.session = Window(usedPercent: nil, resetEpoch: reset)
+            }
+            guard reading.session != nil || reading.week != nil else { continue }
+            reading.recognized = true
+            return reading
+        }
+        return nil
+    }
+
     private static func window(from line: String, now: Date) -> Window {
         var result = Window()
         if let match = firstMatch(#"(\d+(?:\.\d+)?)% used"#, in: line), let value = Double(match[1]) {
@@ -188,6 +222,13 @@ enum AutoWakePlanner {
         return now - (state.lastCheckAt ?? 0) >= idleRefreshInterval
     }
 
+    /// 窗口按已知信息已经结束超过宽限期：不必先读额度接口，直接发唤醒消息，用它的返回确认新窗口。
+    /// 窗口其实已被你自己开了也没关系：这条消息只花约 800 token，不改变重置时间。
+    static func wakeDue(_ state: AutoWakeAccountState, now: Int) -> Bool {
+        guard state.status == .active, let reset = state.lastKnownReset else { return false }
+        return now >= reset + grace
+    }
+
     /// 读到一次额度之后：更新状态，并说明要不要唤醒。`force` 用于「立即测试」：空闲就直接唤醒，不等宽限期。
     static func decide(
         _ old: AutoWakeAccountState,
@@ -209,7 +250,9 @@ enum AutoWakePlanner {
             state.limitedStreak += 1
             let near = state.lastKnownReset.map { $0 - now <= limitedNearWindow } ?? true
             state.nextCheck = now + limitedDelay(streak: state.limitedStreak, nearWindowEnd: near)
-            return (state, .none)
+            // 读不到额度、而按已知信息窗口早已结束（或从没读到过）：不干等，直接唤醒，发消息的返回自带窗口信息。
+            let ended = state.lastKnownReset.map { $0 + grace <= now } ?? true
+            return (state, ended ? .wake : .none)
         }
         guard reading.recognized else {
             state.status = .error
