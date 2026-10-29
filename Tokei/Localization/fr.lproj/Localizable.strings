@@ -245,6 +245,7 @@
 "平均深度" = "Instantané de contexte du jour";
 "年" = "Total aujourd'hui";
 "应用活跃统计" = "Réponses du jour";
+"开启后使用 Grok Bot 自身登录态查询官方额度和 Token，并按 5 分钟缓存。已有授权会保留；未授权或授权失效时后台静默停止。系统授权窗口仅在主动点击授权时显示，登录 Token 仅在助手进程内存中使用。" = "Une fois activé, utilise la session de Grok Bot pour consulter les quotas et tokens officiels, en cache pendant 5 minutes. Les autorisations existantes sont conservées ; les requêtes s'arrêtent silencieusement si l'autorisation manque ou expire. Une invite système apparaît uniquement après un clic sur Autoriser. Les jetons restent en mémoire de l'assistant.";
 "开放 API（api.x.ai）" = "API publique (api.x.ai)";
 "当前展示最近一次成功结果；登录态或网络恢复后会自动刷新。" = "Affichage du dernier résultat réussi ; s'actualise automatiquement dès que la connexion ou le réseau est rétabli.";
 "当前时间范围内还没有检测到明显额度变化" = "Aucun changement significatif de quota détecté dans cette plage";
@@ -577,7 +578,6 @@
 "默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。" = "Activé par défaut, désactivable à tout moment. Seuls un ID d'installation aléatoire, la version de l'app et celle du système sont envoyés ; le serveur conserve la dernière IP source. Aucun compte, projet, session, jeton, coût ni quota.";
 "默认关闭。仅在 Claude Desktop 缓存不可用时，用 Claude Code CLI 的登录态查询 5h、周及模型额度，缓存 5 分钟；Token 只在内存中使用。" = "Désactivé par défaut. Uniquement si le cache de Claude Desktop est indisponible, utilise la connexion de Claude Code CLI pour interroger les quotas 5h, hebdo et par modèle (cache 5 min). Le jeton reste en mémoire.";
 "默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。" = "Par défaut, lit seulement les journaux locaux, sans réseau. Activé, utilise les identifiants locaux pour interroger l'API de facturation et obtenir le quota restant le plus récent.";
-"开启后用 Grok Bot 自身登录态查询官方额度和 Token，缓存 5 分钟。首次授权一次，之后重启和升级无需再确认；Token 只在助手内存中使用。" = "Activé, utilise la connexion propre de Grok Bot pour interroger quota et jetons officiels (cache 5 min). Une seule autorisation : redémarrages et mises à jour ne redemandent rien. Le jeton reste en mémoire de l'assistant.";
 "默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。" = "Désactivé par défaut. Activé, se connecte uniquement à l'interface protégée que l'app de bureau QwenWork expose sur 127.0.0.1 ; aucun identifiant lu ni enregistré. L'app doit rester connectée et en cours d'exécution.";
 "千问办公可能随之向官方服务刷新额度。" = "QwenWork peut actualiser son quota auprès du service officiel en conséquence.";
 "%@周前" = "il y a %@ sem";
@@ -720,3 +720,4 @@
 "还没读到额度" = "Aucun quota lu pour l'instant";
 "邮箱 / 套餐" = "E-mail / offre";
 "邮箱 / 账号名" = "E-mail / nom du compte";
+"为避免系统授权弹窗，已暂停后台查询；历史统计保留" = "Les requêtes en arrière-plan sont suspendues pour éviter les invites système. L'historique est conservé.";

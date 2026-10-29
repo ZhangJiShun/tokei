@@ -290,6 +290,7 @@
 "年" = "Year";
 "广撒网" = "Wide Net";
 "应用活跃统计" = "App activity stats";
+"开启后使用 Grok Bot 自身登录态查询官方额度和 Token，并按 5 分钟缓存。已有授权会保留；未授权或授权失效时后台静默停止。系统授权窗口仅在主动点击授权时显示，登录 Token 仅在助手进程内存中使用。" = "When enabled, uses Grok Bot's own session to query official quota and tokens, cached for 5 minutes. Existing authorization is retained; background queries stop silently when authorization is missing or invalid. System prompts appear only after you click Authorize. Login tokens stay in helper memory only.";
 "开放 API（api.x.ai）" = "Public API (api.x.ai)";
 "当前展示最近一次成功结果；登录态或网络恢复后会自动刷新。" = "Showing the last successful result; refreshes automatically once login or network recovers.";
 "当前时间范围内还没有检测到明显额度变化" = "No significant quota change detected in this range yet";
@@ -665,7 +666,6 @@
 "默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。" = "On by default; turn off anytime. Only a random install ID, app version and OS version are sent, and the server keeps the latest source IP. No accounts, projects, sessions, tokens, costs or quotas.";
 "默认关闭。仅在 Claude Desktop 缓存不可用时，用 Claude Code CLI 的登录态查询 5h、周及模型额度，缓存 5 分钟；Token 只在内存中使用。" = "Off by default. Only when the Claude Desktop cache is unavailable, uses the Claude Code CLI login to query 5h, weekly and model quotas, cached for 5 minutes. The token stays in memory only.";
 "默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。" = "Reads local logs only by default, no network. When on, uses local login credentials to call the billing API for the latest remaining quota.";
-"开启后用 Grok Bot 自身登录态查询官方额度和 Token，缓存 5 分钟。首次授权一次，之后重启和升级无需再确认；Token 只在助手内存中使用。" = "When on, uses Grok Bot's own login to query official quota and tokens, cached for 5 minutes. Authorize once; restarts and upgrades won't ask again. The token stays in the helper's memory only.";
 "默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。" = "Off by default. When on, connects only to the protected interface the QwenWork desktop app serves on 127.0.0.1; no login credentials are read or saved. The app must stay signed in and running.";
 "千问办公可能随之向官方服务刷新额度。" = "QwenWork may refresh its quota from the official service as a result.";
 "%@ 个会话" = "%@ sessions";
@@ -830,3 +830,4 @@
 "还没读到额度" = "No quota read yet";
 "邮箱 / 套餐" = "Email / plan";
 "邮箱 / 账号名" = "Email / account name";
+"为避免系统授权弹窗，已暂停后台查询；历史统计保留" = "Background queries are paused to avoid system authorization prompts. Usage history is retained.";

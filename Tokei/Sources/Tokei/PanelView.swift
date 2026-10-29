@@ -1420,7 +1420,9 @@ struct PanelView: View {
                 if hasActivity || hasUsage { thinDivider }
                 providerQuotaContent(stat.quota, tint: Theme.grokBot)
             } else if grokBotQuotaEnabled {
-                Text(L("官方数据暂时不可用，Tokei 将自动重试"))
+                Text(GrokBotHelperManager.isBackgroundAccessBlocked
+                     ? L("为避免系统授权弹窗，已暂停后台查询；历史统计保留")
+                     : L("官方数据暂时不可用，Tokei 将自动重试"))
                     .font(.system(size: Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
             }
@@ -3856,7 +3858,7 @@ struct PanelView: View {
             thinDivider
 
             settingsToggleRow(L("Grok Bot 额度查询"), isOn: $grokBotQuotaEnabled)
-            Text(L("开启后用 Grok Bot 自身登录态查询官方额度和 Token，缓存 5 分钟。首次授权一次，之后重启和升级无需再确认；Token 只在助手内存中使用。"))
+            Text(L("开启后使用 Grok Bot 自身登录态查询官方额度和 Token，并按 5 分钟缓存。已有授权会保留；未授权或授权失效时后台静默停止。系统授权窗口仅在主动点击授权时显示，登录 Token 仅在助手进程内存中使用。"))
                 .font(.system(size: Theme.fontSize(9.5)))
                 .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
