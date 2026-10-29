@@ -39,6 +39,7 @@ enum AutoWakeEngine {
         state old: AutoWakeAccountState,
         configDir: String,
         force: Bool = false,
+        desktopCovers: Bool = false,
         now: () -> Int = { Int(Date().timeIntervalSince1970) },
         verifyDelay: TimeInterval = AutoWakeEngine.verifyDelay,
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
@@ -59,7 +60,8 @@ enum AutoWakeEngine {
         }
 
         let reading = AutoWakeUsageParser.parse(usage.text, now: Date(timeIntervalSince1970: TimeInterval(started)))
-        let decision = AutoWakePlanner.decide(state, reading: reading, now: started, force: force)
+        let decision = AutoWakePlanner.decide(
+            state, reading: reading, now: started, force: force, desktopCovers: desktopCovers)
         guard decision.action == .wake else {
             return StepResult(state: decision.state, action: decision.action, woke: false, reading: reading)
         }

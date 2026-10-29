@@ -335,7 +335,7 @@ struct QuotaHistoryView: View {
         switch tool {
         case "claude":
             return L("Claude Code 还没有周额度卡片：可打开 Claude Desktop 的 Usage 页面，")
-                + L("或在设置的「隐私与额度」开启 Claude Code CLI 额度查询。")
+                + L("或在「账号」页完成命令行登录。")
         case "grok":
             return L("Grok 还没有额度卡片：登录一次 grok.com 让 Tokei 抓到额度读数。")
         case "codex":
@@ -918,7 +918,9 @@ struct QuotaHistoryView: View {
     /// 只留这个账号登录时记下的点；没有选账号时原样返回。
     private func scoped(_ points: [QuotaHistoryPoint]) -> [QuotaHistoryPoint] {
         guard let org = effectiveAccount else { return points }
-        return points.filter { $0.claudeOrg == org }
+        // 旧点位没有组织标记：按换号时间线推断（只读推断，不改历史文件）；时间线开始之前的归不了账号。
+        let timeline = ClaudeAccounts.load().timeline
+        return points.filter { ($0.claudeOrg ?? ClaudeAccounts.org(at: $0.timestamp, in: timeline)) == org }
     }
 
     private func seriesColor(for window: String) -> Color {

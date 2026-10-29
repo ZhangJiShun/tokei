@@ -42,6 +42,10 @@ struct AutoWakeCheck {
         check(idle.recognized && idle.session?.resetEpoch == nil, "idle session has no reset")
         check(AutoWakeUsageParser.parse("Not logged in · Please run /login", now: now).notLoggedIn, "not logged in")
         check(!AutoWakeUsageParser.parse("something unexpected", now: now).recognized, "unrecognised output")
+        let limitedText = "You are currently using your subscription to power your Claude Code usage\n"
+        let limited = AutoWakeUsageParser.parse(limitedText, now: now)
+        check(limited.unavailable && !limited.recognized, "header only = rate limited")
+        check(!AutoWakeUsageParser.parse(sample, now: now).unavailable, "normal output is not limited")
 
         // MARK: 状态机
         let t0 = epoch("2026-10-29 17:19")
@@ -55,8 +59,10 @@ struct AutoWakeCheck {
         // 窗口进行中：下一次检查在结束后 2 分钟
         var d = AutoWakePlanner.decide(.init(), reading: reading(sessionReset: t0), now: t0 - 3600)
         check(d.action == .none && d.state.status == .active, "active -> none")
-        check(d.state.nextCheck == t0 - 3600 + AutoWakePlanner.refreshInterval, "far window: refresh every 30 min")
-        let near = AutoWakePlanner.decide(.init(), reading: reading(sessionReset: t0), now: t0 - 600)
+        check(d.state.nextCheck == t0 - 3600 + AutoWakePlanner.activeCheckInterval, "far window without desktop reading: local check every 5 min")
+        let covered = AutoWakePlanner.decide(.init(), reading: reading(sessionReset: t0), now: t0 - 3600, desktopCovers: true)
+        check(covered.state.nextCheck == t0 + 120, "desktop covers: no mid-window read")
+        let near = AutoWakePlanner.decide(.init(), reading: reading(sessionReset: t0), now: t0 - 120)
         check(near.state.nextCheck == t0 + 120, "near window end: next check = reset + grace")
         // 结束 2 分钟后读到空闲：已知窗口结束，直接唤醒
         d = AutoWakePlanner.decide(near.state, reading: reading(sessionReset: nil), now: t0 + 120)
@@ -83,14 +89,43 @@ struct AutoWakeCheck {
         // 没登录 / 读不懂：不唤醒
         var nl = AutoWakeUsageParser.Reading(); nl.notLoggedIn = true
         check(AutoWakePlanner.decide(.init(), reading: nl, now: t0).state.status == .needsLogin, "needs login")
+        // 被限流：不唤醒；临近窗口结束 3 分钟后重试，离得远 15 分钟；窗口信息保留
+        var lim = AutoWakeUsageParser.Reading(); lim.unavailable = true
+        var known = AutoWakeAccountState(); known.lastKnownReset = t0
+        let limNear = AutoWakePlanner.decide(known, reading: lim, now: t0 - 60, force: true)
+        check(limNear.action == .none && limNear.state.status == .limited && limNear.state.nextCheck == t0 - 60 + 180, "limited near end retries in 3 min")
+        check(limNear.state.lastKnownReset == t0, "limited keeps last known window")
+        // 逐步退避：3、6、12、24、30（封顶）分钟；读到正常数据后清零
+        var backoff = AutoWakeAccountState(); backoff.lastKnownReset = t0
+        var delays: [Int] = []
+        for i in 0..<6 {
+            let before = t0 - 7200 + i * 10
+            let out = AutoWakePlanner.decide(backoff, reading: lim, now: before)
+            delays.append(out.state.nextCheck - before)
+            backoff = out.state
+        }
+        check(delays == [180, 360, 720, 1440, 1800, 1800], "limited backoff doubles to a 30 min cap: \(delays)")
+        let recovered = AutoWakePlanner.decide(backoff, reading: reading(sessionReset: t0), now: t0 - 3000)
+        check(recovered.state.limitedStreak == 0, "good reading resets backoff")
+
+        // 要不要真去问接口
+        var act = AutoWakeAccountState(); act.status = .active; act.lastKnownReset = t0; act.lastCheckAt = t0 - 3000
+        check(!AutoWakePlanner.shouldRead(act, now: t0 - 2000, desktopCovers: false, activitySinceLastRead: false), "active window, idle, <30 min: skip read")
+        check(AutoWakePlanner.shouldRead(act, now: t0 - 2000, desktopCovers: false, activitySinceLastRead: true), "active window with local activity: read")
+        check(AutoWakePlanner.shouldRead(act, now: t0 - 1000, desktopCovers: false, activitySinceLastRead: false), "30 min since last read: read")
+        check(!AutoWakePlanner.shouldRead(act, now: t0 - 100, desktopCovers: true, activitySinceLastRead: true), "desktop covers: never read mid-window")
+        check(AutoWakePlanner.shouldRead(act, now: t0 + 120, desktopCovers: true, activitySinceLastRead: false), "window end: always read")
+        check(AutoWakePlanner.shouldRead(act, now: t0 - 100, desktopCovers: true, activitySinceLastRead: false, force: true), "force always reads")
+        var idleState = act; idleState.status = .idle
+        check(AutoWakePlanner.shouldRead(idleState, now: t0 - 100, desktopCovers: true, activitySinceLastRead: false), "non-active states always read")
         let bad = AutoWakePlanner.decide(.init(), reading: .init(), now: t0, force: true)
         check(bad.action == .none && bad.state.status == .error, "unreadable never wakes")
 
         // 唤醒后：成功、失败、连续 3 次通知一次
         let ok = AutoWakePlanner.afterWake(second.state, commandSucceeded: true, reading: reading(sessionReset: t0 + 120 + 18000), now: t0 + 200)
-        check(ok.state.lastWakeOK == true && ok.state.failCount == 0 && ok.state.nextCheck == t0 + 200 + AutoWakePlanner.refreshInterval, "wake success schedules a refresh within 30 min")
-        let okNear = AutoWakePlanner.afterWake(second.state, commandSucceeded: true, reading: reading(sessionReset: t0 + 200 + 600), now: t0 + 200)
-        check(okNear.state.nextCheck == t0 + 200 + 600 + 120, "wake success near end waits reset + grace")
+        check(ok.state.lastWakeOK == true && ok.state.failCount == 0 && ok.state.nextCheck == t0 + 200 + AutoWakePlanner.activeCheckInterval, "wake success schedules a local check in 5 min")
+        let okNear = AutoWakePlanner.afterWake(second.state, commandSucceeded: true, reading: reading(sessionReset: t0 + 200 + 120), now: t0 + 200)
+        check(okNear.state.nextCheck == t0 + 200 + 120 + 120, "wake success near end waits reset + grace")
         var fail = second.state
         var notifications = 0
         for i in 1...5 {

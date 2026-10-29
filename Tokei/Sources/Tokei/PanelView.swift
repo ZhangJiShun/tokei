@@ -135,7 +135,6 @@ struct PanelView: View {
     /// 默认关闭：开启后仅查询千问办公桌面端暴露在本机回环地址上的额度接口。
     @AppStorage("qwenWorkQuotaEnabled") private var qwenWorkQuotaEnabled = false
     /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
-    @AppStorage("claudeCLIQuotaEnabled") private var claudeCLIQuotaEnabled = false
     @AppStorage(CodexResetMonitor.enabledKey) private var codexResetAnnouncementsEnabled = true
     @AppStorage(ActivityReporter.enabledKey) private var activityStatisticsEnabled = true
     /// 菜单栏额度来源（与显示卡片独立），每项是一个具体窗口。
@@ -840,9 +839,7 @@ struct PanelView: View {
                 thinDivider
                 quotaStateNotice(
                     title: L("暂未读取到额度数据"),
-                    detail: claudeCLIQuotaEnabled
-                        ? L("用量统计不受影响；登录态或网络恢复后会自动重试。")
-                        : L("仅使用 CLI 时，可在「隐私与额度」开启 Claude Code CLI 额度查询。"),
+                    detail: L("用量统计不受影响。在「账号」页完成命令行登录后，客户端没开时也能读到额度。"),
                     source: L("Claude Code 额度缓存"),
                     updated: c.q_updated,
                     tint: Theme.claude
@@ -3770,59 +3767,6 @@ struct PanelView: View {
         return host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 
-    /// 开关下面的一行实时状态：让人看得出这个查询到底有没有在工作，而不是只有开/关。
-    @ViewBuilder
-    var claudeCLIStatusLine: some View {
-        let now = Date()
-        let status = ClaudeCLIQuotaBridge.currentStatus(now: now)
-        let nowEpoch = Int(now.timeIntervalSince1970)
-        let claude = store.usage?.claude
-        let desktopFresh = claude.map {
-            $0.q5 != nil && $0.q5_stale != true && $0.q7 != nil && $0.q7_stale != true
-        } ?? false
-        let line: (color: Color, main: String, sub: String?) = {
-            if case let .ok(last) = status, nowEpoch - last <= 10 * 60 {
-                return (Theme.okGreen, L("上次成功 %@", Fmt.reset(last)), L("下一次查询约 5 分钟后。"))
-            }
-            if desktopFresh {
-                return (Theme.tTertiary, L("Claude 桌面端缓存可用，暂不需要 CLI 查询"), nil)
-            }
-            switch status {
-            case .notChecked:
-                return (Theme.tTertiary, L("尚未查询过"), L("桌面端缓存过期时才会查询。"))
-            case let .ok(last):
-                return (Theme.tTertiary, L("上次成功 %@", Fmt.reset(last)), L("桌面端缓存过期时才会再查询。"))
-            case let .tokenExpired(at):
-                return (Theme.warnOrange, L("登录令牌已于 %@ 过期", Fmt.reset(at)),
-                        L("用一次 Claude Code 后会自动续上，Tokei 随后恢复查询。"))
-            case .missingCredential:
-                return (Theme.warnOrange, L("没有找到 Claude Code 的登录信息"),
-                        L("请先在终端运行 claude 登录一次。"))
-            case .failed:
-                return (Theme.warnRed, L("上次查询失败（网络不通或被限流）"),
-                        L("约 5 分钟后自动重试；期间显示最后一次读数。"))
-            }
-        }()
-        HStack(alignment: .top, spacing: 6) {
-            Circle().fill(line.color).frame(width: 7, height: 7).padding(.top, 4)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(line.main)
-                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                if let sub = line.sub {
-                    Text(sub)
-                        .font(.system(size: Theme.fontSize(10)))
-                        .foregroundStyle(Theme.tSecondary)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.controlFill))
-        .padding(.bottom, 4)
-    }
-
     var settingsAutoWakeSection: some View {
         settingsSection("clock.arrow.circlepath", L("自动唤醒")) {
             Text(L("开关、各账号状态和登录入口在「账号」页的 Claude 卡片里。"))
@@ -3847,15 +3791,6 @@ struct PanelView: View {
         settingsSection("lock.shield", L("隐私与额度")) {
             settingsToggleRow(L("应用活跃统计"), isOn: $activityStatisticsEnabled)
             Text(L("默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。")).tip(L("用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、会话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            thinDivider
-
-            settingsToggleRow(L("Claude Code CLI 额度查询"), isOn: $claudeCLIQuotaEnabled)
-            if claudeCLIQuotaEnabled { claudeCLIStatusLine }
-            Text(L("默认关闭。仅在 Claude Desktop 缓存不可用时，用 Claude Code CLI 的登录态查询 5h、周及模型额度，缓存 5 分钟；Token 只在内存中使用。"))
                 .font(.system(size: Theme.fontSize(9.5)))
                 .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -3915,9 +3850,6 @@ struct PanelView: View {
         }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
             CodexResetMonitor.shared.refresh(enabled: enabled && showCodex)
-        }
-        .onChange(of: claudeCLIQuotaEnabled) { _ in
-            store.refresh()
         }
         .onChange(of: grokLiveQuotaEnabled) { enabled in
             Self.setGrokLiveQuotaEnabled(enabled)

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // Claude 桌面版可以轮流登录多个账号（每个账号一个组织 ID）。缓存里的 /usage 响应地址带着组织 ID，
@@ -249,8 +250,35 @@ enum ClaudeAccounts {
         }
     }
 
-    /// 命令行读数新鲜多久内算「当前」：自动唤醒窗口进行中每 30 分钟读一次，留 5 分钟余量。
-    static let cliFreshTTL = 35 * 60
+    /// 命令行读数新鲜多久内算「当前」：在用时每 5 分钟读、闲时最慢 30 分钟读，留 10 分钟余量。
+    static let cliFreshTTL = 40 * 60
+
+    /// 顶层读数（菜单栏、通知）用的命令行读数：客户端没有新读数时，取各账号里最新的那条。
+    /// 形状和客户端缓存读数一致；`_identity` 是组织 ID 的哈希，额度提醒靠它分清是不是同一个账号。
+    static func freshestCLISnapshot(from registry: ClaudeAccountRegistry, now: Int) -> [String: Any]? {
+        guard let (org, entry) = registry.accounts
+            .filter({ ($0.value.cliUpdated ?? 0) > 0 && ($0.value.cliQ5 != nil || $0.value.cliQ7 != nil) })
+            .max(by: { ($0.value.cliUpdated ?? 0, $0.key) < ($1.value.cliUpdated ?? 0, $1.key) }),
+              let updated = entry.cliUpdated else { return nil }
+        let age = now - updated
+        let sourceStale = age > cliFreshTTL || age < -300
+        var result: [String: Any] = ["q_updated": updated]
+        result["_identity"] = SHA256.hash(data: Data(org.utf8)).map { String(format: "%02x", $0) }.joined()
+        func put(_ value: Double?, _ reset: Int?, _ key: String) {
+            guard let value else { return }
+            result[key] = value
+            if let reset { result[key + "_reset"] = reset }
+            result[key + "_stale"] = sourceStale || (reset.map { $0 <= now } ?? false)
+        }
+        put(entry.cliQ5, entry.cliQ5Reset, "q5")
+        put(entry.cliQ7, entry.cliQ7Reset, "q7")
+        return result
+    }
+
+    /// 换号时间线上，`time` 那一刻当前登录的是哪个组织；落在第一条记录之前的归不了账号，返回 nil。
+    static func org(at time: Int, in timeline: [ClaudeAccountSwitch]) -> String? {
+        timeline.last(where: { $0.t <= time })?.org
+    }
 
     /// 记下自动唤醒用命令行读到的额度。只更新已经认识的账号（按组织 ID），不新建账号、不动编号和换号时间线。
     @discardableResult

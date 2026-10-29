@@ -41,10 +41,13 @@ class AutoWakeTests(unittest.TestCase):
         for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"):
             self.assertIn(f'"{name}"', source)
 
-    def test_page_visits_do_not_reread_every_time(self):
-        source = (SRC / "AutoWakeManager.swift").read_text()
-        self.assertIn("statusRefreshThrottle = 300", source)
-        self.assertIn("lastStatusRefresh", source)
+    def test_no_extra_quota_reads(self):
+        # 额度接口按令牌限流：打开账号页不强制重读，客户端已有新读数的账号窗口中途不再读。
+        block = (SRC / "AutoWakeCardBlock.swift").read_text()
+        self.assertNotIn("refreshStatuses", block)
+        manager = (SRC / "AutoWakeManager.swift").read_text()
+        self.assertNotIn("refreshStatuses", manager)
+        self.assertIn("desktopCovers", manager)
 
     def test_manager_never_reads_credentials(self):
         text = "".join((SRC / name).read_text() for name in

@@ -102,9 +102,6 @@ final class DataLoader {
             .appendingPathComponent(".tokei/claude_quota_swift_cache.json")
     }
 
-    private static var claudeCLIQuotaEnabled: Bool {
-        UserDefaults.standard.object(forKey: "claudeCLIQuotaEnabled") as? Bool ?? false
-    }
 
     private static func claudeCacheRecords() -> [ClaudeCacheRecord] {
         let cacheDir: URL
@@ -320,9 +317,9 @@ final class DataLoader {
             initialScan: initialScan,
             nowEpoch: nowEpoch
         )
-        guard claudeCLIQuotaEnabled,
-              !hasFreshClaudeCoreQuota(desktopQuota),
-              let cliQuota = ClaudeCLIQuotaBridge.fetchQuota(now: now) else {
+        // 客户端缓存没有新读数时，用自动唤醒读取器写进账号记录的命令行读数（本函数自己不联网）。
+        guard !hasFreshClaudeCoreQuota(desktopQuota),
+              let cliQuota = ClaudeAccounts.freshestCLISnapshot(from: ClaudeAccounts.load(), now: nowEpoch) else {
             return desktopQuota
         }
         guard let desktopQuota else { return cliQuota }

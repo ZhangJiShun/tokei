@@ -109,6 +109,28 @@ import Foundation
         let desktopWins = ClaudeAccounts.payload(from: cli, now: 7_050)!.first { ($0["number"] as? Int) == 1 }!
         precondition(desktopWins["q5"] as? Double == 40)
 
+        // 顶层读数的命令行来源：取各账号里命令行读数最新的那条；形状和客户端读数一致；超过新鲜期标过期。
+        var snap = ClaudeAccountRegistry()
+        _ = ClaudeAccounts.record([obs(orgA, q5: 70, updated: 1_000, reset: 9_000), obs(orgB, q5: 3, updated: 1_100, reset: 9_000)], into: &snap)
+        precondition(ClaudeAccounts.freshestCLISnapshot(from: snap, now: 6_000) == nil)
+        _ = ClaudeAccounts.recordCLI(org: orgA, q5: 5, q5Reset: 20_000, q7: 12, q7Reset: 90_000, at: 5_000, into: &snap)
+        _ = ClaudeAccounts.recordCLI(org: orgB, q5: 40, q5Reset: 21_000, q7: 20, q7Reset: 91_000, at: 5_500, into: &snap)
+        let top = ClaudeAccounts.freshestCLISnapshot(from: snap, now: 5_600)!
+        precondition(top["q5"] as? Double == 40 && top["q5_reset"] as? Int == 21_000 && top["q_updated"] as? Int == 5_500)
+        precondition(top["q5_stale"] as? Bool == false && (top["_identity"] as? String)?.count == 64)
+        precondition(top["_identity"] as? String != (ClaudeAccounts.freshestCLISnapshot(from: {
+            var r = snap; r.accounts[orgA]?.cliUpdated = 9_000; return r }(), now: 9_100)!["_identity"] as? String))
+        let aged = ClaudeAccounts.freshestCLISnapshot(from: snap, now: 5_500 + ClaudeAccounts.cliFreshTTL + 10)!
+        precondition(aged["q5_stale"] as? Bool == true && aged["q7_stale"] as? Bool == true)
+
+        // 换号时间线：旧点位按时间推断账号；第一条记录之前归不了账号。
+        let line = [ClaudeAccountSwitch(t: 1_000, org: orgA), ClaudeAccountSwitch(t: 2_000, org: orgB), ClaudeAccountSwitch(t: 3_000, org: orgA)]
+        precondition(ClaudeAccounts.org(at: 999, in: line) == nil)
+        precondition(ClaudeAccounts.org(at: 1_000, in: line) == orgA)
+        precondition(ClaudeAccounts.org(at: 2_500, in: line) == orgB)
+        precondition(ClaudeAccounts.org(at: 9_999, in: line) == orgA)
+        precondition(ClaudeAccounts.org(at: 5, in: []) == nil)
+
         print("Claude accounts checks passed")
     }
 }

@@ -43,7 +43,6 @@
 "5h 剩余" = "5 h restantes";
 "<未配置 git remote>" = "<aucun remote git configuré>";
 "API 价" = "Tarif API";
-"Claude Code CLI 额度查询" = "Consultation du quota Claude Code CLI";
 "Claude Code 或 Claude 桌面端下次读到额度时自动刷新" = "Se met à jour automatiquement la prochaine fois que Claude Code ou l'app Claude lit le quota";
 "Claude Code 还没有周额度卡片：可打开 Claude Desktop 的 Usage 页面，" = "Aucune carte de quota hebdomadaire Claude Code : ouvrez la page Usage dans Claude Desktop,";
 "Claude Code 额度缓存" = "Cache du quota Claude Code";
@@ -88,7 +87,6 @@
 "个人积分明细" = "Détails des crédits personnels";
 "主页" = "Accueil";
 "久坐提醒" = "Rappel de pause";
-"仅使用 CLI 时，可在「隐私与额度」开启 Claude Code CLI 额度查询。" = "Si vous n'utilisez que le CLI, activez la consultation du quota Claude Code CLI sous « Confidentialité et quotas ».";
 "仅允许了本次读取，请重新授权并选择「始终允许」" = "Seul un accès temporaire a été accordé ; veuillez réautoriser en choisissant « Toujours autoriser »";
 "仅图标" = "Icône uniquement";
 "仅额度" = "Quota seul";
@@ -255,7 +253,6 @@
 "总览" = "Aperçu";
 "成就" = "Succès";
 "成本按 API 价估算，非订阅实付" = "Coût estimé aux tarifs API, non lié aux dépenses réelles d'abonnement";
-"或在设置的「隐私与额度」开启 Claude Code CLI 额度查询。" = "Ou activez la consultation du quota Claude Code CLI dans Réglages → « Confidentialité et quotas ».";
 "所有模型已匹配 ✓" = "Tous les modèles associés ✓";
 "所有订阅的额度重置时间都拿不到，定位不了周期" = "Impossible d'obtenir les heures de réinitialisation pour les abonnements, cycles introuvables";
 "打开设置" = "Ouvrir les Réglages";
@@ -379,7 +376,6 @@
 "用量结构" = "Structure d'utilisation";
 "用量统计不受影响；检测到订阅周期后会自动展示。" = "Statistiques non affectées ; affiché automatiquement dès la détection d'un cycle.";
 "用量统计不受影响；登录 Kimi Code 后会自动展示官方额度。" = "Statistiques non affectées ; le quota officiel s'affichera après connexion à Kimi Code.";
-"用量统计不受影响；登录态或网络恢复后会自动重试。" = "Statistiques non affectées ; nouvelle tentative automatique dès retour de la connexion.";
 "界面" = "Apparence";
 "登录时启动" = "Lancer à l'ouverture de session";
 "目录" = "Répertoire";
@@ -557,18 +553,6 @@
 "%@ 小时前读到" = "Lu il y a %@ h";
 "%@ 天前读到" = "Lu il y a %@ j";
 "读数之后用掉的部分没算进来，实际剩余只会更少。下次用到这个工具时会自动刷新。" = "L'usage depuis cette lecture n'est pas compté : le reste réel ne peut être que plus bas. Mise à jour à la prochaine utilisation de cet outil.";
-"上次成功 %@" = "Dernier succès %@";
-"下一次查询约 5 分钟后。" = "Prochaine requête dans environ 5 minutes.";
-"Claude 桌面端缓存可用，暂不需要 CLI 查询" = "Le cache de Claude Desktop est disponible ; pas besoin de requête CLI.";
-"尚未查询过" = "Pas encore interrogé";
-"桌面端缓存过期时才会查询。" = "Interrogé seulement quand le cache du bureau est périmé.";
-"桌面端缓存过期时才会再查询。" = "Réinterrogé seulement quand le cache du bureau est périmé.";
-"登录令牌已于 %@ 过期" = "Le jeton de connexion a expiré le %@";
-"用一次 Claude Code 后会自动续上，Tokei 随后恢复查询。" = "Utilisez Claude Code une fois : il se renouvelle, puis Tokei reprend les requêtes.";
-"没有找到 Claude Code 的登录信息" = "Aucune connexion Claude Code trouvée";
-"请先在终端运行 claude 登录一次。" = "Lancez claude dans le Terminal et connectez-vous une fois.";
-"上次查询失败（网络不通或被限流）" = "Dernière requête échouée (réseau ou limite)";
-"约 5 分钟后自动重试；期间显示最后一次读数。" = "Nouvel essai dans environ 5 minutes ; la dernière lecture reste affichée.";
 "剩余 %@" = "%@ restant";
 "预计 %@ 后用尽" = "épuisé dans ~%@";
 "额度充足" = "quota confortable";
@@ -576,7 +560,6 @@
 "窗口未开始计时" = "fenêtre non démarrée";
 "只影响状态栏，与「显示卡片」无关。双额度取前两项，单额度只显示剩得最少的一项。" = "Barre des menus uniquement, sans lien avec « Afficher les cartes ». Double : les deux premiers ; simple : celui qui reste le moins.";
 "默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。" = "Activé par défaut, désactivable à tout moment. Seuls un ID d'installation aléatoire, la version de l'app et celle du système sont envoyés ; le serveur conserve la dernière IP source. Aucun compte, projet, session, jeton, coût ni quota.";
-"默认关闭。仅在 Claude Desktop 缓存不可用时，用 Claude Code CLI 的登录态查询 5h、周及模型额度，缓存 5 分钟；Token 只在内存中使用。" = "Désactivé par défaut. Uniquement si le cache de Claude Desktop est indisponible, utilise la connexion de Claude Code CLI pour interroger les quotas 5h, hebdo et par modèle (cache 5 min). Le jeton reste en mémoire.";
 "默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。" = "Par défaut, lit seulement les journaux locaux, sans réseau. Activé, utilise les identifiants locaux pour interroger l'API de facturation et obtenir le quota restant le plus récent.";
 "默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。" = "Désactivé par défaut. Activé, se connecte uniquement à l'interface protégée que l'app de bureau QwenWork expose sur 127.0.0.1 ; aucun identifiant lu ni enregistré. L'app doit rester connectée et en cours d'exécution.";
 "千问办公可能随之向官方服务刷新额度。" = "QwenWork peut actualiser son quota auprès du service officiel en conséquence.";
@@ -737,3 +720,6 @@
 "上次唤醒 %@ · 账号 %@ · 没有确认到新窗口（连续失败 %@ 次），会自动重试" = "Dernier réveil %@ · compte %@ · nouvelle fenêtre non confirmée (%@ échecs consécutifs), nouvel essai automatique";
 "开关、各账号状态和登录入口在「账号」页的 Claude 卡片里。" = "Le commutateur, l'état de chaque compte et la connexion se trouvent dans la carte Claude de la page Comptes.";
 "Claude 命令行：%@" = "Ligne de commande Claude : %@";
+"额度接口暂时限流，稍后自动重试" = "L'API de quota est temporairement limitée, nouvel essai automatique";
+"或在「账号」页完成命令行登录。" = "ou connectez-vous en ligne de commande depuis la page Comptes.";
+"用量统计不受影响。在「账号」页完成命令行登录后，客户端没开时也能读到额度。" = "Les statistiques d'usage ne sont pas affectées. Après la connexion en ligne de commande depuis la page Comptes, le quota peut être lu même quand l'app de bureau est fermée.";

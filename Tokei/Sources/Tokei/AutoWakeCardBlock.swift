@@ -26,7 +26,6 @@ struct AutoWakeCardBlock: View {
             if let log = lastWakeLine() { note(log) }
         }
         .opacity(enabled ? 1 : 0.55)
-        .onAppear { manager.refreshStatuses() }
     }
 
     private func binding(_ slot: Int) -> Binding<Bool> { slot == 1 ? $account1 : $account2 }
@@ -96,6 +95,8 @@ struct AutoWakeCardBlock: View {
             return (Theme.warnOrange, L("需要在命令行登录一次"))
         case .error:
             return (Theme.warnRed, L("读取失败，稍后自动重试"))
+        case .limited:
+            return (Theme.tSecondary, L("额度接口暂时限流，稍后自动重试"))
         case .unknown:
             return (Theme.tTertiary, L("检查中…"))
         }

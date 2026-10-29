@@ -16,15 +16,14 @@ final class AutoWakeManager: ObservableObject {
 
     /// 一轮检查要跑好几分钟（等新窗口出现），所以定时器和干活用不同的队列；状态读写统一过锁。
     private let queue = DispatchQueue(label: "com.tokei.autowake")
-    private let worker = DispatchQueue(label: "com.tokei.autowake.worker", qos: .utility, attributes: .concurrent)
+    /// 一次只跑一个账号的检查（同一时刻不并发打额度接口）。
+    private let worker = DispatchQueue(label: "com.tokei.autowake.worker", qos: .utility)
     private let lock = NSLock()
     private var states: [Int: AutoWakeAccountState] = [:]
     private var timer: DispatchSourceTimer?
     private var wakeObserver: NSObjectProtocol?
     private var defaultsObserver: NSObjectProtocol?
     private var running: Set<Int> = []
-    private var lastStatusRefresh = 0
-    private static let statusRefreshThrottle = 300
     private let saveLock = NSLock()
 
     private let root: URL = {
@@ -144,25 +143,6 @@ final class AutoWakeManager: ObservableObject {
         worker.async { [weak self] in self?.runStep(slot, force: force) }
     }
 
-    /// 打开设置页时刷新一遍显示用的状态（不会发唤醒）。
-    func refreshStatuses() {
-        queue.async { [weak self] in
-            // 离屏截图等没有调用 start() 的场景不能去碰真实账号。
-            guard let self, self.timer != nil else { return }
-            // 来回切页不要反复读：5 分钟内只读一次。
-            let now = Self.now()
-            guard now - self.lastStatusRefresh >= Self.statusRefreshThrottle else { return }
-            self.lastStatusRefresh = now
-            for slot in Self.slots {
-                var state = self.state(slot)
-                state.nextCheck = 0
-                self.setState(slot, state)
-            }
-            if self.enabled { self.tick() }
-            self.rearm()
-        }
-    }
-
     private func runStep(_ slot: Int, force: Bool) {
         defer {
             lock.lock()
@@ -173,6 +153,18 @@ final class AutoWakeManager: ObservableObject {
         }
 
         var state = self.state(slot)
+        // 额度接口按令牌限流：到了检查时刻先看值不值得真去问，不值得就只顺延下一次本地检查。
+        let covers = desktopCovers(state)
+        if !force, isLoggedInDir(slot) {
+            let active = claudeActivity(after: state.lastCheckAt ?? 0)
+            if !AutoWakePlanner.shouldRead(state, now: Self.now(), desktopCovers: covers, activitySinceLastRead: active) {
+                state.nextCheck = AutoWakePlanner.activeNextCheck(
+                    reset: state.lastKnownReset ?? Self.now(), now: Self.now(), desktopCovers: covers)
+                setState(slot, state)
+                saveStates()
+                return
+            }
+        }
         guard isLoggedInDir(slot) else {
             state.status = .needsLogin
             state.nextCheck = Self.now() + 60
@@ -190,7 +182,9 @@ final class AutoWakeManager: ObservableObject {
         DispatchQueue.main.async { self.claudeFound = true }
 
         let runner = AutoWakeProcessRunner.makeRunner(claudePath: claude, workingDirectory: workDirectory)
-        let result = AutoWakeEngine.step(state: state, configDir: configDir(slot), force: force, runner: runner)
+        let result = AutoWakeEngine.step(
+            state: state, configDir: configDir(slot), force: force,
+            desktopCovers: covers, runner: runner)
         setState(slot, result.state)
         saveStates()
         if let org = result.state.orgId, let reading = result.reading, reading.recognized,
@@ -203,6 +197,21 @@ final class AutoWakeManager: ObservableObject {
                 at: Int(Date().timeIntervalSince1970))
         }
         if result.action == .notifyFailure { notifyFailure(slot, state: result.state) }
+    }
+
+    /// 本机的 Claude Code 会话日志在 `after` 之后有没有写入（只看文件修改时间，不联网）。
+    private func claudeActivity(after: Int) -> Bool {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let roots = ActivityLogLocations.roots(home: home).filter { $0.tool.id == "claude" }
+        let latest = ActivityLogLocations.latestModifications(roots: roots)[ActivityTool.claude]
+        return (latest.map { Int($0.timeIntervalSince1970) } ?? 0) > after
+    }
+
+    /// 客户端缓存里这个账号的读数还新鲜（正在客户端里用），窗口中途就不用再去问接口。
+    private func desktopCovers(_ state: AutoWakeAccountState) -> Bool {
+        guard let org = state.orgId, let entry = ClaudeAccounts.load().accounts[org] else { return false }
+        let age = Self.now() - entry.updated
+        return age >= -300 && age <= ClaudeAccounts.liveTTL
     }
 
     // MARK: 状态存取
