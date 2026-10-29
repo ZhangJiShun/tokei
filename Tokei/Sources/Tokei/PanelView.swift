@@ -40,6 +40,8 @@ struct PanelView: View {
     /// 离屏截图检查用（Tokei --shot out.png --expand claude,codex --tab menuBar）；平时为空 / 默认。
     static var initialExpandedTools: Set<String> = []
     static var initialSettingsGroup: SettingsGroup = .general
+    /// 离屏截图用：`--settings-open a,b` 让这几个折叠行一开始就展开。
+    static var initialSettingsOpen: Set<String> = []
     @State private var settingsGroup: SettingsGroup = PanelView.initialSettingsGroup
     /// 总览列表里展开了详情的工具。
     @State private var expandedTools: Set<String> = PanelView.initialExpandedTools
@@ -234,6 +236,7 @@ struct PanelView: View {
             alignment: .top
         )
         .background { PanelBackdrop(tint: backdropTint, animated: backdropAnimated) }
+        .environment(\.maskPersonalInfo, store.captureMode)
         .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
         .onChange(of: mode) { next in
@@ -358,53 +361,14 @@ struct PanelView: View {
     }
 
     // MARK: - 品牌头部
-    // 节日皮肤:特定日期 logo 旁挂个小角标。
-    static func festiveEmoji() -> String? {
-        let c = Calendar.current.dateComponents([.month, .day], from: Date())
-        switch (c.month ?? 0, c.day ?? 0) {
-        case (12, 24), (12, 25): return "🎄"
-        case (1, 1):             return "🎉"
-        case (10, 31):           return "🎃"
-        case (2, 14):            return "❤️"
-        case (2, 16), (2, 17), (2, 18): return "🧧"   // 2026 春节
-        default:                 return nil
-        }
-    }
 
     var header: some View {
         HStack(spacing: 8) {
             Button {
                 if mode != .cards { withAnimation(Motion.page) { mode = .cards } }
             } label: {
-                HStack(spacing: 9) {
-                    // 品牌 Logo：香槟金。
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Theme.brand)
-                        Image(systemName: "timer")
-                            .font(.system(size: Theme.fontSize(14), weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 28, height: 28)
-                    .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
-                    .overlay(alignment: .topTrailing) {
-                        if let e = Self.festiveEmoji() {
-                            Text(e).font(.system(size: Theme.fontSize(11))).offset(x: 6, y: -6)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Tokei")
-                            .font(.system(size: Theme.fontSize(14), weight: .semibold))
-                            .foregroundStyle(Theme.tPrimary)
-                            .lineLimit(1)
-                        Text(L("知度 · AI 用量"))
-                            .font(.system(size: Theme.fontSize(10)))
-                            .foregroundStyle(Theme.tSecondary)
-                            .lineLimit(1)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                }
-                .contentShape(Rectangle())
+                PanelBrandLabel()
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .iconTip(L("主页"))
@@ -426,11 +390,14 @@ struct PanelView: View {
                     .iconTip(L("清洁键盘：锁住键盘，用鼠标解锁"))
                 ToolbarIconButton(icon: "display", active: false) { store.wipeScreen.start() }
                     .iconTip(L("擦屏幕：黑屏，动一下鼠标恢复"))
-                ToolbarIconButton(icon: copyFeedback ? "checkmark" : "photo.on.rectangle",
-                                  active: copyFeedback) {
-                    copyUsageImage()
+                // 设置页没有可分享的内容。
+                if mode != .settings {
+                    ToolbarIconButton(icon: copyFeedback ? "checkmark" : "photo.on.rectangle",
+                                      active: copyFeedback) {
+                        copyPageImage()
+                    }
+                    .iconTip(copyFeedback ? L("已复制") : L("复制本页图"))
                 }
-                .iconTip(copyFeedback ? L("已复制") : L("复制用量图"))
                 refreshButton
                 ToolbarIconButton(icon: "power", active: false) { NSApp.terminate(nil) }
                     .iconTip(L("退出"))
@@ -2197,22 +2164,6 @@ struct PanelView: View {
         return parts.isEmpty ? L("组织 %@", String(a.org.prefix(8)) + "…") : parts.joined(separator: " · ")
     }
 
-    /// 没有本地数据的工具（原来挂在总览底部，移到设置页「数据」分组）。
-    @ViewBuilder
-    var settingsInactiveToolsSection: some View {
-        if let u = store.usage {
-            let inactive = toolCards(for: u).filter { $0.visible && !$0.active }.map(\.name)
-            if !inactive.isEmpty {
-                settingsSection("eye.slash", L("数据")) {
-                    Text(L("未检测到本地数据：%@", inactive.joined(separator: " · ")))
-                        .font(.system(size: Theme.fontSize(9)))
-                        .foregroundStyle(Theme.tTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
     var emptyHint: some View {
         Text(L("暂无数据"))
             .font(.system(size: Theme.fontSize(10)))
@@ -2926,20 +2877,31 @@ struct PanelView: View {
         .help(help)
     }
 
-    /// Generate a multi-tool share card image for the current range.
-    private func copyUsageImage() {
-        guard let usage = store.usage else { return }
-        let ok = UsageShareImage.copyToPasteboard(
-            usage: usage,
-            range: sel,
-            visibility: toolVisibility,
-            updated: store.lastUpdated
-        )
-        guard ok else { return }
-        copiedToolID = nil
-        copyFeedback = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-            copyFeedback = false
+    /// 把面板此刻显示的这一页复制成图（页面内容直接取自面板，见 `PageShareImage`）。
+    private func copyPageImage() {
+        guard let host = store.snapshotHost, !store.captureMode else { return }
+        let pageLabel: String = {
+            switch mode {
+            case .cards: return sel.label
+            case .quotaHistory: return L("额度")
+            case .dashboard: return L("数据")
+            case .accounts: return L("账号")
+            case .projects: return L("项目")
+            case .settings: return L("设置")
+            }
+        }()
+        let context = PageShareImage.Context(
+            tint: backdropTint,
+            label: pageLabel,
+            footer: [L("Tokei · 知度"), UsageSummaryBuilder.formatUpdatedLine(store.lastUpdated)]
+                .compactMap { $0 }.joined(separator: " · "))
+        PageShareImage.copy(host: host, store: store, context: context) { ok in
+            guard ok else { return }
+            copiedToolID = nil
+            copyFeedback = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                copyFeedback = false
+            }
         }
     }
 
@@ -3072,6 +3034,8 @@ struct PanelView: View {
     @State private var grokBotAuthorizationResult = ""
     @State private var zedAuthorizing = false
     @State private var zedAuthorizationResult = ""
+    /// 设置页里当前展开的折叠行（键是各行自己起的名字）。
+    @State private var settingsOpen: Set<String> = PanelView.initialSettingsOpen
     @AppStorage("syncDir") private var syncDir = ""
     @AppStorage("deviceName") private var deviceName = ""
     @State private var configuredDeviceID: String?
@@ -3088,15 +3052,17 @@ struct PanelView: View {
     /// 空字符串表示没选过，见 AppLanguage.selected。
     @AppStorage(AppLanguage.defaultsKey) private var appLanguage = ""
 
-    /// 设置页顶部的三个分组标签。每个分组是一整页，几个设置区块上下排开；区块本身一行没改。
+    /// 设置页顶部的五个分组标签。每个分组是一整页，几个设置区块上下排开；区块里的设置项一项没删。
     enum SettingsGroup: String, CaseIterable, Identifiable {
-        case general, data, sync
+        case general, menubar, tools, sync, reminders
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: return L("通用")
-            case .data: return L("数据")
-            case .sync: return L("同步与提醒")
+            case .menubar: return L("菜单栏")
+            case .tools: return L("工具额度")
+            case .sync: return L("同步备份")
+            case .reminders: return L("提醒")
             }
         }
     }
@@ -3114,25 +3080,26 @@ struct PanelView: View {
                 switch settingsGroup {
                 case .general:
                     settingsAppearanceSection.staggerIn(1)
-                    settingsMenuBarSection.staggerIn(2)
-                    settingsSystemSection.staggerIn(3)
-                    settingsUpdateSection.staggerIn(4)
-                case .data:
-                    settingsClaudeAccountsSection.staggerIn(0)
-                    settingsInactiveToolsSection.staggerIn(0)
-                    settingsDataProtectionSection.staggerIn(1)
+                    settingsSystemSection.staggerIn(2)
+                    settingsPrivacySection.staggerIn(3)
+                    settingsKeyboardLockSection.staggerIn(4)
+                    settingsUpdateSection.staggerIn(5)
+                    settingsMaintenanceSection.staggerIn(5)
+                case .menubar:
+                    settingsMenuBarDynamicSection.staggerIn(1)
+                    settingsMenuBarIdleSection.staggerIn(2)
+                case .tools:
                     settingsAgentsSection.staggerIn(1)
                     settingsProviderQuotaSection.staggerIn(2)
-                    settingsPrivacySection.staggerIn(3)
+                    settingsClaudeAccountsSection.staggerIn(3)
                     settingsAutoWakeSection.staggerIn(4)
-                    settingsPricingSection.staggerIn(4)
-                    settingsDiagnosticsSection.staggerIn(5)
                 case .sync:
                     settingsSyncSection.staggerIn(1)
                     if !store.syncEnabled { settingsRemoteHintSection.staggerIn(2) }
-                    settingsReminderSection.staggerIn(3)
-                    settingsKeyboardLockSection.staggerIn(4)
-                    settingsQuotaAlertsSection.staggerIn(5)
+                    settingsDataProtectionSection.staggerIn(3)
+                case .reminders:
+                    settingsQuotaAlertsSection.staggerIn(1)
+                    settingsReminderSection.staggerIn(2)
                 }
             }
 
@@ -3254,8 +3221,8 @@ struct PanelView: View {
         }
     }
 
-    var settingsMenuBarSection: some View {
-        settingsSection("menubar.rectangle", L("菜单栏")) {
+    var settingsMenuBarDynamicSection: some View {
+        settingsSection("menubar.rectangle", L("用某个工具时")) {
             settingsToggleRow(L("动态显示"), isOn: $menuBarDynamic)
             Text(L("用某个 AI 工具时，菜单栏换成它的图标和剩余用量；停手一会儿后恢复成下面的显示。"))
                 .font(.system(size: Theme.fontSize(9.5)))
@@ -3286,12 +3253,14 @@ struct PanelView: View {
                     }
                 }
             }
-            Text(L("空闲时显示"))
-                .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                .foregroundStyle(Theme.tPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 8)
-                .overlay(alignment: .top) { settingsRowRule.offset(y: 2) }
+        }
+        .onChange(of: dynamicSettingsDigest) { _ in
+            (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
+        }
+    }
+
+    var settingsMenuBarIdleSection: some View {
+        settingsSection("menubar.rectangle", L("空闲时显示")) {
             settingsControlRow(L("信息")) {
                 ChoiceSegmented(
                     options: MenuBarDensity.allCases.map { (id: $0.rawValue, label: $0.label) },
@@ -3300,11 +3269,10 @@ struct PanelView: View {
             }
 
             settingsStackedValue(L("额度来源")) {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 7),
-                                    GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                FlowRow(spacing: 6) {
                     ForEach(MenuBarQuotaSource.allCases) { source in
-                        settingsRow(source.label, tint: source.themeColor,
-                                    isOn: menuBarQuotaBinding(source))
+                        ToggleChip(label: source.label, tint: source.themeColor,
+                                   isOn: menuBarQuotaBinding(source))
                     }
                 }
             }
@@ -3327,9 +3295,6 @@ struct PanelView: View {
                 )
                 Spacer()
             }
-        }
-        .onChange(of: dynamicSettingsDigest) { _ in
-            (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
         }
         .onChange(of: menuBarDensity) { _ in
             (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
@@ -3449,43 +3414,72 @@ struct PanelView: View {
         }
     }
 
+    /// 设置里「显示卡片」的全部开关。id 与 `toolCards` 里卡片的 id 一一对应，用来判断有没有本地数据。
+    private var settingsCardSwitches: [(id: String, label: String, tint: Color, binding: Binding<Bool>)] {
+        [
+            ("claude", "Claude", Theme.claude, $showClaude),
+            ("codex", "Codex", Theme.codex, $showCodex),
+            ("gemini", "Gemini / Antigravity", Theme.gemini, $showGemini),
+            ("cursor", "Cursor", Theme.cursor, $showCursor),
+            ("zed", "Zed", Theme.zed, $showZed),
+            ("sub2api", "Sub2API", Theme.sub2api, $showSub2API),
+            ("zai", "z.ai / GLM", Theme.zai, $showZai),
+            ("grok", "Grok", Theme.grok, $showGrok),
+            ("grok-bot", "Grok Bot", Theme.grokBot, $showGrokBot),
+            ("qoder", "Qoder Desktop", Theme.qoder, $showQoder),
+            ("qoderwork", "QoderWork", Theme.qoderwork, $showQoderWork),
+            ("qodercli", "Qoder CLI", Theme.qodercli, $showQoderCli),
+            ("qodercli_cn", "Qoder CN", Theme.qodercliCN, $showQoderCliCN),
+            ("hermes", "Hermes", Theme.hermes, $showHermes),
+            ("zcode", "ZCode", Theme.zcode, $showZcode),
+            ("mimocode", "MiMoCode", Theme.mimocode, $showMimoCode),
+            ("openclaw", "OpenClaw", Theme.openclaw, $showOpenClaw),
+            ("pi", "Pi", Theme.pi, $showPi),
+            ("prime_agent", "Prime Agent", Theme.primeAgent, $showPrimeAgent),
+            ("workbuddy", "WorkBuddy", Theme.workbuddy, $showWorkBuddy),
+            ("workbuddy-ai", "WorkBuddy Intl.", Theme.workbuddyAI, $showWorkBuddyAI),
+            ("codebuddy", "CodeBuddy", Theme.codebuddy, $showCodeBuddy),
+            ("deepseek_harness", "DeepSeek Harness", Theme.deepseekHarness, $showDeepSeekHarness),
+            ("opencode", "OpenCode", Theme.opencode, $showOpenCode),
+            ("qwencode", "Qwen Code", Theme.qwencode, $showQwenCode),
+            ("qwenwork", L("千问办公"), Theme.qwenwork, $showQwenWork),
+            ("kimicode", "Kimi Code", Theme.kimicode, $showKimiCode),
+            ("musecode", "Muse Code", Theme.musecode, $showMuseCode),
+            ("cmdcode", "Command Code", Theme.cmdcode, $showCmdCode),
+            ("copilot", "GitHub Copilot", Theme.copilot, $showCopilot),
+            ("devin", "Devin", Theme.devin, $showDevin),
+            ("minimax", "MiniMax Code", Theme.minimax, $showMiniMax),
+        ]
+    }
+
     var settingsAgentsSection: some View {
-        settingsSection("square.grid.2x2", L("显示卡片")) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 7),
-                                GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                settingsRow("Claude", tint: Theme.claude, isOn: $showClaude)
-                settingsRow("Codex", tint: Theme.codex, isOn: $showCodex)
-                settingsRow("Gemini / Antigravity", tint: Theme.gemini, isOn: $showGemini)
-                settingsRow("Cursor", tint: Theme.cursor, isOn: $showCursor)
-                settingsRow("Zed", tint: Theme.zed, isOn: $showZed)
-                settingsRow("Sub2API", tint: Theme.sub2api, isOn: $showSub2API)
-                settingsRow("z.ai / GLM", tint: Theme.zai, isOn: $showZai)
-                settingsRow("Grok", tint: Theme.grok, isOn: $showGrok)
-                settingsRow("Grok Bot", tint: Theme.grokBot, isOn: $showGrokBot)
-                settingsRow("Qoder Desktop", tint: Theme.qoder, isOn: $showQoder)
-                settingsRow("QoderWork", tint: Theme.qoderwork, isOn: $showQoderWork)
-                settingsRow("Qoder CLI", tint: Theme.qodercli, isOn: $showQoderCli)
-                settingsRow("Qoder CN", tint: Theme.qodercliCN, isOn: $showQoderCliCN)
-                settingsRow("Hermes", tint: Theme.hermes, isOn: $showHermes)
-                settingsRow("ZCode", tint: Theme.zcode, isOn: $showZcode)
-                settingsRow("MiMoCode", tint: Theme.mimocode, isOn: $showMimoCode)
-                settingsRow("OpenClaw", tint: Theme.openclaw, isOn: $showOpenClaw)
-                settingsRow("Pi", tint: Theme.pi, isOn: $showPi)
-                settingsRow("Prime Agent", tint: Theme.primeAgent, isOn: $showPrimeAgent)
-                settingsRow("WorkBuddy", tint: Theme.workbuddy, isOn: $showWorkBuddy)
-                settingsRow("WorkBuddy Intl.", tint: Theme.workbuddyAI, isOn: $showWorkBuddyAI)
-                settingsRow("CodeBuddy", tint: Theme.codebuddy, isOn: $showCodeBuddy)
-                settingsRow("DeepSeek Harness", tint: Theme.deepseekHarness, isOn: $showDeepSeekHarness)
-                settingsRow("OpenCode", tint: Theme.opencode, isOn: $showOpenCode)
-                settingsRow("Qwen Code", tint: Theme.qwencode, isOn: $showQwenCode)
-                settingsRow(L("千问办公"), tint: Theme.qwenwork, isOn: $showQwenWork)
-                settingsRow("Kimi Code", tint: Theme.kimicode, isOn: $showKimiCode)
-                settingsRow("Muse Code", tint: Theme.musecode, isOn: $showMuseCode)
-                settingsRow("Command Code", tint: Theme.cmdcode, isOn: $showCmdCode)
-                settingsRow("GitHub Copilot", tint: Theme.copilot, isOn: $showCopilot)
-                settingsRow("Devin", tint: Theme.devin, isOn: $showDevin)
-                settingsRow("MiniMax Code", tint: Theme.minimax, isOn: $showMiniMax)
+        let switches = settingsCardSwitches
+        let activeIDs: Set<String>? = store.usage.map { Set(toolCards(for: $0).filter(\.active).map(\.id)) }
+        let withData = switches.filter { activeIDs?.contains($0.id) ?? true }
+        let withoutData = switches.filter { !(activeIDs?.contains($0.id) ?? true) }
+        let shownCount = switches.filter { $0.binding.wrappedValue }.count
+        return settingsSection("square.grid.2x2", L("显示卡片")) {
+            settingsStackedValue(L("有数据")) {
+                FlowRow(spacing: 6) {
+                    ForEach(withData, id: \.id) { item in
+                        ToggleChip(label: item.label, tint: item.tint, isOn: item.binding)
+                    }
+                }
             }
+            if !withoutData.isEmpty {
+                settingsDisclosureRow("inactiveTools", title: L("未检测到本地数据"),
+                                      summary: L("%@ 个工具", withoutData.count)) {
+                    FlowRow(spacing: 6) {
+                        ForEach(withoutData, id: \.id) { item in
+                            ToggleChip(label: item.label, tint: item.tint, isOn: item.binding)
+                        }
+                    }
+                }
+            }
+            Text("\(shownCount) / \(switches.count)")
+                .font(.num(Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .onChange(of: showQoder) { enabled in
             Self.setQoderIdeEnabled(enabled)
@@ -3520,110 +3514,143 @@ struct PanelView: View {
         }
     }
 
+    /// 每个工具的额度查询一行：开关或状态在右边，授权按钮、密钥输入框点开才出现。
     var settingsProviderQuotaSection: some View {
-        settingsSection("key.horizontal.fill", L("Provider 额度")) {
-            Text(L("Cursor 复用 Cursor.app 登录态；Zed 首次使用需允许 Tokei 读取其 Keychain 登录态。Tokei 不保存这些登录密钥。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+        settingsSection("key.horizontal.fill", L("额度查询与授权")) {
+            settingsDisclosureRow("q-cursor", title: "Cursor", tint: Theme.cursor,
+                                  badge: showCursor ? (L("已开启"), Theme.okGreen) : (L("已关闭"), Theme.tTertiary),
+                                  expandable: false) { EmptyView() }
 
-            if showZed {
+            settingsDisclosureRow("q-zed", title: "Zed", tint: Theme.zed,
+                                  badge: showZed ? nil : (L("已关闭"), Theme.tTertiary)) {
+                if showZed {
+                    HStack(spacing: 8) {
+                        settingsActionButton(
+                            icon: "key.fill",
+                            title: zedAuthorizing ? L("等待授权…") : L("授权 Zed")
+                        ) {
+                            authorizeZedQuota()
+                        }
+                        .disabled(zedAuthorizing)
+                        if zedAuthorizing { ProgressView().controlSize(.mini) }
+                        if !zedAuthorizationResult.isEmpty {
+                            Text(zedAuthorizationResult)
+                                .font(.system(size: Theme.fontSize(9.5)))
+                                .foregroundStyle(Theme.tSecondary)
+                                .lineLimit(2)
+                        }
+                    }
+                } else {
+                    Text(L("先在「显示卡片」里打开它"))
+                        .font(.system(size: Theme.fontSize(9.5)))
+                        .foregroundStyle(Theme.tSecondary)
+                }
+            }
+
+            settingsDisclosureRow("q-grok", title: L("Grok 实时额度查询"), tint: Theme.grok,
+                                  trailing: { settingsQuotaSwitch($grokLiveQuotaEnabled) }) {
+                settingsQuotaNote(L("默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。"))
+            }
+
+            settingsDisclosureRow("q-grokbot", title: L("Grok Bot 额度查询"), tint: Theme.grokBot,
+                                  trailing: { settingsQuotaSwitch($grokBotQuotaEnabled) }) {
+                settingsQuotaNote(L("开启后使用 Grok Bot 自身登录态查询官方额度和 Token，并按 5 分钟缓存。已有授权会保留；未授权或授权失效时后台静默停止。系统授权窗口仅在主动点击授权时显示，登录 Token 仅在助手进程内存中使用。"))
+                if grokBotQuotaEnabled {
+                    HStack(spacing: 8) {
+                        settingsActionButton(
+                            icon: "key.fill",
+                            title: grokBotAuthorizing ? L("等待授权…") : L("授权 Grok Bot")
+                        ) {
+                            authorizeGrokBotQuota()
+                        }
+                        .disabled(grokBotAuthorizing)
+                        if grokBotAuthorizing { ProgressView().controlSize(.mini) }
+                        if !grokBotAuthorizationResult.isEmpty {
+                            Text(grokBotAuthorizationResult)
+                                .font(.system(size: Theme.fontSize(9.5)))
+                                .foregroundStyle(Theme.tSecondary)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+            }
+
+            settingsDisclosureRow("q-qwenwork", title: L("千问办公额度查询"), tint: Theme.qwenwork,
+                                  trailing: { settingsQuotaSwitch($qwenWorkQuotaEnabled) }) {
+                settingsQuotaNote(L("默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。"))
+                    .tip(L("千问办公可能随之向官方服务刷新额度。"))
+            }
+
+            settingsDisclosureRow("q-sub2api", title: "Sub2API", tint: Theme.sub2api,
+                                  badge: sub2APIKeyStored ? (L("已保存密钥"), Theme.okGreen) : (L("未配置"), Theme.tTertiary)) {
+                providerSettingsField(
+                    label: "Base URL",
+                    placeholder: "https://api.example.com",
+                    text: $sub2APIBaseURL
+                )
+                providerSettingsField(
+                    label: "API Key",
+                    placeholder: sub2APIKeyStored ? L("已保存，留空不修改") : "Group API Key",
+                    text: $sub2APIKey,
+                    secure: true
+                )
+                if sub2APIKeyStored {
+                    HStack {
+                        Spacer()
+                        settingsActionButton(icon: "trash", title: L("清除 Sub2API 密钥")) {
+                            clearProviderToken(.sub2api)
+                        }
+                    }
+                }
+            }
+
+            settingsDisclosureRow("q-zai", title: "z.ai / GLM", tint: Theme.zai,
+                                  badge: zaiKeyStored ? (L("已保存密钥"), Theme.okGreen) : (L("未配置"), Theme.tTertiary)) {
                 HStack(spacing: 8) {
-                    settingsActionButton(
-                        icon: "key.fill",
-                        title: zedAuthorizing ? L("等待授权…") : L("授权 Zed")
-                    ) {
-                        authorizeZedQuota()
-                    }
-                    .disabled(zedAuthorizing)
-                    if zedAuthorizing { ProgressView().controlSize(.mini) }
-                    if !zedAuthorizationResult.isEmpty {
-                        Text(zedAuthorizationResult)
-                            .font(.system(size: Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tSecondary)
-                            .lineLimit(2)
+                    Text(L("区域"))
+                        .font(.system(size: Theme.fontSize(9.5)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .frame(width: 52, alignment: .leading)
+                    ChoiceSegmented(
+                        options: [(id: "global", label: "Global"), (id: "bigmodel-cn", label: "BigModel CN")],
+                        selection: $zaiRegion)
+                }
+                providerSettingsField(
+                    label: "API Key",
+                    placeholder: zaiKeyStored ? L("已保存，留空不修改") : "Z_AI_API_KEY",
+                    text: $zaiKey,
+                    secure: true
+                )
+                if zaiKeyStored {
+                    HStack {
+                        Spacer()
+                        settingsActionButton(icon: "trash", title: L("清除 z.ai 密钥")) {
+                            clearProviderToken(.zai)
+                        }
                     }
                 }
             }
 
-            thinDivider
-
-            Text("Sub2API")
-                .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                .foregroundStyle(Theme.sub2api)
-            providerSettingsField(
-                label: "Base URL",
-                placeholder: "https://api.example.com",
-                text: $sub2APIBaseURL
-            )
-            providerSettingsField(
-                label: "API Key",
-                placeholder: sub2APIKeyStored ? L("已保存，留空不修改") : "Group API Key",
-                text: $sub2APIKey,
-                secure: true
-            )
-            if sub2APIKeyStored {
-                HStack {
-                    Spacer()
-                    settingsActionButton(icon: "trash", title: L("清除 Sub2API 密钥")) {
-                        clearProviderToken(.sub2api)
+            settingsDisclosureRow("q-minimax", title: "MiniMax Code", tint: Theme.minimax,
+                                  badge: miniMaxKeyStored ? (L("已保存密钥"), Theme.okGreen) : (L("未配置"), Theme.tTertiary)) {
+                settingsQuotaNote(L("Token 统计读本机数据，无需配置。填入 Token Plan 的 Key（sk-cp-…）后才会联网查询 5 小时与周额度；中国区与国际区自动识别。"))
+                providerSettingsField(
+                    label: "API Key",
+                    placeholder: miniMaxKeyStored ? L("已保存，留空不修改") : "Token Plan Key",
+                    text: $miniMaxKey,
+                    secure: true
+                )
+                if miniMaxKeyStored {
+                    HStack {
+                        Spacer()
+                        settingsActionButton(icon: "trash", title: L("清除 MiniMax 密钥")) {
+                            clearProviderToken(.minimax)
+                        }
                     }
                 }
             }
 
-            thinDivider
-
-            Text("z.ai / GLM")
-                .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                .foregroundStyle(Theme.zai)
-            HStack(spacing: 8) {
-                Text(L("区域"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .frame(width: 52, alignment: .leading)
-                ChoiceSegmented(
-                    options: [(id: "global", label: "Global"), (id: "bigmodel-cn", label: "BigModel CN")],
-                    selection: $zaiRegion)
-            }
-            providerSettingsField(
-                label: "API Key",
-                placeholder: zaiKeyStored ? L("已保存，留空不修改") : "Z_AI_API_KEY",
-                text: $zaiKey,
-                secure: true
-            )
-            if zaiKeyStored {
-                HStack {
-                    Spacer()
-                    settingsActionButton(icon: "trash", title: L("清除 z.ai 密钥")) {
-                        clearProviderToken(.zai)
-                    }
-                }
-            }
-
-            thinDivider
-
-            Text("MiniMax Code")
-                .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                .foregroundStyle(Theme.minimax)
-            Text(L("Token 统计读本机数据，无需配置。填入 Token Plan 的 Key（sk-cp-…）后才会联网查询 5 小时与周额度；中国区与国际区自动识别。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            providerSettingsField(
-                label: "API Key",
-                placeholder: miniMaxKeyStored ? L("已保存，留空不修改") : "Token Plan Key",
-                text: $miniMaxKey,
-                secure: true
-            )
-            if miniMaxKeyStored {
-                HStack {
-                    Spacer()
-                    settingsActionButton(icon: "trash", title: L("清除 MiniMax 密钥")) {
-                        clearProviderToken(.minimax)
-                    }
-                }
-            }
-
+            // 三家的区域、地址、密钥仍由这一个按钮一起保存。
             HStack {
                 settingsActionButton(icon: "checkmark.circle", title: L("保存 Provider 设置")) {
                     saveProviderSettings()
@@ -3635,7 +3662,42 @@ struct PanelView: View {
                         .foregroundStyle(providerSettingsResult == L("已保存") ? Color.green : Color.orange)
                 }
             }
+            .padding(.vertical, 8)
+            .overlay(alignment: .top) { settingsRowRule }
+
+            Text(L("Cursor 复用 Cursor.app 登录态；Zed 首次使用需允许 Tokei 读取其 Keychain 登录态。Tokei 不保存这些登录密钥。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onChange(of: grokLiveQuotaEnabled) { enabled in
+            Self.setGrokLiveQuotaEnabled(enabled)
+            store.refresh()
+        }
+        .onChange(of: grokBotQuotaEnabled) { enabled in
+            Self.setProviderQuotaEnabled("grok_bot", enabled)
+            store.refresh()
+        }
+        .onChange(of: qwenWorkQuotaEnabled) { enabled in
+            Self.setQwenWorkQuotaEnabled(enabled)
+            store.refresh()
+        }
+    }
+
+    private func settingsQuotaSwitch(_ isOn: Binding<Bool>) -> some View {
+        Toggle("", isOn: isOn)
+            .toggleStyle(PanelSwitchStyle(compact: true))
+            .labelsHidden()
+            .fixedSize()
+    }
+
+    private func settingsQuotaNote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: Theme.fontSize(9.5)))
+            .foregroundStyle(Theme.tSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -3788,7 +3850,7 @@ struct PanelView: View {
     }
 
     var settingsPrivacySection: some View {
-        settingsSection("lock.shield", L("隐私与额度")) {
+        settingsSection("lock.shield", L("隐私与网络")) {
             settingsToggleRow(L("应用活跃统计"), isOn: $activityStatisticsEnabled)
             Text(L("默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。")).tip(L("用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、会话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。"))
                 .font(.system(size: Theme.fontSize(9.5)))
@@ -3802,66 +3864,12 @@ struct PanelView: View {
                 .font(.system(size: Theme.fontSize(9.5)))
                 .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-
-            thinDivider
-
-            settingsToggleRow(L("Grok 实时额度查询"), isOn: $grokLiveQuotaEnabled)
-            Text(L("默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            thinDivider
-
-            settingsToggleRow(L("Grok Bot 额度查询"), isOn: $grokBotQuotaEnabled)
-            Text(L("开启后使用 Grok Bot 自身登录态查询官方额度和 Token，并按 5 分钟缓存。已有授权会保留；未授权或授权失效时后台静默停止。系统授权窗口仅在主动点击授权时显示，登录 Token 仅在助手进程内存中使用。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if grokBotQuotaEnabled {
-                HStack(spacing: 8) {
-                    settingsActionButton(
-                        icon: "key.fill",
-                        title: grokBotAuthorizing ? L("等待授权…") : L("授权 Grok Bot")
-                    ) {
-                        authorizeGrokBotQuota()
-                    }
-                    .disabled(grokBotAuthorizing)
-                    if grokBotAuthorizing { ProgressView().controlSize(.mini) }
-                    if !grokBotAuthorizationResult.isEmpty {
-                        Text(grokBotAuthorizationResult)
-                            .font(.system(size: Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tSecondary)
-                            .lineLimit(2)
-                    }
-                }
-            }
-
-            thinDivider
-
-            settingsToggleRow(L("千问办公额度查询"), isOn: $qwenWorkQuotaEnabled)
-            Text(L("默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。")).tip(L("千问办公可能随之向官方服务刷新额度。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .onChange(of: activityStatisticsEnabled) { _ in
             ActivityReporter.shared.preferencesChanged()
         }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
             CodexResetMonitor.shared.refresh(enabled: enabled && showCodex)
-        }
-        .onChange(of: grokLiveQuotaEnabled) { enabled in
-            Self.setGrokLiveQuotaEnabled(enabled)
-            store.refresh()
-        }
-        .onChange(of: grokBotQuotaEnabled) { enabled in
-            Self.setProviderQuotaEnabled("grok_bot", enabled)
-            store.refresh()
-        }
-        .onChange(of: qwenWorkQuotaEnabled) { enabled in
-            Self.setQwenWorkQuotaEnabled(enabled)
-            store.refresh()
         }
     }
 
@@ -3963,8 +3971,10 @@ struct PanelView: View {
             "minimax", miniMaxShown && ProviderCredentialStore.token(for: .minimax) != nil)
     }
 
-    var settingsPricingSection: some View {
-        settingsSection("dollarsign.circle", L("价格表")) {
+    /// 价格表和诊断：平时用不上，收进一个「维护」区块里，点开才显示。
+    var settingsMaintenanceSection: some View {
+        settingsSection("wrench.and.screwdriver", L("维护")) {
+            settingsDisclosureRow("pricing", title: L("价格表")) {
             HStack(spacing: 8) {
                 settingsActionButton(icon: "arrow.down.circle", title: L("全量更新")) {
                     runPriceUpdate("--update-prices", L("全量更新中…"))
@@ -3991,11 +4001,8 @@ struct PanelView: View {
                         }
                     }
             }
-        }
-    }
-
-    var settingsDiagnosticsSection: some View {
-        settingsSection("stethoscope", L("诊断")) {
+            }
+            settingsDisclosureRow("diagnostics", title: L("诊断")) {
             HStack(spacing: 8) {
                 settingsActionButton(
                     icon: debugOutput.isEmpty || debugRunning ? "ladybug" : "chevron.up.circle",
@@ -4054,6 +4061,7 @@ struct PanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.primary.opacity(0.05)))
+            }
             }
         }
     }
@@ -4188,16 +4196,22 @@ struct PanelView: View {
                             .frame(width: 150)
                     }
                 }
-                ForEach([("claude:5h", "Claude 5h"), ("claude:week", L("Claude 周")),
-                         ("claude:fable", "Claude Fable"), ("codex:5h", "Codex 5h"), ("codex:week", L("Codex 周")),
-                         ("kimicode:5h", "Kimi 5h"), ("kimicode:subscription", L("Kimi 订阅")), ("grok:quota", "Grok")], id: \.0) { option in
-                    settingsToggleRow(option.1, isOn: Binding(get: { store.quotaAlerts.settings.windows.contains(option.0) }, set: { enabled in
-                        var windows = store.quotaAlerts.settings.windows
-                        if enabled { windows.insert(option.0) } else { windows.remove(option.0) }
-                        UserDefaults.standard.set(Array(windows).sorted(), forKey: QuotaAlertCoordinator.windowsKey)
-                        store.quotaAlerts.resetBaselines()
-                        (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
-                    }))
+                settingsStackedValue(L("提醒哪些窗口")) {
+                    FlowRow(spacing: 6) {
+                        ForEach([("claude:5h", "Claude 5h", Theme.claude), ("claude:week", L("Claude 周"), Theme.claude),
+                                 ("claude:fable", "Claude Fable", Theme.claude), ("codex:5h", "Codex 5h", Theme.codex),
+                                 ("codex:week", L("Codex 周"), Theme.codex), ("kimicode:5h", "Kimi 5h", Theme.kimicode),
+                                 ("kimicode:subscription", L("Kimi 订阅"), Theme.kimicode), ("grok:quota", "Grok", Theme.grok)],
+                                id: \.0) { option in
+                            ToggleChip(label: option.1, tint: option.2, isOn: Binding(get: { store.quotaAlerts.settings.windows.contains(option.0) }, set: { enabled in
+                                var windows = store.quotaAlerts.settings.windows
+                                if enabled { windows.insert(option.0) } else { windows.remove(option.0) }
+                                UserDefaults.standard.set(Array(windows).sorted(), forKey: QuotaAlertCoordinator.windowsKey)
+                                store.quotaAlerts.resetBaselines()
+                                (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
+                            }))
+                        }
+                    }
                 }
             }
             if !store.quotaAlerts.permissionStatus.isEmpty {
@@ -4236,30 +4250,35 @@ struct PanelView: View {
     }
 
     var settingsKeyboardLockSection: some View {
-        settingsSection("keyboard", L("清洁键盘")) {
-            settingsControlRow(L("自动解锁时间")) {
-                ChoiceSegmented(
-                    options: KeyboardLock.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
-                    selection: $keyboardLockMinutes)
-                    .frame(width: 180)
+        settingsSection("keyboard", L("小工具")) {
+            settingsDisclosureRow(
+                "keyboardLock", title: L("清洁键盘"),
+                summary: L("%@ 分钟", keyboardLockMinutes) + " · " + (keyboardLockHold ? L("长按 2 秒") : L("单击"))
+            ) {
+                settingsControlRow(L("自动解锁时间")) {
+                    ChoiceSegmented(
+                        options: KeyboardLock.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
+                        selection: $keyboardLockMinutes)
+                        .frame(width: 180)
+                }
+                settingsControlRow(L("擦屏自动恢复时间")) {
+                    ChoiceSegmented(
+                        options: WipeScreenGuard.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
+                        selection: $wipeScreenMinutes)
+                        .frame(width: 180)
+                }
+                settingsToggleRow(L("同时屏蔽触控板点击"), isOn: $keyboardLockBlockMouse)
+                settingsControlRow(L("解锁方式")) {
+                    ChoiceSegmented(
+                        options: [(id: false, label: L("单击")), (id: true, label: L("长按 2 秒"))],
+                        selection: $keyboardLockHold)
+                        .frame(width: 150)
+                }
+                Text(L("电源键和 Touch ID 键拦不住，清洁时别压它们。首次使用需要在系统设置里给「辅助功能」权限。"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            settingsControlRow(L("擦屏自动恢复时间")) {
-                ChoiceSegmented(
-                    options: WipeScreenGuard.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
-                    selection: $wipeScreenMinutes)
-                    .frame(width: 180)
-            }
-            settingsToggleRow(L("同时屏蔽触控板点击"), isOn: $keyboardLockBlockMouse)
-            settingsControlRow(L("解锁方式")) {
-                ChoiceSegmented(
-                    options: [(id: false, label: L("单击")), (id: true, label: L("长按 2 秒"))],
-                    selection: $keyboardLockHold)
-                    .frame(width: 150)
-            }
-            Text(L("电源键和 Touch ID 键拦不住，清洁时别压它们。首次使用需要在系统设置里给「辅助功能」权限。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -4383,34 +4402,26 @@ struct PanelView: View {
                     let dataRepo = cachedRemoteUrl
                     let hasRemote = !dataRepo.isEmpty && dataRepo != L("<未配置 git remote>")
                         && (dataRepo.hasPrefix("http") || dataRepo.hasPrefix("git@") || dataRepo.hasPrefix("ssh://"))
-                    Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1)
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus.circle")
-                                .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                                .foregroundStyle(Theme.hermes)
-                            Text(L("添加设备"))
-                                .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                                .foregroundStyle(Theme.tSecondary)
-                        }
-
-                        if syncDir.isEmpty {
-                            Text(L("请先点击「选择」设置同步目录（需为 Git 仓库）"))
-                                .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            copyBlock(L("读取 %@ 并帮我创建 Tokei 私有数据仓库，配置多设备同步", Self.skillPath))
-                        } else if hasRemote {
-                            Text(L("另一台 Mac")).font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
-                            Text(L("安装 Tokei.app 后选择同一个数据仓库"))
-                                .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Rectangle().fill(Color.primary.opacity(0.04)).frame(height: 1)
-                            Text(L("远程 Linux")).font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
-                            copyBlock(linuxSetupCommand(remote: dataRepo))
-                        } else {
-                            Text(L("数据目录未关联 Git 仓库"))
-                                .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-                            copyBlock(L("读取 %@ 并帮我创建 Tokei 私有数据仓库，配置多设备同步", Self.skillPath))
+                    settingsDisclosureRow("addDevice", title: L("添加设备")) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if syncDir.isEmpty {
+                                Text(L("请先点击「选择」设置同步目录（需为 Git 仓库）"))
+                                    .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                copyBlock(L("读取 %@ 并帮我创建 Tokei 私有数据仓库，配置多设备同步", Self.skillPath))
+                            } else if hasRemote {
+                                Text(L("另一台 Mac")).font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
+                                Text(L("安装 Tokei.app 后选择同一个数据仓库"))
+                                    .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Rectangle().fill(Color.primary.opacity(0.04)).frame(height: 1)
+                                Text(L("远程 Linux")).font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
+                                copyBlock(linuxSetupCommand(remote: dataRepo))
+                            } else {
+                                Text(L("数据目录未关联 Git 仓库"))
+                                    .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
+                                copyBlock(L("读取 %@ 并帮我创建 Tokei 私有数据仓库，配置多设备同步", Self.skillPath))
+                            }
                         }
                     }
                 }
@@ -4639,6 +4650,82 @@ struct PanelView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
         .overlay(alignment: .top) { settingsRowRule }
+    }
+
+    private func settingsToggleOpen(_ key: String) {
+        withAnimation(Motion.expand) {
+            if settingsOpen.contains(key) { settingsOpen.remove(key) } else { settingsOpen.insert(key) }
+        }
+    }
+
+    /// 折叠行：标题（可带色点、一句摘要、状态徽标、右侧开关），点一下在下面展开 detail。
+    /// `expandable: false` 时只是一行状态，没有箭头。
+    func settingsDisclosureRow<T: View, D: View>(
+        _ key: String,
+        title: String,
+        summary: String? = nil,
+        tint: Color? = nil,
+        badge: (String, Color)? = nil,
+        expandable: Bool = true,
+        @ViewBuilder trailing: () -> T,
+        @ViewBuilder detail: () -> D
+    ) -> some View {
+        let open = expandable && settingsOpen.contains(key)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                if let tint { toolDot(tint) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: Theme.fontSize(12)))
+                        .foregroundStyle(Theme.tPrimary)
+                    if let summary {
+                        Text(summary)
+                            .font(.system(size: Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 6)
+                if let badge {
+                    Text(badge.0)
+                        .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                        .foregroundStyle(badge.1)
+                        .padding(.horizontal, 7).padding(.vertical, 1.5)
+                        .background(Capsule().fill(badge.1.opacity(0.15)))
+                }
+                trailing()
+                if expandable {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: Theme.fontSize(9), weight: .semibold))
+                        .foregroundStyle(Theme.tTertiary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { if expandable { settingsToggleOpen(key) } }
+            if open {
+                VStack(alignment: .leading, spacing: 8) { detail() }
+                    .padding(.top, 8)
+                    .padding(.leading, tint == nil ? 0 : 21)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { settingsRowRule }
+    }
+
+    func settingsDisclosureRow<D: View>(
+        _ key: String,
+        title: String,
+        summary: String? = nil,
+        tint: Color? = nil,
+        badge: (String, Color)? = nil,
+        expandable: Bool = true,
+        @ViewBuilder detail: () -> D
+    ) -> some View {
+        settingsDisclosureRow(key, title: title, summary: summary, tint: tint, badge: badge,
+                              expandable: expandable, trailing: { EmptyView() }, detail: detail)
     }
 
     static func validSyncDeviceID(_ value: String) -> String? {

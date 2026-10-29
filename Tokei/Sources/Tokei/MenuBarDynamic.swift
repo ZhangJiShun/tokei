@@ -247,6 +247,7 @@ enum MenuBarDynamic {
         let warned = (remaining ?? 100) <= 30
         let grayed = muted && !warned
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            MenuBarAppearanceProbe.report()
             let center = NSPoint(x: side / 2, y: side / 2)
             let radius: CGFloat = 9.2
             let lineWidth: CGFloat = 2.3
@@ -320,6 +321,7 @@ extension MenuBarDynamic {
         }
         // 带状态点（保持唤醒 / 额度告急）：模板图不能带颜色，所以改成绘制时取 labelColor 的非模板图。
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            MenuBarAppearanceProbe.report()
             if let symbol {
                 let mask = NSImage(size: symbol.size, flipped: false) { r in
                     symbol.draw(in: r)
@@ -342,4 +344,29 @@ extension MenuBarDynamic {
 extension ActivityTool {
     /// 环的颜色（取自登记项里的 RGB）。
     var nsColor: NSColor { NSColor(red: tint.r, green: tint.g, blue: tint.b, alpha: 1) }
+}
+
+
+/// 菜单栏实际是深还是浅：按钮的 `effectiveAppearance` 跟着系统外观，不跟壁纸染出来的菜单栏
+/// （浅色模式 + 深色壁纸时，菜单栏是白字，按钮却说自己是浅色）。
+/// 只有「绘制时」的外观是准的——环的图片就是绘制时取色，所以在它的绘制回调里顺手记一下，
+/// 变了就通知外面重设标题文字的颜色。
+enum MenuBarAppearanceProbe {
+    /// 最近一次绘制时的菜单栏是否是深色；还没画过为 nil。
+    private(set) static var isDark: Bool?
+    static var onChange: (() -> Void)?
+
+    static func report() {
+        let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        guard dark != isDark else { return }
+        isDark = dark
+        // 标题的颜色是之前按别的外观解析的，重设一次（画面指纹带外观，没变化时不会真的重画）。
+        DispatchQueue.main.async { onChange?() }
+    }
+
+    /// 解析标题文字颜色用的外观：绘制时量到的优先，没量到才退回按钮自己的。
+    static func appearance(fallback: NSAppearance) -> NSAppearance {
+        guard let isDark else { return fallback }
+        return NSAppearance(named: isDark ? .darkAqua : .aqua) ?? fallback
+    }
 }

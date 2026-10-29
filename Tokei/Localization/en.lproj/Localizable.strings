@@ -84,14 +84,12 @@
 "Kimi Code 的登录态很快到期，过期后 Tokei 不再查询官方额度，也不会代它刷新。在 Kimi Code 里发一条消息即可让它自行刷新，额度随后恢复更新。" = "Kimi Code's login session is expiring soon. After expiry Tokei stops querying official quota and will not refresh it on its behalf. Sending one message in Kimi Code lets it refresh itself, and quota updates resume.";
 "Kimi 订阅" = "Kimi subscription";
 "Loop滴神" = "Loop Legend";
-"Provider 额度" = "Provider Quota";
 "Reserve 剩余" = "Reserve remaining";
 "Sub2API URL 仅支持 HTTPS 或本机 HTTP" = "Sub2API URL supports HTTPS or local HTTP only";
 "Tokei · 知度" = "Tokei · AI Usage";
 "Tokei 仅通过千问办公桌面端的本机 QwenWork 接口读取额度，不读取或保存登录凭据。" = "Tokei only reads quota via the QwenWork desktop app's local QwenWork endpoint; it never reads or stores login credentials.";
 "Tokei 每 30 秒刷新，曲线按分钟聚合。保持应用运行后，这里会逐步出现数据。" = "Tokei refreshes every 30s, curves aggregated per minute. Keep the app running and data will appear here gradually.";
 "Tokei 用量 · %@" = "Tokei Usage · %@";
-"Tokei 用量" = "Tokei Usage";
 "Token 统计来自 Devin CLI 的会话库。" = "Token stats come from the Devin CLI session store.";
 "Token 统计来自 MiniMax Code 桌面端的本地数据库；" = "Token stats come from the MiniMax Code desktop app's local database; ";
 "Token 统计读本机数据，无需配置。填入 Token Plan 的 Key（sk-cp-…）后才会联网查询 5 小时与周额度；中国区与国际区自动识别。" = "Token stats are read locally, no setup needed. Tokei only goes online to query the 5-hour and weekly quota after you enter a Token Plan key (sk-cp-…); China and global regions are detected automatically.";
@@ -194,7 +192,6 @@
 "合计  %@" = "Total  %@";
 "合计 %@" = "Total %@";
 "合计" = "Total";
-"合计明细" = "Total breakdown";
 "同步" = "Sync";
 "同步中" = "Syncing";
 "同步任务已在运行" = "Sync task already running";
@@ -294,7 +291,6 @@
 "当前时间范围内还没有检测到明显额度变化" = "No significant quota change detected in this range yet";
 "当前版本 %@" = "Current version %@";
 "当前组织" = "Current organization";
-"当前范围无可分享的用量" = "No shareable usage in this range";
 "总成本" = "Total cost";
 "总额度" = "Total quota";
 "成就" = "Achievements";
@@ -361,7 +357,6 @@
 "未打包" = "Unpackaged";
 "未授权，或 Grok Bot 尚未登录" = "Not authorized, or Grok Bot is not signed in";
 "未授权，或 Zed 尚未登录" = "Not authorized, or Zed is not signed in";
-"未检测到本地数据：%@" = "No local data found: %@";
 "未知 (%@)" = "Unknown (%@)";
 "未知" = "Unknown";
 "未设置" = "Not set";
@@ -528,7 +523,6 @@
 "长跨度画的是每日真实 token 消耗，已合并所有设备的账本（CLI 清理旧日志也不缩水）；额度百分比快照只保留 7 天，画不了这么长。" = "Long ranges show daily actual token usage, merged across all devices' ledgers (pruning old CLI logs will not shrink it); quota-percentage snapshots are kept 7 days only, too short to draw this long.";
 "间隔" = "Interval";
 "防休眠" = "Caffeine";
-"隐私与额度" = "Privacy & Quota";
 "需要在系统设置中允许" = "Must be allowed in System Settings";
 "面板数据" = "Panel data";
 "顶层不是对象" = "Top level is not an object";
@@ -564,7 +558,6 @@
 "项目" = "Projects";
 "%@ · 总用量" = "%@ · Total usage";
 "通用" = "General";
-"同步与提醒" = "Sync & reminders";
 "背景动效" = "Background motion";
 "停手多久后恢复" = "Return to normal after idle for";
 "动态显示" = "Dynamic display";
@@ -652,7 +645,7 @@
 "默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。" = "Off by default. When on, connects only to the protected interface the QwenWork desktop app serves on 127.0.0.1; no login credentials are read or saved. The app must stay signed in and running.";
 "千问办公可能随之向官方服务刷新额度。" = "QwenWork may refresh its quota from the official service as a result.";
 "%@ 个会话" = "%@ sessions";
-"复制用量图" = "Copy usage image";
+"复制本页图" = "Copy this page as image";
 "表盘：\n外圈刻度 = 窗口已过去的时间\n环 = 剩余额度\n竖线 = 匀速消耗时应有的位置" = "Dial:\nouter ticks = time elapsed in the window\nring = quota remaining\nmarker = where steady use would be";
 "已隐藏 %@ 个不足 1 天的碎片周期" = "%@ fragment cycles under 1 day hidden";
 "显示 %@ 个临时目录项目" = "Show %@ temporary-folder projects";
@@ -833,3 +826,20 @@
 "额度接口暂时限流，稍后自动重试" = "The quota endpoint is temporarily rate-limited, will retry automatically";
 "或在「账号」页完成命令行登录。" = "or sign in on the command line from the Accounts page.";
 "用量统计不受影响。在「账号」页完成命令行登录后，客户端没开时也能读到额度。" = "Usage statistics are not affected. After signing in on the command line from the Accounts page, quota can be read even when the desktop app is closed.";
+"%@ 个工具" = "%@ tools";
+"先在「显示卡片」里打开它" = "Turn it on under “Show cards” first";
+"同步备份" = "Sync & backup";
+"小工具" = "Utilities";
+"工具额度" = "Tools & quotas";
+"已保存密钥" = "Key saved";
+"已关闭" = "Off";
+"已开启" = "On";
+"提醒" = "Alerts";
+"提醒哪些窗口" = "Windows to alert on";
+"有数据" = "With data";
+"未检测到本地数据" = "No local data detected";
+"未配置" = "Not set up";
+"用某个工具时" = "While a tool is in use";
+"维护" = "Maintenance";
+"隐私与网络" = "Privacy & network";
+"额度查询与授权" = "Quota lookups & authorization";

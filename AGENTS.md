@@ -166,7 +166,7 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 
 - 测试（改完必须全绿）：`python3 -m unittest discover -s tests`
 - 离屏截图（不启动 App 的窗口）：
-  - `Tokei --shot out.png --mode cards|quota|dashboard|projects|settings --scheme light|dark [--tab general|data|sync] [--expand claude,codex]`
+  - `Tokei --shot out.png --mode cards|quota|dashboard|projects|settings --scheme light|dark [--tab general|menubar|tools|sync|reminders] [--settings-open 折叠行名,…] [--expand claude,codex]`
   - `Tokei --panel-shape --scheme dark --shot out.png`：按真实窗口轮廓裁出面板，看四角
   - `Tokei --menubar-sample` / `--menubar-idle-sample`：菜单栏「在用」/「空闲」各种状态
   - `Tokei --usage /path/usage.json`：不跑采集器，直接渲染这份数据（看过期、空态）

@@ -241,28 +241,12 @@ struct UsageSummaryBuilderCheck {
             usage: usage, range: .today, visibility: hideGemini
         ).contains("输入"), "text totals include input detail")
 
-        // Generated share images (footer + per-tool).
+        // Generated share images (per-tool).
         try MainActor.assumeIsolated {
             guard let copilotLine, let copilotPng = UsageShareImage.pngData(
                 line: copilotLine, range: .today, updated: nil
             ) else { throw TestFailure.assertion("Copilot output-only share PNG missing") }
             try expect(copilotPng.count > 800 && copilotPng.starts(with: [0x89, 0x50, 0x4E, 0x47]), "Copilot output-only share PNG invalid")
-            guard let png = UsageShareImage.pngData(
-                usage: usage, range: .today, visibility: allVisible, updated: "更新 21:51:18"
-            ) else {
-                throw TestFailure.assertion("pngData returned nil")
-            }
-            try expect(png.count > 800, "png too small: \(png.count)")
-            try expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]), "not a PNG")
-
-            guard let hiddenPng = UsageShareImage.pngData(
-                usage: usage, range: .today, visibility: hideGemini, updated: nil
-            ) else {
-                throw TestFailure.assertion("hidden png nil")
-            }
-            try expect(hiddenPng.count > 800, "hidden png too small")
-            try expect(hiddenPng != png, "hidden vs all-visible images should differ")
-
             guard let codexLine = UsageSummaryBuilder.line(
                 forToolID: "codex", usage: usage, range: .today, visibility: allVisible
             ) else {
@@ -274,7 +258,6 @@ struct UsageSummaryBuilderCheck {
                 throw TestFailure.assertion("single-tool png nil")
             }
             try expect(singlePng.count > 800, "single png too small")
-            try expect(singlePng != png, "single-tool image should differ from overview")
 
             let wrote = UsageShareImage.copyToPasteboard(
                 line: codexLine, range: .today, updated: "更新 12:00:00"
@@ -312,6 +295,11 @@ struct UsageSummaryBuilderCheck {
             let tint = NSColor(UsageShareImage.tint(for: name))
             try expect(!tint.isEqual(gray), "\(name) share tint must not be gray")
         }
+
+        // 复制页面图时账号邮箱打码：邮箱留前 3 位和域名，非邮箱的账号名留前 2 个字符。
+        try expect(Privacy.mask("someone@example.com") == "som•••@example.com", "email mask")
+        try expect(Privacy.mask("ab@x.io") == "a•••@x.io", "short local part keeps one char")
+        try expect(Privacy.mask("grokhandle") == "gr•••", "non-email identity mask")
 
         print("usage summary builder checks passed")
     }

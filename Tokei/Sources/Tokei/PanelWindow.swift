@@ -38,7 +38,7 @@ final class PanelWindow: NSPanel {
 /// ——毛玻璃的形状只能这样裁，给它的图层加蒙版会让模糊失效。毛玻璃上面是 SwiftUI 内容，
 /// 内容用显式的形状蒙版裁（不依赖 `maskedCorners`，离屏渲染也能原样画出来，方便检查）。
 final class PanelContainerView: NSView {
-    static let cornerRadius: CGFloat = 14
+    static let cornerRadius: CGFloat = Theme.panelCornerRadius
     private let glass = NSVisualEffectView()
     private let content: NSView
     private let maskLayer = CAShapeLayer()

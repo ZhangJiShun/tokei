@@ -34,7 +34,7 @@ class MenuBarAlignmentTests(unittest.TestCase):
     def test_status_title_is_redrawn_when_the_menu_bar_appearance_changes(self):
         """自动切换深浅色时，标题文字颜色要跟着重设：指纹里带外观，并监听按钮的 effectiveAppearance。"""
         main = (SRC / "main.swift").read_text()
-        self.assertIn("b.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])", main)
+        self.assertIn("resolveAppearance.bestMatch(from: [.darkAqua, .aqua])", main)
         self.assertIn("b.observe(\\.effectiveAppearance", main)
 
     def test_status_title_colors_are_resolved_in_the_buttons_own_appearance(self):
@@ -42,7 +42,15 @@ class MenuBarAlignmentTests(unittest.TestCase):
         main = (SRC / "main.swift").read_text()
         self.assertIn("static func resolvedTitle(", main)
         self.assertIn("performAsCurrentDrawingAppearance", main[main.index("static func resolvedTitle("):][:600])
-        self.assertIn("Self.resolvedTitle(presentation.title, in: b.effectiveAppearance)", main)
+        self.assertIn("Self.resolvedTitle(presentation.title, in: resolveAppearance)", main)
+
+    def test_title_color_follows_the_appearance_measured_at_draw_time(self):
+        """浅色模式 + 深色壁纸：按钮自称浅色、菜单栏却是白字。要用环图片绘制时量到的外观解析数字颜色。"""
+        main = (SRC / "main.swift").read_text()
+        dyn = (SRC / "MenuBarDynamic.swift").read_text()
+        self.assertIn("MenuBarAppearanceProbe.appearance(fallback: b.effectiveAppearance)", main)
+        self.assertIn("MenuBarAppearanceProbe.onChange", main)
+        self.assertEqual(dyn.count("MenuBarAppearanceProbe.report()"), 2)
 
 
 if __name__ == "__main__":

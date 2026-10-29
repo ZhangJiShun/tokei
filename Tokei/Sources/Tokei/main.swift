@@ -22,6 +22,10 @@ final class Store: ObservableObject {
     @Published var popoverVisible = false
     /// 面板固定住：点外面、鼠标移开都不收。只在本次运行内有效，重启后回到未固定。
     @Published var panelPinned = false
+    /// 复制页面图的瞬间为 true：页面里的邮箱打码、操作控件隐藏，截完立刻复原。
+    @Published var captureMode = false
+    /// 面板内容的承载视图，复制页面图时从它截图。
+    weak var snapshotHost: NSView?
     /// 正在跑刷新。空态卡片靠它区分「这个区间真没用量」和「还没刷出来」——
     /// 两者长得一模一样，但一个是结论，一个只是还没轮到。
     @Published var isRefreshing = false
@@ -398,6 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let b = statusItem.button {
             hoverCard.attach(to: b)
             // 菜单栏外观变了（自动切换深浅色、壁纸变了）就重画一次。
+            MenuBarAppearanceProbe.onChange = { [weak self] in self?.statusAppearanceDidChange() }
             statusAppearanceObservation = b.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
                 DispatchQueue.main.async { self?.statusAppearanceDidChange() }
             }
@@ -424,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
         // 页面切换只改变固定画布内部内容，窗口大小不由 SwiftUI 的内容尺寸驱动。
         host.sizingOptions = []
+        store.snapshotHost = host
         panelController = PanelController(content: host)
         panelController.isPinned = { [weak self] in self?.store.panelPinned ?? false }
         panelController.autoCollapseEnabled = {
@@ -605,7 +611,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 画面指纹没变就不重设图标和标题：重设会让状态项重新排版，每次刷新都来一遍没有意义。
         // 菜单栏深浅也算进指纹：开着「自动切换深浅色」时，白天解析出来的文字颜色（labelColor）
         // 到了晚上不会自己更新，必须在外观变了之后重设一次标题（否则深色菜单栏上数字是黑的）。
-        let appearance = b.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])?.rawValue ?? ""
+        let resolveAppearance = MenuBarAppearanceProbe.appearance(fallback: b.effectiveAppearance)
+        let appearance = resolveAppearance.bestMatch(from: [.darkAqua, .aqua])?.rawValue ?? ""
         let key = presentation.signature.isEmpty ? "" : presentation.signature + "|\(syncWarning)|\(appearance)"
         if key.isEmpty || key != lastPresentationKey {
             lastPresentationKey = key
@@ -617,7 +624,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 文字颜色（labelColor 这类动态色）按「按钮自己的外观」解析成固定颜色再交给按钮：
             // 直接交动态色时，它按设置标题那一刻的外观解析（跟着系统外观，不跟菜单栏实际深浅），
             // 浅色模式 + 深色壁纸的菜单栏上就会是黑字（环是绘制时才取色，所以环是对的、数字看不见）。
-            let title = Self.resolvedTitle(presentation.title, in: b.effectiveAppearance)
+            let title = Self.resolvedTitle(presentation.title, in: resolveAppearance)
             if syncWarning {
                 let warned = NSMutableAttributedString(attributedString: title)
                 warned.append(NSAttributedString(
@@ -929,7 +936,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum Shot {
     static var isOffline: Bool {
         CommandLine.arguments.contains("--usage") &&
-            (CommandLine.arguments.contains("--shot") || CommandLine.arguments.contains("--share-shot"))
+            (CommandLine.arguments.contains("--shot") || CommandLine.arguments.contains("--share-shot")
+                || CommandLine.arguments.contains("--page-shot"))
     }
 
     private final class OfflineLoginItemService: LoginItemServicing {
@@ -1161,6 +1169,81 @@ enum Shot {
         exit(0)
     }
 
+    /// `--page-shot`：走和真实相机按钮同一条路径（把面板放进真实的 NSHostingView，等数据加载完，
+    /// 再套上「分享版」截下来），用来检查复制页面图的成品。和 `--shot` 的区别是数据页、项目页的内容
+    /// 是加载完的，不是骨架屏。
+    static func pageShot(path: String) {
+        _ = NSApplication.shared
+        RenderMode.offscreen = true
+        var scheme: ColorScheme = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        if let i = CommandLine.arguments.firstIndex(of: "--scheme"), CommandLine.arguments.count > i + 1 {
+            scheme = CommandLine.arguments[i + 1] == "light" ? .light : .dark
+        }
+        NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        let usage = loadUsageForShot()
+        OffscreenRender.suppressTips = true
+        MainActor.assumeIsolated {
+            let store = Store(offline: isOffline)
+            store.usage = usage
+            store.lastUpdated = L("更新 %@", DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short))
+            // 窗口高度默认 640（和真实面板一样的画布），逼出滚动；--window-height 可改。
+            var windowHeight: CGFloat = 640
+            if let i = CommandLine.arguments.firstIndex(of: "--window-height"), CommandLine.arguments.count > i + 1,
+               let h = Double(CommandLine.arguments[i + 1]) { windowHeight = CGFloat(h) }
+            let layout = PanelLayoutContext(contentSize: CGSize(width: Theme.panelWidth, height: windowHeight))
+            if CommandLine.arguments.contains("--lazy-test") {
+                // 合成的懒加载列表：检查「先滚一遍再截」能截到没滚到过的行。
+                let lazyHost = NSHostingView(rootView: ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(0..<60, id: \.self) { Text("Row \($0)").frame(maxWidth: .infinity, alignment: .leading).padding(6).background(Color.blue.opacity(0.2)) }
+                    }.padding(8)
+                }.frame(width: Theme.panelWidth, height: windowHeight))
+                lazyHost.sizingOptions = []
+                let lazyWindow = PanelWindow()
+                lazyWindow.setContentSize(NSSize(width: Theme.panelWidth, height: windowHeight))
+                lazyWindow.alphaValue = 0
+                lazyWindow.contentView = PanelContainerView(content: lazyHost)
+                lazyWindow.orderFrontRegardless()
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+                guard let image = PageShareImage.snapshotBody(host: lazyHost), let tiff = image.tiffRepresentation,
+                      let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { exit(1) }
+                try? png.write(to: URL(fileURLWithPath: path))
+                exit(0)
+            }
+            let host = NSHostingView(rootView: PanelView(store: store, layout: layout))
+            host.sizingOptions = []
+            store.snapshotHost = host
+            // 和真实面板一样的窗口（无边框 NSPanel）；放在屏幕上的真实位置，但完全透明，用户看不到。
+            let window = PanelWindow()
+            window.setContentSize(NSSize(width: Theme.panelWidth, height: windowHeight))
+            window.setFrameOrigin(NSPoint(x: 120, y: 120))
+            window.alphaValue = 0
+            window.contentView = PanelContainerView(content: host)
+            window.orderFrontRegardless()
+            func spin(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+            spin(4)  // 数据页、项目页的内容是异步加载的
+            var image: NSImage?
+            var finished = false
+            let modeName = CommandLine.arguments.firstIndex(of: "--mode").flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil } ?? "cards"
+            let context = PageShareImage.Context(
+                tint: Theme.accent, label: modeName == "cards" ? RangeKey.today.label : modeName,
+                footer: [L("Tokei · 知度"), UsageSummaryBuilder.formatUpdatedLine(store.lastUpdated)]
+                    .compactMap { $0 }.joined(separator: " · "))
+            PageShareImage.capture(host: host, store: store, context: context) { image = $0; finished = true }
+            while !finished { spin(0.05) }
+            guard let image, let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+                fputs("Tokei --page-shot: render failed\n", stderr)
+                exit(1)
+            }
+            do { try png.write(to: URL(fileURLWithPath: path)) } catch {
+                fputs("Tokei --page-shot: \(error)\n", stderr)
+                exit(1)
+            }
+        }
+        exit(0)
+    }
+
     static func run(path: String) {
         if CommandLine.arguments.contains("--menubar-sample") { menuBarSample(path: path) }
         if CommandLine.arguments.contains("--menubar-idle-sample") { menuBarIdleSample(path: path) }
@@ -1387,6 +1470,9 @@ if let idx = CommandLine.arguments.firstIndex(of: "--tab"), CommandLine.argument
    let group = PanelView.SettingsGroup(rawValue: CommandLine.arguments[idx + 1]) {
     PanelView.initialSettingsGroup = group
 }
+if let idx = CommandLine.arguments.firstIndex(of: "--settings-open"), CommandLine.arguments.count > idx + 1 {
+    PanelView.initialSettingsOpen = Set(CommandLine.arguments[idx + 1].split(separator: ",").map(String.init))
+}
 
 if let idx = CommandLine.arguments.firstIndex(of: "--share-shot") {
     let out = CommandLine.arguments.count > idx + 1
@@ -1398,6 +1484,12 @@ if let idx = CommandLine.arguments.firstIndex(of: "--shot") {
     let out = CommandLine.arguments.count > idx + 1
         ? CommandLine.arguments[idx + 1] : "/tmp/tokei_shot.png"
     Shot.run(path: out)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--page-shot") {
+    let out = CommandLine.arguments.count > idx + 1
+        ? CommandLine.arguments[idx + 1] : "/tmp/tokei_page.png"
+    Shot.pageShot(path: out)
 }
 
 let app = NSApplication.shared

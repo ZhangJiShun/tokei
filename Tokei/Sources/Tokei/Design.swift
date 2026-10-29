@@ -57,6 +57,101 @@ func moneyText(_ usd: Double, _ cny: Double? = nil) -> Text {
 /// 截图模式下改用等价的纯 SwiftUI 底（无模糊），方便逐页检查配色与排版。
 enum RenderMode { static var offscreen = false }
 
+/// 复制页面图的瞬间为 true：账号邮箱等个人信息要打码（见 `PageShareImage`）。
+private struct MaskPersonalInfoKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var maskPersonalInfo: Bool {
+        get { self[MaskPersonalInfoKey.self] }
+        set { self[MaskPersonalInfoKey.self] = newValue }
+    }
+}
+
+/// 面板标题栏左边的品牌标识：Logo + 「Tokei / 知度 · AI 用量」。面板和复制出来的图共用这一份。
+struct PanelBrandLabel: View {
+    /// 节日皮肤：特定日期 logo 旁挂个小角标。
+    static func festiveEmoji() -> String? {
+        let c = Calendar.current.dateComponents([.month, .day], from: Date())
+        switch (c.month ?? 0, c.day ?? 0) {
+        case (12, 24), (12, 25): return "🎄"
+        case (1, 1):             return "🎉"
+        case (10, 31):           return "🎃"
+        case (2, 14):            return "❤️"
+        case (2, 16), (2, 17), (2, 18): return "🧧"   // 2026 春节
+        default:                 return nil
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            // 品牌 Logo：香槟金。
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Theme.brand)
+                Image(systemName: "timer")
+                    .font(.system(size: Theme.fontSize(14), weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 28, height: 28)
+            .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+            .overlay(alignment: .topTrailing) {
+                if let e = Self.festiveEmoji() {
+                    Text(e).font(.system(size: Theme.fontSize(11))).offset(x: 6, y: -6)
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Tokei")
+                    .font(.system(size: Theme.fontSize(14), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .lineLimit(1)
+                Text(L("知度 · AI 用量"))
+                    .font(.system(size: Theme.fontSize(10)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+}
+
+/// 头部右上角的小标签（复制出来的图里写时间范围 / 页面名）。
+struct SharePill: View {
+    var text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: Theme.fontSize(11), weight: .semibold))
+            .foregroundStyle(Theme.tSecondary)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Capsule().fill(Theme.tSecondary.opacity(0.14)))
+    }
+}
+
+enum Privacy {
+    /// `someone@example.com` → `som•••@example.com`；不是邮箱的账号名只留前两个字符。
+    static func mask(_ identity: String) -> String {
+        if let at = identity.firstIndex(of: "@"), at != identity.startIndex {
+            let local = identity[..<at]
+            return String(local.prefix(local.count > 3 ? 3 : 1)) + "•••" + identity[at...]
+        }
+        return String(identity.prefix(2)) + "•••"
+    }
+}
+
+extension View {
+    /// 复制出来的图的轮廓：和面板展开后一样的圆角（所有分享图通用）。
+    func shareImageShape() -> some View {
+        clipShape(RoundedRectangle(cornerRadius: Theme.panelCornerRadius, style: .continuous))
+    }
+}
+
+/// 复制出来的图的底。真实面板的底是系统毛玻璃（`NSVisualEffectView` 的 `.popover`，颜色由系统按桌面壁纸
+/// 实时算出来，代码里没有固定值），截不下来；这里用系统自己的窗口背景色近似，跟着深 / 浅色走。
+/// 顶部的工具色渐变由 `PanelBackdrop` 叠上去。
+struct ShareGlassBase: View {
+    var body: some View {
+        Color(nsColor: .windowBackgroundColor)
+    }
+}
+
 /// 截图模式下的"壁纸 + 玻璃着色"，近似真实面板在彩色壁纸上的观感。
 struct OffscreenGlass: View {
     var body: some View {
@@ -154,6 +249,8 @@ enum Theme {
 
     /// 所有页面统一的面板宽度（不再有 322 / 640 两套）。
     static let panelWidth: CGFloat = 380
+    /// 面板四角的圆角半径（窗口、复制出来的图共用）。
+    static let panelCornerRadius: CGFloat = 14
     static let cardRadius: CGFloat = 14
     static let outerPad: CGFloat = 12
     static let cardSpacing: CGFloat = 10

@@ -1,56 +1,11 @@
 import SwiftUI
 import AppKit
 
-/// Renders a shareable usage card image (generated to match native panel styling).
+/// 单个工具的分享图（每张工具卡上的小相机）。整页的图见 `PageShareImage`。
+/// 画法跟着面板走：浅 / 深色跟随当前外观，底是面板同款的渐变，宽度和面板一致。
 enum UsageShareImage {
-    static let multiWidth: CGFloat = 380
-    static let singleWidth: CGFloat = 340
+    static let singleWidth: CGFloat = Theme.panelWidth
     static let renderScale: CGFloat = 2
-
-    // MARK: - Multi-tool (footer Copy)
-
-    @MainActor
-    static func render(
-        usage: Usage,
-        range: RangeKey,
-        visibility: UsageToolVisibility,
-        updated: String? = nil
-    ) -> NSImage? {
-        let lines = UsageSummaryBuilder.toolLines(
-            usage: usage, range: range, visibility: visibility
-        )
-        return renderView(
-            UsageShareOverviewView(
-                range: range,
-                lines: lines,
-                totals: UsageSummaryBuilder.totals(for: lines),
-                updatedLine: UsageSummaryBuilder.formatUpdatedLine(updated)
-            )
-        )
-    }
-
-    @MainActor
-    static func pngData(
-        usage: Usage,
-        range: RangeKey,
-        visibility: UsageToolVisibility,
-        updated: String? = nil
-    ) -> Data? {
-        png(from: render(usage: usage, range: range, visibility: visibility, updated: updated))
-    }
-
-    @MainActor
-    @discardableResult
-    static func copyToPasteboard(
-        usage: Usage,
-        range: RangeKey,
-        visibility: UsageToolVisibility,
-        updated: String? = nil
-    ) -> Bool {
-        writeToPasteboard(
-            render(usage: usage, range: range, visibility: visibility, updated: updated)
-        )
-    }
 
     // MARK: - Single tool (per-card Copy)
 
@@ -92,7 +47,8 @@ enum UsageShareImage {
 
     @MainActor
     private static func renderView<V: View>(_ content: V) -> NSImage? {
-        let renderer = ImageRenderer(content: content.environment(\.colorScheme, .dark))
+        let dark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let renderer = ImageRenderer(content: content.environment(\.colorScheme, dark ? .dark : .light))
         renderer.scale = renderScale
         guard let cg = renderer.cgImage else { return nil }
         let size = NSSize(width: CGFloat(cg.width) / renderScale,
@@ -108,7 +64,7 @@ enum UsageShareImage {
     }
 
     @MainActor
-    private static func writeToPasteboard(_ image: NSImage?) -> Bool {
+    static func writeToPasteboard(_ image: NSImage?) -> Bool {
         guard let image else { return false }
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -157,113 +113,6 @@ enum UsageShareImage {
     }
 }
 
-// MARK: - Overview (all tools)
-
-struct UsageShareOverviewView: View {
-    var range: RangeKey
-    var lines: [UsageSummaryBuilder.Line]
-    var totals: UsageSummaryBuilder.Totals
-    var updatedLine: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            shareHeader(title: L("Tokei 用量"), subtitle: range.label, tint: Theme.claude)
-
-            if lines.isEmpty {
-                Text(L("当前范围无可分享的用量"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.tTertiary)
-                    .padding(.vertical, 18)
-            } else {
-                VStack(spacing: 10) {
-                    ForEach(lines) { line in
-                        nativeToolCard(line, rangeLabel: range.label, compact: true)
-                    }
-                }
-
-                detailedTotals
-            }
-
-            footerBrand(updatedLine)
-        }
-        .padding(16)
-        .frame(width: UsageShareImage.multiWidth, alignment: .topLeading)
-        .background(shareBackground)
-    }
-
-    private var detailedTotals: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L("合计明细"))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Theme.tSecondary)
-
-            if totals.tokens > 0 {
-                CostHeadline(
-                    value: Fmt.human(totals.tokens),
-                    caption: L("%@ 总量", range.label),
-                    tint: Theme.claude
-                )
-            } else if totals.calls > 0 {
-                CostHeadline(
-                    value: Fmt.human(totals.calls),
-                    caption: L("%@ 响应", range.label),
-                    tint: Theme.claude
-                )
-            }
-
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                alignment: .leading,
-                spacing: 9
-            ) {
-                if totals.cost > 0 || totals.cost_cny > 0 {
-                    MetricCell(icon: "dollarsign.circle", label: L("≈成本"),
-                               value: nativeMoney(totals.cost, totals.cost_cny), tint: Theme.claude)
-                }
-                MetricCell(icon: "square.grid.2x2", label: L("工具"),
-                           value: "\(totals.tools)", tint: Theme.codex)
-                if totals.sessions > 0 {
-                    MetricCell(icon: "bubble.left.and.bubble.right", label: L("会话"),
-                               value: "\(totals.sessions)", tint: Theme.gemini)
-                }
-                if totals.calls > 0 {
-                    MetricCell(icon: "waveform", label: L("调用"),
-                               value: "\(totals.calls)", tint: Theme.grok)
-                }
-                if totals.input > 0 {
-                    MetricCell(icon: "arrow.down", label: L("输入"),
-                               value: Fmt.human(totals.input), tint: Theme.claude)
-                }
-                if totals.output > 0 {
-                    MetricCell(icon: "arrow.up", label: L("输出"),
-                               value: Fmt.human(totals.output), tint: Theme.codex)
-                }
-                if totals.cacheRead > 0 {
-                    MetricCell(icon: "bolt.fill", label: L("缓存读"),
-                               value: Fmt.human(totals.cacheRead), tint: Theme.hermes)
-                }
-                if totals.cacheWrite > 0 {
-                    MetricCell(icon: "square.stack.3d.up.fill", label: L("缓存写"),
-                               value: Fmt.human(totals.cacheWrite), tint: Theme.pi)
-                }
-                if totals.reason > 0 {
-                    MetricCell(icon: "brain", label: L("推理"),
-                               value: Fmt.human(totals.reason), tint: Theme.gemini)
-                }
-            }
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .fill(Color.black.opacity(0.30))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                )
-        )
-    }
-}
-
 // MARK: - Single tool
 
 struct UsageShareToolView: View {
@@ -273,62 +122,40 @@ struct UsageShareToolView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            shareHeader(title: line.name, subtitle: "Tokei · \(range.label)",
-                        tint: UsageShareImage.tint(for: line.name), sessions: line.sessions)
+            shareHeader(range: range)
             nativeToolCard(line, rangeLabel: range.label, compact: false)
             footerBrand(updatedLine)
         }
-        .padding(16)
+        .padding(.horizontal, Theme.outerPad)
+        .padding(.vertical, 14)
         .frame(width: UsageShareImage.singleWidth, alignment: .topLeading)
-        .background(shareBackground)
+        .background(shareBackground(tint: UsageShareImage.tint(for: line.name)))
+        .shareImageShape()
     }
 }
 
 // MARK: - Shared pieces (native panel look)
 
-private var shareBackground: some View {
-    RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .fill(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.20, green: 0.21, blue: 0.25),
-                    Color(red: 0.12, green: 0.13, blue: 0.16),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-        )
+/// 和面板同款：不透明近似底 + 工具色从顶部向下淡出的渐变。
+private func shareBackground(tint: Color) -> some View {
+    ZStack {
+        ShareGlassBase()
+        LinearGradient(
+            stops: [
+                .init(color: tint.opacity(0.26), location: 0),
+                .init(color: tint.opacity(0.08), location: 0.3),
+                .init(color: tint.opacity(0), location: 0.7),
+            ],
+            startPoint: .top, endPoint: .bottom)
+    }
 }
 
-private func shareHeader(
-    title: String, subtitle: String, tint: Color, sessions: Int? = nil
-) -> some View {
+/// 品牌头：和面板同一个品牌视图 + 时间范围小标签。
+private func shareHeader(range: RangeKey) -> some View {
     HStack(spacing: 9) {
-        Image(systemName: "timer")
-            .font(.system(size: 15, weight: .bold))
-            .foregroundStyle(tint)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.tPrimary)
-                if let sessions, sessions > 0 {
-                    Text("\(sessions)")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 5).padding(.vertical, 1.5)
-                        .background(Capsule().fill(tint.opacity(0.14)))
-                }
-            }
-            Text(subtitle)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Theme.tTertiary)
-        }
+        PanelBrandLabel()
         Spacer(minLength: 0)
+        SharePill(text: range.label)
     }
 }
 
@@ -343,11 +170,11 @@ private func nativeToolCard(
             Circle().fill(tint.gradient).frame(width: 8, height: 8)
                 .shadow(color: tint.opacity(0.55), radius: 3)
             Text(line.name)
-                .font(.system(size: compact ? 13 : 14, weight: .bold))
+                .font(.system(size: Theme.fontSize(compact ? 13 : 14), weight: .bold))
                 .foregroundStyle(Theme.tPrimary)
             if let sessions = line.sessions, sessions > 0 {
                 Text("\(sessions)")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .font(.system(size: Theme.fontSize(10), weight: .bold, design: .rounded))
                     .foregroundStyle(tint)
                     .padding(.horizontal, 5).padding(.vertical, 1.5)
                     .background(Capsule().fill(tint.opacity(0.14)))
@@ -408,32 +235,17 @@ private func nativeToolCard(
         }
     }
     .padding(12)
-    .background(
+    .background(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Theme.cardFill))
+    .overlay(
         RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-            .fill(Color.black.opacity(0.28))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [tint.opacity(0.35), Color.white.opacity(0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            )
-    )
+            .strokeBorder(
+                LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge], startPoint: .top, endPoint: .bottom),
+                lineWidth: 0.5))
 }
 
 private func footerBrand(_ updatedLine: String?) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-        if let updatedLine {
-            Text(updatedLine)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(Theme.tTertiary)
-        }
-        Text(L("Tokei · 知度"))
-            .font(.system(size: 9, weight: .medium))
-            .foregroundStyle(Theme.tTertiary.opacity(0.85))
-    }
+    Text([L("Tokei · 知度"), updatedLine].compactMap { $0 }.joined(separator: " · "))
+        .font(.num(Theme.fontSize(10)))
+        .foregroundStyle(Theme.tTertiary)
+        .frame(maxWidth: .infinity)
 }

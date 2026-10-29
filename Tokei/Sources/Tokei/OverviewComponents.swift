@@ -12,12 +12,14 @@ struct PanelBackdrop: View {
     var tint: Color
     /// 面板可见且用户没关动效、系统没开「减少动态效果」。
     var animated: Bool
+    /// 复制页面图时：真实毛玻璃截不下来，改画一层不透明的近似底。
+    var opaqueBase = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let dark = scheme == .dark
         ZStack {
-            if RenderMode.offscreen { OffscreenGlass() }
+            if opaqueBase { ShareGlassBase() } else if RenderMode.offscreen { OffscreenGlass() }
             // 工具色渐变只覆盖顶部固定高度（约 300pt），不随面板变高铺满大半个面板。
             // macOS 13 的渐变不会自己在两种颜色之间插值：按颜色当作不同的层，新层淡入、旧层淡出，
             // 切换工具时背景色就是渐变过去而不是硬切。

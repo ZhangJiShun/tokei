@@ -56,9 +56,23 @@ class OverviewLayoutTests(unittest.TestCase):
         self.assertIn("if let tokens, let template = tokens_template {\n            return L(template, Fmt.human(tokens))", wrapped,
                       "成就里的数字和回顾大数字走同一个 Fmt.human，四舍五入一致")
         self.assertIn('(\\\\d) (亿|万)', wrapped, "没有原始数的老缓存：至少去掉数字和单位之间的空格")
-        self.assertIn('L("复制用量图")', panel, "相机按钮的提示要说清复制什么")
-        self.assertIn('settingsRow("Gemini / Antigravity", tint: Theme.gemini', panel, "Antigravity 字样保留，长标签靠自动缩小字号放下")
+        self.assertIn('L("复制本页图")', panel, "相机按钮的提示要说清复制什么")
+        self.assertIn('("gemini", "Gemini / Antigravity", Theme.gemini', panel, "Antigravity 字样保留（显示卡片的药丸标签）")
         self.assertIn("表盘：\\n外圈刻度", read("QuotaDial.swift"), "ⓘ 提示分行，不在词中间断开")
+
+    def test_copy_page_image_captures_the_live_page(self):
+        """相机按钮截的是面板当前这一页的完整内容（不再另画一套总览图）。"""
+        panel = read("PanelView.swift")
+        share = read("PageShareImage.swift")
+        self.assertIn("PageShareImage.copy(host: host, store: store, context: context)", panel)
+        self.assertIn("if mode != .settings {", panel, "设置页没有可分享内容，相机按钮隐藏")
+        self.assertIn(".environment(\\.maskPersonalInfo, store.captureMode)", panel, "截图瞬间邮箱打码")
+        self.assertIn("documentView", share, "取滚动区的完整内容，没滚出来的部分也在")
+        self.assertIn("bitmapImageRepForCachingDisplay", share, "内容取自真实面板视图，数据已加载")
+        self.assertIn("PanelBackdrop(tint: context.tint, animated: false, opaqueBase: true)", share,
+                      "真实毛玻璃截不下来，另画不透明近似底")
+        self.assertIn("PanelBrandLabel()", panel, "头部品牌标识和面板共用同一个视图")
+        self.assertNotIn("CaptureHeightKey", panel, "不再靠 SwiftUI 报高度（真实窗口里读不到）")
 
     def test_dark_segment_thumb_is_brighter(self):
         self.assertIn("dark: .white.opacity(0.30)", read("Design.swift"))

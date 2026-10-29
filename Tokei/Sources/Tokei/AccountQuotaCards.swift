@@ -103,13 +103,14 @@ private struct AccountCardHeader<Trailing: View>: View {
     var tint: Color
     var identity: String?
     @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.maskPersonalInfo) private var mask
 
     var body: some View {
         HStack(spacing: 7) {
             Circle().fill(tint).frame(width: 9, height: 9)
             Text(tool).font(.system(size: Theme.fontSize(14), weight: .semibold)).lineLimit(1).fixedSize()
             if let identity, !identity.isEmpty {
-                Text(identity)
+                Text(mask ? Privacy.mask(identity) : identity)
                     .font(.system(size: Theme.fontSize(11.5)))
                     .foregroundStyle(Theme.tSecondary)
                     .lineLimit(1).truncationMode(.middle)
@@ -226,6 +227,7 @@ private struct SubscriptionStrip: View {
 struct ClaudeAccountsCard<Footer: View>: View {
     var claude: ClaudeStat
     @ViewBuilder var footer: () -> Footer
+    @Environment(\.maskPersonalInfo) private var maskPersonalInfo
 
     var body: some View {
         let accounts = (claude.accounts ?? []).sorted { $0.number < $1.number }
@@ -265,7 +267,7 @@ struct ClaudeAccountsCard<Footer: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 AccountBadge(number: a.number, tint: Theme.claude, size: 17)
-                Text(a.email ?? L("账号 %@", "\(a.number)"))
+                Text(a.email.map { maskPersonalInfo ? Privacy.mask($0) : $0 } ?? L("账号 %@", "\(a.number)"))
                     .font(.system(size: Theme.fontSize(12.5), weight: .medium))
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
