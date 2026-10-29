@@ -703,6 +703,8 @@
 "登录账号 %@…" = "Connecter le compte %@…";
 "立即测试" = "Tester maintenant";
 "已暂停" = "En pause";
+"上次唤醒 %@" = "Dernier réveil %@";
+"上次唤醒 %@ 没确认（连续失败 %@ 次）" = "Dernier réveil %@ non confirmé (%@ échecs d'affilée)";
 "窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口" = "Envoie un tout petit message pour ouvrir la nouvelle fenêtre si aucune session n'est lancée 2 minutes après la fin de la fenêtre";
 "窗口进行中 · %@ 重置" = "Fenêtre active · réinitialisation %@";
 "窗口空闲 · 即将唤醒" = "Fenêtre inactive · réveil imminent";
@@ -711,8 +713,6 @@
 "自动唤醒失败" = "Échec du réveil auto";
 "账号 %@ 连续 %@ 次没能点着新窗口。可以在设置里看详情或重新登录。" = "Le compte %@ n'a pas pu démarrer de nouvelle fenêtre %@ fois de suite. Voir les Réglages ou se reconnecter.";
 "窗口结束后等 2 分钟，你没开新会话，就自动发一条最短的消息把新窗口点着，一直循环。只用本机的 Claude 命令行，每次约 800 token。" = "2 minutes après la fin d'une fenêtre, si vous n'avez pas ouvert de nouvelle session, un message minimal est envoyé pour démarrer la suivante, en boucle. Utilise uniquement la ligne de commande Claude locale, environ 800 tokens à chaque fois.";
-"上次唤醒 %@ · 账号 %@ · 新窗口已确认，%@ 重置" = "Dernier réveil %@ · compte %@ · nouvelle fenêtre confirmée, réinitialisation %@";
-"上次唤醒 %@ · 账号 %@ · 没有确认到新窗口（连续失败 %@ 次），会自动重试" = "Dernier réveil %@ · compte %@ · nouvelle fenêtre non confirmée (%@ échecs consécutifs), nouvel essai automatique";
 "开关、各账号状态和登录入口在「账号」页的 Claude 卡片里。" = "Le commutateur, l'état de chaque compte et la connexion se trouvent dans la carte Claude de la page Comptes.";
 "Claude 命令行：%@" = "Ligne de commande Claude : %@";
 "额度接口暂时限流，稍后自动重试" = "L'API de quota est temporairement limitée, nouvel essai automatique";

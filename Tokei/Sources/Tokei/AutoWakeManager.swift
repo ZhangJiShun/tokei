@@ -63,6 +63,7 @@ final class AutoWakeManager: ObservableObject {
 
     func start() {
         loadStates()
+        log("启动") // l10n-ignore
         queue.async { [weak self] in self?.rearm() }
         // 改了总开关或账号开关，马上按新设置重新定闹钟。
         defaultsObserver = NotificationCenter.default.addObserver(
@@ -162,6 +163,7 @@ final class AutoWakeManager: ObservableObject {
                     reset: state.lastKnownReset ?? Self.now(), now: Self.now(), desktopCovers: covers)
                 setState(slot, state)
                 saveStates()
+                log("账号\(slot) 本轮不读：窗口进行中，下次 \(Self.stamp(state.nextCheck))") // l10n-ignore
                 return
             }
         }
@@ -187,6 +189,9 @@ final class AutoWakeManager: ObservableObject {
             desktopCovers: covers, runner: runner)
         setState(slot, result.state)
         saveStates()
+        log("账号\(slot)\(force ? "（手动）" : "") 动作=\(result.action) 发了消息=\(result.woke) 状态=\(result.state.status) " // l10n-ignore
+            + "重置=\(Self.stamp(result.state.lastKnownReset)) 唤醒确认=\(result.state.lastWakeOK.map { "\($0)" } ?? "-") " // l10n-ignore
+            + "下次=\(Self.stamp(result.state.nextCheck))") // l10n-ignore
         if let org = result.state.orgId, let reading = result.reading, reading.recognized,
            !reading.notLoggedIn {
             // 窗口空闲时读数里没有 5h 的重置时间：记成 0% 且无重置，账号页显示「空闲」。
@@ -285,6 +290,36 @@ final class AutoWakeManager: ObservableObject {
         guard (try? script.write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         NSWorkspace.shared.open(url)
+    }
+
+    private static func stamp(_ epoch: Int?) -> String {
+        guard let epoch, epoch > 0 else { return "-" }
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm:ss"
+        return f.string(from: Date(timeIntervalSince1970: TimeInterval(epoch)))
+    }
+
+    /// 只追加的决策日志（`~/.tokei/autowake.log`）：每轮检查做了什么、为什么，事后好查。
+    /// 只写时间、账号编号、动作和状态，不含邮箱和令牌；超过 200 KB 只保留最后 400 行。
+    private let logLock = NSLock()
+    private func log(_ message: String) {
+        logLock.lock()
+        defer { logLock.unlock() }
+        let url = root.appendingPathComponent("autowake.log")
+        let line = "\(Self.stamp(Self.now())) \(message)\n"
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            let size = handle.offsetInFile
+            try? handle.close()
+            if size > 200_000, let text = try? String(contentsOf: url, encoding: .utf8) {
+                let kept = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(400).joined(separator: "\n") + "\n"
+                try? kept.write(to: url, atomically: true, encoding: .utf8)
+            }
+        } else {
+            try? line.write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 
     private static func now() -> Int { Int(Date().timeIntervalSince1970) }

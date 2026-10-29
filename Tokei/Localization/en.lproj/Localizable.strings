@@ -813,6 +813,8 @@
 "登录账号 %@…" = "Sign in to account %@…";
 "立即测试" = "Test now";
 "已暂停" = "Paused";
+"上次唤醒 %@" = "Last wake %@";
+"上次唤醒 %@ 没确认（连续失败 %@ 次）" = "Last wake %@ not confirmed (%@ failures in a row)";
 "窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口" = "Starts a new window with one tiny message if you haven't opened a session 2 minutes after the window ends";
 "窗口进行中 · %@ 重置" = "Window active · resets %@";
 "窗口空闲 · 即将唤醒" = "Window idle · waking soon";
@@ -821,8 +823,6 @@
 "自动唤醒失败" = "Auto-wake failed";
 "账号 %@ 连续 %@ 次没能点着新窗口。可以在设置里看详情或重新登录。" = "Account %@ failed to start a new window %@ times in a row. Check Settings for details or sign in again.";
 "窗口结束后等 2 分钟，你没开新会话，就自动发一条最短的消息把新窗口点着，一直循环。只用本机的 Claude 命令行，每次约 800 token。" = "2 minutes after a window ends, if you haven't started a new session, a minimal message is sent to start the next window, repeating. Uses only the local Claude command line, about 800 tokens each time.";
-"上次唤醒 %@ · 账号 %@ · 新窗口已确认，%@ 重置" = "Last wake %@ · account %@ · new window confirmed, resets %@";
-"上次唤醒 %@ · 账号 %@ · 没有确认到新窗口（连续失败 %@ 次），会自动重试" = "Last wake %@ · account %@ · new window not confirmed (%@ failures in a row), will retry automatically";
 "开关、各账号状态和登录入口在「账号」页的 Claude 卡片里。" = "The switch, per-account status and sign-in are in the Claude card on the Accounts page.";
 "Claude 命令行：%@" = "Claude command line: %@";
 "额度接口暂时限流，稍后自动重试" = "The quota endpoint is temporarily rate-limited, will retry automatically";

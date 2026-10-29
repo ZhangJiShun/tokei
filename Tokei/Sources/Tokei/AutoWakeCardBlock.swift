@@ -5,7 +5,6 @@ struct AutoWakeCardBlock: View {
     @ObservedObject private var manager = AutoWakeManager.shared
     @AppStorage(AutoWakeManager.accountEnabledKey(1)) private var account1 = true
     @AppStorage(AutoWakeManager.accountEnabledKey(2)) private var account2 = true
-    @State private var choosingTest = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -23,7 +22,6 @@ struct AutoWakeCardBlock: View {
                 note(L("没有找到 claude 命令行程序，请先安装 Claude Code。"), color: Theme.warnOrange)
             }
             ForEach(AutoWakeManager.slots, id: \.self) { slot in accountRow(slot) }
-            footer()
         }
     }
 
@@ -64,10 +62,24 @@ struct AutoWakeCardBlock: View {
             }
             HStack(spacing: 6) {
                 Circle().fill(paused ? Theme.controlFillStrong : line.color).frame(width: 6, height: 6)
-                Text(paused ? L("已暂停") : line.text)
+                Text(paused ? L("已暂停") : statusText(line.text, state: state, loggedIn: loggedIn))
                     .font(.system(size: Theme.fontSize(10.5)))
                     .foregroundStyle(paused ? Theme.tTertiary : Theme.tSecondary)
                     .lineLimit(2)
+                Spacer(minLength: 4)
+                if loggedIn {
+                    Button { manager.testNow(slot) } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: Theme.fontSize(9), weight: .semibold))
+                            .foregroundStyle(Theme.tSecondary)
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(Theme.controlFill))
+                            .opacity(manager.busy.contains(slot) ? 0.4 : 1)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(manager.busy.contains(slot))
+                    .tip(L("立即测试"))
+                }
             }
             .padding(.leading, 23)
             if !loggedIn {
@@ -81,54 +93,6 @@ struct AutoWakeCardBlock: View {
                     .background(Capsule().fill(Color.accentColor))
             }
         }
-    }
-
-    /// 上次唤醒 + 「立即测试」（不常用，放在最底下）。多于一个账号时点开选账号，选项在下面展开。
-    @ViewBuilder
-    private func footer() -> some View {
-        let testable = AutoWakeManager.slots.filter { manager.isLoggedInDir($0) }
-        let busy = !manager.busy.isEmpty
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 6) {
-                if let log = lastWakeLine() { note(log) }
-                Spacer(minLength: 4)
-                if !testable.isEmpty {
-                    Button {
-                        if testable.count == 1 { manager.testNow(testable[0]) }
-                        else { withAnimation(Motion.expand) { choosingTest.toggle() } }
-                    } label: {
-                        Text(busy ? L("检查中…") : L("立即测试") + (testable.count > 1 ? (choosingTest ? " ▴" : " ▾") : ""))
-                            .font(.system(size: Theme.fontSize(10), weight: .medium))
-                            .foregroundStyle(Theme.tSecondary)
-                            .fixedSize()
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(busy)
-                }
-            }
-            if choosingTest && testable.count > 1 {
-                HStack(spacing: 6) {
-                    ForEach(testable, id: \.self) { slot in
-                        Button {
-                            withAnimation(Motion.expand) { choosingTest = false }
-                            manager.testNow(slot)
-                        } label: {
-                            HStack(spacing: 5) {
-                                AccountBadge(number: displayNumber(slot), tint: Theme.claude, size: 14)
-                                Text(L("账号 %@", "\(displayNumber(slot))"))
-                                    .font(.system(size: Theme.fontSize(10.5), weight: .medium))
-                                    .foregroundStyle(Theme.tPrimary)
-                            }
-                            .padding(.horizontal, 9).padding(.vertical, 4)
-                            .background(Capsule().fill(Theme.controlFill))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-        }
-        .padding(.top, 4)
     }
 
     private func statusLine(_ state: AutoWakeAccountState, loggedIn: Bool) -> (color: Color, text: String) {
@@ -165,18 +129,11 @@ struct AutoWakeCardBlock: View {
         return Fmt.reset(epoch)
     }
 
-    private func lastWakeLine() -> String? {
-        let candidates = AutoWakeManager.slots.compactMap { slot -> (Int, AutoWakeAccountState)? in
-            let state = manager.state(slot)
-            return state.lastWakeAt == nil ? nil : (slot, state)
-        }
-        guard let (slot, state) = candidates.max(by: { ($0.1.lastWakeAt ?? 0) < ($1.1.lastWakeAt ?? 0) }),
-              let at = state.lastWakeAt else { return nil }
-        let who = "\(displayNumber(slot))"
-        if state.lastWakeOK == true {
-            return L("上次唤醒 %@ · 账号 %@ · 新窗口已确认，%@ 重置", Fmt.reset(at), who, resetText(state.lastWakeReset))
-        }
-        return L("上次唤醒 %@ · 账号 %@ · 没有确认到新窗口（连续失败 %@ 次），会自动重试",
-                 Fmt.reset(at), who, "\(state.failCount)")
+    /// 状态后面接这个账号自己的「上次唤醒」。失败时才写出失败次数。
+    private func statusText(_ base: String, state: AutoWakeAccountState, loggedIn: Bool) -> String {
+        guard loggedIn, let at = state.lastWakeAt else { return base }
+        let when = resetText(at)
+        if state.lastWakeOK == true { return base + " · " + L("上次唤醒 %@", when) }
+        return base + " · " + L("上次唤醒 %@ 没确认（连续失败 %@ 次）", when, "\(state.failCount)")
     }
 }
