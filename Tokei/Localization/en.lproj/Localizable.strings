@@ -812,6 +812,8 @@
 "这个账号还没在命令行登录过。点「登录」会打开终端，在 Tokei 自己的独立目录里登录，不影响客户端和其它账号。授权页用的是浏览器里登录的账号，要换号请用无痕窗口。" = "This account hasn't signed in on the command line yet. Tap Sign in to open Terminal and sign in inside Tokei's own separate folder; the desktop app and other accounts are not affected. The authorization page uses whichever account your browser is signed in to, so use a private window to switch accounts.";
 "登录账号 %@…" = "Sign in to account %@…";
 "立即测试" = "Test now";
+"已暂停" = "Paused";
+"窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口" = "Starts a new window with one tiny message if you haven't opened a session 2 minutes after the window ends";
 "窗口进行中 · %@ 重置" = "Window active · resets %@";
 "窗口空闲 · 即将唤醒" = "Window idle · waking soon";
 "需要在命令行登录一次" = "Needs a one-time command-line sign-in";

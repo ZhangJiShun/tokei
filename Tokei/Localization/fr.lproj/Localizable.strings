@@ -702,6 +702,8 @@
 "这个账号还没在命令行登录过。点「登录」会打开终端，在 Tokei 自己的独立目录里登录，不影响客户端和其它账号。授权页用的是浏览器里登录的账号，要换号请用无痕窗口。" = "Ce compte ne s'est pas encore connecté en ligne de commande. Appuyez sur Se connecter pour ouvrir le Terminal et vous connecter dans un dossier propre à Tokei ; l'app de bureau et les autres comptes ne sont pas affectés. La page d'autorisation utilise le compte connecté dans votre navigateur : utilisez une fenêtre privée pour changer de compte.";
 "登录账号 %@…" = "Connecter le compte %@…";
 "立即测试" = "Tester maintenant";
+"已暂停" = "En pause";
+"窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口" = "Envoie un tout petit message pour ouvrir la nouvelle fenêtre si aucune session n'est lancée 2 minutes après la fin de la fenêtre";
 "窗口进行中 · %@ 重置" = "Fenêtre active · réinitialisation %@";
 "窗口空闲 · 即将唤醒" = "Fenêtre inactive · réveil imminent";
 "需要在命令行登录一次" = "Connexion unique en ligne de commande requise";

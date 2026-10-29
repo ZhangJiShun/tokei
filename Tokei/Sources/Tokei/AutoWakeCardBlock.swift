@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// 账号页 Claude 卡片里的「自动唤醒」一块：总开关、每个账号一行（状态 + 开关）、上次唤醒、登录入口。
+/// 账号页 Claude 卡片里的「自动唤醒」一块：每个账号两行（邮箱 + 开关 / 状态）、上次唤醒与「立即测试」、登录入口。没有总开关：两个账号都关就等于关。
 struct AutoWakeCardBlock: View {
     @ObservedObject private var manager = AutoWakeManager.shared
-    @AppStorage(AutoWakeManager.enabledKey) private var enabled = true
     @AppStorage(AutoWakeManager.accountEnabledKey(1)) private var account1 = true
     @AppStorage(AutoWakeManager.accountEnabledKey(2)) private var account2 = true
 
@@ -17,15 +16,14 @@ struct AutoWakeCardBlock: View {
                     .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
                     .tip(L("窗口结束后等 2 分钟，你没开新会话，就自动发一条最短的消息把新窗口点着，一直循环。只用本机的 Claude 命令行，每次约 800 token。"))
                 Spacer(minLength: 4)
-                Toggle("", isOn: $enabled).toggleStyle(PanelSwitchStyle()).labelsHidden()
             }
+            note(L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"))
             if !manager.claudeFound {
                 note(L("没有找到 claude 命令行程序，请先安装 Claude Code。"), color: Theme.warnOrange)
             }
             ForEach(AutoWakeManager.slots, id: \.self) { slot in accountRow(slot) }
-            if let log = lastWakeLine() { note(log) }
+            footer()
         }
-        .opacity(enabled ? 1 : 0.55)
     }
 
     private func binding(_ slot: Int) -> Binding<Bool> { slot == 1 ? $account1 : $account2 }
@@ -48,29 +46,29 @@ struct AutoWakeCardBlock: View {
         let state = manager.state(slot)
         let loggedIn = manager.isLoggedInDir(slot)
         let line = statusLine(state, loggedIn: loggedIn)
-        return VStack(alignment: .leading, spacing: 5) {
+        let paused = loggedIn && !binding(slot).wrappedValue
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
                 AccountBadge(number: displayNumber(slot), tint: loggedIn ? Theme.claude : Theme.tTertiary, size: 16)
-                Circle().fill(line.color).frame(width: 6, height: 6)
-                Text(line.text)
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .lineLimit(2)
-                    .tip(state.email ?? "")
+                Text(state.email ?? L("账号 %@", "\(displayNumber(slot))"))
+                    .font(.system(size: Theme.fontSize(11.5)))
+                    .foregroundStyle(paused ? Theme.tTertiary : Theme.tPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer(minLength: 4)
-                if loggedIn {
-                    Button(manager.busy.contains(slot) ? L("检查中…") : L("立即测试")) { manager.testNow(slot) }
-                        .buttonStyle(.plain)
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.tSecondary)
-                        .disabled(manager.busy.contains(slot))
-                }
                 Toggle("", isOn: binding(slot))
-                    .toggleStyle(PanelSwitchStyle())
+                    .toggleStyle(PanelSwitchStyle(compact: true))
                     .labelsHidden()
-                    .scaleEffect(0.85)
                     .disabled(!loggedIn)
             }
+            HStack(spacing: 6) {
+                Circle().fill(paused ? Theme.controlFillStrong : line.color).frame(width: 6, height: 6)
+                Text(paused ? L("已暂停") : line.text)
+                    .font(.system(size: Theme.fontSize(10.5)))
+                    .foregroundStyle(paused ? Theme.tTertiary : Theme.tSecondary)
+                    .lineLimit(2)
+            }
+            .padding(.leading, 23)
             if !loggedIn {
                 note(L("这个账号还没在命令行登录过。点「登录」会打开终端，在 Tokei 自己的独立目录里登录，不影响客户端和其它账号。授权页用的是浏览器里登录的账号，要换号请用无痕窗口。"),
                      color: Theme.warnOrange)
@@ -80,6 +78,32 @@ struct AutoWakeCardBlock: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(Capsule().fill(Color.accentColor))
+            }
+        }
+    }
+
+    /// 上次唤醒 + 「立即测试」（不常用，放在最底下）。
+    @ViewBuilder
+    private func footer() -> some View {
+        let testable = AutoWakeManager.slots.filter { manager.isLoggedInDir($0) }
+        let busy = !manager.busy.isEmpty
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let log = lastWakeLine() { note(log) }
+            Spacer(minLength: 4)
+            if !testable.isEmpty {
+                Menu {
+                    ForEach(testable, id: \.self) { slot in
+                        Button(L("账号 %@", "\(displayNumber(slot))")) { manager.testNow(slot) }
+                    }
+                } label: {
+                    Text(busy ? L("检查中…") : L("立即测试") + " ▾")
+                        .font(.system(size: Theme.fontSize(10), weight: .medium))
+                        .foregroundStyle(Theme.tSecondary)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(busy)
             }
         }
     }
