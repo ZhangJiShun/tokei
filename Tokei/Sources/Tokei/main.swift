@@ -458,6 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.shared.checkForUpdate()
         ActivityReporter.shared.reportLaunchIfNeeded(appVersion: Updater.releaseTag)
         autoFetchPricing()
+        AutoWakeManager.shared.start()
         // 用 .common 模式而不是 Timer.scheduledTimer 的默认 .default：
         // 后者在你滚动或拖动面板时 runloop 进入 .eventTracking，定时器直接停摆——
         // 越是盯着面板翻看越不更新。这里每 2 秒空转一次，到点了才真去刷。

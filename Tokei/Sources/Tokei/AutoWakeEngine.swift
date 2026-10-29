@@ -1,0 +1,163 @@
+import Foundation
+
+/// 自动唤醒的「执行一轮」：读额度 → 决定 → 必要时发唤醒 → 等一会儿回读确认。
+/// 只依赖 Foundation，进程调用通过 `Runner` 注入，方便用假的 claude 测试。
+enum AutoWakeEngine {
+    struct Output {
+        var status: Int32
+        var text: String
+    }
+
+    /// 在指定的 Claude 配置目录下运行 claude；找不到程序或超时返回 nil。
+    typealias Runner = (_ arguments: [String], _ configDir: String) -> Output?
+
+    /// 实测约 800 输入 token、约 0.00016 美元：`--tools ""` 去掉全部工具定义，自定义极短系统提示，
+    /// 不加载用户设置与 MCP，不写会话历史，用最小的 Haiku。不能用 `--bare`（它不读钥匙串，登录态失效）。
+    static let wakeArguments = [
+        "-p", "Reply with the single word: ok",
+        "--model", "haiku",
+        "--setting-sources", "",
+        "--strict-mcp-config",
+        "--tools", "",
+        "--system-prompt", "Reply briefly.",
+        "--no-session-persistence",
+    ]
+    static let usageArguments = ["-p", "/usage"]
+    static let authStatusArguments = ["auth", "status"]
+    /// 唤醒后多久回读额度（实测新窗口约 70 秒后才出现在读数里）。
+    static let verifyDelay: TimeInterval = 75
+
+    struct StepResult {
+        var state: AutoWakeAccountState
+        var action: AutoWakeAction
+        var woke: Bool
+    }
+
+    static func step(
+        state old: AutoWakeAccountState,
+        configDir: String,
+        force: Bool = false,
+        now: () -> Int = { Int(Date().timeIntervalSince1970) },
+        verifyDelay: TimeInterval = AutoWakeEngine.verifyDelay,
+        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        runner: Runner
+    ) -> StepResult {
+        var state = old
+        var started = now()
+
+        guard let usage = runner(usageArguments, configDir) else {
+            state.status = .error
+            state.lastCheckAt = started
+            state.nextCheck = started + AutoWakePlanner.unreadableRecheck
+            return StepResult(state: state, action: .none, woke: false)
+        }
+        if let email = accountEmail(runner(authStatusArguments, configDir)?.text) { state.email = email }
+
+        let reading = AutoWakeUsageParser.parse(usage.text, now: Date(timeIntervalSince1970: TimeInterval(started)))
+        let decision = AutoWakePlanner.decide(state, reading: reading, now: started, force: force)
+        guard decision.action == .wake else {
+            return StepResult(state: decision.state, action: decision.action, woke: false)
+        }
+
+        let wake = runner(wakeArguments, configDir)
+        let woke = wake?.status == 0
+        if woke { sleep(verifyDelay) }
+        started = now()
+        var after: AutoWakeUsageParser.Reading?
+        if woke, let again = runner(usageArguments, configDir) {
+            after = AutoWakeUsageParser.parse(again.text, now: Date(timeIntervalSince1970: TimeInterval(started)))
+        }
+        let outcome = AutoWakePlanner.afterWake(
+            decision.state, commandSucceeded: woke, reading: after, now: started)
+        return StepResult(state: outcome.state, action: outcome.action, woke: true)
+    }
+
+    /// `claude auth status` 的 JSON 里取邮箱。已退出登录时没有邮箱。
+    static func accountEmail(_ text: String?) -> String? {
+        guard let text, let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["loggedIn"] as? Bool != false,
+              let email = object["email"] as? String, !email.isEmpty else { return nil }
+        return email
+    }
+}
+
+/// 真实的进程调用。
+enum AutoWakeProcessRunner {
+    static let timeout: TimeInterval = 150
+    static let blockedEnvironment: Set<String> = [
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR",
+    ]
+
+    static func makeRunner(claudePath: String, workingDirectory: URL) -> AutoWakeEngine.Runner {
+        { arguments, configDir in
+            try? FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: claudePath)
+            process.arguments = arguments
+            process.currentDirectoryURL = workingDirectory
+            var environment = ProcessInfo.processInfo.environment.filter { !blockedEnvironment.contains($0.key) }
+            environment["CLAUDE_CONFIG_DIR"] = configDir
+            let claudeDir = (claudePath as NSString).deletingLastPathComponent
+            environment["PATH"] = [claudeDir, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"]
+                .joined(separator: ":")
+            process.environment = environment
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            process.standardInput = FileHandle.nullDevice
+            do { try process.run() } catch { return nil }
+
+            var collected = Data()
+            let reader = DispatchGroup()
+            reader.enter()
+            DispatchQueue.global().async {
+                collected = pipe.fileHandleForReading.readDataToEndOfFile()
+                reader.leave()
+            }
+            let deadline = Date().addingTimeInterval(timeout)
+            while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+            if process.isRunning {
+                process.terminate()
+                reader.wait()
+                return nil
+            }
+            reader.wait()
+            return AutoWakeEngine.Output(
+                status: process.terminationStatus,
+                text: String(decoding: collected, as: UTF8.self))
+        }
+    }
+
+    /// 菜单栏 App 的环境变量很少，按常见安装位置找；设置里可手动指定。
+    static func locateClaude(override: String?) -> String? {
+        let fm = FileManager.default
+        var candidates: [String] = []
+        if let override, !override.isEmpty { candidates.append((override as NSString).expandingTildeInPath) }
+        let home = fm.homeDirectoryForCurrentUser.path
+        candidates += [
+            "\(home)/.npm-global/bin/claude", "\(home)/.local/bin/claude", "\(home)/.claude/local/claude",
+            "\(home)/.bun/bin/claude", "\(home)/.volta/bin/claude",
+            "/opt/homebrew/bin/claude", "/usr/local/bin/claude",
+        ]
+        if let found = candidates.first(where: { fm.isExecutableFile(atPath: $0) }) { return found }
+        return loginShellLookup()
+    }
+
+    private static func loginShellLookup() -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-lc", "command -v claude"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let path = String(decoding: data, as: UTF8.self)
+            .split(whereSeparator: \.isNewline).last.map(String.init)?.trimmingCharacters(in: .whitespaces)
+        guard let path, path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        return path
+    }
+}

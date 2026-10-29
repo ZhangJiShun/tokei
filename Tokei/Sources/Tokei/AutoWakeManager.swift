@@ -1,0 +1,243 @@
+import AppKit
+import Foundation
+import UserNotifications
+
+/// 自动唤醒：每个账号一个独立的 Claude 配置目录（`~/.tokei/claude-acct1`、`claude-acct2`），
+/// 和客户端、默认命令行互不影响。窗口结束后等 2 分钟没有新会话，就发一条最短的消息把新窗口点着，循环往复。
+final class AutoWakeManager: ObservableObject {
+    static let shared = AutoWakeManager()
+    static let slots = [1, 2]
+    static let enabledKey = "autoWakeEnabled"
+    static let claudePathKey = "autoWakeClaudePath"
+    static func accountEnabledKey(_ slot: Int) -> String { "autoWakeAccount\(slot)Enabled" }
+
+    @Published private(set) var busy: Set<Int> = []
+    @Published private(set) var claudeFound = true
+
+    /// 一轮检查要跑好几分钟（等新窗口出现），所以定时器和干活用不同的队列；状态读写统一过锁。
+    private let queue = DispatchQueue(label: "com.tokei.autowake")
+    private let worker = DispatchQueue(label: "com.tokei.autowake.worker", qos: .utility, attributes: .concurrent)
+    private let lock = NSLock()
+    private var states: [Int: AutoWakeAccountState] = [:]
+    private var timer: DispatchSourceTimer?
+    private var wakeObserver: NSObjectProtocol?
+    private var running: Set<Int> = []
+    private let saveLock = NSLock()
+
+    private let root: URL = {
+        if let path = ProcessInfo.processInfo.environment["TOKEI_AUTOWAKE_ROOT"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei", isDirectory: true)
+    }()
+
+    private var stateURL: URL { root.appendingPathComponent("autowake_state.json") }
+    private var workDirectory: URL { root.appendingPathComponent("autowake-cwd", isDirectory: true) }
+
+    func configDir(_ slot: Int) -> String {
+        root.appendingPathComponent("claude-acct\(slot)", isDirectory: true).path
+    }
+
+    private init() {
+        UserDefaults.standard.register(defaults: [
+            Self.enabledKey: true,
+            Self.accountEnabledKey(1): true,
+            Self.accountEnabledKey(2): true,
+        ])
+    }
+
+    var enabled: Bool { UserDefaults.standard.bool(forKey: Self.enabledKey) }
+
+    func accountEnabled(_ slot: Int) -> Bool {
+        UserDefaults.standard.bool(forKey: Self.accountEnabledKey(slot))
+    }
+
+    /// 这个目录里有没有登录过。没有就不去跑 claude（免得空目录被自动建出来、还一直报「没登录」）。
+    func isLoggedInDir(_ slot: Int) -> Bool {
+        FileManager.default.fileExists(atPath: configDir(slot) + "/.claude.json")
+    }
+
+    // MARK: 生命周期
+
+    func start() {
+        loadStates()
+        scheduleTimer()
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.systemDidWake() }
+    }
+
+    private func scheduleTimer() {
+        timer?.cancel()
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        source.schedule(deadline: .now() + 5, repeating: 30, leeway: .seconds(5))
+        source.setEventHandler { [weak self] in self?.tick() }
+        source.resume()
+        timer = source
+    }
+
+    /// 睡眠醒来：已到点或快到点的检查，推迟到醒来后 2 分钟，给你留出自己开会话的时间。
+    private func systemDidWake() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let now = Self.now()
+            var changed = false
+            for slot in Self.slots {
+                var state = self.state(slot)
+                if state.nextCheck <= now + AutoWakePlanner.grace {
+                    state.nextCheck = now + AutoWakePlanner.grace
+                    self.setState(slot, state)
+                    changed = true
+                }
+            }
+            if changed { self.saveStates() }
+        }
+    }
+
+    // MARK: 一轮检查
+
+    private func tick() {
+        guard enabled else { return }
+        let now = Self.now()
+        for slot in Self.slots where accountEnabled(slot) {
+            guard state(slot).nextCheck <= now else { continue }
+            launchStep(slot, force: false)
+        }
+    }
+
+    /// 设置页的「立即测试」：只对窗口空闲的账号发，不等宽限期。
+    func testNow(_ slot: Int) {
+        launchStep(slot, force: true)
+    }
+
+    private func launchStep(_ slot: Int, force: Bool) {
+        lock.lock()
+        let already = running.contains(slot)
+        if !already { running.insert(slot) }
+        lock.unlock()
+        guard !already else { return }
+        DispatchQueue.main.async { self.busy.insert(slot) }
+        worker.async { [weak self] in self?.runStep(slot, force: force) }
+    }
+
+    /// 打开设置页时刷新一遍显示用的状态（不会发唤醒）。
+    func refreshStatuses() {
+        queue.async { [weak self] in
+            // 离屏截图等没有调用 start() 的场景不能去碰真实账号。
+            guard let self, self.timer != nil else { return }
+            for slot in Self.slots {
+                var state = self.state(slot)
+                state.nextCheck = 0
+                self.setState(slot, state)
+            }
+            if self.enabled { self.tick() }
+        }
+    }
+
+    private func runStep(_ slot: Int, force: Bool) {
+        defer {
+            lock.lock()
+            running.remove(slot)
+            lock.unlock()
+            DispatchQueue.main.async { self.busy.remove(slot) }
+        }
+
+        var state = self.state(slot)
+        guard isLoggedInDir(slot) else {
+            state.status = .needsLogin
+            state.nextCheck = Self.now() + 60
+            setState(slot, state)
+            return
+        }
+        let override = UserDefaults.standard.string(forKey: Self.claudePathKey)
+        guard let claude = AutoWakeProcessRunner.locateClaude(override: override) else {
+            DispatchQueue.main.async { self.claudeFound = false }
+            state.status = .error
+            state.nextCheck = Self.now() + AutoWakePlanner.unreadableRecheck
+            setState(slot, state)
+            return
+        }
+        DispatchQueue.main.async { self.claudeFound = true }
+
+        let runner = AutoWakeProcessRunner.makeRunner(claudePath: claude, workingDirectory: workDirectory)
+        let result = AutoWakeEngine.step(state: state, configDir: configDir(slot), force: force, runner: runner)
+        setState(slot, result.state)
+        saveStates()
+        if result.action == .notifyFailure { notifyFailure(slot, state: result.state) }
+    }
+
+    // MARK: 状态存取
+
+    private func setState(_ slot: Int, _ state: AutoWakeAccountState) {
+        lock.lock()
+        states[slot] = state
+        lock.unlock()
+        DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() }
+    }
+
+    private func loadStates() {
+        guard let data = try? Data(contentsOf: stateURL),
+              let decoded = try? JSONDecoder().decode([String: AutoWakeAccountState].self, from: data) else { return }
+        var loaded: [Int: AutoWakeAccountState] = [:]
+        for (key, value) in decoded { if let slot = Int(key) { loaded[slot] = value } }
+        lock.lock()
+        states = loaded
+        lock.unlock()
+        DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() }
+    }
+
+    private func saveStates() {
+        lock.lock()
+        let encoded = Dictionary(uniqueKeysWithValues: states.map { (String($0.key), $0.value) })
+        lock.unlock()
+        saveLock.lock()
+        defer { saveLock.unlock() }
+        guard let data = try? JSONEncoder().encode(encoded) else { return }
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? data.write(to: stateURL, options: .atomic)
+    }
+
+    func state(_ slot: Int) -> AutoWakeAccountState {
+        lock.lock()
+        defer { lock.unlock() }
+        return states[slot] ?? AutoWakeAccountState()
+    }
+
+    // MARK: 通知与登录
+
+    private func notifyFailure(_ slot: Int, state: AutoWakeAccountState) {
+        let content = UNMutableNotificationContent()
+        content.title = L("自动唤醒失败")
+        content.body = L("账号 %@ 连续 %@ 次没能点着新窗口。可以在设置里看详情或重新登录。",
+                         "\(slot)", "\(state.failCount)")
+        let request = UNNotificationRequest(
+            identifier: "tokei-autowake-\(slot)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
+
+    /// 写一个 .command 脚本并打开：Terminal 会跑它，不需要任何自动化授权。
+    func openLoginTerminal(_ slot: Int) {
+        let override = UserDefaults.standard.string(forKey: Self.claudePathKey)
+        guard let claude = AutoWakeProcessRunner.locateClaude(override: override) else { return }
+        let dir = configDir(slot)
+        let script = """
+        #!/bin/zsh
+        clear
+        echo "账号 \(slot) 登录（Tokei 自动唤醒专用目录，不影响客户端和其它账号）"
+        echo "1. 进入后输入 /login，选 Claude 账号"
+        echo "2. 把给出的链接贴到「已登录目标账号」的无痕窗口里打开，确认邮箱后再授权"
+        echo "3. 把授权码贴回这里，看到 Login successful 后输入 /exit"
+        echo
+        unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+        export CLAUDE_CONFIG_DIR='\(dir)'
+        exec '\(claude)'
+        """
+        let url = root.appendingPathComponent("login-account-\(slot).command")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        guard (try? script.write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        NSWorkspace.shared.open(url)
+    }
+
+    private static func now() -> Int { Int(Date().timeIntervalSince1970) }
+}

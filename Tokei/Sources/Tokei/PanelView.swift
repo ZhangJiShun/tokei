@@ -3127,6 +3127,7 @@ struct PanelView: View {
                     settingsAgentsSection.staggerIn(1)
                     settingsProviderQuotaSection.staggerIn(2)
                     settingsPrivacySection.staggerIn(3)
+                    settingsAutoWakeSection.staggerIn(4)
                     settingsPricingSection.staggerIn(4)
                     settingsDiagnosticsSection.staggerIn(5)
                 case .sync:
@@ -3820,6 +3821,12 @@ struct PanelView: View {
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.controlFill))
         .padding(.bottom, 4)
+    }
+
+    var settingsAutoWakeSection: some View {
+        settingsSection("clock.arrow.circlepath", L("自动唤醒")) {
+            AutoWakeSettingsBody()
+        }
     }
 
     var settingsPrivacySection: some View {
@@ -4583,7 +4590,7 @@ struct PanelView: View {
         case "stethoscope": return .red
         case "dollarsign.circle": return .green
         case "menubar.rectangle": return .indigo
-        case "antenna.radiowaves.left.and.right": return .teal
+        case "antenna.radiowaves.left.and.right", "clock.arrow.circlepath": return .teal
         default: return Color(nsColor: .systemGray)
         }
     }

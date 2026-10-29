@@ -1,0 +1,53 @@
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "Tokei/Sources/Tokei"
+
+
+class AutoWakeTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    def test_parser_planner_and_engine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "auto-wake-check"
+            subprocess.run(
+                [
+                    "swiftc",
+                    "-parse-as-library",
+                    str(SRC / "AutoWakeCore.swift"),
+                    str(SRC / "AutoWakeEngine.swift"),
+                    str(ROOT / "tests/swift/AutoWakeCheck.swift"),
+                    "-o",
+                    str(binary),
+                ],
+                check=True,
+                cwd=ROOT,
+            )
+            result = subprocess.run([str(binary)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("auto wake checks passed", result.stdout)
+
+    def test_wake_command_stays_minimal_and_isolated(self):
+        source = (SRC / "AutoWakeEngine.swift").read_text()
+        # 唤醒必须是最小请求：不带工具定义、不写会话历史；不能用 --bare（不读钥匙串）。
+        self.assertIn('"--tools", ""', source)
+        self.assertIn('"--no-session-persistence"', source)
+        self.assertNotIn("--bare", source.replace("不能用 `--bare`", ""))
+        # 环境里的 API Key / 令牌 / 配置目录必须剔除，否则会唤醒错账号。
+        for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"):
+            self.assertIn(f'"{name}"', source)
+
+    def test_manager_never_reads_credentials(self):
+        text = "".join((SRC / name).read_text() for name in
+                       ("AutoWakeCore.swift", "AutoWakeEngine.swift", "AutoWakeManager.swift"))
+        self.assertNotIn("SecItemCopyMatching", text)
+        self.assertNotIn("find-generic-password", text)
+        self.assertNotIn("api.anthropic.com", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
