@@ -96,6 +96,10 @@ struct AutoWakeCardBlock: View {
         case .error:
             return (Theme.warnRed, L("读取失败，稍后自动重试"))
         case .limited:
+            // 窗口已知还在进行中就照常显示（旧版本存下来的「限流」状态也一样处理）。
+            if let reset = state.lastKnownReset, reset > Int(Date().timeIntervalSince1970) {
+                return (Theme.okGreen, L("窗口进行中 · %@ 重置", resetText(reset)))
+            }
             return (Theme.tSecondary, L("额度接口暂时限流，稍后自动重试"))
         case .unknown:
             return (Theme.tTertiary, L("检查中…"))
