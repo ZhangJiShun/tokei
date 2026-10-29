@@ -3825,7 +3825,21 @@ struct PanelView: View {
 
     var settingsAutoWakeSection: some View {
         settingsSection("clock.arrow.circlepath", L("自动唤醒")) {
-            AutoWakeSettingsBody()
+            Text(L("开关、各账号状态和登录入口在「账号」页的 Claude 卡片里。"))
+                .font(.system(size: Theme.fontSize(10.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let claude = AutoWakeProcessRunner.locateClaude(
+                override: UserDefaults.standard.string(forKey: AutoWakeManager.claudePathKey)) {
+                Text(L("Claude 命令行：%@", claude))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(2).truncationMode(.middle)
+            } else {
+                Text(L("没有找到 claude 命令行程序，请先安装 Claude Code。"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.warnOrange)
+            }
         }
     }
 

@@ -254,6 +254,8 @@ struct ClaudeAccountsCard<Footer: View>: View {
                     CardNote(text: L("还没读到额度"))
                 }
                 Divider().opacity(0.6)
+                AutoWakeCardBlock()
+                Divider().opacity(0.6)
                 footer()
             }
         }

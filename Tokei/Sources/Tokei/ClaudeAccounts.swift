@@ -19,6 +19,13 @@ struct ClaudeAccountEntry: Codable, Equatable {
     /// 手填的账号名（邮箱）和套餐；记账时不动它们。
     var email: String?
     var plan: String?
+    /// 自动唤醒用命令行读到的额度（该账号没在客户端登录时，桌面缓存里没有它的新读数）。
+    /// 只在比桌面读数更新时用来显示；不参与「当前登录」判断，也不动换号时间线。
+    var cliQ5: Double?
+    var cliQ5Reset: Int?
+    var cliQ7: Double?
+    var cliQ7Reset: Int?
+    var cliUpdated: Int?
 }
 
 /// 「从 t 起，当前登录的是 org」。额度页把 token 分给账号时按它切时间段。
@@ -186,15 +193,26 @@ enum ClaudeAccounts {
             let fresh = entry.updated > 0 && now - entry.updated <= liveTTL && now - entry.updated >= -300
             let live = !liveAssigned && fresh && entry.updated == newest
             if live { liveAssigned = true }
-            var item: [String: Any] = ["org": org, "number": entry.number, "live": live, "q_updated": entry.updated]
-            func put(_ value: Double?, _ reset: Int?, _ key: String) {
+            // 命令行读数比桌面读数新时，5h 和周用它显示（Fable 周额度命令行读不到，仍用桌面的）。
+            let cliUpdated = entry.cliUpdated ?? 0
+            let useCLI = cliUpdated > entry.updated && (entry.cliQ5 != nil || entry.cliQ7 != nil)
+            let cliFresh = useCLI && now - cliUpdated <= cliFreshTTL && now - cliUpdated >= -300
+            let shown = useCLI ? cliUpdated : entry.updated
+            var item: [String: Any] = ["org": org, "number": entry.number, "live": live, "q_updated": shown]
+            func put(_ value: Double?, _ reset: Int?, _ key: String, cli: Bool = false) {
                 guard let value else { return }
                 item[key] = value
                 if let reset { item[key + "_reset"] = reset }
-                item[key + "_stale"] = !live || (reset.map { $0 <= now } ?? false)
+                let current = cli ? cliFresh : live
+                item[key + "_stale"] = !current || (reset.map { $0 <= now } ?? false)
             }
-            put(entry.q5, entry.q5Reset, "q5")
-            put(entry.q7, entry.q7Reset, "q7")
+            if useCLI {
+                put(entry.cliQ5, entry.cliQ5Reset, "q5", cli: true)
+                put(entry.cliQ7, entry.cliQ7Reset, "q7", cli: true)
+            } else {
+                put(entry.q5, entry.q5Reset, "q5")
+                put(entry.q7, entry.q7Reset, "q7")
+            }
             put(entry.qf, entry.qfReset, "qf")
             if let email = entry.email, !email.isEmpty { item["email"] = email }
             if let plan = entry.plan, !plan.isEmpty { item["plan"] = plan }
@@ -228,6 +246,31 @@ enum ClaudeAccounts {
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch {
             fputs("Tokei Claude accounts write failed: \(error)\n", stderr)
+        }
+    }
+
+    /// 命令行读数新鲜多久内算「当前」：自动唤醒窗口进行中每 30 分钟读一次，留 5 分钟余量。
+    static let cliFreshTTL = 35 * 60
+
+    /// 记下自动唤醒用命令行读到的额度。只更新已经认识的账号（按组织 ID），不新建账号、不动编号和换号时间线。
+    @discardableResult
+    static func recordCLI(
+        org: String, q5: Double?, q5Reset: Int?, q7: Double?, q7Reset: Int?, at now: Int,
+        into registry: inout ClaudeAccountRegistry
+    ) -> Bool {
+        let key = org.lowercased()
+        guard var entry = registry.accounts[key], q5 != nil || q7 != nil else { return false }
+        entry.cliQ5 = q5; entry.cliQ5Reset = q5Reset
+        entry.cliQ7 = q7; entry.cliQ7Reset = q7Reset
+        entry.cliUpdated = now
+        registry.accounts[key] = entry
+        return true
+    }
+
+    static func observeCLI(org: String, q5: Double?, q5Reset: Int?, q7: Double?, q7Reset: Int?, at now: Int) {
+        var registry = load()
+        if recordCLI(org: org, q5: q5, q5Reset: q5Reset, q7: q7, q7Reset: q7Reset, at: now, into: &registry) {
+            save(registry)
         }
     }
 

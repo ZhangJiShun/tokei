@@ -108,6 +108,8 @@ struct AutoWakeAccountState: Codable, Equatable {
 
     var status: Status = .unknown
     var email: String?
+    /// 这个目录登录的账号所属组织（小写 UUID），用来把读到的额度记到对应账号上。
+    var orgId: String?
     var nextCheck = 0
     /// 第一次看到窗口空闲的时刻（或已知窗口的结束时刻），从它起等满宽限期才唤醒。
     var idleSince: Int?
@@ -137,6 +139,13 @@ enum AutoWakePlanner {
     static let needsLoginRecheck = 30 * 60
     static let unreadableRecheck = 15 * 60
     static let weekFullRecheck = 30 * 60
+    /// 窗口进行中也定期读一次额度，给账号页补上没在客户端登录的账号的读数。
+    static let refreshInterval = 30 * 60
+
+    /// 窗口进行中的下一次检查：最迟窗口结束后 2 分钟，中途每 30 分钟读一次额度。
+    static func activeNextCheck(reset: Int, now: Int) -> Int {
+        min(reset + grace, now + refreshInterval)
+    }
 
     /// 读到一次额度之后：更新状态，并说明要不要唤醒。`force` 用于「立即测试」：空闲就直接唤醒，不等宽限期。
     static func decide(
@@ -163,7 +172,7 @@ enum AutoWakePlanner {
             state.status = .active
             state.idleSince = nil
             state.lastKnownReset = reset
-            state.nextCheck = reset + grace
+            state.nextCheck = activeNextCheck(reset: reset, now: now)
             return (state, .none)
         }
 
@@ -211,7 +220,7 @@ enum AutoWakePlanner {
             state.failureNotified = false
             state.idleSince = nil
             state.lastKnownReset = reset
-            state.nextCheck = reset + grace
+            state.nextCheck = activeNextCheck(reset: reset, now: now)
             return (state, .none)
         }
         state.lastWakeOK = false

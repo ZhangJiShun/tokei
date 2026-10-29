@@ -55,9 +55,11 @@ struct AutoWakeCheck {
         // 窗口进行中：下一次检查在结束后 2 分钟
         var d = AutoWakePlanner.decide(.init(), reading: reading(sessionReset: t0), now: t0 - 3600)
         check(d.action == .none && d.state.status == .active, "active -> none")
-        check(d.state.nextCheck == t0 + 120, "next check = reset + grace")
+        check(d.state.nextCheck == t0 - 3600 + AutoWakePlanner.refreshInterval, "far window: refresh every 30 min")
+        let near = AutoWakePlanner.decide(.init(), reading: reading(sessionReset: t0), now: t0 - 600)
+        check(near.state.nextCheck == t0 + 120, "near window end: next check = reset + grace")
         // 结束 2 分钟后读到空闲：已知窗口结束，直接唤醒
-        d = AutoWakePlanner.decide(d.state, reading: reading(sessionReset: nil), now: t0 + 120)
+        d = AutoWakePlanner.decide(near.state, reading: reading(sessionReset: nil), now: t0 + 120)
         check(d.action == .wake, "idle after grace -> wake")
         // 结束 1 分钟时读到空闲（理论上不会，因为 2 分钟才查）：不唤醒
         let early = AutoWakePlanner.decide(
@@ -86,7 +88,9 @@ struct AutoWakeCheck {
 
         // 唤醒后：成功、失败、连续 3 次通知一次
         let ok = AutoWakePlanner.afterWake(second.state, commandSucceeded: true, reading: reading(sessionReset: t0 + 120 + 18000), now: t0 + 200)
-        check(ok.state.lastWakeOK == true && ok.state.failCount == 0 && ok.state.nextCheck == t0 + 120 + 18000 + 120, "wake success schedules next cycle")
+        check(ok.state.lastWakeOK == true && ok.state.failCount == 0 && ok.state.nextCheck == t0 + 200 + AutoWakePlanner.refreshInterval, "wake success schedules a refresh within 30 min")
+        let okNear = AutoWakePlanner.afterWake(second.state, commandSucceeded: true, reading: reading(sessionReset: t0 + 200 + 600), now: t0 + 200)
+        check(okNear.state.nextCheck == t0 + 200 + 600 + 120, "wake success near end waits reset + grace")
         var fail = second.state
         var notifications = 0
         for i in 1...5 {
@@ -137,7 +141,10 @@ struct AutoWakeCheck {
         let none = AutoWakeEngine.step(state: .init(), configDir: "/x", now: { t0 }, runner: { _, _ in nil })
         check(!none.woke && none.state.status == .error, "runner nil -> error")
 
-        check(AutoWakeEngine.accountEmail("{\"loggedIn\": false}") == nil, "logged out has no email")
+        check(AutoWakeEngine.accountIdentity("{\"loggedIn\": false}") == nil, "logged out has no identity")
+        let identity = AutoWakeEngine.accountIdentity("{\"loggedIn\": true, \"email\": \"a@b.c\", \"orgId\": \"BDD716B7-0000-4000-8000-000000000001\"}")
+        check(identity?.email == "a@b.c" && identity?.orgId == "bdd716b7-0000-4000-8000-000000000001", "identity parses org id lowercased")
+        check(AutoWakeEngine.accountIdentity("{\"loggedIn\": true, \"email\": \"a@b.c\", \"orgId\": \"nope\"}")?.orgId == nil, "bad org id dropped")
 
         if failures == 0 { print("auto wake checks passed") } else { exit(1) }
     }

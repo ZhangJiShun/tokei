@@ -31,6 +31,8 @@ enum AutoWakeEngine {
         var state: AutoWakeAccountState
         var action: AutoWakeAction
         var woke: Bool
+        /// 这一轮最后读到的额度，用来补到账号页。读不到时为 nil。
+        var reading: AutoWakeUsageParser.Reading?
     }
 
     static func step(
@@ -49,14 +51,17 @@ enum AutoWakeEngine {
             state.status = .error
             state.lastCheckAt = started
             state.nextCheck = started + AutoWakePlanner.unreadableRecheck
-            return StepResult(state: state, action: .none, woke: false)
+            return StepResult(state: state, action: .none, woke: false, reading: nil)
         }
-        if let email = accountEmail(runner(authStatusArguments, configDir)?.text) { state.email = email }
+        if let identity = accountIdentity(runner(authStatusArguments, configDir)?.text) {
+            state.email = identity.email
+            if let org = identity.orgId { state.orgId = org }
+        }
 
         let reading = AutoWakeUsageParser.parse(usage.text, now: Date(timeIntervalSince1970: TimeInterval(started)))
         let decision = AutoWakePlanner.decide(state, reading: reading, now: started, force: force)
         guard decision.action == .wake else {
-            return StepResult(state: decision.state, action: decision.action, woke: false)
+            return StepResult(state: decision.state, action: decision.action, woke: false, reading: reading)
         }
 
         let wake = runner(wakeArguments, configDir)
@@ -69,16 +74,20 @@ enum AutoWakeEngine {
         }
         let outcome = AutoWakePlanner.afterWake(
             decision.state, commandSucceeded: woke, reading: after, now: started)
-        return StepResult(state: outcome.state, action: outcome.action, woke: true)
+        return StepResult(state: outcome.state, action: outcome.action, woke: true, reading: after ?? reading)
     }
 
-    /// `claude auth status` 的 JSON 里取邮箱。已退出登录时没有邮箱。
-    static func accountEmail(_ text: String?) -> String? {
+    /// `claude auth status` 的 JSON 里取邮箱和组织 ID。已退出登录时都没有。
+    static func accountIdentity(_ text: String?) -> (email: String, orgId: String?)? {
         guard let text, let data = text.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               object["loggedIn"] as? Bool != false,
               let email = object["email"] as? String, !email.isEmpty else { return nil }
-        return email
+        let org = (object["orgId"] as? String).flatMap {
+            $0.range(of: #"^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$"#, options: .regularExpression) != nil
+                ? $0.lowercased() : nil
+        }
+        return (email, org)
     }
 }
 

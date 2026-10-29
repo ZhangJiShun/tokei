@@ -21,6 +21,7 @@ final class AutoWakeManager: ObservableObject {
     private var states: [Int: AutoWakeAccountState] = [:]
     private var timer: DispatchSourceTimer?
     private var wakeObserver: NSObjectProtocol?
+    private var defaultsObserver: NSObjectProtocol?
     private var running: Set<Int> = []
     private let saveLock = NSLock()
 
@@ -61,17 +62,37 @@ final class AutoWakeManager: ObservableObject {
 
     func start() {
         loadStates()
-        scheduleTimer()
+        queue.async { [weak self] in self?.rearm() }
+        // 改了总开关或账号开关，马上按新设置重新定闹钟。
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.queue.async { self?.rearm() } }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
         ) { [weak self] _ in self?.systemDidWake() }
     }
 
-    private func scheduleTimer() {
+    /// 不轮询：算出最早到点的那个账号，只在那一刻醒来一次。用墙上时间，睡眠期间到点的闹钟醒来后立刻响。
+    /// 正在跑的账号不算（它跑完会自己重新定）；最长 10 分钟也醒一次，防止漏掉设置变化。
+    private func rearm() {
         timer?.cancel()
+        let now = Self.now()
+        lock.lock()
+        let busySlots = running
+        lock.unlock()
+        var due = now + 600
+        if enabled {
+            for slot in Self.slots where accountEnabled(slot) && !busySlots.contains(slot) {
+                due = min(due, state(slot).nextCheck)
+            }
+        }
+        let delay = max(2, min(due - now, 600))
         let source = DispatchSource.makeTimerSource(queue: queue)
-        source.schedule(deadline: .now() + 5, repeating: 30, leeway: .seconds(5))
-        source.setEventHandler { [weak self] in self?.tick() }
+        source.schedule(wallDeadline: .now() + .seconds(delay), leeway: .seconds(1))
+        source.setEventHandler { [weak self] in
+            self?.tick()
+            self?.rearm()
+        }
         source.resume()
         timer = source
     }
@@ -91,6 +112,7 @@ final class AutoWakeManager: ObservableObject {
                 }
             }
             if changed { self.saveStates() }
+            self.rearm()
         }
     }
 
@@ -131,6 +153,7 @@ final class AutoWakeManager: ObservableObject {
                 self.setState(slot, state)
             }
             if self.enabled { self.tick() }
+            self.rearm()
         }
     }
 
@@ -140,6 +163,7 @@ final class AutoWakeManager: ObservableObject {
             running.remove(slot)
             lock.unlock()
             DispatchQueue.main.async { self.busy.remove(slot) }
+            queue.async { [weak self] in self?.rearm() }
         }
 
         var state = self.state(slot)
@@ -163,6 +187,15 @@ final class AutoWakeManager: ObservableObject {
         let result = AutoWakeEngine.step(state: state, configDir: configDir(slot), force: force, runner: runner)
         setState(slot, result.state)
         saveStates()
+        if let org = result.state.orgId, let reading = result.reading, reading.recognized,
+           !reading.notLoggedIn {
+            // 窗口空闲时读数里没有 5h 的重置时间：记成 0% 且无重置，账号页显示「空闲」。
+            ClaudeAccounts.observeCLI(
+                org: org,
+                q5: reading.session?.usedPercent, q5Reset: reading.session?.resetEpoch,
+                q7: reading.week?.usedPercent, q7Reset: reading.week?.resetEpoch,
+                at: Int(Date().timeIntervalSince1970))
+        }
         if result.action == .notifyFailure { notifyFailure(slot, state: result.state) }
     }
 

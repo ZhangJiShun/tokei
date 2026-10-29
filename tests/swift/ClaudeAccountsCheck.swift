@@ -84,6 +84,31 @@ import Foundation
         // 老格式的账号文件（没有 timeline / lastDiscovery）也能读。
         let legacy = Data("{\"version\":1,\"accounts\":{}}".utf8)
         precondition((try? JSONDecoder().decode(ClaudeAccountRegistry.self, from: legacy))?.timeline == [])
+        // 命令行补读：只更新已认识的账号，不新建、不动编号和换号时间线；比桌面读数新才用来显示。
+        var cli = ClaudeAccountRegistry()
+        _ = ClaudeAccounts.record([obs(orgA, q5: 77, updated: 1_000, reset: 9_000), obs(orgB, q5: 3, updated: 5_000, reset: 9_000)], into: &cli)
+        let timelineBefore = cli.timeline
+        precondition(!ClaudeAccounts.recordCLI(org: orgC, q5: 1, q5Reset: 2, q7: 3, q7Reset: 4, at: 6_000, into: &cli))
+        precondition(cli.accounts.count == 2)
+        precondition(ClaudeAccounts.recordCLI(org: orgA.uppercased(), q5: 0, q5Reset: 20_000, q7: 11, q7Reset: 90_000, at: 6_000, into: &cli))
+        precondition(cli.timeline == timelineBefore)
+        precondition(cli.accounts[orgA]?.number == 1 && cli.accounts[orgA]?.q5 == 77)
+        // 命令行读数 6_000 比桌面读数 1_000 新：账号 ① 显示命令行的数，不是「当前登录」，读数新鲜时不标过期。
+        let shown = ClaudeAccounts.payload(from: cli, now: 6_100)!
+        let first = shown.first { ($0["number"] as? Int) == 1 }!
+        precondition(first["live"] as? Bool == false)
+        precondition(first["q5"] as? Double == 0 && first["q5_reset"] as? Int == 20_000)
+        precondition(first["q5_stale"] as? Bool == false && first["q7"] as? Double == 11)
+        precondition(first["q_updated"] as? Int == 6_000)
+        // 命令行读数太久没更新就标过期；桌面读数更新时仍用桌面的。
+        let old = ClaudeAccounts.payload(from: cli, now: 6_000 + ClaudeAccounts.cliFreshTTL + 60)!
+        precondition(old.first { ($0["number"] as? Int) == 1 }!["q5_stale"] as? Bool == true)
+        let second = shown.first { ($0["number"] as? Int) == 2 }!
+        precondition(second["q5"] as? Double == 3 && second["live"] as? Bool == true)
+        _ = ClaudeAccounts.record([obs(orgA, q5: 40, updated: 7_000, reset: 30_000)], into: &cli)
+        let desktopWins = ClaudeAccounts.payload(from: cli, now: 7_050)!.first { ($0["number"] as? Int) == 1 }!
+        precondition(desktopWins["q5"] as? Double == 40)
+
         print("Claude accounts checks passed")
     }
 }

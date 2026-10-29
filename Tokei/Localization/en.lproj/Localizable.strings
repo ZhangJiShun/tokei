@@ -832,8 +832,6 @@
 "邮箱 / 账号名" = "Email / account name";
 "为避免系统授权弹窗，已暂停后台查询；历史统计保留" = "Background queries are paused to avoid system authorization prompts. Usage history is retained.";
 "自动唤醒" = "Auto-wake";
-"自动唤醒 Claude 窗口" = "Auto-wake Claude windows";
-"5 小时窗口从「第一条消息」才开始计时。默认开启：窗口结束后等 2 分钟，你没开新会话，就自动发一条最短的消息把新窗口点着，一直循环。只用本机的 Claude 命令行，每次约 800 token。" = "The 5-hour window only starts counting at your first message. On by default: 2 minutes after a window ends, if you haven't started a new session, a minimal message is sent to start the next window, and this repeats. Uses only the local Claude command line, about 800 tokens each time.";
 "没有找到 claude 命令行程序，请先安装 Claude Code。" = "The claude command-line program was not found. Please install Claude Code first.";
 "这个账号还没在命令行登录过。点「登录」会打开终端，在 Tokei 自己的独立目录里登录，不影响客户端和其它账号。授权页用的是浏览器里登录的账号，要换号请用无痕窗口。" = "This account hasn't signed in on the command line yet. Tap Sign in to open Terminal and sign in inside Tokei's own separate folder; the desktop app and other accounts are not affected. The authorization page uses whichever account your browser is signed in to, so use a private window to switch accounts.";
 "登录账号 %@…" = "Sign in to account %@…";
@@ -842,7 +840,10 @@
 "窗口空闲 · 即将唤醒" = "Window idle · waking soon";
 "需要在命令行登录一次" = "Needs a one-time command-line sign-in";
 "读取失败，稍后自动重试" = "Read failed, will retry automatically";
-"上次唤醒 %@ · 新窗口已确认，%@ 重置" = "Last wake %@ · new window confirmed, resets %@";
-"上次唤醒 %@ · 没有确认到新窗口（连续失败 %@ 次），会自动重试" = "Last wake %@ · new window not confirmed (%@ failures in a row), will retry automatically";
 "自动唤醒失败" = "Auto-wake failed";
 "账号 %@ 连续 %@ 次没能点着新窗口。可以在设置里看详情或重新登录。" = "Account %@ failed to start a new window %@ times in a row. Check Settings for details or sign in again.";
+"窗口结束后等 2 分钟，你没开新会话，就自动发一条最短的消息把新窗口点着，一直循环。只用本机的 Claude 命令行，每次约 800 token。" = "2 minutes after a window ends, if you haven't started a new session, a minimal message is sent to start the next window, repeating. Uses only the local Claude command line, about 800 tokens each time.";
+"上次唤醒 %@ · 账号 %@ · 新窗口已确认，%@ 重置" = "Last wake %@ · account %@ · new window confirmed, resets %@";
+"上次唤醒 %@ · 账号 %@ · 没有确认到新窗口（连续失败 %@ 次），会自动重试" = "Last wake %@ · account %@ · new window not confirmed (%@ failures in a row), will retry automatically";
+"开关、各账号状态和登录入口在「账号」页的 Claude 卡片里。" = "The switch, per-account status and sign-in are in the Claude card on the Accounts page.";
+"Claude 命令行：%@" = "Claude command line: %@";
