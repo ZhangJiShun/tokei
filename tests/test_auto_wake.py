@@ -41,6 +41,11 @@ class AutoWakeTests(unittest.TestCase):
         for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"):
             self.assertIn(f'"{name}"', source)
 
+    def test_page_visits_do_not_reread_every_time(self):
+        source = (SRC / "AutoWakeManager.swift").read_text()
+        self.assertIn("statusRefreshThrottle = 300", source)
+        self.assertIn("lastStatusRefresh", source)
+
     def test_manager_never_reads_credentials(self):
         text = "".join((SRC / name).read_text() for name in
                        ("AutoWakeCore.swift", "AutoWakeEngine.swift", "AutoWakeManager.swift"))

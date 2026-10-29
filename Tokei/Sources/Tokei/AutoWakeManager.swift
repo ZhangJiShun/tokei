@@ -23,6 +23,8 @@ final class AutoWakeManager: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
     private var defaultsObserver: NSObjectProtocol?
     private var running: Set<Int> = []
+    private var lastStatusRefresh = 0
+    private static let statusRefreshThrottle = 300
     private let saveLock = NSLock()
 
     private let root: URL = {
@@ -147,6 +149,10 @@ final class AutoWakeManager: ObservableObject {
         queue.async { [weak self] in
             // 离屏截图等没有调用 start() 的场景不能去碰真实账号。
             guard let self, self.timer != nil else { return }
+            // 来回切页不要反复读：5 分钟内只读一次。
+            let now = Self.now()
+            guard now - self.lastStatusRefresh >= Self.statusRefreshThrottle else { return }
+            self.lastStatusRefresh = now
             for slot in Self.slots {
                 var state = self.state(slot)
                 state.nextCheck = 0
