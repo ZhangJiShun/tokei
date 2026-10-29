@@ -5,6 +5,7 @@ struct AutoWakeCardBlock: View {
     @ObservedObject private var manager = AutoWakeManager.shared
     @AppStorage(AutoWakeManager.accountEnabledKey(1)) private var account1 = true
     @AppStorage(AutoWakeManager.accountEnabledKey(2)) private var account2 = true
+    @State private var choosingTest = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -82,30 +83,52 @@ struct AutoWakeCardBlock: View {
         }
     }
 
-    /// 上次唤醒 + 「立即测试」（不常用，放在最底下）。
+    /// 上次唤醒 + 「立即测试」（不常用，放在最底下）。多于一个账号时点开选账号，选项在下面展开。
     @ViewBuilder
     private func footer() -> some View {
         let testable = AutoWakeManager.slots.filter { manager.isLoggedInDir($0) }
         let busy = !manager.busy.isEmpty
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let log = lastWakeLine() { note(log) }
-            Spacer(minLength: 4)
-            if !testable.isEmpty {
-                Menu {
-                    ForEach(testable, id: \.self) { slot in
-                        Button(L("账号 %@", "\(displayNumber(slot))")) { manager.testNow(slot) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                if let log = lastWakeLine() { note(log) }
+                Spacer(minLength: 4)
+                if !testable.isEmpty {
+                    Button {
+                        if testable.count == 1 { manager.testNow(testable[0]) }
+                        else { withAnimation(Motion.expand) { choosingTest.toggle() } }
+                    } label: {
+                        Text(busy ? L("检查中…") : L("立即测试") + (testable.count > 1 ? (choosingTest ? " ▴" : " ▾") : ""))
+                            .font(.system(size: Theme.fontSize(10), weight: .medium))
+                            .foregroundStyle(Theme.tSecondary)
+                            .fixedSize()
                     }
-                } label: {
-                    Text(busy ? L("检查中…") : L("立即测试") + " ▾")
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.tSecondary)
+                    .buttonStyle(.plain)
+                    .disabled(busy)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(busy)
+            }
+            if choosingTest && testable.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(testable, id: \.self) { slot in
+                        Button {
+                            withAnimation(Motion.expand) { choosingTest = false }
+                            manager.testNow(slot)
+                        } label: {
+                            HStack(spacing: 5) {
+                                AccountBadge(number: displayNumber(slot), tint: Theme.claude, size: 14)
+                                Text(L("账号 %@", "\(displayNumber(slot))"))
+                                    .font(.system(size: Theme.fontSize(10.5), weight: .medium))
+                                    .foregroundStyle(Theme.tPrimary)
+                            }
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Capsule().fill(Theme.controlFill))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
         }
+        .padding(.top, 4)
     }
 
     private func statusLine(_ state: AutoWakeAccountState, loggedIn: Bool) -> (color: Color, text: String) {
