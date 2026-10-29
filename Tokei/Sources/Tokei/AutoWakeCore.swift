@@ -246,7 +246,8 @@ enum AutoWakePlanner {
             return (state, .none)
         }
         if reading.unavailable, !reading.recognized {
-            state.status = .limited
+            // 窗口已知还在进行中：限流只影响后台重试，不改变显示（仍是「窗口进行中」）。
+            state.status = (state.lastKnownReset.map { $0 > now } ?? false) ? .active : .limited
             state.limitedStreak += 1
             let near = state.lastKnownReset.map { $0 - now <= limitedNearWindow } ?? true
             state.nextCheck = now + limitedDelay(streak: state.limitedStreak, nearWindowEnd: near)

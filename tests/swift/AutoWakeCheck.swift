@@ -93,7 +93,9 @@ struct AutoWakeCheck {
         var lim = AutoWakeUsageParser.Reading(); lim.unavailable = true
         var known = AutoWakeAccountState(); known.lastKnownReset = t0
         let limNear = AutoWakePlanner.decide(known, reading: lim, now: t0 - 60, force: true)
-        check(limNear.action == .none && limNear.state.status == .limited && limNear.state.nextCheck == t0 - 60 + 180, "limited near end retries in 3 min")
+        check(limNear.action == .none && limNear.state.status == .active && limNear.state.nextCheck == t0 - 60 + 180, "limited while window known active keeps active display, retries in 3 min")
+        let limUnknown = AutoWakePlanner.decide(.init(), reading: lim, now: t0 - 60)
+        check(limUnknown.state.status == .limited, "limited with no known window shows limited")
         check(limNear.state.lastKnownReset == t0, "limited keeps last known window")
         // 逐步退避：3、6、12、24、30（封顶）分钟；读到正常数据后清零
         var backoff = AutoWakeAccountState(); backoff.lastKnownReset = t0
