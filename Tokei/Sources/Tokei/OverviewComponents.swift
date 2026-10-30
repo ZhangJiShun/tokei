@@ -84,6 +84,17 @@ extension EnvironmentValues {
     }
 }
 
+/// 嵌在列表里的工具详情把自己的复制按钮交给行头：展开时相机出现在行头右端、箭头左边，
+/// 详情里不再为它单独占一行。
+struct EmbeddedCopyButtonKey: PreferenceKey {
+    static var defaultValue: AnyView? = nil
+    static func reduce(value: inout AnyView?, nextValue: () -> AnyView?) { value = value ?? nextValue() }
+}
+struct HasEmbeddedCopyButtonKey: PreferenceKey {
+    static var defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 // MARK: - 头卡：全部工具合计
 
 struct OverviewHero: View {
@@ -300,6 +311,7 @@ private struct ToolListRow: View {
     var open: Bool
     var toggle: () -> Void
     @State private var hover = false
+    @State private var hasCopy = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -338,6 +350,8 @@ private struct ToolListRow: View {
                                 .font(.system(size: Theme.fontSize(11)))
                                 .foregroundStyle(Theme.tSecondary)
                         }
+                        // 给相机按钮留位置（按钮本身由下面的 overlay 画在这里，免得被整行的点击吃掉）。
+                        if open && hasCopy { Color.clear.frame(width: 22, height: 1) }
                         Image(systemName: "chevron.right")
                             .font(.system(size: Theme.fontSize(9), weight: .semibold))
                             .foregroundStyle(Theme.tTertiary)
@@ -371,6 +385,15 @@ private struct ToolListRow: View {
                     .padding(.top, 2)
                     .padding(.bottom, 12)
                     .transition(.opacity)
+            }
+        }
+        .onPreferenceChange(HasEmbeddedCopyButtonKey.self) { hasCopy = $0 }
+        .overlayPreferenceValue(EmbeddedCopyButtonKey.self) { button in
+            if open, let button {
+                button
+                    .padding(.top, 8)
+                    .padding(.trailing, 12 + 6 + 7)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
         .animation(Motion.expand, value: open)

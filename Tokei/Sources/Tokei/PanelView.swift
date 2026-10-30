@@ -395,7 +395,7 @@ struct PanelView: View {
                     .iconTip(L("擦屏幕：黑屏，动一下鼠标恢复"))
                 // 设置页没有可分享的内容。
                 if mode != .settings {
-                    ToolbarIconButton(icon: copyFeedback ? "checkmark" : "photo.on.rectangle",
+                    ToolbarIconButton(icon: copyFeedback ? "checkmark" : "camera",
                                       active: copyFeedback) {
                         copyPageImage()
                     }
@@ -2407,8 +2407,8 @@ struct PanelView: View {
     @ViewBuilder
     private func cardCopyButton(toolID: String, tint: Color, range: RangeKey? = nil) -> some View {
         let done = copiedToolID == toolID
-        ToolbarIconButton(icon: done ? "checkmark" : "photo.on.rectangle", active: false,
-                          size: 22, iconSize: 10.5, color: done ? tint : nil) {
+        ToolbarIconButton(icon: done ? "checkmark" : "camera", active: false,
+                          size: 22, iconSize: 11, color: done ? tint : nil) {
             copySingleToolImage(id: toolID, range: range)
         }
         .iconTip(done ? L("已复制图片") : L("复制此工具用量图"))
@@ -5645,8 +5645,11 @@ private struct CardHeadRow: View {
     @Environment(\.toolDetailEmbedded) private var embedded
 
     var body: some View {
-        if embedded && copyButton == nil {
-            EmptyView()
+        if embedded {
+            // 嵌在列表里：复制按钮交给行头（见 ToolListRow），这里不占一行。
+            Color.clear.frame(height: 0)
+                .preference(key: EmbeddedCopyButtonKey.self, value: copyButton)
+                .preference(key: HasEmbeddedCopyButtonKey.self, value: copyButton != nil)
         } else {
             HStack(spacing: 7) {
                 if !embedded {

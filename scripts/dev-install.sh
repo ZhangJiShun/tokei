@@ -80,7 +80,7 @@ mkdir -p "$BUILD_DIR"
 rsync -a --delete \
     --exclude .build --exclude Tokei.app --exclude Tokei.dmg --exclude latest.json --exclude dmg_background.png \
     "$REPO/Tokei/" "$BUILD_DIR/Tokei/"
-cp "$REPO/pricing.json" "$REPO/pricing_overrides.json" "$REPO/usage.30s.py" "$BUILD_DIR/"
+cp "$REPO/pricing.json" "$REPO/pricing_overrides.json" "$REPO/usage.30s.py" "$REPO/doubaowork-quota.js" "$BUILD_DIR/"
 
 # 签名：有稳定的本地证书就用它——这样每次重编译签名不变，钥匙串里存的 Provider 密钥不用重新保存；
 # 没有就退回 ad-hoc（每次编译签名都会变，可能要重新保存密钥）。
