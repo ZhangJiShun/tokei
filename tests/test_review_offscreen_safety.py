@@ -36,6 +36,7 @@ class ReviewOffscreenSafetyTests(unittest.TestCase):
 enum RenderMode { static var offscreen = true }
 struct Entry {
 struct ScriptResult { var stdout: String; var stderr: String; var exitCode: Int32; var elapsed: TimeInterval; var timedOut: Bool }
+static let collectorQueueLock = NSLock()
 ''' + prefix + '''fatalError("collector body reached")
 }
 static func settingsAppear() {''' + settings_prefix + '''fatalError("settings body reached") }

@@ -3579,6 +3579,112 @@ def _codex_remove_event_cache(file_path):
         pass
 
 
+# ---------- 派生缓存的按天清理 ----------
+# 只清 ~/.tokei/cache 下「可从仍在的源文件重新算出」的派生文件，且只清已经没有任何条目引用的孤儿：
+#   - Codex 事件副本：活会话的副本是增量解析和去重的输入，删了要整份重读，一律不动；
+#     只清不被任何扫描条目引用、且超过 14 天没动的（会话被工具删除后，历史已由账本保存）。
+#   - DeepSeek Harness 解压副本：只清不在 manifest.json 里、且超过 14 天没动的散落文件，
+#     以及清空后留下的空目录；没有 manifest 的目录（用户自己指定的明文目录）完全不碰。
+# 不碰各 AI 工具自己的目录，也不碰 grok_bot_events（Grok Bot 用量的唯一来源，已按年自清）。
+# 每类一天最多扫一次：时间戳记在缓存目录旁的 cache_gc.json。
+_CACHE_GC_INTERVAL = 24 * 3600
+_CACHE_GC_ORPHAN_MIN_AGE = 14 * 24 * 3600
+_CACHE_GC_TMP_MIN_AGE = 24 * 3600
+
+
+def _cache_gc_stamp_path():
+    return os.path.join(os.path.dirname(_SCAN_CACHE_FILE) or ".", "cache_gc.json")
+
+
+def _cache_gc_due(name, now=None):
+    now = _time.time() if now is None else now
+    stamps = _load_json(_cache_gc_stamp_path(), {})
+    last = stamps.get(name) if isinstance(stamps, dict) else None
+    return not (isinstance(last, (int, float)) and 0 <= now - last < _CACHE_GC_INTERVAL)
+
+
+def _cache_gc_mark(name, now=None):
+    now = _time.time() if now is None else now
+    path = _cache_gc_stamp_path()
+    stamps = _load_json(path, {})
+    stamps = dict(stamps) if isinstance(stamps, dict) else {}
+    stamps[name] = now
+    try:
+        _atomic_write_json(path, stamps)
+    except OSError:
+        pass
+
+
+def _codex_sweep_orphan_event_cache(file_cache, now=None, force=False):
+    """删掉不被任何 Codex 扫描条目引用的事件副本，返回 (删除个数, 字节数)。"""
+    now = _time.time() if now is None else now
+    if not force and not _cache_gc_due("codex_events", now):
+        return 0, 0
+    directory = _codex_event_cache_dir()
+    removed = freed = 0
+    try:
+        referenced = {_codex_event_cache_path(p) for p in file_cache}
+        entries = list(os.scandir(directory))
+    except OSError:
+        entries = []
+        referenced = set()
+    for entry in entries:
+        try:
+            if not entry.is_file(follow_symlinks=False) or entry.path in referenced:
+                continue
+            stat = entry.stat(follow_symlinks=False)
+            temp = entry.name.startswith(".codex-events-")
+            if now - stat.st_mtime < (_CACHE_GC_TMP_MIN_AGE if temp else _CACHE_GC_ORPHAN_MIN_AGE):
+                continue
+            os.unlink(entry.path)
+            removed += 1
+            freed += stat.st_size
+        except OSError:
+            continue
+    _cache_gc_mark("codex_events", now)
+    return removed, freed
+
+
+def _deepseek_sweep_decompressed_cache(root=None, now=None, force=False):
+    """清掉 Swift 端解压副本目录里不在 manifest 的陈旧散落文件和空目录，返回 (个数, 字节数)。"""
+    now = _time.time() if now is None else now
+    root = root or DEEPSEEK_HARNESS_DIR
+    if not force and not _cache_gc_due("dsh_sessions", now):
+        return 0, 0
+    manifest = _load_json(os.path.join(root, "manifest.json"), None)
+    if not isinstance(manifest, dict) or not os.path.isdir(root):
+        return 0, 0  # 不是 Tokei 自己维护的目录（或清单读不出来），不动
+    keep = set()
+    for relative in manifest:
+        if isinstance(relative, str) and relative.endswith(".zstd"):
+            keep.add(os.path.normpath(os.path.join(root, relative[:-len(".zstd")])))
+    removed = freed = 0
+    for current, dirs, files in os.walk(root, topdown=False):
+        for name in files:
+            path = os.path.join(current, name)
+            if current == root and name == "manifest.json":
+                continue
+            if os.path.normpath(path) in keep or not name.endswith(".jsonl"):
+                continue
+            try:
+                stat = os.lstat(path)
+                if now - stat.st_mtime < _CACHE_GC_ORPHAN_MIN_AGE:
+                    continue
+                os.unlink(path)
+                removed += 1
+                freed += stat.st_size
+            except OSError:
+                continue
+        if current != root:
+            try:
+                if now - os.lstat(current).st_mtime >= _CACHE_GC_TMP_MIN_AGE:
+                    os.rmdir(current)  # 非空会失败，正好；刚建的目录先留着
+            except OSError:
+                pass
+    _cache_gc_mark("dsh_sessions", now)
+    return removed, freed
+
+
 def _codex_clear_event_cache(file_cache):
     for file_path in list(file_cache):
         _codex_remove_event_cache(file_path)
@@ -5123,6 +5229,7 @@ def scan_codex(bounds, cache, local_only=False):
         fc.pop(p, None)
         _codex_remove_event_cache(p)
         cache["_dirty"] = True
+    _codex_sweep_orphan_event_cache(fc)
 
     linked_paths = _codex_link_segment_mirrors(fc)
     if linked_paths:
@@ -13499,6 +13606,7 @@ def scan_deepseek_harness(bounds, cache):
     ledger_touch("deepseek_harness")
     fc = cache.setdefault("deepseek_harness", {})
     B = _empty_token_ranges()
+    _deepseek_sweep_decompressed_cache()
     if not os.path.isdir(DEEPSEEK_HARNESS_DIR):
         if fc:
             fc.clear()

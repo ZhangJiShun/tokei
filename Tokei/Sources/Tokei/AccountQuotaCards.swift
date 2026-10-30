@@ -415,11 +415,10 @@ enum ClaudeAccountProfileEditor {
         alert.window.initialFirstResponder = email
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        var registry = ClaudeAccounts.load()
-        if ClaudeAccounts.setProfile(org: account.org, email: email.stringValue,
-                                     plan: plan.stringValue, in: &registry) {
-            ClaudeAccounts.save(registry)
-            onSaved()
+        let saved = ClaudeAccounts.mutate { registry in
+            ClaudeAccounts.setProfile(org: account.org, email: email.stringValue,
+                                      plan: plan.stringValue, in: &registry)
         }
+        if saved { onSaved() }
     }
 }

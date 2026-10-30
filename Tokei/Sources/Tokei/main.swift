@@ -78,6 +78,8 @@ final class Store: ObservableObject {
     /// 上一次刷新实际耗时。间隔要按它退避——扫描在数据量大的机器上可能十几秒，
     /// 固定 10 秒会让刷新首尾相接，还会和自己抢扫描缓存的文件锁，越刷越慢。
     private(set) var lastRefreshDuration: TimeInterval = 0
+    /// 上一轮是不是跑满了超时才放弃。是的话下一轮给足重建索引的时间，免得慢的重建永远跑不完。
+    private var lastRefreshTimedOut = false
 
     init(offline: Bool = false) {
         self.offline = offline
@@ -148,8 +150,12 @@ final class Store: ObservableObject {
     private func performRefresh() {
         lastRefreshStartedAt = Date()
         let startedAt = lastRefreshStartedAt
-        DataLoader.load { [weak self] u in
+        // 还没有任何数据（首次建索引）或上一轮超时了：给足时间；平时卡住就早点放弃这一轮。
+        let timeout = (usage == nil || lastRefreshTimedOut)
+            ? DataLoader.fullScanTimeout : DataLoader.routineScanTimeout
+        DataLoader.load(timeout: timeout) { [weak self] u in
             guard let self = self else { return }
+            self.lastRefreshTimedOut = u == nil && Date().timeIntervalSince(startedAt) >= timeout - 1
             guard let loaded = u else {
                 self.lastRefreshFailed = true
                 let hadPendingRefresh = self.refreshPending
@@ -372,10 +378,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
     var timer: Timer?
-    /// 面板关着时按 30 秒刷；开着时用户正盯着看，30 秒的空窗会让人以为统计坏了，
-    /// 所以加密到 10 秒。关上就退回去，免得白白每 10 秒拉起一次 Python。
-    static let idleRefreshInterval: TimeInterval = 30
+    /// 面板开着时用户正盯着看，10 秒一刷；关着时 2 分钟一刷就够（额度按分钟变化，
+    /// 正在用工具时还有会话日志的文件事件当场触发刷新）。各 AI 工具 15 分钟都没动静，
+    /// 再放慢到 5 分钟。每一轮都要拉起一次 Python、耗 1 秒左右 CPU，能少就少。
+    static let idleRefreshInterval: TimeInterval = 120
     static let visibleRefreshInterval: TimeInterval = 10
+    static let quietRefreshInterval: TimeInterval = 300
+    static let quietAfter: TimeInterval = 15 * 60
+    /// 锁屏、屏幕睡眠、屏保、系统睡眠期间不刷新；原因各记一条，全部解除才恢复。
+    private var refreshPauseReasons: Set<String> = []
+    /// 锁屏/睡眠、切桌面、屏幕变化这些系统通知的观察者，跟 App 同生命周期。
+    private var systemObservers: [(NotificationCenter, NSObjectProtocol)] = []
     var globalMouseMonitor: Any?
     weak var panelAnchorButton: NSStatusBarButton?
     private var anchorWindowObservers: [NSObjectProtocol] = []
@@ -479,15 +492,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self else { return }
             // 想要的节奏，再按上次耗时退避：一次刷新至少要留出同样长的空闲，
             // 否则扫描慢的机器上刷新会连成一片。快的机器不受影响。
-            let wanted = self.store.popoverVisible
-                ? Self.visibleRefreshInterval : Self.idleRefreshInterval
-            let due = max(wanted, self.store.lastRefreshDuration * 2)
+            if !self.refreshPauseReasons.isEmpty {
+                // 万一漏收了「解锁/唤醒」通知：用户都打开面板了，人肯定在，解除暂停。
+                guard self.store.popoverVisible else { return }
+                self.refreshPauseReasons.removeAll()
+            }
+            let due = max(self.wantedRefreshInterval(), self.store.lastRefreshDuration * 2)
             self.refreshToolActivityRootsIfDue()
             guard Date().timeIntervalSince(self.store.lastRefreshStartedAt) >= due else { return }
             self.store.refresh()
         }
         RunLoop.main.add(tick, forMode: .common)
         timer = tick
+        observeRefreshPauses()
+        observePanelEnvironment()
         Timer.scheduledTimer(withTimeInterval: Updater.automaticCheckInterval, repeats: true) { _ in
             Updater.shared.checkForUpdate()
         }
@@ -508,6 +526,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--doubaowork-connect") {
             DispatchQueue.main.async { DoubaoWorkQuotaBridge.shared.connect() }
         }
+    }
+
+    /// 这一轮想要的刷新间隔：面板开着最快；关着时看各工具最近一次活动，久没动静就放慢。
+    /// 没开动态显示和额度提醒时不监听会话日志、也就不知道有没有活动，按 2 分钟走。
+    private func wantedRefreshInterval(now: Date = Date()) -> TimeInterval {
+        if store.popoverVisible { return Self.visibleRefreshInterval }
+        let watching = dynamicSettings.enabled || !quotaAlertTools.isEmpty
+        guard watching else { return Self.idleRefreshInterval }
+        if let last = activityTracker.lastActive.values.max(),
+           now.timeIntervalSince(last) < Self.quietAfter {
+            return Self.idleRefreshInterval
+        }
+        return Self.quietRefreshInterval
+    }
+
+    /// 人不在电脑前（锁屏、屏幕睡眠、屏保、系统睡眠）时停掉定时刷新，回来立刻补刷一次。
+    private func observeRefreshPauses() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let pairs: [(NotificationCenter, Notification.Name, Notification.Name, String)] = [
+            (workspace, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, "sleep"),
+            (workspace, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, "screens"),
+            (distributed, Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"), "locked"),
+            (distributed, Notification.Name("com.apple.screensaver.didstart"), Notification.Name("com.apple.screensaver.didstop"), "screensaver"),
+        ]
+        for (center, pause, resume, reason) in pairs {
+            let a = center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
+                self?.refreshPauseReasons.insert(reason)
+            }
+            let b = center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.refreshPauseReasons.remove(reason) != nil,
+                      self.refreshPauseReasons.isEmpty else { return }
+                self.store.refresh()
+            }
+            systemObservers += [(center, a), (center, b)]
+        }
+    }
+
+    /// 切桌面（Space）、插拔屏幕、改分辨率时，面板原来的位置和尺寸都可能不对了。
+    /// 没固定的面板直接收起（下次点开按新屏幕重新量）；固定住的等菜单栏落定后按新屏幕重新打开。
+    private func observePanelEnvironment() {
+        let space = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.panelController.isShown, !self.store.panelPinned else { return }
+            self.panelController.hide()
+        }
+        let screens = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.panelController.isShown else { return }
+            let pinned = self.store.panelPinned
+            self.panelController.hide()
+            guard pinned else { return }
+            // 状态栏窗口要晚一拍才挪到新屏幕上，太早量会拿到旧屏幕的位置。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, !self.panelController.isShown,
+                      let button = self.panelAnchorButton ?? self.statusItem.button else { return }
+                self.showPanel(anchorButton: button)
+            }
+        }
+        systemObservers += [(NSWorkspace.shared.notificationCenter, space), (NotificationCenter.default, screens)]
     }
 
     /// 菜单栏外观变了：重设标题，让文字颜色按新外观重新解析。

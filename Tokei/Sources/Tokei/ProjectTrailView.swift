@@ -19,6 +19,9 @@ struct TrailProject: Codable, Identifiable {
 struct ProjectTrailView: View {
     @Binding var cached: [TrailProject]?
     @State private var loading = false
+    @State private var inFlight = false
+    @State private var loadFailed = false
+    @State private var autoRetries = 0
     @State private var query = ""
     @State private var showTemporary = false
     @AppStorage("pinnedProjects") private var pinnedRaw = ""
@@ -97,7 +100,11 @@ struct ProjectTrailView: View {
                 .buttonStyle(.plain)
                 .tip(L("刷新"))
             }
-            if loading || cached == nil {
+            if cached == nil && loadFailed && !loading {
+                // 读取失败且没有旧数据：不要一直转骨架屏，也不要说「没有项目」。
+                HStack { Spacer(); Text(L("加载失败")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
+                    .frame(height: 80)
+            } else if loading || cached == nil {
                 VStack(spacing: 8) {
                     SkeletonBlock(height: 84); SkeletonBlock(height: 84); SkeletonBlock(height: 84); SkeletonBlock(height: 84)
                 }
@@ -365,11 +372,26 @@ struct ProjectTrailView: View {
     }
 
     func openInGhostty(_ path: String) {
-        let escaped = ShellEscaping.singleQuoted(path)
+        // GUI App 的 PATH 里没有 homebrew，`env ghostty` 找不到；用 open -a 按应用名打开该目录。
+        openWithApp("Ghostty", path)
+    }
+
+    /// `/usr/bin/open -a <应用> <路径>`；失败（应用未安装、路径不存在等）写到 stderr，不静默吞掉。
+    private func openWithApp(_ app: String, _ path: String) {
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["ghostty", "-e", "/bin/zsh", "-c", "cd -- \(escaped) && exec zsh"]
-        try? proc.run()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = ["-a", app, path]
+        let errPipe = Pipe()
+        proc.standardError = errPipe
+        proc.standardOutput = FileHandle.nullDevice
+        proc.terminationHandler = { p in
+            guard p.terminationStatus != 0 else { return }
+            let msg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            fputs("Tokei open -a \(app) failed: status=\(p.terminationStatus) \(msg)\n", stderr)
+        }
+        do { try proc.run() } catch {
+            fputs("Tokei open -a \(app) failed to launch: \(error.localizedDescription)\n", stderr)
+        }
     }
 
     func openInITerm(_ path: String) {
@@ -398,10 +420,7 @@ struct ProjectTrailView: View {
     }
 
     func openInVSCode(_ path: String) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["code", path]
-        try? proc.run()
+        openWithApp("Visual Studio Code", path)
     }
 
     private static let dateFormatter: DateFormatter = {
@@ -414,15 +433,42 @@ struct ProjectTrailView: View {
         dateFormatter.date(from: s)
     }
 
-    func loadData() {
-        loading = true
+    func loadData(silent: Bool = false, manual: Bool = true) {
+        // 同一时刻只有一个在途请求，避免重试风暴。
+        guard !inFlight else { return }
+        inFlight = true
+        if manual { autoRetries = 0 }
+        if !silent { loading = true }
         DispatchQueue.global(qos: .utility).async {
-            let data = DashboardView.runScript(["--projects"])
-            let list = (try? JSONDecoder().decode([TrailProject].self, from: data)) ?? []
+            let result = DataLoader.runScriptRaw(args: ["--projects"], timeout: 90)
+            // 成功返回空数组 = 真没有项目；退出码非 0、超时或解析失败 = 读取失败，不覆盖已有列表。
+            let list: [TrailProject]? = (result.exitCode == 0 && !result.timedOut)
+                ? try? JSONDecoder().decode([TrailProject].self, from: Data(result.stdout.utf8))
+                : nil
             DispatchQueue.main.async {
-                cached = list
+                inFlight = false
+                if let list {
+                    cached = list
+                    loadFailed = false
+                } else if RenderMode.offscreen {
+                    // 离屏截图用假数据时采集器是关的，照旧显示空列表，不算读取失败。
+                    cached = cached ?? []
+                } else {
+                    loadFailed = true
+                    fputs("Tokei projects failed: exit=\(result.exitCode) timeout=\(result.timedOut)\n", stderr)
+                    scheduleRetry()
+                }
                 withAnimation(Motion.page) { loading = false }
             }
+        }
+    }
+
+    /// 失败后 30 秒自动重试一次，最多 3 次；手动点刷新会重新计数。
+    private func scheduleRetry() {
+        guard autoRetries < 3, !RenderMode.offscreen else { return }
+        autoRetries += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+            if loadFailed { loadData(silent: cached != nil, manual: false) }
         }
     }
 }

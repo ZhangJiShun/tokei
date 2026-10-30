@@ -182,10 +182,12 @@ struct QuotaHistoryView: View {
         .background(tool.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    /// 每天用掉了周额度的多少个百分点（issue #85）。Codex 看周额度，Claude 看周 · 全部。
+    /// 每天用掉了周额度的多少个百分点（issue #85）。Claude 看周 · 全部，其余工具只有一个窗口，取第一个。
+    /// Grok 只有「额度」一个窗口，按下标 1 取会越界闪退，所以不能写死下标。
     @ViewBuilder
     private func dailyConsumptionSection(_ daily: [QuotaDailyConsumption]) -> some View {
-        let window = tool == .codex ? tool.windowNames[0] : tool.windowNames[1]
+        let names = tool.windowNames
+        let window = tool == .claude && names.count > 1 ? names[1] : (names.first ?? "")
         let rows = Array(daily.filter { $0.window == window }.prefix(7))
         if !rows.isEmpty {
             let largest = max(rows.map(\.consumed).max() ?? 0, 0.1)

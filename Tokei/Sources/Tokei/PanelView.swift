@@ -2221,11 +2221,10 @@ struct PanelView: View {
                             .foregroundStyle(Theme.tTertiary)
                         Spacer(minLength: 8)
                         settingsActionButton(icon: "arrow.left.arrow.right", title: L("对调编号")) {
-                            var registry = ClaudeAccounts.load()
-                            if ClaudeAccounts.swapNumbers(sorted[0].org, sorted[1].org, in: &registry) {
-                                ClaudeAccounts.save(registry)
-                                store.refresh()
+                            let swapped = ClaudeAccounts.mutate { registry in
+                                ClaudeAccounts.swapNumbers(sorted[0].org, sorted[1].org, in: &registry)
                             }
+                            if swapped { store.refresh() }
                         }
                     }
                     .padding(.vertical, 6)

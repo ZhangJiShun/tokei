@@ -231,10 +231,36 @@ enum ClaudeAccounts {
     }
 
     static func load() -> ClaudeAccountRegistry {
-        guard let data = try? Data(contentsOf: storageURL),
-              let value = try? JSONDecoder().decode(ClaudeAccountRegistry.self, from: data),
-              value.version == 1 else { return ClaudeAccountRegistry() }
-        return value
+        loadChecked().registry
+    }
+
+    /// 读记录，同时告诉调用方文件是不是「在但读不懂」（损坏，或将来的新版本格式）。
+    private static func loadChecked() -> (registry: ClaudeAccountRegistry, unreadable: Bool) {
+        guard let data = try? Data(contentsOf: storageURL) else { return (ClaudeAccountRegistry(), false) }
+        guard let value = try? JSONDecoder().decode(ClaudeAccountRegistry.self, from: data),
+              value.version == 1 else { return (ClaudeAccountRegistry(), true) }
+        return (value, false)
+    }
+
+    /// 后台扫描、自动唤醒、设置页都会写这份记录；读、改、写必须串成一次，
+    /// 否则两边各读一份旧的、各写各的，后写的会把先写的编号、邮箱、换号记录冲掉。
+    private static let writeLock = NSLock()
+
+    /// 读 → 改 → 写，整段在锁里。`body` 返回 true 才落盘。
+    /// 文件在但读不懂时，先把原文件改名留底，再写新的，不直接覆盖掉。
+    @discardableResult
+    static func mutate(_ body: (inout ClaudeAccountRegistry) -> Bool) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        var (registry, unreadable) = loadChecked()
+        guard body(&registry) else { return false }
+        if unreadable {
+            let url = storageURL
+            let backup = url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")
+            try? FileManager.default.moveItem(at: url, to: backup)
+        }
+        save(registry)
+        return true
     }
 
     static func save(_ registry: ClaudeAccountRegistry) {
@@ -296,19 +322,19 @@ enum ClaudeAccounts {
     }
 
     static func observeCLI(org: String, q5: Double?, q5Reset: Int?, q7: Double?, q7Reset: Int?, at now: Int) {
-        var registry = load()
-        if recordCLI(org: org, q5: q5, q5Reset: q5Reset, q7: q7, q7Reset: q7Reset, at: now, into: &registry) {
-            save(registry)
+        mutate { registry in
+            recordCLI(org: org, q5: q5, q5Reset: q5Reset, q7: q7, q7Reset: q7Reset, at: now, into: &registry)
         }
     }
 
     /// 读到新读数后调用：记账并落盘（有变化才写）。
     static func observe(_ observations: [ClaudeAccountObservation], discoveredAt: Int? = nil) {
-        var registry = load()
-        let original = registry
-        record(observations, into: &registry)
-        if let discoveredAt { registry.lastDiscovery = discoveredAt }
-        if registry != original { save(registry) }
+        mutate { registry in
+            let original = registry
+            record(observations, into: &registry)
+            if let discoveredAt { registry.lastDiscovery = discoveredAt }
+            return registry != original
+        }
     }
 
     /// 把按账号拆开的额度挂到 `raw["claude"]["accounts"]`；只有一个账号时什么都不挂。

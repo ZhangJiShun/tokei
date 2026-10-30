@@ -247,10 +247,25 @@ final class DashboardRepository: ObservableObject {
     private var loadedAt: [String: Date] = [:]
     private var inFlight: Set<String> = []
     private var forcedReloadPending: Set<String> = []
+    /// 最近一次读取失败的周期；成功后移除。视图据此结束骨架屏、显示失败状态。
+    @Published private(set) var failedPeriods: Set<String> = []
+    private var retryCount: [String: Int] = [:]
     private let freshness: TimeInterval = 30
 
     func payload(for period: WrappedPeriod) -> DashboardPayload? {
         payloads[period.rawValue]
+    }
+
+    /// 失败后 30 秒自动重试，最多 3 次；成功后计数清零。同一周期同一时刻只有一个在途请求（见 load）。
+    private func scheduleRetry(_ period: WrappedPeriod) {
+        let key = period.rawValue
+        let n = retryCount[key] ?? 0
+        guard n < 3 else { return }
+        retryCount[key] = n + 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self, self.failedPeriods.contains(key) else { return }
+            self.load(period, force: true)
+        }
     }
 
     func load(_ period: WrappedPeriod, force: Bool = false) {
@@ -276,9 +291,15 @@ final class DashboardRepository: ObservableObject {
                 let shouldReload = self.forcedReloadPending.remove(key) != nil
                 if let payload {
                     self.loadedAt[key] = Date()
+                    self.retryCount[key] = 0
+                    self.failedPeriods.remove(key)
                     self.payloads[key] = payload
                 } else {
                     fputs("Tokei dashboard failed: exit=\(result.exitCode) timeout=\(result.timedOut)\n", stderr)
+                    if !RenderMode.offscreen {
+                        self.failedPeriods.insert(key)
+                        self.scheduleRetry(period)
+                    }
                 }
                 if shouldReload { self.load(period, force: true) }
             }
@@ -298,6 +319,7 @@ struct DashboardView: View {
     @State private var baseProviderModels: [ModelCost] = []
     @State private var baseWrapped: WrappedData? = nil
     @State private var loading = true
+    @State private var loadFailed = false
     @State private var wrappedPeriod: WrappedPeriod = .all
     @AppStorage("hideProjects") private var hideProjects = false
 
@@ -313,7 +335,7 @@ struct DashboardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if loading {
+            if loading && !loadFailed {
                 // 数据还在读：骨架屏占位，读到后淡出，内容依次浮现。
                 VStack(spacing: 10) {
                     SkeletonBlock(height: 150, radius: Theme.cardRadius)
@@ -323,6 +345,10 @@ struct DashboardView: View {
                     SkeletonBlock(height: 40); SkeletonBlock(height: 40); SkeletonBlock(height: 40)
                 }
                 .transition(.opacity)
+            } else if loading && loadFailed {
+                // 读取失败且没有旧数据：结束骨架屏，等待自动重试。
+                HStack { Spacer(); Text(L("加载失败")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
+                    .frame(height: 120)
             } else {
                 if let w = wrapped, w.total_tokens > 0 {
                     WrappedView(data: w, period: $wrappedPeriod) { p in loadWrapped(p) }
@@ -359,6 +385,10 @@ struct DashboardView: View {
         .onReceive(dashboardRepository.$payloads) { payloads in
             guard let payload = payloads[wrappedPeriod.rawValue] else { return }
             apply(payload, animated: false)
+        }
+        .onReceive(dashboardRepository.$failedPeriods) { failed in
+            // 有旧数据就继续显示旧数据；没有才显示失败状态。
+            loadFailed = failed.contains(wrappedPeriod.rawValue)
         }
     }
 
@@ -693,6 +723,7 @@ struct DashboardView: View {
         baseModels = payload.models
         baseProviderModels = payload.provider_models ?? []
         baseWrapped = payload.wrapped
+        loadFailed = false
         applyCachedScope(animated: animated)
         withAnimation(Motion.page) { loading = false }
     }

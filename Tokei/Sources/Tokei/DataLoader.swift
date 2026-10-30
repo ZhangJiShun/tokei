@@ -461,6 +461,12 @@ final class DataLoader {
                 .appendingPathComponent(".dsh/sessions", isDirectory: true).standardizedFileURL
         }
         let outputRoot = deepSeekCacheURL
+        // 没装 DeepSeek Harness（或目录暂时不在，比如外置盘没挂载）：什么都不做，
+        // 不建空缓存目录，也不动已有副本；采集器自己会判断目录是否存在。
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: sourceRoot.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return outputRoot
+        }
         try? fm.createDirectory(at: outputRoot, withIntermediateDirectories: true,
                                 attributes: [.posixPermissions: 0o700])
         let manifestURL = outputRoot.appendingPathComponent("manifest.json")
@@ -568,16 +574,22 @@ final class DataLoader {
         return nil
     }
 
-    static func load(_ completion: @escaping (Usage?) -> Void) {
+    /// 首次建索引（或扫描缓存失效后重建）可能要几分钟，给足时间。
+    static let fullScanTimeout: TimeInterval = 600
+    /// 日常刷新实测 1~2 秒、缓存失效时十几秒；卡住超过它就放弃这一轮，别让菜单栏数字冻结 10 分钟。
+    static let routineScanTimeout: TimeInterval = 180
+
+    static func load(timeout: TimeInterval = fullScanTimeout, _ completion: @escaping (Usage?) -> Void) {
         DispatchQueue.global(qos: .utility).async {
-            let usage = runScript()
+            let usage = runScript(timeout: timeout)
             DispatchQueue.main.async { completion(usage) }
         }
     }
 
-    static func runScript(args: [String] = ["--json", "--no-sync-snapshot"]) -> Usage? {
+    static func runScript(args: [String] = ["--json", "--no-sync-snapshot"],
+                          timeout: TimeInterval = fullScanTimeout) -> Usage? {
         // Large first-time indexes may need several minutes; cached UI remains available.
-        let result = runScriptRaw(args: args, timeout: 600)
+        let result = runScriptRaw(args: args, timeout: timeout)
         guard !result.timedOut, result.exitCode == 0 else {
             fputs("Tokei script failed: exit=\(result.exitCode) timeout=\(result.timedOut)\n\(result.stderr)\n", stderr)
             return nil
@@ -753,6 +765,12 @@ final class DataLoader {
         )
     }
 
+    /// 主刷新、数据页、额度页、项目页、同步快照都会拉起采集器。各自并发跑时只会在 Python 的
+    /// 文件锁上互相干等，而干等的时间也算进各自的超时，于是偶发「30 秒超时」。
+    /// 这里排成一队依次跑：超时只从真正开跑算起，DeepSeek 解压副本的准备也不会两边同时做。
+    /// 所有调用方都在后台线程，排队不会卡界面。
+    private static let collectorQueueLock = NSLock()
+
     static func runScriptRaw(args: [String] = ["--json", "--no-sync-snapshot"], timeout: TimeInterval = 8) -> ScriptResult {
         // ImageRenderer may run onAppear. A supplied fixture must not trigger
         // background collection, native credential reads or provider requests.
@@ -760,6 +778,8 @@ final class DataLoader {
             return ScriptResult(stdout: "", stderr: "Offscreen fixture: collection disabled",
                                 exitCode: -1, elapsed: 0, timedOut: false)
         }
+        collectorQueueLock.lock()
+        defer { collectorQueueLock.unlock() }
         let deepSeekSessions = prepareDeepSeekHarnessSessions()
         let proc = Process()
         if pythonPath == "/usr/bin/env" {

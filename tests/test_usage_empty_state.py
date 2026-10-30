@@ -71,6 +71,21 @@ class RefreshSchedulingTests(unittest.TestCase):
         self.assertIn("@Published var isRefreshing", self.main)
         self.assertIn("didSet { isRefreshing = refreshInFlight }", self.main)
 
+    def test_refresh_pauses_while_user_is_away(self):
+        """锁屏、屏幕睡眠、系统睡眠时不该每隔几十秒拉起一次 Python。"""
+        for name in ("screensDidSleepNotification", "willSleepNotification", "com.apple.screenIsLocked"):
+            self.assertIn(name, self.main)
+        self.assertIn("refreshPauseReasons.isEmpty", self.main)
+
+    def test_quiet_refresh_is_slower_than_idle(self):
+        self.assertLess(self._interval("idleRefreshInterval"), self._interval("quietRefreshInterval"))
+
+    def test_collector_runs_are_serialized(self):
+        """几个页面同时拉起采集器会在 Python 文件锁上干等，干等时间算进超时，导致偶发超时。"""
+        loader = (SRC / "DataLoader.swift").read_text()
+        body = loader[loader.index("static func runScriptRaw("):]
+        self.assertIn("collectorQueueLock.lock()", body[:body.index("let proc = Process()")])
+
     def _interval(self, name):
         match = re.search(rf"{name}:\s*TimeInterval\s*=\s*([0-9.]+)", self.main)
         self.assertIsNotNone(match, f"{name} not found")
