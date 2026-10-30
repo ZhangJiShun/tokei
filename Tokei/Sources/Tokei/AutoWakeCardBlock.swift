@@ -99,6 +99,10 @@ struct AutoWakeCardBlock: View {
         guard loggedIn else { return (Theme.warnOrange, L("需要在命令行登录一次")) }
         switch state.status {
         case .active:
+            // 记着的重置时间已经过了，说明窗口早结束了，别再写「进行中」。
+            if let reset = state.lastKnownReset, reset <= Int(Date().timeIntervalSince1970) {
+                return (Theme.tSecondary, L("窗口已结束 · 等待唤醒"))
+            }
             return (Theme.okGreen, L("窗口进行中 · %@ 重置", resetText(state.lastKnownReset)))
         case .idle:
             return (Theme.tSecondary, L("窗口空闲 · 即将唤醒"))

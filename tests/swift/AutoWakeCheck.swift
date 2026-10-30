@@ -218,6 +218,27 @@ struct AutoWakeCheck {
         check(!seenArgs.contains(AutoWakeEngine.usageArguments), "direct wake never touches the usage endpoint")
         check(direct.reading?.week?.resetEpoch == t0 + 400000, "event reading is handed back for the accounts page")
 
+
+        // 命令成功回了话、返回流里没有事件、额度接口又读不到：按「从现在起 5 小时」估算，算唤醒成功，不重复发
+        let okReply = "{\"type\":\"result\",\"is_error\":false,\"subtype\":\"success\",\"result\":\"ok\"}\n"
+        let silentRunner: AutoWakeEngine.Runner = { args, _ in
+            if args == AutoWakeEngine.authStatusArguments { return .init(status: 0, text: "{\"loggedIn\": true, \"email\": \"a@b.c\"}") }
+            if args == AutoWakeEngine.wakeArguments { return .init(status: 0, text: okReply) }
+            return .init(status: 0, text: "You are currently using your subscription to power your Claude Code usage\n")
+        }
+        let estimated = AutoWakeEngine.step(state: endedKnown, configDir: "/x", now: { t0 + 120 }, verifyDelay: 0, runner: silentRunner)
+        check(estimated.state.lastWakeOK == true && estimated.state.lastKnownReset == t0 + 120 + 18000, "successful reply without window info -> estimated window")
+        check(estimated.diagnostic.contains("confirm=estimated"), "diagnostic says the window was estimated")
+        // 命令失败：照旧算失败，并在记录里写出原因
+        let failRunner: AutoWakeEngine.Runner = { args, _ in
+            if args == AutoWakeEngine.authStatusArguments { return .init(status: 0, text: "{\"loggedIn\": true, \"email\": \"a@b.c\"}") }
+            return .init(status: 1, text: "Error: connect ENOTFOUND api.anthropic.com for a@b.c")
+        }
+        let failed = AutoWakeEngine.step(state: endedKnown, configDir: "/x", now: { t0 + 120 }, verifyDelay: 0, runner: failRunner)
+        check(failed.state.lastWakeOK == false && failed.state.failCount == 1, "failed command is still a failure")
+        check(failed.diagnostic.contains("ENOTFOUND") && !failed.diagnostic.contains("a@b.c"), "failure reason logged without email")
+        check(AutoWakeEngine.replySucceeded(okReply) && !AutoWakeEngine.replySucceeded("{\"type\":\"result\",\"is_error\":true}"), "replySucceeded")
+
         if failures == 0 { print("auto wake checks passed") } else { exit(1) }
     }
 }

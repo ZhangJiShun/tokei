@@ -813,6 +813,7 @@
 "登录账号 %@…" = "Sign in to account %@…";
 "立即测试" = "Test now";
 "已暂停" = "Paused";
+"窗口已结束 · 等待唤醒" = "Window ended · waiting to wake";
 "上次唤醒 %@" = "Last wake %@";
 "上次唤醒 %@ 没确认（连续失败 %@ 次）" = "Last wake %@ not confirmed (%@ failures in a row)";
 "窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口" = "Starts a new window with one tiny message if you haven't opened a session 2 minutes after the window ends";

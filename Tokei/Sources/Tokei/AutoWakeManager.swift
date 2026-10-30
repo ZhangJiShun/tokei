@@ -191,7 +191,8 @@ final class AutoWakeManager: ObservableObject {
         saveStates()
         log("账号\(slot)\(force ? "（手动）" : "") 动作=\(result.action) 发了消息=\(result.woke) 状态=\(result.state.status) " // l10n-ignore
             + "重置=\(Self.stamp(result.state.lastKnownReset)) 唤醒确认=\(result.state.lastWakeOK.map { "\($0)" } ?? "-") " // l10n-ignore
-            + "下次=\(Self.stamp(result.state.nextCheck))") // l10n-ignore
+            + "下次=\(Self.stamp(result.state.nextCheck))" // l10n-ignore
+            + (result.diagnostic.isEmpty ? "" : " | " + result.diagnostic)) // l10n-ignore
         if let org = result.state.orgId, let reading = result.reading, reading.recognized,
            !reading.notLoggedIn {
             // 窗口空闲时读数里没有 5h 的重置时间：记成 0% 且无重置，账号页显示「空闲」。

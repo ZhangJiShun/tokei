@@ -703,6 +703,7 @@
 "登录账号 %@…" = "Connecter le compte %@…";
 "立即测试" = "Tester maintenant";
 "已暂停" = "En pause";
+"窗口已结束 · 等待唤醒" = "Fenêtre terminée · réveil en attente";
 "上次唤醒 %@" = "Dernier réveil %@";
 "上次唤醒 %@ 没确认（连续失败 %@ 次）" = "Dernier réveil %@ non confirmé (%@ échecs d'affilée)";
 "窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口" = "Envoie un tout petit message pour ouvrir la nouvelle fenêtre si aucune session n'est lancée 2 minutes après la fin de la fenêtre";

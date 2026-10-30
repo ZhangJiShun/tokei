@@ -35,6 +35,8 @@ enum AutoWakeEngine {
         var woke: Bool
         /// 这一轮最后读到的额度，用来补到账号页。读不到时为 nil。
         var reading: AutoWakeUsageParser.Reading?
+        /// 发消息这一步的过程记录（给日志用，不含邮箱）：命令退出码、是否拿到事件、没确认的原因。
+        var diagnostic = ""
     }
 
     static func step(
@@ -89,18 +91,63 @@ enum AutoWakeEngine {
         let sent = runner(wakeArguments, configDir)
         let woke = sent?.status == 0
         var after: AutoWakeUsageParser.Reading?
+        var how = "none"
         if woke {
             if let text = sent?.text, let event = AutoWakeUsageParser.parseRateLimitEvent(text) {
                 after = event
+                how = "event"
             } else {
                 sleep(verifyDelay)
                 if let again = runner(usageArguments, configDir) {
                     after = AutoWakeUsageParser.parse(again.text, now: Date(timeIntervalSince1970: TimeInterval(now())))
+                    how = "usage"
                 }
+            }
+            // 命令成功回了话、却读不到窗口（额度接口限流、返回流里没有事件）：这条消息已经被计入，
+            // 空闲的窗口会因此开始，按「从现在起 5 小时」估算，下一次真读到额度时会被校正。
+            // 额度接口读到了、明确没有进行中的窗口时不估算，仍按没确认处理。
+            let unreadable = after == nil || after?.recognized != true || after?.unavailable == true
+            if unreadable, replySucceeded(sent?.text) {
+                var estimate = AutoWakeUsageParser.Reading()
+                estimate.session = AutoWakeUsageParser.Window(usedPercent: nil, resetEpoch: now() + windowLength)
+                estimate.recognized = true
+                after = estimate
+                how = "estimated"
             }
         }
         let outcome = AutoWakePlanner.afterWake(state, commandSucceeded: woke, reading: after, now: now())
-        return StepResult(state: outcome.state, action: outcome.action, woke: true, reading: after ?? fallbackReading)
+        let diagnostic = "exit=\(sent.map { "\($0.status)" } ?? "none") confirm=\(how)"
+            + (outcome.state.lastWakeOK == true ? "" : " reason=" + failureHint(sent))
+        return StepResult(state: outcome.state, action: outcome.action, woke: true,
+                          reading: how == "estimated" ? fallbackReading : (after ?? fallbackReading), diagnostic: diagnostic)
+    }
+
+    static let windowLength = 5 * 3600
+
+    /// 返回流里的 result 行是成功（`is_error` 为 false）。
+    static func replySucceeded(_ text: String?) -> Bool {
+        guard let text else { return false }
+        for raw in text.split(whereSeparator: \.isNewline) where raw.contains("\"result\"") {
+            guard let data = raw.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["type"] as? String == "result" else { continue }
+            return object["is_error"] as? Bool == false
+        }
+        return false
+    }
+
+    /// 没确认时的原因：只取最后几行里的错误文字，截短并去掉邮箱。
+    private static func failureHint(_ sent: Output?) -> String {
+        guard let sent else { return "no output (timeout or program not found)" }
+        let lines = sent.text.split(whereSeparator: \.isNewline).map { String($0) }
+        var hint = lines.last { !$0.hasPrefix("{") } ?? ""
+        if hint.isEmpty, let result = lines.last(where: { $0.contains("\"type\":\"result\"") }),
+           let data = result.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let text = object["result"] as? String { hint = text }
+        if hint.isEmpty { hint = "no recognizable window info in output" }
+        let scrubbed = hint.replacingOccurrences(of: #"[\w.+-]+@[\w.-]+"#, with: "…", options: .regularExpression)
+        return String(scrubbed.prefix(140))
     }
 
     /// `claude auth status` 的 JSON 里取邮箱和组织 ID。已退出登录时都没有。
