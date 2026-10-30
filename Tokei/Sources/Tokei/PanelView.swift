@@ -107,6 +107,7 @@ struct PanelView: View {
     @AppStorage("showZai") private var showZai = false
     @AppStorage("showGrok") private var showGrok = true
     @AppStorage("showGrokBot") private var showGrokBot = true
+    @AppStorage("showDoubaoWork") private var showDoubaoWork = true
     @AppStorage("showQoderIde") private var showQoder = true
     @AppStorage("showQoderWork") private var showQoderWork = true
     @AppStorage("showQoderCli") private var showQoderCli = true
@@ -136,6 +137,7 @@ struct PanelView: View {
     @AppStorage("grokBotQuotaEnabled") private var grokBotQuotaEnabled = false
     /// 默认关闭：开启后仅查询千问办公桌面端暴露在本机回环地址上的额度接口。
     @AppStorage("qwenWorkQuotaEnabled") private var qwenWorkQuotaEnabled = false
+    @AppStorage("doubaoWorkQuotaEnabled") private var doubaoWorkQuotaEnabled = false
     /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
     @AppStorage(CodexResetMonitor.enabledKey) private var codexResetAnnouncementsEnabled = true
     @AppStorage(ActivityReporter.enabledKey) private var activityStatisticsEnabled = true
@@ -160,6 +162,7 @@ struct PanelView: View {
             cursor: showCursor, zed: showZed, sub2api: showSub2API, zai: showZai,
             grok: showGrok,
             grokBot: showGrokBot,
+            doubaoWork: showDoubaoWork,
             qoder: showQoder, qoderwork: showQoderWork, qodercli: showQoderCli,
             qodercliCN: showQoderCliCN,
             hermes: showHermes, zcode: showZcode, mimocode: showMimoCode,
@@ -538,6 +541,9 @@ struct PanelView: View {
                          content: AnyView(grokBotBlock(
                             u.grokBot, grokBotDisplay.range, grokBotDisplay.usage,
                             displayedRange: grokBotDisplay.key))),
+            ToolCardItem(id: "doubaowork", name: "Doubao Work", visible: showDoubaoWork,
+                         active: u.doubaoWork.hasActivity, tint: Theme.doubaoWork,
+                         content: AnyView(doubaoWorkBlock(u.doubaoWork.ranges.get(sel)))),
             ToolCardItem(id: "qoder", name: "Qoder Desktop", visible: showQoder,
                          active: qr.calls > 0 || qr.in + qr.cached + qr.out > 0,
                          tint: Theme.qoder, content: AnyView(qoderIdeBlock(u.qoder, qr))),
@@ -1316,6 +1322,78 @@ struct PanelView: View {
             return Fmt.reset(epoch)
         }
         return L10n.data(detail.value)
+    }
+
+    @ViewBuilder
+    func doubaoWorkBlock(_ r: DoubaoWorkRange) -> some View {
+        let stat = store.usage?.doubaoWork
+        let quota = stat?.quota.flatMap { $0.windows.isEmpty ? nil : $0 }
+        VStack(alignment: .leading, spacing: 11) {
+            cardHead("Doubao Work", tint: Theme.doubaoWork, toolID: "doubaowork")
+            if let quota {
+                let fresh = quota.isFresh()
+                let rows = quota.windows.sorted { $0.window_type < $1.window_type }
+                ForEach(Array(rows.enumerated()), id: \.element.window_type) { tier, window in
+                    // 多窗口按工具色深浅区分（WindowTier），和表盘、额度条同一规则。
+                    let tint = Theme.doubaoWork.opacity(WindowTier.opacity(tier))
+                    if window.less_than_one_percent && !window.hasReset() {
+                        HStack {
+                            Text(window.label).foregroundStyle(Theme.tPrimary)
+                            Spacer()
+                            Text(L("已用 <1%")).foregroundStyle(Theme.tSecondary)
+                            if let reset = window.reset {
+                                Text("· \(Fmt.reset(reset))").foregroundStyle(Theme.tTertiary)
+                            }
+                        }
+                        .font(.system(size: Theme.fontSize(11.5)))
+                        .opacity(fresh ? 1 : 0.65)
+                    } else {
+                        quotaRow(title: L("%@剩余", window.label), pct: window.remaining,
+                                 reset: window.reset, tint: tint,
+                                 stale: !fresh || window.hasReset())
+                    }
+                }
+                HStack {
+                    Text(DoubaoWorkStat.activityLabel(for: sel))
+                    Spacer()
+                    Text(Fmt.human(r.sessions)).font(.num(Theme.fontSize(10.5)))
+                }
+                .font(.system(size: Theme.fontSize(10)))
+                .foregroundStyle(Theme.tSecondary)
+                if !fresh {
+                    HStack {
+                        Text(L("上次读取的额度，等待刷新"))
+                            .font(.system(size: Theme.fontSize(8.5)))
+                            .foregroundStyle(Theme.tTertiary)
+                        Spacer()
+                        doubaoConnectButton(L("重新连接"))
+                    }
+                }
+            } else {
+                CostHeadline(value: Fmt.human(r.sessions),
+                             caption: DoubaoWorkStat.activityLabel(for: sel), tint: Theme.doubaoWork)
+                Text(stat?.displaySourceCaption ?? DoubaoWorkStat.sourceCaption)
+                    .font(.system(size: Theme.fontSize(8.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                doubaoConnectButton(L("连接豆包账号查看额度"), icon: true)
+            }
+        }
+    }
+
+    /// 豆包额度的连接入口：小胶囊，只在没连接或读数过期时出现。
+    private func doubaoConnectButton(_ title: String, icon: Bool = false) -> some View {
+        Button { DoubaoWorkQuotaBridge.shared.connect() } label: {
+            HStack(spacing: 4) {
+                if icon { Image(systemName: "person.crop.circle") }
+                Text(title)
+            }
+            .font(.system(size: Theme.fontSize(10), weight: .medium))
+            .foregroundStyle(Theme.doubaoWork)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Capsule().fill(Theme.doubaoWork.opacity(0.14)))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Grok Bot 卡片
@@ -3426,6 +3504,7 @@ struct PanelView: View {
             ("zai", "z.ai / GLM", Theme.zai, $showZai),
             ("grok", "Grok", Theme.grok, $showGrok),
             ("grok-bot", "Grok Bot", Theme.grokBot, $showGrokBot),
+            ("doubaowork", "Doubao Work", Theme.doubaoWork, $showDoubaoWork),
             ("qoder", "Qoder Desktop", Theme.qoder, $showQoder),
             ("qoderwork", "QoderWork", Theme.qoderwork, $showQoderWork),
             ("qodercli", "Qoder CLI", Theme.qodercli, $showQoderCli),
@@ -3864,12 +3943,30 @@ struct PanelView: View {
                 .font(.system(size: Theme.fontSize(9.5)))
                 .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            thinDivider
+            settingsToggleRow(L("豆包工作额度查询"), isOn: $doubaoWorkQuotaEnabled)
+                .help(L("首次连接时登录豆包官网，登录状态在 Tokei 中保留。之后每 5 分钟静默刷新额度；登录失效时不会自动弹窗。关闭后停止查询，保留登录状态。"))
+            Text(L("额度连接为试验功能，登录兼容性仍在验证。"))
+                .font(.system(size: Theme.fontSize(8.5)))
+                .foregroundStyle(Theme.tTertiary)
+            settingsActionButton(icon: "person.crop.circle",
+                                 title: store.usage?.doubaoWork.quota?.isFresh() == true
+                                     ? L("重新连接") : L("连接豆包账号查看额度")) {
+                DoubaoWorkQuotaBridge.shared.connect()
+            }
         }
         .onChange(of: activityStatisticsEnabled) { _ in
             ActivityReporter.shared.preferencesChanged()
         }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
             CodexResetMonitor.shared.refresh(enabled: enabled && showCodex)
+        }
+        .onChange(of: doubaoWorkQuotaEnabled) { enabled in
+            if SyncManager.setDoubaoWorkQuotaEnabled(enabled) {
+                DoubaoWorkQuotaBridge.shared.configure(enabled: enabled)
+                store.refresh()
+            }
         }
     }
 
@@ -4879,7 +4976,7 @@ struct PanelView: View {
         if let data = result.stdout.data(using: .utf8),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let tools = ["claude", "codex", "gemini", "antigravity", "cursor", "zed",
-                         "sub2api", "zai", "grok", "grok_bot", "qoder", "qoderwork", "qodercli",
+                         "sub2api", "zai", "grok", "grok_bot", "doubaowork", "qoder", "qoderwork", "qodercli",
                          "qodercli_cn", "hermes",
                          "zcode", "mimocode", "openclaw", "pi", "workbuddy", "workbuddy_ai",
                          "codebuddy",

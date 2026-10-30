@@ -50,6 +50,8 @@ struct ActivityTool: Hashable, Identifiable {
         case quota
         /// 没有额度上限：不画弧，数字写今日积分。
         case credits
+        /// 额度要主动连接账号才有（豆包工作）：连上了画剩余 %，没连只画图标、数字写今日新建会话数。
+        case optionalQuota
     }
 
     /// 这个工具在额度页里出现几块（工具 id 要和采集器的 _QUOTA_TREND_TOOLS / _QUOTA_TOOLS 一致）。
@@ -127,8 +129,20 @@ struct ActivityTool: Hashable, Identifiable {
         logRoots: { home, _ in [home + "/.workbuddy/projects", home + "/.workbuddy-ai/projects"] },
         isActivityFile: { $0.hasSuffix(".jsonl") })
 
+    /// 豆包工作：会话元数据存在 Application Support/DoubaoWork 的 IndexedDB（LevelDB）里，
+    /// 有写入时先写 .log，所以只认 .log 文件的写入；额度要连接豆包账号，没连时只画图标。
+    static let doubaowork = ActivityTool(
+        id: "doubaowork", usageIDs: ["doubaowork"], name: "Doubao Work", shortName: "Doubao",
+        defaultsKey: "menuBarDynamicDoubaoWork", icon: .color("doubaowork"),
+        tint: .init(r: 0.35, g: 0.66, b: 0.98), metric: .optionalQuota, quotaPage: .none,
+        logRoots: { home, _ in
+            let root = home + "/Library/Application Support/DoubaoWork"
+            return [root + "/IndexedDB", root + "/Default/IndexedDB"]
+        },
+        isActivityFile: { $0.hasSuffix(".log") })
+
     /// 登记顺序 = 设置里胶囊的顺序。
-    static let all: [ActivityTool] = [.claude, .codex, .kimicode, .grok, .workbuddy]
+    static let all: [ActivityTool] = [.claude, .codex, .kimicode, .grok, .workbuddy, .doubaowork]
 
     /// 额度页里「用量趋势」出现的工具，顺序 = 统计列和图例的顺序。
     static var trendTools: [ActivityTool] { all.filter { $0.quotaPage != .none } }

@@ -139,6 +139,32 @@ enum MenuBarDynamic {
                     footnotes: footnotes(others: others, hold: settings.hold)))
         }
 
+        // 豆包工作：额度要主动连接账号才有。读到新鲜额度就画剩余 %，否则只画图标、数字写今日新建会话数。
+        if tool.metric == .optionalQuota {
+            let quota = usage?.doubaoWork.quota.flatMap { $0.isFresh() ? $0 : nil }
+            let live = quota?.windows.filter { !$0.hasReset(now: now) }.sorted { $0.window_type < $1.window_type } ?? []
+            if let first = live.first {
+                let picked = settings.window.pick(from: live.map { ($0.window_type == 1 ? "5h" : "week", $0.remaining, false) })
+                let window = picked.map { live[$0] } ?? first
+                return Result(
+                    presentation: presentation(tool: tool, remaining: window.remaining, stale: false,
+                                               hasUsage: true, extraTools: others.count, keepAwake: keepAwake),
+                    hover: StatusHoverContent(
+                        title: tool.displayName,
+                        lines: live.map { "\($0.label) · \(L("剩余")) \(Int($0.remaining.rounded()))%" },
+                        footnotes: footnotes(others: others, hold: settings.hold)))
+            }
+            let sessions = usage.map { $0.doubaoWork.ranges.get(.today).sessions }
+            let text = sessions.map { Fmt.human($0) }
+            return Result(
+                presentation: presentation(tool: tool, remaining: nil, stale: false, hasUsage: usage != nil,
+                                           extraTools: others.count, keepAwake: keepAwake, valueText: text),
+                hover: StatusHoverContent(
+                    title: tool.displayName,
+                    lines: text.map { [L("今日新建会话 %@", $0)] } ?? [],
+                    footnotes: footnotes(others: others, hold: settings.hold)))
+        }
+
         var windows: [QuotaDialWindow] = []
         if let usage, let built = QuotaDialBuilder.windows(forToolID: tool.usageID, usage: usage) {
             windows = built.windows
