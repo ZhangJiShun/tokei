@@ -570,7 +570,6 @@
 "用某个 AI 工具时，菜单栏换成它的图标和剩余用量；停手一会儿后恢复成下面的显示。" = "While you use an AI tool, the menu bar switches to its icon and remaining quota; after a pause it returns to the display below.";
 "读数已过期" = "Reading is stale";
 "鼠标移开后自动收起" = "Auto-collapse when the mouse leaves";
-"正在使用 · %@无活动后恢复" = "In use · returns to normal after %@ idle";
 "空闲时显示" = "Shown when idle";
 "菜单栏预览" = "Menu bar preview";
 "只影响状态栏剩余额度，与「显示卡片」无关。每项都是一个具体窗口：5h 是滚动的 5 小时窗口，周是本周额度。双额度按上面的顺序取前两项，单额度只显示剩得最少的那项；同一个工具显示两个窗口时，环旁边会标出 5h / 周，鼠标放到状态栏上能看到窗口全名。勾了但你的账号没有这个窗口，状态栏会跳过它；读数过期时照常显示上次的数字（变淡），窗口已重置、还没读到新数时显示「—」。" = "Only affects the remaining-quota readout in the menu bar, not “Show cards”. Each item is a specific window: 5h is a rolling 5-hour window, weekly is this week's quota. Dual quota takes the first two in the order above; single quota shows only the lowest remaining. When two windows of the same tool are shown, a small 5h / weekly tag appears next to the ring—hover the menu bar for full window names. Checked items with no such window on your account are skipped; expired readings still show the last number (dimmed), and a window that has reset without a new reading shows “—”.";
@@ -868,3 +867,16 @@
 "重新连接" = "Reconnect";
 "今日新建会话 %@" = "Today's new conversations %@";
 "%@剩余" = "%@ remaining";
+"%@ · 剩得不多，预计可撑到重置" = "%@ · running low, should last until reset";
+"%@ · 预计 %@ 后用尽" = "%@ · expected to run out in %@";
+"%@ · 额度充足，预计可撑到重置" = "%@ · plenty left, should last until reset";
+"%@ 分钟前的读数" = "Reading from %@ min ago";
+"%@额度已用尽" = "%@ quota used up";
+"%@额度已用尽 · %@ 后重置" = "%@ quota used up · resets in %@";
+"今日新建会话" = "New sessions today";
+"今日积分" = "Credits today";
+"在设置里连接额度后，可显示剩余 %" = "Connect quota in Settings to show remaining %";
+"已重置，等下一次读数" = "Reset, waiting for the next reading";
+"正在使用" = "In use";
+"空闲" = "Idle";
+"（剩余 %@）" = " (%@ left)";

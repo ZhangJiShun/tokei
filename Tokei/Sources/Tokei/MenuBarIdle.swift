@@ -6,55 +6,83 @@ import SwiftUI
 // 这里只负责把它画出来。
 
 enum MenuBarIdle {
-    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+    private static let valueFont = MenuBarDynamic.valueFont
     private static let tagFont = NSFont.systemFont(ofSize: 9, weight: .medium)
 
     static func presentation(plan: MenuBarIdlePlan) -> MenuBarPresentation {
         switch plan.content {
         case .mark(let text):
-            let image = MenuBarDynamic.brandMark(dot: dotColor(plan.dot))
+            let dot = dotColor(plan.dot)
+            let image = MenuBarDynamic.brandMark(dot: dot)
             let title = NSMutableAttributedString()
             if let text {
-                title.append(NSAttributedString(string: text, attributes: [
-                    .font: valueFont, .foregroundColor: NSColor.labelColor.withAlphaComponent(0.7),
-                ]))
+                title.append(NSAttributedString(string: text, attributes: [.font: valueFont]
+                    .merging(MenuBarInk.attributes(alpha: 0.6), uniquingKeysWith: { $1 })))
             }
-            return MenuBarPresentation(image: image, title: title,
-                                       signature: "mark|" + String(describing: plan), layout: "mark")
+            return MenuBarPresentation(segments: [.init(image: image, title: title)],
+                                       signature: "mark|" + String(describing: plan), layout: "mark",
+                                       monochrome: dot == nil)
         case .rings(let rings):
-            let title = NSMutableAttributedString()
-            for (index, ring) in rings.enumerated() {
-                if index > 0 { title.append(NSAttributedString(string: "  ", attributes: [.font: valueFont])) }
+            var alarmed = false
+            let segments = rings.enumerated().map { index, ring -> MenuBarPresentation.Segment in
                 let image = MenuBarDynamic.ringImage(
                     tool: ring.source.tool, remaining: ring.remaining, stale: ring.stale, extraTools: 0,
-                    keepAwake: plan.awake && index == rings.count - 1, muted: true, tint: ring.source.nsColor)
-                appendArtwork(image, to: title)
-                title.append(NSAttributedString(string: " ", attributes: [.font: valueFont]))
+                    keepAwake: plan.awake && index == rings.count - 1, muted: true)
+                let title = NSMutableAttributedString()
                 if let tag = ring.tag {
-                    title.append(NSAttributedString(string: tag + " ", attributes: [
-                        .font: tagFont, .baselineOffset: 0.6, .foregroundColor: NSColor.secondaryLabelColor,
-                    ]))
+                    title.append(NSAttributedString(string: tag + " ", attributes: [.font: tagFont]
+                        .merging(MenuBarInk.attributes(alpha: 0.5), uniquingKeysWith: { $1 })))
                 }
                 let text = ring.remaining == nil ? ring.value : ring.value + "%"
-                title.append(NSAttributedString(string: text, attributes: [
-                    .font: valueFont,
-                    // 环是嵌在文字里的附件，位置按字体行高算；偏移 1 时数字比环高约 0.75pt，
-                    // 偏移 0 时低约 1.25pt。0.6 是离屏样本里量出来最接近居中的值（只低 0.25pt）。
-                    .baselineOffset: 0.6,
-                    .foregroundColor: textColor(remaining: ring.remaining, stale: ring.stale),
-                ]))
+                let alarm = MenuBarDynamic.alarmColor(remaining: ring.remaining, stale: ring.stale)
+                if alarm != nil { alarmed = true }
+                // 过期读数、已重置（没有读数）的数字变淡；空闲时数字比在用时淡一档。
+                let attributes = alarm.map { [NSAttributedString.Key.foregroundColor: $0] }
+                    ?? MenuBarInk.attributes(alpha: ring.remaining == nil || ring.stale ? 0.4 : 0.6)
+                title.append(NSAttributedString(string: text, attributes: [.font: valueFont]
+                    .merging(attributes, uniquingKeysWith: { $1 })))
+                return .init(image: image, title: title)
             }
-            return MenuBarPresentation(image: nil, title: title,
-                                       signature: "idle|" + String(describing: plan), layout: "idle\(rings.count)")
+            return MenuBarPresentation(segments: segments,
+                                       signature: "idle|" + String(describing: plan), layout: "idle\(rings.count)",
+                                       monochrome: !alarmed && !plan.awake)
         }
     }
 
-    /// 过期读数、已重置（没有读数）的数字变淡；新鲜读数告急时橙 / 红。
-    static func textColor(remaining: Double?, stale: Bool) -> NSColor {
-        guard let remaining, !stale else { return NSColor.labelColor.withAlphaComponent(0.4) }
-        if remaining <= 15 { return .systemRed }
-        if remaining <= 30 { return .systemOrange }
-        return NSColor.labelColor.withAlphaComponent(0.7)
+    /// 空闲时的迷你面板：菜单栏上显示了哪些额度来源，就按工具讲哪几个（同一工具的窗口并成一组）。
+    /// 第一组标题行写「空闲」，后面的组不重复写。没有环（只有标）时返回 nil，悬停卡退回文字版。
+    static func panel(plan: MenuBarIdlePlan, usage: Usage?, now: Date,
+                      keepAwake: Bool) -> MiniPanelContent? {
+        guard let usage, case .rings(let rings) = plan.content else { return nil }
+        var tools: [ActivityTool] = []
+        var shown: [String: String] = [:]
+        for ring in rings {
+            let tool = ring.source.tool
+            if !tools.contains(tool) { tools.append(tool) }
+            if shown[tool.id] == nil { shown[tool.id] = ring.source.windowID }
+        }
+        var groups: [MiniPanelContent.Group] = []
+        var labeled: [(label: String, window: MiniPanelBuilder.Window)] = []
+        for tool in tools {
+            guard let built = QuotaDialBuilder.windows(forToolID: tool.usageID, usage: usage) else { continue }
+            let status: MiniPanelContent.Status = groups.isEmpty ? .idle : .none
+            var group = MenuBarDynamic.accountGroup(tool: tool, usage: usage, shownID: shown[tool.id],
+                                                    status: status, now: now)
+                ?? MenuBarDynamic.panelGroup(tool: tool, status: status,
+                                             windows: built.windows.map(MenuBarDynamic.panelWindow),
+                                             shownID: shown[tool.id], updated: built.updated, now: now)
+            if group.rows.isEmpty { group.status = status }
+            groups.append(group)
+            for row in group.rows {
+                guard let w = built.windows.first(where: { $0.id == row.id }) else { continue }
+                labeled.append((tools.count > 1 ? "\(tool.shortName) \(row.title)" : row.title,
+                                MenuBarDynamic.panelWindow(w)))
+            }
+        }
+        guard !groups.isEmpty else { return nil }
+        return MiniPanelContent(
+            groups: groups, verdict: MiniPanelBuilder.verdict(labeled, now: now),
+            footnotes: keepAwake ? [.init(text: L("保持唤醒已开启"))] : [])
     }
 
     private static func dotColor(_ dot: MenuBarIdlePlan.Dot) -> NSColor? {
@@ -64,15 +92,6 @@ enum MenuBarIdle {
         case .warning: return .systemOrange
         case .critical: return .systemRed
         }
-    }
-
-    /// 把一张图嵌进文字里，垂直居中到字体上。
-    private static func appendArtwork(_ image: NSImage, to title: NSMutableAttributedString) {
-        let attachment = NSTextAttachment()
-        attachment.image = image
-        let baselineOffset = round((valueFont.ascender + valueFont.descender - image.size.height) / 2)
-        attachment.bounds = NSRect(x: 0, y: baselineOffset, width: image.size.width, height: image.size.height)
-        title.append(NSAttributedString(attachment: attachment))
     }
 }
 
@@ -99,7 +118,7 @@ struct MenuBarIdlePreview: View {
                     HStack(spacing: 4) {
                         Image(nsImage: MenuBarDynamic.ringImage(
                             tool: ring.source.tool, remaining: ring.remaining, stale: ring.stale, extraTools: 0,
-                            keepAwake: false, muted: true, tint: ring.source.nsColor))
+                            keepAwake: false, muted: true))
                         if let tag = ring.tag {
                             Text(tag).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.tSecondary)
                         }

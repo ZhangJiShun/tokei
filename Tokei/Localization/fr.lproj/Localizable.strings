@@ -338,7 +338,6 @@
 "模型用量" = "Utilisation du modèle";
 "模型调用" = "Appels du modèle";
 "模式" = "Mode";
-"正在使用 · %@无活动后恢复" = "En cours d'utilisation · retour à la normale après %@ d'inactivité";
 "正在刷新%@用量…" = "Actualisation de l'utilisation de %@…";
 "正在同步" = "Synchronisation";
 "正在安装" = "Installation en cours";
@@ -758,3 +757,16 @@
 "重新连接" = "Se reconnecter";
 "今日新建会话 %@" = "Nouvelles conversations aujourd’hui : %@";
 "%@剩余" = "%@ restant";
+"%@ · 剩得不多，预计可撑到重置" = "%@ · bientôt à court, devrait tenir jusqu'à la réinitialisation";
+"%@ · 预计 %@ 后用尽" = "%@ · épuisé dans environ %@";
+"%@ · 额度充足，预计可撑到重置" = "%@ · quota suffisant, devrait tenir jusqu'à la réinitialisation";
+"%@ 分钟前的读数" = "Valeur d'il y a %@ min";
+"%@额度已用尽" = "Quota %@ épuisé";
+"%@额度已用尽 · %@ 后重置" = "Quota %@ épuisé · réinitialisation dans %@";
+"今日新建会话" = "Nouvelles sessions aujourd'hui";
+"今日积分" = "Crédits aujourd'hui";
+"在设置里连接额度后，可显示剩余 %" = "Connectez le quota dans les réglages pour afficher le % restant";
+"已重置，等下一次读数" = "Réinitialisé, en attente de la prochaine valeur";
+"正在使用" = "En cours d'utilisation";
+"空闲" = "Inactif";
+"（剩余 %@）" = " (%@ restant)";

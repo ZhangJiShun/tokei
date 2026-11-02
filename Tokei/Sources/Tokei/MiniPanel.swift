@@ -1,0 +1,196 @@
+import Foundation
+
+// 菜单栏悬停迷你面板：写什么、结论怎么挑。纯数据，不碰界面（界面见 StatusHoverCard.swift），
+// 只依赖 QuotaPace 和 L()，所以能单独编译、单独测试。
+//
+// 定位：迷你面板 = 菜单栏这一格的展开说明。菜单栏显示谁，面板就讲谁：
+//   标题行（工具 + 状态）→ 每个额度窗口一行（剩余 %、倒计时、配速竖线）→ 一句结论 → 页脚（按需）。
+
+struct MiniPanelContent: Equatable {
+    enum Tone: Equatable { case ok, warn, crit }
+
+    enum Status: Equatable {
+        case inUse
+        case idle
+        /// 读数都过期了：写「N 分钟前的读数」。
+        case staleReading(minutes: Int)
+        /// 空闲时的第二组：标题行右边不写状态（第一组已经写了「空闲」）。
+        case none
+    }
+
+    struct Row: Equatable {
+        enum State: Equatable {
+            case fresh
+            /// 读数过期：数字和条变淡，不画竖线。
+            case stale
+            /// 窗口已经重置、还没读到新数：写「—」，条为空。
+            case reset
+            /// 窗口总长已知但还没开始计时。
+            case notStarted
+        }
+
+        var id: String
+        var title: String
+        /// nil = 已重置（没有可写的数）。
+        var remaining: Double?
+        var state: State
+        /// 「2h14m」；没有重置时间或已过时为 nil。
+        var resetIn: String?
+        /// 匀速消耗时此刻应剩的比例 0…1（配速竖线的位置）；算不出配速时为 nil。
+        var pace: Double?
+        /// 菜单栏上正在显示的就是这个窗口（名称前画小圆点）。
+        var shown: Bool
+        var tone: Tone
+    }
+
+    struct Big: Equatable {
+        /// 大数字，如「1.2万」。
+        var value: String
+        var label: String
+        var note: String?
+    }
+
+    struct OtherAccount: Equatable {
+        var number: Int
+        var text: String
+    }
+
+    struct Group: Equatable {
+        var toolID: String
+        var name: String
+        /// Claude 多账号时的角标数字。
+        var account: Int?
+        var status: Status
+        var rows: [Row] = []
+        /// 没有额度的工具：一个大数字代替窗口行。
+        var big: Big?
+        /// 多账号时，其他账号压成一行摘要。
+        var otherAccounts: [OtherAccount] = []
+    }
+
+    struct Verdict: Equatable {
+        var text: String
+        var tone: Tone
+    }
+
+    struct Footnote: Equatable {
+        var text: String
+        /// 橙色（同步失败）。
+        var warning = false
+        /// 行首放这个工具的 App 小图标（「同时在用：Codex」）。
+        var toolID: String?
+    }
+
+    var groups: [Group]
+    var verdict: Verdict?
+    var footnotes: [Footnote] = []
+
+    var isEmpty: Bool { groups.isEmpty }
+
+    /// 面板「是哪一块」：讲的工具、账号和行。打开期间只接受同一块的更新（数字可以变，工具和行数不变），
+    /// 免得面板在鼠标下面换了个工具或长高一截。
+    var identity: String {
+        groups.map { g in "\(g.toolID)#\(g.account ?? 0):\(g.rows.map(\.id).joined(separator: ","))|\(g.big != nil)" }
+            .joined(separator: ";")
+    }
+}
+
+enum MiniPanelBuilder {
+    /// 一个额度窗口的原始读数（从 `QuotaDialWindow` 转过来，这里不依赖界面类型）。
+    struct Window: Equatable {
+        var id: String
+        var title: String
+        var remaining: Double
+        var reset: Int?
+        var windowMinutes: Double?
+        var stale = false
+        var timeBased = false
+    }
+
+    static func tone(_ remaining: Double) -> MiniPanelContent.Tone {
+        remaining <= 15 ? .crit : remaining <= 30 ? .warn : .ok
+    }
+
+    /// 面板上的窗口名：5h、周写全称，其余沿用表盘的叫法。
+    static func title(_ w: Window) -> String {
+        switch w.id {
+        case "5h": return L("5 小时")
+        case "week": return L("本周")
+        default: return w.title
+        }
+    }
+
+    static func row(_ w: Window, shown: Bool, now: Date) -> MiniPanelContent.Row {
+        let minutes = w.reset.map { (Double($0) - now.timeIntervalSince1970) / 60 }
+        let resetPassed = minutes.map { $0 <= 0 } ?? false
+        let pct = max(0, min(100, w.remaining))
+        var row = MiniPanelContent.Row(id: w.id, title: title(w), remaining: pct, state: .fresh,
+                                       resetIn: nil, pace: nil, shown: shown, tone: tone(pct))
+        // 窗口已经重置：旧百分比属于上一个窗口，不能再写成「剩余」（issue #63）。
+        if resetPassed {
+            row.remaining = nil
+            row.state = .reset
+            row.tone = .ok
+            return row
+        }
+        if let minutes { row.resetIn = QuotaPace.duration(minutes: minutes) }
+        if w.stale {
+            row.state = .stale
+            row.tone = .ok
+            return row
+        }
+        if !w.timeBased, let total = w.windowMinutes, total > 0 {
+            if let minutes {
+                row.pace = QuotaPace.evaluate(remainingPct: pct, minutesToReset: minutes, windowMinutes: total)?
+                    .expectedRemaining
+                // 窗口刚开始计时：应剩 ≈100%，刻度会压在条尾，看着像没画好的端点，也没有信息量，不画。
+                if let pace = row.pace, pace >= 0.97 { row.pace = nil }
+            } else {
+                row.state = .notStarted
+            }
+        }
+        return row
+    }
+
+    /// 结论只说最紧的那个窗口：用尽 > 按速度会用完（最早用尽的）> 剩余最少的。
+    /// 全是过期或刚重置的读数时不下结论（标题行已经说明是旧读数）。
+    /// - Parameter windows: (前缀, 窗口)；前缀是结论里窗口的叫法（「5 小时」「Codex 本周」）。
+    static func verdict(_ windows: [(label: String, window: Window)], now: Date) -> MiniPanelContent.Verdict? {
+        struct Candidate { var label: String; var line: QuotaPace.Line; var remaining: Double }
+        var candidates: [Candidate] = []
+        for (label, w) in windows {
+            let minutes = w.reset.map { (Double($0) - now.timeIntervalSince1970) / 60 }
+            guard let line = QuotaPace.line(remainingPct: w.remaining, minutesToReset: minutes,
+                                            windowMinutes: w.windowMinutes, stale: w.stale,
+                                            timeBased: w.timeBased) else { continue }
+            candidates.append(Candidate(label: label, line: line, remaining: max(0, min(100, w.remaining))))
+        }
+        for c in candidates {
+            if case let .exhausted(minutes) = c.line {
+                let text = minutes.map { L("%@额度已用尽 · %@ 后重置", c.label, QuotaPace.duration(minutes: $0)) }
+                    ?? L("%@额度已用尽", c.label)
+                return .init(text: text, tone: .crit)
+            }
+        }
+        let running = candidates.compactMap { c -> (Candidate, Double, QuotaPace.Tone)? in
+            if case let .runsOut(_, minutes, tone) = c.line { return (c, minutes, tone) }
+            return nil
+        }
+        if let (c, minutes, tone) = running.min(by: { $0.1 < $1.1 }) {
+            return .init(text: L("%@ · 预计 %@ 后用尽", c.label, QuotaPace.duration(minutes: minutes)),
+                         tone: tone == .crit ? .crit : .warn)
+        }
+        guard let tightest = candidates.min(by: { $0.remaining < $1.remaining }) else { return nil }
+        let t = tone(tightest.remaining)
+        return t == .ok
+            ? .init(text: L("%@ · 额度充足，预计可撑到重置", tightest.label), tone: .ok)
+            : .init(text: L("%@ · 剩得不多，预计可撑到重置", tightest.label), tone: t)
+    }
+
+    /// 读数距今多少分钟（标题行「N 分钟前的读数」）；读数都过期时才用。
+    static func staleStatus(updated: Int?, rows: [MiniPanelContent.Row], now: Date) -> MiniPanelContent.Status? {
+        guard !rows.isEmpty, rows.allSatisfy({ $0.state == .stale || $0.state == .reset }),
+              rows.contains(where: { $0.state == .stale }), let updated else { return nil }
+        return .staleReading(minutes: max(1, Int((now.timeIntervalSince1970 - Double(updated)) / 60)))
+    }
+}

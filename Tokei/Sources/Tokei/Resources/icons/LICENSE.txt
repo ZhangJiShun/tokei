@@ -29,3 +29,5 @@ light/dark appearance; grok.png is a single-colour mask tinted at draw time).
 
 workbuddy.png is the WorkBuddy app icon supplied by the user for personal local use in this fork;
 it is not covered by the license above.
+
+*-mono.png (codex, kimi, workbuddy, doubaowork): single-colour masks generated from the same-named colour icons (near-white areas knocked out); used only for their alpha in the menu bar.

@@ -588,7 +588,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let b = statusItem?.button else { return }
         // 动态显示：正在用某个 AI 工具时，换成它的图标环 + 剩余用量。
         if let dynamic = dynamicStatusResult() {
-            applyStatusPresentation(dynamic.presentation, hover: dynamic.hover, to: b)
+            var hover = dynamic.hover
+            if store.keepAwake.active {
+                hover.footnotes.append(L("保持唤醒已开启"))
+                hover.panel?.footnotes.append(.init(text: L("保持唤醒已开启")))
+            }
+            applyStatusPresentation(dynamic.presentation, hover: hover, to: b)
             scheduleDynamicExpiry()
             return
         }
@@ -664,7 +669,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         var footnotes: [String] = []
         if store.keepAwake.active { footnotes.append(L("保持唤醒已开启")) }
-        applyStatusPresentation(presentation, hover: StatusHoverContent(title: "Tokei", lines: lines, footnotes: footnotes), to: b)
+        let panel = MenuBarIdle.panel(plan: plan, usage: store.usage, now: Date(), keepAwake: store.keepAwake.active)
+        applyStatusPresentation(
+            presentation, hover: StatusHoverContent(title: "Tokei", lines: lines, footnotes: footnotes, panel: panel), to: b)
     }
 
     /// 把一份菜单栏呈现落到按钮上：图标、标题、同步失败警告、定宽、悬停卡片。
@@ -674,24 +681,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var hover = hover
         let syncWarning = store.syncFailStreak >= 3
         if syncWarning {
-            hover.footnotes.insert(L("多设备同步已连续失败 %@ 次，请打开设置查看", store.syncFailStreak), at: 0)
+            let warning = L("多设备同步已连续失败 %@ 次，请打开设置查看", store.syncFailStreak)
+            hover.footnotes.insert(warning, at: 0)
+            hover.panel?.footnotes.insert(.init(text: warning, warning: true), at: 0)
         }
         // 画面指纹没变就不重设图标：重设会让状态项重新排版，每次刷新都来一遍没有意义。
         // 菜单栏深浅不用进指纹：图标和数字合成一张图，颜色在真正绘制时才取（见 MenuBarComposite）。
         let key = presentation.signature.isEmpty ? "" : presentation.signature + "|\(syncWarning)"
         if key.isEmpty || key != lastPresentationKey {
             lastPresentationKey = key
-            let title = NSMutableAttributedString(attributedString: presentation.title)
+            var segments = presentation.segments
             if syncWarning {
-                title.append(NSAttributedString(
-                    string: (title.length > 0 ? " " : "") + "⚠",
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                        .foregroundColor: NSColor.systemOrange,
-                        .baselineOffset: 1,
-                    ]))
+                segments.append(.init(image: nil, title: NSAttributedString(
+                    string: "⚠",
+                    attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                                 .foregroundColor: NSColor.systemOrange])))
             }
-            let image = MenuBarComposite.image(presentation.image, title: title)
+            // 同步警告是橙色，带着它就不能当模板图。
+            let image = MenuBarComposite.image(segments, template: presentation.monochrome && !syncWarning)
             b.image = image
             b.imageScaling = .scaleNone
             b.imagePosition = image == nil ? .noImage : .imageOnly
@@ -1026,7 +1033,7 @@ enum Shot {
                                   ToolActivityEvent(tool: tool == .claude ? .codex : .claude, at: now.addingTimeInterval(-20))]
                     if let r = MenuBarDynamic.result(usage: usage, events: events, settings: settings, now: now,
                                                      keepAwake: false) {
-                        print("[\(choice.rawValue)] \(tool.rawValue): title=\(r.presentation.title.string)")
+                        print("[\(choice.rawValue)] \(tool.rawValue): title=\(r.presentation.text)")
                         if choice == .tightest {
                             print(([r.hover.title] + r.hover.lines + r.hover.footnotes).map { "    " + $0 }.joined(separator: "\n"))
                         }
@@ -1069,7 +1076,7 @@ enum Shot {
                         tool: sample.tool, remaining: sample.remaining, stale: sample.stale, hasUsage: true,
                         extraTools: sample.extra, keepAwake: sample.keepAwake, valueText: sample.text)
                     // 和真实菜单栏走同一个合成函数，样本里看到的就是按钮上那张图。
-                    if let image = MenuBarComposite.image(p.image, title: p.title) {
+                    if let image = MenuBarComposite.image(p.segments, template: false) {
                         image.draw(at: NSPoint(x: CGFloat(column) * cell.width + 10,
                                                y: y + ((cell.height - image.size.height) / 2).rounded()),
                                    from: .zero, operation: .sourceOver, fraction: 1)
@@ -1130,7 +1137,7 @@ enum Shot {
                 NSRect(x: 0, y: y, width: cell.width * CGFloat(samples.count), height: cell.height).fill()
                 for (column, plan) in samples.enumerated() {
                     let p = MenuBarIdle.presentation(plan: plan)
-                    if let image = MenuBarComposite.image(p.image, title: p.title) {
+                    if let image = MenuBarComposite.image(p.segments, template: false) {
                         image.draw(at: NSPoint(x: CGFloat(column) * cell.width + 10,
                                                y: y + ((cell.height - image.size.height) / 2).rounded()),
                                    from: .zero, operation: .sourceOver, fraction: 1)
@@ -1141,6 +1148,71 @@ enum Shot {
         NSGraphicsContext.restoreGraphicsState()
         if let png = rep.representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: path))
+        }
+        exit(0)
+    }
+
+    /// `--hover-sample`：把菜单栏悬停迷你面板的各种状态（在用 / 空闲两组 / 过期 / 已重置 / 无额度 / 多账号）
+    /// 画在浅、深两种底上。毛玻璃模糊离屏画不出，只核对排版、配色和文案。
+    static func hoverSample(path: String) {
+        _ = NSApplication.shared
+        func row(_ id: String, _ title: String, _ remaining: Double?, _ state: MiniPanelContent.Row.State = .fresh,
+                 reset: String? = "2h14m", pace: Double? = 0.6, shown: Bool = false,
+                 tone: MiniPanelContent.Tone = .ok) -> MiniPanelContent.Row {
+            .init(id: id, title: title, remaining: remaining, state: state, resetIn: reset, pace: pace,
+                  shown: shown, tone: tone)
+        }
+        let samples: [MiniPanelContent] = [
+            MiniPanelContent(
+                groups: [.init(toolID: "claude", name: "Claude Code", status: .inUse, rows: [
+                    row("5h", "5 小时", 59, shown: true), row("week", "本周", 54, reset: "3d 4h", pace: 0.5), // l10n-ignore
+                    row("fable", "周 · Fable", 12, reset: "3d 4h", pace: 0.5, tone: .crit)])], // l10n-ignore
+                verdict: .init(text: "周 · Fable · 预计 1h20m 后用尽", tone: .crit), // l10n-ignore
+                footnotes: [.init(text: "同时在用：Codex（剩余 41%）", toolID: "codex"), .init(text: "保持唤醒已开启")]), // l10n-ignore
+            MiniPanelContent(
+                groups: [
+                    .init(toolID: "codex", name: "Codex", status: .idle, rows: [
+                        row("5h", "5 小时", 80), row("week", "本周", 41, reset: "4d 2h", pace: 0.45, shown: true)]), // l10n-ignore
+                    .init(toolID: "claude", name: "Claude Code", status: .none, rows: [
+                        row("5h", "5 小时", 59, shown: true)]), // l10n-ignore
+                ],
+                verdict: .init(text: "Codex 本周 · 额度充足，预计可撑到重置", tone: .ok), // l10n-ignore
+                footnotes: [.init(text: "多设备同步已连续失败 3 次，请打开设置查看", warning: true)]), // l10n-ignore
+            MiniPanelContent(
+                groups: [.init(toolID: "codex", name: "Codex", status: .staleReading(minutes: 42), rows: [
+                    row("5h", "5 小时", 80, .stale, pace: nil), row("week", "本周", nil, .reset, reset: nil, pace: nil)])]), // l10n-ignore
+            MiniPanelContent(
+                groups: [.init(toolID: "workbuddy", name: "WorkBuddy", status: .inUse,
+                               big: .init(value: "1.2万", label: "今日积分"))]), // l10n-ignore
+            MiniPanelContent(
+                groups: [.init(toolID: "doubaowork", name: "Doubao Work", status: .inUse,
+                               big: .init(value: "7", label: "今日新建会话", note: "在设置里连接额度后，可显示剩余 %"))]), // l10n-ignore
+            MiniPanelContent(
+                groups: [.init(toolID: "claude", name: "Claude Code", account: 1, status: .inUse,
+                               rows: [row("5h", "5 小时", 59, shown: true), row("week", "本周", 54, reset: "3d 4h", pace: 0.5)], // l10n-ignore
+                               otherAccounts: [.init(number: 2, text: "未登录 · 5 小时 88% · 本周 71%")])], // l10n-ignore
+                verdict: .init(text: "5 小时 · 额度充足，预计可撑到重置", tone: .ok)), // l10n-ignore
+        ]
+        let schemes: [ColorScheme] = [.light, .dark]
+        let content = VStack(spacing: 0) {
+            ForEach(Array(schemes.enumerated()), id: \.offset) { _, scheme in
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
+                        MiniPanelSampleCell(content: sample)
+                    }
+                }
+                .padding(16)
+                .background(scheme == .dark ? Color(red: 0.16, green: 0.15, blue: 0.2) : Color(red: 0.93, green: 0.92, blue: 0.95))
+                .environment(\.colorScheme, scheme)
+            }
+        }
+        MainActor.assumeIsolated {
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: path))
+            }
         }
         exit(0)
     }
@@ -1305,6 +1377,7 @@ enum Shot {
     static func run(path: String) {
         if CommandLine.arguments.contains("--menubar-sample") { menuBarSample(path: path) }
         if CommandLine.arguments.contains("--menubar-idle-sample") { menuBarIdleSample(path: path) }
+        if CommandLine.arguments.contains("--hover-sample") { hoverSample(path: path) }
         if CommandLine.arguments.contains("--panel-shape") {
             _ = NSApplication.shared
             var scheme: ColorScheme = .dark

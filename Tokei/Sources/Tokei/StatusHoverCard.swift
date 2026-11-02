@@ -1,24 +1,27 @@
 import AppKit
 import SwiftUI
 
-// 菜单栏项的悬停卡片：鼠标在 Tokei 的菜单栏项上停一会儿，在它下面弹出一张深色圆角卡片，
-// 写着当前工具各窗口的余量和重置倒计时。代替系统自带的纯文字提示。
+// 菜单栏项的悬停迷你面板：鼠标在 Tokei 的菜单栏项上停 0.3 秒，在图标正下方居中展开一块小玻璃面板，
+// 顶边贴住菜单栏：每个额度窗口的剩余、倒计时、配速竖线和一句结论（写什么见 MiniPanel.swift）。
+// 只看不点：鼠标穿过它；要操作就点图标打开完整面板。
 //
 // 怎么知道「鼠标在不在菜单栏项上」——这是个坑：在 macOS 26 / 27 上，菜单栏项的窗口**不会**把鼠标进出
 // 事件交给应用，NSTrackingArea 和系统 toolTip 都收不到（实测：同样的真实鼠标移动，Dock 的悬停标签能弹，
 // 菜单栏项上两者都没反应）。能收到的只有**全局鼠标移动监视**，所以这里用它：每次鼠标移动时看一眼
 // 位置在不在菜单栏项的矩形里。处理函数第一行就按位置排除，鼠标不在屏幕顶部时几乎没有开销。
 
-/// 卡片上写什么。纯数据，和界面无关。
+/// 卡片上写什么。`panel` 是迷你面板本体；`title` / `lines` / `footnotes` 是同样内容的文字版
+/// （读屏、卡片确认能收到悬停之前的系统提示后备）。
 struct StatusHoverContent: Equatable {
     var title: String
-    /// 明细行（灰色）：每个额度窗口一行，或空闲时每个额度来源一行。
+    /// 明细行：每个额度窗口一行，或空闲时每个额度来源一行。
     var lines: [String] = []
-    /// 页脚行（更淡）：「正在使用 · 3 分钟无活动后恢复」「同时在用：Codex」「保持唤醒已开启」…
+    /// 页脚行：「同时在用：Codex」「保持唤醒已开启」…
     var footnotes: [String] = []
+    var panel: MiniPanelContent?
 
     /// 没有明细也没有页脚时，卡片只剩一个标题，没必要弹。
-    var isEmpty: Bool { lines.isEmpty && footnotes.isEmpty }
+    var isEmpty: Bool { (panel?.isEmpty ?? true) && lines.isEmpty && footnotes.isEmpty }
 
     /// 辅助功能（读屏）用的一行文字版。
     var accessibilityText: String { ([title] + lines + footnotes).joined(separator: " · ") }
@@ -31,57 +34,277 @@ final class StatusHoverModel: ObservableObject {
     @Published var content = StatusHoverContent(title: "Tokei")
 }
 
-private struct StatusHoverCardView: View {
-    @ObservedObject var model: StatusHoverModel
+/// 离屏样本用：把一份内容放进迷你面板（带圆角底，近似玻璃）。
+struct MiniPanelSampleCell: View {
+    @StateObject private var model = StatusHoverModel()
+    let content: MiniPanelContent
 
-    // 悬停卡刻意是深色底（像系统提示），文字色因此写死成浅色，不跟随 Theme 的浅 / 深色 token。
     var body: some View {
+        MiniPanelView(model: model)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.06)))
+            .onAppear { model.content = StatusHoverContent(title: "Tokei", panel: content) }
+    }
+}
+
+/// 迷你面板。宽 232，四角 14 的玻璃（和完整面板同一个 `PanelContainerView`）。
+struct MiniPanelView: View {
+    @ObservedObject var model: StatusHoverModel
+    static let width: CGFloat = 232
+
+    var body: some View {
+        let content = model.content
         VStack(alignment: .leading, spacing: 0) {
-            Text(model.content.title)
-                .font(.system(size: Theme.fontSize(13), weight: .semibold))
-                .foregroundColor(.white)
-                .padding(.bottom, 2)
-            ForEach(Array(model.content.lines.enumerated()), id: \.offset) { _, line in
-                Text(line)
-                    .font(.system(size: Theme.fontSize(11.5)).monospacedDigit())
-                    .foregroundColor(Color(white: 0.67))
-                    .lineSpacing(2)
-            }
-            ForEach(Array(model.content.footnotes.enumerated()), id: \.offset) { index, note in
-                Text(note)
-                    .font(.system(size: Theme.fontSize(11.5)))
-                    .foregroundColor(Color(white: 0.58))
-                    .padding(.top, index == 0 && !model.content.lines.isEmpty ? 5 : 1)
+            if let panel = content.panel {
+                ForEach(Array(panel.groups.enumerated()), id: \.offset) { index, group in
+                    if index > 0 {
+                        Rectangle().fill(Theme.separator).frame(height: 1).padding(.vertical, 10)
+                    }
+                    groupView(group)
+                }
+                if let verdict = panel.verdict {
+                    verdictView(verdict).padding(.top, 11)
+                }
+                if !panel.footnotes.isEmpty {
+                    footer(panel.footnotes)
+                }
+            } else {
+                Text(content.title)
+                    .font(.system(size: Theme.fontSize(12), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                ForEach(Array((content.lines + content.footnotes).enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: Theme.fontSize(10.5)).monospacedDigit())
+                        .foregroundStyle(Theme.tSecondary)
+                        .padding(.top, 3)
+                }
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .frame(minWidth: 210, alignment: .leading)
-        .fixedSize()
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color(red: 30 / 255, green: 30 / 255, blue: 34 / 255).opacity(0.95))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-        )
-        // 窗口比卡片大一圈，留给系统阴影。
-        .padding(10)
+        .padding(EdgeInsets(top: 11, leading: 13, bottom: 10, trailing: 13))
+        .frame(width: Self.width, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: 一个工具
+
+    private func groupView(_ group: MiniPanelContent.Group) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                if let tool = ActivityTool(rawValue: group.toolID) {
+                    Image(nsImage: ToolIcons.appIcon(tool))
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 17, height: 17)
+                }
+                Text(group.name)
+                    .font(.system(size: Theme.fontSize(12), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .lineLimit(1)
+                if let number = group.account {
+                    AccountBadge(number: number, tint: Theme.tPrimary)
+                }
+                Spacer(minLength: 6)
+                statusView(group.status)
+            }
+            ForEach(Array(group.rows.enumerated()), id: \.offset) { tier, row in
+                rowView(row, tier: tier, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.tPrimary)
+                    .padding(.top, 8)
+            }
+            if let big = group.big {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(big.value)
+                        .font(.num(Theme.fontSize(20), .semibold))
+                        .foregroundStyle(Theme.tPrimary)
+                        .numberTransition(big.value)
+                    Text(big.label)
+                        .font(.system(size: Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.tSecondary)
+                }
+                .padding(.top, 8)
+                if let note = big.note {
+                    Text(note)
+                        .font(.system(size: Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.tSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
+            if !group.otherAccounts.isEmpty {
+                Rectangle().fill(Theme.separator).frame(height: 1).padding(.top, 10)
+                ForEach(Array(group.otherAccounts.enumerated()), id: \.offset) { _, other in
+                    HStack(spacing: 6) {
+                        AccountBadge(number: other.number, tint: Theme.tSecondary)
+                        Text(other.text)
+                            .font(.num(Theme.fontSize(10.5)))
+                            .foregroundStyle(Theme.tSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.9)
+                    }
+                    .padding(.top, 9)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusView(_ status: MiniPanelContent.Status) -> some View {
+        let font = Font.system(size: Theme.fontSize(10))
+        switch status {
+        case .inUse:
+            HStack(spacing: 5) {
+                Circle().fill(Theme.okGreen).frame(width: 6, height: 6)
+                Text(L("正在使用")).font(font).foregroundStyle(Theme.tSecondary)
+            }
+        case .idle:
+            Text(L("空闲")).font(font).foregroundStyle(Theme.tSecondary)
+        case .staleReading(let minutes):
+            Text(L("%@ 分钟前的读数", "\(minutes)")).font(font).foregroundStyle(Theme.tSecondary)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    // MARK: 一个窗口
+
+    /// 这个工具的品牌色（和表盘、额度页同一批 `Theme` 颜色）。
+    static func baseColor(_ tool: ActivityTool) -> Color {
+        switch tool.id {
+        case "claude": return Theme.claude
+        case "codex": return Theme.codex
+        case "kimicode": return Theme.kimicode
+        case "grok": return Theme.grok
+        case "workbuddy": return Theme.workbuddy
+        case "doubaowork": return Theme.doubaoWork
+        default: return Color(nsColor: tool.nsColor)
+        }
+    }
+
+    private func toneColor(_ tone: MiniPanelContent.Tone) -> Color {
+        switch tone {
+        case .ok: return Theme.tPrimary
+        case .warn: return Theme.warnOrange
+        case .crit: return Theme.warnRed
+        }
+    }
+
+    /// 一个额度窗口。颜色规则和表盘、额度页一致（`Theme.quotaBarColor`）：同一工具按窗口从短到长，
+    /// 工具色一档比一档浅；告急（≤30%）一律满色的橙、红；过期读数整体变淡。
+    /// - Parameter tier: 这个窗口在本工具里排第几（0 = 最短的窗口）。
+    private func rowView(_ row: MiniPanelContent.Row, tier: Int, base: Color) -> some View {
+        let stale = row.state == .stale
+        let color = Theme.quotaBarColor(remaining: row.remaining ?? 100, base: base, tier: tier,
+                                        stale: stale || row.remaining == nil)
+        // 数字用工具色满色（只有条分深浅）：浅档的不透明度写成字会看不清。
+        let textColor = row.tone == .ok && !stale && row.remaining != nil ? base : color
+        let pct = row.remaining.map { "\(Int($0.rounded()))%" } ?? "—"
+        let trailing: String
+        switch row.state {
+        case .reset: trailing = L("已重置，等下一次读数")
+        case .stale: trailing = L("读数已过期")
+        case .notStarted: trailing = L("窗口未开始计时")
+        case .fresh: trailing = row.resetIn.map { L("%@ 后重置", $0) } ?? ""
+        }
+        return VStack(alignment: .leading, spacing: 5) {
+            // 按文字基线对齐；小圆点放在叠加层里，不参与对齐（否则会把百分比顶高）。
+            // 圆点和条同色同浅；「菜单栏正在显示」的窗口，圆点外加一圈淡光晕。
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(row.title)
+                    .font(.system(size: Theme.fontSize(11)))
+                    .foregroundStyle(Theme.tPrimary)
+                    .padding(.leading, 11)
+                    .overlay(alignment: .leading) {
+                        ZStack {
+                            Circle().fill(color.opacity(0.28)).frame(width: 9, height: 9).opacity(row.shown ? 1 : 0)
+                            Circle().fill(color).frame(width: 5, height: 5)
+                        }
+                        .frame(width: 9, height: 9)
+                        .offset(x: -2)
+                    }
+                Text(pct)
+                    .font(.num(Theme.fontSize(11), .semibold))
+                    .foregroundStyle(textColor)
+                    .numberTransition(pct)
+                Spacer(minLength: 6)
+                Text(trailing)
+                    .font(.num(Theme.fontSize(10)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .lineLimit(1)
+            }
+            // 条的高度由轨道自己定死（3pt）。填充条和配速刻度各画在轨道的一层叠加里：
+            // 刻度比条高，如果和填充条放在同一个 ZStack，会把容器撑高，弹性高度的填充条跟着变粗。
+            let fraction = min(1, max(0, (row.remaining ?? 0) / 100))
+            Capsule().fill(Theme.trackFill)
+                .frame(height: 3)
+                .overlay {
+                    GeometryReader { proxy in
+                        Capsule().fill(color)
+                            .frame(width: proxy.size.width * fraction, height: proxy.size.height)
+                            .animation(Motion.ring, value: fraction)
+                    }
+                }
+                .overlay {
+                    if let pace = row.pace {
+                        // 匀速消耗此刻应剩的位置：刻度在条的右边 = 用得比匀速快。
+                        GeometryReader { proxy in
+                            RoundedRectangle(cornerRadius: 0.75)
+                                .fill(Theme.tPrimary.opacity(0.5))
+                                .frame(width: 1.5, height: 7)
+                                .position(x: proxy.size.width * pace, y: proxy.size.height / 2)
+                        }
+                    }
+                }
+        }
+    }
+
+    // MARK: 结论、页脚
+
+    private func verdictView(_ verdict: MiniPanelContent.Verdict) -> some View {
+        let color: Color = verdict.tone == .ok ? Theme.tSecondary : toneColor(verdict.tone)
+        let dot: Color = verdict.tone == .ok ? Theme.okGreen : toneColor(verdict.tone)
+        return Text(verdict.text)
+            .font(.system(size: Theme.fontSize(10.5)))
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 11)
+            .overlay(alignment: .topLeading) {
+                Circle().fill(dot).frame(width: 5, height: 5).padding(.top, 4.5)
+            }
+    }
+
+    private func footer(_ notes: [MiniPanelContent.Footnote]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                HStack(spacing: 4) {
+                    if let id = note.toolID, let tool = ActivityTool(rawValue: id) {
+                        Image(nsImage: ToolIcons.appIcon(tool)).resizable().interpolation(.high)
+                            .frame(width: 12, height: 12)
+                    }
+                    Text(note.text)
+                        .font(.num(Theme.fontSize(10)))
+                        .foregroundStyle(note.warning ? Theme.warnOrange : Theme.tTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 1).padding(.horizontal, -13) }
+        .padding(.top, 10)
     }
 }
 
 /// 管理悬停卡片的出现、消失和摆放。
 final class StatusHoverCardController: NSObject {
-    /// 鼠标停多久才弹，和系统提示的节奏接近。
-    static let showDelay: TimeInterval = 0.35
+    /// 鼠标停多久才弹：0.3 秒，路过不弹。
+    static let showDelay: TimeInterval = 0.3
 
     /// 面板已经打开时不弹（面板本身就是详情）。
     var isSuppressed: () -> Bool = { false }
 
     private let model = StatusHoverModel()
     private let window: NSPanel
-    private let host: NSHostingView<StatusHoverCardView>
+    private let host: NSHostingView<MiniPanelView>
+    /// 打开期间收到的「换了一块」的内容（换工具、行数变了）：先存着，收起后再换上。
+    private var pending: StatusHoverContent?
     private weak var button: NSStatusBarButton?
     private var isHovering = false
     private var showTimer: Timer?
@@ -95,11 +318,12 @@ final class StatusHoverCardController: NSObject {
 
     override init() {
         // 卡片的大小由内容决定（要用 fittingSize 量），所以这里不能像面板那样关掉 sizingOptions。
-        host = NSHostingView(rootView: StatusHoverCardView(model: model))
+        host = NSHostingView(rootView: MiniPanelView(model: model))
         window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 240, height: 100),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
-        window.contentView = host
+        // 和完整面板同一个玻璃容器：窗口级毛玻璃 + 四角同一圆角。
+        window.contentView = PanelContainerView(content: host)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
@@ -139,8 +363,14 @@ final class StatusHoverCardController: NSObject {
         if inside && !isHovering { pointerEntered() } else if !inside && isHovering { pointerExited() }
     }
 
-    /// 内容变了。已经弹着就原地更新（大小可能变，所以重新摆放）。
+    /// 内容变了。已经弹着时只接受「同一块」的更新（同一个工具、同样的行，数字可以变），
+    /// 换工具、行数变了的先存着，收起后再换上：面板不会在鼠标下面换了个工具或长高一截。
     func update(_ content: StatusHoverContent) {
+        if window.isVisible, content.panel?.identity != model.content.panel?.identity {
+            pending = content
+            return
+        }
+        pending = nil
         guard model.content != content else { return }
         model.content = content
         if window.isVisible {
@@ -154,6 +384,10 @@ final class StatusHoverCardController: NSObject {
         showTimer?.invalidate()
         showTimer = nil
         window.orderOut(nil)
+        if let pending {
+            self.pending = nil
+            model.content = pending
+        }
     }
 
     func pointerEntered() {
@@ -187,15 +421,14 @@ final class StatusHoverCardController: NSObject {
         }
     }
 
-    /// 卡片贴在菜单栏下面、水平居中于按钮，夹在屏幕可见区域内。
+    /// 面板顶边贴住菜单栏、水平居中于按钮，靠近屏幕边缘时被推进来（和完整面板同一套定位）。
     private func place() {
         guard let button, let buttonWindow = button.window else { return }
         let visible = buttonWindow.screen?.visibleFrame ?? NSScreen.screens.first?.visibleFrame ?? .zero
         let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let size = host.fittingSize
-        let x = min(max(anchor.midX - size.width / 2, visible.minX + 4), visible.maxX - size.width - 4)
-        // 内容外面有 10 的阴影留白，所以窗口顶边比卡片高 10：卡片离菜单栏约 4。
-        window.setFrame(NSRect(x: x.rounded(), y: (visible.maxY + 6 - size.height).rounded(),
+        let x = min(max(anchor.midX - size.width / 2, visible.minX + 6), visible.maxX - size.width - 6)
+        window.setFrame(NSRect(x: x.rounded(), y: (visible.maxY - size.height).rounded(),
                                width: size.width, height: size.height), display: true, animate: false)
     }
 }

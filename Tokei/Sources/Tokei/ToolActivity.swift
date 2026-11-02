@@ -11,6 +11,7 @@ import Foundation
 ///
 /// 一条要说清楚这几件事：
 ///   · 叫什么、图标是哪张图、环的颜色（`name` / `shortName` / `icon` / `tint`）；
+///   · 菜单栏上的单色图形（`mark`）、悬停面板里用哪个 App 的图标（`app`）；
 ///   · 会话日志在哪个目录、哪些文件的写入算「在用」（`logRoots` / `isActivityFile`，要和采集器认的一致）；
 ///   · 环里放什么：有额度窗口的画「剩余 %」（`.quota`）；没有额度的（如 WorkBuddy）只画图标，
 ///     数字写今日积分（`.credits`）。
@@ -26,6 +27,10 @@ struct ActivityTool: Hashable, Identifiable {
     /// 设置里「参与的工具」开关的存储键。默认全部参与。
     let defaultsKey: String
     let icon: Icon
+    /// 菜单栏细环中央的单色图形（Resources/icons 里的 png，只用它的透明度，绘制时按菜单栏深浅上色）。
+    let mark: String
+    /// 悬停面板标题行用的 App 图标；本机没装这个 App 时退回 `icon` 那张彩色图。
+    let app: AppIcon?
     let tint: RGB
     let metric: Metric
     let quotaPage: QuotaPage
@@ -42,6 +47,15 @@ struct ActivityTool: Hashable, Identifiable {
         case mask(String)
         /// Kimi：蓝点保留原色，K 跟随菜单栏深浅。
         case kimi
+    }
+
+    /// 去哪里取真实的 App 图标。
+    struct AppIcon: Hashable {
+        /// 按顺序找，第一个装了的算数。
+        var bundleIDs: [String]
+        /// App 包里的图标文件（相对 App 包根目录）。系统给的图标不对时才写：
+        /// Codex 的 App 叫 ChatGPT，系统图标是 ChatGPT 标志，云朵图标在包里的 app.icns。
+        var file: String? = nil
     }
 
     /// 环里放什么。
@@ -84,21 +98,24 @@ struct ActivityTool: Hashable, Identifiable {
 
     static let claude = ActivityTool(
         id: "claude", usageIDs: ["claude"], name: "Claude Code", shortName: "Claude",
-        defaultsKey: "menuBarDynamicClaude", icon: .shape("claude-color"),
+        defaultsKey: "menuBarDynamicClaude", icon: .shape("claude-color"), mark: "claude-color",
+        app: .init(bundleIDs: ["com.anthropic.claudefordesktop"]),
         tint: .init(r: 0.92, g: 0.52, b: 0.40), metric: .quota, quotaPage: .full,
         logRoots: { home, _ in [home + "/.claude/projects"] },
         isActivityFile: { $0.hasSuffix(".jsonl") })
 
     static let codex = ActivityTool(
         id: "codex", usageIDs: ["codex"], name: "Codex", shortName: "Codex",
-        defaultsKey: "menuBarDynamicCodex", icon: .color("codex-color"),
+        defaultsKey: "menuBarDynamicCodex", icon: .color("codex-color"), mark: "codex-mono",
+        app: .init(bundleIDs: ["com.openai.codex"], file: "Contents/Resources/app.icns"),
         tint: .init(r: 0.42, g: 0.68, b: 0.98), metric: .quota, quotaPage: .full,
         logRoots: { home, _ in [home + "/.codex/sessions"] },
         isActivityFile: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") })
 
     static let kimicode = ActivityTool(
         id: "kimicode", usageIDs: ["kimicode"], name: "Kimi Code", shortName: "Kimi",
-        defaultsKey: "menuBarDynamicKimi", icon: .kimi,
+        defaultsKey: "menuBarDynamicKimi", icon: .kimi, mark: "kimi-mono",
+        app: .init(bundleIDs: ["com.moonshot.kimichat"]),
         tint: .init(r: 0.27, g: 0.78, b: 0.60), metric: .quota, quotaPage: .none,
         logRoots: { home, env in
             if let configured = env["TOKEI_KIMI_DIR"] ?? env["KIMI_CODE_HOME"] ?? env["KIMI_SHARE_DIR"], !configured.isEmpty {
@@ -110,7 +127,8 @@ struct ActivityTool: Hashable, Identifiable {
 
     static let grok = ActivityTool(
         id: "grok", usageIDs: ["grok"], name: "Grok", shortName: "Grok",
-        defaultsKey: "menuBarDynamicGrok", icon: .mask("grok"),
+        defaultsKey: "menuBarDynamicGrok", icon: .mask("grok"), mark: "grok",
+        app: .init(bundleIDs: ["com.grokapp.desktop"]),
         tint: .init(r: 0.65, g: 0.68, b: 0.75), metric: .quota, quotaPage: .full,
         logRoots: { home, env in
             let grokHome = env["GROK_HOME"].flatMap { $0.isEmpty ? nil : ActivityLogLocations.expand($0, home: home) }
@@ -124,7 +142,8 @@ struct ActivityTool: Hashable, Identifiable {
     /// 会话日志和采集器读的是同一批 ~/.workbuddy/projects/**/*.jsonl（含子 Agent 的日志）。
     static let workbuddy = ActivityTool(
         id: "workbuddy", usageIDs: ["workbuddy", "workbuddy_ai"], name: "WorkBuddy", shortName: "WorkBuddy",
-        defaultsKey: "menuBarDynamicWorkBuddy", icon: .color("workbuddy"),
+        defaultsKey: "menuBarDynamicWorkBuddy", icon: .color("workbuddy"), mark: "workbuddy-mono",
+        app: .init(bundleIDs: ["com.tencent.workbuddy.mac", "com.workbuddy.workbuddy-ai"]),
         tint: .init(r: 0.08, g: 0.78, b: 0.63), metric: .credits, quotaPage: .trendOnly,
         logRoots: { home, _ in [home + "/.workbuddy/projects", home + "/.workbuddy-ai/projects"] },
         isActivityFile: { $0.hasSuffix(".jsonl") })
@@ -133,7 +152,8 @@ struct ActivityTool: Hashable, Identifiable {
     /// 有写入时先写 .log，所以只认 .log 文件的写入；额度要连接豆包账号，没连时只画图标。
     static let doubaowork = ActivityTool(
         id: "doubaowork", usageIDs: ["doubaowork"], name: "Doubao Work", shortName: "Doubao",
-        defaultsKey: "menuBarDynamicDoubaoWork", icon: .color("doubaowork"),
+        defaultsKey: "menuBarDynamicDoubaoWork", icon: .color("doubaowork"), mark: "doubaowork-mono",
+        app: .init(bundleIDs: ["com.work.pc.doubao"]),
         tint: .init(r: 0.35, g: 0.66, b: 0.98), metric: .optionalQuota, quotaPage: .none,
         logRoots: { home, _ in
             let root = home + "/Library/Application Support/DoubaoWork"

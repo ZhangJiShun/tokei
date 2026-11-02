@@ -114,6 +114,17 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 对应额度表盘（`QuotaDialBuilder`）里的窗口 id。
+    var windowID: String {
+        switch self {
+        case .claude5h, .codex5h, .kimi5h: return "5h"
+        case .claudeWeek, .codexWeek: return "week"
+        case .claudeFable: return "fable"
+        case .kimiSubscription: return "sub"
+        case .grok: return "cycle"
+        }
+    }
+
     var themeColor: Color {
         switch self {
         case .claude5h, .claudeWeek: return Theme.claude
@@ -297,11 +308,21 @@ struct MenuBarIdlePlan: Equatable {
 }
 
 struct MenuBarPresentation {
-    var image: NSImage?
-    var title: NSAttributedString
+    /// 一组「图标 + 文字」。在用时一组；空闲时每个额度来源一组。
+    struct Segment {
+        var image: NSImage?
+        var title: NSAttributedString
+    }
+
+    var segments: [Segment]
     /// 内容指纹：所有决定画面的输入拼成的字符串。和上一次相同就不必重设图标和标题（重设会让状态项重新排版）。
     /// 空串 = 不参与去重。
     var signature: String = ""
     /// 布局种类（在用 / 空闲几个环 / 只有标）。同一种布局内宽度只增不减，避免 100%→99% 时菜单栏图标左右抖。
     var layout: String = ""
+    /// 整格只有跟随菜单栏的墨色（没有橙、红、绿）：交给系统当模板图画，和系统图标同一套渲染。
+    var monochrome = false
+
+    /// 文字版（读屏、离屏样本打印）。
+    var text: String { segments.map(\.title.string).filter { !$0.isEmpty }.joined(separator: " ") }
 }
