@@ -365,7 +365,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 上一次写给辅助功能的文字：没变就不重设（重设会让系统白做一遍工作）。
     private var lastAccessibilityLabel = ""
     private var lastPresentationKey = ""
-    private var statusAppearanceObservation: NSKeyValueObservation?
     /// 同一种布局内的最大宽度。内容变短（100%→99%）时宽度不回缩，菜单栏里别的图标就不会跟着左右抖。
     private var statusWidthLayout = ""
     private var statusWidthFloor: CGFloat = 0
@@ -414,11 +413,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let b = statusItem.button {
             hoverCard.attach(to: b)
-            // 菜单栏外观变了（自动切换深浅色、壁纸变了）就重画一次。
-            MenuBarAppearanceProbe.onChange = { [weak self] in self?.statusAppearanceDidChange() }
-            statusAppearanceObservation = b.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-                DispatchQueue.main.async { self?.statusAppearanceDidChange() }
-            }
         }
         hoverCard.isSuppressed = { [weak self] in self?.panelController.isShown ?? false }
         // 第一帧就要有数字：先读磁盘上的缓存，再画菜单栏（不然启动时会先画一个「…」）。
@@ -590,9 +584,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         systemObservers += [(NSWorkspace.shared.notificationCenter, space), (NotificationCenter.default, screens)]
     }
 
-    /// 菜单栏外观变了：重设标题，让文字颜色按新外观重新解析。
-    private func statusAppearanceDidChange() { updateStatusTitle() }
-
     func updateStatusTitle() {
         guard let b = statusItem?.button else { return }
         // 动态显示：正在用某个 AI 工具时，换成它的图标环 + 剩余用量。
@@ -676,19 +667,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyStatusPresentation(presentation, hover: StatusHoverContent(title: "Tokei", lines: lines, footnotes: footnotes), to: b)
     }
 
-    /// 把标题里的动态前景色（labelColor 等）按给定外观解析成固定颜色；附件（环的图片）原样保留。
-    static func resolvedTitle(_ title: NSAttributedString, in appearance: NSAppearance) -> NSAttributedString {
-        let resolved = NSMutableAttributedString(attributedString: title)
-        appearance.performAsCurrentDrawingAppearance {
-            resolved.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: resolved.length),
-                                        options: []) { value, range, _ in
-                guard let color = value as? NSColor, let fixed = NSColor(cgColor: color.cgColor) else { return }
-                resolved.addAttribute(.foregroundColor, value: fixed, range: range)
-            }
-        }
-        return resolved
-    }
-
     /// 把一份菜单栏呈现落到按钮上：图标、标题、同步失败警告、定宽、悬停卡片。
     /// 空闲样式和动态显示共用这一段。
     private func applyStatusPresentation(_ presentation: MenuBarPresentation, hover: StatusHoverContent,
@@ -698,36 +676,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if syncWarning {
             hover.footnotes.insert(L("多设备同步已连续失败 %@ 次，请打开设置查看", store.syncFailStreak), at: 0)
         }
-        // 画面指纹没变就不重设图标和标题：重设会让状态项重新排版，每次刷新都来一遍没有意义。
-        // 菜单栏深浅也算进指纹：开着「自动切换深浅色」时，白天解析出来的文字颜色（labelColor）
-        // 到了晚上不会自己更新，必须在外观变了之后重设一次标题（否则深色菜单栏上数字是黑的）。
-        let resolveAppearance = MenuBarAppearanceProbe.appearance(fallback: b.effectiveAppearance)
-        let appearance = resolveAppearance.bestMatch(from: [.darkAqua, .aqua])?.rawValue ?? ""
-        let key = presentation.signature.isEmpty ? "" : presentation.signature + "|\(syncWarning)|\(appearance)"
+        // 画面指纹没变就不重设图标：重设会让状态项重新排版，每次刷新都来一遍没有意义。
+        // 菜单栏深浅不用进指纹：图标和数字合成一张图，颜色在真正绘制时才取（见 MenuBarComposite）。
+        let key = presentation.signature.isEmpty ? "" : presentation.signature + "|\(syncWarning)"
         if key.isEmpty || key != lastPresentationKey {
             lastPresentationKey = key
-            b.image = presentation.image
-            b.imageScaling = .scaleNone
-            b.imagePosition = presentation.image == nil
-                ? .noImage
-                : (presentation.title.length == 0 ? .imageOnly : .imageLeading)
-            // 文字颜色（labelColor 这类动态色）按「按钮自己的外观」解析成固定颜色再交给按钮：
-            // 直接交动态色时，它按设置标题那一刻的外观解析（跟着系统外观，不跟菜单栏实际深浅），
-            // 浅色模式 + 深色壁纸的菜单栏上就会是黑字（环是绘制时才取色，所以环是对的、数字看不见）。
-            let title = Self.resolvedTitle(presentation.title, in: resolveAppearance)
+            let title = NSMutableAttributedString(attributedString: presentation.title)
             if syncWarning {
-                let warned = NSMutableAttributedString(attributedString: title)
-                warned.append(NSAttributedString(
-                    string: (warned.length > 0 ? " " : "") + "⚠",
+                title.append(NSAttributedString(
+                    string: (title.length > 0 ? " " : "") + "⚠",
                     attributes: [
                         .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
                         .foregroundColor: NSColor.systemOrange,
                         .baselineOffset: 1,
                     ]))
-                b.attributedTitle = warned
-            } else {
-                b.attributedTitle = title
             }
+            let image = MenuBarComposite.image(presentation.image, title: title)
+            b.image = image
+            b.imageScaling = .scaleNone
+            b.imagePosition = image == nil ? .noImage : .imageOnly
+            b.title = ""
             b.contentTintColor = nil
             fitStatusItemWidth(b, layout: presentation.layout + "|\(syncWarning)")
         }
@@ -1100,10 +1068,12 @@ enum Shot {
                     let p = MenuBarDynamic.presentation(
                         tool: sample.tool, remaining: sample.remaining, stale: sample.stale, hasUsage: true,
                         extraTools: sample.extra, keepAwake: sample.keepAwake, valueText: sample.text)
-                    let x = CGFloat(column) * cell.width + 10
-                    p.image?.draw(at: NSPoint(x: x, y: y + (cell.height - 22) / 2), from: .zero,
-                                  operation: .sourceOver, fraction: 1)
-                    p.title.draw(at: NSPoint(x: x + 26, y: y + (cell.height - p.title.size().height) / 2))
+                    // 和真实菜单栏走同一个合成函数，样本里看到的就是按钮上那张图。
+                    if let image = MenuBarComposite.image(p.image, title: p.title) {
+                        image.draw(at: NSPoint(x: CGFloat(column) * cell.width + 10,
+                                               y: y + ((cell.height - image.size.height) / 2).rounded()),
+                                   from: .zero, operation: .sourceOver, fraction: 1)
+                    }
                 }
             }
         }
@@ -1160,13 +1130,11 @@ enum Shot {
                 NSRect(x: 0, y: y, width: cell.width * CGFloat(samples.count), height: cell.height).fill()
                 for (column, plan) in samples.enumerated() {
                     let p = MenuBarIdle.presentation(plan: plan)
-                    var x = CGFloat(column) * cell.width + 10
-                    if let image = p.image {
-                        image.draw(at: NSPoint(x: x, y: y + (cell.height - image.size.height) / 2), from: .zero,
-                                   operation: .sourceOver, fraction: 1)
-                        x += image.size.width + 4
+                    if let image = MenuBarComposite.image(p.image, title: p.title) {
+                        image.draw(at: NSPoint(x: CGFloat(column) * cell.width + 10,
+                                               y: y + ((cell.height - image.size.height) / 2).rounded()),
+                                   from: .zero, operation: .sourceOver, fraction: 1)
                     }
-                    p.title.draw(at: NSPoint(x: x, y: y + (cell.height - p.title.size().height) / 2))
                 }
             }
         }

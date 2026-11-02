@@ -208,10 +208,6 @@ enum MenuBarDynamic {
         else { text = "—" }
         let title = NSMutableAttributedString(string: text, attributes: [
             .font: valueFont,
-            // 压 0.5pt（2 倍屏正好 1 像素）：2026-10-28 在 macOS 27 的真机截图上量到，不加偏移时数字
-            // 比外圈环中心高 1 像素（环 32.5、数字 31.5）；之前量过抬 1pt 会比环高 1pt、压 0.5pt 比环低 1.5 像素
-            // （当时的系统版本）。再有偏差就拿截图按同样的量法重新核对，别凭感觉来回改。
-            .baselineOffset: -0.5,
             .foregroundColor: valueText != nil ? NSColor.labelColor : titleColor(remaining: remaining, stale: stale),
         ])
         return MenuBarPresentation(
@@ -273,7 +269,6 @@ enum MenuBarDynamic {
         let warned = (remaining ?? 100) <= 30
         let grayed = muted && !warned
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
-            MenuBarAppearanceProbe.report()
             let center = NSPoint(x: side / 2, y: side / 2)
             let radius: CGFloat = 9.2
             let lineWidth: CGFloat = 2.3
@@ -347,7 +342,6 @@ extension MenuBarDynamic {
         }
         // 带状态点（保持唤醒 / 额度告急）：模板图不能带颜色，所以改成绘制时取 labelColor 的非模板图。
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            MenuBarAppearanceProbe.report()
             if let symbol {
                 let mask = NSImage(size: symbol.size, flipped: false) { r in
                     symbol.draw(in: r)
@@ -373,26 +367,53 @@ extension ActivityTool {
 }
 
 
-/// 菜单栏实际是深还是浅：按钮的 `effectiveAppearance` 跟着系统外观，不跟壁纸染出来的菜单栏
-/// （浅色模式 + 深色壁纸时，菜单栏是白字，按钮却说自己是浅色）。
-/// 只有「绘制时」的外观是准的——环的图片就是绘制时取色，所以在它的绘制回调里顺手记一下，
-/// 变了就通知外面重设标题文字的颜色。
-enum MenuBarAppearanceProbe {
-    /// 最近一次绘制时的菜单栏是否是深色；还没画过为 nil。
-    private(set) static var isDark: Bool?
-    static var onChange: (() -> Void)?
+/// 把一份呈现（图标 + 文字）合成菜单栏上的一整张图。
+/// 文字和环在同一次绘制里取色：`labelColor` 这类动态色按「这一刻菜单栏实际的深浅」取值，
+/// 所以数字永远和图标同色（以前文字交给按钮，颜色得提前定死，菜单栏深浅一变就会图标黑、数字白）。
+enum MenuBarComposite {
+    /// 图标和文字之间的空隙（离屏样本里一直是 4）。
+    static let gap: CGFloat = 4
+    static let minHeight: CGFloat = 22
 
-    static func report() {
-        let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        guard dark != isDark else { return }
-        isDark = dark
-        // 标题的颜色是之前按别的外观解析的，重设一次（画面指纹带外观，没变化时不会真的重画）。
-        DispatchQueue.main.async { onChange?() }
-    }
-
-    /// 解析标题文字颜色用的外观：绘制时量到的优先，没量到才退回按钮自己的。
-    static func appearance(fallback: NSAppearance) -> NSAppearance {
-        guard let isDark else { return fallback }
-        return NSAppearance(named: isDark ? .darkAqua : .aqua) ?? fallback
+    static func image(_ icon: NSImage?, title: NSAttributedString) -> NSImage? {
+        // 只有图标：原样交给按钮（Tokei 标是模板图，系统自己会按菜单栏染色）。
+        guard title.length > 0 else { return icon }
+        let title = NSAttributedString(attributedString: title)
+        let textSize = title.size()
+        let iconSize = icon?.size ?? .zero
+        let width = ceil(iconSize.width + (icon == nil ? 0 : gap) + textSize.width)
+        let height = max(minHeight, ceil(iconSize.height), ceil(textSize.height))
+        let font = title.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            var x: CGFloat = 0
+            if let icon {
+                let iconRect = NSRect(x: 0, y: ((rect.height - iconSize.height) / 2).rounded(),
+                                      width: iconSize.width, height: iconSize.height)
+                if icon.isTemplate {
+                    // 模板图画进普通图里不会被系统染色，自己按菜单栏深浅染一次。
+                    NSImage(size: iconSize, flipped: false) { r in
+                        icon.draw(in: r)
+                        NSColor.labelColor.set()
+                        r.fill(using: .sourceAtop)
+                        return true
+                    }.draw(in: iconRect)
+                } else {
+                    icon.draw(in: iconRect)
+                }
+                x = iconSize.width + gap
+            }
+            if icon != nil, let font {
+                // 旁边有图标：按几何算，让数字（≈大写字母高）的中线正对图标中心。
+                // 整张图一起交给按钮，不再经过系统的文字排版，离屏样本和真实菜单栏一模一样。
+                let baseline = ((rect.height - font.capHeight) / 2 * 2).rounded() / 2
+                title.draw(at: NSPoint(x: x, y: baseline + font.descender))
+            } else {
+                // 空闲的环是嵌在文字里的附件，对齐已经在文字里调好（见 MenuBarIdle），整体居中即可。
+                title.draw(at: NSPoint(x: x, y: (rect.height - textSize.height) / 2))
+            }
+            return true
+        }
+        image.accessibilityDescription = title.string
+        return image
     }
 }

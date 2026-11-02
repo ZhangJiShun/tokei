@@ -5,14 +5,13 @@ SRC = Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei"
 
 
 class MenuBarAlignmentTests(unittest.TestCase):
-    def test_active_style_text_sits_half_a_point_low(self):
-        """「在用」样式（图标在左、数字在右）：数字压 0.5pt 才和外圈环中心对齐（macOS 27 真机截图量得：
-        不偏移时数字比环中心高 1 像素）。不要抬到 +1pt（会比环高）。"""
+    def test_active_style_text_is_centered_on_the_icon_geometrically(self):
+        """「在用」样式：图标和数字合成一张图，数字中线按字体 capHeight 正对图标中心（不再靠按钮排版和经验偏移）。"""
         dyn = (SRC / "MenuBarDynamic.swift").read_text()
         start = dyn.index("let title = NSMutableAttributedString(string: text")
         code = "\n".join(l for l in dyn[start:start + 1000].splitlines() if not l.strip().startswith("//"))
-        self.assertIn(".baselineOffset: -0.5", code)
-        self.assertNotIn(".baselineOffset: 1", code)
+        self.assertNotIn(".baselineOffset", code)
+        self.assertIn("font.capHeight", dyn[dyn.index("enum MenuBarComposite"):])
 
     def test_idle_rings_text_is_centered_on_the_ring_attachment(self):
         """空闲样式的环是嵌在文字里的附件：数字偏移 0.6（离屏样本量出来最接近居中），不是 1。"""
@@ -31,27 +30,21 @@ class MenuBarAlignmentTests(unittest.TestCase):
         self.assertIn("tinted(mask, .labelColor)", block)
         self.assertIn("icon: .shape(\"claude-color\")", (SRC / "ToolActivity.swift").read_text())
 
-    def test_status_title_is_redrawn_when_the_menu_bar_appearance_changes(self):
-        """自动切换深浅色时，标题文字颜色要跟着重设：指纹里带外观，并监听按钮的 effectiveAppearance。"""
-        main = (SRC / "main.swift").read_text()
-        self.assertIn("resolveAppearance.bestMatch(from: [.darkAqua, .aqua])", main)
-        self.assertIn("b.observe(\\.effectiveAppearance", main)
-
-    def test_status_title_colors_are_resolved_in_the_buttons_own_appearance(self):
-        """深色壁纸的菜单栏上数字不能是黑的：动态色要按按钮自己的外观解析成固定色再设给标题。"""
-        main = (SRC / "main.swift").read_text()
-        self.assertIn("static func resolvedTitle(", main)
-        self.assertIn("performAsCurrentDrawingAppearance", main[main.index("static func resolvedTitle("):][:600])
-        self.assertIn("Self.resolvedTitle(presentation.title, in: resolveAppearance)", main)
-
-    def test_title_color_follows_the_appearance_measured_at_draw_time(self):
-        """浅色模式 + 深色壁纸：按钮自称浅色、菜单栏却是白字。要用环图片绘制时量到的外观解析数字颜色。"""
+    def test_number_and_icon_are_one_image_colored_at_draw_time(self):
+        """图标黑、数字白的根因：数字作为按钮标题，颜色得提前定死。现在图标 + 数字合成一张图，
+        颜色在真正绘制时取，菜单栏深浅变了两者一起变；不再需要提前猜外观的那套代码。"""
         main = (SRC / "main.swift").read_text()
         dyn = (SRC / "MenuBarDynamic.swift").read_text()
-        self.assertIn("MenuBarAppearanceProbe.appearance(fallback: b.effectiveAppearance)", main)
-        self.assertIn("MenuBarAppearanceProbe.onChange", main)
-        self.assertEqual(dyn.count("MenuBarAppearanceProbe.report()"), 2)
-
+        self.assertIn("MenuBarComposite.image(presentation.image, title: title)", main)
+        self.assertIn("b.imagePosition = image == nil ? .noImage : .imageOnly", main)
+        self.assertNotIn("attributedTitle", main)
+        for gone in ("MenuBarAppearanceProbe", "resolvedTitle", "statusAppearanceObservation"):
+            self.assertNotIn(gone, main + dyn)
+        composite = dyn[dyn.index("enum MenuBarComposite"):]
+        self.assertIn("NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in", composite)
+        self.assertIn("title.draw(at:", composite)
+        # 模板图（Tokei 标）画进普通图里不会被系统染色，要自己按 labelColor 染
+        self.assertIn("icon.isTemplate", composite)
 
 if __name__ == "__main__":
     unittest.main()
