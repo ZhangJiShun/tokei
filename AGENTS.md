@@ -45,7 +45,7 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 3. 设计分三个维度让用户选：布局（表盘 / 配速 / 账本）× 皮肤 × 背景效果。**定稿：表盘 × 背景渐变（跟着当前工具变色）+ 动效开**。
 4. 皮肤先定了「曜石」（香槟金），宽 640 → 用户嫌太宽改 440，设置页改为分组标签。后来**又改回「玻璃」，宽 380**，保留「切换不同 AI 的表盘，背景色跟着变」。
 5. 菜单栏：新增**动态显示**（方案 B：图标环 + 剩余 %），图标统一用 LobeHub（MIT）。
-6. 弹窗：NSPopover 换成无边框 NSPanel，顶边**贴着菜单栏**；顶角曾做过「外扩圆角」，玻璃皮肤下会露出残留，**已改为四角同一圆角 14pt**。
+6. 弹窗：NSPopover 换成无边框 NSPanel，顶边**贴着菜单栏**；顶角曾做过「外扩圆角」，玻璃皮肤下会露出残留，**已改为四角同一圆角**（2026-11-02 起 20pt，主面板和悬停卡片一致；原 14pt）。
 7. 删除 7 种旧的菜单栏图标样式（经典白/彩色/刻度/圆点/数字/星轨/椰影），空闲时用同一套环的静音版。
 8. 全面板统一过渡动画（`Motion.swift`），首次加载用骨架屏。
 
@@ -198,7 +198,8 @@ scripts/dev-install.sh --no-launch
 
 ## 7. 界面约定
 
-- 玻璃皮肤：窗口是 `NSVisualEffectView`（`.popover`，`maskImage` 裁轮廓）+ SwiftUI 内容；面板宽 `Theme.panelWidth = 380`，四角同一圆角（`PanelContainerView.cornerRadius = 14`），顶边贴菜单栏。
+- 玻璃皮肤：窗口是 `NSVisualEffectView`（`.popover`，`maskImage` 裁轮廓）+ SwiftUI 内容；面板宽 `Theme.panelWidth = 380`，四角同一圆角 20pt（`PanelContainerView.cornerRadius`，取自 `Theme.panelCornerRadius`），顶边贴菜单栏。
+  悬停卡片在 macOS 26 起用液态玻璃（`PanelContainerView(liquid: true)`，`NSGlassEffectView`，内容交给玻璃托管）；主面板试过液态版后按用户要求保持普通毛玻璃。卡片不是焦点窗口所以比 Dimble 面板略深，已决定保持现状（让它成焦点会吞掉用户在别处的键盘输入）。
 - 动效只引用 `Motion.swift`（`Motion.page/value/ring/tint/expand/spring`、`.staggerIn(_)`、`.numberTransition(_)`、`SkeletonBlock`），不要各处自己写 `.easeInOut(duration:)`。
   **窗口的大小和位置永远不做动画**（窗口是固定画布），动的只是画布里的内容；后台每 10 秒的自动刷新只让数字、环、条动，不让整页排版晃。
 - 字体用 `Theme.fontSize(...)` 和 `.num(...)`，不要写裸的 `.font(.system(size: 数字…))`（`tests/test_panel_typography.py` 会拦）。

@@ -251,7 +251,7 @@ enum Theme {
     /// 所有页面统一的面板宽度（不再有 322 / 640 两套）。
     static let panelWidth: CGFloat = 380
     /// 面板四角的圆角半径（窗口、复制出来的图共用）。
-    static let panelCornerRadius: CGFloat = 14
+    static let panelCornerRadius: CGFloat = 20
     static let cardRadius: CGFloat = 14
     static let outerPad: CGFloat = 12
     static let cardSpacing: CGFloat = 10

@@ -39,9 +39,6 @@ final class PanelWindow: NSPanel {
 /// 内容用显式的形状蒙版裁（不依赖 `maskedCorners`，离屏渲染也能原样画出来，方便检查）。
 final class PanelContainerView: NSView {
     static let cornerRadius: CGFloat = Theme.panelCornerRadius
-    /// 悬停卡片的圆角（液态玻璃版）；主面板用 `cornerRadius`。
-    static let liquidCornerRadius: CGFloat = 20
-    private let radius: CGFloat
     /// `liquid` 为真且系统是 macOS 26 及以上时，用系统的液态玻璃（折射、高光、边缘都由系统画，和 Dimble 同一套做法），
     /// 内容交给玻璃托管；否则是普通毛玻璃，内容叠在上面。主面板仍用普通毛玻璃（2026-11-02 试过液态版，用户要求恢复）。
     private let glass: NSView
@@ -53,10 +50,9 @@ final class PanelContainerView: NSView {
         self.content = content
         var useLiquid = false
         if #available(macOS 26.0, *), liquid { useLiquid = true }
-        radius = useLiquid ? Self.liquidCornerRadius : Self.cornerRadius
         if #available(macOS 26.0, *), useLiquid {
             let g = NSGlassEffectView()
-            g.cornerRadius = Self.liquidCornerRadius
+            g.cornerRadius = Self.cornerRadius
             // 内容交给玻璃自己托管（和 Dimble 一样）：系统才会按背后的亮暗调整玻璃和文字的衬度。
             g.contentView = content
             glass = g
@@ -100,7 +96,7 @@ final class PanelContainerView: NSView {
 
     private func updateMask() {
         maskLayer.frame = bounds
-        let path = Self.maskPath(in: bounds, radius: radius)
+        let path = Self.maskPath(in: bounds, radius: Self.cornerRadius)
         maskLayer.path = path
         guard bounds.size != maskedSize, bounds.width > 0, bounds.height > 0 else { return }
         maskedSize = bounds.size

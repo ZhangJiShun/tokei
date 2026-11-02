@@ -46,7 +46,7 @@ struct MiniPanelSampleCell: View {
     }
 }
 
-/// 迷你面板。宽 232，四角 20 的液态玻璃（`PanelContainerView(liquid: true)`；完整面板仍是普通毛玻璃、14pt）。
+/// 迷你面板。宽 232，四角 20 的液态玻璃（`PanelContainerView(liquid: true)`；完整面板仍是普通毛玻璃、同为 20pt）。
 struct MiniPanelView: View {
     @ObservedObject var model: StatusHoverModel
     static let width: CGFloat = 232
