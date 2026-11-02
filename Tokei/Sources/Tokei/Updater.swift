@@ -23,10 +23,37 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     /// 上次检查完成的时间（设置页显示用）。
     @Published private(set) var lastCheckedAt: Date?
 
-    /// 上游有新版本时的版本号；设置页提示和底部标签圆点都用它。
+    /// 用户选择跳过的上游版本；上游再出新版本时，版本号不同，提示自动恢复。
+    @Published private(set) var skippedTag: String? = UserDefaults.standard.string(forKey: Updater.skippedTagKey)
+    private static let skippedTagKey = "updater.skippedUpstreamTag"
+
+    /// 上游有新版本时的版本号（不管跳没跳过）；设置页提示用它。
     var upstreamUpdateTag: String? {
         if case .available(let tag, _, _) = state { return tag }
         return nil
+    }
+
+    /// 还需要提醒的版本号（已跳过的不算）；顶部箭头和底部标签圆点都用它。
+    var pendingUpdateTag: String? {
+        guard let tag = upstreamUpdateTag, tag != skippedTag else { return nil }
+        return tag
+    }
+
+    func skipUpstreamUpdate() {
+        guard let tag = upstreamUpdateTag else { return }
+        skippedTag = tag
+        if !Shot.isOffline { UserDefaults.standard.set(tag, forKey: Self.skippedTagKey) }
+    }
+
+    func restoreSkippedUpdate() {
+        skippedTag = nil
+        if !Shot.isOffline { UserDefaults.standard.removeObject(forKey: Self.skippedTagKey) }
+    }
+
+    /// 离屏截图用：不联网，直接显示「上游有新版本」，可选已跳过。
+    func usePreview(tag: String, skipped: Bool) {
+        state = .available(tag, URL(string: "https://dl.lanshuagent.com/tokei/preview.dmg")!, "")
+        skippedTag = skipped ? tag : nil
     }
 
     private let apiURLs = [
@@ -39,6 +66,9 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var sawValidMetadata = false
     private var sawNewerIncompleteRelease = false
     private var lastCheckUserInitiated = false
+    private var isCheckRunning = false
+    /// 检查前已经查到的新版本：这次检查失败时退回它，不让提示消失。
+    private var stateBeforeCheck: State?
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForResource = 300
@@ -50,11 +80,15 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     /// 检查上游新版本。本地验证版也自动检查：查到新版只显示提示，不提供安装按钮，
     /// 同步要先由人工合并、适配，不能直接覆盖本地界面（见 performUpdate 的本地版限制）。
     func checkForUpdate(userInitiated: Bool = false) {
-        guard state == .idle || state == .upToDate || {
+        let alreadyAvailable = upstreamUpdateTag != nil
+        guard !isCheckRunning, alreadyAvailable || state == .idle || state == .upToDate || {
             if case .failed = state { return true }; return false
         }() else { return }
+        isCheckRunning = true
         lastCheckUserInitiated = userInitiated
-        state = .checking
+        stateBeforeCheck = alreadyAvailable ? state : nil
+        // 已有提示时，后台复查不动界面，免得箭头每小时闪一下。
+        if !alreadyAvailable || userInitiated { state = .checking }
         checkedReleases = []
         sawValidMetadata = false
         sawNewerIncompleteRelease = false
@@ -63,15 +97,22 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private func tryCheck(index: Int) {
         guard index < apiURLs.count else {
+            isCheckRunning = false
             lastCheckedAt = Date()
+            switch state {
+            case .downloading, .installing: return
+            default: break
+            }
             if let release = UpdateSecurity.newestRelease(
                 in: checkedReleases,
                 newerThan: Self.releaseTag
             ) {
+                stateBeforeCheck = nil
                 state = .available(release.tag, release.downloadURL, release.sha256)
             } else if sawNewerIncompleteRelease {
                 finishFailedCheck(L("更新信息不完整"))
             } else if sawValidMetadata {
+                stateBeforeCheck = nil
                 setTransientState(.upToDate, delay: 3)
             } else {
                 finishFailedCheck(L("网络不可用"))
@@ -116,7 +157,7 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         if lastCheckUserInitiated {
             setTransientState(.failed(message), delay: 5)
         } else {
-            state = .idle
+            state = stateBeforeCheck ?? .idle
         }
     }
 
@@ -124,12 +165,13 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         state = nextState
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
-            if self.state == nextState { self.state = .idle }
+            if self.state == nextState { self.state = self.stateBeforeCheck ?? .idle }
         }
     }
 
     func performUpdate() {
-        guard !Self.isLocalBuild || lastCheckUserInitiated else { return }
+        // 本地版一律不在 App 里安装：官方安装包会覆盖本地界面，更新只走「同步上游」。
+        guard !Self.isLocalBuild else { return }
         guard case .available(_, let url, let sha256) = state,
               UpdateSecurity.isAllowedDownloadSourceURL(url) else {
             state = .failed(L("更新地址不受信任"))

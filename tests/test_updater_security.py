@@ -125,10 +125,18 @@ class UpdaterSecurityTests(unittest.TestCase):
             Path(__file__).resolve().parents[1]
             / "Tokei" / "Sources" / "Tokei" / "Updater.swift"
         ).read_text(encoding="utf-8")
-        # 自动检查仍跳过本地验证版；手动检查放行，升级只认手动检查查到的新版。
-        # 本地验证版也自动检查（只出提示）；真正安装仍只认手动检查查到的新版。
+        # 本地验证版也检查（只出提示），但一律不在 App 里安装：官方安装包会覆盖本地界面。
         self.assertNotIn("guard userInitiated || !Self.isLocalBuild", updater)
-        self.assertIn("guard !Self.isLocalBuild || lastCheckUserInitiated else { return }", updater)
+        self.assertIn("guard !Self.isLocalBuild else { return }", updater)
+        # 查到过新版本后还要继续检查，否则跳过之后发现不了更新的版本。
+        self.assertIn("alreadyAvailable || state == .idle", updater)
+
+        # 顶部箭头：本地版跳到设置页，不安装；已跳过的版本不显示箭头和圆点。
+        self.assertIn("if Updater.isLocalBuild { openUpdateSection() } else { updater.performUpdate() }", panel)
+        self.assertIn("case .available(let tag, _, _) where tag == updater.skippedTag:", panel)
+        self.assertIn("badged: updater.pendingUpdateTag == nil", panel)
+        self.assertIn("updater.skipUpstreamUpdate()", section)
+        self.assertIn("updater.restoreSkippedUpdate()", section)
 
         main = (
             Path(__file__).resolve().parents[1]

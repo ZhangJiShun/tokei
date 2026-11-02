@@ -880,3 +880,6 @@
 "正在使用" = "In use";
 "空闲" = "Idle";
 "（剩余 %@）" = " (%@ left)";
+"已跳过 %@" = "Skipped %@";
+"恢复提示" = "Show reminders again";
+"跳过此版本" = "Skip this version";

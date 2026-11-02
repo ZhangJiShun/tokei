@@ -43,6 +43,8 @@ struct PanelView: View {
     /// 离屏截图用：`--settings-open a,b` 让这几个折叠行一开始就展开。
     static var initialSettingsOpen: Set<String> = []
     @State private var settingsGroup: SettingsGroup = PanelView.initialSettingsGroup
+    @State private var pendingUpdateSectionScroll = false
+    private static let updateSectionID = "settings.update"
     /// 总览列表里展开了详情的工具。
     @State private var expandedTools: Set<String> = PanelView.initialExpandedTools
     @State private var notificationTool: String?
@@ -298,7 +300,7 @@ struct PanelView: View {
                 .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
             ],
             selected: mode.rawValue,
-            badged: updater.upstreamUpdateTag == nil ? [] : [PanelMode.settings.rawValue]
+            badged: updater.pendingUpdateTag == nil ? [] : [PanelMode.settings.rawValue]
         ) { id in
             guard let next = PanelMode(rawValue: id), next != mode else { return }
             withAnimation(Motion.page) { mode = next }
@@ -315,11 +317,31 @@ struct PanelView: View {
                     .padding(.vertical, 4)
             }
         } else {
-            ScrollView(.vertical, showsIndicators: false) {
-                pageContent
-                    .padding(.horizontal, Theme.outerPad)
-                    .padding(.vertical, 4)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    pageContent
+                        .padding(.horizontal, Theme.outerPad)
+                        .padding(.vertical, 4)
+                }
+                .onAppear { scrollToUpdateSectionIfNeeded(proxy) }
+                .onChange(of: pendingUpdateSectionScroll) { _ in scrollToUpdateSectionIfNeeded(proxy) }
             }
+        }
+    }
+
+    /// 顶部箭头的去处：设置页「版本与更新」。本地版不在 App 里安装，决定都在那里做。
+    private func openUpdateSection() {
+        settingsGroup = .general
+        withAnimation(Motion.page) { mode = .settings }
+        pendingUpdateSectionScroll = true
+    }
+
+    private func scrollToUpdateSectionIfNeeded(_ proxy: ScrollViewProxy) {
+        guard pendingUpdateSectionScroll else { return }
+        // 等切页后的内容排好版，否则找不到目标。
+        DispatchQueue.main.async {
+            withAnimation(Motion.page) { proxy.scrollTo(Self.updateSectionID, anchor: .center) }
+            pendingUpdateSectionScroll = false
         }
     }
 
@@ -3015,8 +3037,12 @@ struct PanelView: View {
     @ViewBuilder
     private var updatePill: some View {
         switch updater.state {
+        case .available(let tag, _, _) where tag == updater.skippedTag:
+            EmptyView()
         case .available(let tag, _, _):
-            Button { updater.performUpdate() } label: {
+            Button {
+                if Updater.isLocalBuild { openUpdateSection() } else { updater.performUpdate() }
+            } label: {
                 ZStack {
                     // 面板关着时退化成静态圆环。这棵视图树永不释放,
                     // repeatForever 会一直驱动 CoreAnimation 显示周期空烧 CPU。
@@ -3038,7 +3064,7 @@ struct PanelView: View {
                 }
             }
             .buttonStyle(.plain)
-            .iconTip(L("升级 %@", tag))
+            .iconTip(Updater.isLocalBuild ? L("上游有新版本 %@", tag) : L("升级 %@", tag))
         case .downloading(let p):
             ZStack {
                 Circle()
@@ -3160,7 +3186,7 @@ struct PanelView: View {
                     settingsSystemSection.staggerIn(2)
                     settingsPrivacySection.staggerIn(3)
                     settingsKeyboardLockSection.staggerIn(4)
-                    settingsUpdateSection.staggerIn(5)
+                    settingsUpdateSection.id(Self.updateSectionID).staggerIn(5)
                     settingsMaintenanceSection.staggerIn(5)
                 case .menubar:
                     settingsMenuBarDynamicSection.staggerIn(1)
@@ -3434,21 +3460,38 @@ struct PanelView: View {
                     }
                 }
                 if let tag = updater.upstreamUpdateTag {
-                    // 只提示，不提供安装：同步要先合并、适配，直接安装会覆盖本地界面。
-                    HStack(alignment: .top, spacing: 8) {
-                        Circle().fill(Color.orange).frame(width: 7, height: 7).padding(.top, 4)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("上游有新版本 %@", tag))
-                                .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                                .foregroundStyle(Theme.tPrimary)
-                            Text(L("同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。"))
+                    if tag == updater.skippedTag {
+                        Button { updater.restoreSkippedUpdate() } label: {
+                            Text(L("已跳过 %@", tag))
                                 .font(.system(size: Theme.fontSize(9.5)))
-                                .foregroundStyle(Theme.tSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .foregroundStyle(Theme.tTertiary)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .iconTip(L("恢复提示"))
+                    } else {
+                        // 只提示，不提供安装：同步要先合并、适配，直接安装会覆盖本地界面。
+                        HStack(alignment: .top, spacing: 8) {
+                            Circle().fill(Color.orange).frame(width: 7, height: 7).padding(.top, 4)
+                            VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("上游有新版本 %@", tag))
+                                        .font(.system(size: Theme.fontSize(10), weight: .semibold))
+                                        .foregroundStyle(Theme.tPrimary)
+                                    Text(L("同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。"))
+                                        .font(.system(size: Theme.fontSize(9.5)))
+                                        .foregroundStyle(Theme.tSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                settingsActionButton(icon: "bell.slash", title: L("跳过此版本")) {
+                                    updater.skipUpstreamUpdate()
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.10)))
                     }
-                    .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.10)))
                 }
             }
             .padding(.vertical, 6)

@@ -1406,6 +1406,12 @@ enum Shot {
                 fputs("Tokei --reset-feed: \(error)\n", stderr)
             }
         }
+        // --update-tag <版本号> [--update-skipped]：渲染「上游有新版本」/「已跳过」，不联网。
+        if let idx = CommandLine.arguments.firstIndex(of: "--update-tag"),
+           CommandLine.arguments.count > idx + 1 {
+            Updater.shared.usePreview(tag: CommandLine.arguments[idx + 1],
+                                      skipped: CommandLine.arguments.contains("--update-skipped"))
+        }
         OffscreenRender.suppressTips = true
         defer { OffscreenRender.suppressTips = false }
         MainActor.assumeIsolated {
