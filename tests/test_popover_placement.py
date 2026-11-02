@@ -88,11 +88,14 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertNotIn("PanelWindow.flare", panel)
 
     def test_panel_is_real_frosted_glass_shaped_by_a_mask_image(self):
-        """玻璃皮肤：整块面板是窗口级毛玻璃，轮廓用 maskImage 裁（给它的图层加蒙版会让模糊失效）。"""
+        """玻璃皮肤：整块面板是窗口级玻璃。macOS 26 起用 NSGlassEffectView（系统按圆角裁形）；
+        更早的系统用毛玻璃，轮廓用 maskImage 裁（给它的图层加蒙版会让模糊失效）。"""
         window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
         self.assertIn("NSVisualEffectView()", window)
         self.assertIn(".behindWindow", window)
-        self.assertIn("glass.maskImage", window)
+        self.assertIn("NSGlassEffectView()", window)
+        self.assertIn("#available(macOS 26.0, *)", window)
+        self.assertIn("maskImage", window)
         self.assertIn("content.layer?.mask = maskLayer", window, "SwiftUI 内容用形状蒙版裁")
         self.assertIn("invalidateShadow()", window, "轮廓变了阴影要重算")
 

@@ -39,28 +39,49 @@ final class PanelWindow: NSPanel {
 /// 内容用显式的形状蒙版裁（不依赖 `maskedCorners`，离屏渲染也能原样画出来，方便检查）。
 final class PanelContainerView: NSView {
     static let cornerRadius: CGFloat = Theme.panelCornerRadius
-    private let glass = NSVisualEffectView()
+    /// 悬停卡片的圆角（液态玻璃版）；主面板用 `cornerRadius`。
+    static let liquidCornerRadius: CGFloat = 20
+    private let radius: CGFloat
+    /// `liquid` 为真且系统是 macOS 26 及以上时，用系统的液态玻璃（折射、高光、边缘都由系统画，和 Dimble 同一套做法），
+    /// 内容交给玻璃托管；否则是普通毛玻璃，内容叠在上面。主面板仍用普通毛玻璃（2026-11-02 试过液态版，用户要求恢复）。
+    private let glass: NSView
     private let content: NSView
     private let maskLayer = CAShapeLayer()
     private var maskedSize: CGSize = .zero
 
-    init(content: NSView) {
+    init(content: NSView, liquid: Bool = false) {
         self.content = content
+        var useLiquid = false
+        if #available(macOS 26.0, *), liquid { useLiquid = true }
+        radius = useLiquid ? Self.liquidCornerRadius : Self.cornerRadius
+        if #available(macOS 26.0, *), useLiquid {
+            let g = NSGlassEffectView()
+            g.cornerRadius = Self.liquidCornerRadius
+            // 内容交给玻璃自己托管（和 Dimble 一样）：系统才会按背后的亮暗调整玻璃和文字的衬度。
+            g.contentView = content
+            glass = g
+        } else {
+            let g = NSVisualEffectView()
+            g.material = .popover
+            g.blendingMode = .behindWindow
+            g.state = .active
+            glass = g
+        }
         super.init(frame: NSRect(origin: .zero, size: content.frame.size))
         wantsLayer = true
 
-        glass.material = .popover
-        glass.blendingMode = .behindWindow
-        glass.state = .active
         glass.frame = bounds
         glass.autoresizingMask = [.width, .height]
         addSubview(glass)
 
         content.wantsLayer = true
         content.layer?.mask = maskLayer
-        content.frame = bounds
-        content.autoresizingMask = [.width, .height]
-        addSubview(content)
+        // 液态玻璃的内容已在它的 contentView 里，由玻璃布局；毛玻璃则把内容叠在上面。
+        if glass is NSVisualEffectView {
+            content.frame = bounds
+            content.autoresizingMask = [.width, .height]
+            addSubview(content)
+        }
         updateMask()
     }
 
@@ -79,11 +100,12 @@ final class PanelContainerView: NSView {
 
     private func updateMask() {
         maskLayer.frame = bounds
-        let path = Self.maskPath(in: bounds, radius: Self.cornerRadius)
+        let path = Self.maskPath(in: bounds, radius: radius)
         maskLayer.path = path
         guard bounds.size != maskedSize, bounds.width > 0, bounds.height > 0 else { return }
         maskedSize = bounds.size
-        glass.maskImage = NSImage(size: bounds.size, flipped: false) { _ in
+        // 液态玻璃自己按圆角裁形，不需要蒙版图；只有普通毛玻璃才要。
+        (glass as? NSVisualEffectView)?.maskImage = NSImage(size: bounds.size, flipped: false) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.addPath(path)
             context.setFillColor(NSColor.black.cgColor)

@@ -270,6 +270,8 @@ enum Theme {
     // MARK: 文字层级（浅 / 深各一套，随系统切换）
     private static let labelGray = Color(red: 60 / 255, green: 60 / 255, blue: 67 / 255)
     private static let labelGrayDark = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255)
+    /// 放在 tPrimary / tSecondary 这类随明暗翻转的实心底上的文字色：浅色模式白，深色模式近黑。
+    static let badgeInk = Color(light: .white, dark: .black.opacity(0.82))
     static let tPrimary   = Color(light: .black.opacity(0.86), dark: .white.opacity(0.90))
     static let tSecondary = Color(light: labelGray.opacity(0.70), dark: labelGrayDark.opacity(0.64))
     static let tTertiary  = Color(light: labelGray.opacity(0.54), dark: labelGrayDark.opacity(0.46))
@@ -693,10 +695,12 @@ struct AccountBadge: View {
     var size: CGFloat = 14
     /// 放在已选中的实心胶囊上时反白：白底、彩色数字。
     var inverted = false
+    /// 数字颜色；底色是浅色（深色模式下的白灰）时要换成深色，否则看不清。
+    var ink: Color = .white
     var body: some View {
         Text("\(number)")
             .font(.system(size: Theme.fontSize(size * 0.62), weight: .bold).monospacedDigit())
-            .foregroundStyle(inverted ? tint : Color.white)
+            .foregroundStyle(inverted ? tint : ink)
             .frame(width: size, height: size)
             .background(Circle().fill(inverted ? Color.white.opacity(0.92) : tint))
             .accessibilityLabel(L("账号 %@", "\(number)"))

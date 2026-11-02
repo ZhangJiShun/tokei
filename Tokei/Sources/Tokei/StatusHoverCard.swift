@@ -46,7 +46,7 @@ struct MiniPanelSampleCell: View {
     }
 }
 
-/// 迷你面板。宽 232，四角 14 的玻璃（和完整面板同一个 `PanelContainerView`）。
+/// 迷你面板。宽 232，四角 20 的液态玻璃（`PanelContainerView(liquid: true)`；完整面板仍是普通毛玻璃、14pt）。
 struct MiniPanelView: View {
     @ObservedObject var model: StatusHoverModel
     static let width: CGFloat = 232
@@ -103,7 +103,7 @@ struct MiniPanelView: View {
                     .foregroundStyle(Theme.tPrimary)
                     .lineLimit(1)
                 if let number = group.account {
-                    AccountBadge(number: number, tint: Theme.tPrimary)
+                    AccountBadge(number: number, tint: Theme.tPrimary, ink: Theme.badgeInk)
                 }
                 Spacer(minLength: 6)
                 statusView(group.status)
@@ -135,7 +135,7 @@ struct MiniPanelView: View {
                 Rectangle().fill(Theme.separator).frame(height: 1).padding(.top, 10)
                 ForEach(Array(group.otherAccounts.enumerated()), id: \.offset) { _, other in
                     HStack(spacing: 6) {
-                        AccountBadge(number: other.number, tint: Theme.tSecondary)
+                        AccountBadge(number: other.number, tint: Theme.tSecondary, ink: Theme.badgeInk)
                         Text(other.text)
                             .font(.num(Theme.fontSize(10.5)))
                             .foregroundStyle(Theme.tSecondary)
@@ -319,7 +319,9 @@ struct MiniPanelView: View {
                 Text("\(Int(remaining.rounded()))%")
                     .font(.num(Theme.fontSize(10.5), .semibold))
                     .foregroundStyle(row.stale ? color : (remaining <= 30 ? color : base))
-                    .frame(width: 30, alignment: .trailing)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 34, alignment: .trailing)
             } else {
                 Spacer(minLength: 4)
                 Text(row.text ?? "—")
@@ -387,7 +389,7 @@ final class StatusHoverCardController: NSObject {
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
         // 和完整面板同一个玻璃容器：窗口级毛玻璃 + 四角同一圆角。
-        window.contentView = PanelContainerView(content: host)
+        window.contentView = PanelContainerView(content: host, liquid: true)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
