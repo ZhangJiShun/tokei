@@ -64,6 +64,9 @@ struct MiniPanelView: View {
                 if let verdict = panel.verdict {
                     verdictView(verdict).padding(.top, 11)
                 }
+                if !panel.also.isEmpty {
+                    alsoSection(panel.also)
+                }
                 if !panel.footnotes.isEmpty {
                     footer(panel.footnotes)
                 }
@@ -268,6 +271,63 @@ struct MiniPanelView: View {
             .overlay(alignment: .topLeading) {
                 Circle().fill(dot).frame(width: 5, height: 5).padding(.top, 4.5)
             }
+    }
+
+    /// 「同时在用」：每个配角工具一行（图标 · 名字 · 细条 · 百分比）。条比主角的更细、没有配速刻度和倒计时，
+    /// 颜色规则和主角一致（工具色、告急橙红、过期变淡）；没有额度的工具写一小段文字代替条。
+    private func alsoSection(_ rows: [MiniPanelContent.Also]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("同时在用"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                alsoRow(row)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 8)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 1).padding(.horizontal, -13) }
+        .padding(.top, 10)
+    }
+
+    private func alsoRow(_ row: MiniPanelContent.Also) -> some View {
+        let tool = ActivityTool(rawValue: row.toolID)
+        let base = tool.map(Self.baseColor) ?? Theme.tPrimary
+        return HStack(spacing: 6) {
+            if let tool {
+                Image(nsImage: ToolIcons.appIcon(tool)).resizable().interpolation(.high)
+                    .frame(width: 12, height: 12)
+            }
+            Text(row.name)
+                .font(.system(size: Theme.fontSize(10.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 56, alignment: .leading)
+            if let remaining = row.remaining {
+                let fraction = min(1, max(0, remaining / 100))
+                let color = Theme.quotaBarColor(remaining: remaining, base: base, tier: 0, stale: row.stale)
+                Capsule().fill(Theme.trackFill)
+                    .frame(height: 3)
+                    .overlay {
+                        GeometryReader { proxy in
+                            Capsule().fill(color)
+                                .frame(width: proxy.size.width * fraction, height: proxy.size.height)
+                                .animation(Motion.ring, value: fraction)
+                        }
+                    }
+                Text("\(Int(remaining.rounded()))%")
+                    .font(.num(Theme.fontSize(10.5), .semibold))
+                    .foregroundStyle(row.stale ? color : (remaining <= 30 ? color : base))
+                    .frame(width: 30, alignment: .trailing)
+            } else {
+                Spacer(minLength: 4)
+                Text(row.text ?? "—")
+                    .font(.num(Theme.fontSize(10.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .lineLimit(1)
+            }
+        }
     }
 
     private func footer(_ notes: [MiniPanelContent.Footnote]) -> some View {

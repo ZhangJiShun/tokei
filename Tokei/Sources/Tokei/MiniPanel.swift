@@ -81,8 +81,21 @@ struct MiniPanelContent: Equatable {
         var toolID: String?
     }
 
+    /// 「同时在用」里的一个配角工具：一行（图标 · 名字 · 细条 · 百分比）。
+    struct Also: Equatable {
+        var toolID: String
+        var name: String
+        /// 菜单栏上会显示的那个窗口的剩余 %；nil = 没有额度可画（没有额度的工具，或窗口已重置）。
+        var remaining: Double?
+        /// 读数过期：条和数字变淡。
+        var stale = false
+        /// 没有额度的工具写一小段文字代替条（「今日 1.2万 积分」）。
+        var text: String?
+    }
+
     var groups: [Group]
     var verdict: Verdict?
+    var also: [Also] = []
     var footnotes: [Footnote] = []
 
     var isEmpty: Bool { groups.isEmpty }
@@ -91,7 +104,7 @@ struct MiniPanelContent: Equatable {
     /// 免得面板在鼠标下面换了个工具或长高一截。
     var identity: String {
         groups.map { g in "\(g.toolID)#\(g.account ?? 0):\(g.rows.map(\.id).joined(separator: ","))|\(g.big != nil)" }
-            .joined(separator: ";")
+            .joined(separator: ";") + "|" + also.map(\.toolID).joined(separator: ",")
     }
 }
 

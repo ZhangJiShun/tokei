@@ -87,9 +87,20 @@ enum ToolIcons {
                 if let raw = NSImage(contentsOf: url.appendingPathComponent(file)) { return masked(raw) }
                 continue
             }
-            return NSWorkspace.shared.icon(forFile: url.path)
+            return largestRendition(of: NSWorkspace.shared.icon(forFile: url.path))
         }
         return nil
+    }
+
+    /// 始终从最大的那张图缩放：有的 App（如 Grok）自带的 icns 里 16、32、48 这几个小尺寸本身就是坏的，
+    /// 画到 12pt 时系统会取到它们，显示成彩色噪点。
+    private static func largestRendition(of icon: NSImage) -> NSImage {
+        guard let big = icon.representations.max(by: { $0.pixelsWide < $1.pixelsWide }), big.pixelsWide >= 256
+        else { return icon }
+        return NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+            big.draw(in: rect)
+            return true
+        }
     }
 
     /// macOS App 图标的形状：画布 1024 里留边 100、圆角约为边长的 22.5%。
@@ -142,6 +153,7 @@ enum MenuBarDynamic {
         let tool = current.tool
         let others = events.dropFirst().map(\.tool)
         let otherNotes = othersFootnotes(others, usage: usage, settings: settings)
+        let otherAlso = othersAlso(others, usage: usage, settings: settings, now: now)
 
         // 没有额度上限的工具（WorkBuddy）：只画图标，数字写今日积分。
         if tool.metric == .credits {
@@ -157,7 +169,7 @@ enum MenuBarDynamic {
                     title: tool.displayName,
                     lines: text.map { [L("今日 %@ 积分", $0)] } ?? [],
                     footnotes: otherNotes.map(\.text),
-                    panel: MiniPanelContent(groups: [group], footnotes: otherNotes)))
+                    panel: MiniPanelContent(groups: [group], also: otherAlso)))
         }
 
         // 豆包工作：额度要主动连接账号才有。读到新鲜额度就画剩余 %，否则只画图标、数字写今日新建会话数。
@@ -175,7 +187,7 @@ enum MenuBarDynamic {
                     groups: [panelGroup(tool: tool, status: .inUse, windows: windows,
                                         shownID: "doubao\(window.window_type)", updated: nil, now: now)],
                     verdict: MiniPanelBuilder.verdict(windows.map { ($0.title, $0) }, now: now),
-                    footnotes: otherNotes)
+                    also: otherAlso)
                 return Result(
                     presentation: presentation(tool: tool, remaining: window.remaining, stale: false,
                                                hasUsage: true, extraTools: others.count, keepAwake: keepAwake),
@@ -196,7 +208,7 @@ enum MenuBarDynamic {
                     title: tool.displayName,
                     lines: text.map { [L("今日新建会话 %@", $0)] } ?? [],
                     footnotes: otherNotes.map(\.text),
-                    panel: MiniPanelContent(groups: [group], footnotes: otherNotes)))
+                    panel: MiniPanelContent(groups: [group], also: otherAlso)))
         }
 
         var windows: [QuotaDialWindow] = []
@@ -219,7 +231,7 @@ enum MenuBarDynamic {
         var hover = hover(tool: tool, others: others, windows: windows, now: now)
         if let usage {
             hover.panel = quotaPanel(tool: tool, usage: usage, windows: windows, updated: updated,
-                                     shownID: window?.id, status: .inUse, footnotes: otherNotes, now: now)
+                                     shownID: window?.id, status: .inUse, also: otherAlso, now: now)
         }
         return Result(presentation: presentation, hover: hover)
     }
@@ -255,7 +267,7 @@ enum MenuBarDynamic {
     /// 有额度窗口的工具的迷你面板。Claude 多账号时讲「当前登录」的账号（带角标），其余账号压成一行摘要。
     static func quotaPanel(tool: ActivityTool, usage: Usage, windows: [QuotaDialWindow], updated: Int?,
                            shownID: String?, status: MiniPanelContent.Status,
-                           footnotes: [MiniPanelContent.Footnote], now: Date) -> MiniPanelContent {
+                           also: [MiniPanelContent.Also] = [], now: Date) -> MiniPanelContent {
         var group = accountGroup(tool: tool, usage: usage, shownID: shownID, status: status, now: now)
             ?? panelGroup(tool: tool, status: status, windows: windows.map(panelWindow),
                           shownID: shownID, updated: updated, now: now)
@@ -264,7 +276,7 @@ enum MenuBarDynamic {
             windows.first(where: { $0.id == row.id }).map { (row.title, panelWindow($0)) }
         }
         return MiniPanelContent(groups: [group], verdict: MiniPanelBuilder.verdict(labeled, now: now),
-                                footnotes: footnotes)
+                                also: also)
     }
 
     static func accountGroup(tool: ActivityTool, usage: Usage, shownID: String?,
@@ -283,7 +295,40 @@ enum MenuBarDynamic {
         return group
     }
 
-    /// 页脚「同时在用：Codex（剩余 41%）」：剩余取那个工具在菜单栏上会显示的窗口，读数过期就不写。
+    /// 「同时在用」的配角行：每个工具一行。有额度的取它在菜单栏会显示的那个窗口（读数过期变淡，窗口已重置不画条）；
+    /// 没有额度的（WorkBuddy 的积分、没连额度的豆包）写一小段文字。
+    static func othersAlso(_ others: [ActivityTool], usage: Usage?, settings: DynamicMenuBarSettings,
+                           now: Date) -> [MiniPanelContent.Also] {
+        others.map { other in
+            var row = MiniPanelContent.Also(toolID: other.id, name: other.shortName)
+            guard let usage else { return row }
+            switch other.metric {
+            case .quota:
+                if let windows = QuotaDialBuilder.windows(forToolID: other.usageID, usage: usage)?.windows,
+                   let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) }) {
+                    let w = windows[index]
+                    if !SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now) {
+                        row.remaining = w.remaining
+                        row.stale = w.stale
+                    }
+                }
+            case .credits:
+                row.text = L("今日 %@ 积分", Fmt.human(Int(todayCredits(of: other, in: usage).rounded())))
+            case .optionalQuota:
+                let live = usage.doubaoWork.quota.flatMap { $0.isFresh() ? $0 : nil }?
+                    .windows.filter { !$0.hasReset(now: now) }.sorted { $0.window_type < $1.window_type } ?? []
+                if let first = live.first {
+                    let picked = settings.window.pick(from: live.map { ($0.window_type == 1 ? "5h" : "week", $0.remaining, false) })
+                    row.remaining = (picked.map { live[$0] } ?? first).remaining
+                } else {
+                    row.text = L("今日新建会话 %@", Fmt.human(usage.doubaoWork.ranges.get(.today).sessions))
+                }
+            }
+            return row
+        }
+    }
+
+    /// 文字版「同时在用：Codex（剩余 41%）」（系统提示后备、读屏）：剩余取那个工具在菜单栏上会显示的窗口，读数过期就不写。
     static func othersFootnotes(_ others: [ActivityTool], usage: Usage?,
                                 settings: DynamicMenuBarSettings) -> [MiniPanelContent.Footnote] {
         others.map { other in

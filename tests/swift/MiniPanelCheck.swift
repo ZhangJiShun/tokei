@@ -76,6 +76,11 @@ struct MiniPanelCheck {
         let c = MiniPanelContent(groups: [.init(toolID: "claude", name: "Claude", status: .inUse, rows: [fresh])])
         try expect(a.identity != c.identity, "换工具应换块")
 
+        // 同时在用的工具变了，也算换了一块（面板高度会变）
+        var withAlso = a
+        withAlso.also = [.init(toolID: "grok", name: "Grok", remaining: 86)]
+        try expect(a.identity != withAlso.identity, "同时在用的工具变了应换块")
+
         print("mini panel checks passed")
     }
 }

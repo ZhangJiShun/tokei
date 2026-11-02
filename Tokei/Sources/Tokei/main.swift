@@ -1168,7 +1168,9 @@ enum Shot {
                     row("5h", "5 小时", 59, shown: true), row("week", "本周", 54, reset: "3d 4h", pace: 0.5), // l10n-ignore
                     row("fable", "周 · Fable", 12, reset: "3d 4h", pace: 0.5, tone: .crit)])], // l10n-ignore
                 verdict: .init(text: "周 · Fable · 预计 1h20m 后用尽", tone: .crit), // l10n-ignore
-                footnotes: [.init(text: "同时在用：Codex（剩余 41%）", toolID: "codex"), .init(text: "保持唤醒已开启")]), // l10n-ignore
+                also: [.init(toolID: "codex", name: "Codex", remaining: 71), .init(toolID: "grok", name: "Grok", remaining: 86),
+                       .init(toolID: "workbuddy", name: "WorkBuddy", text: "今日 1.2万 积分")], // l10n-ignore
+                footnotes: [.init(text: "保持唤醒已开启")]), // l10n-ignore
             MiniPanelContent(
                 groups: [
                     .init(toolID: "codex", name: "Codex", status: .idle, rows: [
