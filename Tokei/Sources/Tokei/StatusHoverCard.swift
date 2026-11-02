@@ -296,6 +296,8 @@ struct MiniPanelView: View {
 final class StatusHoverCardController: NSObject {
     /// 鼠标停多久才弹：0.3 秒，路过不弹。
     static let showDelay: TimeInterval = 0.3
+    /// 鼠标离开按钮和卡片之后，多久才收起：给「从按钮斜着移进卡片」留一点余地，免得闪一下。
+    static let hideGrace: TimeInterval = 0.2
 
     /// 面板已经打开时不弹（面板本身就是详情）。
     var isSuppressed: () -> Bool = { false }
@@ -308,7 +310,9 @@ final class StatusHoverCardController: NSObject {
     private weak var button: NSStatusBarButton?
     private var isHovering = false
     private var showTimer: Timer?
+    private var hideTimer: Timer?
     private var moveMonitor: Any?
+    private var localMoveMonitor: Any?
 
     var isShown: Bool { window.isVisible }
 
@@ -343,24 +347,34 @@ final class StatusHoverCardController: NSObject {
         moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
             self?.pointerMoved()
         }
+        // 全局监视收不到发给 Tokei 自己窗口的事件（鼠标正好停在 Tokei 别的窗口上方时），补一个本地的。
+        if let localMoveMonitor { NSEvent.removeMonitor(localMoveMonitor) }
+        localMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            self?.pointerMoved()
+            return event
+        }
     }
 
     deinit {
         if let moveMonitor { NSEvent.removeMonitor(moveMonitor) }
+        if let localMoveMonitor { NSEvent.removeMonitor(localMoveMonitor) }
     }
 
-    /// 鼠标动了：在菜单栏项的矩形里就是「悬停」，出来了就是「离开」。
-    /// 先用 y 坐标一刀排除——绝大多数鼠标移动发生在屏幕中间，到这里就返回了。
+    /// 鼠标动了。「在里面」= 在菜单栏项的矩形里，或在已经弹出的卡片上：
+    /// 从按钮移进卡片不算离开，卡片会一直留着；两处都不在了才开始收起。
+    /// 没弹出时先用 y 坐标一刀排除——绝大多数鼠标移动发生在屏幕中间，到这里就返回了。
     private func pointerMoved() {
-        guard let window = button?.window else { return }
+        guard let buttonWindow = button?.window else { return }
         let point = NSEvent.mouseLocation
-        let frame = window.frame
-        if point.y < frame.minY - 2 || point.y > frame.maxY + 2 {
-            if isHovering { pointerExited() }
-            return
+        let inCard = window.isVisible && window.frame.insetBy(dx: -2, dy: -2).contains(point)
+        let frame = buttonWindow.frame
+        let inButton = point.y >= frame.minY - 2 && point.y <= frame.maxY + 2
+            && frame.insetBy(dx: -1, dy: 0).contains(point)
+        if inButton || inCard {
+            if !isHovering { pointerEntered() } else { cancelHide() }
+        } else if isHovering {
+            pointerExited()
         }
-        let inside = frame.insetBy(dx: -1, dy: 0).contains(point)
-        if inside && !isHovering { pointerEntered() } else if !inside && isHovering { pointerExited() }
     }
 
     /// 内容变了。已经弹着时只接受「同一块」的更新（同一个工具、同样的行，数字可以变），
@@ -380,9 +394,15 @@ final class StatusHoverCardController: NSObject {
         }
     }
 
+    private func cancelHide() {
+        hideTimer?.invalidate()
+        hideTimer = nil
+    }
+
     func hide() {
         showTimer?.invalidate()
         showTimer = nil
+        cancelHide()
         window.orderOut(nil)
         if let pending {
             self.pending = nil
@@ -397,6 +417,9 @@ final class StatusHoverCardController: NSObject {
             button?.toolTip = nil
         }
         isHovering = true
+        cancelHide()
+        // 卡片已经弹着（鼠标是从卡片回到按钮）：保持原样，不重新计时、不重播淡入。
+        if window.isVisible { return }
         showTimer?.invalidate()
         let timer = Timer(timeInterval: Self.showDelay, repeats: false) { [weak self] _ in self?.show() }
         RunLoop.main.add(timer, forMode: .common)
@@ -405,7 +428,16 @@ final class StatusHoverCardController: NSObject {
 
     func pointerExited() {
         isHovering = false
-        hide()
+        showTimer?.invalidate()
+        showTimer = nil
+        guard window.isVisible else { return }
+        cancelHide()
+        let timer = Timer(timeInterval: Self.hideGrace, repeats: false) { [weak self] _ in
+            guard let self, !self.isHovering else { return }
+            self.hide()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hideTimer = timer
     }
 
     private func show() {
