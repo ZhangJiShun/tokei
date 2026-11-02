@@ -436,6 +436,8 @@ private struct TabBarItem: View {
     var pill: Namespace.ID
     var action: () -> Void
     @State private var hover = false
+    /// 同心圆角：高亮块离面板左右、底边都是 6pt，所以半径 = 面板圆角 − 6，贴着面板角时弧线平行。
+    private static let pillRadius = Theme.panelCornerRadius - 6
 
     var body: some View {
         Button(action: action) {
@@ -458,11 +460,11 @@ private struct TabBarItem: View {
             }
             .background {
                 if on {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous)
                         .fill(Theme.accent.opacity(0.14))
                         .matchedGeometryEffect(id: "pill", in: pill)
                 } else {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous)
                         .fill(hover ? Theme.controlFill.opacity(0.7) : Color.clear)
                 }
             }
