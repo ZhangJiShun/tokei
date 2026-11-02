@@ -356,25 +356,19 @@ enum MenuBarDynamic {
         else if let valueText { text = valueText }
         else if let remaining { text = "\(Int(remaining.rounded()))%" }
         else { text = "—" }
-        let alarm = valueText == nil ? alarmColor(remaining: remaining, stale: stale) : nil
+        // 菜单栏一律单色：额度告急也不变色（颜色只留给悬停面板里的条）。
         let title = NSAttributedString(
             string: text,
             attributes: [.font: valueFont].merging(
-                alarm.map { [.foregroundColor: $0] } ?? MenuBarInk.attributes(alpha: stale ? 0.4 : (remaining == nil && valueText == nil ? 0.55 : 1)),
+                MenuBarInk.attributes(alpha: stale ? 0.4 : (remaining == nil && valueText == nil ? 0.55 : 1)),
                 uniquingKeysWith: { $1 }))
+        let bar: MenuBarPresentation.Bar? = valueText == nil
+            ? .init(fraction: remaining.map { $0 / 100 }, alpha: stale ? 0.35 : 1) : nil
         return MenuBarPresentation(
-            segments: [.init(image: image, title: title)],
+            segments: [.init(image: image, title: title, bar: bar)],
             signature: "dyn|\(tool.rawValue)|\(text)|\(stale)|\(extraTools)|\(keepAwake)",
             layout: "dyn",
-            monochrome: alarm == nil && !keepAwake)
-    }
-
-    /// 告急色：只看新鲜读数，≤15% 红、≤30% 橙；其余返回 nil（用菜单栏墨色）。
-    static func alarmColor(remaining: Double?, stale: Bool) -> NSColor? {
-        guard let remaining, !stale else { return nil }
-        if remaining <= 15 { return .systemRed }
-        if remaining <= 30 { return .systemOrange }
-        return nil
+            monochrome: !keepAwake)
     }
 
     /// 悬停卡的文字版（系统提示的后备、读屏）：工具名；每个窗口「剩余 · 重置倒计时」。
@@ -401,61 +395,26 @@ enum MenuBarDynamic {
 
     // MARK: 绘制
 
-    /// 16×16 的单色细环 + 中央单色图形，和 Wi-Fi、电池同一种墨色（`MenuBarInk`）。
-    /// 环的长度 = 剩余额度；颜色只留给告急（≤30% 橙、≤15% 红）。
+    /// 16×16 的单色图形，和 Wi-Fi、电池同一种墨色（`MenuBarInk`）。额度不画在图形上，
+    /// 画在图形和数字下方的细条里（见 `MenuBarComposite`、`MenuBarPresentation.Bar`）。
+    /// 以前是「细环 + 8.5pt 的中央小图形」：Codex 的云 + >_、豆包的丝带缩到那么小只剩一团块，认不出是谁。
     ///
-    /// `muted`：空闲时环和图形变淡，一眼能和「正在用」分开；告急时照样变橙 / 红，不能因为空闲就把警告藏起来。
-    /// `bare`：没有额度的工具（WorkBuddy、没连额度的豆包），只画一个大一点的图形，不画环。
+    /// `muted`：空闲时图形变淡，一眼能和「正在使用」分开。
+    /// `bare`：保留的参数（没有额度的工具现在和别的工具一样只画图形，区别在于下面不画细条）。
     static func ringImage(tool: ActivityTool, remaining: Double?, stale: Bool,
                           extraTools: Int, keepAwake: Bool,
                           muted: Bool = false, bare: Bool = false) -> NSImage {
         let side: CGFloat = 16
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            let ink = MenuBarInk.color
-            if bare {
-                ToolIcons.drawMark(tool, in: rect.insetBy(dx: 1.5, dy: 1.5), alpha: muted ? 0.75 : 1)
-            } else {
-                let center = NSPoint(x: side / 2, y: side / 2)
-                let lineWidth: CGFloat = 1.6
-                let radius = (side - lineWidth) / 2
-
-                // 轨道
-                let track = NSBezierPath()
-                track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
-                track.lineWidth = lineWidth
-                ink.withAlphaComponent(0.22).setStroke()
-                track.stroke()
-
-                // 剩余额度：从 12 点钟方向顺时针。
-                // 没有读数（已重置、还没读到）时不画弧：整圈淡环像「回满」，正是不允许的谎报。
-                let fraction = min(1, max(0, (remaining ?? 0) / 100))
-                if remaining != nil, fraction > 0.004 {
-                    let arc = NSBezierPath()
-                    arc.appendArc(withCenter: center, radius: radius, startAngle: 90,
-                                  endAngle: 90 - 360 * fraction, clockwise: true)
-                    arc.lineWidth = lineWidth
-                    arc.lineCapStyle = .round
-                    let alarm = alarmColor(remaining: remaining, stale: stale)
-                    (alarm ?? ink.withAlphaComponent(stale ? 0.35 : (muted ? 0.55 : 1))).setStroke()
-                    arc.stroke()
-                }
-
-                // 中央图形
-                let mark: CGFloat = 8.5
-                ToolIcons.drawMark(tool, in: NSRect(x: center.x - mark / 2, y: center.y - mark / 2,
-                                                    width: mark, height: mark),
-                                   alpha: stale ? 0.45 : (muted ? 0.75 : 1))
-            }
-
+            ToolIcons.drawMark(tool, in: rect, alpha: stale ? 0.45 : (muted ? 0.75 : 1))
             // 同时还有别的工具在用：右上角一个小点（细节在悬停面板里）。
-            if extraTools > 0 { badge(at: NSPoint(x: side - 2.2, y: side - 2.2), color: ink) }
+            if extraTools > 0 { badge(at: NSPoint(x: side - 2.2, y: side - 2.2), color: MenuBarInk.color) }
             // 保持唤醒开着：右下角一个小绿点。
             if keepAwake { badge(at: NSPoint(x: side - 2.2, y: 2.2), color: .systemGreen) }
             return true
         }
     }
 
-    /// 角上的小点：先挖一圈透明，让点和环之间留缝（贴在环上会糊成一团）。
     private static func badge(at center: NSPoint, color: NSColor) {
         let context = NSGraphicsContext.current
         let previous = context?.compositingOperation ?? .sourceOver
@@ -533,6 +492,24 @@ enum MenuBarComposite {
     /// 两组之间的空隙。
     static let spacing: CGFloat = 10
     static let minHeight: CGFloat = 22
+    /// 底部细条：高 2pt，离底边 1pt；有条时图标和文字上移 1.5pt。
+    static let barHeight: CGFloat = 2
+    static let barInset: CGFloat = 1
+    static let barLift: CGFloat = 1.5
+
+    /// 额度细条：轨道淡、填充实，都取菜单栏墨色（模板模式下是纯黑，交给系统上色）。
+    /// 窗口已重置（`fraction` 为 nil）只画轨道，免得像「回满」。
+    private static func drawBar(_ bar: MenuBarPresentation.Bar, in rect: NSRect) {
+        let ink = MenuBarInk.color
+        let radius = rect.height / 2
+        ink.withAlphaComponent(0.25).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        guard let fraction = bar.fraction, fraction > 0.004 else { return }
+        var fill = rect
+        fill.size.width = max(rect.height, rect.width * min(1, fraction))
+        ink.withAlphaComponent(bar.alpha).setFill()
+        NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
+    }
 
     static func image(_ segments: [MenuBarPresentation.Segment], template: Bool) -> NSImage? {
         let parts = segments.filter { $0.image != nil || $0.title.length > 0 }
@@ -549,14 +526,17 @@ enum MenuBarComposite {
         let width = ceil(widths.reduce(0, +) + spacing * CGFloat(parts.count - 1))
         let height = max(minHeight, icons.compactMap { $0?.size.height }.max() ?? 0,
                          titles.map { ceil($0.size().height) }.max() ?? 0)
+        // 有细条时，图标和文字整体上移一点，给底部的条让出位置。
+        let lift: CGFloat = parts.contains { $0.bar != nil } ? barLift : 0
         let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
             MenuBarInk.templating = template
             defer { MenuBarInk.templating = false }
             var x: CGFloat = 0
             for (index, (icon, title)) in zip(icons, titles).enumerated() {
+                let segmentStart = x
                 if let icon {
                     let size = icon.size
-                    let iconRect = NSRect(x: x, y: ((rect.height - size.height) / 2).rounded(),
+                    let iconRect = NSRect(x: x, y: ((rect.height - size.height) / 2).rounded() + lift,
                                           width: size.width, height: size.height)
                     if icon.isTemplate {
                         // 模板图画进合成图里不会被系统单独染色，按墨色自己染一次。
@@ -576,9 +556,12 @@ enum MenuBarComposite {
                     // 按几何算：让数字（≈大写字母高）的中线正对这一格的中心，和环的中心一致。
                     // 整张图一起交给按钮，不经过系统的文字排版，离屏样本和真实菜单栏一模一样。
                     let font = largestFont(in: title)
-                    let baseline = ((rect.height - font.capHeight) / 2 * 2).rounded() / 2
+                    let baseline = ((rect.height - font.capHeight) / 2 * 2).rounded() / 2 + lift
                     inked(title).draw(at: NSPoint(x: x, y: baseline + font.descender))
                     x += ceil(title.size().width)
+                }
+                if let bar = parts[index].bar {
+                    drawBar(bar, in: NSRect(x: segmentStart, y: barInset, width: widths[index], height: barHeight))
                 }
                 if index < parts.count - 1 { x += spacing }
             }

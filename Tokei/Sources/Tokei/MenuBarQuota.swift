@@ -267,8 +267,8 @@ struct MenuBarIdlePlan: Equatable {
         case mark(text: String?)
     }
 
-    /// 标上的小圆点（只在 `.mark` 时用；环自己用颜色表达告急）。
-    enum Dot: Equatable { case none, awake, warning, critical }
+    /// 标上的小圆点（只在 `.mark` 时用）。菜单栏一律单色，额度告急不再变色（颜色只留给悬停面板）。
+    enum Dot: Equatable { case none, awake }
 
     var content: Content
     /// 保持唤醒已开启：环上画一个绿点。
@@ -280,10 +280,7 @@ struct MenuBarIdlePlan: Equatable {
         guard hasUsage else {
             return MenuBarIdlePlan(content: .mark(text: "…"), awake: keepAwake, dot: keepAwake ? .awake : .none)
         }
-        // 告急只看新鲜读数：过期的旧数字不该拉响警告。
-        let worst = metrics.filter { !$0.stale }.compactMap(\.remaining).min()
-        let warning: Dot = (worst ?? 100) <= 15 ? .critical : ((worst ?? 100) <= 30 ? .warning : .none)
-        let dot: Dot = warning != .none ? warning : (keepAwake ? .awake : .none)
+        let dot: Dot = keepAwake ? .awake : .none
 
         if density == .icon {
             return MenuBarIdlePlan(content: .mark(text: nil), awake: keepAwake, dot: dot)
@@ -312,6 +309,15 @@ struct MenuBarPresentation {
     struct Segment {
         var image: NSImage?
         var title: NSAttributedString
+        /// 图标 + 文字下方的一条细条，长度 = 剩余额度。没有额度的工具、「仅图标」时为 nil。
+        var bar: Bar?
+    }
+
+    struct Bar: Equatable {
+        /// 0…1；nil = 窗口已重置、还没有新读数（只画轨道，不画填充，免得像「回满」）。
+        var fraction: Double?
+        /// 填充的透明度：过期读数变淡。
+        var alpha: CGFloat = 1
     }
 
     var segments: [Segment]

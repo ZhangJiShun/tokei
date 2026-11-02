@@ -245,15 +245,15 @@ struct MenuBarQuotaSourceCheck {
         guard case .rings(let tagged) = same.content else { throw TestFailure.assertion("same-tool must draw rings") }
         try expect(tagged.map(\.tag) == ["5h", "周"], "same tool needs window tags: \(tagged.map(\.tag))")
 
-        // 仅图标：只有标；告急时标上有橙 / 红点，保持唤醒是绿点，告急优先
+        // 仅图标：只有标；保持唤醒是绿点。菜单栏一律单色，额度告急不再变色
         let icon = MenuBarIdlePlan.make(metrics: normal, density: .icon, keepAwake: false, hasUsage: true)
         try expect(icon.content == .mark(text: nil) && icon.dot == .none, "icon density is the bare mark")
         let awake = MenuBarIdlePlan.make(metrics: normal, density: .icon, keepAwake: true, hasUsage: true)
         try expect(awake.dot == .awake, "keep-awake shows a green dot on the mark")
         let warn = MenuBarIdlePlan.make(metrics: [quota(.claude5h, 28)], density: .icon, keepAwake: true, hasUsage: true)
-        try expect(warn.dot == .warning, "a low quota beats the keep-awake dot")
+        try expect(warn.dot == .awake, "a low quota no longer changes the menu bar: still the keep-awake dot")
         let critical = MenuBarIdlePlan.make(metrics: [quota(.claude5h, 12)], density: .icon, keepAwake: false, hasUsage: true)
-        try expect(critical.dot == .critical, "≤15% is critical")
+        try expect(critical.dot == .none, "a low quota alone must not add a coloured dot")
 
         // 保持唤醒开着、画的是环：环上的点由 awake 标志表达，标不画点
         let ringAwake = MenuBarIdlePlan.make(metrics: normal, density: .full, keepAwake: true, hasUsage: true)

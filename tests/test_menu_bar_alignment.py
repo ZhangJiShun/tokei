@@ -21,7 +21,25 @@ class MenuBarAlignmentTests(unittest.TestCase):
         block = idle[start:start + 1800]
         self.assertNotIn(".baselineOffset", block)
         self.assertNotIn("NSTextAttachment", idle)
-        self.assertIn(".init(image: image, title: title)", block)
+        self.assertIn(".init(image: image, title: title, bar: bar)", block)
+
+    def test_menu_bar_is_single_colour_and_quota_is_a_bar_under_icon_and_number(self):
+        """菜单栏一律单色（额度告急也不变橙、红）；额度画成图标 + 数字下方的一条细条，不再是图标外的环
+        （Codex、豆包的图形缩进 8.5pt 的环里认不出是谁）。"""
+        dyn = (SRC / "MenuBarDynamic.swift").read_text()
+        idle = (SRC / "MenuBarIdle.swift").read_text()
+        quota = (SRC / "MenuBarQuota.swift").read_text()
+        self.assertNotIn("alarmColor", dyn + idle)
+        self.assertNotIn("systemOrange", idle)
+        self.assertNotIn("systemRed", idle)
+        self.assertNotIn("case warning", quota)
+        self.assertNotIn("critical", quota)
+        ring = dyn[dyn.index("static func ringImage("):dyn.index("private static func badge(")]
+        self.assertNotIn("appendArc", ring)
+        self.assertIn("ToolIcons.drawMark(tool, in: rect", ring)
+        composite = dyn[dyn.index("enum MenuBarComposite"):]
+        self.assertIn("drawBar(bar, in:", composite)
+        self.assertIn("MenuBarInk.color", composite[composite.index("private static func drawBar"):])
 
     def test_mark_follows_the_menu_bar_ink(self):
         """环中央的单色图形只取透明度，按 MenuBarInk 上色：亮色菜单栏上也看得见，模板模式下是纯黑。"""

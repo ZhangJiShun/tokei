@@ -23,7 +23,6 @@ enum MenuBarIdle {
                                        signature: "mark|" + String(describing: plan), layout: "mark",
                                        monochrome: dot == nil)
         case .rings(let rings):
-            var alarmed = false
             let segments = rings.enumerated().map { index, ring -> MenuBarPresentation.Segment in
                 let image = MenuBarDynamic.ringImage(
                     tool: ring.source.tool, remaining: ring.remaining, stale: ring.stale, extraTools: 0,
@@ -34,18 +33,16 @@ enum MenuBarIdle {
                         .merging(MenuBarInk.attributes(alpha: 0.5), uniquingKeysWith: { $1 })))
                 }
                 let text = ring.remaining == nil ? ring.value : ring.value + "%"
-                let alarm = MenuBarDynamic.alarmColor(remaining: ring.remaining, stale: ring.stale)
-                if alarm != nil { alarmed = true }
                 // 过期读数、已重置（没有读数）的数字变淡；空闲时数字比在用时淡一档。
-                let attributes = alarm.map { [NSAttributedString.Key.foregroundColor: $0] }
-                    ?? MenuBarInk.attributes(alpha: ring.remaining == nil || ring.stale ? 0.4 : 0.6)
                 title.append(NSAttributedString(string: text, attributes: [.font: valueFont]
-                    .merging(attributes, uniquingKeysWith: { $1 })))
-                return .init(image: image, title: title)
+                    .merging(MenuBarInk.attributes(alpha: ring.remaining == nil || ring.stale ? 0.4 : 0.6),
+                             uniquingKeysWith: { $1 })))
+                let bar = MenuBarPresentation.Bar(fraction: ring.remaining.map { $0 / 100 }, alpha: ring.stale ? 0.35 : 0.75)
+                return .init(image: image, title: title, bar: bar)
             }
             return MenuBarPresentation(segments: segments,
                                        signature: "idle|" + String(describing: plan), layout: "idle\(rings.count)",
-                                       monochrome: !alarmed && !plan.awake)
+                                       monochrome: !plan.awake)
         }
     }
 
@@ -89,8 +86,6 @@ enum MenuBarIdle {
         switch dot {
         case .none: return nil
         case .awake: return .systemGreen
-        case .warning: return .systemOrange
-        case .critical: return .systemRed
         }
     }
 }
@@ -125,6 +120,17 @@ struct MenuBarIdlePreview: View {
                         Text(ring.remaining == nil ? ring.value : ring.value + "%")
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Theme.tSecondary)
+                    }
+                    .padding(.bottom, 4)
+                    .overlay(alignment: .bottom) {
+                        // 额度细条：图标 + 数字下方，长度 = 剩余（和菜单栏上一样）。
+                        Capsule().fill(Theme.tSecondary.opacity(0.25)).frame(height: 2)
+                            .overlay(alignment: .leading) {
+                                GeometryReader { proxy in
+                                    Capsule().fill(Theme.tSecondary)
+                                        .frame(width: proxy.size.width * CGFloat((ring.remaining ?? 0) / 100), height: 2)
+                                }
+                            }
                     }
                 }
             }
