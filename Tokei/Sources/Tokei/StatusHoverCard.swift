@@ -73,19 +73,16 @@ private struct TitleWidthKey: PreferenceKey {
 }
 
 /// 标题行右边的状态胶囊。四种：正在使用（绿，点呼吸）、空闲（灰）、
-/// 多个工具同时在用（绿，叠放各自图标，整枚胶囊呼吸）、读数过期（琥珀）。
+/// 多个工具同时在用（和正在使用同一枚胶囊，只换成「N 个在用」；是哪几个看下面「同时在用」）、读数过期（琥珀）。
 private struct StatusPill: View {
     enum Kind {
         case inUse
         case idle
-        case multi(tools: [ActivityTool], count: Int)
+        case multi(count: Int)
         case stale(minutes: Int)
     }
 
     var kind: Kind
-    @State private var spread = false
-
-    private var isMulti: Bool { if case .multi = kind { return true } else { return false } }
 
     var body: some View {
         let font = Font.system(size: Theme.fontSize(10), weight: .medium)
@@ -104,16 +101,8 @@ private struct StatusPill: View {
             case .idle:
                 Circle().stroke(Theme.tTertiary, lineWidth: 1.3).frame(width: 6, height: 6)
                 Text(L("空闲")).font(font)
-            case .multi(let tools, let count):
-                HStack(spacing: -4) {
-                    ForEach(Array(tools.prefix(3).enumerated()), id: \.offset) { _, tool in
-                        Image(nsImage: ToolIcons.appIcon(tool))
-                            .resizable().interpolation(.high)
-                            .frame(width: 13, height: 13)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1))
-                    }
-                }
+            case .multi(let count):
+                LiveDot()
                 Text(L("%@ 个在用", "\(count)")).font(font)
             case .stale(let minutes):
                 Image(systemName: "clock").font(.system(size: Theme.fontSize(9), weight: .semibold))
@@ -122,22 +111,11 @@ private struct StatusPill: View {
         }
         .foregroundStyle(fg)
         .lineLimit(1)
-        .padding(.leading, isMulti ? 3 : 6)
+        .padding(.leading, 6)
         .padding(.trailing, 7)
         .padding(.vertical, 2)
         .background(Capsule().fill(bg))
-        .overlay {
-            if isMulti {
-                Capsule().stroke(Theme.okGreen.opacity(0.4), lineWidth: 1.5)
-                    .scaleEffect(x: spread ? 1.12 : 1, y: spread ? 1.6 : 1)
-                    .opacity(spread ? 0 : 1)
-            }
-        }
         .fixedSize()
-        .onAppear {
-            guard isMulti, !Motion.reduced else { return }
-            withAnimation(Motion.breathe) { spread = true }
-        }
     }
 }
 
@@ -204,7 +182,7 @@ struct MiniPanelView: View {
                     AccountBadge(number: number, tint: Theme.tPrimary, ink: Theme.badgeInk)
                 }
                 Spacer(minLength: 6)
-                statusView(group.status, tool: ActivityTool(rawValue: group.toolID), also: also)
+                statusView(group.status, also: also)
             }
             ForEach(Array(group.rows.enumerated()), id: \.offset) { tier, row in
                 rowView(row, tier: tier, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.tPrimary)
@@ -259,15 +237,10 @@ struct MiniPanelView: View {
 
     /// 右上角状态胶囊：正在使用 / 空闲 / 多个工具同时在用 / 读数过期。
     @ViewBuilder
-    private func statusView(_ status: MiniPanelContent.Status, tool: ActivityTool?, also: [MiniPanelContent.Also]) -> some View {
+    private func statusView(_ status: MiniPanelContent.Status, also: [MiniPanelContent.Also]) -> some View {
         switch status {
         case .inUse:
-            let others = also.compactMap { ActivityTool(rawValue: $0.toolID) }
-            if let tool, !others.isEmpty {
-                StatusPill(kind: .multi(tools: [tool] + others, count: 1 + also.count))
-            } else {
-                StatusPill(kind: .inUse)
-            }
+            StatusPill(kind: also.isEmpty ? .inUse : .multi(count: 1 + also.count))
         case .idle:
             StatusPill(kind: .idle)
         case .staleReading(let minutes):
