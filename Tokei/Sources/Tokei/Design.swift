@@ -300,6 +300,8 @@ enum Theme {
     static let warnOrange = Color.orange
     static let warnRed = Color.red
     static let okGreen = Color.green
+    /// 读数过期的琥珀色（状态胶囊）：比告急的橙更黄，不会和「额度快用完」混。
+    static let staleAmber = Color(light: Color(red: 0.80, green: 0.55, blue: 0.10), dark: Color(red: 0.93, green: 0.69, blue: 0.29))
 
     /// 额度剩余的着色：≤15% 红（沿用原有规则），15–30% 橙（新增预警），其余用工具色。
     static func quotaTint(remaining pct: Double, base: Color) -> Color {
@@ -703,6 +705,7 @@ struct AccountBadge: View {
             .foregroundStyle(inverted ? tint : ink)
             .frame(width: size, height: size)
             .background(Circle().fill(inverted ? Color.white.opacity(0.92) : tint))
+            .fixedSize()
             .accessibilityLabel(L("账号 %@", "\(number)"))
     }
 }

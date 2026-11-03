@@ -870,7 +870,8 @@
 "%@ · 剩得不多，预计可撑到重置" = "%@ · running low, should last until reset";
 "%@ · 预计 %@ 后用尽" = "%@ · expected to run out in %@";
 "%@ · 额度充足，预计可撑到重置" = "%@ · plenty left, should last until reset";
-"%@ 分钟前的读数" = "Reading from %@ min ago";
+"%@ 分钟前" = "%@ min ago";
+"%@ 个在用" = "%@ in use";
 "%@额度已用尽" = "%@ quota used up";
 "%@额度已用尽 · %@ 后重置" = "%@ quota used up · resets in %@";
 "今日新建会话" = "New sessions today";

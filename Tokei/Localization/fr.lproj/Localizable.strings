@@ -760,7 +760,8 @@
 "%@ · 剩得不多，预计可撑到重置" = "%@ · bientôt à court, devrait tenir jusqu'à la réinitialisation";
 "%@ · 预计 %@ 后用尽" = "%@ · épuisé dans environ %@";
 "%@ · 额度充足，预计可撑到重置" = "%@ · quota suffisant, devrait tenir jusqu'à la réinitialisation";
-"%@ 分钟前的读数" = "Valeur d'il y a %@ min";
+"%@ 分钟前" = "il y a %@ min";
+"%@ 个在用" = "%@ en cours";
 "%@额度已用尽" = "Quota %@ épuisé";
 "%@额度已用尽 · %@ 后重置" = "Quota %@ épuisé · réinitialisation dans %@";
 "今日新建会话" = "Nouvelles sessions aujourd'hui";

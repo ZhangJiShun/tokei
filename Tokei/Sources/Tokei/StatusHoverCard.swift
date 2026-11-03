@@ -46,10 +46,106 @@ struct MiniPanelSampleCell: View {
     }
 }
 
+/// 呼吸的小绿点：核心不动，光圈向外扩散并淡出（声呐式）。「减少动态效果」时只画静止的点。
+private struct LiveDot: View {
+    var size: CGFloat = 6
+    @State private var spread = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Theme.okGreen.opacity(0.55))
+                .scaleEffect(spread ? 3 : 1)
+                .opacity(spread ? 0 : 1)
+            Circle().fill(Theme.okGreen)
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            guard !Motion.reduced else { return }
+            withAnimation(Motion.breathe) { spread = true }
+        }
+    }
+}
+
+/// 各窗口标题的自然宽度（取最宽的那个），用来让百分比上下对齐成一列。
+private struct TitleWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// 标题行右边的状态胶囊。四种：正在使用（绿，点呼吸）、空闲（灰）、
+/// 多个工具同时在用（绿，叠放各自图标，整枚胶囊呼吸）、读数过期（琥珀）。
+private struct StatusPill: View {
+    enum Kind {
+        case inUse
+        case idle
+        case multi(tools: [ActivityTool], count: Int)
+        case stale(minutes: Int)
+    }
+
+    var kind: Kind
+    @State private var spread = false
+
+    private var isMulti: Bool { if case .multi = kind { return true } else { return false } }
+
+    var body: some View {
+        let font = Font.system(size: Theme.fontSize(10), weight: .medium)
+        let (fg, bg): (Color, Color) = {
+            switch kind {
+            case .inUse, .multi: return (Theme.okGreen, Theme.okGreen.opacity(0.15))
+            case .idle: return (Theme.tTertiary, Theme.trackFill)
+            case .stale: return (Theme.staleAmber, Theme.staleAmber.opacity(0.14))
+            }
+        }()
+        HStack(spacing: 5) {
+            switch kind {
+            case .inUse:
+                LiveDot()
+                Text(L("正在使用")).font(font)
+            case .idle:
+                Circle().stroke(Theme.tTertiary, lineWidth: 1.3).frame(width: 6, height: 6)
+                Text(L("空闲")).font(font)
+            case .multi(let tools, let count):
+                HStack(spacing: -4) {
+                    ForEach(Array(tools.prefix(3).enumerated()), id: \.offset) { _, tool in
+                        Image(nsImage: ToolIcons.appIcon(tool))
+                            .resizable().interpolation(.high)
+                            .frame(width: 13, height: 13)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1))
+                    }
+                }
+                Text(L("%@ 个在用", "\(count)")).font(font)
+            case .stale(let minutes):
+                Image(systemName: "clock").font(.system(size: Theme.fontSize(9), weight: .semibold))
+                Text(L("%@ 分钟前", "\(minutes)")).font(font)
+            }
+        }
+        .foregroundStyle(fg)
+        .lineLimit(1)
+        .padding(.leading, isMulti ? 3 : 6)
+        .padding(.trailing, 7)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(bg))
+        .overlay {
+            if isMulti {
+                Capsule().stroke(Theme.okGreen.opacity(0.4), lineWidth: 1.5)
+                    .scaleEffect(x: spread ? 1.12 : 1, y: spread ? 1.6 : 1)
+                    .opacity(spread ? 0 : 1)
+            }
+        }
+        .fixedSize()
+        .onAppear {
+            guard isMulti, !Motion.reduced else { return }
+            withAnimation(Motion.breathe) { spread = true }
+        }
+    }
+}
+
 /// 迷你面板。宽 232，四角 20 的液态玻璃（`PanelContainerView(liquid: true)`；完整面板仍是普通毛玻璃、同为 20pt）。
 struct MiniPanelView: View {
     @ObservedObject var model: StatusHoverModel
     static let width: CGFloat = 232
+    @State private var titleWidth: CGFloat = 0
 
     var body: some View {
         let content = model.content
@@ -59,7 +155,7 @@ struct MiniPanelView: View {
                     if index > 0 {
                         Rectangle().fill(Theme.separator).frame(height: 1).padding(.vertical, 10)
                     }
-                    groupView(group)
+                    groupView(group, also: index == 0 ? panel.also : [])
                 }
                 if let verdict = panel.verdict {
                     verdictView(verdict).padding(.top, 11)
@@ -82,6 +178,7 @@ struct MiniPanelView: View {
                 }
             }
         }
+        .onPreferenceChange(TitleWidthKey.self) { titleWidth = $0 }
         .padding(EdgeInsets(top: 11, leading: 13, bottom: 10, trailing: 13))
         .frame(width: Self.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -89,9 +186,9 @@ struct MiniPanelView: View {
 
     // MARK: 一个工具
 
-    private func groupView(_ group: MiniPanelContent.Group) -> some View {
+    private func groupView(_ group: MiniPanelContent.Group, also: [MiniPanelContent.Also]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 if let tool = ActivityTool(rawValue: group.toolID) {
                     Image(nsImage: ToolIcons.appIcon(tool))
                         .resizable()
@@ -102,11 +199,12 @@ struct MiniPanelView: View {
                     .font(.system(size: Theme.fontSize(12), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 if let number = group.account {
                     AccountBadge(number: number, tint: Theme.tPrimary, ink: Theme.badgeInk)
                 }
                 Spacer(minLength: 6)
-                statusView(group.status)
+                statusView(group.status, tool: ActivityTool(rawValue: group.toolID), also: also)
             }
             ForEach(Array(group.rows.enumerated()), id: \.offset) { tier, row in
                 rowView(row, tier: tier, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.tPrimary)
@@ -148,19 +246,21 @@ struct MiniPanelView: View {
         }
     }
 
+    /// 右上角状态胶囊：正在使用 / 空闲 / 多个工具同时在用 / 读数过期。
     @ViewBuilder
-    private func statusView(_ status: MiniPanelContent.Status) -> some View {
-        let font = Font.system(size: Theme.fontSize(10))
+    private func statusView(_ status: MiniPanelContent.Status, tool: ActivityTool?, also: [MiniPanelContent.Also]) -> some View {
         switch status {
         case .inUse:
-            HStack(spacing: 5) {
-                Circle().fill(Theme.okGreen).frame(width: 6, height: 6)
-                Text(L("正在使用")).font(font).foregroundStyle(Theme.tSecondary)
+            let others = also.compactMap { ActivityTool(rawValue: $0.toolID) }
+            if let tool, !others.isEmpty {
+                StatusPill(kind: .multi(tools: [tool] + others, count: 1 + also.count))
+            } else {
+                StatusPill(kind: .inUse)
             }
         case .idle:
-            Text(L("空闲")).font(font).foregroundStyle(Theme.tSecondary)
+            StatusPill(kind: .idle)
         case .staleReading(let minutes):
-            Text(L("%@ 分钟前的读数", "\(minutes)")).font(font).foregroundStyle(Theme.tSecondary)
+            StatusPill(kind: .stale(minutes: minutes))
         case .none:
             EmptyView()
         }
@@ -208,20 +308,17 @@ struct MiniPanelView: View {
         }
         return VStack(alignment: .leading, spacing: 5) {
             // 按文字基线对齐；小圆点放在叠加层里，不参与对齐（否则会把百分比顶高）。
-            // 圆点和条同色同浅；「菜单栏正在显示」的窗口，圆点外加一圈淡光晕。
+            // 每个窗口一个同样大的 6pt 圆点，和条同色同浅（菜单栏正在显示哪个窗口，卡片上不再单独标记）。
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(row.title)
                     .font(.system(size: Theme.fontSize(11)))
                     .foregroundStyle(Theme.tPrimary)
-                    .padding(.leading, 11)
+                    .padding(.leading, 12)
                     .overlay(alignment: .leading) {
-                        ZStack {
-                            Circle().fill(color.opacity(0.28)).frame(width: 9, height: 9).opacity(row.shown ? 1 : 0)
-                            Circle().fill(color).frame(width: 5, height: 5)
-                        }
-                        .frame(width: 9, height: 9)
-                        .offset(x: -2)
+                        Circle().fill(color).frame(width: 6, height: 6)
                     }
+                    .background(GeometryReader { Color.clear.preference(key: TitleWidthKey.self, value: $0.size.width) })
+                    .frame(minWidth: titleWidth, alignment: .leading)
                 Text(pct)
                     .font(.num(Theme.fontSize(11), .semibold))
                     .foregroundStyle(textColor)
@@ -260,17 +357,19 @@ struct MiniPanelView: View {
 
     // MARK: 结论、页脚
 
+    /// 一句结论：行首是对勾（充足）或感叹号（快用完、用得太快），颜色跟着语气走。
     private func verdictView(_ verdict: MiniPanelContent.Verdict) -> some View {
         let color: Color = verdict.tone == .ok ? Theme.tSecondary : toneColor(verdict.tone)
-        let dot: Color = verdict.tone == .ok ? Theme.okGreen : toneColor(verdict.tone)
-        return Text(verdict.text)
-            .font(.system(size: Theme.fontSize(10.5)))
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, 11)
-            .overlay(alignment: .topLeading) {
-                Circle().fill(dot).frame(width: 5, height: 5).padding(.top, 4.5)
-            }
+        let icon: Color = verdict.tone == .ok ? Theme.okGreen : toneColor(verdict.tone)
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: verdict.tone == .ok ? "checkmark.circle" : "exclamationmark.circle")
+                .font(.system(size: Theme.fontSize(10.5), weight: .medium))
+                .foregroundStyle(icon)
+            Text(verdict.text)
+                .font(.system(size: Theme.fontSize(10.5)))
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// 「同时在用」：每个配角工具一行（图标 · 名字 · 细条 · 百分比）。条比主角的更细、没有配速刻度和倒计时，
