@@ -44,6 +44,10 @@ class ToolActivityTests(unittest.TestCase):
         for needle in ('os.path.join(HOME, ".workbuddy", "projects")',
                        'os.path.join(HOME, ".workbuddy-ai", "projects")'):
             self.assertIn(needle, collector)
+        # 豆包工作：采集器按 `Profile *` 找数据库，监听也要认（数据在 `Profile 1/`，`Default/` 自 9 月起不再写入）
+        self.assertIn('glob.glob(os.path.join(root, "Profile *"))', collector)
+        self.assertIn('hasPrefix("Profile ")', activity)
+        self.assertIn('"/IndexedDB"', activity)
 
     def test_tools_are_a_registry_not_scattered_switches(self):
         """接新应用只改登记表：监听、绘制、设置里的胶囊都从 ActivityTool.all 生成，不再逐个工具写 switch。"""

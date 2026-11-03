@@ -157,7 +157,10 @@ struct ActivityTool: Hashable, Identifiable {
         tint: .init(r: 0.35, g: 0.66, b: 0.98), metric: .optionalQuota, quotaPage: .none,
         logRoots: { home, _ in
             let root = home + "/Library/Application Support/DoubaoWork"
-            return [root + "/IndexedDB", root + "/Default/IndexedDB"]
+            // 新版把数据放在 `Profile 1/` 等目录里（`Default/` 自 9 月起不再写入），采集器也是按 `Profile *` 找的。
+            let profiles = ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? [])
+                .filter { $0.hasPrefix("Profile ") }.sorted().prefix(16)
+            return [root + "/IndexedDB", root + "/Default/IndexedDB"] + profiles.map { root + "/" + $0 + "/IndexedDB" }
         },
         isActivityFile: { $0.hasSuffix(".log") })
 
