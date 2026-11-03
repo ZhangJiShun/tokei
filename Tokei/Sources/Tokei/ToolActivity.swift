@@ -154,7 +154,7 @@ struct ActivityTool: Hashable, Identifiable {
         id: "doubaowork", usageIDs: ["doubaowork"], name: "Doubao Work", shortName: "Doubao",
         defaultsKey: "menuBarDynamicDoubaoWork", icon: .color("doubaowork"), mark: "doubaowork-mono",
         app: .init(bundleIDs: ["com.work.pc.doubao"]),
-        tint: .init(r: 0.35, g: 0.66, b: 0.98), metric: .optionalQuota, quotaPage: .none,
+        tint: .init(r: 0.65, g: 0.82, b: 0.29), metric: .optionalQuota, quotaPage: .none,
         logRoots: { home, _ in
             let root = home + "/Library/Application Support/DoubaoWork"
             // 新版把数据放在 `Profile 1/` 等目录里（`Default/` 自 9 月起不再写入），采集器也是按 `Profile *` 找的。

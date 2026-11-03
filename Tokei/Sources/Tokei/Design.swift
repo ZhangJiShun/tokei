@@ -223,7 +223,7 @@ enum Theme {
     static let zai = ink(0.38, 0.67, 0.98)      // GLM 蓝
     static let grok   = ink(0.65, 0.68, 0.75)   // 冷灰银
     static let grokBot = ink(0.95, 0.40, 0.64)  // 星莓红
-    static let doubaoWork = ink(0.35, 0.66, 0.98)  // 豆包蓝
+    static let doubaoWork = ink(0.65, 0.82, 0.29)  // 青柠（原豆包蓝和 Codex 天青撞色）
     static let qoder  = ink(0.90, 0.75, 0.35)   // 琥珀金
     static let qoderwork = ink(0.75, 0.65, 0.30)  // 暗琥珀
     static let qodercli = ink(0.96, 0.84, 0.45)  // 亮琥珀
