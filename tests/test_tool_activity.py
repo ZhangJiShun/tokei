@@ -121,7 +121,8 @@ class ToolActivityTests(unittest.TestCase):
         self.assertIn("hasReceivedHover", card)
         # 卡片的大小由内容量出来：关掉 sizingOptions 会让 fittingSize 变成 0（曾经的坑）
         self.assertNotIn("host.sizingOptions = []", card)
-        self.assertIn("ignoresMouseEvents = true", card, "卡片只是看的，不能挡住菜单栏里别的东西")
+        self.assertIn("ignoresMouseEvents = false", card, "卡片要吃掉点击，不能让点击落到后面别的应用上")
+        self.assertNotIn("ignoresMouseEvents = true", card)
         # macOS 26/27 的菜单栏项窗口收不到 NSTrackingArea / toolTip 事件，只有全局鼠标移动监视能用（真机实测）
         self.assertIn("addGlobalMonitorForEvents(matching: .mouseMoved)", card)
         self.assertNotIn("NSTrackingArea(", card)

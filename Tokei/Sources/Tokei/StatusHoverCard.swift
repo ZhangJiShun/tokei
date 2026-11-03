@@ -397,8 +397,9 @@ final class StatusHoverCardController: NSObject {
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
         window.animationBehavior = .none
-        // 只是看的，鼠标穿过去：不能挡住菜单栏里别的东西，也不抢焦点。
-        window.ignoresMouseEvents = true
+        // 卡片要吃掉点击：鼠标停在卡片上时，点下去不能落到后面别的应用的按钮上（2026-11-03 用户要求）。
+        // 顶边贴着菜单栏下沿，盖不到菜单栏里别的项；nonactivatingPanel + 不能成为 key，点它不会抢焦点。
+        window.ignoresMouseEvents = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
     }
 
