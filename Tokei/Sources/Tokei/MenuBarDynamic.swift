@@ -161,7 +161,7 @@ enum MenuBarDynamic {
             let text = credits.map { Fmt.human(Int($0.rounded())) }
             let group = MiniPanelContent.Group(
                 toolID: tool.id, name: tool.displayName, status: .inUse,
-                big: text.map { .init(value: $0, label: L("今日积分")) })
+                big: creditsBig(tool: tool, usage: usage, creditsText: text))
             return Result(
                 presentation: presentation(tool: tool, remaining: nil, stale: false, hasUsage: usage != nil,
                                            extraTools: others.count, keepAwake: keepAwake, valueText: text),
@@ -237,6 +237,42 @@ enum MenuBarDynamic {
     }
 
     /// 今日积分（国际版等多个统计来源按和算）。新增「按积分计」的工具，在这里加它的统计来源。
+    /// 今日 token 合计与分项（只有按积分计费的工具用，如 WorkBuddy）：把几个数据来源加起来。
+    static func todayTokens(of tool: ActivityTool, in usage: Usage) -> (total: Int, parts: MiniPanelContent.TokenParts, requests: Int) {
+        var total = 0, requests = 0
+        var parts = MiniPanelContent.TokenParts(input: 0, output: 0, cacheRead: 0, cacheWrite: 0)
+        for id in tool.usageIDs {
+            let range: TokenUsageRange
+            switch id {
+            case "workbuddy": range = usage.workbuddy.ranges.get(.today)
+            case "workbuddy_ai": range = usage.workbuddyAI.ranges.get(.today)
+            default: continue
+            }
+            total += range.totalTokens
+            requests += range.requests
+            parts.input += range.in
+            parts.output += range.out + range.reason
+            parts.cacheRead += range.cr
+            parts.cacheWrite += range.cw
+        }
+        return (total, parts, requests)
+    }
+
+    /// 积分制工具的大块：有今日 token 就以 token 为主角（带构成条），积分和请求数退到小字；没有 token 时仍是积分大数字。
+    static func creditsBig(tool: ActivityTool, usage: Usage?, creditsText: String?) -> MiniPanelContent.Big? {
+        guard let usage else { return nil }
+        let tokens = todayTokens(of: tool, in: usage)
+        guard tokens.total > 0 else {
+            return creditsText.map { .init(value: $0, label: L("今日积分")) }
+        }
+        var notes: [String] = []
+        if let creditsText { notes.append(L("%@ 积分", creditsText)) }
+        if tokens.requests > 0 { notes.append(L("%@ 次请求", Fmt.human(tokens.requests))) }
+        return .init(value: Fmt.human(tokens.total), label: L("今日 token"),
+                     parts: tokens.parts.total > 0 ? tokens.parts : nil,
+                     footnote: notes.isEmpty ? nil : notes.joined(separator: " · "))
+    }
+
     static func todayCredits(of tool: ActivityTool, in usage: Usage) -> Double {
         tool.usageIDs.reduce(0) { sum, id in
             switch id {

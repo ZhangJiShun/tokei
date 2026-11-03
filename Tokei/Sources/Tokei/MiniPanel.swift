@@ -48,6 +48,18 @@ struct MiniPanelContent: Equatable {
         var value: String
         var label: String
         var note: String?
+        /// 大数字是 token 时，下面的构成条（输入 / 输出 / 缓存读 / 缓存写）；读不到分项时为 nil。
+        var parts: TokenParts?
+        /// 大数字下面一行小字，如「64 积分 · 48 次请求」。
+        var footnote: String?
+    }
+
+    struct TokenParts: Equatable {
+        var input: Int
+        var output: Int
+        var cacheRead: Int
+        var cacheWrite: Int
+        var total: Int { input + output + cacheRead + cacheWrite }
     }
 
     struct OtherAccount: Equatable {

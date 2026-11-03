@@ -1187,6 +1187,11 @@ enum Shot {
                 groups: [.init(toolID: "workbuddy", name: "WorkBuddy", status: .inUse,
                                big: .init(value: "1.2万", label: "今日积分"))]), // l10n-ignore
             MiniPanelContent(
+                groups: [.init(toolID: "workbuddy", name: "WorkBuddy", status: .inUse,
+                               big: .init(value: "328.6万", label: "今日 token", // l10n-ignore
+                                          parts: .init(input: 384_000, output: 71_000, cacheRead: 2_740_000, cacheWrite: 91_000),
+                                          footnote: "64 积分 · 48 次请求"))]), // l10n-ignore
+            MiniPanelContent(
                 groups: [.init(toolID: "doubaowork", name: "Doubao Work", status: .inUse,
                                big: .init(value: "7", label: "今日新建会话", note: "在设置里连接额度后，可显示剩余 %"))]), // l10n-ignore
             MiniPanelContent(

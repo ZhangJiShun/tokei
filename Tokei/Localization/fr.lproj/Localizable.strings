@@ -775,3 +775,5 @@
 "恢复提示" = "Réactiver le rappel";
 "跳过此版本" = "Ignorer cette version";
 "同时在用" = "Aussi utilisés";
+"今日 token" = "Tokens aujourd'hui";
+"%@ 次请求" = "%@ requêtes";

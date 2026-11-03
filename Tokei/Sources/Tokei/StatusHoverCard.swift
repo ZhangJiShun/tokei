@@ -228,6 +228,17 @@ struct MiniPanelView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
                 }
+                if let parts = big.parts {
+                    tokenParts(parts, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.tPrimary)
+                        .padding(.top, 8)
+                }
+                if let footnote = big.footnote {
+                    Text(footnote)
+                        .font(.num(Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.tSecondary)
+                        .lineLimit(1)
+                        .padding(.top, parts(big) ? 6 : 3)
+                }
             }
             if !group.otherAccounts.isEmpty {
                 Rectangle().fill(Theme.separator).frame(height: 1).padding(.top, 10)
@@ -263,6 +274,44 @@ struct MiniPanelView: View {
             StatusPill(kind: .stale(minutes: minutes))
         case .none:
             EmptyView()
+        }
+    }
+
+    private func parts(_ big: MiniPanelContent.Big) -> Bool { big.parts != nil }
+
+    /// token 构成：一条四段细条 + 2×2 图例。四段用工具色的深浅区分（1 / 0.7 / 0.42 / 0.22），和多窗口额度同一个思路。
+    private func tokenParts(_ parts: MiniPanelContent.TokenParts, base: Color) -> some View {
+        let items: [(label: String, value: Int, opacity: Double)] = [
+            (L("输入"), parts.input, 1), (L("输出"), parts.output, 0.7),
+            (L("缓存读"), parts.cacheRead, 0.42), (L("缓存写"), parts.cacheWrite, 0.22),
+        ]
+        let total = Double(max(1, parts.total))
+        return VStack(alignment: .leading, spacing: 7) {
+            GeometryReader { proxy in
+                let gaps = CGFloat(items.count - 1) * 1.5
+                HStack(spacing: 1.5) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                        Capsule().fill(base.opacity(item.opacity))
+                            .frame(width: max(item.value > 0 ? 2 : 0, (proxy.size.width - gaps) * CGFloat(Double(item.value) / total)))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(height: 6)
+            .clipShape(Capsule())
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .leading),
+                                GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 3) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(spacing: 5) {
+                        Circle().fill(base.opacity(item.opacity)).frame(width: 6, height: 6)
+                        Text(item.label).foregroundStyle(Theme.tSecondary)
+                        Spacer(minLength: 2)
+                        Text(Fmt.human(item.value)).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.tPrimary)
+                    }
+                    .font(.system(size: Theme.fontSize(10)))
+                    .lineLimit(1)
+                }
+            }
         }
     }
 
