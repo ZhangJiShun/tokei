@@ -30,6 +30,24 @@ class DoubaoWorkModelTests(unittest.TestCase):
             self.assertIn("Doubao Work decoding, sync union, zero-period sharing and native PNG checks passed", result.stdout)
             self.assertEqual(image.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 
+    def test_quota_wording_and_stale_reading_follow_the_other_tools(self):
+        """豆包额度和 Claude / Codex 用同一套窗口叫法与同一条悬停/菜单栏路径；已连接但读数过期不能说成「没连接」。"""
+        model = (SRC / "Model.swift").read_text()
+        dial = (SRC / "QuotaDial.swift").read_text()
+        dynamic = (SRC / "MenuBarDynamic.swift").read_text()
+        panel = (SRC / "PanelView.swift").read_text()
+        for gone in ("当前时段额度", "7 天额度"):
+            self.assertNotIn(gone, model)
+        self.assertIn('window_type == 1 ? "5h" : L("周")', model)
+        # 窗口读数走通用的 QuotaDialBuilder，过期时保留、标成过期
+        self.assertIn('case "doubaowork":', dial)
+        self.assertIn("stale: !q.isFresh()", dial)
+        # 悬停卡片 / 菜单栏不再有豆包自己的窗口拼装
+        self.assertNotIn('id: "doubao\\(', dynamic)
+        self.assertIn("doubaoQuotaNote", dynamic)
+        # 总览详情的窗口标题和 Claude / Codex 一致
+        self.assertIn('window.window_type == 1 ? L("5h 剩余") : L("周 剩余")', panel)
+
 
 if __name__ == "__main__":
     unittest.main()

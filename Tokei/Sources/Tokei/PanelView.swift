@@ -655,6 +655,7 @@ struct PanelView: View {
     private func dialTools(for u: Usage, cards: [ToolCardItem]) -> [QuotaDialTool] {
         cards.flatMap { card -> [QuotaDialTool] in
             guard card.visible || card.id == notificationTool else { return [] }
+            if card.id == "doubaowork" { return [] }   // 豆包额度有窗口读数，但不进表盘（悬停卡片和菜单栏用）
             // 桌面版登录了两个以上 Claude 账号：每个账号一块表盘，角标数字区分。
             if card.id == "claude", let accounts = u.claude.accounts, accounts.count >= 2 {
                 return accounts.liveFirst.compactMap { a -> QuotaDialTool? in
@@ -1360,7 +1361,7 @@ struct PanelView: View {
                     let tint = Theme.doubaoWork.opacity(WindowTier.opacity(tier))
                     if window.less_than_one_percent && !window.hasReset() {
                         HStack {
-                            Text(window.label).foregroundStyle(Theme.tPrimary)
+                            Text(window.window_type == 1 ? L("5h 剩余") : L("周 剩余")).foregroundStyle(Theme.tPrimary)
                             Spacer()
                             Text(L("已用 <1%")).foregroundStyle(Theme.tSecondary)
                             if let reset = window.reset {
@@ -1370,7 +1371,7 @@ struct PanelView: View {
                         .font(.system(size: Theme.fontSize(11.5)))
                         .opacity(fresh ? 1 : 0.65)
                     } else {
-                        quotaRow(title: L("%@剩余", window.label), pct: window.remaining,
+                        quotaRow(title: window.window_type == 1 ? L("5h 剩余") : L("周 剩余"), pct: window.remaining,
                                  reset: window.reset, tint: tint,
                                  stale: !fresh || window.hasReset())
                     }
@@ -1398,7 +1399,13 @@ struct PanelView: View {
                     .font(.system(size: Theme.fontSize(8.5)))
                     .foregroundStyle(Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                doubaoConnectButton(L("连接豆包账号查看额度"), icon: true)
+                if let status = stat?.quota?.status, status != "connected" {
+                    Text(MenuBarDynamic.doubaoQuotaNote(stat?.quota))
+                        .font(.system(size: Theme.fontSize(8.5)))
+                        .foregroundStyle(Theme.staleAmber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                doubaoConnectButton(stat?.quota == nil ? L("连接豆包账号查看额度") : L("重新连接"), icon: true)
             }
         }
     }

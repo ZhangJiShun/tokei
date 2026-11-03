@@ -848,8 +848,6 @@
 "累计会话" = "Total conversations";
 "%@ 新建会话" = "%@ new conversations";
 "仅统计已缓存的 Agent 会话，未提供 Token 用量" = "Counts cached Agent conversations only. Token usage is not provided.";
-"当前时段额度" = "Current period quota";
-"7 天额度" = "7-day quota";
 "已用 <1%" = "Used <1%";
 "账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量" = "Account quota from Doubao; conversations from local cache. Token usage is unavailable.";
 "连接豆包工作额度" = "Connect Doubao Work quota";
@@ -866,7 +864,6 @@
 "额度连接为试验功能，登录兼容性仍在验证。" = "Quota connection is experimental; login compatibility is still being verified.";
 "重新连接" = "Reconnect";
 "今日新建会话 %@" = "Today's new conversations %@";
-"%@剩余" = "%@ remaining";
 "%@ · 剩得不多，预计可撑到重置" = "%@ · running low, should last until reset";
 "%@ · 预计 %@ 后用尽" = "%@ · expected to run out in %@";
 "%@ · 额度充足，预计可撑到重置" = "%@ · plenty left, should last until reset";
@@ -887,3 +884,5 @@
 "同时在用" = "Also in use";
 "今日 token" = "Tokens today";
 "%@ 次请求" = "%@ requests";
+"豆包登录已过期，请在设置里重新连接" = "Doubao sign-in expired. Reconnect in Settings";
+"额度暂时读不到，会自动重试" = "Quota is temporarily unavailable. Retrying automatically";

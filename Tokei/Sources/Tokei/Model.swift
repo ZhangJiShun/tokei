@@ -1221,7 +1221,9 @@ struct DoubaoWorkQuotaWindow: Codable, Equatable {
             && (end_time_ms == 0 || end_time_ms >= start_time_ms)
     }
     var remaining: Double { 100 - used_percent }
-    var label: String { window_type == 1 ? L("当前时段额度") : L("7 天额度") }
+    /// 和 Claude、Codex 同一套叫法：当前时段 = 5h，另一个 = 周（`QuotaDialBuilder` 里的窗口 id 同此）。
+    var windowID: String { window_type == 1 ? "5h" : "week" }
+    var label: String { window_type == 1 ? "5h" : L("周") }
     var reset: Int? { end_time_ms > 0 ? Int(end_time_ms / 1000) : nil }
     func hasReset(now: Date = Date()) -> Bool {
         reset.map { $0 <= Int(now.timeIntervalSince1970) } ?? false
@@ -1266,8 +1268,8 @@ struct DoubaoWorkQuota: Codable {
         guard !rows.isEmpty else { return nil }
         return rows.map { window in
             window.less_than_one_percent
-                ? "\(window.label) · \(L("已用 <1%"))"
-                : "\(window.label) · \(L("剩余")) \(String(format: "%g%%", window.remaining))"
+                ? "\(window.label) \(L("已用 <1%"))"
+                : "\(window.label) \(L("剩余")) \(String(format: "%g%%", window.remaining))"
         }.joined(separator: " · ")
     }
 }

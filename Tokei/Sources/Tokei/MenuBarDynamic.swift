@@ -172,35 +172,15 @@ enum MenuBarDynamic {
                     panel: MiniPanelContent(groups: [group], also: otherAlso)))
         }
 
-        // 豆包工作：额度要主动连接账号才有。读到新鲜额度就画剩余 %，否则只画图标、数字写今日新建会话数。
-        if tool.metric == .optionalQuota {
-            let quota = usage?.doubaoWork.quota.flatMap { $0.isFresh() ? $0 : nil }
-            let live = quota?.windows.filter { !$0.hasReset(now: now) }.sorted { $0.window_type < $1.window_type } ?? []
-            if let first = live.first {
-                let picked = settings.window.pick(from: live.map { ($0.window_type == 1 ? "5h" : "week", $0.remaining, false) })
-                let window = picked.map { live[$0] } ?? first
-                let windows = live.map {
-                    MiniPanelBuilder.Window(id: "doubao\($0.window_type)", title: $0.label, remaining: $0.remaining,
-                                            reset: $0.reset, windowMinutes: nil)
-                }
-                let panel = MiniPanelContent(
-                    groups: [panelGroup(tool: tool, status: .inUse, windows: windows,
-                                        shownID: "doubao\(window.window_type)", updated: nil, now: now)],
-                    verdict: MiniPanelBuilder.verdict(windows.map { ($0.title, $0) }, now: now),
-                    also: otherAlso)
-                return Result(
-                    presentation: presentation(tool: tool, remaining: window.remaining, stale: false,
-                                               hasUsage: true, extraTools: others.count, keepAwake: keepAwake),
-                    hover: StatusHoverContent(
-                        title: tool.displayName,
-                        lines: live.map { "\($0.label) · \(L("剩余")) \(Int($0.remaining.rounded()))%" },
-                        footnotes: otherNotes.map(\.text), panel: panel))
-            }
+        // 豆包工作：额度要主动连接账号才有。读得到窗口（哪怕过期）就走下面和别的工具同一条额度路径；
+        // 读不到才退回「今日新建会话」，并按连接状态说清原因。
+        if tool.metric == .optionalQuota,
+           usage.flatMap({ QuotaDialBuilder.windows(forToolID: tool.usageID, usage: $0) }) == nil {
             let sessions = usage.map { $0.doubaoWork.ranges.get(.today).sessions }
             let text = sessions.map { Fmt.human($0) }
             let group = MiniPanelContent.Group(
                 toolID: tool.id, name: tool.displayName, status: .inUse,
-                big: text.map { .init(value: $0, label: L("今日新建会话"), note: L("在设置里连接额度后，可显示剩余 %")) })
+                big: text.map { .init(value: $0, label: L("今日新建会话"), note: doubaoQuotaNote(usage?.doubaoWork.quota)) })
             return Result(
                 presentation: presentation(tool: tool, remaining: nil, stale: false, hasUsage: usage != nil,
                                            extraTools: others.count, keepAwake: keepAwake, valueText: text),
@@ -234,6 +214,15 @@ enum MenuBarDynamic {
                                      shownID: window?.id, status: .inUse, also: otherAlso, now: now)
         }
         return Result(presentation: presentation, hover: hover)
+    }
+
+    /// 豆包额度读不到时，大块下面那行小字：没连接 / 登录过期 / 暂时读不到，各说各的。
+    static func doubaoQuotaNote(_ quota: DoubaoWorkQuota?) -> String {
+        switch quota?.status {
+        case "login_required": return L("豆包登录已过期，请在设置里重新连接")
+        case "unavailable": return L("额度暂时读不到，会自动重试")
+        default: return L("在设置里连接额度后，可显示剩余 %")
+        }
     }
 
     /// 今日积分（国际版等多个统计来源按和算）。新增「按积分计」的工具，在这里加它的统计来源。
@@ -339,7 +328,7 @@ enum MenuBarDynamic {
             var row = MiniPanelContent.Also(toolID: other.id, name: other.shortName)
             guard let usage else { return row }
             switch other.metric {
-            case .quota:
+            case .quota, .optionalQuota:
                 if let windows = QuotaDialBuilder.windows(forToolID: other.usageID, usage: usage)?.windows,
                    let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) }) {
                     let w = windows[index]
@@ -347,18 +336,11 @@ enum MenuBarDynamic {
                         row.remaining = w.remaining
                         row.stale = w.stale
                     }
+                } else if other.metric == .optionalQuota {
+                    row.text = L("今日新建会话 %@", Fmt.human(usage.doubaoWork.ranges.get(.today).sessions))
                 }
             case .credits:
                 row.text = L("今日 %@ 积分", Fmt.human(Int(todayCredits(of: other, in: usage).rounded())))
-            case .optionalQuota:
-                let live = usage.doubaoWork.quota.flatMap { $0.isFresh() ? $0 : nil }?
-                    .windows.filter { !$0.hasReset(now: now) }.sorted { $0.window_type < $1.window_type } ?? []
-                if let first = live.first {
-                    let picked = settings.window.pick(from: live.map { ($0.window_type == 1 ? "5h" : "week", $0.remaining, false) })
-                    row.remaining = (picked.map { live[$0] } ?? first).remaining
-                } else {
-                    row.text = L("今日新建会话 %@", Fmt.human(usage.doubaoWork.ranges.get(.today).sessions))
-                }
             }
             return row
         }
@@ -369,7 +351,7 @@ enum MenuBarDynamic {
                                 settings: DynamicMenuBarSettings) -> [MiniPanelContent.Footnote] {
         others.map { other in
             var text = L("同时在用：%@", other.displayName)
-            if let usage, other.metric == .quota,
+            if let usage, other.metric == .quota || other.metric == .optionalQuota,
                let windows = QuotaDialBuilder.windows(forToolID: other.usageID, usage: usage)?.windows,
                let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) }),
                !windows[index].stale {
