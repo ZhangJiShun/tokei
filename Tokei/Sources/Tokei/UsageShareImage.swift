@@ -2,10 +2,11 @@ import SwiftUI
 import AppKit
 
 /// 单个工具的分享图（每张工具卡上的小相机）。整页的图见 `PageShareImage`。
-/// 画法跟着面板走：浅 / 深色跟随当前外观，底是面板同款的渐变，宽度和面板一致。
+/// 画法跟着面板走：浅 / 深色跟随当前外观，底是面板同款的皮肤与渐变，宽度和面板一致。
 enum UsageShareImage {
     static let singleWidth: CGFloat = Theme.panelWidth
-    static let renderScale: CGFloat = 2
+    /// 3 倍：贴进聊天、文档后常被放大显示，2 倍会发糊（2026-11-04 用户反馈）。
+    static let renderScale: CGFloat = 3
 
     // MARK: - Single tool (per-card Copy)
 
@@ -57,7 +58,7 @@ enum UsageShareImage {
     }
 
     private static func png(from image: NSImage?) -> Data? {
-        guard let image,
+        guard let image = image.flatMap(fullPixelImage),
               let tiff = image.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff) else { return nil }
         return rep.representation(using: .png, properties: [:])
@@ -65,7 +66,7 @@ enum UsageShareImage {
 
     @MainActor
     static func writeToPasteboard(_ image: NSImage?) -> Bool {
-        guard let image else { return false }
+        guard let image = image.flatMap(fullPixelImage) else { return false }
         let pb = NSPasteboard.general
         pb.clearContents()
         var ok = pb.writeObjects([image])
@@ -73,6 +74,18 @@ enum UsageShareImage {
             ok = pb.setData(data, forType: .png) || ok
         }
         return ok
+    }
+
+    /// 放进剪贴板的图按「像素尺寸」标注（72 DPI）。原来标的是点尺寸（2 倍图 = 144 DPI），微信、飞书这类应用
+    /// 粘贴时按点尺寸缩到一半再放大显示，看起来很糊；按像素尺寸标，它们就用满分辨率。
+    static func fullPixelImage(_ image: NSImage) -> NSImage? {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let pixels = NSSize(width: cg.width, height: cg.height)
+        rep.size = pixels
+        let full = NSImage(size: pixels)
+        full.addRepresentation(rep)
+        return full
     }
 
     static func tint(for name: String) -> Color {
@@ -141,6 +154,8 @@ struct UsageShareToolView: View {
 private func shareBackground(tint: Color) -> some View {
     ZStack {
         ShareGlassBase()
+        // 和面板、复制整页图一样跟随当前皮肤（七曜皮肤铺同款底色和背景的静态一帧；玻璃不加）。
+        if SkinRuntime.current != .glass { SkinBackdrop(skin: SkinRuntime.current) }
         LinearGradient(
             stops: [
                 .init(color: tint.opacity(0.26), location: 0),

@@ -16,7 +16,7 @@ class DoubaoWorkModelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tokei-doubao-native-") as tmp:
             binary = Path(tmp) / "check"
             sources = [SRC / name for name in (
-                "Model.swift", "L10n.swift", "Design.swift", "Skin.swift", "AccountQuotaLogic.swift", "Motion.swift",
+                "Model.swift", "L10n.swift", "Design.swift", "Skin.swift", "SkinBackdrop.swift", "AccountQuotaLogic.swift", "Motion.swift",
                 "PanelTypography.swift",
                 "UsageSummaryBuilder.swift", "UsageShareImage.swift", "UsageCardOrdering.swift", "SyncManager.swift",
             )]

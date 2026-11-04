@@ -68,7 +68,7 @@ enum PageShareImage {
             scrollTo(position)
             let height = min(viewport, total - position)
             let r = rect(y: position, height: height)
-            if height > 0, let rep = doc.bitmapImageRepForCachingDisplay(in: r) {
+            if height > 0, let rep = captureRep(for: r) {
                 doc.cacheDisplay(in: r, to: rep)
                 if let cg = rep.cgImage {
                     slices.append((position, height, cg))
@@ -105,6 +105,19 @@ enum PageShareImage {
         return NSImage(cgImage: image, size: NSSize(width: width, height: total))
     }
 
+    /// 截取用的位图：按分享图的倍数（3 倍）直接画，而不是用窗口自己的 2 倍——那样贴进合成图时要再放大，
+    /// 文字发虚（2026-11-04 用户反馈）。
+    private static func captureRep(for rect: NSRect) -> NSBitmapImageRep? {
+        let scale = UsageShareImage.renderScale
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                   pixelsWide: Int((rect.width * scale).rounded()),
+                                   pixelsHigh: Int((rect.height * scale).rounded()),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        rep?.size = rect.size
+        return rep
+    }
+
     @MainActor
     private static func setCapture(_ on: Bool, store: Store) {
         // 进出分享版都不做动画，否则会拍到过渡中的一帧。
@@ -128,9 +141,11 @@ enum PageShareImage {
         let renderer = ImageRenderer(
             content: PageShareCanvas(content: body, context: context)
                 .environment(\.colorScheme, dark ? .dark : .light))
-        renderer.scale = 2
+        // 和单个工具的分享图同一个倍数；页面内容本身是从窗口截下来的（屏幕的 2 倍），头部、落款、背景按 3 倍画。
+        let scale = UsageShareImage.renderScale
+        renderer.scale = scale
         guard let cg = renderer.cgImage else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: CGFloat(cg.width) / 2, height: CGFloat(cg.height) / 2))
+        return NSImage(cgImage: cg, size: NSSize(width: CGFloat(cg.width) / scale, height: CGFloat(cg.height) / scale))
     }
 }
 
