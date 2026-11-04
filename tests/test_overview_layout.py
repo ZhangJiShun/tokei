@@ -57,6 +57,10 @@ class OverviewLayoutTests(unittest.TestCase):
                       "成就里的数字和回顾大数字走同一个 Fmt.human，四舍五入一致")
         self.assertIn('(\\\\d) (亿|万)', wrapped, "没有原始数的老缓存：至少去掉数字和单位之间的空格")
         self.assertIn('L("复制本页图")', panel, "相机按钮的提示要说清复制什么")
+        # 工具行展开后，相机在详情顶部右侧，行头不为它让位（否则点开时金额会被挤左）
+        overview = read("OverviewComponents.swift")
+        self.assertNotIn("Color.clear.frame(width: 22, height: 1)", overview, "行头不再给相机留位置")
+        self.assertIn(".padding(.top, hasCopy ? 24 : 0)", overview, "相机在详情区顶部单占一条")
         self.assertIn('("gemini", "Gemini / Antigravity", Theme.gemini', panel, "Antigravity 字样保留（显示卡片的药丸标签）")
         self.assertIn("表盘：\\n外圈刻度", read("QuotaDial.swift"), "ⓘ 提示分行，不在词中间断开")
 

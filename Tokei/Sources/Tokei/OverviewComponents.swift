@@ -96,8 +96,8 @@ extension EnvironmentValues {
     }
 }
 
-/// 嵌在列表里的工具详情把自己的复制按钮交给行头：展开时相机出现在行头右端、箭头左边，
-/// 详情里不再为它单独占一行。
+/// 嵌在列表里的工具详情把自己的复制按钮交给列表行：展开时相机画在详情区顶部右侧（只有图标），
+/// 行头（名字、用量、箭头）展开前后保持不变，不会被相机挤动。
 struct EmbeddedCopyButtonKey: PreferenceKey {
     static var defaultValue: AnyView? = nil
     static func reduce(value: inout AnyView?, nextValue: () -> AnyView?) { value = value ?? nextValue() }
@@ -362,8 +362,6 @@ private struct ToolListRow: View {
                                 .font(.system(size: Theme.fontSize(11)))
                                 .foregroundStyle(Theme.tSecondary)
                         }
-                        // 给相机按钮留位置（按钮本身由下面的 overlay 画在这里，免得被整行的点击吃掉）。
-                        if open && hasCopy { Color.clear.frame(width: 22, height: 1) }
                         Image(systemName: "chevron.right")
                             .font(.system(size: Theme.fontSize(9), weight: .semibold))
                             .foregroundStyle(Theme.tTertiary)
@@ -390,22 +388,21 @@ private struct ToolListRow: View {
             .onHover { hover = $0 }
 
             if open {
+                // 相机按钮在详情顶部右侧单占一条（22pt 高），不动行头。
                 item.detail
                     .environment(\.toolDetailEmbedded, true)
+                    .onPreferenceChange(HasEmbeddedCopyButtonKey.self) { hasCopy = $0 }
+                    .padding(.top, hasCopy ? 24 : 0)
+                    .overlayPreferenceValue(EmbeddedCopyButtonKey.self) { button in
+                        if let button {
+                            button.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        }
+                    }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.horizontal, 12)
                     .padding(.top, 2)
                     .padding(.bottom, 12)
                     .transition(.opacity)
-            }
-        }
-        .onPreferenceChange(HasEmbeddedCopyButtonKey.self) { hasCopy = $0 }
-        .overlayPreferenceValue(EmbeddedCopyButtonKey.self) { button in
-            if open, let button {
-                button
-                    .padding(.top, 8)
-                    .padding(.trailing, 12 + 6 + 7)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
         .animation(Motion.expand, value: open)
