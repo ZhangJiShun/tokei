@@ -69,7 +69,7 @@ class OverviewLayoutTests(unittest.TestCase):
         self.assertIn(".environment(\\.maskPersonalInfo, store.captureMode)", panel, "截图瞬间邮箱打码")
         self.assertIn("documentView", share, "取滚动区的完整内容，没滚出来的部分也在")
         self.assertIn("bitmapImageRepForCachingDisplay", share, "内容取自真实面板视图，数据已加载")
-        self.assertIn("PanelBackdrop(tint: context.tint, animated: false, opaqueBase: true)", share,
+        self.assertIn("PanelBackdrop(tint: context.tint, animated: false, opaqueBase: true, skin: SkinRuntime.current)", share,
                       "真实毛玻璃截不下来，另画不透明近似底")
         self.assertIn("PanelBrandLabel()", panel, "头部品牌标识和面板共用同一个视图")
         self.assertNotIn("CaptureHeightKey", panel, "不再靠 SwiftUI 报高度（真实窗口里读不到）")

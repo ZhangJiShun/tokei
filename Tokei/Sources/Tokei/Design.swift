@@ -258,9 +258,44 @@ enum Theme {
 
     // MARK: 玻璃 Glass —— 苹果原生毛玻璃，深浅色、强调色都跟随系统
     // 所有页面都经由这些 token 取色，换肤只需改这里。
-    /// 品牌珊瑚只留给 Logo；选中态、链接等交互色一律用系统强调色。
-    static let accent = Color.accentColor
+    /// 品牌珊瑚只留给 Logo；选中态、链接等交互色一律用强调色（玻璃 = 系统强调色，七曜皮肤 = 当天的颜色）。
+    static var accent: Color { skinTokens.accent }
     static let onAccent = Color.white
+
+    // MARK: 皮肤（Skin.swift）—— 强调色、文字层级、轨道、分隔线按当前皮肤取值；玻璃 = 原来的值
+    private struct SkinTokens {
+        let accent, tPrimary, tSecondary, tTertiary, trackFill, separator: Color
+    }
+    private static var skinTokenCache: [PanelSkin: SkinTokens] = [:]
+    private static var skinTokens: SkinTokens {
+        let skin = SkinRuntime.current
+        if let hit = skinTokenCache[skin] { return hit }
+        let made = makeSkinTokens(skin)
+        skinTokenCache[skin] = made
+        return made
+    }
+    private static func makeSkinTokens(_ skin: PanelSkin) -> SkinTokens {
+        guard let tones = skin.tones else {
+            return SkinTokens(
+                accent: .accentColor,
+                tPrimary: Color(light: .black.opacity(0.86), dark: .white.opacity(0.90)),
+                tSecondary: Color(light: labelGray.opacity(0.70), dark: labelGrayDark.opacity(0.64)),
+                tTertiary: Color(light: labelGray.opacity(0.54), dark: labelGrayDark.opacity(0.46)),
+                trackFill: Color(light: fillGray.opacity(0.16), dark: fillGray.opacity(0.30)),
+                separator: Color(light: labelGray.opacity(0.16), dark: .white.opacity(0.11)))
+        }
+        // 七曜：文字用这套皮肤的墨色，三级透明度 7 套一致（主 90% / 次 64% / 弱 44%），哪天都一样好读。
+        func ink(light: Double, dark: Double) -> Color {
+            Color(light: tones.light.ink.color(light), dark: tones.dark.ink.color(dark))
+        }
+        return SkinTokens(
+            accent: Color(light: tones.light.accent.color(), dark: tones.dark.accent.color()),
+            tPrimary: ink(light: 0.90, dark: 0.90),
+            tSecondary: ink(light: 0.64, dark: 0.64),
+            tTertiary: ink(light: 0.44, dark: 0.44),
+            trackFill: ink(light: 0.13, dark: 0.12),
+            separator: ink(light: 0.11, dark: 0.09))
+    }
 
     static var brand: LinearGradient {
         LinearGradient(colors: [Color(red: 0.97, green: 0.66, blue: 0.55), Color(red: 0.88, green: 0.44, blue: 0.35)],
@@ -272,18 +307,18 @@ enum Theme {
     private static let labelGrayDark = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255)
     /// 放在 tPrimary / tSecondary 这类随明暗翻转的实心底上的文字色：浅色模式白，深色模式近黑。
     static let badgeInk = Color(light: .white, dark: .black.opacity(0.82))
-    static let tPrimary   = Color(light: .black.opacity(0.86), dark: .white.opacity(0.90))
-    static let tSecondary = Color(light: labelGray.opacity(0.70), dark: labelGrayDark.opacity(0.64))
-    static let tTertiary  = Color(light: labelGray.opacity(0.54), dark: labelGrayDark.opacity(0.46))
+    static var tPrimary: Color   { skinTokens.tPrimary }
+    static var tSecondary: Color { skinTokens.tSecondary }
+    static var tTertiary: Color  { skinTokens.tTertiary }
 
     // MARK: 材质与控件
     /// 控件底（分段控件槽、进度条轨道、按钮）：系统填充灰。
     private static let fillGray = Color(red: 120 / 255, green: 120 / 255, blue: 128 / 255)
     static let controlFill = Color(light: fillGray.opacity(0.14), dark: fillGray.opacity(0.26))
     static let controlFillStrong = Color(light: fillGray.opacity(0.22), dark: fillGray.opacity(0.36))
-    static let trackFill = Color(light: fillGray.opacity(0.16), dark: fillGray.opacity(0.30))
+    static var trackFill: Color { skinTokens.trackFill }
     static let segmentThumb = Color(light: .white, dark: .white.opacity(0.30))
-    static let separator = Color(light: labelGray.opacity(0.16), dark: .white.opacity(0.11))
+    static var separator: Color { skinTokens.separator }
 
     /// 卡片：玻璃上一层很淡的中性半透明。不再模糊，避免嵌套模糊。
     static let cardFill = Color(light: .white.opacity(0.60), dark: .white.opacity(0.075))

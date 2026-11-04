@@ -21,6 +21,7 @@ class UsageSummaryBuilderTests(unittest.TestCase):
                     str(TOKEI_SRC / "Model.swift"),
                     str(TOKEI_SRC / "L10n.swift"),
                     str(TOKEI_SRC / "Design.swift"),
+                    str(TOKEI_SRC / "Skin.swift"),
                     str(TOKEI_SRC / "AccountQuotaLogic.swift"),
                     str(TOKEI_SRC / "Motion.swift"),
                     str(TOKEI_SRC / "PanelTypography.swift"),

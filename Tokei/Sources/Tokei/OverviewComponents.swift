@@ -14,12 +14,21 @@ struct PanelBackdrop: View {
     var animated: Bool
     /// 复制页面图时：真实毛玻璃截不下来，改画一层不透明的近似底。
     var opaqueBase = false
+    /// 当前皮肤：七曜皮肤在毛玻璃上先铺一层皮肤底色和背景画（SkinBackdrop），玻璃保持原样。
+    var skin: PanelSkin = .glass
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let dark = scheme == .dark
         ZStack {
             if opaqueBase { ShareGlassBase() } else if RenderMode.offscreen { OffscreenGlass() }
+            // 换皮肤时新背景淡入、旧背景淡出（同工具色渐变的做法）。
+            ZStack {
+                ForEach([skin], id: \.self) { s in
+                    SkinBackdrop(skin: s, animated: animated).transition(.opacity)
+                }
+            }
+            .animation(Motion.skin, value: skin)
             // 工具色渐变只覆盖顶部固定高度（约 300pt），不随面板变高铺满大半个面板。
             // macOS 13 的渐变不会自己在两种颜色之间插值：按颜色当作不同的层，新层淡入、旧层淡出，
             // 切换工具时背景色就是渐变过去而不是硬切。
@@ -39,7 +48,10 @@ struct PanelBackdrop: View {
                 }
             }
             .animation(Motion.tint, value: tint)
-            if animated && !RenderMode.offscreen {
+            // 顶部缓移的强调色光斑只属于玻璃；七曜皮肤有自己的背景动效。
+            if skin != .glass {
+                EmptyView()
+            } else if animated && !RenderMode.offscreen {
                 // 慢动作（一个来回 18 秒），15 帧足够顺滑。面板关着时 paused，不烧 CPU。
                 TimelineView(.animation(minimumInterval: 1.0 / 15)) { context in
                     glow(phase: Self.phase(at: context.date), dark: dark)

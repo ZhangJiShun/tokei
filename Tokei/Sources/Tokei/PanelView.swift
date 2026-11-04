@@ -56,6 +56,8 @@ struct PanelView: View {
     @AppStorage("panelBackdropMotion") private var backdropMotion = true
     /// 鼠标移出面板后自动收起（默认开）。固定住的面板不收。
     @AppStorage("panelAutoCollapse") private var panelAutoCollapse = true
+    /// 面板皮肤：每日轮换（七曜，默认）或固定某一套（含玻璃原版），见 Skin.swift。
+    @AppStorage(SkinChoice.defaultsKey) private var skinChoice = SkinChoice.rotate
     /// 菜单栏动态显示：用哪个 AI 工具，菜单栏就换成它的图标环 + 剩余用量。
     @AppStorage(DynamicMenuBarSettings.enabledKey) private var menuBarDynamic = true
     @AppStorage(DynamicMenuBarSettings.holdKey) private var menuBarDynamicHold = 180.0
@@ -215,8 +217,8 @@ struct PanelView: View {
                     }
                     tabBar
                 }
-                // 换语言时整棵内容树重建：各页面是独立视图，输入不变时不会自己重算文案。
-                .id(appLanguage)
+                // 换语言、换皮肤时整棵内容树重建：各页面是独立视图，输入不变时不会自己重算文案和配色。
+                .id(contentIdentity)
                 .frame(width: w)
                 .frame(maxHeight: maxPanelHeight)
             } else {
@@ -228,7 +230,7 @@ struct PanelView: View {
                         .padding(.vertical, 4)
                     tabBar
                 }
-                .id(appLanguage)
+                .id(contentIdentity)
                 // 数据 / 项目 / 额度页的内容是异步加载的，量尺寸那一刻往往还是空的或很短；
                 // 不给下限的话，面板会按那个短高度打开，之后一直卡在很矮的画布上。
                 .frame(minHeight: mode == .cards || mode == .settings ? nil : 720, alignment: .top)
@@ -240,7 +242,7 @@ struct PanelView: View {
             height: scrollable ? layout.contentSize.height : nil,
             alignment: .top
         )
-        .background { PanelBackdrop(tint: backdropTint, animated: backdropAnimated) }
+        .background { PanelBackdrop(tint: backdropTint, animated: backdropAnimated, skin: store.skin) }
         .environment(\.maskPersonalInfo, store.captureMode)
         .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
@@ -258,6 +260,7 @@ struct PanelView: View {
         .onChange(of: store.popoverVisible) { visible in
             if !visible { notificationTool = nil }
         }
+        .onChange(of: skinChoice) { _ in store.refreshSkin() }
     }
 
     /// 背景渐变的颜色：跟着表盘当前的工具走；它的第一个额度告急时变橙 / 红。
@@ -267,6 +270,9 @@ struct PanelView: View {
         else { return Theme.accent }
         return Theme.quotaTint(remaining: tool.windows.first?.remaining ?? 100, base: tool.tint)
     }
+
+    /// 内容树的身份：语言或皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
+    private var contentIdentity: String { "\(appLanguage)|\(store.skin.rawValue)" }
 
     private var backdropAnimated: Bool {
         backdropMotion && !reduceMotion && store.popoverVisible
@@ -3320,6 +3326,8 @@ struct PanelView: View {
                             NotificationCenter.default.post(name: L10n.languageDidChange, object: nil)
                         }))
             }
+            settingsControlRow(L("皮肤")) { SkinMenu(selection: $skinChoice) }
+            settingsSkinDetailRow
             settingsToggleRow(L("背景动效"), isOn: $backdropMotion)
             settingsToggleRow(L("鼠标移开后自动收起"), isOn: $panelAutoCollapse)
             settingsControlRow(L("字体大小")) {
@@ -3328,6 +3336,37 @@ struct PanelView: View {
                     selection: $panelFontSize)
                     .frame(width: 104)
             }
+        }
+    }
+
+    /// 「皮肤」下面一行：轮换时写今天是哪套 + 一周 7 个色块（今天那块放大描边，只做展示）；
+    /// 固定某套七曜皮肤时换成一句说明；固定玻璃时不显示。
+    @ViewBuilder
+    var settingsSkinDetailRow: some View {
+        let choice = SkinChoice.overrideForShot ?? skinChoice
+        if choice == SkinChoice.rotate {
+            let today = store.skin
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L("今天 · %1$@%2$@", today.weekdayName, today.name))
+                        .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
+                        .foregroundStyle(Theme.tPrimary)
+                    Text(L("每天 0 点自动换下一套"))
+                        .font(.system(size: Theme.fontSize(10)))
+                        .foregroundStyle(Theme.tTertiary)
+                }
+                Spacer(minLength: 8)
+                SkinWeekStrip(today: today)
+            }
+            .padding(.vertical, 7)
+            .overlay(alignment: .top) { settingsRowRule }
+        } else if let fixed = PanelSkin(rawValue: choice), fixed != .glass {
+            Text(L("固定使用这一套，不再每天轮换。"))
+                .font(.system(size: Theme.fontSize(10.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 7)
+                .overlay(alignment: .top) { settingsRowRule }
         }
     }
 

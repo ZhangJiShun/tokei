@@ -27,6 +27,8 @@ enum Motion {
     static var ring: Animation { reduced ? fade : .timingCurve(0.4, 0, 0.2, 1, duration: 0.85) }
     /// 背景色（切换表盘工具）渐变。
     static var tint: Animation { reduced ? fade : .easeInOut(duration: 0.7) }
+    /// 换皮肤（每天 0 点轮换、设置里换一套）：新背景 1.2 秒淡入。
+    static var skin: Animation { reduced ? fade : .easeInOut(duration: 1.2) }
     /// 展开 / 收起。
     static var expand: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32) }
     /// 控件的高亮块、开关：弹簧。

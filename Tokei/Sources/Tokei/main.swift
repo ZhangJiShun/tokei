@@ -22,6 +22,18 @@ final class Store: ObservableObject {
     @Published var popoverVisible = false
     /// 面板固定住：点外面、鼠标移开都不收。只在本次运行内有效，重启后回到未固定。
     @Published var panelPinned = false
+    /// 当前生效的面板皮肤（设置「皮肤」+ 今天星期几算出来）。写入时同步给 `Theme` 的配色。
+    @Published private(set) var skin: PanelSkin = SkinRuntime.current {
+        didSet { SkinRuntime.current = skin }
+    }
+
+    /// 重新算一遍今天该用哪套皮肤：启动、打开面板、改设置、过 0 点时调用。没变就不动。
+    func refreshSkin(now: Date = Date()) {
+        let next = SkinChoice.resolve(SkinChoice.stored, date: now)
+        // 在 init 里调用时属性观察器不触发，所以这里也直接写一次。
+        SkinRuntime.current = next
+        if next != skin { skin = next }
+    }
     /// 复制页面图的瞬间为 true：页面里的邮箱打码、操作控件隐藏，截完立刻复原。
     @Published var captureMode = false
     /// 面板内容的承载视图，复制页面图时从它截图。
@@ -92,6 +104,7 @@ final class Store: ObservableObject {
         wipeScreen.hidePanel = { (NSApp.delegate as? AppDelegate)?.hidePanelForKeyboardLock() }
         keyboardLock.isBlocked = { [weak self] in self?.wipeScreen.active ?? false }
         quotaAlertsSubscription = quotaAlerts.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        refreshSkin()
     }
 
     func applyDisplayMode(updateStatusTitle: Bool = true) {
@@ -415,6 +428,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hoverCard.attach(to: b)
         }
         hoverCard.isSuppressed = { [weak self] in self?.panelController.isShown ?? false }
+        // 皮肤：启动时按设置和今天星期几定下来；过 0 点（系统发「日期变了」通知）时换到下一套。
+        store.refreshSkin()
+        NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged, object: nil, queue: .main
+        ) { [weak self] _ in self?.store.refreshSkin() }
         // 第一帧就要有数字：先读磁盘上的缓存，再画菜单栏（不然启动时会先画一个「…」）。
         store.primeCachedUsage()
         updateStatusTitle()
@@ -443,6 +461,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             (UserDefaults.standard.object(forKey: "panelAutoCollapse") as? Bool) ?? true
         }
         panelController.onVisibilityChange = { [weak self] visible in
+            // 打开面板时顺手核对一下今天的皮肤（睡眠跨天、改了系统日期也能对上）。
+            if visible { self?.store.refreshSkin() }
             self?.store.popoverVisible = visible
         }
         panelLayout.onPageWidthChange = { [weak self] in
@@ -1572,6 +1592,14 @@ if let idx = CommandLine.arguments.firstIndex(of: "--lang"),
    CommandLine.arguments.count > idx + 1 {
     // 离屏截图检查各语言排版用：Tokei --lang en --shot /tmp/en.png
     L10n.forcedLanguage = AppLanguage(rawValue: CommandLine.arguments[idx + 1])
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--skin"),
+   CommandLine.arguments.count > idx + 1 {
+    // 离屏截图检查各皮肤用：Tokei --skin wed --shot /tmp/wed.png（rotate / glass / mon…sun），不改用户设置。
+    SkinChoice.overrideForShot = CommandLine.arguments[idx + 1]
+    // 悬停卡片样本这类不建 Store 的截图也要用上这套皮肤。
+    SkinRuntime.current = SkinChoice.resolve(SkinChoice.stored, date: Date())
 }
 
 if let idx = CommandLine.arguments.firstIndex(of: "--mode"),

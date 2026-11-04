@@ -32,6 +32,10 @@ struct StatusHoverContent: Equatable {
 
 final class StatusHoverModel: ObservableObject {
     @Published var content = StatusHoverContent(title: "Tokei")
+    /// 卡片弹出时的皮肤（和主面板同一套）；七曜皮肤给卡片铺同款底色和缩小版背景动效。
+    @Published var skin: PanelSkin = SkinRuntime.current
+    /// 卡片正弹着：只有这时背景才动，收起后静止。
+    @Published var animating = false
 }
 
 /// 离屏样本用：把一份内容放进迷你面板（带圆角底，近似玻璃）。
@@ -160,6 +164,13 @@ struct MiniPanelView: View {
         .padding(EdgeInsets(top: 11, leading: 13, bottom: 10, trailing: 13))
         .frame(width: Self.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
+        // 七曜皮肤：和主面板同一套底色 + 缩小版背景动效（设计稿坐标按卡片尺寸缩放）；玻璃皮肤什么都不加。
+        .background {
+            if model.skin != .glass {
+                SkinBackdrop(skin: model.skin, animated: model.animating)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.panelCornerRadius, style: .continuous))
+            }
+        }
     }
 
     // MARK: 一个工具
@@ -496,6 +507,8 @@ final class StatusHoverCardController: NSObject {
     private var hideTimer: Timer?
     private var moveMonitor: Any?
     private var localMoveMonitor: Any?
+    /// 当前容器是按哪套皮肤建的：玻璃用系统液态玻璃，七曜皮肤用普通毛玻璃（皮肤底色铺在上面，和主面板一致）。
+    private var containerSkin: PanelSkin = .glass
 
     var isShown: Bool { window.isVisible }
 
@@ -511,6 +524,7 @@ final class StatusHoverCardController: NSObject {
         super.init()
         // 和完整面板同一个玻璃容器：窗口级毛玻璃 + 四角同一圆角。
         window.contentView = PanelContainerView(content: host, liquid: true)
+        containerSkin = .glass
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
@@ -588,6 +602,7 @@ final class StatusHoverCardController: NSObject {
         showTimer = nil
         cancelHide()
         window.orderOut(nil)
+        model.animating = false
         if let pending {
             self.pending = nil
             model.content = pending
@@ -627,6 +642,7 @@ final class StatusHoverCardController: NSObject {
     private func show() {
         showTimer = nil
         guard isHovering, !isSuppressed(), !model.content.isEmpty else { return }
+        applySkin()
         host.layoutSubtreeIfNeeded()
         place()
         window.alphaValue = 0
@@ -635,6 +651,20 @@ final class StatusHoverCardController: NSObject {
             context.duration = 0.12
             window.animator().alphaValue = 1
         }
+    }
+
+    /// 弹出前对齐主面板的皮肤：换了皮肤种类（玻璃 ↔ 七曜）就换一个容器；背景只在弹着、开了背景动效、
+    /// 系统没开「减少动态效果」时动。
+    private func applySkin() {
+        let skin = SkinRuntime.current
+        let liquid = skin == .glass
+        if liquid != (containerSkin == .glass) {
+            window.contentView = PanelContainerView(content: host, liquid: liquid)
+        }
+        containerSkin = skin
+        model.skin = skin
+        let motion = (UserDefaults.standard.object(forKey: "panelBackdropMotion") as? Bool) ?? true
+        model.animating = motion && !Motion.reduced
     }
 
     /// 面板顶边贴住菜单栏、水平居中于按钮，靠近屏幕边缘时被推进来（和完整面板同一套定位）。
