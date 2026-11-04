@@ -43,10 +43,13 @@ final class PanelContainerView: NSView {
     /// 内容交给玻璃托管；否则是普通毛玻璃，内容叠在上面。主面板仍用普通毛玻璃（2026-11-02 试过液态版，用户要求恢复）。
     private let glass: NSView
     private let content: NSView
+    /// 皮肤底色和背景动画（系统动画引擎播放），夹在毛玻璃和内容之间。只有主面板有（`withBackdrop`）；
+    /// 悬停卡片不跟皮肤，没有这一层。
+    let backdrop: SkinLayerView?
     private let maskLayer = CAShapeLayer()
     private var maskedSize: CGSize = .zero
 
-    init(content: NSView, liquid: Bool = false) {
+    init(content: NSView, liquid: Bool = false, withBackdrop: Bool = false) {
         self.content = content
         var useLiquid = false
         if #available(macOS 26.0, *), liquid { useLiquid = true }
@@ -56,12 +59,14 @@ final class PanelContainerView: NSView {
             // 内容交给玻璃自己托管（和 Dimble 一样）：系统才会按背后的亮暗调整玻璃和文字的衬度。
             g.contentView = content
             glass = g
+            backdrop = nil
         } else {
             let g = NSVisualEffectView()
             g.material = .popover
             g.blendingMode = .behindWindow
             g.state = .active
             glass = g
+            backdrop = withBackdrop ? SkinLayerView(frame: NSRect(origin: .zero, size: content.frame.size)) : nil
         }
         super.init(frame: NSRect(origin: .zero, size: content.frame.size))
         wantsLayer = true
@@ -73,6 +78,13 @@ final class PanelContainerView: NSView {
         content.wantsLayer = true
         content.layer?.mask = maskLayer
         // 液态玻璃的内容已在它的 contentView 里，由玻璃布局；毛玻璃则把内容叠在上面。
+        if let backdrop {
+            backdrop.frame = bounds
+            backdrop.autoresizingMask = [.width, .height]
+            // 背景层的圆角裁形：和内容同一个轮廓（毛玻璃靠 maskImage，图层用自己的圆角）。
+            backdrop.layer?.cornerRadius = Self.cornerRadius
+            addSubview(backdrop)
+        }
         if glass is NSVisualEffectView {
             content.frame = bounds
             content.autoresizingMask = [.width, .height]
@@ -134,7 +146,7 @@ final class PanelController: NSObject {
 
     init(content: NSView) {
         super.init()
-        window.contentView = PanelContainerView(content: content)
+        window.contentView = PanelContainerView(content: content, withBackdrop: true)
         window.onEscape = { [weak self] in
             guard let self, !self.isPinned() else { return }
             self.hide()

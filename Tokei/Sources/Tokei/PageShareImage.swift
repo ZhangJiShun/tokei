@@ -158,7 +158,7 @@ private struct PageShareCanvas: View {
                 .frame(height: 40)
         }
         .frame(width: content.size.width)
-        .background { PanelBackdrop(tint: context.tint, animated: false, opaqueBase: true, skin: SkinRuntime.current) }
+        .background { PanelBackdrop(tint: context.tint, opaqueBase: true, skin: SkinRuntime.current) }
         .shareImageShape()
     }
 }

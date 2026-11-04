@@ -32,10 +32,8 @@ struct StatusHoverContent: Equatable {
 
 final class StatusHoverModel: ObservableObject {
     @Published var content = StatusHoverContent(title: "Tokei")
-    /// 卡片弹出时的皮肤（和主面板同一套）；七曜皮肤给卡片铺同款底色和缩小版背景动效。
-    @Published var skin: PanelSkin = SkinRuntime.current
-    /// 卡片正弹着：只有这时背景才动，收起后静止。
-    @Published var animating = false
+    /// 卡片正弹着（收起后视图树还在，靠它让小绿点停下）。
+    @Published var visible = false
 }
 
 /// 离屏样本用：把一份内容放进迷你面板（带圆角底，近似玻璃）。
@@ -50,23 +48,49 @@ struct MiniPanelSampleCell: View {
     }
 }
 
-/// 呼吸的小绿点：核心不动，光圈向外扩散并淡出（声呐式）。「减少动态效果」时只画静止的点。
+/// 呼吸的小绿点：核心不动，光圈向外扩散并淡出（声呐式），2.2 秒一轮。「减少动态效果」时只画静止的点。
+/// 只在卡片弹着时呼吸，而且不用 repeatForever：卡片收起后视图树还在，循环的状态动画停不干净，
+/// 会一直驱动显示刷新、空耗 CPU（2026-11-04 采样发现）。改用 TimelineView 按时间算，
+/// 卡片一收起这个 TimelineView 就被移除，动画必然停下。
 private struct LiveDot: View {
     var size: CGFloat = 6
-    @State private var spread = false
+    @Environment(\.hoverCardVisible) private var visible
 
     var body: some View {
-        ZStack {
-            Circle().fill(Theme.okGreen.opacity(0.55))
-                .scaleEffect(spread ? 3 : 1)
-                .opacity(spread ? 0 : 1)
-            Circle().fill(Theme.okGreen)
+        Group {
+            if visible && !Motion.reduced {
+                TimelineView(.animation) { context in
+                    dot(spread: Self.spread(at: context.date))
+                }
+            } else {
+                dot(spread: 0)
+            }
         }
         .frame(width: size, height: size)
-        .onAppear {
-            guard !Motion.reduced else { return }
-            withAnimation(Motion.breathe) { spread = true }
+    }
+
+    /// 0…1：光圈扩散到哪儿（缓出），2.2 秒一轮。
+    static func spread(at date: Date) -> Double {
+        let x = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.2) / 2.2
+        return 1 - (1 - x) * (1 - x)
+    }
+
+    private func dot(spread p: Double) -> some View {
+        ZStack {
+            Circle().fill(Theme.okGreen.opacity(0.55))
+                .scaleEffect(1 + 2 * p)
+                .opacity(1 - p)
+            Circle().fill(Theme.okGreen)
         }
+    }
+}
+
+private struct HoverCardVisibleKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// 悬停卡片此刻是否弹着（只有弹着时小绿点才呼吸）。
+    var hoverCardVisible: Bool {
+        get { self[HoverCardVisibleKey.self] }
+        set { self[HoverCardVisibleKey.self] = newValue }
     }
 }
 
@@ -93,7 +117,7 @@ private struct StatusPill: View {
         let (fg, bg): (Color, Color) = {
             switch kind {
             case .inUse, .multi: return (Theme.okGreen, Theme.okGreen.opacity(0.15))
-            case .idle: return (Theme.tTertiary, Theme.trackFill)
+            case .idle: return (Theme.Glass.tTertiary, Theme.Glass.trackFill)
             case .stale: return (Theme.staleAmber, Theme.staleAmber.opacity(0.14))
             }
         }()
@@ -103,7 +127,7 @@ private struct StatusPill: View {
                 LiveDot()
                 Text(L("正在使用")).font(font)
             case .idle:
-                Circle().stroke(Theme.tTertiary, lineWidth: 1.3).frame(width: 6, height: 6)
+                Circle().stroke(Theme.Glass.tTertiary, lineWidth: 1.3).frame(width: 6, height: 6)
                 Text(L("空闲")).font(font)
             case .multi(let count):
                 LiveDot()
@@ -124,6 +148,7 @@ private struct StatusPill: View {
 }
 
 /// 迷你面板。宽 232，四角 20 的液态玻璃（`PanelContainerView(liquid: true)`；完整面板仍是普通毛玻璃、同为 20pt）。
+/// 不跟主面板的皮肤：文字层级、轨道、分隔线固定用玻璃那一套（`Theme.Glass`），2026-11-04 用户要求。
 struct MiniPanelView: View {
     @ObservedObject var model: StatusHoverModel
     static let width: CGFloat = 232
@@ -135,7 +160,7 @@ struct MiniPanelView: View {
             if let panel = content.panel {
                 ForEach(Array(panel.groups.enumerated()), id: \.offset) { index, group in
                     if index > 0 {
-                        Rectangle().fill(Theme.separator).frame(height: 1).padding(.vertical, 10)
+                        Rectangle().fill(Theme.Glass.separator).frame(height: 1).padding(.vertical, 10)
                     }
                     groupView(group, also: index == 0 ? panel.also : [])
                 }
@@ -151,26 +176,20 @@ struct MiniPanelView: View {
             } else {
                 Text(content.title)
                     .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .foregroundStyle(Theme.Glass.tPrimary)
                 ForEach(Array((content.lines + content.footnotes).enumerated()), id: \.offset) { _, line in
                     Text(line)
                         .font(.system(size: Theme.fontSize(10.5)).monospacedDigit())
-                        .foregroundStyle(Theme.tSecondary)
+                        .foregroundStyle(Theme.Glass.tSecondary)
                         .padding(.top, 3)
                 }
             }
         }
+        .environment(\.hoverCardVisible, model.visible)
         .onPreferenceChange(TitleWidthKey.self) { titleWidth = $0 }
         .padding(EdgeInsets(top: 11, leading: 13, bottom: 10, trailing: 13))
         .frame(width: Self.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        // 七曜皮肤：和主面板同一套底色 + 缩小版背景动效（设计稿坐标按卡片尺寸缩放）；玻璃皮肤什么都不加。
-        .background {
-            if model.skin != .glass {
-                SkinBackdrop(skin: model.skin, animated: model.animating)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.panelCornerRadius, style: .continuous))
-            }
-        }
     }
 
     // MARK: 一个工具
@@ -186,57 +205,57 @@ struct MiniPanelView: View {
                 }
                 Text(group.name)
                     .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .foregroundStyle(Theme.Glass.tPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 if let number = group.account {
-                    AccountBadge(number: number, tint: Theme.tPrimary, ink: Theme.badgeInk)
+                    AccountBadge(number: number, tint: Theme.Glass.tPrimary, ink: Theme.badgeInk)
                 }
                 Spacer(minLength: 6)
                 statusView(group.status, also: also)
             }
             ForEach(Array(group.rows.enumerated()), id: \.offset) { tier, row in
-                rowView(row, tier: tier, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.tPrimary)
+                rowView(row, tier: tier, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.Glass.tPrimary)
                     .padding(.top, 8)
             }
             if let big = group.big {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(big.value)
                         .font(.num(Theme.fontSize(20), .semibold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .foregroundStyle(Theme.Glass.tPrimary)
                         .numberTransition(big.value)
                     Text(big.label)
                         .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .foregroundStyle(Theme.Glass.tSecondary)
                 }
                 .padding(.top, 8)
                 if let note = big.note {
                     Text(note)
                         .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .foregroundStyle(Theme.Glass.tSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
                 }
                 if let parts = big.parts {
-                    tokenParts(parts, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.tPrimary)
+                    tokenParts(parts, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.Glass.tPrimary)
                         .padding(.top, 8)
                 }
                 if let footnote = big.footnote {
                     Text(footnote)
                         .font(.num(Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .foregroundStyle(Theme.Glass.tSecondary)
                         .lineLimit(1)
                         .padding(.top, parts(big) ? 6 : 3)
                 }
             }
             if !group.otherAccounts.isEmpty {
-                Rectangle().fill(Theme.separator).frame(height: 1).padding(.top, 10)
+                Rectangle().fill(Theme.Glass.separator).frame(height: 1).padding(.top, 10)
                 ForEach(Array(group.otherAccounts.enumerated()), id: \.offset) { _, other in
                     HStack(spacing: 6) {
-                        AccountBadge(number: other.number, tint: Theme.tSecondary, ink: Theme.badgeInk)
+                        AccountBadge(number: other.number, tint: Theme.Glass.tSecondary, ink: Theme.badgeInk)
                         Text(other.text)
                             .font(.num(Theme.fontSize(10.5)))
-                            .foregroundStyle(Theme.tSecondary)
+                            .foregroundStyle(Theme.Glass.tSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.9)
                     }
@@ -288,9 +307,9 @@ struct MiniPanelView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(spacing: 5) {
                         Circle().fill(base.opacity(item.opacity)).frame(width: 6, height: 6)
-                        Text(item.label).foregroundStyle(Theme.tSecondary)
+                        Text(item.label).foregroundStyle(Theme.Glass.tSecondary)
                         Spacer(minLength: 2)
-                        Text(Fmt.human(item.value)).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.tPrimary)
+                        Text(Fmt.human(item.value)).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.Glass.tPrimary)
                     }
                     .font(.system(size: Theme.fontSize(10)))
                     .lineLimit(1)
@@ -316,7 +335,7 @@ struct MiniPanelView: View {
 
     private func toneColor(_ tone: MiniPanelContent.Tone) -> Color {
         switch tone {
-        case .ok: return Theme.tPrimary
+        case .ok: return Theme.Glass.tPrimary
         case .warn: return Theme.warnOrange
         case .crit: return Theme.warnRed
         }
@@ -345,7 +364,7 @@ struct MiniPanelView: View {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(row.title)
                     .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tPrimary)
+                    .foregroundStyle(Theme.Glass.tPrimary)
                     .padding(.leading, 12)
                     .overlay(alignment: .leading) {
                         Circle().fill(color).frame(width: 6, height: 6)
@@ -359,13 +378,13 @@ struct MiniPanelView: View {
                 Spacer(minLength: 6)
                 Text(trailing)
                     .font(.num(Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .foregroundStyle(Theme.Glass.tSecondary)
                     .lineLimit(1)
             }
             // 条的高度由轨道自己定死（3pt）。填充条和配速刻度各画在轨道的一层叠加里：
             // 刻度比条高，如果和填充条放在同一个 ZStack，会把容器撑高，弹性高度的填充条跟着变粗。
             let fraction = min(1, max(0, (row.remaining ?? 0) / 100))
-            Capsule().fill(Theme.trackFill)
+            Capsule().fill(Theme.Glass.trackFill)
                 .frame(height: 3)
                 .overlay {
                     GeometryReader { proxy in
@@ -379,7 +398,7 @@ struct MiniPanelView: View {
                         // 匀速消耗此刻应剩的位置：刻度在条的右边 = 用得比匀速快。
                         GeometryReader { proxy in
                             RoundedRectangle(cornerRadius: 0.75)
-                                .fill(Theme.tPrimary.opacity(0.5))
+                                .fill(Theme.Glass.tPrimary.opacity(0.5))
                                 .frame(width: 1.5, height: 7)
                                 .position(x: proxy.size.width * pace, y: proxy.size.height / 2)
                         }
@@ -392,7 +411,7 @@ struct MiniPanelView: View {
 
     /// 一句结论：行首是对勾（充足）或感叹号（快用完、用得太快），颜色跟着语气走。
     private func verdictView(_ verdict: MiniPanelContent.Verdict) -> some View {
-        let color: Color = verdict.tone == .ok ? Theme.tSecondary : toneColor(verdict.tone)
+        let color: Color = verdict.tone == .ok ? Theme.Glass.tSecondary : toneColor(verdict.tone)
         let icon: Color = verdict.tone == .ok ? Theme.okGreen : toneColor(verdict.tone)
         return HStack(alignment: .firstTextBaseline, spacing: 5) {
             Image(systemName: verdict.tone == .ok ? "checkmark.circle" : "exclamationmark.circle")
@@ -411,20 +430,20 @@ struct MiniPanelView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(L("同时在用"))
                 .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .foregroundStyle(Theme.Glass.tTertiary)
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 alsoRow(row)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 8)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 1).padding(.horizontal, -13) }
+        .overlay(alignment: .top) { Rectangle().fill(Theme.Glass.separator).frame(height: 1).padding(.horizontal, -13) }
         .padding(.top, 10)
     }
 
     private func alsoRow(_ row: MiniPanelContent.Also) -> some View {
         let tool = ActivityTool(rawValue: row.toolID)
-        let base = tool.map(Self.baseColor) ?? Theme.tPrimary
+        let base = tool.map(Self.baseColor) ?? Theme.Glass.tPrimary
         return HStack(spacing: 6) {
             if let tool {
                 Image(nsImage: ToolIcons.appIcon(tool)).resizable().interpolation(.high)
@@ -432,14 +451,14 @@ struct MiniPanelView: View {
             }
             Text(row.name)
                 .font(.system(size: Theme.fontSize(10.5)))
-                .foregroundStyle(Theme.tSecondary)
+                .foregroundStyle(Theme.Glass.tSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(width: 56, alignment: .leading)
             if let remaining = row.remaining {
                 let fraction = min(1, max(0, remaining / 100))
                 let color = Theme.quotaBarColor(remaining: remaining, base: base, tier: 0, stale: row.stale)
-                Capsule().fill(Theme.trackFill)
+                Capsule().fill(Theme.Glass.trackFill)
                     .frame(height: 3)
                     .overlay {
                         GeometryReader { proxy in
@@ -458,7 +477,7 @@ struct MiniPanelView: View {
                 Spacer(minLength: 4)
                 Text(row.text ?? "—")
                     .font(.num(Theme.fontSize(10.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .foregroundStyle(Theme.Glass.tSecondary)
                     .lineLimit(1)
             }
         }
@@ -474,14 +493,14 @@ struct MiniPanelView: View {
                     }
                     Text(note.text)
                         .font(.num(Theme.fontSize(10)))
-                        .foregroundStyle(note.warning ? Theme.warnOrange : Theme.tTertiary)
+                        .foregroundStyle(note.warning ? Theme.warnOrange : Theme.Glass.tTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .padding(.top, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 1).padding(.horizontal, -13) }
+        .overlay(alignment: .top) { Rectangle().fill(Theme.Glass.separator).frame(height: 1).padding(.horizontal, -13) }
         .padding(.top, 10)
     }
 }
@@ -507,8 +526,6 @@ final class StatusHoverCardController: NSObject {
     private var hideTimer: Timer?
     private var moveMonitor: Any?
     private var localMoveMonitor: Any?
-    /// 当前容器是按哪套皮肤建的：玻璃用系统液态玻璃，七曜皮肤用普通毛玻璃（皮肤底色铺在上面，和主面板一致）。
-    private var containerSkin: PanelSkin = .glass
 
     var isShown: Bool { window.isVisible }
 
@@ -524,7 +541,6 @@ final class StatusHoverCardController: NSObject {
         super.init()
         // 和完整面板同一个玻璃容器：窗口级毛玻璃 + 四角同一圆角。
         window.contentView = PanelContainerView(content: host, liquid: true)
-        containerSkin = .glass
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
@@ -602,7 +618,7 @@ final class StatusHoverCardController: NSObject {
         showTimer = nil
         cancelHide()
         window.orderOut(nil)
-        model.animating = false
+        model.visible = false
         if let pending {
             self.pending = nil
             model.content = pending
@@ -642,7 +658,7 @@ final class StatusHoverCardController: NSObject {
     private func show() {
         showTimer = nil
         guard isHovering, !isSuppressed(), !model.content.isEmpty else { return }
-        applySkin()
+        model.visible = true
         host.layoutSubtreeIfNeeded()
         place()
         window.alphaValue = 0
@@ -651,20 +667,6 @@ final class StatusHoverCardController: NSObject {
             context.duration = 0.12
             window.animator().alphaValue = 1
         }
-    }
-
-    /// 弹出前对齐主面板的皮肤：换了皮肤种类（玻璃 ↔ 七曜）就换一个容器；背景只在弹着、开了背景动效、
-    /// 系统没开「减少动态效果」时动。
-    private func applySkin() {
-        let skin = SkinRuntime.current
-        let liquid = skin == .glass
-        if liquid != (containerSkin == .glass) {
-            window.contentView = PanelContainerView(content: host, liquid: liquid)
-        }
-        containerSkin = skin
-        model.skin = skin
-        let motion = (UserDefaults.standard.object(forKey: "panelBackdropMotion") as? Bool) ?? true
-        model.animating = motion && !Motion.reduced
     }
 
     /// 面板顶边贴住菜单栏、水平居中于按钮，靠近屏幕边缘时被推进来（和完整面板同一套定位）。

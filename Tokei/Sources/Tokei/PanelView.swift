@@ -242,7 +242,7 @@ struct PanelView: View {
             height: scrollable ? layout.contentSize.height : nil,
             alignment: .top
         )
-        .background { PanelBackdrop(tint: backdropTint, animated: backdropAnimated, skin: store.skin) }
+        .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
         .environment(\.maskPersonalInfo, store.captureMode)
         .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
@@ -273,10 +273,6 @@ struct PanelView: View {
 
     /// 内容树的身份：语言或皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
     private var contentIdentity: String { "\(appLanguage)|\(store.skin.rawValue)" }
-
-    private var backdropAnimated: Bool {
-        backdropMotion && !reduceMotion && store.popoverVisible
-    }
 
     /// 标题栏 + 首页多一条时间范围切换，固定在面板顶部。
     private var headerBar: some View {
@@ -321,6 +317,8 @@ struct PanelView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.horizontal, Theme.outerPad)
                     .padding(.vertical, 4)
+                    // 滚动条跟随皮肤：无槽细滑块（接了鼠标也不出现白色的传统滚动条）。
+                    .skinScroller()
             }
         } else {
             ScrollViewReader { proxy in
@@ -3035,7 +3033,6 @@ struct PanelView: View {
         }
     }
 
-    @State private var updateSpin = false
 
     private var updateRing: some View {
         Circle()
@@ -3057,20 +3054,9 @@ struct PanelView: View {
                 if Updater.isLocalBuild { openUpdateSection() } else { updater.performUpdate() }
             } label: {
                 ZStack {
-                    // 面板关着时退化成静态圆环。这棵视图树永不释放,
-                    // repeatForever 会一直驱动 CoreAnimation 显示周期空烧 CPU。
-                    if store.popoverVisible && !Motion.reduced {
-                        updateRing
-                            .rotationEffect(.degrees(updateSpin ? 360 : 0))
-                            .onAppear {
-                                withAnimation(Motion.spin) {
-                                    updateSpin = true
-                                }
-                            }
-                            .onDisappear { updateSpin = false }
-                    } else {
-                        updateRing
-                    }
+                    // 静态圆环，不转：无限旋转会让整块面板每一帧都重算一遍，面板开着时多耗约 9% CPU
+                    // （2026-11-04 实测；用户要求改成不转）。渐变色的圆环本身已经够醒目。
+                    updateRing
                     Image(systemName: "arrow.up")
                         .font(.system(size: Theme.fontSize(10), weight: .bold))
                         .foregroundStyle(Theme.tPrimary)
@@ -3100,7 +3086,6 @@ struct PanelView: View {
                         lineWidth: 2
                     )
                     .frame(width: 26, height: 26)
-                    .rotationEffect(.degrees(updateSpin ? 360 : 0))
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: Theme.fontSize(9), weight: .bold))
                     .foregroundStyle(Theme.claude)

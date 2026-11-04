@@ -1,13 +1,13 @@
 import SwiftUI
 
-// 七曜皮肤的面板背景：一层皮肤底色 + 一幅慢慢动的背景画（铺满整块面板）。
-// 只画在内容后面；文字、数字本身不动。全部用天然柔边的渐变画，不用实时模糊（省电）。
-// 动画由 TimelineView 驱动：大块背景每秒 15 帧，气泡 / 火星粒子层每秒 60 帧；面板关着、关了动效或系统「减少动态效果」时静止。
+// 七曜皮肤背景的静态版：一层皮肤底色 + 某一刻的背景画，给离屏截图、复制页面图、悬停卡片样本用。
+// 真实窗口里的背景动画由 SkinLayerBackdrop.swift 交给系统动画引擎播放，两边用同一套设计稿坐标和参数。
 // 坐标按效果图的 380 × 640 设计稿写，画的时候按实际面板尺寸缩放。
 
 struct SkinBackdrop: View {
     var skin: PanelSkin
-    var animated: Bool
+    /// 画哪一刻（秒）；离屏截图、复制页面图取固定的一刻。
+    var t: Double = 7
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -16,36 +16,12 @@ struct SkinBackdrop: View {
             ZStack {
                 // 皮肤底色盖在系统毛玻璃上：保留一点通透，主色调由皮肤决定。
                 Rectangle().fill(tone.base.color(dark ? 0.92 : 0.86))
-                if animated && !RenderMode.offscreen {
-                    // 大块的柔光走得慢，每秒 15 帧就够顺；气泡、火星这类小粒子走得快，
-                    // 单独一层按每秒 60 帧画（只画几十个小圆点，开销很小），否则看起来一顿一顿的。
-                    TimelineView(.animation(minimumInterval: 1.0 / 15)) { context in
-                        scene(t: context.date.timeIntervalSinceReferenceDate, dark: dark)
-                    }
-                    if SkinScene.hasParticles(skin) {
-                        TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
-                            particles(t: context.date.timeIntervalSinceReferenceDate, dark: dark)
-                        }
-                    }
-                } else {
-                    scene(t: 7, dark: dark)
-                    particles(t: 7, dark: dark)
+                Canvas { context, size in
+                    var p = SkinPainter(context: context, size: size)
+                    SkinScene.draw(skin, painter: &p, t: t, dark: dark)
+                    SkinScene.drawParticles(skin, painter: &p, t: t, dark: dark)
                 }
             }
-        }
-    }
-
-    private func particles(t: Double, dark: Bool) -> some View {
-        Canvas { context, size in
-            var p = SkinPainter(context: context, size: size)
-            SkinScene.drawParticles(skin, painter: &p, t: t, dark: dark)
-        }
-    }
-
-    private func scene(t: Double, dark: Bool) -> some View {
-        Canvas { context, size in
-            var p = SkinPainter(context: context, size: size)
-            SkinScene.draw(skin, painter: &p, t: t, dark: dark)
         }
     }
 }
@@ -135,9 +111,6 @@ enum SkinScene {
         return v < 0 ? v + 640 : v
     }
 
-    /// 哪些皮肤有快速移动的小粒子（单独一层、60 帧画）。
-    static func hasParticles(_ skin: PanelSkin) -> Bool { skin == .wed || skin == .tue }
-
     static func drawParticles(_ skin: PanelSkin, painter p: inout SkinPainter, t: Double, dark: Bool) {
         switch skin {
         case .wed: waterBubbles(p, t, dark)
@@ -160,7 +133,16 @@ enum SkinScene {
     }
 
     /// 星点 / 光点的固定位置（设计稿比例）。
-    private static let sparkles: [(Double, Double)] = [
+    /// 周二火星的位置（设计稿比例）和半径。
+    static let fireSparkSpots: [(Double, Double, Double)] = [(0.12, 0.20, 0.7), (0.62, 0.48, 0.6), (0.84, 0.76, 0.8), (0.36, 0.88, 0.6), (0.92, 0.14, 0.5)]
+    /// 周五金粉的位置（设计稿比例）。
+    static let goldDustSpots: [(Double, Double)] = [(0.15, 0.30), (0.55, 0.62), (0.80, 0.20), (0.35, 0.85), (0.90, 0.70)]
+    /// 周四五团树影光斑：位置、大小、摇晃周期和相位。
+    static let leafSpots: [(x: Double, y: Double, rx: Double, ry: Double, period: Double, phase: Double)] = [
+        (70, 105, 100, 85, 16, 0), (325, 220, 75, 70, 20, 0.3), (110, 405, 90, 75, 14, 0.7),
+        (310, 525, 80, 75, 22, 0.2), (175, 620, 65, 60, 18, 0.65),
+    ]
+    static let sparkleSpots: [(Double, Double)] = [
         (0.20, 0.04), (0.70, 0.09), (0.88, 0.26), (0.08, 0.38), (0.93, 0.52), (0.04, 0.66), (0.96, 0.79), (0.50, 0.97),
     ]
 
@@ -172,7 +154,7 @@ enum SkinScene {
         p.glow(190 + 130 * wave(t, 60), 355, rx: 320, ry: 55, c, 0.4)
         p.glow(190 + 120 * wave(t, 52, 0.3), 525, rx: 320, ry: 55, c, 0.4)
         if dark {
-            for (i, s) in sparkles.enumerated() {
+            for (i, s) in sparkleSpots.enumerated() {
                 p.dot(s.0 * 380, s.1 * 640, r: 0.6, SkinRGB(255, 255, 255), 0.375 + 0.225 * wave(t, 12, Double(i) * 0.17))
             }
         }
@@ -190,11 +172,10 @@ enum SkinScene {
         }
     }
 
-    /// 火星（粒子层）：往上飘得比较快，单独按 60 帧画。
+    /// 火星：小光点匀速往上飘。
     private static func fireSparks(_ p: SkinPainter, _ t: Double) {
         let shift = 640 * loop(t, 14)
-        let sparks: [(Double, Double, Double)] = [(0.12, 0.20, 0.7), (0.62, 0.48, 0.6), (0.84, 0.76, 0.8), (0.36, 0.88, 0.6), (0.92, 0.14, 0.5)]
-        for s in sparks {
+        for s in fireSparkSpots {
             p.dot(s.0 * 380, drift(s.1 * 640, shift: shift), r: s.2, SkinRGB(255, 160, 85), 0.8)
         }
     }
@@ -216,7 +197,7 @@ enum SkinScene {
         p.glow(170 + c3.0, 620 + c3.1, rx: 230, ry: 150, deep, 0.42)
     }
 
-    /// 气泡（粒子层）：上浮得快，单独按 60 帧画，不然一格一格地跳。
+    /// 气泡：快慢不一地往上浮、边浮边晃。
     private static func waterBubbles(_ p: SkinPainter, _ t: Double, _ dark: Bool) {
         let w = dark ? SkinRGB(120, 225, 235) : SkinRGB(30, 150, 175)
         for b in bubbleSeeds {
@@ -230,7 +211,7 @@ enum SkinScene {
     }
 
     /// 22 颗气泡的固定参数（固定随机种子，每次启动一样）：横向位置、半径、浮到顶要几秒、相位、晃动幅度和周期。
-    private static let bubbleSeeds: [(x: Double, radius: Double, duration: Double, phase: Double, sway: Double, swayPeriod: Double)] = {
+    static let bubbleSeeds: [(x: Double, radius: Double, duration: Double, phase: Double, sway: Double, swayPeriod: Double)] = {
         var seed: UInt64 = 0x5EED_0B0B
         func next() -> Double {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
@@ -245,11 +226,7 @@ enum SkinScene {
     // MARK: 周四 · 木：五团树影光斑被风吹得轻轻摇晃，一道斜光束忽明忽暗。
     private static func wood(_ p: SkinPainter, _ t: Double, _ dark: Bool) {
         let leaf = dark ? SkinRGB(190, 240, 140) : SkinRGB(140, 200, 80)
-        let spots: [(x: Double, y: Double, rx: Double, ry: Double, period: Double, phase: Double)] = [
-            (70, 105, 100, 85, 16, 0), (325, 220, 75, 70, 20, 0.3), (110, 405, 90, 75, 14, 0.7),
-            (310, 525, 80, 75, 22, 0.2), (175, 620, 65, 60, 18, 0.65),
-        ]
-        for s in spots {
+        for s in leafSpots {
             let w = wave(t, s.period, s.phase)
             let scale = 1 + 0.1 * w
             p.glow(s.x + 14 * w, s.y - 8 * w, rx: s.rx * scale, ry: s.ry * scale, leaf,
@@ -274,8 +251,7 @@ enum SkinScene {
         p.glow(-210 + 820 * u, 320, rx: 170, ry: 600, gold, 0.16 * envelope(u, edge: 0.18), angle: 28,
                stops: [(0, 1), (0.6, 0.6), (1, 0)])
         let shift = 640 * loop(t, 60)
-        let dust: [(Double, Double)] = [(0.15, 0.30), (0.55, 0.62), (0.80, 0.20), (0.35, 0.85), (0.90, 0.70)]
-        for (i, d) in dust.enumerated() {
+        for (i, d) in goldDustSpots.enumerated() {
             let sway = 80 * loop(t, 60) * (i.isMultiple(of: 2) ? 1 : -1)
             p.dot(d.0 * 380 + sway, drift(d.1 * 640, shift: shift), r: 0.55, gold, 0.36)
         }

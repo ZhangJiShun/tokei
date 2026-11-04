@@ -375,6 +375,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastActivityRootCheck = Date.distantPast
     /// 菜单栏项的悬停卡片（代替系统提示）。
     let hoverCard = StatusHoverCardController()
+    /// 面板背景动画层跟着皮肤、面板可见、「背景动效」开关走。
+    private var backdropSubscriptions: Set<AnyCancellable> = []
     /// 上一次写给辅助功能的文字：没变就不重设（重设会让系统白做一遍工作）。
     private var lastAccessibilityLabel = ""
     private var lastPresentationKey = ""
@@ -410,6 +412,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
     static let grokColor   = NSColor(red: 0.65, green: 0.68, blue: 0.75, alpha: 1)
     static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
+
+    /// 把当前皮肤和「该不该动」交给面板的背景动画层。`@Published` 的 sink 在值写入之前回调，所以新值由参数带进来。
+    private func updatePanelBackdrop(skin: PanelSkin? = nil, visible: Bool? = nil) {
+        guard let backdrop = (panelController?.window.contentView as? PanelContainerView)?.backdrop else { return }
+        backdrop.skin = skin ?? store.skin
+        let motion = (UserDefaults.standard.object(forKey: "panelBackdropMotion") as? Bool) ?? true
+        backdrop.animating = (visible ?? store.popoverVisible) && motion
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         store.quotaAlerts.attach()
@@ -456,6 +466,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.sizingOptions = []
         store.snapshotHost = host
         panelController = PanelController(content: host)
+        // 面板背景交给系统动画引擎（SkinLayerView）：换皮肤、面板开 / 关、改「背景动效」开关时同步过去。
+        store.$skin.sink { [weak self] skin in self?.updatePanelBackdrop(skin: skin) }.store(in: &backdropSubscriptions)
+        store.$popoverVisible.sink { [weak self] visible in self?.updatePanelBackdrop(visible: visible) }.store(in: &backdropSubscriptions)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updatePanelBackdrop() }
+            .store(in: &backdropSubscriptions)
         panelController.isPinned = { [weak self] in self?.store.panelPinned ?? false }
         panelController.autoCollapseEnabled = {
             (UserDefaults.standard.object(forKey: "panelAutoCollapse") as? Bool) ?? true
@@ -1265,6 +1282,37 @@ enum Shot {
 
     /// `--panel-shape`：把真实面板按窗口的轮廓（四角同一圆角）裁出来，放在一条模拟菜单栏下面，
     /// 用来检查顶角、底角的样子。
+    /// `--backdrop-layer --skin wed --scheme light --shot out.png`：把真实窗口用的背景动画层（SkinLayerView，
+    /// 系统动画引擎播放的那一层）按 380 × 700 画成一张图，检查它和静态版（SkinBackdrop）画的是不是一样。
+    /// 画的是各图层动画的第一帧（模型值）；动起来的样子要装包后看。
+    static func backdropLayer(path: String) {
+        _ = NSApplication.shared
+        let dark = !(CommandLine.arguments.firstIndex(of: "--scheme").map { CommandLine.arguments[$0 + 1] == "light" } ?? false)
+        let view = SkinLayerView(frame: NSRect(x: 0, y: 0, width: 380, height: 700))
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        view.skin = SkinRuntime.current
+        view.layout()
+        guard let layer = view.layer,
+              let ctx = CGContext(data: nil, width: 760, height: 1400, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { exit(1) }
+        // 底下垫一层近似的毛玻璃色，看得出半透明的皮肤底色。
+        ctx.setFillColor(dark ? CGColor(gray: 0.16, alpha: 1) : CGColor(gray: 0.94, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 760, height: 1400))
+        ctx.scaleBy(x: 2, y: 2)
+        // 单独渲染一个图层时，它自己的「y 向下」翻转不生效（窗口里由上层合成时才翻）；这里手动翻过来，和窗口里看到的一致。
+        if layer.isGeometryFlipped {
+            ctx.translateBy(x: 0, y: 700)
+            ctx.scaleBy(x: 1, y: -1)
+        }
+        layer.render(in: ctx)
+        if let image = ctx.makeImage(),
+           let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path))
+        }
+        exit(0)
+    }
+
     static func panelShape(path: String, scheme: ColorScheme) {
         RenderMode.offscreen = true
         NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
@@ -1405,6 +1453,7 @@ enum Shot {
         if CommandLine.arguments.contains("--menubar-sample") { menuBarSample(path: path) }
         if CommandLine.arguments.contains("--menubar-idle-sample") { menuBarIdleSample(path: path) }
         if CommandLine.arguments.contains("--hover-sample") { hoverSample(path: path) }
+        if CommandLine.arguments.contains("--backdrop-layer") { backdropLayer(path: path) }
         if CommandLine.arguments.contains("--panel-shape") {
             _ = NSApplication.shared
             var scheme: ColorScheme = .dark

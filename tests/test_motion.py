@@ -38,10 +38,11 @@ class MotionTests(unittest.TestCase):
         self.assertEqual([], offenders, "动画曲线只能引用 Motion.swift：" + ", ".join(offenders))
 
     def test_reduce_motion_silences_the_loud_animations(self):
-        """无限旋转、刷新转圈在系统「减少动态效果」下要停。
+        """刷新转圈在系统「减少动态效果」下要停；「有新版本」圆环不再无限旋转（2026-11-04 改为静止，省 CPU）。
         成就弹跳 / 扫光和撒花是用户明确要保留的庆祝效果（只在打开回顾页时播一次），不降级。"""
         panel, design, wrapped = read("PanelView.swift"), read("Design.swift"), read("WrappedView.swift")
-        self.assertIn("store.popoverVisible && !Motion.reduced", panel)
+        self.assertNotIn("repeatForever", panel, "面板里不要无限循环的动画：它会让整块面板每一帧都重算")
+        self.assertNotIn("Motion.spin", panel)
         self.assertIn("if spinning && !Motion.reduced", design)
         self.assertIn("Motion.pop", wrapped)
         self.assertIn("Motion.fall(", wrapped)

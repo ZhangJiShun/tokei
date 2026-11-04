@@ -37,10 +37,6 @@ enum Motion {
     static var hover: Animation { reduced ? fade : .easeOut(duration: 0.12) }
     /// 庆祝类的弹出（成就徽标）：偏弹的弹簧。「减少动态效果」时调用方应直接跳过这类动画。
     static var pop: Animation { .spring(response: 0.45, dampingFraction: 0.5) }
-    /// 更新图标的匀速自转（面板开着且没开「减少动态效果」时才用）。
-    static var spin: Animation { .linear(duration: 2.5).repeatForever(autoreverses: false) }
-    /// 「正在使用」的呼吸：光圈匀速向外扩散并淡出，循环播放。「减少动态效果」时调用方不播。
-    static var breathe: Animation { .easeOut(duration: 2.2).repeatForever(autoreverses: false) }
     /// 成就徽标上扫过的一道微光。
     /// 清洁键盘：按住解锁时进度匀速填满；松手后很快退回。
     static func holdFill(_ seconds: Double) -> Animation { .linear(duration: seconds) }
