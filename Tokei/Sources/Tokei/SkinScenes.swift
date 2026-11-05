@@ -211,8 +211,10 @@ struct SceneBuilder {
 
     // MARK: 循环动画（同 SkinLayerScene：采样成关键帧、交给系统无限循环）
 
+    /// still = true：静态快照（复制图、离屏截图）停在动画「此刻」的位置（相位处），而不是第一帧——
+    /// 用于开头在画面外的主角（林荫的小鹿、蝴蝶、燕子、蜜蜂），让静态图里也看得到它们。
     private func loop(_ layer: CALayer, _ key: String, period: Double, phase: Double = 0, samples: Int = 48,
-                      _ f: (Double) -> Any) {
+                      still: Bool = false, _ f: (Double) -> Any) {
         let anim = CAKeyframeAnimation(keyPath: key)
         anim.values = (0...samples).map { f(Double($0) / Double(samples)) }
         anim.duration = period
@@ -221,7 +223,7 @@ struct SceneBuilder {
         anim.beginTime = -period * (1000 + phase)
         anim.isRemovedOnCompletion = false
         layer.add(anim, forKey: key)
-        layer.setValue(anim.values?.first, forKeyPath: key)
+        layer.setValue(still ? f(phase) : anim.values?.first, forKeyPath: key)
     }
 
     private func pt(_ x: Double, _ y: Double) -> NSValue { NSValue(point: CGPoint(x: x, y: y)) }
@@ -504,16 +506,12 @@ struct SceneBuilder {
     // MARK: 周四 · 树林：静止的淡阳光、落叶、深色下的萤火虫；地面是两排松树、青草、走过的小鹿
     private mutating func wood(_ s: SceneLayers) {
         s.far.addSublayer(gradientFill(SVGPath.path("M-20 -10 L80 -10 L300 520 L200 520Z"), p.e2, from: CGPoint(x: -20, y: -10), to: CGPoint(x: 300, y: 520), alpha: 0.5))
-        s.far.addSublayer(gradientFill(SVGPath.path("M90 -10 L130 -10 L330 420 L280 420Z"), p.e2, from: CGPoint(x: 90, y: -10), to: CGPoint(x: 330, y: 420), alpha: 0.4))
         let leaf = SVGPath.path("M0 -7 C 7 -6 8 1 0 9 C -8 1 -7 -6 0 -7Z")
-        for _ in 0..<7 { fallingLeaf(s.far, path: leaf, fill: p.e1, dxRange: (40, 90)) }
-        if dark {
-            for _ in 0..<9 {
-                let fly = shape(ellipse(0, 0, 2, 2), fill: p.gl, at: CGPoint(x: rnd(20, 360), y: rnd(380, 600)))
-                s.far.addSublayer(fly)
-                loop(fly, "opacity", period: 4, phase: rnd(0, 1)) { v in v < 0.4 ? v / 0.4 : (v < 0.6 ? 1 : (1 - v) / 0.4) }
-            }
-        }
+        for _ in 0..<4 { fallingLeaf(s.far, path: leaf, fill: p.e1, dxRange: (40, 90)) }
+        // 2026-11-05 林荫 v2：蝴蝶在表盘一带绕飞、燕子群偶尔从高处飞过、小蜜蜂飞一段停一下（效果图 tokei-redesign-林荫飞虫-v2.html）
+        woodButterflies(s.far)
+        woodSwallows(s.far)
+        woodBees(s.far)
         let pine = SVGPath.path("M0 -60 L16 -30 L8 -30 L20 -12 L10 -12 L24 4 L-24 4 L-10 -12 L-20 -12 L-8 -30 L-16 -30Z")
         let trunk = CGPath(rect: CGRect(x: -2, y: -4, width: 4, height: 10), transform: nil)
         var x = -10.0
@@ -522,20 +520,7 @@ struct SceneBuilder {
             g.addSublayer(shape(trunk, fill: p.s2)); g.addSublayer(shape(pine, fill: p.s2))
             x += 34
         }
-        // 小鹿：95 秒走一趟
-        let deer = CALayer()
-        deer.opacity = 0.9
-        s.ground.addSublayer(deer)
-        loop(deer, "position", period: 95, phase: phase(-35, 95), samples: 2) { v in self.pt(420 - 480 * v, 612) }
-        let deerBob = CALayer()
-        deer.addSublayer(deerBob)
-        bob(deerBob)
-        let deerBody = CGMutablePath()
-        deerBody.addPath(ellipse(0, -26, 20, 9)); deerBody.addPath(SVGPath.path("M14 -30 L22 -46 L27 -45 L22 -28Z"))
-        deerBody.addPath(ellipse(27, -48, 7, 4)); deerBody.addPath(SVGPath.path("M-20 -30 L-26 -34 L-22 -27Z"))
-        for lx in [-16.0, -8, 8, 14] { deerBody.addPath(CGPath(roundedRect: CGRect(x: lx, y: -22, width: 3, height: 22), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)) }
-        deerBob.addSublayer(shape(deerBody, fill: p.s1))
-        deerBob.addSublayer(shape(SVGPath.path("M24 -52 L22 -62 M22 -58 L18 -62 M26 -52 L30 -62 M29 -58 L34 -61"), fill: nil, stroke: p.s1, width: 1.6))
+        walkingDeer(s.ground)
         for nx in [6.0, 58, 320, 370] {
             let g = group(CGPoint(x: nx, y: 624 + rnd(-4, 4)), scale: rnd(1.2, 1.7), s.ground)
             g.addSublayer(shape(trunk, fill: p.s1)); g.addSublayer(shape(pine, fill: p.s1))
@@ -558,6 +543,164 @@ struct SceneBuilder {
                 t.m21 = CGFloat(tan((-4 + 8 * self.swing(v)) * .pi / 180))
                 return NSValue(caTransform3D: t)
             }
+        }
+    }
+
+    /// 关键帧路线：pts 是 (时刻 0…1, x, y)，每段缓入缓出（同效果图 CSS ease-in-out 的分段）。
+    private func waypoint(_ v: Double, _ pts: [(Double, Double, Double)]) -> NSValue {
+        var i = 0
+        while i < pts.count - 2 && v > pts[i + 1].0 { i += 1 }
+        let a = pts[i], b = pts[i + 1]
+        let u = max(0, min(1, (v - a.0) / max(b.0 - a.0, 1e-6)))
+        let e = u * u * (3 - 2 * u)
+        return pt(a.1 + (b.1 - a.1) * e, a.2 + (b.2 - a.2) * e)
+    }
+
+    private func rgba(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) -> CGColor {
+        CGColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a)
+    }
+
+    /// 小鹿：头朝右、往右走（70 秒一趟）；四条腿绕髋部前后摆，对角腿同步，1.1 秒一步；身体随步子轻颠、头轻点。
+    private func walkingDeer(_ parent: CALayer) {
+        // 各部件分开画（腿、头要单独动）：用不透明的颜色、透明度放在整只鹿上，叠在一起的地方才不会发深
+        let ink = p.s1.copy(alpha: 1) ?? p.s1
+        let deer = CALayer()
+        deer.opacity = Float(0.9 * p.s1.alpha)
+        deer.allowsGroupOpacity = true
+        parent.addSublayer(deer)
+        loop(deer, "position", period: 70, phase: phase(-30, 70), samples: 2, still: true) { v in self.pt(-60 + 500 * v, 612) }
+        let step = CALayer()
+        deer.addSublayer(step)
+        loop(step, "transform.translation.y", period: 1.1) { v in -1.5 * (1 - cos(4 * .pi * v)) / 2 }
+        let legPath = CGPath(roundedRect: CGRect(x: -1.5, y: 0, width: 3, height: 22), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)
+        for (lx, ph) in [(-16.0, 0.0), (-8, 0.5), (8, 0.5), (14, 0.0)] {
+            let leg = shape(legPath, fill: ink, at: CGPoint(x: lx + 1.5, y: -22))
+            step.addSublayer(leg)
+            loop(leg, "transform.rotation.z", period: 1.1, phase: ph, still: true) { v in (18 - 36 * self.swing(v)) * .pi / 180 }
+        }
+        let body = CGMutablePath()
+        body.addPath(ellipse(0, -26, 20, 9)); body.addPath(SVGPath.path("M-20 -30 L-26 -34 L-22 -27Z"))
+        step.addSublayer(shape(body, fill: ink))
+        // 头和脖子绕脖根（14, -28）轻点
+        let head = CALayer()
+        head.position = CGPoint(x: 14, y: -28)
+        step.addSublayer(head)
+        var toNeck = CGAffineTransform(translationX: -14, y: 28)
+        let headPath = CGMutablePath()
+        headPath.addPath(SVGPath.path("M14 -30 L22 -46 L27 -45 L22 -28Z")); headPath.addPath(ellipse(27, -48, 7, 4))
+        head.addSublayer(shape(headPath.copy(using: &toNeck) ?? headPath, fill: ink))
+        let antlers = SVGPath.path("M24 -52 L22 -62 M22 -58 L18 -62 M26 -52 L30 -62 M29 -58 L34 -61")
+        head.addSublayer(shape(antlers.copy(using: &toNeck) ?? antlers, fill: nil, stroke: ink, width: 1.6))
+        loop(head, "transform.rotation.z", period: 1.1) { v in 4 * self.swing(v) * .pi / 180 }
+    }
+
+    /// 蝴蝶：2 只沿各自路线慢慢绕飞（34 / 42 秒一圈），边飞边上下飘，翅膀 0.32 秒一开一合。
+    private func woodButterflies(_ parent: CALayer) {
+        let colors: [(CGColor, CGColor)] = dark
+            ? [(rgba(214, 246, 226, 0.85), rgba(236, 252, 242, 0.85)), (rgba(236, 232, 255, 0.8), rgba(248, 246, 255, 0.8))]
+            : [(rgba(250, 214, 96, 0.95), rgba(255, 236, 170, 0.95)), (rgba(255, 206, 220, 0.95), rgba(255, 236, 242, 0.95))]
+        let bodyColor = dark ? rgba(20, 40, 32, 0.8) : rgba(60, 70, 50, 0.8)
+        let routes: [(Double, Double, Double, [(Double, Double, Double)])] = [
+            (34, -4, 1.6, [(0, -30, 330), (0.2, 80, 220), (0.4, 200, 280), (0.6, 300, 170), (0.8, 360, 300), (1, 420, 240)]),
+            (42, -18, 1.3, [(0, 410, 420), (0.25, 290, 330), (0.5, 160, 400), (0.75, 60, 300), (1, -30, 360)]),
+        ]
+        let upper = SVGPath.path("M0 0 C -4 -12 -14 -14 -14 -6 C -14 0 -6 2 0 0Z")
+        let lower = SVGPath.path("M0 0 C -3 6 -10 10 -11 5 C -11 2 -5 1 0 0Z")
+        var mirror = CGAffineTransform(scaleX: -1, y: 1)
+        for (i, (period, delay, size, pts)) in routes.enumerated() {
+            let mover = CALayer()
+            parent.addSublayer(mover)
+            loop(mover, "position", period: period, phase: phase(delay, period), samples: 120, still: true) { v in self.waypoint(v, pts) }
+            let flut = CALayer()
+            mover.addSublayer(flut)
+            loop(flut, "transform", period: 2.6, phase: Double(i) * 0.7 / 2.6) { v in
+                let w = self.swing(v)
+                let t = CATransform3DRotate(CATransform3DMakeTranslation(0, -10 * w, 0), (-6 + 12 * w) * .pi / 180, 0, 0, 1)
+                return NSValue(caTransform3D: CATransform3DScale(t, size, size, 1))
+            }
+            for side in [false, true] {
+                let wing = CALayer()
+                flut.addSublayer(wing)
+                let up = side ? (upper.copy(using: &mirror) ?? upper) : upper
+                let lo = side ? (lower.copy(using: &mirror) ?? lower) : lower
+                wing.addSublayer(shape(up, fill: colors[i].0))
+                wing.addSublayer(shape(lo, fill: colors[i].1))
+                loop(wing, "transform.scale.x", period: 0.32) { v in 1 - 0.82 * self.swing(v) }
+            }
+            flut.addSublayer(shape(ellipse(0, 0, 1.4, 5.5), fill: bodyColor))
+            flut.addSublayer(shape(SVGPath.path("M0 -5 L-3 -10 M0 -5 L3 -10"), fill: nil, stroke: bodyColor, width: 0.7))
+        }
+    }
+
+    /// 燕子群：4 只侧面燕子（头朝右）约 10 秒从左到右飞过高处，每 28 秒一次；翅膀绕肩膀扇，身体轻轻起伏。
+    private func woodSwallows(_ parent: CALayer) {
+        let color = dark ? rgba(220, 240, 228, 0.5) : rgba(40, 80, 56, 0.55)
+        let flock = CALayer()
+        parent.addSublayer(flock)
+        loop(flock, "position", period: 28, phase: phase(-5, 28), samples: 80, still: true) { v in
+            guard v < 0.36 else { return self.pt(470, 58) }
+            let u = v / 0.36
+            let e = u * u * (3 - 2 * u) * 0.35 + u * 0.65
+            return self.pt(-90 + 560 * e, 96 - 38 * e)
+        }
+        // 翅膀路径以肩膀（2, -1）为原点，绕它转
+        var toShoulder = CGAffineTransform(translationX: -2, y: 1)
+        let wingRaw = SVGPath.path("M3 -2.5 C 0 -7 -5 -11 -14 -13.5 C -9 -8.5 -5.5 -4.5 -2 -0.5Z")
+        let wing = wingRaw.copy(using: &toShoulder) ?? wingRaw
+        let body = CGMutablePath()
+        body.addPath(SVGPath.path("M-10 0 C -6 -4 4 -5 9 -3.5 C 12 -2.5 13 -0.5 12 1 C 8 3 -4 3 -10 0Z"))
+        body.addPath(ellipse(10.5, -2.2, 3.1, 3.1))
+        body.addPath(SVGPath.path("M13 -3 L17 -1.8 L13 -0.6Z"))
+        body.addPath(SVGPath.path("M-9 -0.6 L-21 -5 L-15.5 0 L-21 5 L-9 1.2Z"))
+        func flap(_ v: Double, _ lo: Double, _ hi: Double) -> Double {
+            let u = v < 0.45 ? v / 0.45 : (1 - v) / 0.55
+            return (lo + (hi - lo) * (u * u * (3 - 2 * u))) * .pi / 180
+        }
+        for (i, (dx, dy, sc)) in [(0.0, 0.0, 1.0), (-34, -16, 0.85), (-30, 18, 0.9), (-66, 4, 0.75)].enumerated() {
+            let slot = group(CGPoint(x: dx, y: dy), scale: sc, flock)
+            let bound = CALayer()
+            slot.addSublayer(bound)
+            loop(bound, "transform.translation.y", period: 1.5, phase: Double(i) * 0.37 / 1.5) { v in -5 * self.swing(v) }
+            let far = shape(wing, fill: color.copy(alpha: color.alpha * 0.55) ?? color, at: CGPoint(x: 2, y: -1))
+            bound.addSublayer(far)
+            loop(far, "transform.rotation.z", period: 0.36, phase: Double(i) * 0.11 / 0.36) { v in flap(v, -4, 48) }
+            bound.addSublayer(shape(body, fill: color))
+            let near = shape(wing, fill: color, at: CGPoint(x: 2, y: -1))
+            bound.addSublayer(near)
+            loop(near, "transform.rotation.z", period: 0.36, phase: Double(i) * 0.11 / 0.36) { v in flap(v, -12, 62) }
+        }
+    }
+
+    /// 小蜜蜂：2 只飞一段、悬停一下、再换方向窜过去（18 / 22 秒一趟），翅膀快速振动。
+    private func woodBees(_ parent: CALayer) {
+        let bee = dark ? rgba(240, 206, 110, 0.95) : rgba(246, 196, 62, 1)
+        let stripe = dark ? rgba(30, 36, 28, 0.9) : rgba(52, 44, 30, 0.9)
+        let wingC = dark ? rgba(255, 255, 255, 0.55) : rgba(255, 255, 255, 0.75)
+        let routes: [(Double, Double, Double, Bool, [(Double, Double, Double)])] = [
+            (18, -3, 1.5, false, [(0, -20, 260), (0.14, 90, 230), (0.22, 96, 226), (0.36, 170, 300), (0.44, 174, 296),
+                                  (0.6, 290, 240), (0.68, 294, 244), (0.84, 340, 330), (1, 420, 290)]),
+            (22, -11, 1.25, true, [(0, 410, 440), (0.18, 300, 470), (0.26, 296, 466), (0.46, 180, 410), (0.54, 176, 414),
+                                   (0.76, 70, 470), (1, -30, 430)]),
+        ]
+        for (i, (period, delay, size, flip, pts)) in routes.enumerated() {
+            let mover = CALayer()
+            parent.addSublayer(mover)
+            loop(mover, "position", period: period, phase: phase(delay, period), samples: 120, still: true) { v in self.waypoint(v, pts) }
+            let hover = CALayer()
+            hover.transform = CATransform3DMakeScale(flip ? -size : size, size, 1)
+            mover.addSublayer(hover)
+            loop(hover, "sublayerTransform.translation.y", period: 0.7, phase: Double(i) * 0.4 / 0.7) { v in -3 * self.swing(v) }
+            let wings = CALayer()
+            wings.position = CGPoint(x: 0, y: -2.6)
+            hover.addSublayer(wings)
+            let wp = CGMutablePath()
+            wp.addPath(ellipse(-1, -2.4, 4, 2.6)); wp.addPath(ellipse(2, -2.4, 3.6, 2.4))
+            wings.addSublayer(shape(wp, fill: wingC))
+            loop(wings, "transform.scale.y", period: 0.1) { v in 1 - 0.5 * self.swing(v) }
+            loop(wings, "opacity", period: 0.1) { v in 1 - 0.6 * self.swing(v) }
+            hover.addSublayer(shape(ellipse(0, 0, 6, 4), fill: bee))
+            hover.addSublayer(shape(SVGPath.path("M-2 -3.6 L-2 3.6 M1 -3.9 L1 3.9"), fill: nil, stroke: stripe, width: 1.6))
+            hover.addSublayer(shape(ellipse(5.5, -0.5, 2.2, 2.2), fill: stripe))
         }
     }
 
