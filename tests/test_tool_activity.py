@@ -137,8 +137,10 @@ class ToolActivityTests(unittest.TestCase):
         design = (ROOT / "Tokei/Sources/Tokei/Design.swift").read_text()
         self.assertIn("spinning: refreshSpin", panel)
         self.assertNotIn("store.isRefreshing && store.popoverVisible", panel, "自动刷新不再触发转动")
-        # 只转图标本身，不转整个按钮（悬停底色不能跟着歪）
-        self.assertIn("TimelineView(.animation)", design)
+        # 只转图标本身，不转整个按钮（悬停底色不能跟着歪）；24fps 上限与骨架屏一致
+        self.assertIn("TimelineView", design)
+        self.assertIn("TimelineView(.animation", design)
+        self.assertIn("minimumInterval: 1.0 / 24", design)
         block = panel[panel.index("private var refreshButton"):]
         block = block[:block.index("var deviceScopePicker")]
         self.assertNotIn("repeatForever", block, "刷新按钮不用状态动画（它曾经停不下来）")

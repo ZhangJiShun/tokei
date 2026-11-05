@@ -80,6 +80,32 @@ class RefreshSchedulingTests(unittest.TestCase):
     def test_quiet_refresh_is_slower_than_idle(self):
         self.assertLess(self._interval("idleRefreshInterval"), self._interval("quietRefreshInterval"))
 
+    def test_failed_refresh_records_duration_for_backoff(self):
+        """失败也要记下耗时。tick 用 lastRefreshDuration * 2 退避，
+        失败后 duration 仍是 0 的话，慢失败会立刻再刷。"""
+        start = self.main.index("guard let loaded = u else {")
+        end = self.main.index("let local = loaded.quotasForPresentation()")
+        failure_branch = self.main[start:end]
+        self.assertIn(
+            "self.lastRefreshDuration = Date().timeIntervalSince(startedAt)",
+            failure_branch,
+        )
+        self.assertIn(
+            "DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.refresh() }",
+            failure_branch,
+        )
+        self.assertNotIn("hadPendingRefresh", failure_branch)
+
+    def test_finish_refresh_does_not_immediately_restart(self):
+        """一轮结束只清 in-flight，不要立刻再 performRefresh。
+        以前 tick 在扫描中会置 pending、结束立刻再开，和自己抢采集器锁。"""
+        start = self.main.index("private func finishRefresh()")
+        end = self.main.index("private static func liveClaudeOrg")
+        body = self.main[start:end]
+        self.assertIn("refreshInFlight = false", body)
+        self.assertNotIn("performRefresh()", body)
+        self.assertNotIn("refreshPending", self.main)
+
     def test_collector_runs_are_serialized(self):
         """几个页面同时拉起采集器会在 Python 文件锁上干等，干等时间算进超时，导致偶发超时。"""
         loader = (SRC / "DataLoader.swift").read_text()

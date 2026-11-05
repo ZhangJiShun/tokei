@@ -17,7 +17,7 @@ class DashboardCacheTests(unittest.TestCase):
         source = (root / "Tokei" / "Sources" / "Tokei" / "main.swift").read_text()
 
         self.assertIn(
-            "if !self.refreshPending && !self.dashboardPrewarmStarted",
+            "if !self.dashboardPrewarmStarted",
             source,
         )
         self.assertIn(
@@ -316,6 +316,83 @@ class DashboardCacheTests(unittest.TestCase):
         self.assertEqual(stored["v"], USAGE._SCAN_CACHE_VERSION)
         self.assertEqual(len(stored["sentinel"]), 100_000)
         self.assertEqual(leftovers, [], "临时文件都应已原子替换或清理")
+
+    def test_dashboard_usage_reload_is_gated_by_popover_visibility(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "Tokei" / "Sources" / "Tokei" / "DashboardView.swift").read_text()
+
+        usage_block = _swift_modifier_block(source, ".onReceive(store.$usage)")
+        self.assertIsNotNone(usage_block, "DashboardView 必须有 onReceive(store.$usage)")
+        self.assertIn("applyCachedScope(animated: false)", usage_block)
+        self.assertIn("store.popoverVisible", usage_block)
+        self.assertIn("dashboardRepository.load(wrappedPeriod, force: true)", usage_block)
+
+        apply_at = usage_block.find("applyCachedScope(animated: false)")
+        gate_at = usage_block.find("if store.popoverVisible")
+        force_at = usage_block.find("dashboardRepository.load(wrappedPeriod, force: true)")
+        self.assertGreaterEqual(apply_at, 0)
+        self.assertGreaterEqual(gate_at, 0)
+        self.assertGreaterEqual(force_at, 0)
+        self.assertLess(
+            apply_at, gate_at,
+            "applyCachedScope 必须始终执行，不能放进 popoverVisible 门闩里",
+        )
+        self.assertLess(
+            gate_at, force_at,
+            "force: true 的 load 必须在 store.popoverVisible 判断之后",
+        )
+        gated_force = _swift_modifier_block(usage_block, "if store.popoverVisible")
+        self.assertIsNotNone(gated_force)
+        self.assertIn("dashboardRepository.load(wrappedPeriod, force: true)", gated_force)
+
+        visible_block = _swift_modifier_block(source, ".onChange(of: store.popoverVisible)")
+        self.assertIsNotNone(
+            visible_block,
+            "DashboardView 必须有 onChange(of: store.popoverVisible)",
+        )
+        self.assertIn("if visible", visible_block)
+        self.assertIn("dashboardRepository.load(wrappedPeriod, force: false)", visible_block)
+        visible_load = _swift_modifier_block(visible_block, "if visible")
+        self.assertIsNotNone(visible_load)
+        self.assertIn("dashboardRepository.load(wrappedPeriod, force: false)", visible_load)
+        self.assertNotIn("force: true", visible_block)
+
+        unguarded = []
+        search_from = 0
+        while True:
+            hit = source.find("dashboardRepository.load(", search_from)
+            if hit < 0:
+                break
+            end = source.find(")", hit)
+            call = source[hit:end + 1]
+            search_from = hit + 1
+            if "force: true" not in call:
+                continue
+            prefix = source[max(0, hit - 240):hit]
+            if "store.popoverVisible" not in prefix and "if store.popoverVisible" not in prefix:
+                unguarded.append(call)
+        self.assertEqual(
+            unguarded, [],
+            "force: true 的 dashboardRepository.load 不得在没有 popoverVisible 判断时无条件执行",
+        )
+
+
+def _swift_modifier_block(source, needle):
+    start = source.find(needle)
+    if start < 0:
+        return None
+    brace = source.find("{", start)
+    if brace < 0 or brace - start > 80:
+        return None
+    depth = 0
+    for index, char in enumerate(source[brace:], brace):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:index + 1]
+    return None
 
 
 if __name__ == "__main__":

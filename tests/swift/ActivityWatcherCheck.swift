@@ -1,4 +1,5 @@
 import Foundation
+import CoreServices
 
 // 文件系统事件监听的真机检查：只用临时目录里的假会话目录，不碰真实数据。
 // FSEvents 报的是真实路径（/var → /private/var），监听和归类都要用规范路径——这条曾经是个坑。
@@ -13,7 +14,62 @@ private var failures: [String] = []
 private func check(_ ok: Bool, _ msg: String) { if !ok { failures.append(msg); print("FAIL " + msg) } }
 private func spin(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 
+private let fileModified = FSEventStreamEventFlags(
+    kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemModified)
+private let fileCreated = FSEventStreamEventFlags(
+    kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemCreated)
+private let fileRenamed = FSEventStreamEventFlags(
+    kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemRenamed)
+private let dirModified = FSEventStreamEventFlags(
+    kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemModified)
+private let fileXattr = FSEventStreamEventFlags(
+    kFSEventStreamEventFlagItemIsFile | kFSEventStreamEventFlagItemXattrMod)
+
+/// 纯逻辑：同一批多个文件同一工具只回调一次；不走 FSEvents，避免把集成测试改脆。
+private func checkBatchDedup() {
+    let roots: [ActivityLogLocations.Root] = [
+        .init(path: "/tmp/claude", tool: .claude),
+        .init(path: "/tmp/codex", tool: .codex),
+        .init(path: "/tmp/grok", tool: .grok),
+    ]
+    let sameTool = ActivityWatcher.toolsInBatch(
+        paths: [
+            "/tmp/claude/proj/a.jsonl",
+            "/tmp/claude/proj/b.jsonl",
+            "/tmp/claude/proj/c.jsonl",
+        ],
+        flags: [fileModified, fileCreated, fileRenamed],
+        roots: roots)
+    check(sameTool == [.claude], "same-tool files in one batch collapse to one callback (\(sameTool.map(\.id)))")
+
+    let mixed = ActivityWatcher.toolsInBatch(
+        paths: [
+            "/tmp/claude/proj/a.jsonl",
+            "/tmp/codex/sessions/rollout-1.jsonl",
+            "/tmp/claude/proj/b.jsonl",
+            "/tmp/grok/s/events.jsonl",
+            "/tmp/codex/sessions/rollout-2.jsonl",
+        ],
+        flags: [fileModified, fileModified, fileModified, fileModified, fileModified],
+        roots: roots)
+    check(mixed == [.claude, .codex, .grok],
+          "one batch still reports each distinct tool once, first-seen order (\(mixed.map(\.id)))")
+
+    let ignored = ActivityWatcher.toolsInBatch(
+        paths: [
+            "/tmp/claude/proj/notes.txt",
+            "/tmp/grok/s/summary.json",
+            "/tmp/claude/proj",
+            "/tmp/claude/proj/a.jsonl",
+        ],
+        flags: [fileModified, fileModified, dirModified, fileXattr],
+        roots: roots)
+    check(ignored.isEmpty, "background files, directories, and xattr-only changes stay filtered out")
+}
+
 private func run() {
+
+    checkBatchDedup()
 
     let fm = FileManager.default
     let home = NSTemporaryDirectory() + "tokei-watch-\(UUID().uuidString)"

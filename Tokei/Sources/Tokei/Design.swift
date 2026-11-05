@@ -652,7 +652,7 @@ struct ToolbarIconButton: View {
             .foregroundStyle(tint)
         if spinning && !Motion.reduced {
             // 一秒一圈。减少动态效果时不转（刷新仍在进行，图标保持静止）。
-            TimelineView(.animation) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 24)) { context in
                 image.rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate
                     .truncatingRemainder(dividingBy: 1) * 360))
             }

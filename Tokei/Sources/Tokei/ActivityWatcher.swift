@@ -4,7 +4,7 @@ import CoreServices
 /// 用文件系统事件（FSEvents）盯着各工具的会话目录。
 ///
 /// 不轮询：没有写入就什么都不发生，所以空闲时开销为零。事件在系统侧按 0.5 秒合并，
-/// 回调里只做路径归类，再切回主线程交给调用方。
+/// 回调在 watcher 队列上先分类、按工具去重，每个工具本批只切回主线程一次。
 final class ActivityWatcher {
     /// 在主线程调用。
     var onActivity: ((ToolActivityEvent) -> Void)?
@@ -70,9 +70,7 @@ final class ActivityWatcher {
             guard let info else { return }
             let watcher = Unmanaged<ActivityWatcher>.fromOpaque(info).takeUnretainedValue()
             let paths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] ?? []
-            for index in 0..<count {
-                watcher.handle(path: paths[index], flags: eventFlags[index])
-            }
+            watcher.emitUniqueTools(count: count, paths: paths, flags: eventFlags)
         }
         let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes
                            | kFSEventStreamCreateFlagNoDefer)
@@ -88,15 +86,55 @@ final class ActivityWatcher {
         stream = created
     }
 
-    /// 在 FSEvents 的队列上跑。只认「文件内容变了 / 新建 / 改名进来」，读取、改权限、改扩展属性都不算。
-    private func handle(path: String, flags: FSEventStreamEventFlags) {
+    /// 在 FSEvents 的队列上跑：本批先分类去重，每个工具只切主线程一次。
+    private func emitUniqueTools(
+        count: Int,
+        paths: [String],
+        flags: UnsafePointer<FSEventStreamEventFlags>
+    ) {
+        lock.lock(); let roots = shared; lock.unlock()
+        let limited = min(count, paths.count)
+        let flagList = (0..<limited).map { flags[$0] }
+        let tools = Self.toolsInBatch(
+            paths: Array(paths.prefix(limited)), flags: flagList, roots: roots)
+        guard !tools.isEmpty else { return }
+        let at = Date()
+        DispatchQueue.main.async { [weak self] in
+            for tool in tools {
+                self?.onActivity?(ToolActivityEvent(tool: tool, at: at))
+            }
+        }
+    }
+
+    /// 本批命中的工具（去重，保持首次出现顺序）。过滤规则与原来的单条 handle 相同：
+    /// 只要文件 + modified/created/renamed；路径归类仍走 `ActivityLogLocations.tool`。
+    static func toolsInBatch(
+        paths: [String],
+        flags: [FSEventStreamEventFlags],
+        roots: [ActivityLogLocations.Root]
+    ) -> [ActivityTool] {
+        var seen = Set<ActivityTool>()
+        var tools: [ActivityTool] = []
+        let count = min(paths.count, flags.count)
+        for index in 0..<count {
+            guard let tool = classify(path: paths[index], flags: flags[index], roots: roots),
+                  seen.insert(tool).inserted else { continue }
+            tools.append(tool)
+        }
+        return tools
+    }
+
+    /// 只认「文件内容变了 / 新建 / 改名进来」，读取、改权限、改扩展属性都不算。
+    private static func classify(
+        path: String,
+        flags: FSEventStreamEventFlags,
+        roots: [ActivityLogLocations.Root]
+    ) -> ActivityTool? {
         let isFile = flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0
         let changed = flags & FSEventStreamEventFlags(
             kFSEventStreamEventFlagItemModified | kFSEventStreamEventFlagItemCreated
                 | kFSEventStreamEventFlagItemRenamed) != 0
-        lock.lock(); let roots = shared; lock.unlock()
-        guard isFile, changed, let tool = ActivityLogLocations.tool(forPath: path, roots: roots) else { return }
-        let event = ToolActivityEvent(tool: tool, at: Date())
-        DispatchQueue.main.async { [weak self] in self?.onActivity?(event) }
+        guard isFile, changed else { return nil }
+        return ActivityLogLocations.tool(forPath: path, roots: roots)
     }
 }

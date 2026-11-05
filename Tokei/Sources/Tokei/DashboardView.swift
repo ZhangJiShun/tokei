@@ -380,7 +380,18 @@ struct DashboardView: View {
             // Provider model days are written by the main refresh. Reload the
             // lightweight dashboard aggregation after that refresh completes so
             // z.ai/Cursor model rows stay in sync with the quota cards.
-            dashboardRepository.load(wrappedPeriod, force: true)
+            // The popover view tree stays alive while closed; skip the
+            // --dashboard collector unless the panel is actually visible.
+            if store.popoverVisible {
+                dashboardRepository.load(wrappedPeriod, force: true)
+            }
+        }
+        .onChange(of: store.popoverVisible) { visible in
+            // Reopening may skip onAppear. force: false lets the repository's
+            // 30s freshness window skip a just-closed reload.
+            if visible {
+                dashboardRepository.load(wrappedPeriod, force: false)
+            }
         }
         .onReceive(dashboardRepository.$payloads) { payloads in
             guard let payload = payloads[wrappedPeriod.rawValue] else { return }

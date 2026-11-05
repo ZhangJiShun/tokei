@@ -81,7 +81,6 @@ final class Store: ObservableObject {
 
     private var retryCount = 0
     private var refreshInFlight = false { didSet { isRefreshing = refreshInFlight } }
-    private var refreshPending = false
     private var dashboardPrewarmStarted = false
     private var quotaDetailPrewarmPending = false
     /// 上一次刷新开跑的时刻。调度按它算间隔，所以「面板打开顺手刷的那次」
@@ -139,7 +138,6 @@ final class Store: ObservableObject {
             UserDefaults.standard.object(forKey: "showCodex") as? Bool != false)
         quotaDetailPrewarmPending = quotaDetailPrewarmPending || prewarmQuotaDetail
         if refreshInFlight {
-            refreshPending = true
             return
         }
         refreshInFlight = true
@@ -171,14 +169,12 @@ final class Store: ObservableObject {
             self.lastRefreshTimedOut = u == nil && Date().timeIntervalSince(startedAt) >= timeout - 1
             guard let loaded = u else {
                 self.lastRefreshFailed = true
-                let hadPendingRefresh = self.refreshPending
                 let willRetry = self.usage == nil && self.retryCount < 3
                 if willRetry {
                     self.retryCount += 1
                     self.lastUpdated = L("加载中…(%@)", self.retryCount)
-                    if !hadPendingRefresh {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.refresh() }
-                    }
+                    // finishRefresh 不再立刻续跑 pending，首次失败的 3 秒重试必须自己排上。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.refresh() }
                 } else if self.usage == nil {
                     self.loadError = L("读取用量失败")
                     self.lastUpdated = L("加载失败")
@@ -188,6 +184,7 @@ final class Store: ObservableObject {
                 }
                 self.applyDisplayMode()
                 if !willRetry { self.prewarmQuotaDetailIfReady() }
+                self.lastRefreshDuration = Date().timeIntervalSince(startedAt)
                 self.finishRefresh()
                 return
             }
@@ -224,7 +221,7 @@ final class Store: ObservableObject {
             let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
             self.lastUpdated = L("更新 %@", f.string(from: Date()))
             (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
-            if !self.refreshPending && !self.dashboardPrewarmStarted {
+            if !self.dashboardPrewarmStarted {
                 self.dashboardPrewarmStarted = true
                 DashboardRepository.shared.load(.all, force: true)
             }
@@ -242,12 +239,7 @@ final class Store: ObservableObject {
     }
 
     private func finishRefresh() {
-        if refreshPending {
-            refreshPending = false
-            performRefresh()
-        } else {
-            refreshInFlight = false
-        }
+        refreshInFlight = false
     }
 
     /// Codex 额度和模型 token 统计只用本机；Claude 额度本机读不到时，由其他设备合并进来，

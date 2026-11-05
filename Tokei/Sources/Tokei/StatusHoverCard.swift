@@ -59,7 +59,7 @@ private struct LiveDot: View {
     var body: some View {
         Group {
             if visible && !Motion.reduced {
-                TimelineView(.animation) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 24)) { context in
                     dot(spread: Self.spread(at: context.date))
                 }
             } else {

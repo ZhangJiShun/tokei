@@ -1311,7 +1311,8 @@ def _load_scan_cache():
         c["_keys"] = {k for k in c if not k.startswith("_")}
         return c
     except Exception:
-        _remove_codex_event_cache_dir()
+        # 读失败时留下 Codex 事件副本：版本不匹配才删。否则坏 JSON / 瞬时读失败
+        # 会在 compute 还没跑完时就把增量解析输入清掉。
         return empty
 
 
@@ -1363,6 +1364,10 @@ def _load_ledger():
 
 class LedgerReadError(ValueError):
     """History is unavailable; stop collection rather than overwrite it."""
+
+
+class QuotaAnchorReadError(ValueError):
+    """Quota cycle history is unreadable; do not overwrite the original file."""
 
 
 def _unique_ledger_object(pairs):
@@ -17040,10 +17045,18 @@ def _claude_record_signature(record):
 
 
 def _load_claude_quota_state():
-    state = _load_json(CLAUDE_QUOTA_CACHE, {})
+    """→ (state, persistable)。文件损坏时 persistable=False，调用方不得用空状态盖掉原文件。"""
+    empty = {"version": _CLAUDE_QUOTA_STATE_VERSION}
+    try:
+        with open(CLAUDE_QUOTA_CACHE, "r", encoding="utf-8") as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        return empty, True
+    except (OSError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
+        return empty, False
     if not isinstance(state, dict) or state.get("version") != _CLAUDE_QUOTA_STATE_VERSION:
-        return {"version": _CLAUDE_QUOTA_STATE_VERSION}
-    return state
+        return empty, True
+    return state, True
 
 
 def _save_claude_quota_state(state):
@@ -17166,7 +17179,7 @@ def _scan_claude_plan_raw(now=None):
     records = [record for record in _claude_cache_records()
                if record["mtime_ns"] <= horizon_ns]
     records_by_path = {record["path"]: record for record in records}
-    original = _load_claude_quota_state()
+    original, persistable = _load_claude_quota_state()
     state = dict(original)
     initial_scan = "scan_mtime_ns" not in state
     snapshot = state.get("snapshot") if isinstance(state.get("snapshot"), dict) else None
@@ -17247,7 +17260,7 @@ def _scan_claude_plan_raw(now=None):
         state["scan_mtime_ns"] = -1
         state["scan_boundary"] = []
     state["version"] = _CLAUDE_QUOTA_STATE_VERSION
-    if state != original:
+    if persistable and state != original:
         _save_claude_quota_state(state)
     return _claude_quota_with_freshness(snapshot, now=now)
 
@@ -17910,7 +17923,10 @@ def write_sync_snapshot():
     if ledger.get("tools"):
         d["_ledger"] = ledger
     # 周期边界推不出来,只有观测到的那台机器知道 —— 不发布,别的机器就永远补不齐历史。
-    anchors = _load_quota_anchors()
+    try:
+        anchors = _load_quota_anchors()
+    except QuotaAnchorReadError:
+        anchors = None
     if anchors:
         d["_quota_anchors"] = anchors
     return 0 if _write_configured_sync_snapshot(d) else 1
@@ -20390,8 +20406,10 @@ def _load_quota_anchors():
     try:
         with open(_QUOTA_ANCHOR_FILE, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        raise QuotaAnchorReadError("Quota anchors unreadable; original preserved") from None
     anchors = data.get("anchors") if isinstance(data, dict) else None
     return anchors if isinstance(anchors, dict) else {}
 
@@ -20438,7 +20456,10 @@ def _with_quota_anchor_lock(fn):
 def _record_local_quota_readings(payload, now=None):
     """每次主刷新都保存周期读数，详情页关着时也能记住耗尽和回满。"""
     now = int(datetime.now().timestamp()) if now is None else now
-    anchors = _load_quota_anchors()
+    try:
+        anchors = _load_quota_anchors()
+    except QuotaAnchorReadError:
+        return
     dirty = False
     for tool, _key in _QUOTA_TOOLS:
         reading = _quota_tool_reading(payload, tool)
@@ -20656,7 +20677,12 @@ def _quota_cycle_specs(payload, devices, peer_anchors, now):
     落盘只写本机这轮亲眼读到的;peer 锚点在落盘之后才并进来,免得把别人的记录
     反复回写成自己的观测。
     """
-    anchors = _load_quota_anchors()
+    try:
+        anchors = _load_quota_anchors()
+        persist = True
+    except QuotaAnchorReadError:
+        anchors = {}
+        persist = False
     dirty = False
     for tool, _key in _QUOTA_TOOLS:
         for _name, _tools, snapshot, _daily in devices:
@@ -20669,7 +20695,7 @@ def _quota_cycle_specs(payload, devices, peer_anchors, now):
     for incoming in peer_anchors:
         _merge_quota_anchors(boundaries, incoming)
     dirty |= _reconcile_quota_anchor_peaks(anchors, boundaries, now)
-    if dirty:
+    if persist and dirty:
         _save_quota_anchors(anchors)
     for incoming in peer_anchors:
         _merge_quota_anchors(anchors, incoming)
@@ -20997,9 +21023,9 @@ def projects():
     """项目足迹:从缓存聚合所有项目路径、活跃时间、session 数、token、成本。
 
     数据来自 _project_contributions —— 和 Wrapped 的每日项目同一个来源。
+    扫描缓存与数据页相同：主刷新写好后直接读，坏了或第一次才补扫。
     """
-    compute()
-    cache = _load_scan_cache()
+    cache = _load_dashboard_cache()
 
     proj_map = {}   # path → {sessions, tokens, cost, last_active, model_tok, tools}
     sessions = {}   # path → {会话标识}

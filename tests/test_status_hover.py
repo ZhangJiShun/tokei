@@ -36,6 +36,13 @@ class StatusHoverBehaviourTests(unittest.TestCase):
         self.assertIn("addLocalMonitorForEvents(matching: .mouseMoved)", self.ctl)
         self.assertIn("removeMonitor(localMoveMonitor)", self.ctl)
 
+    def test_live_dot_timeline_is_capped(self):
+        """呼吸绿点用 TimelineView，帧率上限和骨架屏一样 24fps；卡片收起或减少动态效果时不转。"""
+        self.assertIn("TimelineView", self.card)
+        self.assertIn("TimelineView(.animation", self.card)
+        self.assertIn("minimumInterval: 1.0 / 24", self.card)
+        self.assertIn("visible && !Motion.reduced", self.card)
+
 
 if __name__ == "__main__":
     unittest.main()
