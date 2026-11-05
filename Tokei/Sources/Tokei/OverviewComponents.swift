@@ -22,6 +22,10 @@ struct PanelBackdrop: View {
         let dark = scheme == .dark
         // 画不出系统动画层的场合（离屏截图、复制页面图）：在这里补画皮肤和光斑的静态一帧。
         let stillFrame = opaqueBase || RenderMode.offscreen
+        // 深色七曜皮肤上工具色减半：底色本身带主题色，再叠满强度的工具色会发脏（2026-11-05 深色 v6）。
+        let skinDark = dark && skin != .glass
+        let washTop = skinDark ? 0.18 : (dark ? 0.36 : 0.26)
+        let washMid = skinDark ? 0.06 : (dark ? 0.11 : 0.08)
         ZStack {
             if opaqueBase { ShareGlassBase() } else if RenderMode.offscreen { OffscreenGlass() }
             if stillFrame {
@@ -36,8 +40,8 @@ struct PanelBackdrop: View {
                         let h = max(geo.size.height, 1)
                         LinearGradient(
                             stops: [
-                                .init(color: color.opacity(dark ? 0.36 : 0.26), location: 0),
-                                .init(color: color.opacity(dark ? 0.11 : 0.08), location: min(1, 120 / h)),
+                                .init(color: color.opacity(washTop), location: 0),
+                                .init(color: color.opacity(washMid), location: min(1, 120 / h)),
                                 .init(color: color.opacity(0), location: min(1, 300 / h)),
                             ],
                             startPoint: .top, endPoint: .bottom)

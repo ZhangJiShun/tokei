@@ -62,8 +62,65 @@ struct SkinScrollerInstaller: NSViewRepresentable {
 }
 
 extension View {
-    /// 让所在的 ScrollView 用跟随皮肤的细滚动条。
+    /// 让所在的 ScrollView 用跟随皮肤的细滚动条。离屏截图画不出 AppKit 视图，那时不加。
     func skinScroller() -> some View {
-        background(SkinScrollerInstaller().frame(width: 0, height: 0))
+        background(RenderMode.offscreen ? AnyView(EmptyView()) : AnyView(SkinScrollerInstaller().frame(width: 0, height: 0)))
+    }
+}
+
+// MARK: - 场景锚点：把表盘位置、页面滚动报给背景动画层（SkinLayerView）
+
+/// 放在表盘或页面滚动内容的背景里：表盘 → 近景（篝火、小猫）对齐它；滚动视图 → 远景视差、地面贴内容底部。
+struct SkinSceneAnchor: NSViewRepresentable {
+    enum Role { case dial, scroll }
+    var role: Role
+
+    func makeNSView(context: Context) -> AnchorView { AnchorView(role: role) }
+    func updateNSView(_ view: AnchorView, context: Context) { view.report() }
+
+    final class AnchorView: NSView {
+        let role: Role
+        init(role: Role) {
+            self.role = role
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            report()
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            // 离开窗口（换到别的页面）：表盘没了，近景跟着隐藏。
+            if newWindow == nil, role == .dial, let main = SkinLayerView.main, main.dialAnchor === self {
+                main.dialAnchor = nil
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func layout() {
+            super.layout()
+            report()
+        }
+
+        func report() {
+            guard let main = SkinLayerView.main, let window, window === main.window else { return }
+            switch role {
+            case .dial:
+                if main.dialAnchor !== self { main.dialAnchor = self } else { main.relayoutScene() }
+            case .scroll:
+                if let scroll = enclosingScrollView, main.scrollView !== scroll { main.scrollView = scroll }
+            }
+        }
+    }
+}
+
+extension View {
+    /// 告诉背景动画层这里是表盘 / 页面滚动区（见 SkinSceneAnchor）。离屏截图画不出 AppKit 视图，那时不加。
+    func skinSceneAnchor(_ role: SkinSceneAnchor.Role) -> some View {
+        background(RenderMode.offscreen ? AnyView(EmptyView()) : AnyView(SkinSceneAnchor(role: role)))
     }
 }

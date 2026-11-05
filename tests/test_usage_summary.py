@@ -23,6 +23,8 @@ class UsageSummaryBuilderTests(unittest.TestCase):
                     str(TOKEI_SRC / "Design.swift"),
                     str(TOKEI_SRC / "Skin.swift"),
                     str(TOKEI_SRC / "SkinBackdrop.swift"),
+                    str(TOKEI_SRC / "SkinLayerBackdrop.swift"),
+                    str(TOKEI_SRC / "SkinScenes.swift"),
                     str(TOKEI_SRC / "AccountQuotaLogic.swift"),
                     str(TOKEI_SRC / "Motion.swift"),
                     str(TOKEI_SRC / "PanelTypography.swift"),

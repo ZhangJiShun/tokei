@@ -67,6 +67,7 @@ final class PanelContainerView: NSView {
             g.state = .active
             glass = g
             backdrop = withBackdrop ? SkinLayerView(frame: NSRect(origin: .zero, size: content.frame.size)) : nil
+            if let backdrop { SkinLayerView.main = backdrop }
         }
         super.init(frame: NSRect(origin: .zero, size: content.frame.size))
         wantsLayer = true

@@ -294,7 +294,6 @@
 "总成本" = "Total cost";
 "总额度" = "Total quota";
 "成就" = "Achievements";
-"成本按 API 价估算，非订阅实付" = "Cost estimated at API prices, not actual subscription spend";
 "所有模型已匹配 ✓" = "All models matched ✓";
 "所有订阅的额度重置时间都拿不到，定位不了周期" = "Cannot get reset times for any subscription, so cycles cannot be located";
 "打开设置" = "Open Settings";

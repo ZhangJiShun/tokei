@@ -319,6 +319,7 @@ struct PanelView: View {
                     .padding(.vertical, 4)
                     // 滚动条跟随皮肤：无槽细滑块（接了鼠标也不出现白色的传统滚动条）。
                     .skinScroller()
+                    .skinSceneAnchor(.scroll)
             }
         } else {
             ScrollViewReader { proxy in
@@ -326,6 +327,8 @@ struct PanelView: View {
                     pageContent
                         .padding(.horizontal, Theme.outerPad)
                         .padding(.vertical, 4)
+                        // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
+                        .skinSceneAnchor(.scroll)
                 }
                 .onAppear { scrollToUpdateSectionIfNeeded(proxy) }
                 .onChange(of: pendingUpdateSectionScroll) { _ in scrollToUpdateSectionIfNeeded(proxy) }
@@ -740,10 +743,6 @@ struct PanelView: View {
                 ToolListSection(items: compact, expanded: $expandedTools)
                     .staggerIn(3)
             }
-            disclaimer
-                .frame(maxWidth: .infinity)
-                .padding(.top, 2)
-                .staggerIn(5)
         }
     }
 
@@ -2483,7 +2482,7 @@ struct PanelView: View {
     }
 
     var disclaimer: some View {
-        Text(mode == .settings ? "Made by lank" : L("成本按 API 价估算，非订阅实付"))
+        Text("Made by lank")
             .font(.system(size: Theme.fontSize(10)))
             .foregroundStyle(Theme.tTertiary)
     }

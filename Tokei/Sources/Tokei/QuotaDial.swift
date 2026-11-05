@@ -355,6 +355,8 @@ struct QuotaDialSection: View {
                 // 右边的说明文字跟着淡换。
                 QuotaDialView(tool: tool, size: 224)
                     .animation(Motion.ring, value: tool)
+                    // 皮肤近景（篝火、小猫）对齐这个表盘。
+                    .skinSceneAnchor(.dial)
                 side(tool)
                     .animation(Motion.value, value: tool)
             }

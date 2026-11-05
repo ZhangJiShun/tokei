@@ -15,9 +15,10 @@ struct SkinRGB: Equatable {
     var nsColor: NSColor { NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: 1) }
 }
 
-/// 一套皮肤在浅色或深色外观下的三个基色：面板底、文字墨色、强调色。
+/// 一套皮肤在浅色或深色外观下的基色：面板底（顶部 → 底部的竖向渐变）、文字墨色、强调色。
 struct SkinTone: Equatable {
     var base: SkinRGB
+    var baseBottom: SkinRGB
     var ink: SkinRGB
     var accent: SkinRGB
 }
@@ -68,24 +69,29 @@ enum PanelSkin: String, CaseIterable, Identifiable {
     }
 
     /// 浅色 / 深色两套基色；玻璃返回 nil（沿用系统毛玻璃和系统强调色）。
+    /// 深色（2026-11-05 v6 定稿）：7 套同一把尺子——OKLCH 里顶部亮度 0.44 / 底部 0.29、饱和度相同，只换色相，
+    /// 顶到底色相轻微偏移；强调色统一亮度 0.84 的柔和色；正文中性。浅色底同色调的淡渐变。
     var tones: (light: SkinTone, dark: SkinTone)? {
-        func t(_ base: SkinRGB, _ ink: SkinRGB, _ accent: SkinRGB) -> SkinTone { SkinTone(base: base, ink: ink, accent: accent) }
+        func t(_ top: SkinRGB, _ bottom: SkinRGB, _ ink: SkinRGB, _ accent: SkinRGB) -> SkinTone {
+            SkinTone(base: top, baseBottom: bottom, ink: ink, accent: accent)
+        }
+        let ink = SkinRGB(236, 236, 238) // 深色正文统一中性浅灰白，不染主题色
         switch self {
         case .glass: return nil
-        case .mon: return (t(.init(236, 239, 248), .init(24, 30, 58), .init(92, 118, 196)),
-                           t(.init(14, 17, 32), .init(226, 232, 255), .init(150, 172, 235)))
-        case .tue: return (t(.init(250, 238, 230), .init(60, 24, 12), .init(226, 86, 40)),
-                           t(.init(26, 12, 9), .init(255, 232, 220), .init(255, 122, 72)))
-        case .wed: return (t(.init(229, 243, 245), .init(10, 44, 54), .init(18, 150, 170)),
-                           t(.init(6, 20, 28), .init(220, 246, 250), .init(70, 205, 220)))
-        case .thu: return (t(.init(234, 242, 232), .init(22, 44, 26), .init(58, 150, 76)),
-                           t(.init(10, 20, 13), .init(226, 244, 228), .init(112, 200, 124)))
-        case .fri: return (t(.init(245, 240, 228), .init(50, 38, 16), .init(176, 128, 40)),
-                           t(.init(16, 14, 10), .init(250, 240, 215), .init(222, 182, 102)))
-        case .sat: return (t(.init(246, 236, 224), .init(58, 36, 20), .init(190, 104, 58)),
-                           t(.init(24, 16, 11), .init(250, 234, 218), .init(232, 150, 100)))
-        case .sun: return (t(.init(252, 243, 226), .init(64, 40, 8), .init(232, 150, 20)),
-                           t(.init(28, 16, 18), .init(255, 238, 214), .init(255, 178, 72)))
+        case .mon: return (t(.init(226, 232, 250), .init(240, 242, 250), .init(24, 30, 58), .init(92, 118, 196)),
+                           t(.init(68, 82, 113), .init(38, 41, 64), ink, .init(177, 202, 255)))
+        case .tue: return (t(.init(252, 232, 220), .init(250, 240, 234), .init(60, 24, 12), .init(226, 86, 40)),
+                           t(.init(109, 72, 58), .init(62, 35, 31), ink, .init(251, 185, 159)))
+        case .wed: return (t(.init(214, 240, 245), .init(232, 246, 248), .init(10, 44, 54), .init(18, 150, 170)),
+                           t(.init(42, 91, 100), .init(17, 48, 59), ink, .init(134, 218, 235)))
+        case .thu: return (t(.init(226, 240, 222), .init(238, 245, 236), .init(22, 44, 26), .init(58, 150, 76)),
+                           t(.init(52, 92, 74), .init(16, 50, 42), ink, .init(150, 221, 188)))
+        case .fri: return (t(.init(248, 238, 215), .init(248, 243, 232), .init(50, 38, 16), .init(176, 128, 40)),
+                           t(.init(99, 79, 46), .init(58, 39, 20), ink, .init(232, 197, 139)))
+        case .sat: return (t(.init(250, 230, 210), .init(248, 240, 230), .init(58, 36, 20), .init(190, 104, 58)),
+                           t(.init(106, 75, 52), .init(61, 36, 27), ink, .init(246, 189, 149)))
+        case .sun: return (t(.init(255, 232, 210), .init(252, 244, 232), .init(64, 40, 8), .init(232, 150, 20)),
+                           t(.init(110, 70, 71), .init(56, 35, 52), ink, .init(253, 181, 182)))
         }
     }
 
