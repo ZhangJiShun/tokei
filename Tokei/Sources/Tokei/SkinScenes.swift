@@ -704,7 +704,7 @@ struct SceneBuilder {
         }
     }
 
-    // MARK: 周五 · 银杏：顶部暖金光、流动的金色缎带、金色锦鲤、飘落的银杏叶、金粉
+    // MARK: 周五 · 银杏：顶部暖金光、流动的金色缎带、金色锦鲤、飘落的银杏叶（金粉小点已去掉：看着像屏幕上有脏点）
     private mutating func gold(_ s: SceneLayers) {
         let top = radial(190, 0, 230, 230, p.gl)
         s.far.addSublayer(top)
@@ -746,12 +746,6 @@ struct SceneBuilder {
         }
         let ginkgo = SVGPath.path("M0 6 L0 0 M0 0 C -12 -4 -14 -14 -9 -18 C -4 -14 4 -14 9 -18 C 14 -14 12 -4 0 0Z")
         for _ in 0..<7 { fallingLeaf(s.far, path: ginkgo, fill: p.e2, stroke: p.e2, dxRange: (-60, 60)) }
-        for _ in 0..<22 {
-            let r = rnd(0.7, 1.5)
-            let d = shape(ellipse(0, 0, r, r), fill: p.e2, at: CGPoint(x: rnd(10, 370), y: rnd(30, 620)))
-            s.far.addSublayer(d)
-            twinkle(d, phase: rnd(0, 1))
-        }
     }
 
     // MARK: 周六 · 驼队：右上沙漠太阳、远处沙丘和驼队、细沙；地面是前景沙丘和风滚草
