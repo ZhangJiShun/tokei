@@ -415,6 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         store.quotaAlerts.attach()
+        MonitorKeyControl.shared.apply()   // 设置里开了「键盘控制外接屏」且有权限时，启动就接管
         store.quotaAlerts.onOpenTool = { [weak self] tool in self?.showQuotaTool(tool) }
         // macOS 26 上用可变宽度初始化时，状态栏项偶发在按钮拿到标题、图标之前就被压没，
         // 进程在跑、菜单栏却看不到图标（issue #8，用户在 26.5 上复现并验证了这套处理）。
@@ -1648,7 +1649,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--mode"),
    CommandLine.arguments.count > idx + 1 {
     let modes: [String: PanelView.PanelMode] = [
         "cards": .cards, "settings": .settings, "dashboard": .dashboard,
-        "quota": .quotaHistory, "accounts": .accounts, "projects": .projects,
+        "quota": .quotaHistory, "tools": .tools, "accounts": .accounts, "projects": .projects,
     ]
     PanelView.initialMode = modes[CommandLine.arguments[idx + 1]] ?? .cards
 }

@@ -10,6 +10,8 @@ enum BrightnessLogic {
     static let presets = [0, 25, 50, 75, 100]
 
     static let vcpBrightness: UInt8 = 0x10
+    /// 显示器自带扬声器的音量（你的 Dell 实测支持）。
+    static let vcpVolume: UInt8 = 0x62
     /// 显示器的 DDC 从机地址（7 位 0x37，线上写成 0x6E）和数据偏移。
     static let chipAddress: UInt32 = 0x37
     static let dataAddress: UInt32 = 0x51
@@ -67,5 +69,46 @@ enum BrightnessLogic {
     static func percent(atX x: Double, width: Double) -> Int {
         guard width > 0 else { return 0 }
         return clampPercent(Int((x / width * 100).rounded()))
+    }
+
+    // MARK: 键盘控制
+
+    /// 键盘上能被接管的四个键。
+    enum MonitorKey: Equatable {
+        case brightnessUp, brightnessDown, volumeUp, volumeDown
+
+        var isBrightness: Bool { self == .brightnessUp || self == .brightnessDown }
+        var isUp: Bool { self == .brightnessUp || self == .volumeUp }
+    }
+
+    /// 每按一下调多少（百分比）。
+    static let keyStep = 5
+
+    /// 媒体键事件（NX_SYSDEFINED，子类型 8）里的按键编号：0 音量加、1 音量减、2 亮度加、3 亮度减。
+    static func monitorKey(systemKeyCode code: Int) -> MonitorKey? {
+        switch code {
+        case 0: return .volumeUp
+        case 1: return .volumeDown
+        case 2: return .brightnessUp
+        case 3: return .brightnessDown
+        default: return nil
+        }
+    }
+
+    /// 苹果键盘上的亮度键有时作为普通按键事件到达：虚拟键码 144 亮度加、145 亮度减。
+    static func monitorKey(keyboardKeyCode code: Int) -> MonitorKey? {
+        switch code {
+        case 144: return .brightnessUp
+        case 145: return .brightnessDown
+        default: return nil
+        }
+    }
+
+    /// 按一下键之后的新百分比：先对齐到步长的整倍数（25 按加是 30，不是 30 以外的怪数），再走一步。
+    static func stepped(_ percent: Int, up: Bool, step: Int = keyStep) -> Int {
+        guard step > 0 else { return clampPercent(percent) }
+        let p = clampPercent(percent)
+        if up { return clampPercent((p / step + 1) * step) }
+        return clampPercent(((p + step - 1) / step - 1) * step)
     }
 }

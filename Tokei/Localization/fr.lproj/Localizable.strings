@@ -400,7 +400,14 @@
 "置顶" = "Épingler";
 "耗时" = "Écoulé";
 "背景动效" = "Animation du fond";
+"不常用的小功能收在这里" = "Les petites fonctions rangées ici, hors de l'en-tête";
+"保持唤醒" = "Rester éveillé";
+"时长" = "Durée";
+"更多工具" = "Plus d'utilitaires";
+"以后新增的小工具会出现在这里。" = "Les futurs utilitaires apparaîtront ici.";
+"退出 Tokei" = "Quitter Tokei";
 "亮度" = "Luminosité";
+"音量" = "Volume";
 "调节外接显示器亮度" = "Régler la luminosité de l'écran externe";
 "显示外接显示器亮度按钮" = "Afficher le bouton de luminosité de l'écran externe";
 "自 %@" = "Depuis %@";
@@ -799,3 +806,11 @@
 "周五" = "ven.";
 "周六" = "sam.";
 "周日" = "dim.";
+"外接显示器" = "Écran externe";
+"当前显示器" = "Écran";
+"键盘控制外接屏" = "Contrôle clavier de l'écran externe";
+"鼠标在外接屏上时，键盘上的亮度键、音量键调这块屏；在内置屏上照常。" = "Quand le pointeur est sur l'écran externe, les touches de luminosité et de volume le règlent ; sur l'écran intégré, elles fonctionnent normalement.";
+"辅助功能权限已开启" = "Autorisation d'accessibilité accordée";
+"还没有「辅助功能」权限，按键暂时不生效" = "Autorisation d'accessibilité manquante ; les touches ne fonctionnent pas encore";
+"去授权" = "Autoriser";
+"没检测到可调节的外接显示器（需要用线连接、并支持 DDC 的显示器）。" = "Aucun écran externe réglable détecté (il doit être relié par câble et prendre en charge DDC).";

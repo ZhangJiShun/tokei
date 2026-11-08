@@ -25,7 +25,7 @@ struct BrightnessLayer: ViewModifier {
 
     /// 截图用：`TOKEI_BRIGHTNESS_SHOT=open` 让弹层一开始就是展开的（只在离屏截图里生效）。
     static var openForShot: Bool {
-        ProcessInfo.processInfo.environment["TOKEI_BRIGHTNESS_SHOT"] == "open"
+        ["open", "open-volume"].contains(ProcessInfo.processInfo.environment["TOKEI_BRIGHTNESS_SHOT"] ?? "")
     }
 
     func body(content: Content) -> some View {
@@ -81,11 +81,25 @@ struct BrightnessPopover: View {
     static let width: CGFloat = 190
     @ObservedObject var model: BrightnessModel
     var open: Bool
+    /// 音量一行是否展开（默认折叠，弹层保持小巧）。
+    /// 截图用：`TOKEI_BRIGHTNESS_SHOT=open-volume` 让音量行一开始就展开（只在离屏截图里生效）。
+    @State private var volumeOpen = RenderMode.offscreen
+        && ProcessInfo.processInfo.environment["TOKEI_BRIGHTNESS_SHOT"] == "open-volume"
 
     var body: some View {
         VStack(spacing: 5) {
             BrightnessCapsule(model: model, open: open)
             BrightnessPresets(model: model)
+            // 这台显示器读不到音量（没有扬声器）时，不出现入口。
+            if model.volume != nil {
+                BrightnessVolumeToggle(expanded: volumeOpen) {
+                    withAnimation(Motion.expand) { volumeOpen.toggle() }
+                }
+                if volumeOpen {
+                    BrightnessVolumeRow(model: model)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
         }
         .padding(5)
         .frame(width: Self.width)
@@ -123,7 +137,7 @@ extension View {
 
 // MARK: - 胶囊滑块
 
-private enum BrightnessStyle {
+enum BrightnessStyle {
     static let warm = LinearGradient(colors: [Color(red: 1.0, green: 0.76, blue: 0.31),
                                               Color(red: 1.0, green: 0.55, blue: 0.25)],
                                      startPoint: .leading, endPoint: .trailing)
@@ -131,7 +145,7 @@ private enum BrightnessStyle {
     static let track = Color(light: Color.black.opacity(0.08), dark: Color.black.opacity(0.32))
 }
 
-private struct BrightnessCapsule: View {
+struct BrightnessCapsule: View {
     @ObservedObject var model: BrightnessModel
     var open: Bool
     private let height: CGFloat = 30
@@ -190,7 +204,7 @@ private struct BrightnessCapsule: View {
 
 // MARK: - 分段档位 0 / 25 / 50 / 75 / 100
 
-private struct BrightnessPresets: View {
+struct BrightnessPresets: View {
     @ObservedObject var model: BrightnessModel
     private let height: CGFloat = 22
     private let inset: CGFloat = 2
@@ -229,5 +243,92 @@ private struct BrightnessPresets: View {
             .background(Capsule().fill(BrightnessStyle.track))
         }
         .frame(height: height)
+    }
+}
+
+// MARK: - 音量（折叠行）
+
+/// 档位下面的小箭头：点一下展开 / 收起音量一行。
+private struct BrightnessVolumeToggle: View {
+    var expanded: Bool
+    var action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: Theme.fontSize(9), weight: .bold))
+                .foregroundStyle(hover ? Theme.tPrimary : Theme.tSecondary)
+                .rotationEffect(.degrees(expanded ? 180 : 0))
+                .animation(Motion.spring, value: expanded)
+                .frame(maxWidth: .infinity)
+                .frame(height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel(L("音量"))
+    }
+}
+
+/// 音量一行（2026-11-08 效果图方案 B）：喇叭（声波随音量变多）+ 细滑块 + 百分比。
+/// 填充是半透明的淡色（不是深色块），圆钮是白色带细描边，音量很低时也不会出现一小截发黑的条。
+struct BrightnessVolumeRow: View {
+    @ObservedObject var model: BrightnessModel
+    private let knob: CGFloat = 16
+
+    private static let fill = Color(light: Color(red: 0.235, green: 0.22, blue: 0.275).opacity(0.34),
+                                    dark: Color.white.opacity(0.55))
+
+    var body: some View {
+        let volume = model.volume ?? 0
+        HStack(spacing: 9) {
+            Image(systemName: "speaker.wave.3.fill", variableValue: Double(volume) / 100)
+                .font(.system(size: Theme.fontSize(12), weight: .medium))
+                .foregroundStyle(Theme.tPrimary)
+                .frame(width: 18)
+            GeometryReader { geo in
+                let fraction = Double(volume) / 100
+                ZStack(alignment: .leading) {
+                    Capsule().fill(BrightnessStyle.track)
+                        .frame(height: 6)
+                    Capsule().fill(Self.fill)
+                        .frame(width: max(0, (geo.size.width - knob) * fraction + knob / 2), height: 6)
+                    Circle().fill(Color.white)
+                        .overlay(Circle().strokeBorder(Color.black.opacity(0.1), lineWidth: 0.5))
+                        .frame(width: knob, height: knob)
+                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                        .offset(x: (geo.size.width - knob) * fraction)
+                }
+                .frame(height: geo.size.height)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            // 点的位置对应圆钮中心，所以两端各让出半个圆钮。
+                            model.setVolume(BrightnessLogic.percent(atX: Double(value.location.x) - Double(knob) / 2,
+                                                                     width: Double(geo.size.width) - Double(knob)))
+                        }
+                )
+            }
+            .frame(height: knob)
+            Text("\(volume)%")
+                .font(.num(Theme.fontSize(11.5), .semibold))
+                .foregroundStyle(Theme.tPrimary)
+                .numberTransition(volume)
+                .frame(width: 34, alignment: .trailing)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(L("音量"))
+        .accessibilityValue("\(volume)%")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.setVolume(volume + 5)
+            case .decrement: model.setVolume(volume - 5)
+            @unknown default: break
+            }
+        }
     }
 }

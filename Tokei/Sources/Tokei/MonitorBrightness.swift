@@ -39,11 +39,14 @@ final class DDCChannel {
         return nil
     }
 
-    /// 读当前亮度和最大值（原始值）。显示器偶尔不应答，重试三次。
-    func readBrightness() -> (current: Int, max: Int)? {
+    /// 读当前亮度和最大值（原始值）。
+    func readBrightness() -> (current: Int, max: Int)? { readValue(vcp: BrightnessLogic.vcpBrightness) }
+
+    /// 读某个 DDC 指令（VCP）的当前值和最大值。显示器偶尔不应答，重试三次。
+    func readValue(vcp: UInt8) -> (current: Int, max: Int)? {
         for _ in 0..<3 {
             usleep(10_000)
-            var request = BrightnessLogic.readRequest()
+            var request = BrightnessLogic.readRequest(vcp: vcp)
             let sent = request.withUnsafeMutableBytes {
                 IOAVServiceWriteI2C(service, BrightnessLogic.chipAddress, BrightnessLogic.dataAddress,
                                     $0.baseAddress!, UInt32($0.count))
@@ -61,8 +64,12 @@ final class DDCChannel {
 
     /// 写亮度（原始值）。发两遍更稳：有的显示器偶尔漏掉第一遍。
     @discardableResult
-    func writeBrightness(raw: Int) -> Bool {
-        var packet = BrightnessLogic.writePacket(value: raw)
+    func writeBrightness(raw: Int) -> Bool { writeValue(vcp: BrightnessLogic.vcpBrightness, raw: raw) }
+
+    /// 写某个 DDC 指令（VCP）的值（亮度 0x10、音量 0x62）。
+    @discardableResult
+    func writeValue(vcp: UInt8, raw: Int) -> Bool {
+        var packet = BrightnessLogic.writePacket(vcp: vcp, value: raw)
         for _ in 0..<2 {
             usleep(10_000)
             let r = packet.withUnsafeMutableBytes {
@@ -86,6 +93,8 @@ final class BrightnessModel: ObservableObject {
     @Published private(set) var percent = 50
     /// 外接显示器的名字（例如「DELL S2725QS」）。
     @Published private(set) var displayName = ""
+    /// 显示器扬声器的音量百分比；nil 表示这台显示器读不到音量（没有扬声器或不支持），界面不显示喇叭按钮。
+    @Published private(set) var volume: Int?
 
     /// 设置里的总开关；关掉后不探测、不碰显示器。
     static let enabledKey = "brightnessControlEnabled"
@@ -94,11 +103,12 @@ final class BrightnessModel: ObservableObject {
     private let queue = DispatchQueue(label: "tokei.brightness", qos: .userInitiated)
     // 只在 queue 上访问
     private var channel: DDCChannel?
-    // 只在主线程访问：显示器的最大亮度原始值（多数是 100）
+    // 只在主线程访问：显示器的最大亮度 / 音量原始值（多数是 100）
     private var maxRaw = 100
-    // 以下受 lock 保护：拖动时只保留最新的一个目标值，避免指令堆积
+    private var maxVolumeRaw = 100
+    // 以下受 lock 保护：拖动时每个指令只保留最新的一个目标值，避免指令堆积
     private let lock = NSLock()
-    private var pendingRaw: Int?
+    private var pending: [UInt8: Int] = [:]
     private var draining = false
     /// 最近一次用户调节的时间：刚调完的一秒内不拿探测结果覆盖界面，避免滑块跳回去。
     private var lastUserChange = Date.distantPast
@@ -122,6 +132,7 @@ final class BrightnessModel: ObservableObject {
             availability = .available
             displayName = "DELL S2725QS"
             if Date().timeIntervalSince(lastUserChange) > 1 { percent = 80 }
+            if volume == nil { volume = 10 }
             return
         }
         if RenderMode.offscreen { return }   // 截图模式不碰硬件
@@ -131,6 +142,8 @@ final class BrightnessModel: ObservableObject {
             if self.channel == nil { self.channel = DDCChannel() }
             let reading = self.channel?.readBrightness()
             if reading == nil { self.channel = nil }   // 下次探测重新找通道（显示器可能刚唤醒或被拔掉）
+            // 音量：读得到才算支持（没有扬声器的显示器会读失败，界面就不显示喇叭按钮）。
+            let volumeReading = reading == nil ? nil : self.channel?.readValue(vcp: BrightnessLogic.vcpVolume)
             DispatchQueue.main.async {
                 guard let reading else {
                     self.availability = .unavailable
@@ -139,8 +152,15 @@ final class BrightnessModel: ObservableObject {
                 self.maxRaw = reading.max
                 self.displayName = name
                 self.availability = .available
-                if Date().timeIntervalSince(self.lastUserChange) > 1 {
-                    self.percent = BrightnessLogic.percent(raw: reading.current, max: reading.max)
+                let settled = Date().timeIntervalSince(self.lastUserChange) > 1
+                if settled { self.percent = BrightnessLogic.percent(raw: reading.current, max: reading.max) }
+                if let v = volumeReading {
+                    self.maxVolumeRaw = v.max
+                    if settled || self.volume == nil {
+                        self.volume = BrightnessLogic.percent(raw: v.current, max: v.max)
+                    }
+                } else {
+                    self.volume = nil
                 }
             }
         }
@@ -151,9 +171,23 @@ final class BrightnessModel: ObservableObject {
         let p = BrightnessLogic.clampPercent(target)
         lastUserChange = Date()
         if p != percent { percent = p }
+        send(vcp: BrightnessLogic.vcpBrightness, raw: BrightnessLogic.raw(percent: p, max: maxRaw))
+    }
+
+    /// 设置显示器扬声器的音量（0–100）。这台显示器读不到音量时什么都不做。
+    func setVolume(_ target: Int) {
+        guard volume != nil else { return }
+        let p = BrightnessLogic.clampPercent(target)
+        lastUserChange = Date()
+        if p != volume { volume = p }
+        send(vcp: BrightnessLogic.vcpVolume, raw: BrightnessLogic.raw(percent: p, max: maxVolumeRaw))
+    }
+
+    /// 把一个目标值排进发送队列：每个指令只留最新的值，后台串行发给显示器。
+    private func send(vcp: UInt8, raw: Int) {
         if BrightnessModel.demo || RenderMode.offscreen { return }
         lock.lock()
-        pendingRaw = BrightnessLogic.raw(percent: p, max: maxRaw)
+        pending[vcp] = raw
         let shouldStart = !draining
         draining = true
         lock.unlock()
@@ -164,12 +198,11 @@ final class BrightnessModel: ObservableObject {
     private func drain() {
         while true {
             lock.lock()
-            let next = pendingRaw
-            pendingRaw = nil
-            if next == nil { draining = false }
+            let next = pending.first
+            if let next { pending[next.key] = nil } else { draining = false }
             lock.unlock()
-            guard let raw = next else { return }
-            _ = channel?.writeBrightness(raw: raw)
+            guard let next else { return }
+            _ = channel?.writeValue(vcp: next.key, raw: next.value)
         }
     }
 

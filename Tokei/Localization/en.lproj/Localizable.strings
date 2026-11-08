@@ -558,7 +558,14 @@
 "%@ · 总用量" = "%@ · Total usage";
 "通用" = "General";
 "背景动效" = "Background motion";
+"不常用的小功能收在这里" = "Small features live here, out of the header";
+"保持唤醒" = "Keep awake";
+"时长" = "Duration";
+"更多工具" = "More utilities";
+"以后新增的小工具会出现在这里。" = "Future utilities will appear here.";
+"退出 Tokei" = "Quit Tokei";
 "亮度" = "Brightness";
+"音量" = "Volume";
 "调节外接显示器亮度" = "Adjust external display brightness";
 "显示外接显示器亮度按钮" = "Show external display brightness button";
 "停手多久后恢复" = "Return to normal after idle for";
@@ -909,3 +916,11 @@
 "周五" = "Fri";
 "周六" = "Sat";
 "周日" = "Sun";
+"外接显示器" = "External display";
+"当前显示器" = "Display";
+"键盘控制外接屏" = "Keyboard control for external display";
+"鼠标在外接屏上时，键盘上的亮度键、音量键调这块屏；在内置屏上照常。" = "When the pointer is on the external display, the brightness and volume keys adjust it; on the built-in display they work as usual.";
+"辅助功能权限已开启" = "Accessibility permission granted";
+"还没有「辅助功能」权限，按键暂时不生效" = "Accessibility permission missing; keys won't work yet";
+"去授权" = "Grant";
+"没检测到可调节的外接显示器（需要用线连接、并支持 DDC 的显示器）。" = "No adjustable external display found (it must be wired and support DDC).";

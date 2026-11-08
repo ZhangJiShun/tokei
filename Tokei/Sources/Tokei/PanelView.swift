@@ -59,6 +59,8 @@ struct PanelView: View {
     /// 外接显示器亮度：标题栏的太阳按钮（有外接显示器且支持 DDC 时才出现）和它的弹层，见 BrightnessPopover.swift。
     @AppStorage(BrightnessModel.enabledKey) private var brightnessEnabled = true
     @ObservedObject private var brightness = BrightnessModel.shared
+    @ObservedObject private var keyControl = MonitorKeyControl.shared
+    @AppStorage(MonitorKeyControl.enabledKey) private var monitorKeyEnabled = false
     @State private var brightnessOpen = false
     /// 面板皮肤：每日轮换（七曜，默认）或固定某一套（含玻璃原版），见 Skin.swift。
     @AppStorage(SkinChoice.defaultsKey) private var skinChoice = SkinChoice.rotate
@@ -78,7 +80,7 @@ struct PanelView: View {
     static var showCodexResetForShot = false
     @State private var mode: PanelMode = PanelView.initialMode
     @State private var trailProjects: [TrailProject]?
-    enum PanelMode: String { case cards, quotaHistory, dashboard, accounts, projects, settings }
+    enum PanelMode: String { case cards, quotaHistory, dashboard, accounts, projects, tools, settings }
     private enum ToolCardPresentation: Equatable {
         case standard
         case compactStatus
@@ -295,7 +297,7 @@ struct PanelView: View {
         .padding(.bottom, 6)
     }
 
-    /// 底部标签栏：总览 · 额度 · 数据 · 账号 · 项目 · 设置，固定在面板底部。
+    /// 底部标签栏：总览 · 额度 · 数据 · 账号 · 项目 · 小工具 · 设置，固定在面板底部。
     private var tabBar: some View {
         PanelTabBar(
             tabs: [
@@ -304,6 +306,7 @@ struct PanelView: View {
                 .init(id: PanelMode.dashboard.rawValue, icon: "chart.bar", label: L("数据")),
                 .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
+                .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("小工具")),
                 .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
             ],
             selected: mode.rawValue,
@@ -374,6 +377,8 @@ struct PanelView: View {
                 }
             } else if mode == .projects {
                 ProjectTrailView(cached: $trailProjects)
+            } else if mode == .tools {
+                toolsContent
             } else if mode == .settings {
                 settingsContent
             } else if let u = store.usage {
@@ -418,7 +423,6 @@ struct PanelView: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 2) {
-                ToolbarIconButton(icon: store.panelPinned ? "pin.fill" : "pin", active: store.panelPinned) {
                 if brightnessEnabled && brightness.availability == .available {
                     ToolbarIconButton(icon: "sun.max", active: brightnessOpen) {
                         withAnimation(brightnessOpen ? Motion.popoverClose : Motion.popoverOpen) {
@@ -428,25 +432,23 @@ struct PanelView: View {
                     .anchorPreference(key: BrightnessAnchorKey.self, value: .bounds) { $0 }
                     .iconTip(L("调节外接显示器亮度"))
                 }
-                    store.panelPinned.toggle()
-                }
-                .iconTip(store.panelPinned ? L("取消固定") : L("固定面板：不自动收起"))
-                KeepAwakeMenu(ka: store.keepAwake)
                 ToolbarIconButton(icon: "keyboard", active: false) { store.keyboardLock.lock() }
                     .iconTip(L("清洁键盘：锁住键盘，用鼠标解锁"))
                 ToolbarIconButton(icon: "display", active: false) { store.wipeScreen.start() }
                     .iconTip(L("擦屏幕：黑屏，动一下鼠标恢复"))
-                // 设置页没有可分享的内容。
-                if mode != .settings {
+                // 设置页、小工具页没有可分享的内容。
+                if mode != .settings && mode != .tools {
                     ToolbarIconButton(icon: copyFeedback ? "checkmark" : "camera",
                                       active: copyFeedback) {
                         copyPageImage()
                     }
                     .iconTip(copyFeedback ? L("已复制") : L("复制本页图"))
                 }
+                ToolbarIconButton(icon: store.panelPinned ? "pin.fill" : "pin", active: store.panelPinned) {
+                    store.panelPinned.toggle()
+                }
+                .iconTip(store.panelPinned ? L("取消固定") : L("固定面板：不自动收起"))
                 refreshButton
-                ToolbarIconButton(icon: "power", active: false) { NSApp.terminate(nil) }
-                    .iconTip(L("退出"))
             }
         }
     }
@@ -3010,6 +3012,7 @@ struct PanelView: View {
             case .dashboard: return L("数据")
             case .accounts: return L("账号")
             case .projects: return L("项目")
+            case .tools: return L("小工具")
             case .settings: return L("设置")
             }
         }()
@@ -3181,6 +3184,110 @@ struct PanelView: View {
         }
     }
 
+    @State private var toolsAwakeMinutes = 0
+
+    var toolsContent: some View {
+        let ka = store.keepAwake
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(L("小工具"))
+                    .font(.system(size: Theme.fontSize(15), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                Text(L("不常用的小功能收在这里"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+            }
+            .staggerIn(0)
+            if brightnessEnabled {
+                toolsMonitorSection.staggerIn(1)
+            }
+            settingsSection("cup.and.saucer", L("防休眠")) {
+                settingsToggleRow(L("保持唤醒"), isOn: Binding(
+                    get: { ka.active },
+                    set: { $0 ? ka.start(minutes: toolsAwakeMinutes == 0 ? nil : toolsAwakeMinutes) : ka.stop() }))
+                settingsControlRow(L("时长")) {
+                    ChoiceSegmented(
+                        options: [(id: 0, label: L("无限期")), (id: 15, label: "15m"), (id: 30, label: "30m"),
+                                  (id: 60, label: "1h"), (id: 120, label: "2h")],
+                        selection: Binding(get: { toolsAwakeMinutes }, set: { v in
+                            toolsAwakeMinutes = v
+                            if ka.active { ka.start(minutes: v == 0 ? nil : v) }
+                        }))
+                        .frame(width: 210)
+                }
+                settingsControlRow(L("模式")) {
+                    ChoiceSegmented(
+                        options: [(id: false, label: L("保持亮屏")), (id: true, label: L("允许关屏"))],
+                        selection: Binding(get: { ka.allowDisplaySleep }, set: { ka.setMode(allowDisplaySleep: $0) }))
+                        .frame(width: 150)
+                }
+                settingsToggleRow(L("低电量保护"), isOn: Binding(
+                    get: { ka.lowBatteryGuard }, set: { ka.lowBatteryGuard = $0 }))
+            }
+            .staggerIn(2)
+            settingsSection("square.dashed", L("更多工具")) {
+                Text(L("以后新增的小工具会出现在这里。"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .padding(.vertical, 6)
+            }
+            .staggerIn(3)
+        }
+    }
+
+    /// 小工具页的「外接显示器」卡（2026-11-08 效果图排法 X）：亮度、音量，加键盘控制开关。
+    var toolsMonitorSection: some View {
+        settingsSection("display", L("外接显示器")) {
+            if brightness.availability == .available {
+                if !brightness.displayName.isEmpty {
+                    settingsValueRow(L("当前显示器")) {
+                        Text(brightness.displayName)
+                            .font(.system(size: Theme.fontSize(10.5), weight: .medium))
+                            .foregroundStyle(Theme.tSecondary)
+                    }
+                }
+                VStack(spacing: 6) {
+                    BrightnessCapsule(model: brightness, open: true)
+                    BrightnessPresets(model: brightness)
+                    if brightness.volume != nil { BrightnessVolumeRow(model: brightness) }
+                }
+                .padding(.vertical, 6)
+                settingsToggleRow(L("键盘控制外接屏"), isOn: $monitorKeyEnabled)
+                    .onChange(of: monitorKeyEnabled) { _ in keyControl.apply(prompt: true) }
+                Text(L("鼠标在外接屏上时，键盘上的亮度键、音量键调这块屏；在内置屏上照常。"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if monitorKeyEnabled {
+                    if keyControl.trusted {
+                        Label(L("辅助功能权限已开启"), systemImage: "checkmark")
+                            .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                            .foregroundStyle(Color.green)
+                    } else {
+                        HStack(spacing: 8) {
+                            Label(L("还没有「辅助功能」权限，按键暂时不生效"), systemImage: "exclamationmark.triangle")
+                                .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                                .foregroundStyle(Color.orange)
+                            Spacer(minLength: 4)
+                            settingsActionButton(icon: "gearshape", title: L("去授权")) { keyControl.apply(prompt: true) }
+                        }
+                    }
+                }
+            } else {
+                Text(L("没检测到可调节的外接显示器（需要用线连接、并支持 DDC 的显示器）。"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .padding(.vertical, 6)
+            }
+        }
+        .onAppear {
+            brightness.probe()
+            keyControl.apply()
+        }
+    }
+
     var settingsContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             settingsHeader
@@ -3328,8 +3435,8 @@ struct PanelView: View {
             settingsSkinDetailRow
             settingsToggleRow(L("背景动效"), isOn: $backdropMotion)
             settingsToggleRow(L("鼠标移开后自动收起"), isOn: $panelAutoCollapse)
-            settingsControlRow(L("字体大小")) {
             settingsToggleRow(L("显示外接显示器亮度按钮"), isOn: $brightnessEnabled)
+            settingsControlRow(L("字体大小")) {
                 ChoiceSegmented(
                     options: PanelFontSize.allCases.map { (id: $0.rawValue, label: $0.label) },
                     selection: $panelFontSize)
@@ -3559,6 +3666,10 @@ struct PanelView: View {
                     set: { loginItem.setEnabled($0) }
                 )
             )
+
+            settingsControlRow(L("退出 Tokei")) {
+                settingsActionButton(icon: "power", title: L("退出")) { NSApp.terminate(nil) }
+            }
 
             if loginItem.requiresApproval {
                 HStack(spacing: 7) {
