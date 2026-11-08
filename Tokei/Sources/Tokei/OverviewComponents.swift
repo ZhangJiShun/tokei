@@ -21,13 +21,13 @@ struct PanelBackdrop: View {
     var body: some View {
         let dark = scheme == .dark
         // 画不出系统动画层的场合（离屏截图、复制页面图）：在这里补画皮肤和光斑的静态一帧。
-        let stillFrame = opaqueBase || RenderMode.offscreen
+        let stillFrame = opaqueBase || (RenderMode.offscreen && !RenderMode.transparentBackdrop)
         // 深色七曜皮肤上工具色减半：底色本身带主题色，再叠满强度的工具色会发脏（2026-11-05 深色 v6）。
         let skinDark = dark && skin != .glass
         let washTop = skinDark ? 0.18 : (dark ? 0.36 : 0.26)
         let washMid = skinDark ? 0.06 : (dark ? 0.11 : 0.08)
         ZStack {
-            if opaqueBase { ShareGlassBase() } else if RenderMode.offscreen { OffscreenGlass() }
+            if opaqueBase { ShareGlassBase() } else if stillFrame { OffscreenGlass() }
             if stillFrame {
                 if skin == .glass { glow(phase: 0.5, dark: dark) } else { SkinBackdrop(skin: skin) }
             }

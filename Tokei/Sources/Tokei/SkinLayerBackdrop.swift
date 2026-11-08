@@ -115,7 +115,7 @@ final class SkinLayerView: NSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        SkinSceneComposer.place(scene, width: bounds.width, scrollOffset: offset, dialCenter: dial, contentBottom: contentBottom)
+        SkinSceneComposer.place(scene, width: bounds.width, height: bounds.height, scrollOffset: offset, dialCenter: dial, contentBottom: contentBottom)
         CATransaction.commit()
     }
 
@@ -170,17 +170,22 @@ enum SkinSceneComposer {
         root.addSublayer(base)
         var builder = SceneBuilder(skin: skin, dark: dark)
         let scene = builder.build()
-        for layer in [scene.far, scene.ground, scene.near] {
+        // 从下到上：天空底色 → 远景（日月星云）→ 地面（贴内容底）→ 地平线以下的景物（贴面板底）→ 近景（贴表盘）
+        for layer in [scene.sky, scene.far, scene.ground, scene.floor, scene.near] {
             layer.frame = CGRect(origin: .zero, size: size)
             root.addSublayer(layer)
         }
-        place(scene, width: size.width, scrollOffset: 0, dialCenter: nil, contentBottom: size.height)
+        place(scene, width: size.width, height: size.height, scrollOffset: 0, dialCenter: nil, contentBottom: size.height)
         return scene
     }
 
     /// 三层的位置（都用 sublayerTransform 从设计稿坐标换到面板坐标，按面板宽度等比缩放）。
-    static func place(_ scene: SceneLayers, width: CGFloat, scrollOffset: CGFloat, dialCenter: CGPoint?, contentBottom: CGFloat) {
+    static func place(_ scene: SceneLayers, width: CGFloat, height: CGFloat, scrollOffset: CGFloat, dialCenter: CGPoint?, contentBottom: CGFloat) {
         let k = width / 380
+        // 天空底色和地平线以下的景物：设计稿 y = 640 对齐面板底边（面板比 640 高时，地平线跟着底边往下走，天空往上延伸）
+        let bottom = CATransform3DScale(CATransform3DMakeTranslation(0, height - 640 * k, 0), k, k, 1)
+        scene.sky.sublayerTransform = bottom
+        scene.floor.sublayerTransform = bottom
         // 远景：内容滚 100，它只往上移 10（视差），最多 60。
         let parallax = min(60, max(0, scrollOffset * 0.1))
         scene.far.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(0, -parallax, 0), k, k, 1)
@@ -229,7 +234,7 @@ enum SkinSceneComposer {
         root.frame = CGRect(origin: .zero, size: size)
         root.isGeometryFlipped = true
         let scene = compose(skin: skin, dark: dark, size: size, accent: NSColor.controlAccentColor.cgColor, into: root)
-        place(scene, width: size.width, scrollOffset: 0,
+        place(scene, width: size.width, height: size.height, scrollOffset: 0,
               dialCenter: CGPoint(x: SkinLayerView.designDialCenter.x * size.width / 380, y: SkinLayerView.designDialCenter.y * size.width / 380),
               contentBottom: size.height)
         let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())

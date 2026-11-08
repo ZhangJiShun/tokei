@@ -1635,6 +1635,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--lang"),
     L10n.forcedLanguage = AppLanguage(rawValue: CommandLine.arguments[idx + 1])
 }
 
+if CommandLine.arguments.contains("--no-backdrop") { RenderMode.transparentBackdrop = true }
 if let idx = CommandLine.arguments.firstIndex(of: "--skin"),
    CommandLine.arguments.count > idx + 1 {
     // 离屏截图检查各皮肤用：Tokei --skin wed --shot /tmp/wed.png（rotate / glass / mon…sun），不改用户设置。

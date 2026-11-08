@@ -55,7 +55,12 @@ func moneyText(_ usd: Double, _ cny: Double? = nil) -> Text {
 
 /// 离屏截图（`Tokei --shot`）用：ImageRenderer 画不出 AppKit 视图（毛玻璃、悬浮提示），
 /// 截图模式下改用等价的纯 SwiftUI 底（无模糊），方便逐页检查配色与排版。
-enum RenderMode { static var offscreen = false }
+enum RenderMode {
+    static var offscreen = false
+    /// 离屏截图加 `--no-backdrop`：不画面板底（近似毛玻璃、皮肤静态帧），只出透明底的内容层，
+    /// 用来把真实面板叠到效果图里的动画背景上。
+    static var transparentBackdrop = false
+}
 
 /// 复制页面图的瞬间为 true：账号邮箱等个人信息要打码（见 `PageShareImage`）。
 private struct MaskPersonalInfoKey: EnvironmentKey { static let defaultValue = false }
