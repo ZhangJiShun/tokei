@@ -56,6 +56,10 @@ struct PanelView: View {
     @AppStorage("panelBackdropMotion") private var backdropMotion = true
     /// 鼠标移出面板后自动收起（默认开）。固定住的面板不收。
     @AppStorage("panelAutoCollapse") private var panelAutoCollapse = true
+    /// 外接显示器亮度：标题栏的太阳按钮（有外接显示器且支持 DDC 时才出现）和它的弹层，见 BrightnessPopover.swift。
+    @AppStorage(BrightnessModel.enabledKey) private var brightnessEnabled = true
+    @ObservedObject private var brightness = BrightnessModel.shared
+    @State private var brightnessOpen = false
     /// 面板皮肤：每日轮换（七曜，默认）或固定某一套（含玻璃原版），见 Skin.swift。
     @AppStorage(SkinChoice.defaultsKey) private var skinChoice = SkinChoice.rotate
     /// 菜单栏动态显示：用哪个 AI 工具，菜单栏就换成它的图标环 + 剩余用量。
@@ -243,6 +247,7 @@ struct PanelView: View {
             alignment: .top
         )
         .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
+        .modifier(BrightnessLayer(open: $brightnessOpen, panelVisible: store.popoverVisible))
         .environment(\.maskPersonalInfo, store.captureMode)
         .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
@@ -414,6 +419,15 @@ struct PanelView: View {
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 ToolbarIconButton(icon: store.panelPinned ? "pin.fill" : "pin", active: store.panelPinned) {
+                if brightnessEnabled && brightness.availability == .available {
+                    ToolbarIconButton(icon: "sun.max", active: brightnessOpen) {
+                        withAnimation(brightnessOpen ? Motion.popoverClose : Motion.popoverOpen) {
+                            brightnessOpen.toggle()
+                        }
+                    }
+                    .anchorPreference(key: BrightnessAnchorKey.self, value: .bounds) { $0 }
+                    .iconTip(L("调节外接显示器亮度"))
+                }
                     store.panelPinned.toggle()
                 }
                 .iconTip(store.panelPinned ? L("取消固定") : L("固定面板：不自动收起"))
@@ -3315,6 +3329,7 @@ struct PanelView: View {
             settingsToggleRow(L("背景动效"), isOn: $backdropMotion)
             settingsToggleRow(L("鼠标移开后自动收起"), isOn: $panelAutoCollapse)
             settingsControlRow(L("字体大小")) {
+            settingsToggleRow(L("显示外接显示器亮度按钮"), isOn: $brightnessEnabled)
                 ChoiceSegmented(
                     options: PanelFontSize.allCases.map { (id: $0.rawValue, label: $0.label) },
                     selection: $panelFontSize)

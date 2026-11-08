@@ -558,6 +558,9 @@
 "%@ · 总用量" = "%@ · Total usage";
 "通用" = "General";
 "背景动效" = "Background motion";
+"亮度" = "Brightness";
+"调节外接显示器亮度" = "Adjust external display brightness";
+"显示外接显示器亮度按钮" = "Show external display brightness button";
 "停手多久后恢复" = "Return to normal after idle for";
 "动态显示" = "Dynamic display";
 "参与的工具" = "Tools that trigger it";

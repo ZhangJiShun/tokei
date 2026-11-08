@@ -400,6 +400,9 @@
 "置顶" = "Épingler";
 "耗时" = "Écoulé";
 "背景动效" = "Animation du fond";
+"亮度" = "Luminosité";
+"调节外接显示器亮度" = "Régler la luminosité de l'écran externe";
+"显示外接显示器亮度按钮" = "Afficher le bouton de luminosité de l'écran externe";
 "自 %@" = "Depuis %@";
 "自动" = "Auto";
 "菜单栏" = "Barre des menus";

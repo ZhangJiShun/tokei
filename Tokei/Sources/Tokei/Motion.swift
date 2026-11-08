@@ -33,6 +33,12 @@ enum Motion {
     static var expand: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32) }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
+    /// 亮度弹层展开：带一点回弹的弹簧，从标题栏按钮下面长出来。
+    static var popoverOpen: Animation { reduced ? fade : .spring(response: 0.42, dampingFraction: 0.74) }
+    /// 亮度弹层收起：比展开快，干脆。
+    static var popoverClose: Animation { reduced ? fade : .easeIn(duration: 0.16) }
+    /// 亮度胶囊的填充长到新值（展开时、点固定档位时；拖动时不用，要跟手）。
+    static var brightnessFill: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.3) }
     /// 鼠标悬停的高亮：很快，不拖泥带水。
     static var hover: Animation { reduced ? fade : .easeOut(duration: 0.12) }
     /// 庆祝类的弹出（成就徽标）：偏弹的弹簧。「减少动态效果」时调用方应直接跳过这类动画。

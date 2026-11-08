@@ -1,0 +1,233 @@
+import SwiftUI
+import AppKit
+
+// 标题栏太阳按钮点开的亮度弹层（2026-11-08 在 HTML 效果图上确认：胶囊滑块 + 分段档位 + 液态玻璃）。
+// 弹层画在面板窗口**里面**（SwiftUI 叠层），不是独立浮窗：面板有「鼠标移开自动收起」，
+// 独立窗口会让鼠标一移上去就被判成「移开」而收起。
+// 动效曲线在 Motion.swift（popoverOpen / popoverClose / brightnessFill）；窗口本身大小、位置不动。
+
+// MARK: - 按钮位置（弹层贴在它下面）
+
+struct BrightnessAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+// MARK: - 叠层：定位、展开 / 收起、点空白处收起
+
+struct BrightnessLayer: ViewModifier {
+    @Binding var open: Bool
+    var panelVisible: Bool
+    @ObservedObject private var model = BrightnessModel.shared
+    @AppStorage(BrightnessModel.enabledKey) private var enabled = true
+
+    /// 截图用：`TOKEI_BRIGHTNESS_SHOT=open` 让弹层一开始就是展开的（只在离屏截图里生效）。
+    static var openForShot: Bool {
+        ProcessInfo.processInfo.environment["TOKEI_BRIGHTNESS_SHOT"] == "open"
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .overlayPreferenceValue(BrightnessAnchorKey.self) { anchor in
+                GeometryReader { proxy in
+                    if model.availability == .available, let anchor {
+                        let r = proxy[anchor]
+                        let width = BrightnessPopover.width
+                        let left = min(max(10, r.midX - width / 2), proxy.size.width - width - 10)
+                        ZStack(alignment: .topLeading) {
+                            if open {
+                                // 弹层外的任意位置：点一下收起（面板其余部分此时点不动，和系统菜单一致）。
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { close() }
+                            }
+                            BrightnessPopover(model: model, open: open)
+                                // 从按钮正下方的位置「长」出来：缩放原点对准按钮中心。
+                                .scaleEffect(open ? 1 : 0.55,
+                                             anchor: UnitPoint(x: (r.midX - left) / width, y: 0))
+                                .opacity(open ? 1 : 0)
+                                .allowsHitTesting(open)
+                                .animation(open ? Motion.popoverOpen : Motion.popoverClose, value: open)
+                                .offset(x: left, y: r.maxY + 4)
+                        }
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    }
+                }
+            }
+            .onChange(of: open) { isOpen in
+                if isOpen { model.probe() }
+            }
+            .onChange(of: enabled) { isOn in
+                model.probe()   // 关掉时回到「未探测」，打开时立刻探测
+                if !isOn && open { open = false }
+            }
+            .onChange(of: panelVisible) { visible in
+                if visible { model.probe() } else if open { open = false }
+            }
+            .onAppear {
+                model.probe()
+                if RenderMode.offscreen && Self.openForShot { open = true }
+            }
+    }
+
+    private func close() { withAnimation(Motion.popoverClose) { open = false } }
+}
+
+// MARK: - 弹层本体：胶囊滑块 + 分段档位
+
+struct BrightnessPopover: View {
+    static let width: CGFloat = 190
+    @ObservedObject var model: BrightnessModel
+    var open: Bool
+
+    var body: some View {
+        VStack(spacing: 5) {
+            BrightnessCapsule(model: model, open: open)
+            BrightnessPresets(model: model)
+        }
+        .padding(5)
+        .frame(width: Self.width)
+        // 里面的内容比外壳晚一点浮现，收起时一起快速淡出。
+        .modifier(BrightnessContentFade(open: open))
+        .brightnessGlass(cornerRadius: 20)
+    }
+}
+
+private struct BrightnessContentFade: ViewModifier {
+    var open: Bool
+    func body(content: Content) -> some View {
+        content
+            .opacity(open ? 1 : 0)
+            .animation(open ? Motion.popoverOpen.delay(Motion.reduced ? 0 : 0.07) : Motion.popoverClose, value: open)
+    }
+}
+
+/// 液态玻璃（macOS 26+，折射和高光由系统画）；更早的系统、以及离屏截图用普通毛玻璃。
+extension View {
+    @ViewBuilder
+    func brightnessGlass(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26.0, *), !RenderMode.offscreen {
+            // 压一点黑，让深色下的玻璃偏烟色，胶囊的暖色填充才跳得出来。
+            self.glassEffect(.regular.tint(Color.black.opacity(0.22)), in: shape)
+        } else {
+            self
+                .background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        }
+    }
+}
+
+// MARK: - 胶囊滑块
+
+private enum BrightnessStyle {
+    static let warm = LinearGradient(colors: [Color(red: 1.0, green: 0.76, blue: 0.31),
+                                              Color(red: 1.0, green: 0.55, blue: 0.25)],
+                                     startPoint: .leading, endPoint: .trailing)
+    /// 胶囊的凹槽：深色下压暗，浅色下淡灰。
+    static let track = Color(light: Color.black.opacity(0.08), dark: Color.black.opacity(0.32))
+}
+
+private struct BrightnessCapsule: View {
+    @ObservedObject var model: BrightnessModel
+    var open: Bool
+    private let height: CGFloat = 30
+
+    var body: some View {
+        GeometryReader { geo in
+            // 展开时填充从 0 长到当前亮度；拖动时跟手，不做动画（动画只绑在 open 上）。
+            let fraction = open ? Double(model.percent) / 100 : 0
+            ZStack(alignment: .leading) {
+                Rectangle().fill(BrightnessStyle.track)
+                Rectangle().fill(BrightnessStyle.warm)
+                    .frame(width: geo.size.width * fraction)
+                    .animation(open ? Motion.brightnessFill.delay(Motion.reduced ? 0 : 0.1) : nil, value: open)
+                HStack(spacing: 0) {
+                    // 变量符号：太阳的光线随亮度变多。
+                    Image(systemName: "sun.max", variableValue: Double(model.percent) / 100)
+                        .font(.system(size: Theme.fontSize(14), weight: .semibold))
+                    Spacer(minLength: 0)
+                    HStack(alignment: .firstTextBaseline, spacing: 1) {
+                        Text("\(model.percent)")
+                            .font(.num(Theme.fontSize(13), .semibold))
+                            .numberTransition(model.percent)
+                        Text("%")
+                            .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                            .opacity(0.75)
+                    }
+                }
+                .foregroundStyle(.white)
+                .shadow(color: Color(red: 0.47, green: 0.24, blue: 0.04).opacity(0.4), radius: 1.5, y: 1)
+                .padding(.horizontal, 10)
+                .allowsHitTesting(false)
+            }
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        model.setPercent(BrightnessLogic.percent(atX: Double(value.location.x),
+                                                                  width: Double(geo.size.width)))
+                    }
+            )
+        }
+        .frame(height: height)
+        .accessibilityElement()
+        .accessibilityLabel(L("亮度"))
+        .accessibilityValue("\(model.percent)%")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.setPercent(model.percent + 5)
+            case .decrement: model.setPercent(model.percent - 5)
+            @unknown default: break
+            }
+        }
+    }
+}
+
+// MARK: - 分段档位 0 / 25 / 50 / 75 / 100
+
+private struct BrightnessPresets: View {
+    @ObservedObject var model: BrightnessModel
+    private let height: CGFloat = 22
+    private let inset: CGFloat = 2
+
+    var body: some View {
+        let presets = BrightnessLogic.presets
+        let hit = BrightnessLogic.matchingPreset(model.percent)
+        GeometryReader { geo in
+            let itemWidth = (geo.size.width - inset * 2) / CGFloat(presets.count)
+            ZStack(alignment: .leading) {
+                // 选中的那格：用弹簧滑到新位置；不在任何档位上时淡出。
+                RoundedRectangle(cornerRadius: (height - inset * 2) / 2, style: .continuous)
+                    .fill(Color(light: .white, dark: Color.white.opacity(0.24)))
+                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                    .frame(width: itemWidth, height: height - inset * 2)
+                    .offset(x: inset + itemWidth * CGFloat(hit ?? 0))
+                    .opacity(hit == nil ? 0 : 1)
+                    .animation(Motion.spring, value: hit)
+                HStack(spacing: 0) {
+                    ForEach(Array(presets.enumerated()), id: \.offset) { index, value in
+                        Button {
+                            withAnimation(Motion.brightnessFill) { model.setPercent(value) }
+                        } label: {
+                            Text("\(value)")
+                                .font(.num(Theme.fontSize(11.5), hit == index ? .semibold : .regular))
+                                .foregroundStyle(hit == index ? Theme.tPrimary : Theme.tSecondary)
+                                .frame(width: itemWidth, height: height - inset * 2)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, inset)
+            }
+            .frame(width: geo.size.width, height: height, alignment: .leading)
+            .background(Capsule().fill(BrightnessStyle.track))
+        }
+        .frame(height: height)
+    }
+}
