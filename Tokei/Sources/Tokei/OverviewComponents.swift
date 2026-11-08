@@ -431,14 +431,15 @@ struct PanelTabBar: View {
 /// 标签栏的底。玻璃皮肤：贴底的细分隔线。七曜皮肤（2026-11-08 效果图方案 B）：悬浮的圆角胶囊，
 /// 底色取皮肤底色 90% + 细描边 + 轻阴影，文字永远落在干净的底上，不被场景（灯、珊瑚、落叶…）压住。
 private struct TabBarSurface: ViewModifier {
-    /// 与面板圆角同心：胶囊外缘离面板左右、底边 8pt。
+    /// 胶囊外缘离面板左右、底边 8pt；里面的选中块离胶囊边 `inset`，形状同为胶囊，弧线同心。
     private let radius: CGFloat = 24
+    static let inset: CGFloat = 4
 
     func body(content: Content) -> some View {
         if let wash = Theme.tabBarWash {
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             content
-                .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 4)
+                .padding(.horizontal, TabBarSurface.inset).padding(.vertical, TabBarSurface.inset)
                 .background(
                     shape.fill(wash.opacity(0.9))
                         .overlay(shape.strokeBorder(Theme.separator, lineWidth: 0.5))
@@ -484,9 +485,16 @@ private struct TabBarItem: View {
             }
             .background {
                 if on {
-                    RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous)
-                        .fill(Theme.accent.opacity(0.14))
-                        .matchedGeometryEffect(id: "pill", in: pill)
+                    // 七曜皮肤的标签栏是悬浮胶囊：选中块也是胶囊，与外壳同心（2026-11-08 效果图方案 A）；玻璃皮肤沿用原来的圆角块。
+                    Group {
+                        if Theme.tabBarWash != nil {
+                            Capsule(style: .continuous).fill(Theme.accent.opacity(0.16))
+                        } else {
+                            RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous)
+                                .fill(Theme.accent.opacity(0.14))
+                        }
+                    }
+                    .matchedGeometryEffect(id: "pill", in: pill)
                 } else {
                     RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous)
                         .fill(hover ? Theme.controlFill.opacity(0.7) : Color.clear)
