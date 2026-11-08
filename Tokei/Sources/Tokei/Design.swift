@@ -327,6 +327,11 @@ enum Theme {
     static var trackFill: Color { skinTokens.trackFill }
     static let segmentThumb = Color(light: .white, dark: .white.opacity(0.30))
     static var separator: Color { skinTokens.separator }
+    /// 七曜皮肤的底部标签栏胶囊底色（皮肤底色的下端）；玻璃皮肤没有场景，返回 nil。
+    static var tabBarWash: Color? {
+        guard let t = SkinRuntime.current.tones else { return nil }
+        return Color(light: t.light.baseBottom.color(), dark: t.dark.baseBottom.color())
+    }
 
     /// 卡片：玻璃上一层很淡的中性半透明。不再模糊，避免嵌套模糊。
     static let cardFill = Color(light: .white.opacity(0.60), dark: .white.opacity(0.075))

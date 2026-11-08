@@ -424,8 +424,32 @@ struct PanelTabBar: View {
         }
         // 高亮块用弹簧滑到新标签；切页本身的淡入淡出由 PanelView 负责。
         .animation(Motion.spring, value: selected)
-        .padding(.horizontal, 6).padding(.top, 4).padding(.bottom, 6)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 0.5) }
+        .modifier(TabBarSurface())
+    }
+}
+
+/// 标签栏的底。玻璃皮肤：贴底的细分隔线。七曜皮肤（2026-11-08 效果图方案 B）：悬浮的圆角胶囊，
+/// 底色取皮肤底色 90% + 细描边 + 轻阴影，文字永远落在干净的底上，不被场景（灯、珊瑚、落叶…）压住。
+private struct TabBarSurface: ViewModifier {
+    /// 与面板圆角同心：胶囊外缘离面板左右、底边 8pt。
+    private let radius: CGFloat = 24
+
+    func body(content: Content) -> some View {
+        if let wash = Theme.tabBarWash {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            content
+                .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 4)
+                .background(
+                    shape.fill(wash.opacity(0.9))
+                        .overlay(shape.strokeBorder(Theme.separator, lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                )
+                .padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 8)
+        } else {
+            content
+                .padding(.horizontal, 6).padding(.top, 4).padding(.bottom, 6)
+                .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 0.5) }
+        }
     }
 }
 

@@ -297,7 +297,7 @@ struct PanelView: View {
         .padding(.bottom, 6)
     }
 
-    /// 底部标签栏：总览 · 额度 · 数据 · 账号 · 项目 · 小工具 · 设置，固定在面板底部。
+    /// 底部标签栏：总览 · 额度 · 数据 · 账号 · 项目 · 工具 · 设置，固定在面板底部。
     private var tabBar: some View {
         PanelTabBar(
             tabs: [
@@ -306,7 +306,7 @@ struct PanelView: View {
                 .init(id: PanelMode.dashboard.rawValue, icon: "chart.bar", label: L("数据")),
                 .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
-                .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("小工具")),
+                .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("工具")),
                 .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
             ],
             selected: mode.rawValue,
