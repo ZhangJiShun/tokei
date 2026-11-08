@@ -496,8 +496,13 @@ private struct TabBarItem: View {
                     }
                     .matchedGeometryEffect(id: "pill", in: pill)
                 } else {
-                    RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous)
-                        .fill(hover ? Theme.controlFill.opacity(0.7) : Color.clear)
+                    // 悬停块与选中块同形：悬浮胶囊皮肤下是胶囊，玻璃皮肤沿用圆角块。
+                    let fill = hover ? Theme.controlFill.opacity(0.7) : Color.clear
+                    if Theme.tabBarWash != nil {
+                        Capsule(style: .continuous).fill(fill)
+                    } else {
+                        RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous).fill(fill)
+                    }
                 }
             }
             .contentShape(Rectangle())
