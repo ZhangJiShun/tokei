@@ -819,6 +819,12 @@ final class DataLoader {
         } else {
             environment.removeValue(forKey: "TOKEI_CLAUDE_QUOTA_JSON")
         }
+        // 设置「Codex 订阅到期日查询」：关掉后采集器不再联网核实到期日，只用令牌里的旧快照。
+        if UserDefaults.standard.object(forKey: "codexSubscriptionLookupEnabled") as? Bool == false {
+            environment["TOKEI_CODEX_SUBSCRIPTION_LOOKUP"] = "0"
+        } else {
+            environment.removeValue(forKey: "TOKEI_CODEX_SUBSCRIPTION_LOOKUP")
+        }
         for (key, value) in ProviderCredentialStore.environmentOverrides() {
             environment[key] = value
         }

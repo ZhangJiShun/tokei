@@ -547,8 +547,15 @@ private struct DialComplication: View {
     @State private var hover = false
 
     var body: some View {
+        // 液态玻璃：被选中的那一下拉伸、发光、闪彩虹边（和底部标签栏同一套，幅度小一些）。
+        LiquidFXTimeline(trigger: selected, enabled: Theme.liquid) { fx in
+            chip(fx: selected ? fx : .rest)
+        }
+    }
+
+    private func chip(fx: LiquidFXValues) -> some View {
         let a = tool.windows.first, b = tool.windows.dropFirst().first
-        Button(action: action) {
+        return Button(action: action) {
             VStack(spacing: 4) {
                 ZStack {
                     mini(a, radius: 18, width: 4)
@@ -563,10 +570,23 @@ private struct DialComplication: View {
             }
             .padding(.top, 8).padding(.bottom, 6)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(selected || hover ? Theme.cardFillHover : Theme.cardFill))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                if Theme.liquid {
+                    LiquidGlassSurface(shape: shape, lift: selected || hover ? 1.25 : 1)
+                } else {
+                    shape.fill(selected || hover ? Theme.cardFillHover : Theme.cardFill)
+                }
+            }
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(selected ? Theme.accent : Theme.cardEdge, lineWidth: selected ? 1.5 : 0.5))
+                .strokeBorder(selected ? Theme.accent : (Theme.liquid ? Color.clear : Theme.cardEdge), lineWidth: selected ? 1.5 : 0.5))
+            .overlay {
+                if Theme.liquid {
+                    LiquidSelectionLens(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), fx: fx.scaled(0.12), filled: false)
+                        .allowsHitTesting(false)
+                }
+            }
+            .scaleEffect(Theme.liquid ? 1 + (fx.lensScale.height - 1) * 0.5 : 1)
             .overlay(alignment: .topTrailing) {
                 if let number = tool.accountNumber {
                     AccountBadge(number: number, tint: tool.tint).padding(.top, 6).padding(.trailing, 8)

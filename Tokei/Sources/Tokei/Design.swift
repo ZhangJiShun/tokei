@@ -265,6 +265,8 @@ enum Theme {
     // 所有页面都经由这些 token 取色，换肤只需改这里。
     /// 品牌珊瑚只留给 Logo；选中态、链接等交互色一律用强调色（玻璃 = 系统强调色，七曜皮肤 = 当天的颜色）。
     static var accent: Color { skinTokens.accent }
+    /// 液态玻璃皮肤（独立皮肤，不参与七曜轮换）：只换材质和控件的样子，排版、尺寸、间距一律不变。
+    static var liquid: Bool { SkinRuntime.current == .liquid }
     static let onAccent = Color.white
 
     // MARK: 皮肤（Skin.swift）—— 强调色、文字层级、轨道、分隔线按当前皮肤取值；玻璃 = 原来的值
@@ -379,13 +381,21 @@ struct Card<Content: View>: View {
         content()
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .padding(Theme.outerPad)
-            .background(shape.fill(hover ? Theme.cardFillHover : Theme.cardFill))
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge],
-                                   startPoint: .top, endPoint: .bottom),
-                    lineWidth: 0.5)
-            )
+            .background {
+                if Theme.liquid {
+                    LiquidGlassSurface(shape: shape, lift: hover ? 1.25 : 1)
+                } else {
+                    shape.fill(hover ? Theme.cardFillHover : Theme.cardFill)
+                }
+            }
+            .overlay {
+                if !Theme.liquid {
+                    shape.strokeBorder(
+                        LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge],
+                                       startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.5)
+                }
+            }
             .onHover { hover = $0 }
             .animation(Motion.hover, value: hover)
     }
@@ -558,6 +568,33 @@ struct SegmentedTabs: View {
     }
 
     var body: some View {
+        if Theme.liquid { liquidBody } else { classicBody }
+    }
+
+    /// 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
+    private var liquidBody: some View {
+        let keys = RangeKey.displayCases
+        return LiquidTrack(count: keys.count, selected: keys.firstIndex(of: highlighted) ?? 0, intensity: 0.5,
+                           onSelect: { i in
+                               let k = keys[i]
+                               highlighted = k
+                               withAnimation(Motion.value) { sel = k }
+                           },
+                           surface: { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.75) },
+                           lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
+                           cell: { i, on, _ in
+                               Text(keys[i].label)
+                                   .font(.system(size: Theme.fontSize(12), weight: on ? .semibold : .regular))
+                                   .foregroundStyle(Theme.tPrimary)
+                                   .padding(.vertical, 5)
+                           })
+        .onChange(of: sel) { value in
+            guard highlighted != value else { return }
+            highlighted = value
+        }
+    }
+
+    private var classicBody: some View {
         HStack(spacing: 2) {
             ForEach(RangeKey.displayCases) { k in
                 let on = k == highlighted
@@ -586,10 +623,7 @@ struct SegmentedTabs: View {
             }
         }
         .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Theme.controlFill)
-        )
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
         .onChange(of: sel) { value in
             guard highlighted != value else { return }
             highlighted = value
@@ -613,11 +647,19 @@ struct ToolbarIconButton: View {
         Button(action: action) {
             glyph
                 .frame(width: size, height: size)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(active ? Theme.accent.opacity(0.15)
-                                     : (hover ? Theme.controlFill : Color.clear))
-                )
+                .background {
+                    if Theme.liquid {
+                        if active {
+                            Circle().fill(Theme.accent.opacity(0.16))
+                        } else if hover {
+                            LiquidGlassSurface(shape: Circle(), lift: 0.8)
+                        }
+                    } else {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(active ? Theme.accent.opacity(0.15)
+                                         : (hover ? Theme.controlFill : Color.clear))
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -659,39 +701,56 @@ struct ChoiceSegmented<ID: Hashable>: View {
 
     var body: some View {
         // 选中块用弹簧滑到新选项；只动这个控件自己，不牵连页面别处。
-        Group {
-            if capsule {
-                // 胶囊：选项多时自动换行。
-                FlowRow(spacing: 6) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option) } }
-            } else {
-                HStack(spacing: 2) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option) } }
-                    .padding(2)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
+        if Theme.liquid && !capsule {
+            // 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
+            LiquidTrack(count: options.count, selected: options.firstIndex { $0.id == selection } ?? 0, intensity: 0.5,
+                        onSelect: { i in selection = options[i].id },
+                        surface: { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.75) },
+                        lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
+                        cell: { i, on, _ in label(options[i], on: on).padding(.horizontal, 4).padding(.vertical, 4) })
+        } else if capsule {
+            // 胶囊：选项多时自动换行。液态玻璃下选中块也是镜片（换行排布不能拖，只能点）。
+            LiquidFXTimeline(trigger: selection, enabled: Theme.liquid) { fx in
+                FlowRow(spacing: 6) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option, fx: fx) } }
             }
+            .animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: selection)
+        } else {
+            HStack(spacing: 2) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option, fx: .rest) } }
+                .padding(2)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
+                .animation(Motion.spring, value: selection)
         }
-        .animation(Motion.spring, value: selection)
     }
 
-    private func cell(_ index: Int, _ option: (id: ID, label: String)) -> some View {
-        let on = option.id == selection
-        let radius: CGFloat = capsule ? 99 : 7
+    private func label(_ option: (id: ID, label: String), on: Bool) -> some View {
+        let liquidCapsule = capsule && Theme.liquid
         return HStack(spacing: 4) {
             Text(option.label)
             if let number = badge?(option.id) {
                 AccountBadge(number: number, tint: capsule && on ? Theme.accent : Theme.claude,
-                             size: 13, inverted: capsule && on)
+                             size: 13, inverted: capsule && on && !liquidCapsule)
             }
         }
-            .font(.system(size: Theme.fontSize(capsule ? 11.5 : 11), weight: on ? .semibold : .regular))
-            .foregroundStyle(capsule ? (on ? Theme.onAccent : Theme.tSecondary) : Theme.tPrimary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
+        .font(.system(size: Theme.fontSize(capsule ? 11.5 : 11), weight: on ? .semibold : .regular))
+        .foregroundStyle(capsule ? (on ? (liquidCapsule ? Theme.tPrimary : Theme.onAccent) : Theme.tSecondary) : Theme.tPrimary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+
+    private func cell(_ index: Int, _ option: (id: ID, label: String), fx: LiquidFXValues) -> some View {
+        let on = option.id == selection
+        let radius: CGFloat = capsule ? 99 : 7
+        let liquidCapsule = capsule && Theme.liquid
+        return label(option, on: on)
             .padding(.horizontal, capsule ? 12 : 4)
             .padding(.vertical, capsule ? 5 : 4)
             .frame(maxWidth: capsule ? nil : .infinity)
             .background {
                 if on {
-                    if capsule {
+                    if liquidCapsule {
+                        LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx.scaled(0.35))
+                            .matchedGeometryEffect(id: "thumb", in: thumb)
+                    } else if capsule {
                         RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.accent)
                             .matchedGeometryEffect(id: "thumb", in: thumb)
                     } else {
@@ -701,6 +760,8 @@ struct ChoiceSegmented<ID: Hashable>: View {
                             .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                             .matchedGeometryEffect(id: "thumb", in: thumb)
                     }
+                } else if liquidCapsule {
+                    LiquidGlassSurface(shape: Capsule(style: .continuous), lift: hover == index ? 0.95 : 0.7)
                 } else if hover == index {
                     RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.controlFill)
                 }
@@ -764,7 +825,13 @@ struct ChoiceMenu<ID: Hashable>: View {
             }
             .padding(.horizontal, 10)
             .frame(minWidth: minWidth, minHeight: 26)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
+            .background {
+                if Theme.liquid {
+                    LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.8)
+                } else {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill)
+                }
+            }
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
@@ -780,7 +847,12 @@ struct PanelSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         let w: CGFloat = compact ? 30 : 38, h: CGFloat = compact ? 18 : 22
         let pad: CGFloat = 2, knob = h - pad * 2
-        return Button {
+        if Theme.liquid {
+            return AnyView(Button { configuration.isOn.toggle() } label: { EmptyView() }
+                .buttonStyle(LiquidSwitchButtonStyle(isOn: configuration.isOn, width: w, height: h))
+                .animation(Motion.spring, value: configuration.isOn))
+        }
+        return AnyView(Button {
             configuration.isOn.toggle()
         } label: {
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
@@ -793,7 +865,7 @@ struct PanelSwitchStyle: ToggleStyle {
             .frame(width: w, height: h)
         }
         .buttonStyle(.plain)
-        .animation(Motion.spring, value: configuration.isOn)
+        .animation(Motion.spring, value: configuration.isOn))
     }
 }
 
@@ -814,8 +886,14 @@ struct ToggleChip: View {
             }
             .padding(.horizontal, 11)
             .frame(height: 26)
-            .background(Capsule().fill(isOn ? Theme.accent.opacity(0.14) : (hover ? Theme.controlFill : Theme.controlFill.opacity(0.6))))
-            .overlay(Capsule().strokeBorder(isOn ? Theme.accent.opacity(0.7) : Color.clear, lineWidth: 1))
+            .background {
+                if Theme.liquid {
+                    if isOn { LiquidTint(tint: tint) } else { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: hover ? 0.95 : 0.7) }
+                } else {
+                    Capsule().fill(isOn ? Theme.accent.opacity(0.14) : (hover ? Theme.controlFill : Theme.controlFill.opacity(0.6)))
+                }
+            }
+            .overlay { if !Theme.liquid { Capsule().strokeBorder(isOn ? Theme.accent.opacity(0.7) : Color.clear, lineWidth: 1) } }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -852,5 +930,423 @@ struct FlowRow: Layout {
             maxW = max(maxW, x - spacing)
         }
         return (frames, CGSize(width: maxW, height: y + rowH))
+    }
+}
+
+
+// MARK: - 液态玻璃皮肤（2026-11-08 效果图 tokei-redesign-液态玻璃）
+// 只换材质：半透明底 + 斜向高光 + 上亮下暗的亮边 + 柔和投影。不加背景模糊（面板本身已是一层毛玻璃，
+// 卡片再模糊会嵌套），所以离屏截图和真实窗口长得一样。尺寸、间距全部沿用原组件。
+
+/// 普通卡片的底（数据页、回顾这类自己画底的卡片用）：原皮肤 = 中性半透明 + 细边；液态玻璃 = 玻璃面。
+struct CardChrome: View {
+    var radius: CGFloat
+    var gradientEdge = false
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if Theme.liquid {
+            LiquidGlassSurface(shape: shape)
+        } else {
+            shape.fill(Theme.cardFill).overlay(shape.strokeBorder(
+                gradientEdge ? AnyShapeStyle(LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge], startPoint: .top, endPoint: .bottom))
+                             : AnyShapeStyle(Theme.cardEdge), lineWidth: 0.5))
+        }
+    }
+}
+
+/// 液态玻璃的面：lift 越大越「浮」（底更亮、投影更深）；卡片 1，控件槽 0.75，悬停 1.25。
+struct LiquidGlassSurface<S: InsettableShape>: View {
+    var shape: S
+    var lift: Double = 1
+    var body: some View {
+        shape.fill(Color(light: .white.opacity(0.40 + 0.10 * lift), dark: .white.opacity(0.055 + 0.03 * lift)))
+            .overlay(shape.fill(LinearGradient(stops: [
+                .init(color: Color(light: .white.opacity(0.42), dark: .white.opacity(0.12)), location: 0),
+                .init(color: .white.opacity(0), location: 0.34),
+                .init(color: .white.opacity(0), location: 0.72),
+                .init(color: Color(light: .white.opacity(0.16), dark: .white.opacity(0.05)), location: 1),
+            ], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [
+                Color(light: .white.opacity(0.95), dark: .white.opacity(0.24)),
+                Color(light: .white.opacity(0.35), dark: .white.opacity(0.06)),
+            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .shadow(color: Color(light: Color(red: 0.16, green: 0.2, blue: 0.35).opacity(0.10 * lift), dark: .black.opacity(0.32 * lift)),
+                    radius: 10 * lift, y: 4 * lift)
+    }
+}
+
+/// 液态玻璃的「切换」手感（2026-11-08 效果图 v10 定稿；底部标签栏、分段控件、表盘工具切换共用）。
+/// 一次切换 0.6 秒：镜片猛地鼓起、由内发光、彩虹边亮起 → 横向拉长、阴影最深、新图标放到最大 → 略窄一点回弹 → 静止。
+/// 每一帧都按时间从关键帧曲线上取值（`TimelineView`，跟随屏幕刷新率，120Hz 屏就是 120 帧），
+/// 关键帧之间用单调三次插值连起来，速度连续，不会像分段动画那样在接缝处顿一下。
+/// 拖动时镜片「被拿起来」：保持略鼓、发光、彩虹边（`held`）。
+struct LiquidFXValues: Equatable {
+    var lensScale = CGSize(width: 1, height: 1)
+    var barScale = CGSize(width: 1, height: 1)
+    var rim: Double = 0
+    var rimAngle: Double = 180
+    var glow: Double = 0
+    var depth: Double = 0
+    var iconScale: CGFloat = 1
+    var prism: Double = 0
+    var labelDrop: CGFloat = 0
+
+    static let rest = LiquidFXValues()
+    /// 拖动中：镜片被拿起来。
+    static let held = LiquidFXValues(lensScale: CGSize(width: 1.16, height: 1.12), barScale: CGSize(width: 1.012, height: 1.03),
+                                     rim: 0.45, rimAngle: 230, glow: 0.35, depth: 1, iconScale: 1.12, prism: 0.3, labelDrop: 0.8)
+    static let duration: Double = 0.6
+
+    /// 时间 t（0…1，占 0.6 秒的比例）上的取值。
+    static func at(_ t: Double) -> LiquidFXValues {
+        let t = min(max(t, 0), 1)
+        return LiquidFXValues(
+            lensScale: CGSize(width: curve([(0, 1), (0.15, 1.22), (0.5, 1.30), (0.78, 0.94), (1, 1)], t),
+                              height: curve([(0, 1), (0.15, 1.14), (0.5, 1.04), (0.78, 1.04), (1, 1)], t)),
+            barScale: CGSize(width: curve([(0, 1), (0.21, 1.025), (0.83, 1), (1, 1)], t),
+                             height: curve([(0, 1), (0.21, 1.06), (0.83, 1), (1, 1)], t)),
+            rim: curve([(0, 0), (0.12, 0.55), (0.7, 0.3), (1, 0)], t),
+            rimAngle: 180 + 120 * t,
+            glow: curve([(0, 0.95), (0.29, 0.45), (0.83, 0), (1, 0)], t),
+            depth: curve([(0, 0), (0.3, 1), (1, 0)], t),
+            iconScale: curve([(0, 1), (0.35, 1.28), (0.7, 0.97), (1, 1)], t),
+            prism: curve([(0, 0), (0.2, 0.6), (0.35, 0.55), (0.6, 0), (1, 0)], t),
+            labelDrop: curve([(0, 0), (0.35, 1.5), (1, 0)], t))
+    }
+
+    /// 两组取值之间按 k（0…1）过渡：拿起、放下时从当前样子平滑接过去，不跳。
+    static func mix(_ a: LiquidFXValues, _ b: LiquidFXValues, _ k: Double) -> LiquidFXValues {
+        let k = min(max(k, 0), 1)
+        func m(_ x: Double, _ y: Double) -> Double { x + (y - x) * k }
+        func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * CGFloat(k) }
+        return LiquidFXValues(lensScale: CGSize(width: m(a.lensScale.width, b.lensScale.width), height: m(a.lensScale.height, b.lensScale.height)),
+                              barScale: CGSize(width: m(a.barScale.width, b.barScale.width), height: m(a.barScale.height, b.barScale.height)),
+                              rim: m(a.rim, b.rim), rimAngle: m(a.rimAngle, b.rimAngle), glow: m(a.glow, b.glow), depth: m(a.depth, b.depth),
+                              iconScale: m(a.iconScale, b.iconScale), prism: m(a.prism, b.prism), labelDrop: m(a.labelDrop, b.labelDrop))
+    }
+
+    /// 按控件大小缩小幅度（缩放类只缩「离 1 的距离」）。
+    func scaled(_ k: CGFloat) -> LiquidFXValues {
+        var v = self
+        v.lensScale = CGSize(width: 1 + (lensScale.width - 1) * k, height: 1 + (lensScale.height - 1) * k)
+        v.barScale = CGSize(width: 1 + (barScale.width - 1) * k, height: 1 + (barScale.height - 1) * k)
+        v.iconScale = 1 + (iconScale - 1) * k
+        v.labelDrop = labelDrop * k
+        return v
+    }
+
+    /// 离屏截图专用：`TOKEI_LIQUID_FX=0…1` 让切换动效停在那一刻（如 0.5 = 拉伸最长），方便看镜片拉伸、发光、彩虹边。
+    static let shotTime: Double? = ProcessInfo.processInfo.environment["TOKEI_LIQUID_FX"].flatMap(Double.init)
+
+    /// 单调三次插值（Fritsch–Carlson）：过每个关键帧、不越过相邻关键帧、速度连续。
+    private static func curve(_ keys: [(Double, Double)], _ t: Double) -> Double {
+        guard let last = keys.last else { return 0 }
+        if t <= keys[0].0 { return keys[0].1 }
+        if t >= last.0 { return last.1 }
+        let n = keys.count
+        var slopes = [Double](repeating: 0, count: n - 1)
+        for i in 0..<(n - 1) { slopes[i] = (keys[i + 1].1 - keys[i].1) / (keys[i + 1].0 - keys[i].0) }
+        var tangents = [Double](repeating: 0, count: n)
+        tangents[0] = slopes[0]; tangents[n - 1] = slopes[n - 2]
+        for i in 1..<(n - 1) { tangents[i] = slopes[i - 1] * slopes[i] <= 0 ? 0 : (slopes[i - 1] + slopes[i]) / 2 }
+        for i in 0..<(n - 1) where slopes[i] == 0 { tangents[i] = 0; tangents[i + 1] = 0 }
+        var i = 0
+        while i < n - 2 && t > keys[i + 1].0 { i += 1 }
+        let h = keys[i + 1].0 - keys[i].0, s = (t - keys[i].0) / h
+        let s2 = s * s, s3 = s2 * s
+        return (2 * s3 - 3 * s2 + 1) * keys[i].1 + (s3 - 2 * s2 + s) * h * tangents[i]
+            + (-2 * s3 + 3 * s2) * keys[i + 1].1 + (s3 - s2) * h * tangents[i + 1]
+    }
+}
+
+/// 播放一次 0.6 秒切换动效的计时器：`trigger` 变了就从头播；播完自动停（不播时 TimelineView 暂停，不耗电）。
+/// 用在不能拖动的切换上（胶囊一排的选项、表盘工具块）。
+struct LiquidFXTimeline<Trigger: Equatable, Content: View>: View {
+    var trigger: Trigger
+    var enabled: Bool
+    var content: (LiquidFXValues) -> Content
+    @State private var start: Date?
+
+    init(trigger: Trigger, enabled: Bool = true, @ViewBuilder content: @escaping (LiquidFXValues) -> Content) {
+        self.trigger = trigger; self.enabled = enabled; self.content = content
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: nil, paused: start == nil)) { context in
+            content(values(at: context.date))
+        }
+        .onChange(of: trigger) { _ in
+            guard enabled, !Motion.reduced else { return }
+            let begin = Date()
+            start = begin
+            DispatchQueue.main.asyncAfter(deadline: .now() + LiquidFXValues.duration + 0.05) {
+                if start == begin { start = nil }
+            }
+        }
+    }
+
+    private func values(at date: Date) -> LiquidFXValues {
+        if let shot = LiquidFXValues.shotTime, enabled { return .at(shot) }
+        guard let start else { return .rest }
+        return .at(date.timeIntervalSince(start) / LiquidFXValues.duration)
+    }
+}
+
+/// 液态玻璃的「切换条」：一排等宽格子 + 一颗镜片。
+/// - 点格子：镜片带过冲滑过去，同时播放切换动效。
+/// - 拖动（按住镜片或条上任意位置拖）：镜片被「拿起来」跟着鼠标走，经过的格子跟着高亮；松手吸到最近的格子并选中它。
+/// 底部标签栏、总览顶部日期、设置 / 额度 / 数据页的分段控件都用它（2026-11-09 用户要求：所有切换都能拖）。
+///
+/// 性能（2026-11-09 用户反馈切换卡顿后重做）：
+/// - 镜片的位置交给系统动画（`Motion.liquidSlide`，带过冲），每帧只动一个位移，最轻；
+///   而且镜片的位移放在逐帧计时器的外面——放在里面时，计时器一启动就会打断位移动画，镜片直接跳到终点。
+/// - 逐帧计算（拉伸、发光、彩虹边）只发生在镜片自己身上；新图标的放大只发生在新选中的那一格上；
+///   其他格子在切换时不重算。整条轻轻鼓一下用两段普通动画，不逐帧算。
+struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
+    var count: Int
+    /// 选中的格子；-1 表示这一排里没有选中项，镜片淡出。
+    var selected: Int
+    var spacing: CGFloat = 2
+    /// 外壳到格子的内边距（镜片也在这个范围里）。
+    var padding: CGFloat = 2
+    /// 镜片比格子左右各宽多少。
+    var lensOutset: CGFloat = 0
+    /// 动效幅度（底部标签栏 0.8，分段控件 0.5）。
+    var intensity: CGFloat = 1
+    var onSelect: (Int) -> Void
+    /// 开始 / 结束拖动时通知外面。
+    var onDragging: ((Bool) -> Void)? = nil
+    var surface: () -> Surface
+    var lens: (LiquidFXValues) -> Lens
+    /// 格子内容：序号、是否高亮（被选中，或拖动时镜片正压在上面）、动效取值（只有新选中的格子收到非 rest）。
+    var cell: (Int, Bool, LiquidFXValues) -> Cell
+
+    @State private var pos: CGFloat = 0
+    @State private var placed = false
+    @State private var dragging = false
+    @State private var dragBegan: Date?
+    /// 每次切换加一：镜片和新选中的那一格据此各自从头播放 0.6 秒的动效。
+    @State private var fxTrigger = 0
+    @State private var bulge = false
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let lit = dragging ? min(max(Int(pos.rounded()), 0), count - 1) : selected
+        HStack(spacing: spacing) {
+            ForEach(0..<count, id: \.self) { i in
+                // 每格一个平时暂停的计时器：哪一格变成高亮（或切换时它正高亮），哪一格就播放一次图标放大、棱镜错位、文字下沉；
+                // 其他格子不跑计时器、不重算。
+                LiquidFXTimeline(trigger: "\(fxTrigger)|\(i == lit)", enabled: i == lit && !dragging) { fx in
+                    cell(i, i == lit, i == lit ? fx.scaled(intensity) : .rest)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { choose(i) }
+            }
+        }
+        .background(alignment: .leading) { lensLayer }
+        .background(GeometryReader { g in Color.clear.preference(key: LiquidTrackWidthKey.self, value: g.size.width) })
+        .onPreferenceChange(LiquidTrackWidthKey.self) { width = $0 }
+        .gesture(drag)
+        .padding(padding)
+        .background(surface())
+        .scaleEffect(x: bulge ? 1 + 0.025 * intensity : 1, y: bulge ? 1 + 0.06 * intensity : 1, anchor: UnitPoint(x: 0.5, y: 0.6))
+        .onAppear { if !placed { pos = CGFloat(max(selected, 0)); placed = true } }
+        .onChange(of: selected) { value in
+            // 点击、拖动松手时镜片已经先动了；这里只处理外部改了选中（比如别处跳到设置页）。
+            guard !dragging, value >= 0, pos != CGFloat(value) else { return }
+            move(to: CGFloat(value))
+        }
+    }
+
+    private var cellWidth: CGFloat {
+        count > 0 ? max(0, (width - spacing * CGFloat(count - 1)) / CGFloat(count)) : 0
+    }
+
+    /// 镜片：位移在计时器外面（系统动画平滑插值），拉伸 / 发光 / 彩虹边在里面逐帧算。
+    private var lensLayer: some View {
+        let w = cellWidth
+        return LiquidLensTimeline(trigger: fxTrigger, heldSince: dragBegan) { fx in
+            lens(fx.scaled(intensity))
+        }
+        .frame(width: w + lensOutset * 2)
+        .offset(x: (placed ? pos : CGFloat(max(selected, 0))) * (w + spacing) - lensOutset)
+        .opacity(selected >= 0 || dragging ? 1 : 0)
+        .animation(Motion.hover, value: selected >= 0 || dragging)
+        .allowsHitTesting(false)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .local)
+            .onChanged { value in
+                guard cellWidth > 0 else { return }
+                if !dragging { dragging = true; dragBegan = Date(); onDragging?(true) }
+                let raw = (value.location.x - cellWidth / 2) / (cellWidth + spacing)
+                // 拖出两头时有一点阻力（橡皮筋），不会整颗拖出去。
+                let lo: CGFloat = 0, hi = CGFloat(count - 1)
+                let clamped = raw < lo ? lo - min(0.25, (lo - raw) * 0.3) : (raw > hi ? hi + min(0.25, (raw - hi) * 0.3) : raw)
+                pos = clamped   // 拖动时镜片直接跟手（不套动画）
+            }
+            .onEnded { value in
+                let predicted = (value.predictedEndLocation.x - cellWidth / 2) / (cellWidth + spacing)
+                let target = min(max(Int(((pos + (predicted - pos) * 0.25)).rounded()), 0), count - 1)
+                dragging = false
+                dragBegan = nil
+                onDragging?(false)
+                move(to: CGFloat(target))
+                if target != selected { onSelect(target) }
+            }
+    }
+
+    private func choose(_ index: Int) {
+        guard index != selected else { return }
+        // 镜片先动，再通知外面换内容：换页的重活不压住镜片的第一帧。
+        move(to: CGFloat(index))
+        onSelect(index)
+    }
+
+    /// 镜片带过冲滑到 target，同时播放切换动效、整条轻轻鼓一下。
+    private func move(to target: CGFloat) {
+        withAnimation(Motion.liquidSlide) { pos = target }
+        guard !Motion.reduced else { return }
+        fxTrigger += 1
+        withAnimation(Motion.liquidBulgeIn) { bulge = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            withAnimation(Motion.liquidBulgeOut) { bulge = false }
+        }
+    }
+}
+
+/// 镜片自己的计时器：切换时播放 0.6 秒动效；拖动时保持「拿起来」的样子。不播时暂停。
+private struct LiquidLensTimeline<Content: View>: View {
+    var trigger: Int
+    var heldSince: Date?
+    var content: (LiquidFXValues) -> Content
+    @State private var start: Date?
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: nil, paused: start == nil && heldSince == nil)) { context in
+            content(values(at: context.date))
+        }
+        .onChange(of: trigger) { _ in
+            guard !Motion.reduced else { return }
+            let begin = Date()
+            start = begin
+            DispatchQueue.main.asyncAfter(deadline: .now() + LiquidFXValues.duration + 0.05) {
+                if start == begin { start = nil }
+            }
+        }
+    }
+
+    private func values(at date: Date) -> LiquidFXValues {
+        if let shot = LiquidFXValues.shotTime { return .at(shot) }
+        if let heldSince { return .mix(.rest, .held, date.timeIntervalSince(heldSince) / 0.12) }
+        guard let start else { return .rest }
+        return .at(date.timeIntervalSince(start) / LiquidFXValues.duration)
+    }
+}
+
+private struct LiquidTrackWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// 选中镜片：灰色半透明 + 内圈白边 + 左上高光；切换时按动效取值拉伸、由内发光、闪彩虹边、阴影加深。
+/// `filled` 为 false 时只画动效层（用在已有选中样式的块上）。
+struct LiquidSelectionLens<S: InsettableShape>: View {
+    var shape: S
+    var fx: LiquidFXValues = .rest
+    var filled = true
+
+    private static var rainbow: [Color] {
+        [Color(red: 1, green: 0.27, blue: 0.55), Color(red: 1, green: 0.78, blue: 0.24), Color(red: 0.31, green: 0.90, blue: 0.63),
+         Color(red: 0.24, green: 0.67, blue: 1), Color(red: 0.67, green: 0.35, blue: 1), Color(red: 1, green: 0.27, blue: 0.55)]
+    }
+
+    var body: some View {
+        let d = fx.depth
+        return ZStack {
+            if filled {
+                shape.fill(Color(light: Color(red: 120 / 255, green: 120 / 255, blue: 135 / 255).opacity(0.15), dark: .black.opacity(0.34)))
+                    .overlay(shape.strokeBorder(Color(light: .white.opacity(0.6 + 0.2 * d), dark: .white.opacity(0.14 + 0.1 * d)), lineWidth: 1))
+                    // 光从左上来：左上一道亮弧，右下略暗。
+                    .overlay(shape.strokeBorder(LinearGradient(stops: [
+                        .init(color: Color(light: .white.opacity(0.95), dark: .white.opacity(0.45)), location: 0),
+                        .init(color: .white.opacity(0), location: 0.35),
+                        .init(color: .black.opacity(0), location: 0.7),
+                        .init(color: Color(light: .black.opacity(0.10), dark: .black.opacity(0.35)), location: 1),
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2))
+            }
+            if fx.glow > 0.001 {
+                shape.fill(RadialGradient(colors: [Color(light: .white.opacity(0.85), dark: .white.opacity(0.3)), .white.opacity(0)],
+                                          center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: 28))
+                    .opacity(fx.glow)
+            }
+            if fx.rim > 0.001 {
+                // 不加模糊：模糊每帧都要重画，是切换时掉帧的来源之一。
+                shape.strokeBorder(AngularGradient(colors: Self.rainbow, center: .center, angle: .degrees(fx.rimAngle)), lineWidth: 1)
+                    .opacity(fx.rim)
+            }
+        }
+        .shadow(color: Color(light: Color(red: 30 / 255, green: 40 / 255, blue: 70 / 255).opacity(0.16 * d), dark: .black.opacity(0.5 * d)),
+                radius: 6 * d, y: 4 * d)
+        .scaleEffect(x: fx.lensScale.width, y: fx.lensScale.height)
+    }
+}
+
+/// 新选中图标的「放大 + 棱镜错位 + 回弹」（右粉、左青、上黄三层错开）；不动时不画错位层。
+struct LiquidIconPop: ViewModifier {
+    var fx: LiquidFXValues
+    func body(content: Content) -> some View {
+        let p = fx.prism
+        if p > 0.001 {
+            content
+                .shadow(color: Color(red: 1, green: 0.16, blue: 0.47).opacity(0.6 * p), radius: 0, x: 1.2)
+                .shadow(color: Color(red: 0, green: 0.67, blue: 1).opacity(0.6 * p), radius: 0, x: -1.2)
+                .shadow(color: Color(red: 1, green: 0.82, blue: 0).opacity(0.45 * p), radius: 0, y: -1)
+                .scaleEffect(fx.iconScale)
+        } else {
+            content.scaleEffect(fx.iconScale)
+        }
+    }
+}
+
+/// 选中的胶囊（工具、额度来源这类多选 / 单选胶囊）：带一点颜色的玻璃 + 同色细边。
+struct LiquidTint: View {
+    var tint: Color
+    var body: some View {
+        Capsule(style: .continuous).fill(tint.opacity(0.16))
+            .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.55), lineWidth: 1))
+            .overlay(Capsule(style: .continuous).fill(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0)],
+                                                                     startPoint: .top, endPoint: .center)))
+            .shadow(color: tint.opacity(0.22), radius: 4, y: 1.5)
+    }
+}
+
+/// 液态玻璃开关：滑块是一颗横向的玻璃胶囊；按住时变大变透明（像透镜），松手弹到另一头。尺寸与原开关相同。
+struct LiquidSwitchButtonStyle: ButtonStyle {
+    var isOn: Bool
+    var width: CGFloat
+    var height: CGFloat
+    func makeBody(configuration: Configuration) -> some View {
+        let pad: CGFloat = 2, kh = height - pad * 2, kw = kh * 1.36
+        let pressed = configuration.isPressed
+        return ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule(style: .continuous)
+                .fill(isOn ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.30, green: 0.85, blue: 0.40), Color(red: 0.18, green: 0.70, blue: 0.30)],
+                                                          startPoint: .top, endPoint: .bottom))
+                           : AnyShapeStyle(Theme.controlFillStrong))
+                .overlay(Capsule(style: .continuous).strokeBorder(Color(light: .black.opacity(0.05), dark: .white.opacity(0.08)), lineWidth: 0.5))
+            Capsule(style: .continuous)
+                .fill(.white.opacity(pressed ? 0.45 : 0.97))
+                .overlay(Capsule(style: .continuous).strokeBorder(.white.opacity(pressed ? 0.9 : 0), lineWidth: 1))
+                .frame(width: kw, height: kh)
+                .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                .scaleEffect(x: pressed ? 1.22 : 1, y: pressed ? 1.12 : 1)
+                .padding(pad)
+        }
+        .frame(width: width, height: height)
+        .contentShape(Capsule())
+        .animation(Motion.liquidKnob, value: pressed)
     }
 }

@@ -187,10 +187,7 @@ struct HeatDetailCard: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Theme.cardFill)
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Theme.cardEdge, lineWidth: 0.5)))
+        .background(CardChrome(radius: 12))
     }
 }
 

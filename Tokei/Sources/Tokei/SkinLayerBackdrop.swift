@@ -184,6 +184,10 @@ final class SkinLayerView: NSView {
 /// 把一幅场景装进根图层：皮肤底色渐变 + 远景 / 近景 / 地面三层（玻璃皮肤只有一团缓移的强调色光斑）。
 enum SkinSceneComposer {
     static func compose(skin: PanelSkin, dark: Bool, size: CGSize, accent: CGColor, into root: CALayer) -> SceneLayers {
+        if skin == .liquid {
+            liquidGlow(size: size, dark: dark).forEach(root.addSublayer)
+            return SceneLayers()
+        }
         guard let tone = skin.tone(dark: dark) else {
             root.addSublayer(glassGlow(size: size, dark: dark, accent: accent))
             return SceneLayers()
@@ -252,6 +256,49 @@ enum SkinSceneComposer {
         g.add(anim, forKey: "position")
         g.position = anim.values?.first.map { ($0 as! NSValue).pointValue } ?? .zero
         return g
+    }
+
+    /// 液态玻璃：素净的底 + 几团工具色柔光（Codex 天青、Grok Bot 星莓、Claude 珊瑚）慢慢漂，玻璃卡片后面透出颜色。
+    static func liquidGlow(size: CGSize, dark: Bool) -> [CALayer] {
+        let w = Double(size.width), h = Double(max(size.height, 640))
+        let base = CALayer()
+        base.frame = CGRect(origin: .zero, size: size)
+        base.backgroundColor = dark ? CGColor(srgbRed: 10 / 255, green: 10 / 255, blue: 15 / 255, alpha: 0.55)
+                                    : CGColor(srgbRed: 244 / 255, green: 245 / 255, blue: 249 / 255, alpha: 0.5)
+        var out: [CALayer] = [base]
+        let blobs: [(Double, Double, Double, (Double, Double, Double), Double, Double, Double, Double)] = [
+            // 中心 x、y（占宽 / 高的比例）、半径（占宽）、颜色、浅 / 深透明度、周期、漂移量
+            (0.12, 0.10, 0.62, (96, 158, 232), 0.42, 0.50, 28, 40),
+            (0.95, 0.52, 0.50, (222, 88, 150), 0.26, 0.32, 33, 46),
+            (0.20, 0.86, 0.56, (217, 119, 87), 0.26, 0.30, 31, 38),
+            (0.90, 1.05, 0.48, (96, 158, 232), 0.20, 0.25, 36, 34),
+        ]
+        for (i, (cx, cy, r, c, aL, aD, period, drift)) in blobs.enumerated() {
+            let g = CAGradientLayer()
+            g.type = .radial
+            g.startPoint = CGPoint(x: 0.5, y: 0.5)
+            g.endPoint = CGPoint(x: 1, y: 1)
+            let col = CGColor(srgbRed: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: dark ? aD : aL)
+            g.colors = [col, col.copy(alpha: col.alpha * 0.45) ?? col, col.copy(alpha: 0) ?? col]
+            g.locations = [0, 0.45, 1]
+            g.bounds = CGRect(x: 0, y: 0, width: 2 * r * w, height: 2 * r * w)
+            let p0 = CGPoint(x: cx * w, y: cy * min(h, 900))
+            g.position = p0
+            let anim = CAKeyframeAnimation(keyPath: "position")
+            anim.values = (0...48).map { k -> NSValue in
+                let v = Double(k) / 48
+                let sw = (1 - cos(v * 2 * .pi)) / 2
+                let dx = (i % 2 == 0 ? 1 : -1) * drift * sw, dy = (i < 2 ? 1 : -1) * drift * 0.75 * sw
+                return NSValue(point: CGPoint(x: p0.x + dx, y: p0.y + dy))
+            }
+            anim.duration = period
+            anim.repeatCount = .infinity
+            anim.beginTime = -period * (1000 + Double(i) / 4)
+            anim.isRemovedOnCompletion = false
+            g.add(anim, forKey: "position")
+            out.append(g)
+        }
+        return out
     }
 
     /// 静态的一帧（离屏截图、复制图片、悬停卡片样本用）：同一套场景，取各动画的第一帧，近景按设计稿位置。

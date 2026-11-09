@@ -107,7 +107,7 @@ struct ScenePalette {
         case (.sat, true): return .init(s1: c(38, 18, 12, 0.55), s2: c(140, 109, 88, 0.34), e1: c(30, 18, 12, 0.75), e2: c(255, 190, 120, 0.35), gl: c(255, 170, 110, 0.3))
         case (.sun, false): return .init(s1: c(160, 86, 62, 0.26), s2: c(200, 120, 90, 0.16), e1: c(255, 186, 72, 0.92), e2: c(255, 200, 100, 0.09), gl: c(120, 70, 40, 0.45))
         case (.sun, true): return .init(s1: c(34, 18, 31, 0.55), s2: c(144, 105, 105, 0.34), e1: c(255, 168, 88, 0.88), e2: c(255, 160, 90, 0.07), gl: c(36, 20, 30, 0.62))
-        case (.glass, _): return .init(s1: c(0, 0, 0, 0), s2: c(0, 0, 0, 0), e1: c(0, 0, 0, 0), e2: c(0, 0, 0, 0), gl: c(0, 0, 0, 0))
+        case (.glass, _), (.liquid, _): return .init(s1: c(0, 0, 0, 0), s2: c(0, 0, 0, 0), e1: c(0, 0, 0, 0), e2: c(0, 0, 0, 0), gl: c(0, 0, 0, 0))
         }
     }
 }
@@ -146,7 +146,7 @@ struct SceneBuilder {
     mutating func build() -> SceneLayers {
         let s = SceneLayers()
         switch skin {
-        case .glass: break
+        case .glass, .liquid: break
         case .mon: moonV2(s)
         case .tue: lanternLake(s)
         case .wed: tideV2(s)

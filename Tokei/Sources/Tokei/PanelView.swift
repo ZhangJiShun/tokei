@@ -168,6 +168,7 @@ struct PanelView: View {
     @AppStorage("doubaoWorkQuotaEnabled") private var doubaoWorkQuotaEnabled = false
     /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
     @AppStorage(CodexResetMonitor.enabledKey) private var codexResetAnnouncementsEnabled = true
+    @AppStorage("codexSubscriptionLookupEnabled") private var codexSubscriptionLookupEnabled = true
     @AppStorage(ActivityReporter.enabledKey) private var activityStatisticsEnabled = true
     /// 菜单栏额度来源（与显示卡片独立），每项是一个具体窗口。
     /// 只有历史上就默认开的 Claude 5h 与 Codex 周保持默认开，其余窗口默认关，避免抢占状态栏。
@@ -265,8 +266,8 @@ struct PanelView: View {
             height: scrollable ? layout.contentSize.height : nil,
             alignment: .top
         )
-        .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
         .modifier(BrightnessLayer(open: $brightnessOpen, panelVisible: store.popoverVisible))
+        .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
         .environment(\.maskPersonalInfo, store.captureMode)
         .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
@@ -470,8 +471,8 @@ struct PanelView: View {
                     .iconTip(L("清洁键盘：锁住键盘，用鼠标解锁"))
                 ToolbarIconButton(icon: "display", active: false) { store.wipeScreen.start() }
                     .iconTip(L("擦屏幕：黑屏，动一下鼠标恢复"))
-                // 设置页、小工具页没有可分享的内容。
-                if mode != .settings && mode != .tools {
+                // 设置页没有可分享的内容；工具页（外接显示器、防休眠）可以截图分享（2026-11-09 用户要求加上）。
+                if mode != .settings {
                     ToolbarIconButton(icon: copyFeedback ? "checkmark" : "camera",
                                       active: copyFeedback) {
                         copyPageImage()
@@ -3033,7 +3034,7 @@ struct PanelView: View {
             case .dashboard: return L("数据")
             case .accounts: return L("账号")
             case .projects: return L("项目")
-            case .tools: return L("小工具")
+            case .tools: return L("工具")
             case .settings: return L("设置")
             }
         }()
@@ -4172,6 +4173,14 @@ struct PanelView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             thinDivider
+
+            settingsToggleRow(L("Codex 订阅到期日查询"), isOn: $codexSubscriptionLookupEnabled)
+            Text(L("默认开启，可随时关闭。登录令牌里的到期日续费后不会更新，开启后在日期过期时向 chatgpt.com 核实一次真实到期日（用 Codex 登录凭据，只读，结果缓存，失败 30 分钟内不重试）。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            thinDivider
             settingsToggleRow(L("豆包工作额度查询"), isOn: $doubaoWorkQuotaEnabled)
                 .help(L("首次连接时登录豆包官网，登录状态在 Tokei 中保留。之后每 5 分钟静默刷新额度；登录失效时不会自动弹窗。关闭后停止查询，保留登录状态。"))
             Text(L("额度连接为试验功能，登录兼容性仍在验证。"))
@@ -4185,6 +4194,9 @@ struct PanelView: View {
         }
         .onChange(of: activityStatisticsEnabled) { _ in
             ActivityReporter.shared.preferencesChanged()
+        }
+        .onChange(of: codexSubscriptionLookupEnabled) { _ in
+            store.refresh()
         }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
             CodexResetMonitor.shared.refresh(enabled: enabled && showCodex)

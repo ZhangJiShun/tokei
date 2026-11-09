@@ -21,11 +21,15 @@ enum CodexSubscriptionState: Equatable {
     case active(days: Int)
     case expiringSoon(days: Int)
     case expired
+    /// 令牌里的到期日已过，但实时额度还读得到：订阅其实在有效期内（续费后令牌没重发），
+    /// 只是本机这份到期日是旧的。不能标红「已过期」。
+    case tokenOutdated
 
     /// 剩余天数向上取整：还剩 8 天零 3 小时算 9 天。≤3 天提醒。
-    static func resolve(until: Int?, now: Int) -> CodexSubscriptionState? {
+    /// `quotaFresh`：实时额度正常读到（没过期）。
+    static func resolve(until: Int?, now: Int, quotaFresh: Bool = false) -> CodexSubscriptionState? {
         guard let until else { return nil }
-        if until <= now { return .expired }
+        if until <= now { return quotaFresh ? .tokenOutdated : .expired }
         let days = max(1, Int((Double(until - now) / 86_400).rounded(.up)))
         return days <= 3 ? .expiringSoon(days: days) : .active(days: days)
     }

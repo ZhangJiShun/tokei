@@ -151,13 +151,7 @@ struct WrappedView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Theme.outerPad)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .fill(Theme.cardFill)
-                .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                    .strokeBorder(LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge],
-                                                 startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
-        )
+        .background(CardChrome(radius: Theme.cardRadius, gradientEdge: true))
     }
 
     // MARK: - Stat chips
@@ -337,14 +331,39 @@ struct WrappedView: View {
     }
 
     // MARK: - Period picker
+    @ViewBuilder
     var periodPicker: some View {
+        if Theme.liquid { liquidPeriodPicker } else { classicPeriodPicker }
+    }
+
+    private func selectPeriod(_ p: WrappedPeriod) {
+        guard p != period else { return }
+        period = p
+        loadingPeriod = true
+        onPeriodChange(p)
+    }
+
+    /// 液态玻璃：和其他分段控件同一套可点、可拖的镜片（`LiquidTrack`）。
+    private var liquidPeriodPicker: some View {
+        let all = WrappedPeriod.allCases
+        return LiquidTrack(count: all.count, selected: all.firstIndex(of: period) ?? 0, intensity: 0.5,
+                           onSelect: { i in selectPeriod(all[i]) },
+                           surface: { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.75) },
+                           lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
+                           cell: { i, on, _ in
+                               Text(all[i].label)
+                                   .font(.system(size: Theme.fontSize(9), weight: on ? .bold : .medium))
+                                   .foregroundStyle(Theme.tPrimary)
+                                   .padding(.horizontal, 9).padding(.vertical, 3.5)
+                           })
+        .fixedSize()
+    }
+
+    private var classicPeriodPicker: some View {
         HStack(spacing: 0) {
             ForEach(WrappedPeriod.allCases, id: \.rawValue) { p in
                 Button {
-                    guard p != period else { return }
-                    period = p
-                    loadingPeriod = true
-                    onPeriodChange(p)
+                    selectPeriod(p)
                 } label: {
                     Text(p.label)
                         .font(.system(size: Theme.fontSize(9), weight: p == period ? .bold : .medium))

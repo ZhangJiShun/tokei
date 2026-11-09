@@ -33,6 +33,13 @@ enum Motion {
     static var expand: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32) }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
+    /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。
+    static var liquidSlide: Animation { reduced ? fade : .timingCurve(0.34, 1.42, 0.5, 1, duration: 0.55) }
+    /// 切换时整条轻轻鼓一下：0.12 秒鼓起，再缓缓回落。
+    static var liquidBulgeIn: Animation { .easeOut(duration: 0.12) }
+    static var liquidBulgeOut: Animation { .spring(response: 0.38, dampingFraction: 0.7) }
+    /// 液态玻璃开关：按住时滑块变大变透明。
+    static var liquidKnob: Animation { reduced ? fade : .spring(response: 0.3, dampingFraction: 0.6) }
     /// 亮度弹层展开：带一点回弹的弹簧，从标题栏按钮下面长出来。
     static var popoverOpen: Animation { reduced ? fade : .spring(response: 0.42, dampingFraction: 0.74) }
     /// 亮度弹层收起：比展开快，干脆。

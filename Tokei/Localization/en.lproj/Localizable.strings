@@ -730,6 +730,8 @@
 /* Codex reset announcements */
 "AIHOT 整理 · 非官方 · %@" = "AIHOT · Unofficial · %@";
 "Codex 额外重置动态" = "Codex extra reset updates";
+"Codex 订阅到期日查询" = "Codex subscription expiry lookup";
+"默认开启，可随时关闭。登录令牌里的到期日续费后不会更新，开启后在日期过期时向 chatgpt.com 核实一次真实到期日（用 Codex 登录凭据，只读，结果缓存，失败 30 分钟内不重试）。" = "On by default; can be turned off any time. The expiry date inside the sign-in token does not update after renewal, so once it passes this checks chatgpt.com once for the real date (uses your Codex sign-in, read-only, cached, no retry for 30 minutes after a failure).";
 "上次公告状态，待重新核实" = "Previous announcement; awaiting verification";
 "上次检查：无待生效公告" = "Last check: no pending announcement";
 "下一次尚未公布，不预测固定周期" = "Next reset unannounced; no fixed schedule";
@@ -799,6 +801,7 @@
 "待补齐 %@" = "%@ to sync";
 "收起说明" = "Hide details";
 "订阅已过期" = "Subscription expired";
+"到期日待更新" = "Expiry date not refreshed";
 "订阅有效期 %@ 天" = "Subscription valid for %@ days";
 "读自本机日志，可能不是最新" = "Read from local logs; may not be current";
 "读自本机缓存 · 剩余额度" = "From local cache · remaining quota";
@@ -895,6 +898,7 @@
 "今天 · %1$@%2$@" = "Today · %1$@ %2$@";
 "每天 0 点自动换下一套" = "Changes at midnight";
 "固定使用这一套，不再每天轮换。" = "Fixed to this skin. No daily rotation.";
+"液态玻璃" = "Liquid Glass";
 "月白" = "Moonlight";
 "炉火" = "Hearth";
 "潮汐" = "Tide";

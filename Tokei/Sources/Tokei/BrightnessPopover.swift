@@ -210,9 +210,30 @@ struct BrightnessPresets: View {
     private let inset: CGFloat = 2
 
     var body: some View {
+        if Theme.liquid { liquidBody } else { classicBody }
+    }
+
+    /// 液态玻璃：和其他分段控件同一套可点、可拖的镜片（`LiquidTrack`）；滑块停在两档之间时镜片淡出。
+    private var liquidBody: some View {
         let presets = BrightnessLogic.presets
         let hit = BrightnessLogic.matchingPreset(model.percent)
-        GeometryReader { geo in
+        return LiquidTrack(count: presets.count, selected: hit ?? -1, padding: inset, intensity: 0.5,
+                           onSelect: { i in withAnimation(Motion.brightnessFill) { model.setPercent(presets[i]) } },
+                           surface: { Capsule().fill(BrightnessStyle.track) },
+                           lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
+                           cell: { i, on, _ in
+                               Text("\(presets[i])")
+                                   .font(.num(Theme.fontSize(11.5), on ? .semibold : .regular))
+                                   .foregroundStyle(on ? Theme.tPrimary : Theme.tSecondary)
+                                   .frame(height: height - inset * 2)
+                           })
+        .frame(height: height)
+    }
+
+    private var classicBody: some View {
+        let presets = BrightnessLogic.presets
+        let hit = BrightnessLogic.matchingPreset(model.percent)
+        return GeometryReader { geo in
             let itemWidth = (geo.size.width - inset * 2) / CGFloat(presets.count)
             ZStack(alignment: .leading) {
                 // 选中的那格：用弹簧滑到新位置；不在任何档位上时淡出。

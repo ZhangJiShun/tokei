@@ -69,7 +69,7 @@ class OverviewLayoutTests(unittest.TestCase):
         panel = read("PanelView.swift")
         share = read("PageShareImage.swift")
         self.assertIn("PageShareImage.copy(host: host, store: store, context: context)", panel)
-        self.assertIn("if mode != .settings {", panel, "设置页没有可分享内容，相机按钮隐藏")
+        self.assertIn("if mode != .settings {", panel, "设置页没有可分享内容，相机按钮隐藏；工具页（2026-11-09 起）要显示")
         self.assertIn(".environment(\\.maskPersonalInfo, store.captureMode)", panel, "截图瞬间邮箱打码")
         self.assertIn("documentView", share, "取滚动区的完整内容，没滚出来的部分也在")
         self.assertIn("doc.cacheDisplay(in: r, to: rep)", share, "内容取自真实面板视图，数据已加载（按分享图倍数截）")

@@ -3590,6 +3590,82 @@ def _codex_auth_context(auth):
     }
 
 
+_CODEX_SUBSCRIPTION_URL = "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27"
+_CODEX_SUBSCRIPTION_CACHE = _writable_path("codex_subscription_cache.json")
+_CODEX_SUBSCRIPTION_RETRY = 30 * 60  # 查询失败或仍显示过期时,至少隔 30 分钟再问
+
+
+def _codex_subscription_from_payload(data, account_id=None):
+    """从 accounts/check 返回里取订阅到期时间(epoch);认不出返回 None。"""
+    accounts = data.get("accounts") if isinstance(data, dict) else None
+    if not isinstance(accounts, dict):
+        return None
+    record = accounts.get(account_id) if account_id else None
+    if not isinstance(record, dict):
+        record = accounts.get("default")
+    if not isinstance(record, dict):
+        record = next((v for v in accounts.values() if isinstance(v, dict)), None)
+    entitlement = record.get("entitlement") if isinstance(record, dict) else None
+    expires = entitlement.get("expires_at") if isinstance(entitlement, dict) else None
+    return _iso_to_epoch(expires) if isinstance(expires, str) else None
+
+
+def _codex_subscription_lookup(auth):
+    """联网读订阅真实到期日。只在令牌里的日期缺失/已过时才会被调用。
+
+    读到的日期还没到期就一直用缓存,不再请求;失败或仍是过去的日期,30 分钟内不重试。
+    TOKEI_CODEX_SUBSCRIPTION_LOOKUP=0(设置里的开关)关闭。返回 epoch 或 None。
+    """
+    if os.environ.get("TOKEI_CODEX_SUBSCRIPTION_LOOKUP") == "0":
+        return None
+    context = _codex_auth_context(auth)
+    access_token = context.get("access_token")
+    account_key = context.get("account_key")
+    if not access_token or not account_key:
+        return None
+    now = datetime.now().timestamp()
+    state = _load_json(_CODEX_SUBSCRIPTION_CACHE, {})
+    if not isinstance(state, dict) or state.get("account_key") != account_key:
+        state = {}
+    cached = state.get("until")
+    cached = cached if isinstance(cached, (int, float)) else None
+    if cached and cached > now:
+        return int(cached)
+    try:
+        last_attempt = float(state.get("last_attempt_at") or 0)
+    except (TypeError, ValueError):
+        last_attempt = 0
+    if last_attempt and now - last_attempt < _CODEX_SUBSCRIPTION_RETRY:
+        return int(cached) if cached else None
+    state.update({"account_key": account_key, "last_attempt_at": now})
+    until = None
+    try:
+        import urllib.request
+        from urllib.parse import urlparse
+        req = urllib.request.Request(_CODEX_SUBSCRIPTION_URL + "?timezone_offset_min=0")
+        req.add_header("Accept", "application/json")
+        req.add_header("User-Agent", "Tokei")
+        req.add_unredirected_header("Authorization", f"Bearer {access_token}")
+        with urllib.request.urlopen(req, timeout=3) as res:
+            final_url = urlparse(res.geturl())
+            if final_url.scheme != "https" or final_url.hostname != "chatgpt.com":
+                raise ValueError("unexpected subscription redirect")
+            raw = res.read(_CODEX_USAGE_MAX_RESPONSE_BYTES + 1)
+        if len(raw) > _CODEX_USAGE_MAX_RESPONSE_BYTES:
+            raise ValueError("subscription response is too large")
+        until = _codex_subscription_from_payload(json.loads(raw), context.get("account_id"))
+    except Exception:
+        until = None
+    if until:
+        state["until"] = int(until)
+    try:
+        _atomic_write_json(_CODEX_SUBSCRIPTION_CACHE, state)
+    except Exception:
+        pass
+    result = state.get("until")
+    return int(result) if isinstance(result, (int, float)) else None
+
+
 def _codex_account_info(auth=None):
     """Codex 登录令牌里的邮箱和订阅到期时间,只给「账号」页显示。
 
@@ -3610,9 +3686,16 @@ def _codex_account_info(auth=None):
     auth_claim = claims.get("https://api.openai.com/auth")
     until = auth_claim.get("chatgpt_subscription_active_until") \
         if isinstance(auth_claim, dict) else None
+    until_epoch = _iso_to_epoch(until) if isinstance(until, str) else None
+    # 令牌里的到期日只是登录那一刻的快照:续费后不会变,Codex 也要等令牌快到期才重发。
+    # 日期缺失或已过时,向 ChatGPT 账户接口问一次真实日期(带缓存和失败退避)。
+    if until_epoch is None or until_epoch <= datetime.now().timestamp():
+        looked_up = _codex_subscription_lookup(auth)
+        if looked_up:
+            until_epoch = looked_up
     info = {
         "email": email if isinstance(email, str) and "@" in email else None,
-        "subscription_until": _iso_to_epoch(until) if isinstance(until, str) else None,
+        "subscription_until": until_epoch,
     }
     return info if info["email"] or info["subscription_until"] else None
 

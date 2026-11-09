@@ -689,7 +689,10 @@
 "待补齐 %@" = "%@ à synchroniser";
 "收起说明" = "Masquer les détails";
 "订阅已过期" = "Abonnement expiré";
+"到期日待更新" = "Date d'expiration non actualisée";
 "订阅有效期 %@ 天" = "Abonnement valide %@ jours";
+"Codex 订阅到期日查询" = "Vérification d'expiration de l'abonnement Codex";
+"默认开启，可随时关闭。登录令牌里的到期日续费后不会更新，开启后在日期过期时向 chatgpt.com 核实一次真实到期日（用 Codex 登录凭据，只读，结果缓存，失败 30 分钟内不重试）。" = "Activé par défaut, désactivable à tout moment. La date d'expiration du jeton de connexion n'est pas mise à jour après renouvellement ; une fois dépassée, la vraie date est vérifiée une fois auprès de chatgpt.com (identifiants Codex, lecture seule, mise en cache, pas de nouvel essai pendant 30 minutes après un échec).";
 "读自本机日志，可能不是最新" = "Lu depuis les journaux locaux ; peut être obsolète";
 "读自本机缓存 · 剩余额度" = "Depuis le cache local · quota restant";
 "账号 %@ 的邮箱和套餐" = "E-mail et offre du compte %@";
@@ -785,6 +788,7 @@
 "今天 · %1$@%2$@" = "Aujourd’hui · %1$@ %2$@";
 "每天 0 点自动换下一套" = "Passe au suivant à minuit";
 "固定使用这一套，不再每天轮换。" = "Thème fixe, sans rotation quotidienne.";
+"液态玻璃" = "Verre liquide";
 "月白" = "Clair de lune";
 "炉火" = "Âtre";
 "潮汐" = "Marée";

@@ -534,6 +534,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelController.onVisibilityChange = { [weak self] visible in
             // 打开面板时顺手核对一下今天的皮肤（睡眠跨天、改了系统日期也能对上）。
             if visible { self?.store.refreshSkin() }
+            // 外接显示器亮度：每次打开面板直接探测一次。不能只靠视图里的 onChange——面板收起后闸门关着，
+            // 视图可能没看到「已收起」，再打开时判断不出变化，探测就不发生，按钮一旦消失就回不来。
+            if visible { BrightnessModel.shared.probe() }
             // 先开闸再标记可见（补上隐藏期间错过的更新，首帧就是最新数据）；收起时反过来，
             // 让「已收起」这次变化先传到视图树，再关闸。
             if visible { self?.store.gate.setOpen(true) }

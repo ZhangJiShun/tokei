@@ -180,7 +180,8 @@ struct CodexAccountCard: View {
                                           tint: Theme.codex, tier: 1, stale: codex.pw_stale == true)
                     }
                 }
-                if let state = CodexSubscriptionState.resolve(until: codex.account?.subscription_until, now: now),
+                if let state = CodexSubscriptionState.resolve(until: codex.account?.subscription_until, now: now,
+                                                  quotaFresh: (codex.p5 != nil || codex.pw != nil) && codex.p5_stale != true && codex.pw_stale != true),
                    let until = codex.account?.subscription_until {
                     SubscriptionStrip(state: state, until: until)
                 }
@@ -201,6 +202,7 @@ private struct SubscriptionStrip: View {
             case .active(let days): return (L("订阅有效期 %@ 天", "\(days)"), Theme.okGreen)
             case .expiringSoon(let days): return (L("订阅有效期 %@ 天", "\(days)"), Theme.warnOrange)
             case .expired: return (L("订阅已过期"), Theme.warnRed)
+            case .tokenOutdated: return (L("到期日待更新"), Theme.tSecondary)
             }
         }()
         HStack(spacing: 7) {

@@ -23,6 +23,8 @@ struct AccountQuotaLogicCheck {
         check(CodexSubscriptionState.resolve(until: nil, now: now) == nil, "no data → no strip")
         check(CodexSubscriptionState.resolve(until: now - 1, now: now) == .expired, "past is expired")
         check(CodexSubscriptionState.resolve(until: now, now: now) == .expired, "equal is expired")
+        check(CodexSubscriptionState.resolve(until: now - 1, now: now, quotaFresh: true) == .tokenOutdated, "past but live quota ok → token outdated, not expired")
+        check(CodexSubscriptionState.resolve(until: now + 60, now: now, quotaFresh: true) == .expiringSoon(days: 1), "future date unaffected by quotaFresh")
         check(CodexSubscriptionState.resolve(until: now + 8 * 86_400 + 3 * 3600, now: now) == .active(days: 9), "round up")
         check(CodexSubscriptionState.resolve(until: now + 3 * 86_400, now: now) == .expiringSoon(days: 3), "3 days warns")
         check(CodexSubscriptionState.resolve(until: now + 60, now: now) == .expiringSoon(days: 1), "under a day is 1")

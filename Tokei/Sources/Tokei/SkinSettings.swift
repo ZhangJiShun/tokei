@@ -11,7 +11,7 @@ struct SkinMenu: View {
         let choice = SkinChoice.overrideForShot ?? selection
         if choice == SkinChoice.rotate { return L("每日轮换（七曜）") }
         guard let skin = PanelSkin(rawValue: choice) else { return L("每日轮换（七曜）") }
-        return skin == .glass ? skin.name : "\(skin.name) · \(skin.weekdayName)"
+        return skin == .glass || skin == .liquid ? skin.name : "\(skin.name) · \(skin.weekdayName)"
     }
 
     var body: some View {
@@ -19,6 +19,7 @@ struct SkinMenu: View {
             item(SkinChoice.rotate, L("每日轮换（七曜）"), swatch: nil)
             Divider()
             item(PanelSkin.glass.rawValue, PanelSkin.glass.name, swatch: nil)
+            item(PanelSkin.liquid.rawValue, PanelSkin.liquid.name, swatch: nil)
             Divider()
             Section(L("固定使用")) {
                 ForEach(PanelSkin.week) { skin in

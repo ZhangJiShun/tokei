@@ -64,7 +64,8 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
   - 额度轨迹的点位带 `claudeOrg`（`QuotaHistoryPoint`），只记当前登录账号的读数，旧点位没有标记，画不进账号视图。
 - **Codex 额外重置动态**（2026-10-27，上游先加后删，本地保留）：`CodexResetFeed/Monitor/AnnouncementView.swift`，Codex 卡底部显示 AIHOT 整理的重置公告；这是新增的外部服务依赖（`aihot.news`），设置「隐私与额度」可关；离屏截图用 `--reset-feed <json>`。
 - **玻璃面板**：窗口级 `NSVisualEffectView`，背景渐变随当前工具变色（告急时变橙/红）。
-- **外接显示器亮度**（2026-11-08，HTML 效果图上确认）：标题栏图钉左边的太阳按钮（有外接显示器且 DDC 读得通时才出现），点开面板内的液态玻璃弹层：胶囊滑块 + 0/25/50/75/100 分段档位。
+- **小工具标签页**（2026-11-08，HTML 效果图上确认）：底部标签栏第 6 项「小工具」（`PanelMode.tools`，`PanelView.toolsContent`），放保持唤醒（开关 + 时长 + 模式 + 低电量保护）和「更多工具」占位，后续新增的小工具都加在这页。标题栏图标顺序固定为：亮度 · 清洁键盘 · 擦屏幕 · 复制本页图（设置页隐藏；工具页 2026-11-09 起显示）· 固定 · 刷新；电源键已移除，「退出 Tokei」在设置页「系统」分区（菜单栏图标右键菜单也有）。叫「小工具」是为了不和总览的「工具」列表、设置的「工具额度」重名；`KeepAwakeMenu` 组件已不在标题栏使用。离屏截图用 `--mode tools`。
+- **外接显示器亮度**（2026-11-08，HTML 效果图上确认）：标题栏最左的太阳按钮（有外接显示器且 DDC 读得通时才出现），点开面板内的液态玻璃弹层：胶囊滑块 + 0/25/50/75/100 分段档位。
   - 文件：`BrightnessLogic.swift`（DDC 数据包、回包解析、百分比与档位换算，纯逻辑，`tests/test_brightness.py` 单测）、`MonitorBrightness.swift`（`DDCChannel` 经苹果私有的 `IOAVService` 发 DDC 指令 + `BrightnessModel` 状态，拖动时只发最新值）、`BrightnessPopover.swift`（叠层、定位、胶囊、档位、玻璃）；`PanelView` 只加了按钮、叠层和设置里的开关（`brightnessControlEnabled`）。
   - 弹层**必须画在面板窗口里面**（SwiftUI 叠层），不能另开浮窗：独立窗口会让鼠标一移上去就触发「鼠标移开自动收起」。
   - 用的是私有接口，macOS 大版本升级后可能失效：失效时读不到亮度，按钮不出现，其余功能不受影响。只在面板打开、插拔显示器时探测，不联网。目前只控第一台外接显示器。

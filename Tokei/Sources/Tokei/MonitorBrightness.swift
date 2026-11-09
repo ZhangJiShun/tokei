@@ -108,6 +108,8 @@ final class BrightnessModel: ObservableObject {
     private var draining = false
     /// 最近一次用户调节的时间：刚调完的一秒内不拿探测结果覆盖界面，避免滑块跳回去。
     private var lastUserChange = Date.distantPast
+    /// 探测进行中（主线程访问）：打开面板时视图和 AppDelegate 可能同时要求探测，只做一次。
+    private var probing = false
 
     /// 离屏截图 / 测试用：`TOKEI_BRIGHTNESS_DEMO=1` 假装有一台外接显示器，完全不碰硬件。
     private static let demo = ProcessInfo.processInfo.environment["TOKEI_BRIGHTNESS_DEMO"] == "1"
@@ -132,6 +134,8 @@ final class BrightnessModel: ObservableObject {
             return
         }
         if RenderMode.offscreen { return }   // 截图模式不碰硬件
+        if probing { return }
+        probing = true
         let name = Self.externalDisplayName()
         queue.async { [weak self] in
             guard let self else { return }
@@ -141,6 +145,7 @@ final class BrightnessModel: ObservableObject {
             // 音量：读得到才算支持（没有扬声器的显示器会读失败，界面就不显示喇叭按钮）。
             let volumeReading = reading == nil ? nil : self.channel?.readValue(vcp: BrightnessLogic.vcpVolume)
             DispatchQueue.main.async {
+                self.probing = false
                 guard let reading else {
                     self.availability = .unavailable
                     return

@@ -24,7 +24,7 @@ struct SkinTone: Equatable {
 }
 
 enum PanelSkin: String, CaseIterable, Identifiable {
-    case glass, mon, tue, wed, thu, fri, sat, sun
+    case glass, mon, tue, wed, thu, fri, sat, sun, liquid
     var id: String { rawValue }
 
     /// 周一到周日，按这个顺序轮换。
@@ -33,6 +33,7 @@ enum PanelSkin: String, CaseIterable, Identifiable {
     var name: String {
         switch self {
         case .glass: return L("玻璃（原版）")
+        case .liquid: return L("液态玻璃")
         case .mon: return L("月白")
         case .tue: return L("炉火")
         case .wed: return L("潮汐")
@@ -46,7 +47,7 @@ enum PanelSkin: String, CaseIterable, Identifiable {
     /// 对应的星期几（玻璃没有）。
     var weekdayName: String {
         switch self {
-        case .glass: return ""
+        case .glass, .liquid: return ""
         case .mon: return L("周一")
         case .tue: return L("周二")
         case .wed: return L("周三")
@@ -77,7 +78,7 @@ enum PanelSkin: String, CaseIterable, Identifiable {
         }
         let ink = SkinRGB(236, 236, 238) // 深色正文统一中性浅灰白，不染主题色
         switch self {
-        case .glass: return nil
+        case .glass, .liquid: return nil
         case .mon: return (t(.init(226, 232, 250), .init(240, 242, 250), .init(24, 30, 58), .init(92, 118, 196)),
                            t(.init(68, 82, 113), .init(38, 41, 64), ink, .init(177, 202, 255)))
         case .tue: return (t(.init(252, 232, 220), .init(250, 240, 234), .init(60, 24, 12), .init(226, 86, 40)),

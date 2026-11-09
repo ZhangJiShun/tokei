@@ -21,6 +21,8 @@ final class MonitorKeyControl: ObservableObject {
     /// 同一次按键可能同时以「普通按键」和「媒体键」两种事件到达，短时间内只认先到的那种，免得一次按两步。
     private enum Source { case keyboard, media }
     private var lastHandled: (source: Source, time: TimeInterval)?
+    /// 显示器读不到时，按键触发重新探测的上一次时间（限流用）。
+    private var lastProbeRetry: TimeInterval = 0
 
     /// 按设置装上或拆掉拦截。启动时、设置开关变化时、小工具页出现时调用；`prompt` 为 true 时没权限就弹系统授权提示。
     func apply(prompt: Bool = false) {
@@ -95,7 +97,12 @@ final class MonitorKeyControl: ObservableObject {
         guard Self.enabled else { return false }
         let model = BrightnessModel.shared
         guard model.availability == .available else {
-            if model.availability == .unknown { model.probe() }
+            // 没探测过就探测；上次没读到（比如显示器刚唤醒）也隔 3 秒再试，不然按键会一直失灵。
+            let now = ProcessInfo.processInfo.systemUptime
+            if model.availability == .unknown || now - lastProbeRetry > 3 {
+                lastProbeRetry = now
+                model.probe()
+            }
             return false
         }
         guard Self.mouseIsOnExternalDisplay() else { return false }

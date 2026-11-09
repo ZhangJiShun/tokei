@@ -244,10 +244,10 @@ extension View {
     func glassCard() -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         return self
-            .background(shape.fill(Theme.cardFill))
-            .overlay(shape.strokeBorder(
+            .background { if Theme.liquid { LiquidGlassSurface(shape: shape) } else { shape.fill(Theme.cardFill) } }
+            .overlay { if !Theme.liquid { shape.strokeBorder(
                 LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge], startPoint: .top, endPoint: .bottom),
-                lineWidth: 0.5))
+                lineWidth: 0.5) } }
     }
 }
 
@@ -415,8 +415,32 @@ struct PanelTabBar: View {
     var badged: Set<String> = []
     var onSelect: (String) -> Void
     @Namespace private var pill
+    /// 同心圆角：高亮块离面板左右、底边都是 6pt，所以半径 = 面板圆角 − 6，贴着面板角时弧线平行。
+    static let pillRadius = Theme.panelCornerRadius - 6
 
     var body: some View {
+        if Theme.liquid { liquidBar } else { classicBar }
+    }
+
+    /// 液态玻璃（2026-11-09 用户定：不悬浮，恢复原版玻璃那样贴齐面板底部边缘）：
+    /// 选中块外形是原版的圆角矩形；材质和其他样式保留液态玻璃这一套——灰色半透明、选中图标变实心、文字加粗、文字用正文色；
+    /// 切换手感也保留——选中泡带过冲滑过去、拉伸、彩虹边、由内发光、新图标放大带棱镜错位、整条轻轻鼓一下；按住能拖（`LiquidTrack`）。
+    private var liquidBar: some View {
+        LiquidTrack(count: tabs.count, selected: tabs.firstIndex { $0.id == selected } ?? -1,
+                           padding: 0, intensity: 0.8,
+                           onSelect: { i in
+                               // 下一轮再换页：圆角块这一帧先动起来，换页的重活不压住它。
+                               let id = tabs[i].id
+                               DispatchQueue.main.async { onSelect(id) }
+                           },
+                           surface: { Color.clear },
+                           // 选中块的外形恢复原版：圆角矩形（和面板四角同心），不是胶囊。
+                           lens: { fx in LiquidSelectionLens(shape: RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous), fx: fx) },
+                           cell: { i, on, fx in LiquidDockCell(tab: tabs[i], on: on, badged: badged.contains(tabs[i].id), fx: fx) })
+            .modifier(TabBarSurface())
+    }
+
+    private var classicBar: some View {
         HStack(spacing: 2) {
             ForEach(tabs) { tab in
                 TabBarItem(tab: tab, on: tab.id == selected, badged: badged.contains(tab.id), pill: pill) { onSelect(tab.id) }
@@ -425,6 +449,40 @@ struct PanelTabBar: View {
         // 高亮块用弹簧滑到新标签；切页本身的淡入淡出由 PanelView 负责。
         .animation(Motion.spring, value: selected)
         .modifier(TabBarSurface())
+    }
+}
+
+/// 液态玻璃标签栏的一格：选中（或拖动时镜片压在上面）变实心图标 + 加粗；切换时图标放大带棱镜错位、文字轻轻下沉。
+/// 液态玻璃贴底标签栏的一格：选中变实心图标 + 加粗；没选中的也是正文色（不发灰）；切换时新图标放大带棱镜错位、文字轻轻下沉。
+private struct LiquidDockCell: View {
+    var tab: PanelTab
+    var on: Bool
+    var badged: Bool
+    var fx: LiquidFXValues
+    @State private var hover = false
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: tab.icon)
+                .font(.system(size: Theme.fontSize(15), weight: .regular))
+                .symbolVariant(on ? .fill : .none)
+                .frame(height: 20)
+                .modifier(LiquidIconPop(fx: fx))
+            Text(tab.label)
+                .font(.system(size: Theme.fontSize(10), weight: on ? .semibold : .medium))
+                .lineLimit(1)
+                .offset(y: fx.labelDrop)
+        }
+        .foregroundStyle(Theme.tPrimary.opacity(on || hover ? 1 : 0.86))
+        .frame(maxWidth: .infinity)
+        .padding(.top, 5).padding(.bottom, 4)
+        .overlay(alignment: .topTrailing) {
+            if badged {
+                Circle().fill(Color.orange).frame(width: 7, height: 7)
+                    .offset(x: -12, y: 4)
+            }
+        }
+        .onHover { hover = $0 }
     }
 }
 
@@ -461,8 +519,7 @@ private struct TabBarItem: View {
     var pill: Namespace.ID
     var action: () -> Void
     @State private var hover = false
-    /// 同心圆角：高亮块离面板左右、底边都是 6pt，所以半径 = 面板圆角 − 6，贴着面板角时弧线平行。
-    private static let pillRadius = Theme.panelCornerRadius - 6
+    private static let pillRadius = PanelTabBar.pillRadius
 
     var body: some View {
         Button(action: action) {
