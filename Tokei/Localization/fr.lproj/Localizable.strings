@@ -32,13 +32,9 @@
 "%@用量" = "Utilisation · %@";
 "%@：%@失败，%@" = "%@ : %@ échoué, %@";
 "（本机）" = "(Ce Mac)";
-"1 小时" = "1 heure";
-"15 分钟" = "15 min";
 "1周" = "1 semaine";
 "1年" = "1 an";
 "1月" = "1 mois";
-"2 小时" = "2 heures";
-"30 分钟" = "30 min";
 "5 小时" = "5 heures";
 "5h 剩余" = "5 h restantes";
 "<未配置 git remote>" = "<aucun remote git configuré>";
@@ -115,7 +111,6 @@
 "共享包到期" = "Expiration du pack partagé";
 "共享包独立展示，不计入上方个人积分" = "Les packs partagés sont affichés séparément, non inclus dans les crédits personnels ci-dessus";
 "关闭设置" = "Fermer les réglages";
-"关闭防休眠" = "Désactiver la caféine";
 "其中推理" = "dont Raisonnement";
 "其中缓存写" = "dont Écriture cache";
 "其中缓存读" = "dont Lecture cache";
@@ -221,7 +216,6 @@
 "巅峰日" = "Meilleur jour";
 "工具" = "Outils";
 "工具调用" = "Appels d'outils";
-"左键开关 · 右键配置时长/模式" = "Clic gauche bascule · clic droit configure la durée/mode";
 "已保存" = "Enregistré";
 "已保存，留空不修改" = "Enregistré ; laisser vide pour ne pas modifier";
 "已复制" = "Copié";
@@ -311,7 +305,6 @@
 "未知" = "Inconnu";
 "未设置" = "Non défini";
 "未读取到额度。请确认千问办公已登录并保持运行。" = "Aucun quota lu. Assurez-vous que QwenWork est connecté et actif.";
-"本会话 %@" = "Cette session : %@";
 "本周" = "Cette semaine";
 "本周期额度" = "Quota de la période";
 "本命模型" = "Modèle favori";

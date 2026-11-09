@@ -123,8 +123,6 @@ struct SceneLayers {
     let ground = CALayer()
     /// 地平线以下的景物（湖面、海底、沙丘、云海……）：贴着面板底边对齐，面板变高时跟着底边走。
     let floor = CALayer()
-    var hasNear: Bool { !(near.sublayers ?? []).isEmpty }
-    var hasGround: Bool { !(ground.sublayers ?? []).isEmpty }
 }
 
 struct SceneBuilder {
@@ -252,11 +250,6 @@ struct SceneBuilder {
         loop(l, "opacity", period: period, phase: phase, samples: 20) { v in v < 0.1 ? v / 0.1 : (v < 0.85 ? 1 - 0.2 * (v - 0.1) / 0.75 : 0.8 * (1 - v) / 0.15) }
     }
 
-    /// 横向匀速穿过面板（云、鱼、驼队、风滚草…）：x 从 x0 走到 x1，y 不变。
-    func cross(_ l: CALayer, y: Double, from x0: Double, to x1: Double, period: Double, phase: Double = 0) {
-        loop(l, "position", period: period, phase: phase, samples: 2) { v in self.pt(x0 + (x1 - x0) * v, y) }
-    }
-
     /// 上下轻轻起伏（主角游泳、走路）。
     func bob(_ l: CALayer, amount: Double = 6, period: Double = 6) {
         loop(l, "transform.translation.y", period: period) { v in -amount * self.swing(v) }
@@ -333,19 +326,6 @@ struct SceneBuilder {
         fig.addSublayer(shape(SVGPath.path("M2 25 C 12 28 24 29 38 27"), fill: nil, stroke: line, width: 1.3))         // 嘴线
         fig.addSublayer(shape(SVGPath.path("M8 31 C 22 34 38 35 56 34 M14 35 C 28 38 42 38 58 37"), fill: nil, stroke: line, width: 0.9))  // 喉部褶纹
         fig.addSublayer(shape(ellipse(30, 20, 1.8, 1.8), fill: line))
-    }
-
-    static func wavePath(y: Double, amp: Double, lambda: Double, width: Double = 760, bottom: Double = 640) -> CGPath {
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: 0, y: bottom))
-        var x = 0.0
-        while x <= width {
-            p.addLine(to: CGPoint(x: x, y: y + amp * sin(2 * .pi * x / lambda)))
-            x += 8
-        }
-        p.addLine(to: CGPoint(x: width, y: bottom))
-        p.closeSubpath()
-        return p
     }
 
     // MARK: 周四 · 树林：静止的淡阳光、落叶、深色下的萤火虫；地面是两排松树、青草、走过的小鹿

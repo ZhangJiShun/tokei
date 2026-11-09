@@ -126,9 +126,7 @@ struct AutoWakeCardBlock: View {
         guard let epoch else { return "?" }
         let date = Date(timeIntervalSince1970: TimeInterval(epoch))
         if Calendar.current.isDateInToday(date) {
-            let f = DateFormatter()
-            f.dateFormat = "HH:mm"
-            return f.string(from: date)
+            return Fmt.hmFormatter.string(from: date)
         }
         return Fmt.reset(epoch)
     }

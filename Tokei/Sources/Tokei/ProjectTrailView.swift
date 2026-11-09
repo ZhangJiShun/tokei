@@ -423,11 +423,7 @@ struct ProjectTrailView: View {
         openWithApp("Visual Studio Code", path)
     }
 
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
+    private static var dateFormatter: DateFormatter { Fmt.ymdFormatter }
 
     static func parseDate(_ s: String) -> Date? {
         dateFormatter.date(from: s)

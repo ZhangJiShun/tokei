@@ -171,12 +171,13 @@ final class PanelController: NSObject {
         place(size: size, anchorButton: button)
         collapse.reset()
         menuTracking = 0
+        // 先通知「要显示了」（开闸、补发隐藏期间的数据变化），再上屏，免得第一帧还是旧内容。
+        onVisibilityChange?(true)
         window.orderFrontRegardless()
         window.makeKey()
         window.invalidateShadow()
         button.highlight(true)
         startCollapseTimer()
-        onVisibilityChange?(true)
     }
 
     /// 已经显示着，按新尺寸重新摆放（只在换到宽度不同的页面时用，见 `PanelLayoutContext`）。

@@ -62,10 +62,6 @@ final class DDCChannel {
         return nil
     }
 
-    /// 写亮度（原始值）。发两遍更稳：有的显示器偶尔漏掉第一遍。
-    @discardableResult
-    func writeBrightness(raw: Int) -> Bool { writeValue(vcp: BrightnessLogic.vcpBrightness, raw: raw) }
-
     /// 写某个 DDC 指令（VCP）的值（亮度 0x10、音量 0x62）。
     @discardableResult
     func writeValue(vcp: UInt8, raw: Int) -> Bool {

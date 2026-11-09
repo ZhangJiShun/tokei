@@ -3,10 +3,29 @@ import AppKit
 import TokeiUpdateSecurity
 
 struct PanelView: View {
-    @ObservedObject var store: Store
-    @ObservedObject var layout: PanelLayoutContext = PanelLayoutContext()
+    let store: Store
+    /// 面板视图树观察闸门而不是直接观察 Store：面板收起时 Store 的变化不会重算整棵树（见 StoreGate）。
+    @ObservedObject private var gate: StoreGate
+    @ObservedObject var layout: PanelLayoutContext
     @ObservedObject private var cycleDetail = QuotaDetailRepository.shared
-    var scrollable = true
+    var scrollable: Bool
+    /// 背景色、设置页「有数据」名单的缓存：没有变化的输入就不重新构造三十多张工具卡。
+    @State private var derivedCache = DerivedCache()
+
+    init(store: Store, layout: PanelLayoutContext = PanelLayoutContext(), scrollable: Bool = true) {
+        self.store = store
+        self._gate = ObservedObject(wrappedValue: store.gate)
+        self._layout = ObservedObject(wrappedValue: layout)
+        self.scrollable = scrollable
+    }
+
+    private final class DerivedCache {
+        var tintKey: String?
+        var tint: Color = Theme.accent
+        var tintAt = Date.distantPast
+        var activeKey: String?
+        var activeIDs: Set<String>?
+    }
     @State private var sel: RangeKey = .today
     @State private var claudeModelsOpen = false
     @State private var codexModelsOpen = false
@@ -71,7 +90,6 @@ struct PanelView: View {
     /// 「参与的工具」开关：登记表里每个工具一个，存在各自的 defaultsKey 里；
     /// 改动时加一，让设置页和菜单栏跟着刷新。
     @State private var dynamicToolTick = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 新建的面板从哪一页开始。打开前量尺寸时按面板当前停留的页面临时设置（issue #105），
     /// 离屏截图检查各页面也用它（Tokei --shot out.png --mode settings）；平时恒为卡片页。
     static var initialMode: PanelMode = .cards
@@ -189,7 +207,6 @@ struct PanelView: View {
     private var hasMultipleDevices: Bool { store.syncEnabled && !store.peers.isEmpty }
     /// 设置页内容区宽度（面板宽度减去左右内边距）。
     private var settingsColumnWidth: CGFloat { Theme.panelWidth - Theme.outerPad * 2 }
-    private var settingsMenuPickerWidth: CGFloat { settingsColumnWidth - 40 }
 
     private var maxPanelHeight: CGFloat {
         layout.contentSize.height
@@ -272,10 +289,27 @@ struct PanelView: View {
 
     /// 背景渐变的颜色：跟着表盘当前的工具走；它的第一个额度告急时变橙 / 红。
     private var backdropTint: Color {
-        guard let u = store.usage,
-              let tool = QuotaDialBuilder.resolve(selection: dialToolID, in: dialTools(for: u, cards: toolCards(for: u)))
-        else { return Theme.accent }
-        return Theme.quotaTint(remaining: tool.windows.first?.remaining ?? 100, base: tool.tint)
+        guard let u = store.usage else { return Theme.accent }
+        // 算一次要构造三十多张工具卡再算全部额度区间；输入没变（用量内容、所选时间范围、表盘工具、
+        // 显示开关、皮肤）就直接用上次的结果。额度的「已重置 / 过期」跟时间有关，所以最长信 30 秒。
+        let key = derivedInputsKey()
+        let cache = derivedCache
+        if cache.tintKey == key, Date().timeIntervalSince(cache.tintAt) < 30 { return cache.tint }
+        let tint: Color
+        if let tool = QuotaDialBuilder.resolve(selection: dialToolID, in: dialTools(for: u, cards: toolCards(for: u))) {
+            tint = Theme.quotaTint(remaining: tool.windows.first?.remaining ?? 100, base: tool.tint)
+        } else {
+            tint = Theme.accent
+        }
+        cache.tintKey = key
+        cache.tint = tint
+        cache.tintAt = Date()
+        return tint
+    }
+
+    /// `toolCards` / `dialTools` 的全部输入合成一个键。
+    private func derivedInputsKey() -> String {
+        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(appLanguage)|\(qwenWorkQuotaEnabled)|\(codexResetAnnouncementsEnabled)|\(toolVisibility)"
     }
 
     /// 内容树的身份：语言或皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
@@ -478,7 +512,7 @@ struct PanelView: View {
 
     var deviceScopePicker: some View {
         ChoiceSegmented(options: [(id: false, label: L("本机")), (id: true, label: L("全部"))],
-                        selection: $store.showAllDevices)
+                        selection: Binding(get: { store.showAllDevices }, set: { store.showAllDevices = $0 }))
             .frame(width: 104)
             .onChange(of: store.showAllDevices) { _ in store.applyDisplayMode() }
             .iconTip(L("数据范围"))
@@ -1893,7 +1927,6 @@ struct PanelView: View {
         default: sourceLabel = L("额度数据")
         }
         let updated = quota.updated.map { Fmt.reset($0) } ?? L("更新时间未知")
-        let lead = quota.stale ? L("缓存可能已过期") : sourceLabel
         return HStack(spacing: 5) {
             Image(systemName: quota.stale ? "exclamationmark.triangle.fill" : "clock")
                 .font(.system(size: Theme.fontSize(9)))
@@ -2483,18 +2516,6 @@ struct PanelView: View {
 
     var thinDivider: some View {
         Rectangle().fill(Theme.separator).frame(height: 0.5)
-    }
-
-    func sessionRow(_ name: String, _ total: Int) -> some View {
-        HStack {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-            Text(L("本会话 %@", name)).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-            Spacer()
-            Text(Fmt.human(total))
-                .font(.num(Theme.fontSize(10), .medium))
-                .foregroundStyle(Theme.tSecondary)
-        }
     }
 
     var disclaimer: some View {
@@ -3731,7 +3752,15 @@ struct PanelView: View {
 
     var settingsAgentsSection: some View {
         let switches = settingsCardSwitches
-        let activeIDs: Set<String>? = store.usage.map { Set(toolCards(for: $0).filter(\.active).map(\.id)) }
+        let activeIDs: Set<String>? = {
+            guard let u = store.usage else { return nil }
+            let key = derivedInputsKey()
+            if derivedCache.activeKey == key { return derivedCache.activeIDs }
+            let ids = Set(toolCards(for: u).filter(\.active).map(\.id))
+            derivedCache.activeKey = key
+            derivedCache.activeIDs = ids
+            return ids
+        }()
         let withData = switches.filter { activeIDs?.contains($0.id) ?? true }
         let withoutData = switches.filter { !(activeIDs?.contains($0.id) ?? true) }
         let shownCount = switches.filter { $0.binding.wrappedValue }.count
@@ -4579,7 +4608,7 @@ struct PanelView: View {
 
     var settingsSyncSection: some View {
         settingsSection("arrow.triangle.2.circlepath", L("多设备同步")) {
-            settingsToggleRow(L("启用"), isOn: $store.syncEnabled)
+            settingsToggleRow(L("启用"), isOn: Binding(get: { store.syncEnabled }, set: { store.syncEnabled = $0 }))
                 .onChange(of: store.syncEnabled) { on in
                     if on {
                         if setupSync() {
@@ -5785,30 +5814,6 @@ struct PanelView: View {
             syncDir = url.path
             saveSync()
         }
-    }
-
-    func settingsRow(_ name: String, tint: Color, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(tint).frame(width: 7, height: 7)
-            Text(name)
-                .font(.system(size: Theme.fontSize(11), weight: .medium))
-                .foregroundStyle(Theme.tPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .allowsTightening(true)
-                .layoutPriority(1)
-            Spacer(minLength: 4)
-            Toggle("", isOn: isOn)
-                .toggleStyle(PanelSwitchStyle(compact: true))
-                .labelsHidden()
-                .fixedSize()
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 34)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Theme.controlFill)
-        )
     }
 }
 

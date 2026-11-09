@@ -308,8 +308,16 @@ final class DashboardRepository: ObservableObject {
 }
 
 struct DashboardView: View {
-    @ObservedObject var store: Store
+    let store: Store
+    /// 观察面板闸门而不是 Store：面板收起时不随后台刷新重算（见 StoreGate）。
+    @ObservedObject private var gate: StoreGate
+
+    init(store: Store) {
+        self.store = store
+        self._gate = ObservedObject(wrappedValue: store.gate)
+    }
     @ObservedObject private var dashboardRepository = DashboardRepository.shared
+    @State private var scopeStale = false
     @State private var daily: [DailyCost] = []
     @State private var models: [ModelCost] = []
     @State private var providerModels: [ModelCost] = []
@@ -376,20 +384,24 @@ struct DashboardView: View {
         .onChange(of: store.showAllDevices) { _ in applyCachedScope(animated: true) }
         .onChange(of: store.syncEnabled) { _ in applyCachedScope(animated: true) }
         .onReceive(store.$usage) { _ in
-            applyCachedScope(animated: false)
-            // Provider model days are written by the main refresh. Reload the
-            // lightweight dashboard aggregation after that refresh completes so
-            // z.ai/Cursor model rows stay in sync with the quota cards.
-            // The popover view tree stays alive while closed; skip the
-            // --dashboard collector unless the panel is actually visible.
+            // The popover view tree stays alive while closed: skip the scope recompute and the
+            // --dashboard collector unless the panel is actually visible; scopeStale makes the
+            // recompute happen when it becomes visible again.
             if store.popoverVisible {
+                applyCachedScope(animated: false)
                 dashboardRepository.load(wrappedPeriod, force: true)
+            } else {
+                scopeStale = true
             }
         }
         .onChange(of: store.popoverVisible) { visible in
             // Reopening may skip onAppear. force: false lets the repository's
             // 30s freshness window skip a just-closed reload.
             if visible {
+                if scopeStale {
+                    scopeStale = false
+                    applyCachedScope(animated: false)
+                }
                 dashboardRepository.load(wrappedPeriod, force: false)
             }
         }
@@ -541,8 +553,7 @@ struct DashboardView: View {
     var weekStrip: some View {
         let cal = Calendar.current
         let today = Date()
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
+        let fmt = Fmt.ymdFormatter
         let dayLabels = Fmt.weekdayLabels
         let activityMap = Dictionary(uniqueKeysWithValues: daily.map { ($0.date, Double($0.tokens)) })
         let maxActivity = daily.map { Double($0.tokens) }.max() ?? 1
@@ -604,8 +615,7 @@ struct DashboardView: View {
         let activityMap = Dictionary(uniqueKeysWithValues: daily.map { ($0.date, Double($0.tokens)) })
         let maxActivity = daily.map { Double($0.tokens) }.max() ?? 1
 
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
+        let fmt = Fmt.ymdFormatter
         let dayLabels = Fmt.weekdayLabels
 
         struct Cell: Identifiable {
@@ -914,8 +924,7 @@ struct DashboardView: View {
     static func firstDay(for period: WrappedPeriod) -> String {
         let today = Date()
         let cal = Calendar.current
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
+        let fmt = Fmt.ymdFormatter
         switch period {
         case .day:
             return fmt.string(from: today)
@@ -943,8 +952,7 @@ struct DashboardView: View {
     static func firstDayString(for period: WrappedPeriod) -> String? {
         let today = Date()
         let cal = Calendar.current
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
+        let fmt = Fmt.ymdFormatter
         switch period {
         case .all:
             return nil
@@ -1062,8 +1070,7 @@ struct DashboardView: View {
     }
 
     static func streakInfo(_ dates: [String]) -> (max: Int, current: Int) {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
+        let fmt = Fmt.ymdFormatter
         let days = dates.compactMap { fmt.date(from: $0) }.sorted()
         guard !days.isEmpty else { return (0, 0) }
         let cal = Calendar.current

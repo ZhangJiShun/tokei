@@ -226,12 +226,29 @@ final class AutoWakeManager: ObservableObject {
         return max(state.nextCheck, Self.now() + AutoWakeBackoff.delay(streak: streak))
     }
 
+    private let scanCacheLock = NSLock()
+    private var claudeScanCache: (at: Date, latest: Int)?
+    private static let claudeScanReuse: TimeInterval = 300
+
     /// 本机的 Claude Code 会话日志在 `after` 之后有没有写入（只看文件修改时间，不联网）。
+    /// 优先用活动监听器（ActivityClock）已有的记录；监听没覆盖到 `after` 时才扫目录，且扫描结果缓存 5 分钟
+    /// （缓存里已经有 > after 的写入就一定为真，所以只可能把「刚发生的写入」晚一轮才发现）。
     private func claudeActivity(after: Int) -> Bool {
+        if let live = ActivityClock.shared.activity(of: .claude, after: Date(timeIntervalSince1970: Double(after))) {
+            return live
+        }
+        scanCacheLock.lock()
+        defer { scanCacheLock.unlock() }
+        let now = Date()
+        if let cache = claudeScanCache, cache.latest > after || now.timeIntervalSince(cache.at) < Self.claudeScanReuse {
+            return cache.latest > after
+        }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let roots = ActivityLogLocations.roots(home: home).filter { $0.tool.id == "claude" }
         let latest = ActivityLogLocations.latestModifications(roots: roots)[ActivityTool.claude]
-        return (latest.map { Int($0.timeIntervalSince1970) } ?? 0) > after
+            .map { Int($0.timeIntervalSince1970) } ?? 0
+        claudeScanCache = (now, latest)
+        return latest > after
     }
 
     /// 客户端缓存里这个账号的读数还新鲜（正在客户端里用），窗口中途就不用再去问接口。

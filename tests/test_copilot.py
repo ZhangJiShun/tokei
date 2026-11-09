@@ -493,9 +493,6 @@ class CopilotScanTests(unittest.TestCase):
             self.scan(tmp, cache=cache)
             self.assertEqual(cache["copilot"], {})
 
-    def test_github_copilot_alias(self):
-        self.assertIs(USAGE.scan_github_copilot, USAGE.scan_copilot)
-
     def test_public_range_is_output_only_without_raw_metadata_or_prices(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = self._shutdown()

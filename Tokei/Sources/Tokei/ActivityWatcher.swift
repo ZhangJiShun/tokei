@@ -1,6 +1,35 @@
 import Foundation
 import CoreServices
 
+/// 各工具「最近一次写入」的共享时钟：ActivityWatcher 收到文件事件时更新，别的模块（自动唤醒）
+/// 可以直接问「某时刻之后有没有活动」而不必再扫一遍会话日志。线程安全。
+/// 只有「该工具的目录从某时刻起一直被监听」时才能回答；否则返回 nil，调用方自己想办法。
+final class ActivityClock {
+    static let shared = ActivityClock()
+    private let lock = NSLock()
+    private var since: [ActivityTool: Date] = [:]
+    private var last: [ActivityTool: Date] = [:]
+
+    /// 监听（重新）开始：这些工具从 `now` 起被连续监听；其余清除。重启期间可能漏事件，所以起点一律重置。
+    func update(tools: Set<ActivityTool>, now: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        since = Dictionary(uniqueKeysWithValues: tools.map { ($0, now) })
+        last = last.filter { tools.contains($0.key) }
+    }
+
+    func record(_ tool: ActivityTool, at: Date) {
+        lock.lock(); defer { lock.unlock() }
+        if at > (last[tool] ?? .distantPast) { last[tool] = at }
+    }
+
+    /// `after` 之后该工具有没有活动；监听起点晚于 `after`（或没在监听）时返回 nil。
+    func activity(of tool: ActivityTool, after: Date) -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        guard let start = since[tool], start <= after else { return nil }
+        return (last[tool] ?? .distantPast) > after
+    }
+}
+
 /// 用文件系统事件（FSEvents）盯着各工具的会话目录。
 ///
 /// 不轮询：没有写入就什么都不发生，所以空闲时开销为零。事件在系统侧按 0.5 秒合并，
@@ -38,10 +67,12 @@ final class ActivityWatcher {
             return .init(path: Self.canonicalPath(root.path), tool: root.tool)
         }
         guard roots != watched || (stream == nil && !roots.isEmpty) else { return }
-        stop()
+        stopStream()
+        ActivityClock.shared.update(tools: [])
         watched = roots
         guard !roots.isEmpty else { return }
         start(roots: roots)
+        if stream != nil { ActivityClock.shared.update(tools: Set(roots.map(\.tool))) }
     }
 
     /// realpath(3)：连 /var → /private/var 这类系统别名也解开，和文件系统事件报的路径一致。
@@ -53,6 +84,11 @@ final class ActivityWatcher {
     }
 
     func stop() {
+        stopStream()
+        ActivityClock.shared.update(tools: [])
+    }
+
+    private func stopStream() {
         if let stream {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
@@ -99,6 +135,7 @@ final class ActivityWatcher {
             paths: Array(paths.prefix(limited)), flags: flagList, roots: roots)
         guard !tools.isEmpty else { return }
         let at = Date()
+        for tool in tools { ActivityClock.shared.record(tool, at: at) }
         DispatchQueue.main.async { [weak self] in
             for tool in tools {
                 self?.onActivity?(ToolActivityEvent(tool: tool, at: at))

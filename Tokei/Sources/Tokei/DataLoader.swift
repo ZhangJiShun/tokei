@@ -116,16 +116,27 @@ final class DataLoader {
         // 好几百毫秒，是 App 空闲时 CPU 的大头；这里目录只解析一次，文件用 lstat 读修改时间和大小。
         // 时间按 Foundation 的换算方式（先减到 2001 年参考时间再加纳秒）算，和以前读出的值逐位
         // 一致，已存的额度状态签名照样对得上。
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: cacheDir.path) else {
-            return []
-        }
+        // opendir/readdir 直接取名字，只对 _0 结尾的条目 fstatat（不建 NSURL）。目录 mtime 只反映
+        // 增删、不反映文件被原地改写，而下游要靠文件 mtime/大小判断新旧，所以不能按目录 mtime 复用结果。
+        guard let dir = opendir(cacheDir.path) else { return [] }
+        defer { closedir(dir) }
+        let dirFD = dirfd(dir)
         let directory = cacheDir.resolvingSymlinksInPath().path
         var records: [ClaudeCacheRecord] = []
-        records.reserveCapacity(names.count)
-        for name in names where name.hasSuffix("_0") && !name.hasPrefix(".") {
+        while let entry = readdir(dir) {
+            let nameLength = Int(entry.pointee.d_namlen)
+            let isCandidate: Bool = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: UInt8.self, capacity: nameLength + 1) { p in
+                    nameLength >= 2 && p[0] != 0x2E && p[nameLength - 2] == 0x5F && p[nameLength - 1] == 0x30
+                }
+            }
+            guard isCandidate else { continue }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: nameLength + 1) { String(cString: $0) }
+            }
             var path = directory + "/" + name
             var info = stat()
-            guard lstat(path, &info) == 0 else { continue }
+            guard fstatat(dirFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
             if (info.st_mode & S_IFMT) == S_IFLNK {
                 path = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
                 guard stat(path, &info) == 0 else { continue }
@@ -615,7 +626,14 @@ final class DataLoader {
         }
     }
 
+    private static let persistLock = NSLock()
+    private static var lastPersistedUsage: Data?
+
     private static func persistCachedUsage(_ data: Data) {
+        persistLock.lock()
+        defer { persistLock.unlock() }
+        // 内容和上次写入的完全相同、文件还在，就不重写（每轮 ~180KB 的原子写 + chmod）。
+        if lastPersistedUsage == data, FileManager.default.fileExists(atPath: lastUsageURL.path) { return }
         do {
             try FileManager.default.createDirectory(
                 at: lastUsageURL.deletingLastPathComponent(),
@@ -626,6 +644,7 @@ final class DataLoader {
                 [.posixPermissions: 0o600],
                 ofItemAtPath: lastUsageURL.path
             )
+            lastPersistedUsage = data
         } catch {
             fputs("Tokei usage cache write failed: \(error)\n", stderr)
         }

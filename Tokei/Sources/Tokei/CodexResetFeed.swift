@@ -36,7 +36,6 @@ struct CodexResetFeed: Codable {
             let status: String?
             let audienceZh: String?
             let scopeLabel: String?
-            let productsZh: String?
         }
 
         struct Post: Codable {

@@ -1516,27 +1516,40 @@ enum Fmt {
         return formatter.string(from: NSNumber(value: n)) ?? String(n)
     }
 
+    /// 共享的日期格式器：同一格式 + 时区 + 语言环境只建一次。每次取用都按当前时区/语言环境查找，
+    /// 所以运行中切时区或语言照样跟着变（和以前每次新建一个等价）。取出后只读使用，DateFormatter 此时线程安全。
+    private static let formatterLock = NSLock()
+    private static var formatterCache: [String: DateFormatter] = [:]
+    private static func sharedFormatter(_ format: String) -> DateFormatter {
+        let zone = NSTimeZone.default   // DateFormatter() 新建时用的就是它
+        let locale = Locale.current
+        let key = "\(format)|\(zone.identifier)|\(locale.identifier)"
+        formatterLock.lock(); defer { formatterLock.unlock() }
+        if let cached = formatterCache[key] { return cached }
+        let f = DateFormatter()
+        f.dateFormat = format
+        f.timeZone = zone
+        f.locale = locale
+        formatterCache[key] = f
+        return f
+    }
+    static var ymdFormatter: DateFormatter { sharedFormatter("yyyy-MM-dd") }
+    static var hmFormatter: DateFormatter { sharedFormatter("HH:mm") }
+    static var mdFormatter: DateFormatter { sharedFormatter("MM-dd") }
+    static var mdhmFormatter: DateFormatter { sharedFormatter("MM-dd HH:mm") }
+
     static func reset(_ epoch: Int?) -> String {
         guard let e = epoch else { return "?" }
-        let d = Date(timeIntervalSince1970: TimeInterval(e))
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm"
-        return f.string(from: d)
+        return mdhmFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
     }
 
     static func day(_ epoch: Int?) -> String {
         guard let e = epoch else { return "?" }
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd"
-        return f.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
+        return mdFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
     }
 
-    /// 按系统时区显示时刻（Codex 重置卡到期时间等），和额度行的重置时间一致。
-    static func localTime(_ epoch: Int) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm"
-        return f.string(from: Date(timeIntervalSince1970: TimeInterval(epoch)))
-    }
+    /// 按系统时区显示时刻（Codex 重置卡到期时间等），和额度行的重置时间一致；与 `reset` 相同。
+    static func localTime(_ epoch: Int) -> String { reset(epoch) }
 
     /// 重置卡到期列表上的时区说明，如「本地 · GMT+8」。
     static func localTimeZoneCaption() -> String {
@@ -1606,8 +1619,7 @@ enum Fmt {
     }
 
     static func relativeDate(_ iso: String) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        guard let d = f.date(from: iso) else { return iso }
+        guard let d = ymdFormatter.date(from: iso) else { return iso }
         let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: d),
                                                     to: Calendar.current.startOfDay(for: Date())).day ?? 0
         if days == 0 { return L("今天") }

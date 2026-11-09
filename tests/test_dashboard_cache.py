@@ -327,18 +327,20 @@ class DashboardCacheTests(unittest.TestCase):
         self.assertIn("store.popoverVisible", usage_block)
         self.assertIn("dashboardRepository.load(wrappedPeriod, force: true)", usage_block)
 
-        apply_at = usage_block.find("applyCachedScope(animated: false)")
         gate_at = usage_block.find("if store.popoverVisible")
+        apply_at = usage_block.find("applyCachedScope(animated: false)")
+        stale_at = usage_block.find("scopeStale = true")
         force_at = usage_block.find("dashboardRepository.load(wrappedPeriod, force: true)")
         self.assertGreaterEqual(apply_at, 0)
         self.assertGreaterEqual(gate_at, 0)
         self.assertGreaterEqual(force_at, 0)
-        self.assertLess(
+        self.assertGreater(
             apply_at, gate_at,
-            "applyCachedScope 必须始终执行，不能放进 popoverVisible 门闩里",
+            "面板不可见时 applyCachedScope 要跳过（记 scopeStale），不能放在 popoverVisible 门闩外",
         )
-        self.assertLess(
-            gate_at, force_at,
+        self.assertGreater(stale_at, apply_at, "不可见时要记下 scopeStale，变可见再补算")
+        self.assertGreater(
+            force_at, gate_at,
             "force: true 的 load 必须在 store.popoverVisible 判断之后",
         )
         gated_force = _swift_modifier_block(usage_block, "if store.popoverVisible")
@@ -351,6 +353,8 @@ class DashboardCacheTests(unittest.TestCase):
             "DashboardView 必须有 onChange(of: store.popoverVisible)",
         )
         self.assertIn("if visible", visible_block)
+        self.assertIn("if scopeStale", visible_block)
+        self.assertIn("applyCachedScope(animated: false)", visible_block)
         self.assertIn("dashboardRepository.load(wrappedPeriod, force: false)", visible_block)
         visible_load = _swift_modifier_block(visible_block, "if visible")
         self.assertIsNotNone(visible_load)

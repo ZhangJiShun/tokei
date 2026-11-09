@@ -391,33 +391,6 @@ struct Card<Content: View>: View {
     }
 }
 
-// 命中率环形仪表。
-struct RingGauge: View {
-    var value: Double            // 0...100
-    var tint: Color
-    var size: CGFloat = 40
-    var body: some View {
-        ZStack {
-            Circle().stroke(Theme.trackFill, lineWidth: 4.5)
-            Circle()
-                .trim(from: 0, to: max(0.001, min(1, value / 100)))
-                .stroke(tint, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            VStack(spacing: -1) {
-                Text("\(Int(value.rounded()))")
-                    .font(.num(size * 0.30, .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                    .numberTransition(Int(value.rounded()))
-                Text("%")
-                    .font(.system(size: size * 0.16, weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
-            }
-        }
-        .frame(width: size, height: size)
-        .animation(Motion.ring, value: value)
-    }
-}
-
 // 细进度条(配额用)。
 struct MiniBar: View {
     var value: Double            // 0...100

@@ -8,6 +8,11 @@ from unittest import mock
 from test_codex_limits import USAGE
 
 
+def _token_lines(path, chunk_size=64 * 1024, header_limit=4 * 1024):
+    return [value for kind, value in USAGE._iter_codex_usage_records(path, chunk_size, header_limit)
+            if kind == "token"]
+
+
 def event(ts, day, total, last, cost):
     return [ts, day, *total, *last, cost]
 
@@ -1194,9 +1199,9 @@ class CodexTokenLineReaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rollout-large.jsonl"
             path.write_bytes(unrelated + token)
-            lines = list(USAGE._iter_codex_token_lines(
+            lines = _token_lines(
                 path, chunk_size=17, header_limit=512
-            ))
+            )
 
         self.assertEqual(lines, [token])
 
@@ -1210,7 +1215,7 @@ class CodexTokenLineReaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rollout-compact.jsonl"
             path.write_bytes(token + b"\n")
-            lines = list(USAGE._iter_codex_token_lines(path, chunk_size=11))
+            lines = _token_lines(path, chunk_size=11)
 
         self.assertEqual(lines, [token])
 

@@ -218,6 +218,32 @@ class DoubaoBinaryTests(unittest.TestCase):
             (root / "000099.ldb").write_bytes(table([(KEY, 999, stored(cached([conversation()])))]))
             self.assertEqual(USAGE._doubao_read_db(str(root), USAGE._doubao_db_plan(str(root))[0]), [])
 
+    def test_manifest_parse_result_is_cached_by_signature(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as cache_dir:
+            root = Path(tmp)
+            live = table([(KEY, 2, stored(cached([conversation("current")])))])
+            database(root, [(KEY, None)], tables=[(3, live)])
+            parse = USAGE._doubao_parse_manifest
+            with mock.patch.object(USAGE, "_SCAN_CACHE_FILE", str(Path(cache_dir) / "scan_cache.json")), \
+                 mock.patch.object(USAGE, "_DOUBAO_MANIFEST_MIN_CACHE", 0), \
+                 mock.patch.dict(USAGE._DOUBAO_MANIFEST_MEMO, loaded=None), \
+                 mock.patch.object(USAGE, "_doubao_parse_manifest", side_effect=parse) as parser:
+                first = USAGE._doubao_db_plan(str(root))
+                self.assertEqual(parser.call_count, 1)
+                self.assertEqual(USAGE._doubao_db_plan(str(root)), first)
+                self.assertEqual(parser.call_count, 1, "manifest 没变：不重新解析")
+                USAGE._DOUBAO_MANIFEST_MEMO["loaded"] = None   # 新进程：从磁盘读
+                self.assertEqual(USAGE._doubao_db_plan(str(root)), first)
+                self.assertEqual(parser.call_count, 1, "缓存落盘后新进程也不重新解析")
+                manifest = next(root.glob("MANIFEST-*"))
+                manifest.write_bytes(manifest.read_bytes() + b"")   # 内容不变但改了修改时间
+                os.utime(manifest, ns=(1, manifest.stat().st_mtime_ns + 7))
+                USAGE._doubao_db_plan(str(root))
+                self.assertEqual(parser.call_count, 2, "manifest 签名变了：重新解析")
+            # 缓存只省解析；.log 文件集合每轮照旧现查
+            files = USAGE._doubao_db_plan(str(root))[0]
+            self.assertEqual({Path(f).name for f in files}, {"000003.ldb", "000007.log"})
+
     def test_external_serialized_blob_requires_live_reference_and_exact_size(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "chat.indexeddb.leveldb"

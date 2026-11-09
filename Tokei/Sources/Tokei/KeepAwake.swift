@@ -15,19 +15,9 @@ final class KeepAwake: ObservableObject {
     private var timer: Timer?
     private var batteryTimer: Timer?
 
-    private static let hm: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "HH:mm"; return f
-    }()
-
     var lowBatteryGuard: Bool {
         get { UserDefaults.standard.object(forKey: "keepAwakeLowBattery") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "keepAwakeLowBattery"); objectWillChange.send() }
-    }
-
-    var statusLabel: String {
-        guard active else { return "" }
-        guard let e = endsAt else { return "∞" }
-        return Self.hm.string(from: e)
     }
 
     func toggle() { active ? stop() : start(minutes: nil) }
@@ -105,57 +95,5 @@ final class KeepAwake: ObservableObject {
             return (mx > 0 ? cur * 100 / mx : cur, state == kIOPSACPowerValue)
         }
         return nil
-    }
-}
-
-// footer 咖啡按钮:点击一键开关,展开选时长 / 模式 / 低电保护。
-struct KeepAwakeMenu: View {
-    @ObservedObject var ka: KeepAwake
-    @State private var hover = false
-    var body: some View {
-        Button {
-            ka.toggle()
-        } label: {
-            // 标题栏里的图标按钮；防休眠开着时旁边带剩余时间。
-            HStack(spacing: 4) {
-                Image(systemName: ka.active ? "cup.and.saucer.fill" : "cup.and.saucer")
-                    .font(.system(size: Theme.fontSize(12), weight: .medium))
-                if ka.active {
-                    Text(ka.statusLabel)
-                        .font(.num(Theme.fontSize(10.5), .medium))
-                }
-            }
-            .foregroundStyle(ka.active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(hover ? Theme.tPrimary : Theme.tSecondary))
-            .padding(.horizontal, ka.active ? 8 : 0)
-            .frame(minWidth: 28, minHeight: 28)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(ka.active ? Theme.accent.opacity(0.15) : (hover ? Theme.controlFill : Color.clear)))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .help(L("防休眠") + " · " + L("左键开关 · 右键配置时长/模式"))
-        .contextMenu {
-            Button { ka.start(minutes: nil) } label: { Label(L("无限期"), systemImage: "infinity") }
-            Button { ka.start(minutes: 15) }  label: { Text(L("15 分钟")) }
-            Button { ka.start(minutes: 30) }  label: { Text(L("30 分钟")) }
-            Button { ka.start(minutes: 60) }  label: { Text(L("1 小时")) }
-            Button { ka.start(minutes: 120) } label: { Text(L("2 小时")) }
-            Divider()
-            Picker(L("模式"), selection: Binding(
-                get: { ka.allowDisplaySleep },
-                set: { ka.setMode(allowDisplaySleep: $0) })) {
-                Text(L("保持亮屏")).tag(false)
-                Text(L("允许关屏")).tag(true)
-            }
-            Toggle(L("低电量保护"), isOn: Binding(
-                get: { ka.lowBatteryGuard }, set: { ka.lowBatteryGuard = $0 }))
-            if ka.active {
-                Divider()
-                Button(role: .destructive) { ka.stop() } label: {
-                    Label(L("关闭防休眠"), systemImage: "xmark.circle")
-                }
-            }
-        }
     }
 }

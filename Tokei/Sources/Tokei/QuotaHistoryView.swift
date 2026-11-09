@@ -947,29 +947,13 @@ struct QuotaHistoryView: View {
         window == "5 小时" ? L("5h 剩余") : L("%@ 剩余", L(window)) // l10n-ignore
     }
 
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
+    private static var timeFormatter: DateFormatter { Fmt.hmFormatter }
 
-    private static let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd"
-        return formatter
-    }()
+    private static var dayFormatter: DateFormatter { Fmt.mdFormatter }
 
-    private static let eventTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter
-    }()
+    private static var eventTimeFormatter: DateFormatter { Fmt.mdhmFormatter }
 
-    private static let dayKeyFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
+    private static var dayKeyFormatter: DateFormatter { Fmt.ymdFormatter }
 }
 
 /// 长跨度下画每日真实 token 消耗:额度% 快照只保留 7 天,月/年区间没有曲线可画。
@@ -1110,11 +1094,7 @@ private struct QuotaDailyChart: View {
         }
     }
 
-    private static let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
+    private static var dayFormatter: DateFormatter { Fmt.ymdFormatter }
 }
 
 /// Owns hover state so pointer movement redraws only the chart, not the parent
@@ -1292,11 +1272,7 @@ private struct QuotaHistoryChart: View {
         }
     }
 
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
+    private static var timeFormatter: DateFormatter { Fmt.hmFormatter }
 }
 
 extension ActivityTool {

@@ -103,7 +103,7 @@ class CodexProjectBackfillTests(unittest.TestCase):
 
     def test_backfill_is_capped_and_newest_first(self):
         import inspect
-        source = inspect.getsource(USAGE.scan_codex)
+        source = inspect.getsource(USAGE._scan_codex_core)
         self.assertIn("_CODEX_PROJECT_BACKFILL_PER_SCAN", source, "必须有每轮上限")
         self.assertIn("pending.sort(reverse=True)", source, "必须最近活跃优先")
         self.assertLessEqual(USAGE._CODEX_PROJECT_BACKFILL_PER_SCAN, 400)

@@ -3,9 +3,14 @@ import SwiftUI
 import Combine
 import GrokBotBridge
 import ServiceManagement
+import CryptoKit
 
 final class Store: ObservableObject {
-    @Published var usage: Usage?
+    @Published var usage: Usage? { didSet { usageRevision &+= 1 } }
+    /// `usage` 每被赋值一次加一：面板拿它当缓存键（背景色、量尺寸），不用逐字段比较整份用量。
+    private(set) var usageRevision = 0
+    /// 面板视图树的隐藏闸门：面板收起后不再把 Store 的变化转发给视图树，见 `StoreGate`。
+    lazy var gate = StoreGate(source: objectWillChange)
     @Published var localUsage: Usage?
     @Published var allDevicesUsage: Usage?
     @Published var lastUpdated: String = L("加载中…")
@@ -19,7 +24,10 @@ final class Store: ObservableObject {
     @Published var peerLoadIssues: [PeerLoadIssue] = []
     // popover 的视图树启动时建好后就不再释放,面板关上也还活着。
     // 动画类视图得靠这个标志判断自己是不是真的能被看见。
-    @Published var popoverVisible = false
+    @Published var popoverVisible = false {
+        // 隐藏时开始的刷新没有发布 isRefreshing（见 syncRefreshingFlag），打开时补上。
+        didSet { if popoverVisible { syncRefreshingFlag() } }
+    }
     /// 面板固定住：点外面、鼠标移开都不收。只在本次运行内有效，重启后回到未固定。
     @Published var panelPinned = false
     /// 当前生效的面板皮肤（设置「皮肤」+ 今天星期几算出来）。写入时同步给 `Theme` 的配色。
@@ -80,7 +88,37 @@ final class Store: ObservableObject {
     @AppStorage("syncEnabled") var syncEnabled = false
 
     private var retryCount = 0
-    private var refreshInFlight = false { didSet { isRefreshing = refreshInFlight } }
+    private var refreshInFlight = false { didSet { syncRefreshingFlag() } }
+    /// 上一次发布出去的用量指纹（本机、全部设备、显示模式），内容没变就不重新赋值，免得白白唤醒界面。
+    private var lastUsageFingerprint: String?
+
+    /// `isRefreshing` 只给空态文案和刷新图标用：面板没开、且已有数据时，「开始刷新」不发布；
+    /// 结束时若它还是 true 则照常发布。
+    func syncRefreshingFlag() {
+        guard isRefreshing != refreshInFlight else { return }
+        if refreshInFlight && !popoverVisible && usage != nil { return }
+        isRefreshing = refreshInFlight
+    }
+
+    private static func fingerprint(_ usage: Usage) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(usage) else { return UUID().uuidString }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func peerKeys(_ peers: [PeerDevice]) -> [String] {
+        peers.map { "\($0.deviceId)|\($0.lastSync.timeIntervalSince1970)" }
+    }
+
+    private func setPeerLoadIssues(_ issues: [PeerLoadIssue]) {
+        if issues.map(\.id) != peerLoadIssues.map(\.id) { peerLoadIssues = issues }
+    }
+
+    /// 值变了才赋值：`@Published` 即使新旧相同也会发一次通知。
+    private func assign<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<Store, T>, _ value: T) {
+        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+    }
     private var dashboardPrewarmStarted = false
     private var quotaDetailPrewarmPending = false
     /// 上一次刷新开跑的时刻。调度按它算间隔，所以「面板打开顺手刷的那次」
@@ -168,19 +206,19 @@ final class Store: ObservableObject {
             guard let self = self else { return }
             self.lastRefreshTimedOut = u == nil && Date().timeIntervalSince(startedAt) >= timeout - 1
             guard let loaded = u else {
-                self.lastRefreshFailed = true
+                self.assign(\.lastRefreshFailed, true)
                 let willRetry = self.usage == nil && self.retryCount < 3
                 if willRetry {
                     self.retryCount += 1
-                    self.lastUpdated = L("加载中…(%@)", self.retryCount)
+                    self.assign(\.lastUpdated, L("加载中…(%@)", self.retryCount))
                     // finishRefresh 不再立刻续跑 pending，首次失败的 3 秒重试必须自己排上。
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.refresh() }
                 } else if self.usage == nil {
-                    self.loadError = L("读取用量失败")
-                    self.lastUpdated = L("加载失败")
+                    self.assign(\.loadError, L("读取用量失败"))
+                    self.assign(\.lastUpdated, L("加载失败"))
                 } else {
-                    self.loadError = nil
-                    self.lastUpdated = L("缓存数据 · 等待刷新")
+                    self.assign(\.loadError, nil)
+                    self.assign(\.lastUpdated, L("缓存数据 · 等待刷新"))
                 }
                 self.applyDisplayMode()
                 if !willRetry { self.prewarmQuotaDetailIfReady() }
@@ -191,13 +229,13 @@ final class Store: ObservableObject {
             let local = loaded.quotasForPresentation()
             self.lastRefreshDuration = Date().timeIntervalSince(startedAt)
             self.lastLocalSuccessAt = Date()
-            self.lastRefreshFailed = false
+            self.assign(\.lastRefreshFailed, false)
             self.retryCount = 0
-            self.loadError = nil
-            self.localUsage = local
+            self.assign(\.loadError, nil)
             (NSApp.delegate as? AppDelegate)?.observeToolTotals(local)
             self.quotaAlerts.observe(local, activeTools: (NSApp.delegate as? AppDelegate)?.quotaAlertActiveTools() ?? [])
             var allDevices = local
+            let newPeers: [PeerDevice]
             if self.syncEnabled {
                 let p: [PeerDevice]
                 if self.syncing && !self.peers.isEmpty {
@@ -207,17 +245,27 @@ final class Store: ObservableObject {
                     // 避免首次刷新只显示本机数据造成"暂无数据→过一会才有"的闪变
                     let report = self.syncManager.loadPeers()
                     p = report.peers
-                    self.peerLoadIssues = report.issues
+                    self.setPeerLoadIssues(report.issues)
                 }
-                self.peers = p
+                newPeers = p
                 if !p.isEmpty { allDevices = SyncManager.merge(local: local, peers: p) }
             } else {
-                self.peers = []
-                self.peerLoadIssues = []
+                newPeers = []
+                self.setPeerLoadIssues([])
             }
-            self.allDevicesUsage = allDevices
+            // 指纹没变（用量内容、同步显示模式都和上次一样）就不重新赋值三份 Usage，界面不会被白白唤醒。
+            let fingerprint = Store.fingerprint(local)
+                + (newPeers.isEmpty ? "" : "|" + Store.fingerprint(allDevices))
+                + "|\(self.syncEnabled && self.showAllDevices)"
+            let usageChanged = fingerprint != self.lastUsageFingerprint || self.usage == nil
+            if usageChanged || Store.peerKeys(newPeers) != Store.peerKeys(self.peers) { self.peers = newPeers }
+            if usageChanged {
+                self.lastUsageFingerprint = fingerprint
+                self.localUsage = local
+                self.allDevicesUsage = allDevices
+                self.applyDisplayMode(updateStatusTitle: false)
+            }
             self.recordQuotaHistory(local, claudeQuotaSource: allDevices)
-            self.applyDisplayMode(updateStatusTitle: false)
             let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
             self.lastUpdated = L("更新 %@", f.string(from: Date()))
             (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
@@ -365,6 +413,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let activityWatcher = ActivityWatcher()
     private var activityExpiryTimer: Timer?
     private var lastActivityRootCheck = Date.distantPast
+    private let dynamicSettingsLock = NSLock()
+    private var dynamicSettingsCache: DynamicMenuBarSettings?
+    private var dynamicSettingsLoadedAt = Date.distantPast
+    private var defaultsObserver: NSObjectProtocol?
+    /// 打开面板量尺寸的缓存：条件都没变就复用上次的结果，见 `measuredPanelSize`。
+    private var measuredSizeCache: (key: String, defaults: NSDictionary, size: CGSize, at: Date)?
     /// 菜单栏项的悬停卡片（代替系统提示）。
     let hoverCard = StatusHoverCardController()
     /// 面板背景动画层跟着皮肤、面板可见、「背景动效」开关走。
@@ -459,10 +513,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 页面切换只改变固定画布内部内容，窗口大小不由 SwiftUI 的内容尺寸驱动。
         host.sizingOptions = []
         store.snapshotHost = host
+        // 面板此刻是收起的：先关闸，数据变化攒着，打开时再一次性补上（见 StoreGate）。
+        store.gate.setOpen(false)
         panelController = PanelController(content: host)
         // 面板背景交给系统动画引擎（SkinLayerView）：换皮肤、面板开 / 关、改「背景动效」开关时同步过去。
         store.$skin.sink { [weak self] skin in self?.updatePanelBackdrop(skin: skin) }.store(in: &backdropSubscriptions)
         store.$popoverVisible.sink { [weak self] visible in self?.updatePanelBackdrop(visible: visible) }.store(in: &backdropSubscriptions)
+        // 同步作废动态显示设置的缓存（queue 为 nil：在发通知的线程上立刻执行）。
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.invalidateDynamicSettings() }
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updatePanelBackdrop() }
@@ -474,7 +534,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelController.onVisibilityChange = { [weak self] visible in
             // 打开面板时顺手核对一下今天的皮肤（睡眠跨天、改了系统日期也能对上）。
             if visible { self?.store.refreshSkin() }
+            // 先开闸再标记可见（补上隐藏期间错过的更新，首帧就是最新数据）；收起时反过来，
+            // 让「已收起」这次变化先传到视图树，再关闸。
+            if visible { self?.store.gate.setOpen(true) }
             self?.store.popoverVisible = visible
+            if !visible { self?.store.gate.setOpen(false) }
         }
         panelLayout.onPageWidthChange = { [weak self] in
             // 等这一轮视图更新结束再动窗口。
@@ -752,7 +816,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 动态显示（用哪个工具，菜单栏就显示哪个）
 
-    private var dynamicSettings: DynamicMenuBarSettings { .load() }
+    /// 动态显示的设置要解析二十来个 UserDefaults 开关，2 秒 tick 和每个事件都在读：缓存起来，
+    /// 任何 UserDefaults 变化（或设置页显式通知）时作废，最长也只信 30 秒。
+    private var dynamicSettings: DynamicMenuBarSettings {
+        dynamicSettingsLock.lock()
+        defer { dynamicSettingsLock.unlock() }
+        if let cached = dynamicSettingsCache, Date().timeIntervalSince(dynamicSettingsLoadedAt) < 30 { return cached }
+        let fresh = DynamicMenuBarSettings.load()
+        dynamicSettingsCache = fresh
+        dynamicSettingsLoadedAt = Date()
+        return fresh
+    }
+
+    private func invalidateDynamicSettings() {
+        dynamicSettingsLock.lock()
+        dynamicSettingsCache = nil
+        dynamicSettingsLock.unlock()
+    }
 
     func setUpToolActivity() {
         activityWatcher.onActivity = { [weak self] event in
@@ -782,6 +862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 设置里改了动态显示的任何一项：重新核对要盯的目录，并立刻刷新菜单栏。
     func dynamicSettingsDidChange() {
+        invalidateDynamicSettings()
         refreshToolActivityWatcher()
         updateStatusTitle()
     }
@@ -1018,12 +1099,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let previous = PanelView.initialMode
         PanelView.initialMode = PanelView.PanelMode(rawValue: panelLayout.page) ?? .cards
         defer { PanelView.initialMode = previous }
+        // 总览页（打开最频繁的一页）：页面、用量内容、皮肤、语言、所有设置开关、面板宽度都没变，
+        // 就直接复用上次量出来的尺寸，不再新建一整棵视图树。其他页的内容是异步加载的，照旧每次重量。
+        let defaults = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
+        let key = [panelLayout.page, "\(store.usageRevision)", store.skin.rawValue,
+                   "\(Theme.panelWidth)", "\(store.peers.count)", "\(store.isRefreshing)",
+                   "\(CodexResetMonitor.shared.snapshot?.fetchedAt.timeIntervalSince1970 ?? 0)"].joined(separator: "|")
+        if panelLayout.page == PanelView.PanelMode.cards.rawValue, let cached = measuredSizeCache,
+           cached.key == key, cached.defaults.isEqual(defaults),
+           Date().timeIntervalSince(cached.at) < 300 {
+            return cached.size
+        }
         let probe = NSHostingController(
             rootView: PanelView(store: store, layout: panelLayout, scrollable: false))
         probe.view.layoutSubtreeIfNeeded()
         let size = probe.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude,
                                                  height: CGFloat.greatestFiniteMagnitude))
-        return size.width > 0 && size.height > 0 ? size : .zero
+        let result = size.width > 0 && size.height > 0 ? size : .zero
+        measuredSizeCache = (key, defaults, result, Date())
+        return result
     }
 }
 

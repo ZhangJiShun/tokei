@@ -244,9 +244,6 @@ PI_AGENT_DIR = os.path.expanduser(os.environ.get("PI_CODING_AGENT_DIR", os.path.
 PI_SESSION_DIR = os.path.expanduser(os.environ.get("PI_CODING_AGENT_SESSION_DIR", os.path.join(PI_AGENT_DIR, "sessions")))
 PRIME_AGENT_DIR = os.path.expanduser(os.environ.get(
     "PRIME_AGENT_CODING_AGENT_DIR", os.path.join(HOME, ".prime", "agent")))
-PRIME_AGENT_SESSION_DIR = os.path.expanduser(os.environ.get(
-    "PRIME_AGENT_SESSION_DIR", os.environ.get(
-        "PRIME_AGENT_CODING_AGENT_SESSION_DIR", os.path.join(PRIME_AGENT_DIR, "sessions"))))
 OMP_SESSION_DIR = os.path.expanduser(os.environ.get(
     "OMP_CODING_AGENT_SESSION_DIR", os.path.join(HOME, ".omp", "agent", "sessions")))
 QWEN_CODE_DIR = os.path.abspath(os.path.expanduser(
@@ -1133,7 +1130,7 @@ def _migrate_legacy_scan_cache():
 # 不会出现「Codex 换了新值、定价记录还是旧的」这种跨键不一致（那会让成本被重复重算）。
 # 不再被引用的旧分片过了宽限期才删：只读入口（数据面板等）可能还拿着上一份清单在读。
 # 旧版单文件 scan_cache.json 仍能读，首次保存时迁过来；哪边更新以修改时间为准。
-_SCAN_CACHE_TRANSIENT_KEYS = frozenset({"_dirty", "_keys"})
+_SCAN_CACHE_TRANSIENT_KEYS = frozenset({"_dirty", "_keys", "_dirty_entries", "_dirty_keys"})
 _SCAN_SHARD_MANIFEST = "manifest.json"
 _SCAN_SHARD_GRACE = 120
 # Claude、Codex 的缓存各有十几 MB，活跃时每轮都有一两个会话在变，整片重写一天要写几十 GB。
@@ -1173,8 +1170,123 @@ def _scan_shard_payloads(key, value):
     return [(_scan_shard_name(key, payload), payload)]
 
 
-def _read_scan_cache_file():
-    """返回 (缓存, 是否需要重写)。清单与旧版单文件都在时取修改时间更新的那个。"""
+# ---- 懒加载与按桶增量写盘 ----
+# 大工具（Claude / Codex / WorkBuddy / Grok）的缓存一份十几 MB，热缓存下很多轮根本用不到（小的一并按同样方式处理）
+# （整工具结果复用命中时扫描器不碰它）。读缓存时分桶的键只记下分片文件名，真正访问时才读；
+# 保存时没加载过的键直接沿用清单里的旧文件名。读写之间的状态记在缓存对象的 _disk 里：
+#   names   键 → 磁盘上当前的分片文件名（字符串或桶文件名列表）
+#   orders  分桶键 → 上次读/写时条目的顺序（只追加才允许只重写变化的桶）
+#   partial_saves  连续多少次「没全量重编」；到上限强制全量，兜住任何漏标。
+# _unknown 记「有人用裸的 cache["_dirty"] = True 标了脏」：不知道改了哪个键，已加载的键全部重编，
+# 与旧行为一致；只有扫描器用 _scan_cache_note 精确报告时才允许跳过没变的键 / 没变的桶。
+_LAZY_SHARD = object()
+_SCAN_PARTIAL_WRITE = True
+_SCAN_PARTIAL_LIMIT = 64
+_SCAN_BUCKET_NAME = re.compile(r"\.b(\d{3})\.[0-9a-f]{16}\.json$")
+
+
+class _ScanCache(dict):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._disk = {"dir": None, "names": {}, "orders": {}, "partial_saves": 0}
+        self._unknown = False
+
+    def _materialize(self, key):
+        if dict.get(self, key) is not _LAZY_SHARD:
+            return True
+        disk = self._disk
+        try:
+            value = _read_shard_value(disk["dir"], disk["names"][key])
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            dict.pop(self, key, None)   # 和旧行为一致：只丢这一个键，下一轮重扫补上
+            disk["names"].pop(key, None)
+            self["_dirty"] = True
+            return False
+        dict.__setitem__(self, key, value)
+        if isinstance(disk["names"].get(key), list) and isinstance(value, dict):
+            disk["orders"][key] = list(value)
+        return True
+
+    def _materialize_all(self):
+        for key in [k for k, v in dict.items(self) if v is _LAZY_SHARD]:
+            self._materialize(key)
+
+    def __getitem__(self, key):
+        if dict.get(self, key) is _LAZY_SHARD:
+            self._materialize(key)
+        return dict.__getitem__(self, key)
+
+    def get(self, key, default=None):
+        if dict.get(self, key) is _LAZY_SHARD:
+            self._materialize(key)
+        return dict.get(self, key, default)
+
+    def setdefault(self, key, default=None):
+        if dict.get(self, key) is _LAZY_SHARD:
+            self._materialize(key)
+        return dict.setdefault(self, key, default)
+
+    def pop(self, key, *default):
+        if dict.get(self, key) is _LAZY_SHARD:
+            self._materialize(key)
+        return dict.pop(self, key, *default)
+
+    def __setitem__(self, key, value):
+        if key == "_dirty" and value:
+            self._unknown = True
+        dict.__setitem__(self, key, value)
+
+    def items(self):
+        self._materialize_all()
+        return dict.items(self)
+
+    def values(self):
+        self._materialize_all()
+        return dict.values(self)
+
+    def copy(self):
+        self._materialize_all()
+        return dict(dict.items(self))
+
+    def __repr__(self):
+        return f"_ScanCache({dict.__repr__(self)})"
+
+
+def _scan_cache_note(cache, key, paths=None):
+    """精确报告：只有 cache[key] 变了；给了 paths 就是其中这几个条目（会话文件路径）。
+    保存时据此只重编这个键 / 这几个桶。cache["_dirty"] 照样置真，其他读它的逻辑不受影响。"""
+    dict.__setitem__(cache, "_dirty", True)
+    if paths is None:
+        dict.setdefault(cache, "_dirty_keys", set()).add(key)
+    else:
+        dict.setdefault(cache, "_dirty_entries", {}).setdefault(key, set()).update(paths)
+
+
+def _scan_cache_fingerprint(cache, key):
+    """cache[key] 在磁盘上的内容指纹（分片文件名带内容哈希）。键已被加载过、或不是从磁盘读的，
+    返回 None：此时内存里的值可能已不是磁盘那份，调用方不得据此复用结果。"""
+    disk = getattr(cache, "_disk", None)
+    if disk is None or dict.get(cache, key) is not _LAZY_SHARD:
+        return None
+    names = disk["names"].get(key)
+    return names if isinstance(names, (str, list)) else None
+
+
+def _read_shard_value(directory, names):
+    if isinstance(names, list):
+        items = []
+        for name in names:
+            with open(os.path.join(directory, name), "r", encoding="utf-8") as f:
+                items.extend(json.load(f)["items"])
+        items.sort(key=lambda item: item[0])
+        return {item_key: item for _, item_key, item in items}
+    with open(os.path.join(directory, names), "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _read_scan_cache_file(lazy=False):
+    """返回 (缓存, 是否需要重写)。清单与旧版单文件都在时取修改时间更新的那个。
+    lazy=True：分桶的大键先不读（见上面的懒加载说明）。"""
     directory = _scan_shard_dir()
     manifest_path = os.path.join(directory, _SCAN_SHARD_MANIFEST)
     try:
@@ -1188,21 +1300,25 @@ def _read_scan_cache_file():
     if manifest_mtime is not None and (legacy_mtime is None or manifest_mtime >= legacy_mtime):
         with open(manifest_path, "r", encoding="utf-8") as f:
             manifest = json.load(f)
-        cache = dict(manifest.get("meta") or {})
+        cache = _ScanCache(manifest.get("meta") or {}) if lazy else dict(manifest.get("meta") or {})
         damaged = False
+        if lazy:
+            cache._disk["dir"] = directory
+            partial = cache.get("_partial_saves")
+            cache._disk["partial_saves"] = partial if isinstance(partial, int) else 0
         for key, names in (manifest.get("shards") or {}).items():
             try:
-                if isinstance(names, list):
-                    items = []
-                    for name in names:
-                        with open(os.path.join(directory, name), "r", encoding="utf-8") as f:
-                            items.extend(json.load(f)["items"])
-                    items.sort(key=lambda item: item[0])
-                    value = {item_key: item for _, item_key, item in items}
-                else:
-                    with open(os.path.join(directory, names), "r", encoding="utf-8") as f:
-                        value = json.load(f)
-                cache[key] = value
+                # 文件还在才懒读（几百次 stat，约 1 毫秒）；缺了就当场按旧逻辑读、读不到就丢这一个键。
+                listed = names if isinstance(names, list) else [names]
+                if (lazy and all(isinstance(n, str) for n in listed)
+                        and all(os.path.exists(os.path.join(directory, n)) for n in listed)):
+                    dict.__setitem__(cache, key, _LAZY_SHARD)
+                    cache._disk["names"][key] = names
+                    continue
+                value = _read_shard_value(directory, names)
+                if lazy:
+                    cache._disk["names"][key] = names
+                dict.__setitem__(cache, key, value)
             except (OSError, ValueError, TypeError, KeyError, IndexError):
                 damaged = True  # 只丢这一个键（哪怕只坏了一个桶），下一轮重扫补上
         return cache, damaged
@@ -1210,7 +1326,54 @@ def _read_scan_cache_file():
         return json.load(f), True
 
 
+def _scan_shard_partial_names(key, value, old_names, order, dirty_paths, write_payload):
+    """只重编变化的桶，返回新的桶文件名列表；条件不满足（有删除、挪动、结构不符）返回 None，
+    调用方退回整键重编。结果与整键重编逐字节相同：未变的桶沿用旧文件名，变了的桶按同样的
+    格式、同样的位置编号重编，条目位置 = 它在字典里的顺序（只追加时旧条目的位置不变）。"""
+    if not (isinstance(value, dict) and isinstance(old_names, list) and isinstance(order, list)):
+        return None
+    current = list(value)
+    if len(value) <= _SCAN_SHARD_BUCKET_MIN_ENTRIES or current[:len(order)] != order:
+        return None
+    by_index = {}
+    for name in old_names:
+        match = _SCAN_BUCKET_NAME.search(name)
+        if not match or int(match.group(1)) in by_index:
+            return None
+        by_index[int(match.group(1))] = name
+    import zlib
+
+    def bucket_of(item_key):
+        return zlib.crc32(str(item_key).encode("utf-8")) % _SCAN_SHARD_BUCKETS
+
+    if any(path not in value for path in dirty_paths):
+        return None
+    touched = {bucket_of(path) for path in dirty_paths} | {bucket_of(k) for k in current[len(order):]}
+    members = {index: [] for index in touched}
+    for position, item_key in enumerate(current):
+        index = bucket_of(item_key)
+        if index in members:
+            members[index].append([position, item_key, value[item_key]])
+    for index, bucket in members.items():
+        if not bucket:
+            return None
+        payload = json.dumps({"items": bucket}, separators=(",", ":")).encode("utf-8")
+        name = _scan_shard_name(f"{key}.b{index:03d}", payload)
+        write_payload(name, payload)
+        by_index[index] = name
+    return [by_index[index] for index in sorted(by_index)]
+
+
+# _write_sharded_scan_cache(cache) 保持单参数（scripts/collector_benchmark.py 等会包装它）；
+# 本次保存的脏信息由 _save_scan_cache 在调用前放进这里，没有就按「全部未知」整份重编。
+_SCAN_WRITE_HINT = {}
+
+
 def _write_sharded_scan_cache(cache):
+    hint = _SCAN_WRITE_HINT
+    unknown = hint.get("unknown", True)
+    dirty_keys = hint.get("keys") or ()
+    dirty_entries = hint.get("entries")
     directory = _scan_shard_dir()
     os.makedirs(directory, mode=0o700, exist_ok=True)
     try:
@@ -1232,23 +1395,61 @@ def _write_sharded_scan_cache(cache):
                 pass
             raise
 
-    shards, meta = {}, {}
-    for key, value in cache.items():
+    def write_named(name, payload):
+        path = os.path.join(directory, name)
+        if not os.path.exists(path):
+            write(path, payload)
+
+    disk = getattr(cache, "_disk", None)
+    dirty_entries = dirty_entries or {}
+    # 只有「读自磁盘、且这轮每个改动都精确报告过」的缓存才允许跳过没变的键 / 桶。
+    reduced_ok = (_SCAN_PARTIAL_WRITE and disk is not None and disk.get("dir") == directory
+                  and not unknown and disk.get("partial_saves", 0) < _SCAN_PARTIAL_LIMIT)
+    reduced = False
+    shards, meta, orders = {}, {}, {}
+    for key, value in list(dict.items(cache)):
         if key in _SCAN_CACHE_TRANSIENT_KEYS:
+            continue
+        if value is _LAZY_SHARD:
+            shards[key] = disk["names"][key]   # 没加载过，不可能变
             continue
         if not isinstance(value, (dict, list)):
             meta[key] = value
             continue
-        names = []
-        for name, payload in _scan_shard_payloads(key, value):
-            path = os.path.join(directory, name)
-            if not os.path.exists(path):
-                write(path, payload)
-            names.append(name)
-        shards[key] = names if len(names) > 1 else names[0]
+        old = disk["names"].get(key) if disk is not None else None
+        if reduced_ok and old is not None and key not in dirty_keys and key not in dirty_entries:
+            shards[key] = old                  # 加载了但没人报告改动
+            reduced = True
+            if key in disk["orders"]:
+                orders[key] = disk["orders"][key]
+            continue
+        names = None
+        if reduced_ok and old is not None and key not in dirty_keys and key in dirty_entries:
+            names = _scan_shard_partial_names(
+                key, value, old, disk["orders"].get(key), dirty_entries[key], write_named)
+            if names is not None:
+                reduced = True
+        if names is None:
+            names = []
+            for name, payload in _scan_shard_payloads(key, value):
+                write_named(name, payload)
+                names.append(name)
+            names = names if len(names) > 1 else names[0]
+        shards[key] = names
+        if isinstance(names, list) and isinstance(value, dict):
+            orders[key] = list(value)
+    if disk is not None:
+        saves = disk.get("partial_saves", 0) + 1 if reduced else 0
+        meta["_partial_saves"] = saves
     write(os.path.join(directory, _SCAN_SHARD_MANIFEST),
           json.dumps({"format": 1, "shards": shards, "meta": meta},
                      separators=(",", ":")).encode("utf-8"))
+    if disk is not None:
+        disk["dir"] = directory
+        disk["names"] = dict(shards)
+        disk["orders"] = orders
+        disk["partial_saves"] = saves
+        dict.__setitem__(cache, "_partial_saves", saves)
 
     keep = {_SCAN_SHARD_MANIFEST}
     for names in shards.values():
@@ -1284,7 +1485,7 @@ def _load_scan_cache():
              "_pricing_effective": _PRICING_EFFECTIVE, "_pricing_aliases": _OV_ALIASES}
     _migrate_legacy_scan_cache()
     try:
-        c, rewrite = _read_scan_cache_file()
+        c, rewrite = _read_scan_cache_file(lazy=True)
         if c.get("_restore_generation") != generation:
             return empty
         version = c.get("v")
@@ -1332,16 +1533,29 @@ def _load_scan_cache():
 def _save_scan_cache(cache):
     prev_keys = cache.get("_keys", set())
     current_keys = {k for k in cache if not k.startswith("_")}
-    dirty = cache.pop("_dirty", False) or current_keys != prev_keys
+    entries = dict.get(cache, "_dirty_entries")
+    keys = dict.get(cache, "_dirty_keys")
+    flagged = bool(cache.pop("_dirty", False))
+    # 裸的 cache["_dirty"] = True 不说明改了哪个键（_ScanCache 记在 _unknown 里）；普通字典一律按未知处理。
+    unknown = flagged and getattr(cache, "_unknown", True)
+    dirty = flagged or bool(entries) or bool(keys) or current_keys != prev_keys
     if not dirty:
         cache["_keys"] = current_keys
         return
+    dict.pop(cache, "_dirty_entries", None)
+    dict.pop(cache, "_dirty_keys", None)
     cache["v"] = _SCAN_CACHE_VERSION
+    _SCAN_WRITE_HINT.clear()
+    _SCAN_WRITE_HINT.update(unknown=unknown, keys=keys or (), entries=entries)
     try:
         _write_sharded_scan_cache(cache)
     except Exception:
-        cache["_dirty"] = True
+        cache["_dirty"] = True   # 经 _ScanCache 记为未知：下次保存已加载的键全部重编
         return
+    finally:
+        _SCAN_WRITE_HINT.clear()
+    if hasattr(cache, "_unknown"):
+        cache._unknown = False
     cache["_keys"] = {k for k in cache if not k.startswith("_")}
 
 
@@ -1352,7 +1566,6 @@ def _save_scan_cache(cache):
 # 独立于 scan cache 的版本机制,永不因解析器/缓存升级而失效。
 _LEDGER_FILE = os.path.join(HOME, ".tokei", "ledger.json")
 _LEDGER_VERSION = 1
-_LEDGER_FIELDS = ("in", "out", "cr", "cw", "reason", "cached", "cost")
 
 
 _LEDGER_CACHE = {"data": None, "dirty": False, "urgent": False}
@@ -1925,6 +2138,9 @@ def _ledger_same(left, right, skip=()):
     return left == right
 
 
+_LEDGER_FAST_EQUAL = True
+
+
 def ledger_reconcile(tool, live_days, source_days=None):
     """对账:live_days={day: day_dict}(现存日志实时聚合,任意字段结构)。
 
@@ -1949,7 +2165,17 @@ def ledger_reconcile(tool, live_days, source_days=None):
         for source, days in source_days.items():
             source_id = hashlib.sha256(str(source).encode()).hexdigest()
             for dk, day in days.items():
-                by_day.setdefault(dk, {})[source_id] = _ledger_values({}, day)
+                # 快路径：原始来源日与账本里存的快照逐项相等时，规整结果就是那份快照
+                # （账本里的快照本身就是规整过的，规整幂等，见 tests/test_ledger_one_side.py），
+                # 省掉历史天每轮重新规整一遍。有集合、None 等规整会改变的内容时 == 不成立，自然走原路径。
+                stored_sources = stored.get(dk)
+                stored_sources = stored_sources.get("_sources") if isinstance(stored_sources, dict) else None
+                snapshot = stored_sources.get(source_id) if (
+                    _LEDGER_FAST_EQUAL and isinstance(stored_sources, dict)) else None
+                if snapshot is not None and day == snapshot:
+                    by_day.setdefault(dk, {})[source_id] = snapshot
+                else:
+                    by_day.setdefault(dk, {})[source_id] = _ledger_values({}, day)
         for dk in stored.keys() | live_days.keys() | by_day.keys():
             kept = stored.get(dk)
             current = by_day.get(dk, {})
@@ -2161,9 +2387,10 @@ def _scan_memo_run(tool, parts, run):
                 return _scan_memo_decode(entry["result"])
     except Exception:
         key = before = None
+    _SCAN_MEMO["unsettled"] = False
     result = run()
     try:
-        if (key is not None and
+        if (key is not None and not _SCAN_MEMO.get("unsettled") and
                 _scan_memo_digest(_load_ledger().get("tools", {}).get(tool)) == before):
             encoded = _scan_memo_encode(result)
             if _scan_memo_decode(json.loads(json.dumps(encoded))) == result:
@@ -2199,7 +2426,7 @@ def _cache_dashboard_days(cache, key, days):
     payload = serializable(days if isinstance(days, dict) else {})
     if cache.get(key) != payload:
         cache[key] = payload
-        cache["_dirty"] = True
+        _scan_cache_note(cache, key)   # 只有这个键变了
 
 
 def _merge_dashboard_days(cache, key, days):
@@ -2894,7 +3121,8 @@ def scan_claude(bounds, cache):
 
 def _scan_claude_uncached(bounds, cache):
     fc = cache.setdefault("claude", {})
-    changed = False
+    changed = False        # 说不清改了哪些条目（重算价格、删条目）：保存时整键重编
+    touched = set()        # 精确知道变了的条目（会话文件路径）：保存时只重编它们所在的桶
     if (cache.get("_pricing_changed")
             and _reprice_claude_events(fc, cache.get("_pricing_changed_models") or [])):
         changed = True
@@ -2937,7 +3165,7 @@ def _scan_claude_uncached(bounds, cache):
             events = [event for _, event in _dedupe_claude_events((f, item) for item in events)]
             fc[f] = {"sig": sig, "events": events, "proj": proj, "perf_v": _CLAUDE_PERF_VERSION,
                      "cut": cut, "end": end}
-            changed = True
+            touched.add(f)
 
     for p in stale:
         fc.pop(p, None)
@@ -2993,10 +3221,12 @@ def _scan_claude_uncached(bounds, cache):
         for key, value in values.items():
             if entry.get(key) != value:
                 entry[key] = value
-                changed = True
+                touched.add(path)
 
     if changed:
         cache["_dirty"] = True
+    elif touched:
+        _scan_cache_note(cache, "claude", touched)
 
     # Assembly: per-day → range buckets
     def classify(d):
@@ -4909,13 +5139,6 @@ def _codex_offset_guard(path, offset, guard_size=4096):
         return None
 
 
-def _iter_codex_token_lines(path, chunk_size=64 * 1024, header_limit=4 * 1024):
-    """Compatibility iterator for callers that only need token_count records."""
-    for kind, value in _iter_codex_usage_records(path, chunk_size, header_limit):
-        if kind == "token":
-            yield value
-
-
 # 每轮扫描最多回填多少个会话的项目路径。
 #
 # cwd 就在会话文件第 0 行，但光是打开一个文件就要约 10ms——几千个历史会话
@@ -5099,8 +5322,10 @@ def _codex_perf_backfill_targets(file_cache, paths, now=None):
     return targets
 
 
-def scan_codex(bounds, cache, local_only=False):
-    ledger_touch("codex")
+def _scan_codex_core(bounds, cache):
+    """Codex 扫描里只由本机文件（会话日志 + 扫描缓存 + 账本）决定的那一段：解析/去重/对账/汇总，
+    到「各文件里最新的额度读数」为止。联网读额度、读 config.toml 的部分留在 scan_codex 里每轮照做。"""
+    reserve_ledger_before = _scan_memo_digest(_load_ledger().get("tools", {}).get("codex_reserve"))
     fc = cache.setdefault("codex", {})
     if _codex_migrate_event_cache(fc):
         cache["_dirty"] = True
@@ -5417,6 +5642,7 @@ def scan_codex(bounds, cache, local_only=False):
             if history_base is not _CODEX_UNKNOWN:
                 fc[f]["history_base"] = history_base
             cache["_dirty"] = True
+            _SCAN_MEMO["unsettled"] = True    # 这一轮解析过文件：结果不进整工具复用
             if _time.monotonic() >= next_checkpoint:
                 _save_scan_cache(cache)
                 next_checkpoint = _time.monotonic() + _CODEX_SCAN_CHECKPOINT_INTERVAL
@@ -5575,6 +5801,77 @@ def scan_codex(bounds, cache, local_only=False):
                 g_ts = entry["g_ts"]
                 g_limits = entry["g_limits"]
 
+    if _SCAN_MEMO["active"] and _codex_perf_backfill_targets(fc, rollout_files):
+        _SCAN_MEMO["unsettled"] = True    # 计时回填按轮次限额，还没补完
+    if _SCAN_MEMO["active"] and _scan_memo_digest(
+            _load_ledger().get("tools", {}).get("codex_reserve")) != reserve_ledger_before:
+        _SCAN_MEMO["unsettled"] = True    # Reserve 的账本段这一轮被改了
+    return {
+        "B": B, "RB": RB,
+        "days": _codex_reduced_days(merged_days),
+        "reserve_days": _codex_reduced_days(merged_reserve_days),
+        "latest_limits": latest_limits, "plan_type": plan_type, "latest_ts": latest_ts,
+        "reserve_limits": reserve_limits, "reserve_ts": reserve_ts,
+        "g_limits": g_limits, "g_ts": g_ts,
+        "cur_total": (fc.get(cur_file) or {}).get("last_total") if cur_file else None,
+    }
+
+
+def _codex_reduced_days(days):
+    """_codex_used_since 只看每天的 in / out / hours。"""
+    return {dk: {k: day[k] for k in ("in", "out", "hours") if k in day}
+            for dk, day in days.items() if isinstance(day, dict)}
+
+
+def _codex_core_scan_tracked(bounds, cache):
+    """跑 _scan_codex_core，并判断这一轮有没有改动过扫描缓存（改动过的结果不进整工具复用）。"""
+    outer_dirty = bool(cache.pop("_dirty", False))
+    outer_unknown = getattr(cache, "_unknown", False)
+    if hasattr(cache, "_unknown"):
+        cache._unknown = False
+    try:
+        return _scan_codex_core(bounds, cache)
+    finally:
+        inner_dirty = bool(cache.pop("_dirty", False))
+        if inner_dirty:
+            _SCAN_MEMO["unsettled"] = True
+        if outer_dirty or inner_dirty:
+            dict.__setitem__(cache, "_dirty", True)
+        if hasattr(cache, "_unknown"):
+            cache._unknown = outer_unknown or (inner_dirty and cache._unknown)
+
+
+def _codex_memo_parts(bounds, cache):
+    """Codex 文件派生结果依赖的全部输入；任何一项拿不准就返回 None（不复用）。"""
+    fingerprint = _scan_cache_fingerprint(cache, "codex")
+    if fingerprint is None or cache.get("_pricing_changed"):
+        return None
+    roots = _existing_dirs(
+        _path_candidates("TOKEI_CODEX_DIR", CODEX_DIR) +
+        _path_candidates("TOKEI_CODEX_ARCHIVED_DIR", CODEX_ARCHIVED_DIR))
+    paths = []
+    for root in roots:
+        # 比 _codex_rollout_files 的两个模式只宽不窄：多出来的文件只会让复用更保守。
+        paths += glob.glob(os.path.join(root, "**", "rollout-*.jsonl*"), recursive=True)
+    return {"roots": roots, "codex_dir": CODEX_DIR, "files": _scan_memo_files_digest(paths),
+            "bounds": _memo_bounds(bounds), "cache": fingerprint,
+            "versions": [_CODEX_PARSER_VERSION, _CODEX_ACCOUNTING_VERSION, _CODEX_PERF_VERSION],
+            "reserve_ledger": _scan_memo_digest(_load_ledger().get("tools", {}).get("codex_reserve")),
+            "gc_due": _cache_gc_due("codex_events")}
+
+
+def scan_codex(bounds, cache, local_only=False):
+    ledger_touch("codex")
+    parts = _codex_memo_parts(bounds, cache) if _SCAN_MEMO["active"] else None
+    if parts is None:
+        core = _codex_core_scan_tracked(bounds, cache)
+    else:
+        core = _scan_memo_run("codex", parts, lambda: _codex_core_scan_tracked(bounds, cache))
+    B, RB = core["B"], core["RB"]
+    merged_days, merged_reserve_days = core["days"], core["reserve_days"]
+    latest_limits, plan_type, latest_ts = core["latest_limits"], core["plan_type"], core["latest_ts"]
+    reserve_limits, reserve_ts = core["reserve_limits"], core["reserve_ts"]
+    g_limits, g_ts = core["g_limits"], core["g_ts"]
     selected_limits_ts = latest_ts
     if (latest_limits is None and g_limits is not None
             and not _codex_is_reserve_limits(g_limits)):
@@ -5613,11 +5910,7 @@ def scan_codex(bounds, cache, local_only=False):
         reserve_limits = None
         plan_type = None
 
-    cur_total = None
-    if cur_file:
-        entry = fc.get(cur_file)
-        if entry:
-            cur_total = entry.get("last_total")
+    cur_total = core["cur_total"]
 
     reserve_quota = None
     if reserve_limits:
@@ -5648,6 +5941,8 @@ def scan_codex(bounds, cache, local_only=False):
         "limits_consumed": limits_consumed,
         "quota_identity": quota_identity if latest_limits is not None else None,
     }
+
+
 
 
 def _codex_used_since(days, since_epoch):
@@ -8481,10 +8776,6 @@ def fetch_cursor_quota(session=None, force=False):
         raise
 
 
-def scan_cursor_quota():
-    return fetch_cursor_quota() if _provider_quota_enabled("cursor") else {}
-
-
 def _grok_bot_usage_only_fallback():
     cached = _latest_cached_provider_quota(
         "grok_bot", max_age=None, stale=True)
@@ -8590,10 +8881,6 @@ def fetch_grok_bot_quota(session=None):
         return quota
     return _cached_provider_quota(
         "grok_bot", marker, _PROVIDER_QUOTA_FALLBACK_TTL, stale=True) or native_fallback
-
-
-def scan_grok_bot_quota():
-    return fetch_grok_bot_quota() if _provider_quota_enabled("grok_bot") else {}
 
 
 # ----- Zed -----
@@ -13291,6 +13578,77 @@ def _doubao_db_plan(root):
     if not re.fullmatch(r"MANIFEST-\d+", current):
         raise _DoubaoDataError("invalid cache manifest name")
     manifest = _doubao_child(root, current)
+    active, log_number, previous_log = _doubao_manifest_state(root, current, manifest)
+    if log_number is None or len(active) > 512:
+        raise _DoubaoDataError("incomplete cache manifest")
+    files = []
+    for number in sorted(active):
+        name = f"{number:06d}.ldb"
+        if not os.path.isfile(_doubao_child(root, name)):
+            name = f"{number:06d}.sst"
+        files.append(_doubao_child(root, name))
+    # A live rotation may create the next WAL before publishing its manifest edit.
+    for name in sorted(os.listdir(root)):
+        if re.fullmatch(r"\d+\.log", name) and (int(name[:-4]) >= log_number or int(name[:-4]) == previous_log):
+            files.append(_doubao_child(root, name))
+    total, signature = 0, []
+    for path in [manifest, *files]:
+        st = os.stat(path)
+        total += st.st_size
+        signature.append([os.path.basename(path), st.st_mtime_ns, st.st_size])
+    if len(files) > 1024 or total > 128 * 1024 * 1024:
+        raise _DoubaoDataError("cache exceeds total read budget")
+    return files, signature
+
+
+# MANIFEST 只追加、解析要几十毫秒：按（CURRENT 内容、manifest 的 inode/大小/修改时间）缓存解析结果。
+# 只缓存较大的 manifest（小的解析本来就快，也避免测试临时目录污染缓存目录）。
+_DOUBAO_MANIFEST_MIN_CACHE = 32 * 1024
+_DOUBAO_MANIFEST_MEMO = {"loaded": None, "dirty": False}
+
+
+def _doubao_manifest_memo_file():
+    return os.path.join(os.path.dirname(_SCAN_CACHE_FILE), "doubao_manifest_plan.json")
+
+
+def _doubao_manifest_state(root, current, manifest):
+    st = os.stat(manifest)
+    memo_key = None
+    if st.st_size >= _DOUBAO_MANIFEST_MIN_CACHE:
+        memo_key = [current, st.st_ino, st.st_mtime_ns, st.st_size]
+        if _DOUBAO_MANIFEST_MEMO["loaded"] is None:
+            loaded = {}
+            try:
+                with open(_doubao_manifest_memo_file(), "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    loaded = raw
+            except (OSError, ValueError):
+                loaded = {}
+            _DOUBAO_MANIFEST_MEMO["loaded"] = loaded
+        hit = _DOUBAO_MANIFEST_MEMO["loaded"].get(root)
+        try:
+            if isinstance(hit, dict) and hit.get("key") == memo_key and isinstance(hit.get("active"), list):
+                return set(int(n) for n in hit["active"]), hit.get("log"), int(hit.get("prev") or 0)
+        except (TypeError, ValueError):
+            pass
+    active, log_number, previous_log = _doubao_parse_manifest(manifest)
+    if memo_key is not None and log_number is not None:
+        try:
+            # 解析期间文件若被追加，签名会变：此时不存，下一轮按新签名重解析。
+            after = os.stat(manifest)
+            if (after.st_ino, after.st_mtime_ns, after.st_size) == tuple(memo_key[1:]):
+                entries = dict(_DOUBAO_MANIFEST_MEMO["loaded"])
+                entries[root] = {"key": memo_key, "active": sorted(active),
+                                 "log": log_number, "prev": previous_log}
+                _DOUBAO_MANIFEST_MEMO["loaded"] = entries
+                _atomic_write_json(_doubao_manifest_memo_file(), entries)
+        except Exception:
+            pass
+    return active, log_number, previous_log
+
+
+def _doubao_parse_manifest(manifest):
     active, log_number, previous_log = set(), None, 0
     for edit in _doubao_log_records(_doubao_read_file(manifest, 8 * 1024 * 1024)):
         reader = _DoubaoBytes(edit)
@@ -13317,26 +13675,7 @@ def _doubao_db_plan(root):
                 previous_log = reader.varint()
             else:
                 raise _DoubaoDataError("unsupported manifest edit")
-    if log_number is None or len(active) > 512:
-        raise _DoubaoDataError("incomplete cache manifest")
-    files = []
-    for number in sorted(active):
-        name = f"{number:06d}.ldb"
-        if not os.path.isfile(_doubao_child(root, name)):
-            name = f"{number:06d}.sst"
-        files.append(_doubao_child(root, name))
-    # A live rotation may create the next WAL before publishing its manifest edit.
-    for name in sorted(os.listdir(root)):
-        if re.fullmatch(r"\d+\.log", name) and (int(name[:-4]) >= log_number or int(name[:-4]) == previous_log):
-            files.append(_doubao_child(root, name))
-    total, signature = 0, []
-    for path in [manifest, *files]:
-        st = os.stat(path)
-        total += st.st_size
-        signature.append([os.path.basename(path), st.st_mtime_ns, st.st_size])
-    if len(files) > 1024 or total > 128 * 1024 * 1024:
-        raise _DoubaoDataError("cache exceeds total read budget")
-    return files, signature
+    return active, log_number, previous_log
 
 
 def _doubao_key_prefix(key):
@@ -17152,10 +17491,6 @@ def scan_copilot(bounds, cache):
     return {"ranges": B}
 
 
-# token total alias for consistency
-_copilot_token_total = token_total
-
-
 def _copilot_public_range(bucket):
     # Publish the existing normalized schema with explicit partial coverage.
     return {"coverage": "output_only", "in": 0, "cr": 0, "cw": 0,
@@ -17163,14 +17498,6 @@ def _copilot_public_range(bucket):
             "out": bucket["out"], "reason": bucket["reason"],
             "credits": bucket.get("credits", 0), "sessions": len(bucket["sessions"]),
             "models": _format_token_models(bucket["models"], include_prices=False)}
-
-# aliases
-scan_copilot_cli = scan_copilot
-scan_github_copilot = scan_copilot
-scan_copilot_code = scan_copilot
-scan_copilot_usage = scan_copilot
-scan_github_copilot_cli = scan_copilot
-scan_copilotcli = scan_copilot
 
 
 def fmt_reset(epoch):
@@ -17199,14 +17526,21 @@ def _claude_cache_records():
         # realpath 会对路径每一级都 lstat 一遍。这一万个文件共享同一个目录前缀,
         # 逐个 realpath 等于把同样的目录解析重复一万次,所以前缀只解析一次。
         real_dir = os.path.realpath(cache_dir)
-        for path in glob.glob(os.path.join(cache_dir, "*_0")):
+        try:
+            scan = os.scandir(cache_dir)
+        except OSError:
+            continue
+        with scan:
+            # 与 glob("*_0") 一致：不含以点开头的隐藏文件。
+            entries = [e for e in scan if e.name.endswith("_0") and not e.name.startswith(".")]
+        for entry in entries:
             try:
-                if os.path.islink(path):
-                    real = os.path.realpath(path)
+                if entry.is_symlink():
+                    real = os.path.realpath(entry.path)
                     st = os.stat(real)
                 else:
-                    real = os.path.join(real_dir, os.path.basename(path))
-                    st = os.stat(path)
+                    real = os.path.join(real_dir, entry.name)
+                    st = entry.stat()
                 records[real] = {
                     "path": real,
                     "mtime_ns": st.st_mtime_ns,
@@ -17215,10 +17549,6 @@ def _claude_cache_records():
             except OSError:
                 continue
     return sorted(records.values(), key=lambda r: (r["mtime_ns"], r["path"]), reverse=True)
-
-
-def _claude_cache_files():
-    return [record["path"] for record in _claude_cache_records()]
 
 
 def _iso_to_epoch(s):
@@ -17886,12 +18216,6 @@ def _compute_locked(local_only=False):
             "ranges": cmdcranges,
         },
         "copilot": {
-            "ranges": copilotranges,
-        },
-        "copilot_cli": {
-            "ranges": copilotranges,
-        },
-        "github_copilot": {
             "ranges": copilotranges,
         },
     }
@@ -20944,11 +21268,6 @@ def _recent_quota_detail_payload():
     except (OSError, ValueError):
         pass
     return None
-
-
-def _quota_detail_payload():
-    """Reuse the app's recent local snapshot; standalone/cold calls still collect."""
-    return _recent_quota_detail_payload() or compute()
 
 
 def _quota_detail_inputs():

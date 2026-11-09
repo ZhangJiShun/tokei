@@ -54,7 +54,6 @@ struct LedgerBackupService {
     var installFile: (Data, URL) throws -> Void = LedgerBackupService.write
     private var directory: URL { home.appendingPathComponent(".tokei") }
     private var pending: URL { directory.appendingPathComponent("restore-pending.json") }
-    var hasPendingRestore: Bool { FileManager.default.fileExists(atPath: pending.path) }
     private let names = ["ledger.json", "quota_history.json"]
     static let maximumBytes = 64 * 1024 * 1024
 

@@ -379,7 +379,6 @@ extension SceneBuilder {
     }
 
     /// 关键帧路线：pts 是 (时刻 0…1, x, y)，每段缓入缓出。
-    func waypointV(_ v: Double, _ pts: [(Double, Double, Double)]) -> NSValue { waypoint(v, pts) }
 
     // MARK: - 周四 · 林荫深色：夜里的花草 + 萤火虫（不要树干）
 

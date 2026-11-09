@@ -137,8 +137,16 @@ final class AccountSync: ObservableObject {
 
 /// 「账号」页：各工具的账号额度聚合；Claude 卡底部带会话同步。
 struct AccountsPageView: View {
-    @ObservedObject var store: Store
-    var onOpenSettings: () -> Void = {}
+    let store: Store
+    /// 观察面板闸门而不是 Store：面板收起时不随后台刷新重算（见 StoreGate）。
+    @ObservedObject private var gate: StoreGate
+    var onOpenSettings: () -> Void
+
+    init(store: Store, onOpenSettings: @escaping () -> Void = {}) {
+        self.store = store
+        self._gate = ObservedObject(wrappedValue: store.gate)
+        self.onOpenSettings = onOpenSettings
+    }
     @StateObject private var sync = AccountSync()
     @AppStorage("grokLiveQuotaEnabled") private var grokLiveQuotaEnabled = false
     @AppStorage("grokBotQuotaEnabled") private var grokBotQuotaEnabled = false

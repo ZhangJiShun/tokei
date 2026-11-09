@@ -69,7 +69,8 @@ class RefreshSchedulingTests(unittest.TestCase):
     def test_ui_can_tell_a_refresh_is_in_flight(self):
         """空态卡片要靠它区分「真没用量」和「还没刷出来」。"""
         self.assertIn("@Published var isRefreshing", self.main)
-        self.assertIn("didSet { isRefreshing = refreshInFlight }", self.main)
+        self.assertIn("didSet { syncRefreshingFlag() }", self.main)
+        self.assertIn("isRefreshing = refreshInFlight", self.main)
 
     def test_refresh_pauses_while_user_is_away(self):
         """锁屏、屏幕睡眠、系统睡眠时不该每隔几十秒拉起一次 Python。"""

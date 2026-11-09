@@ -374,12 +374,6 @@ struct WrappedView: View {
         default: return L("这些 token ≈ 码了 %@ 字 ✍️", Fmt.human(Int(Double(d.total_tokens) * 0.6)))
         }
     }
-
-    func intStr(_ v: Double) -> String {
-        let f = NumberFormatter(); f.numberStyle = .decimal; f.maximumFractionDigits = 0
-        return f.string(from: NSNumber(value: Int(v))) ?? "\(Int(v))"
-    }
-    func shortDate(_ s: String) -> String { s.count >= 10 ? String(s.suffix(5)) : s }
 }
 
 // 成就徽章:新解锁时金光扫过 + 轻弹入。

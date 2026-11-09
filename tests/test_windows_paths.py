@@ -81,7 +81,7 @@ class WindowsPathDiscoveryTests(unittest.TestCase):
                 self.assertEqual(USAGE._opencode_json_dirs(), [str(opencode_messages.resolve())])
                 self.assertEqual(USAGE._qoder_db_path(), str(qoder_db))
                 self.assertEqual(USAGE._qoder_ide_db_path(), str(qoder_ide_db))
-                self.assertEqual(USAGE._claude_cache_files(), [str(cache_file.resolve())])
+                self.assertEqual([r["path"] for r in USAGE._claude_cache_records()], [str(cache_file.resolve())])
                 with mock.patch.object(USAGE.os, "name", "nt"):
                     self.assertEqual(USAGE._mimocode_data_dirs()[0], str(local / "mimocode"))
 

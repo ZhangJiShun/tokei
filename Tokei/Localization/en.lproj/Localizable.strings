@@ -43,14 +43,10 @@
 "%@请求" = "%@ requests";
 "%@：%@失败，%@" = "%@: %@ failed, %@";
 "（本机）" = "(This Mac)";
-"1 小时" = "1 hour";
-"15 分钟" = "15 min";
 "1周" = "1 week";
 "1年" = "1 year";
 "1月" = "1 month";
-"2 小时" = "2 hours";
 "24h 每个时段都有活跃" = "Active in every hour of the day";
-"30 分钟" = "30 min";
 "5 小时" = "5 hours";
 "5h 剩余" = "5h left";
 "5h 额度" = "5h quota";
@@ -145,7 +141,6 @@
 "共享包到期" = "Shared pack expiry";
 "共享包独立展示，不计入上方个人积分" = "Shared packs shown separately, not counted in personal credits above";
 "关闭设置" = "Close Settings";
-"关闭防休眠" = "Turn caffeine off";
 "其中推理" = "of which Reasoning";
 "其中缓存写" = "of which Cache Write";
 "其中缓存读" = "of which Cache Read";
@@ -265,7 +260,6 @@
 "巅峰日" = "Top day";
 "工具" = "Tools";
 "工具调用" = "Tool calls";
-"左键开关 · 右键配置时长/模式" = "Left-click toggles · right-click configures duration/mode";
 "已保存" = "Saved";
 "已保存，留空不修改" = "Saved; leave blank to keep unchanged";
 "已同步 %@" = "Synced %@";
@@ -360,7 +354,6 @@
 "未知" = "Unknown";
 "未设置" = "Not set";
 "未读取到额度。请确认千问办公已登录并保持运行。" = "No quota read. Make sure QwenWork is signed in and running.";
-"本会话 %@" = "This session: %@";
 "本周" = "This Week";
 "本周期额度" = "This period's quota";
 "本命模型" = "Top model";

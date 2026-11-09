@@ -40,7 +40,7 @@ class QuotaDetailCacheTests(unittest.TestCase):
                     stamp = time.time() + offset
                     os.utime(path, (stamp, stamp))
                 with mock.patch.object(USAGE, 'HOME', home), mock.patch.object(USAGE, 'compute', return_value={'fresh': True}) as collect:
-                    self.assertEqual(USAGE._quota_detail_payload(), {'fresh': True})
+                    self.assertEqual((USAGE._recent_quota_detail_payload() or USAGE.compute()), {'fresh': True})
                     collect.assert_called_once_with()
 
     def test_snapshot_age_tolerates_only_small_file_clock_skew(self):
