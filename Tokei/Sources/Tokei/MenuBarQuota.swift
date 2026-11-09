@@ -203,7 +203,7 @@ enum MenuBarMetricKind: Equatable {
     var nsColor: NSColor {
         switch self {
         case .quota(let source): return source.nsColor
-        case .total: return .secondaryLabelColor
+        case .total: return .labelColor
         }
     }
 

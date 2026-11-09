@@ -35,7 +35,7 @@ enum MenuBarIdle {
                 let text = ring.remaining == nil ? ring.value : ring.value + "%"
                 // 过期读数、已重置（没有读数）的数字变淡；空闲时数字比在用时淡一档。
                 title.append(NSAttributedString(string: text, attributes: [.font: valueFont]
-                    .merging(MenuBarInk.attributes(alpha: ring.remaining == nil || ring.stale ? 0.4 : 0.6),
+                    .merging(MenuBarInk.attributes(alpha: ring.remaining == nil || ring.stale ? 0.55 : 0.6),
                              uniquingKeysWith: { $1 })))
                 let bar = MenuBarPresentation.Bar(fraction: ring.remaining.map { $0 / 100 }, alpha: ring.stale ? 0.35 : 0.75)
                 return .init(image: image, title: title, bar: bar)

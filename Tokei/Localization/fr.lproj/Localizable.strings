@@ -251,6 +251,8 @@
 "按模型 (%@)" = "Par modèle (%@)";
 "按模型 · %@" = "Par modèle · %@";
 "按用量排序" = "Trié par utilisation";
+"搜索 ×%@" = "Recherche ×%@";
+"网页读取 ×%@" = "Lecture web ×%@";
 "按量预算" = "Budget à l'usage";
 "授权 Grok Bot" = "Autoriser Grok Bot";
 "授权 Zed" = "Autoriser Zed";

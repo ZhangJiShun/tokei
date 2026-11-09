@@ -424,7 +424,7 @@ enum MenuBarDynamic {
                           muted: Bool = false, bare: Bool = false) -> NSImage {
         let side: CGFloat = 16
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            ToolIcons.drawMark(tool, in: rect, alpha: stale ? 0.45 : (muted ? 0.75 : 1))
+            ToolIcons.drawMark(tool, in: rect, alpha: stale ? 0.62 : (muted ? 0.75 : 1))
             // 同时还有别的工具在用：右上角一个小点（细节在悬停面板里）。
             if extraTools > 0 { badge(at: NSPoint(x: side - 2.2, y: side - 2.2), color: MenuBarInk.color) }
             // 保持唤醒开着：右下角一个小绿点。
