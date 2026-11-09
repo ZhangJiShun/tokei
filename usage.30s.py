@@ -41,6 +41,7 @@
 import calendar
 import os
 import sys
+import functools
 import glob
 import hashlib
 import json
@@ -700,6 +701,18 @@ def _normalize(model: str):
     return _catalog_id_for_bare_name(m) or m
 
 
+@functools.lru_cache(maxsize=2048)
+def _normalize_slashed_cached(model: str):
+    return _normalize(model)
+
+
+def _normalize_slashed(model: str):
+    """_normalize 的带缓存版，给「逐条遍历价目表的 canonical_slug」用。
+    名字里带 "/" 的不会走价目表查找（结果只取决于字符串本身），可以放心缓存；
+    不带 "/" 的会查目录索引，每次现算。"""
+    return _normalize_slashed_cached(model) if "/" in model else _normalize(model)
+
+
 def _override_alias(model: str):
     value = (model or "").strip()
     return _OV_ALIASES.get(value) or _OV_ALIASES.get(value.lower())
@@ -763,7 +776,7 @@ def _model_identity_id(model: str):
         if not isinstance(entry, dict):
             continue
         slug = entry.get("canonical_slug")
-        if isinstance(slug, str) and _normalize(slug) == norm:
+        if isinstance(slug, str) and _normalize_slashed(slug) == norm:
             return model_id
     return s
 
@@ -1748,8 +1761,38 @@ def _ledger_perf_values(left, right, subtract=False):
     return result
 
 
+def _ledger_one_side(value):
+    """_ledger_values(value, {}) / _ledger_values({}, value)（不减）的直接写法：只有一边有值时
+    按键逐个规整，不必对另一边的空字典逐键 get。账本对账每轮要把全部历史来源规整一遍，这是最热的一段。
+    分支顺序与 _ledger_values 完全一致（见 tests/test_ledger_one_side.py 的逐键对照）。"""
+    result = {}
+    for key, a in value.items():
+        if key == "_sources":
+            continue
+        if key == "perf":
+            result[key] = _ledger_perf_values(a, None)
+        elif isinstance(a, dict):
+            result[key] = _ledger_one_side(a)
+        elif key.startswith("_"):
+            result[key] = max(a or 0, 0)
+        elif isinstance(a, (int, float)):
+            result[key] = (a or 0) + 0
+        elif key == "hours":
+            result[key] = [x + 0 for x in (a or [0] * 24)[:24]]
+        elif isinstance(a, (list, set)):
+            result[key] = sorted(set(a))
+        elif a is not None:
+            result[key] = a
+    return result
+
+
 def _ledger_values(left, right, subtract=False):
     """Combine JSON day counters, including model/hour details; never sum metadata."""
+    if not subtract:
+        if not right:
+            return _ledger_one_side(left)
+        if not left:
+            return _ledger_one_side(right)
     result = {}
     for key in left.keys() | right.keys():
         if key == "_sources":
@@ -2008,6 +2051,139 @@ def _with_scan_cache_lock(fn):
         finally:
             os.close(lock_fd)
     return locked
+
+
+# ---------- 整工具结果复用（scan memo） ----------
+# 热缓存下，Claude / WorkBuddy 这类「按文件签名增量解析」的扫描，文件没变时仍要每轮重做
+# 去重、逐日聚合、账本对账（占一次刷新的三成以上 CPU）。这里把扫描的最终结果连同「它是由什么算出来的」
+# 一起落盘，下一轮输入完全相同就直接取用，宁可漏复用也不返回旧值：
+#   键 = 采集器脚本本身(大小+修改时间) + 价格签名 + 时区 + 今天的日期 + 账本恢复代 + 本工具的全部输入文件
+#        (路径+修改时间纳秒+大小) + 区间边界日期；
+#   并要求「本工具在账本里的那一段」与当时算出结果时读到的完全相同。
+# 只有对账没有改动账本（改动前后摘要一致）的那一轮才会存结果，否则账本里待落盘的更新会被跳过，
+# 日志之后被清理时就丢了。只在 compute() 里启用；TOKEI_NO_SCAN_MEMO=1 可整体关闭。
+_SCAN_MEMO_VERSION = 1
+_SCAN_MEMO = {"active": False, "entries": None, "pending": {}}
+
+
+def _scan_memo_file():
+    return os.path.join(os.path.dirname(_SCAN_CACHE_FILE), "scan_memo.json")
+
+
+def _scan_memo_json_default(value):
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    raise TypeError(f"not JSON serializable: {type(value).__name__}")
+
+
+def _scan_memo_digest(value):
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                     default=_scan_memo_json_default)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def _scan_memo_encode(value):
+    if isinstance(value, dict):
+        return {str(k): _scan_memo_encode(v) for k, v in value.items()}
+    if isinstance(value, (set, frozenset)):
+        return {"__set__": sorted(_scan_memo_encode(v) for v in value)}
+    if isinstance(value, list):
+        return [_scan_memo_encode(v) for v in value]
+    return value
+
+
+def _scan_memo_decode(value):
+    if isinstance(value, dict):
+        if len(value) == 1 and "__set__" in value:
+            return set(value["__set__"])
+        return {k: _scan_memo_decode(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scan_memo_decode(v) for v in value]
+    return value
+
+
+def _scan_memo_context():
+    """所有扫描结果共同依赖的外部状态。"""
+    try:
+        script = os.stat(os.path.abspath(__file__))
+        identity = [os.path.abspath(__file__), script.st_mtime_ns, script.st_size]
+    except (OSError, NameError):
+        return None
+    return {"v": _SCAN_MEMO_VERSION, "script": identity,
+            "pricing": _PRICING_FINGERPRINT,
+            "tz": [os.environ.get("TZ"), list(_time.tzname), _time.timezone, _time.altzone],
+            "today": date.today().isoformat(),
+            "restore": _load_ledger().get("_restore_generation")}
+
+
+def _scan_memo_entries():
+    entries = _SCAN_MEMO["entries"]
+    if entries is None:
+        entries = {}
+        try:
+            with open(_scan_memo_file(), "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict) and loaded.get("v") == _SCAN_MEMO_VERSION \
+                    and isinstance(loaded.get("tools"), dict):
+                entries = loaded["tools"]
+        except (OSError, ValueError):
+            entries = {}
+        _SCAN_MEMO["entries"] = entries
+    return entries
+
+
+def _scan_memo_files_digest(paths):
+    """一组输入文件的签名摘要；某个读不到就当不存在（和扫描本身一样跳过）。"""
+    sigs = []
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        sigs.append((path, st.st_mtime_ns, st.st_size))
+    sigs.sort()
+    return _scan_memo_digest(sigs)
+
+
+def _scan_memo_run(tool, parts, run):
+    """parts：除通用状态外，本工具结果还依赖的东西（要能 json 序列化）。run：真正的扫描。"""
+    if not _SCAN_MEMO["active"] or os.environ.get("TOKEI_NO_SCAN_MEMO") == "1":
+        return run()
+    key = before = None
+    try:
+        context = _scan_memo_context()
+        if context is not None:
+            key = _scan_memo_digest([context, parts])
+            before = _scan_memo_digest(_load_ledger().get("tools", {}).get(tool))
+            entry = _scan_memo_entries().get(tool)
+            if (isinstance(entry, dict) and entry.get("key") == key
+                    and entry.get("ledger") == before and "result" in entry):
+                return _scan_memo_decode(entry["result"])
+    except Exception:
+        key = before = None
+    result = run()
+    try:
+        if (key is not None and
+                _scan_memo_digest(_load_ledger().get("tools", {}).get(tool)) == before):
+            encoded = _scan_memo_encode(result)
+            if _scan_memo_decode(json.loads(json.dumps(encoded))) == result:
+                _SCAN_MEMO["pending"][tool] = {"key": key, "ledger": before, "result": encoded}
+    except Exception:
+        pass
+    return result
+
+
+def _scan_memo_flush():
+    pending, _SCAN_MEMO["pending"] = _SCAN_MEMO["pending"], {}
+    if not pending:
+        return
+    try:
+        entries = dict(_scan_memo_entries())
+        entries.update(pending)
+        _atomic_write_json(_scan_memo_file(), {"v": _SCAN_MEMO_VERSION, "tools": entries})
+        _SCAN_MEMO["entries"] = entries
+    except Exception:
+        pass
 
 
 def _cache_dashboard_days(cache, key, days):
@@ -2701,7 +2877,22 @@ def _claude_attach_perf(events, when, via=None):
         event.pop("think_ms", None)
 
 
+def _memo_bounds(bounds):
+    return [bounds[key].date().isoformat() for key in
+            ("today", "yesterday", "week", "last_week", "last_week_end", "month", "year")]
+
+
 def scan_claude(bounds, cache):
+    if not _SCAN_MEMO["active"] or cache.get("_pricing_changed"):
+        return _scan_claude_uncached(bounds, cache)   # 还要原地重算缓存事件的价格，不走复用
+    parts = {"files": _scan_memo_files_digest(
+                 glob.glob(os.path.join(CLAUDE_DIR, "**", "*.jsonl"), recursive=True)),
+             "dir": CLAUDE_DIR, "isdir": os.path.isdir(CLAUDE_DIR),
+             "bounds": _memo_bounds(bounds), "perf_v": _CLAUDE_PERF_VERSION}
+    return _scan_memo_run("claude", parts, lambda: _scan_claude_uncached(bounds, cache))
+
+
+def _scan_claude_uncached(bounds, cache):
     fc = cache.setdefault("claude", {})
     changed = False
     if (cache.get("_pricing_changed")
@@ -6275,7 +6466,8 @@ def _grok_usage_days(records, sessions, latest_model):
 # 本地: ~/.grok/logs/unified.jsonl 中 `billing: fetched credits config`
 # 可选: GET https://cli-chat-proxy.grok.com/v1/billing?format=credits
 # 开关: ~/.tokei/config.json 的 grok_live_quota_enabled, 或 TOKEI_GROK_LIVE_QUOTA=1
-_GROK_QUOTA_TTL = 30
+# 实时额度联网缓存 5 分钟：30 秒时几乎每轮刷新都要联网一次（App 每 10 秒～2 分钟调用一次）。
+_GROK_QUOTA_TTL = 300
 _GROK_QUOTA_FALLBACK_TTL = 300
 _GROK_QUOTA_LOG_SCAN_BYTES = 2 * 1024 * 1024
 _GROK_BILLING_MAX_RESPONSE_BYTES = 1024 * 1024
@@ -12518,6 +12710,25 @@ def _workbuddy_log_timing(cache, tool_key, root):
 
 
 def _scan_workbuddy_root(bounds, cache, root, tool_key):
+    if not _SCAN_MEMO["active"] or cache.get("_pricing_changed"):
+        return _scan_workbuddy_root_uncached(bounds, cache, root, tool_key)
+    if (tool_key in _UNPRICED_COST_TOOLS
+            and _load_ledger().get(f"{tool_key}_unpriced_schema") != _UNPRICED_COST_SCHEMA):
+        return _scan_workbuddy_root_uncached(bounds, cache, root, tool_key)   # 账本迁移还没做完
+    log_root = os.path.join(os.path.dirname(root), "logs")
+    parts = {"root": root, "tool": tool_key, "parser": _WORKBUDDY_PARSER_VERSION,
+             "files": _scan_memo_files_digest(
+                 glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True)
+                 if os.path.isdir(root) else []),
+             "logs": _scan_memo_files_digest(
+                 glob.glob(os.path.join(log_root, "**", "*.log"), recursive=True)
+                 if os.path.isdir(log_root) else []),
+             "bounds": _memo_bounds(bounds)}
+    return _scan_memo_run(tool_key, parts,
+                          lambda: _scan_workbuddy_root_uncached(bounds, cache, root, tool_key))
+
+
+def _scan_workbuddy_root_uncached(bounds, cache, root, tool_key):
     if tool_key in _UNPRICED_COST_TOOLS:
         _prepare_unpriced_cost_ledger(tool_key)
     ledger_touch(tool_key)
@@ -17274,8 +17485,19 @@ def scan_claude_plan():
     return quota
 
 
-@_with_scan_cache_lock
 def compute(local_only=False):
+    _SCAN_MEMO["active"] = True
+    _SCAN_MEMO["entries"] = None
+    _SCAN_MEMO["pending"] = {}
+    try:
+        return _compute_locked(local_only)
+    finally:
+        _SCAN_MEMO["active"] = False
+        _SCAN_MEMO["pending"] = {}
+
+
+@_with_scan_cache_lock
+def _compute_locked(local_only=False):
     _load_ledger()  # History failure must not be swallowed by per-tool fallbacks.
     bounds = range_bounds()
     cache = _load_scan_cache()
@@ -17325,6 +17547,7 @@ def compute(local_only=False):
         cache["_dirty"] = True
     _save_scan_cache(cache)
     ledger_flush()
+    _scan_memo_flush()
 
     def claude_range(b):
         denom = b["cr"] + b["cw"] + b["in"]

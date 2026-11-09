@@ -3,7 +3,7 @@ import WebKit
 
 /// The app owns this website session. No other application's credentials are accessed.
 @MainActor
-final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
     static let shared = DoubaoWorkQuotaBridge()
     static let changed = Notification.Name("TokeiDoubaoWorkQuotaChanged")
     static let defaultsKey = "doubaoWorkQuotaEnabled"
@@ -31,8 +31,8 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         timer = nil
         if !enabled {
             timeout?.cancel()
-            webView?.stopLoading()
             window?.orderOut(nil)
+            unloadWebView(force: true)
             return
         }
         if snapshot == nil, let data = try? Data(contentsOf: cacheURL), data.count <= 65_536 {
@@ -57,6 +57,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
             panel.title = L("连接豆包工作额度")
             panel.minSize = NSSize(width: 600, height: 560)
             panel.isReleasedWhenClosed = false
+            panel.delegate = self
             let content = NSView()
             let note = NSTextField(wrappingLabelWithString: L("额度连接为试验功能，登录兼容性仍在验证。") + "\n" + L("请在豆包官网完成登录。登录状态在 Tokei 中保留，后续静默刷新；不会读取其他应用的登录凭据。"))
             note.font = .systemFont(ofSize: 12)
@@ -100,6 +101,36 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     private func refresh() {
         guard enabled, window?.isVisible != true, makeWebView() else { return }
         loadQuotaPage()
+    }
+
+    /// 后台静默刷新读完（或失败、超时）就把页面整个卸掉：豆包官网的脚本会一直跑，常驻约 0.9% CPU。
+    /// 登录态在 websiteDataStore.default() 里，销毁页面不影响。「连接」窗口可见时不卸（登录要用）。
+    private func unloadWebView(force: Bool = false) {
+        timeout?.cancel()
+        guard let view = webView else { return }
+        if !force, window?.isVisible == true { return }
+        view.stopLoading()
+        view.navigationDelegate = nil
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "tokeiDoubaoQuota")
+        view.configuration.userContentController.removeAllUserScripts()
+        view.loadHTMLString("", baseURL: nil)
+        view.removeFromSuperview()
+        webView = nil
+        if window?.isVisible != true {
+            window?.delegate = nil
+            window?.contentView = nil
+            window = nil
+            statusLabel = nil
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.window?.isVisible != true else { return }
+                self.unloadWebView(force: true)
+            }
+        }
     }
 
     private func makeWebView() -> Bool {
@@ -161,6 +192,9 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         snapshot = quota
         save(quota)
         statusLabel?.stringValue = L("已连接，后续每 5 分钟静默刷新")
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.unloadWebView() }
+        }
     }
 
     private func unavailable() {
@@ -171,6 +205,9 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         snapshot = value
         save(value)
         statusLabel?.stringValue = L("尚未读取到额度，请确认登录后点击“读取额度”")
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.unloadWebView() }
+        }
     }
 
     private func save(_ quota: DoubaoWorkQuota) {

@@ -113,7 +113,10 @@ class RefreshSchedulingTests(unittest.TestCase):
         self.assertIn("collectorQueueLock.lock()", body[:body.index("let proc = Process()")])
 
     def _interval(self, name):
-        match = re.search(rf"{name}:\s*TimeInterval\s*=\s*([0-9.]+)", self.main)
+        policy = (SRC / "RefreshPolicy.swift").read_text()
+        name = {"visibleRefreshInterval": "visibleInterval", "idleRefreshInterval": "idleInterval",
+                "quietRefreshInterval": "quietInterval"}.get(name, name)
+        match = re.search(rf"{name}:\s*TimeInterval\s*=\s*([0-9.]+)", policy)
         self.assertIsNotNone(match, f"{name} not found")
         return float(match.group(1))
 

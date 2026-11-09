@@ -19,6 +19,7 @@ import Foundation
         let historyURL = dataDir.appendingPathComponent("quota_history.json")
         let history = QuotaHistoryStore(fileURL: historyURL)
         history.record(.init(claudeFiveHourRemaining: 80), at: Date(timeIntervalSince1970: 1_790_000_000))
+        history.flushNow()
         var service = LedgerBackupService(home: home)
         let backup = try service.backup(to: output)
         try check(try LedgerBackupService.read(backup.appendingPathComponent("ledger.json")) == old)

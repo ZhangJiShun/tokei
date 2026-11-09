@@ -23,6 +23,16 @@ final class SkinLayerView: NSView {
     var animating = false {
         didSet { if animating != oldValue { applyAnimating() } }
     }
+    /// 面板是否可见（与是否开着背景动效无关）。隐藏时外观、缩放、尺寸、换皮肤引起的重建只记一笔，下次显示前同步补上。
+    var isPanelVisible = false {
+        didSet {
+            guard isPanelVisible != oldValue else { return }
+            if isPanelVisible, needsRebuild { rebuild(fade: false) }
+        }
+    }
+    private var needsRebuild = false
+    private var hasBuilt = false
+    private var envObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
     /// 当前页面的滚动视图（地面贴着它的内容底部、远景按它的滚动量视差）。
     weak var scrollView: NSScrollView? {
@@ -49,11 +59,23 @@ final class SkinLayerView: NSView {
         // 和设计稿一样 y 向下。AppKit 会按视图的 isFlipped 管理图层的翻转，所以视图本身也声明成翻转的。
         root.isGeometryFlipped = true
         root.speed = 0                     // 先暂停，等可见再动
+        // 低电量模式、过热、「减少动态效果」随时可能变：变了就重新评估要不要动（静态画面保留，不隐藏）。
+        let reevaluate: (Notification) -> Void = { [weak self] _ in self?.applyAnimating() }
+        let pc = NotificationCenter.default
+        let wc = NSWorkspace.shared.notificationCenter
+        envObservers = [
+            (pc, pc.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: reevaluate)),
+            (pc, pc.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main, using: reevaluate)),
+            (wc, wc.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main, using: reevaluate)),
+        ]
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    deinit { scrollObservers.forEach(NotificationCenter.default.removeObserver) }
+    deinit {
+        scrollObservers.forEach(NotificationCenter.default.removeObserver)
+        envObservers.forEach { $0.0.removeObserver($0.1) }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -82,6 +104,10 @@ final class SkinLayerView: NSView {
 
     private func rebuild(fade: Bool) {
         guard bounds.width > 0, bounds.height > 0 else { return }
+        // 面板隐藏时不重建场景（创建几十个图层很贵），记下来等显示前补；第一次一定要建，免得首帧空白。
+        if hasBuilt, !isPanelVisible { needsRebuild = true; return }
+        hasBuilt = true
+        needsRebuild = false
         builtSize = bounds.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -139,7 +165,8 @@ final class SkinLayerView: NSView {
 
     /// 暂停 / 继续整层动画（苹果文档的做法：speed 置 0 并记下 timeOffset）。暂停时不占 CPU。
     private func applyAnimating() {
-        let moving = animating && !Motion.reduced
+        let info = ProcessInfo.processInfo
+        let moving = animating && !Motion.reduced && !info.isLowPowerModeEnabled && info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
         if moving, root.speed == 0 {
             let paused = root.timeOffset
             root.speed = 1

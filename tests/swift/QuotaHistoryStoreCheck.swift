@@ -86,8 +86,10 @@ struct QuotaHistoryStoreCheck {
             QuotaModelActivity(model: "claude-opus", tokenDelta: 20),
         ], "a transient empty scan should not reset the activity baseline")
 
+        store.flushNow()
         let reloaded = QuotaHistoryStore(fileURL: fileURL)
         try expect(reloaded.points == store.points, "history should survive a reload")
+        try expect(store.points.count >= 2, "in-memory points are visible immediately")
 
         reloaded.record(
             QuotaCapture(
@@ -100,12 +102,33 @@ struct QuotaHistoryStoreCheck {
         )
         try expect(reloaded.points.count == 1, "points outside retention should be pruned")
 
+        try checkThrottledWrites()
         try checkProjection()
         try checkGrok()
         try checkClaudeAccounts()
         try checkRecovery()
         try checkDailyConsumption()
         print("quota history store checks passed")
+    }
+
+    private static func checkThrottledWrites() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tokei-quota-throttle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("quota_history.json")
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = QuotaHistoryStore(fileURL: url, writeInterval: 3600)
+        for i in 0..<5 {
+            store.record(QuotaCapture(codexWeekRemaining: Double(90 - i)), at: base.addingTimeInterval(Double(i) * 60))
+            try expect(store.points.count == i + 1, "memory is updated immediately")
+        }
+        store.flushNow()
+        try expect(QuotaHistoryStore(fileURL: url).points.count == 5, "flushNow writes every pending point")
+        // 节流窗口内的新点：磁盘暂时看不到，刷新后才有
+        store.record(QuotaCapture(codexWeekRemaining: 50), at: base.addingTimeInterval(600))
+        try expect(QuotaHistoryStore(fileURL: url).points.count == 5, "writes inside the throttle window stay in memory")
+        store.flushNow()
+        try expect(QuotaHistoryStore(fileURL: url).points.count == 6, "the pending point is written on flush")
     }
 
     private static func checkRecovery() throws {
@@ -159,6 +182,7 @@ struct QuotaHistoryStoreCheck {
         let store = QuotaHistoryStore(fileURL: url)
         store.record(QuotaCapture(codexWeekRemaining: 0), at: Date(timeIntervalSince1970: TimeInterval(base)))
         store.record(QuotaCapture(codexWeekRemaining: 100), at: Date(timeIntervalSince1970: TimeInterval(base + 60)))
+        store.flushNow()
         let reloaded = QuotaHistoryStore(fileURL: url)
         try expect(reloaded.points.map(\.codexWeekRemaining) == [0, 100],
                    "a recorded reset must survive a store reload without treating zero as missing")
@@ -273,6 +297,7 @@ struct QuotaHistoryStoreCheck {
         store.record(QuotaCapture(claudeWeekRemaining: 87, claudeOrg: "org-a"), at: base.addingTimeInterval(183))
         try expect(store.points.map(\.claudeOrg) == ["org-a", "org-a", "org-b", "org-a"],
                    "each Claude point should remember which account it belongs to")
+        store.flushNow()
         let reloaded = QuotaHistoryStore(fileURL: fileURL)
         try expect(reloaded.points.map(\.claudeOrg) == ["org-a", "org-a", "org-b", "org-a"],
                    "account tags should survive a reload")

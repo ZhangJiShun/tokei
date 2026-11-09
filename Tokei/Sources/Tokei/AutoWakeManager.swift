@@ -24,6 +24,8 @@ final class AutoWakeManager: ObservableObject {
     private var wakeObserver: NSObjectProtocol?
     private var defaultsObserver: NSObjectProtocol?
     private var running: Set<Int> = []
+    /// 每个账号连续失败的轮数（只在内存里，重启后从头算）；成功一轮清零。
+    private var failureStreak: [Int: Int] = [:]
     private let saveLock = NSLock()
 
     private let root: URL = {
@@ -178,6 +180,7 @@ final class AutoWakeManager: ObservableObject {
             DispatchQueue.main.async { self.claudeFound = false }
             state.status = .error
             state.nextCheck = Self.now() + AutoWakePlanner.unreadableRecheck
+            if !force { state.nextCheck = backedOff(slot, state, failed: true) }
             setState(slot, state)
             return
         }
@@ -187,11 +190,16 @@ final class AutoWakeManager: ObservableObject {
         let result = AutoWakeEngine.step(
             state: state, configDir: configDir(slot), force: force,
             desktopCovers: covers, runner: runner)
-        setState(slot, result.state)
+        var newState = result.state
+        if !force {
+            let failed = newState.status == .error || (result.woke && newState.lastWakeOK == false)
+            newState.nextCheck = backedOff(slot, newState, failed: failed)
+        }
+        setState(slot, newState)
         saveStates()
         log("账号\(slot)\(force ? "（手动）" : "") 动作=\(result.action) 发了消息=\(result.woke) 状态=\(result.state.status) " // l10n-ignore
             + "重置=\(Self.stamp(result.state.lastKnownReset)) 唤醒确认=\(result.state.lastWakeOK.map { "\($0)" } ?? "-") " // l10n-ignore
-            + "下次=\(Self.stamp(result.state.nextCheck))" // l10n-ignore
+            + "下次=\(Self.stamp(newState.nextCheck))" // l10n-ignore
             + (result.diagnostic.isEmpty ? "" : " | " + result.diagnostic)) // l10n-ignore
         if let org = result.state.orgId, let reading = result.reading, reading.recognized,
            !reading.notLoggedIn {
@@ -203,6 +211,19 @@ final class AutoWakeManager: ObservableObject {
                 at: Int(Date().timeIntervalSince1970))
         }
         if result.action == .notifyFailure { notifyFailure(slot, state: result.state) }
+    }
+
+    /// 失败时按账号指数退避（5 分钟起、翻倍、封顶 2 小时），成功清零；返回应使用的下次检查时刻。
+    private func backedOff(_ slot: Int, _ state: AutoWakeAccountState, failed: Bool) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard failed else {
+            failureStreak[slot] = 0
+            return state.nextCheck
+        }
+        let streak = (failureStreak[slot] ?? 0) + 1
+        failureStreak[slot] = streak
+        return max(state.nextCheck, Self.now() + AutoWakeBackoff.delay(streak: streak))
     }
 
     /// 本机的 Claude Code 会话日志在 `after` 之后有没有写入（只看文件修改时间，不联网）。

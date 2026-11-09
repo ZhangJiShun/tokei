@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 
@@ -76,6 +77,17 @@ final class QuotaHistoryStore: ObservableObject {
     private var state: QuotaHistoryState
     private var diskSignature: String?
 
+    // 写盘：内存里照常追加，编码 + 落盘（含 fsync）放到串行后台队列，并合并节流。
+    private let writeQueue = DispatchQueue(label: "com.tokei.quotahistory.write", qos: .utility)
+    private let pendingLock = NSLock()
+    private var pendingState: QuotaHistoryState?
+    private var pendingGeneration = 0
+    private var flushScheduled = false
+    private var isFlushing = false
+    private var lastWriteAt: Date?
+    private let writeInterval: TimeInterval
+    private var terminateObserver: NSObjectProtocol?
+
     private func signature() -> String? {
         guard let values = try? FileManager.default.attributesOfItem(atPath: fileURL.path) else { return nil }
         let modified = (values[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -92,15 +104,82 @@ final class QuotaHistoryStore: ObservableObject {
 
     init(
         fileURL: URL = QuotaHistoryStore.defaultFileURL,
-        retentionHours: Int = 24 * 7
+        retentionHours: Int = 24 * 7,
+        writeInterval: TimeInterval = 300
     ) {
         self.fileURL = fileURL
+        self.writeInterval = writeInterval
         retentionSeconds = max(24, retentionHours) * 60 * 60
         let loaded = try? Self.loadState(from: fileURL)
         state = loaded ?? QuotaHistoryState()
         points = state.points.sorted { $0.timestamp < $1.timestamp }
         // A failed initial read must still be retried/protected by record().
         if loaded != nil { diskSignature = signature() }
+        // 退出时同步刷一次没写的数据，保证不丢。
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.flushNow() }
+    }
+
+    deinit {
+        if let terminateObserver { NotificationCenter.default.removeObserver(terminateObserver) }
+    }
+
+    /// 立刻把没写的数据同步写盘（退出时、测试用）。
+    func flushNow() {
+        writeQueue.sync { self.performFlush() }
+    }
+
+    private var hasPendingWrite: Bool {
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+        return pendingState != nil
+    }
+
+    private func performFlush() {
+        pendingLock.lock()
+        flushScheduled = false
+        guard let snapshot = pendingState else { pendingLock.unlock(); return }
+        let generation = pendingGeneration
+        isFlushing = true
+        pendingLock.unlock()
+        defer { pendingLock.lock(); isFlushing = false; pendingLock.unlock() }
+
+        let directory = fileURL.deletingLastPathComponent()
+        // 正在还原备份：丢掉待写数据，别盖掉还原结果。
+        if FileManager.default.fileExists(atPath: directory.appendingPathComponent("restore-pending.json").path) {
+            clearPending(generation)
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let held = try LedgerFileLock(URL(fileURLWithPath: fileURL.path + ".lock"), timeout: 0)
+            defer { withExtendedLifetime(held) {} }
+            let data = try JSONEncoder().encode(snapshot)
+            try LedgerBackupService.write(data, to: fileURL)
+            pendingLock.lock()
+            diskSignature = signature()
+            lastWriteAt = Date()
+            pendingLock.unlock()
+            clearPending(generation)
+        } catch {
+            fputs("Tokei quota history write failed: \(error)\n", stderr)
+            scheduleFlush(after: min(writeInterval, 60))
+        }
+    }
+
+    private func clearPending(_ generation: Int) {
+        pendingLock.lock()
+        if pendingGeneration == generation { pendingState = nil }
+        pendingLock.unlock()
+    }
+
+    private func scheduleFlush(after delay: TimeInterval) {
+        pendingLock.lock()
+        guard pendingState != nil, !flushScheduled else { pendingLock.unlock(); return }
+        flushScheduled = true
+        pendingLock.unlock()
+        writeQueue.asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in self?.performFlush() }
     }
 
     func record(_ capture: QuotaCapture, at date: Date = Date()) {
@@ -109,14 +188,31 @@ final class QuotaHistoryStore: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            let held = try LedgerFileLock(URL(fileURLWithPath: fileURL.path + ".lock"), timeout: 0)
+            let held: LedgerFileLock
+            do {
+                held = try LedgerFileLock(URL(fileURLWithPath: fileURL.path + ".lock"), timeout: 0)
+            } catch {
+                // 本进程的后台写盘正拿着锁：这里只改内存，照常记录，不丢这一分钟。
+                pendingLock.lock()
+                let busy = isFlushing
+                pendingLock.unlock()
+                guard busy else { throw error }
+                recordUnlocked(capture, at: date)
+                return
+            }
             defer { withExtendedLifetime(held) {} }
             guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent("restore-pending.json").path) else { return }
             let incomingSignature = signature()
-            if incomingSignature != diskSignature || incomingSignature == nil {
+            // 有没写盘的内存数据时，内存比磁盘新，不要用磁盘上的旧内容覆盖它。
+            pendingLock.lock()
+            let known = diskSignature
+            pendingLock.unlock()
+            if !hasPendingWrite, incomingSignature != known || incomingSignature == nil {
                 state = try Self.loadState(from: fileURL)
                 points = state.points.sorted { $0.timestamp < $1.timestamp }
+                pendingLock.lock()
                 diskSignature = incomingSignature
+                pendingLock.unlock()
             }
             recordUnlocked(capture, at: date)
         } catch {
@@ -130,7 +226,10 @@ final class QuotaHistoryStore: ObservableObject {
         guard let reloaded = try? Self.loadState(from: fileURL) else { return }
         state = reloaded
         points = state.points.sorted { $0.timestamp < $1.timestamp }
+        pendingLock.lock()
         diskSignature = signature()
+        pendingState = nil
+        pendingLock.unlock()
     }
 
     private func recordUnlocked(_ capture: QuotaCapture, at date: Date) {
@@ -246,16 +345,14 @@ final class QuotaHistoryStore: ObservableObject {
             return decoded
     }
 
+    /// 只登记「待写」快照（值拷贝）；真正的编码和落盘在后台队列，最多每 writeInterval 秒一次。
     private func saveState() {
-        let directory = fileURL.deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(state)
-            try LedgerBackupService.write(data, to: fileURL)
-            diskSignature = signature()
-        } catch {
-            fputs("Tokei quota history write failed: \(error)\n", stderr)
-        }
+        pendingLock.lock()
+        pendingState = state
+        pendingGeneration += 1
+        let wait = lastWriteAt.map { max(0, writeInterval - Date().timeIntervalSince($0)) } ?? 0
+        pendingLock.unlock()
+        scheduleFlush(after: wait)
     }
 
     private func normalized(_ value: Double?) -> Double? {

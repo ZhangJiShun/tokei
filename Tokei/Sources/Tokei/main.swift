@@ -384,13 +384,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
     var timer: Timer?
-    /// 面板开着时用户正盯着看，10 秒一刷；关着时 2 分钟一刷就够（额度按分钟变化，
+    /// 面板开着时用户正盯着看，30 秒一刷；关着时 2 分钟一刷就够（额度按分钟变化，
     /// 正在用工具时还有会话日志的文件事件当场触发刷新）。各 AI 工具 15 分钟都没动静，
     /// 再放慢到 5 分钟。每一轮都要拉起一次 Python、耗 1 秒左右 CPU，能少就少。
-    static let idleRefreshInterval: TimeInterval = 120
-    static let visibleRefreshInterval: TimeInterval = 10
-    static let quietRefreshInterval: TimeInterval = 300
-    static let quietAfter: TimeInterval = 15 * 60
+    /// 面板开着 30 秒一刷（会话日志没动静时放慢到 60 秒），节奏决策见 RefreshPolicy.swift。
+    /// 距上次刷新开始以来收到过会话日志文件事件的时刻，用来判断「有没有变化」。
+    var lastActivityEventAt = Date.distantPast
     /// 锁屏、屏幕睡眠、屏保、系统睡眠期间不刷新；原因各记一条，全部解除才恢复。
     private var refreshPauseReasons: Set<String> = []
     /// 锁屏/睡眠、切桌面、屏幕变化这些系统通知的观察者，跟 App 同生命周期。
@@ -408,6 +407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 把当前皮肤和「该不该动」交给面板的背景动画层。`@Published` 的 sink 在值写入之前回调，所以新值由参数带进来。
     private func updatePanelBackdrop(skin: PanelSkin? = nil, visible: Bool? = nil) {
         guard let backdrop = (panelController?.window.contentView as? PanelContainerView)?.backdrop else { return }
+        // 先标记可见（会同步补上隐藏期间错过的重建），再换皮肤、定动不动。
+        backdrop.isPanelVisible = visible ?? store.popoverVisible
         backdrop.skin = skin ?? store.skin
         let motion = (UserDefaults.standard.object(forKey: "panelBackdropMotion") as? Bool) ?? true
         backdrop.animating = (visible ?? store.popoverVisible) && motion
@@ -555,14 +556,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 这一轮想要的刷新间隔：面板开着最快；关着时看各工具最近一次活动，久没动静就放慢。
     /// 没开动态显示和额度提醒时不监听会话日志、也就不知道有没有活动，按 2 分钟走。
     private func wantedRefreshInterval(now: Date = Date()) -> TimeInterval {
-        if store.popoverVisible { return Self.visibleRefreshInterval }
         let watching = dynamicSettings.enabled || !quotaAlertTools.isEmpty
-        guard watching else { return Self.idleRefreshInterval }
-        if let last = activityTracker.lastActive.values.max(),
-           now.timeIntervalSince(last) < Self.quietAfter {
-            return Self.idleRefreshInterval
-        }
-        return Self.quietRefreshInterval
+        return RefreshPolicy.interval(
+            visible: store.popoverVisible,
+            watching: watching,
+            hadActivityEvent: lastActivityEventAt > store.lastRefreshStartedAt,
+            sinceLastActive: activityTracker.lastActive.values.max().map { now.timeIntervalSince($0) })
     }
 
     /// 人不在电脑前（锁屏、屏幕睡眠、屏保、系统睡眠）时停掉定时刷新，回来立刻补刷一次。
@@ -756,7 +755,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dynamicSettings: DynamicMenuBarSettings { .load() }
 
     func setUpToolActivity() {
-        activityWatcher.onActivity = { [weak self] event in self?.handleToolActivity(event) }
+        activityWatcher.onActivity = { [weak self] event in
+            self?.lastActivityEventAt = Date()
+            self?.handleToolActivity(event)
+        }
         refreshToolActivityWatcher()
         seedToolActivityFromLogs()
     }

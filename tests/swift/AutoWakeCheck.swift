@@ -239,6 +239,11 @@ struct AutoWakeCheck {
         check(failed.diagnostic.contains("ENOTFOUND") && !failed.diagnostic.contains("a@b.c"), "failure reason logged without email")
         check(AutoWakeEngine.replySucceeded(okReply) && !AutoWakeEngine.replySucceeded("{\"type\":\"result\",\"is_error\":true}"), "replySucceeded")
 
+        check(AutoWakeBackoff.delay(streak: 0) == 0, "no backoff without failures")
+        check(AutoWakeBackoff.delay(streak: 1) == 300 && AutoWakeBackoff.delay(streak: 2) == 600
+              && AutoWakeBackoff.delay(streak: 3) == 1200, "backoff doubles from 5 minutes")
+        check(AutoWakeBackoff.delay(streak: 6) == 7200 && AutoWakeBackoff.delay(streak: 99) == 7200, "backoff caps at 2 hours")
+
         if failures == 0 { print("auto wake checks passed") } else { exit(1) }
     }
 }

@@ -1,5 +1,16 @@
 import Foundation
 
+/// 按账号的失败退避：连续第 n 次失败后至少等 5 分钟 × 2^(n-1)，封顶 2 小时；成功后调用方把计数清零。
+enum AutoWakeBackoff {
+    static let base = 5 * 60
+    static let maxDelay = 2 * 3600
+
+    static func delay(streak: Int) -> Int {
+        guard streak > 0 else { return 0 }
+        return min(base << min(streak - 1, 10), maxDelay)
+    }
+}
+
 /// 自动唤醒的「执行一轮」：读额度 → 决定 → 必要时发唤醒 → 等一会儿回读确认。
 /// 只依赖 Foundation，进程调用通过 `Runner` 注入，方便用假的 claude 测试。
 enum AutoWakeEngine {
