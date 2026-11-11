@@ -206,8 +206,6 @@ struct PanelView: View {
     }
 
     private var hasMultipleDevices: Bool { store.syncEnabled && !store.peers.isEmpty }
-    /// 设置页内容区宽度（面板宽度减去左右内边距）。
-    private var settingsColumnWidth: CGFloat { Theme.panelWidth - Theme.outerPad * 2 }
 
     private var maxPanelHeight: CGFloat {
         layout.contentSize.height
@@ -3418,7 +3416,9 @@ struct PanelView: View {
                 }
                 if let auto = cfg.auto_sync { autoSync = auto }
                 syncInterval = SyncManager.normalizedSyncInterval(cfg.sync_interval)
-                if store.syncEnabled && autoSync {
+                // 启动时已经开好了定时器；这里只补上没开的情况。每次进设置页都重开
+                // 会重置定时器并在 5 秒后立刻同步一次（切页会重建视图，onAppear 每次都跑）。
+                if store.syncEnabled && autoSync && store.autoSyncTimer == nil {
                     store.startAutoSync(minutes: syncInterval)
                 }
             }

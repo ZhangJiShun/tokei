@@ -55,12 +55,6 @@ struct PanelBackdrop: View {
         .allowsHitTesting(false)
     }
 
-    /// 0…1 的往返相位（缓入缓出），周期 18 秒。
-    static func phase(at date: Date) -> Double {
-        let t = date.timeIntervalSinceReferenceDate / 18
-        return (1 - cos(t * 2 * .pi)) / 2
-    }
-
     private func glow(phase: Double, dark: Bool) -> some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height

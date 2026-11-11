@@ -143,8 +143,6 @@ enum MenuBarDynamic {
     /// 菜单栏数字：11.5pt 中等字重、等宽数字，和系统时钟、电量百分比一个分量。
     static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
 
-    static func color(for tool: ActivityTool) -> NSColor { tool.nsColor }
-
     /// - Parameter events: `ToolActivityTracker.ordered` 的结果：第一项是要显示的工具，其余是同时在用的；
     ///   为空就返回 nil（该显示空闲样式）。
     static func result(usage: Usage?, events: [ToolActivityEvent], settings: DynamicMenuBarSettings,

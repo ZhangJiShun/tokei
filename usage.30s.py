@@ -3457,8 +3457,10 @@ def _scan_claude_uncached(bounds, cache):
                 d = date.fromisoformat(dk)
             except ValueError:
                 continue
+            # 子代理日志（<会话>/subagents/agent-*.jsonl）属于主会话，不另算一个会话
+            session_key = _claude_subagent_parent(f) or f
             for k in classify(d):
-                B[k]["sessions"].add(f)
+                B[k]["sessions"].add(session_key)
     # 项目名随天入账本(list 会被 snapshot 原样存档;_ledger_day_total 只加数值,不受影响),
     # 日志被清理后回顾页仍能回答"那天在干什么"。
     for dk, names in day_projects.items():
@@ -3480,11 +3482,14 @@ def _scan_claude_uncached(bounds, cache):
             if day.get("perf"):
                 _perf_merge(b.setdefault("perf", {}), day["perf"])
 
-    # Current session: sum all days of the most recently modified file
+    # Current session: the most recently modified session, its subagent logs included
+    # (a subagent file being the newest still means its parent session is the current one).
     cur_in = cur_out = cur_cr = cur_cw = 0
-    if cur_file:
-        entry = fc.get(cur_file)
-        if entry:
+    cur_key = (_claude_subagent_parent(cur_file) or cur_file) if cur_file else None
+    if cur_key:
+        for f, entry in fc.items():
+            if (_claude_subagent_parent(f) or f) != cur_key:
+                continue
             for day in entry.get("days", {}).values():
                 cur_in += day["in"]; cur_out += day["out"]
                 cur_cr += day["cr"]; cur_cw += day["cw"]
@@ -3492,7 +3497,7 @@ def _scan_claude_uncached(bounds, cache):
     return {
         "ranges": B,
         "cur": {"in": cur_in, "out": cur_out, "cr": cur_cr, "cw": cur_cw,
-                "name": os.path.basename(cur_file)[:8] if cur_file else "-"},
+                "name": os.path.basename(cur_key)[:8] if cur_key else "-"},
     }
 
 
@@ -3869,7 +3874,8 @@ def _codex_subscription_lookup(auth):
 def _codex_account_info(auth=None):
     """Codex 登录令牌里的邮箱和订阅到期时间,只给「账号」页显示。
 
-    只解码已经在本机的 id_token(不联网、不写盘);第三方提供商或读不到时返回 None。
+    先解码本机的 id_token;令牌里没有到期日或已过时,才经 _codex_subscription_lookup
+    联网问一次 ChatGPT 账户接口(结果带缓存和失败退避)。第三方提供商或读不到时返回 None。
     """
     if _codex_is_custom_provider():
         return None
@@ -16097,6 +16103,9 @@ def scan_qwencode(bounds, cache):
 # Agent 的 usage.record 独立写入 agents/*/wire.jsonl。两者都只读 session 目录，
 # 不扫描 server/events 镜像，避免重复累计。
 _KIMI_PARSER_VERSION = 3
+# Kimi 账本记录的口径版本。历史上借用了 OpenCode 的版本号（当时是 6），已有账本里都是 6，
+# 所以从 6 起独立计数：只在 Kimi 自己的口径变了、需要替换旧高水位时才加一，不再跟着 OpenCode 变。
+_KIMI_LEDGER_VERSION = 6
 
 
 def _kimi_roots():
@@ -16749,7 +16758,7 @@ def scan_kimicode(bounds, cache):
 
     for day_key, day in live_days.items():
         day["sessions"] = sorted(live_sessions.get(day_key, set()))
-        day["_cost_version"] = _OPENCODE_COST_CACHE_VERSION
+        day["_cost_version"] = _KIMI_LEDGER_VERSION
         day["projects"] = sorted(live_projects.get(day_key, set()))
 
     for day_key, day in ledger_reconcile("kimicode", live_days, _ledger_file_sources(fc, "sid")).items():
@@ -18692,6 +18701,12 @@ def _sync_safe_usage_payload(payload):
             tool = dict(tool)
             tool.pop("quota", None)
             snapshot[key] = tool
+    # Codex 的账号信息（登录邮箱、订阅到期日）只给本机「账号」页看，不进同步目录。
+    codex = snapshot.get("codex")
+    if isinstance(codex, dict) and "account" in codex:
+        codex = dict(codex)
+        codex.pop("account", None)
+        snapshot["codex"] = codex
     kimi = snapshot.get("kimicode")
     if isinstance(kimi, dict):
         kimi = dict(kimi)

@@ -220,6 +220,17 @@ class ClaudeSideUsageTests(unittest.TestCase):
         self.assertEqual(usage["models"][OPUS]["in"], 130)
         self.assertEqual(usage["models"][HAIKU]["in"], 50)
 
+    def test_subagent_log_belongs_to_its_parent_session(self):
+        # 子代理日志（<会话>/subagents/agent-*.jsonl）不是一个新会话；它最新时，当前会话仍是主会话
+        self.write("project/s9.jsonl", [assistant("m1", self.now - timedelta(seconds=30), inp=100)])
+        sub = self.write("project/s9/subagents/agent-1.jsonl", [assistant("sub-1", self.now, inp=30)])
+        result = USAGE.scan_claude(USAGE.range_bounds(), self.cache)
+        sessions = result["ranges"]["all"]["sessions"]
+        self.assertEqual(sessions if isinstance(sessions, int) else len(sessions), 1)
+        self.assertEqual(result["cur"]["name"], "s9.jsonl"[:8])
+        self.assertEqual(result["cur"]["in"], 130)
+        self.assertTrue(sub.exists())
+
     def test_duplicate_subagent_message_only_subtracted_once(self):
         message = assistant("sub-1", self.now, inp=30)
         self.write("project/mirror.jsonl", [

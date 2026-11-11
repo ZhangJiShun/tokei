@@ -850,8 +850,16 @@ final class DataLoader {
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
 
+        // stderr 在另一条线程上同时读：先读完 stdout 再读 stderr 的话，采集器往 stderr
+        // 写满管道缓冲（约 64KB）就会卡住，双方互等到超时。
+        var errData = Data()
+        let errDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            errDone.signal()
+        }
         let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        errDone.wait()
         proc.waitUntilExit()
         killer.cancel()
 

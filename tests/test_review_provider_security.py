@@ -104,6 +104,7 @@ class ReviewProviderSecurityTests(unittest.TestCase):
     def test_sync_filters_credentials_but_keeps_project_metadata(self):
         payload = {"cursor": {"account": "synthetic-account"},
                    "minimax": {"quota": {"account": "synthetic-account"}, "ranges": {}},
+                   "codex": {"account": {"email": "synthetic-account", "until": 1}, "ranges": {}},
                    "_ledger": {"tools": {"claude": {"days": {"2026-01-01": {
                        "projects": ["synthetic-project"], "sessions": ["synthetic-session"]}}}}}}
         snapshot = U._sync_safe_usage_payload(payload)
@@ -111,3 +112,5 @@ class ReviewProviderSecurityTests(unittest.TestCase):
         self.assertIn("synthetic-project", json.dumps(snapshot))
         self.assertIn("synthetic-session", json.dumps(snapshot))
         self.assertIn("quota", payload["minimax"])
+        self.assertIn("ranges", snapshot["codex"])
+        self.assertIn("account", payload["codex"])

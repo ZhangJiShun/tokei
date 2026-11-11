@@ -35,6 +35,13 @@ enum RenderMode { static var offscreen = false }
         usage.claude.q_updated = now
         usage.claude.q5_reset = now - 1
         precondition(usage.quotasForPresentation(at: now).claude.q5_stale == true)
+        // 额度用尽、还没重置：一小时前的读数仍算有效（与 DataLoader 的两小时规则一致），超过两小时才过期
+        usage.claude.q5 = 100; usage.claude.q5_reset = now + 3600; usage.claude.q5_stale = false
+        usage.claude.q_updated = now - 3600
+        precondition(usage.quotasForPresentation(at: now).claude.q5_stale == false)
+        usage.claude.q_updated = now - 7201
+        precondition(usage.quotasForPresentation(at: now).claude.q5_stale == true)
+        usage.claude.q_updated = now
         usage.quotaIdentity = ["claude": String(repeating: "a", count: 64)]
         usage.claude.q5 = 80; usage.claude.q_updated = now
         usage.claude.q5_reset = now + 7200; usage.claude.q5_stale = false

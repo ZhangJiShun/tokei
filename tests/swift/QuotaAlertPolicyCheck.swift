@@ -38,6 +38,9 @@ import Foundation
         precondition(PresentationFreshness.resolve(updated: nil, stale: false, hasValue: true, reset: nil, now: now) == .unknown)
         precondition(PresentationFreshness.resolve(updated: now, stale: false, hasValue: true, reset: now + 60, now: now) == .current(now))
         precondition(PresentationFreshness.resolve(updated: now, stale: true, hasValue: true, reset: now + 60, now: now) == .stale(now))
+        // 默认 30 分钟过期；额度用尽时调用方放宽到两小时
+        precondition(PresentationFreshness.resolve(updated: now - 3600, stale: false, hasValue: true, reset: now + 60, now: now) == .stale(now - 3600))
+        precondition(PresentationFreshness.resolve(updated: now - 3600, stale: false, hasValue: true, reset: now + 60, now: now, maxAge: 7200) == .current(now - 3600))
 
         policy = .init(); settings.quiet = true
         precondition(settings.isQuiet(minute: 23 * 60) && settings.isQuiet(minute: 7 * 60))

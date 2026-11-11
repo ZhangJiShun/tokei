@@ -42,15 +42,23 @@ extension Usage {
     /// Feed the same freshness rule to the existing stale display and history.
     func quotasForPresentation(at now: Int = Int(Date().timeIntervalSince1970)) -> Usage {
         var value = self
-        func expired(_ used: Double?, _ updated: Int?, _ reset: Int?, _ stale: Bool?) -> Bool? {
+        func expired(_ used: Double?, _ updated: Int?, _ reset: Int?, _ stale: Bool?,
+                     maxAge: Int = 1800) -> Bool? {
             guard let used else { return stale }
             guard used.isFinite, (0...100).contains(used),
-                  case .current = PresentationFreshness.resolve(updated: updated, stale: stale == true, hasValue: true, reset: reset, now: now) else { return true }
+                  case .current = PresentationFreshness.resolve(updated: updated, stale: stale == true, hasValue: true,
+                                                                reset: reset, now: now, maxAge: maxAge) else { return true }
             return false
         }
-        value.claude.q5_stale = expired(claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale)
-        value.claude.q7_stale = expired(claude.q7, claude.q_updated, claude.q7_reset, claude.q7_stale)
-        value.claude.qf_stale = expired(claude.qf, claude.q_updated, claude.qf_reset, claude.qf_stale)
+        // 与 DataLoader.normalizeClaudeQuota 同一条规则：5h 或周额度用尽、还没重置时，
+        // 额度桥改成每小时查一次，过期线放宽到两小时，否则用尽期间菜单栏和表盘一直显示过期。
+        let claudeExhausted = [(claude.q5, claude.q5_reset), (claude.q7, claude.q7_reset)].contains { used, reset in
+            (used ?? 0) >= 100 && (reset ?? 0) > now
+        }
+        let claudeMaxAge = claudeExhausted ? 2 * 60 * 60 : 1800
+        value.claude.q5_stale = expired(claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale, maxAge: claudeMaxAge)
+        value.claude.q7_stale = expired(claude.q7, claude.q_updated, claude.q7_reset, claude.q7_stale, maxAge: claudeMaxAge)
+        value.claude.qf_stale = expired(claude.qf, claude.q_updated, claude.qf_reset, claude.qf_stale, maxAge: claudeMaxAge)
         value.codex.p5_stale = expired(codex.p5, codex.q_updated, codex.r5, codex.p5_stale)
         value.codex.pw_stale = expired(codex.pw, codex.q_updated, codex.rw, codex.pw_stale)
         value.kimicode.p5_stale = expired(kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale)

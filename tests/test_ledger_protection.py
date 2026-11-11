@@ -54,7 +54,9 @@ class LedgerProtectionTests(unittest.TestCase):
     def test_concurrent_invalid_file_keeps_dirty_memory_and_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'ledger.json'); path.write_text('{')
+            # 刚写的文件会被 10 分钟落盘节流挡住；这里测的是锁内校验，关掉节流
             with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
+                 mock.patch.object(USAGE, '_LEDGER_TODAY_FLUSH_INTERVAL', 0), \
                  mock.patch.dict(USAGE._LEDGER_CACHE, data={'v': 1, 'tools': {}}, dirty=True):
                 with self.assertRaises(USAGE.LedgerReadError): USAGE.ledger_flush()
                 self.assertTrue(USAGE._LEDGER_CACHE['dirty'])
@@ -66,6 +68,7 @@ class LedgerProtectionTests(unittest.TestCase):
             restored = {'v': 1, 'tools': {}, '_restore_generation': 'new'}
             path.write_text(json.dumps(restored))
             with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
+                 mock.patch.object(USAGE, '_LEDGER_TODAY_FLUSH_INTERVAL', 0), \
                  mock.patch.dict(USAGE._LEDGER_CACHE, data={'v': 1, 'tools': {'claude': {'2026-10-03': {'in': 99}}}}, dirty=True):
                 USAGE.ledger_flush()
                 self.assertEqual(json.loads(path.read_text()), restored)

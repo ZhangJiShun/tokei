@@ -116,9 +116,11 @@ struct QuotaAlertPolicy {
 
 enum PresentationFreshness: Equatable {
     case unknown, stale(Int?), current(Int)
-    static func resolve(updated: Int?, stale: Bool, hasValue: Bool, reset: Int?, now: Int) -> Self {
+    /// 普通读数 30 分钟算过期；`maxAge` 给额度用尽这类放慢查询的情况放宽（见 `DataLoader.normalizeClaudeQuota`）。
+    static func resolve(updated: Int?, stale: Bool, hasValue: Bool, reset: Int?, now: Int,
+                        maxAge: Int = 1800) -> Self {
         guard hasValue, let updated, updated > 0 else { return .unknown }
-        if stale || !(-300...1800).contains(now - updated) || (reset.map { $0 <= now } ?? false) { return .stale(updated) }
+        if stale || !(-300...maxAge).contains(now - updated) || (reset.map { $0 <= now } ?? false) { return .stale(updated) }
         return .current(updated)
     }
 }
