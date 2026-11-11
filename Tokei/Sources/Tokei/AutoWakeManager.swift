@@ -22,6 +22,12 @@ final class AutoWakeManager: ObservableObject {
     private var states: [Int: AutoWakeAccountState] = [:]
     private var timer: DispatchSourceTimer?
     private var wakeObserver: NSObjectProtocol?
+    private var sleepObserver: NSObjectProtocol?
+    private var screensObserver: NSObjectProtocol?
+    /// 系统是否处于完整唤醒（屏幕亮着、用户能用）。合盖时系统会「暗唤醒」几秒处理后台任务，
+    /// 这时 App 收不到 didWake，闹钟却会响；在这几秒里启动 claude 必然被睡眠打断、记成失败，所以跳过。
+    /// 只在 `queue` 上读写。
+    private var systemAwake = true
     private var defaultsObserver: NSObjectProtocol?
     private var running: Set<Int> = []
     /// 每个账号连续失败的轮数（只在内存里，重启后从头算）；成功一轮清零。
@@ -74,6 +80,18 @@ final class AutoWakeManager: ObservableObject {
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
         ) { [weak self] _ in self?.systemDidWake() }
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.queue.async { self?.systemAwake = false } }
+        // 保险：睡眠中途取消时可能没有 didWake，屏幕亮起（暗唤醒不会亮屏）也算醒着。
+        screensObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.queue.async {
+                guard let self, !self.systemAwake else { return }
+                self.systemDidWake()
+            }
+        }
     }
 
     /// 不轮询：算出最早到点的那个账号，只在那一刻醒来一次。用墙上时间，睡眠期间到点的闹钟醒来后立刻响。
@@ -90,7 +108,8 @@ final class AutoWakeManager: ObservableObject {
                 due = min(due, state(slot).nextCheck)
             }
         }
-        let delay = max(2, min(due - now, 600))
+        // 睡着（含暗唤醒）时不按到点时刻反复响，醒来由 systemDidWake 重新定。
+        let delay = systemAwake ? max(2, min(due - now, 600)) : 600
         let source = DispatchSource.makeTimerSource(queue: queue)
         source.schedule(wallDeadline: .now() + .seconds(delay), leeway: .seconds(1))
         source.setEventHandler { [weak self] in
@@ -102,14 +121,20 @@ final class AutoWakeManager: ObservableObject {
     }
 
     /// 睡眠醒来：已到点或快到点的检查，推迟到醒来后 2 分钟，给你留出自己开会话的时间。
+    /// 睡着时的失败多半是被睡眠打断的，醒来后清掉退避，上次失败的账号也在 2 分钟后重新检查，不再干等几小时。
     private func systemDidWake() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.systemAwake = true
+            self.lock.lock()
+            self.failureStreak.removeAll()
+            self.lock.unlock()
             let now = Self.now()
             var changed = false
             for slot in Self.slots {
                 var state = self.state(slot)
-                if state.nextCheck <= now + AutoWakePlanner.grace {
+                let lastFailed = state.status == .error || state.lastWakeOK == false
+                if state.nextCheck <= now + AutoWakePlanner.grace || lastFailed {
                     state.nextCheck = now + AutoWakePlanner.grace
                     self.setState(slot, state)
                     changed = true
@@ -123,7 +148,7 @@ final class AutoWakeManager: ObservableObject {
     // MARK: 一轮检查
 
     private func tick() {
-        guard enabled else { return }
+        guard enabled, systemAwake else { return }
         let now = Self.now()
         for slot in Self.slots where accountEnabled(slot) {
             guard state(slot).nextCheck <= now else { continue }

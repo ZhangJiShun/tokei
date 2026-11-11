@@ -183,7 +183,8 @@ enum AutoWakeProcessRunner {
         "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR",
     ]
 
-    static func makeRunner(claudePath: String, workingDirectory: URL) -> AutoWakeEngine.Runner {
+    static func makeRunner(claudePath: String, workingDirectory: URL,
+                           timeout: TimeInterval = AutoWakeProcessRunner.timeout) -> AutoWakeEngine.Runner {
         { arguments, configDir in
             try? FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
             let process = Process()
@@ -209,8 +210,12 @@ enum AutoWakeProcessRunner {
                 collected = pipe.fileHandleForReading.readDataToEndOfFile()
                 reader.leave()
             }
-            let deadline = Date().addingTimeInterval(timeout)
-            while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+            // 超时按「醒着的时间」算（systemUptime 在睡眠时不走）：合盖时系统只醒几秒又睡回去，
+            // 按墙上时间算会把睡着的几十分钟也算进去，命令还没跑完就被当成超时杀掉。
+            let deadline = ProcessInfo.processInfo.systemUptime + timeout
+            while process.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
+                Thread.sleep(forTimeInterval: 0.2)
+            }
             if process.isRunning {
                 process.terminate()
                 reader.wait()

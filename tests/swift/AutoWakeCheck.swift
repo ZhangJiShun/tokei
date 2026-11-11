@@ -244,6 +244,21 @@ struct AutoWakeCheck {
               && AutoWakeBackoff.delay(streak: 3) == 1200, "backoff doubles from 5 minutes")
         check(AutoWakeBackoff.delay(streak: 6) == 7200 && AutoWakeBackoff.delay(streak: 99) == 7200, "backoff caps at 2 hours")
 
+        // 真实进程调用：用假的 claude 脚本，确认能拿到输出、退出码和注入的配置目录；超时仍能杀掉进程
+        let fakeDir = FileManager.default.temporaryDirectory.appendingPathComponent("autowake-fake-\(getpid())")
+        try? FileManager.default.createDirectory(at: fakeDir, withIntermediateDirectories: true)
+        let fake = fakeDir.appendingPathComponent("claude")
+        try? "#!/bin/sh\nif [ \"$1\" = slow ]; then sleep 30; fi\necho \"dir=$CLAUDE_CONFIG_DIR\"\nexit 3\n"
+            .write(to: fake, atomically: true, encoding: .utf8)
+        _ = chmod(fake.path, 0o755)
+        let real = AutoWakeProcessRunner.makeRunner(claudePath: fake.path, workingDirectory: fakeDir)
+        let ran = real(["fast"], "/cfg")
+        check(ran?.status == 3 && ran?.text.contains("dir=/cfg") == true, "real runner returns output, status and config dir")
+        let started = Date()
+        let slow = AutoWakeProcessRunner.makeRunner(claudePath: fake.path, workingDirectory: fakeDir, timeout: 1)(["slow"], "/cfg")
+        check(slow == nil && Date().timeIntervalSince(started) < 10, "real runner kills a command past its timeout")
+        try? FileManager.default.removeItem(at: fakeDir)
+
         if failures == 0 { print("auto wake checks passed") } else { exit(1) }
     }
 }

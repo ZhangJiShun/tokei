@@ -41,6 +41,15 @@ class AutoWakeTests(unittest.TestCase):
         for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"):
             self.assertIn(f'"{name}"', source)
 
+    def test_sleep_does_not_count_as_failure(self):
+        # 合盖时系统会暗唤醒几秒又睡回去：超时要按醒着的时间算，暗唤醒期间不启动检查，醒来清退避。
+        engine = (SRC / "AutoWakeEngine.swift").read_text()
+        self.assertIn("systemUptime + timeout", engine)
+        manager = (SRC / "AutoWakeManager.swift").read_text()
+        self.assertIn("willSleepNotification", manager)
+        self.assertIn("guard enabled, systemAwake", manager)
+        self.assertIn("failureStreak.removeAll()", manager)
+
     def test_no_extra_quota_reads(self):
         # 额度接口按令牌限流：打开账号页不强制重读，客户端已有新读数的账号窗口中途不再读。
         block = (SRC / "AutoWakeCardBlock.swift").read_text()
