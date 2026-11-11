@@ -2520,12 +2520,6 @@ struct PanelView: View {
         Rectangle().fill(Theme.separator).frame(height: 0.5)
     }
 
-    var disclaimer: some View {
-        Text("Made by lank")
-            .font(.system(size: Theme.fontSize(10)))
-            .foregroundStyle(Theme.tTertiary)
-    }
-
     @ViewBuilder
     func tokenModelDisclosure(_ models: [TokenModelStat], open: Binding<Bool>, tint: Color,
                               reasonIncludedInOutput: Bool = false,
@@ -3386,10 +3380,6 @@ struct PanelView: View {
                     settingsReminderSection.staggerIn(2)
                 }
             }
-
-            disclaimer
-                .frame(maxWidth: .infinity)
-                .padding(.top, 2)
         }
         .onAppear {
             guard !RenderMode.offscreen else { return }
