@@ -233,6 +233,7 @@ final class AutoWakeManager: ObservableObject {
                 org: org,
                 q5: reading.session?.usedPercent, q5Reset: reading.session?.resetEpoch,
                 q7: reading.week?.usedPercent, q7Reset: reading.week?.resetEpoch,
+                qf: reading.modelWeek?.usedPercent, qfReset: reading.modelWeek?.resetEpoch,
                 at: Int(Date().timeIntervalSince1970))
         }
         if result.action == .notifyFailure { notifyFailure(slot, state: result.state) }

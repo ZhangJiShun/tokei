@@ -27,6 +27,11 @@ struct ClaudeAccountEntry: Codable, Equatable {
     var cliQ7: Double?
     var cliQ7Reset: Int?
     var cliUpdated: Int?
+    /// 命令行读到的单模型周额度（Fable）。唤醒时用的发消息接口不带它，所以单独记读到的时间，
+    /// 没读到时保留上一次的数，不跟着 `cliUpdated` 一起变新。
+    var cliQf: Double?
+    var cliQfReset: Int?
+    var cliQfUpdated: Int?
 }
 
 /// 「从 t 起，当前登录的是 org」。额度页把 token 分给账号时按它切时间段。
@@ -246,28 +251,35 @@ enum ClaudeAccounts {
                 live = !liveAssigned && fresh && entry.updated == newest
                 if live { liveAssigned = true }
             }
-            // 命令行读数比桌面读数新时，5h 和周用它显示（Fable 周额度命令行读不到，仍用桌面的）。
+            // 命令行读数比桌面读数新时，5h 和周用它显示（Fable 周额度单独判断，见下面）。
             let cliUpdated = entry.cliUpdated ?? 0
             let useCLI = cliUpdated > entry.updated && (entry.cliQ5 != nil || entry.cliQ7 != nil)
             let cliFresh = useCLI && now - cliUpdated <= cliFreshTTL && now - cliUpdated >= -300
             let shown = useCLI ? cliUpdated : entry.updated
             var item: [String: Any] = ["org": org, "number": entry.number, "live": live, "q_updated": shown]
-            func put(_ value: Double?, _ reset: Int?, _ key: String, cli: Bool = false) {
+            // 当前登录但桌面读数还是换号前的老数，照样算过期。
+            let desktopCurrent = live && fresh
+            func put(_ value: Double?, _ reset: Int?, _ key: String, current: Bool) {
                 guard let value else { return }
                 item[key] = value
                 if let reset { item[key + "_reset"] = reset }
-                // 当前登录但桌面读数还是换号前的老数，照样算过期。
-                let current = cli ? cliFresh : (live && fresh)
                 item[key + "_stale"] = !current || (reset.map { $0 <= now } ?? false)
             }
             if useCLI {
-                put(entry.cliQ5, entry.cliQ5Reset, "q5", cli: true)
-                put(entry.cliQ7, entry.cliQ7Reset, "q7", cli: true)
+                put(entry.cliQ5, entry.cliQ5Reset, "q5", current: cliFresh)
+                put(entry.cliQ7, entry.cliQ7Reset, "q7", current: cliFresh)
             } else {
-                put(entry.q5, entry.q5Reset, "q5")
-                put(entry.q7, entry.q7Reset, "q7")
+                put(entry.q5, entry.q5Reset, "q5", current: desktopCurrent)
+                put(entry.q7, entry.q7Reset, "q7", current: desktopCurrent)
             }
-            put(entry.qf, entry.qfReset, "qf")
+            // Fable 周额度：命令行读数比桌面新就用命令行的（新鲜期单独按它自己的读取时间算）。
+            let cliQfUpdated = entry.cliQfUpdated ?? 0
+            if entry.cliQf != nil, cliQfUpdated > entry.updated {
+                let age = now - cliQfUpdated
+                put(entry.cliQf, entry.cliQfReset, "qf", current: age <= cliFreshTTL && age >= -300)
+            } else {
+                put(entry.qf, entry.qfReset, "qf", current: desktopCurrent)
+            }
             if let email = entry.email, !email.isEmpty { item["email"] = email }
             if let plan = entry.plan, !plan.isEmpty { item["plan"] = plan }
             return item
@@ -351,6 +363,12 @@ enum ClaudeAccounts {
         }
         put(entry.cliQ5, entry.cliQ5Reset, "q5")
         put(entry.cliQ7, entry.cliQ7Reset, "q7")
+        if let qfUpdated = entry.cliQfUpdated, entry.cliQf != nil {
+            let qfAge = now - qfUpdated
+            result["qf"] = entry.cliQf
+            if let reset = entry.cliQfReset { result["qf_reset"] = reset }
+            result["qf_stale"] = qfAge > cliFreshTTL || qfAge < -300 || (entry.cliQfReset.map { $0 <= now } ?? false)
+        }
         return result
     }
 
@@ -362,21 +380,30 @@ enum ClaudeAccounts {
     /// 记下自动唤醒用命令行读到的额度。只更新已经认识的账号（按组织 ID），不新建账号、不动编号和换号时间线。
     @discardableResult
     static func recordCLI(
-        org: String, q5: Double?, q5Reset: Int?, q7: Double?, q7Reset: Int?, at now: Int,
+        org: String, q5: Double?, q5Reset: Int?, q7: Double?, q7Reset: Int?,
+        qf: Double? = nil, qfReset: Int? = nil, at now: Int,
         into registry: inout ClaudeAccountRegistry
     ) -> Bool {
         let key = org.lowercased()
-        guard var entry = registry.accounts[key], q5 != nil || q7 != nil else { return false }
-        entry.cliQ5 = q5; entry.cliQ5Reset = q5Reset
-        entry.cliQ7 = q7; entry.cliQ7Reset = q7Reset
-        entry.cliUpdated = now
+        guard var entry = registry.accounts[key], q5 != nil || q7 != nil || qf != nil else { return false }
+        if q5 != nil || q7 != nil {
+            entry.cliQ5 = q5; entry.cliQ5Reset = q5Reset
+            entry.cliQ7 = q7; entry.cliQ7Reset = q7Reset
+            entry.cliUpdated = now
+        }
+        if let qf {
+            entry.cliQf = qf; entry.cliQfReset = qfReset
+            entry.cliQfUpdated = now
+        }
         registry.accounts[key] = entry
         return true
     }
 
-    static func observeCLI(org: String, q5: Double?, q5Reset: Int?, q7: Double?, q7Reset: Int?, at now: Int) {
+    static func observeCLI(org: String, q5: Double?, q5Reset: Int?, q7: Double?, q7Reset: Int?,
+                           qf: Double? = nil, qfReset: Int? = nil, at now: Int) {
         mutate { registry in
-            recordCLI(org: org, q5: q5, q5Reset: q5Reset, q7: q7, q7Reset: q7Reset, at: now, into: &registry)
+            recordCLI(org: org, q5: q5, q5Reset: q5Reset, q7: q7, q7Reset: q7Reset,
+                      qf: qf, qfReset: qfReset, at: now, into: &registry)
         }
     }
 

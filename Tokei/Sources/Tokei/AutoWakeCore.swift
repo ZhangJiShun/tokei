@@ -11,6 +11,8 @@ enum AutoWakeUsageParser {
     struct Reading: Equatable {
         var session: Window?
         var week: Window?
+        /// 「Current week (Fable)」这类单个模型的周额度（对应界面上的「周 · Fable」）；没有这一行就是 nil。
+        var modelWeek: Window?
         var notLoggedIn = false
         /// 只有一行「You are currently using your subscription…」抬头、没有任何窗口：
         /// 命令行读额度时被接口限流（429）或暂时不可用的样子。和「读不懂」分开，重试得更快。
@@ -34,6 +36,8 @@ enum AutoWakeUsageParser {
             } else if line.hasPrefix("Current week (all models):") {
                 reading.week = window(from: line, now: now)
                 reading.recognized = true
+            } else if line.hasPrefix("Current week ("), line.contains("):") {
+                reading.modelWeek = window(from: line, now: now)
             }
         }
         if !reading.recognized, lower.contains("subscription to power your claude code usage") {

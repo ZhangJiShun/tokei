@@ -30,6 +30,10 @@ struct AutoWakeCheck {
         check(r.session?.resetEpoch == epoch("2026-10-29 19:40"), "session reset \(String(describing: r.session?.resetEpoch))")
         check(r.week?.resetEpoch == epoch("2026-11-02 13:00"), "week reset")
         check(r.week?.usedPercent == 10, "week percent")
+        check(r.modelWeek == nil, "no model week line")
+        let withFable = AutoWakeUsageParser.parse(sample + "\nCurrent week (Fable): 40% used · resets Nov 2 at 1pm (Asia/Taipei)", now: now)
+        check(withFable.modelWeek?.usedPercent == 40 && withFable.modelWeek?.resetEpoch == epoch("2026-11-02 13:00"), "fable week")
+        check(withFable.week?.usedPercent == 10, "all-models week untouched by fable line")
 
         let noon = AutoWakeUsageParser.parse("Current session: 0% used · resets 12am (Asia/Taipei)", now: now)
         check(noon.session?.resetEpoch == epoch("2026-10-30 00:00"), "12am no date rolls to next day")

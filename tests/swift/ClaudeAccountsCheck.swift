@@ -116,6 +116,20 @@ import Foundation
         let desktopWins = ClaudeAccounts.payload(from: cli, now: 7_050)!.first { ($0["number"] as? Int) == 1 }!
         precondition(desktopWins["q5"] as? Double == 40)
 
+        // Fable 周额度：命令行读到比桌面新就用它，新鲜期按自己的读取时间算；没读到 Fable 的那次不冲掉旧数。
+        var fable = ClaudeAccountRegistry()
+        _ = ClaudeAccounts.record([obs(orgA, q5: 77, updated: 1_000, reset: 90_000),
+                                   ClaudeAccountObservation(org: orgB, q5: 3, q5Reset: 90_000, q7: 10, q7Reset: 90_100,
+                                                            qf: 11, qfReset: 90_200, updated: 1_000)], into: &fable)
+        precondition(ClaudeAccounts.recordCLI(org: orgB, q5: 32, q5Reset: 90_000, q7: 37, q7Reset: 90_100,
+                                              qf: 40, qfReset: 90_200, at: 6_000, into: &fable))
+        let withQf = ClaudeAccounts.payload(from: fable, now: 6_100)!.first { ($0["number"] as? Int) == 2 }!
+        precondition(withQf["qf"] as? Double == 40 && withQf["qf_stale"] as? Bool == false)
+        _ = ClaudeAccounts.recordCLI(org: orgB, q5: 33, q5Reset: 90_000, q7: 38, q7Reset: 90_100, at: 7_000, into: &fable)
+        precondition(fable.accounts[orgB]?.cliQf == 40 && fable.accounts[orgB]?.cliQfUpdated == 6_000)
+        let lateQf = ClaudeAccounts.payload(from: fable, now: 6_000 + ClaudeAccounts.cliFreshTTL + 60)!.first { ($0["number"] as? Int) == 2 }!
+        precondition(lateQf["qf"] as? Double == 40 && lateQf["qf_stale"] as? Bool == true)
+
         // 顶层读数的命令行来源：取各账号里命令行读数最新的那条；形状和客户端读数一致；超过新鲜期标过期。
         var snap = ClaudeAccountRegistry()
         _ = ClaudeAccounts.record([obs(orgA, q5: 70, updated: 1_000, reset: 9_000), obs(orgB, q5: 3, updated: 1_100, reset: 9_000)], into: &snap)
