@@ -398,8 +398,25 @@ enum ClaudeAccounts {
     /// 把按账号拆开的额度挂到 `raw["claude"]["accounts"]`；只有一个账号时什么都不挂。
     static func attach(to raw: inout [String: Any], now: Int = Int(Date().timeIntervalSince1970)) {
         guard var claude = raw["claude"] as? [String: Any] else { return }
-        if let list = payload(from: load(), now: now) { claude["accounts"] = list }
-        else { claude.removeValue(forKey: "accounts") }
+        guard let list = payload(from: load(), now: now) else {
+            claude.removeValue(forKey: "accounts")
+            raw["claude"] = claude
+            return
+        }
+        claude["accounts"] = list
+        // 顶层读数（菜单栏、额度提醒、额度轨迹、同步都读它）要讲「当前登录」的账号。
+        // 否则自动唤醒用命令行读了没登录的账号后，顶层会变成那个账号的数（例如菜单栏一直写 100%）。
+        if let live = list.first(where: { $0["live"] as? Bool == true }) {
+            for key in ["q5", "q5_reset", "q5_stale", "q7", "q7_reset", "q7_stale",
+                        "qf", "qf_reset", "qf_stale", "q_updated"] {
+                claude[key] = live[key]
+            }
+            if let org = live["org"] as? String {
+                var identities = raw["quota_identity"] as? [String: String] ?? [:]
+                identities["claude"] = SHA256.hash(data: Data(org.utf8)).map { String(format: "%02x", $0) }.joined()
+                raw["quota_identity"] = identities
+            }
+        }
         raw["claude"] = claude
     }
 }

@@ -71,6 +71,13 @@ import Foundation
         var raw: [String: Any] = ["claude": ["q5": 3]]
         ClaudeAccounts.attach(to: &raw, now: 2_000)
         precondition(((raw["claude"] as? [String: Any])?["accounts"] as? [[String: Any]])?.count == 2)
+        // 顶层读数跟「当前登录」的账号走，哪怕之前顶层装的是别的账号（命令行读了没登录的账号）。
+        var mixed: [String: Any] = ["claude": ["q5": 0.0, "q7": 21.0, "q_updated": 1_990]]
+        ClaudeAccounts.attach(to: &mixed, now: 2_000)
+        let topClaude = mixed["claude"] as! [String: Any]
+        precondition(topClaude["q5"] as? Double == 3 && topClaude["q7"] as? Double == 10)
+        precondition(topClaude["q_updated"] as? Int == 1_900 && topClaude["q5_stale"] as? Bool == false)
+        precondition((mixed["quota_identity"] as? [String: String])?["claude"]?.count == 64)
         // 换号时间线：第一次同时发现两个账号，按读数先后各记一笔；之后最新账号变了才追加。
         var tl = ClaudeAccountRegistry()
         _ = ClaudeAccounts.record([obs(orgB, q5: 3, updated: 2_000), obs(orgA, q5: 77, updated: 1_000)], into: &tl)
