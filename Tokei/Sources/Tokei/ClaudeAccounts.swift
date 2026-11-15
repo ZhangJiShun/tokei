@@ -43,6 +43,10 @@ struct ClaudeAccountRegistry: Codable, Equatable {
     var lastDiscovery = 0
     /// 换号时间线，按时间升序；第一条之前的时间归不了账号。
     var timeline: [ClaudeAccountSwitch] = []
+    /// 桌面版最近一次发请求用的组织 ID 和时间（任何 `organizations/<id>/…` 请求都算，不只是额度）。
+    /// 刚换号时桌面版不一定马上查额度，靠它才能及时认出「当前登录」换了人。
+    var activeOrg: String?
+    var activeSeen = 0
 
     init() {}
 
@@ -52,6 +56,8 @@ struct ClaudeAccountRegistry: Codable, Equatable {
         accounts = try c.decodeIfPresent([String: ClaudeAccountEntry].self, forKey: .accounts) ?? [:]
         lastDiscovery = try c.decodeIfPresent(Int.self, forKey: .lastDiscovery) ?? 0
         timeline = try c.decodeIfPresent([ClaudeAccountSwitch].self, forKey: .timeline) ?? []
+        activeOrg = try c.decodeIfPresent(String.self, forKey: .activeOrg)
+        activeSeen = try c.decodeIfPresent(Int.self, forKey: .activeSeen) ?? 0
     }
 }
 
@@ -93,6 +99,19 @@ enum ClaudeAccounts {
             from = range.upperBound
         }
         return nil
+    }
+
+    /// 缓存文件开头的请求地址里的组织 ID，任何 `…/organizations/<uuid>/…` 接口都认。
+    /// 只看开头一段（请求地址在那里），免得把响应正文里出现的别的组织 ID 当成当前账号。
+    static func requestOrganizationID(in data: Data, scanLimit: Int = 4096) -> String? {
+        let head = data.prefix(scanLimit)
+        let marker = Data("organizations/".utf8)
+        guard let range = head.range(of: marker),
+              let end = head.index(range.upperBound, offsetBy: 36, limitedBy: head.endIndex),
+              end < head.endIndex, head[end] == UInt8(ascii: "/"),
+              let text = String(data: head[range.upperBound..<end], encoding: .utf8), isUUID(text)
+        else { return nil }
+        return text.lowercased()
     }
 
     static func isUUID(_ text: String) -> Bool {
@@ -159,6 +178,26 @@ enum ClaudeAccounts {
         return changed
     }
 
+    /// 记下桌面版最近一次请求用的账号。`since` 是这个账号这一轮连续请求里最早的时间，
+    /// 换了人就从那里在时间线上记一笔（只给已经记过额度的账号记，没见过额度的账号不进时间线）。
+    @discardableResult
+    static func noteActive(org rawOrg: String, at time: Int, since: Int, in registry: inout ClaudeAccountRegistry) -> Bool {
+        guard isUUID(rawOrg), time >= registry.activeSeen else { return false }
+        let org = rawOrg.lowercased()
+        var changed = false
+        if registry.activeOrg != org || registry.activeSeen != time {
+            registry.activeOrg = org
+            registry.activeSeen = time
+            changed = true
+        }
+        let start = min(since, time)
+        if registry.accounts[org] != nil, let last = registry.timeline.last, last.org != org, start >= last.t {
+            registry.timeline.append(ClaudeAccountSwitch(t: start, org: org))
+            changed = true
+        }
+        return changed
+    }
+
     /// 对调两个账号的编号（设置里的「⇄」）。
     @discardableResult
     static func swapNumbers(_ a: String, _ b: String, in registry: inout ClaudeAccountRegistry) -> Bool {
@@ -184,16 +223,29 @@ enum ClaudeAccounts {
     // MARK: 输出给界面
 
     /// 按账号拆开的额度；不足两个账号返回 nil（界面保持原样）。
-    /// 读数最新、且在 `liveTTL` 内的那个账号算「当前登录」；其余账号的所有窗口都标成过期。
+    /// 「当前登录」：桌面版最近请求用的账号（见 `activeOrg`）；没有这条线索时，退回读数最新、且在 `liveTTL` 内的那个账号。
+    /// 其余账号的所有窗口都标成过期。
     static func payload(from registry: ClaudeAccountRegistry, now: Int) -> [[String: Any]]? {
         guard registry.accounts.count >= 2 else { return nil }
         let newest = registry.accounts.values.map(\.updated).max() ?? 0
         let ordered = registry.accounts.sorted { ($0.value.number, $0.key) < ($1.value.number, $1.key) }
+        // 桌面版最近的请求比所有额度读数都新、且还在新鲜期内：它用的账号就是当前登录（刚换号还没查额度时也认得出）。
+        let activeAge = now - registry.activeSeen
+        let activeOrg = registry.activeOrg.flatMap { org -> String? in
+            guard registry.accounts[org] != nil, registry.activeSeen >= newest,
+                  activeAge <= liveTTL, activeAge >= -300 else { return nil }
+            return org
+        }
         var liveAssigned = false
         return ordered.map { org, entry in
             let fresh = entry.updated > 0 && now - entry.updated <= liveTTL && now - entry.updated >= -300
-            let live = !liveAssigned && fresh && entry.updated == newest
-            if live { liveAssigned = true }
+            let live: Bool
+            if let activeOrg {
+                live = org == activeOrg
+            } else {
+                live = !liveAssigned && fresh && entry.updated == newest
+                if live { liveAssigned = true }
+            }
             // 命令行读数比桌面读数新时，5h 和周用它显示（Fable 周额度命令行读不到，仍用桌面的）。
             let cliUpdated = entry.cliUpdated ?? 0
             let useCLI = cliUpdated > entry.updated && (entry.cliQ5 != nil || entry.cliQ7 != nil)
@@ -204,7 +256,8 @@ enum ClaudeAccounts {
                 guard let value else { return }
                 item[key] = value
                 if let reset { item[key + "_reset"] = reset }
-                let current = cli ? cliFresh : live
+                // 当前登录但桌面读数还是换号前的老数，照样算过期。
+                let current = cli ? cliFresh : (live && fresh)
                 item[key + "_stale"] = !current || (reset.map { $0 <= now } ?? false)
             }
             if useCLI {
@@ -335,6 +388,11 @@ enum ClaudeAccounts {
             if let discoveredAt { registry.lastDiscovery = discoveredAt }
             return registry != original
         }
+    }
+
+    /// 桌面版有新请求时调用：记下当前账号并落盘（有变化才写）。
+    static func observeActive(org: String, at time: Int, since: Int) {
+        mutate { registry in noteActive(org: org, at: time, since: since, in: &registry) }
     }
 
     /// 把按账号拆开的额度挂到 `raw["claude"]["accounts"]`；只有一个账号时什么都不挂。

@@ -220,6 +220,32 @@ final class DataLoader {
             qf: snapshot.qf, qfReset: snapshot.qfReset, updated: snapshot.updated)
     }
 
+    /// 一轮最多看多少个新缓存文件来找「桌面版正在用哪个账号」。
+    private static let claudeActiveScanLimit = 300
+
+    /// 从比上次记下的请求更新的缓存文件里（从新到旧）找桌面版最近一次请求用的账号；
+    /// 再往旧看，同一账号连续的请求里最早那条就是它这次开始用的时间（换号时间线用）。
+    /// 不按额度扫描的「新文件」边界走：升级后第一次运行时，那条边界已经越过了刚换号的那批请求。
+    private static func noteClaudeActiveAccount(records: [ClaudeCacheRecord]) {
+        let seen = ClaudeAccounts.load().activeSeen
+        var found: (org: String, at: Int, since: Int)?
+        for record in records.prefix(while: { Int($0.modified) > seen }).prefix(claudeActiveScanLimit) {
+            guard record.size > 0, record.size <= claudeCacheFileLimit,
+                  let handle = try? FileHandle(forReadingFrom: record.url) else { continue }
+            let head = (try? handle.read(upToCount: 4096)) ?? nil
+            try? handle.close()
+            guard let head, let org = ClaudeAccounts.requestOrganizationID(in: head) else { continue }
+            let time = Int(record.modified)
+            if let current = found {
+                guard current.org == org else { break }
+                found?.since = time
+            } else {
+                found = (org, time, time)
+            }
+        }
+        if let found { ClaudeAccounts.observeActive(org: found.org, at: found.at, since: found.since) }
+    }
+
     /// 去缓存里找「别的账号」的读数：从新到旧看一批文件，每个账号只留最新的一条。
     /// 平时只靠当前读数记账，账号换走后就看不到它了；这里隔几小时补一次，启动后第一次也会补。
     private static func discoverClaudeAccounts(records: [ClaudeCacheRecord], now: Int) {
@@ -286,6 +312,7 @@ final class DataLoader {
             $0.modified > state.scanModified ||
                 ($0.modified == state.scanModified && !boundary.contains($0.signature))
         }
+        noteClaudeActiveAccount(records: records)
         var inspected = Set<String>()
         var selected: (ClaudeCacheRecord, ClaudeQuotaSnapshot)?
 

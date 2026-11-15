@@ -131,6 +131,42 @@ import Foundation
         precondition(ClaudeAccounts.org(at: 9_999, in: line) == orgA)
         precondition(ClaudeAccounts.org(at: 5, in: []) == nil)
 
+        // 桌面版刚换号、还没查额度：任何组织接口的请求都能认出当前账号。
+        precondition(ClaudeAccounts.requestOrganizationID(in: Data("https://claude.ai/api/organizations/\(orgB)/plugins?x".utf8)) == orgB)
+        precondition(ClaudeAccounts.requestOrganizationID(in: Data("organizations/\(orgB)".utf8)) == nil)
+        precondition(ClaudeAccounts.requestOrganizationID(in: Data("organizations/short/plugins".utf8)) == nil)
+        precondition(ClaudeAccounts.requestOrganizationID(in: Data(String(repeating: "x", count: 5000).utf8) + Data("organizations/\(orgB)/usage".utf8)) == nil)
+        var switched = ClaudeAccountRegistry()
+        _ = ClaudeAccounts.record([obs(orgB, q5: 0, updated: 1_000), obs(orgA, q5: 11, updated: 10_000, reset: 50_000)], into: &switched)
+        precondition(switched.timeline.last?.org == orgA)
+        // 换号前：A 读数最新，是当前登录。
+        precondition(ClaudeAccounts.payload(from: switched, now: 10_100)!.first { $0["org"] as? String == orgA }!["live"] as? Bool == true)
+        precondition(ClaudeAccounts.noteActive(org: orgB.uppercased(), at: 10_400, since: 10_200, in: &switched))
+        let afterSwitch = ClaudeAccounts.payload(from: switched, now: 10_500)!
+        let rowA = afterSwitch.first { $0["org"] as? String == orgA }!, rowB = afterSwitch.first { $0["org"] as? String == orgB }!
+        precondition(rowB["live"] as? Bool == true && rowA["live"] as? Bool == false)
+        // B 的桌面读数还是换号前的老数：当前登录，但读数照样标过期；A 换走了也标过期。
+        precondition(rowB["q5_stale"] as? Bool == true && rowA["q5_stale"] as? Bool == true)
+        // 时间线从这一轮连续请求里最早那条记起；旧请求不倒退；重复同一条不算变化。
+        precondition(switched.timeline.last == ClaudeAccountSwitch(t: 10_200, org: orgB))
+        precondition(!ClaudeAccounts.noteActive(org: orgA, at: 10_300, since: 10_300, in: &switched))
+        precondition(!ClaudeAccounts.noteActive(org: orgB, at: 10_400, since: 10_200, in: &switched))
+        // 换回 A 并查了额度：额度读数比请求新，按读数判断。
+        _ = ClaudeAccounts.record([obs(orgA, q5: 12, updated: 11_000, reset: 50_000)], into: &switched)
+        precondition(ClaudeAccounts.payload(from: switched, now: 11_100)!.first { $0["org"] as? String == orgA }!["live"] as? Bool == true)
+        // 请求超过新鲜期：退回老规则（读数也过期了，谁都不是当前登录）。
+        var quiet = switched; quiet.accounts[orgA]?.updated = 10_000
+        precondition(ClaudeAccounts.payload(from: quiet, now: 10_400 + ClaudeAccounts.liveTTL + 10)!.allSatisfy { $0["live"] as? Bool == false })
+        // 没记过额度的账号：不进时间线，也不让别人变成「未登录」。
+        var unknown = switched
+        let orgD = "d0d0d0d0-0000-4000-8000-000000000000"
+        precondition(ClaudeAccounts.noteActive(org: orgD, at: 12_000, since: 12_000, in: &unknown))
+        precondition(unknown.timeline.last?.org != orgD)
+        precondition(ClaudeAccounts.payload(from: unknown, now: 12_100)!.first { $0["org"] as? String == orgA }!["live"] as? Bool == true)
+        // 旧记录文件没有这两个字段也能读。
+        let legacyActive = try! JSONDecoder().decode(ClaudeAccountRegistry.self, from: Data(#"{"version":1,"accounts":{}}"#.utf8))
+        precondition(legacyActive.activeOrg == nil && legacyActive.activeSeen == 0)
+
         print("Claude accounts checks passed")
     }
 }
