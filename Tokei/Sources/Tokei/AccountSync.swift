@@ -18,8 +18,14 @@ final class AccountSync: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     /// 预演得到的待补齐文件数；nil = 还没算出来或脚本不可用。
     @Published private(set) var pending: Int?
-    /// 每个账号文件夹里的会话数（按账号文件夹名排序）。
-    @Published private(set) var counts: [Int] = []
+    /// 每个账号文件夹里的会话数。能靠组织 ID 对上账号记录时，编号就是记录里的编号并按它排序（与总览、额度页一致）；
+    /// 对不上时退回按账号文件夹名排序、编号按排列顺序。
+    @Published private(set) var rows: [SessionRow] = []
+
+    struct SessionRow: Equatable {
+        var number: Int
+        var count: Int
+    }
 
     static let scriptPath = NSHomeDirectory() + "/.agents/bin/sync-claude-sessions"
     static let sessionsRoot = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code-sessions"
@@ -34,9 +40,9 @@ final class AccountSync: ObservableObject {
         Task {
             let out = await Self.run(Self.scriptPath, [])
             let n = Self.parsePending(out.text)
-            let c = Self.sessionCounts()
+            let c = Self.sessionRows()
             pending = out.ok ? n : nil
-            counts = c
+            rows = c
         }
     }
 
@@ -70,7 +76,7 @@ final class AccountSync: ObservableObject {
             phase = .running(step: 2)
             _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
             phase = .done(copied: copied, backup: backup)
-            counts = Self.sessionCounts()
+            rows = Self.sessionRows()
             pending = 0
         }
     }
@@ -98,17 +104,28 @@ final class AccountSync: ObservableObject {
         return Int(text[r.upperBound...].prefix { $0.isNumber }) ?? 0
     }
 
-    nonisolated static func sessionCounts() -> [Int] {
+    /// 目录结构是 <账号文件夹>/<组织 ID>/local_*.json，组织 ID 正好是账号记录的键。
+    /// 每个账号文件夹下的组织都对得上、且只对到同一个编号，才算可靠对应；有一个对不上就整体退回按排列顺序编号。
+    nonisolated static func sessionRows() -> [SessionRow] {
         let fm = FileManager.default
         guard let accts = try? fm.contentsOfDirectory(atPath: sessionsRoot).sorted() else { return [] }
-        return accts.map { a in
+        let registry = ClaudeAccounts.load().accounts
+        var counts: [Int] = [], numbers: [Int?] = []
+        for a in accts {
             let acct = sessionsRoot + "/" + a
-            let orgs = (try? fm.contentsOfDirectory(atPath: acct)) ?? []
-            return orgs.reduce(0) { sum, o in
+            let orgs = ((try? fm.contentsOfDirectory(atPath: acct)) ?? []).filter { !$0.hasPrefix(".") }
+            counts.append(orgs.reduce(0) { sum, o in
                 let files = (try? fm.contentsOfDirectory(atPath: acct + "/" + o)) ?? []
                 return sum + files.filter { $0.hasPrefix("local_") && $0.hasSuffix(".json") }.count
-            }
+            })
+            let nums = Set(orgs.compactMap { registry[$0.lowercased()]?.number })
+            numbers.append(nums.count == 1 && orgs.allSatisfy { registry[$0.lowercased()] != nil } ? nums.first : nil)
         }
+        let mapped = numbers.compactMap { $0 }
+        if mapped.count == numbers.count, Set(mapped).count == mapped.count {
+            return zip(mapped, counts).map { SessionRow(number: $0, count: $1) }.sorted { $0.number < $1.number }
+        }
+        return counts.enumerated().map { SessionRow(number: $0.offset + 1, count: $0.element) }
     }
 
     static func claudeRunning() -> Bool {
@@ -226,10 +243,10 @@ struct AccountsPageView: View {
                 .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.warnOrange)
         } else {
             HStack(spacing: 8) {
-                ForEach(Array(sync.counts.enumerated()), id: \.offset) { i, n in
+                ForEach(Array(sync.rows.enumerated()), id: \.offset) { i, row in
                     if i > 0 { Text("·").foregroundStyle(Theme.tTertiary) }
-                    AccountBadge(number: i + 1, tint: Theme.claude, size: 15)
-                    Text(L("%@ 个会话", "\(n)")).font(.num(Theme.fontSize(11.5), .semibold))
+                    AccountBadge(number: row.number, tint: Theme.claude, size: 15)
+                    Text(L("%@ 个会话", "\(row.count)")).font(.num(Theme.fontSize(11.5), .semibold))
                 }
             }
             .font(.system(size: Theme.fontSize(11.5)))

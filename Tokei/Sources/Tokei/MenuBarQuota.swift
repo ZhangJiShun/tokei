@@ -181,12 +181,20 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
                 stale: stale, reset: source.reset(in: usage)) {
                 return MenuBarMetric(kind: .quota(source), value: "—", remaining: nil, stale: true)
             }
-            let remaining = 100 - used
+            let remaining = MenuBarPercent.clamped(100 - used)
             return MenuBarMetric(kind: .quota(source),
-                                 value: String(format: "%.0f", remaining),
+                                 value: MenuBarPercent.text(remaining),
                                  remaining: remaining, stale: stale)
         }
     }
+}
+
+/// 菜单栏上的剩余百分比：先限幅到 0...100，再四舍五入成整数文字。
+/// 读数偶尔会略超 100%（如 100.4），不限幅会出现「-0」或负数；各处文字都走这里，取整口径一致。
+enum MenuBarPercent {
+    static func clamped(_ remaining: Double) -> Double { min(100, max(0, remaining)) }
+    static func int(_ remaining: Double) -> Int { Int(clamped(remaining).rounded()) }
+    static func text(_ remaining: Double) -> String { String(int(remaining)) }
 }
 
 enum MenuBarMetricKind: Equatable {

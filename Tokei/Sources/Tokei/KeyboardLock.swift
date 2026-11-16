@@ -175,6 +175,7 @@ struct KeyboardLockCover: View {
     var showButton: Bool
     @State private var progress: CGFloat = 0
     @State private var holding = false
+    @State private var pressSerial = 0   // 每次按下/松开都 +1,延时回调只认"还是这一次按压"
     private let holdSeconds = 2.0
 
     var body: some View {
@@ -225,9 +226,11 @@ struct KeyboardLockCover: View {
             .onChanged { _ in
                 guard hold, !holding else { return }
                 holding = true
+                pressSerial += 1
+                let mine = pressSerial
                 withAnimation(Motion.holdFill(holdSeconds)) { progress = 1 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + holdSeconds) {
-                    if holding && progress >= 1 { lock.unlock() }
+                    if holding && pressSerial == mine && progress >= 1 { lock.unlock() }
                 }
             }
             .onEnded { value in
@@ -238,6 +241,7 @@ struct KeyboardLockCover: View {
                     return
                 }
                 holding = false
+                pressSerial += 1
                 withAnimation(Motion.holdRelease) { progress = 0 }
             })
     }

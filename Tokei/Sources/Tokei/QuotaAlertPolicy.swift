@@ -69,9 +69,13 @@ struct QuotaAlertPolicy {
         guard settings.enabled else { resetBaselines(); return [] }
         var events: [QuotaAlertEvent] = []
         for sample in samples {
-            guard settings.windows.contains(sample.id), sample.valid(at: now) else {
+            // 窗口没勾选：照旧清掉基线。
+            guard settings.windows.contains(sample.id) else {
                 previous.removeValue(forKey: sample.id); continue
             }
+            // 勾选了但此刻读数无效（过期等）：保留基线,恢复后若 identity 和 reset 没变,
+            // 过期期间跌破阈值的也能被"前高后低"的判断抓到,不会漏弹。
+            guard sample.valid(at: now) else { continue }
             let remaining = 100 - sample.used!
             guard var prior = previous[sample.id], prior.sample.identity == sample.identity,
                   prior.sample.reset == sample.reset else {

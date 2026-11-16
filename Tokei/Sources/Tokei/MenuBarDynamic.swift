@@ -312,7 +312,7 @@ enum MenuBarDynamic {
         group.otherAccounts = accounts.filter { $0.number != live.number }.sorted { $0.number < $1.number }.map { a in
             let parts = (QuotaDialBuilder.windows(forToolID: "claude#\(a.number)", usage: usage)?.windows ?? [])
                 .filter { $0.id == "5h" || $0.id == "week" }
-                .map { "\($0.id == "5h" ? "5h" : L("周")) \(Int($0.remaining.rounded()))%" }
+                .map { "\($0.id == "5h" ? "5h" : L("周")) \(MenuBarPercent.int($0.remaining))%" }
             return .init(number: a.number, text: ([L("未登录")] + parts).joined(separator: " · "))
         }
         return group
@@ -353,7 +353,7 @@ enum MenuBarDynamic {
                let windows = QuotaDialBuilder.windows(forToolID: other.usageID, usage: usage)?.windows,
                let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) }),
                !windows[index].stale {
-                text += L("（剩余 %@）", "\(Int(windows[index].remaining.rounded()))%")
+                text += L("（剩余 %@）", "\(MenuBarPercent.int(windows[index].remaining))%")
             }
             return .init(text: text, toolID: other.id)
         }
@@ -370,7 +370,7 @@ enum MenuBarDynamic {
         let text: String
         if !hasUsage { text = "…" }
         else if let valueText { text = valueText }
-        else if let remaining { text = "\(Int(remaining.rounded()))%" }
+        else if let remaining { text = "\(MenuBarPercent.int(remaining))%" }
         else { text = "—" }
         // 菜单栏一律单色：额度告急也不变色（颜色只留给悬停面板里的条）。
         let title = NSAttributedString(
@@ -397,7 +397,7 @@ enum MenuBarDynamic {
                 lines.append(L("%@ 已重置，等下一次读数", w.title))
                 continue
             }
-            var line = L("%@ 剩余 %@%%", w.title, String(Int(w.remaining.rounded())))
+            var line = L("%@ 剩余 %@%%", w.title, MenuBarPercent.text(w.remaining))
             if w.stale {
                 line += " · " + L("读数已过期")
             } else if let minutes = w.minutesToReset(now: now), minutes > 0 {

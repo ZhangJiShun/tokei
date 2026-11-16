@@ -1047,6 +1047,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel(anchorButton button: NSStatusBarButton) {
+        hoverCard.hide()   // 不论从哪条路径打开面板，悬停卡片都先收起，避免两块叠在一起
         store.refresh(prewarmQuotaDetail: true)
         updatePanelLayout(for: button)
         panelController.show(size: panelLayout.contentSize, anchorButton: button)

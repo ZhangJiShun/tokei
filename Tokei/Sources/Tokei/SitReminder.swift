@@ -9,6 +9,8 @@ import IOKit
 final class SitReminder: ObservableObject {
     private var timer: Timer?
     private var workStart: Date?
+    private var lastTick: Date?                  // 上一次 tick 的时间,用来发现"中间睡过/离开过"
+    private var sleepObservers: [NSObjectProtocol] = []
     private let idleAwayThreshold: Double = 300   // 空闲 ≥5 分钟 = 离开,计时清零
 
     var enabled: Bool { UserDefaults.standard.bool(forKey: "sitReminderOn") }
@@ -22,15 +24,31 @@ final class SitReminder: ObservableObject {
     func start() {
         stop()
         workStart = Date()
+        lastTick = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+        // 系统或屏幕睡眠 = 离开,计时清零;观察者随提醒开关成对添加和移除。
+        let nc = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            sleepObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.workStart = nil
+            })
+        }
     }
 
     func stop() {
         timer?.invalidate(); timer = nil
         workStart = nil
+        lastTick = nil
+        let nc = NSWorkspace.shared.notificationCenter
+        sleepObservers.forEach { nc.removeObserver($0) }
+        sleepObservers.removeAll()
     }
 
     private func tick() {
+        let now = Date()
+        // 两次 tick 间隔远大于 30 秒 = 中间睡眠过,按离开处理,不用睡前的起点算。
+        if let last = lastTick, now.timeIntervalSince(last) > 90 { workStart = nil }
+        lastTick = now
         let idle = Self.idleSeconds()
         if idle >= idleAwayThreshold {           // 离开了 → 清零
             workStart = nil

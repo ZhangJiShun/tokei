@@ -23,6 +23,12 @@ final class KeepAwake: ObservableObject {
     func toggle() { active ? stop() : start(minutes: nil) }
 
     func start(minutes: Int?) {
+        let end = (minutes ?? 0) > 0 ? Date().addingTimeInterval(Double(minutes!) * 60) : nil
+        start(endsAt: end)
+    }
+
+    // 按结束时刻启动:切换模式时保留原来的 endsAt,不被取整改掉。
+    private func start(endsAt end: Date?) {
         clear()
         // 系统电源断言的名字（pmset -g assertions 里看得到），不是界面文案。
         let name = "Tokei 防休眠" as CFString // l10n-ignore
@@ -35,18 +41,15 @@ final class KeepAwake: ObservableObject {
         IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                                     level, name, &systemID)
         active = true
-        if let m = minutes, m > 0 {
-            endsAt = Date().addingTimeInterval(Double(m) * 60)
-            timer = Timer.scheduledTimer(withTimeInterval: Double(m) * 60, repeats: false) { [weak self] _ in
+        endsAt = end
+        if let end = end {
+            timer = Timer.scheduledTimer(withTimeInterval: max(1, end.timeIntervalSinceNow), repeats: false) { [weak self] _ in
                 self?.stop()
             }
-        } else {
-            endsAt = nil
         }
-        if lowBatteryGuard {
-            batteryTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-                self?.checkBattery()
-            }
+        // 定时器无条件建:checkBattery 里会看开关,运行中再开"低电量保护"也生效。
+        batteryTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            self?.checkBattery()
         }
         notifyMenu()
     }
@@ -62,8 +65,7 @@ final class KeepAwake: ObservableObject {
     func setMode(allowDisplaySleep: Bool) {
         self.allowDisplaySleep = allowDisplaySleep
         if active {
-            let mins = endsAt.map { max(1, Int($0.timeIntervalSinceNow / 60)) }
-            start(minutes: mins)
+            start(endsAt: endsAt)
         }
     }
 

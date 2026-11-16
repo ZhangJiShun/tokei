@@ -32,8 +32,19 @@ struct MenuBarQuotaSourceCheck {
         try checkDensity()
         try checkFamilyColors()
         try checkIdlePlan()
+        try checkPercentClamp()
 
         print("menu bar quota source checks passed")
+    }
+
+    private static func checkPercentClamp() throws {
+        try expect(MenuBarPercent.text(100 - 100.4) == "0", "used 100.4 should show 0, got \(MenuBarPercent.text(100 - 100.4))")
+        try expect(MenuBarPercent.text(100 - 103) == "0", "used 103 should show 0")
+        try expect(MenuBarPercent.text(100 - (-3)) == "100", "negative used should cap at 100")
+        // 49.5 已用 → 剩 50.5 → 51；两条路径（数据层文字 / 菜单栏文字）必须一致。
+        try expect(MenuBarPercent.text(100 - 49.5) == "\(MenuBarPercent.int(100 - 49.5))",
+                   "text and int paths disagree")
+        try expect(MenuBarPercent.text(100 - 49.5) == "51", "50.5 should round to 51")
     }
 
     private static func checkSourceIdentity() throws {

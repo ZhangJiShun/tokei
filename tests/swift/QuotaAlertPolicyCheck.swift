@@ -42,6 +42,28 @@ import Foundation
         precondition(PresentationFreshness.resolve(updated: now - 3600, stale: false, hasValue: true, reset: now + 60, now: now) == .stale(now - 3600))
         precondition(PresentationFreshness.resolve(updated: now - 3600, stale: false, hasValue: true, reset: now + 60, now: now, maxAge: 7200) == .current(now - 3600))
 
+        // 过期期间从阈值以上掉到阈值以下：同 identity、同 reset 恢复后必须补弹一次 low。
+        policy = .init()
+        _ = evaluate(sample(60), &policy)   // 剩 40%，有效基线
+        precondition(policy.evaluate([sample(95, time: now + 1800, stale: true)], settings: settings,
+                                     activeTools: active, now: now + 1800, minute: 720).isEmpty)
+        let recovered = evaluate(sample(90, time: now + 3600), &policy)
+        precondition(recovered.count == 1 && recovered[0].kind == .low, "stale gap must not swallow the low alert")
+        // 窗口被取消勾选后基线清除：重新勾选后的第一次读数只建基线、不弹。
+        policy = .init()
+        _ = evaluate(sample(60), &policy)
+        var unchecked = settings; unchecked.windows = []
+        precondition(policy.evaluate([sample(60, time: now + 60)], settings: unchecked,
+                                     activeTools: active, now: now + 60, minute: 720).isEmpty)
+        precondition(evaluate(sample(90, time: now + 120), &policy).isEmpty, "unchecked window must drop its baseline")
+        // 换周期（reset 变了）照旧重建基线，不弹。
+        policy = .init()
+        _ = evaluate(sample(60), &policy)
+        precondition(policy.evaluate([sample(60, time: now + 1800, stale: true)], settings: settings,
+                                     activeTools: active, now: now + 1800, minute: 720).isEmpty)
+        precondition(evaluate(sample(90, time: now + 3600, reset: now + 20000), &policy).isEmpty,
+                     "new cycle after a stale gap rebuilds the baseline")
+
         policy = .init(); settings.quiet = true
         precondition(settings.isQuiet(minute: 23 * 60) && settings.isQuiet(minute: 7 * 60))
         precondition(!settings.isQuiet(minute: 8 * 60) && !settings.isQuiet(minute: 21 * 60))

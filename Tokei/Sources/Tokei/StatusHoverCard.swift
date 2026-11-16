@@ -350,7 +350,7 @@ struct MiniPanelView: View {
                                         stale: stale || row.remaining == nil)
         // 数字用工具色满色（只有条分深浅）：浅档的不透明度写成字会看不清。
         let textColor = row.tone == .ok && !stale && row.remaining != nil ? base : color
-        let pct = row.remaining.map { "\(Int($0.rounded()))%" } ?? "—"
+        let pct = row.remaining.map { "\(MenuBarPercent.int($0))%" } ?? "—"
         let trailing: String
         switch row.state {
         case .reset: trailing = L("已重置，等下一次读数")
@@ -467,7 +467,7 @@ struct MiniPanelView: View {
                                 .animation(Motion.ring, value: fraction)
                         }
                     }
-                Text("\(Int(remaining.rounded()))%")
+                Text("\(MenuBarPercent.int(remaining))%")
                     .font(.num(Theme.fontSize(10.5), .semibold))
                     .foregroundStyle(row.stale ? color : (remaining <= 30 ? color : base))
                     .lineLimit(1)
