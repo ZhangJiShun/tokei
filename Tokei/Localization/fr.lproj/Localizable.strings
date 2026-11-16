@@ -395,6 +395,10 @@
 "置顶" = "Épingler";
 "耗时" = "Écoulé";
 "背景动效" = "Animation du fond";
+"主显示器" = "Écran principal";
+"内建显示器" = "Écran intégré";
+"显示器" = "Écran";
+"切换主显示器：两块屏互换" = "Changer d'écran principal : échanger les deux écrans";
 "不常用的小功能收在这里" = "Les petites fonctions rangées ici, hors de l'en-tête";
 "保持唤醒" = "Rester éveillé";
 "时长" = "Durée";

@@ -553,6 +553,10 @@
 "%@ · 总用量" = "%@ · Total usage";
 "通用" = "General";
 "背景动效" = "Background motion";
+"主显示器" = "Main display";
+"内建显示器" = "Built-in display";
+"显示器" = "Display";
+"切换主显示器：两块屏互换" = "Switch main display: swap the two screens";
 "不常用的小功能收在这里" = "Small features live here, out of the header";
 "保持唤醒" = "Keep awake";
 "时长" = "Duration";

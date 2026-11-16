@@ -79,6 +79,7 @@ struct PanelView: View {
     @AppStorage(BrightnessModel.enabledKey) private var brightnessEnabled = true
     @ObservedObject private var brightness = BrightnessModel.shared
     @ObservedObject private var keyControl = MonitorKeyControl.shared
+    @ObservedObject private var mainDisplay = MainDisplay.shared
     @AppStorage(MonitorKeyControl.enabledKey) private var monitorKeyEnabled = false
     @State private var brightnessOpen = false
     /// 面板皮肤：每日轮换（七曜，默认）或固定某一套（含玻璃原版），见 Skin.swift。
@@ -476,6 +477,10 @@ struct PanelView: View {
                         copyPageImage()
                     }
                     .iconTip(copyFeedback ? L("已复制") : L("复制本页图"))
+                }
+                if mainDisplay.available && mainDisplay.items.count == 2 {
+                    ToolbarIconButton(icon: "rectangle.2.swap", active: false) { mainDisplay.swap() }
+                        .iconTip(L("切换主显示器：两块屏互换"))
                 }
                 ToolbarIconButton(icon: store.panelPinned ? "pin.fill" : "pin", active: store.panelPinned) {
                     store.panelPinned.toggle()
@@ -3255,7 +3260,7 @@ struct PanelView: View {
                     .foregroundStyle(Theme.tTertiary)
             }
             .staggerIn(0)
-            if brightnessEnabled {
+            if brightnessEnabled || mainDisplay.available {
                 toolsMonitorSection.staggerIn(1)
             }
             settingsSection("cup.and.saucer", L("防休眠")) {
@@ -3295,8 +3300,18 @@ struct PanelView: View {
     /// 小工具页的「外接显示器」卡（2026-11-08 效果图排法 X）：亮度、音量，加键盘控制开关。
     var toolsMonitorSection: some View {
         settingsSection("display", L("外接显示器")) {
+            if mainDisplay.available {
+                settingsControlRow(L("主显示器")) {
+                    ChoiceSegmented(
+                        options: mainDisplay.items.map { (id: $0.id, label: $0.name) },
+                        selection: Binding(
+                            get: { mainDisplay.items.first(where: \.isMain)?.id ?? 0 },
+                            set: { mainDisplay.setMain($0) }))
+                        .frame(width: 230)
+                }
+            }
             if brightness.availability == .available {
-                if !brightness.displayName.isEmpty {
+                if !brightness.displayName.isEmpty && !mainDisplay.available {
                     settingsValueRow(L("当前显示器")) {
                         Text(brightness.displayName)
                             .font(.system(size: Theme.fontSize(10.5), weight: .medium))
@@ -3342,6 +3357,7 @@ struct PanelView: View {
         .onAppear {
             brightness.probe()
             keyControl.apply()
+            mainDisplay.refresh()
         }
     }
 
