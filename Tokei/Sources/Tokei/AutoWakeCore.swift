@@ -48,6 +48,14 @@ enum AutoWakeUsageParser {
 
     /// 发消息时返回流里的 `rate_limit_event`：带着当前 5 小时窗口和周窗口的重置时间与已用比例（小数 0～1）。
     /// 走的是发消息的接口，不受额度查询接口限流影响，所以唤醒后直接拿它确认新窗口。
+    /// 唤醒消息被周额度挡回时的报错：「You've hit your weekly limit · resets 6pm (Asia/Taipei)」，取出重置时刻。
+    static func weeklyLimitReset(_ text: String, now: Date) -> Int? {
+        guard let line = text.split(whereSeparator: \.isNewline)
+            .map(String.init).first(where: { $0.lowercased().contains("weekly limit") }) else { return nil }
+        guard let reset = window(from: line, now: now).resetEpoch, reset > Int(now.timeIntervalSince1970) else { return nil }
+        return reset
+    }
+
     static func parseRateLimitEvent(_ text: String) -> Reading? {
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
@@ -150,6 +158,8 @@ struct AutoWakeAccountState: Codable, Equatable {
         case unknown, active, idle, needsLogin, error
         /// 额度接口暂时读不到（被限流）。
         case limited
+        /// 周额度已用尽：周额度重置前发消息也开不了新窗口，暂停唤醒，等重置后再唤醒。
+        case weekFull
     }
 
     var status: Status = .unknown
@@ -168,6 +178,8 @@ struct AutoWakeAccountState: Codable, Equatable {
     var failureNotified = false
     /// 连续被限流的次数，用来逐步拉长重试间隔；读到正常数据就清零。
     var limitedStreak = 0
+    /// 周额度（全部模型）用尽、要到这个时刻才重置。在这之前不唤醒（发了也会失败，只会累计「连续失败」）。
+    var weekFullUntil: Int?
 }
 
 enum AutoWakeAction: Equatable {
@@ -197,6 +209,31 @@ enum AutoWakePlanner {
         return min(doubled, limitedMaxDelay)
     }
     static let weekFullRecheck = 30 * 60
+
+    /// 周额度用尽、还没到重置时刻。
+    static func weekFull(_ state: AutoWakeAccountState, now: Int) -> Bool {
+        (state.weekFullUntil ?? 0) > now
+    }
+
+    /// 从读数里记下周额度是否用尽：用到 100% 且重置在以后就记住重置时刻；读到没用满就清掉。
+    static func noteWeek(_ state: inout AutoWakeAccountState, reading: AutoWakeUsageParser.Reading?, now: Int) {
+        guard let week = reading?.week, let used = week.usedPercent else { return }
+        if used >= 100, let reset = week.resetEpoch, reset > now {
+            state.weekFullUntil = reset
+        } else if used < 100 {
+            state.weekFullUntil = nil
+        }
+    }
+
+    /// 周额度用尽时暂停：状态写「周额度已用尽」，下次检查在重置后 2 分钟（最多 30 分钟本地复查一次，
+    /// 客户端那边先读到周额度已恢复时能早点接上；复查不读额度接口）。不唤醒、不记失败。
+    static func holdForWeek(_ state: AutoWakeAccountState, now: Int) -> AutoWakeAccountState {
+        var state = state
+        state.status = .weekFull
+        let until = state.weekFullUntil ?? now
+        state.nextCheck = min(until + grace, now + weekFullRecheck)
+        return state
+    }
     /// 窗口进行中也定期读一次额度，给账号页补上没在客户端登录的账号的读数。
     /// 窗口进行中、客户端没有这个账号新读数时：每 5 分钟做一次**本地**检查（看会话日志有没有动静），
     /// 有动静才真去问接口；没有动静，最多 30 分钟也问一次，发现你在别的设备或网页上用掉的额度。
@@ -229,6 +266,7 @@ enum AutoWakePlanner {
     /// 窗口按已知信息已经结束超过宽限期：不必先读额度接口，直接发唤醒消息，用它的返回确认新窗口。
     /// 窗口其实已被你自己开了也没关系：这条消息只花约 800 token，不改变重置时间。
     static func wakeDue(_ state: AutoWakeAccountState, now: Int) -> Bool {
+        guard !weekFull(state, now: now) else { return false }
         guard state.status == .active, let reset = state.lastKnownReset else { return false }
         return now >= reset + grace
     }
@@ -249,7 +287,13 @@ enum AutoWakePlanner {
             state.nextCheck = now + needsLoginRecheck
             return (state, .none)
         }
+        noteWeek(&state, reading: reading, now: now)
         if reading.unavailable, !reading.recognized {
+            // 读不到额度、但已知周额度用尽：等周额度重置，别去唤醒。
+            if !force, weekFull(state, now: now) {
+                state.limitedStreak += 1
+                return (holdForWeek(state, now: now), .none)
+            }
             // 窗口已知还在进行中：限流只影响后台重试，不改变显示（仍是「窗口进行中」）。
             state.status = (state.lastKnownReset.map { $0 > now } ?? false) ? .active : .limited
             state.limitedStreak += 1
@@ -291,10 +335,8 @@ enum AutoWakePlanner {
             state.nextCheck = allowAt
             return (state, .none)
         }
-        if let week = reading.week, let used = week.usedPercent, used >= 100,
-           let reset = week.resetEpoch, reset > now {
-            state.nextCheck = min(reset, now + weekFullRecheck)
-            return (state, .none)
+        if !force, weekFull(state, now: now) {
+            return (holdForWeek(state, now: now), .none)
         }
         state.nextCheck = now + retryInterval
         return (state, .wake)
@@ -310,6 +352,7 @@ enum AutoWakePlanner {
         var state = old
         state.lastWakeAt = now
         state.lastCheckAt = now
+        noteWeek(&state, reading: reading, now: now)
         if commandSucceeded, let reading, let reset = reading.session?.resetEpoch, reset > now {
             state.lastWakeOK = true
             state.lastWakeReset = reset
@@ -320,6 +363,12 @@ enum AutoWakePlanner {
             state.lastKnownReset = reset
             state.nextCheck = activeNextCheck(reset: reset, now: now)
             return (state, .none)
+        }
+        // 没开出新窗口、原因是周额度用尽：不算失败，暂停到周额度重置。
+        if weekFull(state, now: now) {
+            state.lastWakeOK = nil
+            state.idleSince = nil
+            return (holdForWeek(state, now: now), .none)
         }
         state.lastWakeOK = false
         state.failCount += 1

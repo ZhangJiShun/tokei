@@ -55,6 +55,7 @@ enum AutoWakeEngine {
         configDir: String,
         force: Bool = false,
         desktopCovers: Bool = false,
+        weekFullHint: Int? = nil,
         now: () -> Int = { Int(Date().timeIntervalSince1970) },
         verifyDelay: TimeInterval = AutoWakeEngine.verifyDelay,
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
@@ -66,6 +67,16 @@ enum AutoWakeEngine {
         if let identity = accountIdentity(runner(authStatusArguments, configDir)?.text) {
             state.email = identity.email
             if let org = identity.orgId { state.orgId = org }
+        }
+        // 账号页别处（客户端缓存、上次命令行读数）已知周额度用尽：先记下来。
+        if let hint = weekFullHint, hint > started {
+            state.weekFullUntil = max(state.weekFullUntil ?? 0, hint)
+        }
+        // 周额度用尽：重置前不读额度、不唤醒（「立即测试」照样试）。
+        if !force, AutoWakePlanner.weekFull(state, now: started) {
+            state.lastCheckAt = started
+            return StepResult(state: AutoWakePlanner.holdForWeek(state, now: started), action: .none,
+                              woke: false, reading: nil, diagnostic: "week full")
         }
         // 窗口结束超过宽限期：直接唤醒，不先读额度接口。
         if !force, AutoWakePlanner.wakeDue(state, now: started) {
@@ -125,6 +136,14 @@ enum AutoWakeEngine {
                 after = estimate
                 how = "estimated"
             }
+        }
+        // 消息被周额度挡回（报错里写着周额度重置时刻）：记成周额度用尽，afterWake 会暂停到重置、不记失败。
+        if (after?.session?.resetEpoch ?? 0) <= now(),
+           let reset = AutoWakeUsageParser.weeklyLimitReset(sent?.text ?? "", now: Date(timeIntervalSince1970: TimeInterval(now()))) {
+            var marked = after ?? AutoWakeUsageParser.Reading()
+            marked.week = AutoWakeUsageParser.Window(usedPercent: 100, resetEpoch: reset)
+            after = marked
+            how = "week-limit"
         }
         let outcome = AutoWakePlanner.afterWake(state, commandSucceeded: woke, reading: after, now: now())
         let diagnostic = "exit=\(sent.map { "\($0.status)" } ?? "none") confirm=\(how)"

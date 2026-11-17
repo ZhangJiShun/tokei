@@ -713,6 +713,7 @@
 "开关、各账号状态和登录入口在「账号」页的 Claude 卡片里。" = "Le commutateur, l'état de chaque compte et la connexion se trouvent dans la carte Claude de la page Comptes.";
 "Claude 命令行：%@" = "Ligne de commande Claude : %@";
 "额度接口暂时限流，稍后自动重试" = "L'API de quota est temporairement limitée, nouvel essai automatique";
+"周额度已用尽 · %@ 重置后自动唤醒" = "Quota hebdomadaire épuisé · réveil automatique après la réinitialisation à %@";
 "或在「账号」页完成命令行登录。" = "ou connectez-vous en ligne de commande depuis la page Comptes.";
 "用量统计不受影响。在「账号」页完成命令行登录后，客户端没开时也能读到额度。" = "Les statistiques d'usage ne sont pas affectées. Après la connexion en ligne de commande depuis la page Comptes, le quota peut être lu même quand l'app de bureau est fermée.";
 "先在「显示卡片」里打开它" = "Activez-le d’abord dans « Afficher les cartes »";

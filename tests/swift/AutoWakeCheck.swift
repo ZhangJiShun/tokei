@@ -243,6 +243,49 @@ struct AutoWakeCheck {
         check(failed.diagnostic.contains("ENOTFOUND") && !failed.diagnostic.contains("a@b.c"), "failure reason logged without email")
         check(AutoWakeEngine.replySucceeded(okReply) && !AutoWakeEngine.replySucceeded("{\"type\":\"result\",\"is_error\":true}"), "replySucceeded")
 
+        // MARK: 周额度用尽：等周额度重置，不唤醒、不记失败
+        let weekReset = t0 + 5 * 3600
+        let wf = AutoWakePlanner.decide(first.state, reading: reading(sessionReset: nil, weekUsed: 100, weekReset: weekReset), now: t0 + 120)
+        check(wf.action == .none && wf.state.status == .weekFull && wf.state.weekFullUntil == weekReset, "week full -> weekFull status")
+        check(wf.state.nextCheck == t0 + 120 + AutoWakePlanner.weekFullRecheck, "week full: local recheck in 30 min")
+        // 记住周额度用尽后，读额度被限流也不唤醒
+        let wfLimited = AutoWakePlanner.decide(wf.state, reading: lim, now: t0 + 600)
+        check(wfLimited.action == .none && wfLimited.state.status == .weekFull, "week full + rate limited -> no wake")
+        // 窗口按已知信息早已结束，也不直接唤醒
+        var wfEnded = AutoWakeAccountState(); wfEnded.status = .active; wfEnded.lastKnownReset = t0; wfEnded.weekFullUntil = weekReset
+        check(!AutoWakePlanner.wakeDue(wfEnded, now: t0 + 600), "week full blocks wakeDue")
+        // 临近重置：下一次检查在重置后 2 分钟
+        check(AutoWakePlanner.holdForWeek(wfEnded, now: weekReset - 60).nextCheck == weekReset + 120, "hold until reset + grace")
+        // 过了重置时刻自动解除；读到没用满立刻清掉
+        check(!AutoWakePlanner.weekFull(wfEnded, now: weekReset), "week full expires at reset")
+        let cleared = AutoWakePlanner.decide(wf.state, reading: reading(sessionReset: nil, weekUsed: 20), now: t0 + 900)
+        check(cleared.state.weekFullUntil == nil && cleared.action == .wake, "week below 100% clears hold and wakes")
+        // 唤醒后返回的事件说周额度用尽：不算失败
+        var wfEvent = AutoWakeUsageParser.Reading(); wfEvent.recognized = true
+        wfEvent.week = .init(usedPercent: 100, resetEpoch: weekReset)
+        let wfAfter = AutoWakePlanner.afterWake(.init(), commandSucceeded: true, reading: wfEvent, now: t0)
+        check(wfAfter.state.failCount == 0 && wfAfter.state.status == .weekFull && wfAfter.action == .none, "wake rejected by week limit is not a failure")
+        // 引擎：账号页已知周额度用尽（提示），不读额度、不发消息
+        calls = []
+        let hinted = AutoWakeEngine.step(state: wfEnded, configDir: "/x", weekFullHint: weekReset, now: { t0 + 600 }, runner: activeRunner)
+        check(!hinted.woke && hinted.state.status == .weekFull
+              && !calls.contains(where: { $0.contains("single word") || $0.contains("/usage") }), "engine holds on week-full hint without any call")
+        // 提示的重置时刻已过：照常处理
+        let staleHint = AutoWakeEngine.step(state: .init(), configDir: "/x", weekFullHint: t0 - 10, now: { t0 }, runner: activeRunner)
+        check(staleHint.state.status == .active, "past week-full hint ignored")
+
+        // 唤醒消息被周额度挡回：从报错里取重置时刻，不算失败
+        let limitText = "You've hit your weekly limit · resets 6pm (Asia/Taipei)"
+        check(AutoWakeUsageParser.weeklyLimitReset(limitText, now: now) == epoch("2026-10-29 18:00"), "weekly limit message reset")
+        var endedState = AutoWakeAccountState(); endedState.status = .active; endedState.lastKnownReset = t0 - 600
+        let weekRunner: AutoWakeEngine.Runner = { args, _ in
+            if args == AutoWakeEngine.wakeArguments { return .init(status: 1, text: limitText) }
+            return .init(status: 0, text: "{}")
+        }
+        let blocked = AutoWakeEngine.step(state: endedState, configDir: "/x", now: { t0 }, verifyDelay: 0, runner: weekRunner)
+        check(blocked.woke && blocked.state.status == .weekFull && blocked.state.failCount == 0
+              && blocked.state.weekFullUntil == epoch("2026-10-29 18:00"), "wake blocked by weekly limit -> hold, not failure")
+
         check(AutoWakeBackoff.delay(streak: 0) == 0, "no backoff without failures")
         check(AutoWakeBackoff.delay(streak: 1) == 300 && AutoWakeBackoff.delay(streak: 2) == 600
               && AutoWakeBackoff.delay(streak: 3) == 1200, "backoff doubles from 5 minutes")

@@ -116,6 +116,8 @@ struct AutoWakeCardBlock: View {
                 return (Theme.okGreen, L("窗口进行中 · %@ 重置", resetText(reset)))
             }
             return (Theme.tSecondary, L("额度接口暂时限流，稍后自动重试"))
+        case .weekFull:
+            return (Theme.warnOrange, L("周额度已用尽 · %@ 重置后自动唤醒", resetText(state.weekFullUntil)))
         case .unknown:
             return (Theme.tTertiary, L("检查中…"))
         }
@@ -133,7 +135,8 @@ struct AutoWakeCardBlock: View {
 
     /// 状态后面接这个账号自己的「上次唤醒」。失败时才写出失败次数。
     private func statusText(_ base: String, state: AutoWakeAccountState, loggedIn: Bool) -> String {
-        guard loggedIn, let at = state.lastWakeAt else { return base }
+        // 周额度用尽时不接「上次唤醒没确认」：那是在等周额度，不是唤醒出了问题。
+        guard loggedIn, state.status != .weekFull, let at = state.lastWakeAt else { return base }
         let when = resetText(at)
         if state.lastWakeOK == true { return base + " · " + L("上次唤醒 %@", when) }
         return base + " · " + L("上次唤醒 %@ 没确认（连续失败 %@ 次）", when, "\(state.failCount)")

@@ -214,7 +214,7 @@ final class AutoWakeManager: ObservableObject {
         let runner = AutoWakeProcessRunner.makeRunner(claudePath: claude, workingDirectory: workDirectory)
         let result = AutoWakeEngine.step(
             state: state, configDir: configDir(slot), force: force,
-            desktopCovers: covers, runner: runner)
+            desktopCovers: covers, weekFullHint: knownWeekFull(state), runner: runner)
         var newState = result.state
         if !force {
             let failed = newState.status == .error || (result.woke && newState.lastWakeOK == false)
@@ -275,6 +275,17 @@ final class AutoWakeManager: ObservableObject {
             .map { Int($0.timeIntervalSince1970) } ?? 0
         claudeScanCache = (now, latest)
         return latest > after
+    }
+
+    /// 账号记录里这个账号最新的周额度读数（客户端缓存或命令行读的，取更新的那份）已经用尽时，返回重置时刻。
+    /// 读数旧了也照样算：周额度用尽后在重置前不会自己恢复。
+    private func knownWeekFull(_ state: AutoWakeAccountState) -> Int? {
+        guard let org = state.orgId, let entry = ClaudeAccounts.load().accounts[org] else { return nil }
+        let desktop = (used: entry.q7, reset: entry.q7Reset, at: entry.updated)
+        let cli = (used: entry.cliQ7, reset: entry.cliQ7Reset, at: entry.cliUpdated ?? 0)
+        let latest = cli.at > desktop.at && cli.used != nil ? cli : desktop
+        guard let used = latest.used, used >= 100, let reset = latest.reset, reset > Self.now() else { return nil }
+        return reset
     }
 
     /// 客户端缓存里这个账号的读数还新鲜（正在客户端里用），窗口中途就不用再去问接口。

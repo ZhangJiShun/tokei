@@ -823,6 +823,7 @@
 "开关、各账号状态和登录入口在「账号」页的 Claude 卡片里。" = "The switch, per-account status and sign-in are in the Claude card on the Accounts page.";
 "Claude 命令行：%@" = "Claude command line: %@";
 "额度接口暂时限流，稍后自动重试" = "The quota endpoint is temporarily rate-limited, will retry automatically";
+"周额度已用尽 · %@ 重置后自动唤醒" = "Weekly quota used up · auto-wake resumes after it resets at %@";
 "或在「账号」页完成命令行登录。" = "or sign in on the command line from the Accounts page.";
 "用量统计不受影响。在「账号」页完成命令行登录后，客户端没开时也能读到额度。" = "Usage statistics are not affected. After signing in on the command line from the Accounts page, quota can be read even when the desktop app is closed.";
 "先在「显示卡片」里打开它" = "Turn it on under “Show cards” first";
