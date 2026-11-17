@@ -411,6 +411,9 @@ struct PanelTabBar: View {
     @Namespace private var pill
     /// 同心圆角：高亮块离面板左右、底边都是 6pt，所以半径 = 面板圆角 − 6，贴着面板角时弧线平行。
     static let pillRadius = Theme.panelCornerRadius - 6
+    /// 标签栏外缘离面板左右边的距离（有底色胶囊的皮肤 8pt，贴底样式 6pt）。
+    /// 标题栏下面的顶部切换条（总览时间范围、统计「用量 | 额度」）也用它，上下两条栏同宽（2026-11-17 效果图方案 B）。
+    static var edgeInset: CGFloat { Theme.tabBarWash != nil ? 8 : 6 }
 
     var body: some View {
         if Theme.liquid { liquidBar } else { classicBar }
@@ -497,10 +500,10 @@ private struct TabBarSurface: ViewModifier {
                         .overlay(shape.strokeBorder(Theme.separator, lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 )
-                .padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 8)
+                .padding(.horizontal, PanelTabBar.edgeInset).padding(.top, 4).padding(.bottom, 8)
         } else {
             content
-                .padding(.horizontal, 6).padding(.top, 4).padding(.bottom, 6)
+                .padding(.horizontal, PanelTabBar.edgeInset).padding(.top, 4).padding(.bottom, 6)
                 .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 0.5) }
         }
     }

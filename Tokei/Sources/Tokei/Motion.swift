@@ -19,10 +19,12 @@ enum Motion {
 
     /// 切页：新页面淡入，卡片再依次浮现（见 `staggerIn`）。
     static var page: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.28) }
-    /// 旧页面很快淡出，让位给新页面。
-    static var pageOut: Animation { reduced ? fade : .easeIn(duration: 0.14) }
+    /// 旧页面很快淡出，让位给新页面（0.1 秒：两页叠在一起的时间越短，越不发糊）。
+    static var pageOut: Animation { reduced ? fade : .easeIn(duration: 0.1) }
     /// 数值变化：数字滚动、文字淡换。
     static var value: Animation { reduced ? fade : .easeOut(duration: 0.5) }
+    /// 页内切换（时间范围、工具）时次要数字和文字原地快速淡换（2026-11-17 定稿「建议版」）。
+    static var swap: Animation { reduced ? fade : .easeOut(duration: 0.2) }
     /// 环和进度条从旧值长到新值。
     static var ring: Animation { reduced ? fade : .timingCurve(0.4, 0, 0.2, 1, duration: 0.85) }
     /// 背景色（切换表盘工具）渐变。
@@ -72,8 +74,71 @@ enum Motion {
 
     /// 页面整体的出入场：新页淡入、旧页淡出，各用各的节奏。
     static var pageTransition: AnyTransition {
-        .asymmetric(insertion: AnyTransition.opacity.animation(page),
+        // 新页晚一点点再淡入并轻轻上浮 6pt：旧页先让开，两页不长时间叠影。
+        .asymmetric(insertion: (reduced ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .offset(y: 6)))
+                        .animation(page.delay(reduced ? 0 : 0.05)),
                     removal: AnyTransition.opacity.animation(pageOut))
+    }
+
+    /// 页内切换（顶部选项不动、下面换内容，如回顾的时间范围、额度周期的工具）的通用规则
+    /// （2026-11-17 对比效果图定稿「建议版」，回到改版前的节奏）：
+    /// - 只有主数字逐位滚（`numberTransition`），其余数字和文字原地快速淡换（`swapTransition`，0.2 秒）；
+    /// - 列表行、卡片多了少了直接到位，排版不做动画——一起滑会让卡片斜着飞、新旧行叠影；
+    /// - 会跟着排版移位的视图（列表行里的数字、下方模块里的柱子）不加单独动画，否则会和所在那一行错开。
+}
+
+extension View {
+    /// 环、条从旧值长到新值（不依赖外层有没有动画，后台刷新同样平滑）。
+    func ringTransition<V: Equatable>(_ value: V) -> some View {
+        animation(Motion.ring, value: value)
+    }
+}
+
+// MARK: - 页内切换（不重建）
+
+/// 页面里的「A | B」切换（如统计页的用量 | 额度）：看过的那几页都留着，切换只是显示其中一页，
+/// 不重新搭建、不重新加载，所以分段控件的镜片动画不会被换页的重活卡住。
+/// 新显示的那页只淡入（同切页节奏，不移动），被藏起来的页不占高度、不响应点击。
+struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
+    var selection: ID
+    var ids: [ID]
+    @ViewBuilder var content: (ID) -> Content
+    @State private var visited: Set<ID> = []
+    /// 刚被换下去、还在淡出的那页：淡出的 0.1 秒里仍占着位置、叠在新页下面，
+    /// 不会一下子缩没，中间就不会闪一帧空白。
+    @State private var leaving: ID?
+    @State private var current: ID?
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ForEach(ids, id: \.self) { id in
+                if id == selection || visited.contains(id) {
+                    let on = id == selection
+                    let kept = on || id == leaving
+                    content(id)
+                        .frame(height: kept ? nil : 0, alignment: .top)
+                        .clipped()
+                        // 显示 / 藏起来时排版一步到位，不做动画——否则卡片、数字会从压扁的位置飞过来。
+                        // 只在 `on` 变的那一下关掉动画，页面自己的数字滚动、展开收起照常。
+                        .animation(nil, value: kept)
+                        .opacity(on ? 1 : 0)
+                        .animation(on ? Motion.page : Motion.pageOut, value: on)
+                        .allowsHitTesting(on)
+                        .accessibilityHidden(!on)
+                        .zIndex(on ? 1 : 0)
+                }
+            }
+        }
+        .onAppear { visited.insert(selection); current = selection }
+        .onChange(of: selection) { next in
+            visited.insert(next)
+            let old = current
+            current = next
+            leaving = old
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                if leaving == old { leaving = nil }
+            }
+        }
     }
 }
 
@@ -105,6 +170,12 @@ extension View {
     func numberTransition<V: Equatable>(_ value: V) -> some View {
         contentTransition(.numericText())
             .animation(Motion.value, value: value)
+    }
+
+    /// 原地快速淡换（0.2 秒）：页内切换时的次要数字、文字。只用在位置不会跟着变的视图上。
+    func swapTransition<V: Equatable>(_ value: V) -> some View {
+        contentTransition(.opacity)
+            .animation(Motion.swap, value: value)
     }
 }
 

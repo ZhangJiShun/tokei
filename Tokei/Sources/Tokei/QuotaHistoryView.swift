@@ -256,8 +256,12 @@ struct QuotaHistoryView: View {
                     cyclePlaceholder(L("所有订阅的额度重置时间都拿不到，定位不了周期"))
                 }
             } else {
-                ForEach(visibleCycleTools, id: \.self) { tool in
-                    cycleGroup(tool)
+                // 卡片按位置认（第 1 张、第 2 张…）：切工具时第 1 张原地换内容——上半部分的值快速淡换、环长短；
+                // 进出「全部」时多出来 / 少掉的卡直接到位，排版不做动画（2026-11-17 定稿「建议版」）。
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(visibleCycleTools.enumerated()), id: \.offset) { _, tool in
+                        cycleGroup(tool)
+                    }
                 }
             }
             if cycleTool == nil {
@@ -350,10 +354,12 @@ struct QuotaHistoryView: View {
     private func cycleCard(_ cycle: QuotaCycle) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 8) {
-                Text(cycle.isMonthly ? L("%@ 月额度", cycleName(cycle.tool))
-                     : L("%@ 周额度", cycleName(cycle.tool)))
+                let title = cycle.isMonthly ? L("%@ 月额度", cycleName(cycle.tool))
+                    : L("%@ 周额度", cycleName(cycle.tool))
+                Text(title)
                     .font(.system(size: Theme.fontSize(12), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
+                    .swapTransition(title)
                 if let number = accountNumber(forKey: cycleKey(cycle)) {
                     AccountBadge(number: number, tint: cycleTint(cycle.tool))
                     if let stat = accountStat(forKey: cycleKey(cycle)) {
@@ -366,6 +372,7 @@ struct QuotaHistoryView: View {
                 Text(L("%@ 后重置", Fmt.countdown(cycle.end)))
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tTertiary)
+                    .swapTransition(Fmt.countdown(cycle.end))
             }
             HStack(alignment: .center, spacing: 16) {
                 if let used = cycle.used_pct {
@@ -375,15 +382,18 @@ struct QuotaHistoryView: View {
                     Text(L("这个周期已经用了"))
                         .font(.system(size: Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
-                    Text(cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—")
+                    let usedText = cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—"
+                    Text(usedText)
                         .font(.num(Theme.fontSize(22), .medium))
                         .foregroundStyle(cycle.tokensKnown ? Theme.tPrimary : Theme.tTertiary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
+                        .swapTransition(usedText)
                     if let cost = cycle.costLabel {
                         Text("≈ \(cost)")
                             .font(.num(Theme.fontSize(11), .semibold))
                             .foregroundStyle(Theme.tSecondary)
+                            .swapTransition(cost)
                             .help(L("按 API 价估算；缺少完整明细时，周期首尾按 token 占比分摊"))
                     }
                 }
@@ -397,19 +407,24 @@ struct QuotaHistoryView: View {
                             .foregroundStyle(Theme.tSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
+                            .swapTransition(Fmt.human(projected))
                         if let projectedCost = cycle.projectedCost {
                             Text(String(format: "≈ $%.0f", projectedCost))
                                 .font(.num(Theme.fontSize(10)))
                                 .foregroundStyle(Theme.tTertiary)
+                                .swapTransition(projectedCost)
                         }
                     }
                 }
                 Spacer(minLength: 0)
             }
             HStack(spacing: 0) {
-                if cycle.tokensKnown { Text(Fmt.human(cycle.tokens) + " tokens") }
+                if cycle.tokensKnown {
+                    Text(Fmt.human(cycle.tokens) + " tokens").swapTransition(cycle.tokens)
+                }
                 if let used = cycle.used_pct {
                     Text((cycle.tokensKnown ? " · " : "") + L("已用 %@%%", String(format: "%.0f", used)))
+                        .swapTransition(used)
                 }
             }
             .font(.num(Theme.fontSize(9.5)))
@@ -451,10 +466,12 @@ struct QuotaHistoryView: View {
                 .trim(from: 0, to: max(0.001, ratio))
                 .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+                .ringTransition(ratio)
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(String(format: "%.0f", used))
                     .font(.num(Theme.fontSize(17), .light))
                     .foregroundStyle(Theme.tPrimary)
+                    .swapTransition(used)
                 Text("%")
                     .font(.system(size: Theme.fontSize(8.5)))
                     .foregroundStyle(Theme.tSecondary)
@@ -488,13 +505,17 @@ struct QuotaHistoryView: View {
                     .foregroundStyle(Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(visibleCycles) { cycle in
+            // 按行号认行：切工具时同一行原地换内容，不是整行删了再插。
+            // 行里的值不加单独动画：行的位置会跟着上面的卡片高度变，单独动画会和这一行错开。
+            ForEach(Array(visibleCycles.enumerated()), id: \.offset) { _, cycle in
                 HStack(spacing: 8) {
-                    Text("\(Fmt.day(cycle.start)) → \(Fmt.day(cycle.end))")
+                    let span = "\(Fmt.day(cycle.start)) → \(Fmt.day(cycle.end))"
+                    let days = L("%@天", String(format: "%.1f", cycle.durationDays))
+                    Text(span)
                         .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                         .frame(width: 92, alignment: .leading)
-                    Text(L("%@天", String(format: "%.1f", cycle.durationDays)))
+                    Text(days)
                         .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                         .frame(width: 38, alignment: .trailing)
@@ -509,7 +530,8 @@ struct QuotaHistoryView: View {
                     .frame(height: 7)
                     // token 在上、金额在下：一行放不下五列，叠起来不挤掉条的宽度。
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—")
+                        let rowTokens = cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—"
+                        Text(rowTokens)
                             .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.tSecondary)
                             .lineLimit(1)
@@ -527,7 +549,8 @@ struct QuotaHistoryView: View {
                     // 按最宽的「用到100%」留列宽：译文（使用率 100%）更长，写死会截成「…」
                     ZStack(alignment: .trailing) {
                         Text(L("用到%@%%", "100")).hidden()
-                        Text(cycle.used_pct.map { L("用到%@%%", String(format: "%.0f", $0)) } ?? "—")
+                        let usedRow = cycle.used_pct.map { L("用到%@%%", String(format: "%.0f", $0)) } ?? "—"
+                        Text(usedRow)
                     }
                     .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)

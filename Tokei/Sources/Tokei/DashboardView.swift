@@ -730,8 +730,11 @@ struct DashboardView: View {
     }
 
     func loadWrapped(_ period: WrappedPeriod) {
+        // 切时间范围不包整页动画（2026-11-17 定稿「建议版」）：排版直接到位，
+        // 大数字逐位滚、其余值原地快速淡换（WrappedView 里各自的 numberTransition / swapTransition）。
+        // 包整页动画时成就卡会斜着飞、新旧列表行叠影（录屏复查）。
         if let cached = dashboardRepository.payload(for: period) {
-            apply(cached, animated: true)
+            apply(cached, animated: false)
         }
         dashboardRepository.load(period)
     }

@@ -129,10 +129,12 @@ struct WrappedView: View {
                 if !d.first_day.isEmpty {
                     Text(period == .all ? L("自 %@", d.first_day) : d.first_day)
                         .font(.num(Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
+                        .swapTransition(d.first_day + period.rawValue)
                 }
                 if d.active_days > 0 {
                     Text(L("· %@ 天活跃", d.active_days))
                         .font(.num(Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
+                        .swapTransition(d.active_days)
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -140,13 +142,14 @@ struct WrappedView: View {
                     .font(.num(Theme.fontSize(38), .semibold))
                     .tracking(-1)
                     .foregroundStyle(Theme.tPrimary)
-                    .contentTransition(.numericText())
+                    .numberTransition(Fmt.human(d.total_tokens))
                 Text("tokens").font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
             }
             if d.total_cost > 0 {
                 Text("💡 " + funFactText(d))
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary)
+                    .swapTransition(funFactText(d))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -160,10 +163,10 @@ struct WrappedView: View {
         // 3 + 2 的网格：第二行的「本命模型」占两格（名字长），每格等宽等高，文字不再被挤成省略号。
         return Grid(horizontalSpacing: 7, verticalSpacing: 7) {
             GridRow {
-                chip(L("总成本"), moneyText(d.total_cost, d.cost_cny), Theme.claude)
+                moneyChip(L("总成本"), d.total_cost, d.cost_cny, Theme.claude)
                     .moneyTip(d.total_cost, d.cost_cny)
                 chip(L("当前连续"), L("%@ 天", d.streak_cur), Theme.hermes, icon: "flame.fill")
-                chip(L("日均"), moneyText(avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1))), Theme.gemini)
+                moneyChip(L("日均"), avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1)), Theme.gemini)
                     .moneyTip(avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1)))
             }
             GridRow {
@@ -175,21 +178,32 @@ struct WrappedView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    func chip(_ label: String, _ value: String, _ tint: Color, icon: String? = nil) -> some View {
-        chip(label, Text(value), tint, icon: icon)
+    /// 金额（美元 + 灰色人民币）：拆成两段文字各自淡换。
+    /// 不能用拼接的 `Text + Text` 加内容过渡——系统会卡在旧值不更新（2026-11-17 录屏：切到「今日」仍显示全部的 $11695）。
+    func moneyChip(_ label: String, _ usd: Double, _ cny: Double?, _ tint: Color) -> some View {
+        let parts = nativeMoneyParts(usd, cny)
+        return chip(label, parts.primary, tint, secondary: parts.secondary)
     }
 
-    /// 值可以是带配色的 Text（如美元加人民币分级显示）。
-    func chip(_ label: String, _ value: Text, _ tint: Color, icon: String? = nil) -> some View {
+    /// 切时间范围时卡片本身不动，里面的值原地快速淡换。
+    func chip(_ label: String, _ value: String, _ tint: Color, icon: String? = nil,
+              secondary: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tSecondary)
             HStack(spacing: 3) {
                 if let icon {
                     Image(systemName: icon).font(.system(size: Theme.fontSize(10), weight: .bold)).foregroundStyle(tint)
                 }
-                value.font(.num(Theme.fontSize(12.5), .semibold))
-                    .foregroundStyle(Theme.tPrimary).lineLimit(1).minimumScaleFactor(0.7)
+                Text(value).font(.num(Theme.fontSize(12.5), .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .swapTransition(value)
+                if let secondary {
+                    Text(secondary).font(.num(Theme.fontSize(12.5)))
+                        .foregroundStyle(Theme.tSecondary)
+                        .swapTransition(secondary)
+                }
             }
+            .lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .padding(.vertical, 7).padding(.horizontal, 9)

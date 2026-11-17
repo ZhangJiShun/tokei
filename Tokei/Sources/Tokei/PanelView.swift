@@ -241,7 +241,8 @@ struct PanelView: View {
                     // 动的只是内容；窗口是固定画布，大小和位置不会跟着动（见 Motion.swift）。
                     ZStack(alignment: .top) {
                         pageScroll
-                            .id(mode)
+                            // 统计页的用量 | 额度是页内切换（KeepAliveSwitch），不算换页。
+                            .id(mode.isStats ? Self.statsTabID : mode.rawValue)
                             .transition(Motion.pageTransition)
                     }
                     tabBar
@@ -332,10 +333,12 @@ struct PanelView: View {
                     SegmentedTabs(sel: $sel)
                     if hasMultipleDevices { deviceScopePicker }
                 }
+                .padding(.horizontal, PanelTabBar.edgeInset - Theme.outerPad)
             }
             // 「统计」的「用量 | 额度」切换固定在标题栏下面（不跟着页面重建），液态玻璃镜片才能滑过去。
             if mode.isStats {
                 statsSwitcher
+                    .padding(.horizontal, PanelTabBar.edgeInset - Theme.outerPad)
             }
         }
         .padding(.horizontal, Theme.outerPad)
@@ -369,6 +372,7 @@ struct PanelView: View {
     }
 
     static let statsTabID = "stats"
+    static let pageTopID = "page-top"
 
     /// 「统计」页顶部的「用量 | 额度」切换；多设备时右边带「本机 / 全部」（原来在数据页右上角）。
     private var statsSwitcher: some View {
@@ -377,8 +381,8 @@ struct PanelView: View {
                                       (id: PanelMode.quotaHistory, label: L("额度"))],
                             selection: Binding(get: { mode }, set: { next in
                                 guard next != mode else { return }
-                                // 下一轮再换页：镜片这一帧先滑起来，换页的重活不压住它（同底部标签栏）。
-                                DispatchQueue.main.async { withAnimation(Motion.page) { mode = next } }
+                                // 镜片已经先动（LiquidTrack 下一轮才通知）；两页常驻，切换只是显示其中一页。
+                                mode = next
                             }))
             if mode == .dashboard && hasMultipleDevices { deviceScopePicker }
         }
@@ -397,12 +401,19 @@ struct PanelView: View {
                     .skinSceneAnchor(.scroll)
             }
         } else {
-            ScrollView(.vertical, showsIndicators: false) {
-                pageContent
-                    .padding(.horizontal, Theme.outerPad)
-                    .padding(.vertical, 4)
-                    // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
-                    .skinSceneAnchor(.scroll)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    Color.clear.frame(height: 0).id(Self.pageTopID)
+                    pageContent
+                        .padding(.horizontal, Theme.outerPad)
+                        .padding(.vertical, 4)
+                        // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
+                        .skinSceneAnchor(.scroll)
+                }
+                // 统计页「用量 | 额度」是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
+                .onChange(of: mode) { next in
+                    if next.isStats { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+                }
             }
         }
     }
@@ -415,12 +426,16 @@ struct PanelView: View {
 
     private var pageContent: some View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
-            if mode == .quotaHistory {
-                QuotaHistoryView(history: store.quotaHistory,
-                                 accounts: store.usage?.claude.accounts ?? [],
-                                 onLoad: store.loadQuotaDetail)
-            } else if mode == .dashboard {
-                DashboardView(store: store)
+            if mode.isStats {
+                KeepAliveSwitch(selection: mode, ids: [PanelMode.dashboard, PanelMode.quotaHistory]) { page in
+                    if page == .quotaHistory {
+                        QuotaHistoryView(history: store.quotaHistory,
+                                         accounts: store.usage?.claude.accounts ?? [],
+                                         onLoad: store.loadQuotaDetail)
+                    } else {
+                        DashboardView(store: store)
+                    }
+                }
             } else if mode == .accounts {
                 AccountsPageView(store: store) {
                     withAnimation(Motion.page) { mode = .settings }

@@ -697,7 +697,10 @@ struct ChoiceSegmented<ID: Hashable>: View {
     /// 某个选项名字后面带的账号角标数字（Claude 多账号）；返回 nil 不带。
     var badge: ((ID) -> Int?)? = nil
     @State private var hover: Int?
+    /// 胶囊样式：按下那一刻先把高亮挪过去（带动画），下一轮才改外面的选中——换内容的重活不压住镜片。
+    @State private var pending: ID?
     @Namespace private var thumb
+    private var shown: ID { pending ?? selection }
 
     var body: some View {
         // 选中块用弹簧滑到新选项；只动这个控件自己，不牵连页面别处。
@@ -710,10 +713,11 @@ struct ChoiceSegmented<ID: Hashable>: View {
                         cell: { i, on, _ in label(options[i], on: on).padding(.horizontal, 4).padding(.vertical, 4) })
         } else if capsule {
             // 胶囊：选项多时自动换行。液态玻璃下选中块也是镜片（换行排布不能拖，只能点）。
-            LiquidFXTimeline(trigger: selection, enabled: Theme.liquid) { fx in
+            LiquidFXTimeline(trigger: shown, enabled: Theme.liquid) { fx in
                 FlowRow(spacing: 6) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option, fx: fx) } }
             }
-            .animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: selection)
+            .animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: shown)
+            .onChange(of: selection) { value in if pending == value { pending = nil } }
         } else {
             HStack(spacing: 2) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option, fx: .rest) } }
                 .padding(2)
@@ -738,7 +742,7 @@ struct ChoiceSegmented<ID: Hashable>: View {
     }
 
     private func cell(_ index: Int, _ option: (id: ID, label: String), fx: LiquidFXValues) -> some View {
-        let on = option.id == selection
+        let on = option.id == (capsule ? shown : selection)
         let radius: CGFloat = capsule ? 99 : 7
         let liquidCapsule = capsule && Theme.liquid
         return label(option, on: on)
@@ -768,7 +772,15 @@ struct ChoiceSegmented<ID: Hashable>: View {
             }
             .contentShape(Rectangle())
             .onHover { hover = $0 ? index : (hover == index ? nil : hover) }
-            .onTapGesture { selection = option.id }
+            .gesture(DragGesture(minimumDistance: 0).onChanged { _ in press(option.id) })
+    }
+
+    /// 按下就选中（不等松开）。胶囊样式先挪高亮、下一轮再改选中；其余样式直接改。
+    private func press(_ id: ID) {
+        guard id != shown else { return }
+        guard capsule else { selection = id; return }
+        pending = id
+        DispatchQueue.main.async { selection = id }
     }
 }
 
@@ -1125,6 +1137,8 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     @State private var placed = false
     @State private var dragging = false
     @State private var dragBegan: Date?
+    /// 按下时的位置：按下那一刻就选中（不等松开），挪开 3pt 以上才算拖动。
+    @State private var pressX: CGFloat?
     /// 每次切换加一：镜片和新选中的那一格据此各自从头播放 0.6 秒的动效。
     @State private var fxTrigger = 0
     @State private var bulge = false
@@ -1141,7 +1155,6 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
-                .onTapGesture { choose(i) }
             }
         }
         .background(alignment: .leading) { lensLayer }
@@ -1176,11 +1189,21 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
         .allowsHitTesting(false)
     }
 
+    /// 一个手势管点和拖：按下立刻选中那一格（镜片马上开始滑，像系统分段控件一样不等松开），
+    /// 按住挪开 3pt 以上变成拖动，镜片跟手；松手吸到最近一格。
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 3, coordinateSpace: .local)
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
                 guard cellWidth > 0 else { return }
-                if !dragging { dragging = true; dragBegan = Date(); onDragging?(true) }
+                if pressX == nil {
+                    pressX = value.startLocation.x
+                    choose(cellIndex(at: value.startLocation.x))
+                    return
+                }
+                if !dragging {
+                    guard abs(value.location.x - (pressX ?? 0)) >= 3 else { return }
+                    dragging = true; dragBegan = Date(); onDragging?(true)
+                }
                 let raw = (value.location.x - cellWidth / 2) / (cellWidth + spacing)
                 // 拖出两头时有一点阻力（橡皮筋），不会整颗拖出去。
                 let lo: CGFloat = 0, hi = CGFloat(count - 1)
@@ -1188,21 +1211,32 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
                 pos = clamped   // 拖动时镜片直接跟手（不套动画）
             }
             .onEnded { value in
+                pressX = nil
+                guard dragging else { return }
                 let predicted = (value.predictedEndLocation.x - cellWidth / 2) / (cellWidth + spacing)
                 let target = min(max(Int(((pos + (predicted - pos) * 0.25)).rounded()), 0), count - 1)
                 dragging = false
                 dragBegan = nil
                 onDragging?(false)
                 move(to: CGFloat(target))
-                if target != selected { onSelect(target) }
+                if target != selected { notify(target) }
             }
+    }
+
+    private func cellIndex(at x: CGFloat) -> Int {
+        min(max(Int(x / max(1, cellWidth + spacing)), 0), count - 1)
+    }
+
+    /// 镜片先动，下一轮再通知外面换内容：换页、重新加载的重活不压住镜片的第一帧。
+    private func notify(_ index: Int) {
+        DispatchQueue.main.async { onSelect(index) }
     }
 
     private func choose(_ index: Int) {
         guard index != selected else { return }
         // 镜片先动，再通知外面换内容：换页的重活不压住镜片的第一帧。
         move(to: CGFloat(index))
-        onSelect(index)
+        notify(index)
     }
 
     /// 镜片带过冲滑到 target，同时播放切换动效、整条轻轻鼓一下。
