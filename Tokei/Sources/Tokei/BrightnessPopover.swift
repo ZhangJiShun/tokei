@@ -20,7 +20,12 @@ struct BrightnessAnchorKey: PreferenceKey {
 struct BrightnessLayer: ViewModifier {
     @Binding var open: Bool
     var panelVisible: Bool
+    /// 快捷弹层里的防休眠、清洁键盘、擦屏幕直接调 Store 上原来的那几个对象。
+    var store: Store
+    /// 防休眠的时长：沿用「工具」页当前所选（`PanelView.toolsAwakeMinutes`）。
+    var awakeMinutes: Int
     @ObservedObject private var model = BrightnessModel.shared
+    @ObservedObject private var mainDisplay = MainDisplay.shared
     @AppStorage(BrightnessModel.enabledKey) private var enabled = true
 
     /// 截图用：`TOKEI_BRIGHTNESS_SHOT=open` 让弹层一开始就是展开的（只在离屏截图里生效）。
@@ -32,9 +37,9 @@ struct BrightnessLayer: ViewModifier {
         content
             .overlayPreferenceValue(BrightnessAnchorKey.self) { anchor in
                 GeometryReader { proxy in
-                    if model.availability == .available, let anchor {
+                    if let anchor {
                         let r = proxy[anchor]
-                        let width = BrightnessPopover.width
+                        let width = QuickPopover.width
                         let left = min(max(10, r.midX - width / 2), proxy.size.width - width - 10)
                         ZStack(alignment: .topLeading) {
                             if open {
@@ -43,7 +48,9 @@ struct BrightnessLayer: ViewModifier {
                                     .contentShape(Rectangle())
                                     .onTapGesture { close() }
                             }
-                            BrightnessPopover(model: model, open: open)
+                            QuickPopover(model: model, mainDisplay: mainDisplay, keepAwake: store.keepAwake,
+                                         store: store, awakeMinutes: awakeMinutes,
+                                         brightnessEnabled: enabled, open: open, close: close)
                                 // 从按钮正下方的位置「长」出来：缩放原点对准按钮中心。
                                 .scaleEffect(open ? 1 : 0.55,
                                              anchor: UnitPoint(x: (r.midX - left) / width, y: 0))
@@ -57,11 +64,10 @@ struct BrightnessLayer: ViewModifier {
                 }
             }
             .onChange(of: open) { isOpen in
-                if isOpen { model.probe() }
+                if isOpen { model.probe(); mainDisplay.refresh() }
             }
-            .onChange(of: enabled) { isOn in
+            .onChange(of: enabled) { _ in
                 model.probe()   // 关掉时回到「未探测」，打开时立刻探测
-                if !isOn && open { open = false }
             }
             .onChange(of: panelVisible) { visible in
                 if visible { model.probe() } else if open { open = false }
@@ -75,37 +81,231 @@ struct BrightnessLayer: ViewModifier {
     private func close() { withAnimation(Motion.popoverClose) { open = false } }
 }
 
-// MARK: - 弹层本体：胶囊滑块 + 分段档位
+// MARK: - 快捷弹层本体（标题栏「快捷」按钮；2026-11-16 效果图 v11）
 
-struct BrightnessPopover: View {
-    static let width: CGFloat = 190
+/// 原来标题栏的 4 个硬件按钮（亮度、清洁键盘、擦屏幕、换主显示器）收进这一层，再加防休眠开关。
+/// 每一项都调原来的对象和方法：亮度/音量走 `BrightnessModel`，换主屏走 `MainDisplay.swap()`，
+/// 防休眠走 `KeepAwake.start/stop`，清洁键盘 `KeyboardLock.lock()`，擦屏幕 `WipeScreen.start()`。
+struct QuickPopover: View {
+    static let width: CGFloat = 252
     @ObservedObject var model: BrightnessModel
+    @ObservedObject var mainDisplay: MainDisplay
+    @ObservedObject var keepAwake: KeepAwake
+    var store: Store
+    var awakeMinutes: Int
+    var brightnessEnabled: Bool
     var open: Bool
-    /// 音量一行是否展开（默认折叠，弹层保持小巧）。
-    /// 截图用：`TOKEI_BRIGHTNESS_SHOT=open-volume` 让音量行一开始就展开（只在离屏截图里生效）。
-    @State private var volumeOpen = RenderMode.offscreen
-        && ProcessInfo.processInfo.environment["TOKEI_BRIGHTNESS_SHOT"] == "open-volume"
+    var close: () -> Void
+
+    private var showBrightness: Bool { brightnessEnabled && model.availability == .available }
 
     var body: some View {
-        VStack(spacing: 5) {
-            BrightnessCapsule(model: model, open: open)
-            BrightnessPresets(model: model)
-            // 这台显示器读不到音量（没有扬声器）时，不出现入口。
-            if model.volume != nil {
-                BrightnessVolumeToggle(expanded: volumeOpen) {
-                    withAnimation(Motion.expand) { volumeOpen.toggle() }
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(L("快捷"))
+                    .font(.system(size: Theme.fontSize(12.5), weight: .bold))
+                    .foregroundStyle(Theme.tPrimary)
+                // 没接外接显示器（或它不支持 DDC）时亮度、换主屏不出现；标题旁写一句，免得像是功能丢了。
+                if brightnessEnabled && !showBrightness {
+                    Text(L("没检测到可调亮度的外接显示器"))
+                        .font(.system(size: Theme.fontSize(9)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
-                if volumeOpen {
-                    BrightnessVolumeRow(model: model)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+            .padding(.top, 2)
+            if showBrightness {
+                BrightnessPopover(model: model, open: open)
+            }
+            HStack(spacing: 5) {
+                if mainDisplay.available && mainDisplay.items.count == 2 {
+                    QuickTile(icon: "rectangle.2.swap", title: L("换主显示器"), on: false) { mainDisplay.swap() }
+                }
+                QuickTile(icon: "keyboard", title: L("清洁键盘"), on: false) {
+                    close(); store.keyboardLock.lock()
+                }
+                QuickTile(icon: "display", title: L("擦屏幕"), on: false) {
+                    close(); store.wipeScreen.start()
+                }
+                QuickTile(icon: "cup.and.saucer", title: L("防休眠"), on: keepAwake.active) {
+                    if keepAwake.active { keepAwake.stop() }
+                    else { keepAwake.start(minutes: awakeMinutes == 0 ? nil : awakeMinutes) }
                 }
             }
+            .padding(.top, 2)
+            Text(L("解锁方式、时长等设置在「工具」页"))
+                .font(.system(size: Theme.fontSize(9)))
+                .foregroundStyle(Theme.tTertiary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 1)
         }
-        .padding(5)
+        .padding(8)
         .frame(width: Self.width)
         // 里面的内容比外壳晚一点浮现，收起时一起快速淡出。
         .modifier(BrightnessContentFade(open: open))
-        .brightnessGlass(cornerRadius: 20)
+        .brightnessGlass(cornerRadius: 18)
+    }
+}
+
+/// 弹层里的小按钮：等宽等高，图标放在固定大小的框里，文字同一基线；开着的（防休眠）整格变绿。
+private struct QuickTile: View {
+    var icon: String
+    var title: String
+    var on: Bool
+    var action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let green = Color(red: 0.2, green: 0.78, blue: 0.35)
+        Button(action: action) {
+            VStack(spacing: 3) {
+                // 固定大小的图标盒子：不同比例的符号居中、共用一条垂直中线。
+                Image(systemName: icon)
+                    .font(.system(size: Theme.fontSize(13), weight: .regular))
+                    .foregroundStyle(on ? green : Theme.tPrimary)
+                    .frame(width: 22, height: 18)
+                Text(title)
+                    .font(.system(size: Theme.fontSize(9), weight: .medium))
+                    .foregroundStyle(on ? green : Theme.tSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .background(shape.fill(on ? green.opacity(0.18)
+                                      : Color(light: Color.white.opacity(hover ? 0.78 : 0.62),
+                                              dark: Color.white.opacity(hover ? 0.14 : 0.08))))
+            .overlay(shape.strokeBorder(on ? green.opacity(0.45)
+                                           : Color(light: Color.black.opacity(0.06), dark: Color.white.opacity(0.10)),
+                                        lineWidth: 0.5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+}
+
+// MARK: - 弹层里的亮度、音量
+
+/// 快捷弹层里的亮度和音量：一行「图标 名称 · 百分比」+ 胶囊滑块，亮度下面再加 0/25/50/75/100 档位。
+struct BrightnessPopover: View {
+    @ObservedObject var model: BrightnessModel
+    var open: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            QuickLevelRow(icon: "sun.max",
+                          title: model.displayName.isEmpty ? L("亮度") : L("亮度") + " · " + model.displayName,
+                          percent: model.percent)
+            QuickSlider(percent: model.percent, warm: true, open: open, label: L("亮度")) { model.setPercent($0) }
+            BrightnessPresets(model: model)
+                .padding(.top, 5)
+            // 这台显示器读不到音量（没有扬声器）时，不出现。
+            if let volume = model.volume {
+                QuickLevelRow(icon: "speaker.wave.2", title: L("音量"), percent: volume)
+                QuickSlider(percent: volume, warm: false, open: open, label: L("音量")) { model.setVolume($0) }
+            }
+        }
+    }
+}
+
+/// 滑块上面那一行：左边图标 + 名称，右边百分比。
+private struct QuickLevelRow: View {
+    var icon: String
+    var title: String
+    var percent: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: Theme.fontSize(10.5), weight: .regular))
+                .frame(width: 14)
+            Text(title)
+                .font(.system(size: Theme.fontSize(11)))
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text("\(percent)%")
+                .font(.num(Theme.fontSize(11), .bold))
+                .numberTransition(percent)
+        }
+        .foregroundStyle(Theme.tPrimary)
+        .padding(.horizontal, 3)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+}
+
+/// 胶囊滑块（效果图 v11）：凹槽 + 渐变填充（两头圆，至少露出圆钮那么宽）+ 嵌在填充右端的白色圆钮。
+/// 点哪里、拖到哪里，圆钮中心就跟到哪里；百分比不画在胶囊里。
+private struct QuickSlider: View {
+    var percent: Int
+    /// true = 亮度的暖色，false = 音量的蓝色。
+    var warm: Bool
+    var open: Bool
+    var label: String
+    var set: (Int) -> Void
+
+    private let height: CGFloat = 20
+    private let knob: CGFloat = 16
+    private let inset: CGFloat = 2
+
+    private static let cool = LinearGradient(colors: [Color(red: 0.61, green: 0.76, blue: 1.0),
+                                                      Color(red: 0.04, green: 0.52, blue: 1.0)],
+                                             startPoint: .leading, endPoint: .trailing)
+
+    var body: some View {
+        GeometryReader { geo in
+            // 填充最短也要盖住圆钮，所以 0% 也看得到一截。
+            let minFill = knob + inset * 2
+            let span = max(1, geo.size.width - minFill)
+            // 展开时填充从最短长到当前值；拖动时跟手，不做动画（动画只绑在 open 上）。
+            let fraction = open ? Double(percent) / 100 : 0
+            let fillWidth = minFill + span * fraction
+            ZStack(alignment: .leading) {
+                Capsule().fill(BrightnessStyle.track)
+                Capsule().fill(warm ? BrightnessStyle.warm : Self.cool)
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5))
+                    .frame(width: fillWidth)
+                    .animation(open ? Motion.brightnessFill.delay(Motion.reduced ? 0 : 0.1) : nil, value: open)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Circle().fill(Color.white)
+                        .frame(width: knob, height: knob)
+                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                        .padding(.trailing, inset)
+                }
+                .frame(width: fillWidth)
+                .animation(open ? Motion.brightnessFill.delay(Motion.reduced ? 0 : 0.1) : nil, value: open)
+            }
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        // 手指位置对应圆钮中心：两端各让出半个圆钮加边距。
+                        let edge = minFill - knob / 2 - inset
+                        set(BrightnessLogic.percent(atX: Double(value.location.x - edge),
+                                                    width: Double(geo.size.width - edge * 2)))
+                    }
+            )
+        }
+        .frame(height: height)
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue("\(percent)%")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: set(percent + 5)
+            case .decrement: set(percent - 5)
+            @unknown default: break
+            }
+        }
     }
 }
 
@@ -267,30 +467,7 @@ struct BrightnessPresets: View {
     }
 }
 
-// MARK: - 音量（折叠行）
-
-/// 档位下面的小箭头：点一下展开 / 收起音量一行。
-private struct BrightnessVolumeToggle: View {
-    var expanded: Bool
-    var action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "chevron.down")
-                .font(.system(size: Theme.fontSize(9), weight: .bold))
-                .foregroundStyle(hover ? Theme.tPrimary : Theme.tSecondary)
-                .rotationEffect(.degrees(expanded ? 180 : 0))
-                .animation(Motion.spring, value: expanded)
-                .frame(maxWidth: .infinity)
-                .frame(height: 14)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .accessibilityLabel(L("音量"))
-    }
-}
+// MARK: - 音量（工具页「外接显示器」卡里用）
 
 /// 音量一行（2026-11-08 效果图方案 B）：喇叭（声波随音量变多）+ 细滑块 + 百分比。
 /// 填充是半透明的淡色（不是深色块），圆钮是白色带细描边，音量很低时也不会出现一小截发黑的条。

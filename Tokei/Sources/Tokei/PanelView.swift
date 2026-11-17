@@ -58,12 +58,12 @@ struct PanelView: View {
     @State private var expandedModels: Set<String> = []
     /// 离屏截图检查用（Tokei --shot out.png --expand claude,codex --tab menuBar）；平时为空 / 默认。
     static var initialExpandedTools: Set<String> = []
-    static var initialSettingsGroup: SettingsGroup = .general
+    /// 离屏截图用：`--settings-page appearance|menubar|tools|sync|backup|update|maintenance` 直接渲染某个设置子页；nil = 目录。
+    static var initialSettingsPage: SettingsPage?
     /// 离屏截图用：`--settings-open a,b` 让这几个折叠行一开始就展开。
     static var initialSettingsOpen: Set<String> = []
-    @State private var settingsGroup: SettingsGroup = PanelView.initialSettingsGroup
-    @State private var pendingUpdateSectionScroll = false
-    private static let updateSectionID = "settings.update"
+    /// 设置页当前打开的子页（nil = 目录）。
+    @State private var settingsPage: SettingsPage? = PanelView.initialSettingsPage
     /// 总览列表里展开了详情的工具。
     @State private var expandedTools: Set<String> = PanelView.initialExpandedTools
     @State private var notificationTool: String?
@@ -98,8 +98,14 @@ struct PanelView: View {
     static var expandModelsForShot = false
     static var showCodexResetForShot = false
     @State private var mode: PanelMode = PanelView.initialMode
+    /// 「统计」标签里上次看的是用量（数据页）还是额度页：点底部「统计」回到这一半。
+    @State private var lastStatsMode: PanelMode = .dashboard
     @State private var trailProjects: [TrailProject]?
-    enum PanelMode: String { case cards, quotaHistory, dashboard, accounts, projects, tools, settings }
+    enum PanelMode: String {
+        case cards, quotaHistory, dashboard, accounts, projects, tools, settings
+        /// 额度页、数据页同属底部「统计」标签。
+        var isStats: Bool { self == .quotaHistory || self == .dashboard }
+    }
     private enum ToolCardPresentation: Equatable {
         case standard
         case compactStatus
@@ -265,12 +271,14 @@ struct PanelView: View {
             height: scrollable ? layout.contentSize.height : nil,
             alignment: .top
         )
-        .modifier(BrightnessLayer(open: $brightnessOpen, panelVisible: store.popoverVisible))
+        .modifier(BrightnessLayer(open: $brightnessOpen, panelVisible: store.popoverVisible,
+                                  store: store, awakeMinutes: toolsAwakeMinutes))
         .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
         .environment(\.maskPersonalInfo, store.captureMode)
         .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
         .onChange(of: mode) { next in
+            if next.isStats { lastStatsMode = next }
             layout.pageDidChange(next.rawValue, width: pageWidth(for: next))
         }
         .onChange(of: store.quotaNavigationTool) { tool in
@@ -325,6 +333,10 @@ struct PanelView: View {
                     if hasMultipleDevices { deviceScopePicker }
                 }
             }
+            // 「统计」的「用量 | 额度」切换固定在标题栏下面（不跟着页面重建），液态玻璃镜片才能滑过去。
+            if mode.isStats {
+                statsSwitcher
+            }
         }
         .padding(.horizontal, Theme.outerPad)
         .padding(.top, 10)
@@ -336,18 +348,39 @@ struct PanelView: View {
         PanelTabBar(
             tabs: [
                 .init(id: PanelMode.cards.rawValue, icon: "square.grid.2x2", label: L("总览")),
-                .init(id: PanelMode.quotaHistory.rawValue, icon: "chart.xyaxis.line", label: L("额度")),
-                .init(id: PanelMode.dashboard.rawValue, icon: "chart.bar", label: L("数据")),
+                // 额度页和数据页合成一个「统计」标签，页面顶部「用量 | 额度」切换（两页内容原样不动）。
+                .init(id: Self.statsTabID, icon: "chart.bar", label: L("统计")),
                 .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
                 .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("工具")),
                 .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
             ],
-            selected: mode.rawValue,
+            selected: mode.isStats ? Self.statsTabID : mode.rawValue,
             badged: updater.pendingUpdateTag == nil ? [] : [PanelMode.settings.rawValue]
         ) { id in
+            if id == Self.statsTabID {
+                guard !mode.isStats else { return }
+                withAnimation(Motion.page) { mode = lastStatsMode }
+                return
+            }
             guard let next = PanelMode(rawValue: id), next != mode else { return }
             withAnimation(Motion.page) { mode = next }
+        }
+    }
+
+    static let statsTabID = "stats"
+
+    /// 「统计」页顶部的「用量 | 额度」切换；多设备时右边带「本机 / 全部」（原来在数据页右上角）。
+    private var statsSwitcher: some View {
+        HStack(spacing: 8) {
+            ChoiceSegmented(options: [(id: PanelMode.dashboard, label: L("用量")),
+                                      (id: PanelMode.quotaHistory, label: L("额度"))],
+                            selection: Binding(get: { mode }, set: { next in
+                                guard next != mode else { return }
+                                // 下一轮再换页：镜片这一帧先滑起来，换页的重活不压住它（同底部标签栏）。
+                                DispatchQueue.main.async { withAnimation(Motion.page) { mode = next } }
+                            }))
+            if mode == .dashboard && hasMultipleDevices { deviceScopePicker }
         }
     }
 
@@ -364,34 +397,20 @@ struct PanelView: View {
                     .skinSceneAnchor(.scroll)
             }
         } else {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    pageContent
-                        .padding(.horizontal, Theme.outerPad)
-                        .padding(.vertical, 4)
-                        // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
-                        .skinSceneAnchor(.scroll)
-                }
-                .onAppear { scrollToUpdateSectionIfNeeded(proxy) }
-                .onChange(of: pendingUpdateSectionScroll) { _ in scrollToUpdateSectionIfNeeded(proxy) }
+            ScrollView(.vertical, showsIndicators: false) {
+                pageContent
+                    .padding(.horizontal, Theme.outerPad)
+                    .padding(.vertical, 4)
+                    // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
+                    .skinSceneAnchor(.scroll)
             }
         }
     }
 
-    /// 顶部箭头的去处：设置页「版本与更新」。本地版不在 App 里安装，决定都在那里做。
+    /// 顶部箭头的去处：设置页「版本与更新」子页。本地版不在 App 里安装，决定都在那里做。
     private func openUpdateSection() {
-        settingsGroup = .general
+        settingsPage = .update
         withAnimation(Motion.page) { mode = .settings }
-        pendingUpdateSectionScroll = true
-    }
-
-    private func scrollToUpdateSectionIfNeeded(_ proxy: ScrollViewProxy) {
-        guard pendingUpdateSectionScroll else { return }
-        // 等切页后的内容排好版，否则找不到目标。
-        DispatchQueue.main.async {
-            withAnimation(Motion.page) { proxy.scrollTo(Self.updateSectionID, anchor: .center) }
-            pendingUpdateSectionScroll = false
-        }
     }
 
     private var pageContent: some View {
@@ -401,9 +420,6 @@ struct PanelView: View {
                                  accounts: store.usage?.claude.accounts ?? [],
                                  onLoad: store.loadQuotaDetail)
             } else if mode == .dashboard {
-                if hasMultipleDevices {
-                    HStack { Spacer(); deviceScopePicker }
-                }
                 DashboardView(store: store)
             } else if mode == .accounts {
                 AccountsPageView(store: store) {
@@ -457,19 +473,14 @@ struct PanelView: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 2) {
-                if brightnessEnabled && brightness.availability == .available {
-                    ToolbarIconButton(icon: "sun.max", active: brightnessOpen) {
-                        withAnimation(brightnessOpen ? Motion.popoverClose : Motion.popoverOpen) {
-                            brightnessOpen.toggle()
-                        }
+                // 「快捷」：原来的亮度、清洁键盘、擦屏幕、换主显示器 4 个按钮收进这一个弹层（见 BrightnessPopover.swift）。
+                ToolbarIconButton(icon: "slider.horizontal.3", active: brightnessOpen) {
+                    withAnimation(brightnessOpen ? Motion.popoverClose : Motion.popoverOpen) {
+                        brightnessOpen.toggle()
                     }
-                    .anchorPreference(key: BrightnessAnchorKey.self, value: .bounds) { $0 }
-                    .iconTip(L("调节外接显示器亮度"))
                 }
-                ToolbarIconButton(icon: "keyboard", active: false) { store.keyboardLock.lock() }
-                    .iconTip(L("清洁键盘：锁住键盘，用鼠标解锁"))
-                ToolbarIconButton(icon: "display", active: false) { store.wipeScreen.start() }
-                    .iconTip(L("擦屏幕：黑屏，动一下鼠标恢复"))
+                .anchorPreference(key: BrightnessAnchorKey.self, value: .bounds) { $0 }
+                .iconTip(L("快捷"))
                 // 设置页没有可分享的内容；工具页（外接显示器、防休眠）可以截图分享（2026-11-09 用户要求加上）。
                 if mode != .settings {
                     ToolbarIconButton(icon: copyFeedback ? "checkmark" : "camera",
@@ -477,10 +488,6 @@ struct PanelView: View {
                         copyPageImage()
                     }
                     .iconTip(copyFeedback ? L("已复制") : L("复制本页图"))
-                }
-                if mainDisplay.available && mainDisplay.items.count == 2 {
-                    ToolbarIconButton(icon: "rectangle.2.swap", active: false) { mainDisplay.swap() }
-                        .iconTip(L("切换主显示器：两块屏互换"))
                 }
                 ToolbarIconButton(icon: store.panelPinned ? "pin.fill" : "pin", active: store.panelPinned) {
                     store.panelPinned.toggle()
@@ -3071,7 +3078,7 @@ struct PanelView: View {
             switch mode {
             case .cards: return sel.label
             case .quotaHistory: return L("额度")
-            case .dashboard: return L("数据")
+            case .dashboard: return L("用量")
             case .accounts: return L("账号")
             case .projects: return L("项目")
             case .tools: return L("工具")
@@ -3231,28 +3238,13 @@ struct PanelView: View {
     /// 空字符串表示没选过，见 AppLanguage.selected。
     @AppStorage(AppLanguage.defaultsKey) private var appLanguage = ""
 
-    /// 设置页顶部的五个分组标签。每个分组是一整页，几个设置区块上下排开；区块里的设置项一项没删。
-    enum SettingsGroup: String, CaseIterable, Identifiable {
-        case general, menubar, tools, sync, reminders
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .general: return L("通用")
-            case .menubar: return L("菜单栏")
-            case .tools: return L("工具额度")
-            case .sync: return L("同步备份")
-            case .reminders: return L("提醒")
-            }
-        }
-    }
-
     @State private var toolsAwakeMinutes = 0
 
     var toolsContent: some View {
         let ka = store.keepAwake
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(L("小工具"))
+                Text(L("工具"))
                     .font(.system(size: Theme.fontSize(15), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
                 Text(L("不常用的小功能收在这里"))
@@ -3260,9 +3252,10 @@ struct PanelView: View {
                     .foregroundStyle(Theme.tTertiary)
             }
             .staggerIn(0)
-            if brightnessEnabled || mainDisplay.available {
-                toolsMonitorSection.staggerIn(1)
-            }
+            // 关掉「快捷里显示亮度」后卡片也要留着（开关在里面），所以不再按亮度开关隐藏。
+            toolsMonitorSection.staggerIn(1)
+            toolsKeyboardSection.staggerIn(2)
+            toolsWipeSection.staggerIn(3)
             settingsSection("cup.and.saucer", L("防休眠")) {
                 settingsToggleRow(L("保持唤醒"), isOn: Binding(
                     get: { ka.active },
@@ -3286,14 +3279,56 @@ struct PanelView: View {
                 settingsToggleRow(L("低电量保护"), isOn: Binding(
                     get: { ka.lowBatteryGuard }, set: { ka.lowBatteryGuard = $0 }))
             }
-            .staggerIn(2)
+            .staggerIn(4)
+            settingsReminderSection.staggerIn(5)
             settingsSection("square.dashed", L("更多工具")) {
                 Text(L("以后新增的小工具会出现在这里。"))
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary)
                     .padding(.vertical, 6)
             }
-            .staggerIn(3)
+            .staggerIn(6)
+        }
+    }
+
+    /// 工具页的「清洁键盘」卡：开始按钮 + 原设置页「小工具 › 清洁键盘」折叠行里的设置（同一批 @AppStorage 键）。
+    var toolsKeyboardSection: some View {
+        settingsSection("keyboard", L("清洁键盘")) {
+            settingsControlRow(L("锁住键盘，用鼠标解锁")) {
+                settingsActionButton(icon: "keyboard", title: L("开始")) { store.keyboardLock.lock() }
+            }
+            settingsControlRow(L("自动解锁时间")) {
+                ChoiceSegmented(
+                    options: KeyboardLock.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
+                    selection: $keyboardLockMinutes)
+                    .frame(width: 180)
+            }
+            settingsControlRow(L("解锁方式")) {
+                ChoiceSegmented(
+                    options: [(id: false, label: L("单击")), (id: true, label: L("长按 2 秒"))],
+                    selection: $keyboardLockHold)
+                    .frame(width: 150)
+            }
+            settingsToggleRow(L("同时屏蔽触控板点击"), isOn: $keyboardLockBlockMouse)
+            Text(L("电源键和 Touch ID 键拦不住，清洁时别压它们。首次使用需要在系统设置里给「辅助功能」权限。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// 工具页的「擦屏幕」卡：开始按钮 + 自动恢复时间（原来藏在设置页清洁键盘折叠行里）。
+    var toolsWipeSection: some View {
+        settingsSection("display", L("擦屏幕")) {
+            settingsControlRow(L("黑屏，动一下鼠标恢复")) {
+                settingsActionButton(icon: "display", title: L("开始")) { store.wipeScreen.start() }
+            }
+            settingsControlRow(L("擦屏自动恢复时间")) {
+                ChoiceSegmented(
+                    options: WipeScreenGuard.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
+                    selection: $wipeScreenMinutes)
+                    .frame(width: 180)
+            }
         }
     }
 
@@ -3347,12 +3382,13 @@ struct PanelView: View {
                         }
                     }
                 }
-            } else {
+            } else if brightnessEnabled {
                 Text(L("没检测到可调节的外接显示器（需要用线连接、并支持 DDC 的显示器）。"))
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary)
                     .padding(.vertical, 6)
             }
+            settingsToggleRow(L("快捷里显示亮度"), isOn: $brightnessEnabled)
         }
         .onAppear {
             brightness.probe()
@@ -3362,41 +3398,18 @@ struct PanelView: View {
     }
 
     var settingsContent: some View {
+        // 目录 + 子页：点目录里的一行进子页，左上「‹ 设置」回目录。设置项本身的绑定都没变，只是换了位置。
         VStack(alignment: .leading, spacing: 12) {
-            settingsHeader
-                .staggerIn(0)
-
-            ChoiceSegmented(options: SettingsGroup.allCases.map { (id: $0, label: $0.title) },
-                            selection: $settingsGroup)
-                .staggerIn(0)
-
-            VStack(alignment: .leading, spacing: 14) {
-                switch settingsGroup {
-                case .general:
-                    settingsAppearanceSection.staggerIn(1)
-                    settingsSystemSection.staggerIn(2)
-                    settingsPrivacySection.staggerIn(3)
-                    settingsKeyboardLockSection.staggerIn(4)
-                    settingsUpdateSection.id(Self.updateSectionID).staggerIn(5)
-                    settingsMaintenanceSection.staggerIn(5)
-                case .menubar:
-                    settingsMenuBarDynamicSection.staggerIn(1)
-                    settingsMenuBarIdleSection.staggerIn(2)
-                case .tools:
-                    settingsAgentsSection.staggerIn(1)
-                    settingsProviderQuotaSection.staggerIn(2)
-                    settingsClaudeAccountsSection.staggerIn(3)
-                    settingsAutoWakeSection.staggerIn(4)
-                case .sync:
-                    settingsSyncSection.staggerIn(1)
-                    if !store.syncEnabled { settingsRemoteHintSection.staggerIn(2) }
-                    settingsDataProtectionSection.staggerIn(3)
-                case .reminders:
-                    settingsQuotaAlertsSection.staggerIn(1)
-                    settingsReminderSection.staggerIn(2)
-                }
+            if let page = settingsPage {
+                settingsSubpage(page)
+                    .id(page)
+                    .transition(.opacity)
+            } else {
+                settingsDirectory
+                    .transition(.opacity)
             }
         }
+        .animation(Motion.page, value: settingsPage)
         .onAppear {
             guard !RenderMode.offscreen else { return }
             loginItem.refresh()
@@ -3490,6 +3503,7 @@ struct PanelView: View {
         return L("双额度显示：%@。", shown)
     }
 
+    /// 外观与皮肤子页的「界面」卡：语言、字体大小、背景动效、自动收起（皮肤在它上面的 SkinPicker 里）。
     var settingsAppearanceSection: some View {
         settingsSection("textformat.size", L("界面")) {
             settingsControlRow(L("语言")) {
@@ -3502,48 +3516,16 @@ struct PanelView: View {
                             NotificationCenter.default.post(name: L10n.languageDidChange, object: nil)
                         }))
             }
-            settingsControlRow(L("皮肤")) { SkinMenu(selection: $skinChoice) }
-            settingsSkinDetailRow
-            settingsToggleRow(L("背景动效"), isOn: $backdropMotion)
-            settingsToggleRow(L("鼠标移开后自动收起"), isOn: $panelAutoCollapse)
-            settingsToggleRow(L("显示外接显示器亮度按钮"), isOn: $brightnessEnabled)
             settingsControlRow(L("字体大小")) {
                 ChoiceSegmented(
                     options: PanelFontSize.allCases.map { (id: $0.rawValue, label: $0.label) },
                     selection: $panelFontSize)
                     .frame(width: 104)
             }
-        }
-    }
-
-    /// 「皮肤」下面一行：轮换时写今天是哪套 + 一周 7 个色块（今天那块放大描边，只做展示）；
-    /// 固定某套七曜皮肤时换成一句说明；固定玻璃时不显示。
-    @ViewBuilder
-    var settingsSkinDetailRow: some View {
-        let choice = SkinChoice.overrideForShot ?? skinChoice
-        if choice == SkinChoice.rotate {
-            let today = store.skin
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L("今天 · %1$@%2$@", today.weekdayName, today.name))
-                        .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                        .foregroundStyle(Theme.tPrimary)
-                    Text(L("每天 0 点自动换下一套"))
-                        .font(.system(size: Theme.fontSize(10)))
-                        .foregroundStyle(Theme.tTertiary)
-                }
-                Spacer(minLength: 8)
-                SkinWeekStrip(today: today)
-            }
-            .padding(.vertical, 7)
-            .overlay(alignment: .top) { settingsRowRule }
-        } else if let fixed = PanelSkin(rawValue: choice), fixed != .glass {
-            Text(L("固定使用这一套，不再每天轮换。"))
-                .font(.system(size: Theme.fontSize(10.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 7)
-                .overlay(alignment: .top) { settingsRowRule }
+            settingsToggleRow(L("背景动效"), isOn: $backdropMotion)
+            settingsRowCaption(L("皮肤背景里的云、光斑、水纹会慢慢动"))
+            settingsToggleRow(L("鼠标移开后自动收起"), isOn: $panelAutoCollapse)
+            settingsRowCaption(L("固定面板（标题栏图钉）时不收起"))
         }
     }
 
@@ -3570,14 +3552,6 @@ struct PanelView: View {
                         selection: $menuBarDynamicWindow)
                         .frame(width: 210)
                 }
-                settingsStackedValue(L("参与的工具")) {
-                    FlowRow(spacing: 6) {
-                        ForEach(ActivityTool.all) { tool in
-                            ToggleChip(label: tool.shortName, tint: Color(nsColor: tool.nsColor),
-                                       isOn: dynamicToolBinding(tool))
-                        }
-                    }
-                }
             }
         }
         .onChange(of: dynamicSettingsDigest) { _ in
@@ -3592,15 +3566,6 @@ struct PanelView: View {
                     options: MenuBarDensity.allCases.map { (id: $0.rawValue, label: $0.label) },
                     selection: $menuBarDensity)
                     .frame(width: 220)
-            }
-
-            settingsStackedValue(L("额度来源")) {
-                FlowRow(spacing: 6) {
-                    ForEach(MenuBarQuotaSource.allCases) { source in
-                        ToggleChip(label: source.label, tint: source.themeColor,
-                                   isOn: menuBarQuotaBinding(source))
-                    }
-                }
             }
 
             Text(menuBarQuotaHint)
@@ -3738,10 +3703,6 @@ struct PanelView: View {
                 )
             )
 
-            settingsControlRow(L("退出 Tokei")) {
-                settingsActionButton(icon: "power", title: L("退出")) { NSApp.terminate(nil) }
-            }
-
             if loginItem.requiresApproval {
                 HStack(spacing: 7) {
                     Text(L("需要在系统设置中允许"))
@@ -3758,6 +3719,23 @@ struct PanelView: View {
                     .foregroundStyle(.red.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            // 应用活跃统计：原来在「隐私与网络」里，同一个 activityStatisticsEnabled，同一个 onChange。
+            settingsToggleRow(L("应用活跃统计"), isOn: $activityStatisticsEnabled)
+            Text(L("默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。")).tip(L("用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、会话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            settingsControlRow(L("退出 Tokei")) {
+                settingsActionButton(icon: "power", title: L("退出")) { NSApp.terminate(nil) }
+            }
+            Text(L("菜单栏图标右键也能退出"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+        }
+        .onChange(of: activityStatisticsEnabled) { _ in
+            ActivityReporter.shared.preferencesChanged()
         }
     }
 
@@ -3800,43 +3778,9 @@ struct PanelView: View {
         ]
     }
 
-    var settingsAgentsSection: some View {
-        let switches = settingsCardSwitches
-        let activeIDs: Set<String>? = {
-            guard let u = store.usage else { return nil }
-            let key = derivedInputsKey()
-            if derivedCache.activeKey == key { return derivedCache.activeIDs }
-            let ids = Set(toolCards(for: u).filter(\.active).map(\.id))
-            derivedCache.activeKey = key
-            derivedCache.activeIDs = ids
-            return ids
-        }()
-        let withData = switches.filter { activeIDs?.contains($0.id) ?? true }
-        let withoutData = switches.filter { !(activeIDs?.contains($0.id) ?? true) }
-        let shownCount = switches.filter { $0.binding.wrappedValue }.count
-        return settingsSection("square.grid.2x2", L("显示卡片")) {
-            settingsStackedValue(L("有数据")) {
-                FlowRow(spacing: 6) {
-                    ForEach(withData, id: \.id) { item in
-                        ToggleChip(label: item.label, tint: item.tint, isOn: item.binding)
-                    }
-                }
-            }
-            if !withoutData.isEmpty {
-                settingsDisclosureRow("inactiveTools", title: L("未检测到本地数据"),
-                                      summary: L("%@ 个工具", withoutData.count)) {
-                    FlowRow(spacing: 6) {
-                        ForEach(withoutData, id: \.id) { item in
-                            ToggleChip(label: item.label, tint: item.tint, isOn: item.binding)
-                        }
-                    }
-                }
-            }
-            Text("\(shownCount) / \(switches.count)")
-                .font(.num(Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }
+    /// 「显示卡片」开关改动时要做的事（写配置、刷新）。设置页和工具页的「显示在总览」共用。
+    func withCardToggleEffects<V: View>(_ content: V) -> AnyView {
+        AnyView(content
         .onChange(of: showQoder) { enabled in
             Self.setQoderIdeEnabled(enabled)
         }
@@ -3867,7 +3811,7 @@ struct PanelView: View {
         .onChange(of: showZai) { enabled in
             Self.setProviderQuotaEnabled("zai", enabled)
             store.refresh()
-        }
+        })
     }
 
     /// 每个工具的额度查询一行：开关或状态在右边，授权按钮、密钥输入框点开才出现。
@@ -4205,16 +4149,10 @@ struct PanelView: View {
         }
     }
 
+    /// 工具管理子页里的联网查询开关：Codex 额外重置动态、Codex 订阅到期日、豆包额度。
+    /// 「应用活跃统计」随改版挪到了目录下面的「系统」卡里（同一个键、同一个 onChange）。
     var settingsPrivacySection: some View {
         settingsSection("lock.shield", L("隐私与网络")) {
-            settingsToggleRow(L("应用活跃统计"), isOn: $activityStatisticsEnabled)
-            Text(L("默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。")).tip(L("用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、会话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            thinDivider
-
             settingsToggleRow(L("Codex 额外重置动态"), isOn: $codexResetAnnouncementsEnabled)
             Text(L("默认开启，可随时关闭。每 10 分钟从 AIHOT 获取公开重置公告，不发送登录凭据或用量。预计时间仅供参考，不预测未公布的下一次重置；个人额度以 Codex 为准。"))
                 .font(.system(size: Theme.fontSize(9.5)))
@@ -4240,9 +4178,6 @@ struct PanelView: View {
                                      ? L("重新连接") : L("连接豆包账号查看额度")) {
                 DoubaoWorkQuotaBridge.shared.connect()
             }
-        }
-        .onChange(of: activityStatisticsEnabled) { _ in
-            ActivityReporter.shared.preferencesChanged()
         }
         .onChange(of: codexSubscriptionLookupEnabled) { _ in
             store.refresh()
@@ -4581,23 +4516,6 @@ struct PanelView: View {
                             .frame(width: 150)
                     }
                 }
-                settingsStackedValue(L("提醒哪些窗口")) {
-                    FlowRow(spacing: 6) {
-                        ForEach([("claude:5h", "Claude 5h", Theme.claude), ("claude:week", L("Claude 周"), Theme.claude),
-                                 ("claude:fable", "Claude Fable", Theme.claude), ("codex:5h", "Codex 5h", Theme.codex),
-                                 ("codex:week", L("Codex 周"), Theme.codex), ("kimicode:5h", "Kimi 5h", Theme.kimicode),
-                                 ("kimicode:subscription", L("Kimi 订阅"), Theme.kimicode), ("grok:quota", "Grok", Theme.grok)],
-                                id: \.0) { option in
-                            ToggleChip(label: option.1, tint: option.2, isOn: Binding(get: { store.quotaAlerts.settings.windows.contains(option.0) }, set: { enabled in
-                                var windows = store.quotaAlerts.settings.windows
-                                if enabled { windows.insert(option.0) } else { windows.remove(option.0) }
-                                UserDefaults.standard.set(Array(windows).sorted(), forKey: QuotaAlertCoordinator.windowsKey)
-                                store.quotaAlerts.resetBaselines()
-                                (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
-                            }))
-                        }
-                    }
-                }
             }
             if !store.quotaAlerts.permissionStatus.isEmpty {
                 Text(store.quotaAlerts.permissionStatus).font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tSecondary)
@@ -4627,39 +4545,6 @@ struct PanelView: View {
                 }
 
                 Text(L("基于系统空闲判断连续用机时长，看视频或开会不操作会被当作离开。"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    var settingsKeyboardLockSection: some View {
-        settingsSection("keyboard", L("小工具")) {
-            settingsDisclosureRow(
-                "keyboardLock", title: L("清洁键盘"),
-                summary: L("%@ 分钟", keyboardLockMinutes) + " · " + (keyboardLockHold ? L("长按 2 秒") : L("单击"))
-            ) {
-                settingsControlRow(L("自动解锁时间")) {
-                    ChoiceSegmented(
-                        options: KeyboardLock.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
-                        selection: $keyboardLockMinutes)
-                        .frame(width: 180)
-                }
-                settingsControlRow(L("擦屏自动恢复时间")) {
-                    ChoiceSegmented(
-                        options: WipeScreenGuard.minuteChoices.map { (id: $0, label: L("%@ 分钟", $0)) },
-                        selection: $wipeScreenMinutes)
-                        .frame(width: 180)
-                }
-                settingsToggleRow(L("同时屏蔽触控板点击"), isOn: $keyboardLockBlockMouse)
-                settingsControlRow(L("解锁方式")) {
-                    ChoiceSegmented(
-                        options: [(id: false, label: L("单击")), (id: true, label: L("长按 2 秒"))],
-                        selection: $keyboardLockHold)
-                        .frame(width: 150)
-                }
-                Text(L("电源键和 Touch ID 键拦不住，清洁时别压它们。首次使用需要在系统设置里给「辅助功能」权限。"))
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -4815,7 +4700,7 @@ struct PanelView: View {
     }
 
     var settingsRemoteHintSection: some View {
-        settingsSection("antenna.radiowaves.left.and.right", L("远程采集")) {
+        settingsSection("antenna.radiowaves.left.and.right", L("添加设备")) {
             Text(L("多台 Mac 或远程服务器的数据可通过私有 Git 仓库同步，每台设备独立采集、自动加和。"))
                 .font(.system(size: Theme.fontSize(9)))
                 .foregroundStyle(Theme.tTertiary)
@@ -4859,10 +4744,9 @@ struct PanelView: View {
             .fill(Color.primary.opacity(0.04)))
     }
 
+    /// 设置目录顶部：「设置 vX · 本地包」+ GitHub。更新胶囊只在标题栏留一个，检查更新在「版本与更新」子页，关闭靠底栏离开。
     var settingsHeader: some View {
         HStack(spacing: 10) {
-            // 标题和版本合成一行（原来是齿轮方块 + 两行字，多占约 30pt）。副标题已去掉：
-            // 加上 GitHub 按钮、「本地验证版」和关闭键，「大」字号下一行放不下。
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(L("设置"))
                     .font(.system(size: Theme.fontSize(15), weight: .semibold))
@@ -4873,53 +4757,26 @@ struct PanelView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Button {
-                NSWorkspace.shared.open(URL(string: "https://github.com/cclank/tokei")!)
-            } label: {
-                GitHubIcon(size: 13)
-                    .foregroundStyle(Theme.tTertiary)
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
-            }
-            .buttonStyle(.plain)
-            .iconTip("GitHub")
             if Updater.isLocalBuild {
                 Text(L("本地验证版"))
                     .font(.system(size: Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
                     .iconTip(L("此版本包含尚未发布的改动，不检查线上更新"))
-            } else if case .idle = updater.state {
-                Button { updater.checkForUpdate() } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                        .foregroundStyle(Theme.tTertiary)
-                        .frame(width: 24, height: 24)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
-                }
-                .buttonStyle(.plain)
-                .iconTip(L("检查更新"))
-            } else if case .checking = updater.state {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 24, height: 24)
-            } else if case .upToDate = updater.state {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: Theme.fontSize(12)))
-                    .foregroundStyle(.green)
-                    .frame(width: 24, height: 24)
             }
-            updatePill
             Button {
-                withAnimation(Motion.page) { mode = .cards }
+                NSWorkspace.shared.open(URL(string: "https://github.com/cclank/tokei")!)
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: Theme.fontSize(10), weight: .bold))
-                    .foregroundStyle(Theme.tTertiary)
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
+                HStack(spacing: 5) {
+                    GitHubIcon(size: 12)
+                    Text("GitHub")
+                        .font(.system(size: Theme.fontSize(10.5), weight: .medium))
+                }
+                .foregroundStyle(Theme.tSecondary)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(Capsule().fill(Theme.controlFill))
             }
             .buttonStyle(.plain)
-            .iconTip(L("关闭设置"))
         }
         .padding(.bottom, 2)
     }
@@ -4932,6 +4789,7 @@ struct PanelView: View {
         case "stethoscope": return .red
         case "dollarsign.circle": return .green
         case "menubar.rectangle": return .indigo
+        case "paintpalette", "tablecells": return .pink
         case "antenna.radiowaves.left.and.right", "clock.arrow.circlepath": return .teal
         default: return Color(nsColor: .systemGray)
         }
@@ -4953,16 +4811,20 @@ struct PanelView: View {
                     .foregroundStyle(Theme.tPrimary)
             }
             .padding(.horizontal, 4)
-            // 行之间的发丝线画在每行上方（偏移半个间距）；第一行的那条落在内容框外面，被裁掉。
-            VStack(spacing: 6) { content() }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .clipped()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassCard()
+            settingsCardContainer(content)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 设置卡片本体：行之间的发丝线画在每行上方（偏移半个间距）；第一行的那条落在内容框外面，被裁掉。
+    func settingsCardContainer<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        VStack(spacing: 6) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard()
     }
 
     /// 行与行之间的发丝线。
@@ -4989,6 +4851,16 @@ struct PanelView: View {
                 .fill(Theme.controlFill))
         }
         .buttonStyle(.plain)
+    }
+
+    /// 开关行下面的一行灰色说明（只是文字，不带分隔线）。
+    func settingsRowCaption(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: Theme.fontSize(9.5)))
+            .foregroundStyle(Theme.tTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 2)
     }
 
     func settingsToggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -5934,5 +5806,318 @@ private struct CardHeadRow: View {
                 copyButton
             }
         }
+    }
+}
+
+// MARK: - 设置：目录 + 子页（2026-11-16 功能整合）
+// 每个设置项的 @AppStorage 键、默认值和 onChange 副作用都和原来一样，只是换了位置。
+
+extension PanelView {
+    /// 目录：标题行 + 7 行入口 + 系统卡。
+    var settingsDirectory: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            settingsHeader.staggerIn(0)
+            Text(L("按类别分好；每个设置项的开关和效果都和以前一样"))
+                .font(.system(size: Theme.fontSize(10)))
+                .foregroundStyle(Theme.tTertiary)
+                .padding(.horizontal, 4)
+                .staggerIn(0)
+            VStack(spacing: 0) {
+                ForEach(SettingsPage.allCases) { page in
+                    SettingsDirectoryRow(
+                        page: page, summary: settingsSummary(page),
+                        badge: page == .update && updater.pendingUpdateTag != nil
+                    ) {
+                        withAnimation(Motion.page) { settingsPage = page }
+                    }
+                    // 分隔线从文字起点画：2（行内边距）+ 22（图标）+ 12（间距）。
+                    if page != SettingsPage.allCases.last { thinDivider.padding(.leading, 36) }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .glassCard()
+            .staggerIn(1)
+            settingsSystemSection.staggerIn(2)
+        }
+    }
+
+    private var skinSummaryName: String {
+        let choice = SkinChoice.overrideForShot ?? skinChoice
+        if choice == SkinChoice.rotate { return L("每日轮换（七曜）") }
+        return PanelSkin(rawValue: choice).map { $0.name } ?? L("每日轮换（七曜）")
+    }
+
+    func settingsSummary(_ page: SettingsPage) -> String {
+        switch page {
+        case .appearance:
+            return L("皮肤：%@", skinSummaryName) + " · " + L("语言、字体、动效、自动收起")
+        case .menubar:
+            return L("动态显示、空闲样式、额度提醒、一张表管窗口")
+        case .tools:
+            return L("%@ 个工具：显示开关、额度授权、账号、联网查询", settingsCardSwitches.count)
+        case .sync:
+            return (store.syncEnabled ? L("已启用") : L("未启用")) + " · " + L("含添加设备与远程采集")
+        case .backup:
+            return L("备份账本、检查、恢复预览")
+        case .update:
+            if let tag = updater.pendingUpdateTag { return L("上游有新版本 %@", tag) }
+            return L("当前版本 %@", Updater.releaseTag)
+        case .maintenance:
+            return L("价格表、诊断")
+        }
+    }
+
+    /// 子页：左上「‹ 设置」返回 + 页名 + 内容。
+    @ViewBuilder
+    func settingsSubpage(_ page: SettingsPage) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsBackHeader(title: page.title) {
+                withAnimation(Motion.page) { settingsPage = nil }
+            }
+            .staggerIn(0)
+            settingsSubpageBody(page)
+        }
+    }
+
+    private func settingsSubpageBody(_ page: SettingsPage) -> AnyView {
+        switch page {
+        case .appearance:
+            return AnyView(VStack(alignment: .leading, spacing: 14) {
+                settingsSection("paintpalette", L("皮肤")) {
+                    SkinPicker(selection: $skinChoice, today: store.skin)
+                }.staggerIn(1)
+                settingsAppearanceSection.staggerIn(2)
+            })
+        case .menubar:
+            return AnyView(VStack(alignment: .leading, spacing: 14) {
+                settingsMenuBarDynamicSection.staggerIn(1)
+                settingsMenuBarIdleSection.staggerIn(2)
+                settingsQuotaAlertsSection.staggerIn(3)
+                settingsMenuBarWindowsSection.staggerIn(4)
+            })
+        case .tools:
+            return AnyView(VStack(alignment: .leading, spacing: 14) {
+                settingsToolsManagementSection.staggerIn(1)
+                settingsProviderQuotaSection.staggerIn(2)
+                settingsClaudeAccountsSection.staggerIn(3)
+                settingsAutoWakeSection.staggerIn(4)
+                settingsPrivacySection.staggerIn(5)
+            })
+        case .sync:
+            return AnyView(VStack(alignment: .leading, spacing: 14) {
+                settingsSyncSection.staggerIn(1)
+                if !store.syncEnabled { settingsRemoteHintSection.staggerIn(2) }
+            })
+        case .backup:
+            return AnyView(settingsDataProtectionSection.staggerIn(1))
+        case .update:
+            return AnyView(settingsUpdateSection.staggerIn(1))
+        case .maintenance:
+            return AnyView(settingsMaintenanceSection.staggerIn(1))
+        }
+    }
+
+    // MARK: 菜单栏与提醒：「哪些窗口参与」一张表
+
+    /// 提醒窗口的开关：和原来「提醒哪些窗口」那组胶囊是同一份存储（QuotaAlertCoordinator.windowsKey），副作用一样。
+    private func quotaAlertWindowBinding(_ key: String) -> Binding<Bool> {
+        Binding(
+            get: { store.quotaAlerts.settings.windows.contains(key) },
+            set: { enabled in
+                var windows = store.quotaAlerts.settings.windows
+                if enabled { windows.insert(key) } else { windows.remove(key) }
+                UserDefaults.standard.set(Array(windows).sorted(), forKey: QuotaAlertCoordinator.windowsKey)
+                store.quotaAlerts.resetBaselines()
+                (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
+            })
+    }
+
+    /// 窗口 → 提醒用的键（和 QuotaAlertCoordinator 里一致）。
+    private func alertKey(_ source: MenuBarQuotaSource) -> String {
+        switch source {
+        case .claude5h: return "claude:5h"
+        case .claudeWeek: return "claude:week"
+        case .claudeFable: return "claude:fable"
+        case .codex5h: return "codex:5h"
+        case .codexWeek: return "codex:week"
+        case .kimi5h: return "kimicode:5h"
+        case .kimiSubscription: return "kimicode:subscription"
+        case .grok: return "grok:quota"
+        }
+    }
+
+    /// 每个窗口所属的工具；表里「用它时换图标」按工具勾，只在这个工具的第一行出现。
+    private func activityTool(forFirstRow source: MenuBarQuotaSource) -> ActivityTool? {
+        switch source {
+        case .claude5h: return .claude
+        case .codex5h: return .codex
+        case .kimi5h: return .kimicode
+        case .grok: return .grok
+        default: return nil
+        }
+    }
+
+    private func windowTableHead(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: Theme.fontSize(9), weight: .medium))
+            .foregroundStyle(Theme.tSecondary)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 58)
+    }
+
+    private func windowTableCheck(_ binding: Binding<Bool>?, tint: Color, enabled: Bool) -> some View {
+        Group {
+            if let binding { TableCheck(isOn: binding, tint: tint, enabled: enabled) } else { Color.clear.frame(width: 34, height: 26) }
+        }
+        .frame(width: 58)
+    }
+
+    /// 三份清单（菜单栏「参与的工具」、空闲「额度来源」、提醒「提醒哪些窗口」）合成的一张表。
+    /// 每一格绑定原来那份清单里的同一个设置；粒度不同的「参与的工具」只在每个工具的第一行有勾选框。
+    var settingsMenuBarWindowsSection: some View {
+        settingsSection("tablecells", L("哪些窗口参与")) {
+            HStack(spacing: 0) {
+                Text(L("窗口"))
+                    .font(.system(size: Theme.fontSize(9), weight: .medium))
+                    .foregroundStyle(Theme.tSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                windowTableHead(L("用它时换图标"))
+                windowTableHead(L("空闲时显示"))
+                windowTableHead(L("快用完提醒"))
+            }
+            ForEach(MenuBarQuotaSource.allCases) { source in
+                let tool = activityTool(forFirstRow: source)
+                HStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        Circle().fill(source.themeColor).frame(width: 7, height: 7)
+                        Text(source.label)
+                            .font(.system(size: Theme.fontSize(11.5)))
+                            .foregroundStyle(Theme.tPrimary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    windowTableCheck(tool.map { dynamicToolBinding($0) }, tint: source.themeColor, enabled: menuBarDynamic)
+                    windowTableCheck(menuBarQuotaBinding(source), tint: source.themeColor, enabled: true)
+                    windowTableCheck(quotaAlertWindowBinding(alertKey(source)), tint: source.themeColor, enabled: quotaAlertsEnabled)
+                }
+                .overlay(alignment: .top) { settingsRowRule }
+            }
+            // 没有额度窗口、只参与「用它时换图标」的工具。
+            ForEach(ActivityTool.all.filter { tool in
+                !MenuBarQuotaSource.allCases.contains { activityTool(forFirstRow: $0) == tool }
+            }) { tool in
+                HStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        Circle().fill(Color(nsColor: tool.nsColor)).frame(width: 7, height: 7)
+                        Text(tool.shortName)
+                            .font(.system(size: Theme.fontSize(11.5)))
+                            .foregroundStyle(Theme.tPrimary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    windowTableCheck(dynamicToolBinding(tool), tint: Color(nsColor: tool.nsColor), enabled: menuBarDynamic)
+                    windowTableCheck(nil, tint: .clear, enabled: false)
+                    windowTableCheck(nil, tint: .clear, enabled: false)
+                }
+                .overlay(alignment: .top) { settingsRowRule }
+            }
+            Text(L("「用它时换图标」按工具勾，只在每个工具的第一行；灰掉的列要先在上面打开对应的开关。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: 工具管理
+
+    /// 一个工具现在的状态：文字 + 是不是要用户处理（橙色，点名字进工具页处理）。
+    private func toolManagementStatus(_ id: String, active: Bool) -> (text: String, warn: Bool) {
+        let u = store.usage
+        switch id {
+        case "claude":
+            if let n = u?.claude.accounts?.count, n >= 2 { return (L("%@ 个账号", n), false) }
+        case "zed":
+            if showZed, u?.zed.available != true { return (L("没授权"), true) }
+        case "cursor":
+            if showCursor, u?.cursor.available != true { return (L("没读到额度"), true) }
+        case "grok-bot":
+            if showGrokBot, grokBotQuotaEnabled, u?.grokBot.quota == nil { return (L("没授权"), true) }
+        case "sub2api":
+            if showSub2API, !sub2APIKeyStored { return (L("没配置"), true) }
+        case "zai":
+            if showZai, !zaiKeyStored { return (L("没配置"), true) }
+        case "minimax":
+            if showMiniMax, !miniMaxKeyStored { return (L("没配置"), true) }
+        default: break
+        }
+        return (active ? L("有数据") : L("没检测到本地数据"), false)
+    }
+
+    private func toolManagementRow(_ item: (id: String, label: String, tint: Color, binding: Binding<Bool>),
+                                   active: Bool) -> some View {
+        let st = toolManagementStatus(item.id, active: active)
+        return HStack(spacing: 8) {
+            toolDot(item.tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.label)
+                    .font(.system(size: Theme.fontSize(12)))
+                    .foregroundStyle(Theme.tPrimary)
+                Text(st.text)
+                    .font(.system(size: Theme.fontSize(9.5), weight: st.warn ? .medium : .regular))
+                    .foregroundStyle(st.warn ? Theme.warnOrange : Theme.tTertiary)
+            }
+            Spacer(minLength: 6)
+            settingsQuotaSwitch(item.binding)
+        }
+        .padding(.vertical, 7)
+        .overlay(alignment: .top) { settingsRowRule }
+    }
+
+    /// 工具管理：每个工具一行（色点 + 名称 + 状态 + 「显示在总览」开关）。开关就是原来「显示卡片」那批，副作用一样。
+    var settingsToolsManagementSection: some View {
+        let switches = settingsCardSwitches
+        let activeIDs: Set<String>? = {
+            guard let u = store.usage else { return nil }
+            let key = derivedInputsKey()
+            if derivedCache.activeKey == key { return derivedCache.activeIDs }
+            let ids = Set(toolCards(for: u).filter(\.active).map(\.id))
+            derivedCache.activeKey = key
+            derivedCache.activeIDs = ids
+            return ids
+        }()
+        // 要配置/授权的 Provider 即使没有本地数据也直接列在上面，其余本地日志工具折叠。
+        let providerIDs: Set<String> = ["cursor", "zed", "sub2api", "zai", "qwenwork", "minimax", "grok"]
+        let withData = switches.filter { activeIDs?.contains($0.id) ?? true }
+        let providers = switches.filter { !(activeIDs?.contains($0.id) ?? true) && providerIDs.contains($0.id) }
+        let withoutData = switches.filter { !(activeIDs?.contains($0.id) ?? true) && !providerIDs.contains($0.id) }
+        let shownCount = switches.filter { $0.binding.wrappedValue }.count
+        return withCardToggleEffects(settingsSection("square.grid.2x2", L("工具管理")) {
+            HStack {
+                Text(L("授权和密钥在下面的「额度查询与授权」"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                Spacer()
+                Text(L("显示在总览"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+            }
+            ForEach(withData, id: \.id) { item in toolManagementRow(item, active: true) }
+            ForEach(providers, id: \.id) { item in toolManagementRow(item, active: false) }
+            if !withoutData.isEmpty {
+                settingsDisclosureRow("inactiveTools", title: L("其余 %@ 个", withoutData.count),
+                                      summary: L("未检测到本地数据")) {
+                    VStack(spacing: 0) {
+                        ForEach(withoutData, id: \.id) { item in toolManagementRow(item, active: false) }
+                    }
+                }
+            }
+            Text("\(shownCount) / \(switches.count)")
+                .font(.num(Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        })
     }
 }

@@ -25,6 +25,10 @@ struct ProjectTrailView: View {
     @State private var query = ""
     @State private var showTemporary = false
     @AppStorage("pinnedProjects") private var pinnedRaw = ""
+    /// 隐藏项目名（和用量页「项目排行」同一个开关）。
+    @AppStorage("hideProjects") private var hideProjects = false
+    /// false = 最近活跃（分组），true = 用量最多（按 token 从多到少，不分组）。
+    @State private var sortByUsage = false
 
     private var projects: [TrailProject] { cached ?? [] }
 
@@ -58,6 +62,7 @@ struct ProjectTrailView: View {
         return list.sorted { a, b in
             let ap = pinned.contains(a.path), bp = pinned.contains(b.path)
             if ap != bp { return ap }
+            if sortByUsage, a.tokens != b.tokens { return a.tokens > b.tokens }
             return a.last_active > b.last_active
         }
     }
@@ -88,7 +93,22 @@ struct ProjectTrailView: View {
         // 切页会重建此视图；按需构建和布局项目行，减少首屏工作。
         LazyVStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
-                searchBar
+                Text(L("项目"))
+                    .font(.system(size: Theme.fontSize(15), weight: .bold))
+                    .foregroundStyle(Theme.tPrimary)
+                Spacer()
+                Button {
+                    withAnimation(Motion.expand) { hideProjects.toggle() }
+                } label: {
+                    Image(systemName: hideProjects ? "eye.slash.fill" : "eye")
+                        .font(.system(size: Theme.fontSize(10), weight: .medium))
+                        .foregroundStyle(Theme.tTertiary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .tip(hideProjects ? L("显示项目名") : L("隐藏项目名"))
                 Button { loadData() } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: Theme.fontSize(10), weight: .medium))
@@ -100,7 +120,17 @@ struct ProjectTrailView: View {
                 .buttonStyle(.plain)
                 .tip(L("刷新"))
             }
-            if cached == nil && loadFailed && !loading {
+            searchBar
+            HStack(spacing: 8) {
+                ChoiceSegmented(options: [(id: false, label: L("最近")), (id: true, label: L("用量最多"))],
+                                selection: $sortByUsage)
+                    .frame(width: 170)
+                Spacer()
+            }
+            if hideProjects {
+                Text(L("已隐藏 %@ 个项目", projects.count))
+                    .font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
+            } else if cached == nil && loadFailed && !loading {
                 // 读取失败且没有旧数据：不要一直转骨架屏，也不要说「没有项目」。
                 HStack { Spacer(); Text(L("加载失败")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
                     .frame(height: 80)
@@ -119,15 +149,19 @@ struct ProjectTrailView: View {
                 } else {
                     let cal = Calendar.current
                     let today = cal.startOfDay(for: Date())
-                    let grouped = Dictionary(grouping: list, by: { group(for: $0, pinned: pins, cal: cal, today: today) })
+                    let grouped = sortByUsage
+                        ? [Group.pinned: list]
+                        : Dictionary(grouping: list, by: { group(for: $0, pinned: pins, cal: cal, today: today) })
                     // 行依次浮现：次序按显示顺序数，前 6 行错开，后面的和第 6 行同时。
                     let dupNames = duplicateNames
                     let order = Dictionary(Group.allCases.flatMap { grouped[$0] ?? [] }.enumerated().map { ($1.id, $0) },
                                            uniquingKeysWith: { first, _ in first })
                     ForEach(Group.allCases, id: \.self) { g in
                         if let items = grouped[g], !items.isEmpty {
-                            sectionHeader(groupLabel(g), dormant: g == .dormant)
-                                .staggerIn(order[items[0].id] ?? 0)
+                            if !sortByUsage {
+                                sectionHeader(groupLabel(g), dormant: g == .dormant)
+                                    .staggerIn(order[items[0].id] ?? 0)
+                            }
                             ForEach(items) { p in
                                 projectRow(p, isPinned: pins.contains(p.path), dupNames: dupNames)
                                     .staggerIn(order[p.id] ?? 0)

@@ -35,7 +35,8 @@ class SkinScheduleTests(unittest.TestCase):
     def test_panel_wires_skin_into_backdrop_and_settings(self):
         panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
         self.assertIn("skin: store.skin", panel)
-        self.assertIn("SkinMenu(selection: $skinChoice)", panel)
+        # 皮肤选择从下拉改成三张大卡 + 七日色块（SkinPicker），绑定的仍是同一个 skinChoice。
+        self.assertIn("SkinPicker(selection: $skinChoice", panel)
         self.assertIn(".id(contentIdentity)", panel)
         main = (SRC / "main.swift").read_text(encoding="utf-8")
         self.assertIn(".NSCalendarDayChanged", main)

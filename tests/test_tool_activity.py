@@ -58,7 +58,8 @@ class ToolActivityTests(unittest.TestCase):
         self.assertIn("switch tool.icon", dyn, "绘制按登记项的 icon 类型走")
         self.assertNotIn("case .claude:", dyn)
         panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
-        self.assertIn("ForEach(ActivityTool.all)", panel, "设置里的胶囊从登记表生成")
+        self.assertIn("ActivityTool.all.filter", panel, "设置里「哪些窗口参与」那张表的工具行从登记表生成")
+        self.assertIn("dynamicToolBinding(", panel, "表里「用它时换图标」列绑定的还是原来的参与开关")
         self.assertNotIn("dynamicClaude", panel)
         # 登记项引用的图标文件都要存在
         icons = ROOT / "Tokei/Sources/Tokei/Resources/icons"

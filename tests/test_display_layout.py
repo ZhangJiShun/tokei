@@ -28,7 +28,10 @@ class DisplayLayoutTests(unittest.TestCase):
     def test_panel_wires_main_display(self):
         panel = (SOURCES / "PanelView.swift").read_text(encoding="utf-8")
         self.assertIn("MainDisplay.shared", panel)
-        self.assertIn("mainDisplay.swap()", panel, "页眉有一键互换图标")
+        # 页眉的互换图标已收进「快捷」弹层（QuickTile）
+        quick = (SOURCES / "BrightnessPopover.swift").read_text(encoding="utf-8")
+        self.assertIn("mainDisplay.swap()", quick, "快捷弹层有一键互换")
+        self.assertIn("mainDisplay.setMain", panel, "工具页有主显示器选择")
 
 
 if __name__ == "__main__":
