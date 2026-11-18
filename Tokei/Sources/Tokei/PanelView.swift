@@ -383,7 +383,8 @@ struct PanelView: View {
                                 guard next != mode else { return }
                                 // 镜片已经先动（LiquidTrack 下一轮才通知）；两页常驻，切换只是显示其中一页。
                                 mode = next
-                            }))
+                            }),
+                            prominent: true)
             if mode == .dashboard && hasMultipleDevices { deviceScopePicker }
         }
     }

@@ -694,6 +694,8 @@ struct ChoiceSegmented<ID: Hashable>: View {
     var options: [(id: ID, label: String)]
     @Binding var selection: ID
     var capsule = false
+    /// 大号：字号 12、上下留白 5，和总览顶部的时间范围切换（`SegmentedTabs`）同尺寸，用于页面顶部的主切换。
+    var prominent = false
     /// 某个选项名字后面带的账号角标数字（Claude 多账号）；返回 nil 不带。
     var badge: ((ID) -> Int?)? = nil
     @State private var hover: Int?
@@ -710,7 +712,7 @@ struct ChoiceSegmented<ID: Hashable>: View {
                         onSelect: { i in selection = options[i].id },
                         surface: { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.75) },
                         lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
-                        cell: { i, on, _ in label(options[i], on: on).padding(.horizontal, 4).padding(.vertical, 4) })
+                        cell: { i, on, _ in label(options[i], on: on).padding(.horizontal, 4).padding(.vertical, prominent ? 5 : 4) })
         } else if capsule {
             // 胶囊：选项多时自动换行。液态玻璃下选中块也是镜片（换行排布不能拖，只能点）。
             LiquidFXTimeline(trigger: shown, enabled: Theme.liquid) { fx in
@@ -735,7 +737,7 @@ struct ChoiceSegmented<ID: Hashable>: View {
                              size: 13, inverted: capsule && on && !liquidCapsule)
             }
         }
-        .font(.system(size: Theme.fontSize(capsule ? 11.5 : 11), weight: on ? .semibold : .regular))
+        .font(.system(size: Theme.fontSize(capsule ? 11.5 : (prominent ? 12 : 11)), weight: on ? .semibold : .regular))
         .foregroundStyle(capsule ? (on ? (liquidCapsule ? Theme.tPrimary : Theme.onAccent) : Theme.tSecondary) : Theme.tPrimary)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
@@ -747,7 +749,7 @@ struct ChoiceSegmented<ID: Hashable>: View {
         let liquidCapsule = capsule && Theme.liquid
         return label(option, on: on)
             .padding(.horizontal, capsule ? 12 : 4)
-            .padding(.vertical, capsule ? 5 : 4)
+            .padding(.vertical, capsule || prominent ? 5 : 4)
             .frame(maxWidth: capsule ? nil : .infinity)
             .background {
                 if on {
