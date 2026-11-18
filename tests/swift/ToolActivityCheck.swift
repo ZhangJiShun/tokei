@@ -227,11 +227,15 @@ struct ToolActivityCheck {
     // MARK: 设置
 
     private static func checkSettings() throws {
-        let suite = "app.tokei.tests.dynamic.\(UUID().uuidString)"
+        // 偏好设置域用临时目录里的绝对路径：写在这里而不是 ~/Library/Preferences，
+        // 那边即使 removePersistentDomain 也会被系统留下一个空 .plist（每跑一次测试多一个）。
+        let suiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: suiteDir, withIntermediateDirectories: true)
+        let suite = suiteDir.appendingPathComponent("defaults").path
         guard let defaults = UserDefaults(suiteName: suite) else {
             throw TestFailure.assertion("could not create isolated defaults")
         }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: suiteDir) }
 
         let fresh = DynamicMenuBarSettings.load(from: defaults)
         try expect(fresh.enabled && fresh.hold == 180 && fresh.window == .tightest && fresh.tools == all,

@@ -6,9 +6,13 @@ enum RenderMode { static var offscreen = false }
 @main struct QuotaNotificationCheck {
     static func main() throws {
         L10n.forcedLanguage = .zh
-        let suite = "tokei-quota-test-" + UUID().uuidString
+        // 偏好设置域用临时目录里的绝对路径：写在这里而不是 ~/Library/Preferences，
+        // 那边即使 removePersistentDomain 也会被系统留下一个空 .plist（每跑一次测试多一个）。
+        let suiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: suiteDir, withIntermediateDirectories: true)
+        let suite = suiteDir.appendingPathComponent("defaults").path
         let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: suiteDir) }
         var authorizations = 0, permissionReads = 0, submissions = 0, clears = 0
         var accept = true, failDelivery = true
         var delayPermission = false, delayAuthorization = false

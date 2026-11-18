@@ -181,6 +181,7 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
   - `Tokei --menubar-sample` / `--menubar-idle-sample`：菜单栏「在用」/「空闲」各种状态
   - `Tokei --usage /path/usage.json`：不跑采集器，直接渲染这份数据（看过期、空态）
   - 离屏渲染画不出 AppKit 控件（下拉、输入框显示成黄色禁止图标）、毛玻璃模糊和动画。
+  - **皮肤**：不加 `--skin` 时，截图自动照装好的 Tokei 当前皮肤画（读 `com.tokei.app` 的 `panelSkin`，只读）。原因：`swift build` 出来的裸程序不在 `.app` 包里，默认读的是另一份空设置 `~/Library/Preferences/Tokei.plist`，曾按「每日轮换」画成别的皮肤、和用户看到的不一致。用户在用的皮肤以 `defaults read com.tokei.app panelSkin` 为准（2026-11-18 是 `liquid` 液态玻璃）；效果图和截图都按这套做，要看别的皮肤才显式加 `--skin`。
   - 用假数据验证、不碰真数据：`--usage` 指向假的 usage.json；额度页另用环境变量 `TOKEI_QUOTA_DETAIL_FILE`、`TOKEI_QUOTA_HISTORY_FILE` 指向假的周期详情和历史点位；`TOKEI_CLAUDE_ACCOUNTS_FILE` 指向假的账号记录（采集器和 App 都认）。
 - 编译：`swift build -c release`（在 `Tokei/` 下）。
 

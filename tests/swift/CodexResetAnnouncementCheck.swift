@@ -29,7 +29,11 @@ private final class MockFeed: URLProtocol {
 @main
 struct CodexResetAnnouncementCheck {
     static func main() throws {
-        let defaults = UserDefaults(suiteName: "reset-test-" + UUID().uuidString)!
+        // 偏好设置域放临时目录（绝对路径），不在 ~/Library/Preferences 留空 .plist。
+        let suiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: suiteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: suiteDir) }
+        let defaults = UserDefaults(suiteName: suiteDir.appendingPathComponent("defaults").path)!
         try expect(CodexResetMonitor.isEnabled(in: defaults), "new installs default on")
         defaults.set(false, forKey: CodexResetMonitor.enabledKey)
         try expect(!CodexResetMonitor.isEnabled(in: defaults), "explicit off is preserved")

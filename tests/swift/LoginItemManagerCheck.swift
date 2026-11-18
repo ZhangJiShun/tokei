@@ -32,11 +32,15 @@ struct LoginItemManagerCheck {
     static func main() throws {
         // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
         L10n.forcedLanguage = .zh
-        let suiteName = "com.tokei.tests.login-item.\(UUID().uuidString)"
+        // 偏好设置域用临时目录里的绝对路径：写在这里而不是 ~/Library/Preferences，
+        // 那边即使 removePersistentDomain 也会被系统留下一个空 .plist（每跑一次测试多一个）。
+        let suiteNameDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: suiteNameDir, withIntermediateDirectories: true)
+        let suiteName = suiteNameDir.appendingPathComponent("defaults").path
         guard let defaults = UserDefaults(suiteName: suiteName) else {
             throw TestFailure.assertion("could not create isolated defaults")
         }
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defer { defaults.removePersistentDomain(forName: suiteName); try? FileManager.default.removeItem(at: suiteNameDir) }
 
         let service = FakeLoginItemService(status: .notRegistered)
         let manager = LoginItemManager(service: service, defaults: defaults)

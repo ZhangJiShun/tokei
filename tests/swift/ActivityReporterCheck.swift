@@ -21,9 +21,13 @@ final class MockURLProtocol: URLProtocol {
     @MainActor static func main() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "tokei.activity.test." + UUID().uuidString
+        // 偏好设置域用临时目录里的绝对路径：写在这里而不是 ~/Library/Preferences，
+        // 那边即使 removePersistentDomain 也会被系统留下一个空 .plist（每跑一次测试多一个）。
+        let suiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: suiteDir, withIntermediateDirectories: true)
+        let suite = suiteDir.appendingPathComponent("defaults").path
         let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: suiteDir) }
         let stateURL = root.appendingPathComponent("Telemetry/state.json")
         var now = Date(timeIntervalSince1970: 1_789_862_400) // UTC midnight
         let config = URLSessionConfiguration.ephemeral

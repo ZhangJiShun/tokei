@@ -1742,6 +1742,14 @@ if let idx = CommandLine.arguments.firstIndex(of: "--skin"),
     SkinChoice.overrideForShot = CommandLine.arguments[idx + 1]
     // 悬停卡片样本这类不建 Store 的截图也要用上这套皮肤。
     SkinRuntime.current = SkinChoice.resolve(SkinChoice.stored, date: Date())
+} else if CommandLine.arguments.contains(where: { $0.hasPrefix("--") && $0.hasSuffix("shot") || $0.hasSuffix("-sample") }),
+          Bundle.main.bundleIdentifier != "com.tokei.app",
+          let installed = UserDefaults(suiteName: "com.tokei.app")?.string(forKey: SkinChoice.defaultsKey) {
+    // 没指定 --skin 的离屏截图：照装好的 Tokei 当前用的皮肤画（只读，不改设置）。
+    // swift build 出来的裸程序不在 .app 包里、没有 com.tokei.app 这个身份，
+    // 默认读的是另一份空设置（~/Library/Preferences/Tokei.plist），会按「每日轮换」画成别的皮肤。
+    SkinChoice.overrideForShot = installed
+    SkinRuntime.current = SkinChoice.resolve(installed, date: Date())
 }
 
 if let idx = CommandLine.arguments.firstIndex(of: "--mode"),
