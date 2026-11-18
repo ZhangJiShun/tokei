@@ -2,7 +2,10 @@ import Foundation
 
 /// 定时刷新的节奏决策（纯函数，方便单测）。
 enum RefreshPolicy {
+    /// 面板关着、但没在监听会话日志（不知道用没用）：2 分钟一刷。
     static let idleInterval: TimeInterval = 120
+    /// 面板关着、最近 15 分钟在用 AI 工具：30 秒一刷，和上游一致，让菜单栏和悬停卡片尽快跟上新读数。
+    static let activeInterval: TimeInterval = 30
     /// 面板开着：每次刷新要拉起一次 Python（约 0.8 秒 CPU），30 秒一刷已够用；倒计时等由本地时间推算，不依赖刷新。
     static let visibleInterval: TimeInterval = 30
     /// 面板开着、会话日志没有新写入时的放慢间隔（也是额度数据最长不刷新的间隔）。
@@ -20,7 +23,7 @@ enum RefreshPolicy {
             return (watching && !hadActivityEvent) ? visibleQuietInterval : visibleInterval
         }
         guard watching else { return idleInterval }
-        if let s = sinceLastActive, s < quietAfter { return idleInterval }
+        if let s = sinceLastActive, s < quietAfter { return activeInterval }
         return quietInterval
     }
 }

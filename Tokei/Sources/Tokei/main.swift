@@ -438,9 +438,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
     var timer: Timer?
-    /// 面板开着时用户正盯着看，30 秒一刷；关着时 2 分钟一刷就够（额度按分钟变化，
-    /// 正在用工具时还有会话日志的文件事件当场触发刷新）。各 AI 工具 15 分钟都没动静，
-    /// 再放慢到 5 分钟。每一轮都要拉起一次 Python、耗 1 秒左右 CPU，能少就少。
+    /// 面板开着时用户正盯着看，30 秒一刷；关着时最近在用工具也是 30 秒（菜单栏和悬停卡片要及时），
+    /// 不知道用没用时 2 分钟。各 AI 工具 15 分钟都没动静，再放慢到 5 分钟。每一轮都要拉起一次 Python、耗 1 秒左右 CPU，能少就少。
     /// 面板开着 30 秒一刷（会话日志没动静时放慢到 60 秒），节奏决策见 RefreshPolicy.swift。
     /// 距上次刷新开始以来收到过会话日志文件事件的时刻，用来判断「有没有变化」。
     var lastActivityEventAt = Date.distantPast
