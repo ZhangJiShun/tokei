@@ -330,12 +330,17 @@ struct ProjectTrailView: View {
     func temporaryToggle(pinned: Set<String>) -> some View {
         let n = projects.filter { Self.isTemporary($0.path) && !pinned.contains($0.path) }.count
         if query.isEmpty, n > 0 {
+            // 临时目录的行插在各个分组里（是筛选，不是一块折叠内容），按「列表行多了少了直接到位」的规则不做排版动画；
+            // 箭头用统一折叠组件的那一个。
             Button {
-                withAnimation(Motion.expand) { showTemporary.toggle() }
+                showTemporary.toggle()
             } label: {
-                Text(showTemporary
-                     ? L("隐藏临时目录项目")
-                     : L("显示 %@ 个临时目录项目", "\(n)") + " ›")
+                HStack(spacing: 4) {
+                    Text(showTemporary
+                         ? L("隐藏临时目录项目")
+                         : L("显示 %@ 个临时目录项目", "\(n)"))
+                    DisclosureChevron(open: showTemporary, size: 8, color: Theme.tSecondary)
+                }
                     .font(.system(size: Theme.fontSize(10)))
                     .foregroundStyle(Theme.tSecondary)
                     .frame(maxWidth: .infinity)

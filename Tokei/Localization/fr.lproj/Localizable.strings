@@ -846,3 +846,9 @@
 "统计" = "Stats";
 "用量" = "Utilisation";
 "没检测到可调亮度的外接显示器" = "Aucun écran externe à luminosité réglable";
+"同步 %@ 个会话，然后换到这个账号" = "Synchroniser %@ sessions, puis passer à ce compte";
+"换到这个账号" = "Passer à ce compte";
+"未开启" = "Désactivé";
+"登录已过期" = "Connexion expirée";
+"开" = "Activé";
+"关" = "Désactivé";

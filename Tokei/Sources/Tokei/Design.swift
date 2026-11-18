@@ -326,6 +326,8 @@ enum Theme {
     private static let fillGray = Color(red: 120 / 255, green: 120 / 255, blue: 128 / 255)
     static let controlFill = Color(light: fillGray.opacity(0.14), dark: fillGray.opacity(0.26))
     static let controlFillStrong = Color(light: fillGray.opacity(0.22), dark: fillGray.opacity(0.36))
+    /// 开关「关」的轨道：系统填充灰（与原生 NSSwitch 关闭态一致）。
+    static let switchOffFill = Color(light: fillGray.opacity(0.22), dark: fillGray.opacity(0.36))
     static var trackFill: Color { skinTokens.trackFill }
     static let segmentThumb = Color(light: .white, dark: .white.opacity(0.30))
     static var separator: Color { skinTokens.separator }
@@ -854,32 +856,16 @@ struct ChoiceMenu<ID: Hashable>: View {
     }
 }
 
-/// 开关：和系统开关一个样子（开 = 系统绿，白色滑块带阴影）。自己画是为了不依赖原生开关在
-/// 非激活面板里的绘制，深浅色下也一致。
+/// 开关：照本机系统开关（NSSwitch，macOS 26 起）的样子自己画——轨道约 2.3 : 1，胶囊形滑块占轨道宽的六成，
+/// 四周留 1.5pt；「开」用系统强调色（系统设置里换了强调色就跟着变），「关」是系统填充灰。
+/// 自己画是因为面板不是焦点窗口，原生开关在这里会把「开」画成灰色。小号 42×19、常规 52×23（2026-11-18 定稿）。
 struct PanelSwitchStyle: ToggleStyle {
     var compact = false
     func makeBody(configuration: Configuration) -> some View {
-        let w: CGFloat = compact ? 30 : 38, h: CGFloat = compact ? 18 : 22
-        let pad: CGFloat = 2, knob = h - pad * 2
-        if Theme.liquid {
-            return AnyView(Button { configuration.isOn.toggle() } label: { EmptyView() }
-                .buttonStyle(LiquidSwitchButtonStyle(isOn: configuration.isOn, width: w, height: h))
-                .animation(Motion.spring, value: configuration.isOn))
-        }
-        return AnyView(Button {
-            configuration.isOn.toggle()
-        } label: {
-            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                Capsule().fill(configuration.isOn ? Theme.okGreen : Theme.controlFillStrong)
-                Circle().fill(Color.white)
-                    .frame(width: knob, height: knob)
-                    .shadow(color: .black.opacity(0.28), radius: 1.5, y: 1)
-                    .padding(pad)
-            }
-            .frame(width: w, height: h)
-        }
-        .buttonStyle(.plain)
-        .animation(Motion.spring, value: configuration.isOn))
+        let w: CGFloat = compact ? 42 : 52, h: CGFloat = compact ? 19 : 23
+        return Button { configuration.isOn.toggle() } label: { EmptyView() }
+            .buttonStyle(PanelSwitchButtonStyle(isOn: configuration.isOn, width: w, height: h))
+            .animation(Motion.spring, value: configuration.isOn)
     }
 }
 
@@ -1360,25 +1346,25 @@ struct LiquidTint: View {
 }
 
 /// 液态玻璃开关：滑块是一颗横向的玻璃胶囊；按住时变大变透明（像透镜），松手弹到另一头。尺寸与原开关相同。
-struct LiquidSwitchButtonStyle: ButtonStyle {
+struct PanelSwitchButtonStyle: ButtonStyle {
     var isOn: Bool
     var width: CGFloat
     var height: CGFloat
     func makeBody(configuration: Configuration) -> some View {
-        let pad: CGFloat = 2, kh = height - pad * 2, kw = kh * 1.36
+        let pad: CGFloat = 1.5, kh = height - pad * 2, kw = (width * 0.62).rounded()
         let pressed = configuration.isPressed
         return ZStack(alignment: isOn ? .trailing : .leading) {
             Capsule(style: .continuous)
-                .fill(isOn ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.30, green: 0.85, blue: 0.40), Color(red: 0.18, green: 0.70, blue: 0.30)],
-                                                          startPoint: .top, endPoint: .bottom))
-                           : AnyShapeStyle(Theme.controlFillStrong))
-                .overlay(Capsule(style: .continuous).strokeBorder(Color(light: .black.opacity(0.05), dark: .white.opacity(0.08)), lineWidth: 0.5))
+                .fill(isOn ? Color(nsColor: .controlAccentColor) : Theme.switchOffFill)
+                .overlay(Capsule(style: .continuous).strokeBorder(Color(light: .black.opacity(0.06), dark: .black.opacity(0.25)), lineWidth: 0.5))
             Capsule(style: .continuous)
-                .fill(.white.opacity(pressed ? 0.45 : 0.97))
-                .overlay(Capsule(style: .continuous).strokeBorder(.white.opacity(pressed ? 0.9 : 0), lineWidth: 1))
+                .fill(Color.white)
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.black.opacity(0.06), lineWidth: 0.5))
                 .frame(width: kw, height: kh)
-                .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
-                .scaleEffect(x: pressed ? 1.22 : 1, y: pressed ? 1.12 : 1)
+                .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                .shadow(color: .black.opacity(0.10), radius: 3, y: 1)
+                // 按住时滑块略微拉长（和系统开关按下时一样），松手弹回。
+                .scaleEffect(x: pressed ? 1.08 : 1, y: 1, anchor: isOn ? .trailing : .leading)
                 .padding(pad)
         }
         .frame(width: width, height: height)

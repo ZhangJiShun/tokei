@@ -491,9 +491,10 @@ struct DashboardView: View {
     // MARK: - Projects
     func projectsSection(_ projects: [WrappedProject]) -> some View {
         let maxTok = Double(projects.first?.tokens ?? 1)
-        return VStack(alignment: .leading, spacing: 9) {
+        // 统一折叠组件：项目列表从标题下长开 / 收起，收起后留一行「已隐藏 N 个项目」。
+        return VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(Motion.expand) { hideProjects.toggle() }
+                Disclosure.set($hideProjects, !hideProjects)
             } label: {
                 HStack(spacing: 5) {
                     Text(L("项目排行")).font(.system(size: Theme.fontSize(13), weight: .bold))
@@ -501,20 +502,24 @@ struct DashboardView: View {
                     Image(systemName: hideProjects ? "eye.slash.fill" : "eye")
                         .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                     Spacer()
-                    Image(systemName: hideProjects ? "chevron.down" : "chevron.up")
-                        .font(.system(size: Theme.fontSize(9), weight: .bold)).foregroundStyle(Theme.tTertiary)
+                    DisclosureChevron(open: !hideProjects, size: 9)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if hideProjects {
+            DisclosureReveal(open: hideProjects) {
                 Text(L("已隐藏 %@ 个项目", projects.count))
                     .font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-            } else {
-                ForEach(projects) { p in
-                    StatBar(name: p.name, tokens: p.tokens, cost_cny: p.cost_cny, cost: p.cost,
-                            maxTokens: maxTok, tint: Theme.claude)
+                    .padding(.top, 9)
+            }
+            DisclosureReveal(open: !hideProjects) {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(projects) { p in
+                        StatBar(name: p.name, tokens: p.tokens, cost_cny: p.cost_cny, cost: p.cost,
+                                maxTokens: maxTok, tint: Theme.claude)
+                    }
                 }
+                .padding(.top, 9)
             }
         }
     }
@@ -523,6 +528,8 @@ struct DashboardView: View {
 
     @State private var heatRange = 2  // 0=日(7天) 1=月 2=年
     @State private var selectedCell: String? = nil
+    /// 收起动画期间详情卡还要画着上一次选的那天。
+    @State private var lastCell: String? = nil
 
     var heatmapSection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -535,16 +542,21 @@ struct DashboardView: View {
                     .frame(width: 130)
                     .onChange(of: heatRange) { _ in selectedCell = nil }
             }
-            if heatRange == 0 { weekStrip } else { heatmapGrid }
-            if let sel = selectedCell, let day = daily.first(where: { $0.date == sel }) {
-                heatDetail(day)
+            // 统一折叠组件：点格子后详情卡从格子下面长开；换一天只换内容，不重新长。
+            VStack(alignment: .leading, spacing: 0) {
+                if heatRange == 0 { weekStrip } else { heatmapGrid }
+                let day = (selectedCell ?? lastCell).flatMap { sel in daily.first(where: { $0.date == sel }) }
+                DisclosureReveal(open: selectedCell != nil && day != nil) {
+                    if let day { heatDetail(day).padding(.top, 8) }
+                }
             }
+            .onChange(of: selectedCell) { if let v = $0 { lastCell = v } }
             heatmapLegend
         }
     }
 
     func heatDetail(_ d: DailyCost) -> HeatDetailCard {
-        HeatDetailCard(day: d) { selectedCell = nil }
+        HeatDetailCard(day: d) { withAnimation(Motion.disclose(opening: false)) { selectedCell = nil } }
     }
 
     var weekStrip: some View {
@@ -581,9 +593,8 @@ struct DashboardView: View {
                                 )
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    withAnimation(Motion.expand) {
-                                        selectedCell = selectedCell == ds ? nil : ds
-                                    }
+                                    let next = selectedCell == ds ? nil : ds
+                                    withAnimation(Motion.disclose(opening: next != nil)) { selectedCell = next }
                                 }
                                 .accessibilityElement()
                                 .accessibilityLabel(ds)
@@ -661,9 +672,8 @@ struct DashboardView: View {
                                     )
                                     .contentShape(Rectangle())
                                     .onTapGesture {
-                                        withAnimation(Motion.expand) {
-                                            selectedCell = selectedCell == ds ? nil : ds
-                                        }
+                                        let next = selectedCell == ds ? nil : ds
+                                        withAnimation(Motion.disclose(opening: next != nil)) { selectedCell = next }
                                     }
                                     .accessibilityElement()
                                     .accessibilityLabel(ds)

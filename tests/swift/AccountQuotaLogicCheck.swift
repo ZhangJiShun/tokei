@@ -47,6 +47,28 @@ struct AccountQuotaLogicCheck {
         FileManager.default.createFile(atPath: dir + "/auth.json", contents: Data("{}".utf8))
         check(GrokQuotaCardState.loginFileExists(environment: ["GROK_HOME": dir]), "login file seen")
 
+
+        // 窗口脚注：到点只写「即将重置」，不再套「后重置」
+        func f(_ v: Bool, _ st: Bool, _ r: Bool, _ s: Double?, _ ra: Bool) -> AccountWindowFoot {
+            AccountWindowFoot.resolve(hasValue: v, stale: st, resetSinceReading: r, secondsToReset: s, hasReadAt: ra)
+        }
+        check(f(true, false, false, 3600, false) == .countdown, "fresh window counts down")
+        check(f(true, false, false, 0, false) == .resetting, "due window says resetting, not 'resetting later'")
+        check(f(true, false, false, -30, false) == .resetting, "overdue window says resetting")
+        check(f(true, true, false, 3600, true) == .readAt, "signed-out account shows read time")
+        check(f(true, true, false, 3600, false) == .stale, "stale without read time")
+        check(f(true, true, true, -10, true) == .newWindowPending, "window turned over since reading")
+        check(f(false, false, false, nil, false) == .blank, "no value no foot")
+
+        // 分段控件默认显示：点过的优先，其次当前登录，再其次编号最小
+        check(AccountSegment.shown(numbers: [1, 2], live: [2], picked: nil) == 2, "live account first")
+        check(AccountSegment.shown(numbers: [1, 2], live: [2], picked: 1) == 1, "picked wins")
+        check(AccountSegment.shown(numbers: [1, 2], live: [], picked: 3) == 1, "stale pick falls back to lowest")
+        check(AccountSegment.shown(numbers: [], live: [], picked: nil) == nil, "no accounts")
+
+        check(AccountSegment.order(numbers: [1, 2], live: [2]) == [2, 1], "live account goes first")
+        check(AccountSegment.order(numbers: [2, 1], live: [1]) == [1, 2], "after switching, the new live one is first")
+        check(AccountSegment.order(numbers: [3, 1, 2], live: []) == [1, 2, 3], "nobody live: by number")
         print("account quota logic checks passed")
     }
 }

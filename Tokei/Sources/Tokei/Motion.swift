@@ -31,8 +31,18 @@ enum Motion {
     static var tint: Animation { reduced ? fade : .easeInOut(duration: 0.7) }
     /// 换皮肤（每天 0 点轮换、设置里换一套）：新背景 1.2 秒淡入。
     static var skin: Animation { reduced ? fade : .easeInOut(duration: 1.2) }
-    /// 展开 / 收起。
+    /// 页内小块的切换（如会话同步的按钮换成确认框）。可折叠内容一律用 `disclose(opening:)` 和 `DisclosureReveal`。
     static var expand: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32) }
+    /// 折叠 / 展开（2026-11-18 效果图 v8 定稿「A 平滑」）：不回弹的平滑弹簧，展开 0.42 秒、收起 0.30 秒（收起更快，不让人等）。
+    /// 弹簧的好处是动画中途再点会顺着当前速度立刻反向。等价于 SwiftUI `.smooth(duration:)`（macOS 14 起才有，这里用 response + 临界阻尼写）。
+    /// 「减少动态效果」时高度直接到位（返回 nil），内容只做 0.12 秒淡入淡出（见 `discloseFade`）。
+    static func disclose(opening: Bool) -> Animation? {
+        reduced ? nil : .spring(response: opening ? 0.42 : 0.30, dampingFraction: 1)
+    }
+    /// 折叠内容的淡入淡出：展开时晚 0.04 秒、用 0.26 秒淡入（先让出一点空间再出现）；收起时 0.14 秒先淡掉。
+    static func discloseFade(opening: Bool) -> Animation {
+        reduced ? fade : (opening ? .easeOut(duration: 0.26).delay(0.04) : .easeOut(duration: 0.14))
+    }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
     /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。

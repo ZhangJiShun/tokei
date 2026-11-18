@@ -956,3 +956,9 @@
 "统计" = "Stats";
 "用量" = "Usage";
 "没检测到可调亮度的外接显示器" = "No external display with adjustable brightness";
+"同步 %@ 个会话，然后换到这个账号" = "Sync %@ sessions, then switch to this account";
+"换到这个账号" = "Switch to this account";
+"未开启" = "Off";
+"登录已过期" = "Sign-in expired";
+"开" = "On";
+"关" = "Off";

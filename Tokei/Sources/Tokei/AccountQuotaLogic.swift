@@ -60,3 +60,39 @@ enum GrokQuotaCardState: Equatable {
         return fileManager.fileExists(atPath: dir + "/auth.json")
     }
 }
+
+/// 额度窗口脚注左边写什么（界面再把它翻成文字）。
+/// 倒计时到点、新读数还没来的那几十秒写「即将重置」本身，不能再套「%@ 后重置」（曾显示成「即将重置 后重置」）。
+enum AccountWindowFoot: Equatable {
+    case countdown          // 「2h35m 后重置」
+    case resetting          // 「即将重置」
+    case readAt             // 「读于 11-17 23:02」（没登录的账号）
+    case stale              // 「读数已过期」
+    case newWindowPending   // 「还没读到新窗口的额度」（读数之后窗口已经翻篇）
+    case blank
+
+    static func resolve(hasValue: Bool, stale: Bool, resetSinceReading: Bool,
+                        secondsToReset: Double?, hasReadAt: Bool) -> AccountWindowFoot {
+        if resetSinceReading { return .newWindowPending }
+        if stale { return hasReadAt ? .readAt : .stale }
+        guard hasValue, let seconds = secondsToReset else { return .blank }
+        return seconds <= 0 ? .resetting : .countdown
+    }
+}
+
+/// 多账号工具卡（分段控件）此刻显示哪个账号：点过的那个还在就沿用，否则显示当前登录的，都没有就编号最小的。
+enum AccountSegment {
+    static func shown(numbers: [Int], live: [Int], picked: Int?) -> Int? {
+        if let picked, numbers.contains(picked) { return picked }
+        return live.first(where: numbers.contains) ?? numbers.min()
+    }
+}
+
+extension AccountSegment {
+    /// 分段控件的排列：当前登录的账号排第一（最左边），其余按编号从小到大。
+    static func order(numbers: [Int], live: [Int]) -> [Int] {
+        let sorted = Array(Set(numbers)).sorted()
+        let first = sorted.filter { live.contains($0) }
+        return first + sorted.filter { !live.contains($0) }
+    }
+}

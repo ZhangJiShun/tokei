@@ -1,12 +1,14 @@
 import SwiftUI
 import AppKit
 
-// 「账号」页的额度聚合：Codex / Claude / Grok / Grok Bot 各一张卡。
-// 数据都是别处已经在采的；这里只负责摆放。窗口配色走 `Theme.quotaBarColor`（通用规则，见 `WindowTier`）。
+// 「账号」页（2026-11-18 定稿方案 C）：按工具聚合，一个工具一张卡；同一工具有多个账号时，卡头用分段控件一次看一个。
+// 每张卡固定从上到下：账号身份 → 额度窗口（大数字 + 细条 + 倒计时与重置时刻）→ 配速预警 → 订阅 → 自动唤醒 → 会话同步 → 更新时间。
+// 改版只调整位置和层级，原有信息一项不省：倒计时和具体重置时刻、读于…、Fable、订阅有效期与到期日、额度更新于都在。
+// 窗口配色走 `Theme.quotaBarColor`（通用规则，见 `WindowTier`）。
 
 // MARK: - 基础部件
 
-/// 卡片里的小胶囊：「当前」「PRO」「未登录」。
+/// 卡片里的小胶囊：「PRO」「PLUS」「SuperGrok」。
 struct AccountChip: View {
     var text: String
     var color: Color
@@ -22,101 +24,259 @@ struct AccountChip: View {
     }
 }
 
-/// 一条额度：「● 5h … 40%」+ 条 + 「X 后重置 … 日期」。
-/// 并排的两条每一行都定高，左右才对得齐（标签、百分比、条、脚注各占固定高度）。
-struct AccountQuotaMeter: View {
-    var title: String
-    /// 剩余百分比；没有读数传 nil，显示「—」。
-    var remaining: Double?
-    var reset: Int?
-    var tint: Color
-    /// 窗口在同一工具里的次序（0 = 最短的窗口）。
-    var tier = 0
-    var stale = false
-    /// 覆盖左下角的文字（如「读于 …」）。
-    var note: String?
+/// 工具图标：登记表里有彩色图就用它；Grok 系列用单色图形按给定颜色上色。
+enum AccountToolMark {
+    case tool(ActivityTool)
+    case mask(String, Color)
+}
+
+struct AccountToolIcon: View {
+    var mark: AccountToolMark
+    var size: CGFloat = 18
 
     var body: some View {
-        let value = remaining.map { min(100, max(0, $0)) }
-        let resetSinceReading = SubscriptionQuotaPresentation.hasResetSinceReading(stale: stale, reset: reset)
-        let color = Theme.quotaBarColor(remaining: value ?? 100, base: tint, tier: tier,
-                                        stale: stale && !resetSinceReading)
-        let alert = value.map { !stale && WindowTier.isAlert(remaining: $0) } ?? false
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Circle().fill(color).frame(width: 7, height: 7)
-                Text(title)
-                    .font(.system(size: Theme.fontSize(12)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(valueText(value, resetSinceReading))
-                    .font(.num(Theme.fontSize(13), .semibold))
-                    .foregroundStyle(alert ? Theme.quotaTint(remaining: value ?? 100, base: Theme.tPrimary)
-                                     : stale ? Theme.tTertiary : Theme.tPrimary)
-                    .lineLimit(1)
-            }
-            .frame(height: 18)
-            Group {
-                if let value, !resetSinceReading {
-                    MiniBar(value: value, tint: color).frame(height: 6)
+        Group {
+            switch mark {
+            case .tool(let tool):
+                if let image = ToolIcons.colorImage(tool) {
+                    Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
                 } else {
-                    // 没读数 / 窗口已翻篇：不画旧进度条，只留空轨道占位。
-                    Capsule().fill(Theme.trackFill).frame(height: 5)
+                    Circle().fill(Theme.tTertiary).padding(size * 0.25)
+                }
+            case .mask(let name, let color):
+                if let image = ToolIcons.image(name) {
+                    Image(nsImage: image).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
+                        .foregroundStyle(color)
+                } else {
+                    Circle().fill(color).padding(size * 0.25)
                 }
             }
-            .frame(height: 6)
-            HStack(spacing: 4) {
-                Text(footLeft(value, resetSinceReading))
-                    .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 2)
-                if reset != nil && !resetSinceReading {
-                    Text(Fmt.reset(reset)).lineLimit(1)
-                }
-            }
-            .font(.num(Theme.fontSize(10)))
-            .foregroundStyle(Theme.tTertiary)
-            .frame(height: 15)
         }
-        .opacity(stale ? 0.8 : 1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func valueText(_ value: Double?, _ resetSinceReading: Bool) -> String {
-        if resetSinceReading { return L("已重置") }
-        guard let value else { return "—" }
-        return SubscriptionQuotaPresentation.remainingLabel(value)
-    }
-
-    private func footLeft(_ value: Double?, _ resetSinceReading: Bool) -> String {
-        if let note { return note }
-        if resetSinceReading { return L("还没读到新窗口的额度") }
-        if stale { return L("读数已过期") }
-        guard value != nil, reset != nil else { return " " }
-        return L("%@ 后重置", Fmt.countdown(reset))
+        .frame(width: size, height: size)
     }
 }
 
-/// 卡片标题行：圆点 + 工具名 + 账号名，右边放胶囊。
-private struct AccountCardHeader<Trailing: View>: View {
-    var tool: String
-    var tint: Color
-    var identity: String?
+/// 卡头：图标 + 工具名，右边放分段控件或套餐。
+private struct ToolCardHeader<Trailing: View>: View {
+    var mark: AccountToolMark
+    var name: String
     @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AccountToolIcon(mark: mark, size: 18)
+            Text(name).font(.system(size: Theme.fontSize(14), weight: .semibold)).lineLimit(1).fixedSize()
+            Spacer(minLength: 6)
+            trailing()
+        }
+        .frame(minHeight: 22)
+    }
+}
+
+/// 账号那一行：邮箱 + 套餐胶囊，右边是登录状态。
+private struct AccountIdentityLine: View {
+    var identity: String?
+    var plan: String?
+    var tint: Color
+    var status: (text: String, color: Color)? = nil
     @Environment(\.maskPersonalInfo) private var mask
 
     var body: some View {
-        HStack(spacing: 7) {
-            Circle().fill(tint).frame(width: 9, height: 9)
-            Text(tool).font(.system(size: Theme.fontSize(14), weight: .semibold)).lineLimit(1).fixedSize()
+        HStack(spacing: 6) {
             if let identity, !identity.isEmpty {
                 Text(mask ? Privacy.mask(identity) : identity)
-                    .font(.system(size: Theme.fontSize(11.5)))
-                    .foregroundStyle(Theme.tSecondary)
                     .lineLimit(1).truncationMode(.middle)
             }
+            if let plan, !plan.isEmpty {
+                AccountChip(text: plan.uppercased(), color: tint)
+            }
             Spacer(minLength: 4)
-            trailing()
+            if let status {
+                HStack(spacing: 4) {
+                    Circle().fill(status.color).frame(width: 6, height: 6)
+                    Text(status.text).lineLimit(1).fixedSize()
+                }
+            }
+        }
+        .font(.system(size: Theme.fontSize(11.5)))
+        .foregroundStyle(Theme.tSecondary)
+    }
+}
+
+/// 一个额度窗口（与工具无关）。`remaining` 是剩余百分比；`minutes` 是窗口总长，算配速用，未知就是 nil。
+struct AccountWindow: Identifiable {
+    var id: String
+    var title: String
+    var remaining: Double?
+    var reset: Int?
+    var tier: Int
+    var stale: Bool
+    var minutes: Double?
+    /// 没登录的账号：脚注写「读于 …」。
+    var readAt: Int? = nil
+    /// 特殊窗口另用颜色（如 Fable 用橙色，和总览一致）。
+    var tint: Color? = nil
+
+    var resetSinceReading: Bool { SubscriptionQuotaPresentation.hasResetSinceReading(stale: stale, reset: reset) }
+
+    var footLeft: String {
+        let seconds = reset.map { TimeInterval($0) - Date().timeIntervalSince1970 }
+        switch AccountWindowFoot.resolve(hasValue: remaining != nil, stale: stale, resetSinceReading: resetSinceReading,
+                                         secondsToReset: seconds, hasReadAt: readAt != nil) {
+        case .countdown: return L("%@ 后重置", Fmt.countdown(reset))
+        case .resetting: return L("即将重置")
+        case .readAt: return L("读于") + " " + Fmt.reset(readAt)
+        case .stale: return L("读数已过期")
+        case .newWindowPending: return L("还没读到新窗口的额度")
+        case .blank: return " "
+        }
+    }
+
+    var footRight: String? { reset != nil && !resetSinceReading ? Fmt.reset(reset) : nil }
+}
+
+private func remainingPercent(_ used: Double?) -> Double? { used.map { 100 - $0 } }
+
+/// 大号窗口：标签 → 细体大数字 → 细条 → 「倒计时 … 重置时刻」。两个并排时每一行等高，左右对齐。
+private struct AccountBigMeter: View {
+    var window: AccountWindow
+    var tint: Color
+
+    var body: some View {
+        let base = window.tint ?? tint
+        let value = window.remaining.map { min(100, max(0, $0)) }
+        let resetSince = window.resetSinceReading
+        let color = Theme.quotaBarColor(remaining: value ?? 100, base: base, tier: window.tier,
+                                        stale: window.stale && !resetSince)
+        let alert = value.map { !window.stale && WindowTier.isAlert(remaining: $0) } ?? false
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(window.title).font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tSecondary).lineLimit(1)
+            }
+            .frame(height: 16)
+            valueView(value, resetSince: resetSince, alert: alert)
+                .frame(height: 30, alignment: .bottomLeading)
+            Group {
+                if let value, !resetSince {
+                    MiniBar(value: value, tint: color)
+                } else {
+                    Capsule().fill(Theme.trackFill).frame(height: 5)
+                }
+            }
+            .frame(height: 5)
+            HStack(spacing: 4) {
+                Text(window.footLeft).lineLimit(1).minimumScaleFactor(0.85)
+                Spacer(minLength: 2)
+                if let right = window.footRight { Text(right).lineLimit(1) }
+            }
+            .font(.num(Theme.fontSize(10)))
+            .foregroundStyle(Theme.tTertiary)
+            .frame(height: 14)
+        }
+        .opacity(window.stale ? 0.85 : 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func valueView(_ value: Double?, resetSince: Bool, alert: Bool) -> some View {
+        if resetSince {
+            Text(L("已重置")).font(.system(size: Theme.fontSize(15), weight: .medium)).foregroundStyle(Theme.tTertiary)
+        } else if let value {
+            let label = SubscriptionQuotaPresentation.remainingLabel(value)
+            let ink: Color = alert ? Theme.quotaTint(remaining: value, base: Theme.tPrimary)
+                : (window.stale ? Theme.tTertiary : Theme.tPrimary)
+            if label.hasSuffix("%") {
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text(String(label.dropLast()))
+                        .font(.system(size: Theme.fontSize(25), weight: .light).monospacedDigit())
+                        .foregroundStyle(ink)
+                    Text("%").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
+                }
+            } else {
+                Text(label).font(.system(size: Theme.fontSize(15), weight: .medium)).foregroundStyle(ink)
+            }
+        } else {
+            Text("—").font(.system(size: Theme.fontSize(22), weight: .light)).foregroundStyle(Theme.tTertiary)
+        }
+    }
+}
+
+/// 第三个起的窗口（如 Fable）：一行小字，不和主窗口抢。
+private struct AccountSmallMeter: View {
+    var window: AccountWindow
+    var tint: Color
+
+    var body: some View {
+        let base = window.tint ?? tint
+        let value = window.remaining.map { min(100, max(0, $0)) }
+        let resetSince = window.resetSinceReading
+        let color = Theme.quotaBarColor(remaining: value ?? 100, base: base, tier: window.tier,
+                                        stale: window.stale && !resetSince)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(window.title).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(resetSince ? L("已重置") : (value.map { SubscriptionQuotaPresentation.remainingLabel($0) } ?? "—"))
+                    .font(.num(Theme.fontSize(11.5), .semibold))
+                    .foregroundStyle(window.stale || resetSince ? Theme.tTertiary : Theme.tPrimary)
+            }
+            if let value, !resetSince {
+                MiniBar(value: value, tint: color).frame(height: 4)
+            }
+            HStack(spacing: 4) {
+                Text(window.footLeft).lineLimit(1)
+                Spacer(minLength: 2)
+                if let right = window.footRight { Text(right).lineLimit(1) }
+            }
+            .font(.num(Theme.fontSize(10)))
+            .foregroundStyle(Theme.tTertiary)
+        }
+    }
+}
+
+/// 一组窗口：前两个大号并排，其余小字逐行。
+private struct AccountWindowsView: View {
+    var windows: [AccountWindow]
+    var tint: Color
+
+    var body: some View {
+        let main = Array(windows.prefix(2))
+        let rest = Array(windows.dropFirst(2))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(main) { AccountBigMeter(window: $0, tint: tint) }
+            }
+            ForEach(rest) { AccountSmallMeter(window: $0, tint: tint) }
+        }
+    }
+}
+
+/// 配速预警：按现在的速度撑不到重置时才出现一行（与总览「预计 X 后用尽」同一套算法）。
+private struct AccountPaceLine: View {
+    var windows: [AccountWindow]
+
+    static func warning(_ windows: [AccountWindow], now: Double = Date().timeIntervalSince1970)
+        -> (title: String, minutes: Double, tone: QuotaPace.Tone)? {
+        for w in windows where !w.stale {
+            guard let remaining = w.remaining, let reset = w.reset, let total = w.minutes else { continue }
+            let minutesToReset = (Double(reset) - now) / 60
+            guard let pace = QuotaPace.evaluate(remainingPct: remaining, minutesToReset: minutesToReset, windowMinutes: total),
+                  !pace.lastsUntilReset, let left = pace.minutesUntilDepleted else { continue }
+            return (w.title, left, pace.tone)
+        }
+        return nil
+    }
+
+    var body: some View {
+        if let w = Self.warning(windows) {
+            HStack(spacing: 5) {
+                Image(systemName: "speedometer").font(.system(size: Theme.fontSize(10.5)))
+                Text(L("%@ · 预计 %@ 后用尽", w.title, QuotaPace.duration(minutes: w.minutes)))
+            }
+            .font(.system(size: Theme.fontSize(11)))
+            .foregroundStyle(w.tone == .crit ? Theme.warnRed : Theme.warnOrange)
         }
     }
 }
@@ -148,7 +308,53 @@ private struct CardNote: View {
     }
 }
 
-private func remainingPercent(_ used: Double?) -> Double? { used.map { 100 - $0 } }
+/// 离屏截图开关（不改用户设置）。
+enum AccountsShot {
+    static let expand = ProcessInfo.processInfo.environment["TOKEI_ACCOUNT_EXPAND"] == "1"
+}
+
+/// 可展开的一行：图标 + 标题 + 右侧摘要 + 箭头（收起朝右、展开朝下，和系统的展开三角一致）。整行可点。
+struct AccountDisclosureRow<Summary: View>: View {
+    var icon: String
+    var iconColor: Color
+    var title: String
+    @Binding var expanded: Bool
+    @ViewBuilder var summary: () -> Summary
+
+    var body: some View {
+        // 统一折叠组件的标题行（Disclosure.swift）：整行可点、悬停 / 按下有底色，箭头同一种。
+        Button { Disclosure.toggle($expanded) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
+                    .foregroundStyle(iconColor)
+                    // 两行图标放在同一宽度的格子里居中，标题左边对齐（原 16pt 放不下较宽的符号，会贴到文字上）。
+                    .frame(width: Theme.fontSize(18))
+                Text(title).font(.system(size: Theme.fontSize(12.5), weight: .semibold)).foregroundStyle(Theme.tPrimary)
+                Spacer(minLength: 6)
+                summary()
+                DisclosureChevron(open: expanded)
+            }
+            .frame(minHeight: 30)
+        }
+        .buttonStyle(DisclosureHeaderStyle())
+    }
+}
+
+/// 卡片里的分组：浅底圆角容器，行之间细分隔线；内容左右和卡片内容对齐（不再缩进）。
+struct AccountInsetGroup<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.controlFill.opacity(0.7)))
+    }
+}
+
+private struct CardDivider: View {
+    var body: some View { Rectangle().fill(Theme.separator).frame(height: 0.5) }
+}
 
 // MARK: - Codex
 
@@ -161,24 +367,24 @@ struct CodexAccountCard: View {
         c.p5 != nil || c.pw != nil || c.account != nil || c.plan != nil
     }
 
+    private var windows: [AccountWindow] {
+        [AccountWindow(id: "5h", title: "5h", remaining: remainingPercent(codex.p5), reset: codex.r5, tier: 0,
+                       stale: codex.p5_stale == true, minutes: 300),
+         AccountWindow(id: "week", title: L("周"), remaining: remainingPercent(codex.pw), reset: codex.rw, tier: 1,
+                       stale: codex.pw_stale == true, minutes: 10_080)]
+    }
+
     var body: some View {
         Card(tint: Theme.codex) {
             VStack(alignment: .leading, spacing: 10) {
-                AccountCardHeader(tool: "Codex", tint: Theme.codex, identity: codex.account?.email) {
-                    AccountChip(text: L("当前"), color: Theme.okGreen)
-                    if let plan = codex.plan, !plan.isEmpty {
-                        AccountChip(text: plan.uppercased(), color: Theme.codex)
-                    }
-                }
+                ToolCardHeader(mark: .tool(.codex), name: "Codex") { EmptyView() }
+                AccountIdentityLine(identity: codex.account?.email, plan: codex.plan, tint: Theme.codex,
+                                    status: (L("当前"), Theme.okGreen))
                 if codex.p5 == nil && codex.pw == nil {
                     CardNote(text: L("还没读到额度"))
                 } else {
-                    HStack(alignment: .top, spacing: 14) {
-                        AccountQuotaMeter(title: "5h", remaining: remainingPercent(codex.p5), reset: codex.r5,
-                                          tint: Theme.codex, tier: 0, stale: codex.p5_stale == true)
-                        AccountQuotaMeter(title: L("周"), remaining: remainingPercent(codex.pw), reset: codex.rw,
-                                          tint: Theme.codex, tier: 1, stale: codex.pw_stale == true)
-                    }
+                    AccountWindowsView(windows: windows, tint: Theme.codex)
+                    AccountPaceLine(windows: windows)
                 }
                 if let state = CodexSubscriptionState.resolve(until: codex.account?.subscription_until, now: now,
                                                   quotaFresh: (codex.p5 != nil || codex.pw != nil) && codex.p5_stale != true && codex.pw_stale != true),
@@ -191,7 +397,7 @@ struct CodexAccountCard: View {
     }
 }
 
-/// 订阅有效期条：绿（正常）、橙（≤3 天）、红（已过期）。
+/// 订阅有效期条：绿（正常）、橙（≤3 天）、红（已过期）。天数和到期日都显示。
 private struct SubscriptionStrip: View {
     var state: CodexSubscriptionState
     var until: Int
@@ -213,8 +419,8 @@ private struct SubscriptionStrip: View {
         }
         .foregroundStyle(color)
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(color.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(color.opacity(0.35), lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(color.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(color.opacity(0.28), lineWidth: 0.5))
     }
 
     private static func format(_ epoch: Int) -> String {
@@ -224,81 +430,125 @@ private struct SubscriptionStrip: View {
     }
 }
 
-// MARK: - Claude（会话同步由页面传进来，放在卡片底部）
+// MARK: - Claude（多账号：卡头分段控件；自动唤醒与会话同步跟着所选账号走）
 
-struct ClaudeAccountsCard<Footer: View>: View {
+struct ClaudeAccountsCard: View {
     var claude: ClaudeStat
-    @ViewBuilder var footer: () -> Footer
-    @Environment(\.maskPersonalInfo) private var maskPersonalInfo
+    @ObservedObject var sync: AccountSync
+    /// 离屏截图用 `TOKEI_ACCOUNT_SEGMENT=1` 预先选中某个账号（看没登录那一页的样子）；平时为 nil，跟随当前登录。
+    @State private var picked: Int? = ProcessInfo.processInfo.environment["TOKEI_ACCOUNT_SEGMENT"].flatMap { Int($0) }
+    /// 自动唤醒、会话同步两行默认收起（方案 C）；离屏截图用 `TOKEI_ACCOUNT_EXPAND=1` 看展开的样子。
+    @AppStorage("accountsClaudeWakeExpanded") private var wakeExpanded = AccountsShot.expand
+    @AppStorage("accountsClaudeSyncExpanded") private var syncExpanded = AccountsShot.expand
 
     var body: some View {
-        let accounts = (claude.accounts ?? []).sorted { $0.number < $1.number }
+        // 当前登录的账号排第一（最左边），其余按编号；换号后新登录的自动挪到第一个。
+        let all = claude.accounts ?? []
+        let order = AccountSegment.order(numbers: all.map(\.number), live: all.filter(\.live).map(\.number))
+        let accounts = order.compactMap { n in all.first { $0.number == n } }
+        let shown = AccountSegment.shown(numbers: accounts.map(\.number),
+                                         live: accounts.filter(\.live).map(\.number), picked: picked)
         Card(tint: Theme.claude) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
-                    Circle().fill(Theme.claude).frame(width: 9, height: 9)
-                    Text("Claude").font(.system(size: Theme.fontSize(14), weight: .semibold))
-                    Spacer(minLength: 4)
-                    Text(accounts.count >= 2 ? L("%@ 个账号", "\(accounts.count)") : L("读自本机缓存"))
-                        .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tTertiary)
-                }
-                if accounts.count >= 2 {
-                    ForEach(Array(accounts.enumerated()), id: \.element.id) { index, a in
-                        if index > 0 { Divider().opacity(0.6) }
-                        accountBlock(a)
+                ToolCardHeader(mark: .tool(.claude), name: "Claude") {
+                    if accounts.count >= 2, let shown {
+                        ChoiceSegmented(options: accounts.map { ($0.number, $0.live ? L("当前") : L("未登录")) },
+                                        selection: Binding(get: { shown }, set: { v in withAnimation(Motion.page) { picked = v } }),
+                                        badge: { $0 })
+                            .frame(width: 168)
+                    } else {
+                        Text(L("读自本机缓存")).font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
                     }
-                } else if claude.q5 != nil || claude.q7 != nil {
-                    windows(q5: claude.q5, r5: claude.q5_reset, s5: claude.q5_stale == true,
-                            q7: claude.q7, r7: claude.q7_reset, s7: claude.q7_stale == true,
-                            qf: claude.qf, rf: claude.qf_reset, sf: claude.qf_stale == true,
-                            note5: nil)
-                    UpdatedLine(updated: claude.q_updated)
-                } else {
-                    CardNote(text: L("还没读到额度"))
                 }
-                Divider().opacity(0.6)
-                AutoWakeCardBlock()
-                Divider().opacity(0.6)
-                footer()
+                if accounts.count >= 2, let account = accounts.first(where: { $0.number == shown }) {
+                    accountBody(account)
+                        .id(account.number)
+                        .transition(.opacity)
+                    // 下面两行属于整个 Claude（两个账号共用），切换账号时不动。
+                    CardDivider()
+                    sharedRows(accounts)
+                } else {
+                    singleAccountBody
+                }
             }
         }
     }
 
-    private func accountBlock(_ a: ClaudeAccountStat) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                AccountBadge(number: a.number, tint: Theme.claude, size: 17)
-                Text(a.email.map { maskPersonalInfo ? Privacy.mask($0) : $0 } ?? L("账号 %@", "\(a.number)"))
-                    .font(.system(size: Theme.fontSize(12.5), weight: .medium))
-                    .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                AccountChip(text: a.live ? L("当前登录") : L("未登录"),
-                            color: a.live ? Theme.okGreen : Theme.warnOrange)
-                if let plan = a.plan, !plan.isEmpty {
-                    AccountChip(text: plan.uppercased(), color: Theme.claude)
+    private func windows(q5: Double?, r5: Int?, s5: Bool, q7: Double?, r7: Int?, s7: Bool,
+                         qf: Double?, rf: Int?, sf: Bool, readAt: Int?) -> [AccountWindow] {
+        var list = [
+            AccountWindow(id: "5h", title: "5h", remaining: remainingPercent(q5), reset: r5, tier: 0, stale: s5,
+                          minutes: 300, readAt: s5 ? readAt : nil),
+            AccountWindow(id: "week", title: L("周"), remaining: remainingPercent(q7), reset: r7, tier: 1, stale: s7,
+                          minutes: 10_080),
+        ]
+        if qf != nil {
+            list.append(AccountWindow(id: "fable", title: L("周 · Fable"), remaining: remainingPercent(qf), reset: rf,
+                                      tier: 0, stale: sf, minutes: 10_080, tint: Theme.warnOrange))
+        }
+        return list
+    }
+
+    private func accountBody(_ a: ClaudeAccountStat) -> some View {
+        let list = windows(q5: a.q5, r5: a.q5_reset, s5: a.q5_stale == true,
+                           q7: a.q7, r7: a.q7_reset, s7: a.q7_stale == true,
+                           qf: a.qf, rf: a.qf_reset, sf: a.qf_stale == true,
+                           readAt: a.live ? nil : a.q_updated)
+        return VStack(alignment: .leading, spacing: 10) {
+            AccountIdentityLine(identity: a.email ?? L("账号 %@", "\(a.number)"), plan: a.plan, tint: Theme.claude,
+                                status: a.live ? (L("当前登录"), Theme.okGreen) : (L("未登录"), Theme.warnOrange))
+            AccountWindowsView(windows: list, tint: Theme.claude)
+            if a.live { AccountPaceLine(windows: list) }
+            UpdatedLine(updated: a.q_updated)
+        }
+    }
+
+    /// 方案 C：「自动唤醒」「会话同步」各收成一行摘要，点开是对齐两边的分组（苹果分组列表的写法：组 + 组下说明）。
+    /// 同步进行中、完成或失败时会话同步自动展开，进度不会被收起来。
+    @ViewBuilder
+    private func sharedRows(_ accounts: [ClaudeAccountStat]) -> some View {
+        let slots = accounts.map { AutoWakeAccountRow.slot(forOrg: $0.org, number: $0.number) }
+        let target = accounts.first { !$0.live }?.number
+        let syncBusy = sync.phase != .idle
+        VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
+                AccountDisclosureRow(icon: "clock.arrow.circlepath", iconColor: .teal, title: L("自动唤醒"),
+                                     expanded: $wakeExpanded) {
+                    AutoWakeSummary(slots: slots)
+                }
+                DisclosureReveal(open: wakeExpanded) {
+                    AutoWakeGroup(slots: slots).padding(.top, 4).padding(.bottom, 4)
                 }
             }
-            windows(q5: a.q5, r5: a.q5_reset, s5: a.q5_stale == true,
-                    q7: a.q7, r7: a.q7_reset, s7: a.q7_stale == true,
-                    qf: a.qf, rf: a.qf_reset, sf: a.qf_stale == true,
-                    note5: a.live ? nil : a.q_updated.map { L("读于") + " " + Fmt.reset($0) })
+            VStack(alignment: .leading, spacing: 0) {
+                AccountDisclosureRow(icon: "arrow.triangle.2.circlepath", iconColor: .indigo, title: L("会话同步"),
+                                     expanded: Binding(get: { syncExpanded || syncBusy }, set: { syncExpanded = $0 })) {
+                    ClaudeSessionSyncChip(sync: sync)
+                }
+                DisclosureReveal(open: syncExpanded || syncBusy) {
+                    ClaudeSessionSyncSection(sync: sync, target: target, showsHeader: false)
+                        .padding(.top, 8)
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private func windows(q5: Double?, r5: Int?, s5: Bool, q7: Double?, r7: Int?, s7: Bool,
-                         qf: Double?, rf: Int?, sf: Bool, note5: String?) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            AccountQuotaMeter(title: "5h", remaining: remainingPercent(q5), reset: r5,
-                              tint: Theme.claude, tier: 0, stale: s5, note: s5 ? note5 : nil)
-            AccountQuotaMeter(title: L("周"), remaining: remainingPercent(q7), reset: r7,
-                              tint: Theme.claude, tier: 1, stale: s7)
+    private var singleAccountBody: some View {
+        if claude.q5 != nil || claude.q7 != nil {
+            let list = windows(q5: claude.q5, r5: claude.q5_reset, s5: claude.q5_stale == true,
+                               q7: claude.q7, r7: claude.q7_reset, s7: claude.q7_stale == true,
+                               qf: claude.qf, rf: claude.qf_reset, sf: claude.qf_stale == true, readAt: nil)
+            AccountWindowsView(windows: list, tint: Theme.claude)
+            AccountPaceLine(windows: list)
+            UpdatedLine(updated: claude.q_updated)
+        } else {
+            CardNote(text: L("还没读到额度"))
         }
-        if let qf {
-            AccountQuotaMeter(title: L("周 · Fable"), remaining: remainingPercent(qf), reset: rf,
-                              tint: Theme.warnOrange, tier: 0, stale: sf)
-        }
+        CardDivider()
+        AutoWakeCardBlock()
+        CardDivider()
+        ClaudeSessionSyncSection(sync: sync, target: nil)
     }
 }
 
@@ -317,13 +567,23 @@ struct GrokAccountCard: View {
             liveEnabled: liveEnabled, loginFileExists: GrokQuotaCardState.loginFileExists())
         Card(tint: Theme.grok) {
             VStack(alignment: .leading, spacing: 10) {
-                AccountCardHeader(tool: "Grok", tint: Theme.grok, identity: nil) {
-                    if let plan = grok.plan, !plan.isEmpty { AccountChip(text: plan, color: Theme.grok) }
+                ToolCardHeader(mark: .mask("grok", Theme.tPrimary), name: "Grok") {
+                    switch state {
+                    case .reading:
+                        if let plan = grok.plan, !plan.isEmpty { AccountChip(text: plan, color: Theme.grok) }
+                    case .authExpired, .noLogin:
+                        statusText(state == .authExpired ? L("登录已过期") : L("未登录"), color: Theme.warnOrange)
+                    case .liveOff:
+                        statusText(L("未开启"), color: Theme.tTertiary)
+                    case .waiting:
+                        statusText(L("检查中…"), color: Theme.tTertiary)
+                    }
                 }
                 switch state {
                 case .reading:
-                    AccountQuotaMeter(title: L("本周期额度"), remaining: remainingPercent(grok.pct), reset: grok.reset,
-                                      tint: Theme.grok, tier: 0, stale: grok.stale == true)
+                    let list = [AccountWindow(id: "cycle", title: L("本周期额度"), remaining: remainingPercent(grok.pct),
+                                              reset: grok.reset, tier: 0, stale: grok.stale == true, minutes: nil)]
+                    AccountWindowsView(windows: list, tint: Theme.grok)
                     if grok.source == "log" {
                         CardNote(text: L("读自本机日志，可能不是最新"))
                     }
@@ -342,6 +602,10 @@ struct GrokAccountCard: View {
                 }
             }
         }
+    }
+
+    private func statusText(_ text: String, color: Color) -> some View {
+        Text(text).font(.system(size: Theme.fontSize(11.5), weight: .medium)).foregroundStyle(color)
     }
 
     private var openSettingsButton: some View {
@@ -366,30 +630,28 @@ struct GrokBotAccountCard: View {
 
     var body: some View {
         let windows = quota.windows.filter { $0.usage_known && $0.used_pct != nil }
+        let list = windows.enumerated().map { i, w in
+            AccountWindow(id: w.id.isEmpty ? "w\(i)" : w.id, title: w.title, remaining: remainingPercent(w.used_pct),
+                          reset: w.reset, tier: i, stale: quota.stale, minutes: w.window_minutes.map(Double.init))
+        }
         Card(tint: Theme.grokBot) {
             VStack(alignment: .leading, spacing: 10) {
-                AccountCardHeader(tool: "Grok Bot", tint: Theme.grokBot, identity: quota.account) {
+                ToolCardHeader(mark: .mask("grok", Theme.grokBot), name: "Grok Bot") {
                     if let plan = quota.plan, !plan.isEmpty { AccountChip(text: plan, color: Theme.grokBot) }
                 }
-                if windows.isEmpty {
+                if let account = quota.account, !account.isEmpty {
+                    AccountIdentityLine(identity: account, plan: nil, tint: Theme.grokBot)
+                }
+                if list.isEmpty {
                     CardNote(text: quota.available ? L("还没读到额度")
                                                    : L("官方数据暂时不可用，Tokei 将自动重试"))
-                } else if windows.count == 2 {
-                    HStack(alignment: .top, spacing: 14) {
-                        meter(windows[0], tier: 0)
-                        meter(windows[1], tier: 1)
-                    }
                 } else {
-                    ForEach(Array(windows.enumerated()), id: \.element.id) { i, w in meter(w, tier: i) }
+                    AccountWindowsView(windows: list, tint: Theme.grokBot)
+                    AccountPaceLine(windows: list)
                 }
                 UpdatedLine(updated: quota.updated)
             }
         }
-    }
-
-    private func meter(_ w: ProviderQuotaWindow, tier: Int) -> some View {
-        AccountQuotaMeter(title: w.title, remaining: remainingPercent(w.used_pct), reset: w.reset,
-                          tint: Theme.grokBot, tier: tier, stale: quota.stale)
     }
 }
 

@@ -211,6 +211,7 @@ scripts/dev-install.sh --no-launch
 - 玻璃皮肤：窗口是 `NSVisualEffectView`（`.popover`，`maskImage` 裁轮廓）+ SwiftUI 内容；面板宽 `Theme.panelWidth = 380`，四角同一圆角 20pt（`PanelContainerView.cornerRadius`，取自 `Theme.panelCornerRadius`），顶边贴菜单栏。
   悬停卡片在 macOS 26 起用液态玻璃（`PanelContainerView(liquid: true)`，`NSGlassEffectView`，内容交给玻璃托管）；主面板试过液态版后按用户要求保持普通毛玻璃。卡片不是焦点窗口所以比 Dimble 面板略深，已决定保持现状（让它成焦点会吞掉用户在别处的键盘输入）。
 - 动效只引用 `Motion.swift`（`Motion.page/value/ring/tint/expand/spring`、`.staggerIn(_)`、`.numberTransition(_)`、`SkeletonBlock`），不要各处自己写 `.easeInOut(duration:)`。
+  **折叠 / 展开只用 `Disclosure.swift`**（2026-11-18 效果图 v8 定稿「A 平滑」）：内容包进 `DisclosureReveal(open:)`（高度从 0 长开并裁切，从没展开过的不搭建），箭头用 `DisclosureChevron`（右箭头转 90°），切换用 `Disclosure.toggle`（曲线 `Motion.disclose(opening:)`：平滑弹簧，展开 0.42 秒、收起 0.30 秒）；不要再写 `if open { … }.transition(.opacity)` 或上下箭头互换。放进带 spacing 的 VStack 时，标题行和内容包一层 `spacing: 0` 的 VStack、间距写在内容的 `.padding(.top)` 里，收起时才不留空。离屏截图里它退回直接按开 / 关画（ImageRenderer 画不了自定义 Layout，也画不了带 `@State` 的 ButtonStyle）。
   **窗口的大小和位置永远不做动画**（窗口是固定画布），动的只是画布里的内容；后台每 10 秒的自动刷新只让数字、环、条动，不让整页排版晃。
 - 字体用 `Theme.fontSize(...)` 和 `.num(...)`，不要写裸的 `.font(.system(size: 数字…))`（`tests/test_panel_typography.py` 会拦）。
 - 颜色用 `Theme` 里的 token；卡片用 `.glassCard()`；开关、分段控件用 `Design.swift` 里现成的。

@@ -1077,10 +1077,9 @@ struct PanelView: View {
     @ViewBuilder
     func codexResetCardsRow(_ cards: CodexResetCards) -> some View {
         let expirations = cards.expires.sorted()
+        VStack(alignment: .leading, spacing: 0) {
         Button {
-            withAnimation(Motion.expand) {
-                codexResetCardsOpen.toggle()
-            }
+            Disclosure.toggle($codexResetCardsOpen)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.clockwise.circle.fill")
@@ -1099,16 +1098,14 @@ struct PanelView: View {
                         .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                 }
-                Image(systemName: codexResetCardsOpen ? "chevron.down" : "chevron.right")
-                    .font(.system(size: Theme.fontSize(8), weight: .bold))
-                    .foregroundStyle(Theme.tTertiary)
+                DisclosureChevron(open: codexResetCardsOpen, size: 8)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(L("查看重置卡到期时间"))
 
-        if codexResetCardsOpen {
+        DisclosureReveal(open: codexResetCardsOpen) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text(L("到期时间"))
@@ -1141,6 +1138,8 @@ struct PanelView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color.primary.opacity(0.05))
             )
+            .padding(.top, 11)
+        }
         }
     }
 
@@ -2554,8 +2553,11 @@ struct PanelView: View {
                               inclusiveIO: Bool = false,
                               periodLabel: String? = nil,
                               perf: PerfStat? = nil) -> some View {
+        // 统一折叠组件（Disclosure.swift）：标题行与内容包在一起，内容区高度从 0 长开并裁切。
+        // 和上一行之间的 11pt 间距放进内容区里，收起时不留空。
+        VStack(alignment: .leading, spacing: 0) {
         Button {
-            open.wrappedValue.toggle()
+            Disclosure.toggle(open)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "chart.pie.fill")
@@ -2563,15 +2565,13 @@ struct PanelView: View {
                 Text(L("按模型 (%@)", models.count))
                     .font(.system(size: Theme.fontSize(11), weight: .medium))
                     .foregroundStyle(Theme.tSecondary)
-                Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right")
-                    .font(.system(size: Theme.fontSize(8), weight: .bold))
-                    .foregroundStyle(Theme.tTertiary)
+                DisclosureChevron(open: open.wrappedValue || Self.expandModelsForShot, size: 8)
                 Spacer()
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        if open.wrappedValue || Self.expandModelsForShot {
+        DisclosureReveal(open: open.wrappedValue || Self.expandModelsForShot) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("按模型 · %@", periodLabel ?? sel.label))
                     .font(.system(size: Theme.fontSize(11), weight: .semibold))
@@ -2585,16 +2585,11 @@ struct PanelView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
                             guard hasBreakdown else { return }
-                            withAnimation(Motion.expand) {
-                                if isExpanded { expandedModels.remove(m.id) }
-                                else { expandedModels.insert(m.id) }
-                            }
+                            Disclosure.toggle(m.id, in: $expandedModels)
                         } label: {
                             HStack(alignment: .top, spacing: 7) {
                                 if hasBreakdown {
-                                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                        .font(.system(size: Theme.fontSize(7), weight: .bold))
-                                        .foregroundStyle(Theme.tTertiary)
+                                    DisclosureChevron(open: isExpanded, size: 7)
                                         .frame(width: 8, height: 16)
                                 } else {
                                     Color.clear.frame(width: 8, height: 16)
@@ -2635,7 +2630,7 @@ struct PanelView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if isExpanded && hasBreakdown {
+                        DisclosureReveal(open: isExpanded && hasBreakdown) {
                             modelDetailRow(tokIn: inclusiveIO ? m.in + m.cr + m.cw : m.in,
                                            tokOut: inclusiveIO ? m.out + m.reason : m.out,
                                            tokCR: m.cr, tokCW: m.cw,
@@ -2650,6 +2645,8 @@ struct PanelView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Color.primary.opacity(0.05)))
+            .padding(.top, 11)
+        }
         }
     }
 
@@ -2660,8 +2657,11 @@ struct PanelView: View {
         tint: Color,
         periodLabel: String? = nil
     ) -> some View {
+        // 统一折叠组件（Disclosure.swift）：标题行与内容包在一起，内容区高度从 0 长开并裁切。
+        // 和上一行之间的 11pt 间距放进内容区里，收起时不留空。
+        VStack(alignment: .leading, spacing: 0) {
         Button {
-            open.wrappedValue.toggle()
+            Disclosure.toggle(open)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "chart.pie.fill")
@@ -2669,15 +2669,13 @@ struct PanelView: View {
                 Text(L("按模型 (%@)", models.count))
                     .font(.system(size: Theme.fontSize(11), weight: .medium))
                     .foregroundStyle(Theme.tSecondary)
-                Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right")
-                    .font(.system(size: Theme.fontSize(8), weight: .bold))
-                    .foregroundStyle(Theme.tTertiary)
+                DisclosureChevron(open: open.wrappedValue || Self.expandModelsForShot, size: 8)
                 Spacer()
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        if open.wrappedValue || Self.expandModelsForShot {
+        DisclosureReveal(open: open.wrappedValue || Self.expandModelsForShot) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("按模型 · %@", periodLabel ?? sel.label))
                     .font(.system(size: Theme.fontSize(11), weight: .semibold))
@@ -2689,15 +2687,10 @@ struct PanelView: View {
                     let compactWebTools = name.count > 18 || (m.webSearches > 0 && m.webFetches > 0)
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
-                            withAnimation(Motion.expand) {
-                                if isExpanded { expandedModels.remove(m.id) }
-                                else { expandedModels.insert(m.id) }
-                            }
+                            Disclosure.toggle(m.id, in: $expandedModels)
                         } label: {
                             HStack(alignment: hasWebTools ? .center : .top, spacing: 7) {
-                                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.system(size: Theme.fontSize(7), weight: .bold))
-                                    .foregroundStyle(Theme.tTertiary)
+                                DisclosureChevron(open: isExpanded, size: 7)
                                     .frame(width: 8, height: 16)
                                 Circle().fill(tint.opacity(0.7)).frame(width: 5, height: 5)
                                     .padding(.top, hasWebTools ? 0 : 5)
@@ -2727,7 +2720,7 @@ struct PanelView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if isExpanded {
+                        DisclosureReveal(open: isExpanded) {
                             modelDetailRow(tokIn: m.tokIn, tokOut: m.tokOut, tokCR: m.tokCR, tokCW: m.tokCW,
                                            pin: m.pin, pout: m.pout, pcr: m.pcr, hit: m.hit, tint: tint,
                                            perf: m.perf)
@@ -2738,6 +2731,8 @@ struct PanelView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Color.primary.opacity(0.05)))
+            .padding(.top, 11)
+        }
         }
     }
 
@@ -4369,13 +4364,12 @@ struct PanelView: View {
             }
 
             if !debugOutput.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
                     Button {
-                        withAnimation(Motion.expand) { debugExpanded.toggle() }
+                        Disclosure.toggle($debugExpanded)
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: debugExpanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: Theme.fontSize(8), weight: .semibold))
+                            DisclosureChevron(open: debugExpanded, size: 8, color: Theme.tSecondary)
                             Text(debugSummary)
                                 .font(.num(Theme.fontSize(9)))
                                 .lineLimit(1)
@@ -4385,12 +4379,13 @@ struct PanelView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if debugExpanded {
+                    DisclosureReveal(open: debugExpanded) {
                         Text(debugOutput)
                             .font(.num(Theme.fontSize(8.5)))
                             .foregroundStyle(Theme.tSecondary)
                             .lineLimit(16)
                             .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 6)
                     }
                 }
                 .padding(8)
@@ -4926,9 +4921,7 @@ struct PanelView: View {
     }
 
     private func settingsToggleOpen(_ key: String) {
-        withAnimation(Motion.expand) {
-            if settingsOpen.contains(key) { settingsOpen.remove(key) } else { settingsOpen.insert(key) }
-        }
+        Disclosure.toggle(key, in: $settingsOpen)
     }
 
     /// 折叠行：标题（可带色点、一句摘要、状态徽标、右侧开关），点一下在下面展开 detail。
@@ -4944,6 +4937,7 @@ struct PanelView: View {
         @ViewBuilder detail: () -> D
     ) -> some View {
         let open = expandable && settingsOpen.contains(key)
+        let content = VStack(alignment: .leading, spacing: 8) { detail() }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 if let tint { toolDot(tint) }
@@ -4968,19 +4962,19 @@ struct PanelView: View {
                 }
                 trailing()
                 if expandable {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                        .foregroundStyle(Theme.tTertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                    DisclosureChevron(open: open, size: 9)
                 }
             }
             .contentShape(Rectangle())
+            .disclosureRowHover(enabled: expandable)
             .onTapGesture { if expandable { settingsToggleOpen(key) } }
-            if open {
-                VStack(alignment: .leading, spacing: 8) { detail() }
-                    .padding(.top, 8)
-                    .padding(.leading, tint == nil ? 0 : 21)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if expandable {
+                DisclosureReveal(open: open) {
+                    content
+                        .padding(.top, 8)
+                        .padding(.leading, tint == nil ? 0 : 21)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .padding(.vertical, 8)
@@ -5113,7 +5107,7 @@ struct PanelView: View {
 
     func toggleDiagnostics() {
         if !debugRunning && !debugOutput.isEmpty {
-            withAnimation(Motion.expand) {
+            withAnimation(Motion.disclose(opening: false)) {
                 debugOutput = ""
                 debugExpanded = false
             }

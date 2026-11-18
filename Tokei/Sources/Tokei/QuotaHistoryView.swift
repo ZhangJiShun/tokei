@@ -491,9 +491,6 @@ struct QuotaHistoryView: View {
         let peak = max(shownCycles.map(\.tokens).max() ?? 1, 1)
         let uneven = shownCycles.contains { !$0.isMonthly && $0.durationDays < 6.5 }
         let expanded = expandedCycleHistory.contains(tool)
-        let visibleCycles = expanded
-            ? shownCycles
-            : Array(shownCycles.prefix(Self.collapsedCycleLimit))
         let hiddenCount = max(0, shownCycles.count - Self.collapsedCycleLimit)
         return VStack(alignment: .leading, spacing: 6) {
             Text(compactTitle ? L("过去几个周期") : L("%@ 过去几个周期", cycleName(tool)))
@@ -507,70 +504,70 @@ struct QuotaHistoryView: View {
             }
             // 按行号认行：切工具时同一行原地换内容，不是整行删了再插。
             // 行里的值不加单独动画：行的位置会跟着上面的卡片高度变，单独动画会和这一行错开。
-            ForEach(Array(visibleCycles.enumerated()), id: \.offset) { _, cycle in
-                HStack(spacing: 8) {
-                    let span = "\(Fmt.day(cycle.start)) → \(Fmt.day(cycle.end))"
-                    let days = L("%@天", String(format: "%.1f", cycle.durationDays))
-                    Text(span)
-                        .font(.num(Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
-                        .frame(width: 92, alignment: .leading)
-                    Text(days)
-                        .font(.num(Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
-                        .frame(width: 38, alignment: .trailing)
-                    GeometryReader { geometry in
-                        Capsule()
-                            .fill(cycleTint(tool).opacity(0.55))
-                            .frame(
-                                width: geometry.size.width
-                                    * CGFloat(cycle.tokensKnown ? cycle.tokens : 0) / CGFloat(peak)
-                            )
-                    }
-                    .frame(height: 7)
-                    // token 在上、金额在下：一行放不下五列，叠起来不挤掉条的宽度。
-                    VStack(alignment: .trailing, spacing: 1) {
-                        let rowTokens = cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—"
-                        Text(rowTokens)
-                            .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .rounded))
-                            .foregroundStyle(Theme.tSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        if let cost = cycle.costLabel {
-                            Text("≈ \(cost)")
-                                .font(.num(Theme.fontSize(9)))
-                                .foregroundStyle(Theme.tTertiary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                                .help(L("这个周期约花了 %@", cost))
+            // 更早的周期收在统一折叠组件里：每行自己从 0 长开并裁切，下面的按钮按同一条曲线让位。
+            VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(shownCycles.enumerated()), id: \.offset) { index, cycle in
+                DisclosureReveal(open: index < Self.collapsedCycleLimit || expanded) {
+                    HStack(spacing: 8) {
+                        let span = "\(Fmt.day(cycle.start)) → \(Fmt.day(cycle.end))"
+                        let days = L("%@天", String(format: "%.1f", cycle.durationDays))
+                        Text(span)
+                            .font(.num(Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tTertiary)
+                            .frame(width: 92, alignment: .leading)
+                        Text(days)
+                            .font(.num(Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tTertiary)
+                            .frame(width: 38, alignment: .trailing)
+                        GeometryReader { geometry in
+                            Capsule()
+                                .fill(cycleTint(tool).opacity(0.55))
+                                .frame(
+                                    width: geometry.size.width
+                                        * CGFloat(cycle.tokensKnown ? cycle.tokens : 0) / CGFloat(peak)
+                                )
                         }
+                        .frame(height: 7)
+                        // token 在上、金额在下：一行放不下五列，叠起来不挤掉条的宽度。
+                        VStack(alignment: .trailing, spacing: 1) {
+                            let rowTokens = cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—"
+                            Text(rowTokens)
+                                .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .rounded))
+                                .foregroundStyle(Theme.tSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            if let cost = cycle.costLabel {
+                                Text("≈ \(cost)")
+                                    .font(.num(Theme.fontSize(9)))
+                                    .foregroundStyle(Theme.tTertiary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                    .help(L("这个周期约花了 %@", cost))
+                            }
+                        }
+                        .frame(width: 62, alignment: .trailing)
+                        // 按最宽的「用到100%」留列宽：译文（使用率 100%）更长，写死会截成「…」
+                        ZStack(alignment: .trailing) {
+                            Text(L("用到%@%%", "100")).hidden()
+                            let usedRow = cycle.used_pct.map { L("用到%@%%", String(format: "%.0f", $0)) } ?? "—"
+                            Text(usedRow)
+                        }
+                        .font(.num(Theme.fontSize(9)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(minWidth: 52, alignment: .trailing)
                     }
-                    .frame(width: 62, alignment: .trailing)
-                    // 按最宽的「用到100%」留列宽：译文（使用率 100%）更长，写死会截成「…」
-                    ZStack(alignment: .trailing) {
-                        Text(L("用到%@%%", "100")).hidden()
-                        let usedRow = cycle.used_pct.map { L("用到%@%%", String(format: "%.0f", $0)) } ?? "—"
-                        Text(usedRow)
-                    }
-                    .font(.num(Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .frame(minWidth: 52, alignment: .trailing)
+                    .padding(.top, index == 0 ? 0 : 6)
                 }
+            }
             }
             if hiddenCount > 0 {
                 Button {
-                    withAnimation(Motion.expand) {
-                        if expanded {
-                            expandedCycleHistory.remove(tool)
-                        } else {
-                            expandedCycleHistory.insert(tool)
-                        }
-                    }
+                    Disclosure.toggle(tool, in: $expandedCycleHistory)
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        DisclosureChevron(open: expanded, size: 8.5, color: cycleTint(tool).opacity(0.9))
                         Text(expanded ? L("收起更早周期") : L("查看更早的 %@ 个周期", hiddenCount))
                         Spacer(minLength: 0)
                     }

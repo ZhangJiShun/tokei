@@ -152,7 +152,7 @@ final class AccountSync: ObservableObject {
     }
 }
 
-/// 「账号」页：各工具的账号额度聚合；Claude 卡底部带会话同步。
+/// 「账号」页：按工具聚合，一个工具一张卡（Codex / Claude / Grok / Grok Bot）；会话同步放在 Claude 卡里所选账号下面。
 struct AccountsPageView: View {
     let store: Store
     /// 观察面板闸门而不是 Store：面板收起时不随后台刷新重算（见 StoreGate）。
@@ -167,8 +167,6 @@ struct AccountsPageView: View {
     @StateObject private var sync = AccountSync()
     @AppStorage("grokLiveQuotaEnabled") private var grokLiveQuotaEnabled = false
     @AppStorage("grokBotQuotaEnabled") private var grokBotQuotaEnabled = false
-    @State private var confirming = false
-    @State private var showWhy = false
 
     var body: some View {
         let usage = store.usage
@@ -182,56 +180,50 @@ struct AccountsPageView: View {
             .padding(.horizontal, 4)
             .staggerIn(0)
 
-            if let codex = usage?.codex, CodexAccountCard.hasContent(codex) {
-                CodexAccountCard(codex: codex).staggerIn(1)
-            }
             if let claude = usage?.claude {
-                ClaudeAccountsCard(claude: claude) { syncFooter }.staggerIn(2)
+                ClaudeAccountsCard(claude: claude, sync: sync).staggerIn(1)
             }
-            if let grok = usage?.grok, GrokAccountCard.isVisible(grok, liveEnabled: grokLiveQuotaEnabled) {
-                GrokAccountCard(grok: grok, liveEnabled: grokLiveQuotaEnabled,
-                                onOpenSettings: onOpenSettings).staggerIn(3)
+            if let codex = usage?.codex, CodexAccountCard.hasContent(codex) {
+                CodexAccountCard(codex: codex).staggerIn(2)
             }
             if let bot = usage?.grokBot.quota,
                GrokBotAccountCard.isVisible(bot, queryEnabled: grokBotQuotaEnabled) {
-                GrokBotAccountCard(quota: bot, queryEnabled: grokBotQuotaEnabled).staggerIn(4)
+                GrokBotAccountCard(quota: bot, queryEnabled: grokBotQuotaEnabled).staggerIn(3)
+            }
+            if let grok = usage?.grok, GrokAccountCard.isVisible(grok, liveEnabled: grokLiveQuotaEnabled) {
+                GrokAccountCard(grok: grok, liveEnabled: grokLiveQuotaEnabled,
+                                onOpenSettings: onOpenSettings).staggerIn(4)
             }
         }
         .onAppear { sync.refresh() }
     }
+}
 
-    // MARK: 会话同步（并在 Claude 卡底部）
+/// Claude 卡里的会话同步：会话数、待补齐几个、按钮与确认、进行中的三步、完成 / 失败。
+/// `target` = 分段控件选中的、没登录的那个账号编号：按钮写成「换到这个账号」并用实心；选中当前账号时是淡色按钮。
+struct ClaudeSessionSyncSection: View {
+    @ObservedObject var sync: AccountSync
+    var target: Int?
+    /// 放在可展开行下面时不再画自己的标题（标题和状态胶囊在那一行上），说明直接写出来。
+    var showsHeader = true
+    @State private var confirming = false
+    @State private var showWhy = false
 
-    private var syncFooter: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(L("会话同步"), systemImage: "arrow.left.arrow.right")
-                    .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
-                Spacer(minLength: 4)
-                syncStatusChip
+            if showsHeader {
+                HStack {
+                    Label(L("会话同步"), systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
+                    Spacer(minLength: 4)
+                    ClaudeSessionSyncChip(sync: sync)
+                }
             }
             switch sync.phase {
             case .idle: idleBody
             case .running(let step): runningBody(step)
             case .done(let copied, let backup): doneBody(copied, backup)
             case .failed(let msg): failedBody(msg)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var syncStatusChip: some View {
-        switch sync.phase {
-        case .running: AccountChip(text: L("同步中"), color: Theme.warnOrange)
-        case .done: AccountChip(text: L("已完成"), color: Theme.okGreen)
-        case .failed: AccountChip(text: L("失败"), color: Theme.warnOrange)
-        case .idle:
-            if !sync.scriptAvailable {
-                AccountChip(text: L("不可用"), color: Theme.warnOrange)
-            } else if let pending = sync.pending, pending > 0 {
-                AccountChip(text: L("待补齐 %@", "\(pending)"), color: Theme.warnOrange)
-            } else if sync.pending != nil {
-                AccountChip(text: L("两边一致"), color: Theme.okGreen)
             }
         }
     }
@@ -250,23 +242,38 @@ struct AccountsPageView: View {
                 }
             }
             .font(.system(size: Theme.fontSize(11.5)))
+            .padding(.horizontal, showsHeader ? 0 : 2)
             if confirming {
                 confirmBox
             } else {
                 let pending = sync.pending ?? 0
-                syncButton(pending > 0 ? L("同步 %@ 个会话，然后去切换账号", "\(pending)")
-                                       : L("同步会话，然后去切换账号"), solid: pending > 0) {
+                let title: String = {
+                    if target != nil {
+                        return pending > 0 ? L("同步 %@ 个会话，然后换到这个账号", "\(pending)") : L("换到这个账号")
+                    }
+                    return pending > 0 ? L("同步 %@ 个会话，然后去切换账号", "\(pending)") : L("同步会话，然后去切换账号")
+                }()
+                syncButton(title, solid: target != nil) {
                     withAnimation(Motion.expand) { confirming = true }
                 }
-                Button { withAnimation(Motion.expand) { showWhy.toggle() } } label: {
-                    Label(showWhy ? L("收起说明") : L("同步时会发生什么"), systemImage: "info.circle")
-                        .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
-                }
-                .buttonStyle(.plain)
-                if showWhy {
-                    Text(L("会先退出 Claude 桌面 App（正在跑的会话会中断），整夹备份后只复制缺的会话、不覆盖，完成后自动重新打开，再去登录另一个账号。"))
-                        .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                let why = Text(L("会先退出 Claude 桌面 App（正在跑的会话会中断），整夹备份后只复制缺的会话、不覆盖，完成后自动重新打开，再去登录另一个账号。"))
+                    .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if showsHeader {
+                    // 统一折叠组件：说明从按钮下面长开并裁切。
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button { Disclosure.toggle($showWhy) } label: {
+                            HStack(spacing: 4) {
+                                Label(showWhy ? L("收起说明") : L("同步时会发生什么"), systemImage: "info.circle")
+                                DisclosureChevron(open: showWhy, size: 8)
+                            }
+                            .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        DisclosureReveal(open: showWhy) { why.padding(.top, 8) }
+                    }
+                } else {
+                    why
                 }
             }
         }
@@ -332,7 +339,7 @@ struct AccountsPageView: View {
         }
     }
 
-    /// 整行按钮：平时是淡色，有待补齐时变实心。
+    /// 整行按钮：选中没登录的账号时实心（这时你多半就是要换过去），其余淡色。
     private func syncButton(_ title: String, solid: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.system(size: Theme.fontSize(12.5), weight: .semibold))
@@ -352,5 +359,29 @@ struct AccountsPageView: View {
                 .background(Capsule().fill(solid ? Theme.accent : Theme.controlFill))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// 会话同步的状态胶囊：同步中 / 已完成 / 失败 / 不可用 / 待补齐 N / 两边一致。
+struct ClaudeSessionSyncChip: View {
+    @ObservedObject var sync: AccountSync
+
+    var body: some View { statusChip }
+
+    @ViewBuilder
+    private var statusChip: some View {
+        switch sync.phase {
+        case .running: AccountChip(text: L("同步中"), color: Theme.warnOrange)
+        case .done: AccountChip(text: L("已完成"), color: Theme.okGreen)
+        case .failed: AccountChip(text: L("失败"), color: Theme.warnOrange)
+        case .idle:
+            if !sync.scriptAvailable {
+                AccountChip(text: L("不可用"), color: Theme.warnOrange)
+            } else if let pending = sync.pending, pending > 0 {
+                AccountChip(text: L("待补齐 %@", "\(pending)"), color: Theme.warnOrange)
+            } else if sync.pending != nil {
+                AccountChip(text: L("两边一致"), color: Theme.okGreen)
+            }
+        }
     }
 }

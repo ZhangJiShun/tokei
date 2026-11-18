@@ -217,7 +217,10 @@ struct WrappedView: View {
     func achievementsSection(_ d: WrappedData) -> some View {
         let limit = 10
         let hasMore = d.achievements.count > limit
-        let shown = (achievementsExpanded || !hasMore) ? d.achievements : Array(d.achievements.prefix(limit))
+        let first = Array(d.achievements.prefix(limit))
+        let rest = Array(d.achievements.dropFirst(limit))
+        let seen = Self.seenSet()
+        let columns = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
                 Text(L("成就")).font(.system(size: Theme.fontSize(13), weight: .bold)).foregroundStyle(Theme.tPrimary)
@@ -229,13 +232,12 @@ struct WrappedView: View {
                 Spacer()
                 if hasMore {
                     Button {
-                        withAnimation(Motion.expand) { achievementsExpanded.toggle() }
+                        Disclosure.toggle($achievementsExpanded)
                     } label: {
                         HStack(spacing: 3) {
                             Text(achievementsExpanded ? L("收起") : L("展开全部"))
                                 .font(.system(size: Theme.fontSize(10), weight: .medium))
-                            Image(systemName: achievementsExpanded ? "chevron.up" : "chevron.down")
-                                .font(.system(size: Theme.fontSize(8), weight: .bold))
+                            DisclosureChevron(open: achievementsExpanded, size: 8, color: Theme.tTertiary)
                         }
                         .foregroundStyle(Theme.tTertiary)
                         .contentShape(Rectangle())
@@ -243,11 +245,22 @@ struct WrappedView: View {
                     .buttonStyle(.plain)
                 }
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)],
-                      spacing: 7) {
-                let seen = Self.seenSet()
-                ForEach(Array(shown.enumerated()), id: \.element.id) { i, a in
-                    BadgeView(a: a, isNew: !seen.contains(a.title), delay: Double(i) * 0.07)
+            // 前 10 个常驻，其余收在统一折叠组件里：从上面的成就下面长开并裁切。
+            VStack(alignment: .leading, spacing: 0) {
+                LazyVGrid(columns: columns, spacing: 7) {
+                    ForEach(Array(first.enumerated()), id: \.element.id) { i, a in
+                        BadgeView(a: a, isNew: !seen.contains(a.title), delay: Double(i) * 0.07)
+                    }
+                }
+                if hasMore {
+                    DisclosureReveal(open: achievementsExpanded) {
+                        LazyVGrid(columns: columns, spacing: 7) {
+                            ForEach(Array(rest.enumerated()), id: \.element.id) { i, a in
+                                BadgeView(a: a, isNew: !seen.contains(a.title), delay: Double(i) * 0.04)
+                            }
+                        }
+                        .padding(.top, 7)
+                    }
                 }
             }
         }

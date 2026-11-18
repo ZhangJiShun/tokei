@@ -60,7 +60,7 @@ class MotionTests(unittest.TestCase):
     def test_numbers_roll_and_rings_grow(self):
         for name, needles in {
             "QuotaDial.swift": ("numberTransition(", "animation(Motion.ring, value: tool)", "animatableData"),
-            "OverviewComponents.swift": ("numberTransition(total)", "Motion.expand", "matchedGeometryEffect(id: \"pill\"",
+            "OverviewComponents.swift": ("numberTransition(total)", "DisclosureReveal(open: open)", "matchedGeometryEffect(id: \"pill\"",
                                          "ForEach([tint]"),
             "Design.swift": ("Motion.spring", "matchedGeometryEffect(id: \"thumb\"", "Motion.ring"),
         }.items():
@@ -69,6 +69,27 @@ class MotionTests(unittest.TestCase):
                 self.assertIn(needle, text, f"{name} 缺 {needle}")
         # 数字变化走统一的修饰器：值（文字本身）变了才动画，后台刷新值没变就不动
         self.assertIn("contentTransition(.numericText())", read("Motion.swift"))
+
+    def test_every_disclosure_uses_the_one_component(self):
+        """折叠 / 展开只有一个组件（2026-11-18 效果图 v8「A 平滑」）：内容区高度从 0 长开并裁切，箭头只有右箭头转 90°。"""
+        motion, disclosure = read("Motion.swift"), read("Disclosure.swift")
+        self.assertIn("func disclose(opening: Bool)", motion)
+        self.assertIn("dampingFraction: 1", motion, "平滑弹簧：不回弹")
+        self.assertIn("opening ? 0.42 : 0.30", motion, "收起比展开快")
+        for needle in ("struct RevealLayout: Layout", "animatableData", ".clipped()", "allowsHitTesting(open)",
+                       "struct DisclosureChevron", "rotationEffect(.degrees(open ? 90 : 0))"):
+            self.assertIn(needle, disclosure)
+        users = {
+            "OverviewComponents.swift": 1, "PanelView.swift": 6, "DashboardView.swift": 3, "QuotaHistoryView.swift": 1,
+            "WrappedView.swift": 1, "AccountQuotaCards.swift": 2, "AccountSync.swift": 1,
+        }
+        for name, count in users.items():
+            self.assertGreaterEqual(read(name).count("DisclosureReveal("), count, f"{name} 的折叠没换成统一组件")
+        # 旧写法：箭头上下互换、右箭头换下箭头
+        import re
+        swap = re.compile(r'"chevron\.(down|up)"\s*:\s*"chevron\.(right|up|down)"')
+        for path in sorted(SRC.glob("*.swift")):
+            self.assertIsNone(swap.search(path.read_text()), f"{path.name} 还在用换图标的箭头，改用 DisclosureChevron")
 
     def test_first_load_shows_a_skeleton_not_a_spinner(self):
         for name in ("DashboardView.swift", "ProjectTrailView.swift", "QuotaHistoryView.swift"):

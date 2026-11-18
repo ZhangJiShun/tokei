@@ -291,9 +291,7 @@ struct ToolListSection: View {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 if index > 0 { Rectangle().fill(Theme.separator).frame(height: 0.5) }
                 ToolListRow(item: item, maxTokens: maxTokens, open: expanded.contains(item.id)) {
-                    withAnimation(Motion.expand) {
-                        if expanded.contains(item.id) { expanded.remove(item.id) } else { expanded.insert(item.id) }
-                    }
+                    Disclosure.toggle(item.id, in: $expanded)
                 }
             }
         }
@@ -347,10 +345,7 @@ private struct ToolListRow: View {
                                 .font(.system(size: Theme.fontSize(11)))
                                 .foregroundStyle(Theme.tSecondary)
                         }
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                            .foregroundStyle(Theme.tTertiary)
-                            .rotationEffect(.degrees(open ? 90 : 0))
+                        DisclosureChevron(open: open, size: 9)
                     }
                     if let tokens = item.tokens {
                         GeometryReader { geo in
@@ -372,7 +367,8 @@ private struct ToolListRow: View {
             .buttonStyle(.plain)
             .onHover { hover = $0 }
 
-            if open {
+            // 统一折叠组件：详情区高度从 0 长开并裁切，下面的工具行按同一条曲线让位。
+            DisclosureReveal(open: open) {
                 // 相机按钮在详情顶部右侧单占一条（22pt 高），不动行头。
                 item.detail
                     .environment(\.toolDetailEmbedded, true)
@@ -387,10 +383,8 @@ private struct ToolListRow: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 2)
                     .padding(.bottom, 12)
-                    .transition(.opacity)
             }
         }
-        .animation(Motion.expand, value: open)
     }
 }
 
