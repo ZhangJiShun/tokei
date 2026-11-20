@@ -307,6 +307,11 @@
 "本周期额度" = "Quota de la période";
 "本命模型" = "Modèle favori";
 "本地活动 · 授权后显示官方 Token、模型和成本" = "Activité locale · tokens, modèles et coûts officiels après autorisation";
+"本次官方用量明细可能不全" = "Les derniers détails d’utilisation peuvent être incomplets";
+"官方用量暂未更新 · 显示已保存的记录" = "Données officielles non actualisées · Affichage des données enregistrées";
+"额度已更新 · 该时段暂无官方用量记录" = "Quota actualisé · Aucune donnée d’utilisation officielle pour cette période";
+"额度已更新 · 该时段用量明细暂不可用" = "Quota actualisé · Détails d’utilisation temporairement indisponibles";
+"本地活动 · 该时段用量明细暂不可用" = "Activité locale · Détails d’utilisation temporairement indisponibles";
 "本地缓存" = "Cache local";
 "本地记录 · %@ 条消息 · %@ 次响应" = "Journal local · %@ messages · %@ réponses";
 "本地验证版" = "Version de développement local";
@@ -476,6 +481,8 @@
 "额度比例未知" = "Part de quota inconnue";
 "额度窗口" = "Fenêtre de quota";
 "额度轨迹" = "Historique des quotas";
+"Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。" = "Les tokens et coûts Antigravity proviennent des sessions de cet appareil ; le quota concerne tout le compte.";
+"Antigravity 额度来自本机定时快照；不同额度窗口分别记录，缺失或过期读数会跳过。历史从开始采集后逐步积累。" = "Le quota Antigravity est relevé sur cet appareil. Chaque fenêtre est enregistrée séparément ; les relevés absents ou périmés sont ignorés. L’historique se constitue au fil des relevés.";
 "默认只读 ~/.grok 本地日志，不访问网络" = "Par défaut, lit uniquement les journaux locaux ~/.grok, aucun accès réseau";
 "鼠标移开后自动收起" = "Replier quand la souris quitte";
 "（当前范围无可复制的用量）" = "(Aucune consommation partageable dans cette plage)";

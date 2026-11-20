@@ -1183,7 +1183,7 @@ struct PanelView: View {
                         let hit = denom > 0 ? Double(m.cached) / Double(denom) * 100 : 0
                         return ModelRow(name: m.name, pin: m.pin, pout: m.pout, pcr: m.pcr ?? 0,
                                         cost: m.cost, total: total, hit: hit,
-                                        tokIn: m.in, tokOut: m.out, tokCR: m.cached, tokCW: m.thoughts,
+                                        tokIn: m.in, tokOut: m.out, tokCR: m.cached, tokReason: m.thoughts,
                                         perf: r.perf?.model(named: m.name))
                     }
                     modelDisclosure(geminiRows, open: $geminiModelsOpen, tint: Theme.gemini,
@@ -1515,6 +1515,8 @@ struct PanelView: View {
     ) -> some View {
         let hasActivity = r.sessions > 0 || r.calls > 0 || r.turns > 0
         let hasUsage = usage.totalTokens > 0 || usage.requests > 0
+        let usageStatus = stat.quota.usage_fetch?.status
+        let quotaUpdated = stat.quota.available && !stat.quota.stale && stat.quota.source == "grok-bot-api"
         VStack(alignment: .leading, spacing: 11) {
             cardHead("Grok Bot", tint: Theme.grokBot,
                      sessions: r.sessions > 0 ? r.sessions : usage.sessions,
@@ -1532,6 +1534,15 @@ struct PanelView: View {
                     tint: Theme.grokBot,
                     periodLabel: displayedRange.label
                 )
+                if usageStatus == "unavailable" {
+                    Text(L("官方用量暂未更新 · 显示已保存的记录"))
+                        .font(.system(size: Theme.fontSize(8.5)))
+                        .foregroundStyle(Theme.tTertiary)
+                } else if !stat.quota.stale && usageStatus == "partial" {
+                    Text(L("本次官方用量明细可能不全"))
+                        .font(.system(size: Theme.fontSize(8.5)))
+                        .foregroundStyle(Theme.tTertiary)
+                }
                 if hasActivity {
                     Text(L("本地记录 · %@ 条消息 · %@ 次响应", r.turns, r.calls))
                         .font(.system(size: Theme.fontSize(8.5)))
@@ -1561,11 +1572,13 @@ struct PanelView: View {
                     }
                     return items
                 }(), tint: Theme.grokBot)
-                Text(L("本地活动 · 授权后显示官方 Token、模型和成本"))
-                    .font(.system(size: Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
             } else if !stat.quota.available {
                 emptyHint
+            }
+            if !hasUsage && (hasActivity || quotaUpdated) {
+                Text(grokBotActivityCaption(stat.quota))
+                    .font(.system(size: Theme.fontSize(8.5)))
+                    .foregroundStyle(Theme.tTertiary)
             }
             if stat.quota.available {
                 if hasActivity || hasUsage { thinDivider }
@@ -1578,6 +1591,18 @@ struct PanelView: View {
                     .foregroundStyle(Theme.tTertiary)
             }
         }
+    }
+
+    private func grokBotActivityCaption(_ quota: ProviderQuotaStat) -> String {
+        if !quota.available && !grokBotQuotaEnabled {
+            return L("本地活动 · 授权后显示官方 Token、模型和成本")
+        }
+        if quota.available && !quota.stale && quota.source == "grok-bot-api" {
+            return quota.usage_fetch?.status == "complete"
+                ? L("额度已更新 · 该时段暂无官方用量记录")
+                : L("额度已更新 · 该时段用量明细暂不可用")
+        }
+        return L("本地活动 · 该时段用量明细暂不可用")
     }
 
     // MARK: - Grok 卡片
@@ -2477,6 +2502,7 @@ struct PanelView: View {
         var tokOut: Int = 0
         var tokCR: Int = 0
         var tokCW: Int = 0
+        var tokReason: Int = 0
         var perf: PerfModelStat? = nil
         var webSearches: Int = 0
         var webFetches: Int = 0
@@ -2722,6 +2748,7 @@ struct PanelView: View {
                         .buttonStyle(.plain)
                         DisclosureReveal(open: isExpanded) {
                             modelDetailRow(tokIn: m.tokIn, tokOut: m.tokOut, tokCR: m.tokCR, tokCW: m.tokCW,
+                                           tokReason: m.tokReason,
                                            pin: m.pin, pout: m.pout, pcr: m.pcr, hit: m.hit, tint: tint,
                                            perf: m.perf)
                         }

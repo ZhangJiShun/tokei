@@ -17,6 +17,12 @@ final class AppDelegate {
     static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
 }
 
+enum DataLoader {
+    static func runScriptRaw(args: [String], timeout: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
+        fatalError("Menu bar model checks must never invoke the collector")
+    }
+}
+
 @main
 struct MenuBarQuotaSourceCheck {
     static func main() throws {

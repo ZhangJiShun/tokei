@@ -21,6 +21,8 @@ struct QuotaHistoryPoint: Codable, Equatable, Identifiable {
     var grokRemaining: Double?
     /// 上面三个 Claude 额度是哪个账号（组织 ID）的读数；桌面版只登录了一个账号、或旧版落盘的点位没有。
     var claudeOrg: String?
+    /// Provider window IDs stay stable across display-language changes.
+    var antigravityRemaining: [String: Double]?
 
     var id: Int { timestamp }
 }
@@ -34,6 +36,7 @@ struct QuotaCapture {
     var claudeOrg: String?
     var claudeModelTotals: [String: Int]
     var codexModelTotals: [String: Int]
+    var antigravityRemaining: [String: Double]
 
     init(
         claudeFiveHourRemaining: Double? = nil,
@@ -43,7 +46,8 @@ struct QuotaCapture {
         grokRemaining: Double? = nil,
         claudeOrg: String? = nil,
         claudeModelTotals: [String: Int] = [:],
-        codexModelTotals: [String: Int] = [:]
+        codexModelTotals: [String: Int] = [:],
+        antigravityRemaining: [String: Double] = [:]
     ) {
         self.claudeFiveHourRemaining = claudeFiveHourRemaining
         self.claudeWeekRemaining = claudeWeekRemaining
@@ -53,6 +57,7 @@ struct QuotaCapture {
         self.claudeOrg = claudeOrg
         self.claudeModelTotals = claudeModelTotals
         self.codexModelTotals = codexModelTotals
+        self.antigravityRemaining = antigravityRemaining
     }
 }
 
@@ -296,7 +301,8 @@ final class QuotaHistoryStore: ObservableObject {
             claudeActivity: claudeActivity,
             codexActivity: codexActivity,
             grokRemaining: normalized(capture.grokRemaining),
-            claudeOrg: capture.claudeOrg
+            claudeOrg: capture.claudeOrg,
+            antigravityRemaining: normalizedWindows(capture.antigravityRemaining)
         )
 
         let hasUsefulData = incoming.claudeFiveHourRemaining != nil ||
@@ -304,6 +310,7 @@ final class QuotaHistoryStore: ObservableObject {
             incoming.claudeFableWeekRemaining != nil ||
             incoming.codexWeekRemaining != nil ||
             incoming.grokRemaining != nil ||
+            incoming.antigravityRemaining != nil ||
             !incoming.claudeActivity.isEmpty ||
             !incoming.codexActivity.isEmpty
 
@@ -358,6 +365,11 @@ final class QuotaHistoryStore: ObservableObject {
     private func normalized(_ value: Double?) -> Double? {
         guard let value, value.isFinite else { return nil }
         return min(100, max(0, value))
+    }
+
+    private func normalizedWindows(_ windows: [String: Double]) -> [String: Double]? {
+        let valid = windows.filter { !$0.key.isEmpty && $0.value.isFinite && (0...100).contains($0.value) }
+        return valid.isEmpty ? nil : valid
     }
 
     private func activity(
@@ -424,6 +436,10 @@ final class QuotaHistoryStore: ObservableObject {
         merged.grokRemaining =
             incoming.grokRemaining ?? existing.grokRemaining
         merged.claudeOrg = incoming.claudeOrg ?? existing.claudeOrg
+        if let windows = incoming.antigravityRemaining {
+            merged.antigravityRemaining = (existing.antigravityRemaining ?? [:])
+                .merging(windows) { _, latest in latest }
+        }
         merged.claudeActivity = mergeActivity(existing.claudeActivity, incoming.claudeActivity)
         merged.codexActivity = mergeActivity(existing.codexActivity, incoming.codexActivity)
         return merged

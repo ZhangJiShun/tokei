@@ -7,6 +7,7 @@ private extension QuotaHistoryTool {
         case .claude: return Theme.claude
         case .codex: return Theme.codex
         case .grok: return Theme.grok
+        case .antigravity: return Theme.gemini
         }
     }
 }
@@ -68,14 +69,16 @@ struct QuotaHistoryView: View {
     /// 轨迹选中的 Claude 账号（组织 ID）；nil = 当前登录的那个。只在多账号时有意义。
     @State private var account: String?
     @State private var span: QuotaHistorySpan = .day
+    @State private var antigravityWindow: AntigravityHistoryWindow = .geminiWeek
     @State private var cycleTool: String?
+    @State private var antigravityCycleWindow: AntigravityHistoryWindow = .geminiWeek
     @State private var expandedCycleHistory: Set<String> = []
 
     /// 有周期数据的工具,固定顺序 —— 免得刷新一次卡片就换个位置。
     private var cycleTools: [String] {
         let present = Set((detail.payload?.cycles ?? []).map(cycleKey))
         var keys: [String] = []
-        for id in ActivityTool.cycleTools.map(\.id) {
+        for id in ["antigravity"] + ActivityTool.cycleTools.map(\.id) {
             if id == "claude" {
                 // 多账号：每个账号一个键（claude#1、claude#2…），按编号排。
                 // 当前登录的账号排最前，其余按编号。
@@ -114,13 +117,38 @@ struct QuotaHistoryView: View {
     }
 
     private func currentCycle(_ tool: String) -> QuotaCycle? {
-        (detail.payload?.cycles ?? []).first { cycleKey($0) == tool && $0.current }
+        (detail.payload?.cycles ?? []).first {
+            cycleKey($0) == tool && $0.current &&
+                (tool != "antigravity" || $0.window_id == selectedAntigravityCycleWindow.rawValue)
+        }
     }
 
     private func completedCycles(_ tool: String) -> [QuotaCycle] {
         (detail.payload?.cycles ?? [])
-            .filter { cycleKey($0) == tool && !$0.current }
+            .filter { cycleKey($0) == tool && !$0.current &&
+                (tool != "antigravity" || $0.window_id == selectedAntigravityCycleWindow.rawValue) }
             .sorted { $0.start > $1.start }
+    }
+
+    private var antigravityCycleWindows: [AntigravityHistoryWindow] {
+        let present = Set((detail.payload?.cycles ?? []).filter { $0.tool == "antigravity" }.compactMap(\.window_id))
+        return AntigravityHistoryWindow.allCases.filter { present.contains($0.rawValue) }
+    }
+
+    private var selectedAntigravityCycleWindow: AntigravityHistoryWindow {
+        antigravityCycleWindows.contains(antigravityCycleWindow)
+            ? antigravityCycleWindow : antigravityCycleWindows.first ?? .geminiWeek
+    }
+
+    private var antigravityCyclePicker: some View {
+        Picker("Antigravity", selection: Binding(
+            get: { selectedAntigravityCycleWindow }, set: { antigravityCycleWindow = $0 }
+        )) {
+            ForEach(antigravityCycleWindows) { window in Text(L(window.title)).tag(window) }
+        }
+        .pickerStyle(.menu)
+        .controlSize(.small)
+        .fixedSize()
     }
 
     var body: some View {
@@ -142,6 +170,16 @@ struct QuotaHistoryView: View {
         let frame = makeFrame()
         Card(tint: tool.tint) {
             VStack(alignment: .leading, spacing: 12) {
+                if tool == .antigravity {
+                    Picker("Antigravity", selection: $antigravityWindow) {
+                        ForEach(AntigravityHistoryWindow.allCases) { window in
+                            Text(L(window.title)).tag(window)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
                 summary(frame.projection)
                 if let recovery = frame.latestRecovery {
                     recoveryNotice(recovery, start: frame.start)
@@ -155,7 +193,7 @@ struct QuotaHistoryView: View {
         }
         dailyConsumptionSection(frame.daily)
         changesSection(frame.projection)
-        activitySection(frame.projection)
+        if tool != .antigravity { activitySection(frame.projection) }
     }
 
     private func recoveryNotice(_ event: QuotaChangeEvent, start: Date) -> some View {
@@ -187,7 +225,8 @@ struct QuotaHistoryView: View {
     @ViewBuilder
     private func dailyConsumptionSection(_ daily: [QuotaDailyConsumption]) -> some View {
         let names = tool.windowNames
-        let window = tool == .claude && names.count > 1 ? names[1] : (names.first ?? "")
+        let window = tool == .antigravity ? antigravityWindow.title
+            : (tool == .claude && names.count > 1 ? names[1] : (names.first ?? ""))
         let rows = Array(daily.filter { $0.window == window }.prefix(7))
         if !rows.isEmpty {
             let largest = max(rows.map(\.consumed).max() ?? 0, 0.1)
@@ -235,6 +274,8 @@ struct QuotaHistoryView: View {
     private var footnote: some View {
         Text(span.showsDailyTokens
              ? L("长跨度画的是每日真实 token 消耗，已合并所有设备的账本（CLI 清理旧日志也不缩水）；额度百分比快照只保留 7 天，画不了这么长。")
+             : tool == .antigravity
+             ? L("Antigravity 额度来自本机定时快照；不同额度窗口分别记录，缺失或过期读数会跳过。历史从开始采集后逐步积累。")
              : L("额度曲线来自本机定时快照；每日用量是当天剩余额度下降之和，回升不抵扣，当天有一头没采到的标「约」；模型标记来自同一分钟内本地会话 token 增量，仅表示相关活动，不等同于官方逐模型扣费归因。")
                 + (effectiveAccount != nil ? " " + L("多账号时每个账号只有它登录期间的采样，没登录的时段曲线保持最后一次读数。") : ""))
             .font(.system(size: Theme.fontSize(9.5)))
@@ -299,7 +340,7 @@ struct QuotaHistoryView: View {
 
     private var cycleSubtitle: String {
         var text = L("从上次额度重置算到下次重置")
-        if let devices = detail.payload?.devices, devices.count > 1 {
+        if let devices = detail.payload?.devices, devices.count > 1, cycleTool != "antigravity" {
             text += L(" · %@ 台设备已合并", devices.count)
         }
         // 首屏是上次落盘的缓存,刷新完会自己变,标出来免得误当成实时值。
@@ -316,6 +357,7 @@ struct QuotaHistoryView: View {
         if let cycle = currentCycle(tool) {
             Card(tint: cycleTint(tool)) {
                 VStack(alignment: .leading, spacing: 12) {
+                    if tool == "antigravity" { antigravityCyclePicker }
                     cycleCard(cycle)
                     if !past.isEmpty {
                         Divider()
@@ -326,7 +368,10 @@ struct QuotaHistoryView: View {
             }
         } else if !past.isEmpty {
             Card(tint: cycleTint(tool)) {
-                completedCyclesSection(tool, past, compactTitle: false)
+                VStack(alignment: .leading, spacing: 12) {
+                    if tool == "antigravity" { antigravityCyclePicker }
+                    completedCyclesSection(tool, past, compactTitle: false)
+                }
             }
         }
     }
@@ -354,7 +399,9 @@ struct QuotaHistoryView: View {
     private func cycleCard(_ cycle: QuotaCycle) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 8) {
-                let title = cycle.isMonthly ? L("%@ 月额度", cycleName(cycle.tool))
+                let title = cycle.tool == "antigravity"
+                    ? "Antigravity · \(L10n.data(cycle.window_title ?? ""))"
+                    : cycle.isMonthly ? L("%@ 月额度", cycleName(cycle.tool))
                     : L("%@ 周额度", cycleName(cycle.tool))
                 Text(title)
                     .font(.system(size: Theme.fontSize(12), weight: .semibold))
@@ -452,6 +499,11 @@ struct QuotaHistoryView: View {
                     .foregroundStyle(Theme.tTertiary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+            }
+            if cycle.usage_scope == "local" {
+                Text(L("Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。"))
+                    .font(.system(size: Theme.fontSize(9)))
+                    .foregroundStyle(Theme.tTertiary)
             }
         }
     }
@@ -593,11 +645,13 @@ struct QuotaHistoryView: View {
 
     private func cycleName(_ tool: String) -> String {
         let id = baseTool(tool)
+        if id == "antigravity" { return "Antigravity" }
         return ActivityTool(rawValue: id)?.displayName ?? id
     }
 
     private func cycleTint(_ tool: String) -> Color {
-        ActivityTool(rawValue: baseTool(tool))?.panelTint ?? Theme.codex
+        if baseTool(tool) == "antigravity" { return Theme.gemini }
+        return ActivityTool(rawValue: baseTool(tool))?.panelTint ?? Theme.codex
     }
 
     private func cyclePlaceholder(_ text: String) -> some View {
@@ -719,7 +773,8 @@ struct QuotaHistoryView: View {
                     })
             }
             ChoiceSegmented(
-                options: QuotaHistorySpan.allCases.map { (id: $0, label: $0.label) },
+                options: QuotaHistorySpan.allCases.filter { tool != .antigravity || !$0.showsDailyTokens }
+                    .map { (id: $0, label: $0.label) },
                 selection: $span)
         }
     }
@@ -927,10 +982,13 @@ struct QuotaHistoryView: View {
             start: start,
             projection: QuotaHistoryProjection(
                 points: scoped(history.points(since: start)),
-                tool: tool
+                tool: tool,
+                selectedWindow: tool == .antigravity ? antigravityWindow.title : nil
             ),
             // 账号视图里没登录的空档是常态，不算「说不清归属」，别每天都标「约」。
-            latestRecovery: QuotaHistoryProjection.latestRecovery(from: scoped(history.points), tool: tool),
+            latestRecovery: QuotaHistoryProjection.latestRecovery(
+                from: scoped(history.points), tool: tool,
+                selectedWindow: tool == .antigravity ? antigravityWindow.title : nil),
             daily: QuotaHistoryProjection.dailyConsumption(
                 from: scoped(history.points), tool: tool,
                 edgeTolerance: effectiveAccount == nil ? 2 * 3600 : 400 * 86400)
@@ -958,6 +1016,8 @@ struct QuotaHistoryView: View {
             return Theme.codex
         case (.grok, "额度"): // l10n-ignore
             return Theme.grok
+        case (.antigravity, "Claude/GPT 周"): // l10n-ignore
+            return Theme.claude
         default:
             return tool.tint
         }

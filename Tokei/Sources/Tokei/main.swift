@@ -323,7 +323,10 @@ final class Store: ObservableObject {
                 ? nil : usage.grok.pct.map { 100 - $0 },
             claudeOrg: Self.liveClaudeOrg(usage, source: claudeQuotaSource),
             claudeModelTotals: claudeModels,
-            codexModelTotals: codexModels
+            codexModelTotals: codexModels,
+            antigravityRemaining: usage.antigravity.remainingByWindow().filter {
+                $0.key.hasPrefix("antigravity-") && $0.key.hasSuffix("-weekly")
+            }
         ))
     }
 
