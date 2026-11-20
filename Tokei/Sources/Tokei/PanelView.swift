@@ -3768,9 +3768,6 @@ struct PanelView: View {
             settingsControlRow(L("退出 Tokei")) {
                 settingsActionButton(icon: "power", title: L("退出")) { NSApp.terminate(nil) }
             }
-            Text(L("菜单栏图标右键也能退出"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
         }
         .onChange(of: activityStatisticsEnabled) { _ in
             ActivityReporter.shared.preferencesChanged()
