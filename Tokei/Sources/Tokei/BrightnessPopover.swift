@@ -101,47 +101,52 @@ struct QuickPopover: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(L("快捷"))
                     .font(.system(size: Theme.fontSize(12.5), weight: .bold))
                     .foregroundStyle(Theme.tPrimary)
-                // 没接外接显示器（或它不支持 DDC）时亮度、换主屏不出现；标题旁写一句，免得像是功能丢了。
-                if brightnessEnabled && !showBrightness {
-                    Text(L("没检测到可调亮度的外接显示器"))
-                        .font(.system(size: Theme.fontSize(9)))
+                Spacer(minLength: 0)
+                // 2026-11-18 效果图 E：4 个动作收成标题行右侧的小圆钮，底部不再占一整行。
+                HStack(spacing: 4) {
+                    if mainDisplay.available && mainDisplay.items.count == 2 {
+                        QuickTile(icon: "rectangle.2.swap", title: L("换主显示器"), on: false) { mainDisplay.swap() }
+                    }
+                    QuickTile(icon: "keyboard", title: L("清洁键盘"), on: false) {
+                        close(); store.keyboardLock.lock()
+                    }
+                    QuickTile(icon: "display", title: L("擦屏幕"), on: false) {
+                        close(); store.wipeScreen.start()
+                    }
+                    QuickTile(icon: "cup.and.saucer", title: L("防休眠"), on: keepAwake.active) {
+                        if keepAwake.active { keepAwake.stop() }
+                        else { keepAwake.start(minutes: awakeMinutes == 0 ? nil : awakeMinutes) }
+                    }
+                }
+            }
+            .padding(.leading, 4)
+            .padding(.top, 0)
+            // 没接外接显示器（或它不支持 DDC）时亮度、换主屏不出现：给一条带图标的浅色提示条，免得像是功能丢了。
+            if brightnessEnabled && !showBrightness {
+                HStack(spacing: 7) {
+                    Image(systemName: "display.trianglebadge.exclamationmark")
+                        .font(.system(size: Theme.fontSize(12), weight: .regular))
                         .foregroundStyle(Theme.tTertiary)
+                        .frame(width: 20)
+                    Text(L("没检测到可调亮度的外接显示器"))
+                        .font(.system(size: Theme.fontSize(10), weight: .medium))
+                        .foregroundStyle(Theme.tSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .padding(.horizontal, 9)
+                .frame(height: 32)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color(light: Color.black.opacity(0.045), dark: Color.white.opacity(0.07))))
             }
-            .padding(.horizontal, 4)
-            .padding(.top, 2)
             if showBrightness {
                 BrightnessPopover(model: model, open: open)
             }
-            HStack(spacing: 5) {
-                if mainDisplay.available && mainDisplay.items.count == 2 {
-                    QuickTile(icon: "rectangle.2.swap", title: L("换主显示器"), on: false) { mainDisplay.swap() }
-                }
-                QuickTile(icon: "keyboard", title: L("清洁键盘"), on: false) {
-                    close(); store.keyboardLock.lock()
-                }
-                QuickTile(icon: "display", title: L("擦屏幕"), on: false) {
-                    close(); store.wipeScreen.start()
-                }
-                QuickTile(icon: "cup.and.saucer", title: L("防休眠"), on: keepAwake.active) {
-                    if keepAwake.active { keepAwake.stop() }
-                    else { keepAwake.start(minutes: awakeMinutes == 0 ? nil : awakeMinutes) }
-                }
-            }
-            .padding(.top, 2)
-            Text(L("解锁方式、时长等设置在「工具」页"))
-                .font(.system(size: Theme.fontSize(9)))
-                .foregroundStyle(Theme.tTertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 1)
         }
         .padding(8)
         .frame(width: Self.width)
@@ -151,7 +156,7 @@ struct QuickPopover: View {
     }
 }
 
-/// 弹层里的小按钮：等宽等高，图标放在固定大小的框里，文字同一基线；开着的（防休眠）整格变绿。
+/// 标题行里的小圆钮：只放图标、平时无底，名称靠悬停提示；开着的（防休眠）整钮变绿。
 private struct QuickTile: View {
     var icon: String
     var title: String
@@ -160,34 +165,22 @@ private struct QuickTile: View {
     @State private var hover = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         let green = Color(red: 0.2, green: 0.78, blue: 0.35)
         Button(action: action) {
-            VStack(spacing: 3) {
-                // 固定大小的图标盒子：不同比例的符号居中、共用一条垂直中线。
-                Image(systemName: icon)
-                    .font(.system(size: Theme.fontSize(13), weight: .regular))
-                    .foregroundStyle(on ? green : Theme.tPrimary)
-                    .frame(width: 22, height: 18)
-                Text(title)
-                    .font(.system(size: Theme.fontSize(9), weight: .medium))
-                    .foregroundStyle(on ? green : Theme.tSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .frame(maxWidth: .infinity)
-            }
-            .padding(.horizontal, 2)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .background(shape.fill(on ? green.opacity(0.18)
-                                      : Color(light: Color.white.opacity(hover ? 0.78 : 0.62),
-                                              dark: Color.white.opacity(hover ? 0.14 : 0.08))))
-            .overlay(shape.strokeBorder(on ? green.opacity(0.45)
-                                           : Color(light: Color.black.opacity(0.06), dark: Color.white.opacity(0.10)),
-                                        lineWidth: 0.5))
-            .contentShape(Rectangle())
+            Image(systemName: icon)
+                .font(.system(size: Theme.fontSize(11.5), weight: .regular))
+                .foregroundStyle(on ? green : Theme.tPrimary)
+                .frame(width: 26, height: 26)
+                // 平时不画底：只有悬停时浮出一层淡底，防休眠开着时变绿底。
+                .background(Circle().fill(on ? green.opacity(0.18)
+                                             : Color(light: Color.black.opacity(hover ? 0.07 : 0),
+                                                     dark: Color.white.opacity(hover ? 0.14 : 0))))
+                .overlay(Circle().strokeBorder(on ? green.opacity(0.45) : Color.clear, lineWidth: 0.5))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
         .onHover { hover = $0 }
     }
 }
