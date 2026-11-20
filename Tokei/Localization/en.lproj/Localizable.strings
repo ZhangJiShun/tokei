@@ -956,7 +956,6 @@
 "皮肤背景里的云、光斑、水纹会慢慢动" = "Clouds, light spots and ripples in the skin background drift slowly";
 "固定面板（标题栏图钉）时不收起" = "Not collapsed while the panel is pinned (pin in the title bar)";
 "%@ 个工具：显示开关、额度授权、账号、联网查询" = "%@ tools: visibility, quota authorisation, accounts, online lookups";
-"按类别分好；每个设置项的开关和效果都和以前一样" = "Grouped by topic; every setting works exactly as before";
 "授权和密钥在下面的「额度查询与授权」" = "Authorisations and keys are under “Quota lookups & authorization” below";
 "统计" = "Stats";
 "用量" = "Usage";

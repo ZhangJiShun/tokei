@@ -5851,11 +5851,6 @@ extension PanelView {
     var settingsDirectory: some View {
         VStack(alignment: .leading, spacing: 12) {
             settingsHeader.staggerIn(0)
-            Text(L("按类别分好；每个设置项的开关和效果都和以前一样"))
-                .font(.system(size: Theme.fontSize(10)))
-                .foregroundStyle(Theme.tTertiary)
-                .padding(.horizontal, 4)
-                .staggerIn(0)
             VStack(spacing: 0) {
                 ForEach(SettingsPage.allCases) { page in
                     SettingsDirectoryRow(
