@@ -868,32 +868,72 @@ final class DataLoader {
                                 elapsed: Date().timeIntervalSince(started), timedOut: false)
         }
 
-        var timedOut = false
+        // 超时处理分三层，任何一层都保证这条队列（collectorQueueLock）最终会放开：
+        // 1. 到点先 SIGTERM，让采集器有机会收尾；
+        // 2. 2 秒后还活着就 SIGKILL；
+        // 3. SIGKILL 之后读管道最多再等 5 秒：采集器的子进程（ps、lsof 等）可能继承了管道、让读一直不返回，
+        //    这时放弃读取直接返回超时，后面的刷新不会被永久卡住。
+        let timedOut = CollectorTimeoutFlag()
         let killer = DispatchWorkItem {
-            if proc.isRunning {
-                timedOut = true
-                proc.terminate()
+            guard proc.isRunning else { return }
+            timedOut.set()
+            proc.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
             }
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
 
-        // stderr 在另一条线程上同时读：先读完 stdout 再读 stderr 的话，采集器往 stderr
+        // stdout、stderr 各在一条线程上读：先读完 stdout 再读 stderr 的话，采集器往 stderr
         // 写满管道缓冲（约 64KB）就会卡住，双方互等到超时。
-        var errData = Data()
-        let errDone = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            errDone.signal()
+        let output = CollectorPipeOutput()
+        let readsDone = DispatchGroup()
+        for (pipe, isStdout) in [(outPipe, true), (errPipe, false)] {
+            readsDone.enter()
+            DispatchQueue.global(qos: .utility).async {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                output.store(data, stdout: isStdout)
+                readsDone.leave()
+            }
         }
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        errDone.wait()
+        if readsDone.wait(timeout: .now() + timeout + 7) == .timedOut {
+            killer.cancel()
+            if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
+            let (outData, errData) = output.snapshot()
+            return ScriptResult(stdout: String(data: outData, encoding: .utf8) ?? "",
+                                stderr: (String(data: errData, encoding: .utf8) ?? "")
+                                    + "\nCollector pipes did not close after timeout; gave up waiting.",
+                                exitCode: -1,
+                                elapsed: Date().timeIntervalSince(started),
+                                timedOut: true)
+        }
         proc.waitUntilExit()
         killer.cancel()
+        let (outData, errData) = output.snapshot()
 
         return ScriptResult(stdout: String(data: outData, encoding: .utf8) ?? "",
                             stderr: String(data: errData, encoding: .utf8) ?? "",
                             exitCode: proc.terminationStatus,
                             elapsed: Date().timeIntervalSince(started),
-                            timedOut: timedOut)
+                            timedOut: timedOut.value)
     }
+}
+
+/// 采集器超时标记：超时线程写、调用线程读，加锁避免数据竞争。
+private final class CollectorTimeoutFlag {
+    private let lock = NSLock()
+    private var fired = false
+    func set() { lock.lock(); fired = true; lock.unlock() }
+    var value: Bool { lock.lock(); defer { lock.unlock() }; return fired }
+}
+
+/// 两条读管道线程的结果；放弃等待时也能安全拿到已读到的部分。
+private final class CollectorPipeOutput {
+    private let lock = NSLock()
+    private var out = Data()
+    private var err = Data()
+    func store(_ data: Data, stdout: Bool) {
+        lock.lock(); if stdout { out = data } else { err = data }; lock.unlock()
+    }
+    func snapshot() -> (Data, Data) { lock.lock(); defer { lock.unlock() }; return (out, err) }
 }

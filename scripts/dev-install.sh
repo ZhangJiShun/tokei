@@ -10,6 +10,7 @@
 # 环境变量（都有默认值，一般不用设）:
 #   TOKEI_INSTALL_DIR       装到哪里，默认 /Applications
 #   TOKEI_BACKUP_DIR        旧版本备份目录，默认 ~/.tokei-dev-backups
+#   TOKEI_BACKUP_KEEP       备份目录里最多留几个旧版本，默认 10；多出来的（最旧的）移到废纸篓，不直接删除
 #   TOKEI_DEV_BUILD_DIR     构建目录，默认 ~/Library/Caches/tokei-dev-build（保留编译缓存，不碰仓库里的 Tokei.app）
 #   TOKEI_ARCHS             默认 arm64（只编 Apple 芯片，快一倍；要通用二进制设成 "arm64 x86_64"）
 #   TOKEI_CODESIGN_IDENTITY 签名证书名；不设时自动找名为「Tokei Local Dev」的本地证书，找不到就 ad-hoc
@@ -18,6 +19,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 INSTALL_DIR="${TOKEI_INSTALL_DIR:-/Applications}"
 BACKUP_DIR="${TOKEI_BACKUP_DIR:-$HOME/.tokei-dev-backups}"
+BACKUP_KEEP="${TOKEI_BACKUP_KEEP:-10}"
 BUILD_DIR="${TOKEI_DEV_BUILD_DIR:-$HOME/Library/Caches/tokei-dev-build}"
 IDENTITY_NAME="Tokei Local Dev"
 INSTALLED="$INSTALL_DIR/Tokei.app"
@@ -28,7 +30,7 @@ for arg in "$@"; do
     case "$arg" in
         --no-launch) LAUNCH=0 ;;
         --rollback) ROLLBACK=1 ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "未知参数: $arg（--help 看用法）" >&2; exit 1 ;;
     esac
 done
@@ -52,6 +54,25 @@ quit_installed() {
 
 version_of() { /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist" 2>/dev/null || echo "unknown"; }
 
+# 备份目录只留最近 BACKUP_KEEP 个（按修改时间，和 --rollback 选「最近一个」的口径一致），
+# 更旧的移到废纸篓：每次安装都备份一份，不清理的话会无限增长（曾攒到 150 多个、2.6G）。
+prune_backups() {
+    case "$BACKUP_KEEP" in ''|*[!0-9]*) echo "TOKEI_BACKUP_KEEP 必须是非负整数" >&2; return 0 ;; esac
+    [ -d "$BACKUP_DIR" ] || return 0
+    local trash="$HOME/.Trash" moved=0 old
+    mkdir -p "$trash"
+    while IFS= read -r old; do
+        [ -n "$old" ] || continue
+        local name dest
+        name="$(basename "$old")"
+        dest="$trash/$name"
+        [ -e "$dest" ] && dest="$trash/${name%.app}-$$-$moved.app"
+        mv "$old" "$dest"
+        moved=$((moved + 1))
+    done < <(ls -1dt "$BACKUP_DIR"/Tokei-*.app 2>/dev/null | tail -n +$((BACKUP_KEEP + 1)))
+    [ "$moved" -eq 0 ] || echo "==> 备份目录只留最近 $BACKUP_KEEP 个，$moved 个更旧的已移到废纸篓"
+}
+
 launch_app() {
     if [ "$LAUNCH" -eq 1 ]; then
         echo "==> 打开 Tokei"
@@ -70,6 +91,7 @@ if [ "$ROLLBACK" -eq 1 ]; then
     fi
     mv "$latest" "$INSTALLED"
     echo "==> 已回退到 $(version_of "$INSTALLED")（来自 $latest）"
+    prune_backups
     launch_app
     exit 0
 fi
@@ -100,13 +122,14 @@ NEW_APP="$BUILD_DIR/Tokei/Tokei.app"
 [ -d "$NEW_APP" ] || { echo "没有生成 $NEW_APP，打包失败" >&2; exit 1; }
 codesign --verify --deep --strict "$NEW_APP"
 
-# ---------- 安装（旧版本先备份，不删除） ----------
+# ---------- 安装（旧版本先备份；备份超过 BACKUP_KEEP 个时最旧的移到废纸篓） ----------
 quit_installed
 if [ -d "$INSTALLED" ]; then
     mkdir -p "$BACKUP_DIR"
     backup="$BACKUP_DIR/Tokei-$(version_of "$INSTALLED")-$(date +%Y%m%d-%H%M%S).app"
     mv "$INSTALLED" "$backup"
     echo "==> 旧版本已备份到 $backup"
+    prune_backups
 fi
 mkdir -p "$INSTALL_DIR"
 ditto "$NEW_APP" "$INSTALLED"

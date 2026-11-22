@@ -7,21 +7,37 @@ import IOKit
 // 所以 macOS 大版本升级后有失效的可能：失效时读不到亮度，标题栏的太阳按钮就不出现，Tokei 其他功能不受影响。
 // 不联网、不读用户数据；只在面板打开、插拔显示器时探测一次，拖动时才写。
 
-@_silgen_name("IOAVServiceCreateWithService")
-private func IOAVServiceCreateWithService(_ allocator: CFAllocator?, _ service: io_service_t) -> Unmanaged<CFTypeRef>?
-@_silgen_name("IOAVServiceWriteI2C")
-private func IOAVServiceWriteI2C(_ service: CFTypeRef, _ chip: UInt32, _ offset: UInt32,
-                                 _ buffer: UnsafeMutableRawPointer, _ size: UInt32) -> IOReturn
-@_silgen_name("IOAVServiceReadI2C")
-private func IOAVServiceReadI2C(_ service: CFTypeRef, _ chip: UInt32, _ offset: UInt32,
-                                _ buffer: UnsafeMutableRawPointer, _ size: UInt32) -> IOReturn
+// 这三个函数在运行时用 dlsym 去 IOKit 里找，不在编译期直接链接：
+// 系统哪天删了它们，`@_silgen_name` 直接链接会让整个 App 启动时就因找不到符号而退出；
+// 运行时找不到只会让 `AVServiceAPI.shared` 为 nil，亮度按钮不出现，其余功能照常。
+private struct AVServiceAPI {
+    typealias Create = @convention(c) (CFAllocator?, io_service_t) -> Unmanaged<CFTypeRef>?
+    typealias I2C = @convention(c) (CFTypeRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
+
+    let create: Create
+    let writeI2C: I2C
+    let readI2C: I2C
+
+    static let shared: AVServiceAPI? = {
+        guard let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY),
+              let create = dlsym(handle, "IOAVServiceCreateWithService"),
+              let write = dlsym(handle, "IOAVServiceWriteI2C"),
+              let read = dlsym(handle, "IOAVServiceReadI2C") else { return nil }
+        return AVServiceAPI(create: unsafeBitCast(create, to: Create.self),
+                            writeI2C: unsafeBitCast(write, to: I2C.self),
+                            readI2C: unsafeBitCast(read, to: I2C.self))
+    }()
+}
 
 /// 一条通往外接显示器的 DDC 通道。只在 `BrightnessModel` 的串行队列上使用。
 final class DDCChannel {
     private let service: CFTypeRef
+    private let api: AVServiceAPI
 
-    /// 找到第一个外接显示器的通道；没有外接显示器（或系统不让用）时为 nil。
+    /// 找到第一个外接显示器的通道；没有外接显示器（或系统不让用、私有接口已不存在）时为 nil。
     init?() {
+        guard let api = AVServiceAPI.shared else { return nil }
+        self.api = api
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("DCPAVServiceProxy"), &iterator) == KERN_SUCCESS
         else { return nil }
@@ -31,7 +47,7 @@ final class DDCChannel {
             defer { IOObjectRelease(entry); entry = IOIteratorNext(iterator) }
             let location = IORegistryEntryCreateCFProperty(entry, "Location" as CFString, kCFAllocatorDefault, 0)?
                 .takeRetainedValue() as? String
-            if location == "External", let s = IOAVServiceCreateWithService(kCFAllocatorDefault, entry) {
+            if location == "External", let s = api.create(kCFAllocatorDefault, entry) {
                 service = s.takeRetainedValue()
                 return
             }
@@ -48,14 +64,14 @@ final class DDCChannel {
             usleep(10_000)
             var request = BrightnessLogic.readRequest(vcp: vcp)
             let sent = request.withUnsafeMutableBytes {
-                IOAVServiceWriteI2C(service, BrightnessLogic.chipAddress, BrightnessLogic.dataAddress,
+                api.writeI2C(service, BrightnessLogic.chipAddress, BrightnessLogic.dataAddress,
                                     $0.baseAddress!, UInt32($0.count))
             }
             guard sent == kIOReturnSuccess else { continue }
             usleep(50_000)   // 显示器要一点时间准备回包
             var reply = [UInt8](repeating: 0, count: 12)
             let got = reply.withUnsafeMutableBytes {
-                IOAVServiceReadI2C(service, BrightnessLogic.chipAddress, 0, $0.baseAddress!, UInt32($0.count))
+                api.readI2C(service, BrightnessLogic.chipAddress, 0, $0.baseAddress!, UInt32($0.count))
             }
             if got == kIOReturnSuccess, let parsed = BrightnessLogic.parseReply(reply) { return parsed }
         }
@@ -69,7 +85,7 @@ final class DDCChannel {
         for _ in 0..<2 {
             usleep(10_000)
             let r = packet.withUnsafeMutableBytes {
-                IOAVServiceWriteI2C(service, BrightnessLogic.chipAddress, BrightnessLogic.dataAddress,
+                api.writeI2C(service, BrightnessLogic.chipAddress, BrightnessLogic.dataAddress,
                                     $0.baseAddress!, UInt32($0.count))
             }
             if r != kIOReturnSuccess { return false }

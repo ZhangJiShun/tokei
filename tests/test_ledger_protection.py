@@ -44,12 +44,27 @@ class LedgerProtectionTests(unittest.TestCase):
                             USAGE._load_ledger_from_disk()
                         self.assertEqual(path.read_text(), json.dumps(data))
 
-    def test_compute_stops_before_scanners_when_history_invalid(self):
-        with mock.patch.object(USAGE, '_load_ledger', side_effect=USAGE.LedgerReadError('invalid')), \
-             mock.patch.object(USAGE, '_load_scan_cache') as cache:
-            with self.assertRaises(USAGE.LedgerReadError):
-                USAGE.compute()
-            cache.assert_not_called()
+    def test_compute_degrades_instead_of_failing_when_history_invalid(self):
+        # 账本读不出来：采集器不再整体退出，而是只读日志输出，带 _errors.ledger，且不写账本。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'ledger.json'; path.write_bytes(b'{"v":1,"tools":{"claude":{"2026-')
+            before = path.read_bytes()
+            with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
+                 mock.patch.object(USAGE, '_SCAN_CACHE_FILE', str(root / 'cache.json')), \
+                 mock.patch.object(USAGE, '_DEFAULT_SCAN_CACHE_FILE', str(root / 'cache.json')), \
+                 mock.patch.object(USAGE, '_LEGACY_SCAN_CACHE_FILE', str(root / 'absent.json')), \
+                 mock.patch.object(USAGE, '_save_ledger') as save, \
+                 mock.patch.dict(USAGE._LEDGER_CACHE, data=None, dirty=False, readonly=False):
+                result = USAGE.compute(local_only=True)
+                self.assertIn('ledger', result['_errors'])
+                self.assertIn('claude', result)
+                self.assertTrue(USAGE._LEDGER_CACHE['readonly'])
+                USAGE._ledger_mark_dirty()
+                USAGE.ledger_flush()
+                save.assert_not_called()
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(sorted(p.name for p in root.iterdir() if p.name.startswith('ledger.json.bak')), [])
 
     def test_concurrent_invalid_file_keeps_dirty_memory_and_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -70,7 +70,7 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 - **外接显示器亮度**（2026-11-08，HTML 效果图上确认）：标题栏最左的太阳按钮（有外接显示器且 DDC 读得通时才出现），点开面板内的液态玻璃弹层：胶囊滑块 + 0/25/50/75/100 分段档位。
   - 文件：`BrightnessLogic.swift`（DDC 数据包、回包解析、百分比与档位换算，纯逻辑，`tests/test_brightness.py` 单测）、`MonitorBrightness.swift`（`DDCChannel` 经苹果私有的 `IOAVService` 发 DDC 指令 + `BrightnessModel` 状态，拖动时只发最新值）、`BrightnessPopover.swift`（叠层、定位、胶囊、档位、玻璃）；`PanelView` 只加了按钮、叠层和设置里的开关（`brightnessControlEnabled`）。
   - 弹层**必须画在面板窗口里面**（SwiftUI 叠层），不能另开浮窗：独立窗口会让鼠标一移上去就触发「鼠标移开自动收起」。
-  - 用的是私有接口，macOS 大版本升级后可能失效：失效时读不到亮度，按钮不出现，其余功能不受影响。只在面板打开、插拔显示器时探测，不联网。目前只控第一台外接显示器。
+  - 用的是私有接口，macOS 大版本升级后可能失效：失效时读不到亮度，按钮不出现，其余功能不受影响。三个 `IOAVService*` 函数必须用 `dlsym` 运行时查找（`AVServiceAPI`），不要改回 `@_silgen_name` 直接链接：那样系统删掉符号时整个 App 会启动即退出。只在面板打开、插拔显示器时探测，不联网。目前只控第一台外接显示器。
   - 离屏截图不碰硬件：`TOKEI_BRIGHTNESS_DEMO=1` 假装有一台 DELL，`TOKEI_BRIGHTNESS_SHOT=open` 让弹层展开（截图里液态玻璃退回普通毛玻璃，真实液态玻璃要装包后看）。
 - **动画**：切页淡入淡出 + 卡片依次浮现、数字滚动、环和条生长、工具切换时背景色渐变、标签条/分段控件弹簧滑块、骨架屏；系统「减少动态效果」时降级为 0.12 秒淡入。
 
@@ -176,6 +176,11 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 ## 6. 验证与本地迭代
 
 - 测试（改完必须全绿）：`python3 -m unittest discover -s tests`
+- 采集器的兜底约定（2026-11-22 体检后加，改动时保持）：
+  - 账本 `~/.tokei/ledger.json` 写盘前轮转备份成 `ledger.json.bak.1~3`（最新一份不到 1 小时不轮转）。账本读不出来时采集器只读日志、输出 `_errors.ledger`、不写账本，也不自动用备份恢复，恢复由用户决定。
+  - 扫描锁最多等 60 秒（`_LOCK_WAIT_SECONDS`），超时不加锁继续并输出 `_errors.scan_lock`；供应商额度查询整体限时 30 秒。这两个值都必须小于 App 端的采集超时（`DataLoader.routineScanTimeout`）。
+  - App 端采集器超时：先 SIGTERM，2 秒后 SIGKILL，再等 5 秒读管道就放弃，保证排队锁一定放开。
+  - 同步快照（`_sync_safe_usage_payload`）不带任何账号身份：新增带邮箱、组织 ID 的字段时，要同时在这里剔除并补测试。
 - 离屏截图（不启动 App 的窗口）：
   - `Tokei --shot out.png --mode cards|quota|dashboard|projects|settings --scheme light|dark [--tab general|menubar|tools|sync|reminders] [--settings-open 折叠行名,…] [--expand claude,codex]`
   - `Tokei --panel-shape --scheme dark --shot out.png`：按真实窗口轮廓裁出面板，看四角
@@ -195,7 +200,7 @@ scripts/dev-install.sh --no-launch
 ```
 
 - 在 `~/Library/Caches/tokei-dev-build` 里编译（保留编译缓存，不碰仓库里的 `Tokei.app`）；默认只编 Apple 芯片（`TOKEI_ARCHS=arm64`），`TOKEI_SKIP_DMG=1` 跳过 DMG。
-- 旧版本 `mv` 到 `~/.tokei-dev-backups/`（不会自动清理，需要时自己删）。
+- 旧版本 `mv` 到 `~/.tokei-dev-backups/`，只留最近 10 个（`TOKEI_BACKUP_KEEP`），更旧的移到废纸篓。
 - 攒一批改动、我这边验证过再装一次；不用每个小改动都装。
 - 要出可分发的 DMG（本地验证用）：`TOKEI_LOCAL_BUILD=1 TOKEI_ARCHS=arm64 ./package.sh`，产物复制到 `~/Downloads/` 用新文件名。本地构建的 `.app` 落在 `~/Library/Caches/tokei-package/`（不进项目目录）。**项目里（`Tokei/Tokei.app`）和 `~/Downloads/` 里不要留 `.app`**：Spotlight/启动台会把它收录成第二个 Tokei；`Tokei/.metadata_never_index` 已让 Spotlight 跳过该目录。
 

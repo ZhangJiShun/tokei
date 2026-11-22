@@ -32,6 +32,7 @@ _TESTCASE_RUN = unittest.TestCase.run
 def _run_with_clean_ledger(self, *args, **kwargs):
     USAGE._LEDGER_CACHE["data"] = None
     USAGE._LEDGER_CACHE["dirty"] = False
+    USAGE._LEDGER_CACHE["readonly"] = False
     return _TESTCASE_RUN(self, *args, **kwargs)
 
 

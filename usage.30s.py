@@ -97,11 +97,17 @@ def _is_abs_project_path(path):
     return isinstance(path, str) and (path.startswith("/") or bool(_WINDOWS_ABS_PATH.match(path)))
 
 
-def _lock_file(fd):
-    """独占锁住锁文件：macOS / Linux 用 flock，Windows 用 msvcrt.locking。
+# 等锁的总上限（秒）。必须小于界面端的采集超时（DataLoader.routineScanTimeout = 180）：
+# 持锁的一轮可能在联网或子进程里卡住，等不到就别无限等，抛 OSError 让调用方按「没拿到锁」降级。
+# 取 60 秒：比冷启动全量扫描（约 54 秒）略长，正常排队不受影响；卡死时 60 秒 + 一轮热扫描仍在 180 秒内。
+_LOCK_WAIT_SECONDS = 60.0
+
+
+def _lock_file(fd, timeout=None):
+    """独占锁住锁文件：macOS / Linux 用 flock（非阻塞 + 轮询，最多等 timeout 秒），Windows 用 msvcrt.locking。
 
     msvcrt 拿不到锁时自己每秒重试、10 次后报 OSError；这里再多等几轮，仍拿不到就抛给
-    调用方按「没加锁」处理，不至于把整轮采集卡死。
+    调用方按「没加锁」处理，不至于把整轮采集卡死。POSIX 超时同样抛 OSError。
     """
     if _IS_WINDOWS:
         import msvcrt
@@ -114,7 +120,18 @@ def _lock_file(fd):
                 continue
         raise OSError("timed out waiting for lock")
     import fcntl
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    limit = _LOCK_WAIT_SECONDS if timeout is None else timeout
+    deadline = _time.monotonic() + limit
+    delay = 0.02
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except (BlockingIOError, InterruptedError):
+            if _time.monotonic() >= deadline:
+                raise OSError("timed out waiting for lock") from None
+            _time.sleep(delay)
+            delay = min(delay * 2, 0.25)
 
 
 def _unlock_file(fd):
@@ -1632,7 +1649,7 @@ _LEDGER_FILE = os.path.join(HOME, ".tokei", "ledger.json")
 _LEDGER_VERSION = 1
 
 
-_LEDGER_CACHE = {"data": None, "dirty": False, "urgent": False}
+_LEDGER_CACHE = {"data": None, "dirty": False, "urgent": False, "readonly": False}
 # 只有今天的数变了时，距上次落盘不到这么久就先不写：今天的日志都还在，晚几分钟入账不丢数，
 # 省得活跃时每 30 秒把整份账本（约 1 MB）重写一遍。历史天的变化、迁移照旧立刻写。
 _LEDGER_TODAY_FLUSH_INTERVAL = 600
@@ -1792,6 +1809,8 @@ def ledger_flush():
     每轮扫描只调一次,替代此前每工具一次的 15 轮锁+读+写(性能回归根因)。"""
     if not _LEDGER_CACHE["dirty"] or _LEDGER_CACHE["data"] is None:
         return
+    if _LEDGER_CACHE.get("readonly"):
+        return  # 磁盘账本读不出来：本轮只读，绝不写盘，原文件留给用户恢复。
     if not _LEDGER_CACHE.get("urgent") and _LEDGER_TODAY_FLUSH_INTERVAL > 0:
         try:
             if _time.time() - os.path.getmtime(_LEDGER_FILE) < _LEDGER_TODAY_FLUSH_INTERVAL:
@@ -1887,6 +1906,58 @@ def _prune_ledger_sources(ledger, today=None):
     return pruned
 
 
+# 账本是全部历史的唯一副本。每次替换前，把「当前可读且校验通过」的旧账本轮转成
+# ledger.json.bak.1（最新）…bak.3。按时间节流：最新一份备份不到 1 小时就不再轮转，
+# 否则每 10 秒写一次盘会把三份备份很快刷成同一版本，等于没有备份。
+# 最坏情况下备份比当前账本旧不到 1 小时，3 份覆盖约 3 小时之前的状态。
+# 备份失败不影响正常写盘；采集器绝不自动用备份覆盖账本，恢复由用户决定。
+_LEDGER_BACKUP_KEEP = 3
+_LEDGER_BACKUP_MIN_INTERVAL = 3600
+
+
+def _rotate_ledger_backups(now=None):
+    try:
+        if not os.path.isfile(_LEDGER_FILE):
+            return False
+        now = _time.time() if now is None else now
+        newest = f"{_LEDGER_FILE}.bak.1"
+        try:
+            newest_mtime = os.path.getmtime(newest)
+        except OSError:
+            newest_mtime = None
+        if newest_mtime is not None and 0 <= now - newest_mtime < _LEDGER_BACKUP_MIN_INTERVAL:
+            return False
+        with open(_LEDGER_FILE, "rb") as f:
+            raw = f.read()
+        # 损坏的账本不进备份，免得把好备份挤掉。
+        _validate_ledger(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_ledger_object))
+        if newest_mtime is not None:
+            with open(newest, "rb") as f:
+                if f.read() == raw:
+                    os.utime(newest, (now, now))  # 内容没变：只记下「刚核对过」
+                    return False
+        for i in range(_LEDGER_BACKUP_KEEP - 1, 0, -1):
+            src = f"{_LEDGER_FILE}.bak.{i}"
+            if os.path.exists(src):
+                os.replace(src, f"{_LEDGER_FILE}.bak.{i + 1}")
+        directory = os.path.dirname(_LEDGER_FILE)
+        fd, tmp = _tempfile.mkstemp(prefix=".ledger-bak-", suffix=".json", dir=directory)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, newest)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return True
+    except Exception:
+        return False
+
+
 def _save_ledger(ledger):
     _validate_ledger(ledger)
     _prune_ledger_sources(ledger)
@@ -1894,6 +1965,7 @@ def _save_ledger(ledger):
     try:
         directory = os.path.dirname(_LEDGER_FILE)
         os.makedirs(directory, mode=0o700, exist_ok=True)
+        _rotate_ledger_backups()
         fd, tmp = _tempfile.mkstemp(prefix=".ledger-", suffix=".json", dir=directory)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(ledger, f, separators=(',', ':'), allow_nan=False)
@@ -2322,6 +2394,9 @@ def ledger_touch(tool):
         pass
 
 
+_SCAN_LOCK_STATE = {"timed_out": False}
+
+
 def _with_scan_cache_lock(fn):
     def locked(*args, **kwargs):
         lock_path = f"{_SCAN_CACHE_FILE}.lock"
@@ -2333,7 +2408,10 @@ def _with_scan_cache_lock(fn):
             try:
                 _lock_file(lock_fd)
             except OSError:
-                return fn(*args, **kwargs)  # 拿不到锁也照常执行，与没有平台锁时一致
+                # 等锁超时（持锁方卡住）或平台不支持：照常执行，与没有平台锁时一致；
+                # 记一笔，让 _compute_locked 在输出里带上 scan_lock 错误标记。
+                _SCAN_LOCK_STATE["timed_out"] = True
+                return fn(*args, **kwargs)
             try:
                 return fn(*args, **kwargs)
             finally:
@@ -2347,7 +2425,7 @@ def _with_scan_cache_lock(fn):
 # 热缓存下，Claude / WorkBuddy 这类「按文件签名增量解析」的扫描，文件没变时仍要每轮重做
 # 去重、逐日聚合、账本对账（占一次刷新的三成以上 CPU）。这里把扫描的最终结果连同「它是由什么算出来的」
 # 一起落盘，下一轮输入完全相同就直接取用，宁可漏复用也不返回旧值：
-#   键 = 采集器脚本本身(大小+修改时间) + 价格签名 + 时区 + 今天的日期 + 账本恢复代 + 本工具的全部输入文件
+#   键 = 采集器脚本内容指纹(SHA-1，与修改时间无关) + 价格签名 + 时区 + 今天的日期 + 账本恢复代 + 本工具的全部输入文件
 #        (路径+修改时间纳秒+大小) + 区间边界日期；
 #   并要求「本工具在账本里的那一段」与当时算出结果时读到的完全相同。
 # 只有对账没有改动账本（改动前后摘要一致）的那一轮才会存结果，否则账本里待落盘的更新会被跳过，
@@ -2392,12 +2470,32 @@ def _scan_memo_decode(value):
     return value
 
 
+_SCRIPT_IDENTITY = {}
+
+
+def _script_content_identity():
+    """采集器脚本的「内容指纹」（SHA-1 前 16 位），每个进程只算一次。
+
+    以前用 路径+修改时间+大小：装同一份脚本（dev-install 重复复制、换安装位置、touch）
+    也会让所有 memo 作废。内容指纹只在脚本真有改动时才变——解析或计费口径一变，指纹必变，
+    不需要人记得手动升版本号；内容没变的重装不再重算。"""
+    try:
+        path = os.path.abspath(__file__)
+    except NameError:
+        return None
+    if path not in _SCRIPT_IDENTITY:
+        try:
+            with open(path, "rb") as f:
+                _SCRIPT_IDENTITY[path] = hashlib.sha1(f.read()).hexdigest()[:16]
+        except OSError:
+            _SCRIPT_IDENTITY[path] = None
+    return _SCRIPT_IDENTITY[path]
+
+
 def _scan_memo_context():
     """所有扫描结果共同依赖的外部状态。"""
-    try:
-        script = os.stat(os.path.abspath(__file__))
-        identity = [os.path.abspath(__file__), script.st_mtime_ns, script.st_size]
-    except (OSError, NameError):
+    identity = _script_content_identity()
+    if identity is None:
         return None
     return {"v": _SCAN_MEMO_VERSION, "script": identity,
             "pricing": _PRICING_FINGERPRINT,
@@ -10921,9 +11019,10 @@ def scan_minimax_quota():
     return fetch_minimax_quota() if _provider_quota_enabled("minimax") else {}
 
 
-def scan_provider_quotas(errors=None):
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+_PROVIDER_QUOTA_TOTAL_TIMEOUT = 30.0
 
+
+def scan_provider_quotas(errors=None):
     all_scans = {
         "zed": scan_zed_quota,
         "sub2api": scan_sub2api_quota,
@@ -10957,26 +11056,47 @@ def scan_provider_quotas(errors=None):
         scans["cursor_bundle"] = cursor_bundle
     if not scans:
         return result
-    with ThreadPoolExecutor(max_workers=len(scans), thread_name_prefix="tokei-quota") as pool:
-        futures = {pool.submit(scan): name for name, scan in scans.items()}
-        for future in as_completed(futures):
-            name = futures[future]
-            try:
-                value = future.result()
-                if name == "cursor_bundle":
-                    cursor_quota, grok_bot_quota, failures = value
-                    if errors is not None:
-                        errors.update(failures)
-                    if cursor_enabled:
-                        result["cursor"] = cursor_quota
-                    if grok_bot_enabled:
-                        result["grok_bot"] = grok_bot_quota
-                else:
-                    result[name] = value if isinstance(value, dict) else {}
-            except Exception as error:
-                if errors is not None:
-                    error_name = "cursor" if name == "cursor_bundle" else name
-                    errors[f"{error_name}_quota"] = f"{type(error).__name__}: {error}"
+    # 整体限时：联网和子进程都在扫描锁内，任何一个供应商卡住都会拖住全局锁。
+    # 用 daemon 线程而不是 ThreadPoolExecutor：线程池的工作线程会在解释器退出时被等待，
+    # 卡死的线程会让进程退不出去。
+    outcomes = {}
+
+    def run(name, scan):
+        try:
+            outcomes[name] = ("ok", scan())
+        except Exception as error:
+            outcomes[name] = ("error", error)
+
+    threads = {name: threading.Thread(target=run, args=(name, scan), daemon=True,
+                                      name=f"tokei-quota-{name}")
+               for name, scan in scans.items()}
+    for thread in threads.values():
+        thread.start()
+    deadline = _time.monotonic() + _PROVIDER_QUOTA_TOTAL_TIMEOUT
+    for thread in threads.values():
+        thread.join(max(0.0, deadline - _time.monotonic()))
+    for name in scans:
+        outcome = outcomes.get(name)
+        error_name = "cursor" if name == "cursor_bundle" else name
+        if outcome is None:
+            if errors is not None:
+                errors[f"{error_name}_quota"] = (
+                    f"TimeoutError: no answer within {int(_PROVIDER_QUOTA_TOTAL_TIMEOUT)}s")
+            continue
+        kind, value = outcome
+        if kind == "error":
+            if errors is not None:
+                errors[f"{error_name}_quota"] = f"{type(value).__name__}: {value}"
+        elif name == "cursor_bundle":
+            cursor_quota, grok_bot_quota, failures = value
+            if errors is not None:
+                errors.update(failures)
+            if cursor_enabled:
+                result["cursor"] = cursor_quota
+            if grok_bot_enabled:
+                result["grok_bot"] = grok_bot_quota
+        else:
+            result[name] = value if isinstance(value, dict) else {}
     return result
 
 
@@ -18314,10 +18434,22 @@ def compute(local_only=False):
 
 @_with_scan_cache_lock
 def _compute_locked(local_only=False):
-    _load_ledger()  # History failure must not be swallowed by per-tool fallbacks.
+    errors = {}
+    if _SCAN_LOCK_STATE.pop("timed_out", False):
+        errors["scan_lock"] = (f"TimeoutError: waited {int(_LOCK_WAIT_SECONDS)}s for the scan lock; "
+                               "ran without it")
+    _LEDGER_CACHE["readonly"] = False
+    try:
+        _load_ledger()
+    except LedgerReadError as e:
+        # 账本读不出来：不覆盖原文件，本轮只读日志、不写账本，仍输出 JSON 并带错误标记，
+        # 让界面看得到数据和原因，而不是整个「加载失败」。恢复由用户决定，绝不自动用备份覆盖。
+        errors["ledger"] = f"LedgerReadError: {e}"
+        _LEDGER_CACHE.update(data={"v": _LEDGER_VERSION, "tools": {}},
+                             dirty=False, urgent=False, readonly=True)
+        _SCAN_MEMO["active"] = False  # 账本是空的：算出的结果不能进整工具复用
     bounds = range_bounds()
     cache = _load_scan_cache()
-    errors = {}
     cc = _safe_scan("claude", lambda: scan_claude(bounds, cache), _empty_claude, errors)
     cx = _safe_scan("codex", lambda: scan_codex(bounds, cache, local_only=local_only), _empty_codex, errors)
     gm = _safe_scan("gemini", lambda: scan_gemini(bounds, cache), _empty_gemini, errors)
@@ -18898,6 +19030,13 @@ def _sync_safe_usage_payload(payload):
         codex = dict(codex)
         codex.pop("account", None)
         snapshot["codex"] = codex
+    # Claude 多账号列表（claude.accounts）每项带组织 ID，界面端还会补手填的邮箱：
+    # 都是账号身份，整段只留在本机。SyncManager 合并 Claude 额度只用顶层 q5/q7/qf，
+    # 不读 accounts，所以整段去掉不影响多设备合并。claude 其余字段里不放邮箱，这里也兜底剔除。
+    claude = snapshot.get("claude")
+    if isinstance(claude, dict) and any(k in claude for k in ("accounts", "email", "account", "org")):
+        claude = {k: v for k, v in claude.items() if k not in ("accounts", "email", "account", "org")}
+        snapshot["claude"] = claude
     kimi = snapshot.get("kimicode")
     if isinstance(kimi, dict):
         kimi = dict(kimi)
@@ -18953,7 +19092,7 @@ def main_json():
     d = compute(local_only="--local-only" in sys.argv)
     d["_pricing"] = _pricing_metadata()
     print(json.dumps(d, ensure_ascii=False))
-    if "--no-sync-snapshot" not in sys.argv:
+    if "--no-sync-snapshot" not in sys.argv and not _LEDGER_CACHE.get("readonly"):
         _write_configured_sync_snapshot(d)
     if "--local-only" not in sys.argv:
         _schedule_pricing_refresh(d)
@@ -18961,6 +19100,8 @@ def main_json():
 
 def write_sync_snapshot():
     d = compute()
+    if _LEDGER_CACHE.get("readonly"):
+        return 1  # 账本读不出来：本轮数据不完整，不往同步仓写快照
     d["_pricing"] = _pricing_metadata()
     # 账本随快照进同步仓:异地备份,本地账本丢失时可自愈恢复
     ledger = _load_ledger()
