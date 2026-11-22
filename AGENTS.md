@@ -168,6 +168,13 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 - **不要为了验证而启动完整 App**：启动时会发匿名安装心跳、自动检查更新、可能触发多设备同步。要看界面用离屏截图；要装到本机用 `scripts/dev-install.sh`（由用户运行或明确让我运行）。
 - 不要读写含密钥的 `.env`，不要 `git reset --hard`（同全局规则）。
 
+> 其他有外部副作用或权限偏大的行为（2026-11-23 体检登记，改动时保持说明准确）：
+> - **自动唤醒**（`AutoWake*.swift`）默认开：定时在 `~/.tokei/claude-acct1`、`claude-acct2` 两个独立配置目录下执行 `claude -p "Reply with the single word: ok"`，每次都会真的消耗对应账号一点额度；开关在「账号」页 Claude 卡片。
+> - **Grok Bot 额度**授权时会改写 Grok Bot 自己的钥匙串项「Grok Bot Safe Storage」的访问控制，把 Tokei 的 helper 加进信任名单；撤销要在「钥匙串访问」里手动删掉该信任项。
+> - **更新检查**：本地验证版（`TokeiLocalBuild`）每小时只查 GitHub Releases 的版本号用于「上游有新版本」提示，不连 `dl.lanshuagent.com`、不下载；正式版仍两处都查。
+> - **联网开关**都在设置「隐私与网络」：Codex 额外重置动态、Codex 实时额度（`codexLiveQuotaEnabled` → `TOKEI_CODEX_LIVE_QUOTA=0`）、Codex 订阅到期日、模型价格自动核对（`autoPricingEnabled` → `TOKEI_AUTO_PRICING=0`）、豆包额度。Kimi 实时额度目前只有环境变量开关。
+> - App 启动时把 `~/.tokei` 收紧到 0700（`AppDelegate.restrictTokeiDirectory`），里面的文件不论各自权限如何，其他用户都读不到。
+
 > App 默认会向 `tokei-ops.lanshuagent.com`（上游作者的服务器）发送匿名安装心跳（安装 ID、版本号、系统版本，不含用量数据），
 > 设置里 `shareBasicActivity` 可关闭。这是上游原有行为，不是我们加的。
 

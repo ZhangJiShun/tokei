@@ -56,10 +56,14 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         skippedTag = skipped ? tag : nil
     }
 
-    private let apiURLs = [
-        URL(string: "https://dl.lanshuagent.com/tokei/latest.json")!,
-        URL(string: "https://api.github.com/repos/cclank/tokei/releases/latest")!,
-    ]
+    /// 本地验证版只需要知道「上游有没有新版本」好提醒人工同步，不安装，
+    /// 所以只查 GitHub，不再每小时连上游作者自己的下载站（dl.lanshuagent.com）。
+    private let apiURLs: [URL] = Updater.isLocalBuild
+        ? [URL(string: "https://api.github.com/repos/cclank/tokei/releases/latest")!]
+        : [
+            URL(string: "https://dl.lanshuagent.com/tokei/latest.json")!,
+            URL(string: "https://api.github.com/repos/cclank/tokei/releases/latest")!,
+        ]
     private var downloadTask: URLSessionDownloadTask?
     private var expectedSHA256: String?
     private var checkedReleases: [UpdateRelease] = []

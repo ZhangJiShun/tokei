@@ -966,3 +966,7 @@
 "登录已过期" = "Sign-in expired";
 "开" = "On";
 "关" = "Off";
+"Codex 实时额度查询" = "Codex live quota lookup";
+"默认开启，可随时关闭。用 Codex 登录凭据向 chatgpt.com 只读查询最新额度和重置卡；关闭后额度只从 Codex 本地会话日志里读，可能落后于实际。" = "On by default; turn off anytime. Uses your Codex login to read the latest quota and reset cards from chatgpt.com (read-only). When off, quota comes only from Codex's local session logs and may lag behind.";
+"模型价格自动核对" = "Automatic model price check";
+"默认开启，可随时关闭。今天用到价格表里没有的模型时，从 OpenRouter 和 OpenAI 官网的公开价目核对价格，不发送用量或凭据；关闭后只用内置价格表。" = "On by default; turn off anytime. When you use a model missing from the price table today, Tokei checks public prices from OpenRouter and OpenAI. No usage or credentials are sent. When off, only the built-in price table is used.";

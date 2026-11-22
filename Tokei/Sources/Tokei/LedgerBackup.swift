@@ -282,7 +282,10 @@ struct LedgerBackupService {
         try FileManager.default.createDirectory(at: safetyRoot, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let safety = try save(current, parent: safetyRoot, kind: "safety")
-        var ledger = try JSONSerialization.jsonObject(with: incoming["ledger.json"]!) as! [String: Any]
+        // 前面的校验应该已经保证它存在且是对象；万一备份在校验后被换掉，报「无效」而不是让 App 崩溃。
+        guard let ledgerData = incoming["ledger.json"],
+              var ledger = try JSONSerialization.jsonObject(with: ledgerData) as? [String: Any]
+        else { throw LedgerBackupError.invalid }
         ledger["_restore_generation"] = UUID().uuidString
         incoming["ledger.json"] = try JSONSerialization.data(withJSONObject: ledger, options: [.sortedKeys])
         try Self.write(JSONEncoder().encode(["safety": safety.lastPathComponent]), to: pending)

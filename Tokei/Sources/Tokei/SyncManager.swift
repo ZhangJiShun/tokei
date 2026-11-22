@@ -96,6 +96,16 @@ final class SyncManager {
 
     var config: SyncConfig?
 
+    /// 对端快照解析结果的缓存，键是文件路径，按「修改时间 + 大小」判断是否还能复用。
+    /// loadPeers 在主线程上随每轮刷新调用：文件没变就不再重读、重解码，主线程只做一次列目录和 stat。
+    private struct PeerFileCacheEntry {
+        var modified: Date
+        var size: Int
+        var peers: [PeerDevice]
+        var issues: [PeerLoadIssue]
+    }
+    private var peerFileCache: [String: PeerFileCacheEntry] = [:]
+
     init() { config = Self.loadConfig() }
 
     static func normalizedSyncInterval(_ value: Int?) -> Int {
@@ -346,6 +356,8 @@ final class SyncManager {
         }
         var peers: [PeerDevice] = []
         var issues: [PeerLoadIssue] = []
+        var nextCache: [String: PeerFileCacheEntry] = [:]
+        defer { peerFileCache = nextCache }   // 已删除的对端文件随之从缓存里清掉
         let fm = FileManager.default
         let files: [String]
         do {
@@ -362,6 +374,24 @@ final class SyncManager {
                 continue
             }
             let path = (dir as NSString).appendingPathComponent(file)
+            let attributes = try? fm.attributesOfItem(atPath: path)
+            let modified = attributes?[.modificationDate] as? Date
+            let size = (attributes?[.size] as? NSNumber)?.intValue
+            if let modified, let size, let hit = peerFileCache[path], hit.modified == modified, hit.size == size {
+                peers += hit.peers
+                issues += hit.issues
+                nextCache[path] = hit
+                continue
+            }
+            // 这一轮这个文件产生的结果（无论正常结束还是中途 continue）都记进缓存；stat 不到就不缓存。
+            let peerStart = peers.count, issueStart = issues.count
+            defer {
+                if let modified, let size {
+                    nextCache[path] = PeerFileCacheEntry(modified: modified, size: size,
+                                                         peers: Array(peers[peerStart...]),
+                                                         issues: Array(issues[issueStart...]))
+                }
+            }
             let data: Data
             do {
                 data = try Data(contentsOf: URL(fileURLWithPath: path))

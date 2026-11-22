@@ -470,7 +470,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         backdrop.animating = (visible ?? store.popoverVisible) && motion
     }
 
+    /// `~/.tokei` 里有账号邮箱、额度缓存、自动唤醒用的 Claude 配置目录等，只该本人能读。
+    /// 里面有些文件和子目录是别的程序按 0644/0755 建的，逐个改不完，直接把目录本身收紧到 0700，
+    /// 同一台电脑上的其他用户就进不了这个目录。离屏截图不碰真实目录。
+    static func restrictTokeiDirectory() {
+        guard !RenderMode.offscreen else { return }
+        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei").path
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              attributes[.type] as? FileAttributeType == .typeDirectory,
+              let mode = (attributes[.posixPermissions] as? NSNumber)?.intValue,
+              mode & 0o077 != 0 else { return }
+        try? FileManager.default.setAttributes([.posixPermissions: mode & 0o700], ofItemAtPath: path)
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
+        Self.restrictTokeiDirectory()
         store.quotaAlerts.attach()
         MonitorKeyControl.shared.apply()   // 设置里开了「键盘控制外接屏」且有权限时，启动就接管
         store.quotaAlerts.onOpenTool = { [weak self] tool in self?.showQuotaTool(tool) }

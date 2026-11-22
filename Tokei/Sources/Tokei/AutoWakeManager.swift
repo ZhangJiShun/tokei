@@ -364,7 +364,7 @@ final class AutoWakeManager: ObservableObject {
         let url = root.appendingPathComponent("login-account-\(slot).command")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         guard (try? script.write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         NSWorkspace.shared.open(url)
     }
 

@@ -852,6 +852,18 @@ final class DataLoader {
         } else {
             environment.removeValue(forKey: "TOKEI_CODEX_SUBSCRIPTION_LOOKUP")
         }
+        // 设置「Codex 实时额度查询」：关掉后不再向 chatgpt.com 查 Codex 额度和重置卡，只显示本地日志里的用量。
+        if UserDefaults.standard.object(forKey: "codexLiveQuotaEnabled") as? Bool == false {
+            environment["TOKEI_CODEX_LIVE_QUOTA"] = "0"
+        } else {
+            environment.removeValue(forKey: "TOKEI_CODEX_LIVE_QUOTA")
+        }
+        // 设置「模型价格自动核对」：关掉后遇到价目表里没有的新模型也不联网核价，只用内置价格表。
+        if UserDefaults.standard.object(forKey: "autoPricingEnabled") as? Bool == false {
+            environment["TOKEI_AUTO_PRICING"] = "0"
+        } else {
+            environment.removeValue(forKey: "TOKEI_AUTO_PRICING")
+        }
         for (key, value) in ProviderCredentialStore.environmentOverrides() {
             environment[key] = value
         }

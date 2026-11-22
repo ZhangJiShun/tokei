@@ -126,7 +126,7 @@ Tokei 是一款 **macOS 菜单栏应用**，实时追踪 20+ 款 AI 编程工具
 - Grok Bot 额度按实时状态过期；已采集的 Token、模型和费用按日期长期保留，后续成功查询只更新对应日期，不会因授权或网络暂时失效而清空
 - Antigravity 额度只连接已运行客户端的 `127.0.0.1` language server，不会自动启动客户端；CSRF 凭据取自进程环境或 IDE 的 `daemon/ls_*.json`，端口已失效的旧凭据会被丢弃；接口提供 Gemini 4 Argon 独立周额度时单独展示，与原有 Gemini 共享额度分开
 - 这 5 个 Provider 的额度与账号标签只保存在本机缓存，不写入多设备 Git 同步快照
-- 其他联网操作包括检查/下载更新，以及手动更新模型价格表
+- 其他联网操作：检查/下载更新（本地验证版只向 GitHub 查询版本号，不下载）；模型价格自动核对（今天用到价格表里没有的模型时，查询 OpenRouter 与 OpenAI 公开价目，设置「隐私与网络」可关）；Codex 实时额度（chatgpt.com，设置「隐私与网络」可关）；Kimi 实时额度（仅能用环境变量 `TOKEI_KIMI_LIVE_QUOTA=0` 关闭）
 - CodeBuddy 只读取本地 `~/.codebuddy/projects` 会话 JSONL；不读取 auth、local storage、trace、日志或会话正文，也不会发起账户额度请求
 
 ## 快速开始

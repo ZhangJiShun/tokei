@@ -176,6 +176,8 @@ struct PanelView: View {
     /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
     @AppStorage(CodexResetMonitor.enabledKey) private var codexResetAnnouncementsEnabled = true
     @AppStorage("codexSubscriptionLookupEnabled") private var codexSubscriptionLookupEnabled = true
+    @AppStorage("codexLiveQuotaEnabled") private var codexLiveQuotaEnabled = true
+    @AppStorage("autoPricingEnabled") private var autoPricingEnabled = true
     @AppStorage(ActivityReporter.enabledKey) private var activityStatisticsEnabled = true
     /// 菜单栏额度来源（与显示卡片独立），每项是一个具体窗口。
     /// 只有历史上就默认开的 Claude 5h 与 Codex 周保持默认开，其余窗口默认关，避免抢占状态栏。
@@ -4184,7 +4186,7 @@ struct PanelView: View {
         }
     }
 
-    /// 工具管理子页里的联网查询开关：Codex 额外重置动态、Codex 订阅到期日、豆包额度。
+    /// 工具管理子页里的联网查询开关：Codex 额外重置动态、Codex 实时额度、Codex 订阅到期日、模型价格自动核对、豆包额度。
     /// 「应用活跃统计」随改版挪到了目录下面的「系统」卡里（同一个键、同一个 onChange）。
     var settingsPrivacySection: some View {
         settingsSection("lock.shield", L("隐私与网络")) {
@@ -4196,8 +4198,24 @@ struct PanelView: View {
 
             thinDivider
 
+            settingsToggleRow(L("Codex 实时额度查询"), isOn: $codexLiveQuotaEnabled)
+            Text(L("默认开启，可随时关闭。用 Codex 登录凭据向 chatgpt.com 只读查询最新额度和重置卡；关闭后额度只从 Codex 本地会话日志里读，可能落后于实际。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            thinDivider
+
             settingsToggleRow(L("Codex 订阅到期日查询"), isOn: $codexSubscriptionLookupEnabled)
             Text(L("默认开启，可随时关闭。登录令牌里的到期日续费后不会更新，开启后在日期过期时向 chatgpt.com 核实一次真实到期日（用 Codex 登录凭据，只读，结果缓存，失败 30 分钟内不重试）。"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            thinDivider
+
+            settingsToggleRow(L("模型价格自动核对"), isOn: $autoPricingEnabled)
+            Text(L("默认开启，可随时关闭。今天用到价格表里没有的模型时，从 OpenRouter 和 OpenAI 官网的公开价目核对价格，不发送用量或凭据；关闭后只用内置价格表。"))
                 .font(.system(size: Theme.fontSize(9.5)))
                 .foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -4215,6 +4233,12 @@ struct PanelView: View {
             }
         }
         .onChange(of: codexSubscriptionLookupEnabled) { _ in
+            store.refresh()
+        }
+        .onChange(of: codexLiveQuotaEnabled) { _ in
+            store.refresh()
+        }
+        .onChange(of: autoPricingEnabled) { _ in
             store.refresh()
         }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
