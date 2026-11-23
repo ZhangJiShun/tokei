@@ -174,7 +174,20 @@ enum QuotaDialBuilder {
                                    windowMinutes: x.window_minutes.map(Double.init), stale: q.stale,
                                    timeBased: x.id == "zed-cycle")
         }
-        return w.isEmpty ? nil : (w, q.plan, q.updated)
+        return w.isEmpty ? nil : (orderedForDial(w), q.plan, q.updated)
+    }
+
+    /// Antigravity 的采集顺序是「周在前」；表盘外环和中央倒计时要和别的工具一致（5h 在前，周在后），
+    /// 同一组模型（Gemini，再 Claude/GPT）里 5h 排在周前面。其他工具保持原顺序。
+    static func orderedForDial(_ windows: [QuotaDialWindow]) -> [QuotaDialWindow] {
+        guard windows.contains(where: { $0.id.hasPrefix("antigravity-") }) else { return windows }
+        func key(_ w: QuotaDialWindow) -> (Int, Int) {
+            (w.id.hasPrefix("antigravity-gemini-") ? 0 : 1, w.id.hasSuffix("5h") ? 0 : 1)
+        }
+        return windows.enumerated().sorted { a, b in
+            let ka = key(a.element), kb = key(b.element)
+            return ka != kb ? ka < kb : a.offset < b.offset
+        }.map(\.element)
     }
 }
 
