@@ -89,6 +89,13 @@ struct ToolActivityCheck {
         // 都在 hold 内，现在 Claude 写了一次：Codex 在 45 秒内还有活动，不换回来
         t.note(.claude, at: at(70))
         try expect(t.ordered(now: at(71), hold: 180, enabled: all).first?.tool == .codex, "no immediate flip back")
+        // Antigravity 只有轮询信号（每 2 秒一次）：Claude 正在显示时它也要排进「同时在用」
+        var agy = ToolActivityTracker()
+        agy.note(.claude, at: at(0))
+        _ = agy.ordered(now: at(1), hold: 180, enabled: all)
+        for s in stride(from: 2, through: 20, by: 2) { agy.note(.antigravity, at: at(Double(s))) }
+        try expect(agy.ordered(now: at(21), hold: 180, enabled: all).map(\.tool) == [.claude, .antigravity],
+                   "Antigravity polling events show up as 'also in use' next to Claude")
         // 全部过期：清空显示状态
         try expect(t.ordered(now: at(1000), hold: 180, enabled: all).isEmpty && t.displayed == nil,
                    "when nothing is active the displayed tool is cleared")

@@ -45,15 +45,20 @@ final class ActivityWatcher {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "app.tokei.activity-watcher", qos: .utility)
     private let home: String
-    /// 只在 FSEvents 队列上用。
-    private var growth = GrowthFilter()
-    /// SQLite 的 WAL 是内存映射写入，系统不报「内容变了」的文件事件（实测 30MB 的 WAL 涨了 25 秒一个事件都没有），
-    /// 所以「只认文件变大」的工具靠定时 stat 目录里的 WAL。24 个文件 stat 一遍是微秒级，只在监听这类目录时才有定时器。
+    /// 只在 watcher 队列上、只由定时轮询使用。
+    private var walFilter = WALWriteFilter()
+    /// 轮询是否已经跑过第一轮（第一轮只记基线；之后新出现的非空 WAL 当作新建，直接算写入）。
+    private var pollPrimed = false
+    /// SQLite 的 WAL 写入，系统基本不报「内容变了」的文件事件（实测 30MB 的 WAL 写了 25 秒一个事件都没有），
+    /// 所以这类工具靠定时 stat 目录里的 WAL。几十个文件 stat 一遍是微秒级，只在监听这类目录时才有定时器。
     private var pollTimer: DispatchSourceTimer?
     static let pollInterval: TimeInterval = 2
 
-    private static func fileSize(_ path: String) -> UInt64? {
-        (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? UInt64) ?? nil
+    static func fileStamp(_ path: String) -> FileStamp? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        let modified = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9
+        return FileStamp(size: UInt64(max(0, info.st_size)), modified: modified)
     }
 
     init(home: String = FileManager.default.homeDirectoryForCurrentUser.path) {
@@ -83,7 +88,7 @@ final class ActivityWatcher {
         guard !roots.isEmpty else { return }
         start(roots: roots)
         if stream != nil { ActivityClock.shared.update(tools: Set(roots.map(\.tool))) }
-        startPolling(roots: roots.filter { $0.tool.growthOnly })
+        startPolling(roots: roots.filter { $0.tool.walWrites })
     }
 
     /// realpath(3)：连 /var → /private/var 这类系统别名也解开，和文件系统事件报的路径一致。
@@ -138,28 +143,40 @@ final class ActivityWatcher {
     private func startPolling(roots: [ActivityLogLocations.Root]) {
         guard !roots.isEmpty else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + Self.pollInterval, repeating: Self.pollInterval, leeway: .milliseconds(500))
+        // 立刻跑第一轮记基线，2 秒后的第二轮就能认出写入。
+        queue.async { [weak self] in self?.pollPrimed = false }
+        timer.schedule(deadline: .now(), repeating: Self.pollInterval, leeway: .milliseconds(500))
         timer.setEventHandler { [weak self] in self?.pollGrowth(roots: roots) }
         timer.resume()
         pollTimer = timer
     }
 
-    /// 在 watcher 队列上：stat 各目录里满足该工具规则的文件，变大了才算活动。第一轮只记基线。
+    /// 在 watcher 队列上：stat 各目录里该工具的 WAL，真被写了才算活动（规则见 `WALWriteFilter`）。第一轮只记基线。
     private func pollGrowth(roots: [ActivityLogLocations.Root]) {
-        var grown: [String: ActivityTool] = [:]
+        let tools = Self.pollTools(roots: roots, filter: &walFilter, primed: pollPrimed, stampOf: Self.fileStamp)
+        pollPrimed = true
+        guard !tools.isEmpty else { return }
+        deliver(tools)
+    }
+
+    /// 一轮轮询（纯逻辑，文件状态由调用方注入）：列出各目录里的活动文件交给过滤器，返回有写入的工具（去重，按目录顺序）。
+    /// `primed` 为真时，之前没见过的文件当作新建（新会话的 WAL 第一次被看到就已经有内容）。
+    static func pollTools(roots: [ActivityLogLocations.Root], filter: inout WALWriteFilter, primed: Bool,
+                          list: (String) -> [String] = { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] },
+                          stampOf: (String) -> FileStamp?) -> [ActivityTool] {
         var candidates: [(path: String, created: Bool)] = []
         var owner: [String: ActivityTool] = [:]
         for root in roots {
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-            for name in names where root.tool.isActivityFile(name) {
+            for name in list(root.path) where root.tool.isActivityFile(name) {
                 let path = root.path + "/" + name
-                candidates.append((path, false)); owner[path] = root.tool
+                candidates.append((path, primed)); owner[path] = root.tool
             }
         }
-        for path in growth.accept(candidates, sizeOf: Self.fileSize) { grown[path] = owner[path] }
-        let tools = Array(Set(grown.values))
-        guard !tools.isEmpty else { return }
-        deliver(tools)
+        var tools: [ActivityTool] = []
+        for path in filter.accept(candidates, stampOf: stampOf) {
+            if let tool = owner[path], !tools.contains(tool) { tools.append(tool) }
+        }
+        return tools
     }
 
     private func deliver(_ tools: [ActivityTool]) {
@@ -178,23 +195,7 @@ final class ActivityWatcher {
     ) {
         lock.lock(); let roots = shared; lock.unlock()
         let limited = min(count, paths.count)
-        var flagList = (0..<limited).map { flags[$0] }
-        var pathList = Array(paths.prefix(limited))
-        // 「只认文件变大」的工具（Antigravity）：先按增长过滤，其余路径原样通过。
-        var candidates: [(index: Int, path: String, created: Bool)] = []
-        for index in 0..<limited {
-            guard let tool = ActivityLogLocations.tool(forPath: pathList[index], roots: roots), tool.growthOnly else { continue }
-            candidates.append((index, pathList[index],
-                               flagList[index] & FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated) != 0))
-        }
-        if !candidates.isEmpty {
-            let kept = Set(growth.accept(candidates.map { ($0.path, $0.created) }, sizeOf: Self.fileSize))
-            for candidate in candidates.reversed() where !kept.contains(candidate.path) {
-                pathList.remove(at: candidate.index)
-                flagList.remove(at: candidate.index)
-            }
-        }
-        let tools = Self.toolsInBatch(paths: pathList, flags: flagList, roots: roots)
+        let tools = Self.toolsInBatch(paths: Array(paths.prefix(limited)), flags: (0..<limited).map { flags[$0] }, roots: roots)
         guard !tools.isEmpty else { return }
         let at = Date()
         for tool in tools { ActivityClock.shared.record(tool, at: at) }
@@ -207,6 +208,8 @@ final class ActivityWatcher {
 
     /// 本批命中的工具（去重，保持首次出现顺序）。过滤规则与原来的单条 handle 相同：
     /// 只要文件 + modified/created/renamed；路径归类仍走 `ActivityLogLocations.tool`。
+    /// 会话存在 SQLite WAL 里的工具（Antigravity）不看文件事件、只看定时轮询：这类文件的事件时有时无，
+    /// 以前两路共用一份「上次大小」，文件事件先记下新大小、又因标志不全被丢掉时，轮询就再也看不到这次写入。
     static func toolsInBatch(
         paths: [String],
         flags: [FSEventStreamEventFlags],
@@ -216,7 +219,7 @@ final class ActivityWatcher {
         var tools: [ActivityTool] = []
         let count = min(paths.count, flags.count)
         for index in 0..<count {
-            guard let tool = classify(path: paths[index], flags: flags[index], roots: roots),
+            guard let tool = classify(path: paths[index], flags: flags[index], roots: roots), !tool.walWrites,
                   seen.insert(tool).inserted else { continue }
             tools.append(tool)
         }

@@ -39,8 +39,9 @@ struct ActivityTool: Hashable, Identifiable {
     /// 完整扫描后「今日 token 增加」是否也算在用。Antigravity 的用量挂在 Gemini CLI 的 token 名下，
     /// 用 Gemini CLI 不该把菜单栏切到 Antigravity，所以它只认会话库写入。
     var usesTokenFallback = true
-    /// 只认「文件变大」：SQLite 的 .db-wal 即使没有对话也会被 checkpoint / 打开连接触碰，只有字节增长才是真在写。
-    var growthOnly = false
+    /// 会话存在 SQLite 的 WAL 里（.db-wal）：文件事件不可靠（写入走内存映射时系统不报），所以定时 stat，
+    /// 并且只认真正的写入（见 `WALWriteFilter`），打开连接、checkpoint 截断都不算。
+    var walWrites = false
 
     /// 菜单栏环中央的图标怎么画（具体绘制在 MenuBarDynamic.swift 的 ToolIcons 里）。
     enum Icon: Hashable {
@@ -194,7 +195,7 @@ struct ActivityTool: Hashable, Identifiable {
             return roots.filter { seen.insert($0).inserted }
         },
         isActivityFile: { $0.hasSuffix(".db-wal") },
-        usesTokenFallback: false, growthOnly: true)
+        usesTokenFallback: false, walWrites: true)
 
     /// 登记顺序 = 设置里胶囊的顺序。
     static let all: [ActivityTool] = [.claude, .codex, .kimicode, .grok, .antigravity, .workbuddy, .doubaowork]
@@ -283,29 +284,43 @@ struct ToolActivityTracker {
     }
 }
 
-/// 「只认文件变大」的过滤（Antigravity 的 .db-wal）。纯逻辑，文件大小由调用方注入，方便测试。
-///  · 第一次见到某个文件只记基线、不算活动（刚新建的除外）；
-///  · 大小比上次大才算；大小为 0 不算；
-///  · 同一批里有超过 `maxFilesPerBatch` 个不同文件同时变化，整批忽略（多半是 checkpoint 或备份，不是对话）。
-struct GrowthFilter {
-    static let maxFilesPerBatch = 3
-    private var sizes: [String: UInt64] = [:]
+/// 一个文件此刻的大小和修改时间（`stat` 的结果）。
+struct FileStamp: Equatable {
+    var size: UInt64
+    var modified: TimeInterval
+}
 
-    /// - Parameter files: 本批候选 `(路径, 是否新建)`。返回真正在增长的路径。
-    mutating func accept(_ files: [(path: String, created: Bool)], sizeOf: (String) -> UInt64?) -> [String] {
-        var grown: [String] = []
-        var distinct = Set<String>()
-        for file in files {
-            distinct.insert(file.path)
-            guard let size = sizeOf(file.path) else { continue }
-            let previous = sizes[file.path]
-            sizes[file.path] = size
-            guard size > 0 else { continue }
-            if let previous { if size > previous { grown.append(file.path) } }
-            else if file.created { grown.append(file.path) }
+/// 「SQLite 的 WAL 真被写了」的判定（Antigravity 的 .db-wal）。纯逻辑，文件状态由调用方注入，方便测试。
+///
+/// 为什么不能只看「变大」：SQLite 做完 checkpoint 后，下一次写入会从 WAL **开头覆盖**，文件大小不变
+/// （实测 Antigravity 桌面版写一个 33MB 的 WAL，半分钟里大小纹丝不动、修改时间一直在走）；
+/// 设了 journal_size_limit 的库，这次写入还会先把 WAL 截短到上限再写，大小反而变小。
+/// 只读连接（Tokei 采集器用 `mode=ro` 读库）不会写 WAL，所以「非空且大小或修改时间变了」就是写入方在写。
+///  · 第一次见到某个文件只记基线、不算活动（刚新建且非空的除外）；
+///  · 大小为 0 不算（新开连接建出的空 WAL、TRUNCATE 方式 checkpoint 清空）；
+///  · 非空，且大小变了或修改时间前进了，才算写入。
+/// 同一批里有几个库同时在写**不**丢弃：桌面版派子 Agent 时本来就会同时写好几个会话库。
+struct WALWriteFilter {
+    private var stamps: [String: FileStamp] = [:]
+
+    /// - Parameter files: 本批候选 `(路径, 是否新建)`。返回真被写了的路径。
+    mutating func accept(_ files: [(path: String, created: Bool)], stampOf: (String) -> FileStamp?) -> [String] {
+        var written: [String] = []
+        var seen = Set<String>()
+        for file in files where seen.insert(file.path).inserted {
+            guard let stamp = stampOf(file.path) else { stamps[file.path] = nil; continue }
+            let previous = stamps[file.path]
+            stamps[file.path] = stamp
+            if Self.isWrite(from: previous, to: stamp, created: file.created) { written.append(file.path) }
         }
-        if sizes.count > 2048 { sizes = sizes.filter { distinct.contains($0.key) } }
-        return distinct.count > Self.maxFilesPerBatch ? [] : grown
+        if stamps.count > 2048 { stamps = stamps.filter { seen.contains($0.key) } }
+        return written
+    }
+
+    static func isWrite(from previous: FileStamp?, to now: FileStamp, created: Bool) -> Bool {
+        guard now.size > 0 else { return false }
+        guard let previous else { return created }
+        return now.size != previous.size || now.modified > previous.modified
     }
 }
 
