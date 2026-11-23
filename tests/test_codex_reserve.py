@@ -427,7 +427,7 @@ class CodexLunaReserveTests(unittest.TestCase):
         sources = root / "Tokei/Sources/Tokei"
         model = (sources / "Model.swift").read_text()
         dashboard = (sources / "DashboardView.swift").read_text()
-        panel = (sources / "PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
         main = (sources / "main.swift").read_text()
 
         self.assertIn("var stale: Bool?", model)

@@ -123,6 +123,31 @@ class SyncSnapshotSafetyTests(unittest.TestCase):
                 self.assertEqual(daily[0]["total"], cost)
                 self.assertEqual(daily[0]["tokens"], 20)
 
+    def test_sync_snapshot_strips_claude_account_anchors_and_keeps_tool_anchors(self):
+        anchors = {
+            "codex": [{"reset": 1700000000, "max_used": 40.0}],
+            "claude@org-uuid-1": [{"reset": 1700000000, "max_used": 77.0}],
+            "claude@org-uuid-2": [{"reset": 1700000000, "max_used": 15.0}],
+        }
+        sanitized = USAGE._sync_safe_usage_payload({"_quota_anchors": anchors})
+        self.assertEqual(sanitized["_quota_anchors"], {"codex": anchors["codex"]})
+        self.assertEqual(
+            USAGE._sync_safe_usage_payload({"_quota_anchors": {"claude@org-uuid-1": [{"reset": 1}]}}),
+            {},
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = {"sync_dir": tmp, "device_id": "test-device"}
+            with mock.patch.object(USAGE, "compute", return_value={}), \
+                 mock.patch.object(USAGE, "_pricing_metadata", return_value={}), \
+                 mock.patch.object(USAGE, "_load_quota_anchors", return_value=anchors), \
+                 mock.patch.object(USAGE, "_load_tokei_config", return_value=config), \
+                 mock.patch.object(USAGE, "_load_scan_cache", return_value={}), \
+                 mock.patch.object(USAGE, "_load_ledger", return_value={"tools": {}}):
+                self.assertEqual(USAGE.write_sync_snapshot(), 0)
+            snapshot = json.loads((Path(tmp) / "test-device.json").read_text(encoding="utf-8"))
+            self.assertEqual(snapshot["_quota_anchors"], {"codex": anchors["codex"]})
+
 
 if __name__ == "__main__":
     unittest.main()

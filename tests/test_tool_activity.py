@@ -57,7 +57,7 @@ class ToolActivityTests(unittest.TestCase):
         dyn = (ROOT / "Tokei/Sources/Tokei/MenuBarDynamic.swift").read_text()
         self.assertIn("switch tool.icon", dyn, "绘制按登记项的 icon 类型走")
         self.assertNotIn("case .claude:", dyn)
-        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         self.assertIn("ActivityTool.all.filter", panel, "设置里「哪些窗口参与」那张表的工具行从登记表生成")
         self.assertIn("dynamicToolBinding(", panel, "表里「用它时换图标」列绑定的还是原来的参与开关")
         self.assertNotIn("dynamicClaude", panel)
@@ -104,7 +104,7 @@ class ToolActivityTests(unittest.TestCase):
                      "starTrail", "palm("):
             self.assertNotIn(gone, sources, f"{gone} 应该已删除")
         self.assertFalse((ROOT / "Tokei/Sources/Tokei/MenuBarStyle.swift").exists())
-        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         self.assertNotIn('L("样式")', panel)
         # 「信息」「额度来源」保留：它们决定空闲时显示几个环、哪些窗口
         self.assertIn("MenuBarDensity.allCases", panel)
@@ -134,7 +134,7 @@ class ToolActivityTests(unittest.TestCase):
         self.assertIn("removeMonitor", card, "销毁时撤掉监视")
 
     def test_refresh_button_only_spins_for_a_manual_click(self):
-        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         design = (ROOT / "Tokei/Sources/Tokei/Design.swift").read_text()
         self.assertIn("spinning: refreshSpin", panel)
         self.assertNotIn("store.isRefreshing && store.popoverVisible", panel, "自动刷新不再触发转动")
@@ -142,8 +142,8 @@ class ToolActivityTests(unittest.TestCase):
         self.assertIn("TimelineView", design)
         self.assertIn("TimelineView(.animation", design)
         self.assertIn("minimumInterval: 1.0 / 24", design)
-        block = panel[panel.index("private var refreshButton"):]
-        block = block[:block.index("var deviceScopePicker")]
+        block = panel[panel.index("private struct RefreshToolbarButton"):]
+        block = block[:block.index("struct CycleSpendRow")]
         self.assertNotIn("repeatForever", block, "刷新按钮不用状态动画（它曾经停不下来）")
 
     def test_icons_are_bundled_with_their_license(self):

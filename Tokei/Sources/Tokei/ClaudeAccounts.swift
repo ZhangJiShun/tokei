@@ -295,16 +295,63 @@ enum ClaudeAccounts {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei/claude_accounts.json")
     }
 
+    private struct LoadCacheKey: Equatable {
+        let path: String
+        let modified: Date?
+        let size: UInt64?
+    }
+
+    private struct LoadCacheEntry {
+        let key: LoadCacheKey
+        let registry: ClaudeAccountRegistry
+        let unreadable: Bool
+    }
+
+    private static let cacheLock = NSLock()
+    private static var loadCache: LoadCacheEntry?
+
+    private static func cacheKey(for url: URL) -> LoadCacheKey {
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) {
+            return LoadCacheKey(
+                path: url.path,
+                modified: attrs[.modificationDate] as? Date,
+                size: (attrs[.size] as? NSNumber)?.uint64Value
+            )
+        }
+        return LoadCacheKey(path: url.path, modified: nil, size: nil)
+    }
+
     static func load() -> ClaudeAccountRegistry {
         loadChecked().registry
     }
 
     /// 读记录，同时告诉调用方文件是不是「在但读不懂」（损坏，或将来的新版本格式）。
     private static func loadChecked() -> (registry: ClaudeAccountRegistry, unreadable: Bool) {
-        guard let data = try? Data(contentsOf: storageURL) else { return (ClaudeAccountRegistry(), false) }
-        guard let value = try? JSONDecoder().decode(ClaudeAccountRegistry.self, from: data),
-              value.version == 1 else { return (ClaudeAccountRegistry(), true) }
-        return (value, false)
+        let url = storageURL
+        let key = cacheKey(for: url)
+        cacheLock.lock()
+        if let cached = loadCache, cached.key == key {
+            cacheLock.unlock()
+            return (cached.registry, cached.unreadable)
+        }
+        cacheLock.unlock()
+
+        let result: (registry: ClaudeAccountRegistry, unreadable: Bool)
+        if let data = try? Data(contentsOf: url) {
+            if let value = try? JSONDecoder().decode(ClaudeAccountRegistry.self, from: data),
+               value.version == 1 {
+                result = (value, false)
+            } else {
+                result = (ClaudeAccountRegistry(), true)
+            }
+        } else {
+            result = (ClaudeAccountRegistry(), false)
+        }
+
+        cacheLock.lock()
+        loadCache = LoadCacheEntry(key: key, registry: result.registry, unreadable: result.unreadable)
+        cacheLock.unlock()
+        return result
     }
 
     /// 后台扫描、自动唤醒、设置页都会写这份记录；读、改、写必须串成一次，
@@ -336,7 +383,14 @@ enum ClaudeAccounts {
             encoder.outputFormatting = [.sortedKeys]
             try encoder.encode(registry).write(to: url, options: .atomic)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            let key = cacheKey(for: url)
+            cacheLock.lock()
+            loadCache = LoadCacheEntry(key: key, registry: registry, unreadable: false)
+            cacheLock.unlock()
         } catch {
+            cacheLock.lock()
+            loadCache = nil
+            cacheLock.unlock()
             fputs("Tokei Claude accounts write failed: \(error)\n", stderr)
         }
     }

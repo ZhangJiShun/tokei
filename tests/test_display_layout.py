@@ -26,7 +26,7 @@ class DisplayLayoutTests(unittest.TestCase):
             self.assertNotIn(bad, text)
 
     def test_panel_wires_main_display(self):
-        panel = (SOURCES / "PanelView.swift").read_text(encoding="utf-8")
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((SOURCES).glob("PanelView*.swift")))
         self.assertIn("MainDisplay.shared", panel)
         # 页眉的互换图标已收进「快捷」弹层（QuickTile）
         quick = (SOURCES / "BrightnessPopover.swift").read_text(encoding="utf-8")

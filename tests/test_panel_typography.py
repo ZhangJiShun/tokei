@@ -9,6 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PANEL_FILES = [
     "PanelView.swift",
+    "PanelView+ToolCards.swift",
+    "PanelView+Tools.swift",
+    "PanelView+Settings.swift",
+    "PanelView+Actions.swift",
     "DashboardView.swift",
     "ProjectTrailView.swift",
     "QuotaHistoryView.swift",
@@ -58,7 +62,7 @@ class PanelTypographyTests(unittest.TestCase):
         self.assertEqual([], violations, "unscaled panel fonts: " + ", ".join(violations))
 
     def test_setting_is_persistent_and_defaults_to_small(self):
-        source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        source = "\n".join(p.read_text() for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         self.assertIn("@AppStorage(PanelFontSize.defaultsKey)", source)
         self.assertIn("PanelFontSize.small.rawValue", source)
         self.assertIn('settingsControlRow(L("字体大小"))', source)

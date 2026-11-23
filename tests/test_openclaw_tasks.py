@@ -476,7 +476,7 @@ class OpenClawTaskTests(unittest.TestCase):
 
     def test_openclaw_card_treats_reasoning_as_output_detail(self):
         root = Path(__file__).resolve().parents[1]
-        panel = (root / "Tokei" / "Sources" / "Tokei" / "PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((root / "Tokei" / "Sources" / "Tokei").glob("PanelView*.swift")))
         start = panel.index("func openclawBlock(")
         end = panel.index("// MARK:", start)
         block = panel[start:end]

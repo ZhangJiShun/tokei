@@ -80,10 +80,10 @@ class UpdaterSecurityTests(unittest.TestCase):
             self.assertEqual(metadata["sha256"], hashlib.sha256(b"test-dmg").hexdigest())
 
     def test_settings_page_exposes_explicit_update_actions_for_every_state(self):
-        panel = (
-            Path(__file__).resolve().parents[1]
-            / "Tokei" / "Sources" / "Tokei" / "PanelView.swift"
-        ).read_text(encoding="utf-8")
+        panel = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in sorted((Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei").glob("PanelView*.swift"))
+        )
 
         self.assertIn("settingsUpdateSection", panel)
         start = panel.index("var settingsUpdateSection: some View")

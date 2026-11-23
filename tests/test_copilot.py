@@ -577,6 +577,38 @@ class CopilotDailyCostsTests(unittest.TestCase):
         self.assertEqual(daily[0]["copilot"], 0)
         self.assertEqual(daily[0]["total"], 2.5)
 
+    def test_scan_copilot_db_reads_checkpointed_wal_and_special_characters(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            special_dir = Path(tmp) / "dir#with?special"
+            special_dir.mkdir()
+            db_path = special_dir / "session#1?v=2.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT)")
+            conn.execute("""CREATE TABLE assistant_usage_events (
+                session_id TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER,
+                cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+                created_at TEXT)""")
+            conn.execute("INSERT INTO sessions VALUES ('s1', '/synthetic/proj')")
+            conn.execute("""INSERT INTO assistant_usage_events VALUES (
+                's1', 'gpt-5-mini', 100, 20, 0, 0, 7, '2026-10-10T12:00:00Z')""")
+            conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.close()
+            for sidecar in (str(db_path) + "-wal", str(db_path) + "-shm"):
+                if os.path.exists(sidecar):
+                    os.unlink(sidecar)
+            # Make directory read-only so plain mode=ro without immutable=1 cannot create -shm
+            os.chmod(special_dir, 0o500)
+            try:
+                days, sid, proj = USAGE._scan_copilot_db(str(db_path))
+            finally:
+                os.chmod(special_dir, 0o700)
+            self.assertEqual(sid, "s1")
+            self.assertEqual(proj, "/synthetic/proj")
+            self.assertEqual(sum(USAGE.token_total(d) for d in days.values()), 20)
+
 
 if __name__ == "__main__":
     unittest.main()

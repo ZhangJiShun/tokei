@@ -35,7 +35,7 @@ class DoubaoWorkModelTests(unittest.TestCase):
         model = (SRC / "Model.swift").read_text()
         dial = (SRC / "QuotaDial.swift").read_text()
         dynamic = (SRC / "MenuBarDynamic.swift").read_text()
-        panel = (SRC / "PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((SRC).glob("PanelView*.swift")))
         for gone in ("当前时段额度", "7 天额度"):
             self.assertNotIn(gone, model)
         self.assertIn('window_type == 1 ? "5h" : L("周")', model)

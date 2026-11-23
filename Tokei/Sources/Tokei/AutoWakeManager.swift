@@ -13,6 +13,8 @@ final class AutoWakeManager: ObservableObject {
 
     @Published private(set) var busy: Set<Int> = []
     @Published private(set) var claudeFound = true
+    @Published private(set) var claudePath: String?
+    private var lastCheckedClaudeOverride: String?
 
     /// 一轮检查要跑好几分钟（等新窗口出现），所以定时器和干活用不同的队列；状态读写统一过锁。
     private let queue = DispatchQueue(label: "com.tokei.autowake")
@@ -72,11 +74,19 @@ final class AutoWakeManager: ObservableObject {
     func start() {
         loadStates()
         log("启动") // l10n-ignore
+        refreshClaudePath()
         queue.async { [weak self] in self?.rearm() }
         // 改了总开关或账号开关，马上按新设置重新定闹钟。
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { [weak self] _ in self?.queue.async { self?.rearm() } }
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async { self.rearm() }
+            let override = UserDefaults.standard.string(forKey: Self.claudePathKey)
+            if override != self.lastCheckedClaudeOverride {
+                self.refreshClaudePath()
+            }
+        }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
         ) { [weak self] _ in self?.systemDidWake() }
@@ -90,6 +100,20 @@ final class AutoWakeManager: ObservableObject {
             self?.queue.async {
                 guard let self, !self.systemAwake else { return }
                 self.systemDidWake()
+            }
+        }
+    }
+
+    func refreshClaudePath() {
+        let override = UserDefaults.standard.string(forKey: Self.claudePathKey)
+        lastCheckedClaudeOverride = override
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let found = AutoWakeProcessRunner.locateClaude(override: override)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.claudePath != found { self.claudePath = found }
+                let isFound = found != nil
+                if self.claudeFound != isFound { self.claudeFound = isFound }
             }
         }
     }

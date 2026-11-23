@@ -11,10 +11,13 @@ _dashboard.daily 的每日成本比例分摊,模型构成按同期整体比例�
   python3 scripts/backfill_ledger.py <device>.json --apply    # 合并进本机 ledger
   python3 scripts/backfill_ledger.py <device>.json --out F    # 写到指定文件(给其他设备)
 """
+import fcntl
 import json
 import os
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import date, datetime, timedelta
 
 SYNC_DIR = os.path.expanduser("~/.tokei/sync")
@@ -175,24 +178,70 @@ def main():
         print("dry-run 完成。加 --apply 合并进本机账本,或 --out <file> 导出")
         return 0
 
+    ledger_dir = os.path.dirname(LEDGER_FILE)
+    if ledger_dir:
+        os.makedirs(ledger_dir, mode=0o700, exist_ok=True)
+    lock_fd = os.open(f"{LEDGER_FILE}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    locked = False
     try:
-        with open(LEDGER_FILE) as f:
-            ledger = json.load(f)
-    except (OSError, json.JSONDecodeError, ValueError):
-        ledger = {"v": 1, "tools": {}}
-    stored = ledger.setdefault("tools", {}).setdefault("claude", {})
-    updated = 0
-    for dk, v in days.items():
-        kept = stored.get(dk)
-        if kept is None or day_total(v) > day_total(kept):
-            stored[dk] = v
-            updated += 1
-    tmp = LEDGER_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(ledger, f, separators=(',', ':'))
-    os.replace(tmp, LEDGER_FILE)
-    print(f"已合并进 {LEDGER_FILE}: 更新 {updated} 天")
-    return 0
+        deadline = time.monotonic() + 5.0
+        delay = 0.05
+        while True:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except (BlockingIOError, InterruptedError):
+                if time.monotonic() >= deadline:
+                    print(f"获取账本锁超时({LEDGER_FILE}.lock),放弃写入", file=sys.stderr)
+                    return 1
+                time.sleep(delay)
+                delay = min(delay * 2, 0.25)
+
+        try:
+            with open(LEDGER_FILE) as f:
+                ledger = json.load(f)
+        except (OSError, json.JSONDecodeError, ValueError):
+            ledger = {"v": 1, "tools": {}}
+        stored = ledger.setdefault("tools", {}).setdefault("claude", {})
+        updated = 0
+        for dk, v in days.items():
+            kept = stored.get(dk)
+            if kept is None or day_total(v) > day_total(kept):
+                stored[dk] = v
+                updated += 1
+
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                dir=ledger_dir or ".",
+                prefix=os.path.basename(LEDGER_FILE) + ".",
+                suffix=".tmp",
+                delete=False,
+                encoding="utf-8",
+            ) as f:
+                tmp_path = f.name
+                json.dump(ledger, f, separators=(",", ":"))
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, LEDGER_FILE)
+            tmp_path = None
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        print(f"已合并进 {LEDGER_FILE}: 更新 {updated} 天")
+        return 0
+    finally:
+        if locked:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(lock_fd)
 
 
 if __name__ == "__main__":

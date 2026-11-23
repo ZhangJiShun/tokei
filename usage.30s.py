@@ -2428,6 +2428,7 @@ _SCAN_LOCK_STATE = {"timed_out": False}
 
 def _with_scan_cache_lock(fn):
     def locked(*args, **kwargs):
+        _SCAN_LOCK_STATE["timed_out"] = False
         lock_path = f"{_SCAN_CACHE_FILE}.lock"
         lock_dir = os.path.dirname(lock_path)
         if lock_dir:
@@ -4011,11 +4012,11 @@ def _codex_subscription_from_payload(data, account_id=None):
     return _iso_to_epoch(expires) if isinstance(expires, str) else None
 
 
-def _codex_subscription_lookup(auth):
+def _codex_subscription_lookup(auth, local_only=False):
     """联网读订阅真实到期日。只在令牌里的日期缺失/已过时才会被调用。
 
     读到的日期还没到期就一直用缓存,不再请求;失败或仍是过去的日期,30 分钟内不重试。
-    TOKEI_CODEX_SUBSCRIPTION_LOOKUP=0(设置里的开关)关闭。返回 epoch 或 None。
+    TOKEI_CODEX_SUBSCRIPTION_LOOKUP=0(设置里的开关)关闭。local_only=True 时仅读本地缓存不联网。返回 epoch 或 None。
     """
     if os.environ.get("TOKEI_CODEX_SUBSCRIPTION_LOOKUP") == "0":
         return None
@@ -4032,6 +4033,8 @@ def _codex_subscription_lookup(auth):
     cached = cached if isinstance(cached, (int, float)) else None
     if cached and cached > now:
         return int(cached)
+    if local_only:
+        return int(cached) if cached else None
     try:
         last_attempt = float(state.get("last_attempt_at") or 0)
     except (TypeError, ValueError):
@@ -4067,7 +4070,7 @@ def _codex_subscription_lookup(auth):
     return int(result) if isinstance(result, (int, float)) else None
 
 
-def _codex_account_info(auth=None):
+def _codex_account_info(auth=None, local_only=False):
     """Codex 登录令牌里的邮箱和订阅到期时间,只给「账号」页显示。
 
     先解码本机的 id_token;令牌里没有到期日或已过时,才经 _codex_subscription_lookup
@@ -4092,7 +4095,7 @@ def _codex_account_info(auth=None):
     # 令牌里的到期日只是登录那一刻的快照:续费后不会变,Codex 也要等令牌快到期才重发。
     # 日期缺失或已过时,向 ChatGPT 账户接口问一次真实日期(带缓存和失败退避)。
     if until_epoch is None or until_epoch <= datetime.now().timestamp():
-        looked_up = _codex_subscription_lookup(auth)
+        looked_up = _codex_subscription_lookup(auth, local_only=local_only)
         if looked_up:
             until_epoch = looked_up
     info = {
@@ -18324,9 +18327,9 @@ def _scan_copilot_db(path):
     days = {}
     sid = None
     proj = None
+    conn = None
     try:
-        import sqlite3
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = _sqlite_open_readonly(path)
         cur = conn.cursor()
         cur.execute("""SELECT e.session_id, e.model, e.input_tokens, e.output_tokens,
                               e.cache_read_tokens, e.cache_write_tokens, e.reasoning_tokens,
@@ -18360,9 +18363,14 @@ def _scan_copilot_db(path):
                 sid = sess
             if proj is None and isinstance(cwd, str) and cwd:
                 proj = cwd
-        conn.close()
     except Exception:
         pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
     return days, sid, proj
 
 
@@ -19071,9 +19079,11 @@ def compute(local_only=False):
 @_with_scan_cache_lock
 def _compute_locked(local_only=False):
     errors = {}
-    if _SCAN_LOCK_STATE.pop("timed_out", False):
+    scan_lock_timed_out = _SCAN_LOCK_STATE.pop("timed_out", False)
+    if scan_lock_timed_out:
         errors["scan_lock"] = (f"TimeoutError: waited {int(_LOCK_WAIT_SECONDS)}s for the scan lock; "
                                "ran without it")
+        _SCAN_MEMO["active"] = False  # 没拿到扫描锁：本轮只读，不写共享缓存/scan_memo
     _LEDGER_CACHE["readonly"] = False
     try:
         _load_ledger()
@@ -19129,9 +19139,11 @@ def _compute_locked(local_only=False):
         cache["_pricing_effective"] = _PRICING_EFFECTIVE
         cache["_pricing_aliases"] = _OV_ALIASES
         cache["_dirty"] = True
-    _save_scan_cache(cache)
+    if not scan_lock_timed_out:
+        _save_scan_cache(cache)
     ledger_flush()
-    _scan_memo_flush()
+    if not scan_lock_timed_out:
+        _scan_memo_flush()
 
     def claude_range(b):
         denom = b["cr"] + b["cw"] + b["in"]
@@ -19339,7 +19351,8 @@ def _compute_locked(local_only=False):
             cache, _ZAI_PROVIDER_DAYS_CACHE_KEY,
             ((provider_quotas.get("zai") or {}).get("usage") or {}).get("days", {}))
         _merge_grok_bot_provider_days(cache, provider_quotas, grok_bot_cache_key)
-        _save_scan_cache(cache)
+        if not scan_lock_timed_out:
+            _save_scan_cache(cache)
         codex_reset_cards = _safe_scan(
             "codex_reset_cards", fetch_codex_reset_cards, lambda: {}, errors) or {}
 
@@ -19370,7 +19383,7 @@ def _compute_locked(local_only=False):
             "q_updated": cx.get("limits_updated"),
             "p5_stale": quota["p5_stale"], "pw_stale": quota["pw_stale"],
             "plan": cx["plan"],
-            "account": _codex_account_info(),
+            "account": _codex_account_info(local_only=local_only),
             "reset_cards": codex_reset_cards if codex_reset_cards.get("count", 0) > 0 else None,
         },
         "gemini": {
@@ -19543,15 +19556,6 @@ def _recalc_costs(result):
                     thoughts = m.get("thoughts", 0)
                     cost = (ti / 1e6 * p["in"] + (to + thoughts) / 1e6 * p["out"]
                             + cached / 1e6 * p["cache_read"])
-                elif tool_key == "deepseek_harness":
-                    cr = m.get("cr", 0)
-                    cw = m.get("cw", 0)
-                    reason = m.get("reason", 0)
-                    p = _deepseek_official_price(name) or p
-                    # 扫描阶段已按每次请求的 UTC 时刻套用峰谷价，聚合后保留该结果。
-                    cost = authoritative_cost or (
-                        ti / 1e6 * p["in"] + (to + reason) / 1e6 * p["out"]
-                        + cr / 1e6 * p["cache_read"] + cw / 1e6 * p["cache_write"])
                 elif tool_key in ("hermes", "zcode", "mimocode", "devin", "minimax"):
                     cr = m.get("cr", 0)
                     cw = m.get("cw", 0)
@@ -19683,6 +19687,17 @@ def _sync_safe_usage_payload(payload):
     # Grok Bot has no account label in its normalized output. Its official
     # aggregate stays in the snapshot so peers can adopt the freshest copy;
     # SyncManager replaces this quota instead of adding account totals.
+    # 周期锚点里的 claude@<org_id> 含本机组织 UUID，属于账号级键，不进同步快照；仅保留普通工具锚点。
+    anchors = snapshot.get("_quota_anchors")
+    if isinstance(anchors, dict):
+        filtered_anchors = {
+            k: v for k, v in anchors.items()
+            if not (isinstance(k, str) and (k.startswith(_CLAUDE_ACCOUNT_TOOL_PREFIX) or "@" in k))
+        }
+        if filtered_anchors:
+            snapshot["_quota_anchors"] = filtered_anchors
+        else:
+            snapshot.pop("_quota_anchors", None)
     return snapshot
 
 

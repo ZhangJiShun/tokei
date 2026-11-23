@@ -282,7 +282,7 @@ class MuseCodeScanTests(unittest.TestCase):
     def test_muse_ui_totals_treat_reasoning_as_output_detail(self):
         root = Path(__file__).resolve().parents[1]
         sources = root / "Tokei" / "Sources" / "Tokei"
-        panel = (sources / "PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
         dashboard = (sources / "DashboardView.swift").read_text()
         summary = (sources / "UsageSummaryBuilder.swift").read_text()
         muse_call = next(line for line in panel.splitlines()

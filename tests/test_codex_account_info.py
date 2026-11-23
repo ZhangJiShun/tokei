@@ -124,3 +124,13 @@ class CodexSubscriptionLookupTests(unittest.TestCase):
             self.assertEqual(lk.call_count, 1)
             USAGE._codex_account_info(future)
             self.assertEqual(lk.call_count, 1)
+
+    def test_local_only_never_touches_network(self):
+        past = {"tokens": {"access_token": "t", "id_token": _jwt({
+            "email": "me@example.com",
+            "https://api.openai.com/auth": {"chatgpt_subscription_active_until": "2020-01-01T00:00:00+00:00"}})}}
+        with mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False), \
+                mock.patch("urllib.request.urlopen") as op:
+            info = USAGE._codex_account_info(past, local_only=True)
+        op.assert_not_called()
+        self.assertEqual(info["email"], "me@example.com")

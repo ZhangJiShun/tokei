@@ -49,12 +49,12 @@ class ProviderQuotaModelTests(unittest.TestCase):
             self.assertIn("fmt time checks passed", result.stdout)
 
     def test_codex_reset_cards_no_longer_pin_beijing_time(self):
-        source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         self.assertNotIn("北京时间", source)
         self.assertNotIn("beijingTime", source)
 
     def test_gemini_card_requires_selected_range_usage(self):
-        source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         start = source.index('ToolCardItem(id: "gemini"')
         end = source.index('ToolCardItem(id: "cursor"', start)
         gemini_card = source[start:end]
@@ -64,7 +64,7 @@ class ProviderQuotaModelTests(unittest.TestCase):
         self.assertNotIn("displayRange", source)
 
     def test_cursor_card_requires_selected_range_usage(self):
-        source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         start = source.index('ToolCardItem(id: "cursor"')
         end = source.index('ToolCardItem(id: "zed"', start)
         cursor_card = source[start:end]

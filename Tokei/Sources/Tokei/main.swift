@@ -5,6 +5,10 @@ import GrokBotBridge
 import ServiceManagement
 import CryptoKit
 
+final class RefreshTimestampModel: ObservableObject {
+    @Published var lastUpdated: String = L("加载中…")
+}
+
 final class Store: ObservableObject {
     @Published var usage: Usage? { didSet { usageRevision &+= 1 } }
     /// `usage` 每被赋值一次加一：面板拿它当缓存键（背景色、量尺寸），不用逐字段比较整份用量。
@@ -13,7 +17,11 @@ final class Store: ObservableObject {
     lazy var gate = StoreGate(source: objectWillChange)
     @Published var localUsage: Usage?
     @Published var allDevicesUsage: Usage?
-    @Published var lastUpdated: String = L("加载中…")
+    let refreshTimestamp = RefreshTimestampModel()
+    var lastUpdated: String {
+        get { refreshTimestamp.lastUpdated }
+        set { refreshTimestamp.lastUpdated = newValue }
+    }
     @Published var loadError: String?
     @Published var peers: [PeerDevice] = []
     @Published var syncing = false
@@ -49,7 +57,7 @@ final class Store: ObservableObject {
     /// 正在跑刷新。空态卡片靠它区分「这个区间真没用量」和「还没刷出来」——
     /// 两者长得一模一样，但一个是结论，一个只是还没轮到。
     @Published var isRefreshing = false
-    @Published var lastLocalSuccessAt: Date?
+    var lastLocalSuccessAt: Date?
     @Published var lastRefreshFailed = false
     @Published var quotaNavigationTool: String?
     let quotaAlerts = QuotaAlertCoordinator()
@@ -234,47 +242,64 @@ final class Store: ObservableObject {
             self.assign(\.loadError, nil)
             (NSApp.delegate as? AppDelegate)?.observeToolTotals(local)
             self.quotaAlerts.observe(local, activeTools: (NSApp.delegate as? AppDelegate)?.quotaAlertActiveTools() ?? [])
-            var allDevices = local
-            let newPeers: [PeerDevice]
-            if self.syncEnabled {
-                let p: [PeerDevice]
-                if self.syncing && !self.peers.isEmpty {
-                    p = self.peers
+            let syncEnabled = self.syncEnabled
+            let syncing = self.syncing
+            let currentPeers = self.peers
+            let showAllDevices = self.showAllDevices
+            let prevFingerprint = self.lastUsageFingerprint
+            let hasUsage = self.usage != nil
+            let syncManager = self.syncManager
+
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                var allDevices = local
+                let newPeers: [PeerDevice]
+                let peerIssues: [PeerLoadIssue]?
+                if syncEnabled {
+                    if syncing && !currentPeers.isEmpty {
+                        newPeers = currentPeers
+                        peerIssues = nil
+                    } else {
+                        // 同步进行中若内存 peers 为空(如启动初期),仍从磁盘读快照,
+                        // 避免首次刷新只显示本机数据造成"暂无数据→过一会才有"的闪变
+                        let report = syncManager.loadPeers()
+                        newPeers = report.peers
+                        peerIssues = report.issues
+                    }
+                    if !newPeers.isEmpty { allDevices = SyncManager.merge(local: local, peers: newPeers) }
                 } else {
-                    // 同步进行中若内存 peers 为空(如启动初期),仍从磁盘读快照,
-                    // 避免首次刷新只显示本机数据造成"暂无数据→过一会才有"的闪变
-                    let report = self.syncManager.loadPeers()
-                    p = report.peers
-                    self.setPeerLoadIssues(report.issues)
+                    newPeers = []
+                    peerIssues = []
                 }
-                newPeers = p
-                if !p.isEmpty { allDevices = SyncManager.merge(local: local, peers: p) }
-            } else {
-                newPeers = []
-                self.setPeerLoadIssues([])
+                // 指纹没变（用量内容、同步显示模式都和上次一样）就不重新赋值三份 Usage，界面不会被白白唤醒。
+                let fingerprint = Store.fingerprint(local)
+                    + (newPeers.isEmpty ? "" : "|" + Store.fingerprint(allDevices))
+                    + "|\(syncEnabled && showAllDevices)"
+                let usageChanged = fingerprint != prevFingerprint || !hasUsage
+
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let peerIssues { self.setPeerLoadIssues(peerIssues) }
+                    if usageChanged || Store.peerKeys(newPeers) != Store.peerKeys(self.peers) {
+                        self.peers = newPeers
+                    }
+                    if usageChanged {
+                        self.lastUsageFingerprint = fingerprint
+                        self.localUsage = local
+                        self.allDevicesUsage = allDevices
+                        self.applyDisplayMode(updateStatusTitle: false)
+                    }
+                    self.recordQuotaHistory(local, claudeQuotaSource: allDevices)
+                    let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+                    self.lastUpdated = L("更新 %@", f.string(from: Date()))
+                    (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
+                    if !self.dashboardPrewarmStarted {
+                        self.dashboardPrewarmStarted = true
+                        DashboardRepository.shared.load(.all, force: true)
+                    }
+                    self.prewarmQuotaDetailIfReady()
+                    self.finishRefresh()
+                }
             }
-            // 指纹没变（用量内容、同步显示模式都和上次一样）就不重新赋值三份 Usage，界面不会被白白唤醒。
-            let fingerprint = Store.fingerprint(local)
-                + (newPeers.isEmpty ? "" : "|" + Store.fingerprint(allDevices))
-                + "|\(self.syncEnabled && self.showAllDevices)"
-            let usageChanged = fingerprint != self.lastUsageFingerprint || self.usage == nil
-            if usageChanged || Store.peerKeys(newPeers) != Store.peerKeys(self.peers) { self.peers = newPeers }
-            if usageChanged {
-                self.lastUsageFingerprint = fingerprint
-                self.localUsage = local
-                self.allDevicesUsage = allDevices
-                self.applyDisplayMode(updateStatusTitle: false)
-            }
-            self.recordQuotaHistory(local, claudeQuotaSource: allDevices)
-            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-            self.lastUpdated = L("更新 %@", f.string(from: Date()))
-            (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
-            if !self.dashboardPrewarmStarted {
-                self.dashboardPrewarmStarted = true
-                DashboardRepository.shared.load(.all, force: true)
-            }
-            self.prewarmQuotaDetailIfReady()
-            self.finishRefresh()
         }
     }
 
@@ -345,29 +370,34 @@ final class Store: ObservableObject {
         syncDetail = ""
         let deviceID = SyncManager.normalizedDeviceID(cfg.device_id)
         let syncDir = SyncManager.resolvedSyncDir(cfg)
-        let snapshotCommand = DataLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)
-        syncManager.synchronize(snapshotCommand: snapshotCommand) { [weak self] result in
-            guard let self else { return }
-            self.syncing = false
-            self.syncDetail = result.output
-            if result.succeeded {
-                self.syncSucceeded = true
-                self.syncFailStreak = 0
-                let formatter = DateFormatter()
-                formatter.dateFormat = "HH:mm"
-                self.syncStatus = L("已同步 %@", formatter.string(from: Date()))
-                self.refresh()
-            } else if result.code == .busy {
-                self.syncSucceeded = nil
-                self.syncStatus = L("同步任务已在运行")
-            } else {
-                self.syncSucceeded = false
-                self.syncFailStreak += 1
-                self.syncStatus = self.syncFailStreak > 1
-                    ? L("同步失败（连续 %@ 次）", self.syncFailStreak)
-                    : L("同步失败")
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let snapshotCommand = DataLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.syncManager.synchronize(snapshotCommand: snapshotCommand) { [weak self] result in
+                    guard let self else { return }
+                    self.syncing = false
+                    self.syncDetail = result.output
+                    if result.succeeded {
+                        self.syncSucceeded = true
+                        self.syncFailStreak = 0
+                        let formatter = DateFormatter()
+                        formatter.dateFormat = "HH:mm"
+                        self.syncStatus = L("已同步 %@", formatter.string(from: Date()))
+                        self.refresh()
+                    } else if result.code == .busy {
+                        self.syncSucceeded = nil
+                        self.syncStatus = L("同步任务已在运行")
+                    } else {
+                        self.syncSucceeded = false
+                        self.syncFailStreak += 1
+                        self.syncStatus = self.syncFailStreak > 1
+                            ? L("同步失败（连续 %@ 次）", self.syncFailStreak)
+                            : L("同步失败")
+                    }
+                    (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
+                }
             }
-            (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
         }
     }
 
@@ -1325,7 +1355,8 @@ enum Shot {
                     row("5h", "5 小时", 59, shown: true), row("week", "本周", 54, reset: "3d 4h", pace: 0.5), // l10n-ignore
                     row("fable", "周 · Fable", 12, reset: "3d 4h", pace: 0.5, tone: .crit)])], // l10n-ignore
                 verdict: .init(text: "周 · Fable · 预计 1h20m 后用尽", tone: .crit), // l10n-ignore
-                also: [.init(toolID: "codex", name: "Codex", remaining: 71), .init(toolID: "grok", name: "Grok", remaining: 86),
+                also: [.init(toolID: "codex", name: "Codex", remaining: 71), .init(toolID: "antigravity", name: "Antigravity", remaining: 64),
+                       .init(toolID: "grok", name: "Grok", remaining: 86),
                        .init(toolID: "workbuddy", name: "WorkBuddy", text: "今日 1.2万 积分")], // l10n-ignore
                 footnotes: [.init(text: "保持唤醒已开启")]), // l10n-ignore
             MiniPanelContent(

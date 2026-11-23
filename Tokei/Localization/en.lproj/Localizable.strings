@@ -888,7 +888,6 @@
 "皮肤" = "Skin";
 "每日轮换（七曜）" = "Daily rotation (7 days)";
 "玻璃（原版）" = "Glass (original)";
-"固定使用" = "Always use";
 "今天 · %1$@%2$@" = "Today · %1$@ %2$@";
 "每天 0 点自动换下一套" = "Changes at midnight";
 "固定使用这一套，不再每天轮换。" = "Fixed to this skin. No daily rotation.";

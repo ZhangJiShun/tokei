@@ -82,12 +82,12 @@ launch_app() {
 
 # ---------- 回退 ----------
 if [ "$ROLLBACK" -eq 1 ]; then
-    latest="$(ls -1dt "$BACKUP_DIR"/Tokei-*.app 2>/dev/null | head -n 1 || true)"
+    latest="$(ls -1dt "$BACKUP_DIR"/Tokei-*.app 2>/dev/null | grep -v '/Tokei-replaced-by-rollback-' | head -n 1 || true)"
     [ -n "$latest" ] || { echo "没有可回退的备份（$BACKUP_DIR 里没有 Tokei-*.app）" >&2; exit 1; }
     quit_installed
     if [ -d "$INSTALLED" ]; then
         mkdir -p "$BACKUP_DIR"
-        mv "$INSTALLED" "$BACKUP_DIR/Tokei-replaced-by-rollback-$(version_of "$INSTALLED")-$(date +%Y%m%d-%H%M%S).app"
+        mv "$INSTALLED" "$BACKUP_DIR/RolledBack-$(version_of "$INSTALLED")-$(date +%Y%m%d-%H%M%S).app"
     fi
     mv "$latest" "$INSTALLED"
     echo "==> 已回退到 $(version_of "$INSTALLED")（来自 $latest）"
@@ -124,15 +124,26 @@ codesign --verify --deep --strict "$NEW_APP"
 
 # ---------- 安装（旧版本先备份；备份超过 BACKUP_KEEP 个时最旧的移到废纸篓） ----------
 quit_installed
+backup=""
 if [ -d "$INSTALLED" ]; then
     mkdir -p "$BACKUP_DIR"
     backup="$BACKUP_DIR/Tokei-$(version_of "$INSTALLED")-$(date +%Y%m%d-%H%M%S).app"
     mv "$INSTALLED" "$backup"
     echo "==> 旧版本已备份到 $backup"
-    prune_backups
 fi
 mkdir -p "$INSTALL_DIR"
-ditto "$NEW_APP" "$INSTALLED"
+if ! ditto "$NEW_APP" "$INSTALLED"; then
+    echo "!! 安装失败，正在恢复旧版本" >&2
+    if [ -e "$INSTALLED" ]; then
+        mkdir -p "$HOME/.Trash"
+        mv "$INSTALLED" "$HOME/.Trash/Tokei-failed-$$.app" 2>/dev/null || true
+    fi
+    if [ -n "$backup" ] && [ -d "$backup" ]; then
+        mv "$backup" "$INSTALLED"
+    fi
+    exit 1
+fi
+[ -z "$backup" ] || prune_backups
 xattr -cr "$INSTALLED" 2>/dev/null || true
 codesign --verify --deep --strict "$INSTALLED"
 echo "==> 已安装 Tokei $(version_of "$INSTALLED") 到 $INSTALLED"

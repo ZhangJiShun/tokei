@@ -778,7 +778,6 @@
 "皮肤" = "Thème";
 "每日轮换（七曜）" = "Rotation quotidienne (7 jours)";
 "玻璃（原版）" = "Verre (original)";
-"固定使用" = "Toujours utiliser";
 "今天 · %1$@%2$@" = "Aujourd’hui · %1$@ %2$@";
 "每天 0 点自动换下一套" = "Passe au suivant à minuit";
 "固定使用这一套，不再每天轮换。" = "Thème fixe, sans rotation quotidienne.";

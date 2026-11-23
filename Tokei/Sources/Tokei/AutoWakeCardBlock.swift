@@ -77,11 +77,12 @@ struct AutoWakeAccountRow: View {
         let loggedIn = manager.isLoggedInDir(slot)
         let line = statusLine(state, loggedIn: loggedIn)
         let paused = loggedIn && !binding.wrappedValue
+        let number = showsIdentity ? Self.displayNumber(slot) : slot
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
                 if showsIdentity {
-                    AccountBadge(number: displayNumber, tint: loggedIn ? Theme.claude : Theme.tTertiary, size: 16)
-                    Text(state.email ?? L("账号 %@", "\(displayNumber)"))
+                    AccountBadge(number: number, tint: loggedIn ? Theme.claude : Theme.tTertiary, size: 16)
+                    Text(state.email ?? L("账号 %@", "\(number)"))
                         .font(.system(size: Theme.fontSize(11.5)))
                         .foregroundStyle(paused ? Theme.tTertiary : Theme.tPrimary)
                         .lineLimit(1)

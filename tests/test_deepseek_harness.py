@@ -69,8 +69,10 @@ class DeepSeekHarnessTests(unittest.TestCase):
         self.assertAlmostEqual(record["cost_cny"], 9.0 + 27.0 + 0.30, places=12)
 
     def test_card_uses_harness_inclusive_input_and_output_labels(self):
-        source = (Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei"
-                  / "PanelView.swift").read_text(encoding="utf-8")
+        source = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in sorted((Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei").glob("PanelView*.swift"))
+        )
 
         self.assertIn("inclusiveIO: true", source)
         self.assertIn('L("输入"), Fmt.human(r.in + r.cr + r.cw)', source)

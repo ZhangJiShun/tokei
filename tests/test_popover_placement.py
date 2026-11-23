@@ -36,7 +36,7 @@ class PopoverPlacementTests(unittest.TestCase):
 
     def test_app_uses_a_fixed_frame_without_reshowing_while_open(self):
         app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
-        panel_source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel_source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
 
         self.assertIn("panelAnchorButton = sender", app_source)
         self.assertIn("button.window?.screen?.visibleFrame", app_source)
@@ -53,7 +53,7 @@ class PopoverPlacementTests(unittest.TestCase):
         切页签、刷新数据仍然不能改画布（issue #97）。
         """
         app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
-        panel_source = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel_source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
 
         # 只有两处摆放：打开面板，以及换到宽度不同的页面
         self.assertEqual(app_source.count("panelController.show(size: "), 1)
@@ -84,7 +84,7 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertIn("CGPath(roundedRect:", window)
         for gone in ("flare", "外扩"):
             self.assertNotIn(gone, window + placement + app_source, f"{gone} 已删除")
-        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         self.assertNotIn("PanelWindow.flare", panel)
 
     def test_panel_is_real_frosted_glass_shaped_by_a_mask_image(self):
@@ -102,7 +102,7 @@ class PopoverPlacementTests(unittest.TestCase):
     def test_panel_collapses_on_outside_click_and_when_the_mouse_leaves(self):
         app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
         window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
-        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
 
         # 点外面收起，固定住的不收
         self.assertIn("!self.store.panelPinned", app_source)
@@ -152,7 +152,7 @@ class PopoverPlacementTests(unittest.TestCase):
         """
         app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
         window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
-        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
 
         self.assertIn("host.sizingOptions = []", app_source)
         self.assertIn("animationBehavior = .none", window)

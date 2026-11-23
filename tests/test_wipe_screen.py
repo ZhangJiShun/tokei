@@ -35,7 +35,7 @@ class WipeScreenTests(unittest.TestCase):
         self.assertIn("return nil", wipe)
         # 保护期、阈值都来自纯逻辑
         self.assertIn("WipeScreenGuard(", wipe)
-        panel = (SRC / "PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((SRC).glob("PanelView*.swift")))
         # 标题栏的擦屏幕按钮已收进「快捷」弹层（QuickTile），工具页也有「开始」按钮
         quick = (SRC / "BrightnessPopover.swift").read_text()
         self.assertIn('QuickTile(icon: "display"', quick)

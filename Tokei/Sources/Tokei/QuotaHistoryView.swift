@@ -977,30 +977,32 @@ struct QuotaHistoryView: View {
     private func makeFrame() -> QuotaHistoryFrame {
         let now = Date()
         let start = now.addingTimeInterval(TimeInterval(-span.rawValue * 60 * 60))
+        let timeline = effectiveAccount != nil ? ClaudeAccounts.load().timeline : nil
+        let allScoped = scoped(history.points, timeline: timeline)
         return QuotaHistoryFrame(
             now: now,
             start: start,
             projection: QuotaHistoryProjection(
-                points: scoped(history.points(since: start)),
+                points: scoped(history.points(since: start), timeline: timeline),
                 tool: tool,
                 selectedWindow: tool == .antigravity ? antigravityWindow.title : nil
             ),
             // 账号视图里没登录的空档是常态，不算「说不清归属」，别每天都标「约」。
             latestRecovery: QuotaHistoryProjection.latestRecovery(
-                from: scoped(history.points), tool: tool,
+                from: allScoped, tool: tool,
                 selectedWindow: tool == .antigravity ? antigravityWindow.title : nil),
             daily: QuotaHistoryProjection.dailyConsumption(
-                from: scoped(history.points), tool: tool,
+                from: allScoped, tool: tool,
                 edgeTolerance: effectiveAccount == nil ? 2 * 3600 : 400 * 86400)
         )
     }
 
     /// 只留这个账号登录时记下的点；没有选账号时原样返回。
-    private func scoped(_ points: [QuotaHistoryPoint]) -> [QuotaHistoryPoint] {
+    private func scoped(_ points: [QuotaHistoryPoint], timeline: [ClaudeAccountSwitch]? = nil) -> [QuotaHistoryPoint] {
         guard let org = effectiveAccount else { return points }
         // 旧点位没有组织标记：按换号时间线推断（只读推断，不改历史文件）；时间线开始之前的归不了账号。
-        let timeline = ClaudeAccounts.load().timeline
-        return points.filter { ($0.claudeOrg ?? ClaudeAccounts.org(at: $0.timestamp, in: timeline)) == org }
+        let resolvedTimeline = timeline ?? ClaudeAccounts.load().timeline
+        return points.filter { ($0.claudeOrg ?? ClaudeAccounts.org(at: $0.timestamp, in: resolvedTimeline)) == org }
     }
 
     private func seriesColor(for window: String) -> Color {

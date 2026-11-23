@@ -181,6 +181,16 @@ if [ "${TOKEI_SKIP_DMG:-0}" != "1" ] && command -v hdiutil &>/dev/null; then
 
     TMP_DMG="/tmp/tokei_rw_$$.dmg"
     MOUNT_DIR="/tmp/tokei_mount_$$"
+    DEVICE=""
+
+    cleanup_dmg() {
+        if [ -n "${DEVICE:-}" ]; then
+            hdiutil detach -force "$DEVICE" >/dev/null 2>&1 || true
+            DEVICE=""
+        fi
+        rm -rf "${MOUNT_DIR:-}" "${TMP_DMG:-}" 2>/dev/null || true
+    }
+    trap cleanup_dmg EXIT INT TERM
 
     # 创建可读写 DMG
     mkdir -p "$MOUNT_DIR"
@@ -270,13 +280,15 @@ APPLE
         fi
     done
     if [ "$EJECTED" -ne 1 ]; then
-        hdiutil detach -force "$DEVICE" 2>/dev/null
+        hdiutil detach -force "$DEVICE" 2>/dev/null || true
     fi
+    DEVICE=""
     sleep 1
 
     # 转为压缩只读 DMG
     hdiutil convert "$TMP_DMG" -format UDZO -o "$DMG" 2>/dev/null
     rm -f "$TMP_DMG"
+    trap - EXIT INT TERM
     echo "DMG: $(pwd)/$DMG"
 
     /bin/bash generate_update_metadata.sh "$VERSION" "$DMG" latest.json

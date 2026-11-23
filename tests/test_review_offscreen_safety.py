@@ -15,12 +15,12 @@ class ReviewOffscreenSafetyTests(unittest.TestCase):
                      "ProviderCredentialStore.environmentOverrides()", "proc.run()"):
             self.assertLess(guard, block.index(call))
         self.assertIn('exitCode: -1, elapsed: 0, timedOut: false)', block[:block.index("let deepSeekSessions")])
-        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         settings = panel[panel.index(".onAppear {\n            guard !RenderMode.offscreen") :]
         for call in ("loginItem.refresh()", "loadProviderSettings()", "SyncManager.loadConfig()",
                      "store.startAutoSync(minutes: syncInterval)", "Self.gitRemoteUrl(syncDir)"):
             self.assertLess(settings.index("guard !RenderMode.offscreen else { return }"), settings.index(call))
-        block = panel[panel.index("private func loadProviderSettings() {"):]
+        block = panel[panel.index("func loadProviderSettings() {"):]
         self.assertLess(block.index("guard !RenderMode.offscreen else { return }"), block.index("ProviderCredentialStore.token("))
 
     def test_fixture_guard_runs_without_reaching_collector_body(self):
@@ -29,7 +29,7 @@ class ReviewOffscreenSafetyTests(unittest.TestCase):
         source = (ROOT / "Tokei/Sources/Tokei/DataLoader.swift").read_text()
         prefix = source[source.index("static func runScriptRaw("):]
         prefix = prefix[:prefix.index("let deepSeekSessions")]
-        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
         settings_prefix = panel[panel.index(".onAppear {\n            guard !RenderMode.offscreen"):]
         settings_prefix = settings_prefix[len(".onAppear {"):settings_prefix.index("loginItem.refresh()")]
         swift = '''import Foundation

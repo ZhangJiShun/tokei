@@ -237,10 +237,19 @@ enum AutoWakeProcessRunner {
             }
             if process.isRunning {
                 process.terminate()
-                reader.wait()
+                let killDeadline = ProcessInfo.processInfo.systemUptime + 2
+                while process.isRunning, ProcessInfo.processInfo.systemUptime < killDeadline {
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                if process.isRunning {
+                    kill(process.processIdentifier, SIGKILL)
+                }
+                _ = reader.wait(timeout: .now() + 5)
                 return nil
             }
-            reader.wait()
+            if reader.wait(timeout: .now() + 5) == .timedOut {
+                return nil
+            }
             return AutoWakeEngine.Output(
                 status: process.terminationStatus,
                 text: String(decoding: collected, as: UTF8.self))

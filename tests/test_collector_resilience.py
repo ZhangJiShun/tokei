@@ -174,6 +174,23 @@ class LockTimeoutTests(unittest.TestCase):
             result = USAGE.compute(local_only=True)
         self.assertIn("scan_lock", result["_errors"])
 
+    def test_compute_skips_cache_and_memo_writes_when_scan_lock_times_out(self):
+        root = Path(self.tmp.name)
+        self.hold()
+        with mock.patch.object(USAGE, "_LOCK_WAIT_SECONDS", 0.3), \
+             mock.patch.object(USAGE, "_LEDGER_FILE", str(root / "ledger.json")), \
+             mock.patch.object(USAGE, "_DEFAULT_SCAN_CACHE_FILE", str(root / "cache.json")), \
+             mock.patch.object(USAGE, "_LEGACY_SCAN_CACHE_FILE", str(root / "absent.json")), \
+             mock.patch.object(USAGE, "_save_scan_cache") as save_cache, \
+             mock.patch.object(USAGE, "_scan_memo_flush") as memo_flush, \
+             mock.patch.dict(USAGE._LEDGER_CACHE, data=None, dirty=False, readonly=False):
+            result = USAGE.compute(local_only=True)
+        self.assertIn("scan_lock", result["_errors"])
+        save_cache.assert_not_called()
+        memo_flush.assert_not_called()
+        self.assertFalse((root / "cache.json").exists())
+        self.assertFalse((root / "scan_memo.json").exists())
+
     def test_default_wait_is_below_app_timeout(self):
         self.assertLess(USAGE._LOCK_WAIT_SECONDS, 180)
 

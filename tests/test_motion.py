@@ -6,7 +6,9 @@ SRC = ROOT / "Tokei" / "Sources" / "Tokei"
 
 
 def read(name):
-    return (SRC / name).read_text()
+    if name == "PanelView.swift":
+        return "\n".join(p.read_text(encoding="utf-8") for p in sorted((SRC).glob("PanelView*.swift")))
+    return (SRC / name).read_text(encoding="utf-8")
 
 
 class MotionTests(unittest.TestCase):

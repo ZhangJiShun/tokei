@@ -24,7 +24,7 @@ def source_block(source, marker):
 @unittest.skipUnless(sys.platform == "darwin", "Native SwiftUI grid is macOS-only")
 class MetricGridRefreshTests(unittest.TestCase):
     def test_updates_do_not_keep_old_metric_cells(self):
-        panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
+        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((SRC).glob("PanelView*.swift")))
         design = (SRC / "Design.swift").read_text(encoding="utf-8")
         source = (ROOT / "tests/swift/MetricGridRefreshCheck.swift.in").read_text(encoding="utf-8")
         cells = source_block(design, "struct MetricCell: View")
