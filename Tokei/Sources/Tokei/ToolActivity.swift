@@ -175,6 +175,11 @@ struct ActivityTool: Hashable, Identifiable {
             var roots = [home + "/.gemini/antigravity-cli/conversations",
                          home + "/.gemini/antigravity/conversations",
                          home + "/.gemini/antigravity-ide/conversations"]
+            // T3 Code 等界面用 `agy acp --gemini-dir <目录>` 启动：会话在 ~/.t3/userdata/providers/antigravity/<配置哈希>/antigravity-acp/conversations。
+            let t3 = home + "/.t3/userdata/providers/antigravity"
+            for hash in ((try? FileManager.default.contentsOfDirectory(atPath: t3)) ?? []).sorted() {
+                roots.append(t3 + "/" + hash + "/antigravity-acp/conversations")
+            }
             if let configured = env["TOKEI_ANTIGRAVITY_DIR"], !configured.isEmpty {
                 roots.append(ActivityLogLocations.expand(configured, home: home))
             }

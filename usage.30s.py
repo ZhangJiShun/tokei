@@ -201,6 +201,9 @@ GEMINI_DIRS = _path_candidates(
     os.path.join(HOME, ".gemini", "antigravity", "conversations"),
     os.path.join(HOME, ".gemini", "antigravity-ide", "conversations"),
     os.path.join(HOME, ".gemini", "gemini-cli", "conversations"),
+    # T3 Code 等第三方界面用 `agy acp --gemini-dir <目录>` 启动，会话落在它自己的目录里（中间一层是配置哈希）。
+    *sorted(glob.glob(os.path.join(
+        HOME, ".t3", "userdata", "providers", "antigravity", "*", "antigravity-acp", "conversations"))),
     *([os.environ["TOKEI_ANTIGRAVITY_DIR"]] if "TOKEI_ANTIGRAVITY_DIR" in os.environ else []))
 GROK_HOME = os.path.abspath(os.path.expanduser(
     os.environ.get("GROK_HOME", os.path.join(HOME, ".grok"))))
