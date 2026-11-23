@@ -72,7 +72,7 @@ enum MenuBarIdle {
             groups.append(group)
             for row in group.rows {
                 guard let w = built.windows.first(where: { $0.id == row.id }) else { continue }
-                labeled.append((tools.count > 1 ? "\(tool.shortName) \(row.title)" : row.title,
+                labeled.append((tools.count > 1 ? "\(tool.shortName) \(row.verdictTitle)" : row.verdictTitle,
                                 MenuBarDynamic.panelWindow(w)))
             }
         }

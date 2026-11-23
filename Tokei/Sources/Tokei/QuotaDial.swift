@@ -288,6 +288,14 @@ struct QuotaDialView: View {
         .frame(width: size, height: size)
     }
 
+    /// 表盘中央用的窗口名：去掉「Gemini 」这类工具前缀。
+    static func centreTitle(_ title: String) -> String {
+        for prefix in ["Gemini "] where title.hasPrefix(prefix) && title.count > prefix.count {
+            return String(title.dropFirst(prefix.count))
+        }
+        return title
+    }
+
     /// 中央：第一个窗口的重置倒计时（不足一天 h:mm，超过一天 XdYh），没有重置时间时直接写剩余 %。
     @ViewBuilder
     private func centre(_ w: QuotaDialWindow?, k: CGFloat, now: Date) -> some View {
@@ -330,10 +338,13 @@ struct QuotaDialView: View {
                             .font(.system(size: smallSize))
                             .foregroundStyle(w.stale ? Theme.tTertiary : Theme.tSecondary)
                     }
-                    Text(L("%@ 剩余 %@%%", w.title, "\(Int(w.remaining.rounded()))"))
+                    // 中央空间只有环内一小块：窗口名去掉工具前缀（「Gemini 周」→「周」，下方已写明是哪个工具），
+                    // 仍然过长时整体缩小，不让文字顶到环上。
+                    Text(L("%@ 剩余 %@%%", Self.centreTitle(w.title), "\(Int(w.remaining.rounded()))"))
                         .font(.num(smallSize * 0.95))
                         .foregroundStyle(Theme.tTertiary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .numberTransition(w.remaining.rounded())
                 }
             }

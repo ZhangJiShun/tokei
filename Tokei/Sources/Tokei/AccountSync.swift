@@ -194,6 +194,9 @@ struct AccountsPageView: View {
                 GrokAccountCard(grok: grok, liveEnabled: grokLiveQuotaEnabled,
                                 onOpenSettings: onOpenSettings).staggerIn(4)
             }
+            if let agy = usage?.antigravity, AntigravityAccountCard.isVisible(agy) {
+                AntigravityAccountCard(quota: agy).staggerIn(5)
+            }
         }
         .onAppear { sync.refresh() }
     }

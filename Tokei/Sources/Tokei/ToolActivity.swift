@@ -164,8 +164,26 @@ struct ActivityTool: Hashable, Identifiable {
         },
         isActivityFile: { $0.hasSuffix(".log") })
 
+    /// Antigravity（agy 命令行 / 桌面版）：会话存在 ~/.gemini/antigravity*/conversations/<uuid>.db（SQLite，WAL 模式，
+    /// 对话时 .db-wal 持续写入）。用量和额度挂在采集器的「gemini」名下（Gemini CLI 与 Antigravity 同一张卡）。
+    static let antigravity = ActivityTool(
+        id: "antigravity", usageIDs: ["gemini"], name: "Antigravity", shortName: "Antigravity",
+        defaultsKey: "menuBarDynamicAntigravity", icon: .color("antigravity-color"), mark: "antigravity-mono",
+        app: .init(bundleIDs: ["com.google.antigravity"]),
+        tint: .init(r: 0.62, g: 0.52, b: 0.92), metric: .quota, quotaPage: .none,
+        logRoots: { home, env in
+            var roots = [home + "/.gemini/antigravity-cli/conversations",
+                         home + "/.gemini/antigravity/conversations",
+                         home + "/.gemini/antigravity-ide/conversations"]
+            if let configured = env["TOKEI_ANTIGRAVITY_DIR"], !configured.isEmpty {
+                roots.append(ActivityLogLocations.expand(configured, home: home))
+            }
+            return roots
+        },
+        isActivityFile: { $0.hasSuffix(".db") || $0.hasSuffix(".db-wal") })
+
     /// 登记顺序 = 设置里胶囊的顺序。
-    static let all: [ActivityTool] = [.claude, .codex, .kimicode, .grok, .workbuddy, .doubaowork]
+    static let all: [ActivityTool] = [.claude, .codex, .kimicode, .grok, .antigravity, .workbuddy, .doubaowork]
 
     /// 额度页里「用量趋势」出现的工具，顺序 = 统计列和图例的顺序。
     static var trendTools: [ActivityTool] { all.filter { $0.quotaPage != .none } }

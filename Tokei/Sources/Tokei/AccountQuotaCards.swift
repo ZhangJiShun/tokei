@@ -655,6 +655,69 @@ struct GrokBotAccountCard: View {
     }
 }
 
+// MARK: - Antigravity 账号卡（agy 命令行 / 桌面版）
+
+/// 两组模型（Gemini；Claude · GPT）各有 5h 与周两个窗口：分两小组，组内 5h 在左、周在右。
+struct AntigravityAccountCard: View {
+    var quota: ProviderQuotaStat
+
+    /// 读到过额度、或有账号信息才出这张卡（没装 Antigravity 的人不用看到空卡）。
+    static func isVisible(_ q: ProviderQuotaStat) -> Bool {
+        q.available || q.account != nil || q.plan != nil
+    }
+
+    private struct Group: Identifiable {
+        var id: String
+        var title: String
+        var windows: [AccountWindow]
+    }
+
+    private var groups: [Group] {
+        let specs: [(key: String, title: String)] = [("gemini", L("Gemini 模型")), ("3p", L("Claude · GPT 模型"))]
+        return specs.compactMap { spec in
+            let list: [AccountWindow] = [("5h", "5h", 300.0), ("weekly", L("周"), 10_080.0)].compactMap { cadence in
+                guard let w = quota.windows.first(where: { $0.id == "antigravity-\(spec.key)-\(cadence.0)" }),
+                      w.usage_known, let used = w.used_pct else { return nil }
+                return AccountWindow(id: w.id, title: cadence.1, remaining: remainingPercent(used), reset: w.reset,
+                                     tier: cadence.0 == "5h" ? 0 : 1, stale: quota.stale, minutes: cadence.2)
+            }
+            return list.isEmpty ? nil : Group(id: spec.key, title: spec.title, windows: list)
+        }
+    }
+
+    var body: some View {
+        let groups = groups
+        Card(tint: Theme.gemini) {
+            VStack(alignment: .leading, spacing: 10) {
+                ToolCardHeader(mark: .tool(.antigravity), name: "Antigravity") {
+                    if let plan = quota.plan, !plan.isEmpty { AccountChip(text: plan, color: Theme.gemini) }
+                }
+                if let account = quota.account, !account.isEmpty {
+                    AccountIdentityLine(identity: account, plan: nil, tint: Theme.gemini,
+                                        status: (L("当前"), Theme.okGreen))
+                }
+                if groups.isEmpty {
+                    CardNote(text: quota.available ? L("还没读到额度")
+                                                   : L("还没读到额度。agy 没在运行，或本机服务暂时读不到；打开 agy 后会自动读取。"))
+                } else {
+                    ForEach(groups) { group in
+                        Text(group.title)
+                            .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
+                            .foregroundStyle(Theme.tSecondary)
+                        AccountWindowsView(windows: group.windows, tint: Theme.gemini)
+                        AccountPaceLine(windows: group.windows.map { w in
+                            var named = w
+                            named.title = group.id == "gemini" ? "Gemini \(w.title)" : "Claude/GPT \(w.title)"
+                            return named
+                        })
+                    }
+                }
+                UpdatedLine(updated: quota.updated)
+            }
+        }
+    }
+}
+
 // MARK: - 设置里手填 Claude 账号的邮箱和套餐
 
 enum ClaudeAccountProfileEditor {

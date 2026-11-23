@@ -277,11 +277,11 @@ enum MenuBarDynamic {
               windowMinutes: w.windowMinutes, stale: w.stale, timeBased: w.timeBased)
     }
 
-    /// 一个工具的一组：最多 3 个窗口行；读数全过期时标题行改写「N 分钟前的读数」。
+    /// 一个工具的一组：最多 4 个窗口行（Antigravity 两组各两个）；读数全过期时标题行改写「N 分钟前的读数」。
     static func panelGroup(tool: ActivityTool, status: MiniPanelContent.Status, windows: [MiniPanelBuilder.Window],
                            shownID: String?, updated: Int?, account: Int? = nil,
                            now: Date) -> MiniPanelContent.Group {
-        let rows = windows.prefix(3).map { MiniPanelBuilder.row($0, shown: $0.id == shownID, now: now) }
+        let rows = MiniPanelBuilder.orderedForDisplay(windows).prefix(4).map { MiniPanelBuilder.row($0, shown: $0.id == shownID, now: now) }
         let shownStatus = status == .none
             ? status : MiniPanelBuilder.staleStatus(updated: updated, rows: rows, now: now) ?? status
         return .init(toolID: tool.id, name: tool.displayName, account: account, status: shownStatus, rows: rows)
@@ -296,7 +296,7 @@ enum MenuBarDynamic {
                           shownID: shownID, updated: updated, now: now)
         if group.rows.isEmpty { group.status = status }
         let labeled = group.rows.compactMap { row in
-            windows.first(where: { $0.id == row.id }).map { (row.title, panelWindow($0)) }
+            windows.first(where: { $0.id == row.id }).map { (row.verdictTitle, panelWindow($0)) }
         }
         return MiniPanelContent(groups: [group], verdict: MiniPanelBuilder.verdict(labeled, now: now),
                                 also: also)

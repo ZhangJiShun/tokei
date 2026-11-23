@@ -860,3 +860,6 @@
 "默认开启，可随时关闭。用 Codex 登录凭据向 chatgpt.com 只读查询最新额度和重置卡；关闭后额度只从 Codex 本地会话日志里读，可能落后于实际。" = "Activé par défaut, désactivable à tout moment. Utilise votre connexion Codex pour lire le dernier quota et les cartes de réinitialisation sur chatgpt.com (lecture seule). Désactivé, le quota provient uniquement des journaux locaux de Codex et peut être en retard.";
 "模型价格自动核对" = "Vérification automatique des prix";
 "默认开启，可随时关闭。今天用到价格表里没有的模型时，从 OpenRouter 和 OpenAI 官网的公开价目核对价格，不发送用量或凭据；关闭后只用内置价格表。" = "Activé par défaut, désactivable à tout moment. Si vous utilisez aujourd'hui un modèle absent de la grille, Tokei vérifie les prix publics d'OpenRouter et d'OpenAI, sans envoyer d'utilisation ni d'identifiants. Désactivé, seule la grille intégrée est utilisée.";
+"Gemini 模型" = "Modèles Gemini";
+"Claude · GPT 模型" = "Modèles Claude · GPT";
+"还没读到额度。agy 没在运行，或本机服务暂时读不到；打开 agy 后会自动读取。" = "Aucun quota lu. agy n'est pas lancé ou son service local est injoignable ; la lecture reprendra dès qu'agy sera ouvert.";

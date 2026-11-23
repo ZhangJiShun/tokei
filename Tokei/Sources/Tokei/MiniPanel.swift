@@ -41,6 +41,11 @@ struct MiniPanelContent: Equatable {
         /// 菜单栏上正在显示的就是这个窗口（名称前画小圆点）。
         var shown: Bool
         var tone: Tone
+        /// 同一工具里再分小组（Antigravity：Gemini 模型 / Claude · GPT 模型）；nil = 不分组。
+        var section: String? = nil
+
+        /// 判断结论里用的全名（带小组名）。
+        var verdictTitle: String { section.map { "\($0) \(title)" } ?? title }
     }
 
     struct Big: Equatable {
@@ -138,6 +143,7 @@ enum MiniPanelBuilder {
 
     /// 面板上的窗口名：5h、周写全称，其余沿用表盘的叫法。
     static func title(_ w: Window) -> String {
+        if let split = antigravitySplit(w.id) { return split.cadence }
         switch w.id {
         case "5h": return L("5 小时")
         case "week": return L("本周")
@@ -145,12 +151,36 @@ enum MiniPanelBuilder {
         }
     }
 
+    /// Antigravity 的窗口 id 形如 antigravity-gemini-5h / antigravity-3p-weekly：拆成「模型组」与「窗口」。
+    static func antigravitySplit(_ id: String) -> (section: String, cadence: String)? {
+        guard id.hasPrefix("antigravity-") else { return nil }
+        let section: String
+        if id.hasPrefix("antigravity-gemini-") { section = L("Gemini 模型") }
+        else if id.hasPrefix("antigravity-3p-") { section = L("Claude · GPT 模型") }
+        else { return nil }
+        return (section, id.hasSuffix("5h") ? L("5 小时") : L("周"))
+    }
+
+    /// 同一小组内 5 小时排在周前面；其余窗口保持原顺序。
+    static func orderedForDisplay(_ windows: [Window]) -> [Window] {
+        guard windows.contains(where: { antigravitySplit($0.id) != nil }) else { return windows }
+        func key(_ w: Window) -> (Int, Int) {
+            let group = w.id.hasPrefix("antigravity-gemini-") ? 0 : 1
+            return (group, w.id.hasSuffix("5h") ? 0 : 1)
+        }
+        return windows.enumerated().sorted { a, b in
+            let ka = key(a.element), kb = key(b.element)
+            return ka != kb ? ka < kb : a.offset < b.offset
+        }.map(\.element)
+    }
+
     static func row(_ w: Window, shown: Bool, now: Date) -> MiniPanelContent.Row {
         let minutes = w.reset.map { (Double($0) - now.timeIntervalSince1970) / 60 }
         let resetPassed = minutes.map { $0 <= 0 } ?? false
         let pct = max(0, min(100, w.remaining))
         var row = MiniPanelContent.Row(id: w.id, title: title(w), remaining: pct, state: .fresh,
-                                       resetIn: nil, pace: nil, shown: shown, tone: tone(pct))
+                                       resetIn: nil, pace: nil, shown: shown, tone: tone(pct),
+                                       section: antigravitySplit(w.id)?.section)
         // 窗口已经重置：旧百分比属于上一个窗口，不能再写成「剩余」（issue #63）。
         if resetPassed {
             row.remaining = nil

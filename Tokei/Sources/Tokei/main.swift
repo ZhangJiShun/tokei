@@ -1194,6 +1194,7 @@ enum Shot {
             .init(tool: .claude, remaining: 100), .init(tool: .claude, remaining: 49, extra: 1),
             .init(tool: .codex, remaining: nil), .init(tool: .claude, remaining: 49, stale: true),
             .init(tool: .claude, remaining: 49, keepAwake: true),
+            .init(tool: .antigravity, remaining: 62), .init(tool: .antigravity, remaining: 29),
             .init(tool: .workbuddy, remaining: nil, text: "99"), .init(tool: .workbuddy, remaining: nil, text: "1.2万"), // l10n-ignore
         ]
         let scale: CGFloat = 4
@@ -1308,7 +1309,17 @@ enum Shot {
             .init(id: id, title: title, remaining: remaining, state: state, resetIn: reset, pace: pace,
                   shown: shown, tone: tone)
         }
+        let nowEpoch = Int(Date().timeIntervalSince1970)
+        func agyWindow(_ id: String, _ remaining: Double, _ resetIn: Int, _ minutes: Double) -> MiniPanelBuilder.Window {
+            .init(id: id, title: id, remaining: remaining, reset: nowEpoch + resetIn, windowMinutes: minutes, stale: false, timeBased: false)
+        }
+        let agyGroup = MenuBarDynamic.panelGroup(
+            tool: .antigravity, status: .inUse,
+            windows: [agyWindow("antigravity-gemini-weekly", 62, 5 * 86400, 10080), agyWindow("antigravity-gemini-5h", 71, 9000, 300),
+                      agyWindow("antigravity-3p-weekly", 91, 5 * 86400, 10080), agyWindow("antigravity-3p-5h", 97, 14400, 300)],
+            shownID: "antigravity-gemini-5h", updated: nil, now: Date())
         let samples: [MiniPanelContent] = [
+            MiniPanelContent(groups: [agyGroup], also: []),
             MiniPanelContent(
                 groups: [.init(toolID: "claude", name: "Claude Code", status: .inUse, rows: [
                     row("5h", "5 小时", 59, shown: true), row("week", "本周", 54, reset: "3d 4h", pace: 0.5), // l10n-ignore

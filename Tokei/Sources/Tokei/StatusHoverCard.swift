@@ -214,9 +214,20 @@ struct MiniPanelView: View {
                 Spacer(minLength: 6)
                 statusView(group.status, also: also)
             }
-            ForEach(Array(group.rows.enumerated()), id: \.offset) { tier, row in
+            ForEach(Array(group.rows.enumerated()), id: \.offset) { index, row in
+                let previous = index > 0 ? group.rows[index - 1] : nil
+                let startsSection = row.section != nil && row.section != previous?.section
+                if startsSection, let section = row.section {
+                    Text(section)
+                        .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
+                        .foregroundStyle(Theme.Glass.tSecondary)
+                        .padding(.top, index == 0 ? 6 : 12)
+                }
+                // 有小组时组内重新数深浅（5 小时满色，周 0.68）。
+                let tier = row.section == nil ? index
+                    : group.rows[..<index].reversed().prefix { $0.section == row.section }.count
                 rowView(row, tier: tier, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.Glass.tPrimary)
-                    .padding(.top, 8)
+                    .padding(.top, startsSection ? 4 : 8)
             }
             if let big = group.big {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -327,6 +338,7 @@ struct MiniPanelView: View {
         case "codex": return Theme.codex
         case "kimicode": return Theme.kimicode
         case "grok": return Theme.grok
+        case "antigravity": return Theme.gemini
         case "workbuddy": return Theme.workbuddy
         case "doubaowork": return Theme.doubaoWork
         default: return Color(nsColor: tool.nsColor)

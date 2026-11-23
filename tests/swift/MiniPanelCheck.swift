@@ -81,6 +81,18 @@ struct MiniPanelCheck {
         withAlso.also = [.init(toolID: "grok", name: "Grok", remaining: 86)]
         try expect(a.identity != withAlso.identity, "同时在用的工具变了应换块")
 
+        // Antigravity：两组模型各 5 小时 + 周，分小组、组内 5 小时在前；判断结论带小组名
+        let agy = MiniPanelBuilder.orderedForDisplay([
+            window("antigravity-gemini-weekly", remaining: 60), window("antigravity-gemini-5h", remaining: 70),
+            window("antigravity-3p-weekly", remaining: 90), window("antigravity-3p-5h", remaining: 95)])
+        try expect(agy.map(\.id) == ["antigravity-gemini-5h", "antigravity-gemini-weekly",
+                                     "antigravity-3p-5h", "antigravity-3p-weekly"], "Antigravity 应按小组、5 小时在前排序")
+        let agyRow = MiniPanelBuilder.row(agy[1], shown: false, now: now)
+        try expect(agyRow.section == "Gemini 模型" && agyRow.title == "周", "行应带小组名和短窗口名")
+        try expect(agyRow.verdictTitle == "Gemini 模型 周", "判断结论里要带小组名")
+        let plain = [window("5h", remaining: 50), window("week", remaining: 40)]
+        try expect(MiniPanelBuilder.orderedForDisplay(plain).map(\.id) == ["5h", "week"], "其他工具顺序不变")
+
         print("mini panel checks passed")
     }
 }
