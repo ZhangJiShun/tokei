@@ -47,6 +47,10 @@ final class ActivityWatcher {
     private let home: String
     /// 只在 FSEvents 队列上用。
     private var growth = GrowthFilter()
+    /// SQLite 的 WAL 是内存映射写入，系统不报「内容变了」的文件事件（实测 30MB 的 WAL 涨了 25 秒一个事件都没有），
+    /// 所以「只认文件变大」的工具靠定时 stat 目录里的 WAL。24 个文件 stat 一遍是微秒级，只在监听这类目录时才有定时器。
+    private var pollTimer: DispatchSourceTimer?
+    static let pollInterval: TimeInterval = 2
 
     private static func fileSize(_ path: String) -> UInt64? {
         (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? UInt64) ?? nil
@@ -79,6 +83,7 @@ final class ActivityWatcher {
         guard !roots.isEmpty else { return }
         start(roots: roots)
         if stream != nil { ActivityClock.shared.update(tools: Set(roots.map(\.tool))) }
+        startPolling(roots: roots.filter { $0.tool.growthOnly })
     }
 
     /// realpath(3)：连 /var → /private/var 这类系统别名也解开，和文件系统事件报的路径一致。
@@ -95,6 +100,8 @@ final class ActivityWatcher {
     }
 
     private func stopStream() {
+        pollTimer?.cancel()
+        pollTimer = nil
         if let stream {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
@@ -126,6 +133,41 @@ final class ActivityWatcher {
             return
         }
         stream = created
+    }
+
+    private func startPolling(roots: [ActivityLogLocations.Root]) {
+        guard !roots.isEmpty else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + Self.pollInterval, repeating: Self.pollInterval, leeway: .milliseconds(500))
+        timer.setEventHandler { [weak self] in self?.pollGrowth(roots: roots) }
+        timer.resume()
+        pollTimer = timer
+    }
+
+    /// 在 watcher 队列上：stat 各目录里满足该工具规则的文件，变大了才算活动。第一轮只记基线。
+    private func pollGrowth(roots: [ActivityLogLocations.Root]) {
+        var grown: [String: ActivityTool] = [:]
+        var candidates: [(path: String, created: Bool)] = []
+        var owner: [String: ActivityTool] = [:]
+        for root in roots {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+            for name in names where root.tool.isActivityFile(name) {
+                let path = root.path + "/" + name
+                candidates.append((path, false)); owner[path] = root.tool
+            }
+        }
+        for path in growth.accept(candidates, sizeOf: Self.fileSize) { grown[path] = owner[path] }
+        let tools = Array(Set(grown.values))
+        guard !tools.isEmpty else { return }
+        deliver(tools)
+    }
+
+    private func deliver(_ tools: [ActivityTool]) {
+        let at = Date()
+        for tool in tools { ActivityClock.shared.record(tool, at: at) }
+        DispatchQueue.main.async { [weak self] in
+            for tool in tools { self?.onActivity?(ToolActivityEvent(tool: tool, at: at)) }
+        }
     }
 
     /// 在 FSEvents 的队列上跑：本批先分类去重，每个工具只切主线程一次。
