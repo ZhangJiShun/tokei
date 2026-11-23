@@ -186,16 +186,16 @@ struct AccountsPageView: View {
             if let codex = usage?.codex, CodexAccountCard.hasContent(codex) {
                 CodexAccountCard(codex: codex).staggerIn(2)
             }
+            if let agy = usage?.antigravity, AntigravityAccountCard.isVisible(agy) {
+                AntigravityAccountCard(quota: agy).staggerIn(3)
+            }
             if let bot = usage?.grokBot.quota,
                GrokBotAccountCard.isVisible(bot, queryEnabled: grokBotQuotaEnabled) {
-                GrokBotAccountCard(quota: bot, queryEnabled: grokBotQuotaEnabled).staggerIn(3)
+                GrokBotAccountCard(quota: bot, queryEnabled: grokBotQuotaEnabled).staggerIn(4)
             }
             if let grok = usage?.grok, GrokAccountCard.isVisible(grok, liveEnabled: grokLiveQuotaEnabled) {
                 GrokAccountCard(grok: grok, liveEnabled: grokLiveQuotaEnabled,
-                                onOpenSettings: onOpenSettings).staggerIn(4)
-            }
-            if let agy = usage?.antigravity, AntigravityAccountCard.isVisible(agy) {
-                AntigravityAccountCard(quota: agy).staggerIn(5)
+                                onOpenSettings: onOpenSettings).staggerIn(5)
             }
         }
         .onAppear { sync.refresh() }
