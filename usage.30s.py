@@ -10645,6 +10645,12 @@ def fetch_antigravity_quota():
             "antigravity", marker, _PROVIDER_QUOTA_FALLBACK_TTL, stale=True)
         if fallback:
             return fallback
+    # agy 重启（比如 T3 Code 重启）的空档里没有进程可问：沿用最近一次读数并标成过期，
+    # 不要让菜单栏、总览一下子变成「—」。
+    fallback = _latest_cached_provider_quota(
+        "antigravity", max_age=_PROVIDER_QUOTA_FALLBACK_TTL, stale=True)
+    if fallback:
+        return fallback
     if last_error:
         raise last_error
     return {}
