@@ -12,7 +12,8 @@
 # 千问办公额度同样默认关闭；开启后仅访问官方桌面端的 127.0.0.1 MCP 适配器，
 # 不读取或解密账号凭据 (config qwenwork_quota_enabled 或 TOKEI_QWENWORK_QUOTA=1)。
 # Cursor / Zed / Sub2API / z.ai 额度默认关闭；开启卡片后才复用本机登录态或 Keychain
-# API Key 查询对应官方/自托管接口。Antigravity 额度只探测已运行的 127.0.0.1 服务。
+# API Key 查询对应官方/自托管接口。Antigravity 额度只问已运行的 127.0.0.1 服务（agy acp / 桌面版），
+# 读不到时在 agy 运行或在用期间跑它自带的只读命令 `agy -p /usage`（不耗额度、有节流退避）。
 # 价格目录与 OpenAI 官方公开价格默认在后台每天核对；不上传本地模型、日志或凭据。
 #   Claude Code: ~/.claude/projects/<proj>/<session>.jsonl  (assistant 行 message.usage,增量)
 #   Codex:       ~/.codex/{sessions,archived_sessions}/**/rollout-*.jsonl[.zst] (token_count 事件,含额度;
@@ -44,6 +45,7 @@ import os
 import sys
 import functools
 import glob
+import shutil
 import hashlib
 import json
 import math
@@ -360,7 +362,20 @@ GROK_QUOTA_CACHE = _writable_path("grok_quota_cache.json")
 QWENWORK_QUOTA_CACHE = _writable_path("qwenwork_quota_cache.json")
 PROVIDER_QUOTA_CACHE = _writable_path("provider_quota_cache.json")
 ANTIGRAVITY_SCAN_CACHE = _writable_path("antigravity_scan_cache.json")
-ANTIGRAVITY_CREDENTIALS_CACHE = _writable_path("antigravity_credentials.json")
+# Antigravity 额度：/usage 探测的状态（退避、版本缓存、各会话库 WAL 大小、正在跑的探测进程组）、
+# 单飞锁、私有工作目录、读数合并表、学到的会话目录。都不含口令。
+ANTIGRAVITY_PROBE_STATE = _writable_path("agy_probe_state.json")
+ANTIGRAVITY_PROBE_LOCK = _writable_path("agy_probe.lock")
+ANTIGRAVITY_PROBE_DIR = _writable_path("agy-probe")
+ANTIGRAVITY_QUOTA_TABLE = _writable_path("antigravity_quota_table.json")
+ANTIGRAVITY_DIRS_FILE = _writable_path("antigravity_dirs.json")
+# 会话目录的固定规则（带 * 的按 glob 展开）；`agy acp --gemini-dir X` 学到的另记在 ANTIGRAVITY_DIRS_FILE。
+ANTIGRAVITY_FIXED_DIR_PATTERNS = (
+    ANTIGRAVITY_DIR,
+    os.path.join(HOME, ".gemini", "antigravity", "conversations"),
+    os.path.join(HOME, ".gemini", "antigravity-ide", "conversations"),
+    os.path.join(HOME, ".t3", "userdata", "providers", "antigravity", "*", "antigravity-acp", "conversations"),
+)
 # IDE 会把语言服务器的 pid / 端口 / CSRF 写进 daemon/ls_*.json；CLI 目前不写。
 # 命令行走不通时靠这些文件兜底，读到之后仍要校验 pid 活着、端口真的在听。
 ANTIGRAVITY_DAEMON_DIRS = (
@@ -493,6 +508,17 @@ def _load_json(path, default):
             return json.load(f)
     except Exception:
         return default
+
+
+# 采集器从运行中的 `agy ... --gemini-dir X` 学到的会话目录（上一轮写进 antigravity_dirs.json），并进 Gemini 扫描。
+def _learned_antigravity_dirs_at_import():
+    data = _load_json(ANTIGRAVITY_DIRS_FILE, {})
+    dirs = data.get("dirs") if isinstance(data, dict) else None
+    return [path for path in dirs if isinstance(path, str) and os.path.isabs(path)] \
+        if isinstance(dirs, list) else []
+
+
+GEMINI_DIRS = _path_candidates("TOKEI_GEMINI_DIR", *GEMINI_DIRS, *_learned_antigravity_dirs_at_import())
 
 
 _PRICING_DB = _load_json(PRICING_FILE, {}).get("models", {})
@@ -7980,8 +8006,9 @@ def scan_qwenwork_quota():
 
 
 # ---------- CodexBar-compatible provider quotas ----------
-# Remote providers are opt-in. Antigravity is the exception: it only probes an
-# already-running loopback language server and never starts the app/CLI.
+# Remote providers are opt-in. Antigravity is the exception: it only asks an
+# already-running loopback language server (agy acp / desktop app), and falls back to
+# agy's own read-only `agy -p /usage` only while an agy process is running or in use.
 _PROVIDER_QUOTA_TTL = 300
 _PROVIDER_QUOTA_FALLBACK_TTL = 3600
 _PROVIDER_QUOTA_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -9999,20 +10026,111 @@ def scan_zai_quota():
 
 
 # ----- Antigravity loopback quota -----
+# 读额度的三条路，按顺序：
+# 1. 直连：只对 `agy acp`（T3 Code 等界面启动，本机服务不要口令）和桌面版/IDE 的
+#    language_server（口令在它自己的命令行或 daemon/ls_*.json 里）发请求。交互式 `agy` 和
+#    `agy -p` 的口令只在进程内存里，直连必然 401，还会在 agy 日志里留 TLS 错误，所以不碰。
+#    口令只在内存里用完即弃，不落盘；不读任何别的进程的环境变量。
+# 2. `/usage` 探测：agy 自带的只读命令 `agy -p /usage --output-format json`（不耗额度、
+#    不新建会话库），按「在用 / 空闲」节流、单飞、失败退避、未登录暂停。
+# 3. 合并表里的旧读数：同一窗口剩余只降不升（回升要隔 300 秒再确认），保留到窗口重置。
 
 # 没装/没开 Antigravity 时 ps 全表扫描恒为空,但每 30 秒一个 tick 都要付一次
 # spawn(30ms+)。扫空后在这段时间内不重扫;90 秒也把新启动 Antigravity 的
 # 发现延迟压在两三个 tick 内。
 _ANTIGRAVITY_SCAN_MISS_TTL = 90
 
+# 时间预算（秒）。整轮供应商额度查询限时 30 秒（_PROVIDER_QUOTA_TOTAL_TIMEOUT），
+# 最坏情况下这几段依次走完，加起来必须小于它（测试会检查）。
+_ANTIGRAVITY_PS_TIMEOUT = 2.0               # ps 列进程
+_ANTIGRAVITY_DIRECT_REQUEST_TIMEOUT = 1.0   # 直连单次请求
+_ANTIGRAVITY_DIRECT_BUDGET = 5.0            # 直连全部进程合计（含查监听端口）
+_ANTIGRAVITY_ORPHAN_CHECK_TIMEOUT = 1.0     # 查上次探测留下的孤儿进程命令行
+_ANTIGRAVITY_VERSION_TIMEOUT = 3.0          # agy --version（只在二进制变了才跑）
+_ANTIGRAVITY_PROBE_TIMEOUT = 12.0           # agy -p /usage 硬超时
+_ANTIGRAVITY_PROBE_KILL_GRACE = 1.0         # SIGTERM 之后等多久再 SIGKILL
+_ANTIGRAVITY_BUDGET_PARTS = (
+    _ANTIGRAVITY_PS_TIMEOUT, _ANTIGRAVITY_DIRECT_BUDGET,
+    _ANTIGRAVITY_ORPHAN_CHECK_TIMEOUT, _ANTIGRAVITY_PROBE_KILL_GRACE,
+    _ANTIGRAVITY_VERSION_TIMEOUT, _ANTIGRAVITY_PROBE_TIMEOUT, _ANTIGRAVITY_PROBE_KILL_GRACE,
+)
+
+_ANTIGRAVITY_PROBE_ARGS = ("-p", "/usage", "--output-format", "json")
+_ANTIGRAVITY_PROBE_MAX_OUTPUT = 1 << 20          # 1 MiB
+_ANTIGRAVITY_MIN_AGY_VERSION = (1, 1, 11)        # 更低版本会把 /usage 当提问、耗额度
+_ANTIGRAVITY_INUSE_WINDOW = 300                  # 会话库 WAL 5 分钟内长过 = 在用
+_ANTIGRAVITY_WAL_BATCH_LIMIT = 3                 # 一批超过 3 个库同时变：多半是同步/迁移，整批忽略
+_ANTIGRAVITY_INUSE_PROBE_AGE = 300
+_ANTIGRAVITY_IDLE_PROBE_AGE = 1800
+_ANTIGRAVITY_BACKOFF_STEPS = (60, 120, 240, 480, 600)
+_ANTIGRAVITY_LOGGED_OUT_PAUSE = 6 * 3600
+_ANTIGRAVITY_ORPHAN_AGE = 20
+_ANTIGRAVITY_SAME_WINDOW_SLACK = 120
+_ANTIGRAVITY_RISE_CONFIRM = 300
+_ANTIGRAVITY_FRESH_5H_LEFT = 4 * 3600 + 55 * 60
+_ANTIGRAVITY_STALE_IN_USE = 600
+_ANTIGRAVITY_STALE_IDLE = _ANTIGRAVITY_IDLE_PROBE_AGE + 600
+_ANTIGRAVITY_DROP_AFTER_RESET = 86400
+_ANTIGRAVITY_LOGIN_WORDS = re.compile(
+    r"not\s+logged\s+in|logged\s+out|sign(?:ed)?[\s_-]*in|log[\s_-]*in", re.I)
+
+# 窗口按「Gemini 5h、Gemini 周、Claude/GPT 5h、Claude/GPT 周」输出，上游顺序变了也照这个排。
+_ANTIGRAVITY_QUOTA_WINDOWS = (
+    ("gemini-5h", "Gemini 5h", 300),
+    ("gemini-weekly", "Gemini 周", 10080),
+    ("3p-5h", "Claude/GPT 5h", 300),
+    ("3p-weekly", "Claude/GPT 周", 10080),
+)
+_ANTIGRAVITY_ARGON_WINDOW = ("gemini-argon-weekly", "Gemini 4 Argon 周", 10080)
+
+
+def _antigravity_window_meta(bucket_id):
+    for key, title, minutes in (*_ANTIGRAVITY_QUOTA_WINDOWS, _ANTIGRAVITY_ARGON_WINDOW):
+        if key == bucket_id:
+            return {
+                "title": title, "minutes": minutes,
+                "cadence": "5h" if minutes == 300 else "week",
+                "group": "3p" if key.startswith("3p-") else "gemini",
+                "scope": "model" if key == "gemini-argon-weekly" else None,
+            }
+    return None
+
+
+def _antigravity_now():
+    return datetime.now().timestamp()
+
+
+# ---- 进程识别 ----
 
 def _antigravity_extract_flag(command, flag):
     match = re.search(re.escape(flag) + r"(?:=|\s+)([^\s]+)", command, re.I)
     return match.group(1) if match else None
 
 
-def _antigravity_process_kind(command):
-    lower = command.lower()
+def _antigravity_command_tokens(command):
+    """命令行拆成 token；Windows 上带引号的第一个 token（含空格的路径）整体保留。"""
+    text = str(command or "").strip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        if end > 0:
+            return [text[1:end]] + text[end + 1:].split()
+    return text.split()
+
+
+def _antigravity_executable_name(token):
+    name = re.split(r"[/\\]", str(token or "").strip().strip("\"'"))[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _antigravity_is_probe_args(args):
+    probe = list(_ANTIGRAVITY_PROBE_ARGS)
+    return any(list(args[i:i + len(probe)]) == probe for i in range(len(args)))
+
+
+def _antigravity_process_mode(command):
+    """ide / acp / print / cli；不是 Antigravity 返回 None。
+    agy 只认命令行第一个 token 的可执行文件名，`zsh -c "... agy -p ..."` 这类包装不算。"""
+    lower = str(command or "").lower()
     # Windows 的命令行常带引号："C:\…\language_server_windows_x64.exe" --csrf_token …
     language_server = re.search(
         r"(^|[/\\])language(?:_|-)server(?:[_-][a-z0-9]+)*(?:\.exe)?\"?(?:\s|$)", lower)
@@ -10021,9 +10139,15 @@ def _antigravity_process_kind(command):
                                        "antigravity ide.app/"))
     if language_server and app_match:
         return "ide"
-    if re.search(r"(^|[/\\])(antigravity-cli|antigravity_cli|agy)(?:\.exe)?\"?(?:\s|[/\\]|$)", lower):
-        return "cli"
-    return None
+    tokens = _antigravity_command_tokens(command)
+    if not tokens or _antigravity_executable_name(tokens[0]) != "agy":
+        return None
+    args = tokens[1:]
+    if args and args[0] == "acp":
+        return "acp"
+    if any(arg == "-p" or arg.startswith("-p=") for arg in args):
+        return "print"
+    return "cli"
 
 
 def _antigravity_process_infos(output):
@@ -10033,21 +10157,26 @@ def _antigravity_process_infos(output):
         if not match:
             continue
         pid, command = int(match.group(1)), match.group(2)
-        kind = _antigravity_process_kind(command)
-        if not kind:
+        mode = _antigravity_process_mode(command)
+        if not mode:
             continue
         csrf = _antigravity_extract_flag(command, "--csrf_token")
-        if kind != "cli" and not csrf:
+        if mode == "ide" and not csrf:
             continue
         extension_port = _provider_integer(
             _antigravity_extract_flag(command, "--extension_server_port"))
         if extension_port is not None and not 0 < extension_port <= 65535:
             extension_port = None
+        args = _antigravity_command_tokens(command)[1:]
         results.append({
-            "pid": pid, "kind": kind, "csrf_token": csrf or "",
+            "pid": pid, "mode": mode, "kind": "ide" if mode == "ide" else "cli",
+            "csrf_token": csrf or "",
             "extension_port": extension_port,
             "extension_csrf_token": _antigravity_extract_flag(
                 command, "--extension_server_csrf_token"),
+            "gemini_dir": _antigravity_extract_flag(command, "--gemini-dir")
+            if mode != "ide" else None,
+            "probe": mode == "print" and _antigravity_is_probe_args(args),
         })
     return results
 
@@ -10089,172 +10218,6 @@ def _windows_powershell(script, timeout=10):
     return result.stdout.decode("utf-8", errors="replace")
 
 
-def _antigravity_proc_env(pid):
-    """读取指定进程的环境变量字典（支持 macOS 与 Linux）。"""
-    if not pid or pid <= 0:
-        return {}
-    if not _IS_WINDOWS and sys.platform == "darwin":
-        try:
-            import ctypes, ctypes.util
-            libc = ctypes.CDLL(ctypes.util.find_library("c"))
-            mib = (ctypes.c_int * 3)(1, 49, int(pid))  # CTL_KERN = 1, KERN_PROCARGS2 = 49
-            size = ctypes.c_size_t(0)
-            if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
-                return {}
-            buf = ctypes.create_string_buffer(size.value)
-            if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
-                return {}
-            raw = buf.raw
-            if len(raw) < 8:
-                return {}
-            argc = int.from_bytes(raw[:4], byteorder="little")
-            pos = 4
-            end = raw.find(b"\0", pos)
-            if end == -1:
-                return {}
-            pos = end
-            while pos < len(raw) and raw[pos] == 0:
-                pos += 1
-            for _ in range(argc):
-                end = raw.find(b"\0", pos)
-                if end == -1:
-                    break
-                pos = end + 1
-            env = {}
-            while pos < len(raw):
-                end = raw.find(b"\0", pos)
-                if end == -1:
-                    break
-                entry = raw[pos:end]
-                if entry:
-                    try:
-                        line = entry.decode("utf-8", "ignore")
-                        if "=" in line:
-                            k, v = line.split("=", 1)
-                            env[k] = v
-                    except Exception:
-                        pass
-                pos = end + 1
-            return env
-        except Exception:
-            return {}
-    elif not _IS_WINDOWS and sys.platform.startswith("linux"):
-        try:
-            with open(f"/proc/{int(pid)}/environ", "rb") as f:
-                raw = f.read()
-            env = {}
-            for entry in raw.split(b"\0"):
-                if not entry:
-                    continue
-                try:
-                    line = entry.decode("utf-8", "ignore")
-                    if "=" in line:
-                        k, v = line.split("=", 1)
-                        env[k] = v
-                except Exception:
-                    pass
-            return env
-        except Exception:
-            return {}
-    return {}
-
-
-def _discover_antigravity_credentials(processes=None):
-    """发现并缓存 Antigravity 的 CSRF Token 与服务端口。"""
-    # 1. 优先读取系统环境变量 (如由 agy 子进程或当前终端环境启动)
-    token = os.environ.get("ANTIGRAVITY_CSRF_TOKEN")
-    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS")
-    if token:
-        port = _provider_integer(addr.split(":")[-1]) if addr and ":" in addr else None
-        return {p["pid"]: (token, port) for p in (processes or [])} or {0: (token, port)}
-
-    # 2. 读取持久化凭据缓存
-    cached_root = _load_json(ANTIGRAVITY_CREDENTIALS_CACHE, {})
-    cached_creds = cached_root.get("credentials") if isinstance(cached_root, dict) and isinstance(cached_root.get("credentials"), dict) else {}
-
-    discovered = {}
-    missing_procs = []
-    for proc in (processes or []):
-        pid_str = str(proc.get("pid"))
-        if pid_str in cached_creds:
-            c = cached_creds[pid_str]
-            if isinstance(c, dict) and c.get("token"):
-                discovered[proc["pid"]] = (c.get("token"), c.get("port"))
-                continue
-        missing_procs.append(proc)
-
-    # 3. 检查进程自身环境 (针对 cli 进程)
-    for proc in missing_procs:
-        env = _antigravity_proc_env(proc.get("pid"))
-        t = env.get("ANTIGRAVITY_CSRF_TOKEN")
-        a = env.get("ANTIGRAVITY_LS_ADDRESS")
-        if t:
-            port = _provider_integer(a.split(":")[-1]) if a and ":" in a else None
-            discovered[proc["pid"]] = (t, port)
-
-    # 4. 如果还有进程未找到 CSRF token，扫描当前系统上运行的进程环境
-    needed = [p for p in (processes or []) if p["pid"] not in discovered]
-    if needed and not _IS_WINDOWS and sys.platform == "darwin":
-        try:
-            import ctypes, ctypes.util
-            libc = ctypes.CDLL(ctypes.util.find_library("c"))
-            out = subprocess.run(["/bin/ps", "-ax", "-o", "pid="],
-                                 capture_output=True, text=True, timeout=2, check=False).stdout
-            pids = [int(p) for p in out.split() if p.isdigit()]
-            for p in pids:
-                mib = (ctypes.c_int * 3)(1, 49, p)
-                size = ctypes.c_size_t(0)
-                if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
-                    continue
-                buf = ctypes.create_string_buffer(size.value)
-                if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
-                    continue
-                raw = buf.raw
-                if b"ANTIGRAVITY_CSRF_TOKEN=" not in raw:
-                    continue
-                t, a = None, None
-                for part in raw.split(b"\0"):
-                    if part.startswith(b"ANTIGRAVITY_CSRF_TOKEN="):
-                        t = part.split(b"=", 1)[1].decode("utf-8", "ignore")
-                    elif part.startswith(b"ANTIGRAVITY_LS_ADDRESS="):
-                        a = part.split(b"=", 1)[1].decode("utf-8", "ignore")
-                if t:
-                    port = _provider_integer(a.split(":")[-1]) if a and ":" in a else None
-                    for proc in needed:
-                        discovered[proc["pid"]] = (t, port)
-                    discovered[0] = (t, port)
-                    break
-        except Exception:
-            pass
-    elif needed and not _IS_WINDOWS and sys.platform.startswith("linux"):
-        try:
-            import glob
-            for env_path in glob.glob("/proc/[0-9]*/environ"):
-                try:
-                    with open(env_path, "rb") as f:
-                        raw = f.read()
-                    if b"ANTIGRAVITY_CSRF_TOKEN=" not in raw:
-                        continue
-                    t, a = None, None
-                    for part in raw.split(b"\0"):
-                        if part.startswith(b"ANTIGRAVITY_CSRF_TOKEN="):
-                            t = part.split(b"=", 1)[1].decode("utf-8", "ignore")
-                        elif part.startswith(b"ANTIGRAVITY_LS_ADDRESS="):
-                            a = part.split(b"=", 1)[1].decode("utf-8", "ignore")
-                    if t:
-                        port = _provider_integer(a.split(":")[-1]) if a and ":" in a else None
-                        for proc in needed:
-                            discovered[proc["pid"]] = (t, port)
-                        discovered[0] = (t, port)
-                        break
-                except (OSError, IOError):
-                    continue
-        except Exception:
-            pass
-
-    return discovered
-
-
 def _antigravity_pid_alive(pid):
     try:
         pid = int(pid)
@@ -10275,24 +10238,16 @@ def _antigravity_pid_alive(pid):
     return True
 
 
-def _antigravity_port_open(port):
-    """端口上有没有活着的进程在听。只用来否掉过期 LS 地址,不做服务识别。"""
-    import socket
-    try:
-        port = int(port)
-    except (TypeError, ValueError):
-        return False
-    if not 0 < port <= 65535:
-        return False
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.25):
-            return True
-    except OSError:
-        return False
+def _antigravity_time_left(deadline, cap):
+    """离 deadline（monotonic）还剩多少秒，最多 cap；没有 deadline 就是 cap。"""
+    if deadline is None:
+        return cap
+    return max(0.0, min(cap, deadline - _time.monotonic()))
 
 
 def _antigravity_daemon_credentials():
-    """IDE 的 daemon 发现文件里有 pid/端口/CSRF;命令行拿不到 token 时用它兜底。"""
+    """桌面版/IDE 的 daemon 发现文件里有 pid/端口/CSRF;命令行拿不到 token 时用它兜底。
+    口令只放在返回值里（内存），不写进任何缓存文件。"""
     found = []
     for directory in ANTIGRAVITY_DAEMON_DIRS:
         for path in glob.glob(os.path.join(directory, "ls_*.json")):
@@ -10312,7 +10267,7 @@ def _antigravity_daemon_credentials():
     return found
 
 
-def _antigravity_merge_daemon_processes(processes, daemons):
+def _antigravity_merge_daemon_processes(processes, daemons, deadline=None):
     """daemon 文件里 pid 还活着且端口在听的进程,即使 ps 没认出来也补进列表。"""
     by_pid = {proc["pid"]: proc for proc in processes}
     for entry in daemons:
@@ -10322,15 +10277,17 @@ def _antigravity_merge_daemon_processes(processes, daemons):
             continue
         listening = proc.get("ports") if proc is not None else None
         if listening is None:
-            listening = _antigravity_listening_ports(pid)
+            listening = _antigravity_listening_ports(
+                pid, timeout=_antigravity_time_left(deadline, 2.0))
         live_ports = [port for port in entry["ports"] if port in listening]
         if not live_ports:
             continue
         if proc is None:
             proc = {
-                "pid": pid, "kind": "ide", "csrf_token": "",
+                "pid": pid, "mode": "ide", "kind": "ide", "csrf_token": "",
                 "extension_port": None, "extension_csrf_token": None,
                 "ports": listening, "daemon_ports": live_ports,
+                "gemini_dir": None, "probe": False,
             }
             processes.append(proc)
             by_pid[pid] = proc
@@ -10343,56 +10300,6 @@ def _antigravity_merge_daemon_processes(processes, daemons):
     return processes
 
 
-def _antigravity_attach_credentials(processes, discovered):
-    """把发现的 token 挂到进程上;LS 端口已经没了的旧 token 直接丢弃。"""
-    candidates = {}
-    for proc in processes:
-        token, port = discovered.get(proc["pid"], discovered.get(0, (None, None)))
-        if token and not proc.get("csrf_token"):
-            candidates[proc["pid"]] = (token, port)
-    # 没有候选 token 就不必为每个进程跑一次 lsof;端点那边用到时会自己补。
-    if candidates:
-        for proc in processes:
-            if proc.get("ports") is None:
-                proc["ports"] = _antigravity_listening_ports(proc["pid"])
-        live_ports = set()
-        for proc in processes:
-            live_ports.update(proc.get("ports") or [])
-        for proc in processes:
-            token, port = candidates.get(proc["pid"], (None, None))
-            if not token:
-                continue
-            stale = bool(port) and port not in live_ports and not _antigravity_port_open(port)
-            if stale:
-                continue
-            proc["csrf_token"] = token
-            if port:
-                proc["ls_port"] = port
-    saved = {}
-    for proc in processes:
-        if proc.get("csrf_token"):
-            saved[str(proc["pid"])] = {
-                "token": proc["csrf_token"], "port": proc.get("ls_port")}
-    return saved
-
-
-def _antigravity_drop_credentials(pid):
-    """token 被服务端判无效时只删这一条,别把别的进程(比如 IDE)的凭据一起清掉。"""
-    try:
-        root = _load_json(ANTIGRAVITY_CREDENTIALS_CACHE, {})
-        credentials = root.get("credentials") if isinstance(root, dict) else None
-        if not isinstance(credentials, dict):
-            return
-        if credentials.pop(str(pid), None) is None:
-            return
-        _atomic_write_json(ANTIGRAVITY_CREDENTIALS_CACHE, {
-            "credentials": credentials,
-            "updated": int(datetime.now().timestamp()),
-        })
-    except OSError:
-        pass
-
-
 def _antigravity_error_priority(error):
     """401/403 是凭据问题,比 SSL/连接错误更值得往上抛。"""
     text = str(error or "")
@@ -10403,45 +10310,39 @@ def _antigravity_error_priority(error):
     return 1
 
 
-def _antigravity_running_processes(now_epoch=None):
+def _antigravity_running_processes(now_epoch=None, deadline=None):
     if _antigravity_scan_recently_empty(now_epoch):
         return []
     if _IS_WINDOWS:
         # Windows 上的 `ps -ax -o pid=,command=`：每行「pid 命令行」。
         output = _windows_powershell(
             "Get-CimInstance Win32_Process | Where-Object CommandLine | "
-            "ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }")
+            "ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }",
+            timeout=_ANTIGRAVITY_PS_TIMEOUT * 5)
     else:
         try:
             output = subprocess.run(
                 ["/bin/ps", "-ax", "-o", "pid=,command="],
-                capture_output=True, text=True, timeout=2, check=False).stdout
+                capture_output=True, text=True, timeout=_ANTIGRAVITY_PS_TIMEOUT,
+                check=False).stdout
         except (OSError, subprocess.SubprocessError):
             return []
     processes = _antigravity_process_infos(output)
     daemons = _antigravity_daemon_credentials()
     if daemons:
-        processes = _antigravity_merge_daemon_processes(processes, daemons)
-    if processes:
-        discovered = _discover_antigravity_credentials(processes)
-        credentials_to_save = _antigravity_attach_credentials(processes, discovered)
-        # 每次扫描都整份重写,顺手把已经退出的进程凭据清掉。
-        try:
-            _atomic_write_json(ANTIGRAVITY_CREDENTIALS_CACHE, {
-                "credentials": credentials_to_save,
-                "updated": int(now_epoch if now_epoch is not None else datetime.now().timestamp()),
-            })
-        except OSError:
-            pass
+        processes = _antigravity_merge_daemon_processes(processes, daemons, deadline)
     _record_antigravity_scan(bool(processes), now_epoch)
     return processes
 
 
-def _antigravity_listening_ports(pid):
+def _antigravity_listening_ports(pid, timeout=2.0):
+    if timeout is not None and timeout <= 0:
+        return []
     if _IS_WINDOWS:
         output = _windows_powershell(
             f"Get-NetTCPConnection -State Listen -OwningProcess {int(pid)} "
-            "-ErrorAction SilentlyContinue | ForEach-Object { $_.LocalPort }")
+            "-ErrorAction SilentlyContinue | ForEach-Object { $_.LocalPort }",
+            timeout=max(timeout or 2.0, 2.0))
         return sorted({int(value) for value in re.findall(r"^\s*(\d+)\s*$", output, re.M)})
     lsof = next((path for path in ("/usr/sbin/lsof", "/usr/bin/lsof")
                  if os.path.isfile(path) and os.access(path, os.X_OK)), None)
@@ -10450,13 +10351,13 @@ def _antigravity_listening_ports(pid):
     try:
         result = subprocess.run(
             [lsof, "-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-p", str(pid)],
-            capture_output=True, text=True, timeout=2, check=False)
+            capture_output=True, text=True, timeout=timeout or 2.0, check=False)
     except (OSError, subprocess.SubprocessError):
         return []
     return sorted({int(value) for value in re.findall(r":(\d+)\s+\(LISTEN\)", result.stdout)})
 
 
-def _antigravity_endpoints(process):
+def _antigravity_endpoints(process, timeout=2.0):
     endpoints = []
     csrf = process.get("csrf_token") or ""
     requires_csrf = bool(csrf)
@@ -10466,15 +10367,11 @@ def _antigravity_endpoints(process):
             if token is not None:
                 endpoints.append(("http", extension_port, token, True))
     ports = process.get("ports")
-    ports = list(ports if ports is not None else _antigravity_listening_ports(process["pid"]))
+    ports = list(ports if ports is not None
+                 else _antigravity_listening_ports(process["pid"], timeout=timeout))
     for port in process.get("daemon_ports") or []:
         if port not in ports:
             ports.insert(0, port)
-    ls_port = process.get("ls_port")
-    # 拿不到监听表(Windows / 没有 lsof)时保留旧行为;拿到了就只信真实在听的端口,
-    # 否则环境里残留的旧 LS 地址会被一遍遍重试,真正的 401 反而被 SSL 错误盖住。
-    if ls_port and ls_port not in ports and not ports:
-        ports.insert(0, ls_port)
     for port in ports:
         endpoints.append(("http", port, csrf, requires_csrf))
         endpoints.append(("https", port, csrf, requires_csrf))
@@ -10485,7 +10382,14 @@ def _antigravity_endpoints(process):
     return unique
 
 
-def _antigravity_request(endpoint, path, body):
+def _antigravity_order_endpoints(endpoints, preferred_scheme):
+    """上次成功的 scheme 排前面（稳定排序，同 scheme 内保持原顺序）。"""
+    if preferred_scheme not in ("http", "https"):
+        return list(endpoints)
+    return sorted(endpoints, key=lambda endpoint: endpoint[0] != preferred_scheme)
+
+
+def _antigravity_request(endpoint, path, body, timeout=_ANTIGRAVITY_DIRECT_REQUEST_TIMEOUT):
     scheme, port, csrf, requires_csrf = endpoint
     headers = {
         "Connect-Protocol-Version": "1",
@@ -10495,8 +10399,10 @@ def _antigravity_request(endpoint, path, body):
         headers["X-Codeium-Csrf-Token"] = csrf
     return _provider_json_request(
         f"{scheme}://127.0.0.1:{port}{path}", headers=headers, method="POST", body=body,
-        timeout=2, allow_insecure_loopback_tls=True)
+        timeout=timeout, allow_insecure_loopback_tls=True)
 
+
+# ---- 额度数据整理 ----
 
 def _antigravity_remaining(value):
     if not isinstance(value, dict):
@@ -10508,15 +10414,9 @@ def _antigravity_remaining(value):
     return max(0.0, min(1.0, number)) if number is not None else None
 
 
-_ANTIGRAVITY_QUOTA_WINDOWS = (
-    ("gemini-weekly", "Gemini 周", 10080),
-    ("gemini-5h", "Gemini 5h", 300),
-    ("3p-weekly", "Claude/GPT 周", 10080),
-    ("3p-5h", "Claude/GPT 5h", 300),
-)
-
-
-def _normalize_antigravity_quota_summary(payload, updated=None):
+def _antigravity_summary_readings(payload):
+    """RetrieveUserQuotaSummary（或 /usage 转换后）的 groups → {窗口 id: {remaining, reset}}。
+    只含响应里真有的窗口；remaining 为 None 表示这个窗口读不出数。"""
     root = payload.get("response") if isinstance(payload, dict) \
         and isinstance(payload.get("response"), dict) else payload
     groups = root.get("groups") if isinstance(root, dict) and isinstance(root.get("groups"), list) else []
@@ -10545,29 +10445,50 @@ def _normalize_antigravity_quota_summary(payload, updated=None):
                 cadence_id = "5h"
             else:
                 continue
-            buckets.setdefault(f"{family}-{cadence_id}", bucket)
-    rows = []
-    # Keep shared quotas separate from explicitly reported model quota groups.
-    # Missing windows stay unknown; a model quota cannot stand in for a shared one.
-    if buckets:
-        windows = list(_ANTIGRAVITY_QUOTA_WINDOWS)
-        if "gemini-argon-weekly" in buckets:
-            windows.append(("gemini-argon-weekly", "Gemini 4 Argon 周", 10080))
-        for bucket_id, title, minutes in windows:
-            bucket = buckets.get(bucket_id, {})
+            bucket_id = f"{family}-{cadence_id}"
+            if bucket_id == "gemini-argon-5h" or bucket_id in buckets:
+                continue
             # Connect JSON flattens the oneof; older clients wrap `remaining`.
             remaining = _antigravity_remaining(bucket)
             if remaining is None:
                 remaining = _antigravity_remaining(bucket.get("remaining"))
-            row = _provider_window(
-                "antigravity-" + bucket_id, title,
-                (1 - remaining) * 100 if remaining is not None else None,
-                bucket.get("resetTime"), minutes,
-                "暂时无法读取" if remaining is None else None,
-                usage_known=remaining is not None)
-            if bucket_id == "gemini-argon-weekly":
-                row["scope"] = "model"
-            rows.append(row)
+            buckets[bucket_id] = {"remaining": remaining,
+                                  "reset": _provider_epoch(bucket.get("resetTime"))}
+    return buckets
+
+
+def _antigravity_window_row(bucket_id, remaining, reset):
+    meta = _antigravity_window_meta(bucket_id)
+    row = _provider_window(
+        "antigravity-" + bucket_id, meta["title"],
+        (1 - remaining) * 100 if remaining is not None else None,
+        reset, meta["minutes"],
+        "暂时无法读取" if remaining is None else None,
+        usage_known=remaining is not None)
+    row["cadence"] = meta["cadence"]
+    row["group"] = meta["group"]
+    if meta["scope"]:
+        row["scope"] = meta["scope"]
+    return row
+
+
+def _antigravity_rows(readings):
+    """固定顺序出四个共享窗口（缺的标「暂时无法读取」），Argon 单独模型额度有才放最后。"""
+    if not readings:
+        return []
+    ids = [key for key, _title, _minutes in _ANTIGRAVITY_QUOTA_WINDOWS]
+    if _ANTIGRAVITY_ARGON_WINDOW[0] in readings:
+        ids.append(_ANTIGRAVITY_ARGON_WINDOW[0])
+    rows = []
+    for bucket_id in ids:
+        reading = readings.get(bucket_id) or {}
+        rows.append(_antigravity_window_row(
+            bucket_id, reading.get("remaining"), reading.get("reset")))
+    return rows
+
+
+def _normalize_antigravity_quota_summary(payload, updated=None):
+    rows = _antigravity_rows(_antigravity_summary_readings(payload))
     return {
         "available": bool(rows),
         "plan": None, "account": None, "windows": rows, "details": [],
@@ -10575,6 +10496,27 @@ def _normalize_antigravity_quota_summary(payload, updated=None):
         "updated": int(updated if updated is not None else datetime.now().timestamp()),
         "stale": False,
     }
+
+
+def _antigravity_readings_from_quota(quota):
+    """旧缓存里的输出行 → readings（升级后第一次运行用它给合并表打底）。"""
+    readings = {}
+    for row in (quota or {}).get("windows") or []:
+        if not isinstance(row, dict):
+            continue
+        window_id = str(row.get("id") or "")
+        if not window_id.startswith("antigravity-"):
+            continue
+        bucket_id = window_id[len("antigravity-"):]
+        if not _antigravity_window_meta(bucket_id):
+            continue
+        used = _provider_number(row.get("used_pct"))
+        known = row.get("usage_known") is not False and used is not None
+        readings[bucket_id] = {
+            "remaining": max(0.0, min(1.0, 1 - used / 100)) if known else None,
+            "reset": _provider_epoch(row.get("reset")),
+        }
+    return readings
 
 
 def _antigravity_user_identity(payload):
@@ -10592,7 +10534,630 @@ def _antigravity_user_identity(payload):
     return {"plan": plan, "account": account}
 
 
-def fetch_antigravity_quota():
+# ---- 读数合并（纯函数）----
+
+def _antigravity_is_fresh_5h(bucket_id, reset, observed_at):
+    meta = _antigravity_window_meta(bucket_id)
+    return bool(meta and meta["cadence"] == "5h" and reset is not None
+                and reset - observed_at > _ANTIGRAVITY_FRESH_5H_LEFT)
+
+
+def _antigravity_merge_window(entry, reading, observed_at, source, bucket_id):
+    """一个窗口的新读数并进旧记录。规则：
+    - 同一窗口（reset 相差 ≤120 秒）剩余只降不升：取更低的；
+    - 回升先记 pending，至少隔 300 秒后再读到仍更高才接受；
+    - reset 明显变晚（>120 秒）或旧窗口已过重置时刻 = 新窗口，直接接受；
+    - 真没用过的 100%（5h 窗口离重置还超过 4 小时 55 分）直接接受。"""
+    new_remaining = reading.get("remaining")
+    new_reset = reading.get("reset")
+    accepted = {"remaining": new_remaining, "reset": new_reset,
+                "observed_at": observed_at, "source": source, "pending": None}
+    if not isinstance(entry, dict):
+        return accepted
+    old_remaining = entry.get("remaining")
+    old_reset = entry.get("reset")
+    old_active = old_reset is None or old_reset > observed_at
+    if new_remaining is None:
+        # 读不出数不能盖掉一个还有效的读数。
+        return dict(entry) if old_remaining is not None and old_active else accepted
+    if old_remaining is None or not old_active:
+        return accepted
+    if new_reset is not None and old_reset is not None:
+        if new_reset - old_reset > _ANTIGRAVITY_SAME_WINDOW_SLACK:
+            return accepted
+        if old_reset - new_reset > _ANTIGRAVITY_SAME_WINDOW_SLACK:
+            return dict(entry)  # 比表里还旧的窗口：过时读数，不要
+    if new_reset is None:
+        accepted["reset"] = old_reset
+    if new_remaining <= old_remaining + 1e-9:
+        return accepted
+    if new_remaining >= 1 - 1e-9 and _antigravity_is_fresh_5h(bucket_id, new_reset, observed_at):
+        return accepted
+    pending = entry.get("pending")
+    if isinstance(pending, dict) and isinstance(pending.get("first_seen"), (int, float)):
+        same = (pending.get("reset") is None or new_reset is None
+                or abs(pending["reset"] - new_reset) <= _ANTIGRAVITY_SAME_WINDOW_SLACK)
+        if same and observed_at - pending["first_seen"] >= _ANTIGRAVITY_RISE_CONFIRM:
+            return accepted
+        if not same:
+            pending = None
+    else:
+        pending = None
+    out = dict(entry)
+    out["pending"] = pending or {"remaining": new_remaining, "reset": new_reset,
+                                 "first_seen": observed_at}
+    return out
+
+
+def _antigravity_merge_reading(table, readings, observed_at, source):
+    """把一次读数（{窗口 id: {remaining, reset}}）并进合并表，返回新表，不改入参。"""
+    out = json.loads(json.dumps(table if isinstance(table, dict) else {}))
+    windows = out.get("windows") if isinstance(out.get("windows"), dict) else {}
+    for bucket_id, reading in (readings or {}).items():
+        if not _antigravity_window_meta(bucket_id) or not isinstance(reading, dict):
+            continue
+        windows[bucket_id] = _antigravity_merge_window(
+            windows.get(bucket_id), reading, observed_at, source, bucket_id)
+    out["windows"] = windows
+    out["last_reading_at"] = max(_provider_number(out.get("last_reading_at")) or 0, observed_at)
+    out["last_source"] = source
+    return out
+
+
+def _antigravity_prune_table(table, now):
+    windows = table.get("windows") if isinstance(table.get("windows"), dict) else {}
+    kept = {}
+    for bucket_id, entry in windows.items():
+        if not isinstance(entry, dict):
+            continue
+        reset = _provider_number(entry.get("reset"))
+        observed = _provider_number(entry.get("observed_at")) or 0
+        if reset is not None and now - reset > _ANTIGRAVITY_DROP_AFTER_RESET:
+            continue
+        if reset is None and now - observed > 7 * 86400:
+            continue
+        kept[bucket_id] = entry
+    table["windows"] = kept
+    return table
+
+
+def _antigravity_quota_from_table(table, now, in_use=False):
+    """合并表 → 输出。窗口过了重置时刻照旧带着原来的 reset 输出（Swift 见 reset 已过显示「已重置」，
+    Python 的额度历史也会跳过它）；在用时读数超过 600 秒、空闲时超过 2400 秒标过期。"""
+    windows = table.get("windows") if isinstance(table, dict) else None
+    if not isinstance(windows, dict) or not windows:
+        return {}
+    readings = {key: {"remaining": entry.get("remaining"), "reset": entry.get("reset")}
+                for key, entry in windows.items() if isinstance(entry, dict)}
+    rows = _antigravity_rows(readings)
+    if not rows:
+        return {}
+    observed = [_provider_number(entry.get("observed_at")) for entry in windows.values()
+                if isinstance(entry, dict) and entry.get("remaining") is not None]
+    observed = [value for value in observed if value is not None]
+    latest = max(observed) if observed else (_provider_number(table.get("last_reading_at")) or now)
+    age = now - latest
+    stale = age > (_ANTIGRAVITY_STALE_IN_USE if in_use else _ANTIGRAVITY_STALE_IDLE)
+    return {
+        "available": True,
+        "plan": table.get("plan"), "account": table.get("account"),
+        "windows": rows, "details": [],
+        "source": "cache" if stale else (table.get("last_source") or "cache"),
+        "updated": int(latest),
+        "stale": bool(stale),
+    }
+
+
+def _antigravity_load_table():
+    table = _load_json(ANTIGRAVITY_QUOTA_TABLE, {})
+    return table if isinstance(table, dict) else {}
+
+
+def _antigravity_save_table(table):
+    table = dict(table)
+    table["version"] = 1
+    try:
+        _atomic_write_json(ANTIGRAVITY_QUOTA_TABLE, table)
+        os.chmod(ANTIGRAVITY_QUOTA_TABLE, 0o600)
+    except OSError:
+        pass
+
+
+# ---- 状态文件 ----
+
+def _antigravity_load_state():
+    state = _load_json(ANTIGRAVITY_PROBE_STATE, {})
+    return state if isinstance(state, dict) else {}
+
+
+def _antigravity_save_state(state):
+    try:
+        _atomic_write_json(ANTIGRAVITY_PROBE_STATE, state)
+        os.chmod(ANTIGRAVITY_PROBE_STATE, 0o600)
+    except OSError:
+        pass
+
+
+def _antigravity_update_state(**changes):
+    state = _antigravity_load_state()
+    state.update(changes)
+    _antigravity_save_state(state)
+    return state
+
+
+# ---- 会话目录（固定规则 + 从 --gemini-dir 学到的）----
+
+def _antigravity_fixed_dirs():
+    dirs = []
+    for pattern in ANTIGRAVITY_FIXED_DIR_PATTERNS:
+        if any(char in pattern for char in "*?["):
+            dirs.extend(sorted(glob.glob(pattern)))
+        else:
+            dirs.append(pattern)
+    return dirs
+
+
+def _antigravity_learned_dirs():
+    data = _load_json(ANTIGRAVITY_DIRS_FILE, {})
+    dirs = data.get("dirs") if isinstance(data, dict) else None
+    return [d for d in dirs if isinstance(d, str) and os.path.isabs(d)] \
+        if isinstance(dirs, list) else []
+
+
+def _antigravity_dir_worth_keeping(path):
+    return isinstance(path, str) and os.path.isabs(path) and (
+        os.path.isdir(path) or os.path.basename(path.rstrip("/\\")) == "conversations")
+
+
+def _antigravity_dirs_from_processes(processes):
+    learned = []
+    for process in processes or []:
+        gemini_dir = process.get("gemini_dir")
+        if not gemini_dir:
+            continue
+        gemini_dir = os.path.abspath(os.path.expanduser(gemini_dir))
+        learned.append(os.path.join(gemini_dir, "conversations"))
+        nested = os.path.join(gemini_dir, "antigravity-acp", "conversations")
+        if os.path.isdir(nested):
+            learned.append(nested)
+    return learned
+
+
+def _antigravity_remember_dirs(processes, now):
+    """把会话目录记到 antigravity_dirs.json（Swift 菜单栏和下一轮 Python 扫描都用）；没变就不写。"""
+    previous = _antigravity_learned_dirs()
+    merged = []
+    for path in (*_antigravity_fixed_dirs(), *previous, *_antigravity_dirs_from_processes(processes)):
+        if _antigravity_dir_worth_keeping(path) and path not in merged:
+            merged.append(path)
+    if merged == previous and os.path.isfile(ANTIGRAVITY_DIRS_FILE):
+        return merged
+    try:
+        _atomic_write_json(ANTIGRAVITY_DIRS_FILE, {"dirs": merged, "updated": int(now)})
+    except OSError:
+        pass
+    return merged
+
+
+def _antigravity_conversation_dirs():
+    dirs = []
+    for path in (*_antigravity_fixed_dirs(), *_antigravity_learned_dirs(),
+                 *([os.environ["TOKEI_ANTIGRAVITY_DIR"]] if os.environ.get("TOKEI_ANTIGRAVITY_DIR") else [])):
+        if path not in dirs:
+            dirs.append(path)
+    return dirs
+
+
+# ---- 「在用」判断：会话库 WAL 有没有长 ----
+
+def _antigravity_wal_activity(state, now, dirs=None):
+    """更新 state 里各库的 WAL 大小，返回 {"in_use", "became_active"}。
+    只认采集器自己记下的上次大小；第一次见到的库不算增长；一批超过 3 个库同时变整批忽略。"""
+    sizes = {}
+    for directory in (dirs if dirs is not None else _antigravity_conversation_dirs()):
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.name.endswith(".db-wal"):
+                continue
+            try:
+                sizes[entry.path] = entry.stat().st_size
+            except OSError:
+                continue
+    previous = state.get("wal_sizes") if isinstance(state.get("wal_sizes"), dict) else {}
+    grew = [path for path, size in sizes.items()
+            if size > 0 and isinstance(previous.get(path), (int, float)) and size > previous[path]]
+    if 0 < len(grew) <= _ANTIGRAVITY_WAL_BATCH_LIMIT:
+        state["last_growth_at"] = now
+    state["wal_sizes"] = sizes
+    last = _provider_number(state.get("last_growth_at"))
+    in_use = last is not None and 0 <= now - last <= _ANTIGRAVITY_INUSE_WINDOW
+    was = bool(state.get("was_in_use"))
+    state["was_in_use"] = in_use
+    return {"in_use": in_use, "became_active": in_use and not was}
+
+
+def _antigravity_probe_due(state, activity, has_agy, last_reading_at, now):
+    """要不要跑 /usage：在用且读数超过 300 秒（刚从空闲转在用立即探一次）；
+    有 agy 进程但空闲，读数超过 1800 秒；没进程也不在用不探；退避/未登录暂停期间不探。"""
+    next_allowed = _provider_number(state.get("next_allowed")) or 0
+    if now < next_allowed:
+        return False
+    in_use = bool(activity.get("in_use"))
+    if not in_use and not has_agy:
+        return False
+    age = None if last_reading_at is None else now - last_reading_at
+    last_attempt = _provider_number(state.get("last_attempt"))
+    since = None if last_attempt is None else now - last_attempt
+    if in_use:
+        if age is not None and 0 <= age <= _ANTIGRAVITY_INUSE_PROBE_AGE:
+            return False
+        if activity.get("became_active"):
+            return True
+        return since is None or since < 0 or since >= _ANTIGRAVITY_INUSE_PROBE_AGE
+    if age is not None and 0 <= age <= _ANTIGRAVITY_IDLE_PROBE_AGE:
+        return False
+    return since is None or since < 0 or since >= _ANTIGRAVITY_IDLE_PROBE_AGE
+
+
+# ---- /usage 探测 ----
+
+def _antigravity_agy_binary():
+    override = os.environ.get("TOKEI_AGY_BIN")
+    if override:
+        return override if os.path.isfile(override) and os.access(override, os.X_OK) else None
+    for candidate in (os.path.join(HOME, ".local", "bin", "agy"),
+                      "/opt/homebrew/bin/agy", "/usr/local/bin/agy"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which("agy")
+
+
+def _antigravity_probe_sandbox():
+    """私有空工作目录 + PATH 最前面放必定失败的 open / xdg-open，防止 agy 弹浏览器登录。"""
+    root = ANTIGRAVITY_PROBE_DIR
+    work = os.path.join(root, "work")
+    bin_dir = os.path.join(root, "bin")
+    for path in (root, work, bin_dir):
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        os.chmod(path, 0o700)
+    script = "#!/bin/sh\nexit 1\n"
+    for name in ("open", "xdg-open"):
+        path = os.path.join(bin_dir, name)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                current = handle.read()
+        except OSError:
+            current = None
+        if current != script:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(script)
+        os.chmod(path, 0o700)
+    env = dict(os.environ)
+    env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+    env["BROWSER"] = "/usr/bin/false"
+    env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+    return work, env
+
+
+def _antigravity_group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _antigravity_kill_group(pgid, grace=_ANTIGRAVITY_PROBE_KILL_GRACE, proc=None):
+    """整组 SIGTERM，等 grace 秒还在就 SIGKILL。proc 是我们自己的子进程时顺手回收。"""
+    import signal
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    except OSError:
+        return
+    deadline = _time.monotonic() + grace
+    while _time.monotonic() < deadline:
+        if proc is not None:
+            proc.poll()
+        if not _antigravity_group_alive(pgid):
+            return
+        _time.sleep(0.05)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def _antigravity_spawn(argv, timeout, cwd, env, on_start=None,
+                       max_bytes=_ANTIGRAVITY_PROBE_MAX_OUTPUT):
+    """新会话里跑一个命令：输出上限 max_bytes，超时或超量先整组 SIGTERM、1 秒后 SIGKILL；
+    正常退出后也清一遍进程组，不留孙进程。"""
+    proc = subprocess.Popen(
+        argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    if on_start is not None:
+        try:
+            on_start(proc)
+        except Exception:
+            pass
+    buffers = {"out": bytearray(), "err": bytearray()}
+    overflow = threading.Event()
+    lock = threading.Lock()
+
+    def pump(stream, key):
+        try:
+            while True:
+                data = stream.read1(65536)
+                if not data:
+                    return
+                with lock:
+                    if len(buffers["out"]) + len(buffers["err"]) + len(data) > max_bytes:
+                        overflow.set()
+                        return
+                    buffers[key].extend(data)
+        except (OSError, ValueError):
+            return
+
+    readers = [threading.Thread(target=pump, args=(proc.stdout, "out"), daemon=True),
+               threading.Thread(target=pump, args=(proc.stderr, "err"), daemon=True)]
+    for reader in readers:
+        reader.start()
+    deadline = _time.monotonic() + timeout
+    timed_out = False
+    while proc.poll() is None:
+        if overflow.is_set():
+            break
+        if _time.monotonic() >= deadline:
+            timed_out = True
+            break
+        _time.sleep(0.05)
+    _antigravity_kill_group(proc.pid, _ANTIGRAVITY_PROBE_KILL_GRACE, proc)
+    try:
+        proc.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+    for reader in readers:
+        reader.join(1)
+    for stream in (proc.stdout, proc.stderr):
+        try:
+            stream.close()
+        except Exception:
+            pass
+    with lock:
+        return {"returncode": proc.returncode, "stdout": bytes(buffers["out"]),
+                "stderr": bytes(buffers["err"]), "timed_out": timed_out,
+                "overflow": overflow.is_set()}
+
+
+def _antigravity_parse_version(text):
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", str(text or ""))
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def _antigravity_agy_version(binary, state):
+    """agy 版本按二进制 (路径, mtime_ns, size) 缓存在 state 里，二进制没变就不重跑 --version。"""
+    try:
+        stat = os.stat(binary)
+    except OSError:
+        return None
+    key = [os.path.realpath(binary), int(stat.st_mtime_ns), int(stat.st_size)]
+    cached = state.get("version_cache")
+    if isinstance(cached, dict) and cached.get("key") == key:
+        version = cached.get("version")
+        return tuple(version) if isinstance(version, list) and len(version) == 3 else None
+    try:
+        cwd, env = _antigravity_probe_sandbox()
+        result = _antigravity_spawn([binary, "--version"], _ANTIGRAVITY_VERSION_TIMEOUT, cwd, env)
+        text = (result["stdout"] + b"\n" + result["stderr"]).decode("utf-8", "replace")
+        version = None if result["timed_out"] else _antigravity_parse_version(text)
+    except (OSError, subprocess.SubprocessError):
+        version = None
+    state["version_cache"] = {"key": key, "version": list(version) if version else None}
+    return version
+
+
+def _antigravity_usage_payload(output):
+    """把 `agy -p /usage --output-format json` 的输出整理成 RetrieveUserQuotaSummary 的形状。"""
+    try:
+        data = json.loads(output)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    command = data.get("command") if isinstance(data.get("command"), dict) else {}
+    body = command.get("data") if isinstance(command.get("data"), dict) else {}
+    groups = body.get("groups")
+    if not isinstance(groups, list):
+        return None
+    converted = []
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        buckets = []
+        for bucket in group.get("buckets") or []:
+            if not isinstance(bucket, dict):
+                continue
+            buckets.append({
+                "bucketId": bucket.get("id"), "window": bucket.get("window"),
+                "displayName": bucket.get("name"),
+                "remainingFraction": bucket.get("remaining_fraction"),
+                "resetTime": bucket.get("reset_time"),
+            })
+        converted.append({"displayName": group.get("name"), "buckets": buckets})
+    return {"groups": converted}
+
+
+def _antigravity_usage_status(output):
+    try:
+        data = json.loads(output)
+    except (TypeError, ValueError):
+        return None
+    status = data.get("status") if isinstance(data, dict) else None
+    return str(status) if status is not None else None
+
+
+def _antigravity_try_lock():
+    """非阻塞抢 agy_probe.lock；抢不到返回 None（别的采集器正在探），不等。"""
+    if _IS_WINDOWS:
+        return None
+    import fcntl
+    try:
+        os.makedirs(os.path.dirname(ANTIGRAVITY_PROBE_LOCK), exist_ok=True)
+        fd = os.open(ANTIGRAVITY_PROBE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _antigravity_release_lock(fd):
+    import fcntl
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _antigravity_command_of(pid):
+    try:
+        return subprocess.run(
+            ["/bin/ps", "-o", "command=", "-p", str(int(pid))],
+            capture_output=True, text=True, timeout=_ANTIGRAVITY_ORPHAN_CHECK_TIMEOUT,
+            check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+
+
+def _antigravity_reap_orphan_probe(now):
+    """App 把采集器 SIGKILL 后，它启动的 `agy -p /usage` 会变成孤儿：
+    状态文件里记着的那个进程组还活着、已超 20 秒、命令行正是探测命令，就整组清掉。"""
+    if _IS_WINDOWS:
+        return False
+    state = _antigravity_load_state()
+    probe = state.get("probe")
+    if not isinstance(probe, dict):
+        return False
+    pid = _provider_integer(probe.get("pid"))
+    pgid = _provider_integer(probe.get("pgid"))
+    started = _provider_number(probe.get("started"))
+    if not pid or not pgid or started is None:
+        _antigravity_update_state(probe=None)
+        return False
+    if now - started <= _ANTIGRAVITY_ORPHAN_AGE:
+        return False
+    if not _antigravity_group_alive(pgid):
+        _antigravity_update_state(probe=None)
+        return False
+    try:
+        same_group = os.getpgid(pid) == pgid
+    except OSError:
+        same_group = False
+    args = _antigravity_command_tokens(_antigravity_command_of(pid))
+    if not same_group or not _antigravity_is_probe_args(args):
+        _antigravity_update_state(probe=None)
+        return False
+    _antigravity_kill_group(pgid)
+    _antigravity_update_state(probe=None)
+    return True
+
+
+def _antigravity_cli_usage_quota(now=None, binary=None):
+    """跑一次 `agy -p /usage --output-format json`，成功返回 readings（{窗口 id: {remaining, reset}}），
+    否则 None。单飞（抢不到锁直接返回）、退避、未登录暂停 6 小时、版本低于 1.1.11 不跑。"""
+    if _IS_WINDOWS:
+        return None
+    now = float(now if now is not None else _antigravity_now())
+    binary = binary or _antigravity_agy_binary()
+    if not binary:
+        return None
+    fd = _antigravity_try_lock()
+    if fd is None:
+        return None
+    try:
+        state = _antigravity_load_state()
+        if now < (_provider_number(state.get("next_allowed")) or 0):
+            return None
+        version = _antigravity_agy_version(binary, state)
+        _antigravity_save_state(state)
+        if version is None or version < _ANTIGRAVITY_MIN_AGY_VERSION:
+            return None
+        state["last_attempt"] = now
+
+        def on_start(proc):
+            state["probe"] = {"pid": proc.pid, "pgid": proc.pid, "started": now}
+            _antigravity_save_state(state)
+
+        try:
+            cwd, env = _antigravity_probe_sandbox()
+            result = _antigravity_spawn([binary, *_ANTIGRAVITY_PROBE_ARGS],
+                                        _ANTIGRAVITY_PROBE_TIMEOUT, cwd, env, on_start=on_start)
+        except (OSError, subprocess.SubprocessError) as error:
+            result = {"returncode": None, "stdout": b"", "stderr": str(error).encode(),
+                      "timed_out": False, "overflow": False}
+        state["probe"] = None
+        stdout = result["stdout"].decode("utf-8", "replace")
+        stderr = result["stderr"].decode("utf-8", "replace")
+        readings = {}
+        status = None
+        if not result["timed_out"] and not result["overflow"]:
+            status = _antigravity_usage_status(stdout)
+            payload = _antigravity_usage_payload(stdout)
+            if payload and status in (None, "SUCCESS"):
+                readings = {key: value for key, value in _antigravity_summary_readings(payload).items()
+                            if value.get("remaining") is not None}
+        if readings:
+            state.update({"failures": 0, "next_allowed": 0, "reason": None,
+                          "last_success": now})
+            _antigravity_save_state(state)
+            return readings
+        failures = int(_provider_number(state.get("failures")) or 0) + 1
+        state["failures"] = failures
+        # 没登录的 agy 可能卡在等浏览器登录直到超时，所以超时也要看输出里有没有登录字样。
+        if _ANTIGRAVITY_LOGIN_WORDS.search(stdout + "\n" + stderr):
+            state["reason"] = "logged_out"
+            state["next_allowed"] = now + _ANTIGRAVITY_LOGGED_OUT_PAUSE
+        else:
+            state["reason"] = ("timeout" if result["timed_out"] else
+                               "status:" + status if status not in (None, "SUCCESS") else "failed")
+            step = _ANTIGRAVITY_BACKOFF_STEPS[min(failures, len(_ANTIGRAVITY_BACKOFF_STEPS)) - 1]
+            state["next_allowed"] = now + step
+        _antigravity_save_state(state)
+        return None
+    finally:
+        _antigravity_release_lock(fd)
+
+
+# ---- 直连 ----
+
+def _antigravity_direct_marker(account):
+    """直连读数的缓存键：不含 pid（agy 重启、换进程不丢读数），账号已知时带账号哈希。"""
+    digest = hashlib.sha256(account.encode("utf-8")).hexdigest() if account else ""
+    return _provider_credential_marker("antigravity", "quota-summary-v5", digest)
+
+
+def _antigravity_direct_quota(processes, preferred_scheme, deadline, now):
+    """只对 acp / ide 形态直连。返回 (quota, readings, scheme, from_cache, error)。"""
+    direct = [process for process in processes if process.get("mode") in ("acp", "ide")]
+    if not direct:
+        return None, None, None, False, None
+    previous = _latest_cached_provider_quota("antigravity", now_epoch=int(now)) or {}
+    marker = _antigravity_direct_marker(previous.get("account"))
+    cached = _cached_provider_quota("antigravity", marker, _PROVIDER_QUOTA_TTL,
+                                    now_epoch=int(now))
+    if cached:
+        return cached, None, None, True, None
     paths = {
         "summary": "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
         "status": "/exa.language_server_pb.LanguageServerService/GetUserStatus",
@@ -10602,57 +11167,119 @@ def fetch_antigravity_quota():
         "ideVersion": "unknown", "locale": "en",
     }}
     last_error = None
-    for process in _antigravity_running_processes():
-        endpoints = _antigravity_endpoints(process)
-        if not endpoints:
-            continue
-        marker = _provider_credential_marker(
-            "antigravity", "quota-summary-v4", process.get("pid"),
-            process.get("csrf_token"), endpoints)
-        cached = _cached_provider_quota("antigravity", marker, _PROVIDER_QUOTA_TTL)
-        if cached:
-            return cached
-        process_error = None
+    for process in direct:
+        left = _antigravity_time_left(deadline, 2.0)
+        if left <= 0:
+            break
+        endpoints = _antigravity_order_endpoints(
+            _antigravity_endpoints(process, timeout=left), preferred_scheme)
         for endpoint in endpoints:
+            left = _antigravity_time_left(deadline, _ANTIGRAVITY_DIRECT_REQUEST_TIMEOUT)
+            if left <= 0:
+                break
             try:
-                summary_payload = _antigravity_request(
-                    endpoint, paths["summary"], {"forceRefresh": True})
-                quota = _normalize_antigravity_quota_summary(summary_payload)
-                if quota.get("available"):
-                    try:
-                        identity_payload = _antigravity_request(endpoint, paths["status"], metadata)
-                        identity = _antigravity_user_identity(identity_payload)
-                        quota["plan"] = identity.get("plan")
-                        quota["account"] = identity.get("account")
-                    except Exception:
-                        pass
-                    _save_provider_quota_cache("antigravity", marker, quota)
-                    return quota
+                payload = _antigravity_request(endpoint, paths["summary"],
+                                               {"forceRefresh": True}, timeout=left)
             except Exception as error:
-                if process_error is None or (
-                        _antigravity_error_priority(error)
-                        > _antigravity_error_priority(process_error)):
-                    process_error = error
-        if process_error is not None:
-            # 只有服务端明确说凭据无效才丢弃;SSL/超时说明不了 token 好坏。
-            if _antigravity_error_priority(process_error) >= 3:
-                _antigravity_drop_credentials(process.get("pid"))
-            if last_error is None or (
-                    _antigravity_error_priority(process_error)
-                    > _antigravity_error_priority(last_error)):
-                last_error = process_error
-        fallback = _cached_provider_quota(
-            "antigravity", marker, _PROVIDER_QUOTA_FALLBACK_TTL, stale=True)
-        if fallback:
-            return fallback
-    # agy 重启（比如 T3 Code 重启）的空档里没有进程可问：沿用最近一次读数并标成过期，
-    # 不要让菜单栏、总览一下子变成「—」。
-    fallback = _latest_cached_provider_quota(
-        "antigravity", max_age=_PROVIDER_QUOTA_FALLBACK_TTL, stale=True)
-    if fallback:
-        return fallback
-    if last_error:
-        raise last_error
+                if last_error is None or (_antigravity_error_priority(error)
+                                          > _antigravity_error_priority(last_error)):
+                    last_error = error
+                continue
+            readings = _antigravity_summary_readings(payload)
+            quota = _normalize_antigravity_quota_summary(payload, updated=now)
+            if not quota.get("available"):
+                continue
+            left = _antigravity_time_left(deadline, _ANTIGRAVITY_DIRECT_REQUEST_TIMEOUT)
+            if left > 0:
+                try:
+                    identity = _antigravity_user_identity(
+                        _antigravity_request(endpoint, paths["status"], metadata, timeout=left))
+                    quota["plan"] = identity.get("plan")
+                    quota["account"] = identity.get("account")
+                except Exception:
+                    pass
+            _save_provider_quota_cache("antigravity", _antigravity_direct_marker(
+                quota.get("account")), quota, fetched_at=int(now))
+            return quota, readings, endpoint[0], False, None
+    return None, None, None, False, last_error
+
+
+def _antigravity_probe_identity(table, readings, now):
+    """/usage 不带账号：只有上一次直连读数有账号、且仍有效窗口的 reset 与本次相差 ≤120 秒才沿用。"""
+    direct = table.get("direct") if isinstance(table.get("direct"), dict) else {}
+    account = direct.get("account")
+    resets = direct.get("resets") if isinstance(direct.get("resets"), dict) else {}
+    if not account:
+        return None, None
+    common = [key for key, reading in readings.items()
+              if reading.get("reset") is not None
+              and isinstance(resets.get(key), (int, float)) and resets[key] > now]
+    if not common:
+        return None, None
+    if all(abs(readings[key]["reset"] - resets[key]) <= _ANTIGRAVITY_SAME_WINDOW_SLACK
+           for key in common):
+        return account, direct.get("plan")
+    return None, None
+
+
+def fetch_antigravity_quota(now_epoch=None):
+    now = float(now_epoch if now_epoch is not None else _antigravity_now())
+    try:
+        _antigravity_reap_orphan_probe(now)
+    except Exception:
+        pass
+    started = _time.monotonic()
+    processes = _antigravity_running_processes(
+        now_epoch=now_epoch, deadline=started + _ANTIGRAVITY_PS_TIMEOUT + _ANTIGRAVITY_DIRECT_BUDGET)
+    try:
+        _antigravity_remember_dirs(processes, now)
+    except Exception:
+        pass
+    state = _antigravity_load_state()
+    activity = _antigravity_wal_activity(state, now)
+    _antigravity_save_state(state)
+
+    table = _antigravity_load_table()
+    if not table.get("windows"):
+        # 升级后第一次：用旧的直连缓存打底，别让读数一下子没了。
+        previous = _latest_cached_provider_quota("antigravity", now_epoch=int(now))
+        seed = _antigravity_readings_from_quota(previous)
+        if seed:
+            observed = _provider_number((previous or {}).get("updated")) or now
+            table = _antigravity_merge_reading(
+                table, seed, observed, (previous or {}).get("source") or "antigravity-local")
+            table["account"] = (previous or {}).get("account")
+            table["plan"] = (previous or {}).get("plan")
+
+    deadline = _time.monotonic() + _ANTIGRAVITY_DIRECT_BUDGET
+    quota, readings, scheme, from_cache, error = _antigravity_direct_quota(
+        processes, state.get("last_scheme"), deadline, now)
+    if quota and not from_cache:
+        table = _antigravity_merge_reading(table, readings, now, "antigravity-local")
+        table["account"], table["plan"] = quota.get("account"), quota.get("plan")
+        table["direct"] = {
+            "account": quota.get("account"), "plan": quota.get("plan"), "at": now,
+            "resets": {key: value.get("reset") for key, value in readings.items()
+                       if value.get("reset") is not None},
+        }
+        _antigravity_update_state(last_scheme=scheme)
+    elif not quota:
+        has_agy = any(process.get("mode") in ("cli", "print", "acp") and not process.get("probe")
+                      for process in processes)
+        last_reading_at = _provider_number(table.get("last_reading_at"))
+        if _antigravity_probe_due(state, activity, has_agy, last_reading_at, now):
+            probe = _antigravity_cli_usage_quota(now=now)
+            if probe:
+                account, plan = _antigravity_probe_identity(table, probe, now)
+                table = _antigravity_merge_reading(table, probe, now, "antigravity-cli-usage")
+                table["account"], table["plan"] = account, plan
+    table = _antigravity_prune_table(table, now)
+    _antigravity_save_table(table)
+    out = _antigravity_quota_from_table(table, now, activity["in_use"])
+    if out:
+        return out
+    if error is not None:
+        raise error
     return {}
 
 

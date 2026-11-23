@@ -45,6 +45,12 @@ final class ActivityWatcher {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "app.tokei.activity-watcher", qos: .utility)
     private let home: String
+    /// 只在 FSEvents 队列上用。
+    private var growth = GrowthFilter()
+
+    private static func fileSize(_ path: String) -> UInt64? {
+        (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? UInt64) ?? nil
+    }
 
     init(home: String = FileManager.default.homeDirectoryForCurrentUser.path) {
         self.home = home
@@ -130,9 +136,23 @@ final class ActivityWatcher {
     ) {
         lock.lock(); let roots = shared; lock.unlock()
         let limited = min(count, paths.count)
-        let flagList = (0..<limited).map { flags[$0] }
-        let tools = Self.toolsInBatch(
-            paths: Array(paths.prefix(limited)), flags: flagList, roots: roots)
+        var flagList = (0..<limited).map { flags[$0] }
+        var pathList = Array(paths.prefix(limited))
+        // 「只认文件变大」的工具（Antigravity）：先按增长过滤，其余路径原样通过。
+        var candidates: [(index: Int, path: String, created: Bool)] = []
+        for index in 0..<limited {
+            guard let tool = ActivityLogLocations.tool(forPath: pathList[index], roots: roots), tool.growthOnly else { continue }
+            candidates.append((index, pathList[index],
+                               flagList[index] & FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated) != 0))
+        }
+        if !candidates.isEmpty {
+            let kept = Set(growth.accept(candidates.map { ($0.path, $0.created) }, sizeOf: Self.fileSize))
+            for candidate in candidates.reversed() where !kept.contains(candidate.path) {
+                pathList.remove(at: candidate.index)
+                flagList.remove(at: candidate.index)
+            }
+        }
+        let tools = Self.toolsInBatch(paths: pathList, flags: flagList, roots: roots)
         guard !tools.isEmpty else { return }
         let at = Date()
         for tool in tools { ActivityClock.shared.record(tool, at: at) }

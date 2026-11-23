@@ -926,7 +926,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard dynamicSettings.enabled || store.quotaAlerts.settings.enabled else { return }
         let lines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
         let now = Date()
-        for tool in ActivityTool.allCases {
+        for tool in ActivityTool.allCases where tool.usesTokenFallback {
             // 一个工具可能有几个统计来源（WorkBuddy 国际版是另一个 id），按和算。
             let total = tool.usageIDs.reduce(0) { sum, id in sum + (lines.first { $0.id == id }?.tokens ?? 0) }
             activityTracker.observeTotal(tool, total: total, at: now)

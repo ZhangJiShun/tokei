@@ -67,7 +67,35 @@ private func checkBatchDedup() {
     check(ignored.isEmpty, "background files, directories, and xattr-only changes stay filtered out")
 }
 
+/// Antigravity：只认 .db-wal 且文件变大；一批超过 3 个库同时变化整批忽略；不走 token 兜底。
+private func checkAntigravityGrowth() {
+    check(ActivityTool.antigravity.growthOnly && !ActivityTool.antigravity.usesTokenFallback, "antigravity is growth-only, no token fallback")
+    check(ActivityTool.claude.usesTokenFallback && !ActivityTool.claude.growthOnly, "other tools keep defaults")
+    check(!ActivityTool.antigravity.isActivityFile("a.db") && ActivityTool.antigravity.isActivityFile("a.db-wal"), "only .db-wal counts")
+    var sizes: [String: UInt64] = ["/c/a.db-wal": 100, "/c/b.db-wal": 0]
+    var filter = GrowthFilter()
+    func run(_ files: [(String, Bool)]) -> [String] { filter.accept(files.map { ($0.0, $0.1) }, sizeOf: { sizes[$0] }) }
+    check(run([("/c/a.db-wal", false)]).isEmpty, "first sighting only records baseline")
+    check(run([("/c/a.db-wal", false)]).isEmpty, "unchanged size is not activity")
+    sizes["/c/a.db-wal"] = 160
+    check(run([("/c/a.db-wal", false)]) == ["/c/a.db-wal"], "growth counts")
+    check(run([("/c/b.db-wal", true)]).isEmpty, "zero-size wal never counts")
+    sizes["/c/n.db-wal"] = 10
+    check(run([("/c/n.db-wal", true)]) == ["/c/n.db-wal"], "newly created non-empty wal counts")
+    for n in 1...5 { sizes["/c/m\(n).db-wal"] = 5 }
+    _ = run((1...5).map { ("/c/m\($0).db-wal", true) })
+    for n in 1...5 { sizes["/c/m\(n).db-wal"] = 50 }
+    check(run((1...5).map { ("/c/m\($0).db-wal", false) }).isEmpty, "batch touching >3 dbs is dropped")
+    let tmp = NSTemporaryDirectory() + "agy-dirs-\(getpid())"
+    try? FileManager.default.createDirectory(atPath: tmp + "/.tokei", withIntermediateDirectories: true)
+    try? #"{"dirs":["/x/conversations","rel/bad"],"updated":1}"#.write(toFile: tmp + "/.tokei/antigravity_dirs.json", atomically: true, encoding: .utf8)
+    check(ActivityLogLocations.learnedAntigravityDirs(home: tmp) == ["/x/conversations"], "learned dirs read, relative dropped")
+    check(ActivityTool.antigravity.logRoots(tmp, [:]).contains("/x/conversations"), "learned dirs join log roots")
+    try? FileManager.default.removeItem(atPath: tmp)
+}
+
 private func run() {
+    checkAntigravityGrowth()
 
     checkBatchDedup()
 

@@ -24,12 +24,16 @@ def _jwt(payload):
     return f"{encode({'alg': 'none'})}.{encode(payload)}.signature"
 
 
+AGY_PATHS = ("ANTIGRAVITY_PROBE_STATE", "ANTIGRAVITY_PROBE_LOCK", "ANTIGRAVITY_PROBE_DIR",
+             "ANTIGRAVITY_QUOTA_TABLE", "ANTIGRAVITY_DIRS_FILE", "ANTIGRAVITY_FIXED_DIR_PATTERNS")
+
+
 class ProviderQuotaTests(unittest.TestCase):
     def setUp(self):
         self.old_user_dir = USAGE._USER_DIR
         self.old_cache = getattr(USAGE, "PROVIDER_QUOTA_CACHE", None)
         self.old_scan_cache = getattr(USAGE, "ANTIGRAVITY_SCAN_CACHE", None)
-        self.old_credentials_cache = USAGE.ANTIGRAVITY_CREDENTIALS_CACHE
+        self.old_agy_paths = {name: getattr(USAGE, name) for name in AGY_PATHS}
         self.old_env = dict(USAGE.os.environ)
 
     def tearDown(self):
@@ -38,7 +42,8 @@ class ProviderQuotaTests(unittest.TestCase):
             USAGE.PROVIDER_QUOTA_CACHE = self.old_cache
         if self.old_scan_cache is not None:
             USAGE.ANTIGRAVITY_SCAN_CACHE = self.old_scan_cache
-        USAGE.ANTIGRAVITY_CREDENTIALS_CACHE = self.old_credentials_cache
+        for name, value in self.old_agy_paths.items():
+            setattr(USAGE, name, value)
         USAGE.os.environ.clear()
         USAGE.os.environ.update(self.old_env)
 
@@ -46,7 +51,12 @@ class ProviderQuotaTests(unittest.TestCase):
         USAGE._USER_DIR = str(root)
         USAGE.PROVIDER_QUOTA_CACHE = str(root / "provider_quota_cache.json")
         USAGE.ANTIGRAVITY_SCAN_CACHE = str(root / "antigravity_scan_cache.json")
-        USAGE.ANTIGRAVITY_CREDENTIALS_CACHE = str(root / "antigravity_credentials.json")
+        USAGE.ANTIGRAVITY_PROBE_STATE = str(root / "agy_probe_state.json")
+        USAGE.ANTIGRAVITY_PROBE_LOCK = str(root / "agy_probe.lock")
+        USAGE.ANTIGRAVITY_PROBE_DIR = str(root / "agy-probe")
+        USAGE.ANTIGRAVITY_QUOTA_TABLE = str(root / "antigravity_quota_table.json")
+        USAGE.ANTIGRAVITY_DIRS_FILE = str(root / "antigravity_dirs.json")
+        USAGE.ANTIGRAVITY_FIXED_DIR_PATTERNS = ()
 
     def test_provider_queries_are_opt_in_except_local_antigravity(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -528,6 +538,7 @@ class ProviderQuotaTests(unittest.TestCase):
         self.assertEqual(processes[0]["pid"], 123)
         self.assertEqual(processes[0]["csrf_token"], "language-token")
         self.assertEqual(processes[0]["extension_port"], 64123)
+        self.assertEqual(processes[0]["mode"], "ide")
 
         quota = USAGE._normalize_antigravity_quota_summary({
             "response": {
@@ -569,11 +580,13 @@ class ProviderQuotaTests(unittest.TestCase):
 
         self.assertEqual(
             [row["title"] for row in quota["windows"]],
-            ["Gemini 周", "Gemini 5h", "Claude/GPT 周", "Claude/GPT 5h"],
+            ["Gemini 5h", "Gemini 周", "Claude/GPT 5h", "Claude/GPT 周"],
         )
-        self.assertEqual([row["used_pct"] for row in quota["windows"]], [18.0, 9.0, 36.0, 27.0])
-        self.assertEqual(quota["windows"][0]["window_minutes"], 10080)
-        self.assertEqual(quota["windows"][1]["window_minutes"], 300)
+        self.assertEqual([row["used_pct"] for row in quota["windows"]], [9.0, 18.0, 27.0, 36.0])
+        self.assertEqual(quota["windows"][0]["window_minutes"], 300)
+        self.assertEqual(quota["windows"][1]["window_minutes"], 10080)
+        self.assertEqual([row["cadence"] for row in quota["windows"]], ["5h", "week", "5h", "week"])
+        self.assertEqual([row["group"] for row in quota["windows"]], ["gemini", "gemini", "3p", "3p"])
 
     def test_antigravity_flat_quota_summary_matches_live_response(self):
         quota = USAGE._normalize_antigravity_quota_summary({
@@ -593,10 +606,10 @@ class ProviderQuotaTests(unittest.TestCase):
         })
 
         rows = quota["windows"]
-        self.assertEqual([row["used_pct"] for row in rows], [0.78433, 1.01, 0.0, 0.0])
+        self.assertEqual([row["used_pct"] for row in rows], [1.01, 0.78433, 0.0, 0.0])
         self.assertTrue(all(row["usage_known"] for row in rows))
         self.assertTrue(all(row["detail"] is None for row in rows))
-        self.assertIsNotNone(rows[0]["reset"])
+        self.assertIsNotNone(rows[1]["reset"])
 
     def test_antigravity_remaining_distinguishes_zero_full_and_unknown(self):
         for fields, used in [
@@ -615,13 +628,14 @@ class ProviderQuotaTests(unittest.TestCase):
                     "buckets": [{"bucketId": "gemini-5h", "description": "Quota status",
                                  **fields}],
                 }]})
-                row = quota["windows"][1]
+                row = quota["windows"][0]
+                self.assertEqual(row["id"], "antigravity-gemini-5h")
                 self.assertEqual(row["used_pct"], used)
                 self.assertEqual(row["usage_known"], used is not None)
                 self.assertEqual(row["detail"], "暂时无法读取" if used is None else None)
 
     def test_antigravity_refreshes_quota_cached_by_old_parser(self):
-        process = {"pid": 123, "csrf_token": "local-token"}
+        process = {"pid": 123, "mode": "ide", "csrf_token": "local-token"}
         endpoints = [("https", 64123, "local-token", True)]
         summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
             {"bucketId": "gemini-5h", "remainingFraction": 1},
@@ -637,8 +651,8 @@ class ProviderQuotaTests(unittest.TestCase):
                     mock.patch.object(USAGE, "_antigravity_endpoints", return_value=endpoints), \
                     mock.patch.object(USAGE, "_antigravity_request", side_effect=[summary, {}]) as request:
                 quota = USAGE.fetch_antigravity_quota()
-                self.assertEqual(quota["windows"][1]["used_pct"], 0.0)
-                self.assertTrue(quota["windows"][1]["usage_known"])
+                self.assertEqual(quota["windows"][0]["used_pct"], 0.0)
+                self.assertTrue(quota["windows"][0]["usage_known"])
                 self.assertEqual(request.call_count, 2)
                 self.assertEqual(USAGE.fetch_antigravity_quota(), quota)
                 self.assertEqual(request.call_count, 2)
@@ -656,8 +670,8 @@ class ProviderQuotaTests(unittest.TestCase):
             ]},
         ]})
         self.assertEqual([row["title"] for row in quota["windows"]],
-                         ["Gemini 周", "Gemini 5h", "Claude/GPT 周", "Claude/GPT 5h"])
-        self.assertEqual([row["used_pct"] for row in quota["windows"]], [0.0, 10.0, None, None])
+                         ["Gemini 5h", "Gemini 周", "Claude/GPT 5h", "Claude/GPT 周"])
+        self.assertEqual([row["used_pct"] for row in quota["windows"]], [10.0, 0.0, None, None])
         self.assertFalse(quota["windows"][2]["usage_known"])
 
     def test_antigravity_argon_weekly_is_separate_from_shared_gemini(self):
@@ -673,12 +687,13 @@ class ProviderQuotaTests(unittest.TestCase):
         ]})
         rows = quota["windows"]
         self.assertEqual(len(rows), 5)
-        self.assertEqual([row["used_pct"] for row in rows[:2]], [10.0, 20.0])
+        self.assertEqual([row["used_pct"] for row in rows[:2]], [20.0, 10.0])
         self.assertEqual(rows[-1]["id"], "antigravity-gemini-argon-weekly")
         self.assertEqual(rows[-1]["title"], "Gemini 4 Argon 周")
         self.assertEqual(rows[-1]["used_pct"], 100.0)
         self.assertTrue(rows[-1]["usage_known"])
         self.assertEqual(rows[-1]["window_minutes"], 10080)
+        self.assertEqual((rows[-1]["cadence"], rows[-1]["group"]), ("week", "gemini"))
         self.assertIsNotNone(rows[-1]["reset"])
 
     def test_antigravity_argon_exhaustion_does_not_slow_other_model_queries(self):
@@ -732,7 +747,7 @@ class ProviderQuotaTests(unittest.TestCase):
         self.assertEqual(len(quota["windows"]), 4)
 
     def test_antigravity_argon_refreshes_cached_four_window_summary(self):
-        process = {"pid": 123, "csrf_token": "local-token"}
+        process = {"pid": 123, "mode": "ide", "csrf_token": "local-token"}
         endpoints = [("https", 64123, "local-token", True)]
         summary = {"groups": [{"displayName": "Gemini 4 Argon", "buckets": [
             {"bucketId": "gemini-argon-wtu-weekly", "window": "weekly",
@@ -754,34 +769,36 @@ class ProviderQuotaTests(unittest.TestCase):
         self.assertEqual(request.call_count, 2)
 
     def test_antigravity_summary_failure_keeps_stale_groups_not_model_rows(self):
-        process = {"pid": 123, "csrf_token": "local-token"}
+        now = 1_800_000_000
+        process = {"pid": 123, "mode": "ide", "csrf_token": "local-token"}
         endpoints = [("https", 64123, "local-token", True)]
         summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
-            {"bucketId": "gemini-weekly", "remainingFraction": 1},
-            {"bucketId": "gemini-5h", "remainingFraction": 0.98},
+            {"bucketId": "gemini-weekly", "remainingFraction": 1, "resetTime": now + 5 * 86400},
+            {"bucketId": "gemini-5h", "remainingFraction": 0.98, "resetTime": now + 3 * 3600},
         ]}]}
         with tempfile.TemporaryDirectory() as tmp:
             self.isolate_cache(Path(tmp))
             with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[process]), \
-                    mock.patch.object(USAGE, "_antigravity_endpoints", return_value=endpoints):
+                    mock.patch.object(USAGE, "_antigravity_endpoints", return_value=endpoints), \
+                    mock.patch.object(USAGE, "_antigravity_cli_usage_quota",
+                                      side_effect=AssertionError("ide process must not start agy")):
                 with mock.patch.object(USAGE, "_antigravity_request", side_effect=[summary, {}]):
-                    fresh = USAGE.fetch_antigravity_quota()
-                cache_path = Path(USAGE.PROVIDER_QUOTA_CACHE)
-                cache = json.loads(cache_path.read_text())
-                cache["providers"]["antigravity"]["fetched_at"] -= USAGE._PROVIDER_QUOTA_TTL + 1
-                cache_path.write_text(json.dumps(cache))
+                    fresh = USAGE.fetch_antigravity_quota(now_epoch=now)
+                later = now + 3000  # 超过直连缓存的 300 秒，也超过空闲 2400 秒的过期线
                 with mock.patch.object(USAGE, "_antigravity_request", side_effect=TimeoutError) as request:
-                    stale = USAGE.fetch_antigravity_quota()
+                    stale = USAGE.fetch_antigravity_quota(now_epoch=later)
                 self.assertTrue(stale["stale"])
+                self.assertEqual(stale["source"], "cache")
                 self.assertEqual(stale["windows"], fresh["windows"])
                 self.assertEqual(len(stale["windows"]), 4)
                 self.assertEqual(request.call_count, 1)
                 self.assertTrue(request.call_args.args[1].endswith("/RetrieveUserQuotaSummary"))
 
-                cache_path.unlink()
+                Path(USAGE.PROVIDER_QUOTA_CACHE).unlink()
+                Path(USAGE.ANTIGRAVITY_QUOTA_TABLE).unlink()
                 with mock.patch.object(USAGE, "_antigravity_request", side_effect=TimeoutError) as request:
                     with self.assertRaises(TimeoutError):
-                        USAGE.fetch_antigravity_quota()
+                        USAGE.fetch_antigravity_quota(now_epoch=later)
                 self.assertEqual(request.call_count, 1)
 
     def test_antigravity_user_status_only_supplies_account_identity(self):
@@ -821,9 +838,8 @@ class ProviderQuotaTests(unittest.TestCase):
             self.isolate_cache(Path(tmp))
             Path(USAGE.ANTIGRAVITY_SCAN_CACHE).write_text(
                 json.dumps({"empty_at": 900}), encoding="utf-8")
-            # This test counts process scans, independently of credential discovery.
-            with mock.patch.object(USAGE, "_discover_antigravity_credentials", return_value={}), \
-                    mock.patch.object(
+            # This test counts process scans.
+            with mock.patch.object(
                         USAGE.subprocess, "run", return_value=mock.Mock(
                             stdout=output.encode("utf-8") if USAGE._IS_WINDOWS else output)) as run:
                 processes = USAGE._antigravity_running_processes(now_epoch=2000)
@@ -899,38 +915,6 @@ class ProviderQuotaTests(unittest.TestCase):
         self.assertEqual(snapshot["grok_bot"], payload["grok_bot"])
         self.assertIn("cursor", payload)
 
-    def test_antigravity_proc_env_edge_cases(self):
-        self.assertEqual(USAGE._antigravity_proc_env(0), {})
-        self.assertEqual(USAGE._antigravity_proc_env(-1), {})
-        self.assertEqual(USAGE._antigravity_proc_env(None), {})
-
-    def test_antigravity_discover_credentials_from_environ(self):
-        with mock.patch.dict(os.environ, {
-            "ANTIGRAVITY_CSRF_TOKEN": "env-token",
-            "ANTIGRAVITY_LS_ADDRESS": "localhost:63041",
-        }):
-            creds = USAGE._discover_antigravity_credentials([{"pid": 12345}])
-            self.assertEqual(creds[12345], ("env-token", 63041))
-
-    def test_antigravity_discover_credentials_from_cache_and_proc_env(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {}, clear=True):
-            self.isolate_cache(Path(tmp))
-            cred_cache = Path(tmp) / "antigravity_credentials.json"
-            cred_cache.write_text(json.dumps({
-                "credentials": {"123": {"token": "cached-token", "port": 50001}}
-            }))
-            with mock.patch.object(USAGE, "ANTIGRAVITY_CREDENTIALS_CACHE", str(cred_cache)):
-                creds = USAGE._discover_antigravity_credentials([{"pid": 123}])
-                self.assertEqual(creds[123], ("cached-token", 50001))
-
-            with mock.patch.object(USAGE, "ANTIGRAVITY_CREDENTIALS_CACHE", str(Path(tmp) / "missing.json")), \
-                    mock.patch.object(USAGE, "_antigravity_proc_env", return_value={
-                        "ANTIGRAVITY_CSRF_TOKEN": "proc-token",
-                        "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:50002",
-                    }):
-                creds = USAGE._discover_antigravity_credentials([{"pid": 456}])
-                self.assertEqual(creds[456], ("proc-token", 50002))
-
     def test_antigravity_endpoints_dual_protocol_and_csrf(self):
         process = {"pid": 999, "csrf_token": "token-xyz", "ls_port": 63041}
         with mock.patch.object(USAGE, "_antigravity_listening_ports", return_value=[63040, 63041]):
@@ -945,22 +929,6 @@ class ProviderQuotaTests(unittest.TestCase):
             endpoints = USAGE._antigravity_endpoints(no_csrf)
             self.assertIn(("http", 63040, "", False), endpoints)
             self.assertIn(("https", 63040, "", False), endpoints)
-
-    def test_antigravity_rejects_stale_token_whose_ls_port_is_dead(self):
-        process = {"pid": 321, "kind": "cli", "csrf_token": "",
-                   "extension_port": None, "extension_csrf_token": None}
-        with mock.patch.object(USAGE, "_antigravity_listening_ports", return_value=[51213]), \
-                mock.patch.object(USAGE, "_antigravity_port_open", return_value=False):
-            saved = USAGE._antigravity_attach_credentials([process], {321: ("stale-token", 54570)})
-        self.assertEqual(process["csrf_token"], "")
-        self.assertEqual(saved, {})
-
-        with mock.patch.object(USAGE, "_antigravity_listening_ports", return_value=[51213]), \
-                mock.patch.object(USAGE, "_antigravity_port_open", return_value=True):
-            saved = USAGE._antigravity_attach_credentials([process], {321: ("fresh-token", 51213)})
-        self.assertEqual(process["csrf_token"], "fresh-token")
-        self.assertEqual(process["ls_port"], 51213)
-        self.assertEqual(saved["321"], {"token": "fresh-token", "port": 51213})
 
     def test_antigravity_daemon_file_supplies_token_and_ports(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1006,22 +974,16 @@ class ProviderQuotaTests(unittest.TestCase):
         self.assertEqual({port for _scheme, port, _csrf, _required in endpoints}, {51213})
         self.assertIn(("https", 51213, "token", True), endpoints)
 
+        # 旧版从环境变量里拿的 LS 地址（ls_port）不再使用：没有监听表就没有端点。
         unknown = {"pid": 9, "csrf_token": "token", "ls_port": 54570, "ports": []}
-        endpoints = USAGE._antigravity_endpoints(unknown)
-        self.assertIn(54570, {port for _scheme, port, _csrf, _required in endpoints})
+        self.assertEqual(USAGE._antigravity_endpoints(unknown), [])
 
-    def test_antigravity_fetch_keeps_other_processes_after_csrf_rejection(self):
-        process = {"pid": 777, "csrf_token": "bad-token", "ports": [63040]}
+    def test_antigravity_fetch_surfaces_csrf_rejection_without_writing_tokens(self):
+        process = {"pid": 777, "mode": "ide", "csrf_token": "bad-token", "ports": [63040]}
         endpoints = [("http", 63040, "bad-token", True),
                      ("https", 63040, "bad-token", True)]
         with tempfile.TemporaryDirectory() as tmp:
             self.isolate_cache(Path(tmp))
-            Path(USAGE.ANTIGRAVITY_CREDENTIALS_CACHE).write_text(json.dumps({
-                "credentials": {
-                    "777": {"token": "bad-token", "port": 63040},
-                    "888": {"token": "other-token", "port": 63041},
-                }
-            }), encoding="utf-8")
             with mock.patch.object(USAGE, "_antigravity_running_processes",
                                    return_value=[process]), \
                     mock.patch.object(USAGE, "_antigravity_endpoints",
@@ -1031,15 +993,14 @@ class ProviderQuotaTests(unittest.TestCase):
                                                    RuntimeError("HTTP 401")]):
                 with self.assertRaises(RuntimeError) as raised:
                     USAGE.fetch_antigravity_quota()
-            saved = json.loads(
-                Path(USAGE.ANTIGRAVITY_CREDENTIALS_CACHE).read_text(encoding="utf-8"))
-
+            written = [path for path in Path(tmp).rglob("*") if path.is_file()]
+            self.assertFalse(Path(tmp, "antigravity_credentials.json").exists())
+            for path in written:
+                self.assertNotIn("bad-token", path.read_text(encoding="utf-8", errors="replace"))
         self.assertIn("HTTP 401", str(raised.exception))
-        self.assertNotIn("777", saved["credentials"])
-        self.assertIn("888", saved["credentials"])
 
     def test_antigravity_fetch_fallback_on_http_or_ssl_error(self):
-        process = {"pid": 888, "csrf_token": "valid-token"}
+        process = {"pid": 888, "mode": "ide", "csrf_token": "valid-token"}
         endpoints = [
             ("http", 63040, "valid-token", True),
             ("https", 63040, "valid-token", True),
@@ -1056,7 +1017,7 @@ class ProviderQuotaTests(unittest.TestCase):
                                        side_effect=[RuntimeError("HTTP 400"), summary, {}]) as request:
                     quota = USAGE.fetch_antigravity_quota()
                     self.assertTrue(quota["available"])
-                    self.assertEqual(quota["windows"][1]["used_pct"], 20.0)
+                    self.assertEqual(quota["windows"][0]["used_pct"], 20.0)
                     self.assertEqual(request.call_count, 3)
 
     def test_antigravity_csrf_bypasses_environment_and_system_proxies(self):
@@ -1088,9 +1049,8 @@ class ProviderQuotaTests(unittest.TestCase):
             servers.append(server)
         proxy, target = servers
         proxy_url = f"http://127.0.0.1:{proxy.server_port}"
-        process = {"pid": 0, "csrf_token": token, "ls_port": target.server_port}
-        with mock.patch.object(USAGE, "_antigravity_listening_ports", return_value=[]):
-            endpoint = next(e for e in USAGE._antigravity_endpoints(process) if e[0] == "http")
+        process = {"pid": 0, "csrf_token": token, "ports": [target.server_port]}
+        endpoint = next(e for e in USAGE._antigravity_endpoints(process) if e[0] == "http")
         for source in ("environment", "system"):
             with self.subTest(source=source):
                 proxy.records.clear()

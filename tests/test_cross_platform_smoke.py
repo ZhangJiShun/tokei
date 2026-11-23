@@ -100,6 +100,8 @@ class CrossPlatformSmokeTests(unittest.TestCase):
             "HOME": str(home), "USERPROFILE": str(home),
             "APPDATA": str(home / "AppData" / "Roaming"),
             "LOCALAPPDATA": str(home / "AppData" / "Local"),
+            # 本机可能真开着 agy：冒烟测试不许启动真实的 agy 去跑 /usage。
+            "TOKEI_AGY_BIN": str(home / "no-agy-in-tests"),
         })
         # 故意不设 PYTHONIOENCODING / PYTHONUTF8：Windows 上要靠脚本自己把 stdout 切到 UTF-8。
         env.pop("PYTHONIOENCODING", None)

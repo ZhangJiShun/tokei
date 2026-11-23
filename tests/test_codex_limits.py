@@ -19,6 +19,8 @@ _SANDBOX_HOME = tempfile.mkdtemp(prefix="tokei-test-home-")
 os.environ["HOME"] = _SANDBOX_HOME
 os.environ["USERPROFILE"] = _SANDBOX_HOME
 os.environ.setdefault("TOKEI_AUTO_PRICING", "0")
+# 测试里绝不启动真实的 agy：/usage 探测只认这个（不存在的）路径。子进程会继承它。
+os.environ["TOKEI_AGY_BIN"] = os.path.join(_SANDBOX_HOME, "no-agy-in-tests")
 atexit.register(shutil.rmtree, _SANDBOX_HOME, True)
 
 SPEC = importlib.util.spec_from_file_location("tokei_usage", SCRIPT)

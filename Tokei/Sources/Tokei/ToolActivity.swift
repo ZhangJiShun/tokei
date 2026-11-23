@@ -36,6 +36,11 @@ struct ActivityTool: Hashable, Identifiable {
     let quotaPage: QuotaPage
     let logRoots: (_ home: String, _ env: [String: String]) -> [String]
     let isActivityFile: (_ fileName: String) -> Bool
+    /// 完整扫描后「今日 token 增加」是否也算在用。Antigravity 的用量挂在 Gemini CLI 的 token 名下，
+    /// 用 Gemini CLI 不该把菜单栏切到 Antigravity，所以它只认会话库写入。
+    var usesTokenFallback = true
+    /// 只认「文件变大」：SQLite 的 .db-wal 即使没有对话也会被 checkpoint / 打开连接触碰，只有字节增长才是真在写。
+    var growthOnly = false
 
     /// 菜单栏环中央的图标怎么画（具体绘制在 MenuBarDynamic.swift 的 ToolIcons 里）。
     enum Icon: Hashable {
@@ -180,12 +185,16 @@ struct ActivityTool: Hashable, Identifiable {
             for hash in ((try? FileManager.default.contentsOfDirectory(atPath: t3)) ?? []).sorted() {
                 roots.append(t3 + "/" + hash + "/antigravity-acp/conversations")
             }
+            // 采集器从运行中的 agy 命令行（--gemini-dir）学到的目录，记在 ~/.tokei/antigravity_dirs.json。
+            roots.append(contentsOf: ActivityLogLocations.learnedAntigravityDirs(home: home))
             if let configured = env["TOKEI_ANTIGRAVITY_DIR"], !configured.isEmpty {
                 roots.append(ActivityLogLocations.expand(configured, home: home))
             }
-            return roots
+            var seen = Set<String>()
+            return roots.filter { seen.insert($0).inserted }
         },
-        isActivityFile: { $0.hasSuffix(".db") || $0.hasSuffix(".db-wal") })
+        isActivityFile: { $0.hasSuffix(".db-wal") },
+        usesTokenFallback: false, growthOnly: true)
 
     /// 登记顺序 = 设置里胶囊的顺序。
     static let all: [ActivityTool] = [.claude, .codex, .kimicode, .grok, .antigravity, .workbuddy, .doubaowork]
@@ -274,6 +283,32 @@ struct ToolActivityTracker {
     }
 }
 
+/// 「只认文件变大」的过滤（Antigravity 的 .db-wal）。纯逻辑，文件大小由调用方注入，方便测试。
+///  · 第一次见到某个文件只记基线、不算活动（刚新建的除外）；
+///  · 大小比上次大才算；大小为 0 不算；
+///  · 同一批里有超过 `maxFilesPerBatch` 个不同文件同时变化，整批忽略（多半是 checkpoint 或备份，不是对话）。
+struct GrowthFilter {
+    static let maxFilesPerBatch = 3
+    private var sizes: [String: UInt64] = [:]
+
+    /// - Parameter files: 本批候选 `(路径, 是否新建)`。返回真正在增长的路径。
+    mutating func accept(_ files: [(path: String, created: Bool)], sizeOf: (String) -> UInt64?) -> [String] {
+        var grown: [String] = []
+        var distinct = Set<String>()
+        for file in files {
+            distinct.insert(file.path)
+            guard let size = sizeOf(file.path) else { continue }
+            let previous = sizes[file.path]
+            sizes[file.path] = size
+            guard size > 0 else { continue }
+            if let previous { if size > previous { grown.append(file.path) } }
+            else if file.created { grown.append(file.path) }
+        }
+        if sizes.count > 2048 { sizes = sizes.filter { distinct.contains($0.key) } }
+        return distinct.count > Self.maxFilesPerBatch ? [] : grown
+    }
+}
+
 // MARK: - 会话日志位置
 
 /// 各工具把会话写在哪里，以及哪些文件的写入代表「用户正在用」。
@@ -323,6 +358,16 @@ enum ActivityLogLocations {
             }
         }
         return latest
+    }
+
+    /// 采集器写的 `~/.tokei/antigravity_dirs.json`：`{"dirs": ["/abs/conversations", …], "updated": 秒}`。
+    /// 读不到或格式不对就当没有；只收绝对路径。
+    static func learnedAntigravityDirs(home: String) -> [String] {
+        let url = URL(fileURLWithPath: home + "/.tokei/antigravity_dirs.json")
+        guard let data = try? Data(contentsOf: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dirs = object["dirs"] as? [String] else { return [] }
+        return dirs.filter { $0.hasPrefix("/") }.prefix(64).map { $0 }
     }
 
     fileprivate static func expand(_ path: String, home: String) -> String {
