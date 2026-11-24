@@ -171,8 +171,16 @@ struct QuotaHistoryView: View {
         Card(tint: tool.tint) {
             VStack(alignment: .leading, spacing: 12) {
                 if tool == .antigravity {
-                    Picker("Antigravity", selection: $antigravityWindow) {
-                        ForEach(AntigravityHistoryWindow.allCases) { window in
+                    let availableWindows = AntigravityHistoryWindow.allCases.filter { window in
+                        history.points.contains { $0.antigravityRemaining?[window.rawValue] != nil }
+                    }
+                    let pickerWindows = availableWindows.isEmpty ? AntigravityHistoryWindow.allCases : availableWindows
+                    let selection = Binding(
+                        get: { pickerWindows.contains(antigravityWindow) ? antigravityWindow : (pickerWindows.first ?? .geminiWeek) },
+                        set: { antigravityWindow = $0 }
+                    )
+                    Picker("Antigravity", selection: selection) {
+                        ForEach(pickerWindows) { window in
                             Text(L(window.title)).tag(window)
                         }
                     }
@@ -918,7 +926,7 @@ struct QuotaHistoryView: View {
                         ZStack(alignment: .leading) {
                             ForEach(tool.windowNames, id: \.self) { Text(L($0)).hidden() }
                             Text(L(event.window))
-                                .foregroundStyle(tool.tint)
+                                .foregroundStyle(seriesColor(for: event.window))
                         }
                         .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
                         .lineLimit(1)

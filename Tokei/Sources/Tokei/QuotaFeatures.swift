@@ -64,6 +64,15 @@ extension Usage {
         value.kimicode.p5_stale = expired(kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale)
         value.kimicode.pw_stale = expired(kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale)
         value.grok.stale = expired(grok.pct, grok.q_updated, grok.reset, grok.stale)
+        if value.antigravity.available, !value.antigravity.stale {
+            if let updated = value.antigravity.updated {
+                if now - updated > 2400 {
+                    value.antigravity.stale = true
+                }
+            } else {
+                value.antigravity.stale = true
+            }
+        }
         return value
     }
 
@@ -72,6 +81,8 @@ extension Usage {
             .init(tool: tool, window: window, identity: quotaIdentity[tool], used: used,
                   updated: updated, reset: reset, stale: stale == true)
         }
+        let agy5h = antigravity.windows.first(where: { $0.id == "antigravity-gemini-5h" })
+        let agyWeek = antigravity.windows.first(where: { $0.id == "antigravity-gemini-weekly" })
         return [
             sample("claude", "5h", claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale),
             sample("claude", "week", claude.q7, claude.q_updated, claude.q7_reset, claude.q7_stale),
@@ -81,6 +92,10 @@ extension Usage {
             sample("kimicode", "5h", kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale),
             sample("kimicode", "subscription", kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale),
             sample("grok", "quota", grok.pct, grok.q_updated, grok.reset, grok.stale),
+            sample("antigravity", "gemini-5h", agy5h?.usage_known == true ? agy5h?.used_pct : nil,
+                   antigravity.updated, agy5h?.reset, antigravity.stale),
+            sample("antigravity", "gemini-week", agyWeek?.usage_known == true ? agyWeek?.used_pct : nil,
+                   antigravity.updated, agyWeek?.reset, antigravity.stale),
         ]
     }
 }

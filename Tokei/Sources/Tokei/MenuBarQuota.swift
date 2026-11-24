@@ -38,6 +38,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     case kimi5h
     case kimiSubscription
     case grok
+    case antigravityGemini5h
+    case antigravityGeminiWeek
 
     var id: String { rawValue }
 
@@ -51,6 +53,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return "Kimi 5h"
         case .kimiSubscription: return L("Kimi 订阅")
         case .grok: return "Grok"
+        case .antigravityGemini5h: return "Antigravity 5h"
+        case .antigravityGeminiWeek: return L("Antigravity 周")
         }
     }
 
@@ -65,6 +69,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return "menuBarQuotaKimi5h"
         case .kimiSubscription: return "menuBarQuotaKimiSubscription"
         case .grok: return "menuBarQuotaGrok"
+        case .antigravityGemini5h: return "menuBarQuotaAntigravityGemini5h"
+        case .antigravityGeminiWeek: return "menuBarQuotaAntigravityGeminiWeek"
         }
     }
 
@@ -72,7 +78,9 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     var defaultEnabled: Bool {
         switch self {
         case .claude5h, .codexWeek: return true
-        case .claudeWeek, .claudeFable, .codex5h, .kimi5h, .kimiSubscription, .grok: return false
+        case .claudeWeek, .claudeFable, .codex5h, .kimi5h, .kimiSubscription, .grok,
+             .antigravityGemini5h, .antigravityGeminiWeek:
+            return false
         }
     }
 
@@ -90,6 +98,7 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return AppDelegate.codexColor
         case .kimi5h, .kimiSubscription: return AppDelegate.kimicodeColor
         case .grok: return AppDelegate.grokColor
+        case .antigravityGemini5h, .antigravityGeminiWeek: return AppDelegate.antigravityColor
         }
     }
 
@@ -100,14 +109,15 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return .codex
         case .kimi5h, .kimiSubscription: return .kimicode
         case .grok: return .grok
+        case .antigravityGemini5h, .antigravityGeminiWeek: return .antigravity
         }
     }
 
     /// 同一个工具有两个窗口同时显示时，环旁边的小字（区分是哪个窗口）。
     var windowTag: String? {
         switch self {
-        case .claude5h, .codex5h, .kimi5h: return "5h"
-        case .claudeWeek, .codexWeek: return L("周")
+        case .claude5h, .codex5h, .kimi5h, .antigravityGemini5h: return "5h"
+        case .claudeWeek, .codexWeek, .antigravityGeminiWeek: return L("周")
         case .claudeFable: return "Fable"
         case .kimiSubscription: return L("订阅")
         case .grok: return nil
@@ -122,6 +132,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .claudeFable: return "fable"
         case .kimiSubscription: return "sub"
         case .grok: return "cycle"
+        case .antigravityGemini5h: return "antigravity-gemini-5h"
+        case .antigravityGeminiWeek: return "antigravity-gemini-weekly"
         }
     }
 
@@ -132,6 +144,7 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return Theme.codex
         case .kimi5h, .kimiSubscription: return Theme.kimicode
         case .grok: return Theme.grok
+        case .antigravityGemini5h, .antigravityGeminiWeek: return Theme.gemini
         }
     }
 
@@ -146,6 +159,11 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return (usage.kimicode.p5, usage.kimicode.p5_stale)
         case .kimiSubscription: return (usage.kimicode.pw, usage.kimicode.pw_stale)
         case .grok: return (usage.grok.pct, usage.grok.stale)
+        case .antigravityGemini5h, .antigravityGeminiWeek:
+            guard usage.antigravity.available,
+                  let w = usage.antigravity.windows.first(where: { $0.id == windowID }),
+                  w.usage_known, let used = w.used_pct else { return (nil, nil) }
+            return (used, usage.antigravity.stale)
         }
     }
 
@@ -160,6 +178,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return usage.kimicode.r5
         case .kimiSubscription: return usage.kimicode.rw
         case .grok: return usage.grok.reset
+        case .antigravityGemini5h, .antigravityGeminiWeek:
+            return usage.antigravity.windows.first(where: { $0.id == windowID })?.reset
         }
     }
 

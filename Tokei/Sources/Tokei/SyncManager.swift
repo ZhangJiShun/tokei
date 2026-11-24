@@ -510,6 +510,12 @@ final class SyncManager {
             ) {
                 u.grokBot.quota = peer.usage.grokBot.quota
             }
+            if shouldReplaceProviderQuota(
+                current: u.antigravity,
+                candidate: peer.usage.antigravity
+            ) {
+                u.antigravity = peer.usage.antigravity
+            }
             mergeRanges(&u.qoderwork.ranges, peer.usage.qoderwork.ranges, pairs)
             u.qoderwork.model = mergeModelName(u.qoderwork.model, peer.usage.qoderwork.model)
             mergeRanges(&u.qoder.ranges, peer.usage.qoder.ranges, pairs)

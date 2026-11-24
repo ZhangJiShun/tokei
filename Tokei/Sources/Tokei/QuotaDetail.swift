@@ -117,11 +117,14 @@ struct QuotaDetailPayload: Codable {
     var now: Int
 
     /// 与采集器的 120 秒重置抖动容差一致；过期周期仍然不能配到新读数。
-    func currentCycle(for tool: String, account: String? = nil, endingAt reset: Int?,
+    func currentCycle(for tool: String, account: String? = nil, windowID: String? = nil,
+                      endingAt reset: Int?,
                       at now: Int = Int(Date().timeIntervalSince1970)) -> QuotaCycle? {
         guard let reset, reset > now else { return nil }
         return cycles.first {
-            $0.tool == tool && $0.account == account && $0.current && $0.start <= now && $0.end > now &&
+            $0.tool == tool && $0.account == account &&
+                (windowID == nil || $0.window_id == windowID) &&
+                $0.current && $0.start <= now && $0.end > now &&
                 abs(Double($0.end) - Double(reset)) <= 120
         }
     }

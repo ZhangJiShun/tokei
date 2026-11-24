@@ -781,10 +781,15 @@ final class DataLoader {
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    module._load_tokei_config = lambda: {
-        "device_id": device_id,
-        "sync_dir": sync_dir,
-    }
+    orig_load = module._load_tokei_config
+    def _patched_config():
+        cfg = orig_load()
+        if not isinstance(cfg, dict):
+            cfg = {}
+        cfg["device_id"] = device_id
+        cfg["sync_dir"] = sync_dir
+        return cfg
+    module._load_tokei_config = _patched_config
     raise SystemExit(module.write_sync_snapshot())
     """
 

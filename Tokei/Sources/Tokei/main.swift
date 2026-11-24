@@ -335,6 +335,15 @@ final class Store: ObservableObject {
             totals[model.name, default: 0] +=
                 model.in + model.out + model.cr + model.cw
         }
+        let now = Date()
+        let nowEpoch = now.timeIntervalSince1970
+        let agyWindows = usage.antigravity.remainingByWindow(at: now).filter { key, _ in
+            guard key.hasPrefix("antigravity-") && key.hasSuffix("-weekly") else { return false }
+            let winUpdated = usage.antigravity.windows.first(where: { $0.id == key })?.updated
+                ?? usage.antigravity.updated.map(Double.init)
+            guard let winUpdated else { return false }
+            return nowEpoch - winUpdated <= 600
+        }
         quotaHistory.record(QuotaCapture(
             claudeFiveHourRemaining: claudeQuotaSource.claude.q5_stale == true
                 ? nil : claudeQuotaSource.claude.q5.map { 100 - $0 },
@@ -349,9 +358,8 @@ final class Store: ObservableObject {
             claudeOrg: Self.liveClaudeOrg(usage, source: claudeQuotaSource),
             claudeModelTotals: claudeModels,
             codexModelTotals: codexModels,
-            antigravityRemaining: usage.antigravity.remainingByWindow().filter {
-                $0.key.hasPrefix("antigravity-") && $0.key.hasSuffix("-weekly")
-            }
+            antigravityRemaining: agyWindows,
+            antigravityUpdated: usage.antigravity.updated
         ))
     }
 
@@ -489,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
     static let grokColor   = NSColor(red: 0.65, green: 0.68, blue: 0.75, alpha: 1)
     static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
+    static let antigravityColor = NSColor(red: 0.62, green: 0.52, blue: 0.92, alpha: 1)
 
     /// 把当前皮肤和「该不该动」交给面板的背景动画层。`@Published` 的 sink 在值写入之前回调，所以新值由参数带进来。
     private func updatePanelBackdrop(skin: PanelSkin? = nil, visible: Bool? = nil) {

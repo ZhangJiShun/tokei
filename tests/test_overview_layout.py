@@ -25,10 +25,10 @@ class OverviewLayoutTests(unittest.TestCase):
         dial = read("QuotaDial.swift")
         self.assertNotIn("private func legend(", dial)
         self.assertIn("windowRows(tool)", dial)
-        self.assertIn("ForEach(Array(tool.windows.prefix(3).enumerated())", dial)
+        self.assertIn("ForEach(Array(tool.windows.enumerated())", dial)
         self.assertIn("windowStatus(w, now: now)", dial)
         self.assertIn('Text(L("已重置"))', dial, "没有结论的窗口：已重置也要写出来")
-        self.assertIn("Circle().fill(dialColor(w, tool: tool.tint))", dial, "圆点沿用窗口色")
+        self.assertIn(".fill(dialColor(w, tool: tool.tint))", dial, "圆点沿用窗口色")
 
     def test_dial_legend_lives_in_an_info_icon_not_on_the_whole_dial(self):
         panel, dial = read("PanelView.swift"), read("QuotaDial.swift")

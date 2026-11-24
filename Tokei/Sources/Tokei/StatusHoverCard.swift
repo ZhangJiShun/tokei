@@ -224,8 +224,13 @@ struct MiniPanelView: View {
                         .padding(.top, index == 0 ? 6 : 12)
                 }
                 // 有小组时组内重新数深浅（5 小时满色，周 0.68）。
-                let tier = row.section == nil ? index
-                    : group.rows[..<index].reversed().prefix { $0.section == row.section }.count
+                let tier: Int = {
+                    if row.id.hasPrefix("antigravity-") {
+                        return row.id.hasSuffix("-5h") ? 0 : 1
+                    }
+                    return row.section == nil ? index
+                        : group.rows[..<index].reversed().prefix { $0.section == row.section }.count
+                }()
                 rowView(row, tier: tier, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.Glass.tPrimary)
                     .padding(.top, startsSection ? 4 : 8)
             }

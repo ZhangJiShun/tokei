@@ -143,8 +143,11 @@ final class ActivityWatcher {
     private func startPolling(roots: [ActivityLogLocations.Root]) {
         guard !roots.isEmpty else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        // 立刻跑第一轮记基线，2 秒后的第二轮就能认出写入。
-        queue.async { [weak self] in self?.pollPrimed = false }
+        // 立刻跑第一轮记基线，2 秒后的第二轮就能认出写入；同步在 queue 上清基线，避免 timer 先触发产生竞态。
+        queue.sync {
+            pollPrimed = false
+            walFilter = WALWriteFilter()
+        }
         timer.schedule(deadline: .now(), repeating: Self.pollInterval, leeway: .milliseconds(500))
         timer.setEventHandler { [weak self] in self?.pollGrowth(roots: roots) }
         timer.resume()

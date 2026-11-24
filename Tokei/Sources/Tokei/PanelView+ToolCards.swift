@@ -338,10 +338,13 @@ extension PanelView {
                     modelDisclosure(geminiRows, open: $geminiModelsOpen, tint: Theme.gemini,
                                     periodLabel: usageLabel)
                 }
-                if quota.available {
-                    thinDivider
-                    providerQuotaContent(quota, tint: Theme.gemini)
-                }
+            } else if quota.available {
+                cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessions,
+                         toolID: "gemini")
+            }
+            if quota.available {
+                if r.hasUsage { thinDivider }
+                providerQuotaContent(quota, tint: Theme.gemini)
             }
         }
     }
@@ -493,15 +496,18 @@ extension PanelView {
             }
         }
 
+        let nowEpoch = Int(Date().timeIntervalSince1970)
         ForEach(quota.windows) { window in
             if window.usage_known, let used = window.used_pct {
                 // 采集器给的窗口名、说明是中文原文，显示时才翻译。
+                let windowStale = quota.stale || (window.reset.map { $0 <= nowEpoch } ?? false)
                 quotaRow(
                     title: L10n.data(window.title),
                     pct: max(0, min(100, 100 - used)),
                     detail: window.detail.map { L10n.data($0) },
                     reset: window.reset,
-                    tint: tint
+                    tint: tint,
+                    stale: windowStale
                 )
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

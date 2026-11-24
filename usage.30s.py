@@ -563,6 +563,7 @@ _ANTIGRAVITY_MODEL_ALIASES = {
     # Hydrogen for implementation. Preserve the logged role as the display name.
     "gemini-pro-orchestrator-g1-pro": "google/gemini-4-argon",
     "gemini-pro-orchestrator-argon": "google/gemini-4-argon",
+    "gemini-pro-orchestrator-neon": "google/gemini-4-neon",
     "gemini-pro-orchestrator": "google/gemini-4-carbon",
     "gemini-flash-worker-agy": "google/gemini-4-hydrogen",
 }
@@ -10061,9 +10062,8 @@ _ANTIGRAVITY_BUDGET_PARTS = (
 _ANTIGRAVITY_PROBE_ARGS = ("-p", "/usage", "--output-format", "json")
 _ANTIGRAVITY_PROBE_MAX_OUTPUT = 1 << 20          # 1 MiB
 _ANTIGRAVITY_MIN_AGY_VERSION = (1, 1, 11)        # 更低版本会把 /usage 当提问、耗额度
-_ANTIGRAVITY_INUSE_WINDOW = 300                  # 会话库 WAL 5 分钟内长过 = 在用
-_ANTIGRAVITY_WAL_BATCH_LIMIT = 3                 # 一批超过 3 个库同时变：多半是同步/迁移，整批忽略
-_ANTIGRAVITY_INUSE_PROBE_AGE = 300
+_ANTIGRAVITY_INUSE_WINDOW = 300                  # 会话库 WAL 5 分钟内写过 = 在用
+_ANTIGRAVITY_INUSE_PROBE_AGE = 180
 _ANTIGRAVITY_IDLE_PROBE_AGE = 1800
 _ANTIGRAVITY_BACKOFF_STEPS = (60, 120, 240, 480, 600)
 _ANTIGRAVITY_LOGGED_OUT_PAUSE = 6 * 3600
@@ -10106,8 +10106,14 @@ def _antigravity_now():
 # ---- 进程识别 ----
 
 def _antigravity_extract_flag(command, flag):
-    match = re.search(re.escape(flag) + r"(?:=|\s+)([^\s]+)", command, re.I)
-    return match.group(1) if match else None
+    match = re.search(
+        re.escape(flag) + r'(?:=|\s+)(?:"([^"]+)"|\'([^\']+)\'|([^\s]+))',
+        command,
+        re.I,
+    )
+    if not match:
+        return None
+    return next((group for group in match.groups() if group is not None), None)
 
 
 def _antigravity_command_tokens(command):
@@ -10164,8 +10170,6 @@ def _antigravity_process_infos(output):
         if not mode:
             continue
         csrf = _antigravity_extract_flag(command, "--csrf_token")
-        if mode == "ide" and not csrf:
-            continue
         extension_port = _provider_integer(
             _antigravity_extract_flag(command, "--extension_server_port"))
         if extension_port is not None and not 0 < extension_port <= 65535:
@@ -10436,6 +10440,7 @@ def _antigravity_summary_readings(payload):
             family = "3p"
         else:
             continue
+        group_seen = set()
         for bucket in group.get("buckets") or []:
             if not isinstance(bucket, dict) or bucket.get("disabled") is True:
                 continue
@@ -10449,18 +10454,24 @@ def _antigravity_summary_readings(payload):
             else:
                 continue
             bucket_id = f"{family}-{cadence_id}"
-            if bucket_id == "gemini-argon-5h" or bucket_id in buckets:
+            if bucket_id == "gemini-argon-5h" or bucket_id in group_seen:
                 continue
+            group_seen.add(bucket_id)
             # Connect JSON flattens the oneof; older clients wrap `remaining`.
             remaining = _antigravity_remaining(bucket)
             if remaining is None:
                 remaining = _antigravity_remaining(bucket.get("remaining"))
-            buckets[bucket_id] = {"remaining": remaining,
-                                  "reset": _provider_epoch(bucket.get("resetTime"))}
+            reset = _provider_epoch(bucket.get("resetTime"))
+            existing = buckets.get(bucket_id)
+            if existing is not None:
+                old_remaining = existing.get("remaining")
+                if remaining is None or (old_remaining is not None and remaining >= old_remaining):
+                    continue
+            buckets[bucket_id] = {"remaining": remaining, "reset": reset}
     return buckets
 
 
-def _antigravity_window_row(bucket_id, remaining, reset):
+def _antigravity_window_row(bucket_id, remaining, reset, updated=None):
     meta = _antigravity_window_meta(bucket_id)
     row = _provider_window(
         "antigravity-" + bucket_id, meta["title"],
@@ -10472,6 +10483,8 @@ def _antigravity_window_row(bucket_id, remaining, reset):
     row["group"] = meta["group"]
     if meta["scope"]:
         row["scope"] = meta["scope"]
+    if updated is not None:
+        row["updated"] = int(updated)
     return row
 
 
@@ -10486,7 +10499,8 @@ def _antigravity_rows(readings):
     for bucket_id in ids:
         reading = readings.get(bucket_id) or {}
         rows.append(_antigravity_window_row(
-            bucket_id, reading.get("remaining"), reading.get("reset")))
+            bucket_id, reading.get("remaining"), reading.get("reset"),
+            updated=reading.get("observed_at")))
     return rows
 
 
@@ -10576,6 +10590,8 @@ def _antigravity_merge_window(entry, reading, observed_at, source, bucket_id):
         return accepted
     if new_remaining >= 1 - 1e-9 and _antigravity_is_fresh_5h(bucket_id, new_reset, observed_at):
         return accepted
+    if source and source == entry.get("source") and new_remaining - old_remaining <= 0.02 + 1e-9:
+        return accepted
     pending = entry.get("pending")
     if isinstance(pending, dict) and isinstance(pending.get("first_seen"), (int, float)):
         same = (pending.get("reset") is None or new_reset is None
@@ -10630,8 +10646,14 @@ def _antigravity_quota_from_table(table, now, in_use=False):
     windows = table.get("windows") if isinstance(table, dict) else None
     if not isinstance(windows, dict) or not windows:
         return {}
-    readings = {key: {"remaining": entry.get("remaining"), "reset": entry.get("reset")}
-                for key, entry in windows.items() if isinstance(entry, dict)}
+    readings = {
+        key: {
+            "remaining": entry.get("remaining"),
+            "reset": entry.get("reset"),
+            "observed_at": _provider_number(entry.get("observed_at")),
+        }
+        for key, entry in windows.items() if isinstance(entry, dict)
+    }
     rows = _antigravity_rows(readings)
     if not rows:
         return {}
@@ -10754,9 +10776,10 @@ def _antigravity_conversation_dirs():
 # ---- 「在用」判断：会话库 WAL 有没有长 ----
 
 def _antigravity_wal_activity(state, now, dirs=None):
-    """更新 state 里各库的 WAL 大小，返回 {"in_use", "became_active"}。
-    只认采集器自己记下的上次大小；第一次见到的库不算增长；一批超过 3 个库同时变整批忽略。"""
-    sizes = {}
+    """更新 state 里各库的 WAL 大小与修改时间，返回 {"in_use", "became_active"}。
+    与 Swift WALWriteFilter 对齐：非空且大小变化或 mtime 前进（含原地覆写定长 WAL），
+    或已有基线后新出现的非空 WAL（now - mtime <= 300s）即算写入；不再按 3 库上限丢弃。"""
+    stamps = {}
     for directory in (dirs if dirs is not None else _antigravity_conversation_dirs()):
         try:
             entries = list(os.scandir(directory))
@@ -10766,15 +10789,37 @@ def _antigravity_wal_activity(state, now, dirs=None):
             if not entry.name.endswith(".db-wal"):
                 continue
             try:
-                sizes[entry.path] = entry.stat().st_size
+                stat = entry.stat()
+                stamps[entry.path] = {"size": int(stat.st_size), "mtime": float(stat.st_mtime)}
             except OSError:
                 continue
-    previous = state.get("wal_sizes") if isinstance(state.get("wal_sizes"), dict) else {}
-    grew = [path for path, size in sizes.items()
-            if size > 0 and isinstance(previous.get(path), (int, float)) and size > previous[path]]
-    if 0 < len(grew) <= _ANTIGRAVITY_WAL_BATCH_LIMIT:
+    raw_prev = state.get("wal_stamps")
+    if not isinstance(raw_prev, dict):
+        raw_prev = state.get("wal_sizes")
+    has_baseline = bool(state.get("wal_primed")) or isinstance(raw_prev, dict)
+    previous = raw_prev if isinstance(raw_prev, dict) else {}
+    written = []
+    for path, stamp in stamps.items():
+        size, mtime = stamp["size"], stamp["mtime"]
+        if size <= 0:
+            continue
+        prev = previous.get(path)
+        if isinstance(prev, dict):
+            prev_size = _provider_integer(prev.get("size"))
+            prev_mtime = _provider_number(prev.get("mtime"))
+            if (prev_size is not None and size != prev_size) or (
+                    prev_mtime is not None and mtime > prev_mtime + 1e-6):
+                written.append(path)
+        elif isinstance(prev, (int, float)):
+            if size != int(prev):
+                written.append(path)
+        elif has_baseline and now - mtime <= _ANTIGRAVITY_INUSE_WINDOW:
+            written.append(path)
+    if written:
         state["last_growth_at"] = now
-    state["wal_sizes"] = sizes
+    state["wal_stamps"] = stamps
+    state["wal_primed"] = True
+    state.pop("wal_sizes", None)
     last = _provider_number(state.get("last_growth_at"))
     in_use = last is not None and 0 <= now - last <= _ANTIGRAVITY_INUSE_WINDOW
     was = bool(state.get("was_in_use"))
@@ -10783,7 +10828,7 @@ def _antigravity_wal_activity(state, now, dirs=None):
 
 
 def _antigravity_probe_due(state, activity, has_agy, last_reading_at, now):
-    """要不要跑 /usage：在用且读数超过 300 秒（刚从空闲转在用立即探一次）；
+    """要不要跑 /usage：在用且读数超过 180 秒（刚从空闲转在用立即探一次）；
     有 agy 进程但空闲，读数超过 1800 秒；没进程也不在用不探；退避/未登录暂停期间不探。"""
     next_allowed = _provider_number(state.get("next_allowed")) or 0
     if now < next_allowed:
@@ -11151,8 +11196,13 @@ def _antigravity_direct_marker(account):
 
 
 def _antigravity_direct_quota(processes, preferred_scheme, deadline, now):
-    """只对 acp / ide 形态直连。返回 (quota, readings, scheme, from_cache, error)。"""
-    direct = [process for process in processes if process.get("mode") in ("acp", "ide")]
+    """只对可直连的 acp / ide（有 csrf_token 或 daemon_ports）直连。返回 (quota, readings, scheme, from_cache, error)。"""
+    direct = [
+        process for process in processes
+        if process.get("mode") == "acp"
+        or (process.get("mode") == "ide"
+            and bool(process.get("csrf_token") or process.get("daemon_ports")))
+    ]
     if not direct:
         return None, None, None, False, None
     previous = _latest_cached_provider_quota("antigravity", now_epoch=int(now)) or {}
@@ -11208,7 +11258,8 @@ def _antigravity_direct_quota(processes, preferred_scheme, deadline, now):
 
 
 def _antigravity_probe_identity(table, readings, now):
-    """/usage 不带账号：只有上一次直连读数有账号、且仍有效窗口的 reset 与本次相差 ≤120 秒才沿用。"""
+    """/usage 不带账号：只有上一次直连读数有账号、且仍有效窗口的 reset 与本次相差 ≤120 秒才沿用。
+    若窗口自然重置导致没有可比对的共同窗口，保留已记录账号，只在明确 reset 错位时清掉。"""
     direct = table.get("direct") if isinstance(table.get("direct"), dict) else {}
     account = direct.get("account")
     resets = direct.get("resets") if isinstance(direct.get("resets"), dict) else {}
@@ -11218,7 +11269,7 @@ def _antigravity_probe_identity(table, readings, now):
               if reading.get("reset") is not None
               and isinstance(resets.get(key), (int, float)) and resets[key] > now]
     if not common:
-        return None, None
+        return account, direct.get("plan")
     if all(abs(readings[key]["reset"] - resets[key]) <= _ANTIGRAVITY_SAME_WINDOW_SLACK
            for key in common):
         return account, direct.get("plan")
@@ -11258,6 +11309,10 @@ def fetch_antigravity_quota(now_epoch=None):
     quota, readings, scheme, from_cache, error = _antigravity_direct_quota(
         processes, state.get("last_scheme"), deadline, now)
     if quota and not from_cache:
+        new_account = quota.get("account")
+        old_account = table.get("account")
+        if new_account and old_account and new_account != old_account:
+            table["windows"] = {}
         table = _antigravity_merge_reading(table, readings, now, "antigravity-local")
         table["account"], table["plan"] = quota.get("account"), quota.get("plan")
         table["direct"] = {
@@ -11267,8 +11322,15 @@ def fetch_antigravity_quota(now_epoch=None):
         }
         _antigravity_update_state(last_scheme=scheme)
     elif not quota:
-        has_agy = any(process.get("mode") in ("cli", "print", "acp") and not process.get("probe")
-                      for process in processes)
+        has_agy = any(
+            not process.get("probe")
+            and (
+                process.get("mode") in ("cli", "print", "acp")
+                or (process.get("mode") == "ide"
+                    and not (process.get("csrf_token") or process.get("daemon_ports")))
+            )
+            for process in processes
+        )
         last_reading_at = _provider_number(table.get("last_reading_at"))
         if _antigravity_probe_due(state, activity, has_agy, last_reading_at, now):
             probe = _antigravity_cli_usage_quota(now=now)

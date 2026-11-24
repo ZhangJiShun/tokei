@@ -15,6 +15,7 @@ final class AppDelegate {
     static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
     static let grokColor   = NSColor(red: 0.65, green: 0.68, blue: 0.75, alpha: 1)
     static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
+    static let antigravityColor = NSColor(red: 0.62, green: 0.48, blue: 0.96, alpha: 1)
 }
 
 enum DataLoader {
@@ -56,7 +57,8 @@ struct MenuBarQuotaSourceCheck {
     private static func checkSourceIdentity() throws {
         let order = MenuBarQuotaSource.allCases.map(\.rawValue)
         try expect(order == ["claude5h", "claudeWeek", "claudeFable",
-                             "codex5h", "codexWeek", "kimi5h", "kimiSubscription", "grok"],
+                             "codex5h", "codexWeek", "kimi5h", "kimiSubscription", "grok",
+                             "antigravityGemini5h", "antigravityGeminiWeek"],
                    "quota source order changed: \(order)")
 
         // 这两个 key 已经发布过，存的本来就是这两个窗口的开关。
@@ -74,7 +76,8 @@ struct MenuBarQuotaSourceCheck {
         // 标签必须写清是哪个窗口，这是用户能分辨谁是谁的前提。
         let labels = MenuBarQuotaSource.allCases.map(\.label)
         try expect(labels == ["Claude 5h", "Claude 周", "Claude Fable",
-                              "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok"],
+                              "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok",
+                              "Antigravity 5h", "Antigravity 周"],
                    "window labels changed: \(labels)")
 
         let defaultOn = MenuBarQuotaSource.allCases.filter(\.defaultEnabled).map(\.rawValue)
@@ -83,7 +86,7 @@ struct MenuBarQuotaSourceCheck {
 
         // 同一个工具有两个窗口同时显示时，环旁边用这个小字区分
         let tags = MenuBarQuotaSource.allCases.map(\.windowTag)
-        try expect(tags == ["5h", "周", "Fable", "5h", "周", "5h", "订阅", nil], "window tags changed: \(tags)")
+        try expect(tags == ["5h", "周", "Fable", "5h", "周", "5h", "订阅", nil, "5h", "周"], "window tags changed: \(tags)")
     }
 
     private static func checkDefaults() throws {
@@ -136,11 +139,11 @@ struct MenuBarQuotaSourceCheck {
 
         let usage = try decodeFixture(fixtureJSON)
         let used = MenuBarQuotaSource.allCases.map { $0.reading(in: usage).value }
-        try expect(used == [20, 40, 10, 88, 35, 15, 55, 25], "reading mapped to the wrong field: \(used)")
+        try expect(used == [20, 40, 10, 88, 35, 15, 55, 25, 28, 9], "reading mapped to the wrong field: \(used)")
 
         // 模型里存已用百分比，状态栏显示剩余，别把 100-x 丢了。
         let metrics = MenuBarQuotaSource.metrics(in: usage)
-        try expect(metrics.map(\.value) == ["80", "60", "90", "12", "65", "85", "45", "75"],
+        try expect(metrics.map(\.value) == ["80", "60", "90", "12", "65", "85", "45", "75", "72", "91"],
                    "remaining conversion or order wrong: \(metrics.map(\.value))")
 
         // 账号没有这个窗口 → 整项不出现。
@@ -148,7 +151,7 @@ struct MenuBarQuotaSourceCheck {
         missingFable.claude.qf = nil
         try expect(MenuBarQuotaSource.metrics(in: missingFable).map(\.kind.displayName)
                     == ["Claude 5h", "Claude 周", "Codex 5h", "Codex 周",
-                        "Kimi 5h", "Kimi 订阅", "Grok"],
+                        "Kimi 5h", "Kimi 订阅", "Grok", "Antigravity 5h", "Antigravity 周"],
                    "a nil window must drop out entirely")
 
         // 数据过期 → 照常显示上次读到的数（标记 stale，状态栏变淡），不再整项消失。
@@ -398,6 +401,14 @@ struct MenuBarQuotaSourceCheck {
         "p5": 15,
         "pw": 55,
         "plan": "LEVEL_INTERMEDIATE"
+      },
+      "antigravity": {
+        "available": true,
+        "stale": false,
+        "windows": [
+          {"id": "antigravity-gemini-5h", "title": "Gemini 5h", "used_pct": 28, "usage_known": true, "window_minutes": 300},
+          {"id": "antigravity-gemini-weekly", "title": "Gemini 周", "used_pct": 9, "usage_known": true, "window_minutes": 10080}
+        ]
       }
     }
     """

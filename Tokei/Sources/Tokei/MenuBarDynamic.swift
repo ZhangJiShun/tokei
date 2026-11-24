@@ -195,11 +195,12 @@ enum MenuBarDynamic {
             windows = built.windows
             updated = built.updated
         }
-        let picked = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) })
+        let picked = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale || $0.resetPassed(now: now)) })
         let window = picked.map { windows[$0] }
         // 过期读数和空闲路径一样：数字保留、变淡；窗口已经重置的不拿上一个窗口的数冒充，写「—」。
         let resetSince = window.map {
             SubscriptionQuotaPresentation.hasResetSinceReading(stale: $0.stale, reset: $0.reset, now: now)
+                || $0.resetPassed(now: now)
         } ?? false
         let remaining: Double? = resetSince ? nil : window?.remaining
 
@@ -281,7 +282,7 @@ enum MenuBarDynamic {
     static func panelGroup(tool: ActivityTool, status: MiniPanelContent.Status, windows: [MiniPanelBuilder.Window],
                            shownID: String?, updated: Int?, account: Int? = nil,
                            now: Date) -> MiniPanelContent.Group {
-        let rows = MiniPanelBuilder.orderedForDisplay(windows).prefix(4).map { MiniPanelBuilder.row($0, shown: $0.id == shownID, now: now) }
+        let rows = MiniPanelBuilder.orderedForDisplay(windows).prefix(5).map { MiniPanelBuilder.row($0, shown: $0.id == shownID, now: now) }
         let shownStatus = status == .none
             ? status : MiniPanelBuilder.staleStatus(updated: updated, rows: rows, now: now) ?? status
         return .init(toolID: tool.id, name: tool.displayName, account: account, status: shownStatus, rows: rows)
@@ -328,9 +329,10 @@ enum MenuBarDynamic {
             switch other.metric {
             case .quota, .optionalQuota:
                 if let windows = QuotaDialBuilder.windows(forToolID: other.usageID, usage: usage)?.windows,
-                   let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) }) {
+                   let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale || $0.resetPassed(now: now)) }) {
                     let w = windows[index]
-                    if !SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now) {
+                    if !SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now),
+                       !w.resetPassed(now: now) {
                         row.remaining = w.remaining
                         row.stale = w.stale
                     }
@@ -351,8 +353,8 @@ enum MenuBarDynamic {
             var text = L("同时在用：%@", other.displayName)
             if let usage, other.metric == .quota || other.metric == .optionalQuota,
                let windows = QuotaDialBuilder.windows(forToolID: other.usageID, usage: usage)?.windows,
-               let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale) }),
-               !windows[index].stale {
+               let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale || $0.resetPassed(now: Date())) }),
+               !windows[index].stale, !windows[index].resetPassed(now: Date()) {
                 text += L("（剩余 %@）", "\(MenuBarPercent.int(windows[index].remaining))%")
             }
             return .init(text: text, toolID: other.id)
@@ -393,7 +395,8 @@ enum MenuBarDynamic {
         var lines: [String] = []
         for w in windows {
             // 窗口已经重置：旧百分比属于上一个窗口，不能再写成「剩余」。
-            if SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now) {
+            if SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now)
+                || w.resetPassed(now: now) {
                 lines.append(L("%@ 已重置，等下一次读数", w.title))
                 continue
             }

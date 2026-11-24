@@ -53,10 +53,12 @@
 "5小时额度" = "5-hour quota";
 "<未配置 git remote>" = "<no git remote configured>";
 "API 价" = "API price";
+"Antigravity 周" = "Antigravity weekly";
 "Claude Code 或 Claude 桌面端下次读到额度时自动刷新" = "Refreshes automatically the next time Claude Code or the Claude desktop app reads the quota";
 "Claude Code 还没有周额度卡片：可打开 Claude Desktop 的 Usage 页面，" = "No Claude Code weekly quota card yet: open the Usage page in Claude Desktop,";
 "Claude Code 额度缓存" = "Claude Code quota cache";
 "Claude 周" = "Claude weekly";
+"Claude/GPT 5h" = "Claude/GPT 5h";
 "Claude/GPT 周" = "Claude/GPT weekly";
 "Codex 周" = "Codex weekly";
 "Codex 本地状态" = "Codex local state";
@@ -64,6 +66,7 @@
 "Cursor 复用 Cursor.app 登录态；Zed 首次使用需允许 Tokei 读取其 Keychain 登录态。Tokei 不保存这些登录密钥。" = "Cursor reuses the Cursor.app login session; Zed requires allowing Tokei to read its Keychain login session on first use. Tokei never stores these credentials.";
 "Cursor 模型" = "Cursor models";
 "Cursor 账号" = "Cursor account";
+"Gemini 5h" = "Gemini 5h";
 "Gemini 周" = "Gemini weekly";
 "Gemini 4 Argon 周" = "Gemini 4 Argon weekly";
 "GitHub 已同步" = "GitHub synced";

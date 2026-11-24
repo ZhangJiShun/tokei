@@ -129,16 +129,19 @@ class ProcessModeTests(AgyTestBase):
             "13 /Users/x/.local/bin/agy -p /usage --output-format json",
             "14 agy acp --gemini-dir /Users/x/.t3/userdata/providers/antigravity/h1",
             "15 /bin/zsh -c agy -p hello",
-            "16 /Applications/Antigravity.app/Contents/Resources/language_server_macos_arm --app_data_dir antigravity",
+            "16 /Applications/Antigravity.app/Contents/Resources/language_server_macos_arm --app_data_dir antigravity --read_host_bridge_token_from_stdin",
+            '17 agy acp --gemini-dir "/Users/x/My Docs/antigravity dir"',
         ])
         infos = {row["pid"]: row for row in USAGE._antigravity_process_infos(output)}
-        self.assertEqual(sorted(infos), [11, 12, 13, 14], "zsh 包装和没口令的 IDE 不算")
-        self.assertEqual([infos[pid]["mode"] for pid in (11, 12, 13, 14)],
-                         ["cli", "print", "print", "acp"])
+        self.assertEqual(sorted(infos), [11, 12, 13, 14, 16, 17], "zsh 包装不算；无 csrf 的新版 IDE 保留在列表里")
+        self.assertEqual([infos[pid]["mode"] for pid in (11, 12, 13, 14, 16, 17)],
+                         ["cli", "print", "print", "acp", "ide", "acp"])
         self.assertFalse(infos[12]["probe"])
         self.assertTrue(infos[13]["probe"], "我们自己的 /usage 探测进程要能认出来")
         self.assertEqual(infos[14]["gemini_dir"], "/Users/x/.t3/userdata/providers/antigravity/h1")
         self.assertEqual(infos[14]["csrf_token"], "")
+        self.assertEqual(infos[16]["csrf_token"], "")
+        self.assertEqual(infos[17]["gemini_dir"], "/Users/x/My Docs/antigravity dir")
 
     def test_gemini_dir_is_learned_and_persisted(self):
         gemini_dir = self.root / "t3" / "hash1"
@@ -177,8 +180,13 @@ class ProcessModeTests(AgyTestBase):
 
 class DirectPolicyTests(AgyTestBase):
     def test_only_acp_and_ide_are_contacted(self):
-        processes = [{"pid": pid, "mode": mode, "csrf_token": ""} for pid, mode in
-                     ((1, "cli"), (2, "print"), (3, "acp"), (4, "ide"))]
+        processes = [
+            {"pid": 1, "mode": "cli", "csrf_token": ""},
+            {"pid": 2, "mode": "print", "csrf_token": ""},
+            {"pid": 3, "mode": "acp", "csrf_token": ""},
+            {"pid": 4, "mode": "ide", "csrf_token": "tok"},
+            {"pid": 5, "mode": "ide", "csrf_token": ""},
+        ]
         contacted = []
 
         def endpoints(process, timeout=None):
@@ -190,8 +198,19 @@ class DirectPolicyTests(AgyTestBase):
             quota, *_rest, error = USAGE._antigravity_direct_quota(
                 processes, None, time.monotonic() + 5, NOW)
         self.assertIsNone(quota)
-        self.assertEqual(contacted, [3, 4])
+        self.assertEqual(contacted, [3, 4], "无直连凭据/端口的 IDE 不发起直连探测")
         self.assertIsInstance(error, OSError)
+
+    def test_tokenless_ide_counts_as_running_for_probe_due(self):
+        ide = [{"pid": 16, "mode": "ide", "csrf_token": "", "probe": False}]
+        with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=ide), \
+                mock.patch.object(USAGE, "_antigravity_request",
+                                  side_effect=AssertionError("无凭据 IDE 不许直连")), \
+                mock.patch.object(USAGE, "_antigravity_cli_usage_quota",
+                                  return_value={"gemini-5h": {"remaining": 0.8, "reset": NOW + HOUR}}) as probe:
+            quota = USAGE.fetch_antigravity_quota(now_epoch=NOW)
+        self.assertEqual(probe.call_count, 1)
+        self.assertTrue(quota["available"])
 
     def test_cli_only_machine_never_sends_a_request(self):
         processes = [{"pid": 1, "mode": "cli", "csrf_token": "", "probe": False}]
@@ -519,19 +538,27 @@ class TriggerTests(AgyTestBase):
         wal.write_bytes(b"")  # checkpoint 截断：变小不算
         self.assertFalse(USAGE._antigravity_wal_activity(state, NOW + 400, dirs)["in_use"])
 
-    def test_batch_of_more_than_three_growing_dbs_is_ignored(self):
+    def test_parallel_growing_dbs_and_in_place_mtime_overwrite_mark_in_use(self):
         conversations = self.root / "conversations"
         conversations.mkdir()
         wals = [conversations / f"{index}.db-wal" for index in range(4)]
         for wal in wals:
-            wal.write_bytes(b"x")
+            wal.write_bytes(b"x" * 16)
         state = {}
         dirs = [str(conversations)]
         USAGE._antigravity_wal_activity(state, NOW, dirs)
         for wal in wals:
-            wal.write_bytes(b"xx")
-        self.assertFalse(USAGE._antigravity_wal_activity(state, NOW + 10, dirs)["in_use"])
-        wals[0].write_bytes(b"xxx")
+            wal.write_bytes(b"xx" * 16)
+        self.assertTrue(USAGE._antigravity_wal_activity(state, NOW + 10, dirs)["in_use"],
+                        "多子 Agent 并行写超 3 个库仍算在用")
+        # 原地覆写定长 WAL：大小不变、只走 mtime
+        state = {}
+        fixed = conversations / "fixed.db-wal"
+        fixed.write_bytes(b"a" * 32)
+        os.utime(fixed, (NOW, NOW))
+        self.assertFalse(USAGE._antigravity_wal_activity(state, NOW, dirs)["in_use"])
+        fixed.write_bytes(b"b" * 32)
+        os.utime(fixed, (NOW + 20, NOW + 20))
         self.assertTrue(USAGE._antigravity_wal_activity(state, NOW + 20, dirs)["in_use"])
 
     def test_probe_due_rules(self):
@@ -539,14 +566,14 @@ class TriggerTests(AgyTestBase):
         woke = {"in_use": True, "became_active": True}
         idle = {"in_use": False, "became_active": False}
         due = USAGE._antigravity_probe_due
-        # 在用：读数超过 300 秒才探
-        self.assertFalse(due({}, busy, True, NOW - 300, NOW))
-        self.assertTrue(due({}, busy, True, NOW - 301, NOW))
+        # 在用：读数超过 180 秒才探
+        self.assertFalse(due({}, busy, True, NOW - 180, NOW))
+        self.assertTrue(due({}, busy, True, NOW - 181, NOW))
         self.assertTrue(due({}, busy, False, None, NOW), "在用但 ps 还没看到进程也探")
         self.assertFalse(due({"last_attempt": NOW - 100}, busy, True, NOW - 900, NOW))
-        # 从空闲转在用：读数超 300 秒立即探一次（不等上次尝试满 300 秒）
+        # 从空闲转在用：读数超 180 秒立即探一次（不等上次尝试满 180 秒）
         self.assertTrue(due({"last_attempt": NOW - 100}, woke, True, NOW - 900, NOW))
-        self.assertFalse(due({}, woke, True, NOW - 200, NOW))
+        self.assertFalse(due({}, woke, True, NOW - 150, NOW))
         # 有进程但空闲：读数超过 1800 秒
         self.assertFalse(due({}, idle, True, NOW - 1800, NOW))
         self.assertTrue(due({}, idle, True, NOW - 1801, NOW))
@@ -649,6 +676,21 @@ class MergeTests(unittest.TestCase):
         table = self.merge(table, {"gemini-5h": {"remaining": None, "reset": None}}, NOW + 10, "s")
         self.assertEqual(table["windows"]["gemini-5h"]["remaining"], 0.5)
 
+    def test_same_source_small_bounce_is_accepted_without_pending(self):
+        reset = NOW + 3 * HOUR
+        table = self.merge({}, {"gemini-5h": {"remaining": 0.726, "reset": reset}},
+                           NOW, "antigravity-cli-usage")
+        table = self.merge(table, {"gemini-5h": {"remaining": 0.7309, "reset": reset}},
+                           NOW + 30, "antigravity-cli-usage")
+        self.assertAlmostEqual(table["windows"]["gemini-5h"]["remaining"], 0.7309)
+        self.assertEqual(table["windows"]["gemini-5h"]["observed_at"], NOW + 30)
+        self.assertIsNone(table["windows"]["gemini-5h"]["pending"])
+        # 超过 2% 的跳涨仍走 pending
+        table = self.merge(table, {"gemini-5h": {"remaining": 0.80, "reset": reset}},
+                           NOW + 60, "antigravity-cli-usage")
+        self.assertAlmostEqual(table["windows"]["gemini-5h"]["remaining"], 0.7309)
+        self.assertIsNotNone(table["windows"]["gemini-5h"]["pending"])
+
     def test_merge_does_not_mutate_input(self):
         table = self.table(gemini_5h=(0.5, NOW + HOUR))
         before = json.dumps(table, sort_keys=True)
@@ -738,7 +780,39 @@ class OutputTests(AgyTestBase):
         self.assertEqual(USAGE._antigravity_probe_identity(direct, match, NOW), ("a@example.com", "Pro"))
         moved = {"gemini-weekly": {"remaining": 0.5, "reset": NOW + 5 * 86400 + 121}}
         self.assertEqual(USAGE._antigravity_probe_identity(direct, moved, NOW), (None, None))
+        # 自然重置导致 common 为空时保留账号
+        expired = {"direct": {"account": "a@example.com", "plan": "Pro",
+                              "resets": {"gemini-5h": NOW - 10}}}
+        self.assertEqual(USAGE._antigravity_probe_identity(expired, match, NOW), ("a@example.com", "Pro"))
         self.assertEqual(USAGE._antigravity_probe_identity({}, match, NOW), (None, None))
+
+    def test_account_switch_clears_old_windows_and_per_window_updated_is_emitted(self):
+        table = USAGE._antigravity_merge_reading(
+            {}, {"gemini-argon-weekly": {"remaining": 0.5, "reset": NOW + 5 * 86400}}, NOW - 60, "antigravity-local")
+        table["account"] = "old@example.com"
+        USAGE._antigravity_save_table(table)
+        processes = [{"pid": 7, "mode": "acp", "csrf_token": "", "probe": False}]
+        payload = summary(gemini_5h=(0.8, NOW + 4 * HOUR))
+        with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=processes), \
+                mock.patch.object(USAGE, "_antigravity_endpoints", return_value=[("http", 1, "", False)]), \
+                mock.patch.object(USAGE, "_antigravity_request", side_effect=[
+                    payload,
+                    {"userStatus": {"email": "new@example.com", "userTier": {"name": "Pro"}}},
+                ]):
+            quota = USAGE.fetch_antigravity_quota(now_epoch=NOW)
+        self.assertEqual(quota["account"], "new@example.com")
+        self.assertNotIn("antigravity-gemini-argon-weekly", [w["id"] for w in quota["windows"]])
+        self.assertEqual(quota["windows"][0]["updated"], int(NOW))
+
+    def test_duplicate_groups_take_tighter_remaining_and_neon_alias_exists(self):
+        payload = {"groups": [
+            {"displayName": "Gemini A", "buckets": [{"bucketId": "gemini-5h", "remainingFraction": 0.8}]},
+            {"displayName": "Gemini B", "buckets": [{"bucketId": "gemini-5h", "remainingFraction": 0.4}]},
+        ]}
+        readings = USAGE._antigravity_summary_readings(payload)
+        self.assertAlmostEqual(readings["gemini-5h"]["remaining"], 0.4)
+        self.assertEqual(USAGE._ANTIGRAVITY_MODEL_ALIASES.get("gemini-pro-orchestrator-neon"),
+                         "google/gemini-4-neon")
 
     def test_probe_result_is_merged_with_cli_usage_source(self):
         processes = [{"pid": 5, "mode": "cli", "csrf_token": "", "probe": False}]

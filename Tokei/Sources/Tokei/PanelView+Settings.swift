@@ -67,6 +67,8 @@ extension PanelView {
         case .kimi5h: return $menuBarQuotaKimi5h
         case .kimiSubscription: return $menuBarQuotaKimiSubscription
         case .grok: return $menuBarQuotaGrok
+        case .antigravityGemini5h: return $menuBarQuotaAntigravityGemini5h
+        case .antigravityGeminiWeek: return $menuBarQuotaAntigravityGeminiWeek
         }
     }
 
@@ -1502,6 +1504,8 @@ extension PanelView {
         case .kimi5h: return "kimicode:5h"
         case .kimiSubscription: return "kimicode:subscription"
         case .grok: return "grok:quota"
+        case .antigravityGemini5h: return "antigravity:gemini-5h"
+        case .antigravityGeminiWeek: return "antigravity:gemini-week"
         }
     }
 
@@ -1512,6 +1516,7 @@ extension PanelView {
         case .codex5h: return .codex
         case .kimi5h: return .kimicode
         case .grok: return .grok
+        case .antigravityGemini5h: return .antigravity
         default: return nil
         }
     }

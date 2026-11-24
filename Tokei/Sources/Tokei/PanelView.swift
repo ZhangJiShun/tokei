@@ -182,6 +182,8 @@ struct PanelView: View {
     @AppStorage(MenuBarQuotaSource.kimi5h.defaultsKey) var menuBarQuotaKimi5h = false
     @AppStorage(MenuBarQuotaSource.kimiSubscription.defaultsKey) var menuBarQuotaKimiSubscription = false
     @AppStorage(MenuBarQuotaSource.grok.defaultsKey) var menuBarQuotaGrok = false
+    @AppStorage(MenuBarQuotaSource.antigravityGemini5h.defaultsKey) var menuBarQuotaAntigravityGemini5h = false
+    @AppStorage(MenuBarQuotaSource.antigravityGeminiWeek.defaultsKey) var menuBarQuotaAntigravityGeminiWeek = false
     @State var refreshSpin = false
     @State var refreshClickedAt = Date.distantPast
     @State var copyFeedback = false
@@ -301,7 +303,11 @@ struct PanelView: View {
         if cache.tintKey == key, Date().timeIntervalSince(cache.tintAt) < 30 { return cache.tint }
         let tint: Color
         if let tool = QuotaDialBuilder.resolve(selection: dialToolID, in: dialTools(for: u, cards: toolCards(for: u))) {
-            tint = Theme.quotaTint(remaining: tool.windows.first?.remaining ?? 100, base: tool.tint)
+            if let first = tool.windows.first, !first.stale, !first.resetPassed(now: Date()) {
+                tint = Theme.quotaTint(remaining: first.remaining, base: tool.tint)
+            } else {
+                tint = tool.tint
+            }
         } else {
             tint = Theme.accent
         }

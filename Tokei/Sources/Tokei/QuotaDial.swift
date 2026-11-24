@@ -182,7 +182,9 @@ enum QuotaDialBuilder {
     static func orderedForDial(_ windows: [QuotaDialWindow]) -> [QuotaDialWindow] {
         guard windows.contains(where: { $0.id.hasPrefix("antigravity-") }) else { return windows }
         func key(_ w: QuotaDialWindow) -> (Int, Int) {
-            (w.id.hasPrefix("antigravity-gemini-") ? 0 : 1, w.id.hasSuffix("5h") ? 0 : 1)
+            if w.id == "antigravity-gemini-argon-weekly" { return (2, 1) }
+            let group = w.id.hasPrefix("antigravity-gemini-") ? 0 : (w.id.hasPrefix("antigravity-3p-") ? 1 : 2)
+            return (group, w.id.hasSuffix("-5h") || w.id.hasSuffix("5h") ? 0 : 1)
         }
         return windows.enumerated().sorted { a, b in
             let ka = key(a.element), kb = key(b.element)
@@ -253,17 +255,21 @@ struct QuotaDialView: View {
     var tool: QuotaDialTool
     var size: CGFloat
 
-    private let radii: [Double] = [100, 84, 68]
-    private let strokes: [Double] = [9, 8, 7]
+    private let threeRadii: [Double] = [100, 84, 68]
+    private let threeStrokes: [Double] = [9, 8, 7]
+    private let fourRadii: [Double] = [103, 90, 77, 64]
+    private let fourStrokes: [Double] = [7.5, 7, 6.5, 6]
 
     var body: some View {
         let k = size / 260
-        let wins = Array(tool.windows.prefix(3))
+        let wins = Array(tool.windows.prefix(4))
+        let radii = wins.count >= 4 ? fourRadii : threeRadii
+        let strokes = wins.count >= 4 ? fourStrokes : threeStrokes
         let now = Date()
         let first = wins.first
         // 第一个窗口已过去的比例决定点亮多少格刻度。
         let lit: Int = {
-            guard let w = first, let total = w.windowMinutes, let rem = w.minutesToReset(now: now), total > 0 else { return 0 }
+            guard let w = first, !w.resetPassed(now: now), let total = w.windowMinutes, let rem = w.minutesToReset(now: now), total > 0 else { return 0 }
             return max(0, min(60, Int(((1 - min(rem, total) / total) * 60).rounded())))
         }()
         let all = Array(0..<60)
@@ -342,6 +348,8 @@ struct QuotaDialView: View {
                     Text(L("%@ 已重置", w.title))
                         .font(.system(size: smallSize))
                         .foregroundStyle(Theme.tSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                     Text(L("等下次读数"))
                         .font(.system(size: smallSize * 0.95))
                         .foregroundStyle(Theme.tTertiary)
@@ -421,7 +429,7 @@ struct QuotaDialSection: View {
                     .tip(L("读数之后用掉的部分没算进来，实际剩余只会更少。下次用到这个工具时会自动刷新。"))
                 } else if let updated = tool.updated {
                     // 窗口已重置时不是「更新」而是「读于」：这是最后一次读到的时间。
-                    let stamp = tool.windows.contains(where: { $0.stale })
+                    let stamp = tool.windows.contains(where: { $0.stale || $0.resetPassed(now: Date()) })
                         ? L("读于 %@", Fmt.reset(updated))
                         : L("更新 %@", Fmt.reset(updated))
                     Text(stamp + (tool.plan.map { " · \($0)" } ?? ""))
@@ -475,9 +483,12 @@ struct QuotaDialSection: View {
     private func windowRows(_ tool: QuotaDialTool) -> some View {
         let now = Date()
         return VStack(alignment: .leading, spacing: 5) {
-            ForEach(Array(tool.windows.prefix(3).enumerated()), id: \.offset) { _, w in
+            ForEach(Array(tool.windows.enumerated()), id: \.offset) { i, w in
                 HStack(alignment: .center, spacing: 8) {
-                    Circle().fill(dialColor(w, tool: tool.tint)).frame(width: 8, height: 8)
+                    Circle()
+                        .fill(dialColor(w, tool: tool.tint))
+                        .opacity(w.tint == nil && dialTone(w.remaining) == .ok && !w.stale ? WindowTier.opacity(i) : 1)
+                        .frame(width: 8, height: 8)
                     Text(w.title)
                         .font(.system(size: Theme.fontSize(11)))
                         .foregroundStyle(Theme.tSecondary)
@@ -626,12 +637,14 @@ private struct DialComplication: View {
     @ViewBuilder
     private func mini(_ w: QuotaDialWindow?, radius: CGFloat, width: CGFloat) -> some View {
         if let w {
+            let reset = w.resetPassed(now: Date())
             Circle().stroke(Theme.trackFill, lineWidth: width).frame(width: radius * 2, height: radius * 2)
             Circle()
-                .trim(from: 0, to: max(0.0001, min(1, w.remaining / 100)))
+                .trim(from: 0, to: reset ? 0.0001 : max(0.0001, min(1, w.remaining / 100)))
                 .stroke(dialColor(w, tool: tool.tint), style: StrokeStyle(lineWidth: width, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .frame(width: radius * 2, height: radius * 2)
+                .opacity(reset ? 0 : 1)
                 .animation(Motion.ring, value: w.remaining)
         }
     }

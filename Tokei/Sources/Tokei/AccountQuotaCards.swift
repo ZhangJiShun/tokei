@@ -117,7 +117,10 @@ struct AccountWindow: Identifiable {
     /// 特殊窗口另用颜色（如 Fable 用橙色，和总览一致）。
     var tint: Color? = nil
 
-    var resetSinceReading: Bool { SubscriptionQuotaPresentation.hasResetSinceReading(stale: stale, reset: reset) }
+    var resetSinceReading: Bool {
+        if let reset, TimeInterval(reset) <= Date().timeIntervalSince1970 { return true }
+        return SubscriptionQuotaPresentation.hasResetSinceReading(stale: stale, reset: reset)
+    }
 
     var footLeft: String {
         let seconds = reset.map { TimeInterval($0) - Date().timeIntervalSince1970 }
@@ -673,16 +676,38 @@ struct AntigravityAccountCard: View {
     }
 
     private var groups: [Group] {
-        let specs: [(key: String, title: String)] = [("gemini", L("Gemini 模型")), ("3p", L("Claude · GPT 模型"))]
-        return specs.compactMap { spec in
-            let list: [AccountWindow] = [("5h", "5h", 300.0), ("weekly", L("周"), 10_080.0)].compactMap { cadence in
-                guard let w = quota.windows.first(where: { $0.id == "antigravity-\(spec.key)-\(cadence.0)" }),
-                      w.usage_known, let used = w.used_pct else { return nil }
-                return AccountWindow(id: w.id, title: cadence.1, remaining: remainingPercent(used), reset: w.reset,
-                                     tier: cadence.0 == "5h" ? 0 : 1, stale: quota.stale, minutes: cadence.2)
+        let specs: [(key: String, prefix: String, title: String)] = [
+            ("gemini", "antigravity-gemini-", L("Gemini 模型")),
+            ("3p", "antigravity-3p-", L("Claude · GPT 模型")),
+        ]
+        var result: [Group] = []
+        for spec in specs {
+            let matching = quota.windows.filter { w in
+                w.id.hasPrefix(spec.prefix) && w.usage_known && w.used_pct != nil
             }
-            return list.isEmpty ? nil : Group(id: spec.key, title: spec.title, windows: list)
+            let sorted = matching.sorted { a, b in
+                func order(_ id: String) -> Int {
+                    if id.hasSuffix("-5h") { return 0 }
+                    if id == "antigravity-gemini-argon-weekly" { return 2 }
+                    return 1
+                }
+                return order(a.id) < order(b.id)
+            }
+            let list: [AccountWindow] = sorted.compactMap { w in
+                guard let used = w.used_pct else { return nil }
+                let is5h = w.id.hasSuffix("-5h")
+                let title: String = w.id == "antigravity-gemini-argon-weekly"
+                    ? L("Gemini 4 Argon 周")
+                    : (is5h ? "5h" : L("周"))
+                let minutes = Double(w.window_minutes ?? (is5h ? 300 : 10_080))
+                return AccountWindow(id: w.id, title: title, remaining: remainingPercent(used), reset: w.reset,
+                                     tier: is5h ? 0 : 1, stale: quota.stale, minutes: minutes)
+            }
+            if !list.isEmpty {
+                result.append(Group(id: spec.key, title: spec.title, windows: list))
+            }
         }
+        return result
     }
 
     var body: some View {
@@ -694,7 +719,7 @@ struct AntigravityAccountCard: View {
                 }
                 if let account = quota.account, !account.isEmpty {
                     AccountIdentityLine(identity: account, plan: nil, tint: Theme.gemini,
-                                        status: (L("当前"), Theme.okGreen))
+                                        status: quota.stale ? (L("读数已过期"), Theme.warnOrange) : (L("当前"), Theme.okGreen))
                 }
                 if groups.isEmpty {
                     CardNote(text: quota.available ? L("还没读到额度")
@@ -707,7 +732,9 @@ struct AntigravityAccountCard: View {
                         AccountWindowsView(windows: group.windows, tint: Theme.gemini)
                         AccountPaceLine(windows: group.windows.map { w in
                             var named = w
-                            named.title = group.id == "gemini" ? "Gemini \(w.title)" : "Claude/GPT \(w.title)"
+                            if w.id != "antigravity-gemini-argon-weekly" {
+                                named.title = group.id == "gemini" ? "Gemini \(w.title)" : "Claude/GPT \(w.title)"
+                            }
                             return named
                         })
                     }

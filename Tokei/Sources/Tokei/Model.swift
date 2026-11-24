@@ -1046,6 +1046,10 @@ struct ProviderQuotaWindow: Codable, Identifiable {
     var window_minutes: Int?
     var detail: String?
     var usage_known = true
+    var cadence: String?
+    var group: String?
+    var scope: String?
+    var updated: Double?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1056,6 +1060,10 @@ struct ProviderQuotaWindow: Codable, Identifiable {
         window_minutes = try? c.decodeIfPresent(Int.self, forKey: .window_minutes)
         detail = try? c.decodeIfPresent(String.self, forKey: .detail)
         usage_known = (try? c.decodeIfPresent(Bool.self, forKey: .usage_known)) ?? true
+        cadence = try? c.decodeIfPresent(String.self, forKey: .cadence)
+        group = try? c.decodeIfPresent(String.self, forKey: .group)
+        scope = try? c.decodeIfPresent(String.self, forKey: .scope)
+        updated = try? c.decodeIfPresent(Double.self, forKey: .updated)
     }
 }
 

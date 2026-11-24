@@ -359,7 +359,7 @@ enum ActivityLogLocations {
     /// 要遍历目录，别放在主线程上调。
     static func latestModifications(roots: [Root], fileManager: FileManager = .default) -> [ActivityTool: Date] {
         var latest: [ActivityTool: Date] = [:]
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey, .fileSizeKey]
         for root in roots {
             guard let enumerator = fileManager.enumerator(
                 at: URL(fileURLWithPath: root.path), includingPropertiesForKeys: keys,
@@ -369,6 +369,7 @@ enum ActivityLogLocations {
                 guard isActivityFile(file.lastPathComponent, tool: root.tool),
                       let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
                       let date = values.contentModificationDate else { continue }
+                if root.tool.walWrites, (values.fileSize ?? 0) <= 0 { continue }
                 if date > (latest[root.tool] ?? .distantPast) { latest[root.tool] = date }
             }
         }
@@ -410,9 +411,9 @@ enum DynamicWindowChoice: String, CaseIterable, Identifiable {
         guard !fresh.isEmpty else { return 0 }
         switch self {
         case .fiveHour:
-            if let i = fresh.first(where: { windows[$0].id == "5h" }) { return i }
+            if let i = fresh.first(where: { windows[$0].id == "5h" || windows[$0].id.hasSuffix("-5h") }) { return i }
         case .week:
-            if let i = fresh.first(where: { windows[$0].id == "week" }) { return i }
+            if let i = fresh.first(where: { windows[$0].id == "week" || windows[$0].id.hasSuffix("-weekly") }) { return i }
         case .tightest:
             break
         }

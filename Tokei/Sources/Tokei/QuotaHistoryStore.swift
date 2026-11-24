@@ -37,6 +37,7 @@ struct QuotaCapture {
     var claudeModelTotals: [String: Int]
     var codexModelTotals: [String: Int]
     var antigravityRemaining: [String: Double]
+    var antigravityUpdated: Int?
 
     init(
         claudeFiveHourRemaining: Double? = nil,
@@ -47,7 +48,8 @@ struct QuotaCapture {
         claudeOrg: String? = nil,
         claudeModelTotals: [String: Int] = [:],
         codexModelTotals: [String: Int] = [:],
-        antigravityRemaining: [String: Double] = [:]
+        antigravityRemaining: [String: Double] = [:],
+        antigravityUpdated: Int? = nil
     ) {
         self.claudeFiveHourRemaining = claudeFiveHourRemaining
         self.claudeWeekRemaining = claudeWeekRemaining
@@ -58,6 +60,7 @@ struct QuotaCapture {
         self.claudeModelTotals = claudeModelTotals
         self.codexModelTotals = codexModelTotals
         self.antigravityRemaining = antigravityRemaining
+        self.antigravityUpdated = antigravityUpdated
     }
 }
 
@@ -70,6 +73,7 @@ private struct QuotaHistoryState: Codable {
     var hasCodexBaseline = false
     var claudeBaselineDay: Int?
     var codexBaselineDay: Int?
+    var lastAntigravityUpdated: Int?
 }
 
 final class QuotaHistoryStore: ObservableObject {
@@ -292,6 +296,17 @@ final class QuotaHistoryStore: ObservableObject {
         state.hasCodexBaseline = nextCodexBaseline.hasBaseline
         state.codexBaselineDay = nextCodexBaseline.day
 
+        let agyRemaining: [String: Double]?
+        if let agyUpdated = capture.antigravityUpdated, agyUpdated == state.lastAntigravityUpdated {
+            agyRemaining = nil
+        } else {
+            agyRemaining = normalizedWindows(capture.antigravityRemaining)
+            if agyRemaining != nil, let agyUpdated = capture.antigravityUpdated {
+                state.lastAntigravityUpdated = agyUpdated
+                changed = true
+            }
+        }
+
         let incoming = QuotaHistoryPoint(
             timestamp: minute,
             claudeFiveHourRemaining: normalized(capture.claudeFiveHourRemaining),
@@ -302,7 +317,7 @@ final class QuotaHistoryStore: ObservableObject {
             codexActivity: codexActivity,
             grokRemaining: normalized(capture.grokRemaining),
             claudeOrg: capture.claudeOrg,
-            antigravityRemaining: normalizedWindows(capture.antigravityRemaining)
+            antigravityRemaining: agyRemaining
         )
 
         let hasUsefulData = incoming.claudeFiveHourRemaining != nil ||
