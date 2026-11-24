@@ -44,13 +44,11 @@
 "Claude Code 还没有周额度卡片：可打开 Claude Desktop 的 Usage 页面，" = "Claude Code 주간 한도 카드가 아직 없습니다: Claude Desktop의 Usage 페이지를 열어주세요";
 "Claude Code 额度缓存" = "Claude Code 한도 캐시";
 "Claude 周" = "Claude 주간";
-"Claude/GPT 5h" = "Claude/GPT 5h";
 "Codex 周" = "Codex 주간";
 "Codex 本地状态" = "Codex 로컬 상태";
 "Codex 还没有周额度卡片：跑一次 codex 让它刷新额度读数。" = "Codex 주간 한도 카드가 아직 없습니다: codex를 한 번 실행하여 수치를 갱신하세요.";
 "Cursor 复用 Cursor.app 登录态；Zed 首次使用需允许 Tokei 读取其 Keychain 登录态。Tokei 不保存这些登录密钥。" = "Cursor는 Cursor.app 로그인 세션을 재사용합니다. Zed는 처음 사용할 때 Tokei의 Keychain 로그인 세션 읽기를 허용해야 합니다. Tokei는 로그인 자격 증명을 저장하지 않습니다.";
 "Cursor 模型" = "Cursor 모델";
-"Gemini 5h" = "Gemini 5h";
 "GitHub 已同步" = "GitHub 동기화됨";
 "Grok Bot 额度查询" = "Grok Bot 한도 조회";
 "Grok Build / 本机 CLI 编程消耗，占用本周统一额度池的比例。" = "Grok Build / 로컬 CLI 코딩 사용량으로, 이번 주 통합 한도 풀에서 차지하는 비율입니다.";

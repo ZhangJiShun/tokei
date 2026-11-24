@@ -81,17 +81,19 @@ struct MiniPanelCheck {
         withAlso.also = [.init(toolID: "grok", name: "Grok", remaining: 86)]
         try expect(a.identity != withAlso.identity, "同时在用的工具变了应换块")
 
-        // Antigravity：扁平直排（无小组标题），顺序 Gemini 5h → Gemini 周 → Claude/GPT 5h → Claude/GPT 周 → Argon 周
+        // Antigravity：两组模型各 5 小时 + 周，分小组、组内 5 小时在前，Argon 排最后；判断结论带小组名
         let agy = MiniPanelBuilder.orderedForDisplay([
             window("antigravity-gemini-argon-weekly", remaining: 50),
             window("antigravity-gemini-weekly", remaining: 60), window("antigravity-gemini-5h", remaining: 70),
             window("antigravity-3p-weekly", remaining: 90), window("antigravity-3p-5h", remaining: 95)])
         try expect(agy.map(\.id) == ["antigravity-gemini-5h", "antigravity-gemini-weekly",
                                      "antigravity-3p-5h", "antigravity-3p-weekly",
-                                     "antigravity-gemini-argon-weekly"], "Antigravity 应按 Gemini 5h/周、Claude/GPT 5h/周、Argon 周排序")
+                                     "antigravity-gemini-argon-weekly"], "Antigravity 应按小组、5 小时在前、Argon 排最后排序")
         let agyRow = MiniPanelBuilder.row(agy[1], shown: false, now: now)
-        try expect(agyRow.section == nil && agyRow.title == "Gemini 周", "扁平直排无小组标题，行名与总览统一")
-        try expect(agyRow.verdictTitle == "Gemini 周", "判断结论直接使用行名")
+        try expect(agyRow.section == "Gemini 模型" && agyRow.title == "周", "行应带小组名和短窗口名")
+        try expect(agyRow.verdictTitle == "Gemini 模型 周", "判断结论里要带小组名")
+        let argonRow = MiniPanelBuilder.row(agy[4], shown: false, now: now)
+        try expect(argonRow.title == "Gemini 4 Argon 周", "Argon 行名不应与普通 Gemini 周重名")
         let plain = [window("5h", remaining: 50), window("week", remaining: 40)]
         try expect(MiniPanelBuilder.orderedForDisplay(plain).map(\.id) == ["5h", "week"], "其他工具顺序不变")
 

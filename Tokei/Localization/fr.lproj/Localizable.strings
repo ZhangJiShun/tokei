@@ -44,13 +44,11 @@
 "Claude Code 还没有周额度卡片：可打开 Claude Desktop 的 Usage 页面，" = "Aucune carte de quota hebdomadaire Claude Code : ouvrez la page Usage dans Claude Desktop,";
 "Claude Code 额度缓存" = "Cache du quota Claude Code";
 "Claude 周" = "Claude hebdo";
-"Claude/GPT 5h" = "Claude/GPT 5h";
 "Codex 周" = "Codex hebdo";
 "Codex 本地状态" = "État local Codex";
 "Codex 还没有周额度卡片：跑一次 codex 让它刷新额度读数。" = "Aucune carte de quota hebdomadaire Codex : lancez codex une fois pour actualiser la lecture.";
 "Cursor 复用 Cursor.app 登录态；Zed 首次使用需允许 Tokei 读取其 Keychain 登录态。Tokei 不保存这些登录密钥。" = "Cursor réutilise la session de Cursor.app ; Zed nécessite d'autoriser la lecture du Keychain à la première utilisation. Tokei ne stocke jamais ces identifiants.";
 "Cursor 模型" = "Modèles Cursor";
-"Gemini 5h" = "Gemini 5h";
 "GitHub 已同步" = "GitHub synchronisé";
 "Grok Bot 额度查询" = "Consultation du quota Grok Bot";
 "Grok Build / 本机 CLI 编程消耗，占用本周统一额度池的比例。" = "Consommation Grok Build / CLI local, en part du pool de quota unifié de la semaine.";
