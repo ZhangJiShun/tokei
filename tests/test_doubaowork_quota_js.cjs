@@ -99,3 +99,39 @@ test('XHR observation forwards only valid quota data without changing request or
   assert.equal(posts.length, 1);
   assert.equal(posts[0].snapshot.windows[1].used_percent, 20);
 });
+test('unauthenticated responses and login redirects report login_required', async () => {
+  for (const body of [
+    {code: 401, msg: 'unauthorized'},
+    {code: 10001, msg: '用户未登录'},
+    {code: 1, message: 'login required'},
+  ]) {
+    const snapshot = project(body);
+    assert.equal(snapshot.status, 'login_required');
+    assert.equal(snapshot.windows.length, 0);
+  }
+
+  const fetchPosts = [];
+  const browser = {
+    location: {protocol: 'https:', hostname: 'www.doubao.com', origin: 'https://www.doubao.com',
+      href: 'https://www.doubao.com/member/quota-management'},
+    fetch: () => Promise.resolve({ok: false, status: 401}),
+    webkit: {messageHandlers: {tokeiDoubaoQuota: {postMessage: v => fetchPosts.push(v)}}},
+  };
+  browser.top = browser;
+  vm.runInNewContext(script, {globalThis: browser, Date, URL, Set, Number, WeakSet});
+  await browser.fetch('/alice/commerce/sale/subscription/overview/');
+  await new Promise(r => setImmediate(r));
+  assert.equal(fetchPosts.length, 1);
+  assert.equal(fetchPosts[0].snapshot.status, 'login_required');
+
+  const redirectPosts = [];
+  const loginBrowser = {
+    location: {protocol: 'https:', hostname: 'www.doubao.com', origin: 'https://www.doubao.com',
+      href: 'https://www.doubao.com/login?next=/member/quota-management'},
+    webkit: {messageHandlers: {tokeiDoubaoQuota: {postMessage: v => redirectPosts.push(v)}}},
+  };
+  loginBrowser.top = loginBrowser;
+  vm.runInNewContext(script, {globalThis: loginBrowser, Date, URL, Set, Number, WeakSet});
+  assert.equal(redirectPosts.length, 1);
+  assert.equal(redirectPosts[0].snapshot.status, 'login_required');
+});

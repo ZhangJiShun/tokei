@@ -568,6 +568,56 @@ class GrokQuotaTests(unittest.TestCase):
                 USAGE._GROK_QUOTA_TTL, now_epoch=now + 3601, exhausted_max_age=recheck)
             self.assertIsNone(expired)
 
+    def test_live_fetch_records_failure_backoff_for_300s(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.configure(root)
+            (root / ".tokei" / "config.json").write_text(
+                json.dumps({"grok_live_quota_enabled": True}), encoding="utf-8")
+            self._write_auth("tok-1")
+            with mock.patch("urllib.request.urlopen", side_effect=OSError("down")) as opener:
+                self.assertIsNone(USAGE.fetch_grok_live_quota())
+                self.assertIsNone(USAGE.fetch_grok_live_quota())
+            self.assertEqual(opener.call_count, 1)
+            state = json.loads(Path(USAGE.GROK_QUOTA_CACHE).read_text(encoding="utf-8"))
+            self.assertIn("last_failure_at", state)
+
+    def test_live_cache_skips_when_reset_passed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.configure(root)
+            (root / ".tokei" / "config.json").write_text(
+                json.dumps({"grok_live_quota_enabled": True}), encoding="utf-8")
+            self._write_auth("tok-1")
+            import hashlib
+            identity = hashlib.sha256(b"tok-1").hexdigest()
+            now = USAGE.datetime.now().timestamp()
+            Path(USAGE.GROK_QUOTA_CACHE).write_text(json.dumps({
+                "fetched_at": now - 10,
+                "source": "live",
+                "quota": {
+                    "pct": 80.0,
+                    "reset": now - 1,
+                    "source": "live",
+                    "_identity": identity,
+                },
+            }), encoding="utf-8")
+            body = {
+                "config": {
+                    "creditUsagePercent": 0.0,
+                    "currentPeriod": {
+                        "type": "USAGE_PERIOD_TYPE_WEEKLY",
+                        "start": "2026-07-19T12:00:00+00:00",
+                        "end": "2026-07-26T12:00:00+00:00",
+                    },
+                }
+            }
+            with mock.patch("urllib.request.urlopen",
+                            return_value=self._fake_billing_response(body)) as opener:
+                quota = USAGE.fetch_grok_live_quota()
+            self.assertEqual(opener.call_count, 1)
+            self.assertEqual(quota["pct"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

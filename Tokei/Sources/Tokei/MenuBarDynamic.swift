@@ -313,7 +313,11 @@ enum MenuBarDynamic {
         group.otherAccounts = accounts.filter { $0.number != live.number }.sorted { $0.number < $1.number }.map { a in
             let parts = (QuotaDialBuilder.windows(forToolID: "claude#\(a.number)", usage: usage)?.windows ?? [])
                 .filter { $0.id == "5h" || $0.id == "week" }
-                .map { "\($0.id == "5h" ? "5h" : L("周")) \(MenuBarPercent.int($0.remaining))%" }
+                .map { w -> String in
+                    let label = w.id == "5h" ? "5h" : L("周")
+                    let val = w.resetPassed(now: now) ? "—" : "\(MenuBarPercent.int(w.remaining))%"
+                    return "\(label) \(val)"
+                }
             return .init(number: a.number, text: ([L("未登录")] + parts).joined(separator: " · "))
         }
         return group

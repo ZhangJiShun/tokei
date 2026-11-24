@@ -251,6 +251,64 @@ class AccountCyclesDetailTests(unittest.TestCase):
         self.assertEqual(len(result["cycles"]), 1)
         self.assertNotIn("account", result["cycles"][0])
 
+    def test_record_local_quota_readings_saves_per_account_anchors_from_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            now = 20 * DAY
+            accounts_path = Path(tmp, "claude_accounts.json")
+            anchors_path = Path(tmp, "quota_anchors.json")
+            accounts_path.write_text(json.dumps({"accounts": {
+                ORG_A: {"number": 1, "q7": 42, "q7Reset": now + 3 * DAY, "updated": now - 100},
+                ORG_B: {"number": 2, "q7": 12, "q7Reset": now + 4 * DAY, "updated": now - 500,
+                        "cliQ7": 68, "cliQ7Reset": now + 4 * DAY, "cliUpdated": now - 10},
+            }}))
+            with mock.patch.object(USAGE, "_CLAUDE_ACCOUNTS_FILE", str(accounts_path)), \
+                 mock.patch.object(USAGE, "_QUOTA_ANCHOR_FILE", str(anchors_path)):
+                USAGE._record_local_quota_readings({"claude": {}}, now=now)
+            saved = json.loads(anchors_path.read_text())["anchors"]
+            self.assertEqual(saved["claude@" + ORG_A][0]["max_used"], 42.0)
+            self.assertEqual(saved["claude@" + ORG_B][0]["max_used"], 68.0)
+
+    def test_quota_detail_inputs_backfills_accounts_from_file_on_compute_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            now = 20 * DAY
+            accounts_path = Path(tmp, "claude_accounts.json")
+            accounts_path.write_text(json.dumps({"accounts": {
+                ORG_A: {"number": 1, "q7": 42, "q7Reset": now + 3 * DAY, "updated": now - 100},
+                ORG_B: {"number": 2, "q7": 15, "q7Reset": now + 4 * DAY, "updated": now - 50},
+            }}))
+            with mock.patch.object(USAGE, "_CLAUDE_ACCOUNTS_FILE", str(accounts_path)), \
+                 mock.patch.object(USAGE, "_load_scan_cache", return_value={"_dirty": True}), \
+                 mock.patch.object(USAGE, "compute", return_value={"claude": {"q7": 15}}):
+                payload, _cache = USAGE._quota_detail_inputs()
+            self.assertEqual([a["org"] for a in USAGE._claude_accounts(payload)], [ORG_A, ORG_B])
+
+    def test_reconcile_quota_anchor_peaks_isolates_claude_org_points(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            now = 20 * DAY
+            reset_a = now + 2 * DAY
+            reset_b = now + 3 * DAY
+            history_path = Path(tmp, "quota_history.json")
+            history_path.write_text(json.dumps({
+                "version": 1,
+                "points": [
+                    {"timestamp": now - 200, "claudeWeekRemaining": 10.0, "claudeOrg": ORG_A},
+                    {"timestamp": now - 100, "claudeWeekRemaining": 45.0, "claudeOrg": ORG_B},
+                    {"timestamp": now - 50, "claudeWeekRemaining": 70.0},
+                ],
+            }))
+            anchors = {
+                "claude": [{"reset": reset_a, "max_used": 20.0, "window": "week"}],
+                "claude@" + ORG_A: [{"reset": reset_a, "max_used": 50.0, "window": "week"}],
+                "claude@" + ORG_B: [{"reset": reset_b, "max_used": 40.0, "window": "week"}],
+            }
+            boundaries = {k: [dict(r) for r in v] for k, v in anchors.items()}
+            with mock.patch.object(USAGE, "_QUOTA_HISTORY_FILE", str(history_path)):
+                dirty = USAGE._reconcile_quota_anchor_peaks(anchors, boundaries, now)
+            self.assertTrue(dirty)
+            self.assertEqual(anchors["claude"][0]["max_used"], 30.0)
+            self.assertEqual(anchors["claude@" + ORG_A][0]["max_used"], 90.0)
+            self.assertEqual(anchors["claude@" + ORG_B][0]["max_used"], 55.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -359,7 +359,10 @@ final class Store: ObservableObject {
             claudeModelTotals: claudeModels,
             codexModelTotals: codexModels,
             antigravityRemaining: agyWindows,
-            antigravityUpdated: usage.antigravity.updated
+            antigravityUpdated: usage.antigravity.updated,
+            claudeUpdated: claudeQuotaSource.claude.q_updated,
+            codexUpdated: usage.codex.q_updated,
+            grokUpdated: usage.grok.q_updated
         ))
     }
 
@@ -762,14 +765,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if anyQuotaSourceOn {
                     let showC = ud.object(forKey: "showClaude") as? Bool ?? true
                     let showX = ud.object(forKey: "showCodex") as? Bool ?? true
+                    let showG = ud.object(forKey: "showGemini") as? Bool ?? true
+                    let showGrok = ud.object(forKey: "showGrok") as? Bool ?? true
+                    let showGrokBot = ud.object(forKey: "showGrokBot") as? Bool ?? true
+                    let showH = ud.object(forKey: "showHermes") as? Bool ?? true
+                    let showOC = ud.object(forKey: "showOpenClaw") as? Bool ?? true
                     let showP = ud.object(forKey: "showPi") as? Bool ?? true
+                    let showPA = ud.object(forKey: "showPrimeAgent") as? Bool ?? true
                     let showW = ud.object(forKey: "showWorkBuddy") as? Bool ?? true
                     let showWAI = ud.object(forKey: "showWorkBuddyAI") as? Bool ?? true
                     let showCB = ud.object(forKey: "showCodeBuddy") as? Bool ?? true
                     let showD = ud.object(forKey: "showDeepSeekHarness") as? Bool ?? true
                     let showO = ud.object(forKey: "showOpenCode") as? Bool ?? true
                     let showQC = ud.object(forKey: "showQwenCode") as? Bool ?? true
-                    let showQ = ud.object(forKey: "showQoderIde") as? Bool ?? false
+                    let showKC = ud.object(forKey: "showKimiCode") as? Bool ?? true
+                    let showMC = ud.object(forKey: "showMuseCode") as? Bool ?? true
+                    let showCC = ud.object(forKey: "showCmdCode") as? Bool ?? true
+                    let showCopilot = ud.object(forKey: "showCopilot") as? Bool ?? true
+                    let showDevin = ud.object(forKey: "showDevin") as? Bool ?? true
+                    let showMiniMax = ud.object(forKey: "showMiniMax") as? Bool ?? true
+                    let showQ = ud.object(forKey: "showQoderIde") as? Bool ?? true
                     let showQW = ud.object(forKey: "showQoderWork") as? Bool ?? true
                     let showQoderCli = ud.object(forKey: "showQoderCli") as? Bool ?? true
                     let showQoderCliCN = ud.object(forKey: "showQoderCliCN") as? Bool ?? true
@@ -782,13 +797,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         let reserve = u.codex.reserveRanges?.get(.today) ?? CodexRange()
                         total += r.tokens + reserve.tokens
                     }
+                    if showG { let r = u.gemini.ranges.get(.today); total += Int(r.in + r.out + r.cached + r.thoughts) }
+                    if showGrok { let r = u.grok.ranges.get(.today); total += r.tokens }
+                    if showGrokBot { let r = u.grokBot.ranges.get(.today); total += r.totalTokens }
+                    if showH { let r = u.hermes.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    if showOC { let r = u.openclaw.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
                     if showP { let r = u.pi.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    if showPA { let r = u.prime_agent.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
                     if showW { let r = u.workbuddy.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
                     if showWAI { let r = u.workbuddyAI.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
                     if showCB { let r = u.codebuddy.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
                     if showD { let r = u.deepseekHarness.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
                     if showO { let r = u.opencode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
                     if showQC { let r = u.qwencode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.reason) }
+                    if showKC { let r = u.kimicode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    if showMC { let r = u.musecode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    if showCC { let r = u.cmdcode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    if showCopilot { let r = u.copilot.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    if showDevin { let r = u.devin.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    if showMiniMax { let r = u.minimax.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
                     if showQ { let r = u.qoder.ranges.get(.today); total += Int(r.in + r.out + r.cached) }
                     if showQW { let r = u.qoderwork.ranges.get(.today); total += r.totalTokens }
                     if showQoderCli { let r = u.qodercli.ranges.get(.today); total += r.totalTokens }

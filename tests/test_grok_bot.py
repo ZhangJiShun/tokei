@@ -573,3 +573,41 @@ class GrokBotIncrementalEventsTests(unittest.TestCase):
         self.assertTrue(running and started)
         self.assertEqual(args_file.read_text().split(),
                          ["--grok-bot-data-json", "--since", str(USAGE._grok_bot_events_since())])
+
+    def test_take_result_preserves_file_when_marker_mismatches(self):
+        result_path, state_path = USAGE._grok_bot_helper_files()
+        Path(state_path).write_text(json.dumps({"marker": "acct-A", "pid": 123, "started": 100}))
+        Path(result_path).write_text(json.dumps({"usageFetched": True, "usageEventsDisplay": []}))
+
+        self.assertIsNone(USAGE._grok_bot_helper_take_result("acct-B"))
+        self.assertTrue(Path(result_path).exists())
+
+        got = USAGE._grok_bot_helper_take_result("acct-A")
+        self.assertEqual(got, {"usageFetched": True, "usageEventsDisplay": []})
+        self.assertFalse(Path(result_path).exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "Uses POSIX subprocess helper")
+    def test_helper_reaps_crashed_child_without_waiting_full_timeout(self):
+        script = Path(self.tmp.name) / "crash.sh"
+        script.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        script.chmod(0o700)
+        import time
+        started_at = time.monotonic()
+        with mock.patch.object(USAGE, "_grok_bot_native_marker", return_value="m-crash"), \
+                mock.patch.object(USAGE, "_grok_bot_helper_path", return_value=str(script)), \
+                mock.patch.object(USAGE, "_grok_bot_authorization_generation", return_value=1), \
+                mock.patch.object(USAGE, "_GROK_BOT_HELPER_WAIT", 5.0):
+            got = USAGE._grok_bot_helper_sand_usage()
+        elapsed = time.monotonic() - started_at
+        self.assertIsNone(got)
+        self.assertLess(elapsed, 2.0)
+
+    def test_helper_takes_result_written_just_before_exit(self):
+        expected = {"usageFetched": True, "usageEventsDisplay": []}
+        with mock.patch.object(USAGE, "_grok_bot_native_marker", return_value="m-race"), \
+                mock.patch.object(USAGE, "_grok_bot_helper_start", return_value=(True, True)), \
+                mock.patch.object(USAGE, "_grok_bot_helper_running", return_value=False), \
+                mock.patch.object(USAGE, "_grok_bot_helper_take_result", side_effect=[None, None, expected]), \
+                mock.patch.object(USAGE._time, "sleep"):
+            got = USAGE._grok_bot_helper_sand_usage()
+        self.assertEqual(got, expected)

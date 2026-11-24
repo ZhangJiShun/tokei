@@ -113,12 +113,20 @@ enum QuotaDialBuilder {
                                windowMinutes: weekly ? 10080 : nil, stale: g.stale == true))
             }
             plan = g.plan
+            updated = g.q_updated
         case "doubaowork":
-            // 豆包额度要连接账号才有；读数过期（超过 30 分钟没刷新成功）仍保留，标成过期而不是当作没连接。
-            guard let q = u.doubaoWork.quota, q.status == "connected" else { return nil }
+            // 豆包额度要连接账号才有；读数过期或瞬断（仍保留旧窗口）时标成过期保留展示，不从菜单栏/悬停卡抹掉。
+            guard let q = u.doubaoWork.quota,
+                  q.status == "connected" || (q.status == "unavailable" && !q.windows.isEmpty) else { return nil }
             w = q.windows.sorted { $0.window_type < $1.window_type }.map { x in
-                .init(id: x.windowID, title: x.label, remaining: x.remaining, reset: x.reset,
-                      windowMinutes: x.window_type == 1 ? 300 : nil, stale: !q.isFresh())
+                let spanMinutes: Double? = {
+                    if x.start_time_ms > 0, x.end_time_ms > x.start_time_ms {
+                        return max(1, Double(x.end_time_ms - x.start_time_ms) / 60_000)
+                    }
+                    return x.window_type == 1 ? 300 : nil
+                }()
+                return .init(id: x.windowID, title: x.label, remaining: x.remaining, reset: x.reset,
+                             windowMinutes: spanMinutes, stale: !q.isFresh())
             }
             updated = q.updated
         case "gemini": return provider(u.antigravity)

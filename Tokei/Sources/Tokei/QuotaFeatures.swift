@@ -50,6 +50,12 @@ extension Usage {
                                                                 reset: reset, now: now, maxAge: maxAge) else { return true }
             return false
         }
+        func providerStale(_ updated: Int?, _ stale: Bool, maxAge: Int = 1800) -> Bool {
+            if stale { return true }
+            guard let updated, updated > 0 else { return false }
+            let age = now - updated
+            return age > maxAge || age < -300
+        }
         // 与 DataLoader.normalizeClaudeQuota 同一条规则：5h 或周额度用尽、还没重置时，
         // 额度桥改成每小时查一次，过期线放宽到两小时，否则用尽期间菜单栏和表盘一直显示过期。
         let claudeExhausted = [(claude.q5, claude.q5_reset), (claude.q7, claude.q7_reset)].contains { used, reset in
@@ -59,11 +65,38 @@ extension Usage {
         value.claude.q5_stale = expired(claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale, maxAge: claudeMaxAge)
         value.claude.q7_stale = expired(claude.q7, claude.q_updated, claude.q7_reset, claude.q7_stale, maxAge: claudeMaxAge)
         value.claude.qf_stale = expired(claude.qf, claude.q_updated, claude.qf_reset, claude.qf_stale, maxAge: claudeMaxAge)
-        value.codex.p5_stale = expired(codex.p5, codex.q_updated, codex.r5, codex.p5_stale)
-        value.codex.pw_stale = expired(codex.pw, codex.q_updated, codex.rw, codex.pw_stale)
-        value.kimicode.p5_stale = expired(kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale)
-        value.kimicode.pw_stale = expired(kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale)
-        value.grok.stale = expired(grok.pct, grok.q_updated, grok.reset, grok.stale)
+        if var accounts = value.claude.accounts {
+            for idx in accounts.indices {
+                let acct = accounts[idx]
+                let acctExhausted = [(acct.q5, acct.q5_reset), (acct.q7, acct.q7_reset)].contains { used, reset in
+                    (used ?? 0) >= 100 && (reset ?? 0) > now
+                }
+                let acctMaxAge = acctExhausted ? 2 * 60 * 60 : 1800
+                accounts[idx].q5_stale = expired(acct.q5, acct.q_updated, acct.q5_reset, acct.q5_stale, maxAge: acctMaxAge)
+                accounts[idx].q7_stale = expired(acct.q7, acct.q_updated, acct.q7_reset, acct.q7_stale, maxAge: acctMaxAge)
+                accounts[idx].qf_stale = expired(acct.qf, acct.q_updated, acct.qf_reset, acct.qf_stale, maxAge: acctMaxAge)
+            }
+            value.claude.accounts = accounts
+        }
+        let codexExhausted = [(codex.p5, codex.r5), (codex.pw, codex.rw)].contains { used, reset in
+            (used ?? 0) >= 100 && (reset ?? 0) > now
+        }
+        let codexMaxAge = codexExhausted ? 3600 : 1800
+        value.codex.p5_stale = expired(codex.p5, codex.q_updated, codex.r5, codex.p5_stale, maxAge: codexMaxAge)
+        value.codex.pw_stale = expired(codex.pw, codex.q_updated, codex.rw, codex.pw_stale, maxAge: codexMaxAge)
+        if var reserve = value.codex.reserveQuota {
+            let reserveResetPassed = reserve.resetsAt.map { $0 <= now } ?? false
+            reserve.stale = providerStale(reserve.updated, reserve.stale == true || reserveResetPassed)
+            value.codex.reserveQuota = reserve
+        }
+        let kimiExhausted = [(kimicode.p5, kimicode.r5), (kimicode.pw, kimicode.rw)].contains { used, reset in
+            (used ?? 0) >= 100 && (reset ?? 0) > now
+        }
+        let kimiMaxAge = kimiExhausted ? 3600 : 1800
+        value.kimicode.p5_stale = expired(kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale, maxAge: kimiMaxAge)
+        value.kimicode.pw_stale = expired(kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale, maxAge: kimiMaxAge)
+        let grokExhausted = (grok.pct ?? 0) >= 100 && (grok.reset ?? 0) > now
+        value.grok.stale = expired(grok.pct, grok.q_updated, grok.reset, grok.stale, maxAge: grokExhausted ? 3600 : 1800)
         if value.antigravity.available, !value.antigravity.stale {
             if let updated = value.antigravity.updated {
                 if now - updated > 2400 {
@@ -72,6 +105,19 @@ extension Usage {
             } else {
                 value.antigravity.stale = true
             }
+        }
+        if value.cursor.available { value.cursor.stale = providerStale(value.cursor.updated, value.cursor.stale) }
+        if value.zed.available { value.zed.stale = providerStale(value.zed.updated, value.zed.stale) }
+        if value.sub2api.available { value.sub2api.stale = providerStale(value.sub2api.updated, value.sub2api.stale) }
+        if value.zai.available { value.zai.stale = providerStale(value.zai.updated, value.zai.stale) }
+        if value.devin.quota.available { value.devin.quota.stale = providerStale(value.devin.quota.updated, value.devin.quota.stale) }
+        if value.minimax.quota.available { value.minimax.quota.stale = providerStale(value.minimax.quota.updated, value.minimax.quota.stale) }
+        if value.grokBot.quota.available { value.grokBot.quota.stale = providerStale(value.grokBot.quota.updated, value.grokBot.quota.stale) }
+        if value.qwenwork.available { value.qwenwork.stale = providerStale(value.qwenwork.updated, value.qwenwork.stale) }
+        if var doubao = value.doubaoWork.quota, doubao.status == "connected",
+           !doubao.isFresh(now: Date(timeIntervalSince1970: TimeInterval(now))) {
+            doubao.status = "unavailable"
+            value.doubaoWork.quota = doubao
         }
         return value
     }

@@ -38,6 +38,9 @@ struct QuotaCapture {
     var codexModelTotals: [String: Int]
     var antigravityRemaining: [String: Double]
     var antigravityUpdated: Int?
+    var claudeUpdated: Int?
+    var codexUpdated: Int?
+    var grokUpdated: Int?
 
     init(
         claudeFiveHourRemaining: Double? = nil,
@@ -49,7 +52,10 @@ struct QuotaCapture {
         claudeModelTotals: [String: Int] = [:],
         codexModelTotals: [String: Int] = [:],
         antigravityRemaining: [String: Double] = [:],
-        antigravityUpdated: Int? = nil
+        antigravityUpdated: Int? = nil,
+        claudeUpdated: Int? = nil,
+        codexUpdated: Int? = nil,
+        grokUpdated: Int? = nil
     ) {
         self.claudeFiveHourRemaining = claudeFiveHourRemaining
         self.claudeWeekRemaining = claudeWeekRemaining
@@ -61,6 +67,9 @@ struct QuotaCapture {
         self.codexModelTotals = codexModelTotals
         self.antigravityRemaining = antigravityRemaining
         self.antigravityUpdated = antigravityUpdated
+        self.claudeUpdated = claudeUpdated
+        self.codexUpdated = codexUpdated
+        self.grokUpdated = grokUpdated
     }
 }
 
@@ -74,6 +83,10 @@ private struct QuotaHistoryState: Codable {
     var claudeBaselineDay: Int?
     var codexBaselineDay: Int?
     var lastAntigravityUpdated: Int?
+    var lastClaudeUpdated: Int?
+    var lastClaudeOrg: String?
+    var lastCodexUpdated: Int?
+    var lastGrokUpdated: Int?
 }
 
 final class QuotaHistoryStore: ObservableObject {
@@ -296,6 +309,49 @@ final class QuotaHistoryStore: ObservableObject {
         state.hasCodexBaseline = nextCodexBaseline.hasBaseline
         state.codexBaselineDay = nextCodexBaseline.day
 
+        let claude5h: Double?
+        let claudeWeek: Double?
+        let claudeFable: Double?
+        if let claudeUpdated = capture.claudeUpdated,
+           claudeUpdated == state.lastClaudeUpdated,
+           capture.claudeOrg == state.lastClaudeOrg {
+            claude5h = nil
+            claudeWeek = nil
+            claudeFable = nil
+        } else {
+            claude5h = normalized(capture.claudeFiveHourRemaining)
+            claudeWeek = normalized(capture.claudeWeekRemaining)
+            claudeFable = normalized(capture.claudeFableWeekRemaining)
+            if (claude5h != nil || claudeWeek != nil || claudeFable != nil),
+               let claudeUpdated = capture.claudeUpdated {
+                state.lastClaudeUpdated = claudeUpdated
+                state.lastClaudeOrg = capture.claudeOrg
+                changed = true
+            }
+        }
+
+        let codexWeek: Double?
+        if let codexUpdated = capture.codexUpdated, codexUpdated == state.lastCodexUpdated {
+            codexWeek = nil
+        } else {
+            codexWeek = normalized(capture.codexWeekRemaining)
+            if codexWeek != nil, let codexUpdated = capture.codexUpdated {
+                state.lastCodexUpdated = codexUpdated
+                changed = true
+            }
+        }
+
+        let grokRem: Double?
+        if let grokUpdated = capture.grokUpdated, grokUpdated == state.lastGrokUpdated {
+            grokRem = nil
+        } else {
+            grokRem = normalized(capture.grokRemaining)
+            if grokRem != nil, let grokUpdated = capture.grokUpdated {
+                state.lastGrokUpdated = grokUpdated
+                changed = true
+            }
+        }
+
         let agyRemaining: [String: Double]?
         if let agyUpdated = capture.antigravityUpdated, agyUpdated == state.lastAntigravityUpdated {
             agyRemaining = nil
@@ -309,13 +365,13 @@ final class QuotaHistoryStore: ObservableObject {
 
         let incoming = QuotaHistoryPoint(
             timestamp: minute,
-            claudeFiveHourRemaining: normalized(capture.claudeFiveHourRemaining),
-            claudeWeekRemaining: normalized(capture.claudeWeekRemaining),
-            claudeFableWeekRemaining: normalized(capture.claudeFableWeekRemaining),
-            codexWeekRemaining: normalized(capture.codexWeekRemaining),
+            claudeFiveHourRemaining: claude5h,
+            claudeWeekRemaining: claudeWeek,
+            claudeFableWeekRemaining: claudeFable,
+            codexWeekRemaining: codexWeek,
             claudeActivity: claudeActivity,
             codexActivity: codexActivity,
-            grokRemaining: normalized(capture.grokRemaining),
+            grokRemaining: grokRem,
             claudeOrg: capture.claudeOrg,
             antigravityRemaining: agyRemaining
         )
@@ -440,17 +496,20 @@ final class QuotaHistoryStore: ObservableObject {
         with incoming: QuotaHistoryPoint
     ) -> QuotaHistoryPoint {
         var merged = existing
-        merged.claudeFiveHourRemaining =
-            incoming.claudeFiveHourRemaining ?? existing.claudeFiveHourRemaining
-        merged.claudeWeekRemaining =
-            incoming.claudeWeekRemaining ?? existing.claudeWeekRemaining
-        merged.claudeFableWeekRemaining =
-            incoming.claudeFableWeekRemaining ?? existing.claudeFableWeekRemaining
+        let sameClaudeAccount = existing.claudeOrg == nil || incoming.claudeOrg == nil || existing.claudeOrg == incoming.claudeOrg
+        if sameClaudeAccount {
+            merged.claudeFiveHourRemaining =
+                incoming.claudeFiveHourRemaining ?? existing.claudeFiveHourRemaining
+            merged.claudeWeekRemaining =
+                incoming.claudeWeekRemaining ?? existing.claudeWeekRemaining
+            merged.claudeFableWeekRemaining =
+                incoming.claudeFableWeekRemaining ?? existing.claudeFableWeekRemaining
+            merged.claudeOrg = incoming.claudeOrg ?? existing.claudeOrg
+        }
         merged.codexWeekRemaining =
             incoming.codexWeekRemaining ?? existing.codexWeekRemaining
         merged.grokRemaining =
             incoming.grokRemaining ?? existing.grokRemaining
-        merged.claudeOrg = incoming.claudeOrg ?? existing.claudeOrg
         if let windows = incoming.antigravityRemaining {
             merged.antigravityRemaining = (existing.antigravityRemaining ?? [:])
                 .merging(windows) { _, latest in latest }

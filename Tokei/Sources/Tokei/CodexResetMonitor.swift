@@ -66,9 +66,8 @@ final class CodexResetMonitor: ObservableObject {
             isRefreshing = false
             return
         }
-        // Manual retries are bounded too; regular collector ticks never cause extra traffic.
-        let interval: TimeInterval = force ? 30 : (lastFetchFailed ? retryInterval : Self.refreshInterval)
-        guard !isRefreshing, now.timeIntervalSince(lastAttempt) >= interval else { return }
+        let interval: TimeInterval = lastFetchFailed ? retryInterval : Self.refreshInterval
+        guard !isRefreshing, force || now.timeIntervalSince(lastAttempt) >= interval else { return }
         lastAttempt = now
         isRefreshing = true
         let id = UUID()
@@ -107,6 +106,7 @@ final class CodexResetMonitor: ObservableObject {
     func usePreview(_ feed: CodexResetFeed, at now: Date = Date()) {
         snapshot = Snapshot(feed: feed, fetchedAt: now)
         lastFetchFailed = false
+        lastFailure = nil
     }
 }
 

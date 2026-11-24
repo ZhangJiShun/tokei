@@ -223,9 +223,21 @@ extension PanelView {
         }
     }
 
+    private func resetCardExpiryText(_ epoch: Int, now: Date = Date()) -> String {
+        let remaining = Fmt.remaining(epoch, now: now)
+        if remaining == L("已到期") {
+            return "\(Fmt.localTime(epoch)) · \(remaining)"
+        }
+        return L("%@ · %@后", Fmt.localTime(epoch), remaining)
+    }
+
     @ViewBuilder
     func codexResetCardsRow(_ cards: CodexResetCards) -> some View {
-        let expirations = cards.expires.sorted()
+        let now = Date()
+        let nowEpoch = Int(now.timeIntervalSince1970)
+        let expirations = cards.expires.filter { $0 > nowEpoch }.sorted()
+        let activeCount = cards.expires.isEmpty ? cards.count : expirations.count
+        if activeCount > 0 {
         VStack(alignment: .leading, spacing: 0) {
         Button {
             Disclosure.toggle($codexResetCardsOpen)
@@ -237,13 +249,13 @@ extension PanelView {
                 Text(L("重置卡"))
                     .font(.system(size: Theme.fontSize(11)))
                     .foregroundStyle(Theme.tSecondary)
-                Text(L("%@ 张", cards.count))
+                Text(L("%@ 张", activeCount))
                     .font(.num(Theme.fontSize(10), .semibold))
                     .foregroundStyle(Theme.tPrimary)
                 Spacer(minLength: 6)
                 if let nearest = expirations.first {
                     // 按系统时区显示，再带上还剩多久（PR #112）
-                    Text(L("%@ · %@后", Fmt.localTime(nearest), Fmt.remaining(nearest)))
+                    Text(resetCardExpiryText(nearest, now: now))
                         .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                 }
@@ -276,7 +288,7 @@ extension PanelView {
                             .font(.system(size: Theme.fontSize(10.5), weight: .medium))
                             .foregroundStyle(Theme.tSecondary)
                         Spacer()
-                        Text(L("%@ · %@后", Fmt.localTime(expiry), Fmt.remaining(expiry)))
+                        Text(resetCardExpiryText(expiry, now: now))
                             .font(.num(Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tPrimary)
                     }
@@ -288,6 +300,7 @@ extension PanelView {
                     .fill(Color.primary.opacity(0.05))
             )
             .padding(.top, 11)
+        }
         }
         }
     }
@@ -991,7 +1004,8 @@ extension PanelView {
                         title: L("综合剩余比例"),
                         pct: max(0, min(100, remainingPct)),
                         reset: nil,
-                        tint: Theme.qwenwork
+                        tint: Theme.qwenwork,
+                        stale: quota.stale
                     )
                 }
 

@@ -128,8 +128,9 @@ final class AutoWakeManager: ObservableObject {
         lock.unlock()
         var due = now + 600
         if enabled {
-            for slot in Self.slots where accountEnabled(slot) && !busySlots.contains(slot) {
-                due = min(due, state(slot).nextCheck)
+            for slot in Self.slots where accountEnabled(slot) && !busySlots.contains(slot) && isLoggedInDir(slot) {
+                let s = state(slot)
+                due = min(due, s.status == .needsLogin ? now : s.nextCheck)
             }
         }
         // 睡着（含暗唤醒）时不按到点时刻反复响，醒来由 systemDidWake 重新定。
@@ -174,8 +175,9 @@ final class AutoWakeManager: ObservableObject {
     private func tick() {
         guard enabled, systemAwake else { return }
         let now = Self.now()
-        for slot in Self.slots where accountEnabled(slot) {
-            guard state(slot).nextCheck <= now else { continue }
+        for slot in Self.slots where accountEnabled(slot) && isLoggedInDir(slot) {
+            let s = state(slot)
+            guard s.status == .needsLogin || s.nextCheck <= now else { continue }
             launchStep(slot, force: false)
         }
     }
@@ -219,9 +221,10 @@ final class AutoWakeManager: ObservableObject {
             }
         }
         guard isLoggedInDir(slot) else {
-            state.status = .needsLogin
-            state.nextCheck = Self.now() + 60
-            setState(slot, state)
+            if state.status != .needsLogin {
+                state.status = .needsLogin
+                setState(slot, state)
+            }
             return
         }
         let override = UserDefaults.standard.string(forKey: Self.claudePathKey)

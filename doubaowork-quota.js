@@ -5,8 +5,32 @@
   const endpoint = "/alice/commerce/sale/subscription/overview/";
   const nonce = "__TOKEI_DOUBAO_NONCE__";
 
+  function loginRequiredSnapshot() {
+    return {version: 1, status: "login_required", updated: Math.floor(Date.now() / 1000), windows: []};
+  }
+
+  function isLoginRequiredBody(body) {
+    if (!body || typeof body !== "object" || body.code === 0) return false;
+    if (body.code === 401 || body.code === 403 ||
+        body.status_code === 401 || body.status_code === 403) {
+      return true;
+    }
+    const msg = [body.msg, body.message, body.error, body.err_msg, body.detail]
+      .filter(v => typeof v === "string").join(" ");
+    return /未登录|请先?登录|需要登录|登录已过期|会话已过期|not\s+logged\s+in|not\s+login|login\s+required|unauthoriz|unauthenticat|session\s+expired|token\s+expired/i.test(msg);
+  }
+
+  function isLoginUrl(url) {
+    try {
+      const parsed = new URL(String(url), root.location.href);
+      return /\/(login|signin|sign-in|passport|auth)(\/|$)/i.test(parsed.pathname);
+    } catch (_) { return false; }
+  }
+
   function project(body) {
-    if (!body || body.code !== 0) return null;
+    if (!body || typeof body !== "object") return null;
+    if (isLoginRequiredBody(body)) return loginRequiredSnapshot();
+    if (body.code !== 0) return null;
     const groups = body.data?.window_limit_section?.window_limit_groups;
     if (!Array.isArray(groups)) return null;
     const general = groups.filter(g => g?.feature_group === "general");
@@ -43,10 +67,9 @@
     } catch (_) { return false; }
   }
   let last = "";
-  function publish(body) {
-    const snapshot = project(body);
+  function publishSnapshot(snapshot) {
     if (!snapshot) return;
-    const signature = JSON.stringify(snapshot.windows);
+    const signature = snapshot.status + ":" + JSON.stringify(snapshot.windows);
     if (signature === last) return;
     last = signature;
     const message = {nonce, snapshot};
@@ -58,6 +81,12 @@
         encodeURIComponent(JSON.stringify(message));
     }
   }
+  function publish(body) {
+    publishSnapshot(project(body));
+  }
+  if (isLoginUrl(root.location.href)) {
+    publishSnapshot(loginRequiredSnapshot());
+  }
   const originalFetch = root.fetch;
   if (typeof originalFetch === "function") {
     root.fetch = function () {
@@ -65,6 +94,11 @@
       const input = arguments[0];
       if (matches(typeof input === "string" || input instanceof URL ? input : input?.url)) {
         promise.then(response => {
+          if (response.status === 401 || response.status === 403 ||
+              (response.redirected && isLoginUrl(response.url))) {
+            publishSnapshot(loginRequiredSnapshot());
+            return;
+          }
           if (!response.ok) return;
           return response.clone().text().then(text => {
             if (text.length <= 131072) publish(JSON.parse(text));
@@ -86,6 +120,11 @@
     XHR.prototype.send = function () {
       if (targets.has(this)) this.addEventListener("load", function () {
         try {
+          if (this.status === 401 || this.status === 403 ||
+              (this.responseURL && isLoginUrl(this.responseURL))) {
+            publishSnapshot(loginRequiredSnapshot());
+            return;
+          }
           if (this.status < 200 || this.status >= 300) return;
           if (this.responseType === "json") publish(this.response);
           else if ((!this.responseType || this.responseType === "text") &&

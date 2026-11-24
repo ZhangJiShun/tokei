@@ -30,12 +30,15 @@ enum GrokBotHelperManager {
         if resolvedOnce {
             resolved = cachedHelperURL
         } else {
-            resolvedOnce = true
             let installed = installedHelperURL
-            installedVersion = usableVersion(installed, requireCurrentUserOwner: true)
-            if (installedVersion ?? 0) >= minimumProtocolVersion {
+            let probe = probeVersion(installed, requireCurrentUserOwner: true)
+            installedVersion = probe.version
+            if !probe.transientFailure {
+                resolvedOnce = true
+            }
+            if let version = probe.version, version >= minimumProtocolVersion {
                 let unsafe: Bool
-                if (installedVersion ?? 0) < 3 {
+                if version < 3 {
                     unsafe = (try? Data(contentsOf: installed)).map {
                         blockedHelperDigests.contains(SHA256.hash(data: $0).map {
                             String(format: "%02x", $0)
@@ -43,7 +46,7 @@ enum GrokBotHelperManager {
                     } ?? true
                 } else {
                     // Protocols 3/4 suppressed interaction only before macOS 26.
-                    unsafe = macOSMajorVersion >= 26 && (installedVersion ?? 0) < 5
+                    unsafe = macOSMajorVersion >= 26 && version < 5
                 }
                 backgroundAccessBlocked = unsafe
                 cachedHelperURL = unsafe ? nil : installed
@@ -88,6 +91,9 @@ enum GrokBotHelperManager {
         let destination = installedHelperURL
         if isUsableHelper(destination, requireCurrentUserOwner: true) {
             cache(destination)
+            resolutionLock.lock()
+            installedVersion = requiredProtocolVersion
+            resolutionLock.unlock()
             return destination
         }
         guard let source = bundledHelperURLs.first(where: {
@@ -168,16 +174,23 @@ enum GrokBotHelperManager {
 
     /// 文件本身可信（普通文件、属主对、别人写不了、可执行）时它报告的协议版本。
     private static func usableVersion(_ url: URL, requireCurrentUserOwner: Bool) -> Int? {
+        probeVersion(url, requireCurrentUserOwner: requireCurrentUserOwner).version
+    }
+
+    private static func probeVersion(
+        _ url: URL,
+        requireCurrentUserOwner: Bool
+    ) -> (version: Int?, transientFailure: Bool) {
         var info = stat()
         guard lstat(url.path, &info) == 0,
               (info.st_mode & S_IFMT) == S_IFREG,
               (info.st_mode & (S_IWGRP | S_IWOTH)) == 0,
               (!requireCurrentUserOwner || info.st_uid == geteuid()),
-              access(url.path, X_OK) == 0 else { return nil }
+              access(url.path, X_OK) == 0 else { return (nil, false) }
         return protocolVersion(at: url)
     }
 
-    private static func protocolVersion(at url: URL) -> Int? {
+    private static func protocolVersion(at url: URL) -> (version: Int?, transientFailure: Bool) {
         let process = Process()
         let output = Pipe()
         process.executableURL = url
@@ -190,19 +203,19 @@ enum GrokBotHelperManager {
         do {
             try process.run()
         } catch {
-            return nil
+            return (nil, true)
         }
-        guard finished.wait(timeout: .now() + 2) == .success else {
+        guard finished.wait(timeout: .now() + 5) == .success else {
             process.terminate()
-            return nil
+            return (nil, true)
         }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         guard process.terminationStatus == 0,
               data.count <= 32,
               let value = String(data: data, encoding: .utf8)?.trimmingCharacters(
                 in: .whitespacesAndNewlines
-              ) else { return nil }
-        return Int(value)
+              ) else { return (nil, false) }
+        return (Int(value), false)
     }
 
     private static func atomicReplace(_ source: URL, _ destination: URL) -> Bool {

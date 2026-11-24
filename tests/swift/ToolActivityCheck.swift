@@ -149,7 +149,7 @@ struct ToolActivityCheck {
         try expect(ActivityTool(rawValue: "workbuddy") == .workbuddy, "lookup by raw value")
         try expect(ActivityTool(rawValue: "nope") == nil, "unknown tool")
         try expect(ActivityTool.workbuddy.metric == .credits && ActivityTool.claude.metric == .quota, "metrics")
-        try expect(ActivityTool.workbuddy.usageIDs == ["workbuddy", "workbuddy_ai"], "both WorkBuddy editions count")
+        try expect(ActivityTool.workbuddy.usageIDs == ["workbuddy", "workbuddy-ai"], "both WorkBuddy editions count")
 
         let overridden = ActivityLogLocations.roots(
             home: home, env: ["GROK_HOME": "~/grokhome", "KIMI_CODE_HOME": "/data/kimi"])

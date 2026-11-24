@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import CZstd
 import TokeiUpdateSecurity
 
@@ -264,6 +265,9 @@ final class DataLoader {
         now: Int
     ) -> [String: Any] {
         var result: [String: Any] = ["q_updated": snapshot.updated]
+        if let org = snapshot.org, !org.isEmpty {
+            result["_identity"] = SHA256.hash(data: Data(org.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
         if let q5 = snapshot.q5 { result["q5"] = q5 }
         if let reset = snapshot.q5Reset { result["q5_reset"] = reset }
         if let q7 = snapshot.q7 { result["q7"] = q7 }
@@ -432,9 +436,14 @@ final class DataLoader {
         let bound = src.withUnsafeBytes { ptr -> UInt64 in
             ZSTD_getFrameContentSize(ptr.baseAddress, frameSize)
         }
+        let maxSize = 16 * 1024 * 1024
+        if bound != ZSTD_CONTENTSIZE_ERROR && bound != ZSTD_CONTENTSIZE_UNKNOWN && bound > UInt64(maxSize) {
+            return nil
+        }
         let dstSize = (bound == ZSTD_CONTENTSIZE_ERROR || bound == ZSTD_CONTENTSIZE_UNKNOWN)
-            ? max(frameSize * 20, 4096)
+            ? min(max(frameSize * 20, 4096), maxSize)
             : Int(bound)
+        guard dstSize > 0, dstSize <= maxSize else { return nil }
         var dst = [UInt8](repeating: 0, count: dstSize)
         let ret = src.withUnsafeBytes { srcPtr -> Int in
             ZSTD_decompress(&dst, dstSize, srcPtr.baseAddress, frameSize)

@@ -1607,7 +1607,7 @@ extension PanelView {
         case "cursor":
             if showCursor, u?.cursor.available != true { return (L("没读到额度"), true) }
         case "grok-bot":
-            if showGrokBot, grokBotQuotaEnabled, u?.grokBot.quota == nil { return (L("没授权"), true) }
+            if showGrokBot, grokBotQuotaEnabled, !(u?.grokBot.quota.available ?? false) { return (L("没授权"), true) }
         case "sub2api":
             if showSub2API, !sub2APIKeyStored { return (L("没配置"), true) }
         case "zai":

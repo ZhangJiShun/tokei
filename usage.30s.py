@@ -4296,7 +4296,12 @@ def fetch_codex_reset_cards(now_epoch=None):
         last_success_at = int(state.get("fetched_at") or cached.get("updated") or 0)
     except (TypeError, ValueError, OverflowError):
         last_success_at = 0
-    if next_attempt_at and last_success_at:
+    try:
+        last_attempt_at = int(state.get("last_attempt_at") or 0)
+    except (TypeError, ValueError, OverflowError):
+        last_attempt_at = 0
+    if (next_attempt_at and last_success_at
+            and not state.get("last_error") and last_attempt_at <= last_success_at):
         next_attempt_at = min(
             next_attempt_at,
             last_success_at + _CODEX_RESET_CARDS_REFRESH_INTERVAL,
@@ -5567,10 +5572,11 @@ def _iter_codex_usage_records(path, chunk_size=64 * 1024, header_limit=1024,
                             prefix = bytearray()
                             kind = "ignore"
                     elif (root_type is not None
+                          and root_type != "token_usage_record"
                           and root_type not in _CODEX_MODEL_RECORD_TYPES
                           and (root_type != "event_msg"
                                or (payload_type is not None
-                                   and payload_type != "token_count"))):
+                                   and payload_type not in ("token_count", "task_started")))):
                         prefix = bytearray()
                         kind = "ignore"
                     elif len(prefix) >= header_limit:
@@ -6467,7 +6473,10 @@ def _codex_used_since(days, since_epoch):
     return total
 
 
-def _codex_quota_values(limits, now_epoch=None, consumed=None):
+_CODEX_QUOTA_STALE_AFTER = 1800
+
+
+def _codex_quota_values(limits, now_epoch=None, consumed=None, updated_at=None):
     """Map Codex rate-limit slots by duration; primary/secondary roles can change.
 
     consumed = {"p5": n, "pw": n}:该窗口 resets_at 之后本机又消耗了多少 token。
@@ -6487,17 +6496,28 @@ def _codex_quota_values(limits, now_epoch=None, consumed=None):
         values[reset_key] = slot.get("resets_at")
 
     now_epoch = now_epoch if now_epoch is not None else int(datetime.now().timestamp())
+    try:
+        updated_age = (now_epoch - float(updated_at)) if updated_at else None
+    except (TypeError, ValueError, OverflowError):
+        updated_age = None
     for pct_key, reset_key in (("p5", "r5"), ("pw", "rw")):
         reset = values[reset_key]
-        if not reset or now_epoch <= reset:
-            continue
-        # 窗口已经翻篇。此后一个 token 都没用 = 确实回满了;用过 = 这份读数已经
-        # 失真,标出来让界面说"已过期"。谎报满额比承认不知道危险得多(issue #63)。
-        if (consumed or {}).get(pct_key) == 0:
-            values[pct_key] = 0.0
-            values[reset_key] = None
-        elif values[pct_key] is not None:
-            values[f"{pct_key}_stale"] = True
+        if reset and now_epoch > reset:
+            # 窗口已经翻篇。此后一个 token 都没用 = 确实回满了;用过 = 这份读数已经
+            # 失真,标出来让界面说"已过期"。谎报满额比承认不知道危险得多(issue #63)。
+            if (consumed or {}).get(pct_key) == 0:
+                values[pct_key] = 0.0
+                values[reset_key] = None
+            elif values[pct_key] is not None:
+                values[f"{pct_key}_stale"] = True
+        elif values[pct_key] is not None and updated_age is not None:
+            try:
+                exhausted = float(values[pct_key]) >= 100.0
+            except (TypeError, ValueError, OverflowError):
+                exhausted = False
+            ttl = _QUOTA_EXHAUSTED_RECHECK_TTL if exhausted else _CODEX_QUOTA_STALE_AFTER
+            if updated_age > ttl:
+                values[f"{pct_key}_stale"] = True
     return values
 
 
@@ -7510,6 +7530,26 @@ def _save_grok_quota_cache(quota):
         pass
 
 
+def _record_grok_quota_failure(identity, now=None):
+    now = float(now if now is not None else datetime.now().timestamp())
+    state = _load_json(GROK_QUOTA_CACHE, {})
+    if not isinstance(state, dict):
+        state = {}
+    else:
+        state = dict(state)
+    state["_identity"] = identity
+    state["last_failure_at"] = now
+    try:
+        os.makedirs(os.path.dirname(GROK_QUOTA_CACHE) or _USER_DIR, exist_ok=True)
+        _atomic_write_json(GROK_QUOTA_CACHE, state)
+        try:
+            os.chmod(GROK_QUOTA_CACHE, 0o600)
+        except OSError:
+            pass
+    except Exception:
+        pass
+
+
 def fetch_grok_live_quota():
     """仅在用户开启时请求 Grok billing API;失败回退到短缓存。"""
     if not _grok_live_quota_enabled():
@@ -7518,12 +7558,33 @@ def fetch_grok_live_quota():
     if not token or expired:
         return {"auth_expired": True} if expired else None
     identity = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = datetime.now().timestamp()
     def fallback(age, exhausted_max_age=None):
-        value = _cached_grok_quota(age, exhausted_max_age=exhausted_max_age)
+        value = _cached_grok_quota(age, now_epoch=now, exhausted_max_age=exhausted_max_age)
         return value if value and value.get("_identity") == identity else None
     cached = fallback(_GROK_QUOTA_TTL, _QUOTA_EXHAUSTED_RECHECK_TTL)
     if cached and cached.get("source") == "live":
-        return cached
+        reset = cached.get("reset")
+        try:
+            reset_expired = reset is not None and float(reset) <= now
+        except (TypeError, ValueError, OverflowError):
+            reset_expired = False
+        if not reset_expired:
+            return cached
+    cache_state = _load_json(GROK_QUOTA_CACHE, {})
+    if isinstance(cache_state, dict):
+        cached_identity = cache_state.get("_identity") or (cache_state.get("quota") or {}).get("_identity")
+        last_failure = cache_state.get("last_failure_at", 0)
+        try:
+            failure_is_recent = (
+                cached_identity == identity
+                and bool(last_failure)
+                and 0 <= now - float(last_failure) < 300
+            )
+        except (TypeError, ValueError, OverflowError):
+            failure_is_recent = False
+        if failure_is_recent:
+            return fallback(_GROK_QUOTA_FALLBACK_TTL)
     try:
         import urllib.request
         req = urllib.request.Request(
@@ -7539,9 +7600,11 @@ def fetch_grok_live_quota():
         with urllib.request.urlopen(req, timeout=3) as res:
             final_url = res.geturl() if hasattr(res, "geturl") else _GROK_LIVE_BILLING_URL
             if final_url != _GROK_LIVE_BILLING_URL:
+                _record_grok_quota_failure(identity, now)
                 return fallback(_GROK_QUOTA_FALLBACK_TTL)
             payload = res.read(_GROK_BILLING_MAX_RESPONSE_BYTES + 1)
             if len(payload) > _GROK_BILLING_MAX_RESPONSE_BYTES:
+                _record_grok_quota_failure(identity, now)
                 return fallback(_GROK_QUOTA_FALLBACK_TTL)
             data = json.loads(payload)
         config = data.get("config") if isinstance(data, dict) else None
@@ -7550,11 +7613,13 @@ def fetch_grok_live_quota():
             plan = data.get("subscriptionTier") or data.get("plan")
         quota = _normalize_grok_billing(config, plan=plan, source="live")
         if not quota:
+            _record_grok_quota_failure(identity, now)
             return fallback(_GROK_QUOTA_FALLBACK_TTL)
         quota["_identity"] = identity
         _save_grok_quota_cache(quota)
         return quota
     except Exception:
+        _record_grok_quota_failure(identity, now)
         return fallback(_GROK_QUOTA_FALLBACK_TTL)
 
 
@@ -8903,12 +8968,21 @@ def _windows_process_alive(pid):
         kernel.CloseHandle(handle)
 
 
+_GROK_BOT_HELPER_PROCS = {}
+
+
 def _grok_bot_helper_running(state):
     pid, started = state.get("pid"), state.get("started")
     if not isinstance(pid, int) or not isinstance(started, (int, float)):
         return False
     if _time.time() - started > _GROK_BOT_HELPER_MAX_RUNTIME:
         return False
+    proc = _GROK_BOT_HELPER_PROCS.get(pid)
+    if proc is not None:
+        if proc.poll() is not None:
+            _GROK_BOT_HELPER_PROCS.pop(pid, None)
+            return False
+        return True
     if _IS_WINDOWS:
         return _windows_process_alive(pid)
     try:
@@ -8926,6 +9000,8 @@ def _grok_bot_helper_take_result(marker):
     if not os.path.isfile(result_path):
         return None
     state = _load_json(state_path, {})
+    if not isinstance(state, dict) or state.get("marker") != marker:
+        return None
     try:
         with open(result_path, "rb") as handle:
             raw = handle.read(_GROK_BOT_HELPER_MAX_BYTES + 1)
@@ -8935,8 +9011,7 @@ def _grok_bot_helper_take_result(marker):
         os.remove(result_path)
     except OSError:
         pass
-    if not isinstance(state, dict) or state.get("marker") != marker \
-            or len(raw) > _GROK_BOT_HELPER_MAX_BYTES:
+    if len(raw) > _GROK_BOT_HELPER_MAX_BYTES:
         return None
     _atomic_write_json(state_path, dict(state, done=True))
     try:
@@ -9146,6 +9221,7 @@ def _grok_bot_helper_start(marker):
             except OSError:
                 pass
         return False, False
+    _GROK_BOT_HELPER_PROCS[process.pid] = process
     _atomic_write_json(state_path, {"pid": process.pid, "started": int(_time.time()), "marker": marker})
     return True, True
 
@@ -9174,6 +9250,9 @@ def _grok_bot_helper_sand_usage():
             if payload is not None:
                 return payload
             if not _grok_bot_helper_running(_load_json(state_path, {})):
+                payload = _grok_bot_helper_take_result(marker)
+                if payload is not None:
+                    return payload
                 _atomic_write_json(state_path, dict(_load_json(state_path, {}), done=True))
                 return None
     return _GROK_BOT_HELPER_PENDING
@@ -19380,7 +19459,8 @@ def _compute_locked(local_only=False):
     cur = cc["cur"]
     cur_total = cur["in"] + cur["out"] + cur["cr"] + cur["cw"]
 
-    quota = _codex_quota_values(cx["limits"], consumed=cx.get("limits_consumed"))
+    quota = _codex_quota_values(
+        cx["limits"], consumed=cx.get("limits_consumed"), updated_at=cx.get("limits_updated"))
     p5, pw = quota["p5"], quota["pw"]
     r5, rw = quota["r5"], quota["rw"]
 
@@ -22305,6 +22385,50 @@ def _claude_accounts(payload):
     return rows if len(rows) >= 2 else []
 
 
+def _claude_accounts_from_file(path=None):
+    """从 claude_accounts.json 构造至少两个账号的摘要列表，供后台刷新记锚点和细节页回退使用。"""
+    target = path or os.environ.get("TOKEI_CLAUDE_ACCOUNTS_FILE") or _CLAUDE_ACCOUNTS_FILE
+    try:
+        with open(target, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    raw_accounts = data.get("accounts") if isinstance(data, dict) else None
+    if not isinstance(raw_accounts, dict):
+        return []
+    rows = []
+    for org, entry in raw_accounts.items():
+        if not isinstance(org, str) or not org or not isinstance(entry, dict):
+            continue
+        updated = entry.get("updated") or 0
+        cli_updated = entry.get("cliUpdated") or 0
+        use_cli = (
+            isinstance(cli_updated, (int, float))
+            and not isinstance(cli_updated, bool)
+            and isinstance(updated, (int, float))
+            and not isinstance(updated, bool)
+            and cli_updated > updated
+            and (entry.get("cliQ5") is not None or entry.get("cliQ7") is not None)
+        )
+        q7 = entry.get("cliQ7") if use_cli and entry.get("cliQ7") is not None else entry.get("q7")
+        q7_reset = (
+            entry.get("cliQ7Reset")
+            if use_cli and entry.get("cliQ7") is not None
+            else entry.get("q7Reset")
+        )
+        q_updated = cli_updated if use_cli else updated
+        item = {"org": org, "q_updated": q_updated}
+        if isinstance(entry.get("number"), int) and not isinstance(entry.get("number"), bool):
+            item["number"] = entry["number"]
+        if isinstance(q7, (int, float)) and not isinstance(q7, bool):
+            item["q7"] = q7
+        if isinstance(q7_reset, (int, float)) and not isinstance(q7_reset, bool):
+            item["q7_reset"] = q7_reset
+        rows.append(item)
+    rows.sort(key=lambda r: (r.get("number", 0), r["org"]))
+    return rows if len(rows) >= 2 else []
+
+
 def _claude_account_segments(path=None):
     """换号时间线 → [(起, 止, 组织ID)]；止为 None 表示到现在。读不到返回 []。"""
     try:
@@ -22547,6 +22671,9 @@ def _record_local_quota_readings(payload, now=None):
         reading = _quota_tool_reading(payload, tool)
         if reading:
             dirty |= _record_quota_anchor(anchors, tool, reading[1], reading[0], now, window=reading[3])
+    accounts = _claude_accounts(payload) or _claude_accounts_from_file()
+    if accounts:
+        dirty |= _record_account_anchors(anchors, accounts, now)
     for key, _title, window in _antigravity_cycle_windows():
         reading = _quota_antigravity_readings(payload, now).get(key)
         if reading:
@@ -22718,19 +22845,26 @@ def _reconcile_quota_anchor_peaks(anchors, boundaries, now):
     if not points:
         return False
     span = _QUOTA_WEEK_HOURS * 3600
-    fields = {"claude": "claudeWeekRemaining", "codex": "codexWeekRemaining"}
-    dirty = False
-    for tool, field in fields.items():
-        samples = []
-        for point in points:
-            if not isinstance(point, dict):
-                continue
-            timestamp, remaining = point.get("timestamp"), point.get(field)
-            if (type(timestamp) not in (int, float) or not math.isfinite(timestamp)
-                    or type(remaining) not in (int, float) or not math.isfinite(remaining)
+    tool_samples = {}
+    for point in points:
+        if not isinstance(point, dict):
+            continue
+        timestamp = point.get("timestamp")
+        if type(timestamp) not in (int, float) or not math.isfinite(timestamp):
+            continue
+        for base_tool, field in (("claude", "claudeWeekRemaining"), ("codex", "codexWeekRemaining")):
+            remaining = point.get(field)
+            if (type(remaining) not in (int, float) or not math.isfinite(remaining)
                     or not 0 <= remaining <= 100):
                 continue
-            samples.append((timestamp, 100 - remaining))
+            target_tool = base_tool
+            if base_tool == "claude":
+                org = point.get("claudeOrg")
+                if isinstance(org, str) and org:
+                    target_tool = _CLAUDE_ACCOUNT_TOOL_PREFIX + org
+            tool_samples.setdefault(target_tool, []).append((timestamp, 100 - remaining))
+    dirty = False
+    for tool, samples in tool_samples.items():
         for start, end, _used, _current, window in _quota_anchor_cycles(
                 boundaries, tool, _QUOTA_CYCLE_HISTORY, now):
             if window != "week":
@@ -22819,7 +22953,14 @@ def _quota_detail_inputs():
     payload = None if cache.get("_dirty") else _recent_quota_detail_payload()
     if payload is not None:
         return payload, cache
-    return compute(), _load_scan_cache()
+    payload = compute()
+    if not _claude_accounts(payload):
+        accounts = _claude_accounts_from_file()
+        if accounts and isinstance(payload, dict):
+            claude = payload.setdefault("claude", {})
+            if isinstance(claude, dict):
+                claude["accounts"] = accounts
+    return payload, _load_scan_cache()
 
 
 def build_quota_detail():

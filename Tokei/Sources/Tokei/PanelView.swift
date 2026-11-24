@@ -763,7 +763,11 @@ struct PanelView: View {
             if line == nil {
                 if accountLevel.contains(card.id) { note = L("账号级") }
                 else if let w = tools.first(where: { $0.id == card.id })?.windows.first {
-                    note = L("%@ 剩余 %@%%", w.title, "\(Int(w.remaining.rounded()))")
+                    if w.resetPassed() {
+                        note = "\(w.title) · \(L("已重置"))"
+                    } else {
+                        note = L("%@ 剩余 %@%%", w.title, "\(Int(w.remaining.rounded()))")
+                    }
                 }
             }
             let cost = line.flatMap { l -> String? in

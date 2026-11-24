@@ -147,7 +147,7 @@ struct ActivityTool: Hashable, Identifiable {
     /// WorkBuddy（含国际版 WorkBuddy AI）：没有额度上限，只有积分和 token。
     /// 会话日志和采集器读的是同一批 ~/.workbuddy/projects/**/*.jsonl（含子 Agent 的日志）。
     static let workbuddy = ActivityTool(
-        id: "workbuddy", usageIDs: ["workbuddy", "workbuddy_ai"], name: "WorkBuddy", shortName: "WorkBuddy",
+        id: "workbuddy", usageIDs: ["workbuddy", "workbuddy-ai"], name: "WorkBuddy", shortName: "WorkBuddy",
         defaultsKey: "menuBarDynamicWorkBuddy", icon: .color("workbuddy"), mark: "workbuddy-mono",
         app: .init(bundleIDs: ["com.tencent.workbuddy.mac", "com.workbuddy.workbuddy-ai"]),
         tint: .init(r: 0.08, g: 0.78, b: 0.63), metric: .credits, quotaPage: .trendOnly,
@@ -413,7 +413,10 @@ enum DynamicWindowChoice: String, CaseIterable, Identifiable {
         case .fiveHour:
             if let i = fresh.first(where: { windows[$0].id == "5h" || windows[$0].id.hasSuffix("-5h") }) { return i }
         case .week:
-            if let i = fresh.first(where: { windows[$0].id == "week" || windows[$0].id.hasSuffix("-weekly") }) { return i }
+            if let i = fresh.first(where: {
+                windows[$0].id == "week" || windows[$0].id.hasSuffix("-weekly")
+                    || windows[$0].id == "sub" || windows[$0].id == "cycle"
+            }) { return i }
         case .tightest:
             break
         }

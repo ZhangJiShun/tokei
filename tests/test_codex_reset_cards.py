@@ -294,6 +294,29 @@ class CodexResetCardsTests(unittest.TestCase):
             now + USAGE._CODEX_RESET_CARDS_RETRY_INTERVAL,
         )
 
+    def test_retry_after_expiry_respects_6h_backoff_despite_prior_success(self):
+        now = 1_785_000_000
+        interval = USAGE._CODEX_RESET_CARDS_REFRESH_INTERVAL
+        retry_at = now + interval + 1
+        opener = mock.Mock(side_effect=[
+            _Response(self.payload()),
+            urllib.error.URLError("temporary failure"),
+            _Response(self.payload()),
+        ])
+        with mock.patch("urllib.request.urlopen", opener):
+            first = USAGE.fetch_codex_reset_cards(now_epoch=now)
+            failed = USAGE.fetch_codex_reset_cards(now_epoch=retry_at)
+            backed_off = USAGE.fetch_codex_reset_cards(now_epoch=retry_at + 30)
+            recovered = USAGE.fetch_codex_reset_cards(
+                now_epoch=retry_at + USAGE._CODEX_RESET_CARDS_RETRY_INTERVAL + 1,
+            )
+
+        self.assertEqual(first["count"], 1)
+        self.assertEqual(failed["count"], 1)
+        self.assertEqual(backed_off["count"], 1)
+        self.assertEqual(recovered["count"], 1)
+        self.assertEqual(opener.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,10 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     private var enabled = false
     private var timer: Timer?
     private var timeout: DispatchWorkItem?
+    private var sleepObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
+    private var isSystemAsleep = false
+    private var wakeResumeWork: DispatchWorkItem?
     private var webView: WKWebView?
     private var window: NSWindow?
     private var statusLabel: NSTextField?
@@ -24,25 +28,78 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
             .appendingPathComponent(".tokei/doubaowork_quota_cache.json")
     }
 
+    private func installPowerObserversIfNeeded() {
+        if sleepObserver == nil {
+            sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isSystemAsleep = true
+                    self.wakeResumeWork?.cancel()
+                    self.wakeResumeWork = nil
+                    self.timeout?.cancel()
+                    self.timer?.invalidate()
+                    self.timer = nil
+                    if self.window?.isVisible != true && self.window?.isMiniaturized != true {
+                        self.unloadWebView()
+                    }
+                }
+            }
+        }
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isSystemAsleep = false
+                    self.wakeResumeWork?.cancel()
+                    let work = DispatchWorkItem { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self, self.enabled, !self.isSystemAsleep,
+                                  self.snapshot?.status != "login_required" else { return }
+                            self.startTimerIfNeeded()
+                            self.refresh()
+                        }
+                    }
+                    self.wakeResumeWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+                }
+            }
+        }
+    }
+
+    private func startTimerIfNeeded() {
+        guard enabled, timer == nil, !isSystemAsleep else { return }
+        let tick = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        RunLoop.main.add(tick, forMode: .common)
+        timer = tick
+    }
+
     func configure(enabled: Bool) {
         if enabled, self.enabled, timer != nil { return }
         self.enabled = enabled
         timer?.invalidate()
         timer = nil
+        wakeResumeWork?.cancel()
+        wakeResumeWork = nil
         if !enabled {
             timeout?.cancel()
             window?.orderOut(nil)
             unloadWebView(force: true)
             return
         }
+        installPowerObserversIfNeeded()
         if snapshot == nil, let data = try? Data(contentsOf: cacheURL), data.count <= 65_536 {
             snapshot = try? JSONDecoder().decode(DoubaoWorkQuota.self, from: data)
         }
-        let tick = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+        if snapshot?.status == "login_required" {
+            return
         }
-        RunLoop.main.add(tick, forMode: .common)
-        timer = tick
+        startTimerIfNeeded()
         refresh()
     }
 
@@ -99,16 +156,16 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     @objc private func manualRefresh() { loadQuotaPage() }
 
     private func refresh() {
-        guard enabled, window?.isVisible != true, makeWebView() else { return }
+        guard enabled, !isSystemAsleep, window?.isVisible != true, window?.isMiniaturized != true, makeWebView() else { return }
         loadQuotaPage()
     }
 
     /// 后台静默刷新读完（或失败、超时）就把页面整个卸掉：豆包官网的脚本会一直跑，常驻约 0.9% CPU。
-    /// 登录态在 websiteDataStore.default() 里，销毁页面不影响。「连接」窗口可见时不卸（登录要用）。
+    /// 登录态在 websiteDataStore.default() 里，销毁页面不影响。「连接」窗口可见或最小化时不卸（登录要用）。
     private func unloadWebView(force: Bool = false) {
         timeout?.cancel()
         guard let view = webView else { return }
-        if !force, window?.isVisible == true { return }
+        if !force, (window?.isVisible == true || window?.isMiniaturized == true) { return }
         view.stopLoading()
         view.navigationDelegate = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: "tokeiDoubaoQuota")
@@ -116,7 +173,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         view.loadHTMLString("", baseURL: nil)
         view.removeFromSuperview()
         webView = nil
-        if window?.isVisible != true {
+        if window?.isVisible != true && window?.isMiniaturized != true {
             window?.delegate = nil
             window?.contentView = nil
             window = nil
@@ -127,7 +184,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     func windowWillClose(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.window?.isVisible != true else { return }
+                guard let self, self.window?.isVisible != true, self.window?.isMiniaturized != true else { return }
                 self.unloadWebView(force: true)
             }
         }
@@ -184,13 +241,27 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
               let body = message.body as? [String: Any], body["nonce"] as? String == nonce,
               let value = body["snapshot"] as? [String: Any],
               let data = try? JSONSerialization.data(withJSONObject: value), data.count <= 65_536,
-              var quota = try? JSONDecoder().decode(DoubaoWorkQuota.self, from: data),
-              quota.status == "connected" else { return }
+              var quota = try? JSONDecoder().decode(DoubaoWorkQuota.self, from: data) else { return }
+        if quota.status == "login_required" {
+            received = true
+            timeout?.cancel()
+            timer?.invalidate()
+            timer = nil
+            snapshot = quota
+            save(quota)
+            statusLabel?.stringValue = L("尚未读取到额度，请确认登录后点击“读取额度”")
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.unloadWebView() }
+            }
+            return
+        }
+        guard quota.status == "connected" else { return }
         quota.updated = Int(Date().timeIntervalSince1970)
         received = true
         timeout?.cancel()
         snapshot = quota
         save(quota)
+        startTimerIfNeeded()
         statusLabel?.stringValue = L("已连接，后续每 5 分钟静默刷新")
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.unloadWebView() }
@@ -221,9 +292,18 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         } catch { /* A failed local write never opens a login or permission dialog. */ }
     }
 
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
+                 withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { unavailable() }
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { unavailable() }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        unavailable()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

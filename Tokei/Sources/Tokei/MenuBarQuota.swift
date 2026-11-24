@@ -197,8 +197,10 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
             let reading = source.reading(in: usage)
             guard source.isEnabled, let used = reading.value else { return nil }
             let stale = reading.stale == true
-            if SubscriptionQuotaPresentation.hasResetSinceReading(
-                stale: stale, reset: source.reset(in: usage)) {
+            let reset = source.reset(in: usage)
+            let resetPassed = reset.map { $0 <= Int(Date().timeIntervalSince1970) } ?? false
+            if resetPassed || SubscriptionQuotaPresentation.hasResetSinceReading(
+                stale: stale, reset: reset) {
                 return MenuBarMetric(kind: .quota(source), value: "—", remaining: nil, stale: true)
             }
             let remaining = MenuBarPercent.clamped(100 - used)

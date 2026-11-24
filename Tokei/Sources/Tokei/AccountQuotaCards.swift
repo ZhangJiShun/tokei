@@ -149,8 +149,9 @@ private struct AccountBigMeter: View {
         let base = window.tint ?? tint
         let value = window.remaining.map { min(100, max(0, $0)) }
         let resetSince = window.resetSinceReading
-        let color = Theme.quotaBarColor(remaining: value ?? 100, base: base, tier: window.tier,
-                                        stale: window.stale && !resetSince)
+        let color = resetSince
+            ? Theme.tTertiary
+            : Theme.quotaBarColor(remaining: value ?? 100, base: base, tier: window.tier, stale: window.stale)
         let alert = value.map { !window.stale && WindowTier.isAlert(remaining: $0) } ?? false
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
@@ -214,8 +215,9 @@ private struct AccountSmallMeter: View {
         let base = window.tint ?? tint
         let value = window.remaining.map { min(100, max(0, $0)) }
         let resetSince = window.resetSinceReading
-        let color = Theme.quotaBarColor(remaining: value ?? 100, base: base, tier: window.tier,
-                                        stale: window.stale && !resetSince)
+        let color = resetSince
+            ? Theme.tTertiary
+            : Theme.quotaBarColor(remaining: value ?? 100, base: base, tier: window.tier, stale: window.stale)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Circle().fill(color).frame(width: 6, height: 6)
@@ -390,7 +392,7 @@ struct CodexAccountCard: View {
                     AccountPaceLine(windows: windows)
                 }
                 if let state = CodexSubscriptionState.resolve(until: codex.account?.subscription_until, now: now,
-                                                  quotaFresh: (codex.p5 != nil || codex.pw != nil) && codex.p5_stale != true && codex.pw_stale != true),
+                                                  quotaFresh: (codex.p5 != nil && codex.p5_stale != true) || (codex.pw != nil && codex.pw_stale != true)),
                    let until = codex.account?.subscription_until {
                     SubscriptionStrip(state: state, until: until)
                 }
@@ -510,7 +512,7 @@ struct ClaudeAccountsCard: View {
     /// 同步进行中、完成或失败时会话同步自动展开，进度不会被收起来。
     @ViewBuilder
     private func sharedRows(_ accounts: [ClaudeAccountStat]) -> some View {
-        let slots = accounts.map { AutoWakeAccountRow.slot(forOrg: $0.org, number: $0.number) }
+        let slots = accounts.compactMap { AutoWakeAccountRow.slot(forOrg: $0.org, number: $0.number) }
         let target = accounts.first { !$0.live }?.number
         let syncBusy = sync.phase != .idle
         VStack(alignment: .leading, spacing: 4) {

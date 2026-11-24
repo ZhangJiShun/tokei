@@ -52,14 +52,14 @@ struct AutoWakeAccountRow: View {
     @AppStorage(AutoWakeManager.accountEnabledKey(2)) private var account2 = true
 
     /// 账号记录（组织 ID）对应到自动唤醒的哪个独立目录：先按组织 ID 对，对不上再按编号对，最后才按序号。
-    static func slot(forOrg org: String?, number: Int) -> Int {
+    static func slot(forOrg org: String?, number: Int) -> Int? {
         let manager = AutoWakeManager.shared
         let slots = AutoWakeManager.slots
         if let org = org?.lowercased(),
            let hit = slots.first(where: { manager.state($0).orgId?.lowercased() == org }) { return hit }
         let registry = ClaudeAccounts.load().accounts
         if let hit = slots.first(where: { manager.state($0).orgId.flatMap { registry[$0]?.number } == number }) { return hit }
-        return slots.contains(number) ? number : (slots.first ?? 1)
+        return slots.contains(number) ? number : nil
     }
 
     private var binding: Binding<Bool> { slot == 1 ? $account1 : $account2 }

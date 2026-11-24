@@ -590,6 +590,24 @@ class CodexScanFreshnessTests(unittest.TestCase):
         self.assertEqual(values["pw"], 90.0)
         self.assertEqual(values["rw"], self.RESET)
 
+    def test_updated_at_staleness_respects_normal_and_exhausted_ttls(self):
+        now = 1_800_000_000
+        limits = {
+            "primary": {"used_percent": 50.0, "window_minutes": 300, "resets_at": now + 10_000},
+            "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": now + 100_000},
+        }
+        fresh = USAGE._codex_quota_values(limits, now_epoch=now, updated_at=now - 1800)
+        self.assertFalse(fresh["p5_stale"])
+        self.assertFalse(fresh["pw_stale"])
+
+        partial_stale = USAGE._codex_quota_values(limits, now_epoch=now, updated_at=now - 1801)
+        self.assertTrue(partial_stale["p5_stale"])
+        self.assertFalse(partial_stale["pw_stale"])
+
+        both_stale = USAGE._codex_quota_values(limits, now_epoch=now, updated_at=now - 3601)
+        self.assertTrue(both_stale["p5_stale"])
+        self.assertTrue(both_stale["pw_stale"])
+
 
 class CodexCustomProviderTests(unittest.TestCase):
     def setUp(self):
@@ -708,6 +726,25 @@ class CodexCustomProviderTests(unittest.TestCase):
         self.assertEqual(len(records), 2)
         self.assertEqual(records[0], ("model", "deepseek-v4-flash"))
         self.assertEqual(records[1][0], "token")
+
+    def test_iter_records_parses_token_usage_record_and_task_started_when_type_before_timestamp(self):
+        session_path = Path(self.tmp.name) / "rollout-type-first.jsonl"
+        usage_record = json.dumps({
+            "type": "token_usage_record",
+            "payload": {"total_tokens": 42},
+            "timestamp": "2026-08-07T08:00:04.000Z",
+        }, separators=(",", ":"))
+        task_started = json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "task_started", "turn_id": "t1"},
+            "timestamp": "2026-08-07T08:00:05.000Z",
+        }, separators=(",", ":"))
+        session_path.write_text(usage_record + "\n" + task_started + "\n")
+        records = list(USAGE._iter_codex_usage_records(str(session_path), chunk_size=19))
+        self.assertEqual(
+            records,
+            [("token", usage_record.encode()), ("token", task_started.encode())],
+        )
 
 
 if __name__ == "__main__":

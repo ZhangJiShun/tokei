@@ -266,8 +266,16 @@ enum ClaudeAccounts {
                 item[key + "_stale"] = !current || (reset.map { $0 <= now } ?? false)
             }
             if useCLI {
-                put(entry.cliQ5, entry.cliQ5Reset, "q5", current: cliFresh)
-                put(entry.cliQ7, entry.cliQ7Reset, "q7", current: cliFresh)
+                if entry.cliQ5 != nil {
+                    put(entry.cliQ5, entry.cliQ5Reset, "q5", current: cliFresh)
+                } else {
+                    put(entry.q5, entry.q5Reset, "q5", current: desktopCurrent)
+                }
+                if entry.cliQ7 != nil {
+                    put(entry.cliQ7, entry.cliQ7Reset, "q7", current: cliFresh)
+                } else {
+                    put(entry.q7, entry.q7Reset, "q7", current: desktopCurrent)
+                }
             } else {
                 put(entry.q5, entry.q5Reset, "q5", current: desktopCurrent)
                 put(entry.q7, entry.q7Reset, "q7", current: desktopCurrent)
@@ -395,8 +403,8 @@ enum ClaudeAccounts {
         }
     }
 
-    /// 命令行读数新鲜多久内算「当前」：在用时每 5 分钟读、闲时最慢 30 分钟读，留 10 分钟余量。
-    static let cliFreshTTL = 40 * 60
+    /// 命令行读数新鲜多久内算「当前」：与全局 Claude 过期线（30 分钟）对齐。
+    static let cliFreshTTL = 30 * 60
 
     /// 顶层读数（菜单栏、通知）用的命令行读数：客户端没有新读数时，取各账号里最新的那条。
     /// 形状和客户端缓存读数一致；`_identity` 是组织 ID 的哈希，额度提醒靠它分清是不是同一个账号。
@@ -441,8 +449,14 @@ enum ClaudeAccounts {
         let key = org.lowercased()
         guard var entry = registry.accounts[key], q5 != nil || q7 != nil || qf != nil else { return false }
         if q5 != nil || q7 != nil {
-            entry.cliQ5 = q5; entry.cliQ5Reset = q5Reset
-            entry.cliQ7 = q7; entry.cliQ7Reset = q7Reset
+            if let q5 {
+                entry.cliQ5 = q5
+                entry.cliQ5Reset = q5Reset
+            }
+            if let q7 {
+                entry.cliQ7 = q7
+                entry.cliQ7Reset = q7Reset
+            }
             entry.cliUpdated = now
         }
         if let qf {
