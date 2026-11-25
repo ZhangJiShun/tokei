@@ -289,11 +289,25 @@ final class DataLoader {
     /// 而这份额度要等 Claude 桌面版自己去刷新才会变（几分钟一次），所以 60 秒内直接复用上次的结果。
     private static let claudeQuotaScanReuse: TimeInterval = 60
     private static var lastClaudeQuotaScan: (at: Date, result: [String: Any]?)?
+    /// 单独一把小锁：作废复用的一方（主线程）不能去等正在进行的扫描（那把锁要拿几百毫秒）。
+    private static let claudeQuotaReuseLock = NSLock()
+    private static var claudeQuotaReuseInvalidated = false
+
+    /// 看到 Claude 换号时调用：下一轮扫描不复用 60 秒内的结果。
+    static func invalidateClaudeQuotaScanReuse() {
+        claudeQuotaReuseLock.lock()
+        claudeQuotaReuseInvalidated = true
+        claudeQuotaReuseLock.unlock()
+    }
 
     static func scanClaudeQuota(now: Date = Date()) -> [String: Any]? {
         claudeQuotaScanLock.lock()
         defer { claudeQuotaScanLock.unlock() }
-        if let last = lastClaudeQuotaScan {
+        claudeQuotaReuseLock.lock()
+        let invalidated = claudeQuotaReuseInvalidated
+        claudeQuotaReuseInvalidated = false
+        claudeQuotaReuseLock.unlock()
+        if !invalidated, let last = lastClaudeQuotaScan {
             let age = now.timeIntervalSince(last.at)
             if age >= 0 && age < claudeQuotaScanReuse { return last.result }
         }

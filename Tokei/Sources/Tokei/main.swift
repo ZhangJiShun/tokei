@@ -313,6 +313,19 @@ final class Store: ObservableObject {
 
     private func finishRefresh() {
         refreshInFlight = false
+        if followUpRefresh {
+            followUpRefresh = false
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
+    }
+
+    /// 本轮刷新进行中又来了外部变化（Claude 换号）：这一轮可能已经读过旧数据，结束后再补一轮。
+    private var followUpRefresh = false
+
+    /// 外部信号要求尽快刷新：没在刷就立刻刷；正在刷就等这一轮结束再补一轮（`refresh()` 遇到进行中会直接放弃）。
+    func refreshForExternalChange() {
+        guard refreshInFlight else { refresh(); return }
+        followUpRefresh = true
     }
 
     /// Codex 额度和模型 token 统计只用本机；Claude 额度本机读不到时，由其他设备合并进来，
@@ -455,6 +468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 「正在用哪个工具」：文件事件 + token 增量两路信号，见 ToolActivity.swift。
     var activityTracker = ToolActivityTracker()
     let activityWatcher = ActivityWatcher()
+    /// Claude 桌面版换号：看到新组织 ID 的请求就立刻刷新（见 ClaudeCacheWatcher.swift）。
+    let claudeCacheWatcher = ClaudeCacheWatcher()
     private var activityExpiryTimer: Timer?
     private var lastActivityRootCheck = Date.distantPast
     private let dynamicSettingsLock = NSLock()
@@ -667,6 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         setUpToolActivity()
+        setUpClaudeAccountWatch()
 
         if CommandLine.arguments.contains("--autoshow") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -928,6 +944,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         seedToolActivityFromLogs()
     }
 
+    /// 换号后桌面版一秒内就写下带新组织 ID 的请求缓存；看到就作废 60 秒的扫描复用并立刻刷新，
+    /// 不用等定时刷新。Claude 在设置里关掉时不理会。缓存目录还不存在时，打开面板会再试一次。
+    private func setUpClaudeAccountWatch() {
+        guard !RenderMode.offscreen else { return }
+        claudeCacheWatcher.onSwitch = { [weak self] _ in
+            guard let self, UserDefaults.standard.object(forKey: "showClaude") as? Bool != false else { return }
+            DataLoader.invalidateClaudeQuotaScanReuse()
+            self.store.refreshForExternalChange()
+        }
+        claudeCacheWatcher.start()
+    }
+
     /// 启动时恢复「刚刚在用谁」：文件监听要等日志被写一次才知道，所以先读各工具会话日志的最后修改时间，
     /// 落在「停手多久后恢复」以内的就当它正在用。这样启动那一刻就是在用的图标环，不用等几秒。
     private func seedToolActivityFromLogs() {
@@ -1130,6 +1158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPanel(anchorButton button: NSStatusBarButton) {
         hoverCard.hide()   // 不论从哪条路径打开面板，悬停卡片都先收起，避免两块叠在一起
+        if !RenderMode.offscreen { claudeCacheWatcher.start() }   // 启动时还没有缓存目录的话，这里补上（已在盯就什么都不做）
         store.refresh(prewarmQuotaDetail: true)
         updatePanelLayout(for: button)
         panelController.show(size: panelLayout.contentSize, anchorButton: button)
