@@ -539,7 +539,6 @@
 "默认只读 ~/.grok 本地日志，不访问网络" = "By default only reads local ~/.grok logs, no network access";
 "（当前范围无可复制的用量）" = "(No copyable usage in this range)";
 "%@ 个工具 · %@ 个会话" = "%@ tools · %@ sessions";
-"%@用量" = "Usage · %@";
 "仅额度" = "Quota only";
 "仅额度 / 暂无活动" = "Quota only / No activity";
 "其他" = "Other";
@@ -547,7 +546,6 @@
 "总览" = "Overview";
 "按用量排序" = "Sorted by usage";
 "暂无活动" = "No activity";
-"点击工具展开详情" = "Click a tool for details";
 "订阅" = "Plan";
 "账号级" = "Account-level";
 "项目" = "Projects";

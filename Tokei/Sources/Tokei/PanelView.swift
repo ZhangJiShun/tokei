@@ -329,13 +329,7 @@ struct PanelView: View {
     var headerBar: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if mode == .cards, store.usage != nil {
-                HStack(spacing: 8) {
-                    SegmentedTabs(sel: $sel)
-                    if hasMultipleDevices { deviceScopePicker }
-                }
-                .padding(.horizontal, PanelTabBar.edgeInset - Theme.outerPad)
-            }
+            // 总览的时间范围切换已挪进「用量一体卡」（2026-11-25 效果图 v9），标题栏下不再有这一条。
             // 「统计」的「用量 | 额度」切换固定在标题栏下面（不跟着页面重建），液态玻璃镜片才能滑过去。
             if mode.isStats {
                 statsSwitcher
@@ -794,27 +788,56 @@ struct PanelView: View {
                                                      set: { dialToolID = $0 }))
                     .staggerIn(0)
             }
-            OverviewSectionTitle(title: L("%@用量", sel.label), trailing: L("点击工具展开详情"))
-                .staggerIn(1)
-            overviewHero(lines: lines, cards: cards)
-                .staggerIn(1)
-            if !standard.isEmpty {
-                OverviewSectionTitle(title: L("工具"), trailing: L("按用量排序"))
-                    .staggerIn(2)
-                ToolListSection(items: standard, expanded: $expandedTools)
-                    .staggerIn(2)
+            // 用量一体卡：时间分段 + 总用量 + 工具列表合成一张卡（2026-11-25 效果图 v9）。
+            // 分段控件、数字滚动、占比条伸缩都是原来那一套，只是挪到了这里。
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    SegmentedTabs(sel: $sel)
+                    if hasMultipleDevices { deviceScopePicker }
+                }
+                .padding(Self.hubInset)
+                overviewHero(lines: lines, cards: cards, embedded: true)
+                if !standard.isEmpty {
+                    hubSection(L("工具"), trailing: L("按用量排序"))
+                    ToolListSection(items: standard, expanded: $expandedTools, embedded: true)
+                }
+                if !compact.isEmpty {
+                    hubSection(L("仅额度 / 暂无活动"))
+                    ToolListSection(items: compact, expanded: $expandedTools, embedded: true)
+                }
             }
-            if !compact.isEmpty {
-                OverviewSectionTitle(title: L("仅额度 / 暂无活动"))
-                    .staggerIn(3)
-                ToolListSection(items: compact, expanded: $expandedTools)
-                    .staggerIn(3)
+            .glassCard(radius: Self.hubRadius)
+            .clipShape(RoundedRectangle(cornerRadius: Self.hubRadius, style: .continuous))
+            .staggerIn(1)
+        }
+    }
+
+    /// 用量一体卡的圆角与里面时间分段的边距：分段胶囊半径 14 + 边距 6 = 20，四角和胶囊同心。
+    static let hubInset: CGFloat = 6
+    static let hubRadius: CGFloat = 20
+
+    /// 一体卡里的分组小标题（上面一条细分隔线）。
+    func hubSection(_ title: String, trailing: String? = nil) -> some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.separator).frame(height: 0.5)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
+                    .foregroundStyle(Theme.tSecondary)
+                Spacer(minLength: 8)
+                if let trailing {
+                    Text(trailing)
+                        .font(.system(size: Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.tTertiary)
+                }
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 9).padding(.bottom, 3)
         }
     }
 
     /// 全部工具合计：总量、成本、按工具的占比条（前 4 名 + 其他）。账号级用量不并入。
-    func overviewHero(lines: [UsageSummaryBuilder.Line], cards: [ToolCardItem]) -> some View {
+    func overviewHero(lines: [UsageSummaryBuilder.Line], cards: [ToolCardItem], embedded: Bool = false) -> some View {
         let t = UsageSummaryBuilder.totals(for: lines)
         let tint = Dictionary(cards.map { ($0.id, $0.tint) }, uniquingKeysWith: { a, _ in a })
         let name = Dictionary(cards.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -836,7 +859,8 @@ struct PanelView: View {
             summary: L("%@ 个工具 · %@ 个会话", t.tools, t.sessions),
             total: Fmt.human(t.tokens),
             cost: (t.cost > 0 || t.cost_cny > 0) ? nativeMoney(t.cost, t.cost_cny) : nil,
-            segments: segments)
+            segments: segments,
+            embedded: embedded)
     }
 
     func cardContentIdentity(for item: ToolCardItem) -> String {

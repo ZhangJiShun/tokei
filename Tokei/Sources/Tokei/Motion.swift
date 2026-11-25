@@ -43,6 +43,10 @@ enum Motion {
     static func discloseFade(opening: Bool) -> Animation {
         reduced ? fade : (opening ? .easeOut(duration: 0.26).delay(0.04) : .easeOut(duration: 0.14))
     }
+    /// 总览弧形转盘的转动：无回弹的弹簧（临界阻尼），被打断时接着当前速度走，约 0.4 秒停稳（2026-11-25 效果图 v9）。
+    static var carousel: Animation { reduced ? fade : .spring(response: 0.42, dampingFraction: 1) }
+    /// 弧形转盘的弧线进场：从中间往两边画出，1 秒。
+    static var arcDraw: Animation { reduced ? fade : .timingCurve(0.33, 0, 0.2, 1, duration: 1.0) }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
     /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。

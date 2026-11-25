@@ -29,7 +29,6 @@
 "%@暂无活动，显示%@最近记录" = "Aucune activité pour %@, affichage des %@ récents enregistrements";
 "%@暂无用量，额度状态如下" = "Pas encore d'utilisation pour %@, état du quota ci-dessous";
 "%@月%@日" = "%@/%@";
-"%@用量" = "Utilisation · %@";
 "%@：%@失败，%@" = "%@ : %@ échoué, %@";
 "（本机）" = "(Ce Mac)";
 "1周" = "1 semaine";
@@ -355,7 +354,6 @@
 "清除 Sub2API 密钥" = "Effacer la clé Sub2API";
 "清除 z.ai 密钥" = "Effacer la clé z.ai";
 "清除失败" = "Échec de l'effacement";
-"点击工具展开详情" = "Cliquez sur un outil pour les détails";
 "照这个用法，整个周期约" = "À ce rythme, le cycle complet ≈";
 "版本与更新" = "Version et mises à jour";
 "用 VS Code 打开" = "Ouvrir dans VS Code";

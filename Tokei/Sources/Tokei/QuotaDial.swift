@@ -202,7 +202,7 @@ enum QuotaDialBuilder {
 }
 
 /// 窗口颜色：≤15% 红、15–30% 橙（与额度行同一套规则），否则窗口自带色或工具色。
-private func dialColor(_ w: QuotaDialWindow, tool: Color) -> Color {
+func dialColor(_ w: QuotaDialWindow, tool: Color) -> Color {
     if w.stale { return (w.tint ?? tool).opacity(0.45) }
     return Theme.quotaTint(remaining: w.remaining, base: w.tint ?? tool)
 }
@@ -397,6 +397,12 @@ struct QuotaDialSection: View {
                     .animation(Motion.ring, value: tool)
                     // 皮肤近景（篝火、小猫）对齐这个表盘。
                     .skinSceneAnchor(.dial)
+                // 弧形转盘紧贴表盘：表盘大小固定，转盘位置就永远不变；会变高变矮的名字与额度行放在它下面。
+                if tools.count > 1 {
+                    ArcToolCarousel(tools: tools, selectedID: $selectedID)
+                        .padding(.top, -16)
+                        .padding(.bottom, -6)
+                }
                 side(tool)
                     .animation(Motion.value, value: tool)
             }
@@ -449,10 +455,6 @@ struct QuotaDialSection: View {
                 }
             }
             windowRows(tool)
-            // 工具切换条：上下各留 14pt，和别的区块一致。
-            complications
-                .padding(.top, 5)
-                .padding(.bottom, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -561,99 +563,5 @@ struct QuotaDialSection: View {
             .font(.system(size: Theme.fontSize(11.5)))
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// 工具切换：每个有额度的工具一个小双环，点一下换表盘。
-    /// 5 个以内居中排成一行（每格宽度固定，和 5 个时一样大），更多的换行。
-    private var complications: some View {
-        let cell = (Theme.panelWidth - Theme.outerPad * 2 - 4 * 5) / 5
-        let selected = QuotaDialBuilder.resolve(selection: selectedID, in: tools)?.id
-        let rows = stride(from: 0, to: tools.count, by: 5).map { Array(tools[$0..<min($0 + 5, tools.count)]) }
-        return VStack(spacing: 6) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 5) {
-                    ForEach(row) { t in
-                        DialComplication(tool: t, selected: t.id == selected) { selectedID = t.id }
-                            .frame(width: cell)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-    }
-}
-
-private struct DialComplication: View {
-    var tool: QuotaDialTool
-    var selected: Bool
-    var action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        // 液态玻璃：被选中的那一下拉伸、发光、闪彩虹边（和底部标签栏同一套，幅度小一些）。
-        LiquidFXTimeline(trigger: selected, enabled: Theme.liquid) { fx in
-            chip(fx: selected ? fx : .rest)
-        }
-    }
-
-    private func chip(fx: LiquidFXValues) -> some View {
-        let a = tool.windows.first, b = tool.windows.dropFirst().first
-        return Button(action: action) {
-            VStack(spacing: 4) {
-                ZStack {
-                    mini(a, radius: 18, width: 4)
-                    if let b { mini(b, radius: 11, width: 3.5) }
-                }
-                .frame(width: 44, height: 44)
-                Text(tool.shortName)
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .padding(.top, 8).padding(.bottom, 6)
-            .frame(maxWidth: .infinity)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                if Theme.liquid {
-                    LiquidGlassSurface(shape: shape, lift: selected || hover ? 1.25 : 1)
-                } else {
-                    shape.fill(selected || hover ? Theme.cardFillHover : Theme.cardFill)
-                }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(selected ? Theme.accent : (Theme.liquid ? Color.clear : Theme.cardEdge), lineWidth: selected ? 1.5 : 0.5))
-            .overlay {
-                if Theme.liquid {
-                    LiquidSelectionLens(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), fx: fx.scaled(0.12), filled: false)
-                        .allowsHitTesting(false)
-                }
-            }
-            .scaleEffect(Theme.liquid ? 1 + (fx.lensScale.height - 1) * 0.5 : 1)
-            .overlay(alignment: .topTrailing) {
-                if let number = tool.accountNumber {
-                    AccountBadge(number: number, tint: tool.tint).padding(.top, 6).padding(.trailing, 8)
-                }
-            }
-            .animation(Motion.spring, value: selected)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-    }
-
-    @ViewBuilder
-    private func mini(_ w: QuotaDialWindow?, radius: CGFloat, width: CGFloat) -> some View {
-        if let w {
-            let reset = w.resetPassed(now: Date())
-            Circle().stroke(Theme.trackFill, lineWidth: width).frame(width: radius * 2, height: radius * 2)
-            Circle()
-                .trim(from: 0, to: reset ? 0.0001 : max(0.0001, min(1, w.remaining / 100)))
-                .stroke(dialColor(w, tool: tool.tint), style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .frame(width: radius * 2, height: radius * 2)
-                .opacity(reset ? 0 : 1)
-                .animation(Motion.ring, value: w.remaining)
-        }
     }
 }

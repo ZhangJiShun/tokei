@@ -106,6 +106,8 @@ struct OverviewHero: View {
     var total: String
     var cost: String?
     var segments: [Segment]
+    /// 嵌在「用量一体卡」里时不自带卡片底。
+    var embedded = false
 
     /// 图例的一项。占比条按真实占比分段，图例里小于 5% 的合并成「其他」（悬停看明细）。
     struct LegendItem: Identifiable, Equatable {
@@ -229,19 +231,26 @@ struct OverviewHero: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard()
+        .glassCard(enabled: !embedded)
     }
 }
 
 extension View {
     /// 玻璃卡片：中性半透明底 + 0.5pt 细边（上亮下淡）。总览的头卡、工具列表共用。
-    func glassCard() -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-        return self
-            .background { if Theme.liquid { LiquidGlassSurface(shape: shape) } else { shape.fill(Theme.cardFill) } }
-            .overlay { if !Theme.liquid { shape.strokeBorder(
-                LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge], startPoint: .top, endPoint: .bottom),
-                lineWidth: 0.5) } }
+    /// `radius` 默认是普通卡片的 14pt；「用量一体卡」用 20pt（= 里面时间分段的半径 14 + 边距 6，同心）。
+    /// `enabled` 为 false 时什么都不加（嵌在别的卡里时用）。
+    @ViewBuilder
+    func glassCard(radius: CGFloat = Theme.cardRadius, enabled: Bool = true) -> some View {
+        if enabled {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            self
+                .background { if Theme.liquid { LiquidGlassSurface(shape: shape) } else { shape.fill(Theme.cardFill) } }
+                .overlay { if !Theme.liquid { shape.strokeBorder(
+                    LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.5) } }
+        } else {
+            self
+        }
     }
 }
 
@@ -284,6 +293,8 @@ struct ToolListItem: Identifiable {
 struct ToolListSection: View {
     var items: [ToolListItem]
     @Binding var expanded: Set<String>
+    /// 嵌在「用量一体卡」里时不自带卡片底和裁切（由外面那张卡统一裁）。
+    var embedded = false
 
     var body: some View {
         let maxTokens = Double(items.compactMap(\.tokens).max() ?? 1)
@@ -295,8 +306,8 @@ struct ToolListSection: View {
                 }
             }
         }
-        .glassCard()
-        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .glassCard(enabled: !embedded)
+        .clipShape(RoundedRectangle(cornerRadius: embedded ? 0 : Theme.cardRadius, style: .continuous))
     }
 }
 

@@ -1,5 +1,5 @@
 Tool icons in this folder come from Lobe Icons (https://lobehub.com/icons),
-package @lobehub/icons-static-svg 1.95.1, MIT License.
+package @lobehub/icons-static-svg 1.95.1 (grokbot: 1.106.0), MIT License.
 Copyright (c) 2023 LobeHub
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
