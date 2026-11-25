@@ -17,7 +17,7 @@ struct ArcToolCarousel: View {
     @State private var drawn = false
     @State private var appeared = false
 
-    static let height: CGFloat = 86
+    static let height: CGFloat = 76
     /// 拖动多少点转过一格。
     private static let stepWidth: CGFloat = 62
 
@@ -110,14 +110,14 @@ struct ArcToolCarousel: View {
 
 private enum ArcGeometry {
     static let radius: CGFloat = 260
-    /// 中间那个环的圆心离顶边多高。
-    static let topY: CGFloat = 38
+    /// 中间那枚图标的圆心离顶边多高。
+    static let topY: CGFloat = 30
     static let span: Double = 34
-    static let ringBox: CGFloat = 54
-    // 离中间 0 / 1 / 2 / 2.5 格时的角度（度）、缩放、不透明度
-    static let angle: [Double] = [0, 14.7, 27.5, 34]
-    static let scale: [Double] = [1, 0.66, 0.48, 0.34]
-    static let alpha: [Double] = [1, 0.86, 0.52, 0]
+    static let discBox: CGFloat = 44
+    // 离中间 0 / 1 / 2 / 2.5 格时的角度（度）、缩放、不透明度（v10 效果图 B 定稿）
+    static let angle: [Double] = [0, 15.5, 28.5, 34]
+    static let scale: [Double] = [1, 0.72, 0.56, 0.4]
+    static let alpha: [Double] = [1, 0.78, 0.46, 0]
 
     /// 分段三次插值（每段两端斜率连续），大小和透明度变化没有「拐点」。
     static func smooth(_ tab: [Double], _ a: Double) -> Double {
@@ -160,7 +160,7 @@ private struct ArcCarouselLayout: ViewModifier, Animatable {
                 let p = ArcGeometry.point(deg, width: width)
                 let s = ArcGeometry.smooth(ArcGeometry.scale, a)
                 let alpha = min(1, max(0, ArcGeometry.smooth(ArcGeometry.alpha, a)))
-                CarouselRing(tool: tool, badgeAlpha: min(1, max(0, (1.7 - a) / 0.7)))
+                CarouselIcon(tool: tool, badgeAlpha: min(1, max(0, (1.7 - a) / 0.7)), glow: max(0, 1 - a))
                     .scaleEffect(appeared ? s : s * 0.6)
                     .opacity(appeared ? alpha : 0)
                     .animation(Motion.reduced ? nil : .easeOut(duration: 0.46).delay(0.14 + a * 0.085), value: appeared)
@@ -267,31 +267,54 @@ private struct ArcTint: View {
     }
 }
 
-// MARK: - 单个环（外圈第一个窗口、内圈第二个窗口，中间是工具图标）
+// MARK: - 单个工具（只放品牌图标：剩多少由上面的大表盘负责，这里不再画环）
 
-private struct CarouselRing: View {
+private struct CarouselIcon: View {
     var tool: QuotaDialTool
     var badgeAlpha: Double
+    /// 转到正中时为 1：背后的工具色柔光。
+    var glow: Double
 
-    private static let discFill = Color(light: .white.opacity(0.78), dark: Color(red: 0.14, green: 0.14, blue: 0.17).opacity(0.72))
+    private static let discFill = Color(light: .white.opacity(0.86), dark: Color(red: 0.16, green: 0.16, blue: 0.19).opacity(0.72))
+    private static let discRim = Color(light: .black.opacity(0.06), dark: .white.opacity(0.16))
+    private static let dotRim = Color(light: .white.opacity(0.95), dark: Color(red: 0.12, green: 0.12, blue: 0.14).opacity(0.9))
 
     var body: some View {
-        let a = tool.windows.first, b = tool.windows.dropFirst().first
-        let box = ArcGeometry.ringBox
+        let box = ArcGeometry.discBox
+        let stale = !tool.windows.isEmpty && tool.windows.allSatisfy(\.stale)
         ZStack {
+            RadialGradient(colors: [tool.tint.opacity(0.55), tool.tint.opacity(0)], center: .center, startRadius: 0, endRadius: box / 2 + 6)
+                .frame(width: box + 12, height: box + 12)
+                .opacity(glow)
             Circle().fill(Self.discFill)
-                .frame(width: box - 4, height: box - 4)
-                .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
-            ring(a, radius: 24, width: 4.6)
-            if let b { ring(b, radius: 17.2, width: 4) }
-            icon.opacity(tool.windows.allSatisfy(\.stale) ? 0.5 : 1)
+                .overlay(Circle().strokeBorder(Self.discRim, lineWidth: 0.5))
+                .frame(width: box, height: box)
+                .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
+            icon
+                .opacity(stale ? 0.45 : 1)
+                .saturation(stale ? 0.4 : 1)
+                .overlay(alignment: .bottomTrailing) {
+                    if let c = alertColor {
+                        Circle().fill(c).frame(width: 7, height: 7)
+                            .overlay(Circle().strokeBorder(Self.dotRim, lineWidth: 1.5))
+                            .offset(x: 2, y: 1)
+                    }
+                }
         }
         .frame(width: box, height: box)
         .overlay(alignment: .topTrailing) {
             if let number = tool.accountNumber {
-                AccountBadge(number: number, tint: tool.tint).offset(x: 3, y: -3).opacity(badgeAlpha)
+                AccountBadge(number: number, tint: tool.tint).offset(x: 2, y: -2).opacity(badgeAlpha)
             }
         }
+    }
+
+    /// 告急角点：和菜单栏空闲环同一规则，任一未过期、未重置的窗口 ≤30% 橙、≤15% 红。
+    private var alertColor: Color? {
+        let now = Date()
+        let live = tool.windows.filter { !$0.stale && !$0.resetPassed(now: now) }
+        guard let low = live.map(\.remaining).min() else { return nil }
+        return low <= 15 ? Theme.warnRed : low <= 30 ? Theme.warnOrange : nil
     }
 
     @ViewBuilder
@@ -299,28 +322,13 @@ private struct CarouselRing: View {
         let base = tool.id.split(separator: "#").first.map(String.init) ?? tool.id
         if base == "grok-bot" {
             // Grok Bot 不在菜单栏动态显示的登记表里：直接用 LobeHub 的 Grok Bot 图形，按它的工具色上色。
-            AccountToolIcon(mark: .mask("grokbot", tool.tint), size: 20)
+            AccountToolIcon(mark: .mask("grokbot", tool.tint), size: 24)
         } else if let t = ActivityTool.all.first(where: { $0.id == base || $0.usageIDs.contains(base) }) {
-            AccountToolIcon(mark: .tool(t), size: 20)
+            AccountToolIcon(mark: .tool(t), size: 24)
         } else {
             Text(String(tool.shortName.prefix(1)))
-                .font(.system(size: Theme.fontSize(15), weight: .bold))
+                .font(.system(size: Theme.fontSize(17), weight: .bold))
                 .foregroundStyle(tool.tint)
-        }
-    }
-
-    @ViewBuilder
-    private func ring(_ w: QuotaDialWindow?, radius: CGFloat, width: CGFloat) -> some View {
-        if let w {
-            let reset = w.resetPassed(now: Date())
-            Circle().stroke(Theme.trackFill, lineWidth: width).frame(width: radius * 2, height: radius * 2)
-            Circle()
-                .trim(from: 0, to: reset ? 0.0001 : max(0.0001, min(1, w.remaining / 100)))
-                .stroke(dialColor(w, tool: tool.tint), style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .frame(width: radius * 2, height: radius * 2)
-                .opacity(reset ? 0 : 1)
-                .animation(Motion.ring, value: w.remaining)
         }
     }
 }
