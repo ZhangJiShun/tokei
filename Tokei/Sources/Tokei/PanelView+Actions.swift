@@ -5,7 +5,7 @@ import TokeiUpdateSecurity
 extension PanelView {
     /// 把面板此刻显示的这一页复制成图（页面内容直接取自面板，见 `PageShareImage`）。
     func copyPageImage() {
-        guard let host = store.snapshotHost, !store.captureMode else { return }
+        guard let host = store.snapshotHost, !store.captureMode, !copyFeedback else { return }
         let pageLabel: String = {
             switch mode {
             case .cards: return sel.label
@@ -22,12 +22,17 @@ extension PanelView {
             label: pageLabel,
             footer: [L("Tokei · 知度"), UsageSummaryBuilder.formatUpdatedLine(store.lastUpdated)]
                 .compactMap { $0 }.joined(separator: " · "))
-        PageShareImage.copy(host: host, store: store, context: context) { ok in
-            guard ok else { return }
-            copiedToolID = nil
-            copyFeedback = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                copyFeedback = false
+        // 先把对勾画出来，再截图：截图（逐屏 3 倍重绘页面）要占住主线程几百毫秒，
+        // 原来是截完才换对勾，点下去像没反应、要等一两秒（2026-11-25 用户反馈）。
+        // 等两帧让对勾先提交到屏幕；失败再换回相机。
+        copiedToolID = nil
+        copyFeedback = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
+            PageShareImage.copy(host: host, store: store, context: context) { ok in
+                guard ok else { copyFeedback = false; return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    copyFeedback = false
+                }
             }
         }
     }

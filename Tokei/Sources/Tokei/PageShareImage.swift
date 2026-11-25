@@ -20,7 +20,7 @@ enum PageShareImage {
     @MainActor
     static func copy(host: NSView, store: Store, context: Context, completion: @escaping (Bool) -> Void) {
         capture(host: host, store: store, context: context) { image in
-            completion(UsageShareImage.writeToPasteboard(image))
+            UsageShareImage.writeToPasteboardAsync(image, completion: completion)
         }
     }
 
