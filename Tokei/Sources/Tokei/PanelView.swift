@@ -806,7 +806,7 @@ struct PanelView: View {
                     ToolListSection(items: compact, expanded: $expandedTools, embedded: true)
                 }
             }
-            .glassCard(radius: Self.hubRadius)
+            .glassCard(radius: Self.hubRadius, content: true)
             .clipShape(RoundedRectangle(cornerRadius: Self.hubRadius, style: .continuous))
             .staggerIn(1)
         }

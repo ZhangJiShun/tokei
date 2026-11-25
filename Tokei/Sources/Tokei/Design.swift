@@ -343,6 +343,12 @@ enum Theme {
     static let cardEdge = Color(light: .black.opacity(0.055), dark: .white.opacity(0.075))
     static let cardHighlight = Color(light: .white.opacity(0.95), dark: .white.opacity(0.11))
 
+    /// 液态玻璃皮肤「内容层」卡片的深色值（2026-11-25，`LiquidContentSurface` 用）：
+    /// 深色下内容层要比面板背景略沉，不叠白；只留 0.5pt 发丝边（上 9% → 下 3.5%）。浅色不用这几个值。
+    static let contentCardFillDark = Color.black.opacity(0.16)
+    static let contentCardEdgeTopDark = Color.white.opacity(0.09)
+    static let contentCardEdgeBottomDark = Color.white.opacity(0.035)
+
     /// 图表悬停气泡：浅色下是白，深色下是深灰蓝；文字色随之自动切换。
     static let bubbleFill = Color(light: .white.opacity(0.96), dark: Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.96))
     static let bubbleEdge = Color(light: .black.opacity(0.10), dark: .white.opacity(0.14))
@@ -950,6 +956,24 @@ struct CardChrome: View {
             shape.fill(Theme.cardFill).overlay(shape.strokeBorder(
                 gradientEdge ? AnyShapeStyle(LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge], startPoint: .top, endPoint: .bottom))
                              : AnyShapeStyle(Theme.cardEdge), lineWidth: 0.5))
+        }
+    }
+}
+
+/// 液态玻璃皮肤里「内容层」大卡的底（目前是总览的用量一体卡）。
+/// 苹果 HIG：液态玻璃只给控件层、不给内容层；深色下上层只能比下层「亮一档」，白色层层叠会把整块提灰。
+/// 所以深色时：略沉的暗底 + 0.5pt 发丝边，不要光泽、不要投影；卡里的分段控件仍是液态玻璃，正好浮在暗底上。
+/// 浅色时和 `LiquidGlassSurface` 完全一样。
+struct LiquidContentSurface<S: InsettableShape>: View {
+    var shape: S
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if scheme == .dark {
+            shape.fill(Theme.contentCardFillDark)
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Theme.contentCardEdgeTopDark, Theme.contentCardEdgeBottomDark],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
+        } else {
+            LiquidGlassSurface(shape: shape)
         }
     }
 }

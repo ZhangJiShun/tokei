@@ -239,12 +239,17 @@ extension View {
     /// 玻璃卡片：中性半透明底 + 0.5pt 细边（上亮下淡）。总览的头卡、工具列表共用。
     /// `radius` 默认是普通卡片的 14pt；「用量一体卡」用 20pt（= 里面时间分段的半径 14 + 边距 6，同心）。
     /// `enabled` 为 false 时什么都不加（嵌在别的卡里时用）。
+    /// `content` 为 true 时是「内容层」大卡：液态皮肤深色下改用 `LiquidContentSurface`（暗底 + 发丝边）；浅色、其他皮肤不变。
     @ViewBuilder
-    func glassCard(radius: CGFloat = Theme.cardRadius, enabled: Bool = true) -> some View {
+    func glassCard(radius: CGFloat = Theme.cardRadius, enabled: Bool = true, content: Bool = false) -> some View {
         if enabled {
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             self
-                .background { if Theme.liquid { LiquidGlassSurface(shape: shape) } else { shape.fill(Theme.cardFill) } }
+                .background {
+                    if Theme.liquid {
+                        if content { LiquidContentSurface(shape: shape) } else { LiquidGlassSurface(shape: shape) }
+                    } else { shape.fill(Theme.cardFill) }
+                }
                 .overlay { if !Theme.liquid { shape.strokeBorder(
                     LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge], startPoint: .top, endPoint: .bottom),
                     lineWidth: 0.5) } }
