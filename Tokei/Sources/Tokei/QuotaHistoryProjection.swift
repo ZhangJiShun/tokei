@@ -118,8 +118,9 @@ struct QuotaHistoryProjection {
     var activityEvents: [QuotaActivityEvent]
     var hoverSamples: [QuotaHoverSample]
 
-    init(points: [QuotaHistoryPoint], tool: QuotaHistoryTool, selectedWindow: String? = nil) {
-        let windows = tool.windowNames.filter { selectedWindow == nil || $0 == selectedWindow }
+    /// selectedWindows：只画这几个窗口（Antigravity 只画有读数的模型组）；nil = 这个工具的全部窗口。
+    init(points: [QuotaHistoryPoint], tool: QuotaHistoryTool, selectedWindows: [String]? = nil) {
+        let windows = tool.windowNames.filter { selectedWindows?.contains($0) ?? true }
         let points = tool == .antigravity
             ? points.filter { point in windows.contains { Self.value(for: $0, point: point, tool: tool) != nil } }
             : points
@@ -231,12 +232,12 @@ struct QuotaHistoryProjection {
     static func latestRecovery(
         from points: [QuotaHistoryPoint],
         tool: QuotaHistoryTool,
-        selectedWindow: String? = nil
+        selectedWindows: [String]? = nil
     ) -> QuotaChangeEvent? {
         var previous: [String: (point: QuotaHistoryPoint, remaining: Double)] = [:]
         var latest: QuotaChangeEvent?
         for point in points {
-            for window in tool.windowNames where selectedWindow == nil || window == selectedWindow {
+            for window in tool.windowNames where selectedWindows?.contains(window) ?? true {
                 guard let remaining = value(for: window, point: point, tool: tool) else { continue }
                 if let prior = previous[window], isRecovery(from: prior.remaining, to: remaining) {
                     latest = QuotaChangeEvent(

@@ -162,18 +162,18 @@ struct QuotaHistoryStoreCheck {
         try expect(store.points.count == 2, "missing quotas do not create fabricated samples")
         try expect(store.points[1].antigravityRemaining?[fiveHour] == nil, "missing windows stay unknown")
         let projection = QuotaHistoryProjection(points: store.points, tool: .antigravity,
-                                                 selectedWindow: AntigravityHistoryWindow.geminiWeek.title)
+                                                 selectedWindows: [AntigravityHistoryWindow.geminiWeek.title])
         try expect(projection.windowNames == [AntigravityHistoryWindow.geminiWeek.title], "one selected quota pool per curve")
         try expect(projection.dropEvents.map(\.drop) == [5], "drops are calculated within the same pool")
         try expect(projection.activityEvents.isEmpty, "do not attribute other tools' tokens to Antigravity")
         let argonProjection = QuotaHistoryProjection(points: store.points, tool: .antigravity,
-                                                      selectedWindow: AntigravityHistoryWindow.argonWeek.title)
+                                                      selectedWindows: [AntigravityHistoryWindow.argonWeek.title])
         try expect(argonProjection.dropEvents.map(\.drop) == [19], "Argon stays separate from shared Gemini quota")
 
         store.record(QuotaCapture(antigravityRemaining: [gemini: 100, argon: 99]),
                      at: base.addingTimeInterval(180))
         let recovery = QuotaHistoryProjection.latestRecovery(from: store.points, tool: .antigravity,
-                                                             selectedWindow: AntigravityHistoryWindow.geminiWeek.title)
+                                                             selectedWindows: [AntigravityHistoryWindow.geminiWeek.title])
         try expect(recovery?.remaining == 100 && recovery?.previousRemaining == 90, "recovery belongs to selected pool")
         let daily = QuotaHistoryProjection.dailyConsumption(from: store.points, tool: .antigravity)
         try expect(daily.first { $0.window == AntigravityHistoryWindow.geminiWeek.title }?.consumed == 5,
