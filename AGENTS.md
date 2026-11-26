@@ -1,6 +1,6 @@
 # Tokei（知度）项目规则
 
-全局规则（`~/.agents/GLOBAL_RULES.md`）优先；本文件只补充这个项目特有的情况和约定，不豁免全局的「必须先问」。
+全局规则（`~/.agents/GLOBAL_RULES.md`）优先；本文件只补充这个项目特有的情况和约定，不放宽全局的「先问清单」。
 开工前先读这份文件，再读 `CONTEXT.md`（术语表）和 `README.md`。
 
 > `CLAUDE.md` 是指向本文件的软链接（Claude Code 读 `CLAUDE.md`，Codex 读 `AGENTS.md`，两边内容一致）。**只改 `AGENTS.md`**，不要把软链接换成复制出来的文件。
@@ -96,30 +96,33 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
   - 上游若又改了 `MenuBarStyle.swift`：该文件已拆成 `MenuBarQuota.swift`（数据）+ `MenuBarIdle.swift`（绘制），把逻辑移植过去，不要恢复旧样式。
   - 上游的顶栏入口（如「额度曲线」按钮）在本地是底部标签栏，对应词条删掉；词表四份要一起改。
   - 多语言词表冲突按「取并集，再删本地已废弃的词条」处理，最后跑 `test_localization`。
-- 提交、推送、改写历史、动 `main`、推到任何远程：**都要先问**。不要提交别的工具留下的未跟踪文件：`.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md`。
+- 改完一批直接「装机 → 提交 → 推送 `private` 备份」，不用再问（见操作手册的「改完一条龙」）。**仍要先问**：推到 `origin` 或 `private` 以外的远程、改写历史、动 `main`、同步上游。不要提交别的工具留下的未跟踪文件：`.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md`。
 
 ### 操作手册（用户不用会 git，说触发语，我来做）
 
-用户说下面这些话，就等于对**对应那一项**的明确批准；没说的就不做，也不要借机多做别的（尤其不要推送到 `origin`、不要动 `main`）。
+改完一批后我会自动按下面的「改完一条龙」做完装机、提交、备份；用户也可以说下面这些话单独触发某一项。任何时候都不推送到 `origin`、不动 `main`。
 
 | 用户说 | 我做什么 |
 |---|---|
 | 「提交」 | 只在本地 `glass-redesign` 上提交：先 `git status`，**只加这次我改的文件**（不加 `.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md` 这类别的工具留下的文件），提交信息用中文、写清楚改了什么和为什么，末尾带 Claude 的 `Co-Authored-By` 行。 |
 | 「备份」或「提交并推送备份」 | 先「提交」（如果有未提交的改动），再 `git push private glass-redesign`；推送前确认私有仓库可见性（`gh api repos/ZhangJiShun/tokei-glass --jq .visibility` 必须是 `private`），推送后用 `git ls-remote private` 核对远端 HEAD 和本地一致。 |
-| 「同步上游」 | 见下面的同步步骤。合并提交算在这句话里；**推送备份另说**。 |
+| 「同步上游」 | 见下面的同步步骤。合并提交、合并后的装机和备份都算在这句话里。 |
 | 「装」「安装」 | 运行 `scripts/dev-install.sh`（会退出并替换正在运行的 Tokei，旧版本先备份）。 |
 | 「回退」 | 运行 `scripts/dev-install.sh --rollback`。 |
 
-**我主动做的**：一批改动做完、`python3 -m unittest discover -s tests` 全绿之后，在汇报里问一句「要提交并备份吗？」；
-用户没回应就不提交、不推送。每攒一批（一个功能或一次修复）建议备份一次，**别攒到一天结束**。
+**改完一条龙（我主动做，不问）**：一批改动（一个功能或一次修复）做完，`python3 -m unittest discover -s tests` 全绿、`swift build` 通过之后，依次：
+1. 「装」：`scripts/dev-install.sh`（Tokei 会退出并自动重开一次），确认新版本起来了；装失败就停下，不提交，汇报原因。
+2. 「提交」：只加这次我改的文件。
+3. 「备份」：推送 `private` 并核对远端（步骤同上表）。
+汇报里写清装了、提交了哪个、备份核对结果，以及哪些只能等用户在真机上看（动画手感、真实毛玻璃等）。测试或编译没过不进入这一步。别攒到一天结束。
 
 **同步上游的步骤**（用户说「同步上游」）：
-1. `git status` 确认工作区没有我没提交的改动；有就先问是否提交，不要带着未提交的改动去合并。
+1. `git status` 确认工作区干净：我改的先按一条龙提交并备份；有别的工具留下、不归我管的改动就停下问，不要带着未提交的改动去合并。
 2. `git fetch upstream`，`git log HEAD..upstream/main --oneline` 看上游多了什么，汇报给用户（几个提交、改了哪些文件）。
 3. `git switch glass-redesign && git merge upstream/main`；有冲突按上面的冲突原则逐个解决。
 4. 跑全部测试和 `swift build -c release`，再用离屏截图（`--shot`，必要时用 `--usage` 喂过期/空态数据）看一眼受影响的页面。
 5. 提交合并，在上面的「同步记录」表追加一行（日期、上游版本和提交、本地提交、做了什么），再提交一次。
-6. 汇报：合并了什么、哪些冲突怎么解的、哪些**未验证**；问「要备份吗？」。
+6. 装机并推送 `private` 备份（同一条龙），再汇报：合并了什么、哪些冲突怎么解的、哪些**未验证**。
 
 **什么在 git 里、什么不在（换电脑或硬盘坏了怎么办）**
 
