@@ -1779,7 +1779,7 @@ extension PanelView {
                   on: showCodex && codexLiveQuotaEnabled),
             .init(tool: "codex", title: L("Codex · 订阅到期日"), host: L("chatgpt.com · 用 Codex 的登录信息"),
                   on: showCodex && codexSubscriptionLookupEnabled),
-            .init(tool: "codex", title: L("Codex · 额外重置动态"), host: L("aihot.news · 公开公告，不带凭据"),
+            .init(tool: "codex", title: L("Codex · 额外重置动态"), host: L("aihot.news · 公开公告，不带登录信息"),
                   on: showCodex && codexResetAnnouncementsEnabled),
             .init(tool: "grok", title: L("Grok · 实时额度"), host: L("grok.com · 用本机的登录信息"),
                   on: grokLiveQuotaEnabled),
@@ -1873,7 +1873,7 @@ extension PanelView {
         .overlay(alignment: .top) { settingsRowRule }
         return Group {
             if let action {
-                Button(action: action) { label }.buttonStyle(.plain)
+                Button(action: action) { label }.buttonStyle(DisclosureHeaderStyle(bleed: 6, inset: 2))
             } else {
                 label
             }

@@ -858,7 +858,7 @@
 "Sub2API · 额度" = "Sub2API · Quota";
 "Tokei 自己" = "Tokei lui-même";
 "Zed · 额度" = "Zed · Quota";
-"aihot.news · 公开公告，不带凭据" = "aihot.news · annonces publiques, sans identifiants";
+"aihot.news · 公开公告，不带登录信息" = "aihot.news · annonces publiques, sans infos de connexion";
 "z.ai / BigModel · 用你保存的密钥" = "z.ai / BigModel · avec votre clé enregistrée";
 "z.ai · 额度" = "z.ai · Quota";
 "「模型价格自动核对」会联网，开关在「隐私与网络」。" = "« Vérifier les prix automatiquement » utilise le réseau ; l'interrupteur est dans Confidentialité et réseau.";

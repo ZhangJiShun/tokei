@@ -121,14 +121,16 @@ struct DisclosureReveal<Content: View>: View {
 /// 标题行的按下 / 悬停底色（和系统列表行一样：悬停浅灰、按下更深）。
 struct DisclosureHeaderStyle: ButtonStyle {
     var radius: CGFloat = 8
-    /// 底色往左右各伸出多少，让高亮块比文字宽一点、文字仍和卡片内容对齐。
+    /// 底色往左右各伸出多少，让高亮块比文字宽一点、文字仍和卡片内容对齐；负数 = 往里缩（整行贴边的列表用）。
     var bleed: CGFloat = 6
+    /// 底色上下各往里缩多少：行自带上下内边距时，高亮块别贴到上下的分隔线和卡片边。
+    var inset: CGFloat = 0
 
     func makeBody(configuration: Configuration) -> some View {
         if RenderMode.offscreen {
             configuration.label.contentShape(Rectangle())
         } else {
-            DisclosureHeaderBody(configuration: configuration, radius: radius, bleed: bleed)
+            DisclosureHeaderBody(configuration: configuration, radius: radius, bleed: bleed, inset: inset)
         }
     }
 }
@@ -137,6 +139,7 @@ private struct DisclosureHeaderBody: View {
     var configuration: ButtonStyle.Configuration
     var radius: CGFloat
     var bleed: CGFloat
+    var inset: CGFloat
     @State private var hover = false
 
     var body: some View {
@@ -146,6 +149,7 @@ private struct DisclosureHeaderBody: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Theme.tPrimary.opacity(configuration.isPressed ? 0.09 : (hover ? 0.05 : 0)))
                     .padding(.horizontal, -bleed)
+                    .padding(.vertical, inset)
                     .animation(Motion.hover, value: hover)
             )
             .onHover { hover = $0 }

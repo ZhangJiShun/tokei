@@ -66,7 +66,6 @@ struct SettingsDirectoryRow: View {
     /// 摘要后面接的一段橙色提醒（如「2 个没配置」）；nil 不显示。
     var warning: String? = nil
     var action: () -> Void
-    @State private var hover = false
 
     var body: some View {
         Button(action: action) {
@@ -93,12 +92,10 @@ struct SettingsDirectoryRow: View {
             }
             .padding(.vertical, 8)
             .padding(.horizontal, 2)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(hover ? Theme.controlFill.opacity(0.6) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        // 和设置里所有可点的行同一种悬停 / 按下底色：圆角块左右比内容宽一点，上下离分隔线留 3pt。
+        .buttonStyle(DisclosureHeaderStyle(bleed: 6, inset: 3))
     }
 }
 
@@ -121,7 +118,7 @@ struct SettingsBackHeader: View {
                 .padding(.trailing, 8)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DisclosureHeaderStyle(bleed: 6))
             Text(title)
                 .font(.system(size: Theme.fontSize(20), weight: .bold))
                 .foregroundStyle(Theme.tPrimary)

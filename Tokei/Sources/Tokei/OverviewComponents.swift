@@ -321,7 +321,6 @@ private struct ToolListRow: View {
     var maxTokens: Double
     var open: Bool
     var toggle: () -> Void
-    @State private var hover = false
     @State private var hasCopy = false
 
     var body: some View {
@@ -377,11 +376,10 @@ private struct ToolListRow: View {
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(hover ? Theme.controlFill.opacity(0.6) : Color.clear)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .onHover { hover = $0 }
+            // 行贴着卡片左右边：悬停底色往里缩 6pt、上下离分隔线 3pt 的圆角块（和设置页的行一种做法），不再是整条直角长方形。
+            .buttonStyle(DisclosureHeaderStyle(bleed: -6, inset: 3))
 
             // 统一折叠组件：详情区高度从 0 长开并裁切，下面的工具行按同一条曲线让位。
             DisclosureReveal(open: open) {
