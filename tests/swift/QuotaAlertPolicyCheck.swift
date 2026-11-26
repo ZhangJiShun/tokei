@@ -98,6 +98,10 @@ import Foundation
         precondition(policy.evaluate([recent], settings: settings, activeTools: active, now: now + 1081, minute: 720).isEmpty, "expired forecast must not be repeated")
         policy = .init(); settings.enabled = false
         precondition(evaluate(sample(), &policy).isEmpty && evaluate(crossing, &policy).isEmpty)
+        // Antigravity：活动跟踪叫 "gemini"，提醒样本叫 "antigravity"，两边都要对得上；点通知展开总览的 "gemini" 卡。
+        let keys = QuotaAlertPolicy.alertToolKeys([(id: "antigravity", usageIDs: ["gemini"])])
+        precondition(keys.contains("antigravity") && keys.contains("gemini"), "Antigravity alerts must match the active tool")
+        precondition(QuotaAlertPolicy.overviewCardID(forAlertTool: "antigravity") == "gemini")
         print("quota alert policy checks passed")
     }
 }

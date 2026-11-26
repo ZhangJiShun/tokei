@@ -128,3 +128,21 @@ enum PresentationFreshness: Equatable {
         return .current(updated)
     }
 }
+
+extension QuotaAlertPolicy {
+    /// 「正在用」的工具 → 能对上提醒样本的名字。样本按额度来源命名（Antigravity 记作 "antigravity"），
+    /// 活动跟踪按用量 ID 命名（Antigravity 是 "gemini"），两套都放进去才对得上。
+    static func alertToolKeys(_ active: [(id: String, usageIDs: [String])]) -> Set<String> {
+        Set(active.flatMap { [$0.id] + $0.usageIDs })
+    }
+
+    /// 提醒样本的工具 → 通知标题里的名字。
+    static let alertToolNames = ["claude": "Claude", "codex": "Codex", "kimicode": "Kimi",
+                                 "grok": "Grok", "antigravity": "Antigravity"]
+
+    /// 点通知后要展开的总览工具卡 ID（Antigravity 的卡叫 "gemini"）；不认识的工具返回 nil。
+    static func overviewCardID(forAlertTool tool: String) -> String? {
+        ["claude": "claude", "codex": "codex", "kimicode": "kimicode",
+         "grok": "grok", "antigravity": "gemini"][tool]
+    }
+}

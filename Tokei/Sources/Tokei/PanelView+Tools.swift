@@ -7,7 +7,7 @@ extension PanelView {
         let ka = store.keepAwake
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(L("工具"))
+                Text(L("小工具"))
                     .font(.system(size: Theme.fontSize(15), weight: .semibold))
                     .foregroundStyle(Theme.tPrimary)
                 Text(L("不常用的小功能收在这里"))
@@ -44,13 +44,6 @@ extension PanelView {
             }
             .staggerIn(4)
             settingsReminderSection.staggerIn(5)
-            settingsSection("square.dashed", L("更多工具")) {
-                Text(L("以后新增的小工具会出现在这里。"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .padding(.vertical, 6)
-            }
-            .staggerIn(6)
         }
     }
 

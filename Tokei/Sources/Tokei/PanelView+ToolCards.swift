@@ -379,12 +379,13 @@ extension PanelView {
             title: "MiniMax Code", toolID: "minimax", tint: Theme.minimax, r, quota: quota,
             modelsOpen: $miniMaxModelsOpen,
             emptyHint: L("Token 统计来自 MiniMax Code 桌面端的本地数据库；")
-                + L("在设置的「Provider 额度」中填入 Token Plan Key，可显示 5 小时与周额度。"))
+                + L("填入 Token Plan Key 后可显示 5 小时与周额度。"),
+            settingsRow: "ai-minimax")
     }
 
     func tokenAndQuotaBlock(
         title: String, toolID: String, tint: Color, _ r: TokenUsageRange,
-        quota: ProviderQuotaStat, modelsOpen: Binding<Bool>, emptyHint: String
+        quota: ProviderQuotaStat, modelsOpen: Binding<Bool>, emptyHint: String, settingsRow: String? = nil
     ) -> some View {
         let hasUsage = r.sessions > 0
         return VStack(alignment: .leading, spacing: 11) {
@@ -404,10 +405,7 @@ extension PanelView {
                 if hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: tint)
             } else if !hasUsage {
-                Text(emptyHint)
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                settingsLinkHint(emptyHint, row: settingsRow)
             }
         }
     }
@@ -422,7 +420,8 @@ extension PanelView {
         tint: Color,
         toolID: String? = nil,
         range: RangeKey? = nil,
-        setupHint: String
+        setupHint: String,
+        settingsRow: String? = nil
     ) -> some View {
         let rangeData = usage ?? TokenUsageRange()
         let hasUsage = rangeData.totalTokens > 0 || rangeData.requests > 0
@@ -435,10 +434,7 @@ extension PanelView {
                 if hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: tint)
             } else if !hasUsage {
-                Text(setupHint)
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                settingsLinkHint(setupHint, row: settingsRow)
             }
         }
     }
@@ -1177,10 +1173,7 @@ extension PanelView {
                     .foregroundStyle(Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text(L("在设置的「隐私与额度」中开启查询后显示。"))
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                settingsLinkHint(L("开启千问办公的额度查询后显示。"), row: "ai-qwenwork")
             }
         }
     }
@@ -1628,57 +1621,27 @@ extension PanelView {
         return items
     }
 
-    /// Claude 桌面版登录了多个账号时：认出了哪几个、各自的编号和状态，可对调编号、可隐藏没登录的账号。
+    /// 工具卡上「要去设置里配一下」的提示：灰字 + 「去设置」，点了直接跳到设置「AI 工具」里这个工具那一行并展开。
     @ViewBuilder
-    var settingsClaudeAccountsSection: some View {
-        if let accounts = store.usage?.claude.accounts, accounts.count >= 2 {
-            let sorted = accounts.sorted { $0.number < $1.number }
-            settingsSection("person.2", L("Claude 账号")) {
-                ForEach(sorted) { a in
-                    HStack(spacing: 8) {
-                        AccountBadge(number: a.number, tint: Theme.claude, size: 16)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(a.live ? L("当前登录") : L("未登录"))
-                                .font(.system(size: Theme.fontSize(12)))
-                                .foregroundStyle(a.live ? Theme.okGreen : Theme.warnOrange)
-                            Text(profileLine(a))
-                                .font(.num(Theme.fontSize(9.5)))
-                                .foregroundStyle(Theme.tTertiary)
-                                .lineLimit(1).truncationMode(.middle)
-                        }
-                        Spacer(minLength: 8)
-                        settingsActionButton(icon: "pencil", title: L("邮箱 / 套餐")) {
-                            ClaudeAccountProfileEditor.present(for: a) { store.refresh() }
-                        }
+    func settingsLinkHint(_ text: String, row: String?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(text)
+                .font(.system(size: Theme.fontSize(10)))
+                .foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let row {
+                Button { openSettings(.aiTools, row: row) } label: {
+                    HStack(spacing: 3) {
+                        Text(L("去设置"))
+                        Image(systemName: "chevron.right").font(.system(size: Theme.fontSize(8), weight: .semibold))
                     }
-                    .padding(.vertical, 6)
-                    .overlay(alignment: .top) { settingsRowRule }
+                    .font(.system(size: Theme.fontSize(10), weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .contentShape(Rectangle())
                 }
-                if sorted.count == 2 {
-                    HStack {
-                        Text(L("编号按第一次读到的先后排"))
-                            .font(.system(size: Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tTertiary)
-                        Spacer(minLength: 8)
-                        settingsActionButton(icon: "arrow.left.arrow.right", title: L("对调编号")) {
-                            let swapped = ClaudeAccounts.mutate { registry in
-                                ClaudeAccounts.swapNumbers(sorted[0].org, sorted[1].org, in: &registry)
-                            }
-                            if swapped { store.refresh() }
-                        }
-                    }
-                    .padding(.vertical, 6)
-                    .overlay(alignment: .top) { settingsRowRule }
-                }
-                settingsToggleRow(L("总览里隐藏未登录的账号"), isOn: $claudeHideSignedOut)
+                .buttonStyle(.plain)
             }
         }
-    }
-
-    /// 设置里账号行的第二行：填了邮箱 / 套餐就显示它们，没填显示组织 ID 前 8 位。
-    func profileLine(_ a: ClaudeAccountStat) -> String {
-        let parts = [a.email, a.plan?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? L("组织 %@", String(a.org.prefix(8)) + "…") : parts.joined(separator: " · ")
     }
 
     var emptyHint: some View {

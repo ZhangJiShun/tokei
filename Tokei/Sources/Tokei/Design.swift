@@ -866,9 +866,17 @@ struct ChoiceMenu<ID: Hashable>: View {
 /// 四周留 1.5pt；「开」用系统强调色（系统设置里换了强调色就跟着变），「关」是系统填充灰。
 /// 自己画是因为面板不是焦点窗口，原生开关在这里会把「开」画成灰色。小号 42×19、常规 52×23（2026-11-18 定稿）。
 struct PanelSwitchStyle: ToggleStyle {
-    var compact = false
+    /// regular：设置行；compact：列表行（如 AI 工具的「显示在总览」）；mini：列表行展开后的二级设置，比上一级小一号。
+    enum Size { case regular, compact, mini }
+    var size: Size = .regular
+    init(compact: Bool = false) { size = compact ? .compact : .regular }
+    init(size: Size) { self.size = size }
     func makeBody(configuration: Configuration) -> some View {
-        let w: CGFloat = compact ? 42 : 52, h: CGFloat = compact ? 19 : 23
+        let (w, h): (CGFloat, CGFloat) = switch size {
+        case .regular: (52, 23)
+        case .compact: (42, 19)
+        case .mini: (34, 16)
+        }
         return Button { configuration.isOn.toggle() } label: { EmptyView() }
             .buttonStyle(PanelSwitchButtonStyle(isOn: configuration.isOn, width: w, height: h))
             .animation(Motion.spring, value: configuration.isOn)

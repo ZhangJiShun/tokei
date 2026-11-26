@@ -57,7 +57,7 @@ struct PanelView: View {
     @State var expandedModels: Set<String> = []
     /// 离屏截图检查用（Tokei --shot out.png --expand claude,codex --tab menuBar）；平时为空 / 默认。
     static var initialExpandedTools: Set<String> = []
-    /// 离屏截图用：`--settings-page appearance|menubar|tools|sync|backup|update|maintenance` 直接渲染某个设置子页；nil = 目录。
+    /// 离屏截图用：`--settings-page appearance|menubar|aiTools|privacy|sync|data` 直接渲染某个设置子页；nil = 目录。
     static var initialSettingsPage: SettingsPage?
     /// 离屏截图用：`--settings-open a,b` 让这几个折叠行一开始就展开。
     static var initialSettingsOpen: Set<String> = []
@@ -350,7 +350,7 @@ struct PanelView: View {
                 .init(id: Self.statsTabID, icon: "chart.bar", label: L("统计")),
                 .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
-                .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("工具")),
+                .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("小工具")),
                 .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
             ],
             selected: mode.isStats ? Self.statsTabID : mode.rawValue,
@@ -359,6 +359,11 @@ struct PanelView: View {
             if id == Self.statsTabID {
                 guard !mode.isStats else { return }
                 withAnimation(Motion.page) { mode = lastStatsMode }
+                return
+            }
+            // 已在设置的子页里，再点「设置」回到目录（系统设置、iOS 都是这样）。
+            if id == PanelMode.settings.rawValue, mode == .settings, settingsPage != nil {
+                withAnimation(Motion.page) { settingsPage = nil }
                 return
             }
             guard let next = PanelMode(rawValue: id), next != mode else { return }
@@ -410,13 +415,18 @@ struct PanelView: View {
                 .onChange(of: mode) { next in
                     if next.isStats { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
+                // 深链跳到设置某一行：滚到那一行（它闪的同时）。
+                .onChange(of: settingsFlashKey) { key in
+                    guard let key else { return }
+                    withAnimation(Motion.page) { proxy.scrollTo(key, anchor: .center) }
+                }
             }
         }
     }
 
-    /// 顶部箭头的去处：设置页「版本与更新」子页。本地版不在 App 里安装，决定都在那里做。
+    /// 顶部箭头的去处：设置目录底部「系统」卡的版本那一行。本地版不在 App 里安装，决定都在那里做。
     func openUpdateSection() {
-        settingsPage = .update
+        settingsPage = nil
         withAnimation(Motion.page) { mode = .settings }
     }
 
@@ -433,8 +443,8 @@ struct PanelView: View {
                     }
                 }
             } else if mode == .accounts {
-                AccountsPageView(store: store) {
-                    withAnimation(Motion.page) { mode = .settings }
+                AccountsPageView(store: store) { row in
+                    openSettings(.aiTools, row: row)
                 }
             } else if mode == .projects {
                 ProjectTrailView(cached: $trailProjects)
@@ -477,10 +487,15 @@ struct PanelView: View {
             .iconTip(L("主页"))
             updatePill
             if store.syncFailStreak >= 3 {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(.orange)
-                    .help(L("多设备同步已连续失败 %@ 次：%@\n%@", store.syncFailStreak, store.syncStatus, store.syncDetail))
+                // 点了直接进「多设备同步」子页看详情。
+                Button { openSettings(.sync) } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: Theme.fontSize(11)))
+                        .foregroundStyle(.orange)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("多设备同步已连续失败 %@ 次：%@\n%@", store.syncFailStreak, store.syncStatus, store.syncDetail))
             }
             Spacer(minLength: 0)
             HStack(spacing: 2) {
@@ -591,12 +606,14 @@ struct PanelView: View {
                          tint: Theme.zed, presentation: .compactStatus,
                          content: AnyView(providerQuotaBlock(
                             "Zed", quota: u.zed, tint: Theme.zed,
-                            setupHint: L("请先在 Zed 中登录 GitHub，再到设置的「Provider 额度」中授权读取登录态。")))),
+                            setupHint: L("先在 Zed 里登录 GitHub，再授权 Tokei 读取它的登录信息。"),
+                            settingsRow: "ai-zed"))),
             ToolCardItem(id: "sub2api", name: "Sub2API", visible: showSub2API, active: showSub2API,
                          tint: Theme.sub2api, presentation: .compactStatus,
                          content: AnyView(providerQuotaBlock(
                             "Sub2API", quota: u.sub2api, tint: Theme.sub2api,
-                            setupHint: L("请在设置的「Provider 额度」中保存 Base URL 与 Group API Key。")))),
+                            setupHint: L("保存 Base URL 与 Group API Key 后显示额度。"),
+                            settingsRow: "ai-sub2api"))),
             ToolCardItem(id: "zai", name: "z.ai / GLM", visible: showZai,
                          active: u.zai.available || zaiUsage.totalTokens > 0,
                          tint: Theme.zai,
@@ -605,7 +622,8 @@ struct PanelView: View {
                             "z.ai / GLM", quota: u.zai, usage: zaiUsage,
                             modelsOpen: $zaiModelsOpen, tint: Theme.zai,
                             toolID: "zai",
-                            setupHint: L("请在设置的「Provider 额度」中选择区域并保存 API Key。")))),
+                            setupHint: L("选择区域并保存 API Key 后显示额度。"),
+                            settingsRow: "ai-zai"))),
             ToolCardItem(id: "grok", name: "Grok", visible: showGrok,
                          active: kr.sessions > 0 || kr.usage_calls > 0 || u.grok.pct != nil,
                          tint: Theme.grok,
@@ -886,6 +904,8 @@ struct PanelView: View {
     @State var miniMaxKey = ""
     @State var miniMaxKeyStored = false
     @State var providerSettingsResult = ""
+    /// 保存 / 清除结果显示在哪个工具的那一行（三家共用一个保存逻辑）。
+    @State var providerSettingsResultTool = ""
     @State var dataProtectionBusy = false
     @State var dataProtectionResult = ""
     @AppStorage("ledgerBackupFolder") var ledgerBackupFolder = ""
@@ -902,6 +922,8 @@ struct PanelView: View {
     @State var zedAuthorizationResult = ""
     /// 设置页里当前展开的折叠行（键是各行自己起的名字）。
     @State var settingsOpen: Set<String> = PanelView.initialSettingsOpen
+    /// 深链跳到设置某一行时闪一下的那一行（settingsDisclosureRow 的 key）；闪完清空。
+    @State var settingsFlashKey: String?
     @AppStorage("syncDir") var syncDir = ""
     @AppStorage("deviceName") var deviceName = ""
     @State var configuredDeviceID: String?
@@ -918,7 +940,8 @@ struct PanelView: View {
     /// 空字符串表示没选过，见 AppLanguage.selected。
     @AppStorage(AppLanguage.defaultsKey) var appLanguage = ""
 
-    @State var toolsAwakeMinutes = 0
+    /// 防休眠时长（小工具页和「快捷」弹层共用）；记住上次的选择，重开 App 不回到「无限期」。
+    @AppStorage("keepAwakeMinutes") var toolsAwakeMinutes = 0
 
 
     var updateRing: some View {

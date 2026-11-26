@@ -1039,8 +1039,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func quotaAlertActiveTools() -> Set<String> {
-        Set(activityTracker.active(now: Date(), hold: dynamicSettings.hold,
-                                   enabled: quotaAlertTools).map { $0.tool.usageID })
+        QuotaAlertPolicy.alertToolKeys(activityTracker.active(now: Date(), hold: dynamicSettings.hold,
+                                                              enabled: quotaAlertTools)
+            .map { (id: $0.tool.id, usageIDs: $0.tool.usageIDs) })
     }
 
     private var quotaAlertTools: Set<ActivityTool> {
@@ -1949,15 +1950,11 @@ if let idx = CommandLine.arguments.firstIndex(of: "--quota-detail-json") {
 if CommandLine.arguments.contains("--expand-models") {
     PanelView.expandModelsForShot = true
 }
-// 设置子页：--settings-page appearance|menubar|tools|sync|backup|update|maintenance；不写 = 目录。
-// 旧的 --tab general|menubar|tools|sync|reminders 映射到对应子页，不再报错。
+// 设置子页：--settings-page appearance|menubar|aiTools|privacy|sync|data；不写 = 目录。
+// 旧名字（--tab general|reminders|tools、backup、maintenance）映射到现在装着它内容的子页，见 SettingsPage.named。
 if let idx = CommandLine.arguments.firstIndex(of: "--settings-page") ?? CommandLine.arguments.firstIndex(of: "--tab"),
    CommandLine.arguments.count > idx + 1 {
-    let name = CommandLine.arguments[idx + 1]
-    let legacy: [String: SettingsPage] = [
-        "general": .appearance, "reminders": .menubar,
-    ]
-    PanelView.initialSettingsPage = SettingsPage(rawValue: name) ?? legacy[name]
+    PanelView.initialSettingsPage = SettingsPage.named(CommandLine.arguments[idx + 1])
 }
 if let idx = CommandLine.arguments.firstIndex(of: "--settings-open"), CommandLine.arguments.count > idx + 1 {
     PanelView.initialSettingsOpen = Set(CommandLine.arguments[idx + 1].split(separator: ",").map(String.init))

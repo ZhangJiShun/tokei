@@ -58,7 +58,8 @@ class ToolActivityTests(unittest.TestCase):
         self.assertIn("switch tool.icon", dyn, "绘制按登记项的 icon 类型走")
         self.assertNotIn("case .claude:", dyn)
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
-        self.assertIn("ActivityTool.all.filter", panel, "设置里「哪些窗口参与」那张表的工具行从登记表生成")
+        # 2026-11-26 起表按工具分组：每个登记项一组（ActivityTool.all.map），组里是它的额度窗口。
+        self.assertIn("ActivityTool.all.map", panel, "设置里「哪些窗口参与」那张表的工具行从登记表生成")
         self.assertIn("dynamicToolBinding(", panel, "表里「用它时换图标」列绑定的还是原来的参与开关")
         self.assertNotIn("dynamicClaude", panel)
         # 登记项引用的图标文件都要存在

@@ -13,7 +13,7 @@ extension PanelView {
             case .dashboard: return L("用量")
             case .accounts: return L("账号")
             case .projects: return L("项目")
-            case .tools: return L("工具")
+            case .tools: return L("小工具")
             case .settings: return L("设置")
             }
         }()

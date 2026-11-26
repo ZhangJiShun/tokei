@@ -64,7 +64,7 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
   - 额度轨迹的点位带 `claudeOrg`（`QuotaHistoryPoint`），只记当前登录账号的读数，旧点位没有标记，画不进账号视图。
 - **Codex 额外重置动态**（2026-10-27，上游先加后删，本地保留）：`CodexResetFeed/Monitor/AnnouncementView.swift`，Codex 卡底部显示 AIHOT 整理的重置公告；这是新增的外部服务依赖（`aihot.news`），设置「隐私与额度」可关；离屏截图用 `--reset-feed <json>`。
 - **玻璃面板**：窗口级 `NSVisualEffectView`，背景渐变随当前工具变色（告急时变橙/红）。
-- **小工具标签页**（2026-11-08，HTML 效果图上确认）：底部标签栏第 6 项「小工具」（`PanelMode.tools`，`PanelView.toolsContent`），放保持唤醒（开关 + 时长 + 模式 + 低电量保护）和「更多工具」占位，后续新增的小工具都加在这页。标题栏图标顺序固定为：亮度 · 清洁键盘 · 擦屏幕 · 复制本页图（设置页隐藏；工具页 2026-11-09 起显示）· 固定 · 刷新；电源键已移除，「退出 Tokei」在设置页「系统」分区（菜单栏图标右键菜单也有）。叫「小工具」是为了不和总览的「工具」列表、设置的「工具额度」重名；`KeepAwakeMenu` 组件已不在标题栏使用。离屏截图用 `--mode tools`。
+- **小工具标签页**（2026-11-08，HTML 效果图上确认）：底部标签栏第 6 项「小工具」（`PanelMode.tools`，`PanelView.toolsContent`），放外接显示器、清洁键盘、擦屏幕、防休眠（时长记住上次选择）、久坐提醒，后续新增的小工具都加在这页（「更多工具」空占位卡 2026-11-26 删了）。标题栏图标顺序固定为：亮度 · 清洁键盘 · 擦屏幕 · 复制本页图（设置页隐藏；工具页 2026-11-09 起显示）· 固定 · 刷新；电源键已移除，「退出 Tokei」在设置页「系统」分区（菜单栏图标右键菜单也有）。叫「小工具」是为了不和总览的工具列表、设置的「AI 工具」重名（标签和页名 2026-11-26 起都写「小工具」）；`KeepAwakeMenu` 组件已不在标题栏使用。离屏截图用 `--mode tools`。
 - **一键切换主显示器**（2026-11-13，HTML 效果图上确认 A+B）：A = 小工具页「外接显示器」卡最上面的「主显示器」分段选择（当前主屏高亮，点另一块即切）；B = 标题栏相机与固定之间的 `rectangle.2.swap` 图标，恰好两块屏时一点互换。只接一块屏时都不出现。
   - 实现：`DisplayLayoutLogic.swift`（纯逻辑：选中屏挪到原点 (0,0)，其余整体平移，相对位置不变，`tests/test_display_layout.py` 单测）、`MainDisplay.swift`（`CGConfigureDisplayOrigin` + `.permanently`，和系统设置里改一样且重启后保留；`TOKEI_BRIGHTNESS_DEMO=1`/离屏模式用假数据）。已在真机上切过去再切回，坐标完全还原。
 - **外接显示器亮度**（2026-11-08，HTML 效果图上确认）：标题栏最左的太阳按钮（有外接显示器且 DDC 读得通时才出现），点开面板内的液态玻璃弹层：胶囊滑块 + 0/25/50/75/100 分段档位。
@@ -72,6 +72,11 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
   - 弹层**必须画在面板窗口里面**（SwiftUI 叠层），不能另开浮窗：独立窗口会让鼠标一移上去就触发「鼠标移开自动收起」。
   - 用的是私有接口，macOS 大版本升级后可能失效：失效时读不到亮度，按钮不出现，其余功能不受影响。三个 `IOAVService*` 函数必须用 `dlsym` 运行时查找（`AVServiceAPI`），不要改回 `@_silgen_name` 直接链接：那样系统删掉符号时整个 App 会启动即退出。只在面板打开、插拔显示器时探测，不联网。目前只控第一台外接显示器。
   - 离屏截图不碰硬件：`TOKEI_BRIGHTNESS_DEMO=1` 假装有一台 DELL，`TOKEI_BRIGHTNESS_SHOT=open` 让弹层展开（截图里液态玻璃退回普通毛玻璃，真实液态玻璃要装包后看）。
+- **设置与入口梳理**（2026-11-26，效果图 `~/Downloads/tokei-redesign-设置与入口梳理-v2.html`，二级样式选 B）：
+  - 设置目录 6 行分三组（`SettingsPage.groups`）：显示（外观与皮肤、菜单栏与提醒）/ 数据来源（AI 工具、隐私与网络）/ 数据（多设备同步、数据与维护），目录底部「系统」卡 = 版本与更新 + 登录时启动 + 退出。
+  - **一样东西只有一个家**：每个 AI 工具一行（「显示在总览」开关），点开是它的全部二级设置（联网查询、授权、密钥，各自「保存」）；二级一律小一号（`PanelSwitchStyle(size: .mini)`、`settingsChildToggle`），左边工具色细线（`settingsDisclosureRow(child: true)`）。Claude 的编号、邮箱 / 套餐、隐藏未登录在账号页 Claude 卡「账号管理」。
+  - 「隐私与网络」是联网一览：Tokei 自己的开关（应用活跃统计、模型价格自动核对）+ 各工具联网查询的开 / 关，点一行跳到 AI 工具里那一行。
+  - 深链：`openSettings(_:row:)` 进子页、展开那一行、滚过去闪一下；工具卡「去设置」、账号页 Grok、同步失败三角都走它。`tests/test_settings_links.py` 拦住提示里写已改名的分组、深链指向不存在的工具。
 - **动画**：切页淡入淡出 + 卡片依次浮现、数字滚动、环和条生长、工具切换时背景色渐变、标签条/分段控件弹簧滑块、骨架屏；系统「减少动态效果」时降级为 0.12 秒淡入。
 
 ---
@@ -172,7 +177,7 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 > - **自动唤醒**（`AutoWake*.swift`）默认开：定时在 `~/.tokei/claude-acct1`、`claude-acct2` 两个独立配置目录下执行 `claude -p "Reply with the single word: ok"`，每次都会真的消耗对应账号一点额度；开关在「账号」页 Claude 卡片。
 > - **Grok Bot 额度**授权时会改写 Grok Bot 自己的钥匙串项「Grok Bot Safe Storage」的访问控制，把 Tokei 的 helper 加进信任名单；撤销要在「钥匙串访问」里手动删掉该信任项。
 > - **更新检查**：本地验证版（`TokeiLocalBuild`）每小时只查 GitHub Releases 的版本号用于「上游有新版本」提示，不连 `dl.lanshuagent.com`、不下载；正式版仍两处都查。
-> - **联网开关**都在设置「隐私与网络」：Codex 额外重置动态、Codex 实时额度（`codexLiveQuotaEnabled` → `TOKEI_CODEX_LIVE_QUOTA=0`）、Codex 订阅到期日、模型价格自动核对（`autoPricingEnabled` → `TOKEI_AUTO_PRICING=0`）、豆包额度。Kimi 实时额度目前只有环境变量开关。
+> - **联网开关**在设置「AI 工具」各工具那一行：Codex 实时额度（`codexLiveQuotaEnabled` → `TOKEI_CODEX_LIVE_QUOTA=0`）、Codex 订阅到期日、Codex 额外重置动态、Grok 实时额度、Grok Bot 额度、豆包额度、千问办公额度（只连本机）；模型价格自动核对（`autoPricingEnabled` → `TOKEI_AUTO_PRICING=0`）和应用活跃统计在「隐私与网络」。「隐私与网络」同时列出全部联网查询的开 / 关（`privacyNetworkItems`），新增联网查询要加进这张表。Kimi 实时额度目前只有环境变量开关。
 > - App 启动时把 `~/.tokei` 收紧到 0700（`AppDelegate.restrictTokeiDirectory`），里面的文件不论各自权限如何，其他用户都读不到。
 
 > App 默认会向 `tokei-ops.lanshuagent.com`（上游作者的服务器）发送匿名安装心跳（安装 ID、版本号、系统版本，不含用量数据），
@@ -189,7 +194,7 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
   - App 端采集器超时：先 SIGTERM，2 秒后 SIGKILL，再等 5 秒读管道就放弃，保证排队锁一定放开。
   - 同步快照（`_sync_safe_usage_payload`）不带任何账号身份：新增带邮箱、组织 ID 的字段时，要同时在这里剔除并补测试。
 - 离屏截图（不启动 App 的窗口）：
-  - `Tokei --shot out.png --mode cards|quota|dashboard|projects|settings --scheme light|dark [--tab general|menubar|tools|sync|reminders] [--settings-open 折叠行名,…] [--expand claude,codex]`
+  - `Tokei --shot out.png --mode cards|quota|dashboard|projects|settings --scheme light|dark [--settings-page appearance|menubar|aiTools|privacy|sync|data] [--settings-open 折叠行名,…] [--expand claude,codex]`
   - `Tokei --panel-shape --scheme dark --shot out.png`：按真实窗口轮廓裁出面板，看四角
   - `Tokei --menubar-sample` / `--menubar-idle-sample`：菜单栏「在用」/「空闲」各种状态
   - `Tokei --usage /path/usage.json`：不跑采集器，直接渲染这份数据（看过期、空态）

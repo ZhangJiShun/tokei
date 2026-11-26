@@ -22,7 +22,7 @@ struct BrightnessLayer: ViewModifier {
     var panelVisible: Bool
     /// 快捷弹层里的防休眠、清洁键盘、擦屏幕直接调 Store 上原来的那几个对象。
     var store: Store
-    /// 防休眠的时长：沿用「工具」页当前所选（`PanelView.toolsAwakeMinutes`）。
+    /// 防休眠的时长：沿用「小工具」页当前所选（`PanelView.toolsAwakeMinutes`）。
     var awakeMinutes: Int
     @ObservedObject private var model = BrightnessModel.shared
     @ObservedObject private var mainDisplay = MainDisplay.shared

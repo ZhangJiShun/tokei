@@ -137,6 +137,30 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 窗口所属的工具（设置里「哪些窗口参与」按工具分组）。
+    var activityTool: ActivityTool {
+        switch self {
+        case .claude5h, .claudeWeek, .claudeFable: return .claude
+        case .codex5h, .codexWeek: return .codex
+        case .kimi5h, .kimiSubscription: return .kimicode
+        case .grok: return .grok
+        case .antigravityGemini5h, .antigravityGeminiWeek: return .antigravity
+        }
+    }
+
+    /// 分组表里工具名下面那一行的窗口名（工具名已经在上一行）。
+    var windowLabel: String {
+        switch self {
+        case .claude5h, .codex5h, .kimi5h: return "5h"
+        case .claudeWeek, .codexWeek: return L("周")
+        case .claudeFable: return "Fable"
+        case .kimiSubscription: return L("订阅")
+        case .grok: return L("本周期")
+        case .antigravityGemini5h: return "Gemini 5h"
+        case .antigravityGeminiWeek: return L("Gemini 周")
+        }
+    }
+
     var themeColor: Color {
         switch self {
         case .claude5h, .claudeWeek: return Theme.claude

@@ -285,9 +285,9 @@ enum MenuBarDynamic {
     /// 豆包额度读不到时，大块下面那行小字：没连接 / 登录过期 / 暂时读不到，各说各的。
     static func doubaoQuotaNote(_ quota: DoubaoWorkQuota?) -> String {
         switch quota?.status {
-        case "login_required": return L("豆包登录已过期，请在设置里重新连接")
+        case "login_required": return L("豆包登录已过期，请在设置「AI 工具」里重新连接")
         case "unavailable": return L("额度暂时读不到，会自动重试")
-        default: return L("在设置里连接额度后，可显示剩余 %")
+        default: return L("在设置「AI 工具」里连接额度后，可显示剩余 %")
         }
     }
 

@@ -4,20 +4,34 @@ import SwiftUI
 // 这里只放不依赖 PanelView 私有状态的小部件：子页枚举、目录行、返回条、皮肤选择、表格里的勾选框。
 // 每个设置项的绑定、默认值和副作用都没有变，只是换了位置，具体页面在 PanelView.swift 末尾的 extension 里组装。
 
-/// 设置目录的 7 个子页。
+/// 设置目录的 6 个子页（2026-11-26 效果图「设置与入口梳理」v2）：分「显示 / 数据来源 / 数据」三组，
+/// 版本与更新、登录启动、退出放在目录底部的「系统」卡里。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case appearance, menubar, tools, sync, backup, update, maintenance
+    case appearance, menubar, aiTools, privacy, sync, data
     var id: String { rawValue }
+
+    /// 目录里的分组：组名 + 组里的子页。
+    static let groups: [(title: String, pages: [SettingsPage])] = [
+        (L("显示"), [.appearance, .menubar]),
+        (L("数据来源"), [.aiTools, .privacy]),
+        (L("数据"), [.sync, .data]),
+    ]
+
+    /// 离屏截图 `--settings-page` 认的旧名字：改版前的子页映射到现在装着它内容的那页。
+    static func named(_ name: String) -> SettingsPage? {
+        if let page = SettingsPage(rawValue: name) { return page }
+        return ["general": .appearance, "reminders": .menubar, "tools": .aiTools,
+                "backup": .data, "maintenance": .data][name]
+    }
 
     var title: String {
         switch self {
         case .appearance: return L("外观与皮肤")
         case .menubar: return L("菜单栏与提醒")
-        case .tools: return L("工具管理")
+        case .aiTools: return L("AI 工具")
+        case .privacy: return L("隐私与网络")
         case .sync: return L("多设备同步")
-        case .backup: return L("账本备份与恢复")
-        case .update: return L("版本与更新")
-        case .maintenance: return L("维护")
+        case .data: return L("数据与维护")
         }
     }
 
@@ -25,11 +39,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .appearance: return "paintpalette.fill"
         case .menubar: return "menubar.rectangle"
-        case .tools: return "square.grid.2x2.fill"
+        case .aiTools: return "square.grid.2x2.fill"
+        case .privacy: return "lock.shield.fill"
         case .sync: return "arrow.triangle.2.circlepath"
-        case .backup: return "externaldrive.fill"
-        case .update: return "arrow.down.circle.fill"
-        case .maintenance: return "wrench.and.screwdriver.fill"
+        case .data: return "externaldrive.fill"
         }
     }
 
@@ -38,11 +51,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .appearance: return Color.pink
         case .menubar: return Color.indigo
-        case .tools: return Color.blue
+        case .aiTools: return Color.blue
+        case .privacy: return Color(nsColor: .systemTeal)
         case .sync: return Color.teal
-        case .backup: return Color.green
-        case .update: return Color.orange
-        case .maintenance: return Color(nsColor: .systemGray)
+        case .data: return Color.green
         }
     }
 }
@@ -51,7 +63,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 struct SettingsDirectoryRow: View {
     var page: SettingsPage
     var summary: String
-    var badge: Bool = false
+    /// 摘要后面接的一段橙色提醒（如「2 个没配置」）；nil 不显示。
+    var warning: String? = nil
     var action: () -> Void
     @State private var hover = false
 
@@ -68,15 +81,12 @@ struct SettingsDirectoryRow: View {
                     Text(page.title)
                         .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
                         .foregroundStyle(Theme.tPrimary)
-                    Text(summary)
+                    (Text(summary).foregroundColor(Theme.tTertiary)
+                        + Text(warning.map { " · " + $0 } ?? "").foregroundColor(Theme.warnOrange))
                         .font(.system(size: Theme.fontSize(10)))
-                        .foregroundStyle(Theme.tTertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                if badge {
-                    Circle().fill(Color.red).frame(width: 8, height: 8)
-                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
                     .foregroundStyle(Theme.tTertiary)

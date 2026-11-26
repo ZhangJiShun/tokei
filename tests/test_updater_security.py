@@ -87,10 +87,11 @@ class UpdaterSecurityTests(unittest.TestCase):
 
         self.assertIn("settingsUpdateSection", panel)
         start = panel.index("var settingsUpdateSection: some View")
-        end = panel.index("var settingsSystemSection: some View", start)
+        end = panel.index("var settingsSystemCard: some View", start)
         section = panel[start:end]
 
-        self.assertIn('settingsSection("arrow.triangle.2.circlepath", L("版本与更新"))', section)
+        # 版本与更新是设置目录底部「系统」卡的第一块（2026-11-26 起不再单独一个子页）。
+        self.assertIn('settingsUpdateSection', panel[end:panel.index("settingsControlRow(L(\"退出 Tokei\"))", end)])
         self.assertIn('Text(L("当前版本 %@", Updater.releaseTag))', section)
         self.assertIn('case .idle, .available:', section)
         self.assertIn('title: L("重新检查")', section)

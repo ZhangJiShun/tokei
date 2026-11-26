@@ -440,11 +440,14 @@ private struct SubscriptionStrip: View {
 struct ClaudeAccountsCard: View {
     var claude: ClaudeStat
     @ObservedObject var sync: AccountSync
+    /// 对调编号、改了邮箱 / 套餐之后让面板重读一次。
+    var onChange: () -> Void = {}
     /// 离屏截图用 `TOKEI_ACCOUNT_SEGMENT=1` 预先选中某个账号（看没登录那一页的样子）；平时为 nil，跟随当前登录。
     @State private var picked: Int? = ProcessInfo.processInfo.environment["TOKEI_ACCOUNT_SEGMENT"].flatMap { Int($0) }
     /// 自动唤醒、会话同步两行默认收起（方案 C）；离屏截图用 `TOKEI_ACCOUNT_EXPAND=1` 看展开的样子。
     @AppStorage("accountsClaudeWakeExpanded") private var wakeExpanded = AccountsShot.expand
     @AppStorage("accountsClaudeSyncExpanded") private var syncExpanded = AccountsShot.expand
+    @AppStorage("accountsClaudeManageExpanded") private var manageExpanded = AccountsShot.expand
 
     var body: some View {
         // 当前登录的账号排第一（最左边），其余按编号；换号后新登录的自动挪到第一个。
@@ -535,6 +538,16 @@ struct ClaudeAccountsCard: View {
                         .padding(.top, 8)
                 }
             }
+            // 账号管理：编号、邮箱 / 套餐、总览里隐藏未登录（2026-11-26 从设置页「Claude 账号」搬来，一样东西只有一个家）。
+            VStack(alignment: .leading, spacing: 0) {
+                AccountDisclosureRow(icon: "person.text.rectangle", iconColor: .blue, title: L("账号管理"),
+                                     expanded: $manageExpanded) {
+                    Text(L("编号、邮箱 / 套餐")).font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+                }
+                DisclosureReveal(open: manageExpanded) {
+                    ClaudeAccountManageGroup(accounts: accounts, onChange: onChange).padding(.top, 4).padding(.bottom, 4)
+                }
+            }
         }
     }
 
@@ -554,6 +567,76 @@ struct ClaudeAccountsCard: View {
         AutoWakeCardBlock()
         CardDivider()
         ClaudeSessionSyncSection(sync: sync, target: nil)
+    }
+}
+
+/// Claude 卡「账号管理」展开后的内容：每个账号一行（编号、登录状态、邮箱 / 套餐，可编辑），两个账号时可对调编号，
+/// 加上「总览里隐藏未登录的账号」。存储和副作用与原来设置页的「Claude 账号」完全一样。
+struct ClaudeAccountManageGroup: View {
+    var accounts: [ClaudeAccountStat]
+    var onChange: () -> Void
+    @AppStorage("claudeHideSignedOut") private var hideSignedOut = false
+
+    var body: some View {
+        let sorted = accounts.sorted { $0.number < $1.number }
+        VStack(alignment: .leading, spacing: 6) {
+            AccountInsetGroup {
+                ForEach(Array(sorted.enumerated()), id: \.element.id) { index, a in
+                    if index > 0 { Rectangle().fill(Theme.separator).frame(height: 0.5).padding(.leading, 24) }
+                    HStack(spacing: 8) {
+                        AccountBadge(number: a.number, tint: Theme.claude, size: 16)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(a.live ? L("当前登录") : L("未登录"))
+                                .font(.system(size: Theme.fontSize(11.5)))
+                                .foregroundStyle(a.live ? Theme.okGreen : Theme.warnOrange)
+                            Text(Self.profileLine(a))
+                                .font(.num(Theme.fontSize(9.5)))
+                                .foregroundStyle(Theme.tTertiary)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer(minLength: 8)
+                        PanelView.settingsActionButton(icon: "pencil", title: L("邮箱 / 套餐")) {
+                            ClaudeAccountProfileEditor.present(for: a) { onChange() }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                if sorted.count == 2 {
+                    Rectangle().fill(Theme.separator).frame(height: 0.5)
+                    HStack {
+                        Text(L("编号按第一次读到的先后排"))
+                            .font(.system(size: Theme.fontSize(10)))
+                            .foregroundStyle(Theme.tSecondary)
+                        Spacer(minLength: 8)
+                        PanelView.settingsActionButton(icon: "arrow.left.arrow.right", title: L("对调编号")) {
+                            let swapped = ClaudeAccounts.mutate { registry in
+                                ClaudeAccounts.swapNumbers(sorted[0].org, sorted[1].org, in: &registry)
+                            }
+                            if swapped { onChange() }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                Rectangle().fill(Theme.separator).frame(height: 0.5)
+                HStack {
+                    Text(L("总览里隐藏未登录的账号"))
+                        .font(.system(size: Theme.fontSize(11)))
+                        .foregroundStyle(Theme.tPrimary)
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: $hideSignedOut)
+                        .toggleStyle(PanelSwitchStyle(compact: true))
+                        .labelsHidden()
+                        .fixedSize()
+                }
+                .padding(.vertical, 8)
+            }
+        }
+    }
+
+    /// 账号行的第二行：填了邮箱 / 套餐就显示它们，没填显示组织 ID 前 8 位。
+    static func profileLine(_ a: ClaudeAccountStat) -> String {
+        let parts = [a.email, a.plan?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? L("组织 %@", String(a.org.prefix(8)) + "…") : parts.joined(separator: " · ")
     }
 }
 
@@ -615,7 +698,7 @@ struct GrokAccountCard: View {
 
     private var openSettingsButton: some View {
         Button(action: onOpenSettings) {
-            Text(L("去设置里开启"))
+            Text(L("去设置开启"))
                 .font(.system(size: Theme.fontSize(11), weight: .medium))
                 .foregroundStyle(Theme.tPrimary)
                 .padding(.horizontal, 10).padding(.vertical, 5)

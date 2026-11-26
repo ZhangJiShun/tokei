@@ -157,9 +157,10 @@ struct AccountsPageView: View {
     let store: Store
     /// 观察面板闸门而不是 Store：面板收起时不随后台刷新重算（见 StoreGate）。
     @ObservedObject private var gate: StoreGate
-    var onOpenSettings: () -> Void
+    /// 跳到设置「AI 工具」里某一行（参数是那一行的 key，如 "ai-grok"）。
+    var onOpenSettings: (String) -> Void
 
-    init(store: Store, onOpenSettings: @escaping () -> Void = {}) {
+    init(store: Store, onOpenSettings: @escaping (String) -> Void = { _ in }) {
         self.store = store
         self._gate = ObservedObject(wrappedValue: store.gate)
         self.onOpenSettings = onOpenSettings
@@ -181,7 +182,7 @@ struct AccountsPageView: View {
             .staggerIn(0)
 
             if let claude = usage?.claude {
-                ClaudeAccountsCard(claude: claude, sync: sync).staggerIn(1)
+                ClaudeAccountsCard(claude: claude, sync: sync, onChange: { store.refresh() }).staggerIn(1)
             }
             if let codex = usage?.codex, CodexAccountCard.hasContent(codex) {
                 CodexAccountCard(codex: codex).staggerIn(2)
@@ -195,7 +196,7 @@ struct AccountsPageView: View {
             }
             if let grok = usage?.grok, GrokAccountCard.isVisible(grok, liveEnabled: grokLiveQuotaEnabled) {
                 GrokAccountCard(grok: grok, liveEnabled: grokLiveQuotaEnabled,
-                                onOpenSettings: onOpenSettings).staggerIn(5)
+                                onOpenSettings: { onOpenSettings("ai-grok") }).staggerIn(5)
             }
         }
         .onAppear { sync.refresh() }

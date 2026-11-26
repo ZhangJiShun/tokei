@@ -364,7 +364,7 @@ final class AutoWakeManager: ObservableObject {
     private func notifyFailure(_ slot: Int, state: AutoWakeAccountState) {
         let content = UNMutableNotificationContent()
         content.title = L("自动唤醒失败")
-        content.body = L("账号 %@ 连续 %@ 次没能点着新窗口。可以在设置里看详情或重新登录。",
+        content.body = L("账号 %@ 连续 %@ 次自动唤醒失败，可以在「账号」页看详情或重新登录。",
                          "\(slot)", "\(state.failCount)")
         let request = UNNotificationRequest(
             identifier: "tokei-autowake-\(slot)", content: content, trigger: nil)

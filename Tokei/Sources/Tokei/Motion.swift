@@ -64,6 +64,8 @@ enum Motion {
     static var brightnessFill: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.3) }
     /// 鼠标悬停的高亮：很快，不拖泥带水。
     static var hover: Animation { reduced ? fade : .easeOut(duration: 0.12) }
+    /// 深链跳到设置某一行时那一行闪一下底色（亮起和褪掉都用它）。
+    static var flash: Animation { reduced ? fade : .easeOut(duration: 0.45) }
     /// 庆祝类的弹出（成就徽标）：偏弹的弹簧。「减少动态效果」时调用方应直接跳过这类动画。
     static var pop: Animation { .spring(response: 0.45, dampingFraction: 0.5) }
     /// 成就徽标上扫过的一道微光。

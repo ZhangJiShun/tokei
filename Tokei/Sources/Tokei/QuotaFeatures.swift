@@ -26,7 +26,7 @@ struct QuotaNotificationClient {
 }
 
 extension QuotaAlertSample {
-    var toolName: String { ["claude": "Claude", "codex": "Codex", "kimicode": "Kimi", "grok": "Grok"][tool] ?? tool }
+    var toolName: String { QuotaAlertPolicy.alertToolNames[tool] ?? tool }
     var windowName: String {
         switch window {
         case "week": return L("周窗口")
@@ -273,8 +273,8 @@ final class QuotaAlertCoordinator: NSObject, ObservableObject, UNUserNotificatio
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         if let tool = response.notification.request.content.userInfo["tokeiQuotaTool"] as? String,
-           ["claude", "codex", "kimicode", "grok"].contains(tool) {
-            DispatchQueue.main.async { [weak self] in self?.onOpenTool?(tool) }
+           let cardID = QuotaAlertPolicy.overviewCardID(forAlertTool: tool) {
+            DispatchQueue.main.async { [weak self] in self?.onOpenTool?(cardID) }
         }
         completionHandler()
     }
