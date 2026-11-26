@@ -34,6 +34,20 @@ class AntigravityDaemonRegressionTests(unittest.TestCase):
             merged = USAGE._antigravity_merge_daemon_processes([process], [stale, valid])
         self.assertEqual(merged[0]["csrf_token"], "current-fixture")
 
+    def test_desktop_hub_daemon_file_supplies_credentials(self):
+        # 桌面版 2.x 写 hub_<端口>.json（不是 ls_*.json），命令行也不带 --csrf_token。
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "hub_54440.json").write_text(json.dumps({
+                "pid": 4321, "httpsPort": 54439, "httpPort": 54440,
+                "lsVersion": "2.34.0", "csrfToken": "hub-fixture",
+            }))
+            with mock.patch.object(USAGE, "ANTIGRAVITY_DAEMON_DIRS", [directory]), \
+                 mock.patch.object(USAGE, "_antigravity_pid_alive", return_value=True):
+                entries = USAGE._antigravity_daemon_credentials()
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["token"], "hub-fixture")
+        self.assertEqual(entries[0]["ports"], [54439, 54440])
+
     def test_windows_daemon_discovery_uses_read_only_process_queries(self):
         kernel = mock.Mock()
         kernel.OpenProcess.return_value = 99

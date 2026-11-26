@@ -10335,8 +10335,11 @@ def _antigravity_daemon_credentials():
     """桌面版/IDE 的 daemon 发现文件里有 pid/端口/CSRF;命令行拿不到 token 时用它兜底。
     口令只放在返回值里（内存），不写进任何缓存文件。"""
     found = []
+    # 桌面版 2.x（hub 模式）把同样字段写进 hub_<端口>.json，命令行里也不再带 --csrf_token。
     for directory in ANTIGRAVITY_DAEMON_DIRS:
-        for path in glob.glob(os.path.join(directory, "ls_*.json")):
+        paths = sorted(glob.glob(os.path.join(directory, "ls_*.json"))
+                       + glob.glob(os.path.join(directory, "hub_*.json")))
+        for path in paths:
             data = _load_json(path, {})
             if not isinstance(data, dict):
                 continue
