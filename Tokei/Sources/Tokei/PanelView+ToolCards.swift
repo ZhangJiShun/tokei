@@ -601,7 +601,31 @@ extension PanelView {
         let quota = stat?.quota.flatMap { $0.windows.isEmpty ? nil : $0 }
         VStack(alignment: .leading, spacing: 11) {
             cardHead("Doubao Work", tint: Theme.doubaoWork, toolID: "doubaowork")
-            if let quota {
+            if let login = stat?.quota, login.status == "login_required",
+               login.balance?.available != nil || !login.windows.isEmpty {
+                doubaoLoginNotice(updated: login.updated)
+                doubaoSessionsRow(r)
+                Text(L("Tokei 里单独保存的豆包官网登录已失效，和豆包 App 本身的登录无关。"))
+                    .font(.system(size: Theme.fontSize(8.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let package = stat?.quota, package.packageOnly, let balance = package.balance {
+                doubaoPackages(balance, fresh: package.isFresh(), updated: package.updated)
+                doubaoSessionsRow(r)
+                if package.isFresh() {
+                    Text(L("读自豆包官网「订阅与额度管理」 · 更新于 %@", Fmt.localTime(package.updated ?? 0)))
+                        .font(.system(size: Theme.fontSize(8.5)))
+                        .foregroundStyle(Theme.tTertiary)
+                } else {
+                    HStack {
+                        Text(L("上次读取的额度，等待刷新"))
+                            .font(.system(size: Theme.fontSize(8.5)))
+                            .foregroundStyle(Theme.tTertiary)
+                        Spacer()
+                        doubaoConnectButton(L("重新连接"))
+                    }
+                }
+            } else if let quota {
                 let fresh = quota.isFresh()
                 let rows = quota.windows.sorted { $0.window_type < $1.window_type }
                 ForEach(Array(rows.enumerated()), id: \.element.window_type) { tier, window in
@@ -656,6 +680,120 @@ extension PanelView {
                 doubaoConnectButton(stat?.quota == nil ? L("连接豆包账号查看额度") : L("重新连接"), icon: true)
             }
         }
+    }
+
+    /// 今日新建会话（豆包卡里各种状态共用的一行）。
+    func doubaoSessionsRow(_ r: DoubaoWorkRange) -> some View {
+        HStack {
+            Text(DoubaoWorkStat.activityLabel(for: sel))
+            Spacer()
+            Text(Fmt.human(r.sessions)).font(.num(Theme.fontSize(10.5)))
+        }
+        .font(.system(size: Theme.fontSize(10)))
+        .foregroundStyle(Theme.tSecondary)
+    }
+
+    /// 登录过期：橙色提示条 + 重新登录。保留「额度停在哪天」，不冒充当前额度。
+    func doubaoLoginNotice(updated: Int?) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: Theme.fontSize(13)))
+                .foregroundStyle(Theme.staleAmber)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("豆包登录已过期"))
+                    .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                if let updated {
+                    Text(L("额度停在 %@ 的读数", Fmt.reset(updated)))
+                        .font(.num(Theme.fontSize(9.5)))
+                        .foregroundStyle(Theme.tSecondary)
+                }
+            }
+            Spacer(minLength: 6)
+            doubaoConnectButton(L("重新登录"))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.staleAmber.opacity(0.13)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.staleAmber.opacity(0.3), lineWidth: 1))
+    }
+
+    /// 额度包：顶部可用合计与构成，下面先到期的两包各一条（条长 = 剩余），其余合成一行。
+    @ViewBuilder
+    func doubaoPackages(_ balance: DoubaoWorkQuotaBalance, fresh: Bool, updated: Int?) -> some View {
+        let shown = Array(balance.itemsByExpiry.prefix(2))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(balance.available.map { Fmt.grouped(Int($0.rounded())) } ?? "—")
+                    .font(.num(Theme.fontSize(22), .semibold))
+                    .foregroundStyle(fresh ? Theme.tPrimary : Theme.tSecondary)
+                    .numberTransition(balance.available.map { Fmt.grouped(Int($0.rounded())) } ?? "—")
+                Text(L("可用额度"))
+                    .font(.system(size: Theme.fontSize(10)))
+                    .foregroundStyle(Theme.tSecondary)
+                Spacer(minLength: 6)
+                if let summary = balance.summaryText {
+                    Text(summary)
+                        .font(.num(Theme.fontSize(10)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { tier, item in
+                let pct = item.remainingPercent ?? 0
+                let tint = Theme.quotaBarColor(remaining: pct, base: Theme.doubaoWork, tier: tier, stale: !fresh)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(item.displayName)
+                        .font(.system(size: Theme.fontSize(11.5)))
+                        .foregroundStyle(Theme.tPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    if let remaining = item.remaining {
+                        Text(L("剩 %@", Fmt.grouped(Int(remaining.rounded()))))
+                            .font(.num(Theme.fontSize(10), .semibold))
+                            .foregroundStyle(fresh ? Theme.doubaoWork : Theme.tSecondary)
+                    }
+                    Text(doubaoPackageCaption(item))
+                        .font(.num(Theme.fontSize(10)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(.top, 11)
+                Capsule().fill(Theme.trackFill)
+                    .frame(height: 5)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { proxy in
+                            Capsule().fill(tint)
+                                .frame(width: proxy.size.width * min(1, max(0, pct / 100)))
+                                .animation(Motion.ring, value: pct)
+                        }
+                    }
+                    .padding(.top, 6)
+            }
+            if let rest = balance.restRemaining(after: shown.count) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(L("其余额度"))
+                        .font(.system(size: Theme.fontSize(11.5)))
+                        .foregroundStyle(Theme.tPrimary)
+                    Spacer()
+                    Text(L("剩 %@", Fmt.grouped(Int(rest.rounded()))))
+                        .font(.num(Theme.fontSize(10), .semibold))
+                        .foregroundStyle(fresh ? Theme.doubaoWork.opacity(0.75) : Theme.tSecondary)
+                }
+                .padding(.top, 11)
+            }
+        }
+    }
+
+    /// 「/ 7,200 · 12-24 11:40 到期」：总量和到期（或重置）时间。
+    func doubaoPackageCaption(_ item: DoubaoWorkQuotaBalance.Item) -> String {
+        var parts: [String] = []
+        if let total = item.total { parts.append("/ " + Fmt.grouped(Int(total.rounded()))) }
+        if let end = item.end {
+            parts.append(item.time_type == 1 ? L("%@ 重置", Fmt.reset(end)) : L("%@ 到期", Fmt.reset(end)))
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// 豆包额度的连接入口：小胶囊，只在没连接或读数过期时出现。

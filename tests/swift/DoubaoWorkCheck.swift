@@ -176,6 +176,30 @@ struct DoubaoWorkCheck {
         try expect(totals.sessions == 2 && totals.calls == 0 && totals.tokens == 0 && totals.cost == 0,
                    "activity must not inflate token/cost totals")
 
+        // 额度包（免费体验 / 赠送）：没有窗口也算已连接，可用点数、剩余比例、其余合计都算得出。
+        var packageStat = stat([a])
+        packageStat["quota"] = ["version": 1, "status": "connected", "updated": 1800000000, "windows": [], "balance": [
+            "total": 14443, "summaries": [["category": 1, "remaining": 7200], ["category": 3, "remaining": 7243]],
+            "items": [["name": "活动赠送额度", "category": 3, "used": 57, "total": 200, "used_percent": 28.5,
+                       "end_time_ms": 1796874780000, "time_type": 2],
+                      ["name": "小豆体验套餐", "category": 1, "used": 0, "total": 7200, "used_percent": 0,
+                       "end_time_ms": 1798256400000, "time_type": 2]],
+            "has_more": true]]
+        let packages = try fixture(packageStat)
+        guard let balance = packages.doubaoWork.quota?.balance else { throw Failure.assertion("balance must decode") }
+        try expect(packages.doubaoWork.quota?.packageOnly == true, "package-only snapshot")
+        try expect(balance.available == 14443, "official total is used")
+        try expect(balance.itemsByExpiry.first?.name == "活动赠送额度", "earliest expiry first")
+        try expect(balance.itemsByExpiry.first?.remaining == 143, "remaining = total - used")
+        try expect(balance.restRemaining(after: 2) == 7100, "rest = total - shown")
+        try expect(abs((balance.remainingPercent ?? 0) - 14443.0 / 14500.0 * 100) < 0.01, "bar = available / granted")
+        try expect(balance.summaryText == "套餐 7,200 · 赠送 7,243", "summary wording")
+        var badPackage = stat([a])
+        badPackage["quota"] = ["version": 1, "status": "connected", "updated": 1800000000, "windows": [],
+                               "balance": ["total": -1, "summaries": [], "items": [], "has_more": false]]
+        let rejected = try fixture(badPackage)
+        try expect(rejected.doubaoWork.quota == nil, "invalid balance rejects the snapshot")
+
         _ = NSApplication.shared
         guard let png = UsageShareImage.pngData(line: line, range: .today), !png.isEmpty else {
             throw Failure.assertion("activity-only share must render a real PNG")

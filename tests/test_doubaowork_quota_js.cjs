@@ -135,3 +135,47 @@ test('unauthenticated responses and login redirects report login_required', asyn
   assert.equal(redirectPosts.length, 1);
   assert.equal(redirectPosts[0].snapshot.status, 'login_required');
 });
+function balanceFixture() {
+  return {code: 0, data: {member_info: {hasActiveSubscription: false}, quota_balance_overview: {
+    total_remaining_amount: '14,443',
+    summaries: [{category: 1, title: '套餐', remaining_amount: '7,200'},
+                {category: 3, title: '赠送', remaining_amount: '7,243'}],
+    top_items: [
+      {display_name: '小豆体验套餐', category: 1, used_amount: '0', total_amount: '7,200', used_percent: 0,
+        end_time: 1798256400000, time_type: 2, user_id: 'synthetic-id'},
+      {display_name: '活动赠送额度', category: 3, used_amount: '57', total_amount: '200', used_percent: 28.5,
+        end_time: 1796874780000, time_type: 2}],
+    has_more: true}}};
+}
+test('quota packages (free trial / gifts) project balance without identity', () => {
+  const value = project(balanceFixture());
+  assert.equal(value.status, 'connected');
+  assert.equal(value.windows.length, 0);
+  assert.equal(value.balance.total, 14443);
+  assert.equal(JSON.stringify(value.balance.summaries), JSON.stringify([{category: 1, remaining: 7200}, {category: 3, remaining: 7243}]));
+  assert.equal(value.balance.items[1].name, '活动赠送额度');
+  assert.equal(value.balance.items[1].used, 57);
+  assert.equal(value.balance.items[1].total, 200);
+  assert.equal(value.balance.items[0].end_time_ms, 1798256400000);
+  assert.equal(value.balance.has_more, true);
+  assert.equal(JSON.stringify(value).includes('synthetic'), false);
+});
+test('package amounts accept 万 and reject junk instead of guessing zero', () => {
+  const raw = balanceFixture();
+  raw.data.quota_balance_overview.total_remaining_amount = '1.2万';
+  raw.data.quota_balance_overview.top_items[0].used_amount = 'abc';
+  raw.data.quota_balance_overview.top_items[0].used_percent = 'x';
+  const value = project(raw);
+  assert.equal(value.balance.total, 12000);
+  assert.equal(value.balance.items[0].used, null);
+  assert.equal(value.balance.items[0].used_percent, null);
+  raw.data.quota_balance_overview = {total_remaining_amount: 'n/a', top_items: []};
+  assert.equal(project(raw), null);
+});
+test('subscription windows and packages can coexist', () => {
+  const raw = fixture();
+  raw.data.quota_balance_overview = balanceFixture().data.quota_balance_overview;
+  const value = project(raw);
+  assert.equal(value.windows.length, 2);
+  assert.equal(value.balance.total, 14443);
+});

@@ -971,3 +971,30 @@
 "Gemini 模型" = "Gemini models";
 "Claude · GPT 模型" = "Claude · GPT models";
 "还没读到额度。agy 没在运行，或本机服务暂时读不到；打开 agy 后会自动读取。" = "No quota read yet. agy isn't running, or its local service can't be reached; it will be read automatically once agy is open.";
+
+/* 豆包额度包 / 登录过期（2026-11-25） */
+"%@ 到期" = "Expires %@";
+"%@ 后到期" = "Expires in %@";
+"%@ 的读数" = "Reading from %@";
+"%@ 重置" = "Resets %@";
+"%@ 天后到期" = "Expires in %@ days";
+"%@ 天后重置" = "Resets in %@ days";
+"Tokei 里单独保存的豆包官网登录已失效，和豆包 App 本身的登录无关。" = "The Doubao website sign-in saved in Tokei has expired. This is separate from the Doubao app's own sign-in.";
+"其余额度" = "Other credits";
+"其余额度 %@" = "Other credits %@";
+"创作包" = "Creation pack";
+"剩 %@" = "%@ left";
+"可用 %@" = "%@ available";
+"可用额度" = "Available credits";
+"可用额度 %@" = "Available credits %@";
+"套餐" = "Plan";
+"已连接 · 更新于 %@" = "Connected · updated %@";
+"登录已过期 · 上次读到额度 %@" = "Sign-in expired · last read %@";
+"登录已过期，打开面板重新登录" = "Sign-in expired. Open the panel to sign in again";
+"读自豆包官网「订阅与额度管理」 · 更新于 %@" = "From Doubao's Subscription & Quota page · updated %@";
+"豆包登录已过期" = "Doubao sign-in expired";
+"赠送" = "Gift";
+"重新登录" = "Sign in again";
+"重新登录豆包" = "Sign in to Doubao again";
+"额度停在 %@ 的读数" = "Credits shown as of %@";
+"额度包" = "Credit pack";

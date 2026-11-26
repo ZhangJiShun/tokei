@@ -170,6 +170,13 @@ enum MenuBarDynamic {
                     panel: MiniPanelContent(groups: [group], also: otherAlso)))
         }
 
+        // 豆包工作只有额度包（免费体验 / 赠送，按点数计）：菜单栏写可用点数，悬停卡片列各包。
+        if tool.metric == .optionalQuota, let usage,
+           let result = packageResult(tool: tool, usage: usage, others: others, otherNotes: otherNotes,
+                                      otherAlso: otherAlso, now: now, keepAwake: keepAwake) {
+            return result
+        }
+
         // 豆包工作：额度要主动连接账号才有。读得到窗口（哪怕过期）就走下面和别的工具同一条额度路径；
         // 读不到才退回「今日新建会话」，并按连接状态说清原因。
         if tool.metric == .optionalQuota,
@@ -213,6 +220,66 @@ enum MenuBarDynamic {
                                      shownID: window?.id, status: .inUse, also: otherAlso, now: now)
         }
         return Result(presentation: presentation, hover: hover)
+    }
+
+    /// 豆包额度包：可用点数 + 先到期的两包。登录过期时数字写「—」、图标加橙点，卡片保留上次读数并提示重新登录。
+    static func packageResult(tool: ActivityTool, usage: Usage, others: [ActivityTool],
+                              otherNotes: [MiniPanelContent.Footnote], otherAlso: [MiniPanelContent.Also],
+                              now: Date, keepAwake: Bool) -> Result? {
+        guard let quota = usage.doubaoWork.quota, quota.windows.isEmpty, let balance = quota.balance,
+              let available = balance.available else { return nil }
+        let login = quota.status == "login_required"
+        let fresh = quota.isFresh(now: now)
+        let amount = Fmt.human(Int(available.rounded()))
+        let barFraction = login ? nil : balance.remainingPercent.map { $0 / 100 }
+        let menuText = login ? "—" : amount
+        let presentation = presentation(
+            tool: tool, remaining: nil, stale: !fresh && !login, hasUsage: true,
+            extraTools: others.count, keepAwake: keepAwake, valueText: menuText,
+            valueBar: .init(fraction: barFraction, alpha: fresh ? 1 : 0.35), warning: login)
+
+        let shown = Array(balance.itemsByExpiry.prefix(2))
+        let rows: [MiniPanelContent.Row] = login ? [] : shown.enumerated().map { index, item in
+            let pct = item.remainingPercent ?? 0
+            let tone: MiniPanelContent.Tone = pct <= 15 ? .crit : (pct <= 30 ? .warn : .ok)
+            return .init(id: "pkg\(index)", title: item.displayName, remaining: pct,
+                         state: fresh ? .fresh : .stale, resetIn: nil, pace: nil, shown: false, tone: tone,
+                         valueText: item.remaining.map { Fmt.grouped(Int($0.rounded())) } ?? "—",
+                         trailingText: packageExpiry(item, now: now))
+        }
+        let sessions = L("今日新建会话 %@", Fmt.human(usage.doubaoWork.ranges.get(.today).sessions))
+        var after = [sessions]
+        if !login, let rest = balance.restRemaining(after: shown.count) {
+            after.insert(L("其余额度 %@", Fmt.grouped(Int(rest.rounded()))), at: 0)
+        }
+        let big = MiniPanelContent.Big(
+            value: amount,
+            label: login ? L("%@ 的读数", Fmt.day(quota.updated)) : L("可用额度"),
+            note: login ? L("登录已过期，打开面板重新登录") : (fresh ? nil : L("读数已过期")),
+            warning: login)
+        let group = MiniPanelContent.Group(toolID: tool.id, name: tool.displayName, status: .inUse,
+                                           rows: rows, big: big, after: after.joined(separator: " · "))
+        var lines = [L("可用额度 %@", Fmt.grouped(Int(available.rounded())))]
+        if login { lines.append(L("登录已过期，打开面板重新登录")) }
+        return Result(
+            presentation: presentation,
+            hover: StatusHoverContent(title: tool.displayName, lines: lines, footnotes: otherNotes.map(\.text),
+                                      panel: MiniPanelContent(groups: [group], also: otherAlso)))
+    }
+
+    /// 额度包的到期 / 重置写法：10 天内写「N 天后到期」，更远写「12-24 到期」。
+    static func packageExpiry(_ item: DoubaoWorkQuotaBalance.Item, now: Date) -> String? {
+        guard let end = item.end else { return nil }
+        let refresh = item.time_type == 1
+        let seconds = end - Int(now.timeIntervalSince1970)
+        if seconds <= 0 { return refresh ? L("已重置，等下一次读数") : L("已到期") }
+        if seconds < 86_400 {
+            let text = QuotaPace.duration(minutes: Double(seconds) / 60)
+            return refresh ? L("%@ 后重置", text) : L("%@ 后到期", text)
+        }
+        let days = Int((Double(seconds) / 86_400).rounded(.up))
+        if days <= 10 { return refresh ? L("%@ 天后重置", String(days)) : L("%@ 天后到期", String(days)) }
+        return refresh ? L("%@ 重置", Fmt.day(end)) : L("%@ 到期", Fmt.day(end))
     }
 
     /// 豆包额度读不到时，大块下面那行小字：没连接 / 登录过期 / 暂时读不到，各说各的。
@@ -340,6 +407,10 @@ enum MenuBarDynamic {
                         row.remaining = w.remaining
                         row.stale = w.stale
                     }
+                } else if other.metric == .optionalQuota, let q = usage.doubaoWork.quota, q.windows.isEmpty,
+                          let available = q.balance?.available {
+                    row.text = q.status == "login_required"
+                        ? L("登录已过期") : L("可用 %@", Fmt.human(Int(available.rounded())))
                 } else if other.metric == .optionalQuota {
                     row.text = L("今日新建会话 %@", Fmt.human(usage.doubaoWork.ranges.get(.today).sessions))
                 }
@@ -369,10 +440,12 @@ enum MenuBarDynamic {
 
     /// 一份菜单栏呈现：单色细环 + 百分比。拆出来是为了离屏截图能直接喂入各种剩余量。
     /// `valueText` 非空时直接写这段文字（没有额度的工具写积分），只画图标、不画环。
+    /// `valueBar`：写文字时也画细条（豆包额度包：剩余 / 已发放）。`warning`：图标右下角画橙点（豆包登录过期）。
     static func presentation(tool: ActivityTool, remaining: Double?, stale: Bool, hasUsage: Bool,
-                             extraTools: Int, keepAwake: Bool, valueText: String? = nil) -> MenuBarPresentation {
+                             extraTools: Int, keepAwake: Bool, valueText: String? = nil,
+                             valueBar: MenuBarPresentation.Bar? = nil, warning: Bool = false) -> MenuBarPresentation {
         let image = ringImage(tool: tool, remaining: remaining, stale: stale,
-                              extraTools: extraTools, keepAwake: keepAwake, bare: valueText != nil)
+                              extraTools: extraTools, keepAwake: keepAwake, bare: valueText != nil, warning: warning)
         let text: String
         if !hasUsage { text = "…" }
         else if let valueText { text = valueText }
@@ -382,15 +455,16 @@ enum MenuBarDynamic {
         let title = NSAttributedString(
             string: text,
             attributes: [.font: valueFont].merging(
-                MenuBarInk.attributes(alpha: stale ? 0.4 : (remaining == nil && valueText == nil ? 0.55 : 1)),
+                MenuBarInk.attributes(alpha: stale ? 0.4 : (remaining == nil && (valueText == nil || valueText == "—") ? 0.55 : 1)),
                 uniquingKeysWith: { $1 }))
         let bar: MenuBarPresentation.Bar? = valueText == nil
-            ? .init(fraction: remaining.map { $0 / 100 }, alpha: stale ? 0.35 : 1) : nil
+            ? .init(fraction: remaining.map { $0 / 100 }, alpha: stale ? 0.35 : 1) : valueBar
+        let barKey = bar.map { "\($0.fraction.map { Int($0 * 100) } ?? -1)" } ?? "none"
         return MenuBarPresentation(
             segments: [.init(image: image, title: title, bar: bar)],
-            signature: "dyn|\(tool.rawValue)|\(text)|\(stale)|\(extraTools)|\(keepAwake)",
+            signature: "dyn|\(tool.rawValue)|\(text)|\(stale)|\(extraTools)|\(keepAwake)|\(barKey)|\(warning)",
             layout: "dyn",
-            monochrome: !keepAwake)
+            monochrome: !keepAwake && !warning)
     }
 
     /// 悬停卡的文字版（系统提示的后备、读屏）：工具名；每个窗口「剩余 · 重置倒计时」。
@@ -426,14 +500,16 @@ enum MenuBarDynamic {
     /// `bare`：保留的参数（没有额度的工具现在和别的工具一样只画图形，区别在于下面不画细条）。
     static func ringImage(tool: ActivityTool, remaining: Double?, stale: Bool,
                           extraTools: Int, keepAwake: Bool,
-                          muted: Bool = false, bare: Bool = false) -> NSImage {
+                          muted: Bool = false, bare: Bool = false, warning: Bool = false) -> NSImage {
         let side: CGFloat = 16
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             ToolIcons.drawMark(tool, in: rect, alpha: stale ? 0.62 : (muted ? 0.75 : 1))
             // 同时还有别的工具在用：右上角一个小点（细节在悬停面板里）。
             if extraTools > 0 { badge(at: NSPoint(x: side - 2.2, y: side - 2.2), color: MenuBarInk.color) }
+            // 需要处理（豆包登录过期）：右下角橙点；保持唤醒的绿点这时让到左下角。
+            if warning { badge(at: NSPoint(x: side - 2.2, y: 2.2), color: .systemOrange) }
             // 保持唤醒开着：右下角一个小绿点。
-            if keepAwake { badge(at: NSPoint(x: side - 2.2, y: 2.2), color: .systemGreen) }
+            if keepAwake { badge(at: NSPoint(x: warning ? 2.2 : side - 2.2, y: 2.2), color: .systemGreen) }
             return true
         }
     }

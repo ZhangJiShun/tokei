@@ -116,8 +116,9 @@ enum QuotaDialBuilder {
             updated = g.q_updated
         case "doubaowork":
             // 豆包额度要连接账号才有；读数过期或瞬断（仍保留旧窗口）时标成过期保留展示，不从菜单栏/悬停卡抹掉。
-            guard let q = u.doubaoWork.quota,
-                  q.status == "connected" || (q.status == "unavailable" && !q.windows.isEmpty) else { return nil }
+            // 只有额度包（按点数计、没有窗口）时不进窗口路径：菜单栏和悬停卡片另走点数显示（MenuBarDynamic.packageResult）。
+            guard let q = u.doubaoWork.quota, !q.windows.isEmpty,
+                  q.status == "connected" || q.status == "unavailable" else { return nil }
             w = q.windows.sorted { $0.window_type < $1.window_type }.map { x in
                 let spanMinutes: Double? = {
                     if x.start_time_ms > 0, x.end_time_ms > x.start_time_ms {

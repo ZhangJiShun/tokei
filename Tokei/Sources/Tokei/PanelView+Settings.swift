@@ -640,6 +640,26 @@ extension PanelView {
         SettingsAutoWakeSectionView()
     }
 
+    /// 设置里豆包额度那一行的状态：登录过期（橙）/ 已连接 / 暂时读不到。没连过返回 nil。
+    var doubaoQuotaStatusLine: (text: String, warning: Bool)? {
+        guard let quota = store.usage?.doubaoWork.quota else { return nil }
+        switch quota.status {
+        case "login_required":
+            let last = quota.updated.map { L("登录已过期 · 上次读到额度 %@", Fmt.reset($0)) } ?? L("登录已过期")
+            return ("● " + last, true)
+        case "connected" where quota.isFresh():
+            return ("● " + L("已连接 · 更新于 %@", Fmt.localTime(quota.updated ?? 0)), false)
+        default:
+            return ("● " + L("额度暂时读不到，会自动重试"), false)
+        }
+    }
+
+    var doubaoConnectTitle: String {
+        guard let quota = store.usage?.doubaoWork.quota else { return L("连接豆包账号查看额度") }
+        if quota.status == "login_required" { return L("重新登录豆包") }
+        return quota.isFresh() ? L("重新连接") : L("连接豆包账号查看额度")
+    }
+
     /// 工具管理子页里的联网查询开关：Codex 额外重置动态、Codex 实时额度、Codex 订阅到期日、模型价格自动核对、豆包额度。
     /// 「应用活跃统计」随改版挪到了目录下面的「系统」卡里（同一个键、同一个 onChange）。
     var settingsPrivacySection: some View {
@@ -677,12 +697,15 @@ extension PanelView {
             thinDivider
             settingsToggleRow(L("豆包工作额度查询"), isOn: $doubaoWorkQuotaEnabled)
                 .help(L("首次连接时登录豆包官网，登录状态在 Tokei 中保留。之后每 5 分钟静默刷新额度；登录失效时不会自动弹窗。关闭后停止查询，保留登录状态。"))
+            if doubaoWorkQuotaEnabled, let status = doubaoQuotaStatusLine {
+                Text(status.text)
+                    .font(.num(Theme.fontSize(9.5)))
+                    .foregroundStyle(status.warning ? Theme.staleAmber : Theme.tSecondary)
+            }
             Text(L("额度连接为试验功能，登录兼容性仍在验证。"))
                 .font(.system(size: Theme.fontSize(8.5)))
                 .foregroundStyle(Theme.tTertiary)
-            settingsActionButton(icon: "person.crop.circle",
-                                 title: store.usage?.doubaoWork.quota?.isFresh() == true
-                                     ? L("重新连接") : L("连接豆包账号查看额度")) {
+            settingsActionButton(icon: "person.crop.circle", title: doubaoConnectTitle) {
                 DoubaoWorkQuotaBridge.shared.connect()
             }
         }

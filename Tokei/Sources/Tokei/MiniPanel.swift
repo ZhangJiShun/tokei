@@ -43,6 +43,10 @@ struct MiniPanelContent: Equatable {
         var tone: Tone
         /// 同一工具里再分小组（Antigravity：Gemini 模型 / Claude · GPT 模型）；nil = 不分组。
         var section: String? = nil
+        /// 不写百分比、改写这段（豆包额度包写剩余点数「7,200」）；数字和到期时间靠右排。
+        var valueText: String? = nil
+        /// 右边这段替代「N 后重置」（豆包额度包写「12-24 到期」）。
+        var trailingText: String? = nil
 
         /// 判断结论里用的全名（带小组名）。
         var verdictTitle: String { section.map { "\($0) \(title)" } ?? title }
@@ -56,7 +60,9 @@ struct MiniPanelContent: Equatable {
         /// 大数字是 token 时，下面的构成条（输入 / 输出 / 缓存读 / 缓存写）；读不到分项时为 nil。
         var parts: TokenParts?
         /// 大数字下面一行小字，如「64 积分 · 48 次请求」。
-        var footnote: String?
+        var footnote: String? = nil
+        /// 需要用户处理（豆包登录过期）：大数字变淡、`note` 用橙色。
+        var warning = false
     }
 
     struct TokenParts: Equatable {
@@ -83,6 +89,8 @@ struct MiniPanelContent: Equatable {
         var big: Big?
         /// 多账号时，其他账号压成一行摘要。
         var otherAccounts: [OtherAccount] = []
+        /// 窗口行下面一行小字（豆包额度包：「其余额度 7,100 · 今日新建会话 7」）。
+        var after: String? = nil
     }
 
     struct Verdict: Equatable {

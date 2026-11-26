@@ -861,3 +861,30 @@
 "Gemini 模型" = "Modèles Gemini";
 "Claude · GPT 模型" = "Modèles Claude · GPT";
 "还没读到额度。agy 没在运行，或本机服务暂时读不到；打开 agy 后会自动读取。" = "Aucun quota lu. agy n'est pas lancé ou son service local est injoignable ; la lecture reprendra dès qu'agy sera ouvert.";
+
+/* 豆包额度包 / 登录过期（2026-11-25） */
+"%@ 到期" = "Expire le %@";
+"%@ 后到期" = "Expire dans %@";
+"%@ 的读数" = "Valeur du %@";
+"%@ 重置" = "Réinitialisé le %@";
+"%@ 天后到期" = "Expire dans %@ jours";
+"%@ 天后重置" = "Réinitialisé dans %@ jours";
+"Tokei 里单独保存的豆包官网登录已失效，和豆包 App 本身的登录无关。" = "La connexion au site Doubao enregistrée dans Tokei a expiré. Elle est indépendante de celle de l'app Doubao.";
+"其余额度" = "Autres crédits";
+"其余额度 %@" = "Autres crédits %@";
+"创作包" = "Pack création";
+"剩 %@" = "%@ restants";
+"可用 %@" = "%@ disponibles";
+"可用额度" = "Crédits disponibles";
+"可用额度 %@" = "Crédits disponibles %@";
+"套餐" = "Forfait";
+"已连接 · 更新于 %@" = "Connecté · mis à jour %@";
+"登录已过期 · 上次读到额度 %@" = "Connexion expirée · dernière lecture %@";
+"登录已过期，打开面板重新登录" = "Connexion expirée. Ouvrez le panneau pour vous reconnecter";
+"读自豆包官网「订阅与额度管理」 · 更新于 %@" = "Depuis la page Abonnement et quota de Doubao · mis à jour %@";
+"豆包登录已过期" = "Connexion Doubao expirée";
+"赠送" = "Offert";
+"重新登录" = "Se reconnecter";
+"重新登录豆包" = "Se reconnecter à Doubao";
+"额度停在 %@ 的读数" = "Crédits affichés au %@";
+"额度包" = "Pack de crédits";

@@ -214,6 +214,43 @@ struct MiniPanelView: View {
                 Spacer(minLength: 6)
                 statusView(group.status, also: also)
             }
+            if let big = group.big {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(big.value)
+                        .font(.num(Theme.fontSize(20), .semibold))
+                        .foregroundStyle(big.warning ? Theme.Glass.tTertiary : Theme.Glass.tPrimary)
+                        .numberTransition(big.value)
+                    Text(big.label)
+                        .font(.system(size: Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.Glass.tSecondary)
+                }
+                .padding(.top, 8)
+                if let note = big.note {
+                    Text(note)
+                        .font(.system(size: Theme.fontSize(10.5)))
+                        .foregroundStyle(big.warning ? Theme.staleAmber : Theme.Glass.tSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+                if let parts = big.parts {
+                    tokenParts(parts, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.Glass.tPrimary)
+                        .padding(.top, 8)
+                }
+                if let footnote = big.footnote {
+                    Text(footnote)
+                        .font(.num(Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.Glass.tSecondary)
+                        .lineLimit(1)
+                        .padding(.top, parts(big) ? 6 : 3)
+                }
+                if group.rows.isEmpty, let after = group.after {
+                    Text(after)
+                        .font(.num(Theme.fontSize(10)))
+                        .foregroundStyle(Theme.Glass.tTertiary)
+                        .lineLimit(1)
+                        .padding(.top, 6)
+                }
+            }
             ForEach(Array(group.rows.enumerated()), id: \.offset) { index, row in
                 let previous = index > 0 ? group.rows[index - 1] : nil
                 let startsSection = row.section != nil && row.section != previous?.section
@@ -229,35 +266,13 @@ struct MiniPanelView: View {
                 rowView(row, tier: tier, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.Glass.tPrimary)
                     .padding(.top, startsSection ? 4 : 8)
             }
-            if let big = group.big {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(big.value)
-                        .font(.num(Theme.fontSize(20), .semibold))
-                        .foregroundStyle(Theme.Glass.tPrimary)
-                        .numberTransition(big.value)
-                    Text(big.label)
-                        .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.Glass.tSecondary)
-                }
-                .padding(.top, 8)
-                if let note = big.note {
-                    Text(note)
-                        .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.Glass.tSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
-                }
-                if let parts = big.parts {
-                    tokenParts(parts, base: ActivityTool(rawValue: group.toolID).map(Self.baseColor) ?? Theme.Glass.tPrimary)
-                        .padding(.top, 8)
-                }
-                if let footnote = big.footnote {
-                    Text(footnote)
-                        .font(.num(Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.Glass.tSecondary)
-                        .lineLimit(1)
-                        .padding(.top, parts(big) ? 6 : 3)
-                }
+            if !group.rows.isEmpty, let after = group.after {
+                Text(after)
+                    .font(.num(Theme.fontSize(10)))
+                    .foregroundStyle(Theme.Glass.tTertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .padding(.top, 9)
             }
             if !group.otherAccounts.isEmpty {
                 Rectangle().fill(Theme.Glass.separator).frame(height: 1).padding(.top, 10)
@@ -362,13 +377,19 @@ struct MiniPanelView: View {
                                         stale: stale || row.remaining == nil)
         // 数字用工具色满色（只有条分深浅）：浅档的不透明度写成字会看不清。
         let textColor = row.tone == .ok && !stale && row.remaining != nil ? base : color
-        let pct = row.remaining.map { "\(MenuBarPercent.int($0))%" } ?? "—"
-        let trailing: String
+        let pct = row.valueText ?? row.remaining.map { "\(MenuBarPercent.int($0))%" } ?? "—"
+        var trailing: String
         switch row.state {
         case .reset: trailing = L("已重置，等下一次读数")
         case .stale: trailing = L("读数已过期")
         case .notStarted: trailing = L("窗口未开始计时")
         case .fresh: trailing = row.resetIn.map { L("%@ 后重置", $0) } ?? ""
+        }
+        // 额度包：「7,200 · 12-24 到期」整段靠右，数字在前。
+        let amountRow = row.valueText != nil
+        if amountRow, row.state == .fresh || row.state == .stale {
+            trailing = [row.state == .stale ? L("读数已过期") : nil, row.trailingText]
+                .compactMap { $0 }.joined(separator: " · ")
         }
         return VStack(alignment: .leading, spacing: 5) {
             // 按文字基线对齐；小圆点放在叠加层里，不参与对齐（否则会把百分比顶高）。
@@ -383,15 +404,30 @@ struct MiniPanelView: View {
                     }
                     .background(GeometryReader { Color.clear.preference(key: TitleWidthKey.self, value: $0.size.width) })
                     .frame(minWidth: titleWidth, alignment: .leading)
-                Text(pct)
-                    .font(.num(Theme.fontSize(11), .semibold))
-                    .foregroundStyle(textColor)
-                    .numberTransition(pct)
+                if !amountRow {
+                    Text(pct)
+                        .font(.num(Theme.fontSize(11), .semibold))
+                        .foregroundStyle(textColor)
+                        .numberTransition(pct)
+                }
                 Spacer(minLength: 6)
-                Text(trailing)
-                    .font(.num(Theme.fontSize(10)))
-                    .foregroundStyle(Theme.Glass.tSecondary)
-                    .lineLimit(1)
+                if amountRow {
+                    Text(pct)
+                        .font(.num(Theme.fontSize(10.5), .semibold))
+                        .foregroundStyle(textColor)
+                        .numberTransition(pct)
+                    if !trailing.isEmpty {
+                        Text("· " + trailing)
+                            .font(.num(Theme.fontSize(10)))
+                            .foregroundStyle(Theme.Glass.tSecondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text(trailing)
+                        .font(.num(Theme.fontSize(10)))
+                        .foregroundStyle(Theme.Glass.tSecondary)
+                        .lineLimit(1)
+                }
             }
             // 条的高度由轨道自己定死（3pt）。填充条和配速刻度各画在轨道的一层叠加里：
             // 刻度比条高，如果和填充条放在同一个 ZStack，会把容器撑高，弹性高度的填充条跟着变粗。

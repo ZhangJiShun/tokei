@@ -82,6 +82,38 @@ class DoubaoWorkQuotaTests(unittest.TestCase):
             self.path.write_bytes(data)
             self.assertIsNone(USAGE._doubaowork_quota_cache())
 
+    def balance_raw(self):
+        return {"version": 1, "status": "connected", "updated": 1800000000, "windows": [], "balance": {
+            "total": 14443, "summaries": [{"category": 1, "remaining": 7200}, {"category": 3, "remaining": 7243}],
+            "items": [{"name": "小豆体验套餐", "category": 1, "used": 0, "total": 7200, "used_percent": 0,
+                       "end_time_ms": 1798256400000, "time_type": 2},
+                      {"name": "活动赠送额度", "category": 3, "used": 57, "total": 200, "used_percent": 28.5,
+                       "end_time_ms": 1796874780000, "time_type": 2}],
+            "has_more": True}}
+
+    def test_quota_packages_without_windows_are_connected(self):
+        clean = self.read(self.balance_raw())
+        self.assertEqual(clean["status"], "connected")
+        self.assertEqual(clean["windows"], [])
+        self.assertEqual(clean["balance"]["total"], 14443)
+        self.assertEqual(clean["balance"]["items"][1]["used"], 57)
+        self.assertTrue(clean["balance"]["has_more"])
+
+    def test_quota_package_extra_fields_are_dropped_and_bad_rows_reject(self):
+        raw = self.balance_raw()
+        raw["balance"]["items"][0]["account_id"] = "synthetic-account"
+        raw["balance"]["token"] = "synthetic-secret"
+        self.assertNotIn("synthetic", json.dumps(self.read(raw)))
+        for field, value in [("used", -1), ("used", "57"), ("end_time_ms", -1), ("name", "x" * 41),
+                             ("used_percent", 101), ("category", "1")]:
+            raw = self.balance_raw()
+            raw["balance"]["items"][1][field] = value
+            with self.subTest(field=field, value=value):
+                self.assertIsNone(self.read(raw))
+        raw = self.balance_raw()
+        raw["balance"] = {"total": None, "items": []}
+        self.assertIsNone(self.read(raw))
+
     def test_quota_reaches_collector_without_local_conversations(self):
         self.path.write_text(json.dumps(self.raw))
         with mock.patch.object(USAGE, "_doubao_databases", return_value=[]), \

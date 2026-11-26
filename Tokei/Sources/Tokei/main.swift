@@ -1282,7 +1282,8 @@ enum Shot {
                 }
             }
         }
-        struct Sample { var tool: ActivityTool; var remaining: Double?; var stale = false; var extra = 0; var keepAwake = false; var text: String? = nil }
+        struct Sample { var tool: ActivityTool; var remaining: Double?; var stale = false; var extra = 0; var keepAwake = false; var text: String? = nil
+            var bar: MenuBarPresentation.Bar? = nil; var warning = false }
         let samples: [Sample] = [
             .init(tool: .claude, remaining: 49), .init(tool: .codex, remaining: 31), .init(tool: .kimicode, remaining: 12),
             .init(tool: .grok, remaining: 76), .init(tool: .claude, remaining: 28), .init(tool: .codex, remaining: 8),
@@ -1291,6 +1292,9 @@ enum Shot {
             .init(tool: .claude, remaining: 49, keepAwake: true),
             .init(tool: .antigravity, remaining: 62), .init(tool: .antigravity, remaining: 29),
             .init(tool: .workbuddy, remaining: nil, text: "99"), .init(tool: .workbuddy, remaining: nil, text: "1.2万"), // l10n-ignore
+            // 豆包额度包：可用点数 + 剩余细条；登录过期写「—」、右下角橙点。
+            .init(tool: .doubaowork, remaining: nil, text: "1.4万", bar: .init(fraction: 0.996)), // l10n-ignore
+            .init(tool: .doubaowork, remaining: nil, text: "—", bar: .init(fraction: nil), warning: true),
         ]
         let scale: CGFloat = 4
         let cell = NSSize(width: 74, height: 30)
@@ -1316,7 +1320,8 @@ enum Shot {
                 for (column, sample) in samples.enumerated() {
                     let p = MenuBarDynamic.presentation(
                         tool: sample.tool, remaining: sample.remaining, stale: sample.stale, hasUsage: true,
-                        extraTools: sample.extra, keepAwake: sample.keepAwake, valueText: sample.text)
+                        extraTools: sample.extra, keepAwake: sample.keepAwake, valueText: sample.text,
+                        valueBar: sample.bar, warning: sample.warning)
                     // 和真实菜单栏走同一个合成函数，样本里看到的就是按钮上那张图。
                     if let image = MenuBarComposite.image(p.segments, template: false) {
                         image.draw(at: NSPoint(x: CGFloat(column) * cell.width + 10,
@@ -1394,6 +1399,37 @@ enum Shot {
         exit(0)
     }
 
+    /// 豆包额度包的悬停卡片（正常 / 登录过期），走真实的 `MenuBarDynamic.result`，数字照 2026-11-25 官网页面。
+    static func doubaoPackageSamples() -> [MiniPanelContent] {
+        let now = Date()
+        let epoch = Int(now.timeIntervalSince1970)
+        func usage(status: String, updated: Int) -> Usage? {
+            let zero: [String: Any] = ["sessions": 7, "session_ids": []]
+            let empty: [String: Any] = [
+                "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0, "reason": 0, "thoughts": 0,
+                "tokens": 0, "cost": 0, "models": [], "sessions": 0, "tasks": 0, "completed": 0, "failed": 0]
+            let ranges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, empty) })
+            var json: [String: Any] = [:]
+            for tool in ["codex", "gemini", "grok", "hermes", "openclaw", "opencode"] { json[tool] = ["ranges": ranges] }
+            json["claude"] = ["ranges": ranges, "session_name": "", "session_total": 0]
+            json["doubaowork"] = [
+                "ranges": ["today": zero], "source": "doubaowork-local-cache",
+                "quota": ["version": 1, "status": status, "updated": updated, "windows": [], "balance": [
+                    "total": 14443, "summaries": [["category": 1, "remaining": 7200], ["category": 3, "remaining": 7243]],
+                    "items": [["name": "小豆体验套餐", "category": 1, "used": 0, "total": 7200, "used_percent": 0, // l10n-ignore
+                               "end_time_ms": (epoch + 29 * 86400) * 1000, "time_type": 2],
+                              ["name": "活动赠送额度", "category": 3, "used": 57, "total": 200, "used_percent": 28.5, // l10n-ignore
+                               "end_time_ms": (epoch + 9 * 86400 + 3600) * 1000, "time_type": 2]],
+                    "has_more": true]]]
+            return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? Usage.decode(from: $0) }
+        }
+        let events = [ToolActivityEvent(tool: .doubaowork, at: now)]
+        return [usage(status: "connected", updated: epoch - 60), usage(status: "login_required", updated: epoch - 19 * 86400)]
+            .compactMap { $0 }
+            .compactMap { MenuBarDynamic.result(usage: $0, events: events, settings: DynamicMenuBarSettings(), now: now,
+                                                keepAwake: false)?.hover.panel }
+    }
+
     /// `--hover-sample`：把菜单栏悬停迷你面板的各种状态（在用 / 空闲两组 / 过期 / 已重置 / 无额度 / 多账号）
     /// 画在浅、深两种底上。毛玻璃模糊离屏画不出，只核对排版、配色和文案。
     static func hoverSample(path: String) {
@@ -1453,11 +1489,12 @@ enum Shot {
                                otherAccounts: [.init(number: 2, text: "未登录 · 5 小时 88% · 本周 71%")])], // l10n-ignore
                 verdict: .init(text: "5 小时 · 额度充足，预计可撑到重置", tone: .ok)), // l10n-ignore
         ]
+        let allSamples: [MiniPanelContent] = samples + doubaoPackageSamples()
         let schemes: [ColorScheme] = [.light, .dark]
         let content = VStack(spacing: 0) {
             ForEach(Array(schemes.enumerated()), id: \.offset) { _, scheme in
                 HStack(alignment: .top, spacing: 16) {
-                    ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
+                    ForEach(Array(allSamples.enumerated()), id: \.offset) { _, sample in
                         MiniPanelSampleCell(content: sample)
                     }
                 }

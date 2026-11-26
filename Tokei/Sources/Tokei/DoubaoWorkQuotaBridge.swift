@@ -155,9 +155,47 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
 
     @objc private func manualRefresh() { loadQuotaPage() }
 
+    /// 后台静默刷新：先看 Tokei 自己保存的豆包登录项还在不在。不在就直接标「登录已过期」并停掉定时器，
+    /// 不再每 5 分钟打开一次页面空等 45 秒（2026-11 的实际情况：登录 11-06 过期，界面却一直写「等下一次读数」）。
     private func refresh() {
-        guard enabled, !isSystemAsleep, window?.isVisible != true, window?.isMiniaturized != true, makeWebView() else { return }
-        loadQuotaPage()
+        guard enabled, !isSystemAsleep, window?.isVisible != true, window?.isMiniaturized != true else { return }
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+            MainActor.assumeIsolated {
+                guard let self, self.enabled, !self.isSystemAsleep,
+                      self.window?.isVisible != true, self.window?.isMiniaturized != true else { return }
+                guard Self.hasLoginCookie(cookies) else {
+                    self.markLoginRequired()
+                    return
+                }
+                guard self.makeWebView() else { return }
+                self.loadQuotaPage()
+            }
+        }
+    }
+
+    /// 只看名字和有效期，不读值。豆包官网登录后会有 sessionid / sid_tt 一类会话 cookie。
+    nonisolated static func hasLoginCookie(_ cookies: [HTTPCookie], now: Date = Date()) -> Bool {
+        let names: Set<String> = ["sessionid", "sessionid_ss", "sid_tt", "sid_guard"]
+        return cookies.contains { cookie in
+            let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+            return (domain == "doubao.com" || domain.hasSuffix(".doubao.com")) && names.contains(cookie.name)
+                && (cookie.expiresDate.map { $0 > now } ?? true)
+        }
+    }
+
+    /// 登录失效：保留上次读到的窗口和额度包（界面写「某日的读数」），状态改成 login_required，停止后台刷新。
+    private func markLoginRequired() {
+        timeout?.cancel()
+        timer?.invalidate()
+        timer = nil
+        var value = snapshot ?? DoubaoWorkQuota(status: "login_required")
+        value.status = "login_required"
+        snapshot = value
+        save(value)
+        statusLabel?.stringValue = L("尚未读取到额度，请确认登录后点击“读取额度”")
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.unloadWebView() }
+        }
     }
 
     /// 后台静默刷新读完（或失败、超时）就把页面整个卸掉：豆包官网的脚本会一直跑，常驻约 0.9% CPU。
@@ -244,15 +282,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
               var quota = try? JSONDecoder().decode(DoubaoWorkQuota.self, from: data) else { return }
         if quota.status == "login_required" {
             received = true
-            timeout?.cancel()
-            timer?.invalidate()
-            timer = nil
-            snapshot = quota
-            save(quota)
-            statusLabel?.stringValue = L("尚未读取到额度，请确认登录后点击“读取额度”")
-            DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated { self?.unloadWebView() }
-            }
+            markLoginRequired()
             return
         }
         guard quota.status == "connected" else { return }

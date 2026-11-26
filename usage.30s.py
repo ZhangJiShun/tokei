@@ -15292,6 +15292,58 @@ def _empty_doubaowork():
             "source": "doubaowork-local-cache"}
 
 
+def _doubaowork_quota_amount(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value < 1e13:
+        raise ValueError("bad amount")
+    return value
+
+
+def _doubaowork_quota_balance(raw):
+    """额度包（免费体验 / 赠送）投影：只留点数、名称、类别和到期时间；任何一项不合规就整段作废。"""
+    if raw is None:
+        return None
+    try:
+        if not isinstance(raw, dict):
+            raise ValueError("bad balance")
+        total = raw.get("total")
+        total = None if total is None else _doubaowork_quota_amount(total)
+        summaries = raw.get("summaries", [])
+        items = raw.get("items", [])
+        if not isinstance(summaries, list) or len(summaries) > 8 or not isinstance(items, list) or len(items) > 20:
+            raise ValueError("bad lists")
+        clean_summaries = []
+        for row in summaries:
+            if not isinstance(row, dict) or type(row.get("category")) is not int:
+                raise ValueError("bad summary")
+            clean_summaries.append({"category": row["category"],
+                                    "remaining": _doubaowork_quota_amount(row.get("remaining"))})
+        clean_items = []
+        for row in items:
+            if not isinstance(row, dict):
+                raise ValueError("bad item")
+            name, category, end, kind = row.get("name"), row.get("category"), row.get("end_time_ms"), row.get("time_type")
+            percent = row.get("used_percent")
+            if (not isinstance(name, str) or len(name) > 40 or type(category) is not int
+                    or type(end) is not int or not 0 <= end <= 32503680000000 or type(kind) is not int
+                    or (percent is not None and (type(percent) not in (int, float) or not math.isfinite(percent)
+                                                 or not 0 <= percent <= 100))):
+                raise ValueError("bad item")
+            clean_items.append({
+                "name": name, "category": category,
+                "used": None if row.get("used") is None else _doubaowork_quota_amount(row.get("used")),
+                "total": None if row.get("total") is None else _doubaowork_quota_amount(row.get("total")),
+                "used_percent": percent, "end_time_ms": end, "time_type": kind,
+            })
+        if total is None and not clean_items:
+            raise ValueError("empty balance")
+        has_more = raw.get("has_more", False)
+        if type(has_more) is not bool:
+            raise ValueError("bad has_more")
+        return {"total": total, "summaries": clean_summaries, "items": clean_items, "has_more": has_more}
+    except ValueError:
+        return None
+
+
 def _doubaowork_quota_cache(now=None):
     """Read only Tokei's projected quota cache; never browser credentials or APIs."""
     if _tokei_config().get("doubaowork_quota_enabled") is not True:
@@ -15330,9 +15382,14 @@ def _doubaowork_quota_cache(now=None):
             seen.add(kind)
             result.append({"window_type": kind, "used_percent": percent,
                            "start_time_ms": start, "end_time_ms": end, "less_than_one_percent": less})
-        if status == "connected" and (not result or updated is None):
+        balance = _doubaowork_quota_balance(value.get("balance"))
+        if value.get("balance") is not None and balance is None:
+            return None
+        if status == "connected" and ((not result and balance is None) or updated is None):
             return None
         projected = {"version": 1, "status": status, "windows": sorted(result, key=lambda row: row["window_type"])}
+        if balance is not None:
+            projected["balance"] = balance
         if updated is not None:
             projected["updated"] = updated
         return projected

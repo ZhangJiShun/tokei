@@ -1262,16 +1262,125 @@ struct DoubaoWorkQuotaWindow: Codable, Equatable {
     }
 }
 
+/// 豆包「免费体验 / 创作额度包 / 活动赠送」这类按点数计的额度包（官网 `quota_balance_overview`）。
+/// 没有「5 小时 / 每周」窗口，菜单栏和卡片写可用点数。
+struct DoubaoWorkQuotaBalance: Codable, Equatable {
+    struct Summary: Codable, Equatable {
+        /// 1 = 套餐，2 = 创作额度包，3 = 赠送（官网 `QuotaBalanceCategory`）。
+        let category: Int
+        let remaining: Double
+    }
+
+    struct Item: Codable, Equatable {
+        let name: String
+        let category: Int
+        let used: Double?
+        let total: Double?
+        let used_percent: Double?
+        let end_time_ms: Int64
+        /// 1 = 到点重置，2 = 到点作废（官网 `QuotaBalanceTimeType`）。
+        let time_type: Int
+
+        var isValid: Bool {
+            name.count <= 40 && end_time_ms >= 0 && end_time_ms <= 32_503_680_000_000
+                && [used, total].allSatisfy { $0.map { $0.isFinite && $0 >= 0 } ?? true }
+                && (used_percent.map { $0.isFinite && (0...100).contains($0) } ?? true)
+        }
+        var end: Int? { end_time_ms > 0 ? Int(end_time_ms / 1000) : nil }
+        /// 剩余点数：有「已用 / 总量」就直接减；只有百分比时按总量折算。
+        var remaining: Double? {
+            guard let total else { return nil }
+            if let used { return max(0, total - used) }
+            return used_percent.map { total * (100 - $0) / 100 }
+        }
+        /// 剩余比例 0…100（画条用）。
+        var remainingPercent: Double? {
+            if let total, total > 0, let remaining { return min(100, max(0, remaining / total * 100)) }
+            return used_percent.map { 100 - $0 }
+        }
+        var displayName: String {
+            if !name.isEmpty { return name }
+            return DoubaoWorkQuotaBalance.categoryName(category) ?? L("额度包")
+        }
+    }
+
+    let total: Double?
+    let summaries: [Summary]
+    let items: [Item]
+    let has_more: Bool
+
+    var isValid: Bool {
+        (total.map { $0.isFinite && $0 >= 0 } ?? true) && summaries.count <= 8 && items.count <= 20
+            && items.allSatisfy(\.isValid) && summaries.allSatisfy { $0.remaining.isFinite && $0.remaining >= 0 }
+            && (total != nil || !items.isEmpty)
+    }
+
+    static func categoryName(_ category: Int) -> String? {
+        switch category {
+        case 1: return L("套餐")
+        case 2: return L("创作包")
+        case 3: return L("赠送")
+        default: return nil
+        }
+    }
+
+    /// 可用点数合计：官网给了就用官网的，否则把各包剩余加起来。
+    var available: Double? {
+        if let total { return total }
+        let parts = items.compactMap(\.remaining)
+        return parts.isEmpty ? nil : parts.reduce(0, +)
+    }
+
+    /// 剩余 / 已发放（0…100）：菜单栏细条的长度。已发放 = 可用 + 列出来的各包已用。
+    var remainingPercent: Double? {
+        guard let available else { return nil }
+        let used = items.compactMap(\.used).reduce(0, +)
+        let granted = available + used
+        return granted > 0 ? min(100, max(0, available / granted * 100)) : nil
+    }
+
+    /// 先到期的排前面；没有到期时间的放最后。
+    var itemsByExpiry: [Item] {
+        items.enumerated().sorted { a, b in
+            switch (a.element.end, b.element.end) {
+            case let (x?, y?): return x == y ? a.offset < b.offset : x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+
+    /// 只列前 `limit` 包时，剩下的合计点数（算不出来或没有剩下的为 nil）。
+    func restRemaining(after limit: Int) -> Double? {
+        guard let available else { return nil }
+        let shown = itemsByExpiry.prefix(limit).compactMap(\.remaining).reduce(0, +)
+        let rest = available - shown
+        return (itemsByExpiry.count > limit || has_more) && rest >= 1 ? rest : nil
+    }
+
+    /// 「套餐 7,200 · 赠送 7,243」。
+    var summaryText: String? {
+        let parts = summaries.compactMap { s in
+            DoubaoWorkQuotaBalance.categoryName(s.category).map { "\($0) \(Fmt.grouped(Int(s.remaining.rounded())))" }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
 struct DoubaoWorkQuota: Codable {
     var version = 1
     var status: String
     var updated: Int?
     var windows: [DoubaoWorkQuotaWindow]
+    var balance: DoubaoWorkQuotaBalance?
 
-    init(status: String, updated: Int? = nil, windows: [DoubaoWorkQuotaWindow] = []) {
+    init(status: String, updated: Int? = nil, windows: [DoubaoWorkQuotaWindow] = [],
+         balance: DoubaoWorkQuotaBalance? = nil) {
         self.status = status
         self.updated = updated
         self.windows = windows
+        self.balance = balance
     }
 
     init(from decoder: Decoder) throws {
@@ -1280,14 +1389,19 @@ struct DoubaoWorkQuota: Codable {
         status = try c.decode(String.self, forKey: .status)
         updated = try c.decodeIfPresent(Int.self, forKey: .updated)
         windows = try c.decodeIfPresent([DoubaoWorkQuotaWindow].self, forKey: .windows) ?? []
+        balance = try c.decodeIfPresent(DoubaoWorkQuotaBalance.self, forKey: .balance)
         guard version == 1, ["connected", "login_required", "unavailable"].contains(status),
               windows.count <= 2, windows.allSatisfy(\.isValid),
               Set(windows.map(\.window_type)).count == windows.count,
-              status != "connected" || (!windows.isEmpty && (updated ?? 0) > 0) else {
+              balance?.isValid ?? true,
+              status != "connected" || ((!windows.isEmpty || balance != nil) && (updated ?? 0) > 0) else {
             throw DecodingError.dataCorruptedError(forKey: .windows, in: c,
                 debugDescription: "Invalid Doubao quota snapshot")
         }
     }
+
+    /// 只有额度包、没有窗口：界面按点数显示。
+    var packageOnly: Bool { windows.isEmpty && balance?.available != nil }
 
     func isFresh(now: Date = Date()) -> Bool {
         guard status == "connected", let updated else { return false }
@@ -1296,6 +1410,9 @@ struct DoubaoWorkQuota: Codable {
 
     var summary: String? {
         guard isFresh() else { return nil }
+        if packageOnly, let available = balance?.available {
+            return L("可用额度 %@", Fmt.grouped(Int(available.rounded())))
+        }
         let rows = windows.filter { !$0.hasReset() }.sorted { $0.window_type < $1.window_type }
         guard !rows.isEmpty else { return nil }
         return rows.map { window in
@@ -1325,6 +1442,7 @@ struct DoubaoWorkStat: Codable {
     /// Detection uses the displayed snapshot; the selected period may legitimately be zero.
     var hasActivity: Bool {
         RangeKey.allCases.contains { ranges.get($0).sessions > 0 } || !(quota?.windows.isEmpty ?? true)
+            || quota?.balance != nil
     }
 
     static func activityLabel(for range: RangeKey) -> String {
@@ -1333,7 +1451,7 @@ struct DoubaoWorkStat: Codable {
 
     static var sourceCaption: String { L("仅统计已缓存的 Agent 会话，未提供 Token 用量") }
     var displaySourceCaption: String {
-        quota?.windows.isEmpty == false
+        (quota?.windows.isEmpty == false || quota?.balance != nil)
             ? L("账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量")
             : Self.sourceCaption
     }
