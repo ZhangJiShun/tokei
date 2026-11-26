@@ -993,7 +993,9 @@ extension PanelView {
     static func settingsCardContainer<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         VStack(spacing: 6) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .clipped()
+            // 只在上下裁：第一行上方那条发丝线要裁掉；左右放开 8pt，悬停 / 闪烁的圆角底色（左右各伸出 6pt）
+            // 才不会被切成直角长方形。卡片左右内边距是 12，伸出的部分仍在卡片里。
+            .clipShape(VerticalOnlyClip(bleed: 8))
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1898,4 +1900,10 @@ struct GitHubIcon: View {
                 .font(.system(size: size * 0.7, weight: .bold))
         }
     }
+}
+
+/// 上下按内容边界裁、左右多放出 `bleed` 的裁切形状（设置卡片用，见 settingsCardContainer）。
+struct VerticalOnlyClip: Shape {
+    var bleed: CGFloat
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: -bleed, dy: 0)) }
 }
