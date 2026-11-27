@@ -97,6 +97,9 @@ extension PanelView {
         case .grok: return $menuBarQuotaGrok
         case .antigravityGemini5h: return $menuBarQuotaAntigravityGemini5h
         case .antigravityGeminiWeek: return $menuBarQuotaAntigravityGeminiWeek
+        case .antigravityClaudeGPT5h: return $menuBarQuotaAntigravityClaudeGPT5h
+        case .antigravityClaudeGPTWeek: return $menuBarQuotaAntigravityClaudeGPTWeek
+        case .antigravityArgonWeek: return $menuBarQuotaAntigravityArgonWeek
         }
     }
 
@@ -1415,6 +1418,9 @@ extension PanelView {
         case .grok: return "grok:quota"
         case .antigravityGemini5h: return "antigravity:gemini-5h"
         case .antigravityGeminiWeek: return "antigravity:gemini-week"
+        case .antigravityClaudeGPT5h: return "antigravity:claude-gpt-5h"
+        case .antigravityClaudeGPTWeek: return "antigravity:claude-gpt-week"
+        case .antigravityArgonWeek: return "antigravity:argon-week"
         }
     }
 

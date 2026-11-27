@@ -184,6 +184,9 @@ struct PanelView: View {
     @AppStorage(MenuBarQuotaSource.grok.defaultsKey) var menuBarQuotaGrok = false
     @AppStorage(MenuBarQuotaSource.antigravityGemini5h.defaultsKey) var menuBarQuotaAntigravityGemini5h = false
     @AppStorage(MenuBarQuotaSource.antigravityGeminiWeek.defaultsKey) var menuBarQuotaAntigravityGeminiWeek = false
+    @AppStorage(MenuBarQuotaSource.antigravityClaudeGPT5h.defaultsKey) var menuBarQuotaAntigravityClaudeGPT5h = false
+    @AppStorage(MenuBarQuotaSource.antigravityClaudeGPTWeek.defaultsKey) var menuBarQuotaAntigravityClaudeGPTWeek = false
+    @AppStorage(MenuBarQuotaSource.antigravityArgonWeek.defaultsKey) var menuBarQuotaAntigravityArgonWeek = false
     @State var refreshSpin = false
     @State var refreshClickedAt = Date.distantPast
     @State var copyFeedback = false

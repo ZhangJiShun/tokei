@@ -40,6 +40,9 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     case grok
     case antigravityGemini5h
     case antigravityGeminiWeek
+    case antigravityClaudeGPT5h
+    case antigravityClaudeGPTWeek
+    case antigravityArgonWeek
 
     var id: String { rawValue }
 
@@ -55,6 +58,9 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .grok: return "Grok"
         case .antigravityGemini5h: return "Antigravity 5h"
         case .antigravityGeminiWeek: return L("Antigravity 周")
+        case .antigravityClaudeGPT5h: return "Antigravity Claude/GPT 5h"
+        case .antigravityClaudeGPTWeek: return "Antigravity \(L("Claude/GPT 周"))"
+        case .antigravityArgonWeek: return "Antigravity \(L("Gemini 4 Argon 周"))"
         }
     }
 
@@ -71,6 +77,9 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .grok: return "menuBarQuotaGrok"
         case .antigravityGemini5h: return "menuBarQuotaAntigravityGemini5h"
         case .antigravityGeminiWeek: return "menuBarQuotaAntigravityGeminiWeek"
+        case .antigravityClaudeGPT5h: return "menuBarQuotaAntigravityClaudeGPT5h"
+        case .antigravityClaudeGPTWeek: return "menuBarQuotaAntigravityClaudeGPTWeek"
+        case .antigravityArgonWeek: return "menuBarQuotaAntigravityArgonWeek"
         }
     }
 
@@ -79,7 +88,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         switch self {
         case .claude5h, .codexWeek: return true
         case .claudeWeek, .claudeFable, .codex5h, .kimi5h, .kimiSubscription, .grok,
-             .antigravityGemini5h, .antigravityGeminiWeek:
+             .antigravityGemini5h, .antigravityGeminiWeek,
+             .antigravityClaudeGPT5h, .antigravityClaudeGPTWeek, .antigravityArgonWeek:
             return false
         }
     }
@@ -98,7 +108,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return AppDelegate.codexColor
         case .kimi5h, .kimiSubscription: return AppDelegate.kimicodeColor
         case .grok: return AppDelegate.grokColor
-        case .antigravityGemini5h, .antigravityGeminiWeek: return AppDelegate.antigravityColor
+        case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
+             .antigravityClaudeGPTWeek, .antigravityArgonWeek: return AppDelegate.antigravityColor
         }
     }
 
@@ -109,7 +120,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return .codex
         case .kimi5h, .kimiSubscription: return .kimicode
         case .grok: return .grok
-        case .antigravityGemini5h, .antigravityGeminiWeek: return .antigravity
+        case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
+             .antigravityClaudeGPTWeek, .antigravityArgonWeek: return .antigravity
         }
     }
 
@@ -118,6 +130,9 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         switch self {
         case .claude5h, .codex5h, .kimi5h, .antigravityGemini5h: return "5h"
         case .claudeWeek, .codexWeek, .antigravityGeminiWeek: return L("周")
+        case .antigravityClaudeGPT5h: return "C/G 5h"
+        case .antigravityClaudeGPTWeek: return L("C/G 周")
+        case .antigravityArgonWeek: return "Argon"
         case .claudeFable: return "Fable"
         case .kimiSubscription: return L("订阅")
         case .grok: return nil
@@ -134,6 +149,9 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .grok: return "cycle"
         case .antigravityGemini5h: return "antigravity-gemini-5h"
         case .antigravityGeminiWeek: return "antigravity-gemini-weekly"
+        case .antigravityClaudeGPT5h: return "antigravity-3p-5h"
+        case .antigravityClaudeGPTWeek: return "antigravity-3p-weekly"
+        case .antigravityArgonWeek: return "antigravity-gemini-argon-weekly"
         }
     }
 
@@ -144,7 +162,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return .codex
         case .kimi5h, .kimiSubscription: return .kimicode
         case .grok: return .grok
-        case .antigravityGemini5h, .antigravityGeminiWeek: return .antigravity
+        case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
+             .antigravityClaudeGPTWeek, .antigravityArgonWeek: return .antigravity
         }
     }
 
@@ -158,6 +177,9 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .grok: return L("本周期")
         case .antigravityGemini5h: return "Gemini 5h"
         case .antigravityGeminiWeek: return L("Gemini 周")
+        case .antigravityClaudeGPT5h: return "Claude/GPT 5h"
+        case .antigravityClaudeGPTWeek: return L("Claude/GPT 周")
+        case .antigravityArgonWeek: return L("Gemini 4 Argon 周")
         }
     }
 
@@ -168,7 +190,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .codex5h, .codexWeek: return Theme.codex
         case .kimi5h, .kimiSubscription: return Theme.kimicode
         case .grok: return Theme.grok
-        case .antigravityGemini5h, .antigravityGeminiWeek: return Theme.gemini
+        case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
+             .antigravityClaudeGPTWeek, .antigravityArgonWeek: return Theme.gemini
         }
     }
 
@@ -183,7 +206,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return (usage.kimicode.p5, usage.kimicode.p5_stale)
         case .kimiSubscription: return (usage.kimicode.pw, usage.kimicode.pw_stale)
         case .grok: return (usage.grok.pct, usage.grok.stale)
-        case .antigravityGemini5h, .antigravityGeminiWeek:
+        case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
+             .antigravityClaudeGPTWeek, .antigravityArgonWeek:
             guard usage.antigravity.available,
                   let w = usage.antigravity.windows.first(where: { $0.id == windowID }),
                   w.usage_known, let used = w.used_pct else { return (nil, nil) }
@@ -202,7 +226,8 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .kimi5h: return usage.kimicode.r5
         case .kimiSubscription: return usage.kimicode.rw
         case .grok: return usage.grok.reset
-        case .antigravityGemini5h, .antigravityGeminiWeek:
+        case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
+             .antigravityClaudeGPTWeek, .antigravityArgonWeek:
             return usage.antigravity.windows.first(where: { $0.id == windowID })?.reset
         }
     }
