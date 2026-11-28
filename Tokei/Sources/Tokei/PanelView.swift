@@ -976,7 +976,9 @@ struct PanelView: View {
                 }
             }
             .buttonStyle(.plain)
-            .iconTip(Updater.isLocalBuild ? L("上游有新版本 %@", tag) : L("升级 %@", tag))
+            .iconTip(Updater.isLocalBuild
+                     ? (Updater.tracksUpstream ? L("上游有新版本 %@", tag) : L("有新版本 %@", tag))
+                     : L("升级 %@", tag))
         case .downloading(let p):
             ZStack {
                 Circle()

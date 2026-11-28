@@ -1,0 +1,123 @@
+#!/bin/bash
+# 把本地 glass-redesign 同步到公开仓库 origin（ZhangJiShun/tokei）；加 --release 时再打安装包、发一个带安装包的发布页版本，
+# 朋友的 App 每小时查这个发布页，查到更高的版本就在面板上提示（见 Updater.swift 的 updateRepo / forkRevision）。
+#
+# 用法：
+#   scripts/publish-public.sh              只同步源码（快进推送，不强推，不动 main）
+#   scripts/publish-public.sh --release    同步源码 + 打包 + 发布页（标签 = 上游版本.forkRevision，如 v1.0.56.2）
+#   scripts/publish-public.sh --dry-run    只检查、只打印要做什么，什么都不推
+#
+# 前提：当前在 glass-redesign；私有仓库 private 已经备份到同一个提交（先备份、再公开）。
+# 公开之前会拦住：密钥特征、个人邮箱、不是匿名邮箱的新提交、.env / 证书文件。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+BRANCH=glass-redesign
+PUBLIC_REPO=ZhangJiShun/tokei
+PRIVATE_REPO=ZhangJiShun/tokei-glass
+RELEASE=0
+DRY=0
+for arg in "$@"; do
+    case "$arg" in
+        --release) RELEASE=1 ;;
+        --dry-run) DRY=1 ;;
+        *) echo "未知参数: $arg（可用 --release / --dry-run）" >&2; exit 2 ;;
+    esac
+done
+die() { echo "停止: $*" >&2; exit 1; }
+
+# ---------- 1. 前提 ----------
+[ "$(git rev-parse --abbrev-ref HEAD)" = "$BRANCH" ] || die "当前不在 $BRANCH 分支"
+case "$(git remote get-url origin)" in
+    https://github.com/$PUBLIC_REPO|https://github.com/$PUBLIC_REPO.git) ;;
+    *) die "origin 不是 $PUBLIC_REPO" ;;
+esac
+HEAD_SHA="$(git rev-parse HEAD)"
+PRIVATE_SHA="$(git ls-remote private "refs/heads/$BRANCH" | cut -f1)"
+[ "$PRIVATE_SHA" = "$HEAD_SHA" ] || die "私有仓库还没备份到当前提交（先推 private 再公开）"
+[ "$(gh api "repos/$PRIVATE_REPO" --jq .visibility)" = "private" ] || die "$PRIVATE_REPO 不是私有仓库"
+[ "$(gh api "repos/$PUBLIC_REPO" --jq .visibility)" = "public" ] || die "$PUBLIC_REPO 不是公开仓库，确认过目标再改脚本"
+
+# ---------- 2. 公开前的安全检查（只看这次新公开的提交 + 整棵树） ----------
+git fetch -q origin
+git fetch -q upstream
+NEW_COMMITS="$(git rev-list HEAD --not --remotes=origin --remotes=upstream)"
+NEW_COUNT="$(printf '%s' "$NEW_COMMITS" | grep -c . || true)"
+echo "这次会公开 $NEW_COUNT 个新提交"
+
+if [ "$NEW_COUNT" -gt 0 ]; then
+    BAD_EMAIL="$(printf '%s\n' "$NEW_COMMITS" | xargs -n1 git log -1 --format='%h %ae %ce' \
+        | grep -v -E '@users\.noreply\.github\.com .*@users\.noreply\.github\.com|@users\.noreply\.github\.com noreply@github\.com' || true)"
+    [ -z "$BAD_EMAIL" ] || die "新提交里有非匿名邮箱，会泄露:
+$BAD_EMAIL"
+    SECRET_HITS="$(printf '%s\n' "$NEW_COMMITS" | xargs git log --no-walk -p \
+        -G'(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY)' \
+        --format='%h' 2>/dev/null | grep -E '^[0-9a-f]{7,}$' || true)"
+    [ -z "$SECRET_HITS" ] || die "新提交里有疑似密钥: $SECRET_HITS"
+fi
+FILE_HITS="$(git ls-files | grep -E '(^|/)\.env($|\.)|\.p12$|\.pem$|\.mobileprovision$' || true)"
+[ -z "$FILE_HITS" ] || die "仓库里有证书 / 环境变量文件: $FILE_HITS"
+MAIL_HITS="$(git grep -n -I -i -E '[A-Za-z0-9._%+-]+@(gmail|qq|163|outlook|icloud|hotmail)\.com' -- . ':!tests' ':!Tokei/Sources/TokeiUpdateSecurity' || true)"
+[ -z "$MAIL_HITS" ] || die "文件里有个人邮箱:
+$MAIL_HITS"
+PATH_HITS="$(git grep -c -I '/Users/jason' -- . ':!tests' | wc -l | tr -d ' ')"
+[ "$PATH_HITS" = "0" ] || echo "提示: $PATH_HITS 个文件里写着本机用户名路径 /Users/jason（只有用户名，没有邮箱，不拦）"
+
+# ---------- 3. 要发布的版本号（先算好，免得推完才发现标签已存在） ----------
+BASE_TAG="$(sed -nE 's/.*static let releaseTag = "(v[^"]+)".*/\1/p' Tokei/Sources/Tokei/Updater.swift | head -n 1)"
+REV="$(sed -nE 's/.*static let forkRevision = ([0-9]+).*/\1/p' Tokei/Sources/Tokei/Updater.swift | head -n 1)"
+[[ "$BASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$REV" =~ ^[0-9]+$ ]] || die "读不到 Updater.swift 里的 releaseTag / forkRevision"
+TAG="$BASE_TAG.$REV"
+if [ "$RELEASE" = 1 ]; then
+    if gh release view "$TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
+        die "发布页 $TAG 已经存在：先把 Updater.swift 里的 forkRevision 加 1、提交、备份，再发版"
+    fi
+    echo "将发布: $TAG（带 Apple 芯片安装包）"
+fi
+
+if [ "$DRY" = 1 ]; then
+    echo "（--dry-run）检查通过，没有推送任何东西。"
+    exit 0
+fi
+
+# ---------- 4. 推送源码（只快进，不强推） ----------
+git push origin "$BRANCH"
+[ "$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" = "$HEAD_SHA" ] || die "推送后远端提交和本地不一致"
+echo "源码已同步到 https://github.com/$PUBLIC_REPO/tree/$BRANCH"
+[ "$RELEASE" = 1 ] || exit 0
+
+# ---------- 5. 打包：从提交快照导出，在不含用户名的目录里编译，避免用户名写进二进制 ----------
+WORK="$(mktemp -d /private/tmp/tokei-publish.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/src"
+git archive "$HEAD_SHA" | tar -x -C "$WORK/src"
+(cd "$WORK/src/Tokei" && TOKEI_UPDATE_REPO="$PUBLIC_REPO" TOKEI_LOCAL_BUILD=1 TOKEI_ARCHS=arm64 \
+    TOKEI_CODESIGN_IDENTITY=- TOKEI_APP_DIR="$WORK/app" ./package.sh > "$WORK/build.log" 2>&1) \
+    || { tail -20 "$WORK/build.log" >&2; die "打包失败"; }
+DMG_SRC="$WORK/src/Tokei/Tokei.dmg"
+[ -f "$DMG_SRC" ] || die "没有生成 DMG"
+if grep -r -l -a -i -E 'jason|zhangjishun|张纪顺|gmail|MoleGUI' "$WORK/app/Tokei.app" >/dev/null 2>&1; then
+    die "安装包里发现个人信息，已中止（没有发布）"
+fi
+DMG="$WORK/Tokei-玻璃版-$TAG-arm64.dmg"
+cp "$DMG_SRC" "$DMG"
+
+# ---------- 6. 发布页 ----------
+PREV="$(gh release list --repo "$PUBLIC_REPO" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)"
+{
+    echo "## 这个版本改了什么"
+    if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then
+        git log "$PREV..HEAD" --no-merges --format='- %s'
+    else
+        git log -15 --no-merges --format='- %s'
+    fi
+    echo
+    echo "## 怎么装"
+    echo "下载下面的 .dmg，把 Tokei 拖进「应用程序」。第一次打开如果被拦，到「系统设置 → 隐私与安全性」点「仍要打开」。只支持 Apple 芯片的 Mac。"
+} > "$WORK/notes.md"
+
+gh release create "$TAG" "$DMG" --repo "$PUBLIC_REPO" --target "$BRANCH" \
+    --title "$TAG" --notes-file "$WORK/notes.md" --latest
+LATEST="$(gh api "repos/$PUBLIC_REPO/releases/latest" --jq .tag_name)"
+[ "$LATEST" = "$TAG" ] || die "发布后最新版本是 $LATEST，不是 $TAG"
+echo "已发布: https://github.com/$PUBLIC_REPO/releases/tag/$TAG"

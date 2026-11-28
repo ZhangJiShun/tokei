@@ -34,6 +34,42 @@ class UniversalBuildTests(unittest.TestCase):
         swift = (ROOT / "Tokei" / "Sources" / "Tokei" / "AccountSync.swift").read_text(encoding="utf-8")
         self.assertIn('res + "/sync-claude-sessions"', swift)
 
+    def test_update_repo_is_per_package(self):
+        """发给别人的包查 fork 自己的发布页；自己 dev-install 的包仍查上游（提醒同步上游）。"""
+        self.assertIn('UPDATE_REPO="${TOKEI_UPDATE_REPO:-ZhangJiShun/tokei}"', self.script)
+        self.assertIn("<key>TokeiUpdateRepo</key><string>${UPDATE_REPO}</string>", self.script)
+        dev = (ROOT / "scripts" / "dev-install.sh").read_text(encoding="utf-8")
+        self.assertIn('TOKEI_UPDATE_REPO="${TOKEI_UPDATE_REPO:-cclank/tokei}"', dev)
+        updater = (ROOT / "Tokei" / "Sources" / "Tokei" / "Updater.swift").read_text(encoding="utf-8")
+        self.assertIn('"TokeiUpdateRepo"', updater)
+        self.assertIn("repos/\\(Updater.updateRepo)/releases/latest", updater)
+        # 本地版不能再写死上游仓库地址
+        self.assertNotIn("repos/cclank/tokei/releases/latest\")!]\n        : [", updater)
+
+    def test_public_publish_script_keeps_its_guards(self):
+        """公开仓库只能经 scripts/publish-public.sh 更新：每道闸都要在，且不能出现强推。"""
+        path = ROOT / "scripts" / "publish-public.sh"
+        text = path.read_text(encoding="utf-8")
+        self.assertTrue(path.stat().st_mode & 0o111, "脚本要有可执行权限")
+        for guard in (
+            'git ls-remote private',            # 先备份、再公开
+            '= "private"',                      # 备份仓库必须是私有
+            '= "public"',                       # 目标必须是公开仓库（防推错地方）
+            "users\\.noreply\\.github\\.com",   # 新提交只允许匿名邮箱
+            "BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY",
+            "TOKEI_UPDATE_REPO=\"$PUBLIC_REPO\"",
+            "git archive",                      # 从提交快照打包，不带别人没提交的改动
+            "gh release create",
+        ):
+            self.assertIn(guard, text)
+        self.assertNotIn("--force", text)
+        self.assertNotIn("push -f", text)
+        self.assertNotIn("+refs", text)
+        # 版本号来源必须和 App 里比较用的一致
+        updater = (ROOT / "Tokei" / "Sources" / "Tokei" / "Updater.swift").read_text(encoding="utf-8")
+        self.assertIn("static let forkRevision = ", updater)
+        self.assertIn("static let releaseTag = ", updater)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -92,7 +92,7 @@ class UpdaterSecurityTests(unittest.TestCase):
 
         # 版本与更新是设置目录底部「系统」卡的第一块（2026-11-26 起不再单独一个子页）。
         self.assertIn('settingsUpdateSection', panel[end:panel.index("settingsControlRow(L(\"退出 Tokei\"))", end)])
-        self.assertIn('Text(L("当前版本 %@", Updater.releaseTag))', section)
+        self.assertIn('Text(L("当前版本 %@", Updater.currentVersion))', section)
         self.assertIn('case .idle, .available:', section)
         self.assertIn('title: L("重新检查")', section)
         self.assertIn('updater.checkForUpdate(userInitiated: true)', section)
@@ -102,7 +102,9 @@ class UpdaterSecurityTests(unittest.TestCase):
         self.assertIn('"已是最新版本"', section)
         # 查到上游新版只出提示，不给安装按钮：直接安装会覆盖本地玻璃界面。
         self.assertIn('if let tag = updater.upstreamUpdateTag {', section)
-        self.assertIn('Text(L("上游有新版本 %@", tag))', section)
+        # 查上游时写「上游有新版本」，查这个 fork 自己的发布页时写「有新版本」，并多一个打开发布页的按钮。
+        self.assertIn('Updater.tracksUpstream ? L("上游有新版本 %@", tag) : L("有新版本 %@", tag)', section)
+        self.assertIn('L("打开发布页")', section)
         self.assertNotIn('performUpdate', section)
         self.assertNotIn('升级到', section)
         self.assertIn('case .downloading(let progress):', section)

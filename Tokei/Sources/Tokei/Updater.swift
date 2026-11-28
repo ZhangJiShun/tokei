@@ -18,6 +18,29 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     static let releaseTag = "v1.0.56"
     static let isLocalBuild = Bundle.main.object(forInfoDictionaryKey: "TokeiLocalBuild") as? Bool ?? false
+
+    /// 本地验证版去哪个 GitHub 仓库查「有没有新版本」。由安装包里的 `TokeiUpdateRepo` 决定：
+    /// 默认是上游 cclank/tokei（Jason 自己装的版本用它来提醒「该同步上游了」）；
+    /// 发给别人的包写成 ZhangJiShun/tokei，提示的就是这个 fork 自己的发布页。
+    static let upstreamRepo = "cclank/tokei"
+    static let updateRepo: String = {
+        let raw = Bundle.main.object(forInfoDictionaryKey: "TokeiUpdateRepo") as? String ?? upstreamRepo
+        let ok = raw.range(of: #"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"#, options: .regularExpression) != nil
+        return ok ? raw : upstreamRepo
+    }()
+    static var tracksUpstream: Bool { updateRepo.lowercased() == upstreamRepo }
+    /// 这个 fork 自己的发布序号：每发一个 fork 发布页的新版本就加 1，发布页的标签写成「上游版本.序号」（如 v1.0.56.2）。
+    /// 只在查 fork 发布页时参与比较；查上游时只比上游版本号。
+    static let forkRevision = 1
+    static var currentVersion: String {
+        isLocalBuild && !tracksUpstream ? "\(releaseTag).\(forkRevision)" : releaseTag
+    }
+    static var releasePageURL: URL { URL(string: "https://github.com/\(updateRepo)/releases/latest")! }
+    /// 本地版查到新版本时，点「打开发布页」去的地址：只认 https://github.com/<查的仓库>/ 下面的页面。
+    static func isTrustedReleasePage(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host?.lowercased() == "github.com"
+            && url.path.lowercased().hasPrefix("/\(updateRepo.lowercased())/")
+    }
     static let automaticCheckInterval: TimeInterval = 3600
     @Published var state: State = .idle
     /// 上次检查完成的时间（设置页显示用）。
@@ -56,10 +79,10 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         skippedTag = skipped ? tag : nil
     }
 
-    /// 本地验证版只需要知道「上游有没有新版本」好提醒人工同步，不安装，
-    /// 所以只查 GitHub，不再每小时连上游作者自己的下载站（dl.lanshuagent.com）。
+    /// 本地验证版只需要知道「有没有新版本」好提醒人工处理，不安装，
+    /// 所以只查 GitHub，不再每小时连上游作者自己的下载站（dl.lanshuagent.com）。查哪个仓库见 `updateRepo`。
     private let apiURLs: [URL] = Updater.isLocalBuild
-        ? [URL(string: "https://api.github.com/repos/cclank/tokei/releases/latest")!]
+        ? [URL(string: "https://api.github.com/repos/\(Updater.updateRepo)/releases/latest")!]
         : [
             URL(string: "https://dl.lanshuagent.com/tokei/latest.json")!,
             URL(string: "https://api.github.com/repos/cclank/tokei/releases/latest")!,
@@ -69,6 +92,8 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var checkedReleases: [UpdateRelease] = []
     private var sawValidMetadata = false
     private var sawNewerIncompleteRelease = false
+    /// 本地版查到的更新：只提示、不下载，所以只记版本号和发布页地址，不要求有安装包和校验值。
+    private var localNewest: (tag: String, page: URL)?
     private var lastCheckUserInitiated = false
     private var isCheckRunning = false
     /// 检查前已经查到的新版本：这次检查失败时退回它，不让提示消失。
@@ -94,6 +119,7 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         // 已有提示时，后台复查不动界面，免得箭头每小时闪一下。
         if !alreadyAvailable || userInitiated { state = .checking }
         checkedReleases = []
+        localNewest = nil
         sawValidMetadata = false
         sawNewerIncompleteRelease = false
         tryCheck(index: 0)
@@ -107,9 +133,12 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
             case .downloading, .installing: return
             default: break
             }
-            if let release = UpdateSecurity.newestRelease(
+            if let found = localNewest {
+                stateBeforeCheck = nil
+                state = .available(found.tag, found.page, "")
+            } else if let release = UpdateSecurity.newestRelease(
                 in: checkedReleases,
-                newerThan: Self.releaseTag
+                newerThan: Self.currentVersion
             ) {
                 stateBeforeCheck = nil
                 state = .available(release.tag, release.downloadURL, release.sha256)
@@ -144,8 +173,11 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
                     return
                 }
                 self.sawValidMetadata = true
-                if UpdateSecurity.isNewerVersion(tag, than: Self.releaseTag) {
-                    if let release = UpdateSecurity.validatedRelease(from: json) {
+                if UpdateSecurity.isNewerVersion(tag, than: Self.currentVersion) {
+                    if Self.isLocalBuild {
+                        let page = (json["html_url"] as? String).flatMap(URL.init(string:))
+                        self.localNewest = (tag, page.flatMap { Self.isTrustedReleasePage($0) ? $0 : nil } ?? Self.releasePageURL)
+                    } else if let release = UpdateSecurity.validatedRelease(from: json) {
                         self.checkedReleases.append(release)
                     } else {
                         self.sawNewerIncompleteRelease = true

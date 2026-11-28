@@ -20,7 +20,8 @@ class ProjectRulesTests(unittest.TestCase):
             "git push private glass-redesign",
             "同步上游",
             "同步记录",
-            "不要往它推送重构分支",           # 公开 fork 不推
+            "scripts/publish-public.sh",      # 公开仓库只能经这个脚本更新（有安全检查）
+            "不手敲 `git push origin`",
             "scripts/dev-install.sh",
             "release.sh",
         ):

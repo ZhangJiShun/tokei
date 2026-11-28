@@ -84,7 +84,7 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 ## 3. 仓库与同步
 
 - 远程：
-  - `origin` = `ZhangJiShun/tokei`（Jason 的 fork，**公开**；GitHub 不允许把公开 fork 改成私有）。**不要往它推送重构分支。**
+  - `origin` = `ZhangJiShun/tokei`（Jason 的 fork，**公开**；GitHub 不允许把公开 fork 改成私有）。**只通过 `scripts/publish-public.sh` 往它推送 `glass-redesign`**（只快进、不强推、不动它的 `main`），朋友从它的发布页下载安装包。
   - `private` = `ZhangJiShun/tokei-glass`（**私有**，非 fork，2026-10-01 新建，作为重构成果的备份）。
   - `upstream` = `cclank/tokei`（只读，拿上游更新用）。
 - 分支：
@@ -96,16 +96,18 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
   - 上游若又改了 `MenuBarStyle.swift`：该文件已拆成 `MenuBarQuota.swift`（数据）+ `MenuBarIdle.swift`（绘制），把逻辑移植过去，不要恢复旧样式。
   - 上游的顶栏入口（如「额度曲线」按钮）在本地是底部标签栏，对应词条删掉；词表四份要一起改。
   - 多语言词表冲突按「取并集，再删本地已废弃的词条」处理，最后跑 `test_localization`。
-- 改完一批直接「装机 → 提交 → 推送 `private` 备份」，不用再问（见操作手册的「改完一条龙」）。**仍要先问**：推到 `origin` 或 `private` 以外的远程、改写历史、动 `main`、同步上游。不要提交别的工具留下的未跟踪文件：`.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md`。
+- 改完一批直接「装机 → 提交 → 推送 `private` 备份」，不用再问（见操作手册的「改完一条龙」）。**仍要先问**：推到 `origin` 或 `private` 以外的远程、改写历史、动 `main`、同步上游；往 `origin` 推送只能走 `scripts/publish-public.sh`，不手敲 `git push origin`。不要提交别的工具留下的未跟踪文件：`.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md`。
 
 ### 操作手册（用户不用会 git，说触发语，我来做）
 
-改完一批后我会自动按下面的「改完一条龙」做完装机、提交、备份；用户也可以说下面这些话单独触发某一项。任何时候都不推送到 `origin`、不动 `main`。
+改完一批后我会自动按下面的「改完一条龙」做完装机、提交、备份；用户也可以说下面这些话单独触发某一项。往公开的 `origin` 推送只走 `scripts/publish-public.sh`，不手敲 `git push origin`，任何时候都不动 `main`。
 
 | 用户说 | 我做什么 |
 |---|---|
 | 「提交」 | 只在本地 `glass-redesign` 上提交：先 `git status`，**只加这次我改的文件**（不加 `.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md` 这类别的工具留下的文件），提交信息用中文、写清楚改了什么和为什么，末尾带 Claude 的 `Co-Authored-By` 行。 |
 | 「备份」或「提交并推送备份」 | 先「提交」（如果有未提交的改动），再 `git push private glass-redesign`；推送前确认私有仓库可见性（`gh api repos/ZhangJiShun/tokei-glass --jq .visibility` 必须是 `private`），推送后用 `git ls-remote private` 核对远端 HEAD 和本地一致。 |
+| 「公开」 | 先确认已备份到 `private`，再运行 `scripts/publish-public.sh`：安全检查（密钥、个人邮箱、证书文件）后把 `glass-redesign` 快进推到公开仓库 `origin`。 |
+| 「发版」 | 朋友的 App 靠发布页版本号提示更新，所以发版 = 让他收到提示。先把 `Updater.forkRevision` 加 1 并提交、备份，再运行 `scripts/publish-public.sh --release`：同步源码、在不含用户名的目录里打 Apple 芯片安装包、扫个人信息、发 GitHub 发布页（标签 = 上游版本.forkRevision，如 `v1.0.56.2`，带 DMG 和更新内容）。**只有值得让朋友更新的一批功能才发版**，别每次小改动都发。 |
 | 「同步上游」 | 见下面的同步步骤。合并提交、合并后的装机和备份都算在这句话里。 |
 | 「装」「安装」 | 运行 `scripts/dev-install.sh`（会退出并替换正在运行的 Tokei，旧版本先备份）。 |
 | 「回退」 | 运行 `scripts/dev-install.sh --rollback`。 |
@@ -114,6 +116,7 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 1. 「装」：`scripts/dev-install.sh`（Tokei 会退出并自动重开一次），确认新版本起来了；装失败就停下，不提交，汇报原因。
 2. 「提交」：只加这次我改的文件。
 3. 「备份」：推送 `private` 并核对远端（步骤同上表）。
+4. 「公开」：运行 `scripts/publish-public.sh`，把同一批提交同步到公开仓库（脚本检查不过就停下并汇报原因，不绕过）。「发版」只在用户说了才做。
 汇报里写清装了、提交了哪个、备份核对结果，以及哪些只能等用户在真机上看（动画手感、真实毛玻璃等）。测试或编译没过不进入这一步。别攒到一天结束。
 
 **同步上游的步骤**（用户说「同步上游」）：
@@ -182,7 +185,7 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 > - **自动唤醒**（`AutoWake*.swift`）默认开：定时在 `~/.tokei/claude-acct1`、`claude-acct2` 两个独立配置目录下执行 `claude -p "Reply with the single word: ok"`，每次都会真的消耗对应账号一点额度；开关在「账号」页 Claude 卡片。
 > - **Codex 自动唤醒**（`CodexWake*.swift`，2026-11-28）默认开：5 小时窗口结束 2 分钟后本机没用过 Codex，就用你平时的 Codex 登录（`~/.codex`）执行 `codex exec --ephemeral --ignore-user-config -s read-only "Reply with the single word: ok"`，每次约 3 万输入 token（大半走缓存）；`--ephemeral` 不写会话记录，所以不进用量统计、不触发菜单栏「在用」。窗口状态取自采集器的 `codex.r5`（刚好在读取那一刻开始的读数可能是空闲时的滚动值，不采纳）；开关在「账号」页 Codex 卡片，日志 `~/.tokei/codex_autowake.log`。
 > - **Grok Bot 额度**授权时会改写 Grok Bot 自己的钥匙串项「Grok Bot Safe Storage」的访问控制，把 Tokei 的 helper 加进信任名单；撤销要在「钥匙串访问」里手动删掉该信任项。
-> - **更新检查**：本地验证版（`TokeiLocalBuild`）每小时只查 GitHub Releases 的版本号用于「上游有新版本」提示，不连 `dl.lanshuagent.com`、不下载；正式版仍两处都查。
+> - **更新检查**：本地验证版（`TokeiLocalBuild`）每小时只查 GitHub Releases 的版本号，不连 `dl.lanshuagent.com`、不下载；正式版仍两处都查。查哪个仓库由安装包里的 `TokeiUpdateRepo` 决定：`scripts/dev-install.sh` 给自己装的包写 `cclank/tokei`（提示「上游有新版本」，提醒同步上游）；`package.sh` 默认写 `ZhangJiShun/tokei`（发给朋友的包，提示「有新版本」并带「打开发布页」按钮，版本号 = 上游版本.`Updater.forkRevision`）。
 > - **联网开关**在设置「AI 工具」各工具那一行：Codex 实时额度（`codexLiveQuotaEnabled` → `TOKEI_CODEX_LIVE_QUOTA=0`）、Codex 订阅到期日、Codex 额外重置动态、Grok 实时额度、Grok Bot 额度、豆包额度、千问办公额度（只连本机）；模型价格自动核对（`autoPricingEnabled` → `TOKEI_AUTO_PRICING=0`）和应用活跃统计在「隐私与网络」。「隐私与网络」同时列出全部联网查询的开 / 关（`privacyNetworkItems`），新增联网查询要加进这张表。Kimi 实时额度目前只有环境变量开关。
 > - App 启动时把 `~/.tokei` 收紧到 0700（`AppDelegate.restrictTokeiDirectory`），里面的文件不论各自权限如何，其他用户都读不到。
 
@@ -250,4 +253,4 @@ scripts/dev-install.sh --no-launch
 - 真实窗口里的毛玻璃模糊与阴影、真实菜单栏下的顶角观感、动画手感（离屏与截图工具看不到 Tokei 自己的窗口，只能用户装包后确认）。
 - 悬停卡片在真实菜单栏上的表现、不抢焦点的面板里设置页输入框能否打字。
 - 项目页在连接鼠标时系统滚动条槽可能是白底。
-- 备份：fork 是公开的、不能转私有，所以重构成果备份在私有仓库 `private`（`ZhangJiShun/tokei-glass`）。**未经用户同意不要往公开的 `origin` 推送重构分支。**
+- 备份：fork 是公开的、不能转私有，所以重构成果备份在私有仓库 `private`（`ZhangJiShun/tokei-glass`）。公开仓库 `origin` 的 `glass-redesign` 分支和发布页只由 `scripts/publish-public.sh` 更新。

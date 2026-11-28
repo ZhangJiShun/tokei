@@ -522,6 +522,10 @@
 "上次恢复未完成，请重新选择有效备份并确认恢复；原始文件保护副本已保留。" = "La restauration précédente est inachevée. Sélectionnez une sauvegarde valide et confirmez à nouveau. Une copie de sécurité des fichiers originaux est conservée.";
 "首字" = "TTFT";
 "上游有新版本 %@" = "Nouvelle version disponible en amont : %@";
+"有新版本 %@" = "Nouvelle version %@ disponible";
+"到发布页看更新内容；这个版本不会在 App 里自动安装。" = "Consultez les nouveautés sur la page de version ; cette version ne s'installe pas automatiquement dans l'app.";
+"打开发布页" = "Ouvrir la page de version";
+"此版本只提示有没有新版本，不在 App 里安装" = "Cette version signale seulement les nouvelles versions, sans les installer dans l'app";
 "同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。" = "La synchronisation sur cette branche garde l’interface personnalisée. Demandez « synchroniser l’amont » quand vous voulez.";
 "上次检查：%@" = "Dernière vérification : %@";
 "重新检查" = "Vérifier à nouveau";

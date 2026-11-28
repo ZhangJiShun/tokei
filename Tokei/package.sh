@@ -24,6 +24,14 @@ case "${TOKEI_LOCAL_BUILD:-0}" in
     *) echo "TOKEI_LOCAL_BUILD 必须是 0 或 1" >&2; exit 1 ;;
 esac
 
+# 本地验证版的更新提示查哪个 GitHub 仓库：发给别人的包默认查这个 fork 自己的发布页；
+# scripts/dev-install.sh 给自己装时传 cclank/tokei（上游），用来提醒「该同步上游了」。
+UPDATE_REPO="${TOKEI_UPDATE_REPO:-ZhangJiShun/tokei}"
+if [[ ! "$UPDATE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+    echo "TOKEI_UPDATE_REPO 必须是 owner/repo 形式: $UPDATE_REPO" >&2
+    exit 1
+fi
+
 # Command Line Tools 27 的 SwiftUI SDK 会引用 SwiftUIMacros.StateMacro，
 # 但部分 CLT 安装并未包含对应插件。此时使用同一工具链自带的 26.x SDK。
 if [[ -z "${SDKROOT:-}" ]]; then
@@ -125,6 +133,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>TokeiBuildDate</key><string>${BUILD_DATE}</string>
     <key>TokeiLocalBuild</key><${LOCAL_BUILD}/>
+    <key>TokeiUpdateRepo</key><string>${UPDATE_REPO}</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>Tokei</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>

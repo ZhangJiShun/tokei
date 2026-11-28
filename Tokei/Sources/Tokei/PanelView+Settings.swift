@@ -240,7 +240,7 @@ extension PanelView {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L("当前版本 %@", Updater.releaseTag))
+                        Text(L("当前版本 %@", Updater.currentVersion))
                             .font(.system(size: Theme.fontSize(10), weight: .medium))
                             .foregroundStyle(Theme.tPrimary)
                         Text(updateSubtitle)
@@ -303,13 +303,21 @@ extension PanelView {
                             Circle().fill(Color.orange).frame(width: 7, height: 7).padding(.top, 4)
                             VStack(alignment: .leading, spacing: 6) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(L("上游有新版本 %@", tag))
+                                    Text(Updater.tracksUpstream ? L("上游有新版本 %@", tag) : L("有新版本 %@", tag))
                                         .font(.system(size: Theme.fontSize(10), weight: .semibold))
                                         .foregroundStyle(Theme.tPrimary)
-                                    Text(L("同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。"))
+                                    Text(Updater.tracksUpstream
+                                         ? L("同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。")
+                                         : L("到发布页看更新内容；这个版本不会在 App 里自动安装。"))
                                         .font(.system(size: Theme.fontSize(9.5)))
                                         .foregroundStyle(Theme.tSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
+                                }
+                                if !Updater.tracksUpstream, case .available(_, let page, _) = updater.state,
+                                   Updater.isTrustedReleasePage(page) {
+                                    settingsActionButton(icon: "arrow.up.forward.square", title: L("打开发布页")) {
+                                        NSWorkspace.shared.open(page)
+                                    }
                                 }
                                 settingsActionButton(icon: "bell.slash", title: L("跳过此版本")) {
                                     updater.skipUpstreamUpdate()
@@ -933,10 +941,12 @@ extension PanelView {
                 Text(L("本地验证版"))
                     .font(.system(size: Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
-                    .iconTip(L("此版本包含尚未发布的改动：只提示上游有没有新版本，不在 App 里安装"))
+                    .iconTip(Updater.tracksUpstream
+                             ? L("此版本包含尚未发布的改动：只提示上游有没有新版本，不在 App 里安装")
+                             : L("此版本只提示有没有新版本，不在 App 里安装"))
             }
             Button {
-                NSWorkspace.shared.open(URL(string: "https://github.com/cclank/tokei")!)
+                NSWorkspace.shared.open(URL(string: "https://github.com/\(Updater.updateRepo)")!)
             } label: {
                 HStack(spacing: 5) {
                     GitHubIcon(size: 12)
