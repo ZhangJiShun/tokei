@@ -46,10 +46,21 @@ NEW_COUNT="$(printf '%s' "$NEW_COMMITS" | grep -c . || true)"
 echo "这次会公开 $NEW_COUNT 个新提交"
 
 if [ "$NEW_COUNT" -gt 0 ]; then
-    BAD_EMAIL="$(printf '%s\n' "$NEW_COMMITS" | xargs -n1 git log -1 --format='%h %ae %ce' \
-        | grep -v -E '@users\.noreply\.github\.com .*@users\.noreply\.github\.com|@users\.noreply\.github\.com noreply@github\.com' || true)"
-    [ -z "$BAD_EMAIL" ] || die "新提交里有非匿名邮箱，会泄露:
-$BAD_EMAIL"
+    # 只放行 GitHub 匿名邮箱；其他邮箱要写进本机 .git/info/publish-allowed-emails（每行一个，不入库、不公开）才放行
+    ALLOWED_FILE="$(git rev-parse --git-path info/publish-allowed-emails)"
+    BAD_EMAIL=""
+    while read -r sha author_email committer_email; do
+        ok=1
+        for e in "$author_email" "$committer_email"; do
+            case "$e" in
+                *@users.noreply.github.com|noreply@github.com) ;;
+                *) if [ -f "$ALLOWED_FILE" ] && grep -qxF "$e" "$ALLOWED_FILE"; then :; else ok=0; fi ;;
+            esac
+        done
+        [ "$ok" = 1 ] || BAD_EMAIL="$BAD_EMAIL$sha $author_email $committer_email"$'\n'
+    done < <(printf '%s\n' "$NEW_COMMITS" | xargs -n1 git log -1 --format='%h %ae %ce')
+    [ -z "$BAD_EMAIL" ] || die "新提交里有未放行的邮箱，会泄露:
+$BAD_EMAIL（确认可以公开的话，写进 $ALLOWED_FILE）"
     SECRET_HITS="$(printf '%s\n' "$NEW_COMMITS" | xargs git log --no-walk -p \
         -G'(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY)' \
         --format='%h' 2>/dev/null | grep -E '^[0-9a-f]{7,}$' || true)"

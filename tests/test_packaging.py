@@ -55,7 +55,8 @@ class UniversalBuildTests(unittest.TestCase):
             'git ls-remote private',            # 先备份、再公开
             '= "private"',                      # 备份仓库必须是私有
             '= "public"',                       # 目标必须是公开仓库（防推错地方）
-            "users\\.noreply\\.github\\.com",   # 新提交只允许匿名邮箱
+            "users.noreply.github.com",         # 新提交只放行匿名邮箱
+            "publish-allowed-emails",           # 其他邮箱只能写进本机不入库的放行名单
             "BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY",
             "TOKEI_UPDATE_REPO=\"$PUBLIC_REPO\"",
             "git archive",                      # 从提交快照打包，不带别人没提交的改动
