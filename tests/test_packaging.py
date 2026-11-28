@@ -62,6 +62,10 @@ class UniversalBuildTests(unittest.TestCase):
             "git archive",                      # 从提交快照打包，不带别人没提交的改动
             "gh release create",
             "--auto",                           # 改完一批自动判断要不要发版
+            "--now",                            # 每天最多发一次，急的时候用 --now 忽略
+            "今天已经发过版",
+            "grep -v -E '^- 发版 '",             # 更新内容不列「发版」这类内部提交
+            "\"${APP_PATHS[@]}\"",              # 只列影响 App 的提交
             "static let forkRevision = $CUR",   # 自动加发布序号
             "git diff --quiet \"$LAST_SHA\" HEAD",  # 只改文档/测试就不发版
         ):

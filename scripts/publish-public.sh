@@ -7,6 +7,7 @@
 #   scripts/publish-public.sh --auto       改完一批之后用这个：同步源码；这一批改动影响 App 的话，自动把 forkRevision 加 1、
 #                                          提交、备份到私有仓库，再打包并发布（朋友的 App 会提示并一键升级）；
 #                                          只改了文档 / 测试 / 脚本就只同步源码，不发版
+#   scripts/publish-public.sh --auto --now 同上，但忽略「每天最多发一次」（今天已经发过也再发一次）
 #   scripts/publish-public.sh --release    同步源码 + 打包 + 发布页（标签 = 上游版本.forkRevision，如 v1.0.56.2）；不自动加序号
 #   scripts/publish-public.sh --dry-run    只检查、只打印要做什么，什么都不推
 #
@@ -21,12 +22,14 @@ PRIVATE_REPO=ZhangJiShun/tokei-glass
 RELEASE=0
 DRY=0
 AUTO=0
+NOW=0
 for arg in "$@"; do
     case "$arg" in
         --release) RELEASE=1 ;;
         --auto) AUTO=1 ;;
+        --now) NOW=1 ;;
         --dry-run) DRY=1 ;;
-        *) echo "未知参数: $arg（可用 --auto / --release / --dry-run）" >&2; exit 2 ;;
+        *) echo "未知参数: $arg（可用 --auto / --now / --release / --dry-run）" >&2; exit 2 ;;
     esac
 done
 die() { echo "停止: $*" >&2; exit 1; }
@@ -54,15 +57,27 @@ if [ "$AUTO" = 1 ]; then
         # 注意 git diff --quiet：没有差别返回 0
         if git diff --quiet "$LAST_SHA" HEAD -- "${APP_PATHS[@]}"; then NEED=0; fi
     fi
+    # 每天最多发一次：今天（本机日期）已经发过就先攒着，等下一次改完再一起发；--now 可忽略
+    if [ "$NEED" = 1 ] && [ "$NOW" != 1 ] && [ -n "$LAST_TAG" ]; then
+        PUBLISHED_AT="$(gh api "repos/$PUBLIC_REPO/releases/latest" --jq .published_at 2>/dev/null || true)"
+        if [ -n "$PUBLISHED_AT" ]; then
+            LAST_DAY="$(date -r "$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$PUBLISHED_AT" +%s)" +%F)"
+            if [ "$LAST_DAY" = "$(date +%F)" ]; then
+                NEED=2
+            fi
+        fi
+    fi
     if [ "$NEED" = 0 ]; then
         echo "上次发版（$LAST_TAG）之后没有影响 App 的改动：只同步源码，不发版"
+    elif [ "$NEED" = 2 ]; then
+        echo "今天已经发过版（$LAST_TAG）：这批改动先攒着，只同步源码，下一次改完（隔天起）一起发版；急着发就加 --now"
     else
         RELEASE=1
         if gh release view "$BASE.$CUR" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
             [ "$DRY" = 1 ] && { echo "（--dry-run）会把 forkRevision 从 $CUR 加到 $((CUR + 1)) 并提交"; } || {
                 git diff --quiet -- "$UPDATER" || die "$UPDATER 有未提交的改动，先处理再发版"
                 sed -i '' "s/static let forkRevision = $CUR\$/static let forkRevision = $((CUR + 1))/" "$UPDATER"
-                git commit -q -m "发版 $BASE.$((CUR + 1))：朋友的 App 靠这个序号提示更新
+                git commit -q -m "发版 $BASE.$((CUR + 1))
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" -- "$UPDATER"
                 git push -q private "$BRANCH"
@@ -166,13 +181,18 @@ cp "$DMG_SRC" "$DMG"
 
 # ---------- 6. 发布页 ----------
 PREV="$(gh release list --repo "$PUBLIC_REPO" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)"
+# 更新内容 = 上次发版之后、影响 App 的提交标题（去掉「发版」这类内部提交）。所以提交标题要写给使用者看。
+PREV_SHA=""
+[ -z "$PREV" ] || PREV_SHA="$(gh api "repos/$PUBLIC_REPO/commits/$PREV" --jq .sha 2>/dev/null || true)"
+if [ -n "$PREV_SHA" ] && git cat-file -e "$PREV_SHA^{commit}" 2>/dev/null; then
+    CHANGES="$(git log "$PREV_SHA..HEAD" --no-merges --format='- %s' -- "${APP_PATHS[@]}" | grep -v -E '^- 发版 ' || true)"
+else
+    CHANGES="$(git log -15 --no-merges --format='- %s' -- "${APP_PATHS[@]}" | grep -v -E '^- 发版 ' || true)"
+fi
+[ -n "$CHANGES" ] || CHANGES="- 其他改进和修复"
 {
     echo "## 这个版本改了什么"
-    if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then
-        git log "$PREV..HEAD" --no-merges --format='- %s'
-    else
-        git log -15 --no-merges --format='- %s'
-    fi
+    echo "$CHANGES"
     echo
     echo "## 怎么装"
     echo "下载下面的 .dmg，把 Tokei 拖进「应用程序」。第一次打开如果被拦，到「系统设置 → 隐私与安全性」点「仍要打开」。只支持 Apple 芯片的 Mac。"
