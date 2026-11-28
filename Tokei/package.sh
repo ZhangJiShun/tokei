@@ -94,6 +94,9 @@ chmod 755 "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
 # 打包 Python 脚本和配置到 Resources
 cp "$PROJ_DIR/usage.30s.py" "$APP/Contents/Resources/"
 cp "$PROJ_DIR/doubaowork-quota.js" "$APP/Contents/Resources/"
+# 「账号」页的会话同步脚本：必须随包带上，否则别人的电脑上这一块会显示「不可用」
+cp "$PROJ_DIR/scripts/sync-claude-sessions" "$APP/Contents/Resources/"
+chmod 755 "$APP/Contents/Resources/sync-claude-sessions"
 [ -f "$PROJ_DIR/pricing.json" ] && cp "$PROJ_DIR/pricing.json" "$APP/Contents/Resources/"
 [ -f "$PROJ_DIR/pricing_overrides.json" ] && cp "$PROJ_DIR/pricing_overrides.json" "$APP/Contents/Resources/"
 [ -f "AppIcon.icns" ] && cp "AppIcon.icns" "$APP/Contents/Resources/"

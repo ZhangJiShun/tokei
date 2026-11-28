@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 // 「账号」页：Claude 桌面版按账号分开存会话列表，切号后另一个账号的会话在左侧列表里看不到。
-// 同步 = 调用 ~/.agents/bin/sync-claude-sessions（只复制缺的会话、不覆盖、先整夹备份）。
+// 同步 = 调用 App 包里自带的 sync-claude-sessions（只复制缺的会话、不覆盖、先整夹备份）。
 // 复制必须在 Claude 桌面 App 退出时做，所以流程是：确认 → 退出 App → 同步 → 重新打开。
 
 @MainActor
@@ -27,7 +27,14 @@ final class AccountSync: ObservableObject {
         var count: Int
     }
 
-    static let scriptPath = NSHomeDirectory() + "/.agents/bin/sync-claude-sessions"
+    /// 优先用 App 包里自带的脚本（仓库 `scripts/sync-claude-sessions`）；裸跑的开发版没有包，退回 ~/.agents/bin。
+    static let scriptPath: String = {
+        if let res = Bundle.main.resourcePath {
+            let bundled = res + "/sync-claude-sessions"
+            if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
+        }
+        return NSHomeDirectory() + "/.agents/bin/sync-claude-sessions"
+    }()
     static let sessionsRoot = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code-sessions"
     static let backupRoot = NSHomeDirectory() + "/.agents/backups/claude-code-sessions"
 

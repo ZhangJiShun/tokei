@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""账号间会话互相补齐：把一个账号下有、另一个账号下没有的 local_*.json 复制过去。
+
+只复制，不移动、不覆盖、不删除。默认预演（只列清单）；加 --apply 才真复制。
+--apply 时要求 Claude 桌面 App 已退出，并先整夹备份。
+目录结构：<根>/<账号>/<org>/local_*.json；目标账号只有一个 org 文件夹时才自动补齐，
+多于一个就跳过并提示（避免放错地方）。
+"""
+import argparse, shutil, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path.home() / "Library/Application Support/Claude/claude-code-sessions"
+BACKUP = Path.home() / ".agents/backups/claude-code-sessions"
+
+
+def org_dirs(acct: Path):
+    return [d for d in sorted(acct.iterdir()) if d.is_dir()]
+
+
+def sessions(acct: Path):
+    return {f.name: f for d in org_dirs(acct) for f in d.glob("local_*.json")}
+
+
+def app_running():
+    # 用 ps 而不是 pgrep：pgrep 在部分环境里看不到桌面 App 主进程；ps 出错时按“在运行”处理
+    r = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return True
+    return any(l.strip() == "/Applications/Claude.app/Contents/MacOS/Claude"
+               for l in r.stdout.splitlines())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--apply", action="store_true", help="真正复制（默认只预演）")
+    args = ap.parse_args()
+
+    accts = [d for d in sorted(ROOT.iterdir()) if d.is_dir()]
+    plan = []  # (源文件, 目标目录)
+    for dst in accts:
+        have = sessions(dst)
+        orgs = org_dirs(dst)
+        for src in accts:
+            if src == dst:
+                continue
+            for name, f in sessions(src).items():
+                if name in have or any(p[0].name == name and p[1].parent == dst for p in plan):
+                    continue
+                if len(orgs) != 1:
+                    print(f"跳过 {name}：目标账号 {dst.name[:8]} 有 {len(orgs)} 个 org 文件夹，无法自动选")
+                    continue
+                plan.append((f, orgs[0]))
+
+    if not plan:
+        print("两个账号的会话已一致，无需补齐。")
+        return
+    for f, d in plan:
+        print(f"{'复制' if args.apply else '将复制'}  {f.parent.parent.name[:8]}/{f.name}  ->  {d.parent.name[:8]}/")
+    if not args.apply:
+        print(f"\n预演结束，共 {len(plan)} 个文件，未改动任何东西。确认后加 --apply（先退出 Claude 桌面 App）。")
+        return
+
+    if app_running():
+        sys.exit("Claude 桌面 App 还在运行，请先完全退出（Cmd+Q）再 --apply。")
+    bk = BACKUP / f"all-{time.strftime('%Y%m%d-%H%M%S')}"
+    shutil.copytree(ROOT, bk)
+    print(f"已整夹备份到 {bk}")
+    for f, d in plan:
+        t = d / f.name
+        if t.exists():
+            continue
+        shutil.copy2(f, t)
+    print(f"完成：复制了 {len(plan)} 个文件。重启 Claude 桌面 App 后生效。")
+
+
+main()

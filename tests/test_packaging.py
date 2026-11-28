@@ -25,6 +25,15 @@ class UniversalBuildTests(unittest.TestCase):
         # 不能再有直接拷单架构产物的旧写法
         self.assertNotIn('cp "$BIN"', self.script)
 
+    def test_session_sync_script_ships_inside_the_app(self):
+        """「账号」页的会话同步靠这个脚本；不带进包，别人的电脑上就显示「不可用」。"""
+        script = ROOT / "scripts" / "sync-claude-sessions"
+        self.assertTrue(script.is_file())
+        self.assertTrue(script.stat().st_mode & 0o111, "仓库里的脚本要有可执行权限")
+        self.assertIn('"$PROJ_DIR/scripts/sync-claude-sessions" "$APP/Contents/Resources/"', self.script)
+        swift = (ROOT / "Tokei" / "Sources" / "Tokei" / "AccountSync.swift").read_text(encoding="utf-8")
+        self.assertIn('res + "/sync-claude-sessions"', swift)
+
 
 if __name__ == "__main__":
     unittest.main()
