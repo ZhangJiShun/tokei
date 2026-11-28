@@ -121,7 +121,7 @@ PY
 )"
 [ -z "$LEAKS" ] || die "安装包里发现个人信息，已中止（没有发布）:
 $LEAKS"
-DMG="$WORK/Tokei-玻璃版-$TAG-arm64.dmg"
+DMG="$WORK/Tokei-Glass-$TAG-arm64.dmg"   # 文件名只用英文：GitHub 会把中文字符吞掉
 cp "$DMG_SRC" "$DMG"
 
 # ---------- 6. 发布页 ----------
