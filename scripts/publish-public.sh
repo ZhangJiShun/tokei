@@ -107,9 +107,20 @@ git archive "$HEAD_SHA" | tar -x -C "$WORK/src"
     || { tail -20 "$WORK/build.log" >&2; die "打包失败"; }
 DMG_SRC="$WORK/src/Tokei/Tokei.dmg"
 [ -f "$DMG_SRC" ] || die "没有生成 DMG"
-if grep -r -l -a -i -E 'jason|zhangjishun|张纪顺|gmail|MoleGUI' "$WORK/app/Tokei.app" >/dev/null 2>&1; then
-    die "安装包里发现个人信息，已中止（没有发布）"
-fi
+# 扫个人信息：用户名、中文名、个人邮箱、本机证书名。唯一放行的是公开仓库名 ZhangJiShun/tokei（更新地址，有意写进去的）。
+LEAKS="$(python3 - "$WORK/app/Tokei.app" <<'PY'
+import os, re, sys
+pat = re.compile(rb"(?i)(jason|zhangjishun(?!/tokei)|\xe5\xbc\xa0\xe7\xba\xaa\xe9\xa1\xba|[a-z0-9._%+-]+@(gmail|qq|163|126|outlook|icloud|hotmail|foxmail)\.com|moleGUI)")
+for root, _, files in os.walk(sys.argv[1]):
+    for name in files:
+        path = os.path.join(root, name)
+        if os.path.islink(path): continue
+        m = pat.search(open(path, "rb").read())
+        if m: print(f"{os.path.relpath(path, sys.argv[1])}: {m.group(0)[:40]!r}")
+PY
+)"
+[ -z "$LEAKS" ] || die "安装包里发现个人信息，已中止（没有发布）:
+$LEAKS"
 DMG="$WORK/Tokei-玻璃版-$TAG-arm64.dmg"
 cp "$DMG_SRC" "$DMG"
 
