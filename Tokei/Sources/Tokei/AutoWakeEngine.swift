@@ -205,76 +205,95 @@ enum AutoWakeProcessRunner {
     static func makeRunner(claudePath: String, workingDirectory: URL,
                            timeout: TimeInterval = AutoWakeProcessRunner.timeout) -> AutoWakeEngine.Runner {
         { arguments, configDir in
-            try? FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: claudePath)
-            process.arguments = arguments
-            process.currentDirectoryURL = workingDirectory
             var environment = ProcessInfo.processInfo.environment.filter { !blockedEnvironment.contains($0.key) }
             environment["CLAUDE_CONFIG_DIR"] = configDir
-            let claudeDir = (claudePath as NSString).deletingLastPathComponent
-            environment["PATH"] = [claudeDir, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"]
-                .joined(separator: ":")
-            process.environment = environment
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
-            process.standardInput = FileHandle.nullDevice
-            do { try process.run() } catch { return nil }
+            return run(executable: claudePath, arguments: arguments, environment: environment,
+                       workingDirectory: workingDirectory, timeout: timeout)
+        }
+    }
 
-            var collected = Data()
-            let reader = DispatchGroup()
-            reader.enter()
-            DispatchQueue.global().async {
-                collected = pipe.fileHandleForReading.readDataToEndOfFile()
-                reader.leave()
-            }
-            // 超时按「醒着的时间」算（systemUptime 在睡眠时不走）：合盖时系统只醒几秒又睡回去，
-            // 按墙上时间算会把睡着的几十分钟也算进去，命令还没跑完就被当成超时杀掉。
-            let deadline = ProcessInfo.processInfo.systemUptime + timeout
-            while process.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
-                Thread.sleep(forTimeInterval: 0.2)
+    /// 跑一个命令行程序并收集输出（stdout 与 stderr 合并）；超时或启动失败返回 nil。
+    /// PATH 换成「程序所在目录 + 常见位置」：菜单栏 App 的环境变量很少，node 写的命令行要能找到 node。
+    static func run(executable: String, arguments: [String], environment base: [String: String],
+                    workingDirectory: URL, timeout: TimeInterval = AutoWakeProcessRunner.timeout) -> AutoWakeEngine.Output? {
+        try? FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.currentDirectoryURL = workingDirectory
+        var environment = base
+        let programDir = (executable as NSString).deletingLastPathComponent
+        environment["PATH"] = [programDir, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"]
+            .joined(separator: ":")
+        process.environment = environment
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+
+        var collected = Data()
+        let reader = DispatchGroup()
+        reader.enter()
+        DispatchQueue.global().async {
+            collected = pipe.fileHandleForReading.readDataToEndOfFile()
+            reader.leave()
+        }
+        // 超时按「醒着的时间」算（systemUptime 在睡眠时不走）：合盖时系统只醒几秒又睡回去，
+        // 按墙上时间算会把睡着的几十分钟也算进去，命令还没跑完就被当成超时杀掉。
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while process.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        if process.isRunning {
+            process.terminate()
+            let killDeadline = ProcessInfo.processInfo.systemUptime + 2
+            while process.isRunning, ProcessInfo.processInfo.systemUptime < killDeadline {
+                Thread.sleep(forTimeInterval: 0.1)
             }
             if process.isRunning {
-                process.terminate()
-                let killDeadline = ProcessInfo.processInfo.systemUptime + 2
-                while process.isRunning, ProcessInfo.processInfo.systemUptime < killDeadline {
-                    Thread.sleep(forTimeInterval: 0.1)
-                }
-                if process.isRunning {
-                    kill(process.processIdentifier, SIGKILL)
-                }
-                _ = reader.wait(timeout: .now() + 5)
-                return nil
+                kill(process.processIdentifier, SIGKILL)
             }
-            if reader.wait(timeout: .now() + 5) == .timedOut {
-                return nil
-            }
-            return AutoWakeEngine.Output(
-                status: process.terminationStatus,
-                text: String(decoding: collected, as: UTF8.self))
+            _ = reader.wait(timeout: .now() + 5)
+            return nil
         }
+        if reader.wait(timeout: .now() + 5) == .timedOut {
+            return nil
+        }
+        return AutoWakeEngine.Output(
+            status: process.terminationStatus,
+            text: String(decoding: collected, as: UTF8.self))
     }
 
     /// 菜单栏 App 的环境变量很少，按常见安装位置找；设置里可手动指定。
     static func locateClaude(override: String?) -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return locate("claude", override: override, extra: ["\(home)/.claude/local/claude"])
+    }
+
+    static func locateCodex(override: String? = nil) -> String? {
+        locate("codex", override: override, extra: [])
+    }
+
+    private static func locate(_ name: String, override: String?, extra: [String]) -> String? {
         let fm = FileManager.default
         var candidates: [String] = []
         if let override, !override.isEmpty { candidates.append((override as NSString).expandingTildeInPath) }
         let home = fm.homeDirectoryForCurrentUser.path
         candidates += [
-            "\(home)/.npm-global/bin/claude", "\(home)/.local/bin/claude", "\(home)/.claude/local/claude",
-            "\(home)/.bun/bin/claude", "\(home)/.volta/bin/claude",
-            "/opt/homebrew/bin/claude", "/usr/local/bin/claude",
+            "\(home)/.npm-global/bin/\(name)", "\(home)/.local/bin/\(name)",
+        ] + extra + [
+            "\(home)/.bun/bin/\(name)", "\(home)/.volta/bin/\(name)",
+            "/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)",
         ]
         if let found = candidates.first(where: { fm.isExecutableFile(atPath: $0) }) { return found }
-        return loginShellLookup()
+        return loginShellLookup(name)
     }
 
-    private static func loginShellLookup() -> String? {
+    private static func loginShellLookup(_ name: String) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", "command -v claude"]
+        process.arguments = ["-lc", "command -v \(name)"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice

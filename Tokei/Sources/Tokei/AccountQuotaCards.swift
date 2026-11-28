@@ -397,6 +397,8 @@ struct CodexAccountCard: View {
                     SubscriptionStrip(state: state, until: until)
                 }
                 UpdatedLine(updated: codex.q_updated)
+                CardDivider()
+                CodexWakeRows(email: codex.account?.email)
             }
         }
     }

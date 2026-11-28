@@ -29,6 +29,17 @@ class DevInstallTests(unittest.TestCase):
         package = (ROOT / "Tokei" / "package.sh").read_text()
         self.assertIn('"${TOKEI_SKIP_DMG:-0}" != "1"', package)
 
+    def test_it_copies_every_repo_file_package_needs(self):
+        """package.sh 从仓库根目录取的每个文件（$PROJ_DIR/…），装机脚本都要复制进构建目录，否则装机在打包时失败。"""
+        import re
+        package = (ROOT / "Tokei" / "package.sh").read_text()
+        text = SCRIPT.read_text()
+        needed = sorted(set(re.findall(r'\$PROJ_DIR/([A-Za-z0-9_./-]+)', package)))
+        self.assertTrue(needed)
+        for path in needed:
+            self.assertIn(f'"$REPO/{path}"', text,
+                          f"package.sh 用到 {path}：在 dev-install.sh 里把它复制到 $BUILD_DIR/{path}")
+
     def test_it_prefers_a_stable_local_certificate(self):
         text = SCRIPT.read_text()
         self.assertIn("Tokei Local Dev", text)

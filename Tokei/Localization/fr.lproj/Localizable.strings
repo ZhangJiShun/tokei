@@ -926,3 +926,12 @@
 "账号 %@ 连续 %@ 次自动唤醒失败，可以在「账号」页看详情或重新登录。" = "Le réveil auto a échoué %2$@ fois de suite pour le compte %1$@. Voir les détails ou se reconnecter dans la page Comptes.";
 "选择区域并保存 API Key 后显示额度。" = "Choisissez une région et enregistrez la clé API pour afficher le quota.";
 "首次使用要允许 Tokei 读取 Zed 存在钥匙串里的登录信息；Tokei 不保存它。" = "La première fois, autorisez Tokei à lire la session Zed dans le trousseau ; Tokei ne la conserve pas.";
+
+/* Codex 自动唤醒 */
+"未就绪" = "Pas prêt";
+"没找到 codex 命令行" = "Ligne de commande codex introuvable";
+"没有找到 codex 命令行程序，请先安装 Codex CLI。" = "Le programme en ligne de commande codex est introuvable. Installez d'abord Codex CLI.";
+"Codex 命令行还没登录。点「登录」会打开终端运行 codex login，用的就是你平时的 Codex 账号。" = "La ligne de commande Codex n'est pas connectée. « Se connecter » ouvre le Terminal et lance codex login avec votre compte Codex habituel.";
+"登录 Codex…" = "Se connecter à Codex…";
+"窗口结束后等 2 分钟，你没用 Codex，就用本机的 codex 命令行发一句最短的话把新窗口点着，一直循环。这句话不写会话记录，不算进用量统计。" = "À la fin d'une fenêtre, Tokei attend 2 minutes ; si vous n'avez pas utilisé Codex, il envoie un message très court via la ligne de commande codex locale pour ouvrir une nouvelle fenêtre, en boucle. Ce message n'est pas enregistré comme session ni compté dans l'utilisation.";
+"Codex 连续 %@ 次自动唤醒失败，可以在「账号」页看详情。" = "Le réveil auto de Codex a échoué %@ fois d'affilée. Voir les détails dans la page Comptes.";

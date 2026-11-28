@@ -180,6 +180,7 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 
 > 其他有外部副作用或权限偏大的行为（2026-11-23 体检登记，改动时保持说明准确）：
 > - **自动唤醒**（`AutoWake*.swift`）默认开：定时在 `~/.tokei/claude-acct1`、`claude-acct2` 两个独立配置目录下执行 `claude -p "Reply with the single word: ok"`，每次都会真的消耗对应账号一点额度；开关在「账号」页 Claude 卡片。
+> - **Codex 自动唤醒**（`CodexWake*.swift`，2026-11-28）默认开：5 小时窗口结束 2 分钟后本机没用过 Codex，就用你平时的 Codex 登录（`~/.codex`）执行 `codex exec --ephemeral --ignore-user-config -s read-only "Reply with the single word: ok"`，每次约 3 万输入 token（大半走缓存）；`--ephemeral` 不写会话记录，所以不进用量统计、不触发菜单栏「在用」。窗口状态取自采集器的 `codex.r5`（刚好在读取那一刻开始的读数可能是空闲时的滚动值，不采纳）；开关在「账号」页 Codex 卡片，日志 `~/.tokei/codex_autowake.log`。
 > - **Grok Bot 额度**授权时会改写 Grok Bot 自己的钥匙串项「Grok Bot Safe Storage」的访问控制，把 Tokei 的 helper 加进信任名单；撤销要在「钥匙串访问」里手动删掉该信任项。
 > - **更新检查**：本地验证版（`TokeiLocalBuild`）每小时只查 GitHub Releases 的版本号用于「上游有新版本」提示，不连 `dl.lanshuagent.com`、不下载；正式版仍两处都查。
 > - **联网开关**在设置「AI 工具」各工具那一行：Codex 实时额度（`codexLiveQuotaEnabled` → `TOKEI_CODEX_LIVE_QUOTA=0`）、Codex 订阅到期日、Codex 额外重置动态、Grok 实时额度、Grok Bot 额度、豆包额度、千问办公额度（只连本机）；模型价格自动核对（`autoPricingEnabled` → `TOKEI_AUTO_PRICING=0`）和应用活跃统计在「隐私与网络」。「隐私与网络」同时列出全部联网查询的开 / 关（`privacyNetworkItems`），新增联网查询要加进这张表。Kimi 实时额度目前只有环境变量开关。

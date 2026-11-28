@@ -1101,3 +1101,12 @@
 "远端持续更新，三次同步重试均失败" = "The remote kept changing; all three sync retries failed";
 "检测到其他设备同时更新，正在重试 %@/3" = "Another device updated at the same time; retrying %@/3";
 "push 失败" = "Push failed";
+
+/* Codex 自动唤醒 */
+"未就绪" = "Not ready";
+"没找到 codex 命令行" = "codex command line not found";
+"没有找到 codex 命令行程序，请先安装 Codex CLI。" = "The codex command-line program wasn't found. Install the Codex CLI first.";
+"Codex 命令行还没登录。点「登录」会打开终端运行 codex login，用的就是你平时的 Codex 账号。" = "The Codex command line isn't signed in. \"Sign in\" opens Terminal and runs codex login with your usual Codex account.";
+"登录 Codex…" = "Sign in to Codex…";
+"窗口结束后等 2 分钟，你没用 Codex，就用本机的 codex 命令行发一句最短的话把新窗口点着，一直循环。这句话不写会话记录，不算进用量统计。" = "When a window ends, Tokei waits 2 minutes; if you haven't used Codex, it sends the shortest possible message through the local codex command line to start a new window, over and over. That message isn't saved as a session and isn't counted in usage stats.";
+"Codex 连续 %@ 次自动唤醒失败，可以在「账号」页看详情。" = "Codex auto wake failed %@ times in a row. See details on the Accounts page.";
