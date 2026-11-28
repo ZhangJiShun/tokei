@@ -523,9 +523,9 @@
 "首字" = "TTFT";
 "上游有新版本 %@" = "Nouvelle version disponible en amont : %@";
 "有新版本 %@" = "Nouvelle version %@ disponible";
-"到发布页看更新内容；这个版本不会在 App 里自动安装。" = "Consultez les nouveautés sur la page de version ; cette version ne s'installe pas automatiquement dans l'app.";
 "打开发布页" = "Ouvrir la page de version";
-"此版本只提示有没有新版本，不在 App 里安装" = "Cette version signale seulement les nouvelles versions, sans les installer dans l'app";
+"点升级会下载并安装新版，装完 Tokei 会自动重启一次。" = "Appuyez sur Mettre à niveau pour télécharger et installer la nouvelle version ; Tokei redémarre une fois à la fin.";
+"查作者的 GitHub 发布页有没有新版本；点升级才会下载安装。" = "Vérifie la page de versions GitHub de l'auteur ; rien n'est téléchargé tant que vous n'appuyez pas sur Mettre à niveau.";
 "同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。" = "La synchronisation sur cette branche garde l’interface personnalisée. Demandez « synchroniser l’amont » quand vous voulez.";
 "上次检查：%@" = "Dernière vérification : %@";
 "重新检查" = "Vérifier à nouveau";

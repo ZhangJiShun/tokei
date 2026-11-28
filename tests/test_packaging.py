@@ -61,6 +61,9 @@ class UniversalBuildTests(unittest.TestCase):
             "TOKEI_UPDATE_REPO=\"$PUBLIC_REPO\"",
             "git archive",                      # 从提交快照打包，不带别人没提交的改动
             "gh release create",
+            "--auto",                           # 改完一批自动判断要不要发版
+            "static let forkRevision = $CUR",   # 自动加发布序号
+            "git diff --quiet \"$LAST_SHA\" HEAD",  # 只改文档/测试就不发版
         ):
             self.assertIn(guard, text)
         self.assertNotIn("--force", text)
@@ -69,6 +72,9 @@ class UniversalBuildTests(unittest.TestCase):
         # 版本号来源必须和 App 里比较用的一致
         updater = (ROOT / "Tokei" / "Sources" / "Tokei" / "Updater.swift").read_text(encoding="utf-8")
         self.assertIn("static let forkRevision = ", updater)
+        # fork 版一键安装：安装包只认自己仓库发布页下面的下载地址
+        self.assertIn("isTrustedForkDownload", updater)
+        self.assertIn("installsInApp", updater)
         self.assertIn("static let releaseTag = ", updater)
 
 

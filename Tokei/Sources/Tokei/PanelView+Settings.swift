@@ -308,15 +308,17 @@ extension PanelView {
                                         .foregroundStyle(Theme.tPrimary)
                                     Text(Updater.tracksUpstream
                                          ? L("同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。")
-                                         : L("到发布页看更新内容；这个版本不会在 App 里自动安装。"))
+                                         : L("点升级会下载并安装新版，装完 Tokei 会自动重启一次。"))
                                         .font(.system(size: Theme.fontSize(9.5)))
                                         .foregroundStyle(Theme.tSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
-                                if !Updater.tracksUpstream, case .available(_, let page, _) = updater.state,
-                                   Updater.isTrustedReleasePage(page) {
+                                if Updater.installsInApp {
+                                    settingsActionButton(icon: "arrow.up.circle", title: L("升级 %@", tag)) {
+                                        updater.performUpdate()
+                                    }
                                     settingsActionButton(icon: "arrow.up.forward.square", title: L("打开发布页")) {
-                                        NSWorkspace.shared.open(page)
+                                        NSWorkspace.shared.open(Updater.releasePageURL)
                                     }
                                 }
                                 settingsActionButton(icon: "bell.slash", title: L("跳过此版本")) {
@@ -937,13 +939,11 @@ extension PanelView {
                     .lineLimit(1)
             }
             Spacer()
-            if Updater.isLocalBuild {
+            if Updater.isLocalBuild && Updater.tracksUpstream {
                 Text(L("本地验证版"))
                     .font(.system(size: Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
-                    .iconTip(Updater.tracksUpstream
-                             ? L("此版本包含尚未发布的改动：只提示上游有没有新版本，不在 App 里安装")
-                             : L("此版本只提示有没有新版本，不在 App 里安装"))
+                    .iconTip(L("此版本包含尚未发布的改动：只提示上游有没有新版本，不在 App 里安装"))
             }
             Button {
                 NSWorkspace.shared.open(URL(string: "https://github.com/\(Updater.updateRepo)")!)
@@ -1834,9 +1834,11 @@ extension PanelView {
                         .font(.system(size: Theme.fontSize(10.5)))
                         .foregroundStyle(Theme.tSecondary)
                 }
-                settingsRowCaption(Updater.isLocalBuild
-                                   ? L("只查 GitHub 上有没有新版本，不下载。")
-                                   : L("查 GitHub 和下载站有没有新版本。"))
+                settingsRowCaption(!Updater.isLocalBuild
+                                   ? L("查 GitHub 和下载站有没有新版本。")
+                                   : (Updater.tracksUpstream
+                                      ? L("只查 GitHub 上有没有新版本，不下载。")
+                                      : L("查作者的 GitHub 发布页有没有新版本；点升级才会下载安装。")))
             }
             .staggerIn(1)
             settingsSection("network", L("工具的联网查询")) {

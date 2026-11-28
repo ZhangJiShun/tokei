@@ -964,7 +964,7 @@ struct PanelView: View {
             EmptyView()
         case .available(let tag, _, _):
             Button {
-                if Updater.isLocalBuild { openUpdateSection() } else { updater.performUpdate() }
+                if Updater.installsInApp { updater.performUpdate() } else { openUpdateSection() }
             } label: {
                 ZStack {
                     // 静态圆环，不转：无限旋转会让整块面板每一帧都重算一遍，面板开着时多耗约 9% CPU
@@ -976,9 +976,7 @@ struct PanelView: View {
                 }
             }
             .buttonStyle(.plain)
-            .iconTip(Updater.isLocalBuild
-                     ? (Updater.tracksUpstream ? L("上游有新版本 %@", tag) : L("有新版本 %@", tag))
-                     : L("升级 %@", tag))
+            .iconTip(Updater.installsInApp ? L("升级 %@", tag) : L("上游有新版本 %@", tag))
         case .downloading(let p):
             ZStack {
                 Circle()

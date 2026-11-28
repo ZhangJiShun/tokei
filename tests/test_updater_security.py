@@ -105,7 +105,9 @@ class UpdaterSecurityTests(unittest.TestCase):
         # 查上游时写「上游有新版本」，查这个 fork 自己的发布页时写「有新版本」，并多一个打开发布页的按钮。
         self.assertIn('Updater.tracksUpstream ? L("上游有新版本 %@", tag) : L("有新版本 %@", tag)', section)
         self.assertIn('L("打开发布页")', section)
-        self.assertNotIn('performUpdate', section)
+        # 只有「查这个 fork 自己的发布页」的包才在 App 里一键安装；查上游的本地版不能装官方包（会盖掉本地界面）。
+        self.assertIn('if Updater.installsInApp {', section)
+        self.assertEqual(section.count('performUpdate'), 1)
         self.assertNotIn('升级到', section)
         self.assertIn('case .downloading(let progress):', section)
         self.assertIn('Text(L("下载中 %@%%", Int(progress * 100)))', section)
@@ -128,14 +130,17 @@ class UpdaterSecurityTests(unittest.TestCase):
             Path(__file__).resolve().parents[1]
             / "Tokei" / "Sources" / "Tokei" / "Updater.swift"
         ).read_text(encoding="utf-8")
-        # 本地验证版也检查（只出提示），但一律不在 App 里安装：官方安装包会覆盖本地界面。
+        # 本地验证版也检查：查上游时只出提示、不在 App 里安装（官方安装包会覆盖本地界面）；
+        # 查这个 fork 自己的发布页时才可以一键安装，且下载地址只认自己仓库的发布页。
         self.assertNotIn("guard userInitiated || !Self.isLocalBuild", updater)
-        self.assertIn("guard !Self.isLocalBuild else { return }", updater)
+        self.assertIn("guard Self.installsInApp else { return }", updater)
+        self.assertIn("static var installsInApp: Bool { !isLocalBuild || !tracksUpstream }", updater)
+        self.assertIn("Self.tracksUpstream || Self.isTrustedForkDownload(url)", updater)
         # 查到过新版本后还要继续检查，否则跳过之后发现不了更新的版本。
         self.assertIn("alreadyAvailable || state == .idle", updater)
 
-        # 顶部箭头：本地版跳到设置页，不安装；已跳过的版本不显示箭头和圆点。
-        self.assertIn("if Updater.isLocalBuild { openUpdateSection() } else { updater.performUpdate() }", panel)
+        # 顶部箭头：能在 App 里安装的包直接升级，查上游的本地版跳到设置页；已跳过的版本不显示箭头和圆点。
+        self.assertIn("if Updater.installsInApp { updater.performUpdate() } else { openUpdateSection() }", panel)
         self.assertIn("case .available(let tag, _, _) where tag == updater.skippedTag:", panel)
         self.assertIn("badged: updater.pendingUpdateTag == nil", panel)
         self.assertIn("updater.skipUpstreamUpdate()", section)

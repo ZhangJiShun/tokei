@@ -35,6 +35,14 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     static var currentVersion: String {
         isLocalBuild && !tracksUpstream ? "\(releaseTag).\(forkRevision)" : releaseTag
     }
+    /// 能不能在 App 里一键下载安装：正式版可以；本地版只有查 fork 自己的发布页时可以
+    /// （查上游时只提示——官方安装包会盖掉本地界面，要靠人工同步）。
+    static var installsInApp: Bool { !isLocalBuild || !tracksUpstream }
+    /// 查 fork 发布页时，安装包只认这个仓库发布页下面的下载地址，别的 GitHub 仓库不行。
+    static func isTrustedForkDownload(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host?.lowercased() == "github.com"
+            && url.path.lowercased().hasPrefix("/\(updateRepo.lowercased())/releases/download/")
+    }
     static var releasePageURL: URL { URL(string: "https://github.com/\(updateRepo)/releases/latest")! }
     /// 本地版查到新版本时，点「打开发布页」去的地址：只认 https://github.com/<查的仓库>/ 下面的页面。
     static func isTrustedReleasePage(_ url: URL) -> Bool {
@@ -174,10 +182,11 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 }
                 self.sawValidMetadata = true
                 if UpdateSecurity.isNewerVersion(tag, than: Self.currentVersion) {
-                    if Self.isLocalBuild {
+                    if Self.isLocalBuild && Self.tracksUpstream {
                         let page = (json["html_url"] as? String).flatMap(URL.init(string:))
                         self.localNewest = (tag, page.flatMap { Self.isTrustedReleasePage($0) ? $0 : nil } ?? Self.releasePageURL)
-                    } else if let release = UpdateSecurity.validatedRelease(from: json) {
+                    } else if let release = UpdateSecurity.validatedRelease(from: json),
+                              Self.tracksUpstream || Self.isTrustedForkDownload(release.downloadURL) {
                         self.checkedReleases.append(release)
                     } else {
                         self.sawNewerIncompleteRelease = true
@@ -206,10 +215,11 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func performUpdate() {
-        // 本地版一律不在 App 里安装：官方安装包会覆盖本地界面，更新只走「同步上游」。
-        guard !Self.isLocalBuild else { return }
+        // 查上游的本地版不在 App 里安装：官方安装包会覆盖本地界面，更新只走「同步上游」。
+        guard Self.installsInApp else { return }
         guard case .available(_, let url, let sha256) = state,
-              UpdateSecurity.isAllowedDownloadSourceURL(url) else {
+              UpdateSecurity.isAllowedDownloadSourceURL(url),
+              Self.tracksUpstream || Self.isTrustedForkDownload(url) else {
             state = .failed(L("更新地址不受信任"))
             return
         }

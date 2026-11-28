@@ -612,9 +612,9 @@
 "首字" = "TTFT";
 "上游有新版本 %@" = "Upstream has a new version %@";
 "有新版本 %@" = "A new version %@ is available";
-"到发布页看更新内容；这个版本不会在 App 里自动安装。" = "See what's new on the release page; this version isn't installed automatically in the app.";
 "打开发布页" = "Open release page";
-"此版本只提示有没有新版本，不在 App 里安装" = "This build only tells you about new versions and never installs them in the app";
+"点升级会下载并安装新版，装完 Tokei 会自动重启一次。" = "Tap Upgrade to download and install the new version; Tokei restarts once when it's done.";
+"查作者的 GitHub 发布页有没有新版本；点升级才会下载安装。" = "Checks the author's GitHub release page for a new version; nothing is downloaded until you tap Upgrade.";
 "同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。" = "Syncing to this branch keeps the custom interface. Ask me to “sync upstream” when you're ready.";
 "上次检查：%@" = "Last checked: %@";
 "重新检查" = "Check again";

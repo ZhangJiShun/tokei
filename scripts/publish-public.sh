@@ -4,7 +4,10 @@
 #
 # 用法：
 #   scripts/publish-public.sh              只同步源码（快进推送，不强推，不动 main）
-#   scripts/publish-public.sh --release    同步源码 + 打包 + 发布页（标签 = 上游版本.forkRevision，如 v1.0.56.2）
+#   scripts/publish-public.sh --auto       改完一批之后用这个：同步源码；这一批改动影响 App 的话，自动把 forkRevision 加 1、
+#                                          提交、备份到私有仓库，再打包并发布（朋友的 App 会提示并一键升级）；
+#                                          只改了文档 / 测试 / 脚本就只同步源码，不发版
+#   scripts/publish-public.sh --release    同步源码 + 打包 + 发布页（标签 = 上游版本.forkRevision，如 v1.0.56.2）；不自动加序号
 #   scripts/publish-public.sh --dry-run    只检查、只打印要做什么，什么都不推
 #
 # 前提：当前在 glass-redesign；私有仓库 private 已经备份到同一个提交（先备份、再公开）。
@@ -17,11 +20,13 @@ PUBLIC_REPO=ZhangJiShun/tokei
 PRIVATE_REPO=ZhangJiShun/tokei-glass
 RELEASE=0
 DRY=0
+AUTO=0
 for arg in "$@"; do
     case "$arg" in
         --release) RELEASE=1 ;;
+        --auto) AUTO=1 ;;
         --dry-run) DRY=1 ;;
-        *) echo "未知参数: $arg（可用 --release / --dry-run）" >&2; exit 2 ;;
+        *) echo "未知参数: $arg（可用 --auto / --release / --dry-run）" >&2; exit 2 ;;
     esac
 done
 die() { echo "停止: $*" >&2; exit 1; }
@@ -32,6 +37,40 @@ case "$(git remote get-url origin)" in
     https://github.com/$PUBLIC_REPO|https://github.com/$PUBLIC_REPO.git) ;;
     *) die "origin 不是 $PUBLIC_REPO" ;;
 esac
+
+# ---------- 1.5 --auto：这一批改动影响 App 吗？影响就自动加发布序号并备份 ----------
+UPDATER=Tokei/Sources/Tokei/Updater.swift
+APP_PATHS=(Tokei/Sources Tokei/Localization Tokei/Package.swift Tokei/package.sh Tokei/AppIcon.icns \
+           usage.30s.py pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
+if [ "$AUTO" = 1 ]; then
+    BASE="$(sed -nE 's/.*static let releaseTag = "(v[^"]+)".*/\1/p' "$UPDATER" | head -n 1)"
+    CUR="$(sed -nE 's/.*static let forkRevision = ([0-9]+).*/\1/p' "$UPDATER" | head -n 1)"
+    [[ "$BASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$CUR" =~ ^[0-9]+$ ]] || die "读不到 Updater.swift 里的 releaseTag / forkRevision"
+    LAST_TAG="$(gh api "repos/$PUBLIC_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)"
+    LAST_SHA=""
+    [ -z "$LAST_TAG" ] || LAST_SHA="$(gh api "repos/$PUBLIC_REPO/commits/$LAST_TAG" --jq .sha 2>/dev/null || true)"
+    NEED=1
+    if [ -n "$LAST_SHA" ] && git cat-file -e "$LAST_SHA^{commit}" 2>/dev/null; then
+        # 注意 git diff --quiet：没有差别返回 0
+        if git diff --quiet "$LAST_SHA" HEAD -- "${APP_PATHS[@]}"; then NEED=0; fi
+    fi
+    if [ "$NEED" = 0 ]; then
+        echo "上次发版（$LAST_TAG）之后没有影响 App 的改动：只同步源码，不发版"
+    else
+        RELEASE=1
+        if gh release view "$BASE.$CUR" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
+            [ "$DRY" = 1 ] && { echo "（--dry-run）会把 forkRevision 从 $CUR 加到 $((CUR + 1)) 并提交"; } || {
+                git diff --quiet -- "$UPDATER" || die "$UPDATER 有未提交的改动，先处理再发版"
+                sed -i '' "s/static let forkRevision = $CUR\$/static let forkRevision = $((CUR + 1))/" "$UPDATER"
+                git commit -q -m "发版 $BASE.$((CUR + 1))：朋友的 App 靠这个序号提示更新
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" -- "$UPDATER"
+                git push -q private "$BRANCH"
+            }
+        fi
+    fi
+fi
+
 HEAD_SHA="$(git rev-parse HEAD)"
 PRIVATE_SHA="$(git ls-remote private "refs/heads/$BRANCH" | cut -f1)"
 [ "$PRIVATE_SHA" = "$HEAD_SHA" ] || die "私有仓库还没备份到当前提交（先推 private 再公开）"
@@ -80,7 +119,8 @@ REV="$(sed -nE 's/.*static let forkRevision = ([0-9]+).*/\1/p' Tokei/Sources/Tok
 [[ "$BASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$REV" =~ ^[0-9]+$ ]] || die "读不到 Updater.swift 里的 releaseTag / forkRevision"
 TAG="$BASE_TAG.$REV"
 if [ "$RELEASE" = 1 ]; then
-    if gh release view "$TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
+    # --auto 已经处理好序号（需要时加 1），这里只给手动 --release 防止标签重复
+    if [ "$AUTO" != 1 ] && gh release view "$TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
         die "发布页 $TAG 已经存在：先把 Updater.swift 里的 forkRevision 加 1、提交、备份，再发版"
     fi
     echo "将发布: $TAG（带 Apple 芯片安装包）"
