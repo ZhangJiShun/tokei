@@ -4,7 +4,7 @@
 #
 # 用法：
 #   scripts/publish-public.sh              只同步源码（快进推送，不强推，不动 main）
-#   scripts/publish-public.sh --auto       改完一批之后用这个：同步源码；这一批改动影响 App 的话，自动把 forkRevision 加 1、
+#   scripts/publish-public.sh --auto       需要发版时用这个（只在用户说「发版」时运行，改完不自动跑）：同步源码；这一批改动影响 App 的话，自动把 forkRevision 加 1、
 #                                          提交、备份到私有仓库，再打包并发布（朋友的 App 会提示并一键升级）；
 #                                          只改了文档 / 测试 / 脚本就只同步源码，不发版
 #   scripts/publish-public.sh --auto --now 同上，但忽略「每天最多发一次」（今天已经发过也再发一次）
