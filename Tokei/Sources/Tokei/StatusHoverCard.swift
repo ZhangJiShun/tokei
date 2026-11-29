@@ -398,6 +398,9 @@ struct MiniPanelView: View {
                 Text(row.title)
                     .font(.system(size: Theme.fontSize(11)))
                     .foregroundStyle(Theme.Glass.tPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .layoutPriority(1)
                     .padding(.leading, 12)
                     .overlay(alignment: .leading) {
                         Circle().fill(color).frame(width: 6, height: 6)
@@ -421,6 +424,7 @@ struct MiniPanelView: View {
                             .font(.num(Theme.fontSize(10)))
                             .foregroundStyle(Theme.Glass.tSecondary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                 } else {
                     Text(trailing)
