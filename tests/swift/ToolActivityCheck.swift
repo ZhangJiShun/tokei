@@ -13,6 +13,7 @@ struct ToolActivityCheck {
         try checkLatestModifications()
         try checkWindowChoice()
         try checkSettings()
+        try checkDialChoice()
         print("tool activity checks passed")
     }
 
@@ -260,6 +261,44 @@ struct ToolActivityCheck {
         defaults.set("bogus", forKey: DynamicMenuBarSettings.windowKey)
         let bad = DynamicMenuBarSettings.load(from: defaults)
         try expect(bad.hold == 180 && bad.window == .tightest, "unknown values fall back to the defaults")
+    }
+
+    // MARK: 打开面板时表盘停在谁
+
+    private static func checkDialChoice() throws {
+        var tracker = ToolActivityTracker()
+        try expect(tracker.dialCandidates(now: t0, hold: 180).isEmpty, "nothing in use: no candidates (manual choice stays)")
+
+        // 不在菜单栏参与名单里的工具也算：候选不按菜单栏设置过滤
+        tracker.note(.antigravity, at: at(0))
+        tracker.note(.codex, at: at(60))
+        try expect(tracker.dialCandidates(now: at(90), hold: 180) == ["codex", "gemini"],
+                   "most recent first; Antigravity maps to the gemini dial")
+        try expect(tracker.dialCandidates(now: at(200), hold: 180) == ["codex"], "tools idle longer than hold drop out")
+
+        // 菜单栏正显示的工具排第一，和菜单栏一致
+        _ = tracker.ordered(now: at(10), hold: 180, enabled: [.antigravity])
+        try expect(tracker.displayed == .antigravity, "menu bar shows Antigravity")
+        try expect(tracker.dialCandidates(now: at(90), hold: 180) == ["gemini", "codex"],
+                   "the tool the menu bar shows comes first")
+
+        typealias Slot = ActivityDialChoice.Slot
+        let dial = [Slot(id: "codex"), Slot(id: "gemini"), Slot(id: "cursor")]
+        try expect(ActivityDialChoice.pick(candidates: [], in: dial) == nil, "no candidates: fall back to manual")
+        try expect(ActivityDialChoice.pick(candidates: ["gemini", "codex"], in: dial) == "gemini", "first candidate on the dial")
+        try expect(ActivityDialChoice.pick(candidates: ["workbuddy", "codex"], in: dial) == "codex",
+                   "skip tools that are not on the dial")
+        try expect(ActivityDialChoice.pick(candidates: ["grok"], in: dial) == nil, "nothing on the dial: fall back to manual")
+
+        let accounts = [Slot(id: "claude#1", accountNumber: 1, accountLive: false),
+                        Slot(id: "claude#2", accountNumber: 2, accountLive: true), Slot(id: "codex")]
+        try expect(ActivityDialChoice.pick(candidates: ["claude"], in: accounts) == "claude#2",
+                   "multi-account Claude lands on the signed-in account")
+        let noneLive = [Slot(id: "claude#1", accountNumber: 1, accountLive: false),
+                        Slot(id: "claude#2", accountNumber: 2, accountLive: false)]
+        try expect(ActivityDialChoice.pick(candidates: ["claude"], in: noneLive) == "claude#1",
+                   "no live account: the first account")
+        try expect(ActivityDialChoice.pick(candidates: ["claude"], in: [Slot(id: "claude")]) == "claude", "single-account Claude")
     }
 
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {

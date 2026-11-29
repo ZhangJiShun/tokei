@@ -68,6 +68,8 @@ struct PanelView: View {
     @State var notificationTool: String?
     /// 总览表盘当前看哪个工具（记住上次的选择；失效时退回第一个有额度的工具）。
     @AppStorage("overviewDialTool") var dialToolID = ""
+    /// 这次打开面板时正在用的工具：表盘先停在它们身上，不写回 `dialToolID`；手动切换后作废，下次打开重新算。
+    @State var dialAuto: [String] = []
     /// 多账号时，总览的表盘切换里不显示当前没登录的账号。
     @AppStorage("claudeHideSignedOut") var claudeHideSignedOut = false
     /// 面板背景的缓动光斑；关掉后静止。系统开了「减少动态效果」时也不动。
@@ -286,12 +288,19 @@ struct PanelView: View {
             guard let tool else { return }
             notificationTool = tool
             dialToolID = tool
+            dialAuto = []
             expandedTools.insert(tool)
             withAnimation(Motion.page) { mode = .cards }
             store.quotaNavigationTool = nil
         }
         .onChange(of: store.popoverVisible) { visible in
-            if !visible { notificationTool = nil }
+            if visible {
+                // 从额度提醒跳进来的，停在提醒的那个工具上，不自动换。
+                dialAuto = (notificationTool == nil && store.quotaNavigationTool == nil) ? store.dialAutoCandidates : []
+            } else {
+                // dialAuto 不在这里清：收起动画里表盘不该跳回别的工具，下次打开会重新算。
+                notificationTool = nil
+            }
         }
         .onChange(of: skinChoice) { _ in store.refreshSkin() }
     }
@@ -305,7 +314,7 @@ struct PanelView: View {
         let cache = derivedCache
         if cache.tintKey == key, Date().timeIntervalSince(cache.tintAt) < 30 { return cache.tint }
         let tint: Color
-        if let tool = QuotaDialBuilder.resolve(selection: dialToolID, in: dialTools(for: u, cards: toolCards(for: u))) {
+        if let tool = dialSelection(in: dialTools(for: u, cards: toolCards(for: u))) {
             if let first = tool.windows.first, !first.stale, !first.resetPassed(now: Date()) {
                 tint = Theme.quotaTint(remaining: first.remaining, base: tool.tint)
             } else {
@@ -322,7 +331,7 @@ struct PanelView: View {
 
     /// `toolCards` / `dialTools` 的全部输入合成一个键。
     func derivedInputsKey() -> String {
-        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(appLanguage)|\(qwenWorkQuotaEnabled)|\(codexResetAnnouncementsEnabled)|\(toolVisibility)"
+        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(dialAuto.joined(separator: ","))|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(appLanguage)|\(qwenWorkQuotaEnabled)|\(codexResetAnnouncementsEnabled)|\(toolVisibility)"
     }
 
     /// 内容树的身份：语言或皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
@@ -736,6 +745,13 @@ struct PanelView: View {
 
     // MARK: - 总览（表盘 + 头卡 + 工具列表）
 
+    /// 表盘这次停在谁：打开面板时正在用的工具优先，没有在用的（或不在表盘上）就是手动选的那个。
+    private func dialSelection(in tools: [QuotaDialTool]) -> QuotaDialTool? {
+        let slots = tools.map { ActivityDialChoice.Slot(id: $0.id, accountNumber: $0.accountNumber, accountLive: $0.accountLive) }
+        let id = ActivityDialChoice.pick(candidates: dialAuto, in: slots) ?? dialToolID
+        return QuotaDialBuilder.resolve(selection: id, in: tools)
+    }
+
     /// 表盘可切换的工具：显示着、且有可读的额度窗口。
     private func dialTools(for u: Usage, cards: [ToolCardItem]) -> [QuotaDialTool] {
         cards.flatMap { card -> [QuotaDialTool] in
@@ -805,8 +821,8 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
             if !tools.isEmpty {
                 QuotaDialSection(tools: tools,
-                                 selectedID: Binding(get: { QuotaDialBuilder.resolve(selection: dialToolID, in: tools)?.id ?? "" },
-                                                     set: { dialToolID = $0 }))
+                                 selectedID: Binding(get: { dialSelection(in: tools)?.id ?? "" },
+                                                     set: { dialToolID = $0; dialAuto = [] }))
                     .staggerIn(0)
             }
             // 用量一体卡：时间分段 + 总用量 + 工具列表合成一张卡（2026-11-25 效果图 v9）。

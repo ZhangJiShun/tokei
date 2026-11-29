@@ -98,6 +98,21 @@ class ToolActivityTests(unittest.TestCase):
         self.assertIn("DispatchQueue.global", seed)
         self.assertIn("activityTracker.note(", seed)
 
+    def test_dial_follows_the_tool_in_use_when_the_panel_opens(self):
+        """打开面板时表盘先停在正在用的工具上：不受菜单栏「参与的工具」限制，不写回手动选的偏好，额度提醒跳转优先。"""
+        app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        show = app[app.index("private func showPanel(anchorButton"):]
+        show = show[:show.index("panelController.show(")]
+        self.assertIn("store.dialAutoCandidates = activityTracker.dialCandidates(", show, "候选要在面板显示之前算好")
+        handle = app[app.index("private func handleToolActivity"):]
+        handle = handle[:handle.index("guard (settings.enabled")]
+        self.assertIn("activityTracker.note(event.tool", handle, "所有工具的活动都要记，不能先被菜单栏设置挡掉")
+        self.assertIn("activityWatcher.refresh(tools: Set(ActivityTool.all))", app)
+        panel = (ROOT / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+        self.assertIn("ActivityDialChoice.pick(candidates: dialAuto", panel)
+        self.assertIn("set: { dialToolID = $0; dialAuto = [] }", panel, "手动切换后不再自动")
+        self.assertNotIn("dialToolID = store.dialAutoCandidates", panel, "自动选择不写回偏好")
+
     def test_the_old_icon_styles_are_gone(self):
         """旧的 7 种图标样式（经典白/彩色/刻度/圆点/数字/星轨/椰影）整体删除，只剩一套图标环。"""
         sources = "".join(p.read_text() for p in (ROOT / "Tokei/Sources/Tokei").glob("*.swift"))

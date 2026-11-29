@@ -273,6 +273,16 @@ struct ToolActivityTracker {
         return events
     }
 
+    /// 打开面板时表盘该优先停在谁（统计 id，如 claude / codex / gemini）：`hold` 内在用的全部工具，
+    /// 不管菜单栏「参与的工具」勾没勾；菜单栏正显示的那个排第一，其余最近的在前。没有在用的返回空。
+    func dialCandidates(now: Date, hold: TimeInterval) -> [String] {
+        var events = active(now: now, hold: hold, enabled: Set(ActivityTool.all))
+        if let shown = displayed, let index = events.firstIndex(where: { $0.tool == shown }), index > 0 {
+            events.insert(events.remove(at: index), at: 0)
+        }
+        return events.flatMap(\.tool.usageIDs)
+    }
+
     /// 下一次显示内容会自己变化的时刻：有工具被 hold 淘汰，或当前显示的工具失去粘滞。
     /// 没有任何要变的东西时返回 nil（此时不必留定时器）。
     func nextChange(now: Date, hold: TimeInterval, enabled: Set<ActivityTool>) -> Date? {
@@ -388,6 +398,28 @@ enum ActivityLogLocations {
 
     fileprivate static func expand(_ path: String, home: String) -> String {
         path.hasPrefix("~") ? home + path.dropFirst() : path
+    }
+}
+
+// MARK: - 打开面板时表盘停在谁
+
+/// 打开面板时，表盘自动停在正在用的工具上（只这一次，不改手动选的偏好）。
+enum ActivityDialChoice {
+    /// 表盘上的一块：多账号的 Claude 是 `claude#1`、`claude#2`。
+    struct Slot: Equatable {
+        var id: String
+        var accountNumber: Int? = nil
+        var accountLive: Bool? = nil
+    }
+
+    /// 按候选顺序取第一个在表盘上的；Claude 多账号时落在当前登录的账号上。都不在表盘上返回 nil（用手动选的）。
+    static func pick(candidates: [String], in slots: [Slot]) -> String? {
+        for id in candidates {
+            if slots.contains(where: { $0.id == id }) { return id }
+            let accounts = slots.filter { $0.accountNumber != nil && $0.id.hasPrefix(id + "#") }
+            if let hit = accounts.first(where: { $0.accountLive == true }) ?? accounts.first { return hit.id }
+        }
+        return nil
     }
 }
 

@@ -36,6 +36,8 @@ final class Store: ObservableObject {
         // 隐藏时开始的刷新没有发布 isRefreshing（见 syncRefreshingFlag），打开时补上。
         didSet { if popoverVisible { syncRefreshingFlag() } }
     }
+    /// 打开面板那一刻正在用的工具（统计 id，优先的在前）：表盘这次先停在它们身上，见 `ActivityDialChoice`。
+    var dialAutoCandidates: [String] = []
     /// 面板固定住：点外面、鼠标移开都不收。只在本次运行内有效，重启后回到未固定。
     @Published var panelPinned = false
     /// 当前生效的面板皮肤（设置「皮肤」+ 今天星期几算出来）。写入时同步给 `Theme` 的配色。
@@ -960,11 +962,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 启动时恢复「刚刚在用谁」：文件监听要等日志被写一次才知道，所以先读各工具会话日志的最后修改时间，
     /// 落在「停手多久后恢复」以内的就当它正在用。这样启动那一刻就是在用的图标环，不用等几秒。
+    /// 恢复全部工具（不只菜单栏参与的）：打开面板时表盘也要知道正在用谁。
     private func seedToolActivityFromLogs() {
-        let settings = dynamicSettings
-        guard settings.enabled else { return }
         let roots = ActivityLogLocations.roots(home: FileManager.default.homeDirectoryForCurrentUser.path)
-            .filter { settings.tools.contains($0.tool) }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let latest = ActivityLogLocations.latestModifications(roots: roots)
             DispatchQueue.main.async {
@@ -982,14 +982,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusTitle()
     }
 
+    /// 全部工具都盯：菜单栏只画参与的那些，但打开面板时表盘要停在任何一个正在用的工具上。
     private func refreshToolActivityWatcher() {
-        let settings = dynamicSettings
-        let tools = (settings.enabled ? settings.tools : []).union(quotaAlertTools)
-        if !tools.isEmpty {
-            activityWatcher.refresh(tools: tools)
-        } else {
-            activityWatcher.stop()
-        }
+        activityWatcher.refresh(tools: Set(ActivityTool.all))
     }
 
     /// 定时器每 `StatusTiming.tick` 秒来问一次；真正去核对目录的间隔是 `StatusTiming.rootCheckInterval`（比如刚装了 Kimi，会话目录后来才出现）。
@@ -1002,9 +997,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 会话日志有写入（主线程）。
     private func handleToolActivity(_ event: ToolActivityEvent) {
         let settings = dynamicSettings
-        guard (settings.enabled && settings.tools.contains(event.tool)) || quotaAlertTools.contains(event.tool) else { return }
         let previous = activityTracker.lastActive[event.tool]
+        // 每个工具的活动都记下：打开面板时表盘要停在正在用的工具上，不受菜单栏「参与的工具」限制。
         activityTracker.note(event.tool, at: event.at)
+        guard (settings.enabled && settings.tools.contains(event.tool)) || quotaAlertTools.contains(event.tool) else { return }
         // 刚开始用（或隔了很久又用）：顺手刷新一次，让环里的剩余量是新的。
         if previous == nil || event.at.timeIntervalSince(previous ?? event.at) > settings.hold {
             store.refresh()
@@ -1018,8 +1014,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 兜底信号：完整扫描后，某工具今日 token 数比上次多了，也算「在用」。
     /// 只看本机数据——多设备合并后别的机器的用量不该触发这台机器的菜单栏。
+    /// 菜单栏动态显示关着也记：打开面板时表盘要停在正在用的工具上。
     func observeToolTotals(_ usage: Usage) {
-        guard dynamicSettings.enabled || store.quotaAlerts.settings.enabled else { return }
         let lines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
         let now = Date()
         for tool in ActivityTool.allCases where tool.usesTokenFallback {
@@ -1163,6 +1159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverCard.hide()   // 不论从哪条路径打开面板，悬停卡片都先收起，避免两块叠在一起
         if !RenderMode.offscreen { claudeCacheWatcher.start() }   // 启动时还没有缓存目录的话，这里补上（已在盯就什么都不做）
         store.refresh(prewarmQuotaDetail: true)
+        store.dialAutoCandidates = activityTracker.dialCandidates(now: Date(), hold: dynamicSettings.hold)
         updatePanelLayout(for: button)
         panelController.show(size: panelLayout.contentSize, anchorButton: button)
         followAnchorWindow(of: button)
