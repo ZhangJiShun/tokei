@@ -110,7 +110,7 @@ final class WipeScreen: ObservableObject {
     private func installKeyboardTap() {
         let mask = SystemEventTap.mask(for: [.keyDown, .keyUp, .flagsChanged], includeSystemDefined: true)
         keyboardTap.start(mask: mask) { _, _ in
-            nil // 键盘与媒体键一律吞掉；鼠标不在这个掩码里，照常走
+            .consume // 键盘与媒体键一律吞掉；鼠标不在这个掩码里，照常走
         }
     }
 }

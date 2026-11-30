@@ -4,7 +4,13 @@ import Foundation
 /// Deep module wrapping a main-runloop `CGEventTap` with automatic re-enable on timeout/user-input
 /// disable events and guaranteed cleanup in `deinit`.
 final class SystemEventTap {
-    typealias Handler = (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
+    /// Explicit event disposition so a missing handler can never be conflated with consuming an event.
+    enum Disposition: Equatable {
+        case pass
+        case consume
+    }
+
+    typealias Handler = (_ type: CGEventType, _ event: CGEvent) -> Disposition
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -68,11 +74,28 @@ final class SystemEventTap {
         handler = nil
     }
 
-    private func dispatch(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    static func dispatch(
+        type: CGEventType,
+        event: CGEvent,
+        handler: Handler?,
+        reenable: () -> Void = {}
+    ) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            reenable()
             return Unmanaged.passUnretained(event)
         }
-        return handler?(type, event) ?? Unmanaged.passUnretained(event)
+        guard let handler else { return Unmanaged.passUnretained(event) }
+        switch handler(type, event) {
+        case .pass:
+            return Unmanaged.passUnretained(event)
+        case .consume:
+            return nil
+        }
+    }
+
+    private func dispatch(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        Self.dispatch(type: type, event: event, handler: handler) { [tap] in
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        }
     }
 }

@@ -93,23 +93,32 @@ final class KeyboardLock: ObservableObject {
             includeSystemDefined: true
         )
         return eventTap.start(mask: mask) { [weak self] type, event in
-            guard let self else { return Unmanaged.passUnretained(event) }
+            guard let self else { return .pass }
             return self.handle(type: type, event: event)
         }
     }
 
-    fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    static func decision(
+        type: CGEventType,
+        location: CGPoint,
+        buttonRect: CGRect,
+        blockMouse: Bool
+    ) -> SystemEventTap.Disposition {
         switch type {
         case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
             // 左键：只放行落在解锁按钮上的。不屏蔽触控板时全放行，解锁按钮照样能点。
-            if !blockMouseNow || buttonRect.contains(event.location) { return Unmanaged.passUnretained(event) }
-            return nil
+            if !blockMouse || buttonRect.contains(location) { return .pass }
+            return .consume
         case .rightMouseDown, .rightMouseUp, .rightMouseDragged,
              .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel:
-            return blockMouseNow ? nil : Unmanaged.passUnretained(event)
+            return blockMouse ? .consume : .pass
         default:
-            return nil   // 键盘与媒体键一律吞掉
+            return .consume   // 键盘与媒体键一律吞掉
         }
+    }
+
+    fileprivate func handle(type: CGEventType, event: CGEvent) -> SystemEventTap.Disposition {
+        Self.decision(type: type, location: event.location, buttonRect: buttonRect, blockMouse: blockMouseNow)
     }
 
     // MARK: 权限

@@ -1,9 +1,7 @@
 import re
 import unittest
-from pathlib import Path
 
-SRC = Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei"
-CORE_SRC = Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "TokeiCore"
+from _swift_harness import CORE_SRC, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class KeyboardLockSettingsTests(unittest.TestCase):
@@ -18,6 +16,17 @@ class KeyboardLockSettingsTests(unittest.TestCase):
         self.assertIn("keyboardLockMinutes = KeyboardLock.defaultMinutes", panel)
         self.assertIn("KeyboardLock.minuteChoices.map", panel)
         self.assertFalse(re.search(r"\[5, 10, 20\]", panel), "旧的 5 / 10 / 20 选项不该再出现")
+
+    @skip_unless_macos_swift()
+    def test_system_event_tap_consumes_events_and_keyboard_lock_decisions(self):
+        result = run_swift_check(
+            [
+                SRC / "L10n.swift",
+                SRC / "KeyboardLock.swift",
+                SWIFT_TESTS_DIR / "SystemEventTapCheck.swift",
+            ]
+        )
+        self.assertIn("system event tap and keyboard lock checks passed", result.stdout)
 
 
 if __name__ == "__main__":

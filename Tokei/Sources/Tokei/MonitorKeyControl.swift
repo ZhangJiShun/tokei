@@ -45,7 +45,7 @@ final class MonitorKeyControl: ObservableObject {
     private func installTap() {
         let mask = SystemEventTap.mask(for: [.keyDown, .keyUp], includeSystemDefined: true)
         eventTap.start(mask: mask) { [weak self] type, event in
-            guard let self else { return Unmanaged.passUnretained(event) }
+            guard let self else { return .pass }
             return self.handle(type: type, event: event)
         }
     }
@@ -56,22 +56,21 @@ final class MonitorKeyControl: ObservableObject {
 
     // MARK: 事件
 
-    fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        let pass = Unmanaged.passUnretained(event)
+    fileprivate func handle(type: CGEventType, event: CGEvent) -> SystemEventTap.Disposition {
         switch type {
         case .keyDown, .keyUp:
             let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
-            guard let key = BrightnessLogic.monitorKey(keyboardKeyCode: code), shouldHandle(key) else { return pass }
+            guard let key = BrightnessLogic.monitorKey(keyboardKeyCode: code), shouldHandle(key) else { return .pass }
             if type == .keyDown { perform(key, from: .keyboard) }
-            return nil
+            return .consume
         default:
-            guard type.rawValue == 14, let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 else { return pass }
+            guard type.rawValue == 14, let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 else { return .pass }
             let data = ns.data1
             let code = (data & 0xFFFF0000) >> 16
             let isDown = ((data & 0xFF00) >> 8) == 0xA
-            guard let key = BrightnessLogic.monitorKey(systemKeyCode: code), shouldHandle(key) else { return pass }
+            guard let key = BrightnessLogic.monitorKey(systemKeyCode: code), shouldHandle(key) else { return .pass }
             if isDown { perform(key, from: .media) }
-            return nil
+            return .consume
         }
     }
 
