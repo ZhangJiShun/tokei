@@ -27,16 +27,18 @@ final class AccountSync: ObservableObject {
         var count: Int
     }
 
-    /// 优先用 App 包里自带的脚本（仓库 `scripts/sync-claude-sessions`）；裸跑的开发版没有包，退回 ~/.agents/bin。
+    /// 优先用 App 包里自带的脚本（仓库 `scripts/sync-claude-sessions`）；裸跑的开发版退回 `~/.tokei/scripts/`。
     static let scriptPath: String = {
         if let res = Bundle.main.resourcePath {
             let bundled = res + "/sync-claude-sessions"
             if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
         }
-        return NSHomeDirectory() + "/.agents/bin/sync-claude-sessions"
+        let userScript = TokeiPaths.tokeiDir().appendingPathComponent("scripts/sync-claude-sessions").path
+        if FileManager.default.isExecutableFile(atPath: userScript) { return userScript }
+        return userScript
     }()
     nonisolated static let sessionsRoot = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code-sessions"
-    nonisolated static let backupRoot = NSHomeDirectory() + "/.agents/backups/claude-code-sessions"
+    nonisolated static let backupRoot = TokeiPaths.claudeSessionsBackupDir.path
 
     var scriptAvailable: Bool { FileManager.default.isExecutableFile(atPath: Self.scriptPath) }
     var isRunning: Bool { if case .running = phase { return true }; return false }
@@ -192,7 +194,7 @@ struct ClaudeSessionSyncSection: View {
     @ViewBuilder
     private var idleBody: some View {
         if !sync.scriptAvailable {
-            Text(L("没找到同步脚本 ~/.agents/bin/sync-claude-sessions"))
+            Text(L("没找到内置会话同步脚本"))
                 .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.warnOrange)
         } else {
             HStack(spacing: 8) {

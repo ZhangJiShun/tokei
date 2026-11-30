@@ -33,6 +33,9 @@ public enum TokeiPaths {
     public static var lastUsageFile: URL { tokeiDir().appendingPathComponent("last_usage.json") }
     public static var restorePendingFile: URL { tokeiDir().appendingPathComponent("restore-pending.json") }
     public static var backupsDir: URL { tokeiDir().appendingPathComponent("backups", isDirectory: true) }
+    public static var claudeSessionsBackupDir: URL {
+        backupsDir.appendingPathComponent("claude-code-sessions", isDirectory: true)
+    }
     public static var collectorScriptFile: URL { tokeiDir().appendingPathComponent("usage.30s.py") }
     public static var scriptVersionFile: URL { tokeiDir().appendingPathComponent("script.version") }
     public static var pricingFile: URL { tokeiDir().appendingPathComponent("pricing.json") }

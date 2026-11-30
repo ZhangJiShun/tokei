@@ -43,7 +43,7 @@ esac
 
 # ---------- 1.5 --auto：这一批改动影响 App 吗？影响就自动加发布序号并备份 ----------
 UPDATER=Tokei/Sources/Tokei/Updater.swift
-APP_PATHS=(Tokei/Sources Tokei/Localization Tokei/Package.swift Tokei/package.sh Tokei/AppIcon.icns \
+APP_PATHS=(Tokei/Sources Tokei/Package.swift Tokei/package.sh Tokei/AppIcon.icns \
            usage.30s.py pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
 if [ "$AUTO" = 1 ]; then
     BASE="$(sed -nE 's/.*static let releaseTag = "(v[^"]+)".*/\1/p' "$UPDATER" | head -n 1)"

@@ -15,23 +15,32 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 这是 **`cclank/tokei`（作者 Lank）的 fork**，由 Jason 个人使用：**界面是整体重做的**，功能和采集器与上游保持同步。
 上游 1.0.45 时约 413★、GitHub 上未声明许可证，所以不要公开分发带改动的安装包。
 
-### 代码地图（`Tokei/Sources/Tokei/`）
+### 代码地图（`Tokei/Sources/`）
+
+**`Tokei/Sources/TokeiCore/`**（独立 SwiftPM 零 UI 库目标，编译器强制禁止依赖 SwiftUI / AppKit）：
 
 | 文件 | 作用 |
 |---|---|
-| `main.swift` | `Store`（数据与刷新）、`AppDelegate`（菜单栏项、面板、定时器、动态显示接线）、离屏截图模式 `Shot` |
-| `PanelView.swift` | 面板主体：标题栏、底部标签栏、总览、各工具详情块、设置页 |
+| `ToolRegistry.swift` / `TokeiPaths.swift` / `AppPreferences.swift` / `QuotaPolicy.swift` | 四大领域单一真相源（SSOT）：工具元数据/配色/ID/别名、目录与路径、强类型偏好键与默认值、额度过期与告急阈值 |
+| `SubprocessRunner.swift` / `AtomicFileStore.swift` / `FSEventWatcher.swift` | 统一子进程超时与 SHA-256、原子写盘与轮转日志 `TokeiLog`、FSEvents 目录监听原语 |
+| `AccountQuotaLogic.swift` / `AutoWakeCore.swift` / `CodexWakeCore.swift` / `BrightnessLogic.swift` / `DisplayLayoutLogic.swift` / `WipeScreenGuard.swift` | 账号额度计算、双自动唤醒调度算法、DDC 亮度协议、主显示器坐标平移、擦屏解锁等纯 Foundation 逻辑 |
+
+**`Tokei/Sources/Tokei/`**（macOS 菜单栏应用层，严格无环 DAG，见 `docs/architecture/ARCHITECTURE_MAP.md` 与 `ADR.md`）：
+
+| 文件 | 作用 |
+|---|---|
+| `main.swift` / `AppDelegate.swift` / `AppStore.swift` / `AppShotHarness.swift` | 薄入口启动装配、AppDelegate 生命周期与菜单栏接线、`Store` 数据状态与刷新、离屏截图 `Shot` |
+| `PanelView.swift` / `PanelView+ToolCards.swift` / `PanelView+Tools.swift` / `PanelView+Settings.swift` / `PanelView+Actions.swift` / `SyncSetupService.swift` | 面板主体、工具详情卡、小工具页、设置页、交互动作与 Linux 同步脚本生成 |
 | `PanelWindow.swift` / `PanelPlacement.swift` | 面板窗口（无边框 `NSPanel` + 窗口级毛玻璃）、定位、鼠标移开自动收起的状态机 |
-| `Design.swift` | `Theme` 配色、卡片/分段控件/开关等基础控件 |
-| `Motion.swift` | **全部动效的唯一出处**：曲线、卡片依次浮现、数字滚动、骨架屏 |
-| `OverviewComponents.swift` | 面板背景（跟着工具变色的渐变 + 光斑）、总览头卡、工具列表、底部标签栏 |
-| `QuotaDial.swift` / `QuotaPace.swift` | 额度表盘（同心环、刻度、配速竖线、工具切换）与配速计算（纯函数） |
-| `MenuBarDynamic.swift` | 菜单栏「正在用某工具」：图标环 + 剩余 %、图标加载、`brandMark` |
-| `MenuBarIdle.swift` / `MenuBarQuota.swift` | 菜单栏「空闲」：同一套环的静音版；数据层（额度来源、信息量、`MenuBarIdlePlan`） |
-| `ToolActivity.swift` / `ActivityWatcher.swift` | 判断「正在用哪个工具」：会话日志文件事件（FSEvents）+ token 增量兜底、45 秒粘滞、启动时用日志 mtime 恢复 |
-| `StatusHoverCard.swift` | 菜单栏项的悬停卡片（用全局鼠标移动监视，见 §4） |
-| `DashboardView.swift` / `WrappedView.swift` / `ProjectTrailView.swift` / `QuotaHistory*.swift` | 数据页、回顾、项目页、额度页（周期卡、轨迹曲线、每天用量） |
-| `Model.swift` / `DataLoader.swift` / `UsageSummaryBuilder.swift` / `SubscriptionQuotaState.swift` | 数据模型与汇总（多为上游文件，改动要克制） |
+| `Theme.swift` / `LiquidGlass.swift` / `Design.swift` | 配色与字号 token、液态玻璃适配、卡片/分段控件/开关等基础控件（三层无环） |
+| `Motion.swift` / `Disclosure.swift` | **全部动效的唯一出处**（曲线、卡片依次浮现、数字滚动、骨架屏）与统一折叠展开组件 |
+| `OverviewComponents.swift` / `ToolIcons.swift` / `QuotaDial.swift` / `QuotaDialModel.swift` / `QuotaPace.swift` | 面板渐变背景、总览头卡、工具列表、底部标签栏、图标渲染、额度表盘与配速纯函数 |
+| `AccountsPageView.swift` / `AccountCardPrimitives.swift` / `AccountQuotaCards.swift` / `AccountSync.swift` / `WakeSchedulerRuntime.swift` | 账号页、卡片原子组件、Claude 会话同步、双自动唤醒共享运行时 |
+| `MenuBarDynamic.swift` / `MenuBarIdle.swift` / `MenuBarQuota.swift` | 菜单栏「正在用」图标环 + 剩余 %、「空闲」静音环与数据层 |
+| `ToolActivity.swift` / `ActivityWatcher.swift` / `SystemEventTap.swift` / `FullscreenCoverWindow.swift` / `ImageExport.swift` | 活动工具识别、全局事件钩子原语、全屏遮罩窗口、直接 CGImage→PNG 导出 |
+| `StatusHoverCard.swift` / `MiniPanel.swift` | 菜单栏项悬停卡片（全局鼠标移动监视，见 §4）与迷你面板 |
+| `DashboardView.swift` / `DashboardModels.swift` / `DashboardRepository.swift` / `DashboardAggregator.swift` / `WrappedView.swift` / `ProjectTrailView.swift` / `QuotaHistory*.swift` | 数据页及纯逻辑聚合器、年度回顾、项目页、额度页 |
+| `Model.swift` / `UsageMetrics.swift` / `DataLoader.swift` / `UsageSummaryBuilder.swift` / `SubscriptionQuotaState.swift` / `L10n.swift` | 数据模型、统一指标聚合与汇总（多为上游共有路径，改动克制） |
 | `ActivityReporter.swift` / `Updater.swift` / `SyncManager.swift` | 匿名安装心跳、检查更新、多设备同步（上游文件，见 §5 禁止项） |
 
 ---
@@ -94,8 +103,8 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 - 冲突原则：**界面取本地，功能取上游**；上游新增的可见改动，按玻璃皮肤重做。
   - 上游的 `.font(.system(size: …, design: .monospaced))` 换成本地的 `.num(...)`（标识符、路径除外）。
   - 上游若又改了 `MenuBarStyle.swift`：该文件已拆成 `MenuBarQuota.swift`（数据）+ `MenuBarIdle.swift`（绘制），把逻辑移植过去，不要恢复旧样式。
-  - 上游的顶栏入口（如「额度曲线」按钮）在本地是底部标签栏，对应词条删掉；词表四份要一起改。
-  - 多语言词表冲突按「取并集，再删本地已废弃的词条」处理，最后跑 `test_localization`。
+  - 上游的顶栏入口（如「额度曲线」按钮）在本地是底部标签栏，对应文案按本地取舍。
+  - **纯中文策略（ADR-003）**：本 fork 仅保留简体中文，不维护 `Tokei/Localization/{en,fr,ja,ko}.lproj`。合并上游时遇到 `Tokei/Localization/` 改动直接删除，保留 `L10n.swift` 纯中文透传实现，最后跑 `test_localization`。
 - 改完一批直接「装机 → 提交 → 推送 `private` 备份」，不用再问（见操作手册的「改完一条龙」）。**仍要先问**：推到 `origin` 或 `private` 以外的远程、改写历史、动 `main`、同步上游；往 `origin` 推送只能走 `scripts/publish-public.sh`，不手敲 `git push origin`。不要提交别的工具留下的未跟踪文件：`.workbuddy/`、`redesign/`、`docs/tokei-redesign-design-tokens.md`。
 
 ### 操作手册（用户不用会 git，说触发语，我来做）
@@ -198,6 +207,8 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 ## 6. 验证与本地迭代
 
 - 测试（改完必须全绿）：`python3 -m unittest discover -s tests`
+  - Swift 测试统一走 `tests/_swift_harness.py` 共享模块/二进制缓存，不要在单个测试里手写临时目录冷编 `swiftc`。
+  - 架构与契约守卫随全量测试自动运行：`tests/test_architecture_boundaries.py`（0 文件循环依赖、`TokeiCore` 零 UI、禁止 `as? AppDelegate`、禁止绕过 `FSEventWatcher`/`SystemEventTap`/`SubprocessRunner`、`dlsym` 与权限守卫）、`tests/test_ssot_invariants.py`、`tests/test_infra_concurrency.py`、`tests/test_collector_contracts.py`、`tests/test_motion.py`、`tests/test_panel_typography.py`。
 - 采集器的兜底约定（2026-11-22 体检后加，改动时保持）：
   - 账本 `~/.tokei/ledger.json` 写盘前轮转备份成 `ledger.json.bak.1~3`（最新一份不到 1 小时不轮转）。账本读不出来时采集器只读日志、输出 `_errors.ledger`、不写账本，也不自动用备份恢复，恢复由用户决定。
   - 扫描锁最多等 60 秒（`_LOCK_WAIT_SECONDS`），超时不加锁继续并输出 `_errors.scan_lock`；供应商额度查询整体限时 30 秒。这两个值都必须小于 App 端的采集超时（`DataLoader.routineScanTimeout`）。
@@ -244,10 +255,9 @@ scripts/dev-install.sh --no-launch
 - 字体用 `Theme.fontSize(...)` 和 `.num(...)`，不要写裸的 `.font(.system(size: 数字…))`（`tests/test_panel_typography.py` 会拦）。
 - 颜色用 `Theme` 里的 token；卡片用 `.glassCard()`；开关、分段控件用 `Design.swift` 里现成的。
 - **多窗口额度的配色（通用规则，表盘环、额度条、图例圆点一律照此）**：同一工具的多个额度窗口用**工具色的深浅**区分，按窗口从短到长（5h → 周 → 月）不透明度 1 / 0.68 / 0.46；标签前的小圆点与条同色同浅。告急不分层：≤30% 橙、≤15% 红，一律满色；过期读数再 ×0.45。新增任何带多个窗口的额度显示，都走 `Theme` 里同一个函数，不要各自写颜色。
-- 新增文案一律过 `L()`，并补齐 en / fr / ja / ko 四份词表（`Tokei/Localization/`）；删文案要把四份里的词条一起删（`test_localization` 会查）。
-  测试只强制英文齐全；法、日、韩缺词时界面退回英文、测试不报。截至 2026-11-11，fr / ja / ko 各比 en 少 108 条，属于欠账，不是新文案可以照着省略的先例。
+- 新增文案仍统一过 `L()`（保持与上游源码兼容以及安全的 `%@`/`%N$@`/`%%` 格式化）；本 fork 按 ADR-003 仅交付简体中文，不再维护 `Tokei/Localization/*.lproj`（`test_localization` 守卫格式化行为与禁止残留多余 `.lproj`）。
 - 菜单栏：「在用」是图标环 + 剩余 %（`MenuBarDynamic`），「空闲」是同一套环的静音版（`MenuBarIdle`）；过期读数变淡、窗口已重置写「—」。
-- 单独编译的测试（`swiftc` 直接编几个源文件）：新增被它们依赖的源文件时，要把文件加进对应的 `tests/test_*.py` 编译清单。
+- 单独编译的测试统一调用 `tests/_swift_harness.py`（自动按符号解析 `TokeiCore` 与纯模型依赖）；如引入新的纯核心文件或符号映射，同步更新 `tests/_swift_harness.py`。
 
 ## 8. 已知未验证 / 待办
 

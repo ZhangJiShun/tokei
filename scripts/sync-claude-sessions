@@ -10,7 +10,7 @@ import argparse, shutil, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path.home() / "Library/Application Support/Claude/claude-code-sessions"
-BACKUP = Path.home() / ".agents/backups/claude-code-sessions"
+BACKUP = Path.home() / ".tokei/backups/claude-code-sessions"
 
 
 def org_dirs(acct: Path):

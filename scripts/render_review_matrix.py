@@ -13,9 +13,9 @@ import tempfile
 import time
 from pathlib import Path
 
-LANGUAGES = ("zh", "en", "fr", "ja", "ko")
+LANGUAGES = ("zh",)
 SCHEMES = ("light", "dark")
-MODES = ("cards", "quota", "dashboard", "projects", "settings")
+MODES = ("cards", "quota", "dashboard", "projects", "accounts", "tools", "settings")
 
 
 def fixture(empty=False):
@@ -66,7 +66,7 @@ def main():
     output = Path(args.output).resolve()
     # Check the mandatory side-effect guards before invoking any view lifecycle.
     loader = (root / "Tokei/Sources/Tokei/DataLoader.swift").read_text()
-    panel = (root / "Tokei/Sources/Tokei/PanelView.swift").read_text()
+    panel = "\n".join(p.read_text() for p in sorted((root / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
     if 'if RenderMode.offscreen && CommandLine.arguments.contains("--usage")' not in loader \
             or 'guard !RenderMode.offscreen else { return }' not in panel:
         raise SystemExit("reviewed offscreen safety guards are missing")

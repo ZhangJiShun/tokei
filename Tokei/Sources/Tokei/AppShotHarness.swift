@@ -511,11 +511,8 @@ enum Shot {
             }
             let renderer = ImageRenderer(content: content)
             renderer.scale = 2
-            if let cg = renderer.cgImage {
-                let rep = NSBitmapImageRep(cgImage: cg)
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: path))
-                }
+            if let cg = renderer.cgImage, let png = ImageExport.pngData(from: cg) {
+                try? png.write(to: URL(fileURLWithPath: path))
             }
         }
         exit(0)
