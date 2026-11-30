@@ -93,8 +93,8 @@ struct PanelView: View {
     static var expandModelsForShot = false
     static var showCodexResetForShot = false
     @State var mode: PanelMode = PanelView.initialMode
-    /// 「统计」标签里上次看的是用量（数据页）还是额度页：点底部「统计」回到这一半。
-    @State var lastStatsMode: PanelMode = .dashboard
+    /// 「统计」标签里上次看的是额度页还是用量（数据页）：点底部「统计」回到这一半。
+    @State var lastStatsMode: PanelMode = .quotaHistory
     @State var trailProjects: [TrailProject]?
     enum PanelMode: String {
         case cards, quotaHistory, dashboard, accounts, projects, tools, settings
@@ -243,7 +243,7 @@ struct PanelView: View {
                     // 动的只是内容；窗口是固定画布，大小和位置不会跟着动（见 Motion.swift）。
                     ZStack(alignment: .top) {
                         pageScroll
-                            // 统计页的用量 | 额度是页内切换（KeepAliveSwitch），不算换页。
+                            // 统计页的额度 | 用量是页内切换（KeepAliveSwitch），不算换页。
                             .id(mode.isStats ? Self.statsTabID : mode.rawValue)
                             .transition(Motion.pageTransition)
                     }
@@ -342,7 +342,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             header
             // 总览的时间范围切换已挪进「用量一体卡」（2026-11-25 效果图 v9），标题栏下不再有这一条。
-            // 「统计」的「用量 | 额度」切换固定在标题栏下面（不跟着页面重建），液态玻璃镜片才能滑过去。
+            // 「统计」的「额度 | 用量」切换固定在标题栏下面（不跟着页面重建），液态玻璃镜片才能滑过去。
             if mode.isStats {
                 statsSwitcher
                     .padding(.horizontal, PanelTabBar.edgeInset - Theme.outerPad)
@@ -358,7 +358,7 @@ struct PanelView: View {
         PanelTabBar(
             tabs: [
                 .init(id: PanelMode.cards.rawValue, icon: "square.grid.2x2", label: L("总览")),
-                // 额度页和数据页合成一个「统计」标签，页面顶部「用量 | 额度」切换（两页内容原样不动）。
+                // 额度页和数据页合成一个「统计」标签，页面顶部「额度 | 用量」切换（两页内容原样不动）。
                 .init(id: Self.statsTabID, icon: "chart.bar", label: L("统计")),
                 .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
@@ -386,11 +386,11 @@ struct PanelView: View {
     static let statsTabID = "stats"
     static let pageTopID = "page-top"
 
-    /// 「统计」页顶部的「用量 | 额度」切换；多设备时右边带「本机 / 全部」（原来在数据页右上角）。
+    /// 「统计」页顶部的「额度 | 用量」切换；多设备时右边带「本机 / 全部」（原来在数据页右上角）。
     var statsSwitcher: some View {
         HStack(spacing: 8) {
-            ChoiceSegmented(options: [(id: PanelMode.dashboard, label: L("用量")),
-                                      (id: PanelMode.quotaHistory, label: L("额度"))],
+            ChoiceSegmented(options: [(id: PanelMode.quotaHistory, label: L("额度")),
+                                      (id: PanelMode.dashboard, label: L("用量"))],
                             selection: Binding(get: { mode }, set: { next in
                                 guard next != mode else { return }
                                 // 镜片已经先动（LiquidTrack 下一轮才通知）；两页常驻，切换只是显示其中一页。
@@ -423,7 +423,7 @@ struct PanelView: View {
                         // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
                         .skinSceneAnchor(.scroll)
                 }
-                // 统计页「用量 | 额度」是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
+                // 统计页「额度 | 用量」是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
                 .onChange(of: mode) { next in
                     if next.isStats { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
@@ -445,7 +445,7 @@ struct PanelView: View {
     var pageContent: some View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
             if mode.isStats {
-                KeepAliveSwitch(selection: mode, ids: [PanelMode.dashboard, PanelMode.quotaHistory]) { page in
+                KeepAliveSwitch(selection: mode, ids: [PanelMode.quotaHistory, PanelMode.dashboard]) { page in
                     if page == .quotaHistory {
                         QuotaHistoryView(history: store.quotaHistory,
                                          accounts: store.usage?.claude.accounts ?? [],
