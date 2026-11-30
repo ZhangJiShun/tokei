@@ -201,7 +201,7 @@ struct Card<Content: View>: View {
             .padding(Theme.outerPad)
             .background {
                 if Theme.liquid {
-                    LiquidGlassSurface(shape: shape, lift: hover ? 1.25 : 1)
+                    LiquidContentSurface(shape: shape, lift: hover ? 1.25 : 1)
                 } else {
                     shape.fill(hover ? Theme.cardFillHover : Theme.cardFill)
                 }
@@ -398,7 +398,7 @@ struct SegmentedTabs: View {
                                highlighted = k
                                withAnimation(Motion.value) { sel = k }
                            },
-                           surface: { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.75) },
+                           surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
                            lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
                            cell: { i, on, _ in
                                Text(keys[i].label)
@@ -528,7 +528,7 @@ struct ChoiceSegmented<ID: Hashable>: View {
             // 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
             LiquidTrack(count: options.count, selected: options.firstIndex { $0.id == selection } ?? 0, intensity: 0.5,
                         onSelect: { i in selection = options[i].id },
-                        surface: { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.75) },
+                        surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
                         lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
                         cell: { i, on, _ in label(options[i], on: on).padding(.horizontal, 4).padding(.vertical, prominent ? 5 : 4) })
         } else if capsule {

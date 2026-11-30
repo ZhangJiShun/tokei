@@ -311,7 +311,7 @@ struct WrappedView: View {
         let all = WrappedPeriod.allCases
         return LiquidTrack(count: all.count, selected: all.firstIndex(of: period) ?? 0, intensity: 0.5,
                            onSelect: { i in selectPeriod(all[i]) },
-                           surface: { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.75) },
+                           surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
                            lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
                            cell: { i, on, _ in
                                Text(all[i].label)

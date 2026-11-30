@@ -12,7 +12,7 @@ struct CardChrome: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if Theme.liquid {
-            LiquidGlassSurface(shape: shape)
+            LiquidContentSurface(shape: shape)
         } else {
             shape.fill(Theme.cardFill).overlay(shape.strokeBorder(
                 gradientEdge ? AnyShapeStyle(LinearGradient(colors: [Theme.cardHighlight, Theme.cardEdge], startPoint: .top, endPoint: .bottom))
@@ -21,20 +21,38 @@ struct CardChrome: View {
     }
 }
 
-/// 液态玻璃皮肤里「内容层」大卡的底（目前是总览的用量一体卡）。
+/// 液态玻璃皮肤里「内容层」卡片的底：`Card`、`CardChrome`、`glassCard` 三个入口共用，所有页面的内容卡片都走这里。
 /// 苹果 HIG：液态玻璃只给控件层、不给内容层；深色下上层只能比下层「亮一档」，白色层层叠会把整块提灰。
-/// 所以深色时：略沉的暗底 + 0.5pt 发丝边，不要光泽、不要投影；卡里的分段控件仍是液态玻璃，正好浮在暗底上。
+/// 所以深色时：略沉的暗底 + 0.5pt 发丝边，不要光泽、不要投影；分段控件的选中镜片仍是液态玻璃，浮在卡上。
 /// 浅色时和 `LiquidGlassSurface` 完全一样。
 struct LiquidContentSurface<S: InsettableShape>: View {
     var shape: S
+    /// 浅色照旧传给玻璃面；深色下大于 1 视为悬停，只微微提亮。
+    var lift: Double = 1
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         if scheme == .dark {
             shape.fill(Theme.contentCardFillDark)
+                .overlay(shape.fill(Color.white.opacity(lift > 1 ? Theme.contentCardHoverLiftDark : 0)))
                 .overlay(shape.strokeBorder(LinearGradient(colors: [Theme.contentCardEdgeTopDark, Theme.contentCardEdgeBottomDark],
                                                            startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
         } else {
-            LiquidGlassSurface(shape: shape)
+            LiquidGlassSurface(shape: shape, lift: lift)
+        }
+    }
+}
+
+/// 液态玻璃分段控件的「槽」：深色下是凹进去的暗槽 + 发丝边，选中镜片仍是液态玻璃、浮在槽上；浅色同原来的玻璃槽。
+struct LiquidTrackSurface<S: InsettableShape>: View {
+    var shape: S
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if scheme == .dark {
+            shape.fill(Theme.trackGrooveFillDark)
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Theme.trackGrooveEdgeTopDark, Theme.trackGrooveEdgeBottomDark],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
+        } else {
+            LiquidGlassSurface(shape: shape, lift: 0.75)
         }
     }
 }

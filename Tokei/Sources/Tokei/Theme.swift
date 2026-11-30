@@ -189,6 +189,12 @@ enum Theme {
     static let contentCardFillDark = Color.black.opacity(0.16)
     static let contentCardEdgeTopDark = Color.white.opacity(0.09)
     static let contentCardEdgeBottomDark = Color.white.opacity(0.035)
+    /// 深色内容卡片悬停时叠的白（只微微提亮，不浮起）。
+    static let contentCardHoverLiftDark = 0.03
+    /// 液态分段控件的槽（`LiquidTrackSurface`）深色值：浅浅的凹槽，上边暗、下边亮一点；选中镜片仍是玻璃。
+    static let trackGrooveFillDark = Color.black.opacity(0.12)
+    static let trackGrooveEdgeTopDark = Color.white.opacity(0.04)
+    static let trackGrooveEdgeBottomDark = Color.white.opacity(0.09)
 
     /// 图表悬停气泡：浅色下是白，深色下是深灰蓝；文字色随之自动切换。
     static let bubbleFill = Color(light: .white.opacity(0.96), dark: Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.96))
