@@ -132,7 +132,22 @@ struct ClaudeDesktopSwitcherCheck {
             assert(e == .invalidAccountId)
         }
 
-        // 7. Age calculation
+        // 7. prepareCapture when signed in vs already logged out (e.g. expired cookie)
+        let prepSignedIn = try ClaudeDesktopSwitcher.prepareCapture(
+            appDir: appDir, vaultDir: vaultDir, backupsDir: backupsDir, now: 1_700_200_100
+        )
+        assert(prepSignedIn.savedAccountUuid == "acct-aaaa-1111")
+        assert(ClaudeDesktopSwitcher.currentAccountUuid(appDir: appDir) == nil)
+        assert(!fm.fileExists(atPath: appDir.appendingPathComponent("Cookies").path))
+
+        // Running prepareCapture again while ALREADY logged out must succeed without losing saved slices
+        let prepLoggedOut = try ClaudeDesktopSwitcher.prepareCapture(
+            appDir: appDir, vaultDir: vaultDir, backupsDir: backupsDir, now: 1_700_200_200
+        )
+        assert(prepLoggedOut.savedAccountUuid == nil)
+        assert(ClaudeDesktopSwitcher.listSlices(vaultDir: vaultDir).count == 2)
+
+        // 8. Age calculation
         assert(ClaudeDesktopSwitcher.sliceAgeDays(metaA, now: 1_700_000_000 + 26 * 86_400) == 26)
         assert(ClaudeDesktopSwitcher.sliceAgeDays(metaA, now: 1_700_000_000 - 100) == 0)
 

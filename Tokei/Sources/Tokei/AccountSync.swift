@@ -32,7 +32,8 @@ final class AccountSync: ObservableObject {
         case awaitingLogin(
             targetNumber: Int,
             targetOrg: String,
-            previousAccountUuid: String,
+            targetEmail: String?,
+            previousAccountUuid: String?,
             backupPath: String?,
             notice: String?
         )
@@ -127,7 +128,7 @@ final class AccountSync: ObservableObject {
     func startSwitch(to target: ClaudeSwitchTarget, onCompleted: @escaping () -> Void = {}) {
         guard !isRunning else { return }
         guard let targetMeta = sliceMeta(forOrg: target.org) else {
-            phase = .failed(L("尚未录入账号 %@ 的登录快照，请先首次录入。", "\(target.number)"))
+            phase = .failed(L("尚未保存账号 %@ 的登录状态，请先首次登录。", "\(target.number)"))
             return
         }
         let targetUuid = targetMeta.accountUuid
@@ -167,7 +168,7 @@ final class AccountSync: ObservableObject {
                 _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
                 await finishAndRefresh(
                     summary: L("当前已经是账号 %@", "\(target.number)"),
-                    detail: copied > 0 ? L("已顺手补齐 %@ 个会话并重新打开 Claude。", "\(copied)") : L("已刷新快照并重新打开 Claude。"),
+                    detail: copied > 0 ? L("已顺手补齐 %@ 个会话并重新打开 Claude。", "\(copied)") : L("已更新登录状态并重新打开 Claude。"),
                     backup: sessionBackup ?? backupURL.path,
                     onCompleted: onCompleted
                 )
@@ -179,7 +180,7 @@ final class AccountSync: ObservableObject {
                     : L("已一键切换到账号 %@（补齐 %@ 个会话）", "\(target.number)", "\(copied)")
                 await finishAndRefresh(
                     summary: syncSummary,
-                    detail: L("Claude 已重新打开，Tokei 会在几秒内自动更新额度状态。若凭证到期出现登录页，点下方「重新录入快照」即可。"),
+                    detail: L("Claude 已重新打开，Tokei 会在几秒内自动更新额度状态。若凭证到期出现登录页，点下方「重新登录」即可。"),
                     backup: sessionBackup ?? backupURL.path,
                     onCompleted: onCompleted
                 )
@@ -190,7 +191,7 @@ final class AccountSync: ObservableObject {
         }
     }
 
-    // MARK: - 2. 首次录入 / 过期重录（全程不发 /logout）
+    // MARK: - 2. 首次登录 / 过期重新登录（全程不发 /logout）
 
     func startPrepareCapture(for target: ClaudeSwitchTarget) {
         guard !isRunning else { return }
@@ -213,6 +214,7 @@ final class AccountSync: ObservableObject {
             phase = .awaitingLogin(
                 targetNumber: target.number,
                 targetOrg: target.org,
+                targetEmail: target.email,
                 previousAccountUuid: info.savedAccountUuid,
                 backupPath: info.backupURL.path,
                 notice: nil
@@ -221,7 +223,7 @@ final class AccountSync: ObservableObject {
     }
 
     func finishCapture(onCompleted: @escaping () -> Void = {}) {
-        guard case .awaitingLogin(let targetNumber, let targetOrg, let previousUuid, let backupPath, _) = phase else {
+        guard case .awaitingLogin(let targetNumber, let targetOrg, let targetEmail, let previousUuid, let backupPath, _) = phase else {
             return
         }
         let mode = RunMode.finishCapture(targetNumber: targetNumber)
@@ -231,7 +233,9 @@ final class AccountSync: ObservableObject {
 
             phase = .running(mode: mode, step: 1, waitingQuitConfirm: false)
             let captureResult = await Self.captureSignedInAccount(
+                targetNumber: targetNumber,
                 targetOrg: targetOrg,
+                targetEmail: targetEmail,
                 previousAccountUuid: previousUuid
             )
             switch captureResult {
@@ -240,6 +244,7 @@ final class AccountSync: ObservableObject {
                 phase = .awaitingLogin(
                     targetNumber: targetNumber,
                     targetOrg: targetOrg,
+                    targetEmail: targetEmail,
                     previousAccountUuid: previousUuid,
                     backupPath: backupPath,
                     notice: hint
@@ -262,11 +267,11 @@ final class AccountSync: ObservableObject {
             phase = .running(mode: mode, step: 2, waitingQuitConfirm: false)
             _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
             let summary = copied > 0
-                ? L("已录入账号 %@ 并补齐 %@ 个会话", "\(targetNumber)", "\(copied)")
-                : L("已录入账号 %@ 的登录快照", "\(targetNumber)")
+                ? L("已保存账号 %@ 并补齐 %@ 个会话", "\(targetNumber)", "\(copied)")
+                : L("已保存账号 %@ 的登录状态", "\(targetNumber)")
             await finishAndRefresh(
                 summary: summary,
-                detail: L("两个账号的登录态均已保存，以后可直接一键热切，无需再次退出或收邮件。"),
+                detail: L("两个账号的登录状态均已保存，以后可直接一键换号，无需再退出或收邮件。"),
                 backup: backupPath,
                 onCompleted: onCompleted
             )
@@ -274,7 +279,7 @@ final class AccountSync: ObservableObject {
     }
 
     func cancelCapture(onCompleted: @escaping () -> Void = {}) {
-        guard case .awaitingLogin(_, _, let previousUuid, let backupPath, _) = phase else { return }
+        guard case .awaitingLogin(_, _, _, let previousUuid, let backupPath, _) = phase else { return }
         let mode = RunMode.restoreAfterCancel
         Task {
             phase = .running(mode: mode, step: 0, waitingQuitConfirm: false)
@@ -400,7 +405,7 @@ final class AccountSync: ObservableObject {
     }
 
     private struct PrepareCaptureInfo: Sendable {
-        var savedAccountUuid: String
+        var savedAccountUuid: String?
         var backupURL: URL
     }
 
@@ -489,10 +494,11 @@ final class AccountSync: ObservableObject {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    let bk = try ClaudeDesktopSwitcher.backup()
-                    let saved = try ClaudeDesktopSwitcher.saveCurrent()
-                    try ClaudeDesktopSwitcher.clearLocalLogin()
-                    cont.resume(returning: .success(PrepareCaptureInfo(savedAccountUuid: saved.accountUuid, backupURL: bk)))
+                    let result = try ClaudeDesktopSwitcher.prepareCapture()
+                    cont.resume(returning: .success(PrepareCaptureInfo(
+                        savedAccountUuid: result.savedAccountUuid,
+                        backupURL: result.backupURL
+                    )))
                 } catch let e as ClaudeDesktopSwitchError {
                     cont.resume(returning: .failure(e.localizedDescriptionZh))
                 } catch {
@@ -502,15 +508,23 @@ final class AccountSync: ObservableObject {
         }
     }
 
-    nonisolated private static func captureSignedInAccount(targetOrg: String, previousAccountUuid: String) async -> CaptureSaveResult {
+    nonisolated private static func captureSignedInAccount(
+        targetNumber: Int,
+        targetOrg: String,
+        targetEmail: String?,
+        previousAccountUuid: String?
+    ) async -> CaptureSaveResult {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let active = ClaudeDesktopSwitcher.currentAccountUuid() else {
                     cont.resume(returning: .notReady("还没检测到新账号登录，请在 Claude 完成登录后再点保存。"))
                     return
                 }
-                if active == previousAccountUuid.lowercased() {
-                    cont.resume(returning: .notReady("当前登录的还是原账号，请确认已登录另一个账号后再点保存。"))
+                if let prev = previousAccountUuid?.lowercased(), active == prev {
+                    let label = (targetEmail?.isEmpty == false)
+                        ? "账号 \(targetNumber)（\(targetEmail!)）"
+                        : "账号 \(targetNumber)"
+                    cont.resume(returning: .notReady("当前登录的还是原账号，请确认已登录 \(label) 后再点保存。"))
                     return
                 }
                 do {
@@ -525,22 +539,24 @@ final class AccountSync: ObservableObject {
         }
     }
 
-    nonisolated private static func restorePreviousAccount(previousUuid: String, backupPath: String?) async -> String? {
+    nonisolated private static func restorePreviousAccount(previousUuid: String?, backupPath: String?) async -> String? {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    try ClaudeDesktopSwitcher.restore(accountUuid: previousUuid)
-                    cont.resume(returning: nil)
-                } catch {
-                    if let backupPath {
-                        do {
-                            try ClaudeDesktopSwitcher.rollback(from: URL(fileURLWithPath: backupPath))
-                            cont.resume(returning: nil)
-                            return
-                        } catch {}
-                    }
-                    cont.resume(returning: "恢复原账号失败，请从备份文件夹还原。")
+                if let previousUuid {
+                    do {
+                        try ClaudeDesktopSwitcher.restore(accountUuid: previousUuid)
+                        cont.resume(returning: nil)
+                        return
+                    } catch {}
                 }
+                if let backupPath {
+                    do {
+                        try ClaudeDesktopSwitcher.rollback(from: URL(fileURLWithPath: backupPath))
+                        cont.resume(returning: nil)
+                        return
+                    } catch {}
+                }
+                cont.resume(returning: previousUuid == nil ? nil : "恢复原账号失败，请从备份文件夹还原。")
             }
         }
     }
@@ -828,6 +844,7 @@ struct ClaudeSessionSyncSection: View {
 
     @State private var confirmAction: ConfirmAction?
     @State private var showWhy = false
+    @State private var copiedEmail = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -844,8 +861,13 @@ struct ClaudeSessionSyncSection: View {
                 idleBody
             case .running(let mode, let step, let waitingQuitConfirm):
                 runningBody(mode: mode, step: step, waitingQuitConfirm: waitingQuitConfirm)
-            case .awaitingLogin(let targetNumber, _, _, _, let notice):
-                awaitingLoginBody(targetNumber: targetNumber, notice: notice)
+            case .awaitingLogin(let targetNumber, _, let targetEmail, let previousUuid, _, let notice):
+                awaitingLoginBody(
+                    targetNumber: targetNumber,
+                    targetEmail: targetEmail,
+                    hasPreviousAccount: previousUuid != nil,
+                    notice: notice
+                )
             case .done(let summary, let detail, let backup):
                 doneBody(summary: summary, detail: detail, backup: backup)
             case .failed(let msg):
@@ -872,10 +894,10 @@ struct ClaudeSessionSyncSection: View {
             .padding(.horizontal, showsHeader ? 0 : 2)
         }
 
-        if let meta = sliceMeta {
+        if let meta = sliceMeta, let target {
             let age = ClaudeDesktopSwitcher.sliceAgeDays(meta)
             if age >= ClaudeDesktopSwitcher.cookieWarnDays {
-                Text(L("目标账号快照已存 %@ 天，临近 28 天有效期，若切换后弹出登录页可点下方「重新录入快照」。", "\(age)"))
+                Text(L("账号 %@ 的登录状态已保存 %@ 天，临近 28 天有效期；若切换后出现登录页，点下方「重新登录」即可。", "\(target.number)", "\(age)"))
                     .font(.system(size: Theme.fontSize(10.5)))
                     .foregroundStyle(Theme.warnOrange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -883,7 +905,7 @@ struct ClaudeSessionSyncSection: View {
         }
 
         if let action = confirmAction {
-            confirmBox(for: action)
+            confirmBox(for: action, hasTargetSlice: hasTargetSlice)
         } else {
             if let target {
                 if hasTargetSlice {
@@ -894,7 +916,7 @@ struct ClaudeSessionSyncSection: View {
                         withAnimation(Motion.expand) { confirmAction = .switchAccount }
                     }
                 } else {
-                    let title = L("首次录入账号 %@ 登录快照", "\(target.number)")
+                    let title = L("首次登录账号 %@", "\(target.number)")
                     syncButton(title, solid: true) {
                         withAnimation(Motion.expand) { confirmAction = .capture }
                     }
@@ -907,7 +929,7 @@ struct ClaudeSessionSyncSection: View {
                         }
                     }
                     if hasTargetSlice {
-                        smallButton(L("重新录入快照"), solid: false) {
+                        smallButton(L("重新登录"), solid: false) {
                             withAnimation(Motion.expand) { confirmAction = .capture }
                         }
                     }
@@ -926,9 +948,9 @@ struct ClaudeSessionSyncSection: View {
 
             let whyText: String = {
                 if let target, !hasTargetSlice {
-                    return L("首次录入不会退出当前账号（保留服务端登录），只清本地文件打开登录页；登录后保存一次，以后换到账号 %@ 只需约 6 秒，不用再收邮件。", "\(target.number)")
+                    return L("首次登录不会退出当前账号（保留服务端登录），只清本地文件打开登录页；登录后保存一次，以后换到账号 %@ 只需约 6 秒，不用再收邮件。", "\(target.number)")
                 }
-                return L("一键换号会优雅退出 Claude（正在跑的会话会中断），先保存当前号登录态并补齐缺失会话，再直接切换到另一个号，无需退出或收验证邮件。")
+                return L("一键换号会优雅退出 Claude（正在跑的会话会中断），先保存当前号登录状态并补齐缺失会话，再直接切换到另一个号，无需退出或收验证邮件。")
             }()
             let why = Text(whyText)
                 .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
@@ -947,21 +969,21 @@ struct ClaudeSessionSyncSection: View {
         }
     }
 
-    private func confirmBox(for action: ConfirmAction) -> some View {
+    private func confirmBox(for action: ConfirmAction, hasTargetSlice: Bool) -> some View {
         let (heading, desc, confirmTitle): (String, String, String) = {
             let num = target?.number ?? 2
             switch action {
             case .switchAccount:
                 return (
                     L("现在退出 Claude 并一键切换到账号 %@？", "\(num)"),
-                    L("正在运行的 Claude 会话会中断。会先保存当前账号登录态、备份并补齐会话，再直接切换并重新打开 Claude。"),
+                    L("正在运行的 Claude 会话会中断。会先保存当前账号登录状态、备份并补齐会话，再直接切换并重新打开 Claude。"),
                     L("立即切换")
                 )
             case .capture:
                 return (
-                    L("准备录入账号 %@ 的登录快照？", "\(num)"),
-                    L("会先退出 Claude 并保存当前账号（不会退出服务端），然后打开登录页让你登录账号 %@；登完回到这里点保存即可。", "\(num)"),
-                    L("开始录入")
+                    hasTargetSlice ? L("重新登录账号 %@？", "\(num)") : L("首次登录账号 %@？", "\(num)"),
+                    L("会先保存当前账号的登录状态（不会退出服务端），再打开登录页让你登录账号 %@；登完回到这里点保存即可。", "\(num)"),
+                    L("去登录")
                 )
             case .syncOnly:
                 return (
@@ -974,6 +996,9 @@ struct ClaudeSessionSyncSection: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             Text(heading).font(.system(size: Theme.fontSize(12), weight: .semibold))
+            if action == .capture, let email = target?.email, !email.isEmpty {
+                emailCopyRow(email)
+            }
             Text(desc)
                 .font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1018,19 +1043,19 @@ struct ClaudeSessionSyncSection: View {
             case .prepareCapture:
                 return [
                     L("退出 Claude 桌面 App"),
-                    L("备份并保存当前账号登录态"),
-                    L("打开登录页准备录入新账号"),
+                    L("备份并保护当前账号登录状态"),
+                    L("打开登录页等待登录"),
                 ]
             case .finishCapture(let num):
                 return [
                     L("退出 Claude 桌面 App"),
-                    L("保存账号 %@ 快照并补齐会话", "\(num)"),
+                    L("保存账号 %@ 登录状态并补齐会话", "\(num)"),
                     L("重新打开 Claude"),
                 ]
             case .restoreAfterCancel:
                 return [
                     L("退出 Claude 桌面 App"),
-                    L("恢复原账号登录态"),
+                    L("恢复原账号登录状态"),
                     L("重新打开 Claude"),
                 ]
             }
@@ -1050,11 +1075,21 @@ struct ClaudeSessionSyncSection: View {
         }
     }
 
-    private func awaitingLoginBody(targetNumber: Int, notice: String?) -> some View {
+    private func awaitingLoginBody(
+        targetNumber: Int,
+        targetEmail: String?,
+        hasPreviousAccount: Bool,
+        notice: String?
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L("等待登录账号 %@", "\(targetNumber)"))
                 .font(.system(size: Theme.fontSize(12), weight: .semibold))
-            Text(L("Claude 已打开登录页（原账号登录态已安全保留）。在 Claude 登录账号 %@ 并看到主界面后，点下方按钮保存：", "\(targetNumber)"))
+            if let email = targetEmail, !email.isEmpty {
+                emailCopyRow(email)
+            }
+            Text(hasPreviousAccount
+                 ? L("原账号登录状态已安全保留。请在 Claude 登录上面这个账号，看到主界面后点下方保存：")
+                 : L("请在 Claude 登录上面这个账号，看到主界面后点下方保存："))
                 .font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let notice {
@@ -1065,13 +1100,42 @@ struct ClaudeSessionSyncSection: View {
             syncButton(L("已登录，保存并完成"), solid: true) {
                 sync.finishCapture(onCompleted: onCompleted)
             }
-            smallButton(L("取消并恢复原账号"), solid: false) {
+            smallButton(hasPreviousAccount ? L("取消并恢复原账号") : L("取消"), solid: false) {
                 sync.cancelCapture(onCompleted: onCompleted)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.controlFill))
+    }
+
+    private func emailCopyRow(_ email: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "envelope.fill")
+                .font(.system(size: Theme.fontSize(10.5)))
+                .foregroundStyle(Theme.accent)
+            Text(email)
+                .font(.num(Theme.fontSize(11), .semibold))
+                .foregroundStyle(Theme.tPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(email, forType: .string)
+                copiedEmail = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedEmail = false }
+            } label: {
+                Text(copiedEmail ? L("已复制") : L("复制邮箱"))
+                    .font(.system(size: Theme.fontSize(10.5), weight: .medium))
+                    .foregroundStyle(copiedEmail ? Theme.okGreen : Theme.accent)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill((copiedEmail ? Theme.okGreen : Theme.accent).opacity(0.14)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.cardFill))
     }
 
     private func doneBody(summary: String, detail: String, backup: String?) -> some View {
@@ -1146,7 +1210,8 @@ struct ClaudeSessionSyncChip: View {
         case .running(let mode, _, _):
             switch mode {
             case .switchAccount: AccountChip(text: L("切号中"), color: Theme.warnOrange)
-            case .prepareCapture, .finishCapture: AccountChip(text: L("录入中"), color: Theme.warnOrange)
+            case .prepareCapture: AccountChip(text: L("准备登录"), color: Theme.warnOrange)
+            case .finishCapture: AccountChip(text: L("保存中"), color: Theme.warnOrange)
             case .restoreAfterCancel: AccountChip(text: L("恢复中"), color: Theme.warnOrange)
             case .syncOnly: AccountChip(text: L("同步中"), color: Theme.warnOrange)
             }
@@ -1159,7 +1224,7 @@ struct ClaudeSessionSyncChip: View {
         case .idle:
             if let targetOrg {
                 if !sync.hasSlice(forOrg: targetOrg) {
-                    AccountChip(text: L("待录入快照"), color: Theme.warnOrange)
+                    AccountChip(text: L("待首次登录"), color: Theme.warnOrange)
                 } else if let pending = sync.pending, pending > 0 {
                     AccountChip(text: L("待补齐 %@", "\(pending)"), color: Theme.warnOrange)
                 } else {

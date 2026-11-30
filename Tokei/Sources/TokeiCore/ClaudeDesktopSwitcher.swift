@@ -39,11 +39,11 @@ public enum ClaudeDesktopSwitchError: Error, Equatable {
         case .notSignedIn:
             return "Claude 桌面端当前未登录，无法保存登录态"
         case .missingCookies:
-            return "当前目录缺少登录凭证文件，无法保存快照"
+            return "当前目录缺少登录凭证文件，无法保存登录状态"
         case .sliceNotFound:
-            return "尚未录入目标账号的登录快照，请先首次录入"
+            return "尚未保存目标账号的登录状态，请先首次登录"
         case .sliceCorrupted:
-            return "目标账号的登录快照已损坏，请重新录入"
+            return "目标账号的登录状态已损坏，请点「重新登录」"
         case .backupMissing:
             return "找不到可回滚的备份目录"
         case .ioFailed(let detail):
@@ -309,7 +309,6 @@ public enum ClaudeDesktopSwitcher {
     }
 
     public static func clearLocalLogin(appDir: URL = TokeiPaths.claudeDesktopAppSupportDir()) throws {
-        var cfg = try readConfig(appDir: appDir)
         let fm = FileManager.default
         do {
             for item in sliceItems {
@@ -318,15 +317,38 @@ public enum ClaudeDesktopSwitcher {
                     try fm.removeItem(at: target)
                 }
             }
-            for key in configAuthKeys {
-                cfg.removeValue(forKey: key)
+            if fm.fileExists(atPath: appDir.appendingPathComponent("config.json").path) {
+                var cfg = try readConfig(appDir: appDir)
+                for key in configAuthKeys {
+                    cfg.removeValue(forKey: key)
+                }
+                try writeConfig(cfg, appDir: appDir)
             }
-            try writeConfig(cfg, appDir: appDir)
         } catch let e as ClaudeDesktopSwitchError {
             throw e
         } catch {
             throw ClaudeDesktopSwitchError.ioFailed(error.localizedDescription)
         }
+    }
+
+    /// 准备重新登录 / 首次登录：先备份；若当前已登录则先保存当前账号切片（不发 `/logout`），
+    /// 若当前已处于未登录状态（例如凭证过期跳到了登录页）则跳过保存当前号，直接清理本地残留。
+    public static func prepareCapture(
+        appDir: URL = TokeiPaths.claudeDesktopAppSupportDir(),
+        vaultDir: URL = TokeiPaths.claudeSwitchVaultDir(),
+        backupsDir: URL = TokeiPaths.claudeSwitchBackupsDir(),
+        now: Int = Int(Date().timeIntervalSince1970)
+    ) throws -> (backupURL: URL, savedAccountUuid: String?) {
+        let bk = try backup(appDir: appDir, backupsDir: backupsDir, now: now)
+        let fm = FileManager.default
+        var savedAccountUuid: String?
+        if currentAccountUuid(appDir: appDir) != nil,
+           fm.fileExists(atPath: appDir.appendingPathComponent("Cookies").path) {
+            let meta = try saveCurrent(appDir: appDir, vaultDir: vaultDir, now: now)
+            savedAccountUuid = meta.accountUuid
+        }
+        try clearLocalLogin(appDir: appDir)
+        return (bk, savedAccountUuid)
     }
 
     public static func restore(
