@@ -195,6 +195,11 @@ enum Theme {
     static let trackGrooveFillDark = Color.black.opacity(0.12)
     static let trackGrooveEdgeTopDark = Color.white.opacity(0.04)
     static let trackGrooveEdgeBottomDark = Color.white.opacity(0.09)
+    /// 液态单独小控件（`LiquidControlSurface`：筛选胶囊、下拉按钮、图标按钮悬停）深色值：淡底 + 上亮下淡的细边。
+    static let controlSurfaceFillDark = 0.035
+    static let controlSurfaceHoverDark = 0.07
+    static let controlSurfaceEdgeTopDark = Color.white.opacity(0.13)
+    static let controlSurfaceEdgeBottomDark = Color.white.opacity(0.05)
 
     /// 图表悬停气泡：浅色下是白，深色下是深灰蓝；文字色随之自动切换。
     static let bubbleFill = Color(light: .white.opacity(0.96), dark: Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.96))

@@ -57,6 +57,25 @@ struct LiquidTrackSurface<S: InsettableShape>: View {
     }
 }
 
+/// 液态玻璃皮肤里单独立着的小控件的底：筛选胶囊（未选中）、下拉按钮、图标按钮悬停。
+/// 深色下不叠白玻璃，只是很淡的一层 + 0.5pt 细边（上亮下淡），悬停稍亮；选中的仍用镜片（`LiquidSelectionLens`），
+/// 所以「选中更深、带亮弧」和「未选中只是一圈细边」能一眼分清。浅色同原来的玻璃面。
+struct LiquidControlSurface<S: InsettableShape>: View {
+    var shape: S
+    var lift: Double = 0.8
+    var hover = false
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if scheme == .dark {
+            shape.fill(Color.white.opacity(hover ? Theme.controlSurfaceHoverDark : Theme.controlSurfaceFillDark))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Theme.controlSurfaceEdgeTopDark, Theme.controlSurfaceEdgeBottomDark],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
+        } else {
+            LiquidGlassSurface(shape: shape, lift: lift)
+        }
+    }
+}
+
 /// 液态玻璃的面：lift 越大越「浮」（底更亮、投影更深）；卡片 1，控件槽 0.75，悬停 1.25。
 struct LiquidGlassSurface<S: InsettableShape>: View {
     var shape: S

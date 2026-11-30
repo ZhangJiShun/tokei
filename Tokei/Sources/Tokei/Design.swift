@@ -470,7 +470,7 @@ struct ToolbarIconButton: View {
                         if active {
                             Circle().fill(Theme.accent.opacity(0.16))
                         } else if hover {
-                            LiquidGlassSurface(shape: Circle(), lift: 0.8)
+                            LiquidControlSurface(shape: Circle(), hover: true)
                         }
                     } else {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -585,7 +585,7 @@ struct ChoiceSegmented<ID: Hashable>: View {
                             .matchedGeometryEffect(id: "thumb", in: thumb)
                     }
                 } else if liquidCapsule {
-                    LiquidGlassSurface(shape: Capsule(style: .continuous), lift: hover == index ? 0.95 : 0.7)
+                    LiquidControlSurface(shape: Capsule(style: .continuous), lift: hover == index ? 0.95 : 0.7, hover: hover == index)
                 } else if hover == index {
                     RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.controlFill)
                 }
@@ -659,7 +659,7 @@ struct ChoiceMenu<ID: Hashable>: View {
             .frame(minWidth: minWidth, minHeight: 26)
             .background {
                 if Theme.liquid {
-                    LiquidGlassSurface(shape: Capsule(style: .continuous), lift: 0.8)
+                    LiquidControlSurface(shape: Capsule(style: .continuous))
                 } else {
                     RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill)
                 }

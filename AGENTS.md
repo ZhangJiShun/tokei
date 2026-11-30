@@ -254,7 +254,7 @@ scripts/dev-install.sh --no-launch
   **窗口的大小和位置永远不做动画**（窗口是固定画布），动的只是画布里的内容；后台每 10 秒的自动刷新只让数字、环、条动，不让整页排版晃。
 - 字体用 `Theme.fontSize(...)` 和 `.num(...)`，不要写裸的 `.font(.system(size: 数字…))`（`tests/test_panel_typography.py` 会拦）。
 - 颜色用 `Theme` 里的 token；卡片用 `.glassCard()`；开关、分段控件用 `Design.swift` 里现成的。
-  液态皮肤深色下按苹果 HIG 分层（2026-11-30 效果图 `~/Downloads/tokei-redesign-深色卡片-全页适配-v1.html`）：内容卡片（`Card` / `CardChrome` / `glassCard`）走 `LiquidContentSurface`（暗底 + 0.5pt 细边，无光泽投影），分段控件的槽走 `LiquidTrackSurface`（浅凹槽）；液态玻璃只留给控件层（选中镜片、标签栏、按钮、开关、筛选胶囊）。新卡片不要直接用 `LiquidGlassSurface` 当底。
+  液态皮肤深色下按苹果 HIG 分层（2026-11-30 效果图 `~/Downloads/tokei-redesign-深色卡片-全页适配-v1.html`）：内容卡片（`Card` / `CardChrome` / `glassCard`）走 `LiquidContentSurface`（暗底 + 0.5pt 细边，无光泽投影），分段控件的槽走 `LiquidTrackSurface`（浅凹槽），单独的小控件（筛选胶囊、下拉按钮、图标按钮悬停）走 `LiquidControlSurface`（淡底 + 细边）；液态玻璃质感只留在选中镜片和标签栏上。视图里不许直接用 `LiquidGlassSurface`（`tests/test_liquid_dark_surfaces.py` 会拦）。
 - **多窗口额度的配色（通用规则，表盘环、额度条、图例圆点一律照此）**：同一工具的多个额度窗口用**工具色的深浅**区分，按窗口从短到长（5h → 周 → 月）不透明度 1 / 0.68 / 0.46；标签前的小圆点与条同色同浅。告急不分层：≤30% 橙、≤15% 红，一律满色；过期读数再 ×0.45。新增任何带多个窗口的额度显示，都走 `Theme` 里同一个函数，不要各自写颜色。
 - 新增文案仍统一过 `L()`（保持与上游源码兼容以及安全的 `%@`/`%N$@`/`%%` 格式化）；本 fork 按 ADR-003 仅交付简体中文，不再维护 `Tokei/Localization/*.lproj`（`test_localization` 守卫格式化行为与禁止残留多余 `.lproj`）。
 - 菜单栏：「在用」是图标环 + 剩余 %（`MenuBarDynamic`），「空闲」是同一套环的静音版（`MenuBarIdle`）；过期读数变淡、窗口已重置写「—」。
