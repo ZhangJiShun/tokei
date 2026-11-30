@@ -329,9 +329,18 @@ COPILOT_HOME = COPILOT_DIR
 GITHUB_COPILOT_HOME = COPILOT_DIR
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_INITIAL_HOME = HOME
 _USER_DIR = os.path.join(HOME, ".tokei")
 if _IS_WINDOWS and os.path.isabs(os.environ.get("TOKEI_WINDOWS_STATE_DIR", "")):
     _USER_DIR = os.environ["TOKEI_WINDOWS_STATE_DIR"]
+_DEFAULT_USER_DIR = _USER_DIR
+
+
+def _user_dir():
+    """Return the active ~/.tokei directory, honoring both _USER_DIR and HOME overrides."""
+    if _USER_DIR != _DEFAULT_USER_DIR or HOME == _INITIAL_HOME:
+        return _USER_DIR
+    return os.path.join(HOME, ".tokei")
 
 def _writable_path(name):
     """优先用 ~/.tokei/ 下的可写副本,没有则用脚本同目录(开发模式)。"""
@@ -1150,7 +1159,7 @@ import time as _time
 _LEGACY_SCAN_CACHE_FILE = os.path.join(
     _tempfile.gettempdir(), "_tokei_scan_cache.json")
 _SCAN_CACHE_DIR = os.environ.get("TOKEI_CACHE_DIR") or os.path.join(
-    HOME, ".tokei", "cache")
+    _USER_DIR, "cache")
 _DEFAULT_SCAN_CACHE_FILE = os.path.join(
     _SCAN_CACHE_DIR, "scan_cache.json")
 _SCAN_CACHE_FILE = _DEFAULT_SCAN_CACHE_FILE
@@ -1686,7 +1695,7 @@ def _save_scan_cache(cache):
 # 已接入来源标识的扫描器保留每个来源的日快照，缺失来源与新增来源可同时累计。
 # 仅有日汇总的旧数据保留无法归属的余额，不能反推升级前已丢失的调用明细。
 # 独立于 scan cache 的版本机制,永不因解析器/缓存升级而失效。
-_LEDGER_FILE = os.path.join(HOME, ".tokei", "ledger.json")
+_LEDGER_FILE = os.path.join(_USER_DIR, "ledger.json")
 _LEDGER_VERSION = 1
 
 
@@ -3991,8 +4000,18 @@ def _atomic_write_json(path, data):
     import tempfile
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=os.path.dirname(path))
     try:
+        if hasattr(os, "fchmod"):
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
         os.replace(tmp, path)
     except Exception:
         try:
@@ -8507,40 +8526,14 @@ def _provider_quota_exhausted_reset_at(quota, now_epoch=None):
     return min(exhausted_resets) if exhausted_resets else None
 
 
-def _cached_provider_quota(provider, marker, max_age, now_epoch=None, stale=False):
-    with _PROVIDER_QUOTA_CACHE_LOCK:
-        root = _load_json(PROVIDER_QUOTA_CACHE, {})
-    entry = (root.get("providers") or {}).get(provider) if isinstance(root, dict) else None
-    if not isinstance(entry, dict) or entry.get("marker") != marker:
-        return None
-    fetched_at = _provider_number(entry.get("fetched_at"))
-    quota = entry.get("quota")
-    now_epoch = int(now_epoch if now_epoch is not None else datetime.now().timestamp())
-    if fetched_at is None or not isinstance(quota, dict):
-        return None
-    age = now_epoch - int(fetched_at)
-    if age < -300:
-        return None
-    exhausted_until = _provider_quota_exhausted_reset_at(quota, now_epoch=now_epoch)
-    # Exhaustion slows polling, but recheck at least hourly for changed limits.
-    if max_age is not None and exhausted_until is not None and age < 3600:
-        max_age = max(max_age, 3600)
-    if max_age is not None and age > max_age:
-        return None
-    out = json.loads(json.dumps(quota))
-    if stale:
-        out["stale"] = True
-        out["source"] = "cache"
-    return out
-
-
-def _latest_cached_provider_quota(provider, max_age=None, now_epoch=None, stale=False):
-    """Return the latest aggregate, optionally enforcing a maximum age."""
+def _read_cached_provider_quota(provider, marker, max_age, now_epoch=None, stale=False, match_marker=True):
     with _PROVIDER_QUOTA_CACHE_LOCK:
         root = _load_json(PROVIDER_QUOTA_CACHE, {})
     entry = (root.get("providers") or {}).get(provider) if isinstance(root, dict) else None
     if not isinstance(entry, dict):
         return None
+    if match_marker and entry.get("marker") != marker:
+        return None
     fetched_at = _provider_number(entry.get("fetched_at"))
     quota = entry.get("quota")
     now_epoch = int(now_epoch if now_epoch is not None else datetime.now().timestamp())
@@ -8560,6 +8553,19 @@ def _latest_cached_provider_quota(provider, max_age=None, now_epoch=None, stale=
         out["stale"] = True
         out["source"] = "cache"
     return out
+
+
+def _cached_provider_quota(provider, marker, max_age, now_epoch=None, stale=False):
+    return _read_cached_provider_quota(
+        provider, marker, max_age, now_epoch=now_epoch, stale=stale, match_marker=True
+    )
+
+
+def _latest_cached_provider_quota(provider, max_age=None, now_epoch=None, stale=False):
+    """Return the latest aggregate, optionally enforcing a maximum age."""
+    return _read_cached_provider_quota(
+        provider, None, max_age, now_epoch=now_epoch, stale=stale, match_marker=False
+    )
 
 
 def _save_provider_quota_cache(provider, marker, quota, fetched_at=None):
@@ -12384,15 +12390,7 @@ def scan_qoder_ide(bounds, cache):
     empty = _empty_qoder_ide()
 
     # 默认关闭，需在 config.json 中显式启用
-    try:
-        with open(os.path.join(_USER_DIR, "config.json"), "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-        if not cfg.get("qoder_ide_enabled"):
-            if fc:
-                fc.clear()
-                cache["_dirty"] = True
-            return empty
-    except (OSError, json.JSONDecodeError, ValueError):
+    if not _tokei_config().get("qoder_ide_enabled"):
         if fc:
             fc.clear()
             cache["_dirty"] = True
@@ -20019,7 +20017,7 @@ def _recalc_costs(result):
             r["cost"] = round(total_cost, 6)
 
 
-_TOKEI_CONFIG = os.path.join(HOME, ".tokei", "config.json")
+_TOKEI_CONFIG = os.path.join(_USER_DIR, "config.json")
 
 
 def _load_tokei_config():
@@ -20137,7 +20135,7 @@ def _write_configured_sync_snapshot(d):
         return False
     sync_dir = os.path.expanduser(cfg.get("sync_dir", ""))
     if not sync_dir:
-        sync_dir = os.path.join(HOME, ".tokei", "sync")
+        sync_dir = os.path.join(_user_dir(), "sync")
     device_id = cfg.get("device_id", "")
     if not _sync_snapshot_filename(device_id) or not os.path.isdir(sync_dir):
         return False
@@ -20706,8 +20704,8 @@ def _schedule_pricing_refresh(usage):
 def _start_pricing_refresh(usage):
     if os.environ.get("TOKEI_AUTO_PRICING", "").lower() in ("0", "false", "off"):
         return False
-    config = _load_json(os.path.join(_USER_DIR, "config.json"), {})
-    if isinstance(config, dict) and config.get("auto_pricing_enabled") is False:
+    config = _tokei_config()
+    if config.get("auto_pricing_enabled") is False:
         return False
     unknown = set()
     for tool in usage.values():
@@ -21107,7 +21105,7 @@ def build_daily_costs(period="all", refresh=True, _cache=None):
             d["pa_in"] += day.get("in", 0); d["pa_out"] += day.get("out", 0)
             d["pa_cr"] += day.get("cr", 0); d["pa_cw"] += day.get("cw", 0)
             d["pa_reason"] += day.get("reason", 0)
-            d["tokens"] += token_total(day)
+            _add_day_tokens(d, dk, "prime_agent", token_total(day))
             for model_name, usage in day.get("models", {}).items():
                 name = f"{nice_model(model_name)} (Prime Agent)"
                 model = models.setdefault(name, {"cost": 0.0, "in": 0, "out": 0,
@@ -21710,10 +21708,7 @@ def build_wrapped(period="all", refresh=True, _cache=None):
         day_tokens[dk] = day_tokens.get(dk, 0) + tok
         day_cost[dk] = day_cost.get(dk, 0.0) + day.get("cost", 0)
         weekday[date.fromisoformat(dk).weekday()] += tok
-        for hour, amount in enumerate(day.get("hours", [])):
-            hours[hour] += amount
-            if amount:
-                all_day_hours.add(f"{dk}:{hour}")
+        add_hours(dk, day.get("hours"))
         for model, usage in day.get("models", {}).items():
             name = f"{nice_model(model)} (OpenCode)"
             model_tok[name] = model_tok.get(name, 0) + token_total(usage)
@@ -21728,10 +21723,7 @@ def build_wrapped(period="all", refresh=True, _cache=None):
             day_tokens[dk] = day_tokens.get(dk, 0) + tok
             day_cost[dk] = day_cost.get(dk, 0.0) + day.get("cost", 0)
             weekday[date.fromisoformat(dk).weekday()] += tok
-            for hour, amount in enumerate(day.get("hours", [])):
-                hours[hour] += amount
-                if amount:
-                    all_day_hours.add(f"{dk}:{hour}")
+            add_hours(dk, day.get("hours"))
             for model, usage in day.get("models", {}).items():
                 name = f"{nice_model(model)} ({suffix})"
                 model_tok[name] = model_tok.get(name, 0) + token_total(usage)
@@ -22146,9 +22138,9 @@ def _load_dashboard_cache():
 _QUOTA_CYCLE_HISTORY = 52
 _QUOTA_WEEK_HOURS = 7 * 24
 _QUOTA_SELF_DEVICE = "本机"
-_QUOTA_ANCHOR_FILE = os.path.join(HOME, ".tokei", "quota_cycles.json")
-_QUOTA_HISTORY_FILE = os.path.join(HOME, ".tokei", "quota_history.json")
-_ANTIGRAVITY_QUOTA_USAGE_FILE = os.path.join(HOME, ".tokei", "antigravity_quota_usage.json")
+_QUOTA_ANCHOR_FILE = os.path.join(_USER_DIR, "quota_cycles.json")
+_QUOTA_HISTORY_FILE = os.path.join(_USER_DIR, "quota_history.json")
+_ANTIGRAVITY_QUOTA_USAGE_FILE = os.path.join(_USER_DIR, "antigravity_quota_usage.json")
 _ANTIGRAVITY_QUOTA_USAGE_LOCK = threading.Lock()
 # resets_in_seconds 是整秒截断的,同一个锚点读出来会有几秒抖动。
 _QUOTA_ANCHOR_JITTER = 120
@@ -22371,7 +22363,7 @@ def _quota_device_ledgers():
     peer_anchors = []
     cfg = _load_tokei_config() or {}
     sync_dir = (os.path.expanduser(cfg.get("sync_dir") or "")
-                or os.path.join(HOME, ".tokei", "sync"))
+                or os.path.join(_user_dir(), "sync"))
     own = _sync_snapshot_filename(cfg.get("device_id", "")) or ""
     try:
         names = sorted(os.listdir(sync_dir))
@@ -22663,7 +22655,7 @@ def _quota_tool_reading(source, tool):
 # ~/.tokei/claude_accounts.json。两个以上账号时，周额度的周期按账号各切各的（锚点键 claude@<组织ID>），
 # token 按这条换号时间线分给账号。第一条记录之前的时间归不了账号，那样的周期 tokens_known 为 False。
 _CLAUDE_ACCOUNTS_FILE = os.environ.get("TOKEI_CLAUDE_ACCOUNTS_FILE") or \
-    os.path.join(HOME, ".tokei", "claude_accounts.json")
+    os.path.join(_USER_DIR, "claude_accounts.json")
 _CLAUDE_ACCOUNT_TOOL_PREFIX = "claude@"
 
 
@@ -22742,7 +22734,7 @@ def _claude_account_segments(path=None):
 # ④临时会话（目录名里嵌着主会话 ID）继承主会话 ⑤都没有就是「未知」。
 # 标记不放第一位：实测 10-26 换回账号 1 之后，新会话的标记仍写着账号 2（额度读数却在涨账号 1 的），标记会滞后。
 _CLAUDE_SESSION_ORG_FILE = os.environ.get("TOKEI_CLAUDE_SESSION_ORGS_FILE") or \
-    os.path.join(HOME, ".tokei", "claude_session_orgs.json")
+    os.path.join(_USER_DIR, "claude_session_orgs.json")
 _CLAUDE_ORG_RE = re.compile(r'"ownerOrganizationUuid"\s*:\s*"([0-9A-Za-z-]{8,64})"')
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _SUBAGENT_MARK = os.sep + "subagents" + os.sep
@@ -22912,20 +22904,10 @@ def _load_quota_anchors():
 
 
 def _save_quota_anchors(anchors):
-    directory = os.path.dirname(_QUOTA_ANCHOR_FILE)
-    tmp = None
     try:
-        os.makedirs(directory, exist_ok=True)
-        fd, tmp = _tempfile.mkstemp(prefix=".tokei-cycles-", suffix=".json", dir=directory)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"anchors": anchors}, f, ensure_ascii=False)
-        os.replace(tmp, _QUOTA_ANCHOR_FILE)
+        _atomic_write_json(_QUOTA_ANCHOR_FILE, {"anchors": anchors})
     except OSError:
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+        pass
 
 
 _QUOTA_ANCHOR_LOCK = threading.Lock()
@@ -23224,7 +23206,7 @@ def _quota_cycle_specs(payload, devices, peer_anchors, now):
 
 
 def _recent_quota_detail_payload():
-    path = os.path.join(HOME, ".tokei", "last_usage.json")
+    path = os.path.join(_user_dir(), "last_usage.json")
     try:
         with open(path, encoding="utf-8") as f:
             age = datetime.now().timestamp() - os.fstat(f.fileno()).st_mtime

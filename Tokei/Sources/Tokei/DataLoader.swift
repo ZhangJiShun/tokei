@@ -654,6 +654,12 @@ final class DataLoader {
         let data = Data(result.stdout.utf8)
         do {
             guard var raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            if let collectorErrors = raw["_errors"] as? [String: Any], !collectorErrors.isEmpty {
+                let summary = collectorErrors.keys.sorted()
+                    .map { "\($0)=\(collectorErrors[$0] ?? "")" }
+                    .joined(separator: "; ")
+                TokeiLog.error("collector", "reported errors: \(summary)")
+            }
             for key in raw.keys where key.hasPrefix("_") { raw.removeValue(forKey: key) }
             if var claude = raw["claude"] as? [String: Any] {
                 ClaudeQuotaSelection.apply(to: &raw, native: scanClaudeQuota())

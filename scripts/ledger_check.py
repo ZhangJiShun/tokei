@@ -77,6 +77,8 @@ def check(path, max_bytes=128 * 1024 * 1024, large_value=10**12):
     for key, value in ledger.items():
         if key.endswith("_schema") and (type(value) is not int or value < 0):
             report("invalid_migration_version")
+    if "_restore_generation" in ledger and not isinstance(ledger["_restore_generation"], str):
+        report("invalid_restore_generation")
 
     def number(value, location, integral=False):
         if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
@@ -88,6 +90,26 @@ def check(path, max_bytes=128 * 1024 * 1024, large_value=10**12):
         elif value > large_value:
             report("large_value", location, "warning")
 
+    def project_bucket(bucket, location):
+        if not isinstance(bucket, dict):
+            report("invalid_project_bucket", location)
+            return
+        for name, item in bucket.items():
+            if name == "sessions":
+                if not isinstance(item, list) or any(not isinstance(x, str) for x in item):
+                    report("invalid_session_list", location + ".sessions")
+                elif len(set(item)) != len(item):
+                    report("duplicate_session", location + ".sessions")
+            elif name == "models":
+                if not isinstance(item, dict):
+                    report("invalid_models", location + ".models")
+                else:
+                    for idx, count in enumerate(item.values()):
+                        number(count, location + f".models[{idx}]")
+            else:
+                metric_loc = location + "." + (name if name in COUNTERS | MONEY else "metadata")
+                number(item, metric_loc)
+
     def record(row, location, tool, source=False):
         if not isinstance(row, dict):
             report("invalid_record", location)
@@ -96,16 +118,19 @@ def check(path, max_bytes=128 * 1024 * 1024, large_value=10**12):
             loc = location + "." + (field if field in COUNTERS | MONEY else "metadata")
             if field in COUNTERS | MONEY:
                 number(value, loc, field in COUNTERS and field != "duration")
-            elif field == "sessions":
+            elif field in ("sessions", "usage_sessions"):
                 if isinstance(value, list):
                     if any(not isinstance(x, str) for x in value):
                         report("invalid_session_list", location)
                     elif len(set(value)) != len(value):
                         report("duplicate_session", location)
                 else:
-                    number(value, location + ".sessions", True)
+                    number(value, location + f".{field}", True)
             elif field == "projects":
-                if not isinstance(value, list) or any(not isinstance(x, str) for x in value):
+                if isinstance(value, dict):
+                    for idx, bucket in enumerate(value.values()):
+                        project_bucket(bucket, location + f".projects[{idx}]")
+                elif not isinstance(value, list) or any(not isinstance(x, str) for x in value):
                     report("invalid_project_list", location)
                 elif len(set(value)) != len(value):
                     report("duplicate_project", location)
@@ -139,8 +164,10 @@ def check(path, max_bytes=128 * 1024 * 1024, large_value=10**12):
                     stats["sources"] += len(value)
                     for s, source_row in enumerate(value.values()):
                         record(source_row, location + f".sources[{s}]", tool, True)
-            elif field in ("_accounting_version", "_ledger_version", "_cost_version"):
+            elif field.endswith("_version"):
                 number(value, location + ".version", True)
+            elif type(value) in (int, float):
+                number(value, loc)
         if tool in ("codex", "codex_reserve", "gemini", "qoder_ide"):
             # Ledger input includes cached; ranges output has a different schema.
             if all(type(row.get(k, 0)) in (int, float) for k in ("cached", "in")):
