@@ -13,7 +13,7 @@ struct AccountsPageView: View {
         self._gate = ObservedObject(wrappedValue: store.gate)
         self.onOpenSettings = onOpenSettings
     }
-    @StateObject private var sync = AccountSync()
+    @ObservedObject private var sync = AccountSync.shared
     @AppStorage("grokLiveQuotaEnabled") private var grokLiveQuotaEnabled = false
     @AppStorage("grokBotQuotaEnabled") private var grokBotQuotaEnabled = false
 

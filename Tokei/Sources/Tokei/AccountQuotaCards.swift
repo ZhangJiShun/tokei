@@ -120,7 +120,7 @@ struct ClaudeAccountsCard: View {
                         .transition(.opacity)
                     // 下面两行属于整个 Claude（两个账号共用），切换账号时不动。
                     CardDivider()
-                    sharedRows(accounts)
+                    sharedRows(accounts, shown: shown)
                 } else {
                     singleAccountBody
                 }
@@ -157,12 +157,13 @@ struct ClaudeAccountsCard: View {
         }
     }
 
-    /// 方案 C：「自动唤醒」「会话同步」各收成一行摘要，点开是对齐两边的分组（苹果分组列表的写法：组 + 组下说明）。
-    /// 同步进行中、完成或失败时会话同步自动展开，进度不会被收起来。
+    /// 方案 C：「自动唤醒」「换号与同步」各收成一行摘要，点开是对齐两边的分组（苹果分组列表的写法：组 + 组下说明）。
+    /// 换号 / 同步 / 录入进行中、完成或失败时自动展开，进度不会被收起来。
     @ViewBuilder
-    private func sharedRows(_ accounts: [ClaudeAccountStat]) -> some View {
+    private func sharedRows(_ accounts: [ClaudeAccountStat], shown: Int?) -> some View {
         let slots = accounts.compactMap { AutoWakeAccountRow.slot(forOrg: $0.org, number: $0.number) }
-        let target = accounts.first { !$0.live }?.number
+        let targetStat = accounts.first { $0.number == shown && !$0.live } ?? accounts.first { !$0.live }
+        let target = targetStat.map { ClaudeSwitchTarget(number: $0.number, org: $0.org, email: $0.email) }
         let syncBusy = sync.phase != .idle
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 0) {
@@ -175,12 +176,12 @@ struct ClaudeAccountsCard: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                AccountDisclosureRow(icon: "arrow.triangle.2.circlepath", iconColor: .indigo, title: L("会话同步"),
+                AccountDisclosureRow(icon: "arrow.triangle.2.circlepath", iconColor: .indigo, title: L("换号与同步"),
                                      expanded: Binding(get: { syncExpanded || syncBusy }, set: { syncExpanded = $0 })) {
-                    ClaudeSessionSyncChip(sync: sync)
+                    ClaudeSessionSyncChip(sync: sync, targetOrg: target?.org)
                 }
                 DisclosureReveal(open: syncExpanded || syncBusy) {
-                    ClaudeSessionSyncSection(sync: sync, target: target, showsHeader: false)
+                    ClaudeSessionSyncSection(sync: sync, target: target, showsHeader: false, onCompleted: onChange)
                         .padding(.top, 8)
                 }
             }

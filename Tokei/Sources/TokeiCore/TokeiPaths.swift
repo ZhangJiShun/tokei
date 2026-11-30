@@ -36,6 +36,21 @@ public enum TokeiPaths {
     public static var claudeSessionsBackupDir: URL {
         backupsDir.appendingPathComponent("claude-code-sessions", isDirectory: true)
     }
+    public static func claudeDesktopAppSupportDir(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let override = env["TOKEI_CLAUDE_APP_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return homeDirectory(env: env).appendingPathComponent("Library/Application Support/Claude", isDirectory: true)
+    }
+    public static func claudeSwitchVaultDir(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let override = env["TOKEI_CLAUDE_SWITCH_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return tokeiDir(env: env).appendingPathComponent("claude-desktop-slices", isDirectory: true)
+    }
+    public static func claudeSwitchBackupsDir(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        tokeiDir(env: env).appendingPathComponent("backups/claude-desktop-slices", isDirectory: true)
+    }
     public static var collectorScriptFile: URL { tokeiDir().appendingPathComponent("usage.30s.py") }
     public static var scriptVersionFile: URL { tokeiDir().appendingPathComponent("script.version") }
     public static var pricingFile: URL { tokeiDir().appendingPathComponent("pricing.json") }

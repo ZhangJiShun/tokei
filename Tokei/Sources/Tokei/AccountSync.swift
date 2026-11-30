@@ -1,30 +1,67 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import SwiftUI
 
-// 「账号」页：Claude 桌面版按账号分开存会话列表，切号后另一个账号的会话在左侧列表里看不到。
-// 同步 = 调用 App 包里自带的 sync-claude-sessions（只复制缺的会话、不覆盖、先整夹备份）。
-// 复制必须在 Claude 桌面 App 退出时做，所以流程是：确认 → 退出 App → 同步 → 重新打开。
+// 「账号」页：Claude 桌面版按账号分开存会话列表与本地登录态。
+// - 一键换号：优雅退出 Claude（遇远程会话确认弹窗自动点「退出」）→ 备份并补齐会话 → 保存当前账号快照 → 还原目标账号登录态 → 重新打开。
+// - 首次录入 / 重新录入：全程不点「退出登录」（不触发 `/logout`），只清本地登录文件打开登录页，登完保存切片后以后即可 6 秒热切。
+// - 只同步会话：保留原功能，仅调用 App 包自带的 sync-claude-sessions 补齐会话。
+
+struct ClaudeSwitchTarget: Equatable {
+    var number: Int
+    var org: String
+    var email: String?
+}
 
 @MainActor
 final class AccountSync: ObservableObject {
+    static let shared = AccountSync()
+
+    enum RunMode: Equatable {
+        case switchAccount(targetNumber: Int)
+        case syncOnly
+        case prepareCapture(targetNumber: Int)
+        case finishCapture(targetNumber: Int)
+        case restoreAfterCancel
+    }
+
     enum Phase: Equatable {
         case idle
-        case running(step: Int)   // 0 退出 App · 1 同步（含备份）· 2 重新打开
-        case done(copied: Int, backup: String?)
+        case running(mode: RunMode, step: Int, waitingQuitConfirm: Bool)
+        case awaitingLogin(
+            targetNumber: Int,
+            targetOrg: String,
+            previousAccountUuid: String,
+            backupPath: String?,
+            notice: String?
+        )
+        case done(summary: String, detail: String, backup: String?)
         case failed(String)
     }
 
     @Published private(set) var phase: Phase = .idle
     /// 预演得到的待补齐文件数；nil = 还没算出来或脚本不可用。
     @Published private(set) var pending: Int?
-    /// 每个账号文件夹里的会话数。能靠组织 ID 对上账号记录时，编号就是记录里的编号并按它排序（与总览、额度页一致）；
-    /// 对不上时退回按账号文件夹名排序、编号按排列顺序。
+    /// 每个账号文件夹里的会话数。
     @Published private(set) var rows: [SessionRow] = []
+    /// 已录入的登录态切片（键 = 小写 accountUuid）。
+    @Published private(set) var savedSlices: [String: ClaudeDesktopSliceMeta] = [:]
+    /// orgId(小写) -> accountUuid(小写)。
+    @Published private(set) var orgToAccount: [String: String] = [:]
+    /// 当前桌面端 config.json 里的账号 UUID（小写）。
+    @Published private(set) var activeAccountUuid: String?
 
     struct SessionRow: Equatable {
         var number: Int
         var count: Int
+    }
+
+    init() {
+        self.rows = Self.sessionRows()
+        self.savedSlices = ClaudeDesktopSwitcher.listSlices()
+        self.orgToAccount = ClaudeDesktopSwitcher.orgToAccountMap()
+        self.activeAccountUuid = ClaudeDesktopSwitcher.currentAccountUuid()
     }
 
     /// 优先用 App 包里自带的脚本（仓库 `scripts/sync-claude-sessions`）；裸跑的开发版退回 `~/.tokei/scripts/`。
@@ -37,56 +74,251 @@ final class AccountSync: ObservableObject {
         if FileManager.default.isExecutableFile(atPath: userScript) { return userScript }
         return userScript
     }()
-    nonisolated static let sessionsRoot = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code-sessions"
+    nonisolated static let sessionsRoot = TokeiPaths.claudeDesktopAppSupportDir()
+        .appendingPathComponent("claude-code-sessions", isDirectory: true).path
     nonisolated static let backupRoot = TokeiPaths.claudeSessionsBackupDir.path
 
     var scriptAvailable: Bool { FileManager.default.isExecutableFile(atPath: Self.scriptPath) }
     var isRunning: Bool { if case .running = phase { return true }; return false }
-
-    /// 预演：不改任何东西，只数还差几个。
-    func refresh() {
-        guard scriptAvailable, !isRunning else { pending = nil; return }
-        Task {
-            let out = await Self.run(Self.scriptPath, [])
-            let n = Self.parsePending(out.text)
-            let c = Self.sessionRows()
-            pending = out.ok ? n : nil
-            rows = c
+    var isBusy: Bool {
+        switch phase {
+        case .running, .awaitingLogin: return true
+        default: return false
         }
     }
 
-    func start() {
-        guard scriptAvailable, !isRunning else { return }
+    /// 按组织 ID 查找目标账号对应的已保存切片。
+    func sliceMeta(forOrg rawOrg: String) -> ClaudeDesktopSliceMeta? {
+        let org = rawOrg.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let acct = orgToAccount[org], let meta = savedSlices[acct] {
+            return meta
+        }
+        if let direct = savedSlices.values.first(where: { $0.orgId?.lowercased() == org }) {
+            return direct
+        }
+        // 双账号兜底：切片库里正好有两个账号且其中一个等于当前登录，则另一个就是目标账号。
+        if savedSlices.count == 2, let active = activeAccountUuid,
+           savedSlices[active] != nil,
+           let other = savedSlices.first(where: { $0.key != active })?.value {
+            return other
+        }
+        return nil
+    }
+
+    func hasSlice(forOrg org: String) -> Bool {
+        sliceMeta(forOrg: org) != nil
+    }
+
+    /// 预演：不改任何东西，只数还差几个会话并读当前切片状态。
+    func refresh() {
+        guard !isRunning else { return }
         Task {
-            phase = .running(step: 0)
-            if Self.claudeRunning() {
-                _ = await Self.run("/usr/bin/osascript", ["-e", "tell application \"Claude\" to quit"])
-                var waited = 0
-                while Self.claudeRunning() && waited < 30 {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    if Task.isCancelled { return }
-                    waited += 1
-                }
-                if Self.claudeRunning() {
-                    phase = .failed(L("Claude 30 秒内没有退出，已停止；没有改动任何文件。请手动退出 Claude 后重试。"))
+            let snapshot = await Self.inspectLocalState(scriptAvailable: scriptAvailable, scriptPath: Self.scriptPath)
+            pending = snapshot.pending
+            rows = snapshot.rows
+            savedSlices = snapshot.slices
+            orgToAccount = snapshot.orgToAccount
+            activeAccountUuid = snapshot.activeAccountUuid
+        }
+    }
+
+    // MARK: - 1. 一键热切（同步会话 + 保存当前号 + 切换登录态）
+
+    func startSwitch(to target: ClaudeSwitchTarget, onCompleted: @escaping () -> Void = {}) {
+        guard !isRunning else { return }
+        guard let targetMeta = sliceMeta(forOrg: target.org) else {
+            phase = .failed(L("尚未录入账号 %@ 的登录快照，请先首次录入。", "\(target.number)"))
+            return
+        }
+        let targetUuid = targetMeta.accountUuid
+        let mode = RunMode.switchAccount(targetNumber: target.number)
+        Task {
+            phase = .running(mode: mode, step: 0, waitingQuitConfirm: false)
+            guard await quitClaudeGracefully(mode: mode) else { return }
+
+            phase = .running(mode: mode, step: 1, waitingQuitConfirm: false)
+            let backupResult = await Self.createBackup()
+            guard case .success(let backupURL) = backupResult else {
+                if case .failure(let msg) = backupResult { phase = .failed(msg) }
+                _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+                return
+            }
+
+            var copied = 0
+            var sessionBackup: String?
+            if scriptAvailable {
+                let syncOut = await Self.run(Self.scriptPath, ["--apply"])
+                if syncOut.ok {
+                    copied = Self.parseCopied(syncOut.text)
+                    sessionBackup = Self.parseBackupPath(syncOut.text)
+                } else {
+                    let msg = syncOut.text.split(separator: "\n").last.map(String.init) ?? L("会话同步失败")
+                    _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+                    phase = .failed(msg)
                     return
                 }
             }
-            phase = .running(step: 1)
+
+            phase = .running(mode: mode, step: 2, waitingQuitConfirm: false)
+            let swapResult = await Self.performHotSwap(targetAccountUuid: targetUuid, backupURL: backupURL)
+            switch swapResult {
+            case .alreadyTarget:
+                phase = .running(mode: mode, step: 3, waitingQuitConfirm: false)
+                _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+                await finishAndRefresh(
+                    summary: L("当前已经是账号 %@", "\(target.number)"),
+                    detail: copied > 0 ? L("已顺手补齐 %@ 个会话并重新打开 Claude。", "\(copied)") : L("已刷新快照并重新打开 Claude。"),
+                    backup: sessionBackup ?? backupURL.path,
+                    onCompleted: onCompleted
+                )
+            case .switched:
+                phase = .running(mode: mode, step: 3, waitingQuitConfirm: false)
+                _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+                let syncSummary = copied == 0
+                    ? L("已一键切换到账号 %@（两边会话已一致）", "\(target.number)")
+                    : L("已一键切换到账号 %@（补齐 %@ 个会话）", "\(target.number)", "\(copied)")
+                await finishAndRefresh(
+                    summary: syncSummary,
+                    detail: L("Claude 已重新打开，Tokei 会在几秒内自动更新额度状态。若凭证到期出现登录页，点下方「重新录入快照」即可。"),
+                    backup: sessionBackup ?? backupURL.path,
+                    onCompleted: onCompleted
+                )
+            case .failed(let msg):
+                _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+                phase = .failed(msg)
+            }
+        }
+    }
+
+    // MARK: - 2. 首次录入 / 过期重录（全程不发 /logout）
+
+    func startPrepareCapture(for target: ClaudeSwitchTarget) {
+        guard !isRunning else { return }
+        let mode = RunMode.prepareCapture(targetNumber: target.number)
+        Task {
+            phase = .running(mode: mode, step: 0, waitingQuitConfirm: false)
+            guard await quitClaudeGracefully(mode: mode) else { return }
+
+            phase = .running(mode: mode, step: 1, waitingQuitConfirm: false)
+            let prep = await Self.prepareLocalCapture()
+            guard case .success(let info) = prep else {
+                if case .failure(let msg) = prep { phase = .failed(msg) }
+                _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+                return
+            }
+
+            phase = .running(mode: mode, step: 2, waitingQuitConfirm: false)
+            _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+            await reloadLocalState()
+            phase = .awaitingLogin(
+                targetNumber: target.number,
+                targetOrg: target.org,
+                previousAccountUuid: info.savedAccountUuid,
+                backupPath: info.backupURL.path,
+                notice: nil
+            )
+        }
+    }
+
+    func finishCapture(onCompleted: @escaping () -> Void = {}) {
+        guard case .awaitingLogin(let targetNumber, let targetOrg, let previousUuid, let backupPath, _) = phase else {
+            return
+        }
+        let mode = RunMode.finishCapture(targetNumber: targetNumber)
+        Task {
+            phase = .running(mode: mode, step: 0, waitingQuitConfirm: false)
+            guard await quitClaudeGracefully(mode: mode) else { return }
+
+            phase = .running(mode: mode, step: 1, waitingQuitConfirm: false)
+            let captureResult = await Self.captureSignedInAccount(
+                targetOrg: targetOrg,
+                previousAccountUuid: previousUuid
+            )
+            switch captureResult {
+            case .notReady(let hint):
+                _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+                phase = .awaitingLogin(
+                    targetNumber: targetNumber,
+                    targetOrg: targetOrg,
+                    previousAccountUuid: previousUuid,
+                    backupPath: backupPath,
+                    notice: hint
+                )
+                return
+            case .failed(let msg):
+                _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+                phase = .failed(msg)
+                return
+            case .saved:
+                break
+            }
+
+            var copied = 0
+            if scriptAvailable {
+                let syncOut = await Self.run(Self.scriptPath, ["--apply"])
+                if syncOut.ok { copied = Self.parseCopied(syncOut.text) }
+            }
+
+            phase = .running(mode: mode, step: 2, waitingQuitConfirm: false)
+            _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+            let summary = copied > 0
+                ? L("已录入账号 %@ 并补齐 %@ 个会话", "\(targetNumber)", "\(copied)")
+                : L("已录入账号 %@ 的登录快照", "\(targetNumber)")
+            await finishAndRefresh(
+                summary: summary,
+                detail: L("两个账号的登录态均已保存，以后可直接一键热切，无需再次退出或收邮件。"),
+                backup: backupPath,
+                onCompleted: onCompleted
+            )
+        }
+    }
+
+    func cancelCapture(onCompleted: @escaping () -> Void = {}) {
+        guard case .awaitingLogin(_, _, let previousUuid, let backupPath, _) = phase else { return }
+        let mode = RunMode.restoreAfterCancel
+        Task {
+            phase = .running(mode: mode, step: 0, waitingQuitConfirm: false)
+            guard await quitClaudeGracefully(mode: mode) else { return }
+
+            phase = .running(mode: mode, step: 1, waitingQuitConfirm: false)
+            let err = await Self.restorePreviousAccount(previousUuid: previousUuid, backupPath: backupPath)
+            phase = .running(mode: mode, step: 2, waitingQuitConfirm: false)
+            _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
+            await reloadLocalState()
+            if let err {
+                phase = .failed(err)
+            } else {
+                phase = .idle
+                onCompleted()
+            }
+        }
+    }
+
+    // MARK: - 3. 只同步会话（保留原有功能）
+
+    func start() {
+        guard scriptAvailable, !isRunning else { return }
+        let mode = RunMode.syncOnly
+        Task {
+            phase = .running(mode: mode, step: 0, waitingQuitConfirm: false)
+            guard await quitClaudeGracefully(mode: mode) else { return }
+
+            phase = .running(mode: mode, step: 1, waitingQuitConfirm: false)
             let out = await Self.run(Self.scriptPath, ["--apply"])
             guard out.ok else {
                 phase = .failed(out.text.split(separator: "\n").last.map(String.init) ?? L("同步失败"))
                 return
             }
             let copied = Self.parseCopied(out.text)
-            let backup = out.text.split(separator: "\n")
-                .first { $0.contains("已整夹备份到") }  // l10n-ignore
-                .map { String($0.components(separatedBy: "已整夹备份到 ").last ?? "") }  // l10n-ignore
-            phase = .running(step: 2)
+            let backup = Self.parseBackupPath(out.text)
+            phase = .running(mode: mode, step: 2, waitingQuitConfirm: false)
             _ = await Self.run("/usr/bin/open", ["-a", "Claude"])
-            phase = .done(copied: copied, backup: backup)
-            rows = Self.sessionRows()
-            pending = 0
+            await finishAndRefresh(
+                summary: copied == 0 ? L("两个账号的会话已一致") : L("已补齐 %@ 个会话", "\(copied)"),
+                detail: L("Claude 已重新打开，未改动登录状态。"),
+                backup: backup,
+                onCompleted: {}
+            )
         }
     }
 
@@ -95,6 +327,405 @@ final class AccountSync: ObservableObject {
     func openBackupFolder(_ path: String?) {
         let url = URL(fileURLWithPath: path ?? Self.backupRoot)
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    // MARK: - 内部流程辅助
+
+    private func reloadLocalState() async {
+        let snapshot = await Self.inspectLocalState(scriptAvailable: scriptAvailable, scriptPath: Self.scriptPath)
+        pending = snapshot.pending
+        rows = snapshot.rows
+        savedSlices = snapshot.slices
+        orgToAccount = snapshot.orgToAccount
+        activeAccountUuid = snapshot.activeAccountUuid
+    }
+
+    private func finishAndRefresh(summary: String, detail: String, backup: String?, onCompleted: @escaping () -> Void) async {
+        await reloadLocalState()
+        phase = .done(summary: summary, detail: detail, backup: backup)
+        onCompleted()
+        // Claude 启动后 2–3 秒会写入新账号请求缓存，补一次刷新让界面立刻切到新账号。
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            onCompleted()
+            await reloadLocalState()
+        }
+    }
+
+    private func quitClaudeGracefully(mode: RunMode) async -> Bool {
+        if !Self.claudeRunning() { return true }
+        _ = await Self.run("/usr/bin/osascript", ["-e", "tell application \"Claude\" to quit"])
+        var waitedHalfSeconds = 0
+        var sheetAttempted = false
+        while Self.claudeRunning() && waitedHalfSeconds < 60 {
+            if !sheetAttempted && waitedHalfSeconds >= 3 {
+                sheetAttempted = true
+                let clicked = await Self.tryConfirmQuitSheet()
+                if !clicked && Self.claudeRunning() {
+                    phase = .running(mode: mode, step: 0, waitingQuitConfirm: true)
+                }
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if Task.isCancelled { return false }
+            waitedHalfSeconds += 1
+        }
+        if Self.claudeRunning() {
+            phase = .failed(L("Claude 30 秒内没有退出，已停止；没有改动任何文件。请手动退出 Claude 后重试。"))
+            return false
+        }
+        // 给 Chromium SQLite / LevelDB 留 1.5 秒落盘缓冲，避免拷贝半写状态。
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        return true
+    }
+
+    // MARK: - 后台工作函数（nonisolated）
+
+    private struct LocalSnapshot: Sendable {
+        var pending: Int?
+        var rows: [SessionRow]
+        var slices: [String: ClaudeDesktopSliceMeta]
+        var orgToAccount: [String: String]
+        var activeAccountUuid: String?
+    }
+
+    private enum BackupResult: Sendable {
+        case success(URL)
+        case failure(String)
+    }
+
+    private enum HotSwapResult: Sendable {
+        case switched
+        case alreadyTarget
+        case failed(String)
+    }
+
+    private struct PrepareCaptureInfo: Sendable {
+        var savedAccountUuid: String
+        var backupURL: URL
+    }
+
+    private enum PrepareCaptureResult: Sendable {
+        case success(PrepareCaptureInfo)
+        case failure(String)
+    }
+
+    private enum CaptureSaveResult: Sendable {
+        case saved(ClaudeDesktopSliceMeta)
+        case notReady(String)
+        case failed(String)
+    }
+
+    nonisolated private static func inspectLocalState(scriptAvailable: Bool, scriptPath: String) async -> LocalSnapshot {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var pending: Int?
+                if scriptAvailable {
+                    let result = SubprocessRunner.run(
+                        executableURL: URL(fileURLWithPath: scriptPath),
+                        arguments: [],
+                        timeout: 20,
+                        mergeStderr: true
+                    )
+                    if result.succeeded {
+                        pending = parsePending(result.stdoutText)
+                    }
+                }
+                let rows = sessionRows()
+                let slices = ClaudeDesktopSwitcher.listSlices()
+                let map = ClaudeDesktopSwitcher.orgToAccountMap()
+                let active = ClaudeDesktopSwitcher.currentAccountUuid()
+                cont.resume(returning: LocalSnapshot(
+                    pending: pending,
+                    rows: rows,
+                    slices: slices,
+                    orgToAccount: map,
+                    activeAccountUuid: active
+                ))
+            }
+        }
+    }
+
+    nonisolated private static func createBackup() async -> BackupResult {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let url = try ClaudeDesktopSwitcher.backup()
+                    cont.resume(returning: .success(url))
+                } catch let e as ClaudeDesktopSwitchError {
+                    cont.resume(returning: .failure(e.localizedDescriptionZh))
+                } catch {
+                    cont.resume(returning: .failure(error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    nonisolated private static func performHotSwap(targetAccountUuid: String, backupURL: URL) async -> HotSwapResult {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let current = ClaudeDesktopSwitcher.currentAccountUuid()
+                    if let current {
+                        _ = try? ClaudeDesktopSwitcher.saveCurrent()
+                        if current == targetAccountUuid.lowercased() {
+                            cont.resume(returning: .alreadyTarget)
+                            return
+                        }
+                    }
+                    try ClaudeDesktopSwitcher.restore(accountUuid: targetAccountUuid)
+                    cont.resume(returning: .switched)
+                } catch let e as ClaudeDesktopSwitchError {
+                    try? ClaudeDesktopSwitcher.rollback(from: backupURL)
+                    cont.resume(returning: .failed(e.localizedDescriptionZh + "（已自动恢复原登录态）"))
+                } catch {
+                    try? ClaudeDesktopSwitcher.rollback(from: backupURL)
+                    cont.resume(returning: .failed(error.localizedDescription + "（已自动恢复原登录态）"))
+                }
+            }
+        }
+    }
+
+    nonisolated private static func prepareLocalCapture() async -> PrepareCaptureResult {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let bk = try ClaudeDesktopSwitcher.backup()
+                    let saved = try ClaudeDesktopSwitcher.saveCurrent()
+                    try ClaudeDesktopSwitcher.clearLocalLogin()
+                    cont.resume(returning: .success(PrepareCaptureInfo(savedAccountUuid: saved.accountUuid, backupURL: bk)))
+                } catch let e as ClaudeDesktopSwitchError {
+                    cont.resume(returning: .failure(e.localizedDescriptionZh))
+                } catch {
+                    cont.resume(returning: .failure(error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    nonisolated private static func captureSignedInAccount(targetOrg: String, previousAccountUuid: String) async -> CaptureSaveResult {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let active = ClaudeDesktopSwitcher.currentAccountUuid() else {
+                    cont.resume(returning: .notReady("还没检测到新账号登录，请在 Claude 完成登录后再点保存。"))
+                    return
+                }
+                if active == previousAccountUuid.lowercased() {
+                    cont.resume(returning: .notReady("当前登录的还是原账号，请确认已登录另一个账号后再点保存。"))
+                    return
+                }
+                do {
+                    let meta = try ClaudeDesktopSwitcher.saveCurrent(orgHint: targetOrg)
+                    cont.resume(returning: .saved(meta))
+                } catch let e as ClaudeDesktopSwitchError {
+                    cont.resume(returning: .failed(e.localizedDescriptionZh))
+                } catch {
+                    cont.resume(returning: .failed(error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    nonisolated private static func restorePreviousAccount(previousUuid: String, backupPath: String?) async -> String? {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try ClaudeDesktopSwitcher.restore(accountUuid: previousUuid)
+                    cont.resume(returning: nil)
+                } catch {
+                    if let backupPath {
+                        do {
+                            try ClaudeDesktopSwitcher.rollback(from: URL(fileURLWithPath: backupPath))
+                            cont.resume(returning: nil)
+                            return
+                        } catch {}
+                    }
+                    cont.resume(returning: "恢复原账号失败，请从备份文件夹还原。")
+                }
+            }
+        }
+    }
+
+    // MARK: - 远程会话退出确认弹窗自动点击（先原生 AX，再回退 cua-driver）
+
+    nonisolated private static func tryConfirmQuitSheet() async -> Bool {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let pid = claudeMainPID() else {
+                    cont.resume(returning: false)
+                    return
+                }
+                if clickQuitSheetViaAX(pid: pid) {
+                    cont.resume(returning: true)
+                    return
+                }
+                if clickQuitSheetViaCuaDriver(pid: pid) {
+                    cont.resume(returning: true)
+                    return
+                }
+                cont.resume(returning: false)
+            }
+        }
+    }
+
+    nonisolated private static func claudeMainPID() -> pid_t? {
+        let r = SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/bin/ps"),
+            arguments: ["-axo", "pid,command"],
+            timeout: 5,
+            mergeStderr: false
+        )
+        guard r.succeeded else { return nil }
+        for line in r.stdoutText.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard let space = trimmed.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
+            let pidStr = String(trimmed[..<space])
+            let cmd = trimmed[space...].trimmingCharacters(in: .whitespaces)
+            if cmd == "/Applications/Claude.app/Contents/MacOS/Claude", let pid = pid_t(pidStr) {
+                return pid
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func clickQuitSheetViaAX(pid: pid_t) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        var windowsValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsValue) == .success,
+              let windows = windowsValue as? [AXUIElement]
+        else { return false }
+        for window in windows {
+            if let button = findQuitButtonInSheet(of: window) {
+                return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+            }
+        }
+        return false
+    }
+
+    nonisolated private static func findQuitButtonInSheet(of element: AXUIElement) -> AXUIElement? {
+        var childrenValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenValue) == .success,
+              let children = childrenValue as? [AXUIElement]
+        else { return nil }
+        for child in children {
+            var roleValue: CFTypeRef?
+            let role = (AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &roleValue) == .success)
+                ? (roleValue as? String) : nil
+            if role == (kAXSheetRole as String) {
+                var sheetChildrenVal: CFTypeRef?
+                if AXUIElementCopyAttributeValue(child, kAXChildrenAttribute as CFString, &sheetChildrenVal) == .success,
+                   let sheetChildren = sheetChildrenVal as? [AXUIElement] {
+                    for sc in sheetChildren {
+                        var scRoleVal: CFTypeRef?
+                        var scTitleVal: CFTypeRef?
+                        let scRole = (AXUIElementCopyAttributeValue(sc, kAXRoleAttribute as CFString, &scRoleVal) == .success)
+                            ? (scRoleVal as? String) : nil
+                        let scTitle = (AXUIElementCopyAttributeValue(sc, kAXTitleAttribute as CFString, &scTitleVal) == .success)
+                            ? (scTitleVal as? String) : nil
+                        if scRole == (kAXButtonRole as String), let scTitle, scTitle == "退出" || scTitle == "Quit" {
+                            return sc
+                        }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func findCuaDriverPath() -> String? {
+        let candidates = [
+            TokeiPaths.homeDirectory().appendingPathComponent(".local/bin/cua-driver").path,
+            "/opt/homebrew/bin/cua-driver",
+            "/usr/local/bin/cua-driver",
+        ]
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    nonisolated private static func clickQuitSheetViaCuaDriver(pid: pid_t) -> Bool {
+        guard let cuaPath = findCuaDriverPath() else { return false }
+        let cuaURL = URL(fileURLWithPath: cuaPath)
+        let session = "tokei-claude-quit-\(getpid())"
+        defer {
+            _ = SubprocessRunner.run(
+                executableURL: cuaURL,
+                arguments: ["end_session", "{\"session\":\"\(session)\"}"],
+                timeout: 4,
+                mergeStderr: true
+            )
+        }
+        let lw = SubprocessRunner.run(
+            executableURL: cuaURL,
+            arguments: ["list_windows", "{\"pid\":\(pid)}"],
+            timeout: 5,
+            mergeStderr: false
+        )
+        guard lw.succeeded,
+              let lwData = lw.stdoutText.data(using: .utf8),
+              let lwObj = (try? JSONSerialization.jsonObject(with: lwData)) as? [String: Any],
+              let windows = lwObj["windows"] as? [[String: Any]]
+        else { return false }
+
+        let titled = windows.filter { ($0["title"] as? String) == "Claude" }
+        let targets = titled.isEmpty ? windows : titled
+        for w in targets {
+            guard let wid = w["window_id"] as? Int else { continue }
+            let queryArgs: [String: Any] = [
+                "pid": Int(pid),
+                "window_id": wid,
+                "query": "退出|Quit",
+                "tree_format": "elements",
+                "include_screenshot": false,
+                "session": session,
+            ]
+            guard let queryJSON = try? JSONSerialization.data(withJSONObject: queryArgs),
+                  let queryStr = String(data: queryJSON, encoding: .utf8)
+            else { continue }
+            let gs = SubprocessRunner.run(
+                executableURL: cuaURL,
+                arguments: ["get_window_state", queryStr],
+                timeout: 5,
+                mergeStderr: false
+            )
+            guard gs.succeeded,
+                  let gsData = gs.stdoutText.data(using: .utf8),
+                  let gsObj = (try? JSONSerialization.jsonObject(with: gsData)) as? [String: Any],
+                  let elems = gsObj["elements"] as? [[String: Any]]
+            else { continue }
+
+            let sheetIndices = Set(elems.compactMap { e -> Int? in
+                guard (e["role"] as? String) == "AXSheet" else { return nil }
+                return e["element_index"] as? Int
+            })
+            guard !sheetIndices.isEmpty else { continue }
+
+            for e in elems {
+                guard (e["role"] as? String) == "AXButton",
+                      let parentIdx = e["parent_index"] as? Int,
+                      sheetIndices.contains(parentIdx),
+                      let token = e["element_token"] as? String
+                else { continue }
+                let label = ((e["label"] as? String) ?? (e["title"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard label == "退出" || label == "Quit" else { continue }
+
+                let clickArgs: [String: Any] = [
+                    "target": ["kind": "window", "pid": Int(pid), "window_id": wid],
+                    "element_token": token,
+                    "session": session,
+                ]
+                guard let clickJSON = try? JSONSerialization.data(withJSONObject: clickArgs),
+                      let clickStr = String(data: clickJSON, encoding: .utf8)
+                else { continue }
+                let clickRes = SubprocessRunner.run(
+                    executableURL: cuaURL,
+                    arguments: ["click", clickStr],
+                    timeout: 5,
+                    mergeStderr: true
+                )
+                if clickRes.succeeded { return true }
+            }
+        }
+        return false
     }
 
     // MARK: - 解析与辅助（纯函数，便于测试）
@@ -113,14 +744,19 @@ final class AccountSync: ObservableObject {
         return Int(text[r.upperBound...].prefix { $0.isNumber }) ?? 0
     }
 
+    nonisolated static func parseBackupPath(_ text: String) -> String? {
+        text.split(separator: "\n")
+            .first { $0.contains("已整夹备份到") }  // l10n-ignore
+            .map { String($0.components(separatedBy: "已整夹备份到 ").last ?? "") }  // l10n-ignore
+    }
+
     /// 目录结构是 <账号文件夹>/<组织 ID>/local_*.json，组织 ID 正好是账号记录的键。
-    /// 每个账号文件夹下的组织都对得上、且只对到同一个编号，才算可靠对应；有一个对不上就整体退回按排列顺序编号。
     nonisolated static func sessionRows() -> [SessionRow] {
         let fm = FileManager.default
         guard let accts = try? fm.contentsOfDirectory(atPath: sessionsRoot).sorted() else { return [] }
         let registry = ClaudeAccounts.load().accounts
         var counts: [Int] = [], numbers: [Int?] = []
-        for a in accts {
+        for a in accts where !a.hasPrefix(".") {
             let acct = sessionsRoot + "/" + a
             let orgs = ((try? fm.contentsOfDirectory(atPath: acct)) ?? []).filter { !$0.hasPrefix(".") }
             counts.append(orgs.reduce(0) { sum, o in
@@ -137,10 +773,24 @@ final class AccountSync: ObservableObject {
         return counts.enumerated().map { SessionRow(number: $0.offset + 1, count: $0.element) }
     }
 
-    static func claudeRunning() -> Bool {
-        NSWorkspace.shared.runningApplications.contains {
-            $0.bundleURL?.path == "/Applications/Claude.app"
+    nonisolated static func claudeRunning() -> Bool {
+        let r = SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/bin/ps"),
+            arguments: ["-axo", "command"],
+            timeout: 5,
+            mergeStderr: false
+        )
+        if r.succeeded {
+            for line in r.stdoutText.split(separator: "\n") {
+                let cmd = line.trimmingCharacters(in: .whitespaces)
+                if cmd == "/Applications/Claude.app/Contents/MacOS/Claude"
+                    || cmd.hasPrefix("/Applications/Claude.app/Contents/Frameworks/Claude Helper") {
+                    return true
+                }
+            }
+            return false
         }
+        return true
     }
 
     nonisolated private static func run(_ exe: String, _ args: [String]) async -> (ok: Bool, text: String) {
@@ -162,41 +812,55 @@ final class AccountSync: ObservableObject {
     }
 }
 
-/// Claude 卡里的会话同步：会话数、待补齐几个、按钮与确认、进行中的三步、完成 / 失败。
-/// `target` = 分段控件选中的、没登录的那个账号编号：按钮写成「换到这个账号」并用实心；选中当前账号时是淡色按钮。
+/// Claude 卡里的换号与会话同步：一键热切、首次/过期录入、只同步会话、进行中步骤、完成 / 失败。
 struct ClaudeSessionSyncSection: View {
     @ObservedObject var sync: AccountSync
-    var target: Int?
+    var target: ClaudeSwitchTarget?
     /// 放在可展开行下面时不再画自己的标题（标题和状态胶囊在那一行上），说明直接写出来。
     var showsHeader = true
-    @State private var confirming = false
+    var onCompleted: () -> Void = {}
+
+    private enum ConfirmAction: Equatable {
+        case switchAccount
+        case capture
+        case syncOnly
+    }
+
+    @State private var confirmAction: ConfirmAction?
     @State private var showWhy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if showsHeader {
                 HStack {
-                    Label(L("会话同步"), systemImage: "arrow.triangle.2.circlepath")
+                    Label(L("换号与同步"), systemImage: "arrow.triangle.2.circlepath")
                         .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
                     Spacer(minLength: 4)
-                    ClaudeSessionSyncChip(sync: sync)
+                    ClaudeSessionSyncChip(sync: sync, targetOrg: target?.org)
                 }
             }
             switch sync.phase {
-            case .idle: idleBody
-            case .running(let step): runningBody(step)
-            case .done(let copied, let backup): doneBody(copied, backup)
-            case .failed(let msg): failedBody(msg)
+            case .idle:
+                idleBody
+            case .running(let mode, let step, let waitingQuitConfirm):
+                runningBody(mode: mode, step: step, waitingQuitConfirm: waitingQuitConfirm)
+            case .awaitingLogin(let targetNumber, _, _, _, let notice):
+                awaitingLoginBody(targetNumber: targetNumber, notice: notice)
+            case .done(let summary, let detail, let backup):
+                doneBody(summary: summary, detail: detail, backup: backup)
+            case .failed(let msg):
+                failedBody(msg)
             }
         }
     }
 
     @ViewBuilder
     private var idleBody: some View {
-        if !sync.scriptAvailable {
-            Text(L("没找到内置会话同步脚本"))
-                .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.warnOrange)
-        } else {
+        let sliceMeta = target.flatMap { sync.sliceMeta(forOrg: $0.org) }
+        let hasTargetSlice = sliceMeta != nil
+        let pending = sync.pending ?? 0
+
+        if !sync.rows.isEmpty {
             HStack(spacing: 8) {
                 ForEach(Array(sync.rows.enumerated()), id: \.offset) { i, row in
                     if i > 0 { Text("·").foregroundStyle(Theme.tTertiary) }
@@ -206,54 +870,128 @@ struct ClaudeSessionSyncSection: View {
             }
             .font(.system(size: Theme.fontSize(11.5)))
             .padding(.horizontal, showsHeader ? 0 : 2)
-            if confirming {
-                confirmBox
-            } else {
-                let pending = sync.pending ?? 0
-                let title: String = {
-                    if target != nil {
-                        return pending > 0 ? L("同步 %@ 个会话，然后换到这个账号", "\(pending)") : L("换到这个账号")
-                    }
-                    return pending > 0 ? L("同步 %@ 个会话，然后去切换账号", "\(pending)") : L("同步会话，然后去切换账号")
-                }()
-                syncButton(title, solid: target != nil) {
-                    withAnimation(Motion.expand) { confirming = true }
-                }
-                let why = Text(L("会先退出 Claude 桌面 App（正在跑的会话会中断），整夹备份后只复制缺的会话、不覆盖，完成后自动重新打开，再去登录另一个账号。"))
-                    .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+        }
+
+        if let meta = sliceMeta {
+            let age = ClaudeDesktopSwitcher.sliceAgeDays(meta)
+            if age >= ClaudeDesktopSwitcher.cookieWarnDays {
+                Text(L("目标账号快照已存 %@ 天，临近 28 天有效期，若切换后弹出登录页可点下方「重新录入快照」。", "\(age)"))
+                    .font(.system(size: Theme.fontSize(10.5)))
+                    .foregroundStyle(Theme.warnOrange)
                     .fixedSize(horizontal: false, vertical: true)
-                if showsHeader {
-                    // 统一折叠组件：说明从按钮下面长开并裁切。
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button { Disclosure.toggle($showWhy) } label: {
-                            HStack(spacing: 4) {
-                                Label(showWhy ? L("收起说明") : L("同步时会发生什么"), systemImage: "info.circle")
-                                DisclosureChevron(open: showWhy, size: 8)
-                            }
-                            .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
-                        }
-                        .buttonStyle(.plain)
-                        DisclosureReveal(open: showWhy) { why.padding(.top, 8) }
+            }
+        }
+
+        if let action = confirmAction {
+            confirmBox(for: action)
+        } else {
+            if let target {
+                if hasTargetSlice {
+                    let title = pending > 0
+                        ? L("同步 %@ 个会话，一键换到账号 %@", "\(pending)", "\(target.number)")
+                        : L("一键换到账号 %@", "\(target.number)")
+                    syncButton(title, solid: true) {
+                        withAnimation(Motion.expand) { confirmAction = .switchAccount }
                     }
                 } else {
-                    why
+                    let title = L("首次录入账号 %@ 登录快照", "\(target.number)")
+                    syncButton(title, solid: true) {
+                        withAnimation(Motion.expand) { confirmAction = .capture }
+                    }
                 }
+
+                HStack(spacing: 8) {
+                    if sync.scriptAvailable {
+                        smallButton(pending > 0 ? L("只同步 %@ 个会话", "\(pending)") : L("只同步会话"), solid: false) {
+                            withAnimation(Motion.expand) { confirmAction = .syncOnly }
+                        }
+                    }
+                    if hasTargetSlice {
+                        smallButton(L("重新录入快照"), solid: false) {
+                            withAnimation(Motion.expand) { confirmAction = .capture }
+                        }
+                    }
+                }
+            } else if sync.scriptAvailable {
+                let title = pending > 0
+                    ? L("同步 %@ 个会话", "\(pending)")
+                    : L("同步会话")
+                syncButton(title, solid: false) {
+                    withAnimation(Motion.expand) { confirmAction = .syncOnly }
+                }
+            } else {
+                Text(L("没找到内置会话同步脚本"))
+                    .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.warnOrange)
+            }
+
+            let whyText: String = {
+                if let target, !hasTargetSlice {
+                    return L("首次录入不会退出当前账号（保留服务端登录），只清本地文件打开登录页；登录后保存一次，以后换到账号 %@ 只需约 6 秒，不用再收邮件。", "\(target.number)")
+                }
+                return L("一键换号会优雅退出 Claude（正在跑的会话会中断），先保存当前号登录态并补齐缺失会话，再直接切换到另一个号，无需退出或收验证邮件。")
+            }()
+            let why = Text(whyText)
+                .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 0) {
+                Button { Disclosure.toggle($showWhy) } label: {
+                    HStack(spacing: 4) {
+                        Label(showWhy ? L("收起说明") : L("换号时会发生什么"), systemImage: "info.circle")
+                        DisclosureChevron(open: showWhy, size: 8)
+                    }
+                    .font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+                }
+                .buttonStyle(.plain)
+                DisclosureReveal(open: showWhy) { why.padding(.top, 8) }
             }
         }
     }
 
-    private var confirmBox: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(L("现在退出 Claude 并同步会话？")).font(.system(size: Theme.fontSize(12), weight: .semibold))
-            Text(L("正在运行的 Claude 会话会中断。同步完成后会自动重新打开 Claude。"))
+    private func confirmBox(for action: ConfirmAction) -> some View {
+        let (heading, desc, confirmTitle): (String, String, String) = {
+            let num = target?.number ?? 2
+            switch action {
+            case .switchAccount:
+                return (
+                    L("现在退出 Claude 并一键切换到账号 %@？", "\(num)"),
+                    L("正在运行的 Claude 会话会中断。会先保存当前账号登录态、备份并补齐会话，再直接切换并重新打开 Claude。"),
+                    L("立即切换")
+                )
+            case .capture:
+                return (
+                    L("准备录入账号 %@ 的登录快照？", "\(num)"),
+                    L("会先退出 Claude 并保存当前账号（不会退出服务端），然后打开登录页让你登录账号 %@；登完回到这里点保存即可。", "\(num)"),
+                    L("开始录入")
+                )
+            case .syncOnly:
+                return (
+                    L("现在退出 Claude 并同步会话？"),
+                    L("正在运行的 Claude 会话会中断。只补齐缺失的会话，不切换账号。"),
+                    L("同步")
+                )
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(heading).font(.system(size: Theme.fontSize(12), weight: .semibold))
+            Text(desc)
                 .font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                smallButton(L("同步"), solid: true) {
-                    withAnimation(Motion.expand) { confirming = false }
-                    sync.start()
+                smallButton(confirmTitle, solid: true) {
+                    withAnimation(Motion.expand) { confirmAction = nil }
+                    switch action {
+                    case .switchAccount:
+                        if let target { sync.startSwitch(to: target, onCompleted: onCompleted) }
+                    case .capture:
+                        if let target { sync.startPrepareCapture(for: target) }
+                    case .syncOnly:
+                        sync.start()
+                    }
                 }
-                smallButton(L("取消"), solid: false) { withAnimation(Motion.expand) { confirming = false } }
+                smallButton(L("取消"), solid: false) {
+                    withAnimation(Motion.expand) { confirmAction = nil }
+                }
             }
         }
         .padding(10)
@@ -261,21 +999,91 @@ struct ClaudeSessionSyncSection: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.controlFill))
     }
 
-    private func runningBody(_ step: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            stepRow(L("退出 Claude 桌面 App"), state: step > 0 ? 2 : 1)
-            stepRow(L("整夹备份并复制缺失的会话"), state: step > 1 ? 2 : (step == 1 ? 1 : 0))
-            stepRow(L("重新打开 Claude"), state: step == 2 ? 1 : 0)
+    private func runningBody(mode: AccountSync.RunMode, step: Int, waitingQuitConfirm: Bool) -> some View {
+        let steps: [String] = {
+            switch mode {
+            case .switchAccount(let num):
+                return [
+                    L("退出 Claude 桌面 App"),
+                    L("备份并补齐缺失的会话"),
+                    L("保存当前账号并切换到账号 %@", "\(num)"),
+                    L("重新打开 Claude"),
+                ]
+            case .syncOnly:
+                return [
+                    L("退出 Claude 桌面 App"),
+                    L("整夹备份并复制缺失的会话"),
+                    L("重新打开 Claude"),
+                ]
+            case .prepareCapture:
+                return [
+                    L("退出 Claude 桌面 App"),
+                    L("备份并保存当前账号登录态"),
+                    L("打开登录页准备录入新账号"),
+                ]
+            case .finishCapture(let num):
+                return [
+                    L("退出 Claude 桌面 App"),
+                    L("保存账号 %@ 快照并补齐会话", "\(num)"),
+                    L("重新打开 Claude"),
+                ]
+            case .restoreAfterCancel:
+                return [
+                    L("退出 Claude 桌面 App"),
+                    L("恢复原账号登录态"),
+                    L("重新打开 Claude"),
+                ]
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { idx, title in
+                let state = step > idx ? 2 : (step == idx ? 1 : 0)
+                stepRow(title, state: state)
+            }
+            if waitingQuitConfirm && step == 0 {
+                Text(L("请在 Claude 弹出的确认框中点「退出」以继续…"))
+                    .font(.system(size: Theme.fontSize(10.5)))
+                    .foregroundStyle(Theme.warnOrange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
-    private func doneBody(_ copied: Int, _ backup: String?) -> some View {
+    private func awaitingLoginBody(targetNumber: Int, notice: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            stepRow(copied == 0 ? L("两个账号的会话已一致") : L("已补齐 %@ 个会话", "\(copied)"), state: 2)
-            Text(L("Claude 已重新打开，现在可以切换账号登录。"))
-                .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tSecondary)
+            Text(L("等待登录账号 %@", "\(targetNumber)"))
+                .font(.system(size: Theme.fontSize(12), weight: .semibold))
+            Text(L("Claude 已打开登录页（原账号登录态已安全保留）。在 Claude 登录账号 %@ 并看到主界面后，点下方按钮保存：", "\(targetNumber)"))
+                .font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let notice {
+                Label(notice, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.warnOrange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            syncButton(L("已登录，保存并完成"), solid: true) {
+                sync.finishCapture(onCompleted: onCompleted)
+            }
+            smallButton(L("取消并恢复原账号"), solid: false) {
+                sync.cancelCapture(onCompleted: onCompleted)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.controlFill))
+    }
+
+    private func doneBody(summary: String, detail: String, backup: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            stepRow(summary, state: 2)
+            Text(detail)
+                .font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                smallButton(L("打开备份文件夹"), solid: false) { sync.openBackupFolder(backup) }
+                if backup != nil {
+                    smallButton(L("打开备份文件夹"), solid: false) { sync.openBackupFolder(backup) }
+                }
                 smallButton(L("完成"), solid: false) { sync.reset() }
             }
         }
@@ -285,7 +1093,8 @@ struct ClaudeSessionSyncSection: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(msg, systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.warnOrange)
-            smallButton(L("重试"), solid: false) { sync.reset() }
+                .fixedSize(horizontal: false, vertical: true)
+            smallButton(L("返回"), solid: false) { sync.reset() }
         }
     }
 
@@ -302,7 +1111,6 @@ struct ClaudeSessionSyncSection: View {
         }
     }
 
-    /// 整行按钮：选中没登录的账号时实心（这时你多半就是要换过去），其余淡色。
     private func syncButton(_ title: String, solid: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.system(size: Theme.fontSize(12.5), weight: .semibold))
@@ -325,20 +1133,39 @@ struct ClaudeSessionSyncSection: View {
     }
 }
 
-/// 会话同步的状态胶囊：同步中 / 已完成 / 失败 / 不可用 / 待补齐 N / 两边一致。
+/// 换号与会话同步的状态胶囊。
 struct ClaudeSessionSyncChip: View {
     @ObservedObject var sync: AccountSync
+    var targetOrg: String? = nil
 
     var body: some View { statusChip }
 
     @ViewBuilder
     private var statusChip: some View {
         switch sync.phase {
-        case .running: AccountChip(text: L("同步中"), color: Theme.warnOrange)
-        case .done: AccountChip(text: L("已完成"), color: Theme.okGreen)
-        case .failed: AccountChip(text: L("失败"), color: Theme.warnOrange)
+        case .running(let mode, _, _):
+            switch mode {
+            case .switchAccount: AccountChip(text: L("切号中"), color: Theme.warnOrange)
+            case .prepareCapture, .finishCapture: AccountChip(text: L("录入中"), color: Theme.warnOrange)
+            case .restoreAfterCancel: AccountChip(text: L("恢复中"), color: Theme.warnOrange)
+            case .syncOnly: AccountChip(text: L("同步中"), color: Theme.warnOrange)
+            }
+        case .awaitingLogin:
+            AccountChip(text: L("等待登录"), color: Theme.warnOrange)
+        case .done:
+            AccountChip(text: L("已完成"), color: Theme.okGreen)
+        case .failed:
+            AccountChip(text: L("失败"), color: Theme.warnOrange)
         case .idle:
-            if !sync.scriptAvailable {
+            if let targetOrg {
+                if !sync.hasSlice(forOrg: targetOrg) {
+                    AccountChip(text: L("待录入快照"), color: Theme.warnOrange)
+                } else if let pending = sync.pending, pending > 0 {
+                    AccountChip(text: L("待补齐 %@", "\(pending)"), color: Theme.warnOrange)
+                } else {
+                    AccountChip(text: L("可一键换号"), color: Theme.okGreen)
+                }
+            } else if !sync.scriptAvailable {
                 AccountChip(text: L("不可用"), color: Theme.warnOrange)
             } else if let pending = sync.pending, pending > 0 {
                 AccountChip(text: L("待补齐 %@", "\(pending)"), color: Theme.warnOrange)

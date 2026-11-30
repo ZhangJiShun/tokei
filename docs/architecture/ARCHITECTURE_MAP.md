@@ -8,10 +8,10 @@
 Tokei 是 `cclank/tokei` 的个人 macOS 重构分支（macOS 13+，SwiftPM / Command Line Tools 无 Xcode）。
 
 - **Zone A · 本地主导层（深度治理区，0 上游合并冲突）**
-  - **独立核心库 `Tokei/Sources/TokeiCore/`**（13 个纯 Foundation 文件，SwiftPM 编译器强制零 UI 依赖）：
+  - **独立核心库 `Tokei/Sources/TokeiCore/`**（14 个纯 Foundation 文件，SwiftPM 编译器强制零 UI 依赖）：
     - 四大领域单一真相源：`TokeiPaths.swift`、`AppPreferences.swift`、`ToolRegistry.swift`、`QuotaPolicy.swift`
     - 统一基础设施原语：`SubprocessRunner.swift`（含 `CryptoDigest`）、`AtomicFileStore.swift`（含 `TokeiLog`）、`FSEventWatcher.swift`
-    - 纯算法与协议逻辑：`AccountQuotaLogic.swift`、`AutoWakeCore.swift`、`CodexWakeCore.swift`、`BrightnessLogic.swift`、`DisplayLayoutLogic.swift`、`WipeScreenGuard.swift`
+    - 纯算法与协议逻辑：`AccountQuotaLogic.swift`、`AutoWakeCore.swift`、`ClaudeDesktopSwitcher.swift`、`CodexWakeCore.swift`、`BrightnessLogic.swift`、`DisplayLayoutLogic.swift`、`WipeScreenGuard.swift`
   - **本地应用与表现层 `Tokei/Sources/Tokei/`**：
     - 入口与生命周期：`main.swift`（115 行）、`AppDelegate.swift`、`AppStore.swift`、`AppShotHarness.swift`、`TokeiCoreImports.swift`
     - 设计系统三层无环：`Theme.swift` ← `LiquidGlass.swift` ← `Design.swift`、`Motion.swift`、`Disclosure.swift`、10 个 `Skin*.swift`

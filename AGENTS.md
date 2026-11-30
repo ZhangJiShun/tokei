@@ -23,7 +23,7 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 |---|---|
 | `ToolRegistry.swift` / `TokeiPaths.swift` / `AppPreferences.swift` / `QuotaPolicy.swift` | 四大领域单一真相源（SSOT）：工具元数据/配色/ID/别名、目录与路径、强类型偏好键与默认值、额度过期与告急阈值 |
 | `SubprocessRunner.swift` / `AtomicFileStore.swift` / `FSEventWatcher.swift` | 统一子进程超时与 SHA-256、原子写盘与轮转日志 `TokeiLog`、FSEvents 目录监听原语 |
-| `AccountQuotaLogic.swift` / `AutoWakeCore.swift` / `CodexWakeCore.swift` / `BrightnessLogic.swift` / `DisplayLayoutLogic.swift` / `WipeScreenGuard.swift` | 账号额度计算、双自动唤醒调度算法、DDC 亮度协议、主显示器坐标平移、擦屏解锁等纯 Foundation 逻辑 |
+| `AccountQuotaLogic.swift` / `AutoWakeCore.swift` / `ClaudeDesktopSwitcher.swift` / `CodexWakeCore.swift` / `BrightnessLogic.swift` / `DisplayLayoutLogic.swift` / `WipeScreenGuard.swift` | 账号额度计算、双自动唤醒调度算法、Claude 桌面端本地登录态热切与备份回滚、DDC 亮度协议、主显示器坐标平移、擦屏解锁等纯 Foundation 逻辑 |
 
 **`Tokei/Sources/Tokei/`**（macOS 菜单栏应用层，严格无环 DAG，见 `docs/architecture/ARCHITECTURE_MAP.md` 与 `ADR.md`）：
 
