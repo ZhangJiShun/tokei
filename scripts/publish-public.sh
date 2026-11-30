@@ -29,7 +29,7 @@ for arg in "$@"; do
         --auto) AUTO=1 ;;
         --now) NOW=1 ;;
         --dry-run) DRY=1 ;;
-        *) echo "未知参数: $arg（可用 --auto / --now / --release / --dry-run）" >&2; exit 2 ;;
+        *) echo "未知参数: ${arg}（可用 --auto / --now / --release / --dry-run）" >&2; exit 2 ;;
     esac
 done
 die() { echo "停止: $*" >&2; exit 1; }
@@ -68,9 +68,9 @@ if [ "$AUTO" = 1 ]; then
         fi
     fi
     if [ "$NEED" = 0 ]; then
-        echo "上次发版（$LAST_TAG）之后没有影响 App 的改动：只同步源码，不发版"
+        echo "上次发版（${LAST_TAG}）之后没有影响 App 的改动：只同步源码，不发版"
     elif [ "$NEED" = 2 ]; then
-        echo "今天已经发过版（$LAST_TAG）：这批改动先攒着，只同步源码，下一次改完（隔天起）一起发版；急着发就加 --now"
+        echo "今天已经发过版（${LAST_TAG}）：这批改动先攒着，只同步源码，下一次改完（隔天起）一起发版；急着发就加 --now"
     else
         RELEASE=1
         if gh release view "$BASE.$CUR" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
@@ -114,7 +114,7 @@ if [ "$NEW_COUNT" -gt 0 ]; then
         [ "$ok" = 1 ] || BAD_EMAIL="$BAD_EMAIL$sha $author_email $committer_email"$'\n'
     done < <(printf '%s\n' "$NEW_COMMITS" | xargs -n1 git log -1 --format='%h %ae %ce')
     [ -z "$BAD_EMAIL" ] || die "新提交里有未放行的邮箱，会泄露:
-$BAD_EMAIL（确认可以公开的话，写进 $ALLOWED_FILE）"
+${BAD_EMAIL}（确认可以公开的话，写进 ${ALLOWED_FILE}）"
     SECRET_HITS="$(printf '%s\n' "$NEW_COMMITS" | xargs git log --no-walk -p \
         -G'(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY)' \
         --format='%h' 2>/dev/null | grep -E '^[0-9a-f]{7,}$' || true)"
@@ -138,7 +138,7 @@ if [ "$RELEASE" = 1 ]; then
     if [ "$AUTO" != 1 ] && gh release view "$TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
         die "发布页 $TAG 已经存在：先把 Updater.swift 里的 forkRevision 加 1、提交、备份，再发版"
     fi
-    echo "将发布: $TAG（带 Apple 芯片安装包）"
+    echo "将发布: ${TAG}（带 Apple 芯片安装包）"
 fi
 
 if [ "$DRY" = 1 ]; then
@@ -201,5 +201,5 @@ fi
 gh release create "$TAG" "$DMG" --repo "$PUBLIC_REPO" --target "$BRANCH" \
     --title "$TAG" --notes-file "$WORK/notes.md" --latest
 LATEST="$(gh api "repos/$PUBLIC_REPO/releases/latest" --jq .tag_name)"
-[ "$LATEST" = "$TAG" ] || die "发布后最新版本是 $LATEST，不是 $TAG"
+[ "$LATEST" = "$TAG" ] || die "发布后最新版本是 ${LATEST}，不是 ${TAG}"
 echo "已发布: https://github.com/$PUBLIC_REPO/releases/tag/$TAG"

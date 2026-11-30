@@ -1,6 +1,6 @@
 # Tokei 架构治理进度与任务池
 
-> 工作树：`/Users/jason/worktrees/Tokei-arch-governance`（分支：`arch/entropy-reduction`，起点：`45865cd`）
+> 隔离治理分支：`arch/entropy-reduction`（起点：`45865cd`，已完成并合回 `glass-redesign`）
 
 ## 基线记录（2026-11-30）
 - 纯 Python 测试（88 模块）：`1,035 passed, 8 skipped`（34.5s）

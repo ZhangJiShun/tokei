@@ -80,6 +80,9 @@ class UniversalBuildTests(unittest.TestCase):
         self.assertIn("isTrustedForkDownload", updater)
         self.assertIn("installsInApp", updater)
         self.assertIn("static let releaseTag = ", updater)
+        # macOS bash 3.2 在 set -u 下会把 $VAR 后紧跟的中文字符吞进变量名，必须写成 ${VAR}
+        bare_before_utf8 = re.findall(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]", text)
+        self.assertEqual(bare_before_utf8, [], f"变量紧跟中文字符必须加花括号：{bare_before_utf8}")
 
 
 if __name__ == "__main__":
