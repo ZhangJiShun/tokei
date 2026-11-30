@@ -91,7 +91,12 @@ final class SyncManager {
     private static let configLockPath = TokeiPaths.configLockFile
     static let syncDir = TokeiPaths.syncDir.path
 
-    var config: SyncConfig?
+    private let stateLock = NSLock()
+    private var _config: SyncConfig?
+    var config: SyncConfig? {
+        get { stateLock.lock(); defer { stateLock.unlock() }; return _config }
+        set { stateLock.lock(); _config = newValue; stateLock.unlock() }
+    }
 
     /// 对端快照解析结果的缓存，键是文件路径，按「修改时间 + 大小」判断是否还能复用。
     /// loadPeers 在主线程上随每轮刷新调用：文件没变就不再重读、重解码，主线程只做一次列目录和 stat。
@@ -103,7 +108,7 @@ final class SyncManager {
     }
     private var peerFileCache: [String: PeerFileCacheEntry] = [:]
 
-    init() { config = Self.loadConfig() }
+    init() { _config = Self.loadConfig() }
 
     static func normalizedSyncInterval(_ value: Int?) -> Int {
         guard let value, supportedSyncIntervals.contains(value) else {
@@ -159,11 +164,7 @@ final class SyncManager {
             withJSONObject: dictionary,
             options: [.prettyPrinted, .sortedKeys]
         )
-        try data.write(to: configPath, options: .atomic)
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: configPath.path
-        )
+        try AtomicFileStore.writePrivate(data, to: configPath, syncDirectory: false)
     }
 
     @discardableResult
@@ -212,72 +213,24 @@ final class SyncManager {
 
     @discardableResult
     static func setQoderIdeEnabled(_ enabled: Bool) -> Bool {
-        withConfigLock {
-            var dictionary: [String: Any] = [:]
-            if FileManager.default.fileExists(atPath: configPath.path) {
-                let data = try Data(contentsOf: configPath)
-                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                dictionary = object
-            }
-            dictionary["qoder_ide_enabled"] = enabled
-            try writeConfigDictionary(dictionary)
-            return true
-        } ?? false
+        setConfigValue(enabled, forKey: "qoder_ide_enabled")
     }
 
     /// Grok 实时额度：默认关闭，只写 config 字段，不改动同步相关配置。
     @discardableResult
     static func setGrokLiveQuotaEnabled(_ enabled: Bool) -> Bool {
-        withConfigLock {
-            var dictionary: [String: Any] = [:]
-            if FileManager.default.fileExists(atPath: configPath.path) {
-                let data = try Data(contentsOf: configPath)
-                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                dictionary = object
-            }
-            dictionary["grok_live_quota_enabled"] = enabled
-            try writeConfigDictionary(dictionary)
-            return true
-        } ?? false
+        setConfigValue(enabled, forKey: "grok_live_quota_enabled")
     }
 
     /// 千问办公额度：默认关闭，只允许 Python 采集器查询本机 QwenWork MCP 适配器。
     @discardableResult
     static func setQwenWorkQuotaEnabled(_ enabled: Bool) -> Bool {
-        withConfigLock {
-            var dictionary: [String: Any] = [:]
-            if FileManager.default.fileExists(atPath: configPath.path) {
-                let data = try Data(contentsOf: configPath)
-                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                dictionary = object
-            }
-            dictionary["qwenwork_quota_enabled"] = enabled
-            try writeConfigDictionary(dictionary)
-            return true
-        } ?? false
+        setConfigValue(enabled, forKey: "qwenwork_quota_enabled")
     }
 
     @discardableResult
     static func setDoubaoWorkQuotaEnabled(_ enabled: Bool) -> Bool {
-        withConfigLock {
-            var dictionary: [String: Any] = [:]
-            if FileManager.default.fileExists(atPath: configPath.path) {
-                let data = try Data(contentsOf: configPath)
-                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                dictionary = object
-            }
-            dictionary["doubaowork_quota_enabled"] = enabled
-            try writeConfigDictionary(dictionary)
-            return true
-        } ?? false
+        setConfigValue(enabled, forKey: "doubaowork_quota_enabled")
     }
 
     private static let providerQuotaIDs: Set<String> = [
@@ -353,8 +306,15 @@ final class SyncManager {
         }
         var peers: [PeerDevice] = []
         var issues: [PeerLoadIssue] = []
+        stateLock.lock()
+        let previousCache = peerFileCache
+        stateLock.unlock()
         var nextCache: [String: PeerFileCacheEntry] = [:]
-        defer { peerFileCache = nextCache }   // 已删除的对端文件随之从缓存里清掉
+        defer {
+            stateLock.lock()
+            peerFileCache = nextCache // 已删除的对端文件随之从缓存里清掉
+            stateLock.unlock()
+        }
         let fm = FileManager.default
         let files: [String]
         do {
@@ -374,7 +334,7 @@ final class SyncManager {
             let attributes = try? fm.attributesOfItem(atPath: path)
             let modified = attributes?[.modificationDate] as? Date
             let size = (attributes?[.size] as? NSNumber)?.intValue
-            if let modified, let size, let hit = peerFileCache[path], hit.modified == modified, hit.size == size {
+            if let modified, let size, let hit = previousCache[path], hit.modified == modified, hit.size == size {
                 peers += hit.peers
                 issues += hit.issues
                 nextCache[path] = hit

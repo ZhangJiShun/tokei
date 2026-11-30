@@ -217,52 +217,24 @@ enum AutoWakeProcessRunner {
     static func run(executable: String, arguments: [String], environment base: [String: String],
                     workingDirectory: URL, timeout: TimeInterval = AutoWakeProcessRunner.timeout) -> AutoWakeEngine.Output? {
         try? FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.currentDirectoryURL = workingDirectory
         var environment = base
         let programDir = (executable as NSString).deletingLastPathComponent
         environment["PATH"] = [programDir, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"]
             .joined(separator: ":")
-        process.environment = environment
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        process.standardInput = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-
-        var collected = Data()
-        let reader = DispatchGroup()
-        reader.enter()
-        DispatchQueue.global().async {
-            collected = pipe.fileHandleForReading.readDataToEndOfFile()
-            reader.leave()
-        }
         // 超时按「醒着的时间」算（systemUptime 在睡眠时不走）：合盖时系统只醒几秒又睡回去，
         // 按墙上时间算会把睡着的几十分钟也算进去，命令还没跑完就被当成超时杀掉。
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        while process.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
-            Thread.sleep(forTimeInterval: 0.2)
-        }
-        if process.isRunning {
-            process.terminate()
-            let killDeadline = ProcessInfo.processInfo.systemUptime + 2
-            while process.isRunning, ProcessInfo.processInfo.systemUptime < killDeadline {
-                Thread.sleep(forTimeInterval: 0.1)
-            }
-            if process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
-            }
-            _ = reader.wait(timeout: .now() + 5)
-            return nil
-        }
-        if reader.wait(timeout: .now() + 5) == .timedOut {
-            return nil
-        }
-        return AutoWakeEngine.Output(
-            status: process.terminationStatus,
-            text: String(decoding: collected, as: UTF8.self))
+        let result = SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: executable),
+            arguments: arguments,
+            environment: environment,
+            currentDirectoryURL: workingDirectory,
+            timeout: timeout,
+            mergeStderr: true,
+            useUptimeClock: true,
+            gracePeriod: 2
+        )
+        guard result.launchError == nil, !result.timedOut else { return nil }
+        return AutoWakeEngine.Output(status: result.exitCode, text: result.stdoutText)
     }
 
     /// 菜单栏 App 的环境变量很少，按常见安装位置找；设置里可手动指定。
@@ -291,42 +263,15 @@ enum AutoWakeProcessRunner {
     }
 
     private static func loginShellLookup(_ name: String) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", "command -v \(name)"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-
-        var data = Data()
-        let reader = DispatchGroup()
-        reader.enter()
-        DispatchQueue.global().async {
-            data = pipe.fileHandleForReading.readDataToEndOfFile()
-            reader.leave()
-        }
-        let deadline = ProcessInfo.processInfo.systemUptime + 5
-        while process.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        if process.isRunning {
-            process.terminate()
-            let killDeadline = ProcessInfo.processInfo.systemUptime + 1
-            while process.isRunning, ProcessInfo.processInfo.systemUptime < killDeadline {
-                Thread.sleep(forTimeInterval: 0.1)
-            }
-            if process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
-            }
-            _ = reader.wait(timeout: .now() + 2)
-            return nil
-        }
-        if reader.wait(timeout: .now() + 2) == .timedOut {
-            return nil
-        }
-        let path = String(decoding: data, as: UTF8.self)
+        let result = SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/bin/zsh"),
+            arguments: ["-lc", "command -v \(name)"],
+            timeout: 5,
+            useUptimeClock: true,
+            gracePeriod: 1
+        )
+        guard result.launchError == nil, !result.timedOut else { return nil }
+        let path = result.stdoutText
             .split(whereSeparator: \.isNewline).last.map(String.init)?.trimmingCharacters(in: .whitespaces)
         guard let path, path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { return nil }
         return path

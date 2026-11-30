@@ -174,15 +174,21 @@ final class QuotaHistoryStore: ObservableObject {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let held = try LedgerFileLock(URL(fileURLWithPath: fileURL.path + ".lock"), timeout: 0)
             defer { withExtendedLifetime(held) {} }
+            pendingLock.lock()
+            let stillCurrent = pendingGeneration == generation
+            pendingLock.unlock()
+            guard stillCurrent else { return }
             let data = try JSONEncoder().encode(snapshot)
             try LedgerBackupService.write(data, to: fileURL)
             pendingLock.lock()
-            diskSignature = signature()
-            lastWriteAt = Date()
+            if pendingGeneration == generation {
+                diskSignature = signature()
+                lastWriteAt = Date()
+                pendingState = nil
+            }
             pendingLock.unlock()
-            clearPending(generation)
         } catch {
-            fputs("Tokei quota history write failed: \(error)\n", stderr)
+            TokeiLog.error("quota history", "write failed: \(error)")
             scheduleFlush(after: min(writeInterval, 60))
         }
     }
@@ -246,6 +252,7 @@ final class QuotaHistoryStore: ObservableObject {
         state = reloaded
         points = state.points.sorted { $0.timestamp < $1.timestamp }
         pendingLock.lock()
+        pendingGeneration += 1
         diskSignature = signature()
         pendingState = nil
         pendingLock.unlock()

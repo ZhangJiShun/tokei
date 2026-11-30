@@ -325,6 +325,8 @@ struct QuotaHistoryStoreCheck {
         try expect(QuotaHistoryTool.allCases.map(\.rawValue) == ["Claude Code", "Codex", "Grok", "Antigravity"],
                    "the trajectory picker offers every tool with history")
 
+        // 等待后台延迟写盘收尾，避免异步 flush 覆盖接下来的旧版历史文件夹具。
+        store.flushNow()
         // 旧版文件：点里没有 grokRemaining，必须还能解码。
         let legacy = Data("""
         {"version":1,"points":[{"timestamp":1800000000,"claudeFiveHourRemaining":80,"claudeActivity":[],"codexActivity":[]}],

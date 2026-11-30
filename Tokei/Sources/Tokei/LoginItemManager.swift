@@ -123,24 +123,17 @@ final class LaunchAgentLoginItemService: LoginItemServicing {
     }
 
     static func runCommand(executableURL: URL, arguments: [String]) -> CommandResult {
-        let process = Process()
-        let pipe = Pipe()
-        process.executableURL = executableURL
-        process.arguments = arguments
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do {
-            try process.run()
-            // Drain while the child is running: waiting first can fill the pipe
-            // and deadlock both startup and the settings view on the main thread.
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            let output = String(data: data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (process.terminationStatus, output)
-        } catch {
-            return (-1, error.localizedDescription)
+        let result = SubprocessRunner.run(
+            executableURL: executableURL,
+            arguments: arguments,
+            timeout: 5,
+            mergeStderr: true
+        )
+        if let err = result.launchError {
+            return (-1, err)
         }
+        let output = result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (result.exitCode, output)
     }
 }
 

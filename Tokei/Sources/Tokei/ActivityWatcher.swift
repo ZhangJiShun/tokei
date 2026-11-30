@@ -38,7 +38,7 @@ final class ActivityWatcher {
     /// 在主线程调用。
     var onActivity: ((ToolActivityEvent) -> Void)?
 
-    private var stream: FSEventStreamRef?
+    private let watcher = FSEventWatcher()
     /// 主线程写、FSEvents 队列读，所以加锁。
     private var watched: [ActivityLogLocations.Root] = [] { didSet { lock.lock(); shared = watched; lock.unlock() } }
     private var shared: [ActivityLogLocations.Root] = []
@@ -67,7 +67,7 @@ final class ActivityWatcher {
 
     deinit { stop() }
 
-    var isRunning: Bool { stream != nil }
+    var isRunning: Bool { watcher.isRunning }
 
     /// 重新核对要盯的目录：只盯**当下存在**的那些，目录后来才出现（比如刚装了 Kimi）就在下次核对时补上。
     /// 目录集合没变就什么也不做。
@@ -81,22 +81,20 @@ final class ActivityWatcher {
             else { return nil }
             return .init(path: Self.canonicalPath(root.path), tool: root.tool)
         }
-        guard roots != watched || (stream == nil && !roots.isEmpty) else { return }
+        guard roots != watched || (!watcher.isRunning && !roots.isEmpty) else { return }
         stopStream()
         ActivityClock.shared.update(tools: [])
         watched = roots
         guard !roots.isEmpty else { return }
         start(roots: roots)
-        if stream != nil { ActivityClock.shared.update(tools: Set(roots.map(\.tool))) }
+        if watcher.isRunning { ActivityClock.shared.update(tools: Set(roots.map(\.tool))) }
         startPolling(roots: roots.filter { $0.tool.walWrites })
     }
 
     /// realpath(3)：连 /var → /private/var 这类系统别名也解开，和文件系统事件报的路径一致。
     /// （NSString.resolvingSymlinksInPath 会把 /private 前缀去掉，对不上。）
     static func canonicalPath(_ path: String) -> String {
-        guard let resolved = realpath(path, nil) else { return path }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        FSEventWatcher.canonicalPath(path)
     }
 
     func stop() {
@@ -107,37 +105,14 @@ final class ActivityWatcher {
     private func stopStream() {
         pollTimer?.cancel()
         pollTimer = nil
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-        }
-        stream = nil
+        watcher.stop()
         watched = []
     }
 
     private func start(roots: [ActivityLogLocations.Root]) {
-        var context = FSEventStreamContext(
-            version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
-            retain: nil, release: nil, copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, _ in
-            guard let info else { return }
-            let watcher = Unmanaged<ActivityWatcher>.fromOpaque(info).takeUnretainedValue()
-            let paths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] ?? []
-            watcher.emitUniqueTools(count: count, paths: paths, flags: eventFlags)
+        watcher.start(paths: roots.map(\.path), latency: 0.5, noDefer: true, queue: queue) { [weak self] paths, flags in
+            self?.emitUniqueTools(paths: paths, flags: flags)
         }
-        let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes
-                           | kFSEventStreamCreateFlagNoDefer)
-        guard let created = FSEventStreamCreate(
-            kCFAllocatorDefault, callback, &context, roots.map(\.path) as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags) else { return }
-        FSEventStreamSetDispatchQueue(created, queue)
-        guard FSEventStreamStart(created) else {
-            FSEventStreamInvalidate(created)
-            FSEventStreamRelease(created)
-            return
-        }
-        stream = created
     }
 
     private func startPolling(roots: [ActivityLogLocations.Root]) {
@@ -192,21 +167,13 @@ final class ActivityWatcher {
 
     /// 在 FSEvents 的队列上跑：本批先分类去重，每个工具只切主线程一次。
     private func emitUniqueTools(
-        count: Int,
         paths: [String],
-        flags: UnsafePointer<FSEventStreamEventFlags>
+        flags: [FSEventStreamEventFlags]
     ) {
         lock.lock(); let roots = shared; lock.unlock()
-        let limited = min(count, paths.count)
-        let tools = Self.toolsInBatch(paths: Array(paths.prefix(limited)), flags: (0..<limited).map { flags[$0] }, roots: roots)
+        let tools = Self.toolsInBatch(paths: paths, flags: flags, roots: roots)
         guard !tools.isEmpty else { return }
-        let at = Date()
-        for tool in tools { ActivityClock.shared.record(tool, at: at) }
-        DispatchQueue.main.async { [weak self] in
-            for tool in tools {
-                self?.onActivity?(ToolActivityEvent(tool: tool, at: at))
-            }
-        }
+        deliver(tools)
     }
 
     /// 本批命中的工具（去重，保持首次出现顺序）。过滤规则与原来的单条 handle 相同：

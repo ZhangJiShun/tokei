@@ -22,6 +22,7 @@ SOURCES=(
   "Sources/Tokei/DashboardModels.swift"
   "Sources/Tokei/TokeiPaths.swift"
   "Sources/Tokei/QuotaPolicy.swift"
+  "Sources/Tokei/AtomicFileStore.swift"
   "Sources/Tokei/SyncManager.swift"
   "Sources/Tokei/L10n.swift"
   "Tests/SyncManagerIntegrationCheck.swift"

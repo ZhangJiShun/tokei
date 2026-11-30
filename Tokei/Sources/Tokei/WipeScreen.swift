@@ -20,9 +20,12 @@ final class WipeScreen: ObservableObject {
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var timer: Timer?
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private let keyboardTap = SystemEventTap()
     private var activity: NSObjectProtocol?
+
+    deinit {
+        stop()
+    }
 
     static var minutes: Int {
         WipeScreenGuard.minutes(from: UserDefaults.standard.integer(forKey: WipeScreenGuard.minutesKey))
@@ -34,7 +37,14 @@ final class WipeScreen: ObservableObject {
         let now = Date()
         guardRules = WipeScreenGuard(startedAt: now, timeout: Double(Self.minutes) * 60,
                                      mouseAt: NSEvent.mouseLocation)
-        showCovers(hintScreen: Self.screenUnderMouse())
+        let hintScreen = FullscreenCoverWindow.screenUnderMouse()
+        windows = FullscreenCoverWindow.show(
+            opaque: true,
+            backgroundColor: .black,
+            acceptsMouseMovedEvents: true
+        ) { screen in
+            WipeScreenCover(showHint: screen == hintScreen)
+        }
         installMouseMonitors()
         if AXIsProcessTrusted() { installKeyboardTap() }
         // 擦屏期间别让显示器空闲睡眠（睡了再叫醒可能要输密码）。
@@ -42,10 +52,12 @@ final class WipeScreen: ObservableObject {
             options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Wipe screen")
         // 不隐藏鼠标指针：Tokei 是后台应用，系统的隐藏指针对它不可靠——黑屏时本来就没藏住，
         // 恢复后反而让指针要过十几二十秒才出现（真机量过：约 12~43 秒）。黑屏上留一个小箭头，不影响使用。
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, let rules = self.guardRules else { return }
             if rules.expired(at: Date()) { self.stop() }
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
         active = true
     }
 
@@ -55,16 +67,10 @@ final class WipeScreen: ObservableObject {
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         globalMonitor = nil; localMonitor = nil
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-        }
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        tap = nil; source = nil
+        keyboardTap.stop()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
-        windows.forEach { $0.orderOut(nil) }
-        windows = []
+        FullscreenCoverWindow.closeAll(&windows)
         guardRules = nil
         active = false
     }
@@ -102,51 +108,10 @@ final class WipeScreen: ObservableObject {
     // MARK: 键盘（有权限才拦）
 
     private func installKeyboardTap() {
-        var mask: CGEventMask = 0
-        func add(_ t: CGEventType) { mask |= CGEventMask(1) << CGEventMask(t.rawValue) }
-        [.keyDown, .keyUp, .flagsChanged].forEach(add)
-        mask |= CGEventMask(1) << 14   // NX_SYSDEFINED：音量、亮度、播放等媒体键
-        let callback: CGEventTapCallBack = { _, type, event, refcon in
-            guard let refcon else { return Unmanaged.passUnretained(event) }
-            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                let me = Unmanaged<WipeScreen>.fromOpaque(refcon).takeUnretainedValue()
-                if let tap = me.tap { CGEvent.tapEnable(tap: tap, enable: true) }
-                return Unmanaged.passUnretained(event)
-            }
-            return nil   // 键盘与媒体键一律吞掉；鼠标不在这个掩码里，照常走
+        let mask = SystemEventTap.mask(for: [.keyDown, .keyUp, .flagsChanged], includeSystemDefined: true)
+        keyboardTap.start(mask: mask) { _, _ in
+            nil // 键盘与媒体键一律吞掉；鼠标不在这个掩码里，照常走
         }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                          options: .defaultTap, eventsOfInterest: mask, callback: callback,
-                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return }
-        let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        self.tap = tap; self.source = src
-    }
-
-    // MARK: 遮罩
-
-    private func showCovers(hintScreen: NSScreen?) {
-        for screen in NSScreen.screens {
-            let w = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
-            w.level = .screenSaver
-            w.isOpaque = true
-            w.backgroundColor = .black
-            w.hasShadow = false
-            w.hidesOnDeactivate = false
-            w.acceptsMouseMovedEvents = true
-            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-            w.contentView = NSHostingView(rootView: WipeScreenCover(showHint: screen == hintScreen))
-            w.setFrame(screen.frame, display: true)
-            w.orderFrontRegardless()
-            windows.append(w)
-        }
-    }
-
-    private static func screenUnderMouse() -> NSScreen? {
-        let p = NSEvent.mouseLocation
-        return NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main
     }
 }
 

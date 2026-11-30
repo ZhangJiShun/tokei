@@ -26,16 +26,19 @@ TOP_LEVEL_DECL = re.compile(
 PURE_MODEL_AND_LOGIC_FILES = (
     "AccountQuotaLogic.swift",
     "AppPreferences.swift",
+    "AtomicFileStore.swift",
     "AutoWakeCore.swift",
     "BrightnessLogic.swift",
     "CodexWakeCore.swift",
     "DashboardModels.swift",
     "DisplayLayoutLogic.swift",
+    "FSEventWatcher.swift",
     "JSONIntegrity.swift",
     "QuotaAlertPolicy.swift",
     "QuotaPace.swift",
     "QuotaPolicy.swift",
     "RefreshPolicy.swift",
+    "SubprocessRunner.swift",
     "SubscriptionQuotaState.swift",
     "TokeiPaths.swift",
     "ToolRegistry.swift",
@@ -173,6 +176,26 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if forbidden in src:
                     offenders.append(f"{name}: {forbidden}")
         self.assertEqual(offenders, [], "纯领域/模型文件禁止依赖 UI 框架：\n" + "\n".join(offenders))
+
+    def test_canonical_infra_primitives_prevent_raw_fsevents_cgeventtap_and_unsafe_process_wait(self):
+        raw_fsevents: list[str] = []
+        raw_event_taps: list[str] = []
+        unsafe_waits: list[str] = []
+        for path in _all_swift_files():
+            src = path.read_text(encoding="utf-8")
+            if path.name != "FSEventWatcher.swift" and "FSEventStreamCreate(" in src:
+                raw_fsevents.append(path.name)
+            if path.name != "SystemEventTap.swift" and "CGEvent.tapCreate(" in src:
+                raw_event_taps.append(path.name)
+            lines = src.splitlines()
+            for idx, line in enumerate(lines):
+                if re.search(r"try\?\s+\w+\.run\(\)", line):
+                    window = "\n".join(lines[idx : idx + 4])
+                    if ".waitUntilExit()" in window:
+                        unsafe_waits.append(f"{path.name}:{idx + 1}")
+        self.assertEqual(raw_fsevents, [], f"禁止直接调 FSEventStreamCreate，统一使用 FSEventWatcher：{raw_fsevents}")
+        self.assertEqual(raw_event_taps, [], f"禁止直接调 CGEvent.tapCreate，统一使用 SystemEventTap：{raw_event_taps}")
+        self.assertEqual(unsafe_waits, [], f"禁止 try? proc.run() 后直接 waitUntilExit()（会触发不可捕获 ObjC 崩溃）：{unsafe_waits}")
 
 
 if __name__ == "__main__":

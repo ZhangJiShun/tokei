@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import TokeiUpdateSecurity
 import UserNotifications
 
 /// Codex 自动唤醒：5 小时窗口结束后等 2 分钟，本机没用过 Codex，就用本机的 codex 命令行发一句最短的话，
@@ -312,9 +313,7 @@ final class CodexWakeManager: ObservableObject {
         let snapshot = state
         saveLock.lock()
         defer { saveLock.unlock() }
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? data.write(to: stateURL, options: .atomic)
+        try? AtomicFileStore.writePrivateJSON(snapshot, to: stateURL, syncDirectory: false)
     }
 
     // MARK: 通知与登录
@@ -330,18 +329,19 @@ final class CodexWakeManager: ObservableObject {
     /// 写一个 .command 脚本并打开：Terminal 跑 `codex login`，登录的就是你平时的 Codex。
     func openLoginTerminal() {
         guard let codex = AutoWakeProcessRunner.locateCodex() else { return }
+        let quotedDir = ShellEscaping.singleQuoted((codex as NSString).deletingLastPathComponent)
+        let quotedCodex = ShellEscaping.singleQuoted(codex)
         let script = """
         #!/bin/zsh
         clear
         echo "Codex 命令行登录（Tokei 自动唤醒用的就是这个登录）"
         echo "浏览器里完成授权后回到这里，看到登录成功就可以关掉这个窗口。"
         echo
-        export PATH='\((codex as NSString).deletingLastPathComponent)':/usr/local/bin:/opt/homebrew/bin:$PATH
-        exec '\(codex)' login
+        export PATH=\(quotedDir):/usr/local/bin:/opt/homebrew/bin:$PATH
+        exec \(quotedCodex) login
         """
         let url = root.appendingPathComponent("login-codex.command")
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        guard (try? script.write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        guard (try? AtomicFileStore.writePrivate(Data(script.utf8), to: url, syncDirectory: false)) != nil else { return }
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         NSWorkspace.shared.open(url)
     }
@@ -349,32 +349,12 @@ final class CodexWakeManager: ObservableObject {
     // MARK: 日志
 
     private static func stamp(_ epoch: Int?) -> String {
-        guard let epoch, epoch > 0 else { return "-" }
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm:ss"
-        return f.string(from: Date(timeIntervalSince1970: TimeInterval(epoch)))
+        TokeiLog.timestamp(epoch)
     }
 
     /// 只追加的决策日志（`~/.tokei/codex_autowake.log`）：只写时间、动作和状态，不含邮箱和令牌；超过 200 KB 只留最后 400 行。
-    private let logLock = NSLock()
     private func log(_ message: String) {
-        logLock.lock()
-        defer { logLock.unlock() }
-        let url = root.appendingPathComponent("codex_autowake.log")
-        let line = "\(Self.stamp(Self.now())) \(message)\n"
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        if let handle = try? FileHandle(forWritingTo: url) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            let size = handle.offsetInFile
-            try? handle.close()
-            if size > 200_000, let text = try? String(contentsOf: url, encoding: .utf8) {
-                let kept = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(400).joined(separator: "\n") + "\n"
-                try? kept.write(to: url, atomically: true, encoding: .utf8)
-            }
-        } else {
-            try? line.write(to: url, atomically: true, encoding: .utf8)
-        }
+        TokeiLog.appendRotating(to: root.appendingPathComponent("codex_autowake.log"), message: message, now: Self.now())
     }
 
     private static func now() -> Int { Int(Date().timeIntervalSince1970) }

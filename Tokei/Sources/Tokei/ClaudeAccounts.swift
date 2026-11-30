@@ -383,11 +383,7 @@ enum ClaudeAccounts {
     static func save(_ registry: ClaudeAccountRegistry) {
         let url = storageURL
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            try encoder.encode(registry).write(to: url, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try AtomicFileStore.writePrivateJSON(registry, to: url, outputFormatting: [.sortedKeys], syncDirectory: false)
             let key = cacheKey(for: url)
             cacheLock.lock()
             loadCache = LoadCacheEntry(key: key, registry: registry, unreadable: false)
@@ -396,7 +392,7 @@ enum ClaudeAccounts {
             cacheLock.lock()
             loadCache = nil
             cacheLock.unlock()
-            fputs("Tokei Claude accounts write failed: \(error)\n", stderr)
+            TokeiLog.error("Claude accounts", "write failed: \(error)")
         }
     }
 

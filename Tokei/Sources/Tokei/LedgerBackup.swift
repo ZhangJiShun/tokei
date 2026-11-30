@@ -58,7 +58,7 @@ struct LedgerBackupService {
     static let maximumBytes = 64 * 1024 * 1024
 
     static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        CryptoDigest.sha256Hex(data)
     }
 
     static func read(_ url: URL) throws -> Data {
@@ -74,16 +74,11 @@ struct LedgerBackupService {
     }
 
     static func write(_ data: Data, to url: URL) throws {
-        let temporary = url.deletingLastPathComponent().appendingPathComponent(".tokei-" + UUID().uuidString)
-        let fd = Darwin.open(temporary.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw LedgerBackupError.unavailable }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        try handle.write(contentsOf: data)
-        guard fsync(fd) == 0 else { throw LedgerBackupError.unavailable }
-        guard rename(temporary.path, url.path) == 0 else { throw LedgerBackupError.unavailable }
-        let folder = Darwin.open(url.deletingLastPathComponent().path, O_RDONLY)
-        if folder >= 0 { defer { close(folder) }; guard fsync(folder) == 0 else { throw LedgerBackupError.unavailable } }
+        do {
+            try AtomicFileStore.writePrivate(data, to: url, createParentDirectory: false, syncDirectory: true)
+        } catch {
+            throw LedgerBackupError.unavailable
+        }
     }
 
     private func prepareDirectory() throws {

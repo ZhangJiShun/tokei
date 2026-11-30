@@ -152,6 +152,13 @@ _PURE_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = (
     ("ToolRegistry", "ToolRegistry.swift"),
     ("QuotaPolicy", "QuotaPolicy.swift"),
     ("UsageMetrics", "UsageMetrics.swift"),
+    ("SubprocessRunner", "SubprocessRunner.swift"),
+    ("CryptoDigest", "SubprocessRunner.swift"),
+    ("AtomicFileStore", "AtomicFileStore.swift"),
+    ("TokeiLog", "AtomicFileStore.swift"),
+    ("FSEventWatcher", "FSEventWatcher.swift"),
+    ("SystemEventTap", "SystemEventTap.swift"),
+    ("FullscreenCoverWindow", "FullscreenCoverWindow.swift"),
 )
 
 

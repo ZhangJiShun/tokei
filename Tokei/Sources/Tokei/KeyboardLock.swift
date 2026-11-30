@@ -28,8 +28,7 @@ final class KeyboardLock: ObservableObject {
     /// 解锁按钮的点击范围（全局坐标，左上角为原点，和事件里的位置同一套）。事件回调在主线程跑，直接读。
     fileprivate var buttonRect = CGRect.zero
     fileprivate var blockMouseNow = true
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private let eventTap = SystemEventTap()
     private var windows: [NSWindow] = []
     private var timer: Timer?
 
@@ -52,29 +51,31 @@ final class KeyboardLock: ObservableObject {
         guard !locked, !isBlocked() else { return }
         guard AXIsProcessTrusted() else { askForPermission(); return }
         hidePanel()
-        let screen = Self.screenUnderMouse()
-        buttonRect = Self.globalRect(of: Self.buttonSize, centeredOn: screen).insetBy(dx: -8, dy: -8)
+        let screen = FullscreenCoverWindow.screenUnderMouse()
+        buttonRect = FullscreenCoverWindow.globalRect(of: Self.buttonSize, centeredOn: screen).insetBy(dx: -8, dy: -8)
         blockMouseNow = Self.blockMouse
         guard installTap() else { askForPermission(); return }
-        showCovers(buttonScreen: screen)
+        windows = FullscreenCoverWindow.show(
+            opaque: false,
+            backgroundColor: .clear,
+            acceptsFirstMouse: true
+        ) { currentScreen in
+            KeyboardLockCover(lock: self, showButton: currentScreen == screen)
+        }
         let seconds = Double(Self.minutes) * 60
         endsAt = Date().addingTimeInterval(seconds)
-        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+        let t = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
             self?.unlock()
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
         locked = true
     }
 
     func unlock() {
         timer?.invalidate(); timer = nil
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-        }
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        tap = nil; source = nil
-        windows.forEach { $0.orderOut(nil) }
-        windows = []
+        eventTap.stop()
+        FullscreenCoverWindow.closeAll(&windows)
         endsAt = nil
         locked = false
     }
@@ -82,34 +83,23 @@ final class KeyboardLock: ObservableObject {
     // MARK: 事件拦截
 
     private func installTap() -> Bool {
-        var mask: CGEventMask = 0
-        func add(_ t: CGEventType) { mask |= CGEventMask(1) << CGEventMask(t.rawValue) }
-        [.keyDown, .keyUp, .flagsChanged].forEach(add)
-        mask |= CGEventMask(1) << 14   // NX_SYSDEFINED：音量、亮度、播放等媒体键
-        [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
-         .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel].forEach(add)
-
-        let callback: CGEventTapCallBack = { _, type, event, refcon in
-            guard let refcon else { return Unmanaged.passUnretained(event) }
-            let lock = Unmanaged<KeyboardLock>.fromOpaque(refcon).takeUnretainedValue()
-            return lock.handle(type: type, event: event)
+        let mask = SystemEventTap.mask(
+            for: [
+                .keyDown, .keyUp, .flagsChanged,
+                .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                .otherMouseDown, .otherMouseUp,
+                .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel,
+            ],
+            includeSystemDefined: true
+        )
+        return eventTap.start(mask: mask) { [weak self] type, event in
+            guard let self else { return Unmanaged.passUnretained(event) }
+            return self.handle(type: type, event: event)
         }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                          options: .defaultTap, eventsOfInterest: mask,
-                                          callback: callback,
-                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
-        let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        self.tap = tap; self.source = src
-        return true
     }
 
     fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            return Unmanaged.passUnretained(event)
         case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
             // 左键：只放行落在解锁按钮上的。不屏蔽触控板时全放行，解锁按钮照样能点。
             if !blockMouseNow || buttonRect.contains(event.location) { return Unmanaged.passUnretained(event) }
@@ -120,42 +110,6 @@ final class KeyboardLock: ObservableObject {
         default:
             return nil   // 键盘与媒体键一律吞掉
         }
-    }
-
-    // MARK: 遮罩
-
-    private func showCovers(buttonScreen: NSScreen?) {
-        for screen in NSScreen.screens {
-            let w = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
-            w.level = .screenSaver
-            w.isOpaque = false
-            w.backgroundColor = .clear
-            w.hasShadow = false
-            w.hidesOnDeactivate = false
-            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-            let isButtonScreen = screen == buttonScreen
-            let host = FirstMouseHostingView(rootView: KeyboardLockCover(lock: self, showButton: isButtonScreen))
-            w.contentView = host
-            w.setFrame(screen.frame, display: true)
-            w.orderFrontRegardless()
-            windows.append(w)
-        }
-    }
-
-    // MARK: 坐标
-
-    private static func screenUnderMouse() -> NSScreen? {
-        let p = NSEvent.mouseLocation
-        return NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main
-    }
-
-    /// 在 `screen` 正中间放一个 `size` 大小的矩形，换成事件使用的全局坐标（原点在主屏左上角）。
-    private static func globalRect(of size: CGSize, centeredOn screen: NSScreen?) -> CGRect {
-        let frame = screen?.frame ?? .zero
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? frame.height
-        let cx = frame.midX, cy = primaryHeight - frame.midY
-        return CGRect(x: cx - size.width / 2, y: cy - size.height / 2, width: size.width, height: size.height)
     }
 
     // MARK: 权限
@@ -171,11 +125,6 @@ final class KeyboardLock: ObservableObject {
             NSWorkspace.shared.open(url)
         }
     }
-}
-
-/// 遮罩窗口是不抢焦点的面板，第一下点击也要能直接响应。
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// 全屏遮罩：副屏只是黑的，主屏正中间是解锁按钮。

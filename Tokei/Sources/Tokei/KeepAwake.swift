@@ -34,23 +34,53 @@ final class KeepAwake: ObservableObject {
         let name = "Tokei 防休眠" as CFString // l10n-ignore
         let level = IOPMAssertionLevel(kIOPMAssertionLevelOn)
         // 保持亮屏 = 防关屏 + 防系统睡眠;允许关屏 = 仅防系统睡眠
+        var displayOK = true
         if !allowDisplaySleep {
-            IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                                        level, name, &displayID)
+            var newDisplayID: IOPMAssertionID = 0
+            let status = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                level, name, &newDisplayID
+            )
+            if status == kIOReturnSuccess {
+                displayID = newDisplayID
+            } else {
+                displayOK = false
+                TokeiLog.error("keep-awake", "display sleep assertion failed (status=\(status))")
+            }
         }
-        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                                    level, name, &systemID)
+        var newSystemID: IOPMAssertionID = 0
+        let sysStatus = IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+            level, name, &newSystemID
+        )
+        let systemOK = sysStatus == kIOReturnSuccess
+        if systemOK {
+            systemID = newSystemID
+        } else {
+            TokeiLog.error("keep-awake", "system sleep assertion failed (status=\(sysStatus))")
+        }
+        guard systemOK || (!allowDisplaySleep && displayOK) else {
+            clear()
+            active = false
+            endsAt = nil
+            notifyMenu()
+            return
+        }
         active = true
         endsAt = end
         if let end = end {
-            timer = Timer.scheduledTimer(withTimeInterval: max(1, end.timeIntervalSinceNow), repeats: false) { [weak self] _ in
+            let t = Timer(timeInterval: max(1, end.timeIntervalSinceNow), repeats: false) { [weak self] _ in
                 self?.stop()
             }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
         }
         // 定时器无条件建:checkBattery 里会看开关,运行中再开"低电量保护"也生效。
-        batteryTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        let bt = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             self?.checkBattery()
         }
+        RunLoop.main.add(bt, forMode: .common)
+        batteryTimer = bt
         notifyMenu()
     }
 

@@ -606,13 +606,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            proc.arguments = ["python3", DataLoader.scriptPath, "--update-prices"]
-            proc.standardOutput = FileHandle.nullDevice
-            proc.standardError = FileHandle.nullDevice
-            try? proc.run()
-            proc.waitUntilExit()
+            let result = DataLoader.runScriptRaw(args: ["--update-prices"], timeout: 45)
+            guard result.exitCode == 0 && !result.timedOut else {
+                TokeiLog.error("pricing", "auto update failed (exit=\(result.exitCode), timeout=\(result.timedOut))")
+                return
+            }
             DispatchQueue.main.async { self?.store.refresh() }
         }
     }

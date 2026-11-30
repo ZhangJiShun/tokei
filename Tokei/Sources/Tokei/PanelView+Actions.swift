@@ -114,19 +114,12 @@ extension PanelView {
         zedAuthorizationResult = ""
         DispatchQueue.global(qos: .userInitiated).async {
             func run(_ argument: String) -> Bool {
-                let process = Process()
-                process.executableURL = executable
-                process.arguments = [argument]
-                process.standardInput = FileHandle.nullDevice
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = FileHandle.nullDevice
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    return process.terminationStatus == 0
-                } catch {
-                    return false
-                }
+                SubprocessRunner.run(
+                    executableURL: executable,
+                    arguments: [argument],
+                    timeout: 120,
+                    discardOutput: true
+                ).succeeded
             }
             let interactiveSucceeded = run("--zed-authorize")
             let persistentSucceeded = interactiveSucceeded && run("--zed-verify")
@@ -166,19 +159,12 @@ extension PanelView {
         grokBotAuthorizationResult = ""
         DispatchQueue.global(qos: .userInitiated).async {
             func run(_ argument: String) -> Bool {
-                let process = Process()
-                process.executableURL = executable
-                process.arguments = [argument]
-                process.standardInput = FileHandle.nullDevice
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = FileHandle.nullDevice
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    return process.terminationStatus == 0
-                } catch {
-                    return false
-                }
+                SubprocessRunner.run(
+                    executableURL: executable,
+                    arguments: [argument],
+                    timeout: 120,
+                    discardOutput: true
+                ).succeeded
             }
             let interactiveSucceeded = run("--grok-bot-authorize")
             let persistentSucceeded = interactiveSucceeded && run("--grok-bot-verify")
@@ -390,26 +376,15 @@ extension PanelView {
         priceUpdating = true
         priceResult = msg
         DispatchQueue.global(qos: .utility).async {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            proc.arguments = ["python3", DataLoader.scriptPath, flag]
-            let pipe = Pipe()
-            proc.standardOutput = pipe
-            proc.standardError = FileHandle.nullDevice
-            do {
-                try proc.run()
-            } catch {
-                DispatchQueue.main.async {
-                    priceUpdating = false
-                    priceResult = error.localizedDescription
-                }
-                return
-            }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            let output = String(data: data, encoding: .utf8) ?? ""
+            let result = DataLoader.runScriptRaw(args: [flag], timeout: 60)
+            let output = result.stdout
+            let data = Data(output.utf8)
             DispatchQueue.main.async {
                 priceUpdating = false
+                if result.timedOut {
+                    priceResult = L("更新超时")
+                    return
+                }
                 if flag == "--update-unknown",
                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let count = json["count"] as? Int {
@@ -512,20 +487,12 @@ extension PanelView {
 
     static func gitRemoteUrl(_ dir: String) -> String {
         let expanded = (dir as NSString).expandingTildeInPath
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        proc.arguments = ["-C", expanded, "remote", "get-url", "origin"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-        } catch {
-            return L("<未配置 git remote>")
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        let url = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let result = SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["-C", expanded, "remote", "get-url", "origin"],
+            timeout: 5
+        )
+        let url = result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
         return url.isEmpty ? L("<未配置 git remote>") : url
     }
 

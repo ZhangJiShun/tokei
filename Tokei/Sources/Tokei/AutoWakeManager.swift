@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import TokeiUpdateSecurity
 import UserNotifications
 
 /// 自动唤醒：每个账号一个独立的 Claude 配置目录（`~/.tokei/claude-acct1`、`claude-acct2`），
@@ -357,9 +358,7 @@ final class AutoWakeManager: ObservableObject {
         lock.unlock()
         saveLock.lock()
         defer { saveLock.unlock() }
-        guard let data = try? JSONEncoder().encode(encoded) else { return }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? data.write(to: stateURL, options: .atomic)
+        try? AtomicFileStore.writePrivateJSON(encoded, to: stateURL, syncDirectory: false)
     }
 
     func state(_ slot: Int) -> AutoWakeAccountState {
@@ -384,7 +383,8 @@ final class AutoWakeManager: ObservableObject {
     func openLoginTerminal(_ slot: Int) {
         let override = UserDefaults.standard.string(forKey: Self.claudePathKey)
         guard let claude = AutoWakeProcessRunner.locateClaude(override: override) else { return }
-        let dir = configDir(slot)
+        let quotedDir = ShellEscaping.singleQuoted(configDir(slot))
+        let quotedClaude = ShellEscaping.singleQuoted(claude)
         let script = """
         #!/bin/zsh
         clear
@@ -394,44 +394,23 @@ final class AutoWakeManager: ObservableObject {
         echo "3. 把授权码贴回这里，看到 Login successful 后输入 /exit"
         echo
         unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
-        export CLAUDE_CONFIG_DIR='\(dir)'
-        exec '\(claude)'
+        export CLAUDE_CONFIG_DIR=\(quotedDir)
+        exec \(quotedClaude)
         """
         let url = root.appendingPathComponent("login-account-\(slot).command")
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        guard (try? script.write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        guard (try? AtomicFileStore.writePrivate(Data(script.utf8), to: url, syncDirectory: false)) != nil else { return }
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         NSWorkspace.shared.open(url)
     }
 
     private static func stamp(_ epoch: Int?) -> String {
-        guard let epoch, epoch > 0 else { return "-" }
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm:ss"
-        return f.string(from: Date(timeIntervalSince1970: TimeInterval(epoch)))
+        TokeiLog.timestamp(epoch)
     }
 
     /// 只追加的决策日志（`~/.tokei/autowake.log`）：每轮检查做了什么、为什么，事后好查。
     /// 只写时间、账号编号、动作和状态，不含邮箱和令牌；超过 200 KB 只保留最后 400 行。
-    private let logLock = NSLock()
     private func log(_ message: String) {
-        logLock.lock()
-        defer { logLock.unlock() }
-        let url = root.appendingPathComponent("autowake.log")
-        let line = "\(Self.stamp(Self.now())) \(message)\n"
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        if let handle = try? FileHandle(forWritingTo: url) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            let size = handle.offsetInFile
-            try? handle.close()
-            if size > 200_000, let text = try? String(contentsOf: url, encoding: .utf8) {
-                let kept = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(400).joined(separator: "\n") + "\n"
-                try? kept.write(to: url, atomically: true, encoding: .utf8)
-            }
-        } else {
-            try? line.write(to: url, atomically: true, encoding: .utf8)
-        }
+        TokeiLog.appendRotating(to: root.appendingPathComponent("autowake.log"), message: message, now: Self.now())
     }
 
     private static func now() -> Int { Int(Date().timeIntervalSince1970) }

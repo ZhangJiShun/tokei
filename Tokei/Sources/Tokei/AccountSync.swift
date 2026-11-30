@@ -144,16 +144,17 @@ final class AccountSync: ObservableObject {
     nonisolated private static func run(_ exe: String, _ args: [String]) async -> (ok: Bool, text: String) {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: exe)
-                p.arguments = args
-                let pipe = Pipe()
-                p.standardOutput = pipe
-                p.standardError = pipe
-                do { try p.run() } catch { cont.resume(returning: (false, "\(error)")); return }
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                cont.resume(returning: (p.terminationStatus == 0, String(decoding: data, as: UTF8.self)))
+                let result = SubprocessRunner.run(
+                    executableURL: URL(fileURLWithPath: exe),
+                    arguments: args,
+                    timeout: 60,
+                    mergeStderr: true
+                )
+                if let err = result.launchError {
+                    cont.resume(returning: (false, err))
+                    return
+                }
+                cont.resume(returning: (result.succeeded, result.stdoutText))
             }
         }
     }

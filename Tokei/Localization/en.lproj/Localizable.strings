@@ -69,6 +69,7 @@
 "Claude / GPT 周" = "Claude / GPT weekly";
 "Gemini 5h" = "Gemini 5h";
 "Gemini 周" = "Gemini weekly";
+"更新超时" = "Update timed out";
 "Gemini 4 Argon 周" = "Gemini 4 Argon weekly";
 "GitHub 已同步" = "GitHub synced";
 "Grok Build / 本机 CLI 编程消耗，占用本周统一额度池的比例。" = "Grok Build / local CLI coding usage, as a share of this week's unified quota pool.";

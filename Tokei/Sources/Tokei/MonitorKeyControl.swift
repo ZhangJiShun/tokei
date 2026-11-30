@@ -16,13 +16,14 @@ final class MonitorKeyControl: ObservableObject {
     /// 「辅助功能」权限是否已开（界面里显示状态用）。
     @Published private(set) var trusted = AXIsProcessTrusted()
 
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private let eventTap = SystemEventTap()
     /// 同一次按键可能同时以「普通按键」和「媒体键」两种事件到达，短时间内只认先到的那种，免得一次按两步。
     private enum Source { case keyboard, media }
     private var lastHandled: (source: Source, time: TimeInterval)?
     /// 显示器读不到时，按键触发重新探测的上一次时间（限流用）。
     private var lastProbeRetry: TimeInterval = 0
+
+    deinit { eventTap.stop() }
 
     /// 按设置装上或拆掉拦截。启动时、设置开关变化时、小工具页出现时调用；`prompt` 为 true 时没权限就弹系统授权提示。
     func apply(prompt: Bool = false) {
@@ -36,39 +37,21 @@ final class MonitorKeyControl: ObservableObject {
             }
             return
         }
-        guard tap == nil else { return }
+        guard !eventTap.isRunning else { return }
         installTap()
         BrightnessModel.shared.probe()
     }
 
     private func installTap() {
-        var mask: CGEventMask = 0
-        mask |= CGEventMask(1) << CGEventMask(CGEventType.keyDown.rawValue)
-        mask |= CGEventMask(1) << CGEventMask(CGEventType.keyUp.rawValue)
-        mask |= CGEventMask(1) << 14   // NX_SYSDEFINED：媒体键（亮度、音量）
-        let callback: CGEventTapCallBack = { _, type, event, refcon in
-            guard let refcon else { return Unmanaged.passUnretained(event) }
-            let me = Unmanaged<MonitorKeyControl>.fromOpaque(refcon).takeUnretainedValue()
-            return me.handle(type: type, event: event)
+        let mask = SystemEventTap.mask(for: [.keyDown, .keyUp], includeSystemDefined: true)
+        eventTap.start(mask: mask) { [weak self] type, event in
+            guard let self else { return Unmanaged.passUnretained(event) }
+            return self.handle(type: type, event: event)
         }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                          options: .defaultTap, eventsOfInterest: mask, callback: callback,
-                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return }
-        let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        self.tap = tap
-        source = src
     }
 
     private func removeTap() {
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-        }
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        tap = nil
-        source = nil
+        eventTap.stop()
     }
 
     // MARK: 事件
@@ -76,9 +59,6 @@ final class MonitorKeyControl: ObservableObject {
     fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
         switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            return pass
         case .keyDown, .keyUp:
             let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
             guard let key = BrightnessLogic.monitorKey(keyboardKeyCode: code), shouldHandle(key) else { return pass }

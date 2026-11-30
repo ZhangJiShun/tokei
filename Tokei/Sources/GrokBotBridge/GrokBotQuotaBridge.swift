@@ -410,6 +410,8 @@ public enum GrokBotQuotaBridge {
         return String(data: output, encoding: .utf8)
     }
 
+    private static let keychainInteractionLock = NSLock()
+
     // AuthenticationUIFail / LAContext alone can still show legacy ACL dialogs,
     // including on modern macOS. Suppress interaction for every background read;
     // if the OS refuses this policy, fail closed and keep the saved consent.
@@ -420,6 +422,8 @@ public enum GrokBotQuotaBridge {
         guard !allowInteraction else {
             return operation()
         }
+        keychainInteractionLock.lock()
+        defer { keychainInteractionLock.unlock() }
         var previousInteraction = DarwinBoolean(false)
         guard SecKeychainGetUserInteractionAllowed(&previousInteraction) == errSecSuccess,
               SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {

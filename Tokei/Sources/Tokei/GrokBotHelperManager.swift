@@ -189,28 +189,17 @@ enum GrokBotHelperManager {
     }
 
     private static func protocolVersion(at url: URL) -> (version: Int?, transientFailure: Bool) {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = url
-        process.arguments = ["--grok-bot-helper-version"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        do {
-            try process.run()
-        } catch {
+        let result = SubprocessRunner.run(
+            executableURL: url,
+            arguments: ["--grok-bot-helper-version"],
+            timeout: 5
+        )
+        if result.launchError != nil || result.timedOut {
             return (nil, true)
         }
-        guard finished.wait(timeout: .now() + 5) == .success else {
-            process.terminate()
-            return (nil, true)
-        }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        guard process.terminationStatus == 0,
-              data.count <= 32,
-              let value = String(data: data, encoding: .utf8)?.trimmingCharacters(
+        guard result.exitCode == 0,
+              result.stdout.count <= 32,
+              let value = String(data: result.stdout, encoding: .utf8)?.trimmingCharacters(
                 in: .whitespacesAndNewlines
               ) else { return (nil, false) }
         return (Int(value), false)
