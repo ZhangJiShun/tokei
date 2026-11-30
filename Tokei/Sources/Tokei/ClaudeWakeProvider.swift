@@ -93,12 +93,15 @@ final class ClaudeWakeProvider: WakeProvider {
         return FileManager.default.fileExists(atPath: dir + "/.claude.json")
     }
 
+    func credentialFilePaths(for target: WakeTargetDescriptor) -> [String] {
+        guard let dir = target.configDir else { return [] }
+        return [dir + "/.claude.json", dir + "/.credentials.json"]
+    }
+
+    /// 仅监听各账号独立的 `claude-acctN` 子目录，绝不监听 `~/.tokei/` 根目录（避免 `wake_state.json` / `wake.log` 自触发循环）。
     func watchedAuthDirectories() -> [String] {
-        var dirs = discoverTargets().compactMap(\.configDir).filter {
+        let dirs = discoverTargets().compactMap(\.configDir).filter {
             FileManager.default.fileExists(atPath: $0)
-        }
-        if FileManager.default.fileExists(atPath: root.path) {
-            dirs.append(root.path)
         }
         return Array(Set(dirs)).sorted()
     }
@@ -187,6 +190,12 @@ final class ClaudeWakeProvider: WakeProvider {
     /// 无需手工敲 `/login` 和 `/exit`；授权完毕后 `FSEventWatcher` 会自动触发验证恢复。
     func openLoginTerminal(target: WakeTargetDescriptor, emailHint: String?) {
         guard let claude = locateBinary(), let dir = target.configDir else { return }
+        // 预先建好独立账号目录，这样 FSEventWatcher 只需监听这个子目录而无需监听 ~/.tokei 根目录。
+        try? FileManager.default.createDirectory(
+            atPath: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         let slot = Self.slotNumber(from: target.id) ?? target.displayOrder
         let quotedDir = ShellEscaping.singleQuoted(dir)
         let quotedClaude = ShellEscaping.singleQuoted(claude)

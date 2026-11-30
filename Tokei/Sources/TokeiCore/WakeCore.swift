@@ -1017,6 +1017,55 @@ public enum WakePresentationBuilder {
     }
 }
 
+// MARK: - 登录目录自愈过滤（防 FSEvents 自触发死循环）
+
+public enum WakeAuthWatchFilter {
+    /// 从待监听目录里剔除任何会覆盖 `wake_state.json` / `wake.log` 等状态文件的目录（如 `~/.tokei/` 本身），
+    /// 从结构上杜绝「写入状态/日志 -> 触发 FSEvents -> 再跑探测 -> 再写状态/日志」的 2–3 秒自触发闪烁循环。
+    public static func safeWatchedDirectories(
+        _ directories: [String],
+        excludingStateFiles stateFiles: [URL]
+    ) -> [String] {
+        let forbiddenAncestors: [String] = stateFiles.map { url in
+            url.standardizedFileURL.deletingLastPathComponent().path
+        }
+        var kept: Set<String> = []
+        for raw in directories {
+            let dir = URL(fileURLWithPath: raw).standardizedFileURL.path
+            guard !dir.isEmpty else { continue }
+            let coversState = forbiddenAncestors.contains { stateDir in
+                stateDir == dir || stateDir.hasPrefix(dir + "/")
+            }
+            if !coversState {
+                kept.insert(dir)
+            }
+        }
+        return kept.sorted()
+    }
+
+    /// 仅匹配本次事件里实际变动的凭据文件对应的目标，不误触发同工具其他账号或非凭据文件（如 sessions/cache）。
+    public static func matchingTargets(
+        changedPaths: [String],
+        credentialFilesByTarget: [WakeTargetID: [String]]
+    ) -> Set<WakeTargetID> {
+        guard !changedPaths.isEmpty else { return [] }
+        let normalizedEvents = changedPaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        var matched: Set<WakeTargetID> = []
+        for (targetId, credFiles) in credentialFilesByTarget {
+            let normalizedCreds = credFiles.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+            let credParents = Set(normalizedCreds.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path })
+            let hit = normalizedEvents.contains { eventPath in
+                // 精确命中凭据文件，或 macOS FSEvents 仅上报凭据文件所在的直接目录路径（不命中子目录 sessions/cache）。
+                normalizedCreds.contains(eventPath) || credParents.contains(eventPath)
+            }
+            if hit {
+                matched.insert(targetId)
+            }
+        }
+        return matched
+    }
+}
+
 // MARK: - 通用工具适配器协议（放到 TokeiCore，杜绝文件循环依赖）
 
 public protocol WakeProvider: AnyObject {
@@ -1029,6 +1078,8 @@ public protocol WakeProvider: AnyObject {
     func locateBinary() -> String?
     func discoverTargets() -> [WakeTargetDescriptor]
     func hasLocalLogin(target: WakeTargetDescriptor) -> Bool
+    /// 该目标的精确凭据文件路径（用于 FSEvents 精确过滤与签名比对，绝不含状态/日志文件）。
+    func credentialFilePaths(for target: WakeTargetDescriptor) -> [String]
     func watchedAuthDirectories() -> [String]
     func desktopCovers(target: WakeTargetDescriptor, state: WakeTargetState, now: Int) -> Bool
     func hasRecentLocalActivity(after epoch: Int) -> Bool

@@ -43,6 +43,10 @@ final class WakeOrchestrator: ObservableObject {
     private let authWatcher = FSEventWatcher()
     private var watchedDirs: [String] = []
     private var authVerifyWorkItem: DispatchWorkItem?
+    /// 上一次 `probeAuth` 时每个目标凭据文件的 `(mtime, size)` 指纹；仅当指纹真的变化时才由 FSEvents 自动复验。
+    private var credentialSignatures: [WakeTargetID: String] = [:]
+    /// 用户本次会话主动点过「登录/重新登录」的目标；回到 Tokei 面板时补做一次轻量验证后清除。
+    private var pendingReloginTargets: Set<WakeTargetID> = []
 
     private struct PersistedStore: Codable {
         var version = 1
@@ -345,7 +349,22 @@ final class WakeOrchestrator: ObservableObject {
         let hint = emailHint ?? state(for: target.id).email
         provider.openLoginTerminal(target: target, emailHint: hint)
         queue.async { [weak self] in
-            self?.syncAuthWatcher(forceWatchTool: target.id.tool)
+            guard let self else { return }
+            self.pendingReloginTargets.insert(target.id)
+            self.credentialSignatures[target.id] = self.credentialSignature(for: target, provider: provider)
+            self.syncAuthWatcher(forceWatchTool: target.id.tool)
+        }
+    }
+
+    /// 用户在终端完成授权并切回 Tokei 面板时触发一次轻量验证（只对本次点过「登录/重登」的目标跑一次，随后清空，绝不循环）。
+    func verifyPendingReloginsIfNeeded() {
+        queue.async { [weak self] in
+            guard let self, self.systemAwake, !self.pendingReloginTargets.isEmpty else { return }
+            let pending = self.pendingReloginTargets
+            self.pendingReloginTargets.removeAll()
+            for id in pending {
+                self.launchStep(id, force: false, authOnly: true)
+            }
         }
     }
 
@@ -539,6 +558,8 @@ final class WakeOrchestrator: ObservableObject {
         var justRecoveredFromAuth = false
         if shouldProbeAuth {
             let wasBlocked = st.phase == .needsLogin || st.authExpiredAt != nil
+            let sigNow = credentialSignature(for: target, provider: provider)
+            queue.async { [weak self] in self?.credentialSignatures[id] = sigNow }
             let authProbe = provider.probeAuth(target: target, binary: binary)
             let applied = WakeStateMachine.applyAuthProbe(st, probe: authProbe, now: now)
             st = applied.state
@@ -760,12 +781,23 @@ final class WakeOrchestrator: ObservableObject {
 
     // MARK: - 登录目录自愈监听（FSEventWatcher）
 
+    private func credentialSignature(for target: WakeTargetDescriptor, provider: WakeProvider) -> String {
+        let fm = FileManager.default
+        return provider.credentialFilePaths(for: target).map { path in
+            guard let attrs = try? fm.attributesOfItem(atPath: path) else { return "\(path):missing" }
+            let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            return "\(path):\(Int64(mtime * 1000)):\(size)"
+        }.joined(separator: "|")
+    }
+
     private func syncAuthWatcher(forceWatchTool: String? = nil) {
         let now = Self.now()
-        var dirs: Set<String> = []
+        var rawDirs: [String] = []
         for toolId in providerOrder {
             guard let provider = providers[toolId] else { continue }
-            let needsWatch = (forceWatchTool == toolId) || provider.discoverTargets().contains { target in
+            let targets = provider.discoverTargets()
+            let needsWatch = (forceWatchTool == toolId) || targets.contains { target in
                 let health = WakeStateMachine.authHealth(
                     state: state(for: target.id),
                     hasLocalLogin: provider.hasLocalLogin(target: target),
@@ -778,39 +810,63 @@ final class WakeOrchestrator: ObservableObject {
                 }
             }
             if needsWatch {
-                dirs.formUnion(provider.watchedAuthDirectories().map { FSEventWatcher.canonicalPath($0) })
+                for target in targets where credentialSignatures[target.id] == nil {
+                    credentialSignatures[target.id] = credentialSignature(for: target, provider: provider)
+                }
+                rawDirs.append(contentsOf: provider.watchedAuthDirectories().map { FSEventWatcher.canonicalPath($0) })
             }
         }
-        let sortedDirs = dirs.sorted()
+        // 严格过滤掉任何覆盖 wake_state.json / wake.log 的目录，结构性杜绝自触发死循环。
+        let sortedDirs = WakeAuthWatchFilter.safeWatchedDirectories(
+            rawDirs,
+            excludingStateFiles: [stateURL, logURL]
+        )
         guard sortedDirs != watchedDirs else { return }
         watchedDirs = sortedDirs
         authWatcher.stop()
         guard !sortedDirs.isEmpty else { return }
-        authWatcher.start(paths: sortedDirs, latency: 1.0, noDefer: false, queue: queue) { [weak self] _, _ in
-            self?.scheduleAuthRecoveryProbe()
+        authWatcher.start(paths: sortedDirs, latency: 1.0, noDefer: false, queue: queue) { [weak self] paths, _ in
+            self?.scheduleAuthRecoveryProbe(changedPaths: paths)
         }
     }
 
-    private func scheduleAuthRecoveryProbe() {
+    private func scheduleAuthRecoveryProbe(changedPaths: [String]) {
+        var credMap: [WakeTargetID: [String]] = [:]
+        var targetLookup: [WakeTargetID: (WakeProvider, WakeTargetDescriptor)] = [:]
+        for toolId in providerOrder {
+            guard let provider = providers[toolId] else { continue }
+            for target in provider.discoverTargets() {
+                credMap[target.id] = provider.credentialFilePaths(for: target).map { FSEventWatcher.canonicalPath($0) }
+                targetLookup[target.id] = (provider, target)
+            }
+        }
+        let matched = WakeAuthWatchFilter.matchingTargets(
+            changedPaths: changedPaths.map { FSEventWatcher.canonicalPath($0) },
+            credentialFilesByTarget: credMap
+        )
+        guard !matched.isEmpty else { return }
+
         authVerifyWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.systemAwake else { return }
             let now = Self.now()
-            for toolId in self.providerOrder {
-                guard let provider = self.providers[toolId] else { continue }
-                for target in provider.discoverTargets() where provider.hasLocalLogin(target: target) {
-                    let health = WakeStateMachine.authHealth(
-                        state: self.state(for: target.id),
-                        hasLocalLogin: true,
-                        binaryFound: self.isBinaryFound(for: toolId),
-                        now: now
-                    )
-                    switch health {
-                    case .expired, .expiringSoon, .unconfigured:
-                        self.launchStep(target.id, force: false, authOnly: true)
-                    case .valid, .binaryMissing:
-                        break
-                    }
+            for id in matched {
+                guard let (provider, target) = targetLookup[id],
+                      provider.hasLocalLogin(target: target) else { continue }
+                let newSig = self.credentialSignature(for: target, provider: provider)
+                guard newSig != self.credentialSignatures[id] else { continue }
+                let health = WakeStateMachine.authHealth(
+                    state: self.state(for: id),
+                    hasLocalLogin: true,
+                    binaryFound: self.isBinaryFound(for: id.tool),
+                    now: now
+                )
+                switch health {
+                case .expired, .expiringSoon, .unconfigured:
+                    self.credentialSignatures[id] = newSig
+                    self.launchStep(id, force: false, authOnly: true)
+                case .valid, .binaryMissing:
+                    break
                 }
             }
         }

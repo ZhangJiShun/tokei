@@ -179,6 +179,53 @@ struct WakeCoreCheck {
         let scrubbed = WakeAuthTextClassifier.sanitizeError("Bearer sk-ant-secret12345678 for alice@example.com failed")
         check(!scrubbed.contains("alice@example.com") && !scrubbed.contains("sk-ant-secret"), "sanitizes email and bearer token")
 
+        // MARK: 7. 防「FSEvents 监听状态文件目录导致 2–3 秒自触发闪烁死循环」守卫
+        let stateFile = URL(fileURLWithPath: "/tmp/tokei-home/.tokei/wake_state.json")
+        let logFile = URL(fileURLWithPath: "/tmp/tokei-home/.tokei/wake.log")
+        let safeDirs = WakeAuthWatchFilter.safeWatchedDirectories(
+            [
+                "/tmp/tokei-home",
+                "/tmp/tokei-home/.tokei",
+                "/tmp/tokei-home/.tokei/claude-acct1",
+                "/tmp/tokei-home/.tokei/claude-acct2",
+                "/tmp/tokei-home/.codex",
+            ],
+            excludingStateFiles: [stateFile, logFile]
+        )
+        check(
+            safeDirs == [
+                "/tmp/tokei-home/.codex",
+                "/tmp/tokei-home/.tokei/claude-acct1",
+                "/tmp/tokei-home/.tokei/claude-acct2",
+            ],
+            "must exclude state/log ancestor dirs from FSEvents watch: got \(safeDirs)"
+        )
+        let credMap: [WakeTargetID: [String]] = [
+            .claude(slot: 1): ["/tmp/tokei-home/.tokei/claude-acct1/.claude.json", "/tmp/tokei-home/.tokei/claude-acct1/.credentials.json"],
+            .claude(slot: 2): ["/tmp/tokei-home/.tokei/claude-acct2/.claude.json", "/tmp/tokei-home/.tokei/claude-acct2/.credentials.json"],
+            .codexDefault: ["/tmp/tokei-home/.codex/auth.json"],
+        ]
+        check(
+            WakeAuthWatchFilter.matchingTargets(
+                changedPaths: [
+                    "/tmp/tokei-home/.tokei/wake_state.json",
+                    "/tmp/tokei-home/.tokei/wake.log",
+                    "/tmp/tokei-home/.tokei/last_usage.json",
+                    "/tmp/tokei-home/.tokei/claude-acct1/sessions/abc.json",
+                    "/tmp/tokei-home/.tokei/claude-acct1/cache/foo",
+                ],
+                credentialFilesByTarget: credMap
+            ).isEmpty,
+            "state/log/session/cache writes must never trigger auth recovery probe"
+        )
+        check(
+            WakeAuthWatchFilter.matchingTargets(
+                changedPaths: ["/tmp/tokei-home/.tokei/claude-acct2/.claude.json"],
+                credentialFilesByTarget: credMap
+            ) == [.claude(slot: 2)],
+            "changing acct2 credential file matches ONLY acct2"
+        )
+
         if failures == 0 { print("wake core checks passed") } else { exit(1) }
     }
 }

@@ -95,6 +95,11 @@ class AutoWakeTests(unittest.TestCase):
         # 后台写完 CLI 读数必须作废扫描复用缓存并通知外层刷新。
         self.assertIn("invalidateClaudeQuotaScanReuse()", provider)
         self.assertIn("onUsageRefreshNeeded", orchestrator)
+        # 登录目录自愈必须过滤掉包含状态/日志的 ~/.tokei 根目录，并校验凭据指纹防自触发闪烁循环。
+        self.assertNotIn("dirs.append(root.path)", provider)
+        self.assertIn("WakeAuthWatchFilter.safeWatchedDirectories", orchestrator)
+        self.assertIn("WakeAuthWatchFilter.matchingTargets", orchestrator)
+        self.assertIn("credentialSignature(", orchestrator)
 
     def test_manager_never_reads_credentials(self):
         text = "".join(

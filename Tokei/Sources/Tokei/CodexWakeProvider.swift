@@ -58,6 +58,11 @@ final class CodexWakeProvider: WakeProvider {
         return FileManager.default.fileExists(atPath: dir + "/auth.json")
     }
 
+    func credentialFilePaths(for target: WakeTargetDescriptor) -> [String] {
+        let dir = target.configDir ?? Self.codexHome
+        return [dir + "/auth.json"]
+    }
+
     func watchedAuthDirectories() -> [String] {
         let dir = Self.codexHome
         return FileManager.default.fileExists(atPath: dir) ? [dir] : []
