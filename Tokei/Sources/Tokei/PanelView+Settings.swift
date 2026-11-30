@@ -1054,7 +1054,7 @@ extension PanelView {
         Self.settingsToggleRow(title, isOn: isOn)
     }
 
-    /// 标签在左、控件在右的一行（语言、字体大小、信息、间隔…）。
+    /// 标签在左、控件在右的一行（字体大小、信息、间隔…）。
     static func settingsControlRow<C: View>(_ title: String, @ViewBuilder control: () -> C) -> some View {
         HStack(spacing: 10) {
             Text(title).font(.system(size: Theme.fontSize(12))).foregroundStyle(Theme.tPrimary)
@@ -1270,7 +1270,7 @@ extension PanelView {
     func settingsSummary(_ page: SettingsPage) -> String {
         switch page {
         case .appearance:
-            return L("皮肤：%@", skinSummaryName) + " · " + L("语言、字体、动效、自动收起")
+            return L("皮肤：%@", skinSummaryName) + " · " + L("字体、动效、自动收起")
         case .menubar:
             return L("动态显示、空闲样式、额度提醒、参与的窗口")
         case .aiTools:

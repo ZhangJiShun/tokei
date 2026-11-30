@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import collections
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -209,6 +210,93 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if forbidden in src:
                     offenders.append(f"{path.name}: {forbidden}")
         self.assertEqual(offenders, [], "TokeiCore 目标禁止导入任何 UI 框架：\n" + "\n".join(offenders))
+
+    def test_monitor_brightness_uses_dlsym_not_silgen_name(self):
+        src = (SRC / "MonitorBrightness.swift").read_text(encoding="utf-8")
+        cleaned = _strip_comments(src)
+        self.assertNotIn(
+            "@_silgen_name",
+            cleaned,
+            "MonitorBrightness 禁止使用 @_silgen_name 直接链接私有 IOAVService 符号，必须走 dlsym",
+        )
+        self.assertIn("dlsym(", cleaned)
+        self.assertIn("AVServiceAPI", cleaned)
+
+    def test_macos13_compatibility_forbids_macos14_only_apis(self):
+        forbidden_tokens = (
+            "phaseAnimator",
+            "scrollTransition",
+            "sensoryFeedback",
+            "KeyframeAnimator",
+            "ContentUnavailableView",
+            ".symbolEffect(",
+        )
+        offenders: list[str] = []
+        for path in _all_swift_files():
+            cleaned = _strip_comments(path.read_text(encoding="utf-8"))
+            for token in forbidden_tokens:
+                if token in cleaned:
+                    offenders.append(f"{path.name}: {token}")
+        self.assertEqual(
+            offenders,
+            [],
+            "最低支持 macOS 13，禁止使用 macOS 14+ 独有 API：\n" + "\n".join(offenders),
+        )
+
+    def test_tokei_directory_permission_guard_retained(self):
+        src = (SRC / "AppDelegate.swift").read_text(encoding="utf-8")
+        self.assertIn("restrictTokeiDirectory", src)
+        self.assertIn("0o700", src)
+
+    def test_publish_script_app_paths_match_current_tree(self):
+        script = (ROOT / "scripts" / "publish-public.sh").read_text(encoding="utf-8")
+        match = re.search(r"APP_PATHS=\((.*?)\)", script, flags=re.S)
+        self.assertIsNotNone(match, "scripts/publish-public.sh 缺少 APP_PATHS 定义")
+        raw_items = match.group(1).replace("\\\n", " ").split()
+        self.assertIn("Tokei/Sources", raw_items)
+        missing = [item for item in raw_items if not (ROOT / item).exists()]
+        self.assertEqual(missing, [], f"APP_PATHS 包含不存在的残留路径：{missing}")
+
+    def test_no_personal_agents_path_in_shipped_code_or_scripts(self):
+        targets = list(_all_swift_files()) + [ROOT / "scripts" / "sync-claude-sessions"]
+        offenders: list[str] = []
+        for path in targets:
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if ".agents/" in line:
+                    offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "交付代码与内置脚本禁止残留个人 ~/.agents/ 路径：\n" + "\n".join(offenders),
+        )
+
+    def test_all_shell_scripts_pass_bash_syntax_check(self):
+        scripts = sorted(
+            list((ROOT / "scripts").glob("*.sh"))
+            + [
+                ROOT / "Tokei" / "package.sh",
+                ROOT / "Tokei" / "generate_update_metadata.sh",
+                ROOT / "Tokei" / "Tests" / "run-sync-integration-checks.sh",
+            ]
+        )
+        self.assertTrue(scripts)
+        for script in scripts:
+            proc = subprocess.run(
+                ["bash", "-n", str(script)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"bash -n 检查失败 {script.relative_to(ROOT)}:\n{proc.stderr}",
+            )
+
+    def test_claude_md_remains_symlink_to_agents_md(self):
+        claude_md = ROOT / "CLAUDE.md"
+        self.assertTrue(claude_md.is_symlink(), "CLAUDE.md 必须保持为指向 AGENTS.md 的软链接")
+        self.assertEqual(claude_md.readlink().as_posix(), "AGENTS.md")
 
 
 if __name__ == "__main__":

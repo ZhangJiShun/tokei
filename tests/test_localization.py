@@ -35,6 +35,7 @@ class LocalizationTests(unittest.TestCase):
     def test_settings_has_no_language_picker(self):
         settings = (SRC / "PanelView+Settings.swift").read_text(encoding="utf-8")
         self.assertNotIn("AppLanguage.allCases", settings)
+        self.assertNotIn("语言、字体", settings)
 
     @skip_unless_macos_swift()
     def test_the_swift_lookup_behaves(self):
