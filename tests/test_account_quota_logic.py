@@ -1,32 +1,18 @@
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class AccountQuotaLogicTests(unittest.TestCase):
+    @skip_unless_macos_swift()
     def test_account_quota_logic(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "account-quota-logic-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    "-module-cache-path", str(Path(tmp) / "module-cache"),
-                    str(ROOT / "Tokei/Sources/Tokei/AccountQuotaLogic.swift"),
-                    str(ROOT / "tests/swift/AccountQuotaLogicCheck.swift"),
-                    "-o", str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run(
-                [str(binary)], check=True, capture_output=True, text=True
-            )
-            self.assertIn("account quota logic checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "AccountQuotaLogic.swift",
+                SWIFT_TESTS_DIR / "AccountQuotaLogicCheck.swift",
+            ]
+        )
+        self.assertIn("account quota logic checks passed", result.stdout)
 
 
 if __name__ == "__main__":

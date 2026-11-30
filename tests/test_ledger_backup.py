@@ -1,20 +1,21 @@
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class LedgerBackupTests(unittest.TestCase):
+    @skip_unless_macos_swift()
     def test_backup_validation_preview_restore_and_interruption(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp, 'check')
-            files = ['Tokei/Sources/Tokei/LedgerBackup.swift',
-                     'Tokei/Sources/Tokei/JSONIntegrity.swift',
-                     'Tokei/Sources/Tokei/QuotaHistoryStore.swift',
-                     'tests/swift/LedgerBackupCheck.swift']
-            subprocess.run(['swiftc', '-parse-as-library', *[str(ROOT / p) for p in files],
-                            '-o', str(binary)], check=True, capture_output=True, text=True, timeout=60)
-            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=15)
-            self.assertIn('ledger backup checks passed', result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "LedgerBackup.swift",
+                SRC / "JSONIntegrity.swift",
+                SRC / "QuotaHistoryStore.swift",
+                SWIFT_TESTS_DIR / "LedgerBackupCheck.swift",
+            ]
+        )
+        self.assertIn("ledger backup checks passed", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

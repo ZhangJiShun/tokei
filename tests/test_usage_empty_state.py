@@ -1,39 +1,21 @@
-import sys
 import re
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "Tokei" / "Sources" / "Tokei"
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class UsageEmptyStateTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_swift_empty_state_checks(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "usage-empty-state-check"
-            result = subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    str(SRC / "Model.swift"),
-                    str(SRC / "L10n.swift"),
-                    str(SRC / "UsageEmptyState.swift"),
-                    str(ROOT / "tests/swift/UsageEmptyStateCheck.swift"),
-                    "-o",
-                    str(binary),
-                ],
-                capture_output=True,
-                text=True,
-                cwd=ROOT,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("usage empty state checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "Model.swift",
+                SRC / "L10n.swift",
+                SRC / "UsageEmptyState.swift",
+                SWIFT_TESTS_DIR / "UsageEmptyStateCheck.swift",
+            ]
+        )
+        self.assertIn("usage empty state checks passed", result.stdout)
 
 
 class RefreshSchedulingTests(unittest.TestCase):

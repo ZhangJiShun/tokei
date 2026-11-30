@@ -1,24 +1,21 @@
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ROOT / "Tokei/Sources/Tokei"
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+
+SOURCES = SRC
 
 
 class DisplayLayoutTests(unittest.TestCase):
+    @skip_unless_macos_swift()
     def test_main_display_origin_math(self):
         """切主屏的坐标换算：选中的屏到原点，其余平移，相对位置不变（纯逻辑，不碰显示器）。"""
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "display-layout-check"
-            subprocess.run(
-                ["swiftc", "-parse-as-library", "-module-cache-path", str(Path(tmp) / "mc"),
-                 str(SOURCES / "DisplayLayoutLogic.swift"),
-                 str(ROOT / "tests/swift/DisplayLayoutCheck.swift"), "-o", str(binary)],
-                check=True, cwd=ROOT)
-            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
-            self.assertIn("display layout checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SOURCES / "DisplayLayoutLogic.swift",
+                SWIFT_TESTS_DIR / "DisplayLayoutCheck.swift",
+            ]
+        )
+        self.assertIn("display layout checks passed", result.stdout)
 
     def test_logic_file_is_pure(self):
         text = (SOURCES / "DisplayLayoutLogic.swift").read_text(encoding="utf-8")

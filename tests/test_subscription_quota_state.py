@@ -1,35 +1,20 @@
-import sys
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class SubscriptionQuotaStateTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_swift_state_checks(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "subscription-quota-state-check"
-            result = subprocess.run(
-                [
-                    "swiftc",
-                    str(ROOT / "Tokei/Sources/Tokei/SubscriptionQuotaState.swift"),
-                    str(ROOT / "Tokei/Sources/Tokei/L10n.swift"),
-                    str(ROOT / "tests/swift/SubscriptionQuotaStateCheck.swift"),
-                    "-o",
-                    str(binary),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("subscription quota state checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "SubscriptionQuotaState.swift",
+                SRC / "L10n.swift",
+                SWIFT_TESTS_DIR / "SubscriptionQuotaStateCheck.swift",
+            ],
+            parse_as_library=False,
+        )
+        self.assertIn("subscription quota state checks passed", result.stdout)
 
 
 if __name__ == "__main__":

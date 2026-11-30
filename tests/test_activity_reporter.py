@@ -1,22 +1,20 @@
-import sys
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class ActivityReporterTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_default_on_saved_opt_out_payload_persistence_once_per_launch_and_cancellation(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = str(Path(tmp) / "activity-reporter-check")
-            result = subprocess.run([
-                "swiftc", str(ROOT / "Tokei/Sources/Tokei/ActivityReporter.swift"),
-                str(ROOT / "tests/swift/ActivityReporterCheck.swift"), "-o", binary,
-            ], capture_output=True, text=True, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            result = subprocess.run([binary], capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("Activity reporter checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "ActivityReporter.swift",
+                SWIFT_TESTS_DIR / "ActivityReporterCheck.swift",
+            ],
+            parse_as_library=False,
+        )
+        self.assertIn("Activity reporter checks passed", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

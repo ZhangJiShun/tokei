@@ -1,9 +1,8 @@
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import ROOT, run_swift_check, skip_unless_macos_swift
 
 
 class ReviewOffscreenSafetyTests(unittest.TestCase):
@@ -23,6 +22,7 @@ class ReviewOffscreenSafetyTests(unittest.TestCase):
         block = panel[panel.index("func loadProviderSettings() {"):]
         self.assertLess(block.index("guard !RenderMode.offscreen else { return }"), block.index("ProviderCredentialStore.token("))
 
+    @skip_unless_macos_swift()
     def test_fixture_guard_runs_without_reaching_collector_body(self):
         # Execute the production entry prefix with a sentinel standing in for
         # the heavyweight body. No App, Keychain, config or collector is used.
@@ -49,10 +49,16 @@ print("fixture side effects blocked")
 } }
 '''
         with tempfile.TemporaryDirectory() as tmp:
-            path, binary = Path(tmp, "check.swift"), Path(tmp, "check")
+            path = Path(tmp, "check.swift")
             path.write_text(swift)
-            subprocess.run(["swiftc", "-parse-as-library", str(path), "-o", str(binary)],
-                           check=True, capture_output=True, text=True, timeout=60)
-            result = subprocess.run([str(binary), "--usage", "synthetic.json"], check=True,
-                                    capture_output=True, text=True, timeout=10)
+            result = run_swift_check(
+                [path],
+                args=("--usage", "synthetic.json"),
+                module_name="ReviewOffscreenSafetyCheck",
+                run_timeout=10,
+            )
             self.assertIn("fixture side effects blocked", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

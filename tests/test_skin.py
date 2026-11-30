@@ -1,36 +1,21 @@
-import subprocess
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "Tokei/Sources/Tokei"
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class SkinScheduleTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_weekday_rotation_and_fixed_choice(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "skin-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    "-module-name", "SkinScheduleCheck",
-                    "-module-cache-path", str(Path(tmp) / "module-cache"),
-                    str(SRC / "Skin.swift"),
-                    str(SRC / "L10n.swift"),
-                    str(SRC / "Model.swift"),
-                    str(ROOT / "tests/swift/SkinScheduleCheck.swift"),
-                    "-o", str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
-            self.assertIn("skin schedule checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "Skin.swift",
+                SRC / "L10n.swift",
+                SRC / "Model.swift",
+                SWIFT_TESTS_DIR / "SkinScheduleCheck.swift",
+            ],
+            module_name="SkinScheduleCheck",
+        )
+        self.assertIn("skin schedule checks passed", result.stdout)
 
     def test_panel_wires_skin_into_backdrop_and_settings(self):
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((SRC).glob("PanelView*.swift")))

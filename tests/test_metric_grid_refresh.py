@@ -1,13 +1,9 @@
 """A refreshed native metric grid must match a fresh render of the same data."""
-import os
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "Tokei/Sources/Tokei"
+from _swift_harness import ROOT, SRC, run_swift_check, skip_unless_macos_swift
 
 
 def source_block(source, marker):
@@ -21,7 +17,7 @@ def source_block(source, marker):
     return source[start:end]
 
 
-@unittest.skipUnless(sys.platform == "darwin", "Native SwiftUI grid is macOS-only")
+@skip_unless_macos_swift("Native SwiftUI grid is macOS-only")
 class MetricGridRefreshTests(unittest.TestCase):
     def test_updates_do_not_keep_old_metric_cells(self):
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((SRC).glob("PanelView*.swift")))
@@ -35,21 +31,17 @@ class MetricGridRefreshTests(unittest.TestCase):
         source = source.replace("/* PRODUCTION_METRIC */", source_block(panel, "struct Metric {"))
         source = source.replace("/* PRODUCTION_IDENTITY */", identity)
         source = source.replace("/* PRODUCTION_GRID */", "@ViewBuilder\n" + source_block(panel, "func metricGrid("))
-        env = os.environ.copy()
-        compatible_sdk = Path("/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk")
-        if "SDKROOT" not in env and compatible_sdk.is_dir():
-            env["SDKROOT"] = str(compatible_sdk)
         with tempfile.TemporaryDirectory(prefix="tokei-grid-regression-") as tmp:
             directory = Path(tmp)
             swift = directory / "check.swift"
-            binary = directory / "check"
             swift.write_text(source, encoding="utf-8")
-            compiled = subprocess.run(["swiftc", str(swift), "-o", str(binary)],
-                                      capture_output=True, text=True, env=env, timeout=60)
-            self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            result = subprocess.run([str(binary), str(directory / "renders")],
-                                    capture_output=True, text=True, env=env, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = run_swift_check(
+                [swift],
+                args=(str(directory / "renders"),),
+                parse_as_library=False,
+                module_name="MetricGridRefreshCheck",
+                run_timeout=60,
+            )
             self.assertIn("native rendered updates: 40, failures: 0", result.stdout)
 
 

@@ -16,12 +16,11 @@ Windows 版（windows/src，Tauri + React）直接读同一份词表：它的 `L
 """
 import ast
 import functools
-import sys
 import re
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
+
+from _swift_harness import SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "Tokei" / "Sources" / "Tokei"
@@ -309,18 +308,16 @@ plain = "普通标签"
             for m in re.finditer(r'\bL\("((?:[^"\\]|\\.)*)"\)', src):
                 self.assertNotIn("%@", m.group(1), f"{path.name}: {m.group(0)}")
 
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_the_swift_lookup_behaves(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "l10n-check"
-            result = subprocess.run(
-                ["swiftc", "-parse-as-library", str(SRC / "L10n.swift"), str(SRC / "Model.swift"),
-                 str(ROOT / "tests/swift/LocalizationCheck.swift"), "-o", str(binary)],
-                capture_output=True, text=True, cwd=ROOT)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-            self.assertIn("localization checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "L10n.swift",
+                SRC / "Model.swift",
+                SWIFT_TESTS_DIR / "LocalizationCheck.swift",
+            ]
+        )
+        self.assertIn("localization checks passed", result.stdout)
 
 
 class PackagingTests(unittest.TestCase):

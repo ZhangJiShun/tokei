@@ -1,52 +1,37 @@
-import sys
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import (
+    ROOT,
+    SRC,
+    SWIFT_TESTS_DIR,
+    run_swift_check,
+    skip_unless_macos_swift,
+    typecheck_swift,
+)
 
 
 class ProviderQuotaModelTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_swift_model_decodes_provider_quota(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "provider-quota-model-check"
-            result = subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    str(ROOT / "Tokei/Sources/Tokei/Model.swift"),
-                    str(ROOT / "Tokei/Sources/Tokei/L10n.swift"),
-                    str(ROOT / "tests/swift/ProviderQuotaModelCheck.swift"),
-                    "-o",
-                    str(binary),
-                ],
-                capture_output=True,
-                text=True,
-                cwd=ROOT,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("provider quota model checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "Model.swift",
+                SRC / "L10n.swift",
+                SWIFT_TESTS_DIR / "ProviderQuotaModelCheck.swift",
+            ]
+        )
+        self.assertIn("provider quota model checks passed", result.stdout)
 
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_fmt_local_time_and_remaining(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "fmt-time-check"
-            result = subprocess.run(
-                ["swiftc", "-parse-as-library",
-                 str(ROOT / "Tokei/Sources/Tokei/L10n.swift"),
-                 str(ROOT / "Tokei/Sources/Tokei/Model.swift"),
-                 str(ROOT / "tests/swift/FmtTimeCheck.swift"),
-                 "-o", str(binary)],
-                capture_output=True, text=True, cwd=ROOT)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("fmt time checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "L10n.swift",
+                SRC / "Model.swift",
+                SWIFT_TESTS_DIR / "FmtTimeCheck.swift",
+            ]
+        )
+        self.assertIn("fmt time checks passed", result.stdout)
 
     def test_codex_reset_cards_no_longer_pin_beijing_time(self):
         source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
@@ -72,22 +57,16 @@ class ProviderQuotaModelTests(unittest.TestCase):
         self.assertIn("active: cursorUsage.totalTokens > 0 || cursorUsage.requests > 0", cursor_card)
         self.assertNotIn("u.cursor.available", cursor_card)
 
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_sync_manager_provider_config_typechecks(self):
-        result = subprocess.run(
+        typecheck_swift(
             [
-                "swiftc",
-                "-typecheck",
-                str(ROOT / "Tokei/Sources/Tokei/Model.swift"),
-                str(ROOT / "Tokei/Sources/Tokei/L10n.swift"),
-                str(ROOT / "Tokei/Sources/Tokei/SyncManager.swift"),
-                str(ROOT / "tests/swift/SyncManagerProviderConfigTypes.swift"),
-            ],
-            capture_output=True,
-            text=True,
-            cwd=ROOT,
+                SRC / "Model.swift",
+                SRC / "L10n.swift",
+                SRC / "SyncManager.swift",
+                SWIFT_TESTS_DIR / "SyncManagerProviderConfigTypes.swift",
+            ]
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

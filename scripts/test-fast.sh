@@ -30,7 +30,7 @@ mode = sys.argv[1]
 for path in sorted(glob.glob("tests/test_*.py")):
     with open(path, encoding="utf-8") as f:
         src = f.read()
-    has_swift = ("swiftc" in src) or ("run-sync-integration-checks" in src)
+    has_swift = ("_swift_harness" in src) or ("swiftc" in src) or ("run-sync-integration-checks" in src)
     if (mode == "swift" and has_swift) or (mode == "fast" and not has_swift):
         print(os.path.splitext(os.path.basename(path))[0])
 ' "$MODE")

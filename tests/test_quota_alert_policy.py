@@ -1,18 +1,19 @@
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class QuotaAlertPolicyTests(unittest.TestCase):
+    @skip_unless_macos_swift()
     def test_identity_cycles_freshness_quiet_activity_prediction_and_deduplication(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp, 'check')
-            subprocess.run(['swiftc', '-parse-as-library',
-                            str(ROOT / 'Tokei/Sources/Tokei/QuotaAlertPolicy.swift'),
-                            str(ROOT / 'tests/swift/QuotaAlertPolicyCheck.swift'), '-o', str(binary)],
-                           check=True, capture_output=True, text=True, timeout=60)
-            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=15)
-            self.assertIn('quota alert policy checks passed', result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "QuotaAlertPolicy.swift",
+                SWIFT_TESTS_DIR / "QuotaAlertPolicyCheck.swift",
+            ]
+        )
+        self.assertIn("quota alert policy checks passed", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,12 +1,8 @@
-import sys
 import re
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
-ROOT = Path(__file__).resolve().parents[1]
 PANEL_FILES = [
     "PanelView.swift",
     "PanelView+ToolCards.swift",
@@ -27,27 +23,16 @@ PANEL_FILES = [
 
 
 class PanelTypographyTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_two_bounded_font_sizes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "panel-typography-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    "-module-cache-path", str(Path(tmp) / "module-cache"),
-                    str(ROOT / "Tokei/Sources/Tokei/PanelTypography.swift"),
-                    str(ROOT / "Tokei/Sources/Tokei/L10n.swift"),
-                    str(ROOT / "tests/swift/PanelTypographyCheck.swift"),
-                    "-o", str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run(
-                [str(binary)], check=True, capture_output=True, text=True
-            )
-            self.assertIn("panel typography checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "PanelTypography.swift",
+                SRC / "L10n.swift",
+                SWIFT_TESTS_DIR / "PanelTypographyCheck.swift",
+            ]
+        )
+        self.assertIn("panel typography checks passed", result.stdout)
 
     def test_panel_numeric_fonts_use_the_shared_scale(self):
         raw_font = re.compile(r"\.font\(\.system\(size:\s*[0-9]")

@@ -1,34 +1,29 @@
-import sys
-import shutil
 import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import ROOT, SWIFT_TESTS_DIR, compile_swift, skip_unless_macos_swift
 
 
 class GrokBotQuotaBridgeTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_electron_safe_storage_fixture(self):
-        swiftc = shutil.which("swiftc")
-        if swiftc is None:
-            self.skipTest("swiftc is required")
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "grok-bot-bridge-check"
-            subprocess.run([
-                swiftc,
-                "-D", "TOKEI_GROK_BOT_KEYCHAIN_TEST",
-                str(ROOT / "Tokei/Sources/GrokBotBridge/GrokBotQuotaBridge.swift"),
-                str(ROOT / "tests/swift/GrokBotQuotaBridgeCheck.swift"),
-                "-o", str(binary),
-            ], check=True, capture_output=True, text=True)
-            result = subprocess.run(
-                [str(binary)], check=True, capture_output=True, text=True)
-            version = subprocess.run(
-                [str(binary), "--grok-bot-helper-version"],
-                check=True, capture_output=True, text=True)
+        binary = compile_swift(
+            [
+                ROOT / "Tokei/Sources/GrokBotBridge/GrokBotQuotaBridge.swift",
+                SWIFT_TESTS_DIR / "GrokBotQuotaBridgeCheck.swift",
+            ],
+            parse_as_library=False,
+            extra_flags=("-D", "TOKEI_GROK_BOT_KEYCHAIN_TEST"),
+        )
+        result = subprocess.run(
+            [str(binary)], check=True, capture_output=True, text=True
+        )
+        version = subprocess.run(
+            [str(binary), "--grok-bot-helper-version"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
         self.assertEqual(result.stdout.strip(), "ok")
         self.assertEqual(version.stdout.strip(), "5")

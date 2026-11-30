@@ -1,23 +1,18 @@
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "Tokei" / "Sources" / "Tokei"
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class WipeScreenTests(unittest.TestCase):
+    @skip_unless_macos_swift()
     def test_restore_rules(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "wipe-screen-guard-check"
-            subprocess.run(
-                ["swiftc", "-parse-as-library", "-module-cache-path", str(Path(tmp) / "module-cache"),
-                 str(SRC / "WipeScreenGuard.swift"), str(ROOT / "tests/swift/WipeScreenGuardCheck.swift"),
-                 "-o", str(binary)],
-                check=True, cwd=ROOT)
-            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
-            self.assertIn("wipe screen guard checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "WipeScreenGuard.swift",
+                SWIFT_TESTS_DIR / "WipeScreenGuardCheck.swift",
+            ]
+        )
+        self.assertIn("wipe screen guard checks passed", result.stdout)
 
     def test_wipe_screen_is_wired_in_and_never_prompts_for_permission(self):
         wipe = (SRC / "WipeScreen.swift").read_text()

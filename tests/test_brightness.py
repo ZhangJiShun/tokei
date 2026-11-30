@@ -1,32 +1,21 @@
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ROOT / "Tokei/Sources/Tokei"
+SOURCES = SRC
 
 
 class BrightnessLogicTests(unittest.TestCase):
+    @skip_unless_macos_swift()
     def test_ddc_packets_and_percent_math(self):
         """DDC 数据包字节、校验、回包解析、百分比换算、档位匹配（纯逻辑，不碰显示器）。"""
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "brightness-logic-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    "-module-cache-path", str(Path(tmp) / "module-cache"),
-                    str(SOURCES / "BrightnessLogic.swift"),
-                    str(ROOT / "tests/swift/BrightnessLogicCheck.swift"),
-                    "-o", str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
-            self.assertIn("brightness logic checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SOURCES / "BrightnessLogic.swift",
+                SWIFT_TESTS_DIR / "BrightnessLogicCheck.swift",
+            ]
+        )
+        self.assertIn("brightness logic checks passed", result.stdout)
 
     def test_logic_file_touches_no_system_interfaces(self):
         """纯逻辑文件只能依赖 Foundation，才能单独编译检查。"""

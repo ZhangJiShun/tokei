@@ -1,38 +1,19 @@
-import sys
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class PopoverPlacementTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_anchor_screen_takes_precedence(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "popover-placement-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    "-module-cache-path", str(Path(tmp) / "module-cache"),
-                    "-framework", "AppKit",
-                    str(ROOT / "Tokei/Sources/Tokei/PanelPlacement.swift"),
-                    str(ROOT / "tests/swift/PopoverPlacementCheck.swift"),
-                    "-o", str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run(
-                [str(binary)],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            self.assertIn("popover placement checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "PanelPlacement.swift",
+                SWIFT_TESTS_DIR / "PopoverPlacementCheck.swift",
+            ],
+            frameworks=("AppKit",),
+        )
+        self.assertIn("popover placement checks passed", result.stdout)
 
     def test_app_uses_a_fixed_frame_without_reshowing_while_open(self):
         app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()

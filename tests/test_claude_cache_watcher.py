@@ -1,27 +1,19 @@
-import subprocess
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "Tokei/Sources/Tokei"
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class ClaudeCacheWatcherTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_switch_logic(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "claude-cache-watcher-check"
-            build = subprocess.run(
-                ["swiftc", "-parse-as-library", "-module-cache-path", str(Path(tmp) / "mc"),
-                 str(SRC / "ClaudeAccounts.swift"), str(SRC / "ClaudeCacheWatcher.swift"),
-                 str(ROOT / "tests/swift/ClaudeCacheWatcherCheck.swift"), "-o", str(binary)],
-                capture_output=True, text=True, timeout=180, cwd=ROOT)
-            self.assertEqual(build.returncode, 0, build.stderr)
-            r = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("claude cache watcher checks passed", r.stdout)
+        r = run_swift_check(
+            [
+                SRC / "ClaudeAccounts.swift",
+                SRC / "ClaudeCacheWatcher.swift",
+                SWIFT_TESTS_DIR / "ClaudeCacheWatcherCheck.swift",
+            ]
+        )
+        self.assertIn("claude cache watcher checks passed", r.stdout)
 
     def test_wiring(self):
         main = (SRC / "main.swift").read_text()

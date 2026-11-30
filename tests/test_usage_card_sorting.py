@@ -4,13 +4,12 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+
 FIXTURE = ROOT / "tests/fixtures/usage_card_sorting.json"
-SRC = ROOT / "Tokei/Sources/Tokei"
 
 
 def normalized_fixture():
@@ -40,20 +39,20 @@ def normalized_fixture():
 
 
 class UsageCardSortingTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Swift app is macOS-only")
+    @skip_unless_macos_swift("Swift app is macOS-only")
     def test_native_card_ordering(self):
         with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "card-sort-check"
             fixture = Path(tmp) / "fixture.json"
             fixture.write_text(json.dumps(normalized_fixture()), encoding="utf-8")
-            result = subprocess.run([
-                "swiftc", "-parse-as-library", str(SRC / "Model.swift"),
-                str(SRC / "L10n.swift"), str(SRC / "UsageCardOrdering.swift"),
-                str(ROOT / "tests/swift/UsageCardOrderingCheck.swift"), "-o", str(binary),
-            ], capture_output=True, text=True, cwd=ROOT)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            result = subprocess.run([str(binary), str(fixture)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            result = run_swift_check(
+                [
+                    SRC / "Model.swift",
+                    SRC / "L10n.swift",
+                    SRC / "UsageCardOrdering.swift",
+                    SWIFT_TESTS_DIR / "UsageCardOrderingCheck.swift",
+                ],
+                args=(str(fixture),),
+            )
             self.assertIn("usage card ordering checks passed", result.stdout)
 
     def test_windows_card_ordering(self):

@@ -2,17 +2,24 @@
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import SRC, SWIFT_TESTS_DIR, compile_swift, skip_unless_macos_swift
 
 
-@unittest.skipUnless(sys.platform == "darwin", "Native Swift model tests require macOS")
+@skip_unless_macos_swift("Native Swift model tests require macOS")
 class QuotaDetailModelTests(unittest.TestCase):
     def test_cost_compatibility_reset_jitter_and_fixture_isolation(self):
+        binary = compile_swift(
+            [
+                SRC / "QuotaDetail.swift",
+                SRC / "ToolActivity.swift",
+                SWIFT_TESTS_DIR / "QuotaDetailCheck.swift",
+            ],
+            frameworks=("Combine",),
+        )
         with tempfile.TemporaryDirectory(prefix="tokei-quota-detail-") as directory:
             tmp = Path(directory)
             home = tmp / "home"
@@ -44,17 +51,6 @@ class QuotaDetailModelTests(unittest.TestCase):
                 HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(tmp / "tmp"),
                 CLANG_MODULE_CACHE_PATH=str(tmp / "module-cache"),
                 SWIFTPM_MODULECACHE_OVERRIDE=str(tmp / "module-cache"),
-            )
-            binary = tmp / "quota-detail-check"
-            compile_result = subprocess.run(
-                ["swiftc", "-parse-as-library", "-framework", "Combine",
-                 str(ROOT / "Tokei/Sources/Tokei/QuotaDetail.swift"),
-                 str(ROOT / "Tokei/Sources/Tokei/ToolActivity.swift"),
-                 str(ROOT / "tests/swift/QuotaDetailCheck.swift"), "-o", str(binary)],
-                cwd=ROOT, env=env, capture_output=True, text=True, timeout=120,
-            )
-            self.assertEqual(
-                compile_result.returncode, 0, compile_result.stdout + compile_result.stderr
             )
             for mode in ("fixture", "no-fixture"):
                 with self.subTest(mode=mode):

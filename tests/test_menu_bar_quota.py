@@ -1,50 +1,30 @@
-import sys
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
-ROOT = Path(__file__).resolve().parents[1]
-TOKEI_SRC = ROOT / "Tokei" / "Sources" / "Tokei"
+TOKEI_SRC = SRC
 
 
 class MenuBarQuotaSourceTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_codex_5h_source_is_opt_in_and_does_not_disturb_weekly(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "menu-bar-quota-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    # 输出名带连字符时 swiftc 推导出的 module 名非法，产物一跑就 SIGKILL。
-                    "-module-name",
-                    "MenuBarQuotaCheck",
-                    str(TOKEI_SRC / "Model.swift"),
-                    str(TOKEI_SRC / "L10n.swift"),
-                    str(TOKEI_SRC / "Design.swift"),
-                    str(TOKEI_SRC / "Skin.swift"),
-                    str(TOKEI_SRC / "AccountQuotaLogic.swift"),
-                    str(TOKEI_SRC / "Motion.swift"),
-                    str(TOKEI_SRC / "PanelTypography.swift"),
-                    str(TOKEI_SRC / "SubscriptionQuotaState.swift"),
-                    str(TOKEI_SRC / "MenuBarQuota.swift"),
-                    str(TOKEI_SRC / "ToolActivity.swift"),
-                    str(ROOT / "tests/swift/MenuBarQuotaSourceCheck.swift"),
-                    "-o",
-                    str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run(
-                [str(binary)],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            self.assertIn("menu bar quota source checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                TOKEI_SRC / "Model.swift",
+                TOKEI_SRC / "L10n.swift",
+                TOKEI_SRC / "Design.swift",
+                TOKEI_SRC / "Skin.swift",
+                TOKEI_SRC / "AccountQuotaLogic.swift",
+                TOKEI_SRC / "Motion.swift",
+                TOKEI_SRC / "PanelTypography.swift",
+                TOKEI_SRC / "SubscriptionQuotaState.swift",
+                TOKEI_SRC / "MenuBarQuota.swift",
+                TOKEI_SRC / "ToolActivity.swift",
+                SWIFT_TESTS_DIR / "MenuBarQuotaSourceCheck.swift",
+            ],
+            module_name="MenuBarQuotaCheck",
+        )
+        self.assertIn("menu bar quota source checks passed", result.stdout)
 
 
 if __name__ == "__main__":

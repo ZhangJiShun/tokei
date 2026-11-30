@@ -1,5 +1,4 @@
 """输出速度与首字延迟：按请求计时，按「天 × 模型」汇总。"""
-import sys
 import json
 import tempfile
 import unittest
@@ -8,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 from test_codex_limits import USAGE
 
 
@@ -226,10 +226,6 @@ class ClaudePerfTests(unittest.TestCase):
         self.assertEqual(round(summary["ttft"], 1), 0.5, "从用户消息算起")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DurationFieldPerfTests(unittest.TestCase):
     """日志自带耗时字段的工具：只能算端到端（含首字等待）。"""
 
@@ -383,22 +379,15 @@ class LogAndDatabasePerfTests(unittest.TestCase):
 
 
 class PerfStatMergeSwiftTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_devices_merge_by_recomputing_the_averages(self):
-        import subprocess
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "perf-stat-merge-check"
-            result = subprocess.run(
-                ["swiftc", "-parse-as-library",
-                 str(root / "Tokei/Sources/Tokei/Model.swift"),
-                 str(root / "Tokei/Sources/Tokei/L10n.swift"),
-                 str(root / "tests/swift/PerfStatMergeCheck.swift"),
-                 "-o", str(binary)],
-                capture_output=True, text=True, cwd=root)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        result = run_swift_check(
+            [
+                SRC / "Model.swift",
+                SRC / "L10n.swift",
+                SWIFT_TESTS_DIR / "PerfStatMergeCheck.swift",
+            ]
+        )
         self.assertIn("perf stat merge checks passed", result.stdout)
 
     def test_every_range_with_perf_merges_it_across_devices(self):
@@ -424,3 +413,7 @@ class UsageDecodeStackTests(unittest.TestCase):
                      if path.name != "Model.swift"
                      and "decode(Usage.self" in path.read_text(encoding="utf-8")]
         self.assertEqual(offenders, [], "请改用 Usage.decode(from:)")
+
+
+if __name__ == "__main__":
+    unittest.main()

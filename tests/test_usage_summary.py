@@ -1,53 +1,35 @@
-import sys
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
-ROOT = Path(__file__).resolve().parents[1]
-TOKEI_SRC = ROOT / "Tokei" / "Sources" / "Tokei"
+TOKEI_SRC = SRC
 
 
 class UsageSummaryBuilderTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_summary_builder_period_visibility_and_totals(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "usage-summary-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    str(TOKEI_SRC / "Model.swift"),
-                    str(TOKEI_SRC / "L10n.swift"),
-                    str(TOKEI_SRC / "Design.swift"),
-                    str(TOKEI_SRC / "Skin.swift"),
-                    str(TOKEI_SRC / "SkinBackdrop.swift"),
-                    str(TOKEI_SRC / "SkinLayerBackdrop.swift"),
-                    str(TOKEI_SRC / "SkinScenes.swift"),
-                    str(TOKEI_SRC / "SkinSceneKit.swift"),
-                    str(TOKEI_SRC / "SkinSceneMonTue.swift"),
-                    str(TOKEI_SRC / "SkinSceneWedThu.swift"),
-                    str(TOKEI_SRC / "SkinSceneFriSatSun.swift"),
-                    str(TOKEI_SRC / "AccountQuotaLogic.swift"),
-                    str(TOKEI_SRC / "Motion.swift"),
-                    str(TOKEI_SRC / "PanelTypography.swift"),
-                    str(TOKEI_SRC / "UsageSummaryBuilder.swift"),
-                    str(TOKEI_SRC / "UsageShareImage.swift"),
-                    str(ROOT / "tests/swift/UsageSummaryBuilderCheck.swift"),
-                    "-o",
-                    str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run(
-                [str(binary)],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            self.assertIn("usage summary builder checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                TOKEI_SRC / "Model.swift",
+                TOKEI_SRC / "L10n.swift",
+                TOKEI_SRC / "Design.swift",
+                TOKEI_SRC / "Skin.swift",
+                TOKEI_SRC / "SkinBackdrop.swift",
+                TOKEI_SRC / "SkinLayerBackdrop.swift",
+                TOKEI_SRC / "SkinScenes.swift",
+                TOKEI_SRC / "SkinSceneKit.swift",
+                TOKEI_SRC / "SkinSceneMonTue.swift",
+                TOKEI_SRC / "SkinSceneWedThu.swift",
+                TOKEI_SRC / "SkinSceneFriSatSun.swift",
+                TOKEI_SRC / "AccountQuotaLogic.swift",
+                TOKEI_SRC / "Motion.swift",
+                TOKEI_SRC / "PanelTypography.swift",
+                TOKEI_SRC / "UsageSummaryBuilder.swift",
+                TOKEI_SRC / "UsageShareImage.swift",
+                SWIFT_TESTS_DIR / "UsageSummaryBuilderCheck.swift",
+            ]
+        )
+        self.assertIn("usage summary builder checks passed", result.stdout)
 
 
 if __name__ == "__main__":

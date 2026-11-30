@@ -1,32 +1,20 @@
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class ToolActivityTests(unittest.TestCase):
     """菜单栏动态显示里「判断正在用哪个工具」的纯逻辑。"""
 
+    @skip_unless_macos_swift()
     def test_activity_tracking_log_classification_and_window_choice(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "tool-activity-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    "-module-cache-path", str(Path(tmp) / "module-cache"),
-                    str(ROOT / "Tokei/Sources/Tokei/ToolActivity.swift"),
-                    str(ROOT / "tests/swift/ToolActivityCheck.swift"),
-                    "-o", str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
-            self.assertIn("tool activity checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "ToolActivity.swift",
+                SWIFT_TESTS_DIR / "ToolActivityCheck.swift",
+            ]
+        )
+        self.assertIn("tool activity checks passed", result.stdout)
 
     def test_session_log_roots_match_the_collector(self):
         """各工具的会话目录要和采集器认的一致，否则「在用」永远认不出来。"""

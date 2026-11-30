@@ -1,36 +1,19 @@
-import sys
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class QoderUsageModelTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_qoder_harness_models_keep_exact_usage_separate(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "qoder-usage-model-check"
-            result = subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    str(ROOT / "Tokei/Sources/Tokei/Model.swift"),
-                    str(ROOT / "Tokei/Sources/Tokei/L10n.swift"),
-                    str(ROOT / "tests/swift/QoderUsageModelCheck.swift"),
-                    "-o",
-                    str(binary),
-                ],
-                capture_output=True,
-                text=True,
-                cwd=ROOT,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("qoder usage model checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "Model.swift",
+                SRC / "L10n.swift",
+                SWIFT_TESTS_DIR / "QoderUsageModelCheck.swift",
+            ]
+        )
+        self.assertIn("qoder usage model checks passed", result.stdout)
 
     def test_usage_decoder_does_not_fallback_qoderwork_to_qoder(self):
         source = (ROOT / "Tokei/Sources/Tokei/Model.swift").read_text()

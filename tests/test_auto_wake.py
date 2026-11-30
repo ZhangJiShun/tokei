@@ -1,35 +1,19 @@
-import subprocess
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "Tokei/Sources/Tokei"
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class AutoWakeTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_parser_planner_and_engine(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "auto-wake-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    str(SRC / "AutoWakeCore.swift"),
-                    str(SRC / "AutoWakeEngine.swift"),
-                    str(ROOT / "tests/swift/AutoWakeCheck.swift"),
-                    "-o",
-                    str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("auto wake checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "AutoWakeCore.swift",
+                SRC / "AutoWakeEngine.swift",
+                SWIFT_TESTS_DIR / "AutoWakeCheck.swift",
+            ]
+        )
+        self.assertIn("auto wake checks passed", result.stdout)
 
     def test_wake_command_stays_minimal_and_isolated(self):
         source = (SRC / "AutoWakeEngine.swift").read_text()
@@ -50,25 +34,15 @@ class AutoWakeTests(unittest.TestCase):
         self.assertIn("guard enabled, systemAwake", manager)
         self.assertIn("failureStreak.removeAll()", manager)
 
-    @unittest.skipUnless(sys.platform == "darwin", "Native Swift app tests require macOS")
+    @skip_unless_macos_swift()
     def test_codex_planner_and_output(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "codex-wake-check"
-            subprocess.run(
-                [
-                    "swiftc",
-                    "-parse-as-library",
-                    str(SRC / "CodexWakeCore.swift"),
-                    str(ROOT / "tests/swift/CodexWakeCheck.swift"),
-                    "-o",
-                    str(binary),
-                ],
-                check=True,
-                cwd=ROOT,
-            )
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("codex wake checks passed", result.stdout)
+        result = run_swift_check(
+            [
+                SRC / "CodexWakeCore.swift",
+                SWIFT_TESTS_DIR / "CodexWakeCheck.swift",
+            ]
+        )
+        self.assertIn("codex wake checks passed", result.stdout)
 
     def test_codex_wake_stays_out_of_stats(self):
         source = (SRC / "CodexWakeManager.swift").read_text()
