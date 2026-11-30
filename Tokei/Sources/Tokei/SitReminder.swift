@@ -13,10 +13,10 @@ final class SitReminder: ObservableObject {
     private var sleepObservers: [NSObjectProtocol] = []
     private let idleAwayThreshold: Double = 300   // 空闲 ≥5 分钟 = 离开,计时清零
 
-    var enabled: Bool { UserDefaults.standard.bool(forKey: "sitReminderOn") }
+    var enabled: Bool { UserDefaults.standard.value(for: AppPreferences.sitReminderOn) }
     var intervalMin: Int {
-        let v = UserDefaults.standard.integer(forKey: "sitReminderInterval")
-        return v == 0 ? 90 : v
+        let v = UserDefaults.standard.value(for: AppPreferences.sitReminderInterval)
+        return v > 0 ? v : AppPreferences.sitReminderInterval.defaultValue
     }
 
     func updateRunning() { enabled ? start() : stop() }

@@ -142,7 +142,7 @@ struct AutoWakeAccountRow: View {
             if let reset = state.lastKnownReset, reset <= Int(Date().timeIntervalSince1970) {
                 return (Theme.tSecondary, L("窗口已结束 · 等待唤醒"))
             }
-            return (Theme.okGreen, L("窗口进行中 · %@ 重置", resetText(state.lastKnownReset)))
+            return (Theme.okGreen, L("窗口进行中 · %@ 重置", Fmt.resetOrTodayTime(state.lastKnownReset)))
         case .idle:
             return (Theme.tSecondary, L("窗口空闲 · 即将唤醒"))
         case .needsLogin:
@@ -152,31 +152,21 @@ struct AutoWakeAccountRow: View {
         case .limited:
             // 窗口已知还在进行中就照常显示（旧版本存下来的「限流」状态也一样处理）。
             if let reset = state.lastKnownReset, reset > Int(Date().timeIntervalSince1970) {
-                return (Theme.okGreen, L("窗口进行中 · %@ 重置", resetText(reset)))
+                return (Theme.okGreen, L("窗口进行中 · %@ 重置", Fmt.resetOrTodayTime(reset)))
             }
             return (Theme.tSecondary, L("额度接口暂时限流，稍后自动重试"))
         case .weekFull:
-            return (Theme.warnOrange, L("周额度已用尽 · %@ 重置后自动唤醒", resetText(state.weekFullUntil)))
+            return (Theme.warnOrange, L("周额度已用尽 · %@ 重置后自动唤醒", Fmt.resetOrTodayTime(state.weekFullUntil)))
         case .unknown:
             return (Theme.tTertiary, L("检查中…"))
         }
-    }
-
-    /// 今天的只写时间，别的日子带日期。
-    private func resetText(_ epoch: Int?) -> String {
-        guard let epoch else { return "?" }
-        let date = Date(timeIntervalSince1970: TimeInterval(epoch))
-        if Calendar.current.isDateInToday(date) {
-            return Fmt.hmFormatter.string(from: date)
-        }
-        return Fmt.reset(epoch)
     }
 
     /// 状态后面接这个账号自己的「上次唤醒」。失败时才写出失败次数。
     private func statusText(_ base: String, state: AutoWakeAccountState, loggedIn: Bool) -> String {
         // 周额度用尽时不接「上次唤醒没确认」：那是在等周额度，不是唤醒出了问题。
         guard loggedIn, state.status != .weekFull, let at = state.lastWakeAt else { return base }
-        let when = resetText(at)
+        let when = Fmt.resetOrTodayTime(at)
         if state.lastWakeOK == true { return base + " · " + L("上次唤醒 %@", when) }
         return base + " · " + L("上次唤醒 %@ 没确认（连续失败 %@ 次）", when, "\(state.failCount)")
     }

@@ -10,20 +10,20 @@ final class KeyboardLock: ObservableObject {
     @Published private(set) var endsAt: Date?
 
     /// 设置项（UserDefaults，设置页用 @AppStorage 读写同一份）。
-    static let minutesKey = "keyboardLockMinutes"
-    static let blockMouseKey = "keyboardLockBlockMouse"
-    static let holdKey = "keyboardLockHoldToUnlock"
+    static let minutesKey = AppPreferences.keyboardLockMinutes.name
+    static let blockMouseKey = AppPreferences.keyboardLockBlockMouse.name
+    static let holdKey = AppPreferences.keyboardLockHoldToUnlock.name
 
     /// 自动解锁的默认时长（分钟）和设置里的可选项；擦一下键盘用不了多久，默认取短的。
-    static let defaultMinutes = 2
+    static let defaultMinutes = AppPreferences.keyboardLockMinutes.defaultValue
     static let minuteChoices = [2, 5, 10]
 
     static var minutes: Int {
-        let v = UserDefaults.standard.integer(forKey: minutesKey)
+        let v = UserDefaults.standard.value(for: AppPreferences.keyboardLockMinutes)
         return v > 0 ? v : defaultMinutes
     }
-    static var blockMouse: Bool { UserDefaults.standard.object(forKey: blockMouseKey) as? Bool ?? true }
-    static var holdToUnlock: Bool { UserDefaults.standard.object(forKey: holdKey) as? Bool ?? true }
+    static var blockMouse: Bool { UserDefaults.standard.value(for: AppPreferences.keyboardLockBlockMouse) }
+    static var holdToUnlock: Bool { UserDefaults.standard.value(for: AppPreferences.keyboardLockHoldToUnlock) }
 
     /// 解锁按钮的点击范围（全局坐标，左上角为原点，和事件里的位置同一套）。事件回调在主线程跑，直接读。
     fileprivate var buttonRect = CGRect.zero

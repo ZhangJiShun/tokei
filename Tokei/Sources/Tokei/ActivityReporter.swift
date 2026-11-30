@@ -37,8 +37,7 @@ final class ActivityReporter: NSObject, URLSessionTaskDelegate {
         self.defaults = defaults
         // Registration supplies a default without overwriting a saved opt-out.
         defaults.register(defaults: [Self.enabledKey: true])
-        self.stateURL = stateURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Tokei/Telemetry/state.json")
+        self.stateURL = stateURL ?? TokeiPaths.telemetryStateFile
         self.endpoint = endpoint
         self.configuration = configuration
         self.clock = clock

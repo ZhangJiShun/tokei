@@ -3,17 +3,17 @@ import Foundation
 // 账号页「额度聚合」用到的纯逻辑：不碰 SwiftUI，方便单独编译测试。
 
 /// 同一工具的多个额度窗口，用工具色的深浅区分：窗口从短到长（5h → 周 → 月）不透明度依次变浅。
-/// 表盘的同心环、账号页的额度条、图例圆点都从这里取，别处不要再写一份。
+/// 表盘的同心环、账号页的额度条、图例圆点都从 `QuotaPolicy` 统一取数。
 enum WindowTier {
-    static let opacities: [Double] = [1, 0.68, 0.46]
+    static let opacities: [Double] = QuotaPolicy.windowTierOpacities
 
     static func opacity(_ index: Int) -> Double {
-        opacities[min(max(index, 0), opacities.count - 1)]
+        QuotaPolicy.tierOpacity(forIndex: index)
     }
 
     /// 剩余 ≤30%（橙、红）要最醒目，不再分层；读数过期整体变淡。
-    static func isAlert(remaining: Double) -> Bool { remaining <= 30 }
-    static let staleOpacity = 0.45
+    static func isAlert(remaining: Double) -> Bool { QuotaPolicy.alertLevel(remainingPct: remaining) != .ok }
+    static let staleOpacity = QuotaPolicy.staleOpacity
 }
 
 /// Codex 订阅到期条的状态。

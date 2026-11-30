@@ -146,13 +146,52 @@ def _content_hash(
     return h.hexdigest()[:24]
 
 
+_PURE_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = (
+    ("TokeiPaths", "TokeiPaths.swift"),
+    ("AppPreferences", "AppPreferences.swift"),
+    ("ToolRegistry", "ToolRegistry.swift"),
+    ("QuotaPolicy", "QuotaPolicy.swift"),
+    ("UsageMetrics", "UsageMetrics.swift"),
+)
+
+
+def _locate_source(filename: str) -> Path | None:
+    for root in (CORE_SRC, SRC):
+        candidate = root / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _resolve_sources(sources: Iterable[str | Path]) -> list[Path]:
     out: list[Path] = []
+    seen: set[Path] = set()
     for item in sources:
         p = Path(item)
         if not p.is_absolute():
             p = ROOT / p
-        out.append(p)
+        resolved = p.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            out.append(p)
+
+    # Transitively include pure Foundation SSOT leaf files referenced by compiled sources.
+    changed = True
+    while changed:
+        changed = False
+        combined = ""
+        for p in out:
+            try:
+                combined += "\n" + p.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                pass
+        for symbol, filename in _PURE_SSOT_SYMBOLS:
+            if re.search(r"\b" + symbol + r"\b", combined):
+                dep = _locate_source(filename)
+                if dep is not None and dep.resolve() not in seen:
+                    seen.add(dep.resolve())
+                    out.insert(0, dep)
+                    changed = True
     return out
 
 

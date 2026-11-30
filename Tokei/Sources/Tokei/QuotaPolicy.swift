@@ -1,0 +1,76 @@
+import Foundation
+
+/// Single Source of Truth for quota warning thresholds, multi-window color opacities,
+/// staleness TTLs, and Antigravity window ordering.
+enum QuotaPolicy {
+    /// ≤15% critical (red), ≤30% warning (orange).
+    static let criticalRemainingPct: Double = 15
+    static let warningRemainingPct: Double = 30
+    /// Stale reading opacity multiplier.
+    static let staleOpacity: Double = 0.45
+    /// Multi-window opacity tiers from shortest to longest window (5h -> week -> month).
+    static let windowTierOpacities: [Double] = [1.0, 0.68, 0.46]
+
+    /// Standard freshness windows (seconds) and future clock-skew tolerance.
+    static let standardStaleTTL: Int = 1800
+    static let exhaustedStaleTTL: Int = 3600
+    static let claudeExhaustedStaleTTL: Int = 2 * 60 * 60
+    static let antigravityStaleTTL: Int = 2400
+    static let futureSkewTolerance: Int = 300
+
+    enum AlertLevel: Equatable {
+        case ok
+        case warning
+        case critical
+    }
+
+    static func alertLevel(remainingPct: Double) -> AlertLevel {
+        if remainingPct <= criticalRemainingPct { return .critical }
+        if remainingPct <= warningRemainingPct { return .warning }
+        return .ok
+    }
+
+    static func tierOpacity(forIndex index: Int) -> Double {
+        let clamped = min(max(index, 0), windowTierOpacities.count - 1)
+        return windowTierOpacities[clamped]
+    }
+
+    /// Unified Claude staleness TTL: 2h when 5h or week window is exhausted and not yet reset, else 30m.
+    static func claudeMaxAge(
+        q5: Double?, q5Reset: Int?,
+        q7: Double?, q7Reset: Int?,
+        now: Int
+    ) -> Int {
+        let exhausted = [(q5, q5Reset), (q7, q7Reset)].contains { used, reset in
+            (used ?? 0) >= 100 && (reset ?? 0) > now
+        }
+        return exhausted ? claudeExhaustedStaleTTL : standardStaleTTL
+    }
+
+    static func isTimestampFresh(_ updated: Int?, now: Int, maxAge: Int = standardStaleTTL) -> Bool {
+        guard let updated, updated > 0 else { return false }
+        let age = now - updated
+        return age <= maxAge && age >= -futureSkewTolerance
+    }
+
+    static func isWindowStale(
+        updated: Int?,
+        reset: Int?,
+        explicitStale: Bool = false,
+        now: Int,
+        maxAge: Int = standardStaleTTL
+    ) -> Bool {
+        if explicitStale { return true }
+        if let reset, reset <= now { return true }
+        return !isTimestampFresh(updated, now: now, maxAge: maxAge)
+    }
+
+    /// Canonical sort key for Antigravity windows:
+    /// Gemini (5h -> week) -> Claude/GPT (5h -> week) -> Argon (week) -> others.
+    static func antigravityWindowOrderKey(_ windowID: String) -> (Int, Int) {
+        if windowID == "antigravity-gemini-argon-weekly" { return (2, 1) }
+        let group = windowID.hasPrefix("antigravity-gemini-") ? 0 : (windowID.hasPrefix("antigravity-3p-") ? 1 : 2)
+        let isShort = windowID.hasSuffix("-5h") || windowID.hasSuffix("5h")
+        return (group, isShort ? 0 : 1)
+    }
+}

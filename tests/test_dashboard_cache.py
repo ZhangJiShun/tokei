@@ -253,10 +253,12 @@ class DashboardCacheTests(unittest.TestCase):
     def test_swift_dashboard_uses_synced_grok_bot_provider_data(self):
         root = Path(__file__).resolve().parents[1]
         dashboard = (root / "Tokei/Sources/Tokei/DashboardView.swift").read_text()
+        registry = (root / "Tokei/Sources/Tokei/ToolRegistry.swift").read_text()
         sync = (root / "Tokei/Sources/Tokei/SyncManager.swift").read_text()
 
         self.assertNotIn('(\"grok_bot\", \"Grok Bot\", usage.grokBot.quota', dashboard)
-        self.assertIn('case \"grok_bot\": return Theme.grokBot', dashboard)
+        self.assertIn("Theme.toolColor(for: tool, fallback: Theme.claude)", dashboard)
+        self.assertIn('id: "grok-bot", aliases: ["grok_bot"', registry)
         self.assertIn('grokBotModelsForCurrentScope(usage:', dashboard)
         self.assertIn('u.grokBot.quota = peer.usage.grokBot.quota', sync)
 
@@ -265,10 +267,13 @@ class DashboardCacheTests(unittest.TestCase):
         model = (root / "Tokei/Sources/Tokei/Model.swift").read_text()
         sync = (root / "Tokei/Sources/Tokei/SyncManager.swift").read_text()
         dashboard = (root / "Tokei/Sources/Tokei/DashboardView.swift").read_text()
+        usage_metrics = (root / "Tokei/Sources/Tokei/UsageMetrics.swift").read_text()
 
         self.assertIn("var `in`: Int = 0", model)
         self.assertIn("d.in += s.in; d.out += s.out", sync)
-        self.assertIn("+ qoderwork.in + qoderwork.out", dashboard)
+        self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
+        self.assertIn('case "qoderwork":', usage_metrics)
+        self.assertIn("return r.in + r.out", usage_metrics)
 
     def test_valid_cache_is_loaded_once_without_rescanning(self):
         cache = {"v": USAGE._SCAN_CACHE_VERSION, "_dirty": False}

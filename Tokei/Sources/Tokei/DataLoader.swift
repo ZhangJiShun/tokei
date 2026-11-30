@@ -13,8 +13,7 @@ final class DataLoader {
     }
 
     static var scriptPath: String = {
-        let userScript = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".tokei/usage.30s.py").path
+        let userScript = TokeiPaths.collectorScriptFile.path
         if let bundled = Bundle.main.resourcePath {
             let bundledScript = (bundled as NSString).appendingPathComponent("usage.30s.py")
             if FileManager.default.fileExists(atPath: bundledScript) {
@@ -27,11 +26,10 @@ final class DataLoader {
         return userScript
     }()
 
-    private static let lastUsageURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".tokei/last_usage.json")
+    private static let lastUsageURL = TokeiPaths.lastUsageFile
 
     private static func syncToUserDir(from resourceDir: String) {
-        let dest = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei")
+        let dest = TokeiPaths.tokeiDir()
         CollectorScriptInstaller.sync(
             resourceDir: resourceDir,
             userDir: dest,
@@ -99,8 +97,7 @@ final class DataLoader {
     }
 
     private static var claudeQuotaStateURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".tokei/claude_quota_swift_cache.json")
+        TokeiPaths.claudeQuotaSwiftCacheFile
     }
 
 
@@ -502,8 +499,7 @@ final class DataLoader {
     }
 
     private static var deepSeekCacheURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".tokei/cache/dsh-sessions", isDirectory: true)
+        TokeiPaths.dshDecompressedDir
     }
 
     @discardableResult
@@ -710,15 +706,12 @@ final class DataLoader {
 
     private static func normalizeClaudeQuota(_ claude: inout [String: Any]) {
         let now = Int(Date().timeIntervalSince1970)
-        let updated = intValue(claude["q_updated"]) ?? 0
-        let age = now - updated
-        // 5h 或周额度用尽后，CLI 额度桥放慢到每小时查一次，
-        // 过期线跟着放宽到两小时，否则耗尽期间会一直显示过期。
-        let exhausted = [("q5", "q5_reset"), ("q7", "q7_reset")].contains { valueKey, resetKey in
-            (numberValue(claude[valueKey]) ?? 0) >= 100 && (intValue(claude[resetKey]) ?? 0) > now
-        }
-        let staleAfter = exhausted ? claudeExhaustedQuotaStaleTTL : claudeQuotaStaleTTL
-        let sourceStale = updated <= 0 || age > staleAfter || age < -300
+        let updated = intValue(claude["q_updated"])
+        let staleAfter = QuotaPolicy.claudeMaxAge(
+            q5: numberValue(claude["q5"]), q5Reset: intValue(claude["q5_reset"]),
+            q7: numberValue(claude["q7"]), q7Reset: intValue(claude["q7_reset"]),
+            now: now
+        )
         for (valueKey, resetKey, staleKey) in [
             ("q5", "q5_reset", "q5_stale"),
             ("q7", "q7_reset", "q7_stale"),
@@ -728,8 +721,12 @@ final class DataLoader {
                 claude.removeValue(forKey: staleKey)
                 continue
             }
-            let resetExpired = intValue(claude[resetKey]).map { $0 <= now } ?? false
-            claude[staleKey] = sourceStale || resetExpired
+            claude[staleKey] = QuotaPolicy.isWindowStale(
+                updated: updated,
+                reset: intValue(claude[resetKey]),
+                now: now,
+                maxAge: staleAfter
+            )
         }
     }
 
@@ -875,19 +872,19 @@ final class DataLoader {
             environment.removeValue(forKey: "TOKEI_CLAUDE_QUOTA_JSON")
         }
         // 设置「Codex 订阅到期日查询」：关掉后采集器不再联网核实到期日，只用令牌里的旧快照。
-        if UserDefaults.standard.object(forKey: "codexSubscriptionLookupEnabled") as? Bool == false {
+        if !UserDefaults.standard.value(for: AppPreferences.codexSubscriptionLookupEnabled) {
             environment["TOKEI_CODEX_SUBSCRIPTION_LOOKUP"] = "0"
         } else {
             environment.removeValue(forKey: "TOKEI_CODEX_SUBSCRIPTION_LOOKUP")
         }
         // 设置「Codex 实时额度查询」：关掉后不再向 chatgpt.com 查 Codex 额度和重置卡，只显示本地日志里的用量。
-        if UserDefaults.standard.object(forKey: "codexLiveQuotaEnabled") as? Bool == false {
+        if !UserDefaults.standard.value(for: AppPreferences.codexLiveQuotaEnabled) {
             environment["TOKEI_CODEX_LIVE_QUOTA"] = "0"
         } else {
             environment.removeValue(forKey: "TOKEI_CODEX_LIVE_QUOTA")
         }
         // 设置「模型价格自动核对」：关掉后遇到价目表里没有的新模型也不联网核价，只用内置价格表。
-        if UserDefaults.standard.object(forKey: "autoPricingEnabled") as? Bool == false {
+        if !UserDefaults.standard.value(for: AppPreferences.autoPricingEnabled) {
             environment["TOKEI_AUTO_PRICING"] = "0"
         } else {
             environment.removeValue(forKey: "TOKEI_AUTO_PRICING")

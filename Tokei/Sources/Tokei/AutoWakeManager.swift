@@ -36,15 +36,11 @@ final class AutoWakeManager: ObservableObject {
     private var failureStreak: [Int: Int] = [:]
     private let saveLock = NSLock()
 
-    private let root: URL = {
-        if let path = ProcessInfo.processInfo.environment["TOKEI_AUTOWAKE_ROOT"], !path.isEmpty {
-            return URL(fileURLWithPath: path, isDirectory: true)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei", isDirectory: true)
-    }()
-
+    private let root: URL = TokeiPaths.autoWakeRoot()
     private var stateURL: URL { root.appendingPathComponent("autowake_state.json") }
     private var workDirectory: URL { root.appendingPathComponent("autowake-cwd", isDirectory: true) }
+    private var started = false
+    private var lastPreferenceDigest: (Bool, Bool, Bool, String?)?
 
     func configDir(_ slot: Int) -> String {
         root.appendingPathComponent("claude-acct\(slot)", isDirectory: true).path
@@ -72,19 +68,32 @@ final class AutoWakeManager: ObservableObject {
     // MARK: 生命周期
 
     func start() {
+        guard !started else { return }
+        started = true
         loadStates()
         log("启动") // l10n-ignore
         refreshClaudePath()
-        queue.async { [weak self] in self?.rearm() }
-        // 改了总开关或账号开关，马上按新设置重新定闹钟。
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.lastPreferenceDigest = (self.enabled, self.accountEnabled(1), self.accountEnabled(2),
+                                         UserDefaults.standard.string(forKey: Self.claudePathKey))
+            self.rearm()
+        }
+        // 只在自动唤醒相关的设置真的变了时才重排闹钟，避免改别的设置无故拆重建定时器。
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
         ) { [weak self] _ in
             guard let self else { return }
-            self.queue.async { self.rearm() }
-            let override = UserDefaults.standard.string(forKey: Self.claudePathKey)
-            if override != self.lastCheckedClaudeOverride {
-                self.refreshClaudePath()
+            self.queue.async {
+                let override = UserDefaults.standard.string(forKey: Self.claudePathKey)
+                let digest = (self.enabled, self.accountEnabled(1), self.accountEnabled(2), override)
+                if let prev = self.lastPreferenceDigest, prev == digest { return }
+                let prevOverride = self.lastPreferenceDigest?.3
+                self.lastPreferenceDigest = digest
+                self.rearm()
+                if override != prevOverride {
+                    self.refreshClaudePath()
+                }
             }
         }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(

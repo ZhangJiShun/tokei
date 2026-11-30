@@ -273,39 +273,7 @@ struct DashboardView: View {
     }
 
     func modelTint(_ tool: String) -> Color {
-        switch tool {
-        case "codex": return Theme.codex
-        case "codex_reserve": return Theme.codex
-        case "gemini": return Theme.gemini
-        case "cursor": return Theme.cursor
-        case "zai": return Theme.zai
-        case "grok_bot": return Theme.grokBot
-        case "doubaowork": return Theme.doubaoWork
-        case "grok": return Theme.grok
-        case "qoder": return Theme.qoder
-        case "qoderwork": return Theme.qoderwork
-        case "qodercli": return Theme.qodercli
-        case "qodercli_cn": return Theme.qodercliCN
-        case "hermes": return Theme.hermes
-        case "zcode": return Theme.zcode
-        case "mimocode": return Theme.mimocode
-        case "openclaw": return Theme.openclaw
-        case "pi": return Theme.pi
-        case "prime_agent": return Theme.primeAgent
-        case "workbuddy": return Theme.workbuddy
-        case "workbuddy_ai": return Theme.workbuddyAI
-        case "codebuddy": return Theme.codebuddy
-        case "deepseek_harness": return Theme.deepseekHarness
-        case "opencode": return Theme.opencode
-        case "qwencode": return Theme.qwencode
-        case "kimicode": return Theme.kimicode
-        case "musecode": return Theme.musecode
-        case "cmdcode": return Theme.cmdcode
-        case "copilot": return Theme.copilot
-        case "devin": return Theme.devin
-        case "minimax": return Theme.minimax
-        default: return Theme.claude
-        }
+        Theme.toolColor(for: tool, fallback: Theme.claude)
     }
 
     // MARK: - Projects
@@ -519,14 +487,16 @@ struct DashboardView: View {
         }
     }
 
-    /// 热力图：单一色相（系统强调色）的 5 级深浅，浅/深色外观下都清晰。
-    static let heatColors: [Color] = [
-        Theme.controlFill,                 // L0: 无活动
-        Theme.accent.opacity(0.24),
-        Theme.accent.opacity(0.46),
-        Theme.accent.opacity(0.70),
-        Theme.accent,
-    ]
+    /// 热力图：单一色相（随当前皮肤强调色实时取值）的 5 级深浅，浅/深色外观下都清晰。
+    static var heatColors: [Color] {
+        [
+            Theme.controlFill,                 // L0: 无活动
+            Theme.accent.opacity(0.24),
+            Theme.accent.opacity(0.46),
+            Theme.accent.opacity(0.70),
+            Theme.accent,
+        ]
+    }
 
     func heatColor(activity: Double, max: Double) -> Color {
         if activity <= 0 || max <= 0 { return Self.heatColors[0] }
@@ -780,25 +750,7 @@ struct DashboardView: View {
     }
 
     static func firstDayString(for period: WrappedPeriod) -> String? {
-        let today = Date()
-        let cal = Calendar.current
-        let fmt = Fmt.ymdFormatter
-        switch period {
-        case .all:
-            return nil
-        case .day:
-            return fmt.string(from: today)
-        case .week:
-            let weekday = cal.component(.weekday, from: today)
-            let daysFromMonday = (weekday + 5) % 7
-            return fmt.string(from: cal.date(byAdding: .day, value: -daysFromMonday, to: today) ?? today)
-        case .month:
-            let start = cal.date(from: cal.dateComponents([.year, .month], from: today)) ?? today
-            return fmt.string(from: start)
-        case .year:
-            let start = cal.date(from: cal.dateComponents([.year], from: today)) ?? today
-            return fmt.string(from: start)
-        }
+        period == .all ? nil : firstDay(for: period)
     }
 
     static func mergeDaily(_ lhs: DailyCost, _ rhs: DailyCost) -> DailyCost {
@@ -808,6 +760,7 @@ struct DashboardView: View {
                   codex_reserve: (lhs.codex_reserve ?? 0) + (rhs.codex_reserve ?? 0),
                   grok: (lhs.grok ?? 0) + (rhs.grok ?? 0),
                   pi: lhs.pi + rhs.pi,
+                  prime_agent: (lhs.prime_agent ?? 0) + (rhs.prime_agent ?? 0),
                   workbuddy: (lhs.workbuddy ?? 0) + (rhs.workbuddy ?? 0),
                   workbuddy_ai: (lhs.workbuddy_ai ?? 0) + (rhs.workbuddy_ai ?? 0),
                   codebuddy: (lhs.codebuddy ?? 0) + (rhs.codebuddy ?? 0),
@@ -1079,66 +1032,11 @@ struct DashboardView: View {
     }
 
     static func usageTotalTokens(_ usage: Usage, _ key: RangeKey) -> Int {
-        let claude = usage.claude.ranges.get(key)
-        let codex = usage.codex.ranges.get(key)
-        let reserve = usage.codex.reserveRanges?.get(key) ?? CodexRange()
-        let gemini = usage.gemini.ranges.get(key)
-        let grok = usage.grok.ranges.get(key)
-        let qoderwork = usage.qoderwork.ranges.get(key)
-        let qoder = usage.qoder.ranges.get(key)
-        let qodercli = usage.qodercli.ranges.get(key)
-        let qodercliCN = usage.qodercliCN.ranges.get(key)
-        return claude.in + claude.out + claude.cr + claude.cw
-            + codex.tokens
-            + reserve.tokens
-            + gemini.in + gemini.cached + gemini.out + gemini.thoughts
-            + (grok.usage_available ? grok.tokens : 0)
-            + qoderwork.in + qoderwork.out
-            + qoder.in + qoder.cached + qoder.out
-            + qodercli.totalTokens
-            + qodercliCN.totalTokens
-            + hermesTotal(usage.hermes.ranges.get(key))
-            + tokenUsageTotal(usage.zcode.ranges.get(key))
-            + tokenUsageTotal(usage.mimocode.ranges.get(key))
-            + openClawTotal(usage.openclaw.ranges.get(key))
-            + tokenUsageTotal(usage.pi.ranges.get(key))
-            + tokenUsageTotal(usage.workbuddy.ranges.get(key))
-            + tokenUsageTotal(usage.workbuddyAI.ranges.get(key))
-            + tokenUsageTotal(usage.codebuddy.ranges.get(key))
-            + tokenUsageTotal(usage.deepseekHarness.ranges.get(key))
-            + tokenUsageTotal(usage.opencode.ranges.get(key))
-            + tokenUsageTotal(usage.qwencode.ranges.get(key))
-            + tokenUsageTotal(usage.kimicode.ranges.get(key))
-            + tokenUsageTotal(usage.musecode.ranges.get(key), reasonIncludedInOutput: true)
-            + tokenUsageTotal(usage.cmdcode.ranges.get(key))
-            + tokenUsageTotal(usage.copilot.ranges.get(key))
-            + tokenUsageTotal(usage.devin.ranges.get(key))
-            + tokenUsageTotal(usage.minimax.ranges.get(key))
+        UsageMetrics.totalTokens(in: usage, range: key)
     }
 
     static func usageTotalCost(_ usage: Usage, _ key: RangeKey) -> Double {
-        usage.claude.ranges.get(key).cost
-            + usage.codex.ranges.get(key).cost
-            + (usage.codex.reserveRanges?.get(key).cost ?? 0)
-            + usage.gemini.ranges.get(key).cost
-            + usage.hermes.ranges.get(key).cost
-            + usage.zcode.ranges.get(key).cost
-            + usage.mimocode.ranges.get(key).cost
-            + usage.openclaw.ranges.get(key).cost
-            + usage.pi.ranges.get(key).cost
-             + usage.prime_agent.ranges.get(key).cost
-            + usage.workbuddy.ranges.get(key).cost
-            + usage.workbuddyAI.ranges.get(key).cost
-            + usage.codebuddy.ranges.get(key).cost
-            + usage.deepseekHarness.ranges.get(key).cost
-            + usage.opencode.ranges.get(key).cost
-            + usage.qwencode.ranges.get(key).cost
-            + usage.kimicode.ranges.get(key).cost
-            + usage.musecode.ranges.get(key).cost
-            + usage.cmdcode.ranges.get(key).cost
-            + usage.copilot.ranges.get(key).cost
-            + usage.devin.ranges.get(key).cost
-            + usage.minimax.ranges.get(key).cost
+        UsageMetrics.totalCost(in: usage, range: key)
     }
 
     static func tokenUsageTotal(

@@ -3,12 +3,7 @@ import SwiftUI
 
 private extension QuotaHistoryTool {
     var tint: Color {
-        switch self {
-        case .claude: return Theme.claude
-        case .codex: return Theme.codex
-        case .grok: return Theme.grok
-        case .antigravity: return Theme.gemini
-        }
+        Theme.toolColor(for: rawValue)
     }
 }
 
@@ -1369,16 +1364,8 @@ private struct QuotaHistoryChart: View {
 }
 
 extension ActivityTool {
-    /// 面板里这个工具的颜色。已有面板配色的工具用面板的（浅色下带一点压暗），
-    /// 新工具没单独配色时用登记表里的 RGB，不用再改这里。
+    /// 面板里这个工具的颜色（统一走 ToolRegistry / Theme）。
     var panelTint: Color {
-        switch id {
-        case "claude": return Theme.claude
-        case "codex": return Theme.codex
-        case "grok": return Theme.grok
-        case "kimicode": return Theme.kimicode
-        case "workbuddy": return Theme.workbuddy
-        default: return Color(nsColor: nsColor)
-        }
+        Theme.toolColor(for: id, fallback: Color(nsColor: nsColor))
     }
 }

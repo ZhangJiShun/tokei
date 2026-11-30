@@ -1424,7 +1424,7 @@ extension PanelView {
 
     /// 窗口表按工具分组：工具一行（勾「换图标」，按工具算），它的额度窗口各一行（勾「空闲显示」「快用完」）。
     var menuBarWindowGroups: [(tool: ActivityTool, sources: [MenuBarQuotaSource])] {
-        ActivityTool.all.map { tool in (tool, MenuBarQuotaSource.allCases.filter { $0.activityTool == tool }) }
+        ActivityTool.all.map { tool in (tool, MenuBarQuotaSource.allCases.filter { $0.tool == tool }) }
     }
 
     func windowTableHead(_ text: String) -> some View {

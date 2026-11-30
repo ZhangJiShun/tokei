@@ -25,6 +25,7 @@ TOP_LEVEL_DECL = re.compile(
 
 PURE_MODEL_AND_LOGIC_FILES = (
     "AccountQuotaLogic.swift",
+    "AppPreferences.swift",
     "AutoWakeCore.swift",
     "BrightnessLogic.swift",
     "CodexWakeCore.swift",
@@ -33,9 +34,13 @@ PURE_MODEL_AND_LOGIC_FILES = (
     "JSONIntegrity.swift",
     "QuotaAlertPolicy.swift",
     "QuotaPace.swift",
+    "QuotaPolicy.swift",
     "RefreshPolicy.swift",
     "SubscriptionQuotaState.swift",
+    "TokeiPaths.swift",
+    "ToolRegistry.swift",
     "UsageEmptyState.swift",
+    "UsageMetrics.swift",
     "WipeScreenGuard.swift",
 )
 

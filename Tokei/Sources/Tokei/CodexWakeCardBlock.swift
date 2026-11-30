@@ -112,31 +112,23 @@ struct CodexWakeRows: View {
         switch state.status {
         case .active:
             if let reset = state.lastKnownReset, reset > now {
-                base = (Theme.okGreen, L("窗口进行中 · %@ 重置", resetText(reset)))
+                base = (Theme.okGreen, L("窗口进行中 · %@ 重置", Fmt.resetOrTodayTime(reset)))
             } else {
                 base = (Theme.tSecondary, L("窗口已结束 · 等待唤醒"))
             }
         case .waiting: base = (Theme.tSecondary, L("窗口已结束 · 等待唤醒"))
         case .idle: base = (Theme.tSecondary, L("窗口空闲 · 即将唤醒"))
         case .weekFull:
-            return (Theme.warnOrange, L("周额度已用尽 · %@ 重置后自动唤醒", resetText(state.weekFullUntil)))
+            return (Theme.warnOrange, L("周额度已用尽 · %@ 重置后自动唤醒", Fmt.resetOrTodayTime(state.weekFullUntil)))
         case .needsLogin: return (Theme.warnOrange, L("需要在命令行登录一次"))
         case .error:
             if state.lastWakeOK == false, let at = state.lastWakeAt {
-                return (Theme.warnRed, L("上次唤醒 %@ 没确认（连续失败 %@ 次）", resetText(at), "\(state.failCount)"))
+                return (Theme.warnRed, L("上次唤醒 %@ 没确认（连续失败 %@ 次）", Fmt.resetOrTodayTime(at), "\(state.failCount)"))
             }
             return (Theme.warnRed, L("读取失败，稍后自动重试"))
         case .unknown: return (Theme.tTertiary, L("检查中…"))
         }
         guard state.lastWakeOK == true, let at = state.lastWakeAt else { return base }
-        return (base.0, base.1 + " · " + L("上次唤醒 %@", resetText(at)))
-    }
-
-    /// 今天的只写时间，别的日子带日期（同 Claude 那一行）。
-    private func resetText(_ epoch: Int?) -> String {
-        guard let epoch else { return "?" }
-        let date = Date(timeIntervalSince1970: TimeInterval(epoch))
-        if Calendar.current.isDateInToday(date) { return Fmt.hmFormatter.string(from: date) }
-        return Fmt.reset(epoch)
+        return (base.0, base.1 + " · " + L("上次唤醒 %@", Fmt.resetOrTodayTime(at)))
     }
 }

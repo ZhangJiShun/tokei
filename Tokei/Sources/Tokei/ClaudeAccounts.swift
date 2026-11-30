@@ -297,10 +297,7 @@ enum ClaudeAccounts {
     // MARK: 存取
 
     static var storageURL: URL {
-        if let path = ProcessInfo.processInfo.environment["TOKEI_CLAUDE_ACCOUNTS_FILE"], !path.isEmpty {
-            return URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei/claude_accounts.json")
+        TokeiPaths.claudeAccountsFile()
     }
 
     private struct LoadCacheKey: Equatable {

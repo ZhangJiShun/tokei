@@ -171,9 +171,9 @@ enum MenuBarDynamic {
         var parts = MiniPanelContent.TokenParts(input: 0, output: 0, cacheRead: 0, cacheWrite: 0)
         for id in tool.usageIDs {
             let range: TokenUsageRange
-            switch id {
+            switch ToolRegistry.canonicalID(id) {
             case "workbuddy": range = usage.workbuddy.ranges.get(.today)
-            case "workbuddy_ai": range = usage.workbuddyAI.ranges.get(.today)
+            case "workbuddy-ai": range = usage.workbuddyAI.ranges.get(.today)
             default: continue
             }
             total += range.totalTokens
@@ -203,9 +203,9 @@ enum MenuBarDynamic {
 
     static func todayCredits(of tool: ActivityTool, in usage: Usage) -> Double {
         tool.usageIDs.reduce(0) { sum, id in
-            switch id {
+            switch ToolRegistry.canonicalID(id) {
             case "workbuddy": return sum + usage.workbuddy.ranges.get(.today).credits
-            case "workbuddy_ai": return sum + usage.workbuddyAI.ranges.get(.today).credits
+            case "workbuddy-ai": return sum + usage.workbuddyAI.ranges.get(.today).credits
             default: return sum
             }
         }

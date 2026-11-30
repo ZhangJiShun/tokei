@@ -37,14 +37,10 @@ final class CodexWakeManager: ObservableObject {
     private var systemAwake = true
     private var started = false
 
-    private let root: URL = {
-        if let path = ProcessInfo.processInfo.environment["TOKEI_AUTOWAKE_ROOT"], !path.isEmpty {
-            return URL(fileURLWithPath: path, isDirectory: true)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei", isDirectory: true)
-    }()
+    private let root: URL = TokeiPaths.autoWakeRoot()
     private var stateURL: URL { root.appendingPathComponent("codex_autowake_state.json") }
     private var workDirectory: URL { root.appendingPathComponent("autowake-cwd", isDirectory: true) }
+    private var lastEnabledPreference: Bool?
 
     /// Codex 的配置目录：跟 codex 自己一样认 `CODEX_HOME`。
     static var codexHome: String {
@@ -76,11 +72,23 @@ final class CodexWakeManager: ObservableObject {
         started = true
         log("启动") // l10n-ignore
         refreshCodexPath()
-        queue.async { [weak self] in self?.rearm() }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.lastEnabledPreference = self.enabled
+            self.rearm()
+        }
         let center = NSWorkspace.shared.notificationCenter
         observers.append(NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { [weak self] _ in self?.queue.async { self?.rearm() } })
+        ) { [weak self] _ in
+            self?.queue.async {
+                guard let self else { return }
+                let nowEnabled = self.enabled
+                guard self.lastEnabledPreference != nowEnabled else { return }
+                self.lastEnabledPreference = nowEnabled
+                self.rearm()
+            }
+        })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) {
             [weak self] _ in self?.systemDidWake()
         })

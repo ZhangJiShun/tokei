@@ -1657,13 +1657,18 @@ enum Fmt {
         return String(format: "%.0f", v)
     }
 
-    /// 千分位精确写法，如 234,567,890。分隔符固定为逗号，不随语言环境变化。
+    /// 千分位精确写法，如 234,567,890。分隔符固定为逗号，不随语言环境变化（复用格式器，避免高频分配）。
+    private static let groupedFormatter: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.groupingSeparator = ","
+        f.usesGroupingSeparator = true
+        return f
+    }()
+
     static func grouped(_ n: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.usesGroupingSeparator = true
-        return formatter.string(from: NSNumber(value: n)) ?? String(n)
+        formatterLock.lock(); defer { formatterLock.unlock() }
+        return groupedFormatter.string(from: NSNumber(value: n)) ?? String(n)
     }
 
     /// 共享的日期格式器：同一格式 + 时区 + 语言环境只建一次。每次取用都按当前时区/语言环境查找，
@@ -1685,8 +1690,17 @@ enum Fmt {
     }
     static var ymdFormatter: DateFormatter { sharedFormatter("yyyy-MM-dd") }
     static var hmFormatter: DateFormatter { sharedFormatter("HH:mm") }
+    static var hmsFormatter: DateFormatter { sharedFormatter("HH:mm:ss") }
     static var mdFormatter: DateFormatter { sharedFormatter("MM-dd") }
     static var mdhmFormatter: DateFormatter { sharedFormatter("MM-dd HH:mm") }
+
+    /// 今天的时刻只写 `HH:mm`，别的日子写 `MM-dd HH:mm`（唤醒卡片等共用）。
+    static func resetOrTodayTime(_ epoch: Int?) -> String {
+        guard let epoch else { return "?" }
+        let date = Date(timeIntervalSince1970: TimeInterval(epoch))
+        if Calendar.current.isDateInToday(date) { return hmFormatter.string(from: date) }
+        return reset(epoch)
+    }
 
     static func reset(_ epoch: Int?) -> String {
         guard let e = epoch else { return "?" }

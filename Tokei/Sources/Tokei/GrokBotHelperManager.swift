@@ -141,9 +141,7 @@ enum GrokBotHelperManager {
         ], !configured.isEmpty {
             return URL(fileURLWithPath: NSString(string: configured).expandingTildeInPath)
         }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Tokei/Helpers")
-            .appendingPathComponent(helperName)
+        return TokeiPaths.grokBotHelperURL
     }
 
     private static var bundledHelperURLs: [URL] {

@@ -32,6 +32,11 @@ extension QuotaAlertSample {
         case "week": return L("周窗口")
         case "subscription": return L("订阅窗口")
         case "quota": return L("额度窗口")
+        case "gemini-5h": return L("Gemini 5h")
+        case "gemini-week": return L("Gemini 周")
+        case "claude-gpt-5h": return L("Claude / GPT 5h")
+        case "claude-gpt-week": return L("Claude / GPT 周")
+        case "argon-week": return L("Gemini 4 Argon 周")
         default: return window
         }
     }
@@ -43,35 +48,34 @@ extension Usage {
     func quotasForPresentation(at now: Int = Int(Date().timeIntervalSince1970)) -> Usage {
         var value = self
         func expired(_ used: Double?, _ updated: Int?, _ reset: Int?, _ stale: Bool?,
-                     maxAge: Int = 1800) -> Bool? {
+                     maxAge: Int = QuotaPolicy.standardStaleTTL) -> Bool? {
             guard let used else { return stale }
             guard used.isFinite, (0...100).contains(used),
                   case .current = PresentationFreshness.resolve(updated: updated, stale: stale == true, hasValue: true,
                                                                 reset: reset, now: now, maxAge: maxAge) else { return true }
             return false
         }
-        func providerStale(_ updated: Int?, _ stale: Bool, maxAge: Int = 1800) -> Bool {
+        func providerStale(_ updated: Int?, _ stale: Bool, maxAge: Int = QuotaPolicy.standardStaleTTL) -> Bool {
             if stale { return true }
             guard let updated, updated > 0 else { return false }
-            let age = now - updated
-            return age > maxAge || age < -300
+            return !QuotaPolicy.isTimestampFresh(updated, now: now, maxAge: maxAge)
         }
-        // 与 DataLoader.normalizeClaudeQuota 同一条规则：5h 或周额度用尽、还没重置时，
-        // 额度桥改成每小时查一次，过期线放宽到两小时，否则用尽期间菜单栏和表盘一直显示过期。
-        let claudeExhausted = [(claude.q5, claude.q5_reset), (claude.q7, claude.q7_reset)].contains { used, reset in
-            (used ?? 0) >= 100 && (reset ?? 0) > now
-        }
-        let claudeMaxAge = claudeExhausted ? 2 * 60 * 60 : 1800
+        let claudeMaxAge = QuotaPolicy.claudeMaxAge(
+            q5: claude.q5, q5Reset: claude.q5_reset,
+            q7: claude.q7, q7Reset: claude.q7_reset,
+            now: now
+        )
         value.claude.q5_stale = expired(claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale, maxAge: claudeMaxAge)
         value.claude.q7_stale = expired(claude.q7, claude.q_updated, claude.q7_reset, claude.q7_stale, maxAge: claudeMaxAge)
         value.claude.qf_stale = expired(claude.qf, claude.q_updated, claude.qf_reset, claude.qf_stale, maxAge: claudeMaxAge)
         if var accounts = value.claude.accounts {
             for idx in accounts.indices {
                 let acct = accounts[idx]
-                let acctExhausted = [(acct.q5, acct.q5_reset), (acct.q7, acct.q7_reset)].contains { used, reset in
-                    (used ?? 0) >= 100 && (reset ?? 0) > now
-                }
-                let acctMaxAge = acctExhausted ? 2 * 60 * 60 : 1800
+                let acctMaxAge = QuotaPolicy.claudeMaxAge(
+                    q5: acct.q5, q5Reset: acct.q5_reset,
+                    q7: acct.q7, q7Reset: acct.q7_reset,
+                    now: now
+                )
                 accounts[idx].q5_stale = expired(acct.q5, acct.q_updated, acct.q5_reset, acct.q5_stale, maxAge: acctMaxAge)
                 accounts[idx].q7_stale = expired(acct.q7, acct.q_updated, acct.q7_reset, acct.q7_stale, maxAge: acctMaxAge)
                 accounts[idx].qf_stale = expired(acct.qf, acct.q_updated, acct.qf_reset, acct.qf_stale, maxAge: acctMaxAge)
@@ -81,7 +85,7 @@ extension Usage {
         let codexExhausted = [(codex.p5, codex.r5), (codex.pw, codex.rw)].contains { used, reset in
             (used ?? 0) >= 100 && (reset ?? 0) > now
         }
-        let codexMaxAge = codexExhausted ? 3600 : 1800
+        let codexMaxAge = codexExhausted ? QuotaPolicy.exhaustedStaleTTL : QuotaPolicy.standardStaleTTL
         value.codex.p5_stale = expired(codex.p5, codex.q_updated, codex.r5, codex.p5_stale, maxAge: codexMaxAge)
         value.codex.pw_stale = expired(codex.pw, codex.q_updated, codex.rw, codex.pw_stale, maxAge: codexMaxAge)
         if var reserve = value.codex.reserveQuota {
@@ -92,14 +96,14 @@ extension Usage {
         let kimiExhausted = [(kimicode.p5, kimicode.r5), (kimicode.pw, kimicode.rw)].contains { used, reset in
             (used ?? 0) >= 100 && (reset ?? 0) > now
         }
-        let kimiMaxAge = kimiExhausted ? 3600 : 1800
+        let kimiMaxAge = kimiExhausted ? QuotaPolicy.exhaustedStaleTTL : QuotaPolicy.standardStaleTTL
         value.kimicode.p5_stale = expired(kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale, maxAge: kimiMaxAge)
         value.kimicode.pw_stale = expired(kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale, maxAge: kimiMaxAge)
         let grokExhausted = (grok.pct ?? 0) >= 100 && (grok.reset ?? 0) > now
-        value.grok.stale = expired(grok.pct, grok.q_updated, grok.reset, grok.stale, maxAge: grokExhausted ? 3600 : 1800)
+        value.grok.stale = expired(grok.pct, grok.q_updated, grok.reset, grok.stale, maxAge: grokExhausted ? QuotaPolicy.exhaustedStaleTTL : QuotaPolicy.standardStaleTTL)
         if value.antigravity.available, !value.antigravity.stale {
             if let updated = value.antigravity.updated {
-                if now - updated > 2400 {
+                if now - updated > QuotaPolicy.antigravityStaleTTL {
                     value.antigravity.stale = true
                 }
             } else {
@@ -127,8 +131,11 @@ extension Usage {
             .init(tool: tool, window: window, identity: quotaIdentity[tool], used: used,
                   updated: updated, reset: reset, stale: stale == true)
         }
-        let agy5h = antigravity.windows.first(where: { $0.id == "antigravity-gemini-5h" })
-        let agyWeek = antigravity.windows.first(where: { $0.id == "antigravity-gemini-weekly" })
+        func agySample(_ windowKey: String, id: String) -> QuotaAlertSample {
+            let w = antigravity.windows.first(where: { $0.id == id })
+            return sample("antigravity", windowKey, w?.usage_known == true ? w?.used_pct : nil,
+                          antigravity.updated, w?.reset, antigravity.stale)
+        }
         return [
             sample("claude", "5h", claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale),
             sample("claude", "week", claude.q7, claude.q_updated, claude.q7_reset, claude.q7_stale),
@@ -138,16 +145,17 @@ extension Usage {
             sample("kimicode", "5h", kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale),
             sample("kimicode", "subscription", kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale),
             sample("grok", "quota", grok.pct, grok.q_updated, grok.reset, grok.stale),
-            sample("antigravity", "gemini-5h", agy5h?.usage_known == true ? agy5h?.used_pct : nil,
-                   antigravity.updated, agy5h?.reset, antigravity.stale),
-            sample("antigravity", "gemini-week", agyWeek?.usage_known == true ? agyWeek?.used_pct : nil,
-                   antigravity.updated, agyWeek?.reset, antigravity.stale),
+            agySample("gemini-5h", id: "antigravity-gemini-5h"),
+            agySample("gemini-week", id: "antigravity-gemini-weekly"),
+            agySample("claude-gpt-5h", id: "antigravity-3p-5h"),
+            agySample("claude-gpt-week", id: "antigravity-3p-weekly"),
+            agySample("argon-week", id: "antigravity-gemini-argon-weekly"),
         ]
     }
 }
 
 final class QuotaAlertCoordinator: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
-    static let enabledKey = "quotaAlertsEnabled"
+    static let enabledKey = AppPreferences.quotaAlertsEnabled.name
     static let windowsKey = "quotaAlertWindows"
     @Published var permissionStatus = ""
     private let defaults: UserDefaults
@@ -162,14 +170,13 @@ final class QuotaAlertCoordinator: NSObject, ObservableObject, UNUserNotificatio
 
     var settings: QuotaAlertSettings {
         var value = QuotaAlertSettings()
-        value.enabled = defaults.bool(forKey: Self.enabledKey)
+        value.enabled = defaults.value(for: AppPreferences.quotaAlertsEnabled)
         if let selected = defaults.stringArray(forKey: Self.windowsKey) { value.windows = Set(selected) }
-        if defaults.object(forKey: "quotaAlertThreshold") != nil { value.threshold = defaults.double(forKey: "quotaAlertThreshold") }
-        value.threshold = min(50, max(1, value.threshold))
-        value.predict = defaults.object(forKey: "quotaAlertPredict") == nil || defaults.bool(forKey: "quotaAlertPredict")
-        value.quiet = defaults.object(forKey: "quotaAlertQuiet") == nil || defaults.bool(forKey: "quotaAlertQuiet")
-        if defaults.object(forKey: "quotaAlertQuietStart") != nil { value.quietStart = defaults.integer(forKey: "quotaAlertQuietStart") }
-        if defaults.object(forKey: "quotaAlertQuietEnd") != nil { value.quietEnd = defaults.integer(forKey: "quotaAlertQuietEnd") }
+        value.threshold = min(50, max(1, defaults.value(for: AppPreferences.quotaAlertThreshold)))
+        value.predict = defaults.value(for: AppPreferences.quotaAlertPredict)
+        value.quiet = defaults.value(for: AppPreferences.quotaAlertQuiet)
+        value.quietStart = defaults.value(for: AppPreferences.quotaAlertQuietStart)
+        value.quietEnd = defaults.value(for: AppPreferences.quotaAlertQuietEnd)
         return value
     }
 

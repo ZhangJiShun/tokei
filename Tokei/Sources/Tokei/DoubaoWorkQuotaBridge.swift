@@ -24,8 +24,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     private var snapshot: DoubaoWorkQuota?
 
     private var cacheURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".tokei/doubaowork_quota_cache.json")
+        TokeiPaths.doubaoWorkQuotaCacheFile
     }
 
     private func installPowerObserversIfNeeded() {

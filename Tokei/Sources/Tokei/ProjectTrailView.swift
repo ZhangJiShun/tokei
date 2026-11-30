@@ -365,28 +365,7 @@ struct ProjectTrailView: View {
     // MARK: - Helpers
 
     func toolColor(_ t: String) -> Color {
-        switch t {
-        case "claude": return Theme.claude
-        case "codex": return Theme.codex
-        case "grok": return Theme.grok
-        case "hermes": return Theme.hermes
-        case "zcode": return Theme.zcode
-        case "mimocode": return Theme.mimocode
-        case "pi": return Theme.pi
-        case "prime_agent": return Theme.primeAgent
-        case "workbuddy": return Theme.workbuddy
-        case "workbuddy_ai": return Theme.workbuddyAI
-        case "codebuddy": return Theme.codebuddy
-        case "deepseek_harness": return Theme.deepseekHarness
-        case "opencode": return Theme.opencode
-        case "kimicode": return Theme.kimicode
-        case "musecode": return Theme.musecode
-        case "cmdcode": return Theme.cmdcode
-        case "copilot": return Theme.copilot
-        case "devin": return Theme.devin
-        case "minimax": return Theme.minimax
-        default: return Theme.tTertiary
-        }
+        Theme.toolColor(for: t)
     }
 
     func abbreviatePath(_ path: String) -> String {

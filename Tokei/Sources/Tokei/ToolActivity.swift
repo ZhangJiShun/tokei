@@ -100,13 +100,18 @@ struct ActivityTool: Hashable, Identifiable {
 
     static var allCases: [ActivityTool] { all }
 
+    private static func registeredRGB(_ id: String) -> RGB {
+        let c = ToolRegistry.rgb(for: id) ?? .init(r: 0.65, g: 0.68, b: 0.75)
+        return .init(r: c.r, g: c.g, b: c.b)
+    }
+
     // MARK: 登记表
 
     static let claude = ActivityTool(
         id: "claude", usageIDs: ["claude"], name: "Claude Code", shortName: "Claude",
         defaultsKey: "menuBarDynamicClaude", icon: .shape("claude-color"), mark: "claude-color",
         app: .init(bundleIDs: ["com.anthropic.claudefordesktop"]),
-        tint: .init(r: 0.92, g: 0.52, b: 0.40), metric: .quota, quotaPage: .full,
+        tint: registeredRGB("claude"), metric: .quota, quotaPage: .full,
         logRoots: { home, _ in [home + "/.claude/projects"] },
         isActivityFile: { $0.hasSuffix(".jsonl") })
 
@@ -114,7 +119,7 @@ struct ActivityTool: Hashable, Identifiable {
         id: "codex", usageIDs: ["codex"], name: "Codex", shortName: "Codex",
         defaultsKey: "menuBarDynamicCodex", icon: .color("codex-color"), mark: "codex-mono",
         app: .init(bundleIDs: ["com.openai.codex"], file: "Contents/Resources/app.icns"),
-        tint: .init(r: 0.42, g: 0.68, b: 0.98), metric: .quota, quotaPage: .full,
+        tint: registeredRGB("codex"), metric: .quota, quotaPage: .full,
         logRoots: { home, _ in [home + "/.codex/sessions"] },
         isActivityFile: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") })
 
@@ -122,7 +127,7 @@ struct ActivityTool: Hashable, Identifiable {
         id: "kimicode", usageIDs: ["kimicode"], name: "Kimi Code", shortName: "Kimi",
         defaultsKey: "menuBarDynamicKimi", icon: .kimi, mark: "kimi-mono",
         app: .init(bundleIDs: ["com.moonshot.kimichat"]),
-        tint: .init(r: 0.27, g: 0.78, b: 0.60), metric: .quota, quotaPage: .none,
+        tint: registeredRGB("kimicode"), metric: .quota, quotaPage: .none,
         logRoots: { home, env in
             if let configured = env["TOKEI_KIMI_DIR"] ?? env["KIMI_CODE_HOME"] ?? env["KIMI_SHARE_DIR"], !configured.isEmpty {
                 return [ActivityLogLocations.expand(configured, home: home) + "/sessions"]
@@ -135,7 +140,7 @@ struct ActivityTool: Hashable, Identifiable {
         id: "grok", usageIDs: ["grok"], name: "Grok", shortName: "Grok",
         defaultsKey: "menuBarDynamicGrok", icon: .mask("grok"), mark: "grok",
         app: .init(bundleIDs: ["com.grokapp.desktop"]),
-        tint: .init(r: 0.65, g: 0.68, b: 0.75), metric: .quota, quotaPage: .full,
+        tint: registeredRGB("grok"), metric: .quota, quotaPage: .full,
         logRoots: { home, env in
             let grokHome = env["GROK_HOME"].flatMap { $0.isEmpty ? nil : ActivityLogLocations.expand($0, home: home) }
                 ?? home + "/.grok"
@@ -150,7 +155,7 @@ struct ActivityTool: Hashable, Identifiable {
         id: "workbuddy", usageIDs: ["workbuddy", "workbuddy-ai"], name: "WorkBuddy", shortName: "WorkBuddy",
         defaultsKey: "menuBarDynamicWorkBuddy", icon: .color("workbuddy"), mark: "workbuddy-mono",
         app: .init(bundleIDs: ["com.tencent.workbuddy.mac", "com.workbuddy.workbuddy-ai"]),
-        tint: .init(r: 0.08, g: 0.78, b: 0.63), metric: .credits, quotaPage: .trendOnly,
+        tint: registeredRGB("workbuddy"), metric: .credits, quotaPage: .trendOnly,
         logRoots: { home, _ in [home + "/.workbuddy/projects", home + "/.workbuddy-ai/projects"] },
         isActivityFile: { $0.hasSuffix(".jsonl") })
 
@@ -160,7 +165,7 @@ struct ActivityTool: Hashable, Identifiable {
         id: "doubaowork", usageIDs: ["doubaowork"], name: "Doubao Work", shortName: "Doubao",
         defaultsKey: "menuBarDynamicDoubaoWork", icon: .color("doubaowork"), mark: "doubaowork-mono",
         app: .init(bundleIDs: ["com.work.pc.doubao"]),
-        tint: .init(r: 0.65, g: 0.82, b: 0.29), metric: .optionalQuota, quotaPage: .none,
+        tint: registeredRGB("doubaowork"), metric: .optionalQuota, quotaPage: .none,
         logRoots: { home, _ in
             let root = home + "/Library/Application Support/DoubaoWork"
             // 新版把数据放在 `Profile 1/` 等目录里（`Default/` 自 9 月起不再写入），采集器也是按 `Profile *` 找的。
@@ -176,7 +181,7 @@ struct ActivityTool: Hashable, Identifiable {
         id: "antigravity", usageIDs: ["gemini"], name: "Antigravity", shortName: "Antigravity",
         defaultsKey: "menuBarDynamicAntigravity", icon: .color("antigravity-color"), mark: "antigravity-mono",
         app: .init(bundleIDs: ["com.google.antigravity"]),
-        tint: .init(r: 0.62, g: 0.52, b: 0.92), metric: .quota, quotaPage: .none,
+        tint: registeredRGB("antigravity"), metric: .quota, quotaPage: .none,
         logRoots: { home, env in
             var roots = [home + "/.gemini/antigravity-cli/conversations",
                          home + "/.gemini/antigravity/conversations",

@@ -346,18 +346,9 @@ struct MiniPanelView: View {
 
     // MARK: 一个窗口
 
-    /// 这个工具的品牌色（和表盘、额度页同一批 `Theme` 颜色）。
+    /// 这个工具的品牌色（单一来源来自 ToolRegistry / Theme）。
     static func baseColor(_ tool: ActivityTool) -> Color {
-        switch tool.id {
-        case "claude": return Theme.claude
-        case "codex": return Theme.codex
-        case "kimicode": return Theme.kimicode
-        case "grok": return Theme.grok
-        case "antigravity": return Theme.gemini
-        case "workbuddy": return Theme.workbuddy
-        case "doubaowork": return Theme.doubaoWork
-        default: return Color(nsColor: tool.nsColor)
-        }
+        Theme.toolColor(for: tool.id, fallback: Color(nsColor: tool.nsColor))
     }
 
     private func toneColor(_ tone: MiniPanelContent.Tone) -> Color {

@@ -4,13 +4,13 @@ import SwiftUI
 // 菜单栏上「空闲时显示什么」的数据层：哪些额度窗口、显示几个、取哪个。
 // 怎么画见 MenuBarIdle.swift；「正在用某个工具」的图标环见 MenuBarDynamic.swift。
 
-/// 菜单栏各工具标准配色（与面板 Theme 一致，供菜单栏与测试共享，不再挂在 AppDelegate 上）。
+/// 菜单栏各工具标准配色（单一来源来自 ToolRegistry）。
 enum MenuBarPalette {
-    static let claudeColor = NSColor(red: 0.92, green: 0.52, blue: 0.40, alpha: 1)
-    static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
-    static let grokColor   = NSColor(red: 0.65, green: 0.68, blue: 0.75, alpha: 1)
-    static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
-    static let antigravityColor = NSColor(red: 0.62, green: 0.52, blue: 0.92, alpha: 1)
+    static let claudeColor = Theme.toolNSColor(for: "claude")
+    static let codexColor = Theme.toolNSColor(for: "codex")
+    static let grokColor = Theme.toolNSColor(for: "grok")
+    static let kimicodeColor = Theme.toolNSColor(for: "kimicode")
+    static let antigravityColor = Theme.toolNSColor(for: "antigravity")
 }
 
 enum MenuBarDensity: String, CaseIterable, Identifiable {
@@ -161,18 +161,6 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
         case .antigravityClaudeGPT5h: return "antigravity-3p-5h"
         case .antigravityClaudeGPTWeek: return "antigravity-3p-weekly"
         case .antigravityArgonWeek: return "antigravity-gemini-argon-weekly"
-        }
-    }
-
-    /// 窗口所属的工具（设置里「哪些窗口参与」按工具分组）。
-    var activityTool: ActivityTool {
-        switch self {
-        case .claude5h, .claudeWeek, .claudeFable: return .claude
-        case .codex5h, .codexWeek: return .codex
-        case .kimi5h, .kimiSubscription: return .kimicode
-        case .grok: return .grok
-        case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
-             .antigravityClaudeGPTWeek, .antigravityArgonWeek: return .antigravity
         }
     }
 

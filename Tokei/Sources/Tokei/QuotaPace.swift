@@ -41,7 +41,8 @@ struct QuotaPace: Equatable {
             depletes = total * (elapsed / used) - total * elapsed
         }
         let lasts = depletes.map { $0 >= rem } ?? true
-        let tone: Tone = pct <= 15 ? .crit : (pct <= 30 || !lasts) ? .warn : .ok
+        let level = QuotaPolicy.alertLevel(remainingPct: pct)
+        let tone: Tone = level == .critical ? .crit : (level == .warning || !lasts) ? .warn : .ok
         return QuotaPace(elapsed: elapsed, expectedRemaining: expected, deltaPoints: delta,
                          lastsUntilReset: lasts, minutesUntilDepleted: lasts ? nil : depletes, tone: tone)
     }
@@ -73,7 +74,12 @@ struct QuotaPace: Equatable {
         let pct = max(0, min(100, remainingPct))
         let shown = Int(pct.rounded())
         if shown <= 0 { return .exhausted(minutesToReset: minutesToReset) }
-        let tone: Tone = pct <= 15 ? .crit : pct <= 30 ? .warn : .ok
+        let tone: Tone
+        switch QuotaPolicy.alertLevel(remainingPct: pct) {
+        case .critical: tone = .crit
+        case .warning: tone = .warn
+        case .ok: tone = .ok
+        }
         if let total = windowMinutes, total > 0 {
             guard let m = minutesToReset else { return .notStarted(remaining: shown) }
             guard let pace = evaluate(remainingPct: pct, minutesToReset: m, windowMinutes: total) else { return nil }

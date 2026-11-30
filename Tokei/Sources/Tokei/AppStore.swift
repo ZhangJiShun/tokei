@@ -76,7 +76,7 @@ final class Store: ObservableObject {
     func notifyDynamicSettingsChanged() { onDynamicSettingsChanged?() }
 
     var refreshDetails: String {
-        let formatter = DateFormatter(); formatter.dateFormat = "HH:mm:ss"
+        let formatter = Fmt.hmsFormatter
         var lines = [L("本地用量") + " · " + (lastLocalSuccessAt.map { formatter.string(from: $0) } ?? L("更新时间未知"))]
         if isRefreshing { lines[0] += " · " + L("读取中…") }
         else if lastRefreshFailed { lines[0] += " · " + L("刷新失败，保留历史数据") }
@@ -304,8 +304,7 @@ final class Store: ObservableObject {
                         self.applyDisplayMode(updateStatusTitle: false)
                     }
                     self.recordQuotaHistory(local, claudeQuotaSource: allDevices)
-                    let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-                    self.lastUpdated = L("更新 %@", f.string(from: Date()))
+                    self.lastUpdated = L("更新 %@", Fmt.hmsFormatter.string(from: Date()))
                     self.onStatusNeedsRefresh?()
                     if !self.dashboardPrewarmStarted {
                         self.dashboardPrewarmStarted = true
@@ -420,9 +419,7 @@ final class Store: ObservableObject {
                     if result.succeeded {
                         self.syncSucceeded = true
                         self.syncFailStreak = 0
-                        let formatter = DateFormatter()
-                        formatter.dateFormat = "HH:mm"
-                        self.syncStatus = L("已同步 %@", formatter.string(from: Date()))
+                        self.syncStatus = L("已同步 %@", Fmt.hmFormatter.string(from: Date()))
                         self.refresh()
                     } else if result.code == .busy {
                         self.syncSucceeded = nil

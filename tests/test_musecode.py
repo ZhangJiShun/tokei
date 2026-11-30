@@ -284,13 +284,15 @@ class MuseCodeScanTests(unittest.TestCase):
         sources = root / "Tokei" / "Sources" / "Tokei"
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
         dashboard = (sources / "DashboardView.swift").read_text()
+        usage_metrics = (sources / "UsageMetrics.swift").read_text()
         summary = (sources / "UsageSummaryBuilder.swift").read_text()
         muse_call = next(line for line in panel.splitlines()
                          if 'toolID: "musecode"' in line)
         self.assertIn("reasonIncludedInOutput: true", muse_call)
+        self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
         self.assertIn(
-            "tokenUsageTotal(usage.musecode.ranges.get(key), "
-            "reasonIncludedInOutput: true)", dashboard)
+            "tokenUsageTotal(usage.musecode.ranges.get(range), "
+            "reasonIncludedInOutput: true)", usage_metrics)
         self.assertIn(
             'range: usage.musecode.ranges.get(range), reasonIncludedInOutput: true',
             summary)

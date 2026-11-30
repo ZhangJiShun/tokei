@@ -173,13 +173,9 @@ enum MiniPanelBuilder {
     /// 同一小组内 5 小时排在周前面，Argon 放最后不挤掉 Claude/GPT；其余窗口保持原顺序。
     static func orderedForDisplay(_ windows: [Window]) -> [Window] {
         guard windows.contains(where: { antigravitySplit($0.id) != nil }) else { return windows }
-        func key(_ w: Window) -> (Int, Int) {
-            if w.id == "antigravity-gemini-argon-weekly" { return (2, 1) }
-            let group = w.id.hasPrefix("antigravity-gemini-") ? 0 : (w.id.hasPrefix("antigravity-3p-") ? 1 : 2)
-            return (group, w.id.hasSuffix("-5h") || w.id.hasSuffix("5h") ? 0 : 1)
-        }
         return windows.enumerated().sorted { a, b in
-            let ka = key(a.element), kb = key(b.element)
+            let ka = QuotaPolicy.antigravityWindowOrderKey(a.element.id)
+            let kb = QuotaPolicy.antigravityWindowOrderKey(b.element.id)
             return ka != kb ? ka < kb : a.offset < b.offset
         }.map(\.element)
     }

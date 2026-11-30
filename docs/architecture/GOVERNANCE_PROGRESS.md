@@ -14,8 +14,8 @@
 | 阶段 | 状态 | 提交 | 关键变化与实测结果 |
 |---|---|---|---|
 | Wave 0 · 档案与高速测试底座 | 已完成 | `71fc02a` | 建立 `docs/architecture/`；46 个 Swift 测试迁至 `tests/_swift_harness.py`（净删 420 行样板），热缓存 252s → 131.7s（单测 0.15s），1,175 测试全绿 |
-| Wave 1 · 斩断循环依赖与拆 `main.swift` | 已完成 | Wave 1 | 17 对双向依赖与 28 文件强连通分量全部清零；`main.swift` 1,984 → 115 行（拆出 `AppStore`/`AppDelegate`/`AppShotHarness`）；抽出 `DashboardModels`/`DashboardRepository`/`ToolIcons`/`QuotaDialModel`/`AccountCardPrimitives`/`AccountsPageView`；删 4 套假 `DailyCost`/`WrappedData` 测试桩和假 `AppDelegate` 桩；新增 `tests/test_architecture_boundaries.py` 永久锁死 DAG |
-| Wave 2 · 四大 SSOT 与漂移 Bug 根治 | 进行中 | - | `ToolRegistry` / `AppPreferences` / `TokeiPaths` / `QuotaPolicy` / `Fmt` |
+| Wave 1 · 斩断循环依赖与拆 `main.swift` | 已完成 | `5f20de7` | 17 对双向依赖与 28 文件强连通分量全部清零；`main.swift` 1,984 → 115 行（拆出 `AppStore`/`AppDelegate`/`AppShotHarness`）；抽出 `DashboardModels`/`DashboardRepository`/`ToolIcons`/`QuotaDialModel`/`AccountCardPrimitives`/`AccountsPageView`；删 4 套假 `DailyCost`/`WrappedData` 测试桩和假 `AppDelegate` 桩；新增 `tests/test_architecture_boundaries.py` 永久锁死 DAG |
+| Wave 2 · 四大 SSOT 与漂移 Bug 根治 | 已完成 | Wave 2 | 落地 `TokeiPaths`/`AppPreferences`/`ToolRegistry`/`QuotaPolicy`/`UsageMetrics` 五个零 UI 真相源，迁移全仓配色/路径/偏好/聚合与 `Fmt`，修复 `workbuddy_ai` 别名失配、`kimicode`/`workbuddy` 色值漂移、`DashboardView` 漏计 `prime_agent` 与误算 `copilot`、3 个 Antigravity 死提醒开关、`heatColors` 冻结、`AutoWake`/`CodexWake` 通配刷新定时器抖动；新增 `tests/test_ssot_invariants.py`（1,180 测试全绿） |
 | Wave 3 · 基础设施归一与并发清零 | 待办 | - | `SubprocessRunner` / `AtomicFileStore` / `FSEventWatcher` / `SystemEventTap` / `TokeiLog` |
 | Wave 4 · 合并平行栈与中文唯一化 | 待办 | - | `WakeSchedulerRuntime`、`ImageExport`、中文唯一化、清理死代码 |
 | Wave 5 · `TokeiCore` 与巨型视图瘦身 | 待办 | - | 拆出 `TokeiCore`；瘦身 `PanelView*` / `DashboardView` / `Design`；零视图同步 I/O |
@@ -27,3 +27,4 @@
 
 - **Wave 0**：删除 46 个测试文件中重复的 `swiftc` 临时目录编译样板（净删 420 行），收敛到单一 `tests/_swift_harness.py`。
 - **Wave 1**：删除 14 处 `NSApp.delegate as? AppDelegate` 全局服务定位器、5 个挂在 `AppDelegate` 的重复色值常量、4 个 Swift 测试里的假 `DailyCost`/`WrappedData` 桩、1 个假 `AppDelegate` 桩；补齐 `KeepAwake` / `KeyboardLock` 的 `deinit` 资源释放。
+- **Wave 2**：删除 6 处重复工具色值 `switch` 表、60 行手写 27 工具状态栏累加逻辑、`MenuBarQuotaSource.activityTool` 重复映射、`AutoWakeCardBlock`/`CodexWakeCardBlock` 重复 `resetText(_:)`、`DashboardView.firstDayString` 重复日期格式器、`AppStore` 3 处临时 `DateFormatter()` 以及各文件散落的 `~/.tokei/` 路径拼接与过期 TTL 常量。

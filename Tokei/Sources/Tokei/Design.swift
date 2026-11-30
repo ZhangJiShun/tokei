@@ -229,39 +229,55 @@ enum Theme {
         }))
     }
 
-    static let claude = ink(0.92, 0.52, 0.40)   // 柔珊瑚
-    static let codex  = ink(0.42, 0.68, 0.98)   // 天青
-    static let gemini = ink(0.62, 0.52, 0.92)   // 薰衣草
-    static let cursor = ink(0.72, 0.77, 0.90)   // 光标银蓝
-    static let zed = ink(0.93, 0.38, 0.30)      // Zed 珊瑚红
-    static let sub2api = ink(0.18, 0.78, 0.85)  // API 青
-    static let zai = ink(0.38, 0.67, 0.98)      // GLM 蓝
-    static let grok   = ink(0.65, 0.68, 0.75)   // 冷灰银
-    static let grokBot = ink(0.95, 0.40, 0.64)  // 星莓红
-    static let doubaoWork = ink(0.65, 0.82, 0.29)  // 青柠（原豆包蓝和 Codex 天青撞色）
-    static let qoder  = ink(0.90, 0.75, 0.35)   // 琥珀金
-    static let qoderwork = ink(0.75, 0.65, 0.30)  // 暗琥珀
-    static let qodercli = ink(0.96, 0.84, 0.45)  // 亮琥珀
-    static let qodercliCN = ink(0.98, 0.62, 0.35) // 橙珊瑚（国内版）
-    static let hermes = ink(0.40, 0.82, 0.60)   // 翠绿
-    static let zcode = ink(0.52, 0.80, 0.34)    // 青柠绿
-    static let mimocode = ink(0.95, 0.50, 0.26) // 暖橙
-    static let openclaw = ink(0.85, 0.45, 0.68) // 玫红
-    static let pi = ink(0.74, 0.58, 0.95)       // 柔紫
-    static let primeAgent = ink(0.96, 0.58, 0.28) // 活力橙
-    static let workbuddy = ink(0.25, 0.78, 0.72) // 青绿
-    static let workbuddyAI = ink(0.36, 0.66, 0.94) // 国际版蓝
-    static let codebuddy = ink(0.46, 0.58, 0.96) // CodeBuddy 蓝紫
-    static let deepseekHarness = ink(0.18, 0.58, 0.94) // 深海蓝
-    static let opencode = ink(0.55, 0.75, 0.90) // 天蓝灰
-    static let qwencode = ink(0.48, 0.55, 0.95) // 靛蓝
-    static let qwenwork = ink(0.24, 0.72, 0.68) // 千问青
-    static let kimicode = ink(0.20, 0.78, 0.66) // 月石青
-    static let musecode = ink(0.10, 0.42, 0.92) // Meta 蓝
-    static let cmdcode = ink(0.22, 0.68, 0.32) // 终端绿
-    static let copilot = ink(0.54, 0.34, 0.90) // GitHub Copilot 紫（#8957E5 系）
-    static let devin = ink(0.42, 0.47, 0.98)    // 深蓝紫
-    static let minimax = ink(0.91, 0.25, 0.40)  // MiniMax 玫红
+    private static func registeredColor(_ id: String) -> Color {
+        guard let rgb = ToolRegistry.rgb(for: id) else { return tTertiary }
+        return ink(rgb.r, rgb.g, rgb.b)
+    }
+
+    /// 任意工具 ID、采集器键名（如 `workbuddy_ai`/`grok_bot`）或展示名的统一品牌色入口。
+    static func toolColor(for key: String, fallback: Color = tTertiary) -> Color {
+        guard let rgb = ToolRegistry.rgb(for: key) else { return fallback }
+        return ink(rgb.r, rgb.g, rgb.b)
+    }
+
+    static func toolNSColor(for key: String, fallback: NSColor = .secondaryLabelColor) -> NSColor {
+        guard let rgb = ToolRegistry.rgb(for: key) else { return fallback }
+        return NSColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+    }
+
+    static let claude = registeredColor("claude")
+    static let codex = registeredColor("codex")
+    static let gemini = registeredColor("gemini")
+    static let cursor = registeredColor("cursor")
+    static let zed = registeredColor("zed")
+    static let sub2api = registeredColor("sub2api")
+    static let zai = registeredColor("zai")
+    static let grok = registeredColor("grok")
+    static let grokBot = registeredColor("grok-bot")
+    static let doubaoWork = registeredColor("doubaowork")
+    static let qoder = registeredColor("qoder")
+    static let qoderwork = registeredColor("qoderwork")
+    static let qodercli = registeredColor("qodercli")
+    static let qodercliCN = registeredColor("qodercli_cn")
+    static let hermes = registeredColor("hermes")
+    static let zcode = registeredColor("zcode")
+    static let mimocode = registeredColor("mimocode")
+    static let openclaw = registeredColor("openclaw")
+    static let pi = registeredColor("pi")
+    static let primeAgent = registeredColor("prime_agent")
+    static let workbuddy = registeredColor("workbuddy")
+    static let workbuddyAI = registeredColor("workbuddy-ai")
+    static let codebuddy = registeredColor("codebuddy")
+    static let deepseekHarness = registeredColor("deepseek_harness")
+    static let opencode = registeredColor("opencode")
+    static let qwencode = registeredColor("qwencode")
+    static let qwenwork = registeredColor("qwenwork")
+    static let kimicode = registeredColor("kimicode")
+    static let musecode = registeredColor("musecode")
+    static let cmdcode = registeredColor("cmdcode")
+    static let copilot = registeredColor("copilot")
+    static let devin = registeredColor("devin")
+    static let minimax = registeredColor("minimax")
 
     /// 所有页面统一的面板宽度（不再有 322 / 640 两套）。
     static let panelWidth: CGFloat = 380
@@ -371,19 +387,21 @@ enum Theme {
     /// 读数过期的琥珀色（状态胶囊）：比告急的橙更黄，不会和「额度快用完」混。
     static let staleAmber = Color(light: Color(red: 0.80, green: 0.55, blue: 0.10), dark: Color(red: 0.93, green: 0.69, blue: 0.29))
 
-    /// 额度剩余的着色：≤15% 红（沿用原有规则），15–30% 橙（新增预警），其余用工具色。
+    /// 额度剩余的着色：≤15% 红、15–30% 橙（口径来自 QuotaPolicy），其余用工具色。
     static func quotaTint(remaining pct: Double, base: Color) -> Color {
-        if pct <= 15 { return warnRed }
-        if pct <= 30 { return warnOrange }
-        return base
+        switch QuotaPolicy.alertLevel(remainingPct: pct) {
+        case .critical: return warnRed
+        case .warning: return warnOrange
+        case .ok: return base
+        }
     }
 
-    /// 多窗口额度条 / 圆点的颜色（通用规则，见 `WindowTier`）：同一工具按窗口从短到长变浅；
+    /// 多窗口额度条 / 圆点的颜色（通用规则，见 `QuotaPolicy` / `WindowTier`）：同一工具按窗口从短到长变浅；
     /// 告急（≤30%）一律满色的橙、红；读数过期整体变淡。
     static func quotaBarColor(remaining pct: Double, base: Color, tier: Int, stale: Bool = false) -> Color {
-        if stale { return base.opacity(WindowTier.staleOpacity) }
-        if WindowTier.isAlert(remaining: pct) { return quotaTint(remaining: pct, base: base) }
-        return base.opacity(WindowTier.opacity(tier))
+        if stale { return base.opacity(QuotaPolicy.staleOpacity) }
+        if QuotaPolicy.alertLevel(remainingPct: pct) != .ok { return quotaTint(remaining: pct, base: base) }
+        return base.opacity(QuotaPolicy.tierOpacity(forIndex: tier))
     }
 }
 

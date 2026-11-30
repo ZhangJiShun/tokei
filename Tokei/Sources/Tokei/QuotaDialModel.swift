@@ -190,13 +190,9 @@ enum QuotaDialBuilder {
     /// 同一组模型（Gemini，再 Claude/GPT）里 5h 排在周前面。其他工具保持原顺序。
     static func orderedForDial(_ windows: [QuotaDialWindow]) -> [QuotaDialWindow] {
         guard windows.contains(where: { $0.id.hasPrefix("antigravity-") }) else { return windows }
-        func key(_ w: QuotaDialWindow) -> (Int, Int) {
-            if w.id == "antigravity-gemini-argon-weekly" { return (2, 1) }
-            let group = w.id.hasPrefix("antigravity-gemini-") ? 0 : (w.id.hasPrefix("antigravity-3p-") ? 1 : 2)
-            return (group, w.id.hasSuffix("-5h") || w.id.hasSuffix("5h") ? 0 : 1)
-        }
         return windows.enumerated().sorted { a, b in
-            let ka = key(a.element), kb = key(b.element)
+            let ka = QuotaPolicy.antigravityWindowOrderKey(a.element.id)
+            let kb = QuotaPolicy.antigravityWindowOrderKey(b.element.id)
             return ka != kb ? ka < kb : a.offset < b.offset
         }.map(\.element)
     }

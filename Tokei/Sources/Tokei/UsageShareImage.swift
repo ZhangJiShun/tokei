@@ -111,41 +111,7 @@ enum UsageShareImage {
     }
 
     static func tint(for name: String) -> Color {
-        switch name {
-        case "Claude Code": return Theme.claude
-        case "Codex", "Luna Reserve": return Theme.codex
-        case "Gemini": return Theme.gemini
-        case "Cursor": return Theme.cursor
-        case "z.ai", "z.ai / GLM": return Theme.zai
-        case "Zed": return Theme.zed
-        case "Sub2API": return Theme.sub2api
-        case "Grok": return Theme.grok
-        case "Grok Bot": return Theme.grokBot
-        case "Doubao Work": return Theme.doubaoWork
-        case "Qoder Desktop": return Theme.qoder
-        case "QoderWork": return Theme.qoderwork
-        case "Qoder CLI": return Theme.qodercli
-        case "Qoder CN": return Theme.qodercliCN
-        case "Hermes": return Theme.hermes
-        case "ZCode": return Theme.zcode
-        case "MiMoCode": return Theme.mimocode
-        case "OpenClaw": return Theme.openclaw
-        case "Pi": return Theme.pi
-        case "WorkBuddy": return Theme.workbuddy
-        case "WorkBuddy Intl.": return Theme.workbuddyAI
-        case "CodeBuddy": return Theme.codebuddy
-        case "OpenCode": return Theme.opencode
-        case "Qwen Code": return Theme.qwencode
-        case "Kimi Code": return Theme.kimicode
-        case "Muse Code": return Theme.musecode
-        case "Command Code": return Theme.cmdcode
-        case "GitHub Copilot": return Theme.copilot
-        case "Prime Agent": return Theme.primeAgent
-        case "DeepSeek Harness": return Theme.deepseekHarness
-        case "Devin": return Theme.devin
-        case "MiniMax Code": return Theme.minimax
-        default: return Theme.tTertiary
-        }
+        Theme.toolColor(for: name)
     }
 }
 

@@ -184,8 +184,7 @@ enum ProviderCredentialStore {
         let envKey = "TOKEI_\(provider.uppercased())_QUOTA"
         if ProcessInfo.processInfo.environment[envKey] == "1" { return true }
         if ProcessInfo.processInfo.environment[envKey] == "0" { return false }
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".tokei/config.json")
+        let url = TokeiPaths.configFile
         guard let data = try? Data(contentsOf: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return false }

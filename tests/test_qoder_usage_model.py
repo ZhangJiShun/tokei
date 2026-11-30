@@ -81,18 +81,19 @@ class QoderUsageModelTests(unittest.TestCase):
 
     def test_qoder_cli_exact_tokens_reach_dashboard_and_menu_bar(self):
         dashboard = (ROOT / "Tokei/Sources/Tokei/DashboardView.swift").read_text()
-        self.assertIn("let qodercli = usage.qodercli.ranges.get(key)", dashboard)
-        self.assertIn("+ qodercli.totalTokens", dashboard)
-        self.assertIn("+ qodercliCN.totalTokens", dashboard)
+        usage_metrics = (ROOT / "Tokei/Sources/Tokei/UsageMetrics.swift").read_text()
+        registry = (ROOT / "Tokei/Sources/Tokei/ToolRegistry.swift").read_text()
+        self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
+        self.assertIn("usage.qodercli.ranges.get(range).totalTokens", usage_metrics)
+        self.assertIn("usage.qodercliCN.ranges.get(range).totalTokens", usage_metrics)
         self.assertIn('("qodercli", "Qoder CLI", usage.qodercli)', dashboard)
         self.assertIn('("qodercli_cn", "Qoder CN", usage.qodercliCN)', dashboard)
-        self.assertIn('case "qodercli_cn": return Theme.qodercliCN', dashboard)
+        self.assertIn("Theme.toolColor(for: tool, fallback: Theme.claude)", dashboard)
+        self.assertIn('id: "qodercli_cn"', registry)
 
         main = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
-        self.assertIn("showQoderCli", main)
-        self.assertIn("u.qodercli.ranges.get(.today)", main)
-        self.assertIn("u.qodercliCN.ranges.get(.today)", main)
-        self.assertIn("total += r.totalTokens", main)
+        self.assertIn('showKey: "showQoderCli"', registry)
+        self.assertIn("UsageMetrics.totalVisibleTodayTokens(in: u, defaults: ud)", main)
 
 
 if __name__ == "__main__":

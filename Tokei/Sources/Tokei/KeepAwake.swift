@@ -16,8 +16,8 @@ final class KeepAwake: ObservableObject {
     private var batteryTimer: Timer?
 
     var lowBatteryGuard: Bool {
-        get { UserDefaults.standard.object(forKey: "keepAwakeLowBattery") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "keepAwakeLowBattery"); objectWillChange.send() }
+        get { UserDefaults.standard.value(for: AppPreferences.keepAwakeLowBattery) }
+        set { UserDefaults.standard.setValue(newValue, for: AppPreferences.keepAwakeLowBattery); objectWillChange.send() }
     }
 
     func toggle() { active ? stop() : start(minutes: nil) }

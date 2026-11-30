@@ -427,6 +427,7 @@ class CodexLunaReserveTests(unittest.TestCase):
         sources = root / "Tokei/Sources/Tokei"
         model = (sources / "Model.swift").read_text()
         dashboard = (sources / "DashboardView.swift").read_text()
+        usage_metrics = (sources / "UsageMetrics.swift").read_text()
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
         main = (sources / "AppDelegate.swift").read_text()
 
@@ -438,9 +439,11 @@ class CodexLunaReserveTests(unittest.TestCase):
         self.assertIn("stale: q.stale == true", panel)
         self.assertIn("x.reserveQuota?.stale == true", panel)
         self.assertIn("SubscriptionQuotaPresentation.hasResetSinceReading", panel)
-        self.assertIn("+ reserve.tokens", dashboard)
-        self.assertIn("+ (usage.codex.reserveRanges?.get(key).cost ?? 0)", dashboard)
-        self.assertIn("total += r.tokens + reserve.tokens", main)
+        self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
+        self.assertIn("UsageMetrics.totalCost(in: usage, range: key)", dashboard)
+        self.assertIn("r.tokens + reserve.tokens", usage_metrics)
+        self.assertIn("+ (usage.codex.reserveRanges?.get(range).cost ?? 0)", usage_metrics)
+        self.assertIn("UsageMetrics.totalVisibleTodayTokens(in: u, defaults: ud)", main)
 
     def test_expired_reserve_quota_resets_or_becomes_stale_from_consumption(self):
         now = datetime.now(timezone.utc).replace(minute=30, second=0, microsecond=0)

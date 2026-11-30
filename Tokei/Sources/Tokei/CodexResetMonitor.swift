@@ -36,8 +36,7 @@ final class CodexResetMonitor: ObservableObject {
     private let sessionConfiguration: URLSessionConfiguration
     private let cacheURL: URL?
 
-    init(session: URLSession? = nil, cacheURL: URL? = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".tokei/codex_reset_announcements.json")) {
+    init(session: URLSession? = nil, cacheURL: URL? = TokeiPaths.codexResetAnnouncementsFile) {
         // Copy only the injected configuration (e.g. offline URLProtocol fixtures).
         // The request owns its security delegate; an injected session cannot bypass it.
         let config = session?.configuration ?? URLSessionConfiguration.ephemeral

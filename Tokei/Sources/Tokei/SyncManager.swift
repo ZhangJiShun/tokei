@@ -87,12 +87,9 @@ struct PeerLoadReport {
 final class SyncManager {
     static let supportedSyncIntervals = [30, 60, 120]
     static let defaultSyncInterval = 30
-    static let configPath = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".tokei/config.json")
-    private static let configLockPath = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".tokei/config.lock")
-    static let syncDir = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".tokei/sync").path
+    static let configPath = TokeiPaths.configFile
+    private static let configLockPath = TokeiPaths.configLockFile
+    static let syncDir = TokeiPaths.syncDir.path
 
     var config: SyncConfig?
 
@@ -596,8 +593,8 @@ final class SyncManager {
         dst.q_updated = src.q_updated
     }
 
-    /// 与 usage.30s.py 的 `_CLAUDE_QUOTA_STALE_TTL` 保持一致。
-    static let claudeQuotaStaleTTL: TimeInterval = 1800
+    /// 与 usage.30s.py 的 `_CLAUDE_QUOTA_STALE_TTL` 保持一致（单一真相源见 `QuotaPolicy`）。
+    static let claudeQuotaStaleTTL: TimeInterval = TimeInterval(QuotaPolicy.standardStaleTTL)
 
     /// 同 usage.30s.py 的 `_claude_quota_with_freshness`：peer 快照里的过期标记是写入时算的，
     /// 快照可能是几小时前写的，所以按「现在」重算。
@@ -605,11 +602,9 @@ final class SyncManager {
     static func refreshingClaudeQuotaStaleness(_ claude: ClaudeStat, now: Date) -> ClaudeStat {
         var out = claude
         let nowSeconds = Int(now.timeIntervalSince1970)
-        let updated = claude.q_updated ?? 0
-        let age = nowSeconds - updated
-        let sourceStale = updated <= 0 || Double(age) > claudeQuotaStaleTTL || age < -300
+        let updated = claude.q_updated
         func stale(_ value: Double?, _ reset: Int?) -> Bool {
-            value != nil && (sourceStale || (reset.map { $0 <= nowSeconds } ?? false))
+            value != nil && QuotaPolicy.isWindowStale(updated: updated, reset: reset, now: nowSeconds)
         }
         out.q5_stale = stale(claude.q5, claude.q5_reset)
         out.q7_stale = stale(claude.q7, claude.q7_reset)

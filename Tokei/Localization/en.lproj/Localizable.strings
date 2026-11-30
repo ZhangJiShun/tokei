@@ -65,6 +65,9 @@
 "Codex 还没有周额度卡片：跑一次 codex 让它刷新额度读数。" = "No Codex weekly quota card yet: run codex once to refresh the quota reading.";
 "Cursor 模型" = "Cursor models";
 "Cursor 账号" = "Cursor account";
+"Claude / GPT 5h" = "Claude / GPT 5h";
+"Claude / GPT 周" = "Claude / GPT weekly";
+"Gemini 5h" = "Gemini 5h";
 "Gemini 周" = "Gemini weekly";
 "Gemini 4 Argon 周" = "Gemini 4 Argon weekly";
 "GitHub 已同步" = "GitHub synced";

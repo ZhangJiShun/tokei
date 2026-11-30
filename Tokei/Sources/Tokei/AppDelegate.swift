@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 先标记可见（会同步补上隐藏期间错过的重建），再换皮肤、定动不动。
         backdrop.isPanelVisible = visible ?? store.popoverVisible
         backdrop.skin = skin ?? store.skin
-        let motion = (UserDefaults.standard.object(forKey: "panelBackdropMotion") as? Bool) ?? true
+        let motion = UserDefaults.standard.value(for: AppPreferences.panelBackdropMotion)
         backdrop.animating = (visible ?? store.popoverVisible) && motion
     }
 
@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 同一台电脑上的其他用户就进不了这个目录。离屏截图不碰真实目录。
     static func restrictTokeiDirectory() {
         guard !RenderMode.offscreen else { return }
-        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei").path
+        let path = TokeiPaths.tokeiDir().path
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               attributes[.type] as? FileAttributeType == .typeDirectory,
               let mode = (attributes[.posixPermissions] as? NSNumber)?.intValue,
@@ -161,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &backdropSubscriptions)
         panelController.isPinned = { [weak self] in self?.store.panelPinned ?? false }
         panelController.autoCollapseEnabled = {
-            (UserDefaults.standard.object(forKey: "panelAutoCollapse") as? Bool) ?? true
+            UserDefaults.standard.value(for: AppPreferences.panelAutoCollapse)
         }
         panelController.onVisibilityChange = { [weak self] visible in
             // 打开面板时顺手核对一下今天的皮肤（睡眠跨天、改了系统日期也能对上）。
@@ -339,65 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 用户把额度来源全部关掉时：只保留图标，不再回退显示今日 token 总量。
                 let anyQuotaSourceOn = MenuBarQuotaSource.allCases.contains { $0.isEnabled }
                 if anyQuotaSourceOn {
-                    let showC = ud.object(forKey: "showClaude") as? Bool ?? true
-                    let showX = ud.object(forKey: "showCodex") as? Bool ?? true
-                    let showG = ud.object(forKey: "showGemini") as? Bool ?? true
-                    let showGrok = ud.object(forKey: "showGrok") as? Bool ?? true
-                    let showGrokBot = ud.object(forKey: "showGrokBot") as? Bool ?? true
-                    let showH = ud.object(forKey: "showHermes") as? Bool ?? true
-                    let showOC = ud.object(forKey: "showOpenClaw") as? Bool ?? true
-                    let showP = ud.object(forKey: "showPi") as? Bool ?? true
-                    let showPA = ud.object(forKey: "showPrimeAgent") as? Bool ?? true
-                    let showW = ud.object(forKey: "showWorkBuddy") as? Bool ?? true
-                    let showWAI = ud.object(forKey: "showWorkBuddyAI") as? Bool ?? true
-                    let showCB = ud.object(forKey: "showCodeBuddy") as? Bool ?? true
-                    let showD = ud.object(forKey: "showDeepSeekHarness") as? Bool ?? true
-                    let showO = ud.object(forKey: "showOpenCode") as? Bool ?? true
-                    let showQC = ud.object(forKey: "showQwenCode") as? Bool ?? true
-                    let showKC = ud.object(forKey: "showKimiCode") as? Bool ?? true
-                    let showMC = ud.object(forKey: "showMuseCode") as? Bool ?? true
-                    let showCC = ud.object(forKey: "showCmdCode") as? Bool ?? true
-                    let showCopilot = ud.object(forKey: "showCopilot") as? Bool ?? true
-                    let showDevin = ud.object(forKey: "showDevin") as? Bool ?? true
-                    let showMiniMax = ud.object(forKey: "showMiniMax") as? Bool ?? true
-                    let showQ = ud.object(forKey: "showQoderIde") as? Bool ?? true
-                    let showQW = ud.object(forKey: "showQoderWork") as? Bool ?? true
-                    let showQoderCli = ud.object(forKey: "showQoderCli") as? Bool ?? true
-                    let showQoderCliCN = ud.object(forKey: "showQoderCliCN") as? Bool ?? true
-                    let showZ = ud.object(forKey: "showZcode") as? Bool ?? true
-                    let showM = ud.object(forKey: "showMimoCode") as? Bool ?? true
-                    var total = 0
-                    if showC { let r = u.claude.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
-                    if showX {
-                        let r = u.codex.ranges.get(.today)
-                        let reserve = u.codex.reserveRanges?.get(.today) ?? CodexRange()
-                        total += r.tokens + reserve.tokens
-                    }
-                    if showG { let r = u.gemini.ranges.get(.today); total += Int(r.in + r.out + r.cached + r.thoughts) }
-                    if showGrok { let r = u.grok.ranges.get(.today); total += r.tokens }
-                    if showGrokBot { let r = u.grokBot.ranges.get(.today); total += r.totalTokens }
-                    if showH { let r = u.hermes.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showOC { let r = u.openclaw.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
-                    if showP { let r = u.pi.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showPA { let r = u.prime_agent.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showW { let r = u.workbuddy.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
-                    if showWAI { let r = u.workbuddyAI.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw) }
-                    if showCB { let r = u.codebuddy.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showD { let r = u.deepseekHarness.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showO { let r = u.opencode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showQC { let r = u.qwencode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.reason) }
-                    if showKC { let r = u.kimicode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showMC { let r = u.musecode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showCC { let r = u.cmdcode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showCopilot { let r = u.copilot.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showDevin { let r = u.devin.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showMiniMax { let r = u.minimax.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showQ { let r = u.qoder.ranges.get(.today); total += Int(r.in + r.out + r.cached) }
-                    if showQW { let r = u.qoderwork.ranges.get(.today); total += r.totalTokens }
-                    if showQoderCli { let r = u.qodercli.ranges.get(.today); total += r.totalTokens }
-                    if showQoderCliCN { let r = u.qodercliCN.ranges.get(.today); total += r.totalTokens }
-                    if showZ { let r = u.zcode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
-                    if showM { let r = u.mimocode.ranges.get(.today); total += Int(r.in + r.out + r.cr + r.cw + r.reason) }
+                    let total = UsageMetrics.totalVisibleTodayTokens(in: u, defaults: ud)
                     // 没有任何额度读数时退回今日总量；连总量都是 0 就只留标。
                     if total > 0 {
                         metrics.append(.init(kind: .total, value: Fmt.human(total)))
@@ -657,8 +599,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func autoFetchPricing() {
-        let pricingURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".tokei/pricing.json")
+        let pricingURL = TokeiPaths.pricingFile
         if let attributes = try? FileManager.default.attributesOfItem(atPath: pricingURL.path),
            let modifiedAt = attributes[.modificationDate] as? Date,
            Date().timeIntervalSince(modifiedAt) < 24 * 3600 {

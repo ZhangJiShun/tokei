@@ -118,10 +118,7 @@ final class QuotaHistoryStore: ObservableObject {
 
     /// 环境变量 TOKEI_QUOTA_HISTORY_FILE 可改指到别的文件（离屏截图用假数据验证，不碰真数据）。
     private static var defaultFileURL: URL {
-        if let path = ProcessInfo.processInfo.environment["TOKEI_QUOTA_HISTORY_FILE"], !path.isEmpty {
-            return URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tokei/quota_history.json")
+        TokeiPaths.quotaHistoryFile()
     }
 
     init(
