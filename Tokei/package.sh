@@ -115,10 +115,6 @@ if [ -d "Sources/Tokei/Resources/icons" ]; then
     mkdir -p "$APP/Contents/Resources/icons"
     cp Sources/Tokei/Resources/icons/*.png Sources/Tokei/Resources/icons/LICENSE.txt "$APP/Contents/Resources/icons/"
 fi
-# 界面词表：中文是源语言（代码里的原文就是 key），其他语言各一份 <lang>.lproj
-for lproj in Localization/*.lproj; do
-    [ -d "$lproj" ] && cp -R "$lproj" "$APP/Contents/Resources/"
-done
 
 # Info.plist
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -139,7 +135,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
     <key>CFBundleLocalizations</key>
-    <array><string>zh-Hans</string><string>en</string><string>fr</string><string>ja</string><string>ko</string></array>
+    <array><string>zh-Hans</string></array>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>

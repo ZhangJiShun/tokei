@@ -1061,9 +1061,4 @@ struct DashboardView: View {
         m.in + m.out + m.cr + m.cw + (reasonIncludedInOutput ? 0 : m.reason)
     }
 
-    static func runScript(_ args: [String]) -> Data {
-        let result = DataLoader.runScriptRaw(args: args, timeout: 90)
-        return Data(result.stdout.utf8)
-    }
-
 }

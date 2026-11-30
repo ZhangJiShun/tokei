@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import TokeiUpdateSecurity
-import UserNotifications
 
 /// Codex 自动唤醒：5 小时窗口结束后等 2 分钟，本机没用过 Codex，就用本机的 codex 命令行发一句最短的话，
 /// 把新窗口点着，循环往复。用的是你平时的 Codex 登录（`~/.codex`），不另建目录。
@@ -148,14 +147,10 @@ final class CodexWakeManager: ObservableObject {
         let due = (enabled && !running && hasQuota) ? max(current.nextCheck, now) : now + 600
         lock.unlock()
         let delay = systemAwake ? max(2, min(due - now, 600)) : 600
-        let source = DispatchSource.makeTimerSource(queue: queue)
-        source.schedule(wallDeadline: .now() + .seconds(delay), leeway: .seconds(1))
-        source.setEventHandler { [weak self] in
+        WakeRuntimeSupport.armTimer(current: &timer, on: queue, delaySeconds: delay) { [weak self] in
             self?.tick(force: false)
             self?.rearm()
         }
-        source.resume()
-        timer = source
     }
 
     /// 睡眠醒来：到点或快到点的检查推迟到醒来后 2 分钟，给你留出自己开会话的时间；清掉失败退避。
@@ -264,26 +259,11 @@ final class CodexWakeManager: ObservableObject {
 
     // MARK: 本机 Codex 动静
 
-    private let scanLock = NSLock()
-    private var scanCache: (at: Date, latest: Int)?
+    private let activityProbe = WakeActivityProbe(tool: .codex)
 
     /// `after` 之后本机 Codex 会话日志有没有写入。优先用活动监听；没覆盖到才扫目录（结果缓存 5 分钟）。
     private func codexActivity(after: Int) -> Bool {
-        if let live = ActivityClock.shared.activity(of: .codex, after: Date(timeIntervalSince1970: Double(after))) {
-            return live
-        }
-        scanLock.lock()
-        defer { scanLock.unlock() }
-        let now = Date()
-        if let cache = scanCache, cache.latest > after || now.timeIntervalSince(cache.at) < 300 {
-            return cache.latest > after
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let roots = ActivityLogLocations.roots(home: home).filter { $0.tool.id == "codex" }
-        let latest = ActivityLogLocations.latestModifications(roots: roots)[ActivityTool.codex]
-            .map { Int($0.timeIntervalSince1970) } ?? 0
-        scanCache = (now, latest)
-        return latest > after
+        activityProbe.hasActivity(after: after)
     }
 
     // MARK: 状态存取
@@ -319,11 +299,11 @@ final class CodexWakeManager: ObservableObject {
     // MARK: 通知与登录
 
     private func notifyFailure(_ count: Int) {
-        let content = UNMutableNotificationContent()
-        content.title = L("自动唤醒失败")
-        content.body = L("Codex 连续 %@ 次自动唤醒失败，可以在「账号」页看详情。", "\(count)")
-        let request = UNNotificationRequest(identifier: "tokei-autowake-codex", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        WakeRuntimeSupport.notifyFailure(
+            identifier: "tokei-autowake-codex",
+            title: L("自动唤醒失败"),
+            body: L("Codex 连续 %@ 次自动唤醒失败，可以在「账号」页看详情。", "\(count)")
+        )
     }
 
     /// 写一个 .command 脚本并打开：Terminal 跑 `codex login`，登录的就是你平时的 Codex。
@@ -340,10 +320,7 @@ final class CodexWakeManager: ObservableObject {
         export PATH=\(quotedDir):/usr/local/bin:/opt/homebrew/bin:$PATH
         exec \(quotedCodex) login
         """
-        let url = root.appendingPathComponent("login-codex.command")
-        guard (try? AtomicFileStore.writePrivate(Data(script.utf8), to: url, syncDirectory: false)) != nil else { return }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
-        NSWorkspace.shared.open(url)
+        WakeRuntimeSupport.openLoginCommand(named: "login-codex.command", in: root, script: script)
     }
 
     // MARK: 日志

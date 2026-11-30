@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import TokeiUpdateSecurity
-import UserNotifications
 
 /// 自动唤醒：每个账号一个独立的 Claude 配置目录（`~/.tokei/claude-acct1`、`claude-acct2`），
 /// 和客户端、默认命令行互不影响。窗口结束后等 2 分钟没有新会话，就发一条最短的消息把新窗口点着，循环往复。
@@ -145,14 +144,10 @@ final class AutoWakeManager: ObservableObject {
         }
         // 睡着（含暗唤醒）时不按到点时刻反复响，醒来由 systemDidWake 重新定。
         let delay = systemAwake ? max(2, min(due - now, 600)) : 600
-        let source = DispatchSource.makeTimerSource(queue: queue)
-        source.schedule(wallDeadline: .now() + .seconds(delay), leeway: .seconds(1))
-        source.setEventHandler { [weak self] in
+        WakeRuntimeSupport.armTimer(current: &timer, on: queue, delaySeconds: delay) { [weak self] in
             self?.tick()
             self?.rearm()
         }
-        source.resume()
-        timer = source
     }
 
     /// 睡眠醒来：已到点或快到点的检查，推迟到醒来后 2 分钟，给你留出自己开会话的时间。
@@ -289,29 +284,11 @@ final class AutoWakeManager: ObservableObject {
         return max(state.nextCheck, Self.now() + AutoWakeBackoff.delay(streak: streak))
     }
 
-    private let scanCacheLock = NSLock()
-    private var claudeScanCache: (at: Date, latest: Int)?
-    private static let claudeScanReuse: TimeInterval = 300
+    private let activityProbe = WakeActivityProbe(tool: .claude)
 
     /// 本机的 Claude Code 会话日志在 `after` 之后有没有写入（只看文件修改时间，不联网）。
-    /// 优先用活动监听器（ActivityClock）已有的记录；监听没覆盖到 `after` 时才扫目录，且扫描结果缓存 5 分钟
-    /// （缓存里已经有 > after 的写入就一定为真，所以只可能把「刚发生的写入」晚一轮才发现）。
     private func claudeActivity(after: Int) -> Bool {
-        if let live = ActivityClock.shared.activity(of: .claude, after: Date(timeIntervalSince1970: Double(after))) {
-            return live
-        }
-        scanCacheLock.lock()
-        defer { scanCacheLock.unlock() }
-        let now = Date()
-        if let cache = claudeScanCache, cache.latest > after || now.timeIntervalSince(cache.at) < Self.claudeScanReuse {
-            return cache.latest > after
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let roots = ActivityLogLocations.roots(home: home).filter { $0.tool.id == "claude" }
-        let latest = ActivityLogLocations.latestModifications(roots: roots)[ActivityTool.claude]
-            .map { Int($0.timeIntervalSince1970) } ?? 0
-        claudeScanCache = (now, latest)
-        return latest > after
+        activityProbe.hasActivity(after: after)
     }
 
     /// 账号记录里这个账号最新的周额度读数（客户端缓存或命令行读的，取更新的那份）已经用尽时，返回重置时刻。
@@ -370,13 +347,12 @@ final class AutoWakeManager: ObservableObject {
     // MARK: 通知与登录
 
     private func notifyFailure(_ slot: Int, state: AutoWakeAccountState) {
-        let content = UNMutableNotificationContent()
-        content.title = L("自动唤醒失败")
-        content.body = L("账号 %@ 连续 %@ 次自动唤醒失败，可以在「账号」页看详情或重新登录。",
-                         "\(slot)", "\(state.failCount)")
-        let request = UNNotificationRequest(
-            identifier: "tokei-autowake-\(slot)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        WakeRuntimeSupport.notifyFailure(
+            identifier: "tokei-autowake-\(slot)",
+            title: L("自动唤醒失败"),
+            body: L("账号 %@ 连续 %@ 次自动唤醒失败，可以在「账号」页看详情或重新登录。",
+                    "\(slot)", "\(state.failCount)")
+        )
     }
 
     /// 写一个 .command 脚本并打开：Terminal 会跑它，不需要任何自动化授权。
@@ -397,10 +373,7 @@ final class AutoWakeManager: ObservableObject {
         export CLAUDE_CONFIG_DIR=\(quotedDir)
         exec \(quotedClaude)
         """
-        let url = root.appendingPathComponent("login-account-\(slot).command")
-        guard (try? AtomicFileStore.writePrivate(Data(script.utf8), to: url, syncDirectory: false)) != nil else { return }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
-        NSWorkspace.shared.open(url)
+        WakeRuntimeSupport.openLoginCommand(named: "login-account-\(slot).command", in: root, script: script)
     }
 
     private static func stamp(_ epoch: Int?) -> String {

@@ -176,29 +176,3 @@ private struct DisclosureRowHover: ViewModifier {
             .onHover { hover = $0 }
     }
 }
-
-/// 标题行 + 折叠内容，整行可点。标题行里放图标、标题、右侧摘要；箭头由组件画在最右。
-struct DisclosureSection<Label: View, Content: View>: View {
-    @Binding var isExpanded: Bool
-    var spacing: CGFloat = 0
-    var minHeight: CGFloat = 30
-    var chevronSize: CGFloat = 9.5
-    @ViewBuilder var label: () -> Label
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { Disclosure.toggle($isExpanded) } label: {
-                HStack(spacing: 8) {
-                    label()
-                    DisclosureChevron(open: isExpanded, size: chevronSize)
-                }
-                .frame(minHeight: minHeight)
-            }
-            .buttonStyle(DisclosureHeaderStyle())
-            DisclosureReveal(open: isExpanded) {
-                content().padding(.top, spacing)
-            }
-        }
-    }
-}

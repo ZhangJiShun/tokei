@@ -8,9 +8,9 @@ struct AutoWakeCardBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             AutoWakeTitle()
-            AutoWakeNote(text: L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"))
+            WakeNote(text: L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"))
             if !manager.claudeFound {
-                AutoWakeNote(text: L("没有找到 claude 命令行程序，请先安装 Claude Code。"), color: Theme.warnOrange)
+                WakeNote(text: L("没有找到 claude 命令行程序，请先安装 Claude Code。"), color: Theme.warnOrange)
             }
             ForEach(AutoWakeManager.slots, id: \.self) { slot in AutoWakeAccountRow(slot: slot, showsIdentity: true) }
         }
@@ -31,7 +31,8 @@ private struct AutoWakeTitle: View {
     }
 }
 
-private struct AutoWakeNote: View {
+/// Claude 与 Codex 自动唤醒卡片共用的轻量化 UI 原子组件。
+struct WakeNote: View {
     var text: String
     var color: Color = Theme.tTertiary
     var body: some View {
@@ -39,6 +40,37 @@ private struct AutoWakeNote: View {
             .font(.system(size: Theme.fontSize(10)))
             .foregroundStyle(color)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct WakeTestButton: View {
+    var busy: Bool
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: Theme.fontSize(9), weight: .semibold))
+                .foregroundStyle(Theme.tSecondary)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(Theme.controlFill))
+                .opacity(busy ? 0.4 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .tip(L("立即测试"))
+    }
+}
+
+struct WakeLoginButton: View {
+    var title: String
+    var action: () -> Void
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(Capsule().fill(Color.accentColor))
     }
 }
 
@@ -104,32 +136,17 @@ struct AutoWakeAccountRow: View {
                     .lineLimit(2)
                 Spacer(minLength: 4)
                 if loggedIn {
-                    Button { manager.testNow(slot) } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                            .foregroundStyle(Theme.tSecondary)
-                            .frame(width: 18, height: 18)
-                            .background(Circle().fill(Theme.controlFill))
-                            .opacity(manager.busy.contains(slot) ? 0.4 : 1)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(manager.busy.contains(slot))
-                    .tip(L("立即测试"))
+                    WakeTestButton(busy: manager.busy.contains(slot)) { manager.testNow(slot) }
                 }
             }
             .padding(.leading, showsIdentity ? 23 : 0)
             if !showsIdentity && !manager.claudeFound {
-                AutoWakeNote(text: L("没有找到 claude 命令行程序，请先安装 Claude Code。"), color: Theme.warnOrange)
+                WakeNote(text: L("没有找到 claude 命令行程序，请先安装 Claude Code。"), color: Theme.warnOrange)
             }
             if !loggedIn {
-                AutoWakeNote(text: L("这个账号还没在命令行登录过。点「登录」会打开终端，在 Tokei 自己的独立目录里登录，不影响客户端和其它账号。授权页用的是浏览器里登录的账号，要换号请用无痕窗口。"),
-                             color: Theme.warnOrange)
-                Button(L("登录账号 %@…", "\(displayNumber)")) { manager.openLoginTerminal(slot) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12).padding(.vertical, 5)
-                    .background(Capsule().fill(Color.accentColor))
+                WakeNote(text: L("这个账号还没在命令行登录过。点「登录」会打开终端，在 Tokei 自己的独立目录里登录，不影响客户端和其它账号。授权页用的是浏览器里登录的账号，要换号请用无痕窗口。"),
+                         color: Theme.warnOrange)
+                WakeLoginButton(title: L("登录账号 %@…", "\(displayNumber)")) { manager.openLoginTerminal(slot) }
             }
         }
     }
@@ -228,10 +245,10 @@ struct AutoWakeGroup: View {
                     AutoWakeAccountRow(slot: slot, showsIdentity: true).padding(.vertical, 9)
                 }
             }
-            AutoWakeNote(text: L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"))
+            WakeNote(text: L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"))
                 .padding(.horizontal, 2)
             if !manager.claudeFound {
-                AutoWakeNote(text: L("没有找到 claude 命令行程序，请先安装 Claude Code。"), color: Theme.warnOrange)
+                WakeNote(text: L("没有找到 claude 命令行程序，请先安装 Claude Code。"), color: Theme.warnOrange)
                     .padding(.horizontal, 2)
             }
         }

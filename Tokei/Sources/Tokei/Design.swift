@@ -911,38 +911,6 @@ struct PanelSwitchStyle: ToggleStyle {
     }
 }
 
-/// 多选用的胶囊开关：开 = 工具色圆点 + 强调色描边与淡底，关 = 灰点。
-struct ToggleChip: View {
-    var label: String
-    var tint: Color
-    @Binding var isOn: Bool
-    @State private var hover = false
-
-    var body: some View {
-        Button { isOn.toggle() } label: {
-            HStack(spacing: 6) {
-                Circle().fill(isOn ? tint : Theme.tTertiary.opacity(0.5)).frame(width: 7, height: 7)
-                Text(label)
-                    .font(.system(size: Theme.fontSize(11.5), weight: isOn ? .semibold : .regular))
-                    .foregroundStyle(isOn ? Theme.tPrimary : Theme.tSecondary)
-            }
-            .padding(.horizontal, 11)
-            .frame(height: 26)
-            .background {
-                if Theme.liquid {
-                    if isOn { LiquidTint(tint: tint) } else { LiquidGlassSurface(shape: Capsule(style: .continuous), lift: hover ? 0.95 : 0.7) }
-                } else {
-                    Capsule().fill(isOn ? Theme.accent.opacity(0.14) : (hover ? Theme.controlFill : Theme.controlFill.opacity(0.6)))
-                }
-            }
-            .overlay { if !Theme.liquid { Capsule().strokeBorder(isOn ? Theme.accent.opacity(0.7) : Color.clear, lineWidth: 1) } }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-    }
-}
-
 /// 一行放不下就折行的横排（图例胶囊用）。
 struct FlowRow: Layout {
     var spacing: CGFloat = 6
@@ -1390,18 +1358,6 @@ struct LiquidIconPop: ViewModifier {
         } else {
             content.scaleEffect(fx.iconScale)
         }
-    }
-}
-
-/// 选中的胶囊（工具、额度来源这类多选 / 单选胶囊）：带一点颜色的玻璃 + 同色细边。
-struct LiquidTint: View {
-    var tint: Color
-    var body: some View {
-        Capsule(style: .continuous).fill(tint.opacity(0.16))
-            .overlay(Capsule(style: .continuous).strokeBorder(tint.opacity(0.55), lineWidth: 1))
-            .overlay(Capsule(style: .continuous).fill(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0)],
-                                                                     startPoint: .top, endPoint: .center)))
-            .shadow(color: tint.opacity(0.22), radius: 4, y: 1.5)
     }
 }
 

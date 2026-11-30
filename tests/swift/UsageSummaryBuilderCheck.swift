@@ -108,16 +108,11 @@ struct UsageSummaryBuilderCheck {
         var copilotRanges = TokenUsageRanges.empty
         copilotRanges.today = TokenUsageRange(in: 100, out: 13, cr: 50, cw: 10, reason: 7, cost: 0.5, credits: 2, sessions: 1, coverage: "output_only")
         copilotUsage.copilot = TokenUsageStat(ranges: copilotRanges)
-        let coverageLabels: [(AppLanguage, String)] = [(.en, "Output only"), (.fr, "Sortie uniquement"), (.ja, "出力のみ"), (.ko, "출력만")]
-        for (language, label) in coverageLabels {
-            L10n.forcedLanguage = language
-            let localized = UsageSummaryBuilder.line(forToolID: "copilot", usage: copilotUsage, range: .today, visibility: allVisible)
-            try expect(L("仅输出") == label && localized?.extra?.hasPrefix(label) == true, "Copilot shared output-only translation")
-        }
         L10n.forcedLanguage = .zh
         let copilotLine = UsageSummaryBuilder.line(
             forToolID: "copilot", usage: copilotUsage, range: .today, visibility: allVisible
         )
+        try expect(L("仅输出") == "仅输出" && copilotLine?.extra?.hasPrefix("仅输出") == true, "Copilot output-only Chinese label")
         try expect(copilotLine?.tokens == 20, "copilot known output excludes ambiguous input/cache")
         try expect(copilotLine?.output == 13 && copilotLine?.reason == 7, "copilot exclusive output and reasoning")
         try expect(copilotLine?.input == nil && copilotLine?.cacheRead == nil && copilotLine?.cacheWrite == nil && copilotLine?.cost == nil, "copilot unknown cells omitted")

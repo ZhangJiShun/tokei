@@ -58,15 +58,10 @@ enum PanelSkin: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 一周色块上的单字：中文、日文用七曜（月火水木金土日），韩文用对应的谚文，英法用星期首字母。
+    /// 一周色块上的单字：七曜（月火水木金土日）。
     var glyph: String {
         guard let i = PanelSkin.week.firstIndex(of: self) else { return "" }
-        switch AppLanguage.current {
-        case .ko: return ["월", "화", "수", "목", "금", "토", "일"][i]
-        case .en, .system: return ["M", "T", "W", "T", "F", "S", "S"][i]
-        case .fr: return ["L", "M", "M", "J", "V", "S", "D"][i]
-        case .zh, .ja: return ["月", "火", "水", "木", "金", "土", "日"][i] // l10n-ignore
-        }
+        return ["月", "火", "水", "木", "金", "土", "日"][i] // l10n-ignore
     }
 
     /// 浅色 / 深色两套基色；玻璃返回 nil（沿用系统毛玻璃和系统强调色）。

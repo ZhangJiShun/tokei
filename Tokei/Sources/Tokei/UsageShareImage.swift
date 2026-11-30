@@ -58,56 +58,22 @@ enum UsageShareImage {
     }
 
     private static func png(from image: NSImage?) -> Data? {
-        guard let image = image.flatMap(fullPixelImage),
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+        ImageExport.pngData(from: image)
     }
 
     @MainActor
     static func writeToPasteboard(_ image: NSImage?) -> Bool {
-        guard let image = image.flatMap(fullPixelImage) else { return false }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        var ok = pb.writeObjects([image])
-        if let data = png(from: image) {
-            ok = pb.setData(data, forType: .png) || ok
-        }
-        return ok
+        ImageExport.writeToPasteboard(image)
     }
 
-    /// 和 `writeToPasteboard` 放进剪贴板的东西一样（按像素尺寸标注的 TIFF + PNG），但编码放到后台线程：
-    /// 整页图有几千像素高，TIFF + PNG 编码在主线程上要上百毫秒，点相机时界面会顿一下（2026-11-25 用户反馈）。
-    /// 直接从 CGImage 编 PNG，不再先转 TIFF 再解出来编一遍。
     @MainActor
     static func writeToPasteboardAsync(_ image: NSImage?, completion: @escaping (Bool) -> Void) {
-        guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return completion(false) }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let rep = NSBitmapImageRep(cgImage: cg)
-            rep.size = NSSize(width: cg.width, height: cg.height)
-            let tiff = rep.tiffRepresentation
-            let png = rep.representation(using: .png, properties: [:])
-            DispatchQueue.main.async {
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                var ok = false
-                if let tiff { ok = pb.setData(tiff, forType: .tiff) || ok }
-                if let png { ok = pb.setData(png, forType: .png) || ok }
-                completion(ok)
-            }
-        }
+        ImageExport.writeToPasteboardAsync(image, completion: completion)
     }
 
-    /// 放进剪贴板的图按「像素尺寸」标注（72 DPI）。原来标的是点尺寸（2 倍图 = 144 DPI），微信、飞书这类应用
-    /// 粘贴时按点尺寸缩到一半再放大显示，看起来很糊；按像素尺寸标，它们就用满分辨率。
+    /// 放进剪贴板的图按「像素尺寸」标注（72 DPI）。
     static func fullPixelImage(_ image: NSImage) -> NSImage? {
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let rep = NSBitmapImageRep(cgImage: cg)
-        let pixels = NSSize(width: cg.width, height: cg.height)
-        rep.size = pixels
-        let full = NSImage(size: pixels)
-        full.addRepresentation(rep)
-        return full
+        ImageExport.fullPixelImage(image)
     }
 
     static func tint(for name: String) -> Color {

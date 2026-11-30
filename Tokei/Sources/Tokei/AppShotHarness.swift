@@ -255,18 +255,13 @@ enum Shot {
         MainActor.assumeIsolated {
             let renderer = ImageRenderer(content: content)
             renderer.scale = 2
-            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
-               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                try? png.write(to: URL(fileURLWithPath: path))
-            }
+            _ = ImageExport.writePNG(renderer.nsImage, to: path)
         }
         exit(0)
     }
 
     /// 截图用的数据：加 `--usage /path/usage.json` 就直接渲染这份数据（不跑采集器），
     /// 否则跑一遍采集器读本机真实数据。
-    static func loadUsage() -> Usage? { loadUsageForShot() }
-
     static func loadUsageForShot() -> Usage? {
         if let idx = CommandLine.arguments.firstIndex(of: "--usage"),
            CommandLine.arguments.count > idx + 1 {
@@ -411,9 +406,8 @@ enum Shot {
                 lazyWindow.contentView = PanelContainerView(content: lazyHost)
                 lazyWindow.orderFrontRegardless()
                 RunLoop.current.run(until: Date().addingTimeInterval(1))
-                guard let image = PageShareImage.snapshotBody(host: lazyHost), let tiff = image.tiffRepresentation,
-                      let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { exit(1) }
-                try? png.write(to: URL(fileURLWithPath: path))
+                guard let image = PageShareImage.snapshotBody(host: lazyHost),
+                      ImageExport.writePNG(image, to: path) else { exit(1) }
                 exit(0)
             }
             let host = NSHostingView(rootView: PanelView(store: store, layout: layout))
@@ -437,8 +431,7 @@ enum Shot {
                     .compactMap { $0 }.joined(separator: " · "))
             PageShareImage.capture(host: host, store: store, context: context) { image = $0; finished = true }
             while !finished { spin(0.05) }
-            guard let image, let tiff = image.tiffRepresentation,
-                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+            guard let image, let png = ImageExport.pngData(from: image) else {
                 fputs("Tokei --page-shot: render failed\n", stderr)
                 exit(1)
             }
@@ -533,7 +526,7 @@ enum Shot {
 enum ShareShot {
     static func run(path: String) {
         _ = NSApplication.shared
-        guard let usage = Shot.loadUsage() else { exit(1) }
+        guard let usage = Shot.loadUsageForShot() else { exit(1) }
         guard let toolIdx = CommandLine.arguments.firstIndex(of: "--tool"),
               CommandLine.arguments.count > toolIdx + 1 else {
             fputs("Tokei --share-shot: missing --tool <id>\n", stderr)

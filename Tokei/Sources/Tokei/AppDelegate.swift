@@ -130,13 +130,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.statusItem?.isVisible = true
             self?.updateStatusTitle()
         }
-        NotificationCenter.default.addObserver(
-            forName: L10n.languageDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            // 菜单栏标题与「更新于」这类状态文字是按旧语言写好的，换语言后重来一遍。
-            self?.updateStatusTitle()
-            self?.store.refresh()
-        }
 
         let host = NSHostingView(rootView: PanelView(
             store: store,

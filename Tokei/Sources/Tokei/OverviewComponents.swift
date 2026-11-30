@@ -259,27 +259,6 @@ extension View {
     }
 }
 
-// MARK: - 区块标题 / 分组标签
-
-struct OverviewSectionTitle: View {
-    var title: String
-    var trailing: String? = nil
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.system(size: Theme.fontSize(13), weight: .semibold))
-                .foregroundStyle(Theme.tPrimary)
-            Spacer(minLength: 8)
-            if let trailing {
-                Text(trailing)
-                    .font(.system(size: Theme.fontSize(10.5)))
-                    .foregroundStyle(Theme.tTertiary)
-            }
-        }
-        .padding(.horizontal, 4)
-    }
-}
-
 // MARK: - 工具列表
 
 struct ToolListItem: Identifiable {

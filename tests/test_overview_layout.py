@@ -101,8 +101,8 @@ class OverviewLayoutTests(unittest.TestCase):
         self.assertIn("moneyText(", read("Design.swift"))
         self.assertIn("moneyText(", read("DashboardView.swift"))
         self.assertIn("moneyText(", project)
-        self.assertIn('"美元与人民币各自计价，不折算"', (SRC.parent.parent / "Localization" / "en.lproj" / "Localizable.strings").read_text(),
-                      "悬停说明的词条要在 en 词表里")
+        self.assertIn("美元与人民币各自计价，不折算", read("Design.swift"),
+                      "双币种说明文案应在 Design.swift 中定义")
 
 
 if __name__ == "__main__":

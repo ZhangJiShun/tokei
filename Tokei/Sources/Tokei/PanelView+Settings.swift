@@ -142,19 +142,9 @@ extension PanelView {
         return L("双额度显示：%@。", shown)
     }
 
-    /// 外观与皮肤子页的「界面」卡：语言、字体大小、背景动效、自动收起（皮肤在它上面的 SkinPicker 里）。
+    /// 外观与皮肤子页的「界面」卡：字体大小、背景动效、自动收起（皮肤在它上面的 SkinPicker 里）。
     var settingsAppearanceSection: some View {
         settingsSection("textformat.size", L("界面")) {
-            settingsControlRow(L("语言")) {
-                ChoiceMenu(
-                    options: AppLanguage.allCases.map { (id: $0.rawValue, label: $0.optionName) },
-                    selection: Binding(
-                        get: { AppLanguage.selected.rawValue },
-                        set: { value in
-                            appLanguage = value
-                            NotificationCenter.default.post(name: L10n.languageDidChange, object: nil)
-                        }))
-            }
             settingsControlRow(L("字体大小")) {
                 ChoiceSegmented(
                     options: PanelFontSize.allCases.map { (id: $0.rawValue, label: $0.label) },
@@ -460,14 +450,6 @@ extension PanelView {
             .toggleStyle(PanelSwitchStyle(compact: true))
             .labelsHidden()
             .fixedSize()
-    }
-
-    func settingsQuotaNote(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: Theme.fontSize(9.5)))
-            .foregroundStyle(Theme.tSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -1099,19 +1081,6 @@ extension PanelView {
 
     func settingsValueRow<C: View>(_ title: String, @ViewBuilder value: () -> C) -> some View {
         Self.settingsValueRow(title, value: value)
-    }
-
-    /// 标签在上、内容在下（控件很宽或很多时用：菜单栏样式、额度来源）。
-    func settingsStackedValue<C: View>(_ title: String, @ViewBuilder value: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .font(.system(size: Theme.fontSize(11)))
-                .foregroundStyle(Theme.tSecondary)
-            value()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
-        .overlay(alignment: .top) { Self.settingsRowRule }
     }
 
     func settingsToggleOpen(_ key: String) {

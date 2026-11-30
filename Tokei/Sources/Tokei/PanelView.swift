@@ -331,11 +331,11 @@ struct PanelView: View {
 
     /// `toolCards` / `dialTools` 的全部输入合成一个键。
     func derivedInputsKey() -> String {
-        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(dialAuto.joined(separator: ","))|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(appLanguage)|\(qwenWorkQuotaEnabled)|\(codexResetAnnouncementsEnabled)|\(toolVisibility)"
+        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(dialAuto.joined(separator: ","))|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(qwenWorkQuotaEnabled)|\(codexResetAnnouncementsEnabled)|\(toolVisibility)"
     }
 
-    /// 内容树的身份：语言或皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
-    var contentIdentity: String { "\(appLanguage)|\(store.skin.rawValue)" }
+    /// 内容树的身份：皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
+    var contentIdentity: String { store.skin.rawValue }
 
     /// 标题栏 + 首页多一条时间范围切换，固定在面板顶部。
     var headerBar: some View {
@@ -956,8 +956,6 @@ struct PanelView: View {
     @AppStorage(KeyboardLock.holdKey) var keyboardLockHold = true
     @AppStorage(MenuBarDensity.defaultsKey) var menuBarDensity = MenuBarDensity.full.rawValue
     @AppStorage(PanelFontSize.defaultsKey) var panelFontSize = PanelFontSize.small.rawValue
-    /// 空字符串表示没选过，见 AppLanguage.selected。
-    @AppStorage(AppLanguage.defaultsKey) var appLanguage = ""
 
     /// 防休眠时长（小工具页和「快捷」弹层共用）；记住上次的选择，重开 App 不回到「无限期」。
     @AppStorage("keepAwakeMinutes") var toolsAwakeMinutes = 0

@@ -48,49 +48,27 @@ struct CodexWakeRows: View {
                                     .lineLimit(2)
                                 Spacer(minLength: 4)
                                 if ready {
-                                    Button { manager.testNow() } label: {
-                                        Image(systemName: "arrow.clockwise")
-                                            .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                                            .foregroundStyle(Theme.tSecondary)
-                                            .frame(width: 18, height: 18)
-                                            .background(Circle().fill(Theme.controlFill))
-                                            .opacity(manager.busy ? 0.4 : 1)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(manager.busy)
-                                    .tip(L("立即测试"))
+                                    WakeTestButton(busy: manager.busy) { manager.testNow() }
                                 }
                             }
                             if !manager.codexFound {
-                                note(L("没有找到 codex 命令行程序，请先安装 Codex CLI。"), Theme.warnOrange)
+                                WakeNote(text: L("没有找到 codex 命令行程序，请先安装 Codex CLI。"), color: Theme.warnOrange)
                             } else if !loggedIn {
-                                note(L("Codex 命令行还没登录。点「登录」会打开终端运行 codex login，用的就是你平时的 Codex 账号。"),
-                                     Theme.warnOrange)
-                                Button(L("登录 Codex…")) { manager.openLoginTerminal() }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12).padding(.vertical, 5)
-                                    .background(Capsule().fill(Color.accentColor))
+                                WakeNote(text: L("Codex 命令行还没登录。点「登录」会打开终端运行 codex login，用的就是你平时的 Codex 账号。"),
+                                         color: Theme.warnOrange)
+                                WakeLoginButton(title: L("登录 Codex…")) { manager.openLoginTerminal() }
                                     .padding(.top, 2)
                             }
                         }
                         .padding(.vertical, 9)
                     }
-                    note(L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"), Theme.tTertiary)
+                    WakeNote(text: L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"), color: Theme.tTertiary)
                         .padding(.horizontal, 2)
                         .tip(L("窗口结束后等 2 分钟，你没用 Codex，就用本机的 codex 命令行发一句最短的话把新窗口点着，一直循环。这句话不写会话记录，不算进用量统计。"))
                 }
                 .padding(.top, 4).padding(.bottom, 4)
             }
         }
-    }
-
-    private func note(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.system(size: Theme.fontSize(10)))
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func summary(_ state: CodexWakeState, ready: Bool) -> (color: Color, text: String) {

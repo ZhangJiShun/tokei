@@ -159,6 +159,9 @@ _PURE_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = (
     ("FSEventWatcher", "FSEventWatcher.swift"),
     ("SystemEventTap", "SystemEventTap.swift"),
     ("FullscreenCoverWindow", "FullscreenCoverWindow.swift"),
+    ("WakeActivityProbe", "WakeSchedulerRuntime.swift"),
+    ("WakeRuntimeSupport", "WakeSchedulerRuntime.swift"),
+    ("ImageExport", "ImageExport.swift"),
 )
 
 
