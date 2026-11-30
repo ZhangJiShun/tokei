@@ -26,35 +26,19 @@ struct PanelView: View {
         var activeIDs: Set<String>?
     }
     @State var sel: RangeKey = .today
-    @State var claudeModelsOpen = false
-    @State var codexModelsOpen = false
-    @State var codexReserveModelsOpen = false
     @State var codexResetCardsOpen = false
-    @State var geminiModelsOpen = false
-    @State var cursorModelsOpen = false
-    @State var zaiModelsOpen = false
-    @State var grokModelsOpen = false
-    @State var grokBotModelsOpen = false
-    @State var qoderCliModelsOpen = false
-    @State var qoderCliCNModelsOpen = false
-    @State var hermesModelsOpen = false
-    @State var zcodeModelsOpen = false
-    @State var mimocodeModelsOpen = false
-    @State var piModelsOpen = false
-    @State var primeAgentModelsOpen = false
-    @State var workBuddyModelsOpen = false
-    @State var workBuddyAIModelsOpen = false
-    @State var codeBuddyModelsOpen = false
-    @State var deepSeekHarnessModelsOpen = false
-    @State var openCodeModelsOpen = false
-    @State var qwenCodeModelsOpen = false
-    @State var kimiCodeModelsOpen = false
-    @State var museCodeModelsOpen = false
-    @State var cmdCodeModelsOpen = false
-    @State var devinModelsOpen = false
-    @State var miniMaxModelsOpen = false
-    @State var openClawModelsOpen = false
+    /// 各工具卡片的「按模型列表」展开状态（按工具 ID 存放，取代原先 27 个分散布尔状态）。
+    @State var openModelSections: Set<String> = []
     @State var expandedModels: Set<String> = []
+
+    func modelListOpen(_ toolID: String) -> Binding<Bool> {
+        Binding(
+            get: { openModelSections.contains(toolID) },
+            set: { open in
+                if open { openModelSections.insert(toolID) } else { openModelSections.remove(toolID) }
+            }
+        )
+    }
     /// 离屏截图检查用（Tokei --shot out.png --expand claude,codex --tab menuBar）；平时为空 / 默认。
     static var initialExpandedTools: Set<String> = []
     /// 离屏截图用：`--settings-page appearance|menubar|aiTools|privacy|sync|data` 直接渲染某个设置子页；nil = 目录。
@@ -611,7 +595,7 @@ struct PanelView: View {
                          presentation: cursorUsage.totalTokens > 0 ? .standard : .compactStatus,
                          content: AnyView(providerQuotaBlock(
                             "Cursor", quota: u.cursor, usage: cursorUsage,
-                            modelsOpen: $cursorModelsOpen, tint: Theme.cursor,
+                            modelsOpen: modelListOpen("cursor"), tint: Theme.cursor,
                             toolID: "cursor",
                             setupHint: L("请确认 Cursor.app 已登录；Tokei 会复用其本地登录态读取额度。")))),
             ToolCardItem(id: "zed", name: "Zed", visible: showZed, active: showZed,
@@ -632,7 +616,7 @@ struct PanelView: View {
                          presentation: zaiUsage.totalTokens > 0 ? .standard : .compactStatus,
                          content: AnyView(providerQuotaBlock(
                             "z.ai / GLM", quota: u.zai, usage: zaiUsage,
-                            modelsOpen: $zaiModelsOpen, tint: Theme.zai,
+                            modelsOpen: modelListOpen("zai"), tint: Theme.zai,
                             toolID: "zai",
                             setupHint: L("选择区域并保存 API Key 后显示额度。"),
                             settingsRow: "ai-zai"))),
@@ -670,52 +654,52 @@ struct PanelView: View {
                          active: qclir.calls > 0 || qclir.totalTokens > 0,
                          tint: Theme.qodercli, content: AnyView(qodercliBlock(
                             u.qodercli, qclir, name: "Qoder CLI", toolID: "qodercli",
-                            tint: Theme.qodercli, modelsOpen: $qoderCliModelsOpen))),
+                            tint: Theme.qodercli, modelsOpen: modelListOpen("qodercli")))),
             ToolCardItem(id: "qodercli_cn", name: "Qoder CN", visible: showQoderCliCN,
                          active: qclicnr.calls > 0 || qclicnr.totalTokens > 0,
                          tint: Theme.qodercliCN, content: AnyView(qodercliBlock(
                             u.qodercliCN, qclicnr, name: "Qoder CN", toolID: "qodercli_cn",
-                            tint: Theme.qodercliCN, modelsOpen: $qoderCliCNModelsOpen))),
+                            tint: Theme.qodercliCN, modelsOpen: modelListOpen("qodercli_cn")))),
             ToolCardItem(id: "hermes", name: "Hermes", visible: showHermes, active: hr.sessions > 0,
-                         tint: Theme.hermes, content: AnyView(hermesBlock(hr, modelsOpen: $hermesModelsOpen))),
+                         tint: Theme.hermes, content: AnyView(hermesBlock(hr, modelsOpen: modelListOpen("hermes")))),
             ToolCardItem(id: "zcode", name: "ZCode", visible: showZcode, active: zr.sessions > 0,
-                         tint: Theme.zcode, content: AnyView(tokenUsageBlock(title: "ZCode", zr, tint: Theme.zcode, modelsOpen: $zcodeModelsOpen, toolID: "zcode"))),
+                         tint: Theme.zcode, content: AnyView(tokenUsageBlock(title: "ZCode", zr, tint: Theme.zcode, modelsOpen: modelListOpen("zcode"), toolID: "zcode"))),
             ToolCardItem(id: "mimocode", name: "MiMoCode", visible: showMimoCode, active: mr.sessions > 0,
-                         tint: Theme.mimocode, content: AnyView(tokenUsageBlock(title: "MiMoCode", mr, tint: Theme.mimocode, modelsOpen: $mimocodeModelsOpen, toolID: "mimocode"))),
+                         tint: Theme.mimocode, content: AnyView(tokenUsageBlock(title: "MiMoCode", mr, tint: Theme.mimocode, modelsOpen: modelListOpen("mimocode"), toolID: "mimocode"))),
             ToolCardItem(id: "openclaw", name: "OpenClaw", visible: showOpenClaw,
                          active: lr.tasks > 0 || lr.in + lr.out + lr.cr + lr.cw + lr.reason > 0,
-                         tint: Theme.openclaw, content: AnyView(openclawBlock(lr, modelsOpen: $openClawModelsOpen))),
+                         tint: Theme.openclaw, content: AnyView(openclawBlock(lr, modelsOpen: modelListOpen("openclaw")))),
             ToolCardItem(id: "pi", name: "Pi", visible: showPi, active: pr.sessions > 0,
-                         tint: Theme.pi, content: AnyView(tokenUsageBlock(title: "Pi Coding Agent", pr, tint: Theme.pi, modelsOpen: $piModelsOpen, toolID: "pi"))),
+                         tint: Theme.pi, content: AnyView(tokenUsageBlock(title: "Pi Coding Agent", pr, tint: Theme.pi, modelsOpen: modelListOpen("pi"), toolID: "pi"))),
             ToolCardItem(id: "prime_agent", name: "Prime Agent", visible: showPrimeAgent, active: par.sessions > 0,
-                         tint: Theme.primeAgent, content: AnyView(tokenUsageBlock(title: "Prime Agent", par, tint: Theme.primeAgent, modelsOpen: $primeAgentModelsOpen, toolID: "prime_agent"))),
+                         tint: Theme.primeAgent, content: AnyView(tokenUsageBlock(title: "Prime Agent", par, tint: Theme.primeAgent, modelsOpen: modelListOpen("prime_agent"), toolID: "prime_agent"))),
             ToolCardItem(id: "workbuddy", name: "WorkBuddy", visible: showWorkBuddy, active: wr.sessions > 0,
-                         tint: Theme.workbuddy, content: AnyView(tokenUsageBlock(title: "WorkBuddy", wr, tint: Theme.workbuddy, modelsOpen: $workBuddyModelsOpen, showsCredits: true, toolID: "workbuddy"))),
+                         tint: Theme.workbuddy, content: AnyView(tokenUsageBlock(title: "WorkBuddy", wr, tint: Theme.workbuddy, modelsOpen: modelListOpen("workbuddy"), showsCredits: true, toolID: "workbuddy"))),
             ToolCardItem(id: "workbuddy-ai", name: "WorkBuddy Intl.",
                          visible: showWorkBuddyAI, active: wair.sessions > 0,
                          tint: Theme.workbuddyAI,
                          content: AnyView(tokenUsageBlock(
                             title: "WorkBuddy Intl.", wair, tint: Theme.workbuddyAI,
-                            modelsOpen: $workBuddyAIModelsOpen, showsCredits: true,
+                            modelsOpen: modelListOpen("workbuddy-ai"), showsCredits: true,
                             toolID: "workbuddy-ai"))),
             ToolCardItem(id: "codebuddy", name: "CodeBuddy", visible: showCodeBuddy,
                          active: cbr.sessions > 0 || cbr.totalTokens > 0 || cbr.credits > 0,
                          tint: Theme.codebuddy,
                          content: AnyView(tokenUsageBlock(
                             title: "CodeBuddy", cbr, tint: Theme.codebuddy,
-                            modelsOpen: $codeBuddyModelsOpen, showsCost: false,
+                            modelsOpen: modelListOpen("codebuddy"), showsCost: false,
                             showsCredits: true, toolID: "codebuddy"))),
             ToolCardItem(id: "deepseek_harness", name: "DeepSeek Harness", visible: showDeepSeekHarness,
                          active: dshr.sessions > 0, tint: Theme.deepseekHarness,
                          content: AnyView(tokenUsageBlock(title: "DeepSeek Harness", dshr,
                                                           tint: Theme.deepseekHarness,
-                                                          modelsOpen: $deepSeekHarnessModelsOpen,
+                                                          modelsOpen: modelListOpen("deepseek_harness"),
                                                           inclusiveIO: true,
                                                           toolID: "deepseek_harness"))),
             ToolCardItem(id: "opencode", name: "OpenCode", visible: showOpenCode, active: or.sessions > 0,
-                         tint: Theme.opencode, content: AnyView(tokenUsageBlock(title: "OpenCode", or, tint: Theme.opencode, modelsOpen: $openCodeModelsOpen, toolID: "opencode"))),
+                         tint: Theme.opencode, content: AnyView(tokenUsageBlock(title: "OpenCode", or, tint: Theme.opencode, modelsOpen: modelListOpen("opencode"), toolID: "opencode"))),
             ToolCardItem(id: "qwencode", name: "Qwen Code", visible: showQwenCode, active: qcr.sessions > 0,
-                         tint: Theme.qwencode, content: AnyView(tokenUsageBlock(title: "Qwen Code", qcr, tint: Theme.qwencode, modelsOpen: $qwenCodeModelsOpen, toolID: "qwencode"))),
+                         tint: Theme.qwencode, content: AnyView(tokenUsageBlock(title: "Qwen Code", qcr, tint: Theme.qwencode, modelsOpen: modelListOpen("qwencode"), toolID: "qwencode"))),
             ToolCardItem(id: "qwenwork", name: L("千问办公"), visible: showQwenWork,
                          active: qwenWorkQuotaEnabled || u.qwenwork.available ||
                              u.qwenwork.remaining != nil || !u.qwenwork.segments.isEmpty ||
@@ -733,9 +717,9 @@ struct PanelView: View {
                          active: kcr.sessions > 0 || u.kimicode.hasQuota || u.kimicode.hasStaleQuota,
                          tint: Theme.kimicode, content: AnyView(kimiCodeBlock(u.kimicode, kcr))),
             ToolCardItem(id: "musecode", name: "Muse Code", visible: showMuseCode, active: mcr.sessions > 0,
-                         tint: Theme.musecode, content: AnyView(tokenUsageBlock(title: "Muse Code", mcr, tint: Theme.musecode, modelsOpen: $museCodeModelsOpen, reasonIncludedInOutput: true, toolID: "musecode"))),
+                         tint: Theme.musecode, content: AnyView(tokenUsageBlock(title: "Muse Code", mcr, tint: Theme.musecode, modelsOpen: modelListOpen("musecode"), reasonIncludedInOutput: true, toolID: "musecode"))),
             ToolCardItem(id: "cmdcode", name: "Command Code", visible: showCmdCode, active: ccr.sessions > 0,
-                         tint: Theme.cmdcode, content: AnyView(tokenUsageBlock(title: "Command Code", ccr, tint: Theme.cmdcode, modelsOpen: $cmdCodeModelsOpen, toolID: "cmdcode"))),
+                         tint: Theme.cmdcode, content: AnyView(tokenUsageBlock(title: "Command Code", ccr, tint: Theme.cmdcode, modelsOpen: modelListOpen("cmdcode"), toolID: "cmdcode"))),
             ToolCardItem(id: "copilot", name: "GitHub Copilot", visible: showCopilot,
                          active: cpr.sessions > 0 || cpr.credits > 0,
                          tint: Theme.copilot,

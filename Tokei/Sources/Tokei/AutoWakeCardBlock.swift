@@ -109,12 +109,12 @@ struct AutoWakeAccountRow: View {
         let loggedIn = manager.isLoggedInDir(slot)
         let line = statusLine(state, loggedIn: loggedIn)
         let paused = loggedIn && !binding.wrappedValue
-        let number = showsIdentity ? Self.displayNumber(slot) : slot
+        let badgeNumber = (showsIdentity || !loggedIn) ? Self.displayNumber(slot) : slot
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
                 if showsIdentity {
-                    AccountBadge(number: number, tint: loggedIn ? Theme.claude : Theme.tTertiary, size: 16)
-                    Text(state.email ?? L("账号 %@", "\(number)"))
+                    AccountBadge(number: badgeNumber, tint: loggedIn ? Theme.claude : Theme.tTertiary, size: 16)
+                    Text(state.email ?? L("账号 %@", "\(badgeNumber)"))
                         .font(.system(size: Theme.fontSize(11.5)))
                         .foregroundStyle(paused ? Theme.tTertiary : Theme.tPrimary)
                         .lineLimit(1)
@@ -146,7 +146,7 @@ struct AutoWakeAccountRow: View {
             if !loggedIn {
                 WakeNote(text: L("这个账号还没在命令行登录过。点「登录」会打开终端，在 Tokei 自己的独立目录里登录，不影响客户端和其它账号。授权页用的是浏览器里登录的账号，要换号请用无痕窗口。"),
                          color: Theme.warnOrange)
-                WakeLoginButton(title: L("登录账号 %@…", "\(displayNumber)")) { manager.openLoginTerminal(slot) }
+                WakeLoginButton(title: L("登录账号 %@…", "\(badgeNumber)")) { manager.openLoginTerminal(slot) }
             }
         }
     }

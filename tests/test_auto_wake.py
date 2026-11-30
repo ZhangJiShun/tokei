@@ -1,6 +1,6 @@
 import unittest
 
-from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+from _swift_harness import CORE_SRC, ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 
 class AutoWakeTests(unittest.TestCase):
@@ -8,7 +8,7 @@ class AutoWakeTests(unittest.TestCase):
     def test_parser_planner_and_engine(self):
         result = run_swift_check(
             [
-                SRC / "AutoWakeCore.swift",
+                CORE_SRC / "AutoWakeCore.swift",
                 SRC / "AutoWakeEngine.swift",
                 SWIFT_TESTS_DIR / "AutoWakeCheck.swift",
             ]
@@ -28,7 +28,7 @@ class AutoWakeTests(unittest.TestCase):
     def test_sleep_does_not_count_as_failure(self):
         # 合盖时系统会暗唤醒几秒又睡回去：超时要按醒着的时间算，暗唤醒期间不启动检查，醒来清退避。
         engine = (SRC / "AutoWakeEngine.swift").read_text()
-        runner = (SRC / "SubprocessRunner.swift").read_text()
+        runner = (CORE_SRC / "SubprocessRunner.swift").read_text()
         self.assertIn("useUptimeClock: true", engine)
         self.assertIn("systemUptime + max(0.1, timeout)", runner)
         manager = (SRC / "AutoWakeManager.swift").read_text()
@@ -40,7 +40,7 @@ class AutoWakeTests(unittest.TestCase):
     def test_codex_planner_and_output(self):
         result = run_swift_check(
             [
-                SRC / "CodexWakeCore.swift",
+                CORE_SRC / "CodexWakeCore.swift",
                 SWIFT_TESTS_DIR / "CodexWakeCheck.swift",
             ]
         )
@@ -67,8 +67,11 @@ class AutoWakeTests(unittest.TestCase):
         self.assertIn("desktopCovers", manager)
 
     def test_manager_never_reads_credentials(self):
-        text = "".join((SRC / name).read_text() for name in
-                       ("AutoWakeCore.swift", "AutoWakeEngine.swift", "AutoWakeManager.swift"))
+        text = "".join(p.read_text() for p in (
+            CORE_SRC / "AutoWakeCore.swift",
+            SRC / "AutoWakeEngine.swift",
+            SRC / "AutoWakeManager.swift",
+        ))
         self.assertNotIn("SecItemCopyMatching", text)
         self.assertNotIn("find-generic-password", text)
         self.assertNotIn("api.anthropic.com", text)

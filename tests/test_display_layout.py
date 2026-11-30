@@ -1,6 +1,6 @@
 import unittest
 
-from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+from _swift_harness import CORE_SRC, ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 SOURCES = SRC
 
@@ -11,14 +11,14 @@ class DisplayLayoutTests(unittest.TestCase):
         """切主屏的坐标换算：选中的屏到原点，其余平移，相对位置不变（纯逻辑，不碰显示器）。"""
         result = run_swift_check(
             [
-                SOURCES / "DisplayLayoutLogic.swift",
+                CORE_SRC / "DisplayLayoutLogic.swift",
                 SWIFT_TESTS_DIR / "DisplayLayoutCheck.swift",
             ]
         )
         self.assertIn("display layout checks passed", result.stdout)
 
     def test_logic_file_is_pure(self):
-        text = (SOURCES / "DisplayLayoutLogic.swift").read_text(encoding="utf-8")
+        text = (CORE_SRC / "DisplayLayoutLogic.swift").read_text(encoding="utf-8")
         for bad in ("import AppKit", "import CoreGraphics", "import SwiftUI"):
             self.assertNotIn(bad, text)
 

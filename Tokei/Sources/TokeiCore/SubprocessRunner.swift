@@ -3,34 +3,50 @@ import Darwin
 import Foundation
 
 /// Single Source of Truth for SHA-256 hex digest formatting across Tokei.
-enum CryptoDigest {
-    static func sha256Hex(_ data: Data) -> String {
+public enum CryptoDigest {
+    public static func sha256Hex(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func sha256Hex(_ string: String) -> String {
+    public static func sha256Hex(_ string: String) -> String {
         sha256Hex(Data(string.utf8))
     }
 }
 
 /// Outcome of a bounded subprocess execution.
-struct SubprocessResult {
-    var exitCode: Int32
-    var stdout: Data
-    var stderr: Data
-    var timedOut: Bool
-    var launchError: String?
-    var elapsed: TimeInterval
+public struct SubprocessResult {
+    public var exitCode: Int32
+    public var stdout: Data
+    public var stderr: Data
+    public var timedOut: Bool
+    public var launchError: String?
+    public var elapsed: TimeInterval
 
-    var succeeded: Bool { launchError == nil && !timedOut && exitCode == 0 }
-    var stdoutText: String { String(decoding: stdout, as: UTF8.self) }
-    var stderrText: String { String(decoding: stderr, as: UTF8.self) }
+    public init(
+        exitCode: Int32,
+        stdout: Data,
+        stderr: Data,
+        timedOut: Bool,
+        launchError: String?,
+        elapsed: TimeInterval
+    ) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.timedOut = timedOut
+        self.launchError = launchError
+        self.elapsed = elapsed
+    }
+
+    public var succeeded: Bool { launchError == nil && !timedOut && exitCode == 0 }
+    public var stdoutText: String { String(decoding: stdout, as: UTF8.self) }
+    public var stderrText: String { String(decoding: stderr, as: UTF8.self) }
 }
 
 /// Deep module for safe, deadlock-free subprocess execution with bounded timeouts
 /// and SIGTERM -> SIGKILL escalation. Never calls `waitUntilExit()` after a failed `run()`.
-enum SubprocessRunner {
-    static func run(
+public enum SubprocessRunner {
+    public static func run(
         executableURL: URL,
         arguments: [String] = [],
         environment: [String: String]? = nil,

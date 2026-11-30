@@ -80,9 +80,13 @@ class QoderUsageModelTests(unittest.TestCase):
         self.assertIn("d.credits += s.credits", merge)
 
     def test_qoder_cli_exact_tokens_reach_dashboard_and_menu_bar(self):
-        dashboard = (ROOT / "Tokei/Sources/Tokei/DashboardView.swift").read_text()
+        dashboard = (
+            (ROOT / "Tokei/Sources/Tokei/DashboardView.swift").read_text()
+            + "\n"
+            + (ROOT / "Tokei/Sources/Tokei/DashboardAggregator.swift").read_text()
+        )
         usage_metrics = (ROOT / "Tokei/Sources/Tokei/UsageMetrics.swift").read_text()
-        registry = (ROOT / "Tokei/Sources/Tokei/ToolRegistry.swift").read_text()
+        registry = (ROOT / "Tokei/Sources/TokeiCore/ToolRegistry.swift").read_text()
         self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
         self.assertIn("usage.qodercli.ranges.get(range).totalTokens", usage_metrics)
         self.assertIn("usage.qodercliCN.ranges.get(range).totalTokens", usage_metrics)

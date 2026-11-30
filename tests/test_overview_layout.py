@@ -81,7 +81,7 @@ class OverviewLayoutTests(unittest.TestCase):
         self.assertNotIn("CaptureHeightKey", panel, "不再靠 SwiftUI 报高度（真实窗口里读不到）")
 
     def test_dark_segment_thumb_is_brighter(self):
-        self.assertIn("dark: .white.opacity(0.30)", read("Design.swift"))
+        self.assertIn("dark: .white.opacity(0.30)", read("Theme.swift"))
 
     def test_followups_from_the_second_live_check(self):
         """装机后真机复核发现的三处遗留。"""

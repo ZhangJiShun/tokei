@@ -35,8 +35,8 @@ final class AccountSync: ObservableObject {
         }
         return NSHomeDirectory() + "/.agents/bin/sync-claude-sessions"
     }()
-    static let sessionsRoot = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code-sessions"
-    static let backupRoot = NSHomeDirectory() + "/.agents/backups/claude-code-sessions"
+    nonisolated static let sessionsRoot = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code-sessions"
+    nonisolated static let backupRoot = NSHomeDirectory() + "/.agents/backups/claude-code-sessions"
 
     var scriptAvailable: Bool { FileManager.default.isExecutableFile(atPath: Self.scriptPath) }
     var isRunning: Bool { if case .running = phase { return true }; return false }

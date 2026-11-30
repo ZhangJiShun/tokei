@@ -426,7 +426,7 @@ class CodexLunaReserveTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         sources = root / "Tokei/Sources/Tokei"
         model = (sources / "Model.swift").read_text()
-        dashboard = (sources / "DashboardView.swift").read_text()
+        dashboard = (sources / "DashboardView.swift").read_text() + "\n" + (sources / "DashboardAggregator.swift").read_text()
         usage_metrics = (sources / "UsageMetrics.swift").read_text()
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
         main = (sources / "AppDelegate.swift").read_text()

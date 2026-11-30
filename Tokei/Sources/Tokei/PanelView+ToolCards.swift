@@ -32,7 +32,7 @@ extension PanelView {
                                    webSearches: m.web_searches ?? 0, webFetches: m.web_fetches ?? 0)
                 }
                 if !claudeRows.isEmpty {
-                    modelDisclosure(claudeRows, open: $claudeModelsOpen, tint: Theme.claude)
+                    modelDisclosure(claudeRows, open: modelListOpen("claude"), tint: Theme.claude)
                 }
             } else if quotaState != .unavailable {
                 usageEmptyHint(recent: recentUsageHint { key in
@@ -94,7 +94,7 @@ extension PanelView {
                     return items + perfMetrics(r.perf)
                 }(), tint: Theme.codex)
                 if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: $codexModelsOpen, tint: Theme.codex,
+                    tokenModelDisclosure(r.models, open: modelListOpen("codex"), tint: Theme.codex,
                                          reasonIncludedInOutput: true, perf: r.perf)
                 }
             } else if hasQuotaData {
@@ -172,7 +172,7 @@ extension PanelView {
                              caption: L("%@ 总量", sel.label), tint: Theme.kimicode)
                 metricGrid([], hit: r.hit, extra: tokenUsageMetrics(r), tint: Theme.kimicode)
                 if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: $kimiCodeModelsOpen, tint: Theme.kimicode)
+                    tokenModelDisclosure(r.models, open: modelListOpen("kimicode"), tint: Theme.kimicode)
                 }
             } else if x.hasQuota {
                 usageEmptyHint(recent: recentUsageHint { key in
@@ -311,7 +311,7 @@ extension PanelView {
     @ViewBuilder
     func codexReserveBlock(_ r: CodexRange) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            tokenModelDisclosure(r.models, open: $codexReserveModelsOpen, tint: Theme.codex,
+            tokenModelDisclosure(r.models, open: modelListOpen("codex_reserve"), tint: Theme.codex,
                                  reasonIncludedInOutput: true)
         }
     }
@@ -348,7 +348,7 @@ extension PanelView {
                                         tokIn: m.in, tokOut: m.out, tokCR: m.cached, tokReason: m.thoughts,
                                         perf: r.perf?.model(named: m.name))
                     }
-                    modelDisclosure(geminiRows, open: $geminiModelsOpen, tint: Theme.gemini,
+                    modelDisclosure(geminiRows, open: modelListOpen("gemini"), tint: Theme.gemini,
                                     periodLabel: usageLabel)
                 }
             } else if quota.available {
@@ -367,7 +367,7 @@ extension PanelView {
     func devinBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat) -> some View {
         tokenAndQuotaBlock(
             title: "Devin", toolID: "devin", tint: Theme.devin, r, quota: quota,
-            modelsOpen: $devinModelsOpen,
+            modelsOpen: modelListOpen("devin"),
             emptyHint: L("请打开一次 Devin 桌面端并登录，它会把套餐额度写入本地；")
                 + L("Token 统计来自 Devin CLI 的会话库。"))
     }
@@ -377,7 +377,7 @@ extension PanelView {
     func miniMaxBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat) -> some View {
         tokenAndQuotaBlock(
             title: "MiniMax Code", toolID: "minimax", tint: Theme.minimax, r, quota: quota,
-            modelsOpen: $miniMaxModelsOpen,
+            modelsOpen: modelListOpen("minimax"),
             emptyHint: L("Token 统计来自 MiniMax Code 桌面端的本地数据库；")
                 + L("填入 Token Plan Key 后可显示 5 小时与周额度。"),
             settingsRow: "ai-minimax")
@@ -832,7 +832,7 @@ extension PanelView {
                 }
                 providerTokenUsageContent(
                     usage,
-                    modelsOpen: $grokBotModelsOpen,
+                    modelsOpen: modelListOpen("grok-bot"),
                     tint: Theme.grokBot,
                     periodLabel: displayedRange.label
                 )
@@ -963,7 +963,7 @@ extension PanelView {
                 metricGrid([], hit: r.usage_available ? r.hit : 0,
                            extra: grokMetrics, tint: Theme.grok)
                 if r.usage_available && !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: $grokModelsOpen, tint: Theme.grok, perf: r.perf)
+                    tokenModelDisclosure(r.models, open: modelListOpen("grok"), tint: Theme.grok, perf: r.perf)
                 } else if let model = g.model, !model.isEmpty {
                     modelBadge(model, tint: Theme.grok)
                 }
@@ -2065,7 +2065,7 @@ extension PanelView {
         let border = tint.opacity(0.18)
         HStack(spacing: 0) {
             Spacer().frame(width: 20)
-            FlowLayout(spacing: 4) {
+            FlowRow(spacing: 4) {
                 detailTag("↓ \(Fmt.human(tokIn))", label: L("输入"), tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
                 detailTag("↑ \(Fmt.human(tokOut))", label: L("输出"), tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
                 if tokCR > 0 {
@@ -2143,51 +2143,6 @@ extension PanelView {
         .padding(.horizontal, 6).padding(.vertical, 2.5)
         .background(Capsule().fill(bg))
         .overlay(Capsule().strokeBorder(border, lineWidth: 0.5))
-    }
-
-    struct FlowLayout: Layout {
-        var spacing: CGFloat = 4
-        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-            let rows = computeRows(proposal: proposal, subviews: subviews)
-            let height = rows.enumerated().reduce(CGFloat(0)) { acc, pair in
-                let rowHeight = pair.element.map { $0.size.height }.max() ?? 0
-                return acc + rowHeight + (pair.offset > 0 ? spacing : 0)
-            }
-            return CGSize(width: proposal.width ?? 0, height: height)
-        }
-        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-            let rows = computeRows(proposal: proposal, subviews: subviews)
-            var y = bounds.minY
-            for row in rows {
-                let rowHeight = row.map { $0.size.height }.max() ?? 0
-                var x = bounds.minX
-                for item in row {
-                    item.subview.place(at: CGPoint(x: x, y: y + (rowHeight - item.size.height) / 2),
-                                       proposal: ProposedViewSize(item.size))
-                    x += item.size.width + spacing
-                }
-                y += rowHeight + spacing
-            }
-        }
-        private struct RowItem {
-            let subview: LayoutSubview
-            let size: CGSize
-        }
-        private func computeRows(proposal: ProposedViewSize, subviews: Subviews) -> [[RowItem]] {
-            let maxW = proposal.width ?? .infinity
-            var rows: [[RowItem]] = [[]]
-            var x: CGFloat = 0
-            for sv in subviews {
-                let size = sv.sizeThatFits(.unspecified)
-                if !rows[rows.count - 1].isEmpty && x + size.width > maxW {
-                    rows.append([])
-                    x = 0
-                }
-                rows[rows.count - 1].append(RowItem(subview: sv, size: size))
-                x += size.width + spacing
-            }
-            return rows
-        }
     }
 
     /// 一行额度。

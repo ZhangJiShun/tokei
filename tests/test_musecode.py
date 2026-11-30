@@ -283,7 +283,7 @@ class MuseCodeScanTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         sources = root / "Tokei" / "Sources" / "Tokei"
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
-        dashboard = (sources / "DashboardView.swift").read_text()
+        dashboard = (sources / "DashboardView.swift").read_text() + "\n" + (sources / "DashboardAggregator.swift").read_text()
         usage_metrics = (sources / "UsageMetrics.swift").read_text()
         summary = (sources / "UsageSummaryBuilder.swift").read_text()
         muse_call = next(line for line in panel.splitlines()

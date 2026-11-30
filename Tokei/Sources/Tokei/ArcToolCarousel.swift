@@ -163,7 +163,7 @@ private struct ArcCarouselLayout: ViewModifier, Animatable {
                 CarouselIcon(tool: tool, badgeAlpha: min(1, max(0, (1.7 - a) / 0.7)), glow: max(0, 1 - a))
                     .scaleEffect(appeared ? s : s * 0.6)
                     .opacity(appeared ? alpha : 0)
-                    .animation(Motion.reduced ? nil : .easeOut(duration: 0.46).delay(0.14 + a * 0.085), value: appeared)
+                    .animation(Motion.carouselAppear(distance: a), value: appeared)
                     .position(x: p.x, y: p.y)
                     .zIndex(10 - a * 2)
                     .allowsHitTesting(alpha > 0.2)
@@ -262,7 +262,7 @@ private struct ArcTint: View {
         }
         .frame(width: width, height: ArcToolCarousel.height)
         .opacity(visible ? 1 : 0)
-        .animation(Motion.reduced ? nil : .easeOut(duration: 0.5).delay(0.5), value: visible)
+        .animation(Motion.carouselTint, value: visible)
         .allowsHitTesting(false)
     }
 }

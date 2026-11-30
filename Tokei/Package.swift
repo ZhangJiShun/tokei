@@ -15,6 +15,10 @@ let package = Package(
             ]
         ),
         .target(
+            name: "TokeiCore",
+            path: "Sources/TokeiCore"
+        ),
+        .target(
             name: "TokeiUpdateSecurity",
             path: "Sources/TokeiUpdateSecurity"
         ),
@@ -29,7 +33,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Tokei",
-            dependencies: ["CZstd", "TokeiUpdateSecurity", "GrokBotBridge"],
+            dependencies: ["CZstd", "TokeiCore", "TokeiUpdateSecurity", "GrokBotBridge"],
             path: "Sources/Tokei",
             // 图标、提示音由 package.sh 直接拷进 App 的 Contents/Resources（代码用 Bundle.main 读），
             // 不走 SwiftPM 资源包；声明排除，免得每次编译都报「23 个文件未处理」

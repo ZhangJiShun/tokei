@@ -3,29 +3,51 @@ import Foundation
 /// Single Source of Truth for AI tool metadata: canonical IDs, aliases, display names,
 /// brand RGB colors, and visibility defaults. Zero UI framework dependency so both pure
 /// logic and SwiftUI/AppKit layers read the exact same table.
-struct ToolRGB: Equatable, Hashable {
-    let r: Double
-    let g: Double
-    let b: Double
+public struct ToolRGB: Equatable, Hashable {
+    public let r: Double
+    public let g: Double
+    public let b: Double
+
+    public init(r: Double, g: Double, b: Double) {
+        self.r = r
+        self.g = g
+        self.b = b
+    }
 }
 
-struct ToolSpec: Equatable, Identifiable {
+public struct ToolSpec: Equatable, Identifiable {
     /// Canonical tool identifier (matches `PanelView` card IDs).
-    let id: String
+    public let id: String
     /// Accepted alias keys (e.g. collector snake_case vs UI kebab-case, display names).
-    let aliases: [String]
+    public let aliases: [String]
     /// Human-readable display name.
-    let displayName: String
+    public let displayName: String
     /// UserDefaults key controlling visibility in Overview (`show*`).
-    let showKey: String
+    public let showKey: String
     /// Default visibility when no preference is stored.
-    let defaultVisible: Bool
+    public let defaultVisible: Bool
     /// Canonical sRGB brand color (dark-mode base; light mode blends 10% black in Theme).
-    let rgb: ToolRGB
+    public let rgb: ToolRGB
+
+    public init(
+        id: String,
+        aliases: [String],
+        displayName: String,
+        showKey: String,
+        defaultVisible: Bool,
+        rgb: ToolRGB
+    ) {
+        self.id = id
+        self.aliases = aliases
+        self.displayName = displayName
+        self.showKey = showKey
+        self.defaultVisible = defaultVisible
+        self.rgb = rgb
+    }
 }
 
-enum ToolRegistry {
-    static let all: [ToolSpec] = [
+public enum ToolRegistry {
+    public static let all: [ToolSpec] = [
         .init(id: "claude", aliases: ["Claude Code"], displayName: "Claude Code",
               showKey: "showClaude", defaultVisible: true, rgb: .init(r: 0.92, g: 0.52, b: 0.40)),
         .init(id: "codex", aliases: ["Codex", "codex_reserve", "Luna Reserve"], displayName: "Codex",
@@ -106,15 +128,15 @@ enum ToolRegistry {
     }()
 
     /// Resolve any tool ID, collector key (`workbuddy_ai`, `grok_bot`), or display name (`"Claude Code"`).
-    static func lookup(_ key: String) -> ToolSpec? {
+    public static func lookup(_ key: String) -> ToolSpec? {
         byKey[key]
     }
 
-    static func canonicalID(_ key: String) -> String {
+    public static func canonicalID(_ key: String) -> String {
         byKey[key]?.id ?? key
     }
 
-    static func rgb(for key: String) -> ToolRGB? {
+    public static func rgb(for key: String) -> ToolRGB? {
         byKey[key]?.rgb
     }
 }

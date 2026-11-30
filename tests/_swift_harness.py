@@ -162,7 +162,25 @@ _PURE_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = (
     ("WakeActivityProbe", "WakeSchedulerRuntime.swift"),
     ("WakeRuntimeSupport", "WakeSchedulerRuntime.swift"),
     ("ImageExport", "ImageExport.swift"),
+    ("Theme", "Theme.swift"),
+    ("LiquidGlassSurface", "LiquidGlass.swift"),
+    ("LiquidContentSurface", "LiquidGlass.swift"),
+    ("LiquidTrack", "LiquidGlass.swift"),
+    ("LiquidSelectionLens", "LiquidGlass.swift"),
+    ("LiquidIconPop", "LiquidGlass.swift"),
+    ("LiquidFXValues", "LiquidGlass.swift"),
+    ("LiquidFXTimeline", "LiquidGlass.swift"),
+    ("CardChrome", "LiquidGlass.swift"),
+    ("PanelSwitchButtonStyle", "LiquidGlass.swift"),
+    ("Motion", "Motion.swift"),
+    ("SyncSetupService", "SyncSetupService.swift"),
 )
+
+
+def _strip_swift_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
 
 
 def _locate_source(filename: str) -> Path | None:
@@ -180,6 +198,10 @@ def _resolve_sources(sources: Iterable[str | Path]) -> list[Path]:
         p = Path(item)
         if not p.is_absolute():
             p = ROOT / p
+        if not p.exists() and p.parent.resolve() == SRC.resolve():
+            alt = CORE_SRC / p.name
+            if alt.is_file():
+                p = alt
         resolved = p.resolve()
         if resolved not in seen:
             seen.add(resolved)
@@ -192,10 +214,12 @@ def _resolve_sources(sources: Iterable[str | Path]) -> list[Path]:
         combined = ""
         for p in out:
             try:
-                combined += "\n" + p.read_text(encoding="utf-8", errors="ignore")
+                combined += "\n" + _strip_swift_comments(p.read_text(encoding="utf-8", errors="ignore"))
             except OSError:
                 pass
         for symbol, filename in _PURE_SSOT_SYMBOLS:
+            if re.search(r"\b(?:struct|class|enum|protocol|actor|typealias)\s+" + symbol + r"\b", combined):
+                continue
             if re.search(r"\b" + symbol + r"\b", combined):
                 dep = _locate_source(filename)
                 if dep is not None and dep.resolve() not in seen:

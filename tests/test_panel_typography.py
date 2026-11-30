@@ -12,6 +12,8 @@ PANEL_FILES = [
     "DashboardView.swift",
     "ProjectTrailView.swift",
     "QuotaHistoryView.swift",
+    "Theme.swift",
+    "LiquidGlass.swift",
     "Design.swift",
     "AccountQuotaCards.swift",
     "AccountSync.swift",

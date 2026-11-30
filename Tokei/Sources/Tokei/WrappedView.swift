@@ -400,7 +400,7 @@ struct BadgeView: View {
         }
         .scaleEffect(bounce)
         .onAppear {
-            guard isNew else { return }
+            guard isNew, !Motion.reduced else { return }
             bounce = 0.7
             withAnimation(Motion.pop.delay(delay)) {
                 bounce = 1
@@ -420,24 +420,28 @@ struct ConfettiView: View {
                                     Theme.codex, Theme.gemini, Theme.zcode, Theme.mimocode, Theme.codebuddy,
                                     Theme.openclaw]
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .top) {
-                ForEach(0..<30, id: \.self) { i in
-                    let frac = CGFloat((i * 37) % 100) / 100
-                    let dur = 1.5 + Double((i * 13) % 10) / 10
-                    let dly = Double((i * 7) % 8) / 10
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(palette[i % palette.count])
-                        .frame(width: 6, height: 9)
-                        .rotationEffect(.degrees(Double(i * 47)))
-                        .offset(x: frac * geo.size.width,
-                                y: fall ? geo.size.height + 40 : -40)
-                        .opacity(fall ? 0 : 1)
-                        .animation(Motion.fall(duration: dur, delay: dly), value: fall)
+        if Motion.reduced {
+            Color.clear
+        } else {
+            GeometryReader { geo in
+                ZStack(alignment: .top) {
+                    ForEach(0..<30, id: \.self) { i in
+                        let frac = CGFloat((i * 37) % 100) / 100
+                        let dur = 1.5 + Double((i * 13) % 10) / 10
+                        let dly = Double((i * 7) % 8) / 10
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(palette[i % palette.count])
+                            .frame(width: 6, height: 9)
+                            .rotationEffect(.degrees(Double(i * 47)))
+                            .offset(x: frac * geo.size.width,
+                                    y: fall ? geo.size.height + 40 : -40)
+                            .opacity(fall ? 0 : 1)
+                            .animation(Motion.fall(duration: dur, delay: dly), value: fall)
+                    }
                 }
             }
+            .onAppear { fall = true }
+            .allowsHitTesting(false)
         }
-        .onAppear { fall = true }
-        .allowsHitTesting(false)
     }
 }

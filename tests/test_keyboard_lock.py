@@ -3,12 +3,13 @@ import unittest
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei"
+CORE_SRC = Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "TokeiCore"
 
 
 class KeyboardLockSettingsTests(unittest.TestCase):
     def test_auto_unlock_defaults_to_two_minutes_with_2_5_10_choices(self):
         lock = (SRC / "KeyboardLock.swift").read_text()
-        prefs = (SRC / "AppPreferences.swift").read_text()
+        prefs = (CORE_SRC / "AppPreferences.swift").read_text()
         self.assertIn('keyboardLockMinutes = PrefKey("keyboardLockMinutes", default: 2)', prefs)
         self.assertIn("static let defaultMinutes = AppPreferences.keyboardLockMinutes.defaultValue", lock)
         self.assertIn("static let minuteChoices = [2, 5, 10]", lock)

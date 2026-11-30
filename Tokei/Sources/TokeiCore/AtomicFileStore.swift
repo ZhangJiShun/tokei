@@ -1,14 +1,14 @@
 import Darwin
 import Foundation
 
-enum AtomicFileStoreError: Error {
+public enum AtomicFileStoreError: Error {
     case unavailable
 }
 
 /// Deep module for private (`0o600`), crash-safe atomic file writes (`O_CREAT|O_EXCL|O_NOFOLLOW`
 /// + `fsync` + `rename` + optional parent directory `fsync`).
-enum AtomicFileStore {
-    static func ensurePrivateDirectory(_ directory: URL) throws {
+public enum AtomicFileStore {
+    public static func ensurePrivateDirectory(_ directory: URL) throws {
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,
@@ -16,7 +16,7 @@ enum AtomicFileStore {
         )
     }
 
-    static func writePrivate(
+    public static func writePrivate(
         _ data: Data,
         to url: URL,
         createParentDirectory: Bool = true,
@@ -46,7 +46,7 @@ enum AtomicFileStore {
         }
     }
 
-    static func writePrivateJSON<T: Encodable>(
+    public static func writePrivateJSON<T: Encodable>(
         _ value: T,
         to url: URL,
         outputFormatting: JSONEncoder.OutputFormatting = [],
@@ -60,7 +60,7 @@ enum AtomicFileStore {
 }
 
 /// Unified lightweight logging helper: stderr diagnostics + rotating private log files.
-enum TokeiLog {
+public enum TokeiLog {
     private static let lock = NSLock()
     private static let timestampFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -68,11 +68,11 @@ enum TokeiLog {
         return f
     }()
 
-    static func error(_ category: String, _ message: String) {
+    public static func error(_ category: String, _ message: String) {
         fputs("Tokei \(category): \(message)\n", stderr)
     }
 
-    static func timestamp(_ epoch: Int?) -> String {
+    public static func timestamp(_ epoch: Int?) -> String {
         guard let epoch, epoch > 0 else { return "-" }
         lock.lock()
         defer { lock.unlock() }
@@ -81,7 +81,7 @@ enum TokeiLog {
 
     /// Appends a single timestamped line to a private (`0o600`) log file, rotating atomically
     /// to the last `keepLines` lines whenever size exceeds `maxBytes`.
-    static func appendRotating(
+    public static func appendRotating(
         to url: URL,
         message: String,
         now: Int = Int(Date().timeIntervalSince1970),

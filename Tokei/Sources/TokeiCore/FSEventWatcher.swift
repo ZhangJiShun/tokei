@@ -3,27 +3,29 @@ import Foundation
 
 /// Deep module wrapping CoreServices `FSEventStreamRef` lifecycle and `realpath(3)` resolution.
 /// Always stops, invalidates, and releases its stream in `deinit`, preventing dangling C callback pointers.
-final class FSEventWatcher {
-    typealias Handler = (_ paths: [String], _ flags: [FSEventStreamEventFlags]) -> Void
+public final class FSEventWatcher {
+    public typealias Handler = (_ paths: [String], _ flags: [FSEventStreamEventFlags]) -> Void
 
     private var stream: FSEventStreamRef?
     private var handler: Handler?
 
-    var isRunning: Bool { stream != nil }
+    public init() {}
+
+    public var isRunning: Bool { stream != nil }
 
     deinit {
         stop()
     }
 
     /// Resolves symlinks and `/var` -> `/private/var` aliases to match FSEvents delivered paths.
-    static func canonicalPath(_ path: String) -> String {
+    public static func canonicalPath(_ path: String) -> String {
         guard let resolved = realpath(path, nil) else { return path }
         defer { free(resolved) }
         return String(cString: resolved)
     }
 
     @discardableResult
-    func start(
+    public func start(
         paths: [String],
         latency: CFTimeInterval = 0.5,
         noDefer: Bool = false,
@@ -80,7 +82,7 @@ final class FSEventWatcher {
         return true
     }
 
-    func stop() {
+    public func stop() {
         guard let stream else {
             handler = nil
             return

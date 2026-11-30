@@ -30,6 +30,7 @@ PURE_MODEL_AND_LOGIC_FILES = (
     "AutoWakeCore.swift",
     "BrightnessLogic.swift",
     "CodexWakeCore.swift",
+    "DashboardAggregator.swift",
     "DashboardModels.swift",
     "DisplayLayoutLogic.swift",
     "FSEventWatcher.swift",
@@ -196,6 +197,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(raw_fsevents, [], f"禁止直接调 FSEventStreamCreate，统一使用 FSEventWatcher：{raw_fsevents}")
         self.assertEqual(raw_event_taps, [], f"禁止直接调 CGEvent.tapCreate，统一使用 SystemEventTap：{raw_event_taps}")
         self.assertEqual(unsafe_waits, [], f"禁止 try? proc.run() 后直接 waitUntilExit()（会触发不可捕获 ObjC 崩溃）：{unsafe_waits}")
+
+    def test_tokei_core_target_contains_zero_ui_imports(self):
+        self.assertTrue(CORE_SRC.is_dir(), "独立 SwiftPM 目标 TokeiCore 必须存在")
+        core_files = sorted(CORE_SRC.glob("*.swift"))
+        self.assertGreaterEqual(len(core_files), 13, "TokeiCore 应包含全部已拆出的纯核心模块")
+        offenders: list[str] = []
+        for path in core_files:
+            src = path.read_text(encoding="utf-8")
+            for forbidden in ("import SwiftUI", "import AppKit"):
+                if forbidden in src:
+                    offenders.append(f"{path.name}: {forbidden}")
+        self.assertEqual(offenders, [], "TokeiCore 目标禁止导入任何 UI 框架：\n" + "\n".join(offenders))
 
 
 if __name__ == "__main__":

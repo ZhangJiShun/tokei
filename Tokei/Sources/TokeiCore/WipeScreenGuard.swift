@@ -8,26 +8,26 @@ import CoreGraphics
 //   · 之后鼠标移动超过 `moveThreshold` 个点、或有点击 / 滚动，就恢复；
 //   · 超过 `timeout` 没人碰，兜底自动恢复。
 
-struct WipeScreenGuard {
-    static let graceSeconds: TimeInterval = 2
-    static let moveThreshold: CGFloat = 8
-    static let defaultMinutes = 2
-    static let minuteChoices = [2, 5, 10]
-    static let minutesKey = "wipeScreenMinutes"
+public struct WipeScreenGuard {
+    public static let graceSeconds: TimeInterval = 2
+    public static let moveThreshold: CGFloat = 8
+    public static let defaultMinutes = 2
+    public static let minuteChoices = [2, 5, 10]
+    public static let minutesKey = "wipeScreenMinutes"
 
     /// 设置里选的自动恢复时长（分钟），非法值回到默认。
-    static func minutes(from stored: Int) -> Int {
+    public static func minutes(from stored: Int) -> Int {
         minuteChoices.contains(stored) ? stored : defaultMinutes
     }
 
-    enum Decision: Equatable { case ignore, restore }
+    public enum Decision: Equatable { case ignore, restore }
 
-    let startedAt: Date
-    let timeout: TimeInterval
+    public let startedAt: Date
+    public let timeout: TimeInterval
     /// 比较移动距离的基准点：保护期内跟着鼠标走，保护期一过就固定下来。
     private var anchor: CGPoint?
 
-    init(startedAt: Date, timeout: TimeInterval, mouseAt: CGPoint? = nil) {
+    public init(startedAt: Date, timeout: TimeInterval, mouseAt: CGPoint? = nil) {
         self.startedAt = startedAt
         self.timeout = timeout
         self.anchor = mouseAt
@@ -38,7 +38,7 @@ struct WipeScreenGuard {
     }
 
     /// 鼠标 / 触控板移动到了 `point`（全局坐标）。
-    mutating func mouseMoved(to point: CGPoint, at now: Date) -> Decision {
+    public mutating func mouseMoved(to point: CGPoint, at now: Date) -> Decision {
         if inGrace(now) { anchor = point; return .ignore }
         guard let base = anchor else { anchor = point; return .ignore }
         let distance = hypot(point.x - base.x, point.y - base.y)
@@ -46,12 +46,12 @@ struct WipeScreenGuard {
     }
 
     /// 点击、滚动：保护期之后一碰就恢复。
-    func mouseClicked(at now: Date) -> Decision {
+    public func mouseClicked(at now: Date) -> Decision {
         inGrace(now) ? .ignore : .restore
     }
 
     /// 兜底：到时间了就恢复（保护期不影响它）。
-    func expired(at now: Date) -> Bool {
+    public func expired(at now: Date) -> Bool {
         now.timeIntervalSince(startedAt) >= timeout
     }
 }

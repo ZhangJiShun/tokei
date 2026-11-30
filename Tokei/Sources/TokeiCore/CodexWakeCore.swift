@@ -6,53 +6,82 @@ import Foundation
 /// 和 Claude 的做法不同：Codex 命令行没有「读额度」的子命令，所以窗口状态来自采集器的额度读数（`codex.r5`），
 /// 唤醒是否成功看 `codex exec` 有没有回话。官方额度接口在窗口没开始时怎么报重置时间没有文档，
 /// 所以「刚好在读取那一刻开始」的读数不当真（可能是空闲时的滚动值），宁可多唤醒一次（不改变已开窗口的重置时间）。
-struct CodexQuotaSnapshot: Equatable {
+public struct CodexQuotaSnapshot: Equatable {
     /// 5 小时窗口的重置时刻。
-    var reset5h: Int?
+    public var reset5h: Int?
     /// 周额度已用百分比（0～100）。
-    var weekUsed: Double?
-    var weekReset: Int?
+    public var weekUsed: Double?
+    public var weekReset: Int?
     /// 这份额度读数的时间（采集器的 `q_updated`）。
-    var readAt: Int?
+    public var readAt: Int?
+
+    public init(reset5h: Int? = nil, weekUsed: Double? = nil, weekReset: Int? = nil, readAt: Int? = nil) {
+        self.reset5h = reset5h
+        self.weekUsed = weekUsed
+        self.weekReset = weekReset
+        self.readAt = readAt
+    }
 }
 
-struct CodexWakeState: Codable, Equatable {
-    enum Status: String, Codable {
+public struct CodexWakeState: Codable, Equatable {
+    public enum Status: String, Codable {
         case unknown, active, waiting, idle, weekFull, needsLogin, error
     }
 
-    var status: Status = .unknown
-    var nextCheck = 0
-    var lastKnownReset: Int?
+    public var status: Status = .unknown
+    public var nextCheck = 0
+    public var lastKnownReset: Int?
     /// 已知窗口结束的时刻（或第一次发现窗口不在进行中的时刻），从它起等满宽限期才唤醒。
-    var idleSince: Int?
-    var lastWakeAt: Int?
-    var lastWakeOK: Bool?
-    var failCount = 0
-    var failureNotified = false
-    var weekFullUntil: Int?
+    public var idleSince: Int?
+    public var lastWakeAt: Int?
+    public var lastWakeOK: Bool?
+    public var failCount = 0
+    public var failureNotified = false
+    public var weekFullUntil: Int?
+
+    public init(
+        status: Status = .unknown,
+        nextCheck: Int = 0,
+        lastKnownReset: Int? = nil,
+        idleSince: Int? = nil,
+        lastWakeAt: Int? = nil,
+        lastWakeOK: Bool? = nil,
+        failCount: Int = 0,
+        failureNotified: Bool = false,
+        weekFullUntil: Int? = nil
+    ) {
+        self.status = status
+        self.nextCheck = nextCheck
+        self.lastKnownReset = lastKnownReset
+        self.idleSince = idleSince
+        self.lastWakeAt = lastWakeAt
+        self.lastWakeOK = lastWakeOK
+        self.failCount = failCount
+        self.failureNotified = failureNotified
+        self.weekFullUntil = weekFullUntil
+    }
 }
 
-enum CodexWakeOutcome: Equatable {
+public enum CodexWakeOutcome: Equatable {
     case ok
     case notLoggedIn
     case usageLimit
     case failed(String)
 }
 
-enum CodexWakePlanner {
-    static let window = 5 * 3600
+public enum CodexWakePlanner {
+    public static let window = 5 * 3600
     /// 窗口结束后等多久，没有新会话才唤醒。
-    static let grace = 120
+    public static let grace = 120
     /// 窗口进行中最长多久本地复查一次（不联网，只看采集器读数有没有变）。
-    static let recheck = 10 * 60
-    static let needsLoginRecheck = 30 * 60
-    static let weekFullRecheck = 30 * 60
-    static let notifyAfterFailures = 3
+    public static let recheck = 10 * 60
+    public static let needsLoginRecheck = 30 * 60
+    public static let weekFullRecheck = 30 * 60
+    public static let notifyAfterFailures = 3
 
     /// 采集器的一份额度读数能不能当成「窗口正在进行」：读取时窗口已经开了 2 分钟以上，
     /// 或者是我们刚唤醒后读的，或者读取前后本机 Codex 正在用。刚好在读取那一刻「开始」的读数可能是空闲时的滚动值。
-    static func trusts(_ quota: CodexQuotaSnapshot, lastWakeAt: Int?, activityNearRead: Bool) -> Bool {
+    public static func trusts(_ quota: CodexQuotaSnapshot, lastWakeAt: Int?, activityNearRead: Bool) -> Bool {
         guard let reset = quota.reset5h, let readAt = quota.readAt else { return false }
         if reset - readAt < window - grace { return true }
         if let wake = lastWakeAt, readAt >= wake, readAt - wake <= 15 * 60 { return true }
@@ -60,7 +89,7 @@ enum CodexWakePlanner {
     }
 
     /// 记下采集器的读数：周额度用尽与否、可信的 5 小时重置时刻。
-    static func observe(_ state: inout CodexWakeState, quota: CodexQuotaSnapshot?, activityNearRead: Bool, now: Int) {
+    public static func observe(_ state: inout CodexWakeState, quota: CodexQuotaSnapshot?, activityNearRead: Bool, now: Int) {
         guard let quota else { return }
         if let used = quota.weekUsed {
             if used >= 100, let reset = quota.weekReset, reset > now {
@@ -78,7 +107,7 @@ enum CodexWakePlanner {
 
     /// 到了检查时刻：更新状态，并说明要不要现在唤醒。`userActiveSinceEnd` = 窗口结束之后本机用过 Codex（你自己开了新窗口）。
     /// `force` 用于「立即测试」：直接唤醒。
-    static func plan(_ old: CodexWakeState, now: Int, userActiveSinceEnd: Bool, force: Bool = false)
+    public static func plan(_ old: CodexWakeState, now: Int, userActiveSinceEnd: Bool, force: Bool = false)
         -> (state: CodexWakeState, wake: Bool) {
         var state = old
         if force { return (state, true) }
@@ -113,7 +142,7 @@ enum CodexWakePlanner {
     }
 
     /// 唤醒命令跑完之后。返回的 `notify` 为 true 时，调用方发一条「连续失败」通知。
-    static func afterWake(_ old: CodexWakeState, outcome: CodexWakeOutcome, weekReset: Int?, now: Int)
+    public static func afterWake(_ old: CodexWakeState, outcome: CodexWakeOutcome, weekReset: Int?, now: Int)
         -> (state: CodexWakeState, notify: Bool) {
         var state = old
         switch outcome {
@@ -155,8 +184,8 @@ enum CodexWakePlanner {
 }
 
 /// `codex exec --json` 的输出：有回话（agent_message）且这一轮完成算成功。
-enum CodexWakeOutput {
-    static func parse(status: Int32?, text: String) -> CodexWakeOutcome {
+public enum CodexWakeOutput {
+    public static func parse(status: Int32?, text: String) -> CodexWakeOutcome {
         let lower = text.lowercased()
         var replied = false
         var completed = false

@@ -67,6 +67,14 @@ enum Motion {
     static var carousel: Animation { reduced ? fade : .spring(response: 0.42, dampingFraction: 1) }
     /// 弧形转盘的弧线进场：从中间往两边画出，1 秒。
     static var arcDraw: Animation { reduced ? fade : .timingCurve(0.33, 0, 0.2, 1, duration: 1.0) }
+    /// 弧形转盘每个图标按距中心格数错峰浮现。
+    static func carouselAppear(distance: Double) -> Animation? {
+        reduced ? nil : .easeOut(duration: 0.46).delay(0.14 + distance * 0.085)
+    }
+    /// 弧形转盘底部工具色光晕淡入。
+    static var carouselTint: Animation? {
+        reduced ? nil : .easeOut(duration: 0.5).delay(0.5)
+    }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
     /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。
