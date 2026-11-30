@@ -23,7 +23,7 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 |---|---|
 | `ToolRegistry.swift` / `TokeiPaths.swift` / `AppPreferences.swift` / `QuotaPolicy.swift` | 四大领域单一真相源（SSOT）：工具元数据/配色/ID/别名、目录与路径、强类型偏好键与默认值、额度过期与告急阈值 |
 | `SubprocessRunner.swift` / `AtomicFileStore.swift` / `FSEventWatcher.swift` | 统一子进程超时与 SHA-256、原子写盘与轮转日志 `TokeiLog`、FSEvents 目录监听原语 |
-| `AccountQuotaLogic.swift` / `AutoWakeCore.swift` / `ClaudeDesktopSwitcher.swift` / `CodexWakeCore.swift` / `BrightnessLogic.swift` / `DisplayLayoutLogic.swift` / `WipeScreenGuard.swift` | 账号额度计算、双自动唤醒调度算法、Claude 桌面端本地登录态热切与备份回滚、DDC 亮度协议、主显示器坐标平移、擦屏解锁等纯 Foundation 逻辑 |
+| `AccountQuotaLogic.swift` / `WakeCore.swift` / `AutoWakeCore.swift` / `ClaudeDesktopSwitcher.swift` / `CodexWakeCore.swift` / `BrightnessLogic.swift` / `DisplayLayoutLogic.swift` / `WipeScreenGuard.swift` | 账号额度计算、通用凭据健康/后台刷额度/自动唤醒状态机与呈现模型、Claude/Codex CLI 解析、Claude 桌面端本地登录态热切与备份回滚、DDC 亮度协议、主显示器坐标平移、擦屏解锁等纯 Foundation 逻辑 |
 
 **`Tokei/Sources/Tokei/`**（macOS 菜单栏应用层，严格无环 DAG，见 `docs/architecture/ARCHITECTURE_MAP.md` 与 `ADR.md`）：
 
@@ -35,7 +35,7 @@ macOS 菜单栏 AI 用量工具：**Python 采集器**（`usage.30s.py`，读各
 | `Theme.swift` / `LiquidGlass.swift` / `Design.swift` | 配色与字号 token、液态玻璃适配、卡片/分段控件/开关等基础控件（三层无环） |
 | `Motion.swift` / `Disclosure.swift` | **全部动效的唯一出处**（曲线、卡片依次浮现、数字滚动、骨架屏）与统一折叠展开组件 |
 | `OverviewComponents.swift` / `ToolIcons.swift` / `QuotaDial.swift` / `QuotaDialModel.swift` / `QuotaPace.swift` | 面板渐变背景、总览头卡、工具列表、底部标签栏、图标渲染、额度表盘与配速纯函数 |
-| `AccountsPageView.swift` / `AccountCardPrimitives.swift` / `AccountQuotaCards.swift` / `AccountSync.swift` / `WakeSchedulerRuntime.swift` | 账号页、卡片原子组件、Claude 会话同步、双自动唤醒共享运行时 |
+| `AccountsPageView.swift` / `AccountCardPrimitives.swift` / `AccountQuotaCards.swift` / `AccountSync.swift` / `WakeSchedulerRuntime.swift` / `WakeOrchestrator.swift` / `ClaudeWakeProvider.swift` / `CodexWakeProvider.swift` / `WakeSectionView.swift` | 账号页、卡片原子组件、Claude 会话同步与一键换号、统一自动唤醒编排器与工具适配器、通用唤醒折叠组件 |
 | `MenuBarDynamic.swift` / `MenuBarIdle.swift` / `MenuBarQuota.swift` | 菜单栏「正在用」图标环 + 剩余 %、「空闲」静音环与数据层 |
 | `ToolActivity.swift` / `ActivityWatcher.swift` / `SystemEventTap.swift` / `FullscreenCoverWindow.swift` / `ImageExport.swift` | 活动工具识别、全局事件钩子原语、全屏遮罩窗口、直接 CGImage→PNG 导出 |
 | `StatusHoverCard.swift` / `MiniPanel.swift` | 菜单栏项悬停卡片（全局鼠标移动监视，见 §4）与迷你面板 |
@@ -192,8 +192,9 @@ scripts/dev-install.sh              # 先按 §6 重建「Tokei Local Dev」证�
 - 不要读写含密钥的 `.env`，不要 `git reset --hard`（同全局规则）。
 
 > 其他有外部副作用或权限偏大的行为（2026-11-23 体检登记，改动时保持说明准确）：
-> - **自动唤醒**（`AutoWake*.swift`）默认开：定时在 `~/.tokei/claude-acct1`、`claude-acct2` 两个独立配置目录下执行 `claude -p "Reply with the single word: ok"`，每次都会真的消耗对应账号一点额度；开关在「账号」页 Claude 卡片。
-> - **Codex 自动唤醒**（`CodexWake*.swift`，2026-11-28）默认开：5 小时窗口结束 2 分钟后本机没用过 Codex，就用你平时的 Codex 登录（`~/.codex`）执行 `codex exec --ephemeral --ignore-user-config -s read-only "Reply with the single word: ok"`，每次约 3 万输入 token（大半走缓存）；`--ephemeral` 不写会话记录，所以不进用量统计、不触发菜单栏「在用」。窗口状态取自采集器的 `codex.r5`（刚好在读取那一刻开始的读数可能是空闲时的滚动值，不采纳）；开关在「账号」页 Codex 卡片，日志 `~/.tokei/codex_autowake.log`。
+> - **统一自动唤醒与后台刷额度**（`WakeCore.swift` + `WakeOrchestrator.swift` + `ClaudeWakeProvider.swift` + `CodexWakeProvider.swift` + `WakeSectionView.swift`）：
+>   - **Claude**：默认开；动态管理 `~/.tokei/claude-acct1`、`claude-acct2`… 独立配置目录，定时探测 `claude auth status`（识别 `loggedIn: false` 与 `loginExpiresAt`，提前 3 天预警、过期立刻停发并通知，一键 `claude auth login --claudeai --email` 重登且 FSEvents 自愈），后台刷额度与自动唤醒解耦（关唤醒默认保留每 30 分钟只读 `/usage` 刷新，35 分钟宽限防边界闪烁），唤醒沿用最小化 Haiku 请求（约 800 token）。
+>   - **Codex**：默认开；5 小时窗口结束 2 分钟后本机没用过 Codex，用 `~/.codex` 执行 `codex exec --ephemeral --ignore-user-config -s read-only "Reply with the single word: ok"`（不写会话记录、不进用量统计），同时感知采集器 401/403 `auth_expired` 与 `codex login status`。统一日志 `~/.tokei/wake.log`，状态 `~/.tokei/wake_state.json`（首次自动迁移旧 `autowake_state.json` / `codex_autowake_state.json`）。
 > - **Grok Bot 额度**授权时会改写 Grok Bot 自己的钥匙串项「Grok Bot Safe Storage」的访问控制，把 Tokei 的 helper 加进信任名单；撤销要在「钥匙串访问」里手动删掉该信任项。
 > - **更新检查**：本地验证版（`TokeiLocalBuild`）每小时只查 GitHub Releases 的版本号，不连 `dl.lanshuagent.com`、不下载；正式版仍两处都查。查哪个仓库由安装包里的 `TokeiUpdateRepo` 决定：`scripts/dev-install.sh` 给自己装的包写 `cclank/tokei`（提示「上游有新版本」，提醒同步上游）；`package.sh` 默认写 `ZhangJiShun/tokei`（发给朋友的包：查到更高版本时面板上出现升级箭头，点「升级」就在 App 里下载、校验 SHA-256、替换并自动重启，下载地址只认这个仓库的发布页；版本号 = 上游版本.`Updater.forkRevision`）。
 > - **联网开关**在设置「AI 工具」各工具那一行：Codex 实时额度（`codexLiveQuotaEnabled` → `TOKEI_CODEX_LIVE_QUOTA=0`）、Codex 订阅到期日、Codex 额外重置动态、Grok 实时额度、Grok Bot 额度、豆包额度、千问办公额度（只连本机）；模型价格自动核对（`autoPricingEnabled` → `TOKEI_AUTO_PRICING=0`）和应用活跃统计在「隐私与网络」。「隐私与网络」同时列出全部联网查询的开 / 关（`privacyNetworkItems`），新增联网查询要加进这张表。Kimi 实时额度目前只有环境变量开关。

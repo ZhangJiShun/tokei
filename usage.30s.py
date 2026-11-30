@@ -4429,20 +4429,44 @@ def fetch_codex_live_limits():
             "source": "live",
         })
         return limits, plan, fetched_at
-    except Exception:
+    except Exception as exc:
         try:
+            import urllib.error
+            is_auth_error = isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403)
             state = _load_json(CODEX_QUOTA_CACHE, {})
             if state.get("account_key") != account_key:
                 state = {}
             state["last_failure_at"] = datetime.now().timestamp()
             state["account_key"] = account_key
             state["auth_key"] = auth_key
+            if is_auth_error:
+                state["auth_expired"] = True
+            else:
+                state.pop("auth_expired", None)
             _atomic_write_json(CODEX_QUOTA_CACHE, state)
         except Exception:
             pass
         return _cached_codex_live_limits(
             _CODEX_QUOTA_FALLBACK_TTL, allow_active_window=True,
             account_key=account_key)
+
+
+def _codex_live_auth_expired():
+    if os.environ.get("TOKEI_CODEX_LIVE_QUOTA") == "0" or _codex_is_custom_provider():
+        return False
+    auth = _load_json(CODEX_AUTH, {})
+    auth_context = _codex_auth_context(auth)
+    account_key = auth_context.get("account_key")
+    auth_key = auth_context.get("auth_key")
+    if not account_key or not auth_key:
+        return False
+    state = _load_json(CODEX_QUOTA_CACHE, {})
+    if not isinstance(state, dict) or state.get("auth_expired") is not True:
+        return False
+    return (
+        state.get("account_key") == account_key
+        and state.get("auth_key") == auth_key
+    )
 
 
 def _normalize_codex_reset_cards(data, now_epoch):
@@ -6687,6 +6711,7 @@ def scan_codex(bounds, cache, local_only=False):
         "limits_updated": limits_updated,
         "limits_consumed": limits_consumed,
         "quota_identity": quota_identity if latest_limits is not None else None,
+        "auth_expired": (not local_only) and _codex_live_auth_expired(),
     }
 
 
@@ -19813,6 +19838,7 @@ def _compute_locked(local_only=False):
             "plan": cx["plan"],
             "account": _codex_account_info(local_only=local_only),
             "reset_cards": codex_reset_cards if codex_reset_cards.get("count", 0) > 0 else None,
+            **({"auth_expired": True} if cx.get("auth_expired") else {}),
         },
         "gemini": {
             "ranges": granges,

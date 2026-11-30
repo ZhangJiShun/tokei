@@ -71,11 +71,17 @@ extension Usage {
         if var accounts = value.claude.accounts {
             for idx in accounts.indices {
                 let acct = accounts[idx]
-                let acctMaxAge = QuotaPolicy.claudeMaxAge(
-                    q5: acct.q5, q5Reset: acct.q5_reset,
-                    q7: acct.q7, q7Reset: acct.q7_reset,
-                    now: now
-                )
+                let acctMaxAge = acct.live
+                    ? QuotaPolicy.claudeMaxAge(
+                        q5: acct.q5, q5Reset: acct.q5_reset,
+                        q7: acct.q7, q7Reset: acct.q7_reset,
+                        now: now
+                    )
+                    : QuotaPolicy.claudeBackgroundMaxAge(
+                        q5: acct.q5, q5Reset: acct.q5_reset,
+                        q7: acct.q7, q7Reset: acct.q7_reset,
+                        now: now
+                    )
                 accounts[idx].q5_stale = expired(acct.q5, acct.q_updated, acct.q5_reset, acct.q5_stale, maxAge: acctMaxAge)
                 accounts[idx].q7_stale = expired(acct.q7, acct.q_updated, acct.q7_reset, acct.q7_stale, maxAge: acctMaxAge)
                 accounts[idx].qf_stale = expired(acct.qf, acct.q_updated, acct.qf_reset, acct.qf_stale, maxAge: acctMaxAge)

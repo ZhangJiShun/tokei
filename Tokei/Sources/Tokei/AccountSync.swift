@@ -348,10 +348,12 @@ final class AccountSync: ObservableObject {
     private func finishAndRefresh(summary: String, detail: String, backup: String?, onCompleted: @escaping () -> Void) async {
         await reloadLocalState()
         phase = .done(summary: summary, detail: detail, backup: backup)
+        WakeOrchestrator.shared.notifyDesktopAccountChanged()
         onCompleted()
         // Claude 启动后 2–3 秒会写入新账号请求缓存，补一次刷新让界面立刻切到新账号。
         Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
+            WakeOrchestrator.shared.notifyDesktopAccountChanged()
             onCompleted()
             await reloadLocalState()
         }

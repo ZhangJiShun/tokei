@@ -83,7 +83,7 @@ class MotionTests(unittest.TestCase):
             self.assertIn(needle, disclosure)
         users = {
             "OverviewComponents.swift": 1, "PanelView.swift": 6, "DashboardView.swift": 3, "QuotaHistoryView.swift": 1,
-            "WrappedView.swift": 1, "AccountQuotaCards.swift": 2, "AccountSync.swift": 1,
+            "WrappedView.swift": 1, "AccountQuotaCards.swift": 2, "AccountSync.swift": 1, "WakeSectionView.swift": 1,
         }
         for name, count in users.items():
             self.assertGreaterEqual(read(name).count("DisclosureReveal("), count, f"{name} 的折叠没换成统一组件")

@@ -10,10 +10,11 @@ private struct CardDivider: View {
 struct CodexAccountCard: View {
     var codex: CodexStat
     var now: Int = Int(Date().timeIntervalSince1970)
+    @AppStorage("accountsCodexWakeExpanded") private var wakeExpanded = AccountsShot.expand
 
     /// 有任何可显示的东西才出这张卡（没装 Codex 的人不用看到一张空卡）。
     static func hasContent(_ c: CodexStat) -> Bool {
-        c.p5 != nil || c.pw != nil || c.account != nil || c.plan != nil
+        c.p5 != nil || c.pw != nil || c.account != nil || c.plan != nil || c.auth_expired == true
     }
 
     private var windows: [AccountWindow] {
@@ -28,12 +29,22 @@ struct CodexAccountCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .tool(.codex), name: "Codex") { EmptyView() }
                 AccountIdentityLine(identity: codex.account?.email, plan: codex.plan, tint: Theme.codex,
-                                    status: (L("当前"), Theme.okGreen))
+                                    status: codex.auth_expired == true
+                                        ? (L("登录已过期"), Theme.warnOrange)
+                                        : (L("当前"), Theme.okGreen))
                 if codex.p5 == nil && codex.pw == nil {
                     CardNote(text: L("还没读到额度"))
                 } else {
                     AccountWindowsView(windows: windows, tint: Theme.codex)
                     AccountPaceLine(windows: windows)
+                }
+                if codex.auth_expired == true {
+                    QuotaAuthDiagnosticBanner(
+                        message: L("Codex 登录已失效，实时额度暂停更新"),
+                        buttonTitle: L("去重新登录")
+                    ) {
+                        withAnimation(Motion.disclose(opening: true)) { wakeExpanded = true }
+                    }
                 }
                 if let state = CodexSubscriptionState.resolve(until: codex.account?.subscription_until, now: now,
                                                   quotaFresh: (codex.p5 != nil && codex.p5_stale != true) || (codex.pw != nil && codex.pw_stale != true)),
@@ -42,7 +53,7 @@ struct CodexAccountCard: View {
                 }
                 UpdatedLine(updated: codex.q_updated)
                 CardDivider()
-                CodexWakeRows(email: codex.account?.email)
+                CodexWakeSection(email: codex.account?.email, expanded: $wakeExpanded)
             }
         }
     }
@@ -86,6 +97,7 @@ private struct SubscriptionStrip: View {
 struct ClaudeAccountsCard: View {
     var claude: ClaudeStat
     @ObservedObject var sync: AccountSync
+    @ObservedObject private var orchestrator = WakeOrchestrator.shared
     /// 对调编号、改了邮箱 / 套餐之后让面板重读一次。
     var onChange: () -> Void = {}
     /// 离屏截图用 `TOKEI_ACCOUNT_SEGMENT=1` 预先选中某个账号（看没登录那一页的样子）；平时为 nil，跟随当前登录。
@@ -144,24 +156,82 @@ struct ClaudeAccountsCard: View {
     }
 
     private func accountBody(_ a: ClaudeAccountStat) -> some View {
+        let _ = orchestrator.revision
         let list = windows(q5: a.q5, r5: a.q5_reset, s5: a.q5_stale == true,
                            q7: a.q7, r7: a.q7_reset, s7: a.q7_stale == true,
                            qf: a.qf, rf: a.qf_reset, sf: a.qf_stale == true,
                            readAt: a.live ? nil : a.q_updated)
+        let staleDiagnostic: WakeAuthHealth? = (!a.live && (a.q5_stale == true || a.q7_stale == true))
+            ? orchestrator.claudeQuotaDiagnostic(forOrg: a.org, number: a.number)
+            : nil
         return VStack(alignment: .leading, spacing: 10) {
             AccountIdentityLine(identity: a.email ?? L("账号 %@", "\(a.number)"), plan: a.plan, tint: Theme.claude,
                                 status: a.live ? (L("当前登录"), Theme.okGreen) : (L("未登录"), Theme.warnOrange))
             AccountWindowsView(windows: list, tint: Theme.claude)
             if a.live { AccountPaceLine(windows: list) }
+            if let diag = staleDiagnostic {
+                switch diag {
+                case .expired:
+                    QuotaAuthDiagnosticBanner(
+                        message: L("后台登录已到期，额度暂停刷新"),
+                        buttonTitle: L("去重新登录")
+                    ) {
+                        withAnimation(Motion.disclose(opening: true)) { wakeExpanded = true }
+                    }
+                case .unconfigured:
+                    QuotaAuthDiagnosticBanner(
+                        message: L("未登录后台命令行，无法自动刷额度"),
+                        buttonTitle: L("去登录")
+                    ) {
+                        withAnimation(Motion.disclose(opening: true)) { wakeExpanded = true }
+                    }
+                case .binaryMissing:
+                    QuotaAuthDiagnosticBanner(
+                        message: L("未找到 claude 命令行，无法刷额度"),
+                        buttonTitle: L("查看详情")
+                    ) {
+                        withAnimation(Motion.disclose(opening: true)) { wakeExpanded = true }
+                    }
+                case .expiringSoon, .valid:
+                    EmptyView()
+                }
+            }
             UpdatedLine(updated: a.q_updated)
         }
+    }
+
+    private func wakeItems(for accounts: [ClaudeAccountStat]) -> [WakeDisplayItem] {
+        let allTargets = orchestrator.targets(for: "claude")
+        var ordered: [WakeDisplayItem] = []
+        var usedIds = Set<WakeTargetID>()
+        for acct in accounts {
+            if let target = orchestrator.claudeTarget(forOrg: acct.org, number: acct.number),
+               !usedIds.contains(target.id) {
+                usedIds.insert(target.id)
+                ordered.append(WakeDisplayItem(
+                    target: target,
+                    badgeNumber: acct.number,
+                    email: acct.email,
+                    tint: Theme.claude
+                ))
+            }
+        }
+        for target in allTargets where !usedIds.contains(target.id) {
+            ordered.append(WakeDisplayItem(
+                target: target,
+                badgeNumber: orchestrator.claudeDisplayNumber(for: target),
+                email: orchestrator.state(for: target.id).email,
+                tint: Theme.claude
+            ))
+        }
+        return ordered
     }
 
     /// 方案 C：「自动唤醒」「换号与同步」各收成一行摘要，点开是对齐两边的分组（苹果分组列表的写法：组 + 组下说明）。
     /// 换号 / 同步 / 录入进行中、完成或失败时自动展开，进度不会被收起来。
     @ViewBuilder
     private func sharedRows(_ accounts: [ClaudeAccountStat], shown: Int?) -> some View {
-        let slots = accounts.compactMap { AutoWakeAccountRow.slot(forOrg: $0.org, number: $0.number) }
+        let wakeItems = wakeItems(for: accounts)
         let targetStat = accounts.first { $0.number == shown && !$0.live } ?? accounts.first { !$0.live }
         let target = targetStat.map { ClaudeSwitchTarget(number: $0.number, org: $0.org, email: $0.email) }
         let syncBusy = sync.phase != .idle
@@ -169,10 +239,16 @@ struct ClaudeAccountsCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 AccountDisclosureRow(icon: "clock.arrow.circlepath", iconColor: .teal, title: L("自动唤醒"),
                                      expanded: $wakeExpanded) {
-                    AutoWakeSummary(slots: slots)
+                    WakeSummaryStrip(items: wakeItems)
                 }
                 DisclosureReveal(open: wakeExpanded) {
-                    AutoWakeGroup(slots: slots).padding(.top, 4).padding(.bottom, 4)
+                    WakeGroupBody(
+                        toolId: "claude",
+                        items: wakeItems,
+                        note: L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"),
+                        tip: L("只用本机的 Claude 命令行，每次约 800 token；登录约 30 天续一次，到期前会提前提醒。")
+                    )
+                    .padding(.top, 4).padding(.bottom, 4)
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -211,7 +287,7 @@ struct ClaudeAccountsCard: View {
             CardNote(text: L("还没读到额度"))
         }
         CardDivider()
-        AutoWakeCardBlock()
+        ClaudeSingleWakeBlock()
         CardDivider()
         ClaudeSessionSyncSection(sync: sync, target: nil)
     }

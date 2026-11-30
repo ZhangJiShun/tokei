@@ -225,11 +225,27 @@ enum ClaudeAccounts {
         return true
     }
 
+    /// 设为空白时不覆盖用户手动填的邮箱；只在该账号还没邮箱时从命令行身份里自动补填。
+    @discardableResult
+    static func backfillEmail(org: String, email: String, in registry: inout ClaudeAccountRegistry) -> Bool {
+        let key = org.lowercased()
+        let mail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !mail.isEmpty, var entry = registry.accounts[key] else { return false }
+        if let existing = entry.email, !existing.isEmpty { return false }
+        entry.email = mail
+        registry.accounts[key] = entry
+        return true
+    }
+
+    static func observeEmail(org: String, email: String) {
+        mutate { registry in backfillEmail(org: org, email: email, in: &registry) }
+    }
+
     // MARK: 输出给界面
 
     /// 按账号拆开的额度；不足两个账号返回 nil（界面保持原样）。
     /// 「当前登录」：桌面版最近请求用的账号（见 `activeOrg`）；没有这条线索时，退回读数最新、且在 `liveTTL` 内的那个账号。
-    /// 其余账号的所有窗口都标成过期。
+    /// 其余账号的桌面读数标成过期；但后台命令行读数若更新且在 `QuotaPolicy.claudeBackgroundMaxAge` 内，照常新鲜显示。
     static func payload(from registry: ClaudeAccountRegistry, now: Int) -> [[String: Any]]? {
         guard registry.accounts.count >= 2 else { return nil }
         let newest = registry.accounts.values.map(\.updated).max() ?? 0
@@ -243,7 +259,12 @@ enum ClaudeAccounts {
         }
         var liveAssigned = false
         return ordered.map { org, entry in
-            let fresh = entry.updated > 0 && now - entry.updated <= liveTTL && now - entry.updated >= -300
+            let desktopMaxAge = QuotaPolicy.claudeMaxAge(
+                q5: entry.q5, q5Reset: entry.q5Reset,
+                q7: entry.q7, q7Reset: entry.q7Reset,
+                now: now
+            )
+            let fresh = entry.updated > 0 && now - entry.updated <= desktopMaxAge && now - entry.updated >= -300
             let live: Bool
             if let activeOrg {
                 live = org == activeOrg
@@ -251,10 +272,15 @@ enum ClaudeAccounts {
                 live = !liveAssigned && fresh && entry.updated == newest
                 if live { liveAssigned = true }
             }
-            // 命令行读数比桌面读数新时，5h 和周用它显示（Fable 周额度单独判断，见下面）。
+            // 命令行读数比桌面读数新时，5h 和周用它显示（用尽态享 2h 宽限，常规态享 35m 宽限防 30m 边界闪烁）。
             let cliUpdated = entry.cliUpdated ?? 0
             let useCLI = cliUpdated > entry.updated && (entry.cliQ5 != nil || entry.cliQ7 != nil)
-            let cliFresh = useCLI && now - cliUpdated <= cliFreshTTL && now - cliUpdated >= -300
+            let cliMaxAge = QuotaPolicy.claudeBackgroundMaxAge(
+                q5: entry.cliQ5, q5Reset: entry.cliQ5Reset,
+                q7: entry.cliQ7, q7Reset: entry.cliQ7Reset,
+                now: now
+            )
+            let cliFresh = useCLI && now - cliUpdated <= cliMaxAge && now - cliUpdated >= -300
             let shown = useCLI ? cliUpdated : entry.updated
             var item: [String: Any] = ["org": org, "number": entry.number, "live": live, "q_updated": shown]
             // 当前登录但桌面读数还是换号前的老数，照样算过期。
@@ -396,8 +422,8 @@ enum ClaudeAccounts {
         }
     }
 
-    /// 命令行读数新鲜多久内算「当前」：与全局 Claude 过期线（30 分钟）对齐。
-    static let cliFreshTTL = 30 * 60
+    /// 命令行读数新鲜多久内算「当前」：统一走 QuotaPolicy（35 分钟，比 30 分钟后台刷新留出 5 分钟余量）。
+    static let cliFreshTTL = QuotaPolicy.backgroundCLIFreshTTL
 
     /// 顶层读数（菜单栏、通知）用的命令行读数：客户端没有新读数时，取各账号里最新的那条。
     /// 形状和客户端缓存读数一致；`_identity` 是组织 ID 的哈希，额度提醒靠它分清是不是同一个账号。
@@ -407,7 +433,12 @@ enum ClaudeAccounts {
             .max(by: { ($0.value.cliUpdated ?? 0, $0.key) < ($1.value.cliUpdated ?? 0, $1.key) }),
               let updated = entry.cliUpdated else { return nil }
         let age = now - updated
-        let sourceStale = age > cliFreshTTL || age < -300
+        let maxAge = QuotaPolicy.claudeBackgroundMaxAge(
+            q5: entry.cliQ5, q5Reset: entry.cliQ5Reset,
+            q7: entry.cliQ7, q7Reset: entry.cliQ7Reset,
+            now: now
+        )
+        let sourceStale = age > maxAge || age < -300
         var result: [String: Any] = ["q_updated": updated]
         result["_identity"] = SHA256.hash(data: Data(org.utf8)).map { String(format: "%02x", $0) }.joined()
         func put(_ value: Double?, _ reset: Int?, _ key: String) {

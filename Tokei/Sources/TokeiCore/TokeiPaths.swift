@@ -98,6 +98,22 @@ public enum TokeiPaths {
         autoWakeRoot(env: env).appendingPathComponent("autowake-cwd", isDirectory: true)
     }
 
+    public static func wakeOrchestratorStateFile(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        autoWakeRoot(env: env).appendingPathComponent("wake_state.json")
+    }
+
+    public static func legacyClaudeWakeStateFile(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        autoWakeRoot(env: env).appendingPathComponent("autowake_state.json")
+    }
+
+    public static func legacyCodexWakeStateFile(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        autoWakeRoot(env: env).appendingPathComponent("codex_autowake_state.json")
+    }
+
+    public static func wakeLogFile(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        autoWakeRoot(env: env).appendingPathComponent("wake.log")
+    }
+
     public static var telemetryStateFile: URL {
         appSupportDir().appendingPathComponent("Telemetry/state.json")
     }

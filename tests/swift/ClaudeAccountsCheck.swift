@@ -188,6 +188,25 @@ import Foundation
         let legacyActive = try! JSONDecoder().decode(ClaudeAccountRegistry.self, from: Data(#"{"version":1,"accounts":{}}"#.utf8))
         precondition(legacyActive.activeOrg == nil && legacyActive.activeSeen == 0)
 
+        // 后台 CLI 读数享 35 分钟宽限（32 分钟仍新鲜，避免 30 分钟刷新边界闪烁）；用尽态享 2 小时宽限。
+        var bg = ClaudeAccountRegistry()
+        _ = ClaudeAccounts.record([obs(orgA, q5: 10, updated: 1_000, reset: 20_000),
+                                   obs(orgB, q5: 20, updated: 10_000, reset: 20_000)], into: &bg)
+        _ = ClaudeAccounts.recordCLI(org: orgA, q5: 35, q5Reset: 20_000, q7: 50, q7Reset: 90_000, at: 10_000, into: &bg)
+        let at32m = ClaudeAccounts.payload(from: bg, now: 10_000 + 32 * 60)!.first { $0["org"] as? String == orgA }!
+        precondition(at32m["q5_stale"] as? Bool == false && at32m["q7_stale"] as? Bool == false)
+        let at36m = ClaudeAccounts.payload(from: bg, now: 10_000 + 36 * 60)!.first { $0["org"] as? String == orgA }!
+        precondition(at36m["q5_stale"] as? Bool == true)
+        _ = ClaudeAccounts.recordCLI(org: orgA, q5: 100, q5Reset: 20_000, q7: 50, q7Reset: 90_000, at: 10_000, into: &bg)
+        let exhausted90m = ClaudeAccounts.payload(from: bg, now: 10_000 + 90 * 60)!.first { $0["org"] as? String == orgA }!
+        precondition(exhausted90m["q5_stale"] as? Bool == false)
+
+        // backfillEmail 只在邮箱为空时自动补填，绝不覆盖用户手填邮箱。
+        precondition(ClaudeAccounts.backfillEmail(org: orgA, email: "auto@example.com", in: &bg))
+        precondition(bg.accounts[orgA]?.email == "auto@example.com")
+        precondition(!ClaudeAccounts.backfillEmail(org: orgA, email: "other@example.com", in: &bg))
+        precondition(bg.accounts[orgA]?.email == "auto@example.com")
+
         print("Claude accounts checks passed")
     }
 }

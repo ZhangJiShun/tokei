@@ -314,12 +314,14 @@ struct CodexStat: Codable {
     /// 本机登录令牌里的邮箱和订阅到期时间，只给「账号」页显示。
     var account: CodexAccountInfo?
     var reset_cards: CodexResetCards?
+    /// 实时额度查询收到 HTTP 401/403（登录令牌失效）：提前提示重登，不必等到自动唤醒失败。
+    var auth_expired: Bool?
 
     enum CodingKeys: String, CodingKey {
         case ranges
         case reserveRanges = "reserve_ranges"
         case reserveQuota = "reserve_quota"
-        case p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, account, reset_cards
+        case p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, account, reset_cards, auth_expired
     }
 }
 

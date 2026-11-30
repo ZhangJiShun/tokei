@@ -13,6 +13,8 @@ public enum QuotaPolicy {
 
     /// Standard freshness windows (seconds) and future clock-skew tolerance.
     public static let standardStaleTTL: Int = 1800
+    /// Background CLI quota readings refresh every 30 min; give 35 min validity to prevent 30-min boundary flicker.
+    public static let backgroundCLIFreshTTL: Int = 35 * 60
     public static let exhaustedStaleTTL: Int = 3600
     public static let claudeExhaustedStaleTTL: Int = 2 * 60 * 60
     public static let antigravityStaleTTL: Int = 2400
@@ -45,6 +47,18 @@ public enum QuotaPolicy {
             (used ?? 0) >= 100 && (reset ?? 0) > now
         }
         return exhausted ? claudeExhaustedStaleTTL : standardStaleTTL
+    }
+
+    /// Background Claude CLI staleness TTL: 2h when exhausted and not yet reset, else 35m (5m margin over 30m refresh).
+    public static func claudeBackgroundMaxAge(
+        q5: Double?, q5Reset: Int?,
+        q7: Double?, q7Reset: Int?,
+        now: Int
+    ) -> Int {
+        let exhausted = [(q5, q5Reset), (q7, q7Reset)].contains { used, reset in
+            (used ?? 0) >= 100 && (reset ?? 0) > now
+        }
+        return exhausted ? claudeExhaustedStaleTTL : backgroundCLIFreshTTL
     }
 
     public static func isTimestampFresh(_ updated: Int?, now: Int, maxAge: Int = standardStaleTTL) -> Bool {

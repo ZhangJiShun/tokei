@@ -255,7 +255,7 @@ final class Store: ObservableObject {
             self.retryCount = 0
             self.assign(\.loadError, nil)
             self.onLocalUsageObserved?(local)
-            CodexWakeManager.shared.observe(local.codex)
+            WakeOrchestrator.shared.observeCodex(local.codex)
             self.quotaAlerts.observe(local, activeTools: self.onQuotaAlertActiveTools?() ?? [])
             let syncEnabled = self.syncEnabled
             let syncing = self.syncing

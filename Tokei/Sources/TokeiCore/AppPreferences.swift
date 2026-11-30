@@ -79,7 +79,26 @@ public enum AppPreferences {
     public static let keyboardLockMinutes = PrefKey("keyboardLockMinutes", default: 2)
     public static let keyboardLockBlockMouse = PrefKey("keyboardLockBlockMouse", default: true)
     public static let keyboardLockHoldToUnlock = PrefKey("keyboardLockHoldToUnlock", default: true)
+
+    // Auto-wake & background quota refresh
+    public static let autoWakeEnabled = PrefKey("autoWakeEnabled", default: true)
+    public static let autoWakeClaudePath = PrefKey("autoWakeClaudePath", default: "")
+    public static let claudeBackgroundQuotaRefresh = PrefKey("claudeBackgroundQuotaRefresh", default: true)
     public static let codexAutoWakeEnabled = PrefKey("codexAutoWakeEnabled", default: true)
+
+    public static func autoWakeAccountEnabledKey(_ slot: Int) -> String {
+        "autoWakeAccount\(slot)Enabled"
+    }
+
+    public static func wakeTargetEnabledKey(tool: String, key: String) -> String {
+        if tool == "codex" && key == "default" {
+            return codexAutoWakeEnabled.name
+        }
+        if tool == "claude", key.hasPrefix("acct"), let slot = Int(key.dropFirst(4)) {
+            return autoWakeAccountEnabledKey(slot)
+        }
+        return "wake_\(tool)_\(key)_enabled"
+    }
 
     // Tool card visibility (convenience accessor backed by ToolRegistry)
     public static func isToolVisible(_ id: String, in defaults: UserDefaults = .standard) -> Bool {

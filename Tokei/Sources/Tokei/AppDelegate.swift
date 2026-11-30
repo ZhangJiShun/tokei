@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onDynamicSettingsChanged = { [weak self] in self?.dynamicSettingsDidChange() }
         store.onLocalUsageObserved = { [weak self] usage in self?.observeToolTotals(usage) }
         store.onQuotaAlertActiveTools = { [weak self] in self?.quotaAlertActiveTools() ?? [] }
-        CodexWakeManager.shared.onUsageRefreshNeeded = { [weak self] in self?.store.refreshForExternalChange() }
+        WakeOrchestrator.shared.onUsageRefreshNeeded = { [weak self] in self?.store.refreshForExternalChange() }
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -201,8 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.shared.checkForUpdate()
         ActivityReporter.shared.reportLaunchIfNeeded(appVersion: Updater.releaseTag)
         autoFetchPricing()
-        AutoWakeManager.shared.start()
-        CodexWakeManager.shared.start()
+        WakeOrchestrator.shared.start()
         // 用 .common 模式而不是 Timer.scheduledTimer 的默认 .default：
         // 后者在你滚动或拖动面板时 runloop 进入 .eventTracking，定时器直接停摆——
         // 越是盯着面板翻看越不更新。这里每 2 秒空转一次，到点了才真去刷。
@@ -446,6 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         claudeCacheWatcher.onSwitch = { [weak self] _ in
             guard let self, UserDefaults.standard.object(forKey: "showClaude") as? Bool != false else { return }
             DataLoader.invalidateClaudeQuotaScanReuse()
+            WakeOrchestrator.shared.notifyDesktopAccountChanged()
             self.store.refreshForExternalChange()
         }
         claudeCacheWatcher.start()
