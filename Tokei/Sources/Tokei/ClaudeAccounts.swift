@@ -32,6 +32,16 @@ struct ClaudeAccountEntry: Codable, Equatable {
     var cliQf: Double?
     var cliQfReset: Int?
     var cliQfUpdated: Int?
+    /// 桌面缓存 `subscription_details` 里读到的官方到期日（网页信用卡订阅有值，Apple 内购为 nil）。
+    var subscriptionUntil: Int?
+    var subscriptionUpdated: Int?
+    /// 用户在「账号管理」确认保存的订阅到期日（用于 Apple 内购等官方不返回到期日的订阅）。
+    var manualSubscriptionUntil: Int?
+    /// 计费方式与参考信息（如 `"apple_subscription"`、`"monthly"`、首次开通时间、订阅管理链接）。
+    var billingType: String?
+    var billingInterval: String?
+    var subscriptionCreatedAt: Int?
+    var subscriptionDetailsURL: String?
 }
 
 /// 「从 t 起，当前登录的是 org」。额度页把 token 分给账号时按它切时间段。
@@ -100,6 +110,34 @@ enum ClaudeAccounts {
             if let tail, data[end..<tail] == suffix,
                let text = String(data: data[start..<end], encoding: .utf8), isUUID(text) {
                 return text.lowercased()
+            }
+            from = range.upperBound
+        }
+        return nil
+    }
+
+    /// 缓存文件里请求地址形如 `…/api/organizations/<uuid>/subscription_details`（排除 `paused_subscription_details`）。
+    static func subscriptionOrganizationID(in data: Data, scanLimit: Int = 4096) -> String? {
+        let head = data.prefix(scanLimit)
+        let marker = Data("organizations/".utf8)
+        let suffix = Data("/subscription_details".utf8)
+        var from = head.startIndex
+        while let range = head.range(of: marker, in: from..<head.endIndex) {
+            let start = range.upperBound
+            guard let end = head.index(start, offsetBy: 36, limitedBy: head.endIndex),
+                  let tail = head.index(end, offsetBy: suffix.count, limitedBy: head.endIndex) else { return nil }
+            if head[end..<tail] == suffix {
+                // 确认后面不是更长的路径名（允许 `?` 或非字母/下划线控制字符）
+                let boundaryOK = tail == head.endIndex || {
+                    let b = head[tail]
+                    let isIdent = (b >= UInt8(ascii: "a") && b <= UInt8(ascii: "z"))
+                        || (b >= UInt8(ascii: "A") && b <= UInt8(ascii: "Z"))
+                        || b == UInt8(ascii: "_")
+                    return !isIdent
+                }()
+                if boundaryOK, let text = String(data: head[start..<end], encoding: .utf8), isUUID(text) {
+                    return text.lowercased()
+                }
             }
             from = range.upperBound
         }
@@ -213,9 +251,14 @@ enum ClaudeAccounts {
         return true
     }
 
-    /// 设置里手填的账号名（邮箱）和套餐；空白当作清除。
+    /// 设置里手填的账号名（邮箱）、套餐和可选订阅到期日；空白当作清除。
     @discardableResult
-    static func setProfile(org: String, email: String, plan: String, in registry: inout ClaudeAccountRegistry) -> Bool {
+    static func setProfile(
+        org: String,
+        email: String,
+        plan: String,
+        in registry: inout ClaudeAccountRegistry
+    ) -> Bool {
         guard var entry = registry.accounts[org] else { return false }
         let mail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let tier = plan.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -223,6 +266,115 @@ enum ClaudeAccounts {
         entry.plan = tier.isEmpty ? nil : tier
         registry.accounts[org] = entry
         return true
+    }
+
+    @discardableResult
+    static func setProfile(
+        org: String,
+        email: String,
+        plan: String,
+        manualSubscriptionUntil: Int?,
+        in registry: inout ClaudeAccountRegistry
+    ) -> Bool {
+        guard var entry = registry.accounts[org] else { return false }
+        let mail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tier = plan.trimmingCharacters(in: .whitespacesAndNewlines)
+        entry.email = mail.isEmpty ? nil : mail
+        entry.plan = tier.isEmpty ? nil : tier
+        entry.manualSubscriptionUntil = (manualSubscriptionUntil ?? 0) > 0 ? manualSubscriptionUntil : nil
+        registry.accounts[org] = entry
+        return true
+    }
+
+    /// 记下桌面缓存 `subscription_details` 里读到的官方订阅字段（只更新已知账号）。
+    @discardableResult
+    static func recordSubscription(
+        org: String,
+        details: ClaudeSubscriptionDetails,
+        updated: Int,
+        in registry: inout ClaudeAccountRegistry
+    ) -> Bool {
+        let key = org.lowercased()
+        guard var entry = registry.accounts[key] else { return false }
+        if let prev = entry.subscriptionUpdated, updated < prev { return false }
+        let before = entry
+        entry.subscriptionUpdated = updated
+        if let until = details.until, until > 0 {
+            entry.subscriptionUntil = until
+        }
+        if let interval = details.billingInterval, !interval.isEmpty {
+            entry.billingInterval = interval
+        }
+        if let url = details.detailsURL, !url.isEmpty {
+            entry.subscriptionDetailsURL = url
+        }
+        guard entry != before else { return false }
+        registry.accounts[key] = entry
+        return true
+    }
+
+    /// 记下从本地 CLI 配置 `.claude.json` 读到的非敏感计费元数据（如 `apple_subscription`、首次开通时间）。
+    @discardableResult
+    static func recordBillingMeta(
+        org: String,
+        billingType: String?,
+        createdAt: Int?,
+        in registry: inout ClaudeAccountRegistry
+    ) -> Bool {
+        let key = org.lowercased()
+        guard var entry = registry.accounts[key] else { return false }
+        let before = entry
+        if let billingType, !billingType.isEmpty { entry.billingType = billingType }
+        if let createdAt, createdAt > 0 { entry.subscriptionCreatedAt = createdAt }
+        guard entry != before else { return false }
+        registry.accounts[key] = entry
+        return true
+    }
+
+    static func observeSubscription(org: String, details: ClaudeSubscriptionDetails, updated: Int) {
+        mutate { registry in
+            recordSubscription(org: org, details: details, updated: updated, in: &registry)
+        }
+    }
+
+    /// 只读扫描 `~/.tokei/claude-acct*/.claude.json` 与默认 `~/.claude.json` 里的 `oauthAccount` 非敏感计费字段（绝不碰令牌或钥匙串）。
+    static func syncLocalCLIBillingMetadata(
+        root: URL = TokeiPaths.autoWakeRoot(),
+        extraConfigFiles: [URL] = [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json")]
+    ) {
+        let fm = FileManager.default
+        var configFiles: [URL] = []
+        if let names = try? fm.contentsOfDirectory(atPath: root.path) {
+            for name in names.sorted() where name.hasPrefix("claude-acct") {
+                configFiles.append(root.appendingPathComponent(name).appendingPathComponent(".claude.json"))
+            }
+        }
+        configFiles.append(contentsOf: extraConfigFiles)
+        var updates: [(org: String, billingType: String?, createdAt: Int?, email: String?)] = []
+        for file in configFiles {
+            guard let data = try? Data(contentsOf: file),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let oa = obj["oauthAccount"] as? [String: Any],
+                  let rawOrg = oa["organizationUuid"] as? String,
+                  isUUID(rawOrg) else { continue }
+            let billingType = oa["billingType"] as? String
+            let createdAt = ClaudeSubscriptionLogic.parseDateEpoch(oa["subscriptionCreatedAt"])
+            let email = oa["emailAddress"] as? String
+            updates.append((rawOrg.lowercased(), billingType, createdAt, email))
+        }
+        guard !updates.isEmpty else { return }
+        mutate { registry in
+            var changed = false
+            for item in updates {
+                if recordBillingMeta(org: item.org, billingType: item.billingType, createdAt: item.createdAt, in: &registry) {
+                    changed = true
+                }
+                if let email = item.email, backfillEmail(org: item.org, email: email, in: &registry) {
+                    changed = true
+                }
+            }
+            return changed
+        }
     }
 
     /// 设为空白时不覆盖用户手动填的邮箱；只在该账号还没邮箱时从命令行身份里自动补填。
@@ -316,8 +468,26 @@ enum ClaudeAccounts {
             }
             if let email = entry.email, !email.isEmpty { item["email"] = email }
             if let plan = entry.plan, !plan.isEmpty { item["plan"] = plan }
+            attachSubscriptionFields(from: entry, into: &item)
             return item
         }
+    }
+
+    private static func attachSubscriptionFields(from entry: ClaudeAccountEntry, into dict: inout [String: Any]) {
+        if let official = entry.subscriptionUntil, official > 0 {
+            dict["subscription_until"] = official
+            dict["subscription_source"] = ClaudeSubscriptionSource.official.rawValue
+        } else if let manual = entry.manualSubscriptionUntil, manual > 0 {
+            dict["subscription_until"] = manual
+            dict["subscription_source"] = ClaudeSubscriptionSource.manual.rawValue
+        } else {
+            dict.removeValue(forKey: "subscription_until")
+            dict.removeValue(forKey: "subscription_source")
+        }
+        if let bt = entry.billingType, !bt.isEmpty { dict["billing_type"] = bt }
+        if let bi = entry.billingInterval, !bi.isEmpty { dict["billing_interval"] = bi }
+        if let created = entry.subscriptionCreatedAt, created > 0 { dict["subscription_created_at"] = created }
+        if let url = entry.subscriptionDetailsURL, !url.isEmpty { dict["subscription_details_url"] = url }
     }
 
     // MARK: 存取
@@ -514,11 +684,15 @@ enum ClaudeAccounts {
         mutate { registry in noteActive(org: org, at: time, since: since, in: &registry) }
     }
 
-    /// 把按账号拆开的额度挂到 `raw["claude"]["accounts"]`；只有一个账号时什么都不挂。
+    /// 把按账号拆开的额度挂到 `raw["claude"]["accounts"]`；单账号时也把它的订阅信息挂到顶层。
     static func attach(to raw: inout [String: Any], now: Int = Int(Date().timeIntervalSince1970)) {
         guard var claude = raw["claude"] as? [String: Any] else { return }
-        guard let list = payload(from: load(), now: now) else {
+        let registry = load()
+        guard let list = payload(from: registry, now: now) else {
             claude.removeValue(forKey: "accounts")
+            if let single = registry.accounts.values.first {
+                attachSubscriptionFields(from: single, into: &claude)
+            }
             raw["claude"] = claude
             return
         }
@@ -527,7 +701,10 @@ enum ClaudeAccounts {
         // 否则自动唤醒用命令行读了没登录的账号后，顶层会变成那个账号的数（例如菜单栏一直写 100%）。
         if let live = list.first(where: { $0["live"] as? Bool == true }) {
             for key in ["q5", "q5_reset", "q5_stale", "q7", "q7_reset", "q7_stale",
-                        "qf", "qf_reset", "qf_stale", "q_updated"] {
+                        "qf", "qf_reset", "qf_stale", "q_updated",
+                        "subscription_until", "subscription_source",
+                        "billing_type", "billing_interval",
+                        "subscription_created_at", "subscription_details_url"] {
                 claude[key] = live[key]
             }
             if let org = live["org"] as? String {

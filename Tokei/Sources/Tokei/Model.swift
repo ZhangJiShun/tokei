@@ -202,6 +202,13 @@ struct ClaudeStat: Codable {
     var q5_stale: Bool?
     var q7_stale: Bool?
     var qf_stale: Bool?
+    /// 订阅有效期信息（网页信用卡订阅自动读自桌面缓存，Apple 内购由用户在账号管理里确认）。
+    var subscription_until: Int?
+    var subscription_source: String?
+    var billing_type: String?
+    var billing_interval: String?
+    var subscription_created_at: Int?
+    var subscription_details_url: String?
     /// 桌面版轮流登录了两个以上账号时，按账号拆开的额度；顶层 q5/q7… 仍是最新读到的那个账号。
     var accounts: [ClaudeAccountStat]?
 }
@@ -231,6 +238,13 @@ struct ClaudeAccountStat: Codable, Equatable, Identifiable {
     /// 设置里手填的账号名（邮箱）和套餐，日志里没有这两项。
     var email: String?
     var plan: String?
+    /// 订阅到期日（官方网页订阅自动读自缓存；Apple 内购可手填确认）与计费元数据。
+    var subscription_until: Int?
+    var subscription_source: String?
+    var billing_type: String?
+    var billing_interval: String?
+    var subscription_created_at: Int?
+    var subscription_details_url: String?
     var id: String { org }
 }
 

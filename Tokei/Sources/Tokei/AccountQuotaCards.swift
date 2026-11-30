@@ -60,9 +60,12 @@ struct CodexAccountCard: View {
 }
 
 /// 订阅有效期条：绿（正常）、橙（≤3 天）、红（已过期）。天数和到期日都显示。
+/// 手填到期日时支持点击直接打开编辑框微调或续期。
 private struct SubscriptionStrip: View {
     var state: CodexSubscriptionState
     var until: Int
+    var dateOnly: Bool = false
+    var onTap: (() -> Void)? = nil
 
     var body: some View {
         let (text, color): (String, Color) = {
@@ -73,21 +76,29 @@ private struct SubscriptionStrip: View {
             case .tokenOutdated: return (L("到期日待更新"), Theme.tSecondary)
             }
         }()
-        HStack(spacing: 7) {
+        let content = HStack(spacing: 7) {
             Image(systemName: "calendar").font(.system(size: Theme.fontSize(11)))
             Text(text).font(.system(size: Theme.fontSize(11.5), weight: .semibold))
             Spacer(minLength: 4)
-            Text(Self.format(until)).font(.num(Theme.fontSize(10.5)))
+            Text(Self.format(until, dateOnly: dateOnly)).font(.num(Theme.fontSize(10.5)))
         }
         .foregroundStyle(color)
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(color.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(color.opacity(0.28), lineWidth: 0.5))
+
+        if let onTap {
+            Button(action: onTap) { content }
+                .buttonStyle(.plain)
+                .tip(L("点击修改订阅到期日"))
+        } else {
+            content
+        }
     }
 
-    private static func format(_ epoch: Int) -> String {
+    private static func format(_ epoch: Int, dateOnly: Bool) -> String {
         let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd HH:mm"
+        f.dateFormat = dateOnly ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm"
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(epoch)))
     }
 }
@@ -196,6 +207,20 @@ struct ClaudeAccountsCard: View {
                     EmptyView()
                 }
             }
+            if let until = a.subscription_until,
+               let state = CodexSubscriptionState.resolve(
+                   until: until,
+                   now: Int(Date().timeIntervalSince1970),
+                   quotaFresh: (a.q5 != nil && a.q5_stale != true) || (a.q7 != nil && a.q7_stale != true)
+               ) {
+                let isManual = a.subscription_source == ClaudeSubscriptionSource.manual.rawValue
+                SubscriptionStrip(
+                    state: state,
+                    until: until,
+                    dateOnly: isManual,
+                    onTap: isManual ? { ClaudeAccountProfileEditor.present(for: a) { onChange() } } : nil
+                )
+            }
             UpdatedLine(updated: a.q_updated)
         }
     }
@@ -261,11 +286,11 @@ struct ClaudeAccountsCard: View {
                         .padding(.top, 8)
                 }
             }
-            // 账号管理：编号、邮箱 / 套餐、总览里隐藏未登录（2026-11-26 从设置页「Claude 账号」搬来，一样东西只有一个家）。
+            // 账号管理：编号、邮箱 / 订阅、总览里隐藏未登录（2026-11-26 从设置页「Claude 账号」搬来，一样东西只有一个家）。
             VStack(alignment: .leading, spacing: 0) {
                 AccountDisclosureRow(icon: "person.text.rectangle", iconColor: .blue, title: L("账号管理"),
                                      expanded: $manageExpanded) {
-                    Text(L("编号、邮箱 / 套餐")).font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
+                    Text(L("编号、邮箱 / 订阅")).font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
                 }
                 DisclosureReveal(open: manageExpanded) {
                     ClaudeAccountManageGroup(accounts: accounts, onChange: onChange).padding(.top, 4).padding(.bottom, 4)
@@ -282,6 +307,18 @@ struct ClaudeAccountsCard: View {
                                qf: claude.qf, rf: claude.qf_reset, sf: claude.qf_stale == true, readAt: nil)
             AccountWindowsView(windows: list, tint: Theme.claude)
             AccountPaceLine(windows: list)
+            if let until = claude.subscription_until,
+               let state = CodexSubscriptionState.resolve(
+                   until: until,
+                   now: Int(Date().timeIntervalSince1970),
+                   quotaFresh: (claude.q5 != nil && claude.q5_stale != true) || (claude.q7 != nil && claude.q7_stale != true)
+               ) {
+                SubscriptionStrip(
+                    state: state,
+                    until: until,
+                    dateOnly: claude.subscription_source == ClaudeSubscriptionSource.manual.rawValue
+                )
+            }
             UpdatedLine(updated: claude.q_updated)
         } else {
             CardNote(text: L("还没读到额度"))
@@ -318,7 +355,7 @@ struct ClaudeAccountManageGroup: View {
                                 .lineLimit(1).truncationMode(.middle)
                         }
                         Spacer(minLength: 8)
-                        SettingsActionButton(icon: "pencil", title: L("邮箱 / 套餐")) {
+                        SettingsActionButton(icon: "pencil", title: L("资料 / 订阅")) {
                             ClaudeAccountProfileEditor.present(for: a) { onChange() }
                         }
                     }
@@ -356,9 +393,14 @@ struct ClaudeAccountManageGroup: View {
         }
     }
 
-    /// 账号行的第二行：填了邮箱 / 套餐就显示它们，没填显示组织 ID 前 8 位。
+    /// 账号行的第二行：填了邮箱 / 套餐就显示它们（有到期日顺带拼短日期），没填显示组织 ID 前 8 位。
     static func profileLine(_ a: ClaudeAccountStat) -> String {
-        let parts = [a.email, a.plan?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
+        var parts = [a.email, a.plan?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
+        if let until = a.subscription_until, until > 0 {
+            let f = DateFormatter()
+            f.dateFormat = "MM-dd"
+            parts.append(L("%@ 到期", f.string(from: Date(timeIntervalSince1970: TimeInterval(until)))))
+        }
         return parts.isEmpty ? L("组织 %@", String(a.org.prefix(8)) + "…") : parts.joined(separator: " · ")
     }
 }
@@ -553,34 +595,163 @@ struct AntigravityAccountCard: View {
     }
 }
 
-// MARK: - 设置里手填 Claude 账号的邮箱和套餐
+// MARK: - 设置里编辑 Claude 账号资料与订阅到期日
+
+private final class ClaudeProfileEditorActionTarget: NSObject {
+    weak var checkbox: NSButton?
+    weak var picker: NSDatePicker?
+    var detailsURL: URL?
+
+    @objc func toggleExpiry(_ sender: NSButton) {
+        picker?.isEnabled = (sender.state == .on)
+    }
+
+    @objc func openDetailsURL(_ sender: NSButton) {
+        guard let url = detailsURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+}
 
 enum ClaudeAccountProfileEditor {
-    /// 弹一个小窗口填邮箱和套餐（面板本身不抢焦点，输入框放在独立的提示窗里才能稳定打字）。
+    /// 弹一个小窗口编辑邮箱、套餐和可选订阅到期日（网页信用卡订阅会自动读官方日期；Apple 内购可按开通日预填后微调）。
     static func present(for account: ClaudeAccountStat, onSaved: () -> Void) {
+        let now = Int(Date().timeIntervalSince1970)
+        let entry = ClaudeAccounts.load().accounts[account.org.lowercased()]
+        let officialUntil = entry?.subscriptionUntil
+        let manualUntil = entry?.manualSubscriptionUntil
+        let isApple = (account.billing_type ?? entry?.billingType) == "apple_subscription"
+        let createdAt = account.subscription_created_at ?? entry?.subscriptionCreatedAt
+        let interval = account.billing_interval ?? entry?.billingInterval
+        let detailsURLString = account.subscription_details_url ?? entry?.subscriptionDetailsURL
+            ?? (isApple ? "https://apps.apple.com/account/subscriptions" : nil)
+
         let alert = NSAlert()
-        alert.messageText = L("账号 %@ 的邮箱和套餐", "\(account.number)")
-        alert.informativeText = L("只在本机显示，Tokei 读不到这两项，需要自己填一次。留空表示不显示。")
+        alert.messageText = L("账号 %@ 的资料与订阅", "\(account.number)")
+        alert.informativeText = L("邮箱与套餐仅在本机显示。网页信用卡订阅会自动读取到期日；Apple 内购可在此手动记录到期日。")
         alert.addButton(withTitle: L("保存"))
         alert.addButton(withTitle: L("取消"))
 
-        let email = NSTextField(frame: NSRect(x: 0, y: 30, width: 260, height: 24))
+        let width: CGFloat = 310
+        let helper = ClaudeProfileEditorActionTarget()
+        helper.detailsURL = detailsURLString.flatMap(URL.init(string:))
+
+        let hasOfficial = (officialUntil ?? 0) > 0
+        let hasDetailsLink = helper.detailsURL != nil
+        let totalHeight: CGFloat = hasDetailsLink ? 170 : 144
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: width, height: totalHeight))
+
+        var y = totalHeight - 24
+        let email = NSTextField(frame: NSRect(x: 0, y: y, width: width, height: 24))
         email.placeholderString = L("邮箱 / 账号名")
         email.stringValue = account.email ?? ""
-        let plan = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        box.addSubview(email)
+
+        y -= 30
+        let plan = NSTextField(frame: NSRect(x: 0, y: y, width: width, height: 24))
         plan.placeholderString = L("套餐，如 Pro")
         plan.stringValue = account.plan ?? ""
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
-        box.addSubview(email)
         box.addSubview(plan)
+
+        y -= 32
+        let checkbox = NSButton(checkboxWithTitle: L("记录订阅到期日"), target: helper, action: #selector(ClaudeProfileEditorActionTarget.toggleExpiry(_:)))
+        checkbox.frame = NSRect(x: 0, y: y + 2, width: 132, height: 20)
+
+        let picker = NSDatePicker(frame: NSRect(x: 138, y: y, width: width - 138, height: 24))
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = .yearMonthDay
+        picker.timeZone = .current
+
+        let suggestedEpoch = createdAt.flatMap {
+            ClaudeSubscriptionLogic.suggestedNextRenewal(createdAtEpoch: $0, billingInterval: interval, now: now)
+        }
+        if let official = officialUntil, official > 0 {
+            checkbox.state = .on
+            picker.dateValue = Date(timeIntervalSince1970: TimeInterval(official))
+            checkbox.isEnabled = false
+            picker.isEnabled = false
+        } else if let savedManual = manualUntil, savedManual > 0 {
+            checkbox.state = .on
+            picker.dateValue = Date(timeIntervalSince1970: TimeInterval(savedManual))
+            picker.isEnabled = true
+        } else if let suggestedEpoch {
+            checkbox.state = .off
+            picker.dateValue = Date(timeIntervalSince1970: TimeInterval(suggestedEpoch))
+            picker.isEnabled = false
+        } else {
+            checkbox.state = .off
+            picker.dateValue = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
+            picker.isEnabled = false
+        }
+        helper.checkbox = checkbox
+        helper.picker = picker
+        box.addSubview(checkbox)
+        box.addSubview(picker)
+
+        y -= 50
+        let note = NSTextField(wrappingLabelWithString: Self.hintText(
+            officialUntil: officialUntil,
+            isApple: isApple,
+            createdAt: createdAt
+        ))
+        note.font = NSFont.systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        note.frame = NSRect(x: 0, y: y, width: width, height: 44)
+        box.addSubview(note)
+
+        if hasDetailsLink {
+            y -= 26
+            let linkTitle = isApple ? L("打开苹果订阅页核对日期 ↗") : L("打开官方订阅页 ↗")
+            let linkButton = NSButton(title: linkTitle, target: helper, action: #selector(ClaudeProfileEditorActionTarget.openDetailsURL(_:)))
+            linkButton.bezelStyle = .inline
+            linkButton.isBordered = false
+            linkButton.contentTintColor = .controlAccentColor
+            linkButton.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+            linkButton.frame = NSRect(x: 0, y: y, width: width, height: 20)
+            linkButton.alignment = .left
+            box.addSubview(linkButton)
+        }
+
         alert.accessoryView = box
         alert.window.initialFirstResponder = email
 
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let response = withExtendedLifetime(helper) { alert.runModal() }
+        guard response == .alertFirstButtonReturn else { return }
+
+        let newManualUntil: Int?
+        if hasOfficial {
+            newManualUntil = manualUntil
+        } else if checkbox.state == .on {
+            newManualUntil = ClaudeSubscriptionLogic.endOfDayEpoch(for: picker.dateValue)
+        } else {
+            newManualUntil = nil
+        }
+
         let saved = ClaudeAccounts.mutate { registry in
-            ClaudeAccounts.setProfile(org: account.org, email: email.stringValue,
-                                      plan: plan.stringValue, in: &registry)
+            ClaudeAccounts.setProfile(
+                org: account.org,
+                email: email.stringValue,
+                plan: plan.stringValue,
+                manualSubscriptionUntil: newManualUntil,
+                in: &registry
+            )
         }
         if saved { onSaved() }
+    }
+
+    private static func hintText(officialUntil: Int?, isApple: Bool, createdAt: Int?) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        if let officialUntil, officialUntil > 0 {
+            let day = f.string(from: Date(timeIntervalSince1970: TimeInterval(officialUntil)))
+            return L("已从官方订阅详情自动读取到期日（%@），无需手动填写。", day)
+        }
+        if isApple {
+            if let createdAt, createdAt > 0 {
+                let opened = f.string(from: Date(timeIntervalSince1970: TimeInterval(createdAt)))
+                return L("苹果内购官方不返回到期日；已按首次开通日（%@）预填参考日期，勾选后可按苹果订阅页微调。", opened)
+            }
+            return L("苹果内购官方不返回到期日，勾选后可对照苹果订阅页手动填写。")
+        }
+        return L("网页信用卡订阅会自动读取到期日；未自动读到时可勾选此处手动记录。")
     }
 }

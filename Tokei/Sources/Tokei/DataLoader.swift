@@ -218,6 +218,28 @@ final class DataLoader {
             qf: snapshot.qf, qfReset: snapshot.qfReset, updated: snapshot.updated)
     }
 
+    private static func parseClaudeSubscription(_ record: ClaudeCacheRecord) -> (org: String, details: ClaudeSubscriptionDetails, updated: Int)? {
+        guard record.size > 0, record.size <= claudeCacheFileLimit,
+              let data = try? Data(contentsOf: record.url, options: .mappedIfSafe) else { return nil }
+        guard let org = ClaudeAccounts.subscriptionOrganizationID(in: data),
+              let magicRange = data.range(of: zstdMagic),
+              let decompressed = zstdDecompress(Data(data[magicRange.lowerBound...])),
+              let details = ClaudeSubscriptionLogic.parseDetailsJSON(decompressed) else { return nil }
+        return (org, details, Int(record.modified))
+    }
+
+    private static func noteClaudeSubscriptions(in records: [ClaudeCacheRecord]) {
+        var newest: [String: (details: ClaudeSubscriptionDetails, updated: Int)] = [:]
+        for record in records {
+            guard let found = parseClaudeSubscription(record) else { continue }
+            if let existing = newest[found.org], existing.updated >= found.updated { continue }
+            newest[found.org] = (found.details, found.updated)
+        }
+        for (org, value) in newest {
+            ClaudeAccounts.observeSubscription(org: org, details: value.details, updated: value.updated)
+        }
+    }
+
     /// 一轮最多看多少个新缓存文件来找「桌面版正在用哪个账号」。
     private static let claudeActiveScanLimit = 300
 
@@ -244,17 +266,35 @@ final class DataLoader {
         if let found { ClaudeAccounts.observeActive(org: found.org, at: found.at, since: found.since) }
     }
 
-    /// 去缓存里找「别的账号」的读数：从新到旧看一批文件，每个账号只留最新的一条。
-    /// 平时只靠当前读数记账，账号换走后就看不到它了；这里隔几小时补一次，启动后第一次也会补。
+    /// 升级后首次扫描时若已有账号缺订阅元数据，补扫一次（本进程内只触发一次，避免长期缺某项时每分钟反复全扫缓存）。
+    private static var didInitialSubscriptionScan = false
+
+    /// 去缓存里找「别的账号」的读数与订阅详情：从新到旧看一批文件，每个账号只留最新的一条。
+    /// 平时只靠当前读数记账，账号换走后就看不到它了；这里隔几小时补一次，启动后第一次有账号缺订阅信息时也会补扫一次。
     private static func discoverClaudeAccounts(records: [ClaudeCacheRecord], now: Int) {
-        guard now - ClaudeAccounts.load().lastDiscovery >= ClaudeAccounts.discoveryInterval else { return }
+        let registry = ClaudeAccounts.load()
+        let missingSub = !didInitialSubscriptionScan &&
+            registry.accounts.values.contains { $0.subscriptionUpdated == nil || $0.billingType == nil }
+        guard missingSub || now - registry.lastDiscovery >= ClaudeAccounts.discoveryInterval else { return }
+        didInitialSubscriptionScan = true
         var newest: [String: ClaudeAccountObservation] = [:]
+        var newestSubs: [String: (details: ClaudeSubscriptionDetails, updated: Int)] = [:]
         for record in records.prefix(ClaudeAccounts.discoveryFileLimit) {
-            guard let snapshot = parseClaudeQuota(record), let item = accountObservation(snapshot) else { continue }
-            if let known = newest[item.org], known.updated >= item.updated { continue }
-            newest[item.org] = item
+            if let snapshot = parseClaudeQuota(record), let item = accountObservation(snapshot) {
+                if let known = newest[item.org], known.updated >= item.updated {} else {
+                    newest[item.org] = item
+                }
+            } else if let sub = parseClaudeSubscription(record) {
+                if let known = newestSubs[sub.org], known.updated >= sub.updated {} else {
+                    newestSubs[sub.org] = (sub.details, sub.updated)
+                }
+            }
         }
         ClaudeAccounts.observe(Array(newest.values), discoveredAt: now)
+        for (org, sub) in newestSubs {
+            ClaudeAccounts.observeSubscription(org: org, details: sub.details, updated: sub.updated)
+        }
+        ClaudeAccounts.syncLocalCLIBillingMetadata()
     }
 
     private static func claudeQuotaDictionary(
@@ -328,6 +368,9 @@ final class DataLoader {
                 ($0.modified == state.scanModified && !boundary.contains($0.signature))
         }
         noteClaudeActiveAccount(records: records)
+        if !changed.isEmpty {
+            noteClaudeSubscriptions(in: Array(changed.prefix(200)))
+        }
         var inspected = Set<String>()
         var selected: (ClaudeCacheRecord, ClaudeQuotaSnapshot)?
 

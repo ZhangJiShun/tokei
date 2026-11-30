@@ -207,6 +207,32 @@ import Foundation
         precondition(!ClaudeAccounts.backfillEmail(org: orgA, email: "other@example.com", in: &bg))
         precondition(bg.accounts[orgA]?.email == "auto@example.com")
 
+        // 订阅详情缓存路径识别：只认 subscription_details，不误认 paused_subscription_details。
+        precondition(ClaudeAccounts.subscriptionOrganizationID(in: Data("https://claude.ai/api/organizations/\(orgA)/subscription_details?cached=true".utf8)) == orgA)
+        precondition(ClaudeAccounts.subscriptionOrganizationID(in: Data("https://claude.ai/api/organizations/\(orgA)/paused_subscription_details".utf8)) == nil)
+
+        // 订阅持久化与 payload 透出：手动到期日 + 官方到期日优先级。
+        precondition(ClaudeAccounts.recordBillingMeta(org: orgA, billingType: "apple_subscription", createdAt: 1_790_000_000, in: &bg))
+        precondition(ClaudeAccounts.recordSubscription(
+            org: orgA,
+            details: ClaudeSubscriptionDetails(until: nil, billingInterval: "monthly", detailsURL: "https://apps.apple.com/account/subscriptions"),
+            updated: 10_500,
+            in: &bg
+        ))
+        precondition(ClaudeAccounts.setProfile(org: orgA, email: "auto@example.com", plan: "Pro", manualSubscriptionUntil: 1_800_000_000, in: &bg))
+        let subRowA = ClaudeAccounts.payload(from: bg, now: 10_600)!.first { $0["org"] as? String == orgA }!
+        precondition(subRowA["subscription_until"] as? Int == 1_800_000_000 && subRowA["subscription_source"] as? String == "manual")
+        precondition(subRowA["billing_type"] as? String == "apple_subscription" && subRowA["billing_interval"] as? String == "monthly")
+        // 官方返回精确到期日时覆盖手动值。
+        precondition(ClaudeAccounts.recordSubscription(
+            org: orgA,
+            details: ClaudeSubscriptionDetails(until: 1_805_000_000, billingInterval: "monthly", detailsURL: nil),
+            updated: 10_700,
+            in: &bg
+        ))
+        let subRowOfficial = ClaudeAccounts.payload(from: bg, now: 10_800)!.first { $0["org"] as? String == orgA }!
+        precondition(subRowOfficial["subscription_until"] as? Int == 1_805_000_000 && subRowOfficial["subscription_source"] as? String == "official")
+
         print("Claude accounts checks passed")
     }
 }

@@ -17,7 +17,7 @@ public enum WindowTier {
 }
 
 /// Codex 订阅到期条的状态。
-public enum CodexSubscriptionState: Equatable {
+public enum CodexSubscriptionState: Equatable, Sendable {
     case active(days: Int)
     case expiringSoon(days: Int)
     case expired
@@ -32,6 +32,151 @@ public enum CodexSubscriptionState: Equatable {
         if until <= now { return quotaFresh ? .tokenOutdated : .expired }
         let days = max(1, Int((Double(until - now) / 86_400).rounded(.up)))
         return days <= 3 ? .expiringSoon(days: days) : .active(days: days)
+    }
+}
+
+/// Claude 订阅到期日来源：网页信用卡订阅可从桌面缓存 `subscription_details` 自动读到（`official`）；
+/// Apple 内购官方不返回到期日，由用户在「账号管理」确认一次（`manual`）。
+public enum ClaudeSubscriptionSource: String, Codable, Equatable, Sendable {
+    case official
+    case manual
+}
+
+public struct ClaudeSubscriptionDetails: Equatable, Sendable {
+    /// 官方返回的到期 / 下次扣款时刻（秒）；Apple 内购通常为 nil。
+    public var until: Int?
+    public var billingInterval: String?
+    public var detailsURL: String?
+
+    public init(until: Int? = nil, billingInterval: String? = nil, detailsURL: String? = nil) {
+        self.until = until
+        self.billingInterval = billingInterval
+        self.detailsURL = detailsURL
+    }
+}
+
+public struct ClaudeSubscriptionResolution: Equatable, Sendable {
+    public var until: Int
+    public var source: ClaudeSubscriptionSource
+    public var state: CodexSubscriptionState
+
+    public init(until: Int, source: ClaudeSubscriptionSource, state: CodexSubscriptionState) {
+        self.until = until
+        self.source = source
+        self.state = state
+    }
+}
+
+public enum ClaudeSubscriptionLogic {
+    /// 优先使用官方精确到期日；官方没有时回退到用户确认的手动到期日。
+    public static func resolve(
+        officialUntil: Int?,
+        manualUntil: Int?,
+        now: Int,
+        quotaFresh: Bool = false
+    ) -> ClaudeSubscriptionResolution? {
+        let chosen: (Int, ClaudeSubscriptionSource)?
+        if let official = officialUntil, official > 0 {
+            chosen = (official, .official)
+        } else if let manual = manualUntil, manual > 0 {
+            chosen = (manual, .manual)
+        } else {
+            chosen = nil
+        }
+        guard let (until, source) = chosen,
+              let state = CodexSubscriptionState.resolve(until: until, now: now, quotaFresh: quotaFresh) else {
+            return nil
+        }
+        return ClaudeSubscriptionResolution(until: until, source: source, state: state)
+    }
+
+    /// 解析桌面版缓存里的 `organizations/<uuid>/subscription_details` JSON。
+    /// 网页订阅通常在 `plan_ending_at` / `plan_ending_before` / `next_charge_at` / `next_charge_date` 给出具体日期；
+    /// Apple 内购这些字段为 null，仅带 `billing_interval` 与 `subscription_details_url`。
+    public static func parseDetailsJSON(_ data: Data, timeZone: TimeZone = .current) -> ClaudeSubscriptionDetails? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let until = [
+            obj["plan_ending_at"],
+            obj["plan_ending_before"],
+            obj["next_charge_at"],
+            obj["next_charge_date"],
+        ].compactMap { parseDateEpoch($0, timeZone: timeZone) }.first
+        let interval = (obj["billing_interval"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() }
+        let url = (obj["subscription_details_url"] as? String).flatMap { raw -> String? in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("https://") else { return nil }
+            return trimmed
+        }
+        guard until != nil || interval != nil || url != nil else { return nil }
+        return ClaudeSubscriptionDetails(until: until, billingInterval: interval, detailsURL: url)
+    }
+
+    /// 兼容 ISO-8601（带或不带小数秒）、`yyyy-MM-dd` 日期串以及 Unix 秒/毫秒数字。
+    public static func parseDateEpoch(_ raw: Any?, timeZone: TimeZone = .current) -> Int? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        if let num = raw as? NSNumber {
+            let value = num.doubleValue
+            guard value.isFinite, value > 0 else { return nil }
+            return value > 1_000_000_000_000 ? Int(value / 1000) : Int(value)
+        }
+        guard let text = raw as? String else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let direct = Double(trimmed), direct.isFinite, direct > 0 {
+            return direct > 1_000_000_000_000 ? Int(direct / 1000) : Int(direct)
+        }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: trimmed) {
+            return Int(date.timeIntervalSince1970)
+        }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        if let date = plain.date(from: trimmed) {
+            return Int(date.timeIntervalSince1970)
+        }
+        let dayFormatter = DateFormatter()
+        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dayFormatter.timeZone = timeZone
+        dayFormatter.dateFormat = "yyyy-MM-dd"
+        if let dayStart = dayFormatter.date(from: trimmed) {
+            return endOfDayEpoch(for: dayStart, timeZone: timeZone)
+        }
+        return nil
+    }
+
+    /// 仅用于编辑框预填参考日期：从「首次开通时间」按月（或按年）向前推进到第一个晚于 `now` 的自然日末尾。
+    /// 绝不自动当作真实到期日直接展示，必须由用户核对保存后生效。
+    public static func suggestedNextRenewal(
+        createdAtEpoch: Int,
+        billingInterval: String?,
+        now: Int,
+        timeZone: TimeZone = .current
+    ) -> Int? {
+        guard createdAtEpoch > 0 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let base = Date(timeIntervalSince1970: TimeInterval(createdAtEpoch))
+        let isYearly = billingInterval?.lowercased().contains("year") == true
+            || billingInterval?.lowercased().contains("annual") == true
+        let component: Calendar.Component = isYearly ? .year : .month
+        for step in 1...240 {
+            guard let candidate = calendar.date(byAdding: component, value: step, to: base) else { break }
+            let eod = endOfDayEpoch(for: candidate, timeZone: timeZone)
+            if eod > now { return eod }
+        }
+        return nil
+    }
+
+    public static func endOfDayEpoch(for date: Date, timeZone: TimeZone = .current) -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var parts = calendar.dateComponents([.year, .month, .day], from: date)
+        parts.hour = 23
+        parts.minute = 59
+        parts.second = 59
+        let resolved = calendar.date(from: parts) ?? date
+        return Int(resolved.timeIntervalSince1970)
     }
 }
 

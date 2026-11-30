@@ -69,6 +69,50 @@ struct AccountQuotaLogicCheck {
         check(AccountSegment.order(numbers: [1, 2], live: [2]) == [2, 1], "live account goes first")
         check(AccountSegment.order(numbers: [2, 1], live: [1]) == [1, 2], "after switching, the new live one is first")
         check(AccountSegment.order(numbers: [3, 1, 2], live: []) == [1, 2, 3], "nobody live: by number")
+
+        // Claude 订阅详情解析与优先级（官方网页订阅优先，Apple 内购返回空时回退手动确认日期）
+        let appleJSON = Data("""
+        {"plan_ending_at":null,"next_charge_date":null,"next_charge_at":null,"status":"active","billing_interval":"monthly","subscription_details_url":"https://apps.apple.com/account/subscriptions"}
+        """.utf8)
+        let appleDetails = ClaudeSubscriptionLogic.parseDetailsJSON(appleJSON)
+        check(appleDetails?.until == nil, "Apple IAP has nil official until")
+        check(appleDetails?.billingInterval == "monthly", "Apple IAP billing interval")
+        check(appleDetails?.detailsURL == "https://apps.apple.com/account/subscriptions", "Apple IAP manage URL")
+
+        let stripeJSON = Data("""
+        {"plan_ending_at":null,"next_charge_at":"2026-12-29T12:00:00Z","billing_interval":"monthly","subscription_details_url":"https://claude.ai/settings/billing"}
+        """.utf8)
+        let stripeDetails = ClaudeSubscriptionLogic.parseDetailsJSON(stripeJSON)
+        check(stripeDetails?.until != nil && stripeDetails!.until! > 1_790_000_000, "Stripe ISO next_charge_at parsed")
+
+        let dateOnlyJSON = Data("""
+        {"next_charge_date":"2026-12-29","billing_interval":"monthly"}
+        """.utf8)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let dateOnly = ClaudeSubscriptionLogic.parseDetailsJSON(dateOnlyJSON, timeZone: utc)
+        check(dateOnly?.until != nil, "yyyy-MM-dd next_charge_date parsed")
+
+        let offRes = ClaudeSubscriptionLogic.resolve(officialUntil: now + 5 * 86_400, manualUntil: now + 2 * 86_400, now: now)
+        check(offRes?.source == .official && offRes?.state == .active(days: 5), "official beats manual")
+        let manRes = ClaudeSubscriptionLogic.resolve(officialUntil: nil, manualUntil: now + 2 * 86_400, now: now)
+        check(manRes?.source == .manual && manRes?.state == .expiringSoon(days: 2), "manual fills in when official nil")
+        let outdatedMan = ClaudeSubscriptionLogic.resolve(officialUntil: nil, manualUntil: now - 10, now: now, quotaFresh: true)
+        check(outdatedMan?.state == .tokenOutdated, "expired manual date with fresh quota shows tokenOutdated, not red expired")
+
+        // 首次开通日推算参考续费日（仅用于编辑框预填）
+        let tz8 = TimeZone(identifier: "Asia/Shanghai")!
+        let createdSep29 = ClaudeSubscriptionLogic.parseDateEpoch("2026-09-29T12:40:40.611258Z")!
+        let nowDec1 = ClaudeSubscriptionLogic.parseDateEpoch("2026-12-01T00:10:00+08:00")!
+        let suggested = ClaudeSubscriptionLogic.suggestedNextRenewal(
+            createdAtEpoch: createdSep29,
+            billingInterval: "monthly",
+            now: nowDec1,
+            timeZone: tz8
+        )
+        check(suggested != nil, "suggested renewal computed")
+        let df = DateFormatter(); df.timeZone = tz8; df.dateFormat = "yyyy-MM-dd"
+        check(df.string(from: Date(timeIntervalSince1970: TimeInterval(suggested!))) == "2026-12-29", "Sep 29 monthly on Dec 1 suggests Dec 29")
+
         print("account quota logic checks passed")
     }
 }
