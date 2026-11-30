@@ -30,7 +30,7 @@ class LoadFailureHandlingTests(unittest.TestCase):
         self.assertIn('L("加载失败")', s)
 
     def test_dashboard_failure_ends_skeleton_and_retries(self):
-        s = (SRC / "DashboardView.swift").read_text()
+        s = (SRC / "DashboardView.swift").read_text() + "\n" + (SRC / "DashboardRepository.swift").read_text()
         self.assertIn("failedPeriods", s)
         self.assertRegex(s, r"failedPeriods\.insert\(key\)")
         self.assertRegex(s, r"failedPeriods\.remove\(key\)")

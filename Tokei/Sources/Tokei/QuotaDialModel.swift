@@ -1,0 +1,210 @@
+import SwiftUI
+
+// 总览页的「表盘」：把一个工具的几个额度窗口画成同心环。
+//   · 外圈 60 格刻度 = 第一个窗口已经过去的时间（点亮的格子数）
+//   · 每一环 = 一个窗口的剩余额度（5h / 周 / Fable 周…），越内越淡
+//   · 环上的短竖线 = 匀速消耗时此刻应有的位置（配速）；环尾在竖线之前 = 用得偏快
+//   · 中央 = 第一个窗口的重置倒计时
+
+/// 一个额度窗口。`remaining` 是剩余 0…100（采集器给的是已用百分比，转换在 builder 里做）。
+struct QuotaDialWindow: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var remaining: Double
+    var reset: Int?
+    /// 窗口总长（分钟）。周期长度未知的窗口（如 Kimi 订阅）为 nil：画不出刻度与配速。
+    var windowMinutes: Double?
+    var stale: Bool = false
+    /// 进度条按时间走而不是按用量走（如 Zed 订阅周期）：不算配速。
+    var timeBased: Bool = false
+    /// 窗口自带的颜色（如 Fable 周沿用卡片上的橙色）；nil 用工具色。
+    var tint: Color?
+
+    func minutesToReset(now: Date = Date()) -> Double? {
+        guard let reset else { return nil }
+        return (Double(reset) - now.timeIntervalSince1970) / 60
+    }
+
+    /// 重置时刻已过：这个窗口的旧读数作废（采集器也会把它标成过期），要等下次读数。
+    func resetPassed(now: Date = Date()) -> Bool {
+        guard let m = minutesToReset(now: now) else { return false }
+        return m <= 0
+    }
+
+    /// 总览里这个窗口的那一行；规则见 `QuotaPace.line`。
+    func paceLine(now: Date = Date()) -> QuotaPace.Line? {
+        QuotaPace.line(remainingPct: remaining, minutesToReset: minutesToReset(now: now),
+                       windowMinutes: windowMinutes, stale: stale, timeBased: timeBased)
+    }
+
+    /// 配速：只有读数新鲜、窗口总长已知、还没过重置时刻时才有。
+    func pace(now: Date = Date()) -> QuotaPace? {
+        guard !stale, !timeBased, let total = windowMinutes, let rem = minutesToReset(now: now) else { return nil }
+        return QuotaPace.evaluate(remainingPct: remaining, minutesToReset: rem, windowMinutes: total)
+    }
+}
+
+struct QuotaDialTool: Identifiable, Equatable {
+    var id: String
+    /// 表盘标题（如 Claude Code）与切换按钮上的短名（如 Claude）。
+    var name: String
+    var shortName: String
+    var tint: Color
+    var windows: [QuotaDialWindow]
+    var plan: String?
+    var updated: Int?
+    /// Claude 桌面版登录了多个账号时，这块表盘属于第几个账号（角标数字）；其余工具为 nil。
+    var accountNumber: Int?
+    /// 这个账号是否「当前登录」（读数最新）；非账号表盘为 nil。
+    var accountLive: Bool?
+}
+
+/// 从 `Usage` 里取各工具的额度窗口。哪些工具显示、叫什么、什么颜色，由总览的卡片列表决定。
+enum QuotaDialBuilder {
+    static func windows(forToolID id: String, usage u: Usage) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
+        var w: [QuotaDialWindow] = []
+        var plan: String?
+        var updated: Int?
+        // 「claude#2」= Claude 的第 2 个账号（桌面版登录了多个账号时才有）。
+        if id.hasPrefix("claude#"), let number = Int(id.dropFirst(7)),
+           let a = u.claude.accounts?.first(where: { $0.number == number }) {
+            w = claudeWindows(q5: a.q5, q5Reset: a.q5_reset, q5Stale: a.q5_stale,
+                              q7: a.q7, q7Reset: a.q7_reset, q7Stale: a.q7_stale,
+                              qf: a.qf, qfReset: a.qf_reset, qfStale: a.qf_stale)
+            return w.isEmpty ? nil : (w, nil, a.q_updated)
+        }
+        switch id {
+        case "claude":
+            let c = u.claude
+            w = claudeWindows(q5: c.q5, q5Reset: c.q5_reset, q5Stale: c.q5_stale,
+                              q7: c.q7, q7Reset: c.q7_reset, q7Stale: c.q7_stale,
+                              qf: c.qf, qfReset: c.qf_reset, qfStale: c.qf_stale)
+            updated = c.q_updated
+        case "codex":
+            let x = u.codex
+            if let p = x.p5 {
+                w.append(.init(id: "5h", title: "5h", remaining: 100 - p, reset: x.r5,
+                               windowMinutes: 300, stale: x.p5_stale == true))
+            }
+            if let p = x.pw {
+                w.append(.init(id: "week", title: L("周"), remaining: 100 - p, reset: x.rw,
+                               windowMinutes: 10080, stale: x.pw_stale == true))
+            }
+            plan = x.plan
+            updated = x.q_updated
+        case "kimicode":
+            let x = u.kimicode
+            if let p = x.p5 {
+                w.append(.init(id: "5h", title: "5h", remaining: 100 - p, reset: x.r5,
+                               windowMinutes: 300, stale: x.p5_stale == true))
+            }
+            if let p = x.pw {
+                // 接口没说订阅周期是周还是月，所以只有倒计时，没有刻度和配速。
+                w.append(.init(id: "sub", title: L("订阅"), remaining: 100 - p, reset: x.rw,
+                               windowMinutes: nil, stale: x.pw_stale == true))
+            }
+            plan = x.plan?.replacingOccurrences(of: "LEVEL_", with: "")
+            updated = x.q_updated
+        case "grok":
+            let g = u.grok
+            if let p = g.pct {
+                let weekly = g.window == "week"
+                w.append(.init(id: "cycle", title: weekly ? L("周") : L("月"), remaining: 100 - p, reset: g.reset,
+                               windowMinutes: weekly ? 10080 : nil, stale: g.stale == true))
+            }
+            plan = g.plan
+            updated = g.q_updated
+        case "doubaowork":
+            // 豆包额度要连接账号才有；读数过期或瞬断（仍保留旧窗口）时标成过期保留展示，不从菜单栏/悬停卡抹掉。
+            // 只有额度包（按点数计、没有窗口）时不进窗口路径：菜单栏和悬停卡片另走点数显示（MenuBarDynamic.packageResult）。
+            guard let q = u.doubaoWork.quota, !q.windows.isEmpty,
+                  q.status == "connected" || q.status == "unavailable" else { return nil }
+            w = q.windows.sorted { $0.window_type < $1.window_type }.map { x in
+                let spanMinutes: Double? = {
+                    if x.start_time_ms > 0, x.end_time_ms > x.start_time_ms {
+                        return max(1, Double(x.end_time_ms - x.start_time_ms) / 60_000)
+                    }
+                    return x.window_type == 1 ? 300 : nil
+                }()
+                return .init(id: x.windowID, title: x.label, remaining: x.remaining, reset: x.reset,
+                             windowMinutes: spanMinutes, stale: !q.isFresh())
+            }
+            updated = q.updated
+        case "gemini": return provider(u.antigravity)
+        case "cursor": return provider(u.cursor)
+        case "zed": return provider(u.zed)
+        case "sub2api": return provider(u.sub2api)
+        case "zai": return provider(u.zai)
+        case "grok-bot": return provider(u.grokBot.quota)
+        case "devin": return provider(u.devin.quota)
+        case "minimax": return provider(u.minimax.quota)
+        default: return nil
+        }
+        w = w.map { var x = $0; x.remaining = max(0, min(100, x.remaining)); return x }
+        return w.isEmpty ? nil : (w, plan, updated)
+    }
+
+    /// Claude 的 5h / 周 / Fable 周三个窗口；整体视图与按账号视图共用。
+    static func claudeWindows(q5: Double?, q5Reset: Int?, q5Stale: Bool?,
+                              q7: Double?, q7Reset: Int?, q7Stale: Bool?,
+                              qf: Double?, qfReset: Int?, qfStale: Bool?) -> [QuotaDialWindow] {
+        var w: [QuotaDialWindow] = []
+        if let q = q5 {
+            w.append(.init(id: "5h", title: "5h", remaining: 100 - q, reset: q5Reset,
+                           windowMinutes: 300, stale: q5Stale == true))
+        }
+        if let q = q7 {
+            w.append(.init(id: "week", title: L("周"), remaining: 100 - q, reset: q7Reset,
+                           windowMinutes: 10080, stale: q7Stale == true))
+        }
+        if let q = qf {
+            w.append(.init(id: "fable", title: L("周 · Fable"), remaining: 100 - q, reset: qfReset,
+                           windowMinutes: 10080, stale: qfStale == true, tint: Theme.warnOrange))
+        }
+        return w
+    }
+
+    /// 表盘当前选中的工具。「claude」这个旧选择在多账号时落到「当前登录」的账号上。
+    static func resolve(selection id: String, in tools: [QuotaDialTool]) -> QuotaDialTool? {
+        if let hit = tools.first(where: { $0.id == id }) { return hit }
+        let accounts = tools.filter { $0.accountNumber != nil }
+        let preferred = accounts.first(where: { $0.accountLive == true }) ?? accounts.first
+        // 旧的「claude」选择、或还没选过时，多账号落在当前登录的账号上，而不是排在最前的那个。
+        if id == "claude" || id.hasPrefix("claude#"), let preferred { return preferred }
+        if let first = tools.first, first.accountNumber != nil, let preferred { return preferred }
+        return tools.first
+    }
+
+    private static func provider(_ q: ProviderQuotaStat) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
+        let w: [QuotaDialWindow] = q.windows.compactMap { x in
+            guard x.usage_known, let used = x.used_pct else { return nil }
+            return QuotaDialWindow(id: x.id, title: L10n.data(x.title),
+                                   remaining: max(0, min(100, 100 - used)), reset: x.reset,
+                                   windowMinutes: x.window_minutes.map(Double.init), stale: q.stale,
+                                   timeBased: x.id == "zed-cycle")
+        }
+        return w.isEmpty ? nil : (orderedForDial(w), q.plan, q.updated)
+    }
+
+    /// Antigravity 的采集顺序是「周在前」；表盘外环和中央倒计时要和别的工具一致（5h 在前，周在后），
+    /// 同一组模型（Gemini，再 Claude/GPT）里 5h 排在周前面。其他工具保持原顺序。
+    static func orderedForDial(_ windows: [QuotaDialWindow]) -> [QuotaDialWindow] {
+        guard windows.contains(where: { $0.id.hasPrefix("antigravity-") }) else { return windows }
+        func key(_ w: QuotaDialWindow) -> (Int, Int) {
+            if w.id == "antigravity-gemini-argon-weekly" { return (2, 1) }
+            let group = w.id.hasPrefix("antigravity-gemini-") ? 0 : (w.id.hasPrefix("antigravity-3p-") ? 1 : 2)
+            return (group, w.id.hasSuffix("-5h") || w.id.hasSuffix("5h") ? 0 : 1)
+        }
+        return windows.enumerated().sorted { a, b in
+            let ka = key(a.element), kb = key(b.element)
+            return ka != kb ? ka < kb : a.offset < b.offset
+        }.map(\.element)
+    }
+}
+
+/// 窗口颜色：≤15% 红、15–30% 橙（与额度行同一套规则），否则窗口自带色或工具色。
+func dialColor(_ w: QuotaDialWindow, tool: Color) -> Color {
+    if w.stale { return (w.tint ?? tool).opacity(0.45) }
+    return Theme.quotaTint(remaining: w.remaining, base: w.tint ?? tool)
+}
+

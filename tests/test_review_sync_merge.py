@@ -9,6 +9,7 @@ class ReviewSyncMergeTests(unittest.TestCase):
         result = run_swift_check(
             [
                 SRC / "Model.swift",
+                SRC / "DashboardModels.swift",
                 SRC / "L10n.swift",
                 SRC / "SyncManager.swift",
                 SWIFT_TESTS_DIR / "SyncManagerMergeCheck.swift",

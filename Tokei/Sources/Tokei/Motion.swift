@@ -1,6 +1,26 @@
 import SwiftUI
 import AppKit
 
+/// `ImageRenderer` 离屏截图时 NSView 工具提示 overlay 会渲染成破损图标，需跳过。
+enum OffscreenRender {
+    static var suppressTips = false
+}
+
+/// 离屏截图（`Tokei --shot`）用：ImageRenderer 画不出 AppKit 视图（毛玻璃、悬浮提示），
+/// 截图模式下改用等价的纯 SwiftUI 底（无模糊），方便逐页检查配色与排版。
+enum RenderMode {
+    static var offscreen = false
+    /// 离屏截图加 `--no-backdrop`：不画面板底（近似毛玻璃、皮肤静态帧），只出透明底的内容层，
+    /// 用来把真实面板叠到效果图里的动画背景上。
+    static var transparentBackdrop = false
+    /// 是否处于只读 fixture 离屏截图模式（`--usage` 搭配 `--shot` / `--share-shot` / `--page-shot`）。
+    static var isOfflineShot: Bool {
+        CommandLine.arguments.contains("--usage") &&
+            (CommandLine.arguments.contains("--shot") || CommandLine.arguments.contains("--share-shot")
+                || CommandLine.arguments.contains("--page-shot"))
+    }
+}
+
 // 整个面板统一的动效：曲线和时长只在这里定义，所有页面引用它，之后调一处全局生效。
 //
 // 原则：
@@ -201,10 +221,14 @@ extension View {
 struct SkeletonBlock: View {
     var height: CGFloat
     var radius: CGFloat = 12
+    var fill: Color = Color(NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return NSColor(red: 120 / 255, green: 120 / 255, blue: 128 / 255, alpha: isDark ? 0.26 : 0.14)
+    })
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(Theme.controlFill)
+            .fill(fill)
             .frame(height: height)
             .overlay {
                 if !Motion.reduced && !RenderMode.offscreen {

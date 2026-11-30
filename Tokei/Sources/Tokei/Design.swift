@@ -27,11 +27,6 @@ struct Tip: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) { v.toolTip = text }
 }
 
-/// `ImageRenderer` 离屏截图时 NSView 工具提示 overlay 会渲染成破损图标，需跳过。
-enum OffscreenRender {
-    static var suppressTips = false
-}
-
 extension View {
     func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen && !OffscreenRender.suppressTips { Tip(text: text) } } }
     /// 有内容才挂提示（nil 时什么都不加）。
@@ -53,21 +48,36 @@ func moneyText(_ usd: Double, _ cny: Double? = nil) -> Text {
     return Text(p.primary) + Text(" " + s).foregroundColor(Theme.tSecondary).fontWeight(.regular)
 }
 
-/// 离屏截图（`Tokei --shot`）用：ImageRenderer 画不出 AppKit 视图（毛玻璃、悬浮提示），
-/// 截图模式下改用等价的纯 SwiftUI 底（无模糊），方便逐页检查配色与排版。
-enum RenderMode {
-    static var offscreen = false
-    /// 离屏截图加 `--no-backdrop`：不画面板底（近似毛玻璃、皮肤静态帧），只出透明底的内容层，
-    /// 用来把真实面板叠到效果图里的动画背景上。
-    static var transparentBackdrop = false
-}
-
 /// 复制页面图的瞬间为 true：账号邮箱等个人信息要打码（见 `PageShareImage`）。
 private struct MaskPersonalInfoKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var maskPersonalInfo: Bool {
         get { self[MaskPersonalInfoKey.self] }
         set { self[MaskPersonalInfoKey.self] = newValue }
+    }
+}
+
+/// 设置页与账号卡共用的次级动作按钮（图标 + 文字 + 浅底圆角胶囊）。
+struct SettingsActionButton: View {
+    var icon: String
+    var title: String
+    var width: CGFloat? = nil
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: Theme.fontSize(9)))
+                Text(title).font(.system(size: Theme.fontSize(10), weight: .medium))
+            }
+            .foregroundStyle(Theme.tPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(width: width)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Theme.controlFill))
+        }
+        .buttonStyle(.plain)
     }
 }
 

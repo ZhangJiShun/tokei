@@ -1,8 +1,5 @@
 import Foundation
 
-struct DailyCost: Codable {}
-struct WrappedData: Codable {}
-
 private func usage() throws -> Usage {
     let empty: [String: Any] = ["hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0,
         "cached": 0, "thoughts": 0, "reason": 0, "cost": 0, "sessions": 0,

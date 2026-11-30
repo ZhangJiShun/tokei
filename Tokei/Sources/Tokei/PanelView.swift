@@ -907,7 +907,7 @@ struct PanelView: View {
 
 
     @ObservedObject var updater = Updater.shared
-    @ObservedObject var loginItem = Shot.isOffline ? Shot.offlineLoginItem : LoginItemManager.shared
+    @ObservedObject var loginItem = RenderMode.isOfflineShot ? LoginItemManager.offlineStub : LoginItemManager.shared
     @State var priceUpdating = false
     @State var priceResult = ""
     @State var debugRunning = false

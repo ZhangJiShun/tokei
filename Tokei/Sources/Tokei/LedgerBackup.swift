@@ -113,9 +113,17 @@ struct LedgerBackupService {
         return files
     }
 
+    private static func strictJSONObject(_ data: Data) throws -> Any {
+        do {
+            return try JSONIntegrity.object(data)
+        } catch is JSONIntegrityError {
+            throw LedgerBackupError.invalid
+        }
+    }
+
     static func validate(_ files: [String: Data]) throws -> LedgerBackupSummary {
         guard let data = files["ledger.json"],
-              let ledger = try JSONIntegrity.object(data) as? [String: Any],
+              let ledger = try strictJSONObject(data) as? [String: Any],
               let version = ledger["v"] as? Int, version == 1 else { throw LedgerBackupError.unsupported }
         guard let schema = ledger["v"] as? NSNumber, CFGetTypeID(schema) != CFBooleanGetTypeID() else { throw LedgerBackupError.invalid }
         guard let tools = ledger["tools"] as? [String: [String: Any]] else { throw LedgerBackupError.invalid }
@@ -174,7 +182,7 @@ struct LedgerBackupService {
         }
         var points = 0
         if let history = files["quota_history.json"] {
-            guard let object = try JSONIntegrity.object(history) as? [String: Any],
+            guard let object = try strictJSONObject(history) as? [String: Any],
                   let entries = object["points"] as? [[String: Any]] else { throw LedgerBackupError.invalid }
             guard try integer(object["version"]) == 1 else { throw LedgerBackupError.unsupported }
             for name in ["hasClaudeBaseline", "hasCodexBaseline"] {
@@ -247,7 +255,7 @@ struct LedgerBackupService {
     private func verifiedBackup(_ source: URL) throws -> [String: Data] {
         guard try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw LedgerBackupError.invalid }
         let manifestData = try Self.read(source.appendingPathComponent("manifest.json"))
-        _ = try JSONIntegrity.object(manifestData)
+        _ = try Self.strictJSONObject(manifestData)
         let manifest = try JSONDecoder().decode(LedgerBackupManifest.self, from: manifestData)
         guard manifest.version == 1 else { throw LedgerBackupError.unsupported }
         guard Set(manifest.files.keys).isSubset(of: Set(names)), manifest.files["ledger.json"] != nil else { throw LedgerBackupError.invalid }

@@ -171,6 +171,18 @@ final class LoginItemManager: ObservableObject {
     static let shared = LoginItemManager()
     nonisolated static let requestedDefaultsKey = "launchAtLoginRequested"
 
+    private final class OfflineLoginItemService: LoginItemServicing {
+        var status: SMAppService.Status { .notRegistered }
+        var diagnosticName: String { "offline-shot" }
+        func register() throws {}
+        func unregister() throws {}
+    }
+
+    static let offlineStub = LoginItemManager(
+        service: OfflineLoginItemService(),
+        defaults: UserDefaults(suiteName: "com.tokei.offline-shot.\(UUID().uuidString)")!
+    )
+
     @Published private(set) var enabled = false
     @Published private(set) var requiresApproval = false
     @Published private(set) var errorMessage: String?

@@ -19,6 +19,8 @@ final class CodexWakeManager: ObservableObject {
 
     @Published private(set) var busy = false
     @Published private(set) var codexFound = true
+    /// 唤醒成功后请求外层尽快刷新一次本地用量，由应用启动接线注入。
+    var onUsageRefreshNeeded: (() -> Void)?
 
     private let queue = DispatchQueue(label: "com.tokei.codexwake")
     private let worker = DispatchQueue(label: "com.tokei.codexwake.worker", qos: .utility)
@@ -245,8 +247,8 @@ final class CodexWakeManager: ObservableObject {
         if result.notify { notifyFailure(result.state.failCount) }
         if outcome == .ok {
             // 让采集器尽快读到新窗口的真实重置时刻。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-                (NSApp.delegate as? AppDelegate)?.store.refreshForExternalChange()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+                self?.onUsageRefreshNeeded?()
             }
         }
     }

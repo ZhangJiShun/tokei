@@ -22,7 +22,7 @@ class RefreshSchedulingTests(unittest.TestCase):
     """面板的刷新调度。这些是真实故障的回归护栏，不是风格检查。"""
 
     def setUp(self):
-        self.main = (SRC / "main.swift").read_text()
+        self.main = (SRC / "AppDelegate.swift").read_text() + "\n" + (SRC / "AppStore.swift").read_text()
 
     def test_timer_runs_in_common_mode(self):
         """Timer.scheduledTimer 只注册 .default 模式：用户一滚动面板，

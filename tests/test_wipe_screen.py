@@ -37,7 +37,7 @@ class WipeScreenTests(unittest.TestCase):
         self.assertIn("store.wipeScreen.start()", quick)
         self.assertIn("store.wipeScreen.start()", panel)
         self.assertIn("WipeScreenGuard.minuteChoices", panel)
-        main = (SRC / "main.swift").read_text()
+        main = (SRC / "AppStore.swift").read_text()
         # 和清洁键盘互斥，双向
         self.assertIn("wipeScreen.isBlocked = { [weak self] in self?.keyboardLock.locked", main)
         self.assertIn("keyboardLock.isBlocked = { [weak self] in self?.wipeScreen.active", main)

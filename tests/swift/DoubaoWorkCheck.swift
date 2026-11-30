@@ -1,10 +1,6 @@
 import Foundation
 import AppKit
 
-// SyncManager's dashboard payloads are unrelated to these activity-only checks.
-struct DailyCost: Codable {}
-struct WrappedData: Codable {}
-
 private enum Failure: Error { case assertion(String) }
 private func expect(_ value: @autoclosure () -> Bool, _ message: String) throws {
     if !value() { throw Failure.assertion(message) }

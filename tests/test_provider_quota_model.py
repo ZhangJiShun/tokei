@@ -62,6 +62,7 @@ class ProviderQuotaModelTests(unittest.TestCase):
         typecheck_swift(
             [
                 SRC / "Model.swift",
+                SRC / "DashboardModels.swift",
                 SRC / "L10n.swift",
                 SRC / "SyncManager.swift",
                 SWIFT_TESTS_DIR / "SyncManagerProviderConfigTypes.swift",

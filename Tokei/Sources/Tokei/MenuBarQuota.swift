@@ -4,6 +4,15 @@ import SwiftUI
 // 菜单栏上「空闲时显示什么」的数据层：哪些额度窗口、显示几个、取哪个。
 // 怎么画见 MenuBarIdle.swift；「正在用某个工具」的图标环见 MenuBarDynamic.swift。
 
+/// 菜单栏各工具标准配色（与面板 Theme 一致，供菜单栏与测试共享，不再挂在 AppDelegate 上）。
+enum MenuBarPalette {
+    static let claudeColor = NSColor(red: 0.92, green: 0.52, blue: 0.40, alpha: 1)
+    static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
+    static let grokColor   = NSColor(red: 0.65, green: 0.68, blue: 0.75, alpha: 1)
+    static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
+    static let antigravityColor = NSColor(red: 0.62, green: 0.52, blue: 0.92, alpha: 1)
+}
+
 enum MenuBarDensity: String, CaseIterable, Identifiable {
     case full
     case lowest
@@ -103,13 +112,13 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     /// 同一家的窗口同色；Fable 与 Claude 周同为周窗口，靠颜色分开，沿用卡片上的橙色。
     var nsColor: NSColor {
         switch self {
-        case .claude5h, .claudeWeek: return AppDelegate.claudeColor
+        case .claude5h, .claudeWeek: return MenuBarPalette.claudeColor
         case .claudeFable: return .systemOrange
-        case .codex5h, .codexWeek: return AppDelegate.codexColor
-        case .kimi5h, .kimiSubscription: return AppDelegate.kimicodeColor
-        case .grok: return AppDelegate.grokColor
+        case .codex5h, .codexWeek: return MenuBarPalette.codexColor
+        case .kimi5h, .kimiSubscription: return MenuBarPalette.kimicodeColor
+        case .grok: return MenuBarPalette.grokColor
         case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
-             .antigravityClaudeGPTWeek, .antigravityArgonWeek: return AppDelegate.antigravityColor
+             .antigravityClaudeGPTWeek, .antigravityArgonWeek: return MenuBarPalette.antigravityColor
         }
     }
 

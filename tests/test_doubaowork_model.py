@@ -10,7 +10,7 @@ class DoubaoWorkModelTests(unittest.TestCase):
     def test_decode_sync_deduplication_and_native_share(self):
         with tempfile.TemporaryDirectory(prefix="tokei-doubao-native-") as tmp:
             sources = [SRC / name for name in (
-                "Model.swift", "L10n.swift", "Design.swift", "Skin.swift", "SkinBackdrop.swift", "SkinLayerBackdrop.swift", "SkinScenes.swift", "SkinSceneKit.swift", "SkinSceneMonTue.swift", "SkinSceneWedThu.swift", "SkinSceneFriSatSun.swift", "AccountQuotaLogic.swift", "Motion.swift",
+                "Model.swift", "DashboardModels.swift", "L10n.swift", "Design.swift", "Skin.swift", "SkinBackdrop.swift", "SkinLayerBackdrop.swift", "SkinScenes.swift", "SkinSceneKit.swift", "SkinSceneMonTue.swift", "SkinSceneWedThu.swift", "SkinSceneFriSatSun.swift", "AccountQuotaLogic.swift", "Motion.swift",
                 "PanelTypography.swift",
                 "UsageSummaryBuilder.swift", "UsageShareImage.swift", "UsageCardOrdering.swift", "SyncManager.swift",
             )]
@@ -27,7 +27,7 @@ class DoubaoWorkModelTests(unittest.TestCase):
     def test_quota_wording_and_stale_reading_follow_the_other_tools(self):
         """豆包额度和 Claude / Codex 用同一套窗口叫法与同一条悬停/菜单栏路径；已连接但读数过期不能说成「没连接」。"""
         model = (SRC / "Model.swift").read_text()
-        dial = (SRC / "QuotaDial.swift").read_text()
+        dial = (SRC / "QuotaDialModel.swift").read_text()
         dynamic = (SRC / "MenuBarDynamic.swift").read_text()
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((SRC).glob("PanelView*.swift")))
         for gone in ("当前时段额度", "7 天额度"):

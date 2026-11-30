@@ -119,7 +119,7 @@ class QuotaDetailCacheTests(unittest.TestCase):
 
     def test_view_load_waits_for_the_main_refresh(self):
         root = Path(__file__).resolve().parents[1] / 'Tokei' / 'Sources' / 'Tokei'
-        main = (root / 'main.swift').read_text()
+        main = (root / 'AppStore.swift').read_text()
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((root).glob("PanelView*.swift")))
         history = (root / 'QuotaHistoryView.swift').read_text()
         repository = (root / 'QuotaDetail.swift').read_text()

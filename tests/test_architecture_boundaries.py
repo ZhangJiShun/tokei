@@ -1,0 +1,174 @@
+"""Enforceable architecture guardrails for Tokei's Swift codebase.
+
+Turns established architectural invariants into automated checks:
+1. Strict acyclic file dependency DAG (0 mutual cycles, 0 strongly connected components).
+2. Entrypoint isolation (main.swift has 0 incoming file references).
+3. Zero `NSApp.delegate as? AppDelegate` service-locator back-references.
+4. Pure logic / model files remain free of SwiftUI / AppKit imports.
+"""
+from __future__ import annotations
+
+import collections
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "Tokei" / "Sources" / "Tokei"
+CORE_SRC = ROOT / "Tokei" / "Sources" / "TokeiCore"
+
+TOP_LEVEL_DECL = re.compile(
+    r"^(?:(?:public|internal|final|indirect|@MainActor)\s+)*"
+    r"(?:struct|class|enum|protocol|actor|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)",
+    re.M,
+)
+
+PURE_MODEL_AND_LOGIC_FILES = (
+    "AccountQuotaLogic.swift",
+    "AutoWakeCore.swift",
+    "BrightnessLogic.swift",
+    "CodexWakeCore.swift",
+    "DashboardModels.swift",
+    "DisplayLayoutLogic.swift",
+    "JSONIntegrity.swift",
+    "QuotaAlertPolicy.swift",
+    "QuotaPace.swift",
+    "RefreshPolicy.swift",
+    "SubscriptionQuotaState.swift",
+    "UsageEmptyState.swift",
+    "WipeScreenGuard.swift",
+)
+
+
+def _all_swift_files() -> list[Path]:
+    files = list(SRC.glob("*.swift"))
+    if CORE_SRC.is_dir():
+        files.extend(CORE_SRC.glob("*.swift"))
+    return sorted(files, key=lambda p: p.name)
+
+
+def _strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//.*", "", text)
+
+
+def _build_dependency_graph():
+    files = _all_swift_files()
+    sym_to_file: dict[str, set[str]] = collections.defaultdict(set)
+    for path in files:
+        cleaned = _strip_comments(path.read_text(encoding="utf-8"))
+        for match in TOP_LEVEL_DECL.finditer(cleaned):
+            sym = match.group(1)
+            if len(sym) <= 2:
+                continue
+            sym_to_file[sym].add(path.name)
+
+    unique_syms = {s: next(iter(fs)) for s, fs in sym_to_file.items() if len(fs) == 1}
+    pattern = re.compile(
+        r"\b(" + "|".join(sorted(unique_syms.keys(), key=len, reverse=True)) + r")\b"
+    )
+    adj: dict[str, set[str]] = collections.defaultdict(set)
+    edges: dict[tuple[str, str], set[str]] = collections.defaultdict(set)
+    for path in files:
+        src = path.name
+        cleaned = _strip_comments(path.read_text(encoding="utf-8"))
+        for match in pattern.finditer(cleaned):
+            sym = match.group(1)
+            dst = unique_syms[sym]
+            if dst != src:
+                adj[src].add(dst)
+                edges[(src, dst)].add(sym)
+    return [p.name for p in files], adj, edges
+
+
+class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_zero_file_dependency_cycles(self):
+        nodes, adj, edges = _build_dependency_graph()
+
+        mutual = [
+            f"{a} <-> {b} ({sorted(edges[(a, b)])} / {sorted(edges[(b, a)])})"
+            for a, bs in adj.items()
+            for b in bs
+            if a in adj.get(b, set()) and a < b
+        ]
+        self.assertEqual(mutual, [], "检测到 Swift 文件双向循环依赖：\n" + "\n".join(sorted(mutual)))
+
+        # Tarjan strongly connected components
+        index = 0
+        indices: dict[str, int] = {}
+        lowlink: dict[str, int] = {}
+        stack: list[str] = []
+        on_stack: set[str] = set()
+        sccs: list[list[str]] = []
+
+        def strongconnect(v: str):
+            nonlocal index
+            indices[v] = lowlink[v] = index
+            index += 1
+            stack.append(v)
+            on_stack.add(v)
+            for w in sorted(adj.get(v, set())):
+                if w not in indices:
+                    strongconnect(w)
+                    lowlink[v] = min(lowlink[v], lowlink[w])
+                elif w in on_stack:
+                    lowlink[v] = min(lowlink[v], indices[w])
+            if lowlink[v] == indices[v]:
+                comp: list[str] = []
+                while True:
+                    w = stack.pop()
+                    on_stack.remove(w)
+                    comp.append(w)
+                    if w == v:
+                        break
+                if len(comp) > 1:
+                    sccs.append(sorted(comp))
+
+        for node in nodes:
+            if node not in indices:
+                strongconnect(node)
+
+        self.assertEqual(
+            sccs,
+            [],
+            "检测到 Swift 文件强连通循环依赖环：\n" + "\n".join(str(c) for c in sccs),
+        )
+
+    def test_main_swift_has_zero_incoming_dependencies(self):
+        _, adj, edges = _build_dependency_graph()
+        callers = [
+            f"{src} -> main.swift ({sorted(edges[(src, 'main.swift')])})"
+            for src, dsts in sorted(adj.items())
+            if "main.swift" in dsts
+        ]
+        self.assertEqual(callers, [], "不允许任何文件反向依赖入口 main.swift：\n" + "\n".join(callers))
+
+    def test_no_app_delegate_service_locator_casts(self):
+        offenders: list[str] = []
+        for path in _all_swift_files():
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.split("//")[0]
+                if "as? AppDelegate" in code or "as! AppDelegate" in code:
+                    offenders.append(f"{path.name}:{lineno}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "禁止用 `NSApp.delegate as? AppDelegate` 反向定位，改用显式回调注入：\n"
+            + "\n".join(offenders),
+        )
+
+    def test_pure_logic_and_model_files_do_not_import_ui_frameworks(self):
+        by_name = {p.name: p for p in _all_swift_files()}
+        offenders: list[str] = []
+        for name in PURE_MODEL_AND_LOGIC_FILES:
+            path = by_name.get(name)
+            self.assertIsNotNone(path, f"缺少预期纯逻辑文件：{name}")
+            src = path.read_text(encoding="utf-8")
+            for forbidden in ("import SwiftUI", "import AppKit"):
+                if forbidden in src:
+                    offenders.append(f"{name}: {forbidden}")
+        self.assertEqual(offenders, [], "纯领域/模型文件禁止依赖 UI 框架：\n" + "\n".join(offenders))
+
+
+if __name__ == "__main__":
+    unittest.main()

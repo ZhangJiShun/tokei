@@ -81,8 +81,14 @@ final class KeepAwake: ObservableObject {
         if !st.charging && st.pct <= 20 { stop() }
     }
 
+    var onStateChange: (() -> Void)?
+
+    deinit {
+        clear()
+    }
+
     private func notifyMenu() {
-        (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
+        onStateChange?()
     }
 
     static func batteryState() -> (pct: Int, charging: Bool)? {

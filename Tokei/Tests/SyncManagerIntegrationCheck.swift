@@ -1,11 +1,6 @@
 import Foundation
 import Darwin
 
-// SyncManager's peer dashboard payload references Codable types defined by the UI.
-// The standalone integration binary only needs their decoding shape names.
-struct DailyCost: Codable {}
-struct WrappedData: Codable {}
-
 private enum CheckError: Error, CustomStringConvertible {
     case failed(String)
 

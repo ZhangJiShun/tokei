@@ -1,0 +1,464 @@
+import AppKit
+import SwiftUI
+import Combine
+import GrokBotBridge
+import ServiceManagement
+import CryptoKit
+
+final class RefreshTimestampModel: ObservableObject {
+    @Published var lastUpdated: String = L("加载中…")
+}
+
+final class Store: ObservableObject {
+    @Published var usage: Usage? { didSet { usageRevision &+= 1 } }
+    /// `usage` 每被赋值一次加一：面板拿它当缓存键（背景色、量尺寸），不用逐字段比较整份用量。
+    private(set) var usageRevision = 0
+    /// 面板视图树的隐藏闸门：面板收起后不再把 Store 的变化转发给视图树，见 `StoreGate`。
+    lazy var gate = StoreGate(source: objectWillChange)
+    @Published var localUsage: Usage?
+    @Published var allDevicesUsage: Usage?
+    let refreshTimestamp = RefreshTimestampModel()
+    var lastUpdated: String {
+        get { refreshTimestamp.lastUpdated }
+        set { refreshTimestamp.lastUpdated = newValue }
+    }
+    @Published var loadError: String?
+    @Published var peers: [PeerDevice] = []
+    @Published var syncing = false
+    @Published var syncStatus = ""
+    @Published var syncSucceeded: Bool?
+    @Published var syncDetail = ""
+    @Published var syncFailStreak = 0
+    @Published var peerLoadIssues: [PeerLoadIssue] = []
+    // popover 的视图树启动时建好后就不再释放,面板关上也还活着。
+    // 动画类视图得靠这个标志判断自己是不是真的能被看见。
+    @Published var popoverVisible = false {
+        // 隐藏时开始的刷新没有发布 isRefreshing（见 syncRefreshingFlag），打开时补上。
+        didSet { if popoverVisible { syncRefreshingFlag() } }
+    }
+    /// 打开面板那一刻正在用的工具（统计 id，优先的在前）：表盘这次先停在它们身上，见 `ActivityDialChoice`。
+    var dialAutoCandidates: [String] = []
+    /// 面板固定住：点外面、鼠标移开都不收。只在本次运行内有效，重启后回到未固定。
+    @Published var panelPinned = false
+    /// 当前生效的面板皮肤（设置「皮肤」+ 今天星期几算出来）。写入时同步给 `Theme` 的配色。
+    @Published private(set) var skin: PanelSkin = SkinRuntime.current {
+        didSet { SkinRuntime.current = skin }
+    }
+
+    /// 重新算一遍今天该用哪套皮肤：启动、打开面板、改设置、过 0 点时调用。没变就不动。
+    func refreshSkin(now: Date = Date()) {
+        let next = SkinChoice.resolve(SkinChoice.stored, date: now)
+        // 在 init 里调用时属性观察器不触发，所以这里也直接写一次。
+        SkinRuntime.current = next
+        if next != skin { skin = next }
+    }
+    /// 复制页面图的瞬间为 true：页面里的邮箱打码、操作控件隐藏，截完立刻复原。
+    @Published var captureMode = false
+    /// 面板内容的承载视图，复制页面图时从它截图。
+    weak var snapshotHost: NSView?
+    /// 正在跑刷新。空态卡片靠它区分「这个区间真没用量」和「还没刷出来」——
+    /// 两者长得一模一样，但一个是结论，一个只是还没轮到。
+    @Published var isRefreshing = false
+    var lastLocalSuccessAt: Date?
+    @Published var lastRefreshFailed = false
+    @Published var quotaNavigationTool: String?
+    let quotaAlerts = QuotaAlertCoordinator()
+    private var quotaAlertsSubscription: AnyCancellable?
+
+    // 外层应用接线回调（由启动壳层注入，保持 Store 单向解耦）。
+    var onHidePanel: (() -> Void)?
+    var onStatusNeedsRefresh: (() -> Void)?
+    var onDynamicSettingsChanged: (() -> Void)?
+    var onLocalUsageObserved: ((Usage) -> Void)?
+    var onQuotaAlertActiveTools: (() -> Set<String>)?
+
+    func notifyStatusNeedsRefresh() { onStatusNeedsRefresh?() }
+    func notifyDynamicSettingsChanged() { onDynamicSettingsChanged?() }
+
+    var refreshDetails: String {
+        let formatter = DateFormatter(); formatter.dateFormat = "HH:mm:ss"
+        var lines = [L("本地用量") + " · " + (lastLocalSuccessAt.map { formatter.string(from: $0) } ?? L("更新时间未知"))]
+        if isRefreshing { lines[0] += " · " + L("读取中…") }
+        else if lastRefreshFailed { lines[0] += " · " + L("刷新失败，保留历史数据") }
+        let now = Int(Date().timeIntervalSince1970)
+        for sample in localUsage?.alertSamples ?? [] where sample.used != nil {
+            let status: String
+            switch PresentationFreshness.resolve(updated: sample.updated, stale: sample.stale, hasValue: sample.used != nil, reset: sample.reset, now: now) {
+            case .unknown: status = L("更新时间未知")
+            case .stale(let date): status = L("缓存可能已过期") + (date.map { " · " + formatter.string(from: Date(timeIntervalSince1970: Double($0))) } ?? "")
+            case .current(let date): status = formatter.string(from: Date(timeIntervalSince1970: Double(date)))
+            }
+            lines.append(sample.toolName + " " + sample.windowName + " · " + L("账号额度") + " · " + status
+                + (quotaAlerts.settings.enabled && sample.identity == nil ? " · " + L("身份未知，不发送提醒") : ""))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    lazy var syncManager = SyncManager()
+    let quotaHistory: QuotaHistoryStore
+    private let offline: Bool
+    let keepAwake = KeepAwake()
+    let keyboardLock = KeyboardLock()
+    let wipeScreen = WipeScreen()
+    let sitReminder = SitReminder()
+    var autoSyncTimer: Timer?
+    private var autoSyncStartupWorkItem: DispatchWorkItem?
+
+    @AppStorage("showAllDevices") var showAllDevices = true
+    @AppStorage("syncEnabled") var syncEnabled = false
+
+    private var retryCount = 0
+    private var refreshInFlight = false { didSet { syncRefreshingFlag() } }
+    /// 上一次发布出去的用量指纹（本机、全部设备、显示模式），内容没变就不重新赋值，免得白白唤醒界面。
+    private var lastUsageFingerprint: String?
+
+    /// `isRefreshing` 只给空态文案和刷新图标用：面板没开、且已有数据时，「开始刷新」不发布；
+    /// 结束时若它还是 true 则照常发布。
+    func syncRefreshingFlag() {
+        guard isRefreshing != refreshInFlight else { return }
+        if refreshInFlight && !popoverVisible && usage != nil { return }
+        isRefreshing = refreshInFlight
+    }
+
+    private static func fingerprint(_ usage: Usage) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(usage) else { return UUID().uuidString }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func peerKeys(_ peers: [PeerDevice]) -> [String] {
+        peers.map { "\($0.deviceId)|\($0.lastSync.timeIntervalSince1970)" }
+    }
+
+    private func setPeerLoadIssues(_ issues: [PeerLoadIssue]) {
+        if issues.map(\.id) != peerLoadIssues.map(\.id) { peerLoadIssues = issues }
+    }
+
+    /// 值变了才赋值：`@Published` 即使新旧相同也会发一次通知。
+    private func assign<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<Store, T>, _ value: T) {
+        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+    }
+    private var dashboardPrewarmStarted = false
+    private var quotaDetailPrewarmPending = false
+    /// 上一次刷新开跑的时刻。调度按它算间隔，所以「面板打开顺手刷的那次」
+    /// 也算数，不会开完面板立刻又被定时器刷一遍。
+    private(set) var lastRefreshStartedAt = Date.distantPast
+    /// 上一次刷新实际耗时。间隔要按它退避——扫描在数据量大的机器上可能十几秒，
+    /// 固定 10 秒会让刷新首尾相接，还会和自己抢扫描缓存的文件锁，越刷越慢。
+    private(set) var lastRefreshDuration: TimeInterval = 0
+    /// 上一轮是不是跑满了超时才放弃。是的话下一轮给足重建索引的时间，免得慢的重建永远跑不完。
+    private var lastRefreshTimedOut = false
+
+    init(offline: Bool = false) {
+        self.offline = offline
+        quotaHistory = offline ? QuotaHistoryStore(
+            fileURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("tokei-shot-\(UUID().uuidString)/quota_history.json")
+        ) : .shared
+        // 清洁键盘和擦屏幕各有一层全屏遮罩，不能同时开；擦屏前先收起面板。
+        wipeScreen.isBlocked = { [weak self] in self?.keyboardLock.locked ?? false }
+        wipeScreen.hidePanel = { [weak self] in self?.onHidePanel?() }
+        keyboardLock.hidePanel = { [weak self] in self?.onHidePanel?() }
+        keepAwake.onStateChange = { [weak self] in self?.onStatusNeedsRefresh?() }
+        keyboardLock.isBlocked = { [weak self] in self?.wipeScreen.active ?? false }
+        quotaAlertsSubscription = quotaAlerts.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        refreshSkin()
+    }
+
+    func applyDisplayMode(updateStatusTitle: Bool = true) {
+        usage = ((syncEnabled && showAllDevices) ? (allDevicesUsage ?? localUsage) : localUsage)?.quotasForPresentation()
+        if updateStatusTitle {
+            onStatusNeedsRefresh?()
+        }
+    }
+
+    func primeCachedUsage() {
+        guard !offline else { return }
+        guard usage == nil, let local = DataLoader.loadCachedUsage() else { return }
+        localUsage = local
+        var allDevices = local
+        if syncEnabled {
+            let report = syncManager.loadPeers()
+            peers = report.peers
+            peerLoadIssues = report.issues
+            if !peers.isEmpty {
+                allDevices = SyncManager.merge(local: local, peers: peers)
+            }
+        }
+        allDevicesUsage = allDevices
+        applyDisplayMode()
+        lastUpdated = L("缓存数据 · 后台更新中")
+    }
+
+    func refresh(prewarmQuotaDetail: Bool = false) {
+        guard !offline else { return }
+        CodexResetMonitor.shared.refresh(enabled:
+            CodexResetMonitor.isEnabled() &&
+            UserDefaults.standard.object(forKey: "showCodex") as? Bool != false)
+        quotaDetailPrewarmPending = quotaDetailPrewarmPending || prewarmQuotaDetail
+        if refreshInFlight {
+            return
+        }
+        refreshInFlight = true
+        performRefresh()
+    }
+
+    /// 打开额度曲线页时立刻取数。
+    ///
+    /// 原本在主刷新进行中会改为「等刷新完再说」，可那个延后链路有两个漏口：
+    /// prewarmQuotaDetailIfReady 见到还有排队的刷新就直接返回，而刷新失败的分支
+    /// 压根不会走到它。面板开着时刷新变密之后，这两个口子叠起来足以让页面一天
+    /// 都不取一次数，只对着上次的缓存。
+    ///
+    /// 取数本身很便宜——脚本会复用 60 秒内的 last_usage.json，实测 3 秒出头，
+    /// 而且 QuotaDetailRepository 自己有 refreshing 门闩挡重入，不需要外面再挡一层。
+    func loadQuotaDetail() {
+        guard !offline else { return }
+        QuotaDetailRepository.shared.load(force: true)
+    }
+
+    private func performRefresh() {
+        lastRefreshStartedAt = Date()
+        let startedAt = lastRefreshStartedAt
+        // 还没有任何数据（首次建索引）或上一轮超时了：给足时间；平时卡住就早点放弃这一轮。
+        let timeout = (usage == nil || lastRefreshTimedOut)
+            ? DataLoader.fullScanTimeout : DataLoader.routineScanTimeout
+        DataLoader.load(timeout: timeout) { [weak self] u in
+            guard let self = self else { return }
+            self.lastRefreshTimedOut = u == nil && Date().timeIntervalSince(startedAt) >= timeout - 1
+            guard let loaded = u else {
+                self.assign(\.lastRefreshFailed, true)
+                let willRetry = self.usage == nil && self.retryCount < 3
+                if willRetry {
+                    self.retryCount += 1
+                    self.assign(\.lastUpdated, L("加载中…(%@)", self.retryCount))
+                    // finishRefresh 不再立刻续跑 pending，首次失败的 3 秒重试必须自己排上。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.refresh() }
+                } else if self.usage == nil {
+                    self.assign(\.loadError, L("读取用量失败"))
+                    self.assign(\.lastUpdated, L("加载失败"))
+                } else {
+                    self.assign(\.loadError, nil)
+                    self.assign(\.lastUpdated, L("缓存数据 · 等待刷新"))
+                }
+                self.applyDisplayMode()
+                if !willRetry { self.prewarmQuotaDetailIfReady() }
+                self.lastRefreshDuration = Date().timeIntervalSince(startedAt)
+                self.finishRefresh()
+                return
+            }
+            let local = loaded.quotasForPresentation()
+            self.lastRefreshDuration = Date().timeIntervalSince(startedAt)
+            self.lastLocalSuccessAt = Date()
+            self.assign(\.lastRefreshFailed, false)
+            self.retryCount = 0
+            self.assign(\.loadError, nil)
+            self.onLocalUsageObserved?(local)
+            CodexWakeManager.shared.observe(local.codex)
+            self.quotaAlerts.observe(local, activeTools: self.onQuotaAlertActiveTools?() ?? [])
+            let syncEnabled = self.syncEnabled
+            let syncing = self.syncing
+            let currentPeers = self.peers
+            let showAllDevices = self.showAllDevices
+            let prevFingerprint = self.lastUsageFingerprint
+            let hasUsage = self.usage != nil
+            let syncManager = self.syncManager
+
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                var allDevices = local
+                let newPeers: [PeerDevice]
+                let peerIssues: [PeerLoadIssue]?
+                if syncEnabled {
+                    if syncing && !currentPeers.isEmpty {
+                        newPeers = currentPeers
+                        peerIssues = nil
+                    } else {
+                        // 同步进行中若内存 peers 为空(如启动初期),仍从磁盘读快照,
+                        // 避免首次刷新只显示本机数据造成"暂无数据→过一会才有"的闪变
+                        let report = syncManager.loadPeers()
+                        newPeers = report.peers
+                        peerIssues = report.issues
+                    }
+                    if !newPeers.isEmpty { allDevices = SyncManager.merge(local: local, peers: newPeers) }
+                } else {
+                    newPeers = []
+                    peerIssues = []
+                }
+                // 指纹没变（用量内容、同步显示模式都和上次一样）就不重新赋值三份 Usage，界面不会被白白唤醒。
+                let fingerprint = Store.fingerprint(local)
+                    + (newPeers.isEmpty ? "" : "|" + Store.fingerprint(allDevices))
+                    + "|\(syncEnabled && showAllDevices)"
+                let usageChanged = fingerprint != prevFingerprint || !hasUsage
+
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let peerIssues { self.setPeerLoadIssues(peerIssues) }
+                    if usageChanged || Store.peerKeys(newPeers) != Store.peerKeys(self.peers) {
+                        self.peers = newPeers
+                    }
+                    if usageChanged {
+                        self.lastUsageFingerprint = fingerprint
+                        self.localUsage = local
+                        self.allDevicesUsage = allDevices
+                        self.applyDisplayMode(updateStatusTitle: false)
+                    }
+                    self.recordQuotaHistory(local, claudeQuotaSource: allDevices)
+                    let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+                    self.lastUpdated = L("更新 %@", f.string(from: Date()))
+                    self.onStatusNeedsRefresh?()
+                    if !self.dashboardPrewarmStarted {
+                        self.dashboardPrewarmStarted = true
+                        DashboardRepository.shared.load(.all, force: true)
+                    }
+                    self.prewarmQuotaDetailIfReady()
+                    self.finishRefresh()
+                }
+            }
+        }
+    }
+
+    private func prewarmQuotaDetailIfReady() {
+        // 不再要求「没有排队中的刷新」：面板开着时刷新很密，那个条件几乎总为真，
+        // 预热就一直轮空。重入由 QuotaDetailRepository 自己的门闩挡。
+        guard quotaDetailPrewarmPending, popoverVisible else { return }
+        quotaDetailPrewarmPending = false
+        QuotaDetailRepository.shared.load(force: true)
+    }
+
+    private func finishRefresh() {
+        refreshInFlight = false
+        if followUpRefresh {
+            followUpRefresh = false
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
+    }
+
+    /// 本轮刷新进行中又来了外部变化（Claude 换号）：这一轮可能已经读过旧数据，结束后再补一轮。
+    private var followUpRefresh = false
+
+    /// 外部信号要求尽快刷新：没在刷就立刻刷；正在刷就等这一轮结束再补一轮（`refresh()` 遇到进行中会直接放弃）。
+    func refreshForExternalChange() {
+        guard refreshInFlight else { refresh(); return }
+        followUpRefresh = true
+    }
+
+    /// Codex 额度和模型 token 统计只用本机；Claude 额度本机读不到时，由其他设备合并进来，
+    /// 所以三个 Claude 额度取合并后的值（没开同步或没有 peer 时，两者相同）。
+    /// 这次记下的 Claude 额度是哪个账号的：只有两个以上账号、且额度读数来自本机当前登录的那个账号时才标。
+    private static func liveClaudeOrg(_ usage: Usage, source: Usage) -> String? {
+        guard let live = usage.claude.accounts?.first(where: { $0.live }),
+              live.q_updated == source.claude.q_updated else { return nil }
+        return live.org
+    }
+
+    private func recordQuotaHistory(_ usage: Usage, claudeQuotaSource: Usage) {
+        let claudeRange = usage.claude.ranges.get(.today)
+        let codexRange = usage.codex.ranges.get(.today)
+        let claudeModels = claudeRange.models.reduce(into: [String: Int]()) { totals, model in
+            guard model.name != "合成" else { return } // l10n-ignore
+            totals[model.name, default: 0] += model.in + model.out + model.cr + model.cw
+        }
+        let codexModels = codexRange.models.reduce(into: [String: Int]()) { totals, model in
+            totals[model.name, default: 0] +=
+                model.in + model.out + model.cr + model.cw
+        }
+        let now = Date()
+        let nowEpoch = now.timeIntervalSince1970
+        let agyWindows = usage.antigravity.remainingByWindow(at: now).filter { key, _ in
+            guard key.hasPrefix("antigravity-") && key.hasSuffix("-weekly") else { return false }
+            let winUpdated = usage.antigravity.windows.first(where: { $0.id == key })?.updated
+                ?? usage.antigravity.updated.map(Double.init)
+            guard let winUpdated else { return false }
+            return nowEpoch - winUpdated <= 600
+        }
+        quotaHistory.record(QuotaCapture(
+            claudeFiveHourRemaining: claudeQuotaSource.claude.q5_stale == true
+                ? nil : claudeQuotaSource.claude.q5.map { 100 - $0 },
+            claudeWeekRemaining: claudeQuotaSource.claude.q7_stale == true
+                ? nil : claudeQuotaSource.claude.q7.map { 100 - $0 },
+            claudeFableWeekRemaining: claudeQuotaSource.claude.qf_stale == true
+                ? nil : claudeQuotaSource.claude.qf.map { 100 - $0 },
+            codexWeekRemaining: usage.codex.pw_stale == true
+                ? nil : usage.codex.pw.map { 100 - $0 },
+            grokRemaining: usage.grok.stale == true
+                ? nil : usage.grok.pct.map { 100 - $0 },
+            claudeOrg: Self.liveClaudeOrg(usage, source: claudeQuotaSource),
+            claudeModelTotals: claudeModels,
+            codexModelTotals: codexModels,
+            antigravityRemaining: agyWindows,
+            antigravityUpdated: usage.antigravity.updated,
+            claudeUpdated: claudeQuotaSource.claude.q_updated,
+            codexUpdated: usage.codex.q_updated,
+            grokUpdated: usage.grok.q_updated
+        ))
+    }
+
+    func doSync() {
+        guard !offline else { return }
+        guard syncEnabled, !syncing else { return }
+        guard let cfg = syncManager.config else {
+            syncStatus = L("同步配置不可用")
+            syncSucceeded = false
+            syncDetail = L("请先完成多设备同步配置")
+            return
+        }
+        syncing = true
+        syncStatus = L("正在同步")
+        syncSucceeded = nil
+        syncDetail = ""
+        let deviceID = SyncManager.normalizedDeviceID(cfg.device_id)
+        let syncDir = SyncManager.resolvedSyncDir(cfg)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let snapshotCommand = DataLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.syncManager.synchronize(snapshotCommand: snapshotCommand) { [weak self] result in
+                    guard let self else { return }
+                    self.syncing = false
+                    self.syncDetail = L10n.syncOutput(result.output)
+                    if result.succeeded {
+                        self.syncSucceeded = true
+                        self.syncFailStreak = 0
+                        let formatter = DateFormatter()
+                        formatter.dateFormat = "HH:mm"
+                        self.syncStatus = L("已同步 %@", formatter.string(from: Date()))
+                        self.refresh()
+                    } else if result.code == .busy {
+                        self.syncSucceeded = nil
+                        self.syncStatus = L("同步任务已在运行")
+                    } else {
+                        self.syncSucceeded = false
+                        self.syncFailStreak += 1
+                        self.syncStatus = self.syncFailStreak > 1
+                            ? L("同步失败（连续 %@ 次）", self.syncFailStreak)
+                            : L("同步失败")
+                    }
+                    self.onStatusNeedsRefresh?()
+                }
+            }
+        }
+    }
+
+    func startAutoSync(minutes: Int) {
+        guard !offline else { return }
+        stopAutoSync()
+        guard syncEnabled else { return }
+        autoSyncTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(minutes * 60),
+                                             repeats: true) { [weak self] _ in self?.doSync() }
+        let startupWorkItem = DispatchWorkItem { [weak self] in
+            self?.autoSyncStartupWorkItem = nil
+            self?.doSync()
+        }
+        autoSyncStartupWorkItem = startupWorkItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: startupWorkItem)
+    }
+
+    func stopAutoSync() {
+        autoSyncStartupWorkItem?.cancel()
+        autoSyncStartupWorkItem = nil
+        autoSyncTimer?.invalidate()
+        autoSyncTimer = nil
+    }
+}
+

@@ -42,7 +42,7 @@ class ToolActivityTests(unittest.TestCase):
         activity = (ROOT / "Tokei/Sources/Tokei/ToolActivity.swift").read_text()
         self.assertIn("static let all: [ActivityTool] = [", activity)
         self.assertIn("ActivityTool.all.flatMap", activity, "监听目录从登记表来")
-        dyn = (ROOT / "Tokei/Sources/Tokei/MenuBarDynamic.swift").read_text()
+        dyn = (ROOT / "Tokei/Sources/Tokei/ToolIcons.swift").read_text() + "\n" + (ROOT / "Tokei/Sources/Tokei/MenuBarDynamic.swift").read_text()
         self.assertIn("switch tool.icon", dyn, "绘制按登记项的 icon 类型走")
         self.assertNotIn("case .claude:", dyn)
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
@@ -56,13 +56,14 @@ class ToolActivityTests(unittest.TestCase):
             self.assertTrue((icons / f"{name}.png").exists(), name)
 
     def test_dynamic_status_is_wired_into_the_app_and_stays_cheap_when_idle(self):
-        app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text() + "\n" + (ROOT / "Tokei/Sources/Tokei/AppStore.swift").read_text()
         # 动态分支在前，空闲时走同一套图标环的静音版
         self.assertIn("dynamicStatusResult()", app)
         self.assertIn("MenuBarIdle.presentation(plan:", app)
         self.assertNotIn("MenuBarTitleRenderer", app)
         # 兜底信号来自本机数据，不是合并后的多设备数据
-        self.assertIn("observeToolTotals(local)", app)
+        self.assertIn("onLocalUsageObserved?(local)", app)
+        self.assertIn("observeToolTotals(", app)
         # 空闲时不留周期性开销：只有一个「到点重画」的一次性定时器，没有任何动画
         self.assertIn("activityExpiryTimer?.invalidate()", app)
         self.assertNotIn("breathTimer", app)
@@ -74,7 +75,7 @@ class ToolActivityTests(unittest.TestCase):
 
     def test_first_frame_is_the_new_style_not_the_old_one(self):
         """首次启动先出现旧样式「T …」：第一帧画在读缓存之前、活动记录又是空的。"""
-        app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text() + "\n" + (ROOT / "Tokei/Sources/Tokei/AppStore.swift").read_text()
         launch = app[app.index("func applicationDidFinishLaunching"):]
         # 先读缓存，再画第一帧
         self.assertLess(launch.index("store.primeCachedUsage()"), launch.index("updateStatusTitle()"))
@@ -88,7 +89,7 @@ class ToolActivityTests(unittest.TestCase):
 
     def test_dial_follows_the_tool_in_use_when_the_panel_opens(self):
         """打开面板时表盘先停在正在用的工具上：不受菜单栏「参与的工具」限制，不写回手动选的偏好，额度提醒跳转优先。"""
-        app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text() + "\n" + (ROOT / "Tokei/Sources/Tokei/AppStore.swift").read_text()
         show = app[app.index("private func showPanel(anchorButton"):]
         show = show[:show.index("panelController.show(")]
         self.assertIn("store.dialAutoCandidates = activityTracker.dialCandidates(", show, "候选要在面板显示之前算好")
@@ -122,7 +123,7 @@ class ToolActivityTests(unittest.TestCase):
 
     def test_hover_card_replaces_the_flickering_system_tooltip(self):
         """系统提示每次重设内容都会重新计时，所以不能周期性地设置；卡片确认能收到悬停事件后才撤掉它。"""
-        app = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text() + "\n" + (ROOT / "Tokei/Sources/Tokei/AppStore.swift").read_text()
         card = (ROOT / "Tokei/Sources/Tokei/StatusHoverCard.swift").read_text()
         self.assertIn("hoverCard.update(hover)", app)
         self.assertIn("b.toolTip != hover.plainText", app, "只在内容变了才设置系统提示")

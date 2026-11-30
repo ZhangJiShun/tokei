@@ -41,11 +41,17 @@ final class KeyboardLock: ObservableObject {
 
     /// 擦屏幕黑着的时候不能锁键盘（两层遮罩会打架），由外面接上。
     var isBlocked: () -> Bool = { false }
+    /// 锁键盘前先收起面板，由外层应用接线注入。
+    var hidePanel: () -> Void = {}
+
+    deinit {
+        unlock()
+    }
 
     func lock() {
         guard !locked, !isBlocked() else { return }
         guard AXIsProcessTrusted() else { askForPermission(); return }
-        (NSApp.delegate as? AppDelegate)?.hidePanelForKeyboardLock()
+        hidePanel()
         let screen = Self.screenUnderMouse()
         buttonRect = Self.globalRect(of: Self.buttonSize, centeredOn: screen).insetBy(dx: -8, dy: -8)
         blockMouseNow = Self.blockMouse

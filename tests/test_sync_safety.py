@@ -18,7 +18,7 @@ except ImportError:
 class SyncSnapshotSafetyTests(unittest.TestCase):
     def test_app_auto_sync_runs_after_launch_and_reports_git_result(self):
         root = Path(__file__).resolve().parents[1]
-        main = (root / "Tokei/Sources/Tokei/main.swift").read_text()
+        main = (root / "Tokei/Sources/Tokei/AppStore.swift").read_text()
         sync = (root / "Tokei/Sources/Tokei/SyncManager.swift").read_text()
 
         self.assertIn("autoSyncStartupWorkItem", main)

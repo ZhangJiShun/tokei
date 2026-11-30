@@ -15,7 +15,7 @@ class RefreshPolicyTests(unittest.TestCase):
         self.assertIn("refresh policy checks passed", r.stdout)
 
     def test_open_panel_refreshes_immediately(self):
-        main = (SRC / "main.swift").read_text()
+        main = (SRC / "AppDelegate.swift").read_text()
         self.assertIn("store.refresh(prewarmQuotaDetail: true)", main)
 
 

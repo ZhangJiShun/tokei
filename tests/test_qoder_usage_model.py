@@ -88,7 +88,7 @@ class QoderUsageModelTests(unittest.TestCase):
         self.assertIn('("qodercli_cn", "Qoder CN", usage.qodercliCN)', dashboard)
         self.assertIn('case "qodercli_cn": return Theme.qodercliCN', dashboard)
 
-        main = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        main = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
         self.assertIn("showQoderCli", main)
         self.assertIn("u.qodercli.ranges.get(.today)", main)
         self.assertIn("u.qodercliCN.ranges.get(.today)", main)

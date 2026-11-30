@@ -9,15 +9,6 @@ private func expect(_ condition: @autoclosure () -> Bool, _ message: String) thr
     if !condition() { throw TestFailure.assertion(message) }
 }
 
-/// main.swift 有顶层语句，无法 -parse-as-library 编入；这里只补 MenuBarQuota 用到的颜色常量。
-final class AppDelegate {
-    static let claudeColor = NSColor(red: 0.92, green: 0.52, blue: 0.40, alpha: 1)
-    static let codexColor  = NSColor(red: 0.42, green: 0.68, blue: 0.98, alpha: 1)
-    static let grokColor   = NSColor(red: 0.65, green: 0.68, blue: 0.75, alpha: 1)
-    static let kimicodeColor = NSColor(red: 0.20, green: 0.78, blue: 0.66, alpha: 1)
-    static let antigravityColor = NSColor(red: 0.62, green: 0.48, blue: 0.96, alpha: 1)
-}
-
 enum DataLoader {
     static func runScriptRaw(args: [String], timeout: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
         fatalError("Menu bar model checks must never invoke the collector")
@@ -129,7 +120,7 @@ struct MenuBarQuotaSourceCheck {
 
         let full = MenuBarMetricSelection.forDisplay(metrics, density: .full)
         try expect(full.map(\.value) == ["80", "65"], "default full layout changed")
-        try expect(full.map(\.kind.nsColor) == [AppDelegate.claudeColor, AppDelegate.codexColor],
+        try expect(full.map(\.kind.nsColor) == [MenuBarPalette.claudeColor, MenuBarPalette.codexColor],
                    "default colors changed")
     }
 
@@ -234,7 +225,7 @@ struct MenuBarQuotaSourceCheck {
     private static func checkFamilyColors() throws {
         try expect(MenuBarQuotaSource.claude5h.nsColor == MenuBarQuotaSource.claudeWeek.nsColor,
                    "claude windows are expected to share one family color")
-        try expect(MenuBarQuotaSource.codex5h.nsColor == AppDelegate.codexColor,
+        try expect(MenuBarQuotaSource.codex5h.nsColor == MenuBarPalette.codexColor,
                    "codex5h must use the Codex color")
         try expect(MenuBarQuotaSource.claudeFable.nsColor != MenuBarQuotaSource.claudeWeek.nsColor,
                    "Fable needs its own color, the ring alone cannot separate it from the weekly window")

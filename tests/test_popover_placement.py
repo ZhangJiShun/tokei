@@ -16,7 +16,7 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertIn("popover placement checks passed", result.stdout)
 
     def test_app_uses_a_fixed_frame_without_reshowing_while_open(self):
-        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
         panel_source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
 
         self.assertIn("panelAnchorButton = sender", app_source)
@@ -33,7 +33,7 @@ class PopoverPlacementTests(unittest.TestCase):
         开着的面板只允许在「换页且宽度变了」时重新显示一次，走和打开时同一条路径；
         切页签、刷新数据仍然不能改画布（issue #97）。
         """
-        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
         panel_source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
 
         # 只有两处摆放：打开面板，以及换到宽度不同的页面
@@ -49,7 +49,7 @@ class PopoverPlacementTests(unittest.TestCase):
 
     def test_panel_sits_flush_under_the_menu_bar_without_an_arrow(self):
         """要的是顶边直接贴着菜单栏：没有 NSPopover 的箭头，也没有那道缝。"""
-        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
         window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
         placement = (ROOT / "Tokei/Sources/Tokei/PanelPlacement.swift").read_text()
 
@@ -81,7 +81,7 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertIn("invalidateShadow()", window, "轮廓变了阴影要重算")
 
     def test_panel_collapses_on_outside_click_and_when_the_mouse_leaves(self):
-        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
         window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
 
@@ -102,7 +102,7 @@ class PopoverPlacementTests(unittest.TestCase):
 
         跟着状态栏窗口的 didMove 只换定位矩形，不重新 show、不改尺寸（issue #97）。
         """
-        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
 
         self.assertIn("NSWindow.didMoveNotification", app_source)
         self.assertIn("self.panelController.reposition(", app_source)
@@ -112,7 +112,7 @@ class PopoverPlacementTests(unittest.TestCase):
 
     def test_status_item_stays_visible_and_reopening_the_app_shows_the_panel(self):
         """macOS 26 上可变宽度初始化的状态栏项偶发被压没，进程在跑、图标却看不到（issue #8）。"""
-        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
         self.assertIn("statusItem(withLength: NSStatusItem.squareLength)", app_source)
         self.assertNotIn("statusItem(withLength: NSStatusItem.variableLength)", app_source)
         self.assertGreaterEqual(app_source.count("isVisible = true"), 3, "启动、下一轮、每次定宽都确认可见")
@@ -131,7 +131,7 @@ class PopoverPlacementTests(unittest.TestCase):
         会让它重新挑选屏幕和锚点——全屏 Space 与外接显示器下会把面板甩到屏幕边上（issue #97）。
         所以动的只能是画布里面的内容，窗口这一侧的几个入口都要守住。
         """
-        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
         window = (ROOT / "Tokei/Sources/Tokei/PanelWindow.swift").read_text()
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
 
@@ -149,7 +149,7 @@ class PopoverPlacementTests(unittest.TestCase):
         之前 preferredHeight = 840，在 1152 高的屏幕上白白少用两百多点。
         """
         placement = (ROOT / "Tokei/Sources/Tokei/PanelPlacement.swift").read_text()
-        app_source = (ROOT / "Tokei/Sources/Tokei/main.swift").read_text()
+        app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
 
         self.assertNotIn("preferredHeight", placement, "高度不得写死")
         self.assertNotIn("preferredWidth", placement, "宽度不得写死")

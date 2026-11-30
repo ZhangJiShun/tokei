@@ -23,7 +23,7 @@ class SkinScheduleTests(unittest.TestCase):
         # 皮肤选择从下拉改成三张大卡 + 七日色块（SkinPicker），绑定的仍是同一个 skinChoice。
         self.assertIn("SkinPicker(selection: $skinChoice", panel)
         self.assertIn(".id(contentIdentity)", panel)
-        main = (SRC / "main.swift").read_text(encoding="utf-8")
+        main = (SRC / "AppDelegate.swift").read_text(encoding="utf-8")
         self.assertIn(".NSCalendarDayChanged", main)
 
 

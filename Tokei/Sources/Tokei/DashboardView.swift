@@ -1,73 +1,5 @@
 import SwiftUI
 
-struct DailyCost: Codable, Identifiable {
-    var date: String
-    var claude: Double
-    var codex: Double
-    var codex_reserve: Double? = nil
-    var grok: Double?
-    var pi: Double = 0
-    var prime_agent: Double?
-    var workbuddy: Double?
-    var workbuddy_ai: Double?
-    var codebuddy: Double?
-    var deepseek_harness: Double?
-    var qwencode: Double?
-    var cny_by_tool: [String: Double]? = nil
-    var cost_cny: Double? = nil
-    var total: Double
-    var c_in: Int = 0
-    var c_out: Int = 0
-    var c_cr: Int = 0
-    var c_cw: Int = 0
-    var x_in: Int = 0
-    var x_out: Int = 0
-    var x_cached: Int = 0
-    var x_reason: Int = 0
-    var xr_in: Int? = nil
-    var xr_out: Int? = nil
-    var xr_cached: Int? = nil
-    var xr_reason: Int? = nil
-    var p_in: Int = 0
-    var p_out: Int = 0
-    var p_cr: Int = 0
-    var p_cw: Int = 0
-    var p_reason: Int = 0
-    var pa_in: Int = 0
-    var pa_out: Int = 0
-    var pa_cr: Int = 0
-    var pa_cw: Int = 0
-    var pa_reason: Int = 0
-    var w_in: Int?
-    var w_out: Int?
-    var w_cr: Int?
-    var w_cw: Int?
-    var wa_in: Int?
-    var wa_out: Int?
-    var wa_cr: Int?
-    var wa_cw: Int?
-    var cb_in: Int?
-    var cb_out: Int?
-    var cb_cr: Int?
-    var cb_cw: Int?
-    var cb_credits: Double?
-    var d_in: Int?
-    var d_out: Int?
-    var d_cr: Int?
-    var d_cw: Int?
-    var d_reason: Int?
-    var q_in: Int?
-    var q_out: Int?
-    var q_cr: Int?
-    var q_reason: Int?
-    var g_in: Int?
-    var g_out: Int?
-    var g_cr: Int?
-    var g_reason: Int?
-    var tokens: Int = 0
-    var id: String { date }
-}
-
 private struct HeatToolCell: View {
     let name: String
     let tint: Color
@@ -93,6 +25,7 @@ private struct HeatToolCell: View {
         }
     }
 }
+
 
 struct HeatDetailCard: View {
     let day: DailyCost
@@ -188,119 +121,6 @@ struct HeatDetailCard: View {
         }
         .padding(12)
         .background(CardChrome(radius: 12))
-    }
-}
-
-struct ModelCost: Codable, Identifiable {
-    var name: String
-    var cost_cny: Double? = nil
-    var cost: Double
-    var tool: String
-    var `in`: Int?
-    var out: Int?
-    var cr: Int?
-    var cw: Int?
-    var reason: Int?
-    var tokens: Int?
-    var cost_per_k: Double = 0
-    var out_ratio: Double = 0
-    var id: String { name }
-
-    init(name: String, cost: Double, tool: String, input: Int? = nil, out: Int? = nil,
-         cr: Int? = nil, cw: Int? = nil, reason: Int? = nil, tokens: Int? = nil,
-         cost_per_k: Double = 0, out_ratio: Double = 0, cost_cny: Double? = nil) {
-        self.name = name
-        self.cost = cost
-        self.cost_cny = cost_cny
-        self.tool = tool
-        self.in = input
-        self.out = out
-        self.cr = cr
-        self.cw = cw
-        self.reason = reason
-        self.tokens = tokens
-        self.cost_per_k = cost_per_k
-        self.out_ratio = out_ratio
-    }
-}
-
-struct DashboardData: Codable {
-    var daily: [DailyCost]
-    var models: [ModelCost]
-    var provider_models: [ModelCost]? = nil
-}
-
-struct DashboardPayload: Codable {
-    var daily: [DailyCost]
-    var models: [ModelCost]
-    var provider_models: [ModelCost]? = nil
-    var wrapped: WrappedData
-}
-
-final class DashboardRepository: ObservableObject {
-    static let shared = DashboardRepository()
-
-    @Published private(set) var payloads: [String: DashboardPayload] = [:]
-    private var loadedAt: [String: Date] = [:]
-    private var inFlight: Set<String> = []
-    private var forcedReloadPending: Set<String> = []
-    /// 最近一次读取失败的周期；成功后移除。视图据此结束骨架屏、显示失败状态。
-    @Published private(set) var failedPeriods: Set<String> = []
-    private var retryCount: [String: Int] = [:]
-    private let freshness: TimeInterval = 30
-
-    func payload(for period: WrappedPeriod) -> DashboardPayload? {
-        payloads[period.rawValue]
-    }
-
-    /// 失败后 30 秒自动重试，最多 3 次；成功后计数清零。同一周期同一时刻只有一个在途请求（见 load）。
-    private func scheduleRetry(_ period: WrappedPeriod) {
-        let key = period.rawValue
-        let n = retryCount[key] ?? 0
-        guard n < 3 else { return }
-        retryCount[key] = n + 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-            guard let self, self.failedPeriods.contains(key) else { return }
-            self.load(period, force: true)
-        }
-    }
-
-    func load(_ period: WrappedPeriod, force: Bool = false) {
-        let key = period.rawValue
-        if !force, let loaded = loadedAt[key], Date().timeIntervalSince(loaded) < freshness {
-            return
-        }
-        guard inFlight.insert(key).inserted else {
-            if force { forcedReloadPending.insert(key) }
-            return
-        }
-
-        DispatchQueue.global(qos: .utility).async {
-            let result = DataLoader.runScriptRaw(
-                args: ["--dashboard", "--period", key],
-                timeout: 30
-            )
-            let payload = result.exitCode == 0 && !result.timedOut
-                ? try? JSONDecoder().decode(DashboardPayload.self, from: Data(result.stdout.utf8))
-                : nil
-            DispatchQueue.main.async {
-                self.inFlight.remove(key)
-                let shouldReload = self.forcedReloadPending.remove(key) != nil
-                if let payload {
-                    self.loadedAt[key] = Date()
-                    self.retryCount[key] = 0
-                    self.failedPeriods.remove(key)
-                    self.payloads[key] = payload
-                } else {
-                    fputs("Tokei dashboard failed: exit=\(result.exitCode) timeout=\(result.timedOut)\n", stderr)
-                    if !RenderMode.offscreen {
-                        self.failedPeriods.insert(key)
-                        self.scheduleRetry(period)
-                    }
-                }
-                if shouldReload { self.load(period, force: true) }
-            }
-        }
     }
 }
 

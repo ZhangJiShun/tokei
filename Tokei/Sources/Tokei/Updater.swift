@@ -73,12 +73,12 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     func skipUpstreamUpdate() {
         guard let tag = upstreamUpdateTag else { return }
         skippedTag = tag
-        if !Shot.isOffline { UserDefaults.standard.set(tag, forKey: Self.skippedTagKey) }
+        if !RenderMode.isOfflineShot { UserDefaults.standard.set(tag, forKey: Self.skippedTagKey) }
     }
 
     func restoreSkippedUpdate() {
         skippedTag = nil
-        if !Shot.isOffline { UserDefaults.standard.removeObject(forKey: Self.skippedTagKey) }
+        if !RenderMode.isOfflineShot { UserDefaults.standard.removeObject(forKey: Self.skippedTagKey) }
     }
 
     /// 离屏截图用：不联网，直接显示「上游有新版本」，可选已跳过。

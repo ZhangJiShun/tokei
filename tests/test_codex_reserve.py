@@ -428,7 +428,7 @@ class CodexLunaReserveTests(unittest.TestCase):
         model = (sources / "Model.swift").read_text()
         dashboard = (sources / "DashboardView.swift").read_text()
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
-        main = (sources / "main.swift").read_text()
+        main = (sources / "AppDelegate.swift").read_text()
 
         self.assertIn("var stale: Bool?", model)
         # 过期的 Reserve 读数不得当成当前值展示。原先的做法是整行藏掉，但额度

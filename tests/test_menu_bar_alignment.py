@@ -43,7 +43,7 @@ class MenuBarAlignmentTests(unittest.TestCase):
 
     def test_mark_follows_the_menu_bar_ink(self):
         """环中央的单色图形只取透明度，按 MenuBarInk 上色：亮色菜单栏上也看得见，模板模式下是纯黑。"""
-        dyn = (SRC / "MenuBarDynamic.swift").read_text()
+        dyn = (SRC / "ToolIcons.swift").read_text()
         start = dyn.index("static func drawMark(")
         block = dyn[start:start + 600]
         self.assertIn("tinted(mask, MenuBarInk.color)", block)
@@ -52,7 +52,7 @@ class MenuBarAlignmentTests(unittest.TestCase):
     def test_number_and_icon_are_one_image_colored_at_draw_time(self):
         """图标黑、数字白的根因：数字作为按钮标题，颜色得提前定死。现在图标 + 数字合成一张图，
         颜色在真正绘制时取，菜单栏深浅变了两者一起变；不再需要提前猜外观的那套代码。"""
-        main = (SRC / "main.swift").read_text()
+        main = (SRC / "AppDelegate.swift").read_text()
         dyn = (SRC / "MenuBarDynamic.swift").read_text()
         self.assertIn("MenuBarComposite.image(segments, template:", main)
         self.assertIn("b.imagePosition = image == nil ? .noImage : .imageOnly", main)

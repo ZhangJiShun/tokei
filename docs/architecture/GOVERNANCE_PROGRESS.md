@@ -13,9 +13,9 @@
 
 | 阶段 | 状态 | 提交 | 关键变化与实测结果 |
 |---|---|---|---|
-| Wave 0 · 档案与高速测试底座 | 已完成 | Wave 0 | 建立 `docs/architecture/`；46 个 Swift 测试迁至 `tests/_swift_harness.py`（净删 420 行样板），热缓存 252s → 131.7s（单测 0.15s），1,175 测试全绿 |
-| Wave 1 · 斩断循环依赖与拆 `main.swift` | 进行中 | - | 0 双向依赖 / 0 SCC；拆分 `main.swift` |
-| Wave 2 · 四大 SSOT 与漂移 Bug 根治 | 待办 | - | `ToolRegistry` / `AppPreferences` / `TokeiPaths` / `QuotaPolicy` / `Fmt` |
+| Wave 0 · 档案与高速测试底座 | 已完成 | `71fc02a` | 建立 `docs/architecture/`；46 个 Swift 测试迁至 `tests/_swift_harness.py`（净删 420 行样板），热缓存 252s → 131.7s（单测 0.15s），1,175 测试全绿 |
+| Wave 1 · 斩断循环依赖与拆 `main.swift` | 已完成 | Wave 1 | 17 对双向依赖与 28 文件强连通分量全部清零；`main.swift` 1,984 → 115 行（拆出 `AppStore`/`AppDelegate`/`AppShotHarness`）；抽出 `DashboardModels`/`DashboardRepository`/`ToolIcons`/`QuotaDialModel`/`AccountCardPrimitives`/`AccountsPageView`；删 4 套假 `DailyCost`/`WrappedData` 测试桩和假 `AppDelegate` 桩；新增 `tests/test_architecture_boundaries.py` 永久锁死 DAG |
+| Wave 2 · 四大 SSOT 与漂移 Bug 根治 | 进行中 | - | `ToolRegistry` / `AppPreferences` / `TokeiPaths` / `QuotaPolicy` / `Fmt` |
 | Wave 3 · 基础设施归一与并发清零 | 待办 | - | `SubprocessRunner` / `AtomicFileStore` / `FSEventWatcher` / `SystemEventTap` / `TokeiLog` |
 | Wave 4 · 合并平行栈与中文唯一化 | 待办 | - | `WakeSchedulerRuntime`、`ImageExport`、中文唯一化、清理死代码 |
 | Wave 5 · `TokeiCore` 与巨型视图瘦身 | 待办 | - | 拆出 `TokeiCore`；瘦身 `PanelView*` / `DashboardView` / `Design`；零视图同步 I/O |
@@ -25,4 +25,5 @@
 
 ## Deletion Test 记录
 
-（每轮删除的旧实现、重复模块与抽象层在此逐条登记）
+- **Wave 0**：删除 46 个测试文件中重复的 `swiftc` 临时目录编译样板（净删 420 行），收敛到单一 `tests/_swift_harness.py`。
+- **Wave 1**：删除 14 处 `NSApp.delegate as? AppDelegate` 全局服务定位器、5 个挂在 `AppDelegate` 的重复色值常量、4 个 Swift 测试里的假 `DailyCost`/`WrappedData` 桩、1 个假 `AppDelegate` 桩；补齐 `KeepAwake` / `KeyboardLock` 的 `deinit` 资源释放。

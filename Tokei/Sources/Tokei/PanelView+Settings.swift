@@ -194,7 +194,7 @@ extension PanelView {
             }
         }
         .onChange(of: dynamicSettingsDigest) { _ in
-            (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
+            store.notifyDynamicSettingsChanged()
         }
     }
 
@@ -227,10 +227,10 @@ extension PanelView {
             }
         }
         .onChange(of: menuBarDensity) { _ in
-            (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
+            store.notifyStatusNeedsRefresh()
         }
         .onChange(of: menuBarQuotaDigest) { _ in
-            (NSApp.delegate as? AppDelegate)?.updateStatusTitle()
+            store.notifyStatusNeedsRefresh()
         }
     }
 
@@ -677,7 +677,7 @@ extension PanelView {
         settingsSection("bell.badge", L("额度提醒")) {
             settingsToggleRow(L("启用系统通知"), isOn: Binding(get: { quotaAlertsEnabled }, set: { enabled in
                 store.quotaAlerts.setEnabled(enabled)
-                (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
+                store.notifyDynamicSettingsChanged()
             }))
             if quotaAlertsEnabled {
                 settingsControlRow(L("剩余阈值")) {
@@ -1034,19 +1034,7 @@ extension PanelView {
         width: CGFloat? = nil,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: Theme.fontSize(9)))
-                Text(title).font(.system(size: Theme.fontSize(10), weight: .medium))
-            }
-            .foregroundStyle(Theme.tPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(width: width)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Theme.controlFill))
-        }
-        .buttonStyle(.plain)
+        SettingsActionButton(icon: icon, title: title, width: width, action: action)
     }
 
     func settingsActionButton(
@@ -1411,7 +1399,7 @@ extension PanelView {
                 if enabled { windows.insert(key) } else { windows.remove(key) }
                 UserDefaults.standard.set(Array(windows).sorted(), forKey: QuotaAlertCoordinator.windowsKey)
                 store.quotaAlerts.resetBaselines()
-                (NSApp.delegate as? AppDelegate)?.dynamicSettingsDidChange()
+                store.notifyDynamicSettingsChanged()
             })
     }
 

@@ -52,7 +52,7 @@ class OverviewLayoutTests(unittest.TestCase):
             self.assertNotIn('label: "Cache Hit"', read(name), "中文界面里不能硬编码英文")
         self.assertNotIn('sessions")', read("ProjectTrailView.swift"), "项目页的会话数走 L()")
         self.assertIn('L("%@ 个会话"', read("ProjectTrailView.swift"))
-        wrapped = read("WrappedView.swift")
+        wrapped = read("WrappedView.swift") + "\n" + read("DashboardModels.swift")
         self.assertIn("peakDate(d.busiest.date)", wrapped, "峰值日和巅峰日同一种日期写法")
         self.assertIn("readableProjects(p.projects)", wrapped, "巅峰日不展示原始会话 ID")
         self.assertIn("if let tokens, let template = tokens_template {\n            return L(template, Fmt.human(tokens))", wrapped,
@@ -87,7 +87,7 @@ class OverviewLayoutTests(unittest.TestCase):
         """装机后真机复核发现的三处遗留。"""
         self.assertIn('cost.components(separatedBy: " + ")', read("OverviewComponents.swift"),
                       "头卡成本：人民币放第二行，别把总量数字挤成「212…」")
-        wrapped = read("WrappedView.swift")
+        wrapped = read("WrappedView.swift") + "\n" + read("DashboardModels.swift")
         self.assertIn('#"\\d{4}-\\d{2}-\\d{2}"#', wrapped, "巅峰日：名字里夹着日期的也不展示")
         self.assertIn('#"\\d{10,}"#', wrapped, "巅峰日：连续 10 位以上数字的不展示")
         self.assertIn("projects.filter { !Self.isTemporary($0.path) }", read("ProjectTrailView.swift"),

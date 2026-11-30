@@ -14,7 +14,7 @@ except ImportError:
 class DashboardCacheTests(unittest.TestCase):
     def test_store_prewarms_once_after_pending_refreshes_finish(self):
         root = Path(__file__).resolve().parents[1]
-        source = (root / "Tokei" / "Sources" / "Tokei" / "main.swift").read_text()
+        source = (root / "Tokei" / "Sources" / "Tokei" / "AppStore.swift").read_text()
 
         self.assertIn(
             "if !self.dashboardPrewarmStarted",

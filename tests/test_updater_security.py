@@ -136,7 +136,7 @@ class UpdaterSecurityTests(unittest.TestCase):
 
         main = (
             Path(__file__).resolve().parents[1]
-            / "Tokei" / "Sources" / "Tokei" / "main.swift"
+            / "Tokei" / "Sources" / "Tokei" / "AppDelegate.swift"
         ).read_text(encoding="utf-8")
         self.assertGreaterEqual(main.count("Updater.shared.checkForUpdate()"), 2)
         self.assertNotIn("checkForUpdate(userInitiated: true)", main)

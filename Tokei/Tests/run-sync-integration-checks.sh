@@ -19,6 +19,7 @@ mkdir -p "$MODULE_CACHE" "$BIN_DIR"
 
 SOURCES=(
   "Sources/Tokei/Model.swift"
+  "Sources/Tokei/DashboardModels.swift"
   "Sources/Tokei/SyncManager.swift"
   "Sources/Tokei/L10n.swift"
   "Tests/SyncManagerIntegrationCheck.swift"
