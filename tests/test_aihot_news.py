@@ -60,6 +60,20 @@ class AIHotNewsWiringTests(unittest.TestCase):
         page = self.read("NewsPageView.swift")
         self.assertGreaterEqual(page.count(".newsTapCard(radius: 18)"), 2)
 
+    def test_news_refinements_wiring(self):
+        """细节优化守卫：切页/翻天回顶、顶部刷新联动资讯、快讯无摘要直达、正文不画粗体竖线双标题。"""
+        panel = self.read("PanelView.swift")
+        self.assertIn(".onChange(of: newsSection)", panel, "切热点/日报应回到顶部")
+        self.assertIn(".onChange(of: newsScrollTopTick)", panel, "翻日报日期应回到顶部")
+        self.assertIn("NewsStore.shared.refreshManual()", panel, "在资讯页点顶部刷新应检查资讯更新")
+
+        page = self.read("NewsPageView.swift")
+        self.assertIn("preferStory: true", page, "热点 AIHOT 链接优先跳事件汇总页")
+        self.assertIn("!item.hasSummary, let url = item.directURL", page, "无摘要快讯直达原文不做假展开")
+        self.assertIn("report.isSingleLeadOnly", page, "全天仅 1 条时只显示头条卡")
+        self.assertNotIn("RoundedRectangle(cornerRadius: 1, style: .continuous)\n                    .fill(tint)", page,
+                         "正文第一句不得回退成左侧竖线粗体副标题")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,20 @@ enum AIHot {
     struct Rejection: Error {
         let failure: Failure
         var retryAfter: TimeInterval?
+
+        /// 429（每分钟超限）、566/567（每小时超限封 1 小时）或带 Retry-After 的 503 都视为限流退避。
+        var isRateLimit: Bool {
+            AIHot.isRateLimitFailure(failure) || (failure == .http(503) && retryAfter != nil)
+        }
+    }
+
+    static func isRateLimitStatus(_ code: Int) -> Bool {
+        code == 429 || code == 566 || code == 567
+    }
+
+    static func isRateLimitFailure(_ failure: Failure) -> Bool {
+        if case .http(let code) = failure { return isRateLimitStatus(code) }
+        return false
     }
 
     /// 接口地址只在这里拼：路径段由调用方保证是白名单字符（见 `NewsStore.isSafePathSegment`）；拼不出来返回 nil，不强制解包。
@@ -41,10 +55,16 @@ enum AIHot {
         return true
     }
 
-    /// 只认有限的秒数（"nan" / "inf" 会让节流比较永远为假，这个来源就再也不拉了），夹在 1 分钟到 1 小时之间。
+    /// 只认有限正秒数（"nan" / "inf" 会让节流比较永远为假，这个来源就再也不拉了），夹在 1 分钟到 1 小时之间。
+    /// `optionalRetryAfter` 用于 503：只有明确给了有效秒数才退避，没带头仍按普通 5xx 重试。
+    static func optionalRetryAfter(_ header: String?) -> TimeInterval? {
+        guard let raw = header?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let seconds = TimeInterval(raw), seconds.isFinite, seconds > 0 else { return nil }
+        return min(max(seconds, 60), rateLimitedInterval)
+    }
+
     static func retryAfter(_ header: String?) -> TimeInterval {
-        let seconds = header.flatMap(TimeInterval.init).flatMap { $0.isFinite ? $0 : nil }
-        return min(max(seconds ?? rateLimitedInterval, 60), rateLimitedInterval)
+        optionalRetryAfter(header) ?? rateLimitedInterval
     }
 }
 
@@ -121,6 +141,13 @@ final class AIHotRequest: NSObject, URLSessionDataDelegate {
             } else if http.statusCode == 429 {
                 rejection = AIHot.Rejection(failure: .http(429),
                                             retryAfter: AIHot.retryAfter(http.value(forHTTPHeaderField: "Retry-After")))
+            } else if http.statusCode == 566 || http.statusCode == 567 {
+                // AIHOT 每小时 150 次超限会返回 566/567（通常无 Retry-After，默认封禁 1 小时；有头则尊从）。
+                rejection = AIHot.Rejection(failure: .http(http.statusCode),
+                                            retryAfter: AIHot.retryAfter(http.value(forHTTPHeaderField: "Retry-After")))
+            } else if http.statusCode == 503 {
+                rejection = AIHot.Rejection(failure: .http(503),
+                                            retryAfter: AIHot.optionalRetryAfter(http.value(forHTTPHeaderField: "Retry-After")))
             } else if http.statusCode != 200 {
                 rejection = AIHot.Rejection(failure: .http(http.statusCode))
             } else if !AIHot.allowed(http.url) || http.mimeType != "application/json" ||

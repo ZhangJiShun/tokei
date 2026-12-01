@@ -6,16 +6,27 @@ import Foundation
 struct NewsLinks: Codable, Equatable {
     var aihot: String?
     var original: String?
+    var story: String?
 
-    /// 只放行 http(s) 链接，界面上的「看原文 / 在 AIHOT 打开」点出去才安全。
+    /// 外部原文链接：只放行无 userinfo 的 http(s) 链接，防止 javascript: / file: 或 user@ 欺骗链接。
     static func safe(_ string: String?) -> URL? {
         guard let string, let url = URL(string: string),
               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              url.host?.isEmpty == false else { return nil }
+              url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
         return url
     }
-    var aihotURL: URL? { Self.safe(aihot) }
+
+    /// 界面标成「AIHOT ↗」的链接严格限定在 https://aihot.news:443（且无 userinfo），避免被异常响应或脏缓存导去外部域名。
+    static func safeAIHot(_ string: String?) -> URL? {
+        guard let string, let url = URL(string: string), AIHot.allowed(url) else { return nil }
+        return url
+    }
+
+    var aihotURL: URL? { Self.safeAIHot(aihot) }
     var originalURL: URL? { Self.safe(original) }
+    var storyURL: URL? { Self.safeAIHot(story) }
+    /// 热点优先跳多来源事件汇总页（/story/{publicId}），没有时回退到单条报道页。
+    var preferredAIHotURL: URL? { storyURL ?? aihotURL }
 }
 
 struct NewsSource: Codable, Equatable {
@@ -76,6 +87,9 @@ struct DailyItem: Codable, Equatable, Identifiable {
     var publishedAt: Date?
 
     var sourceName: String { source.map { NewsText.shortSource($0.name) } ?? "" }
+    var hasSummary: Bool { !(summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// 无摘要快讯直达链接：优先原文，没有时退回 AIHOT 页。
+    var directURL: URL? { links.originalURL ?? links.aihotURL }
 }
 
 struct DailySection: Codable, Equatable {
@@ -94,6 +108,7 @@ struct DailyReport: Codable, Equatable {
     var lead: DailyLead?
     var sections: [DailySection]
     var flashes: [DailyItem]?
+    var highlights: [DailyItem]?
     var links: NewsLinks?
 
     /// 按版块顺序摊平，快讯放最后。当天没大事时为空。
@@ -101,6 +116,45 @@ struct DailyReport: Codable, Equatable {
         var out = sections.flatMap { section in section.items.map { (NewsCategory(label: section.label), $0) } }
         out += (flashes ?? []).map { (NewsCategory.flash, $0) }
         return out
+    }
+
+    /// AIHOT 当期编辑精选（「今日看点」，最多 3 条）的条目 id。
+    var highlightIDs: Set<String> {
+        Set((highlights ?? []).map(\.id))
+    }
+
+    /// 在当日版块中匹配出与头条同一条的条目，用于给头条补齐来源/链接并在「全部」列表去重。
+    var matchedLeadEntry: (category: NewsCategory, item: DailyItem)? {
+        guard let lead else { return nil }
+        let leadTitle = lead.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let leadPara = (lead.leadParagraph ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let all = entries
+        if !leadTitle.isEmpty, let hit = all.first(where: {
+            $0.item.title.trimmingCharacters(in: .whitespacesAndNewlines) == leadTitle
+        }) {
+            return hit
+        }
+        if !leadPara.isEmpty, let hit = all.first(where: {
+            ($0.item.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == leadPara
+        }) {
+            return hit
+        }
+        return nil
+    }
+
+    /// 全天只有 1 条且与顶部头条重复（如周末安静日）：界面直接展示头条卡，不再画重复的单条列表和筛选栏。
+    var isSingleLeadOnly: Bool {
+        entries.count == 1 && matchedLeadEntry != nil
+    }
+
+    /// 头条大卡的合并链接：逐字段优先取匹配条目的有效链接，缺失 AIHOT 链接时回退到整期日报链接。
+    var resolvedLeadLinks: NewsLinks? {
+        let itemLinks = matchedLeadEntry?.item.links
+        let original = itemLinks?.originalURL != nil ? itemLinks?.original : nil
+        let aihot = itemLinks?.aihotURL != nil ? itemLinks?.aihot : (links?.aihotURL != nil ? links?.aihot : nil)
+        let story = itemLinks?.storyURL != nil ? itemLinks?.story : nil
+        guard original != nil || aihot != nil || story != nil else { return nil }
+        return NewsLinks(aihot: aihot, original: original, story: story)
     }
 
     /// 出现过的分类和条数（保持版块顺序），用于比例条和筛选胶囊。
@@ -221,8 +275,9 @@ enum NewsText {
         return L("%@ 天前", minutes / 1440)
     }
 
-    /// 正文排版（2026-12-01 效果图 B「一句话 + 分条」）：第一句当一句话摘要，其余按句拆成短条目。
-    /// 按「。！？；」断句，紧跟的右引号、右括号归前一句；段落之间天然断开。只拆不改字，空白句丢掉。
+    /// 正文排版（导读句 + 分条）：第一句作为导读段，其余按句拆成短条目。
+    /// 仅按「。！？!?」断句（不在分号处强拆，避免分条末尾吊着孤分号或把前后对比拆散），
+    /// 紧跟的右引号、右括号归前一句；段落之间天然断开。只拆不改字，空白句丢掉。
     static func outline(_ paragraphs: [String]) -> (lead: String, points: [String]) {
         let sentences = paragraphs.flatMap(splitSentences)
         guard let lead = sentences.first else { return ("", []) }
@@ -230,7 +285,7 @@ enum NewsText {
     }
 
     static func splitSentences(_ text: String) -> [String] {
-        let enders: Set<Character> = ["。", "！", "？", "；", "!", "?"]
+        let enders: Set<Character> = ["。", "！", "？", "!", "?"]
         let closers: Set<Character> = ["”", "’", "」", "』", "）", ")", "\"", "'"]
         var result: [String] = []
         var current = ""
@@ -248,9 +303,10 @@ enum NewsText {
         return result.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
-    /// 正文里要加亮的数字（「3–10 倍」「约 6 周」「12 月 7 日」「40%」「$20」）。只认数字带单位，裸数字不亮，免得满屏都是。
+    /// 正文里要加亮的数字与金额（「$1,000,000」「$1.00」「$10B」「3–10 倍」「60 至 90 天」「12 月 7 日」「70B」「1.55 GiB」「1,000,000 tokens」）。
+    /// 支持多段千分位与汉字紧贴单位，拒绝英文词内误亮（如 B2B / H100B）及裸数字/版本号（如 GPT 5.5 / Step 5 / Opus 4.6）。
     static let numberPattern = try! NSRegularExpression(pattern:
-        "[$¥￥]?\\d+(?:[.,]\\d+)?(?:\\s*[–\\-~～至到]\\s*\\d+(?:[.,]\\d+)?)?\\s*(?:%|％|倍|周|天|日|小时|分钟|秒|个月|月\\s*\\d+\\s*日|月|年|万|亿|千|百万|美元|元|款|家|人|次|项|名|B\\b|M\\b|K\\b|GB|TB|tokens?)")
+        "(?:(?:[$¥￥]|US\\$)\\s*\\d+(?:,\\d{3})*(?:\\.\\d+)?(?:\\s*[–\\-~～至到]\\s*(?:[$¥￥])?\\d+(?:,\\d{3})*(?:\\.\\d+)?)?(?:\\s*(?:万|亿|千|百万|(?:B|M|K)(?![A-Za-z0-9])))?|(?<![A-Za-z0-9.,])\\d+(?:,\\d{3})*(?:\\.\\d+)?(?:\\s*[–\\-~～至到]\\s*\\d+(?:,\\d{3})*(?:\\.\\d+)?)?\\s*(?:%|％|倍|周|天|日|小时|分钟|秒|个月|月\\s*\\d+\\s*日|月|年|万|亿|千|百万|美元|元|款|家|人|次|项|名|(?:GiB|MiB|GB|TB|MB|KB|B|M|K|tokens?)(?![A-Za-z0-9])))")
 
     static func numberRanges(in text: String) -> [Range<String.Index>] {
         let ns = text as NSString

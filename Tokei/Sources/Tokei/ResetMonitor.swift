@@ -115,8 +115,11 @@ final class ResetMonitor: ObservableObject {
     @Published private(set) var lastFetchFailed = false
     @Published private(set) var lastFailure: Failure?
     private var failureCount = 0
-    /// 最近一次是 429：界面不给「重试」，等 Retry-After 过去自动恢复。
-    var isRateLimited: Bool { lastFailure == .http(429) }
+    /// 最近一次被限流（429 / 566 / 567 或带 Retry-After 的 503）：界面不给「重试」，等退避过去自动恢复。
+    var isRateLimited: Bool {
+        guard let lastFailure else { return false }
+        return AIHot.isRateLimitFailure(lastFailure) || (lastFailure == .http(503) && retryAfter != nil)
+    }
     private var retryAfter: TimeInterval?
     private var retryInterval: TimeInterval {
         if let retryAfter { return retryAfter }
