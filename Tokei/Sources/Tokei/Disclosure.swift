@@ -88,13 +88,17 @@ enum DisclosureRevealStyle { case standard, edge }
 struct DisclosureReveal<Content: View>: View {
     var open: Bool
     var style: DisclosureRevealStyle
+    /// 设了就把内容展开后的完整高度按这个名字报出去（`RevealHeightsKey`），外面据此提前算好滚动目标。
+    var measureID: String? = nil
     @ViewBuilder var content: () -> Content
     @State private var built: Bool
     @State private var contentHeight: CGFloat = 0
 
-    init(open: Bool, style: DisclosureRevealStyle = .standard, @ViewBuilder content: @escaping () -> Content) {
+    init(open: Bool, style: DisclosureRevealStyle = .standard, measureID: String? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
         self.open = open
         self.style = style
+        self.measureID = measureID
         self.content = content
         _built = State(initialValue: open)
     }
@@ -134,6 +138,15 @@ struct DisclosureReveal<Content: View>: View {
         .allowsHitTesting(open)
         .accessibilityHidden(!open)
         .onChange(of: open) { if $0 { built = true } }
+        .preference(key: RevealHeightsKey.self, value: measureID.map { [$0: contentHeight] } ?? [:])
+    }
+}
+
+/// 设了 `measureID` 的折叠内容展开后的完整高度（收起后也一直量着：内容搭过就不拆）。
+struct RevealHeightsKey: PreferenceKey {
+    static let defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+        value.merge(nextValue()) { $1 }
     }
 }
 

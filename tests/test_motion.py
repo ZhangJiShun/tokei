@@ -62,7 +62,7 @@ class MotionTests(unittest.TestCase):
     def test_numbers_roll_and_rings_grow(self):
         for name, needles in {
             "QuotaDial.swift": ("numberTransition(", "animation(Motion.ring, value: tool)", "animatableData"),
-            "OverviewComponents.swift": ("numberTransition(total)", "DisclosureReveal(open: open, style: .edge)", "matchedGeometryEffect(id: \"pill\"",
+            "OverviewComponents.swift": ("numberTransition(total)", "DisclosureReveal(open: open, style: .edge, measureID: item.id)", "matchedGeometryEffect(id: \"pill\"",
                                          "ForEach([tint]"),
             "Design.swift": ("Motion.spring", "matchedGeometryEffect(id: \"thumb\"", "Motion.ring"),
         }.items():

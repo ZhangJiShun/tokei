@@ -288,16 +288,6 @@ struct ToolListSection: View {
                 ToolListRow(item: item, maxTokens: maxTokens, open: expanded.contains(item.id)) {
                     Disclosure.toggle(item.id, in: $expanded)
                 }
-                .id(Self.scrollID(item.id))
-                // 只有展开的行报告位置：总览据此判断展开后有没有出屏、要不要自动滚。
-                .background {
-                    if expanded.contains(item.id) {
-                        GeometryReader { geo in
-                            Color.clear.preference(key: ToolRowFrameKey.self,
-                                                   value: [item.id: geo.frame(in: .named(Self.scrollSpace))])
-                        }
-                    }
-                }
             }
         }
         .glassCard(enabled: !embedded)
@@ -311,7 +301,7 @@ extension ToolListSection {
     static func scrollID(_ id: String) -> String { "tool-row-\(id)" }
 }
 
-/// 展开着的工具行在总览滚动区里的位置。
+/// 各工具行的行头在总览滚动区（可见区域）里的位置。行头在自己展开 / 收起时不动，可以当滚动的锚点。
 struct ToolRowFrameKey: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
@@ -319,10 +309,24 @@ struct ToolRowFrameKey: PreferenceKey {
     }
 }
 
-/// 展开自动滚用的尺寸记录：普通引用盒子，滚动时更新不触发重绘。
+/// 总览滚动内容的顶边 / 整体在可见区域里的位置（算当前滚了多少、下面还能滚多少）。
+struct ToolPageTopKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+struct ToolPageFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+/// 展开 / 收起时跟随滚动用的尺寸记录：普通引用盒子，滚动时更新不触发重绘。
 final class ToolScrollMetrics {
-    var rows: [String: CGRect] = [:]
+    var headers: [String: CGRect] = [:]
+    var contents: [String: CGFloat] = [:]
     var viewport: CGFloat = 0
+    var pageTop: CGFloat = 0
+    var page: CGRect = .zero
 }
 
 private struct ToolListRow: View {
@@ -401,10 +405,15 @@ private struct ToolListRow: View {
             }
             // 行贴着卡片左右边：悬停底色往里缩 6pt、上下离分隔线 3pt 的圆角块（和设置页的行一种做法），不再是整条直角长方形。
             .buttonStyle(DisclosureHeaderStyle(bleed: -6, inset: 3))
+            .id(ToolListSection.scrollID(item.id))
+            .background(GeometryReader { geo in
+                Color.clear.preference(key: ToolRowFrameKey.self,
+                                       value: [item.id: geo.frame(in: .named(ToolListSection.scrollSpace))])
+            })
 
             // 统一折叠组件：详情区高度从 0 长开并裁切，下面的工具行按同一条曲线让位。
             // 出场用「边缘显影」（2026-12-01 效果图 v3 定稿）：边缘长到哪、哪一块就清晰落位，条和环从 0 长出。
-            DisclosureReveal(open: open, style: .edge) {
+            DisclosureReveal(open: open, style: .edge, measureID: item.id) {
                 // 相机按钮在详情顶部右侧单占一条（22pt 高），不动行头。
                 item.detail
                     .environment(\.toolDetailEmbedded, true)
