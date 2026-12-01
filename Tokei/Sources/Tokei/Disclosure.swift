@@ -127,7 +127,7 @@ struct DisclosureReveal<Content: View>: View {
                     .opacity(open ? 1 : 0)
                     // 边缘显影：展开时整块不再淡入，交给每一块自己出场；收起时照旧整块快速淡掉。
                     .animation(edge && open ? nil : Motion.discloseFade(opening: open), value: open)
-                    .transition(edge ? .identity : .opacity.animation(Motion.discloseFade(opening: true)))
+                    .transition(edge ? AnyTransition.identity : AnyTransition.opacity.animation(Motion.discloseFade(opening: true)))
             }
         }
         .modifier(EdgeFadeMask(progress: open ? 1 : 0, enabled: edge))
@@ -189,6 +189,7 @@ private struct EdgeFadeMask: ViewModifier, Animatable {
         set { progress = newValue }
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
         if enabled {
             let fade = 28 * min(1, max(0, (1 - progress) * 10))
@@ -247,8 +248,9 @@ struct EdgeRevealItem: ViewModifier {
     @State private var appeared = false
     @State private var parked = true
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        if let context, !Motion.reduced {
+        if let context = context, !Motion.reduced {
             let shown = context.open && appeared
             let delay = Motion.revealDelay(y: y, height: context.height)
             content
