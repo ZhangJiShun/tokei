@@ -9,7 +9,10 @@ enum Theme {
     static let trackFill = Color.white.opacity(0.15)
 }
 
-enum Motion { static let ring = Animation.easeOut(duration: 0.2) }
+enum Motion {
+    static let ring = Animation.easeOut(duration: 0.2)
+    static func revealGrow(opening: Bool, delay: Double) -> Animation? { nil }
+}
 func L(_ s: String) -> String { s }
 extension Font {
     static func num(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
@@ -18,6 +21,7 @@ extension Font {
 }
 extension View { func numberTransition<T>(_ value: T) -> some View { self } }
 
+/* PRODUCTION_REVEAL */
 /* PRODUCTION_CELLS */
 
 final class Fixture: ObservableObject {
