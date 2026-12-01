@@ -83,7 +83,11 @@ class ProjectRulesTests(unittest.TestCase):
             )
 
         def unstage_and_remove(repo: Path, rel: str) -> None:
-            subprocess.run(["git", "rm", "--cached", "-f", "-q", "--", rel], cwd=repo, check=True)
+            subprocess.run(
+                ["git", "--literal-pathspecs", "rm", "--cached", "-f", "-q", "--", rel],
+                cwd=repo,
+                check=True,
+            )
             target = repo / rel
             if target.exists():
                 target.unlink()
@@ -111,28 +115,47 @@ class ProjectRulesTests(unittest.TestCase):
             self.assertNotEqual(run_hook(repo).returncode, 0, "中文文件名内的个人邮箱未被拦住")
             unstage_and_remove(repo, "中文文档.md")
 
-            # 3. 超过管道缓冲（> 100KB）的大文件前段出现敏感内容不能因 SIGPIPE 静默放行
+            # 3. 超过管道缓冲（> 100KB）的大文件前段出现敏感内容不能因 SIGPIPE 静默放行；
+            #    同时覆盖 sk-ant-/sk-proj- 新版密钥与带前缀 *_APP_SECRET（动态拼接避免误触仓库日志扫描）
             user = getpass.getuser()
             large_pad = ("x" * 100 + "\n") * 1100
-            (repo / "large_mail.txt").write_text(
-                "alice@gmail.com\n" + large_pad, encoding="utf-8"
-            )
-            subprocess.run(["git", "add", "large_mail.txt"], cwd=repo, check=True)
-            self.assertNotEqual(run_hook(repo).returncode, 0, "大文件前段个人邮箱因 SIGPIPE 漏拦")
-            unstage_and_remove(repo, "large_mail.txt")
+            for label, line in (
+                ("large_mail", "alice@gmail.com"),
+                ("large_path", f"dir = /Users/{user}/secret"),
+                ("claude_oat", "token = " + "sk-ant-" + "oat01-" + "a" * 24),
+                ("openai_proj", "key = " + "sk-proj-" + "b" * 24),
+                ("app_secret", "MY_" + "APP_SECRET=" + "c" * 20),
+            ):
+                rel = f"{label}.txt"
+                (repo / rel).write_text(line + "\n" + large_pad, encoding="utf-8")
+                subprocess.run(["git", "add", rel], cwd=repo, check=True)
+                self.assertNotEqual(run_hook(repo).returncode, 0, f"{label} 未被 pre-commit 拦住")
+                unstage_and_remove(repo, rel)
 
-            (repo / "large_path.txt").write_text(
-                f"dir = /Users/{user}/secret\n" + large_pad, encoding="utf-8"
-            )
-            subprocess.run(["git", "add", "large_path.txt"], cwd=repo, check=True)
-            self.assertNotEqual(run_hook(repo).returncode, 0, "大文件前段本机绝对路径因 SIGPIPE 漏拦")
-            unstage_and_remove(repo, "large_path.txt")
-
-            # 4. '+' 开头的新增行不能被 unified diff 过滤器丢掉
+            # 4. '+' 开头的新增行、color.ui=always 与方括号通配符/0: 前缀文件名均不能绕过
             (repo / "plus_line.md").write_text("+ contact: alice@gmail.com\n", encoding="utf-8")
             subprocess.run(["git", "add", "plus_line.md"], cwd=repo, check=True)
             self.assertNotEqual(run_hook(repo).returncode, 0, "'+' 开头新增行里的个人邮箱未被拦住")
             unstage_and_remove(repo, "plus_line.md")
+
+            subprocess.run(["git", "config", "color.ui", "always"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "color.diff", "always"], cwd=repo, check=True)
+            (repo / "color.txt").write_text("alice@gmail.com\n", encoding="utf-8")
+            subprocess.run(["git", "add", "color.txt"], cwd=repo, check=True)
+            self.assertNotEqual(run_hook(repo).returncode, 0, "color.ui=always 导致扫描失效")
+            unstage_and_remove(repo, "color.txt")
+            subprocess.run(["git", "config", "--unset", "color.ui"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "--unset", "color.diff"], cwd=repo, check=True)
+
+            (repo / "draft[1].md").write_text("alice@gmail.com\n", encoding="utf-8")
+            subprocess.run(["git", "--literal-pathspecs", "add", "draft[1].md"], cwd=repo, check=True)
+            self.assertNotEqual(run_hook(repo).returncode, 0, "含方括号文件名绕过了扫描")
+            unstage_and_remove(repo, "draft[1].md")
+
+            (repo / "0:broken.sh").write_text("#!/bin/bash\nif true; then\n", encoding="utf-8")
+            subprocess.run(["git", "--literal-pathspecs", "add", "0:broken.sh"], cwd=repo, check=True)
+            self.assertNotEqual(run_hook(repo).returncode, 0, "'0:' 前缀脚本语法检查失败")
+            unstage_and_remove(repo, "0:broken.sh")
 
             # 5. 必须校验暂存区而非工作区（暂存后删工作区文件 / 暂存坏脚本但工作区已修复）
             (repo / "deleted_after_stage.txt").write_text("alice@gmail.com\n", encoding="utf-8")
@@ -146,6 +169,24 @@ class ProjectRulesTests(unittest.TestCase):
             (repo / "broken.sh").write_text("#!/bin/bash\necho ok\n", encoding="utf-8")
             self.assertNotEqual(run_hook(repo).returncode, 0, "暂存区坏脚本因工作区已修复被放行")
             unstage_and_remove(repo, "broken.sh")
+
+            # 6. 禁止从暂存区移除 CLAUDE.md 或暂存带尾随换行的损坏软链接
+            subprocess.run(["git", "rm", "--cached", "-q", "CLAUDE.md"], cwd=repo, check=True)
+            self.assertNotEqual(run_hook(repo).returncode, 0, "git rm --cached CLAUDE.md 未被拦住")
+            bad_blob = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                cwd=repo,
+                input=b"AGENTS.md\n",
+                capture_output=True,
+                check=True,
+            ).stdout.decode().strip()
+            subprocess.run(
+                ["git", "update-index", "--add", "--cacheinfo", f"120000,{bad_blob},CLAUDE.md"],
+                cwd=repo,
+                check=True,
+            )
+            self.assertNotEqual(run_hook(repo).returncode, 0, "带尾随换行的 CLAUDE.md 软链接未被拦住")
+            subprocess.run(["git", "add", "CLAUDE.md"], cwd=repo, check=True)
 
 
 if __name__ == "__main__":

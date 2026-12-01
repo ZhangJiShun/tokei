@@ -116,7 +116,7 @@ if [ "$NEW_COUNT" -gt 0 ]; then
     [ -z "$BAD_EMAIL" ] || die "新提交里有未放行的邮箱，会泄露:
 ${BAD_EMAIL}（确认可以公开的话，写进 ${ALLOWED_FILE}）"
     SECRET_HITS="$(printf '%s\n' "$NEW_COMMITS" | xargs git log --no-walk -p \
-        -G'(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY)' \
+        -G'((^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY|BEGIN (DSA) PRIVATE KEY)' \
         --format='%h' 2>/dev/null | grep -E '^[0-9a-f]{7,}$' || true)"
     [ -z "$SECRET_HITS" ] || die "新提交里有疑似密钥: $SECRET_HITS"
 fi
