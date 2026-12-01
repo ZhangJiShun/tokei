@@ -288,11 +288,41 @@ struct ToolListSection: View {
                 ToolListRow(item: item, maxTokens: maxTokens, open: expanded.contains(item.id)) {
                     Disclosure.toggle(item.id, in: $expanded)
                 }
+                .id(Self.scrollID(item.id))
+                // 只有展开的行报告位置：总览据此判断展开后有没有出屏、要不要自动滚。
+                .background {
+                    if expanded.contains(item.id) {
+                        GeometryReader { geo in
+                            Color.clear.preference(key: ToolRowFrameKey.self,
+                                                   value: [item.id: geo.frame(in: .named(Self.scrollSpace))])
+                        }
+                    }
+                }
             }
         }
         .glassCard(enabled: !embedded)
         .clipShape(RoundedRectangle(cornerRadius: embedded ? 0 : Theme.cardRadius, style: .continuous))
     }
+}
+
+extension ToolListSection {
+    /// 总览滚动区的坐标空间名（= 可见区域）。
+    static let scrollSpace = "tool-list-scroll"
+    static func scrollID(_ id: String) -> String { "tool-row-\(id)" }
+}
+
+/// 展开着的工具行在总览滚动区里的位置。
+struct ToolRowFrameKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// 展开自动滚用的尺寸记录：普通引用盒子，滚动时更新不触发重绘。
+final class ToolScrollMetrics {
+    var rows: [String: CGRect] = [:]
+    var viewport: CGFloat = 0
 }
 
 private struct ToolListRow: View {

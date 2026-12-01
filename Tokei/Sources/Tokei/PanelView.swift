@@ -65,6 +65,9 @@ struct PanelView: View {
     @State var resetOverviewOpen = false
     /// 四家一览点了某一行：展开那家卡片后滚到它的重置区。
     @State var resetScrollTarget: String?
+    /// 总览刚展开的工具行：等它长开后，卡片底部出屏就自动滚进视野（2026-12-01 用户要求不用手动往下滚）。
+    @State var toolScrollTarget: String?
+    @State var toolScrollMetrics = ToolScrollMetrics()
     /// 面板皮肤：每日轮换（七曜，默认）或固定某一套（含玻璃原版），见 Skin.swift。
     @AppStorage(SkinChoice.defaultsKey) var skinChoice = SkinChoice.rotate
     /// 菜单栏动态显示：用哪个 AI 工具，菜单栏就换成它的图标环 + 剩余用量。
@@ -455,6 +458,33 @@ struct PanelView: View {
                     }
                     withAnimation(Motion.page) { proxy.scrollTo(target, anchor: .center) }
                     resetScrollTarget = nil
+                }
+                // 展开工具行后自动把整张卡片滚进视野：只在底部出屏时滚；卡片比可见区还高就让顶部贴上沿。
+                .coordinateSpace(name: ToolListSection.scrollSpace)
+                .background(GeometryReader { geo in
+                    Color.clear
+                        .onAppear { toolScrollMetrics.viewport = geo.size.height }
+                        .onChange(of: geo.size.height) { toolScrollMetrics.viewport = $0 }
+                })
+                .onPreferenceChange(ToolRowFrameKey.self) { toolScrollMetrics.rows = $0 }
+                .onChange(of: expandedTools) { [old = expandedTools] next in
+                    // 四家一览跳过来的展开有自己的滚动目标，不重复滚。
+                    guard resetScrollTarget == nil else { return }
+                    let opened = next.subtracting(old)
+                    guard opened.count == 1, let id = opened.first else { return }
+                    toolScrollTarget = id
+                }
+                .task(id: toolScrollTarget) {
+                    guard let id = toolScrollTarget else { return }
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    defer { if toolScrollTarget == id { toolScrollTarget = nil } }
+                    guard !Task.isCancelled, expandedTools.contains(id),
+                          let frame = toolScrollMetrics.rows[id] else { return }
+                    let viewport = toolScrollMetrics.viewport
+                    let margin: CGFloat = 8
+                    guard viewport > 0, frame.maxY > viewport - margin else { return }
+                    let anchor: UnitPoint = frame.height > viewport - margin * 2 ? .top : .bottom
+                    withAnimation(Motion.page) { proxy.scrollTo(ToolListSection.scrollID(id), anchor: anchor) }
                 }
                 // 深链跳到设置某一行：滚到那一行（它闪的同时）。
                 .onChange(of: settingsFlashKey) { key in
