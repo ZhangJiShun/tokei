@@ -62,6 +62,8 @@ public enum AppPreferences {
     public static let antigravityResetAnnouncementsEnabled = PrefKey("antigravityResetAnnouncementsEnabled", default: true)
     public static let claudeResetAnnouncementsEnabled = PrefKey("claudeResetAnnouncementsEnabled", default: true)
     public static let grokBotResetAnnouncementsEnabled = PrefKey("grokBotResetAnnouncementsEnabled", default: true)
+    /// 底栏「资讯」页：AIHOT 热点榜与日报（只在打开这一页时联网）。
+    public static let aihotNewsEnabled = PrefKey("aihotNewsEnabled", default: true)
     public static let grokLiveQuotaEnabled = PrefKey("grokLiveQuotaEnabled", default: false)
     public static let grokBotQuotaEnabled = PrefKey("grokBotQuotaEnabled", default: false)
     public static let qwenWorkQuotaEnabled = PrefKey("qwenWorkQuotaEnabled", default: false)

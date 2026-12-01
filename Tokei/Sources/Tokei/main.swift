@@ -51,7 +51,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--mode"),
    CommandLine.arguments.count > idx + 1 {
     let modes: [String: PanelView.PanelMode] = [
         "cards": .cards, "settings": .settings, "dashboard": .dashboard,
-        "quota": .quotaHistory, "tools": .tools, "accounts": .accounts, "projects": .projects,
+        "quota": .quotaHistory, "news": .news, "tools": .tools, "accounts": .accounts, "projects": .projects,
     ]
     PanelView.initialMode = modes[CommandLine.arguments[idx + 1]] ?? .cards
 }

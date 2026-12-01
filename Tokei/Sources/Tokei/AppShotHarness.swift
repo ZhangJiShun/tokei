@@ -311,6 +311,7 @@ enum Shot {
 
     static func panelShape(path: String, scheme: ColorScheme) {
         RenderMode.offscreen = true
+        NewsStore.networkDisabled = true
         NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         let usage = loadUsageForShot()
         MainActor.assumeIsolated {
@@ -376,6 +377,7 @@ enum Shot {
     static func pageShot(path: String) {
         _ = NSApplication.shared
         RenderMode.offscreen = true
+        NewsStore.networkDisabled = true
         var scheme: ColorScheme = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
         if let i = CommandLine.arguments.firstIndex(of: "--scheme"), CommandLine.arguments.count > i + 1 {
             scheme = CommandLine.arguments[i + 1] == "light" ? .light : .dark
@@ -458,6 +460,7 @@ enum Shot {
         }
         _ = NSApplication.shared
         RenderMode.offscreen = true
+        NewsStore.networkDisabled = true
         // --scheme light|dark：指定外观；不写就跟随当前系统外观。
         var scheme: ColorScheme = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
         if let i = CommandLine.arguments.firstIndex(of: "--scheme"), CommandLine.arguments.count > i + 1 {
@@ -481,6 +484,41 @@ enum Shot {
                 PanelView.resetPreviewSources.insert(source)
             } catch {
                 fputs("Tokei --reset-feed \(source.slug): \(error)\n", stderr)
+            }
+        }
+        // --news-fixture <目录> [--news-section daily] [--news-new 6,8] [--news-offline]：
+        // 用目录里的 hot.json、dailies.json、daily-<日期>.json、story-<id>.json（AIHOT /api/v1 原样）渲染资讯页，不联网。
+        if let idx = CommandLine.arguments.firstIndex(of: "--news-fixture"), CommandLine.arguments.count > idx + 1 {
+            let dir = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
+            do {
+                let hot = try NewsDecoding.hot(Data(contentsOf: dir.appendingPathComponent("hot.json")))
+                let dates = try NewsDecoding.archive(Data(contentsOf: dir.appendingPathComponent("dailies.json")))
+                var dailies: [String: DailyReport] = [:]
+                for date in dates {
+                    if let data = try? Data(contentsOf: dir.appendingPathComponent("daily-\(date).json")) {
+                        dailies[date] = try NewsDecoding.daily(data)
+                    }
+                }
+                var digests: [String: [String]] = [:]
+                for id in hot.compactMap(\.storyPublicId) {
+                    if let data = try? Data(contentsOf: dir.appendingPathComponent("story-\(id).json")) {
+                        digests[id] = try NewsDecoding.story(data).paragraphs
+                    }
+                }
+                var newIDs: Set<String> = []
+                if let n = CommandLine.arguments.firstIndex(of: "--news-new"), CommandLine.arguments.count > n + 1 {
+                    let ranks = Set(CommandLine.arguments[n + 1].split(separator: ",").compactMap { Int($0) })
+                    newIDs = Set(hot.filter { ranks.contains($0.rank) }.map(\.id))
+                }
+                let fetchedAt = hot.compactMap(\.latestAt).max() ?? Date()
+                NewsStore.shared.usePreview(hot: hot, digests: digests, dates: dates, dailies: dailies, newIDs: newIDs,
+                                            fetchedAt: fetchedAt, offline: CommandLine.arguments.contains("--news-offline"))
+            } catch {
+                fputs("Tokei --news-fixture: \(error)\n", stderr)
+            }
+            if let s = CommandLine.arguments.firstIndex(of: "--news-section"), CommandLine.arguments.count > s + 1,
+               let section = NewsSection(rawValue: CommandLine.arguments[s + 1]) {
+                PanelView.initialNewsSection = section
             }
         }
         // --update-tag <版本号> [--update-skipped]：渲染「上游有新版本」/「已跳过」，不联网。

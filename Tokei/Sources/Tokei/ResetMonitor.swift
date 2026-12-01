@@ -8,7 +8,7 @@ enum ResetSource: String, CaseIterable, Codable {
     case claude
     case grokBot = "grok-bot"
 
-    static let host = "aihot.news"
+    static let host = AIHot.host
 
     var slug: String { rawValue }
     /// Documented polling endpoint (a few KB; supports If-None-Match → 304).
@@ -98,12 +98,10 @@ final class ResetMonitor: ObservableObject {
 
     static let refreshInterval: TimeInterval = 10 * 60
     /// AIHOT pauses an IP for an hour once it exceeds its hourly budget.
-    static let rateLimitedInterval: TimeInterval = 60 * 60
+    static let rateLimitedInterval = AIHot.rateLimitedInterval
     static let responseByteLimit = 1_000_000
 
-    enum Failure: Error, Equatable {
-        case network(Int), http(Int), invalidResponse, invalidData
-    }
+    typealias Failure = AIHot.Failure
 
     struct Snapshot: Codable {
         let feed: ResetFeed
@@ -125,7 +123,7 @@ final class ResetMonitor: ObservableObject {
         return min(Self.refreshInterval, 60 * pow(2, Double(min(failureCount - 1, 4))))
     }
     private var lastAttempt = Date.distantPast
-    private var requestTask: ResetFeedRequest?
+    private var requestTask: AIHotRequest?
     private var requestID: UUID?
     private let sessionConfiguration: URLSessionConfiguration
     private let cacheURL: URL
@@ -133,15 +131,8 @@ final class ResetMonitor: ObservableObject {
     init(source: ResetSource, session: URLSession? = nil, cacheURL: URL? = nil) {
         // Copy only the injected configuration (e.g. offline URLProtocol fixtures).
         // The request owns its security delegate; an injected session cannot bypass it.
-        let config = session?.configuration ?? URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 20
         self.source = source
-        self.sessionConfiguration = config
+        self.sessionConfiguration = AIHot.sessionConfiguration(from: session)
         let cacheURL = cacheURL ?? source.cacheURL
         self.cacheURL = cacheURL
         if let data = try? Data(contentsOf: cacheURL), data.count <= Self.responseByteLimit,
@@ -169,15 +160,15 @@ final class ResetMonitor: ObservableObject {
         let id = UUID()
         requestID = id
         let etag = snapshot?.etag
-        requestTask = ResetFeedRequest(url: source.feedURL, etag: etag,
-                                       configuration: sessionConfiguration) { [weak self] result in
+        requestTask = AIHotRequest(url: source.feedURL, etag: etag, byteLimit: Self.responseByteLimit,
+                                   configuration: sessionConfiguration, decode: ResetFeed.decode) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, self.requestID == id else { return }
                 self.requestTask = nil
                 self.requestID = nil
                 self.isRefreshing = false
                 switch result {
-                case .success(.feed(let feed, let etag)):
+                case .success(.value(let feed, let etag)):
                     self.accept(Snapshot(feed: feed, fetchedAt: Date(), etag: etag))
                 case .success(.notModified):
                     if let previous = self.snapshot {
@@ -185,9 +176,8 @@ final class ResetMonitor: ObservableObject {
                     } else {
                         self.fail(.invalidResponse, retryAfter: nil)
                     }
-                case .failure(let error):
-                    let failure = error as? ResetFeedRequest.Rejection
-                    self.fail(failure?.failure ?? .invalidResponse, retryAfter: failure?.retryAfter)
+                case .failure(let rejection):
+                    self.fail(rejection.failure, retryAfter: rejection.retryAfter)
                 }
             }
         }
@@ -290,135 +280,5 @@ final class ResetBoard: ObservableObject {
         }
         .min { ($0.2, $0.1.rank.0, $0.1.rank.1) < ($1.2, $1.1.rank.0, $1.1.rank.1) }
         .map { ($0.0, $0.1) }
-    }
-}
-
-/// One request, one serial delegate queue, and at most responseByteLimit retained bytes.
-/// Invalidating the session also releases its strong reference to this delegate.
-private final class ResetFeedRequest: NSObject, URLSessionDataDelegate {
-    enum Outcome { case feed(ResetFeed, etag: String?), notModified }
-
-    struct Rejection: Error {
-        let failure: ResetMonitor.Failure
-        var retryAfter: TimeInterval?
-    }
-
-    private let url: URL
-    private let etag: String?
-    private let configuration: URLSessionConfiguration
-    private let completion: (Result<Outcome, Error>) -> Void
-    private lazy var session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-    private var body = Data()
-    private var acceptedResponse = false
-    private var notModified = false
-    private var responseETag: String?
-    private var finished = false
-    private var redirectCount = 0
-
-    init(url: URL, etag: String?, configuration: URLSessionConfiguration,
-         completion: @escaping (Result<Outcome, Error>) -> Void) {
-        self.url = url
-        self.etag = etag
-        self.configuration = configuration
-        self.completion = completion
-    }
-
-    func start() { session.dataTask(with: request(for: url)).resume() }
-
-    // URLSession cancellation is thread-safe. All response state stays on its serial delegate queue.
-    func cancel() { session.invalidateAndCancel() }
-
-    private func request(for url: URL) -> URLRequest {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        // Keep redirects anonymous as well; do not reuse headers/body supplied by a redirect.
-        request.setValue("Mozilla/5.0 (Macintosh) Tokei", forHTTPHeaderField: "User-Agent")
-        if let etag, !etag.isEmpty { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-        return request
-    }
-
-    private func allowed(_ url: URL?) -> Bool {
-        guard let url, url.scheme?.lowercased() == "https",
-              url.host?.lowercased() == ResetSource.host,
-              (url.port ?? 443) == 443,
-              url.user == nil, url.password == nil else { return false }
-        return true
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard !finished, allowed(newRequest.url), redirectCount < 5 else {
-            completionHandler(nil)
-            finish(.failure(Rejection(failure: .invalidResponse)))
-            return
-        }
-        redirectCount += 1
-        completionHandler(request(for: newRequest.url!))
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
-                    didReceive response: URLResponse,
-                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard !finished else { completionHandler(.cancel); return }
-        var rejection: Rejection?
-        if let http = response as? HTTPURLResponse {
-            if http.statusCode == 304, etag != nil, allowed(http.url) {
-                notModified = true
-            } else if http.statusCode == 429 {
-                // 只认有限的秒数（"nan" / "inf" 会让节流比较永远为假，这一家就再也不拉了）。
-                let seconds = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init).flatMap { $0.isFinite ? $0 : nil }
-                rejection = Rejection(failure: .http(429),
-                                      retryAfter: min(max(seconds ?? ResetMonitor.rateLimitedInterval, 60),
-                                                      ResetMonitor.rateLimitedInterval))
-            } else if http.statusCode != 200 {
-                rejection = Rejection(failure: .http(http.statusCode))
-            } else if !allowed(http.url) || http.mimeType != "application/json" ||
-                        http.expectedContentLength > Int64(ResetMonitor.responseByteLimit) {
-                rejection = Rejection(failure: .invalidResponse)
-            }
-            responseETag = http.value(forHTTPHeaderField: "ETag")
-        } else {
-            rejection = Rejection(failure: .invalidResponse)
-        }
-        if let rejection {
-            completionHandler(.cancel)
-            finish(.failure(rejection))
-        } else {
-            acceptedResponse = true
-            completionHandler(.allow)
-        }
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard !finished else { return }
-        // Check BEFORE append, including unknown/incorrect Content-Length and decoded body bytes.
-        guard acceptedResponse, data.count <= ResetMonitor.responseByteLimit - body.count else {
-            finish(.failure(Rejection(failure: .invalidResponse)))
-            return
-        }
-        body.append(data)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard !finished else { return }
-        if let error {
-            finish(.failure(Rejection(failure: .network((error as NSError).code))))
-        } else if !acceptedResponse {
-            finish(.failure(Rejection(failure: .invalidResponse)))
-        } else if notModified {
-            finish(.success(.notModified))
-        } else {
-            do { finish(.success(.feed(try ResetFeed.decode(body), etag: responseETag))) }
-            catch { finish(.failure(Rejection(failure: .invalidData))) }
-        }
-    }
-
-    private func finish(_ result: Result<Outcome, Error>) {
-        guard !finished else { return }
-        finished = true
-        body.removeAll(keepingCapacity: false)
-        session.invalidateAndCancel()
-        completion(result)
     }
 }

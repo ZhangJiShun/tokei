@@ -1,0 +1,834 @@
+import SwiftUI
+
+// 底栏「资讯」页：AIHOT 热点榜 + 日报（2026-12-01 效果图 v4「头条榜 × 热度条」合并版）。
+// 热点：第 1 名一张大卡（整张点一下展开）→ 第 2、3 名并排小卡 → 第 4–10 名一行一条，每条一根热度条。
+// 日报：日期刊头 + ‹ › 翻天 → 头条大卡（整张点一下展开）→「今天共 N 条」分类比例条 + 分类筛选 → 条目。
+// 热度只有「多少个账号在讨论」（AIHOT 的 participantCount：它盯的媒体和账号里有多少个不同的号报道 / 发帖 / 转发过，
+// 同一个号只算 1 个，不是全网人数）；热度条长度 = 和第 1 名相比。
+
+enum NewsSection: String { case hot, daily }
+
+private enum NewsTone {
+    static let hot = Color(light: Color(red: 0.894, green: 0.341, blue: 0.180), dark: Color(red: 1.0, green: 0.478, blue: 0.271))
+    static let hotSoft = Color(light: Color(red: 0.961, green: 0.627, blue: 0.357), dark: Color(red: 1.0, green: 0.702, blue: 0.420))
+
+    static func category(_ c: NewsCategory) -> Color {
+        switch c {
+        case .models: return Color(nsColor: .systemIndigo)
+        case .products: return Color(nsColor: .systemBlue)
+        case .industry: return Color(nsColor: .systemTeal)
+        case .papers: return Color(nsColor: .systemOrange)
+        case .tips: return Color(nsColor: .systemGreen)
+        case .flash: return Color(nsColor: .systemPink)
+        case .other: return Theme.tTertiary
+        }
+    }
+}
+
+struct NewsPageView: View {
+    @ObservedObject var store: NewsStore
+    var section: NewsSection
+    var panelVisible: Bool
+
+    @State private var heroOpen = false
+    @State private var duoOpen: Int?
+    @State private var openRows: Set<String> = []
+    @State private var leadOpen = false
+    /// nil = 最新一期。
+    @State private var selectedDate: String?
+    @State private var filter: NewsCategory?
+    @State private var openItems: Set<String> = []
+
+    var body: some View {
+        Group {
+            if section == .hot { hotPage } else { dailyPage }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { if panelVisible { store.beginViewing() } }
+        .onDisappear { store.endViewing() }
+        .onChange(of: panelVisible) { visible in
+            if visible { store.beginViewing() } else { store.endViewing() }
+        }
+        // 只在资讯页开着、面板可见时联网；每分钟叫一次，节流在 NewsStore 里。
+        .task(id: panelVisible) {
+            guard panelVisible, !RenderMode.offscreen else { return }
+            while !Task.isCancelled {
+                store.refreshVisible()
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
+    }
+
+    // MARK: - 热点
+
+    @ViewBuilder
+    private var hotPage: some View {
+        let now = Date()
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(L("AI 热点榜"))
+                    .font(.system(size: Theme.fontSize(15), weight: .bold))
+                    .foregroundStyle(Theme.tPrimary)
+                Text(L("过去 48 小时讨论最多"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                hotStatus
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 9)
+
+            if store.hot.isEmpty {
+                if store.hotFailed || store.isRateLimited {
+                    failureCard(L("暂时连不上 AIHOT，热点榜拿不到")) { store.retryHot() }
+                } else {
+                    VStack(spacing: 8) {
+                        SkeletonBlock(height: 210, radius: 18)
+                        HStack(spacing: 8) { SkeletonBlock(height: 146, radius: 16); SkeletonBlock(height: 146, radius: 16) }
+                        SkeletonBlock(height: 300, radius: Theme.cardRadius)
+                    }
+                }
+            } else {
+                hero(store.hot[0], now: now).staggerIn(0)
+                if store.hot.count >= 3 {
+                    duo(now: now).padding(.top, 8).staggerIn(1)
+                }
+                if store.hot.count > 3 {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(L("继续看 No.04–%@", String(format: "%02d", store.hot.count)))
+                            .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
+                            .foregroundStyle(Theme.tSecondary)
+                        Spacer()
+                        Text(L("讨论账号"))
+                            .font(.system(size: Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tTertiary)
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.top, 16)
+                    .padding(.bottom, 7)
+                    restList(now: now).staggerIn(2)
+                }
+                footer(L("按来源数和讨论热度排名 · 热度条 = 讨论账号数和第 1 名相比 · 内容来自"),
+                       url: URL(string: "https://aihot.news/hot")!)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var hotStatus: some View {
+        if store.isRateLimited {
+            statusBadge(icon: "hourglass", text: L("AIHOT 限流中，稍后自动恢复"))
+        } else if store.hotFailed, let at = store.hotFetchedAt, !store.hot.isEmpty {
+            statusBadge(icon: "wifi.slash", text: L("离线 · %@ 的内容", NewsText.clock(at)))
+        } else if let at = store.hotFetchedAt {
+            Text(L("%@ 更新", NewsText.clock(at)))
+                .font(.system(size: Theme.fontSize(9.5)).monospacedDigit())
+                .foregroundStyle(Theme.tTertiary)
+        }
+    }
+
+    private func statusBadge(icon: String, text: String) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon).font(.system(size: Theme.fontSize(8.5)))
+            Text(text).font(.system(size: Theme.fontSize(9.5), weight: .medium)).lineLimit(1)
+        }
+        .foregroundStyle(Color.orange)
+    }
+
+    private func ratio(_ topic: HotTopic) -> Double {
+        let top = max(store.hot.map(\.participantCount).max() ?? 1, 1)
+        return min(Double(topic.participantCount) / Double(top), 1)
+    }
+
+    private func hero(_ topic: HotTopic, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                rankLabel(1, size: 10)
+                Spacer()
+                expandHint(open: heroOpen, closed: L("展开"))
+            }
+            Text(topic.title)
+                .font(.system(size: Theme.fontSize(18), weight: .bold))
+                .foregroundStyle(Theme.tPrimary)
+                .lineSpacing(1)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 7)
+            digest(topic, open: heroOpen, closedLines: 3)
+                .padding(.top, 7)
+            DisclosureReveal(open: heroOpen) {
+                VStack(alignment: .leading, spacing: 0) {
+                    sourcesLine(L("来源：%@", topic.sourceSummary()))
+                    linkButtons(topic.links).padding(.top, 9)
+                }
+                .padding(.top, 6)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: Theme.fontSize(13)))
+                    .foregroundStyle(NewsTone.hot)
+                Text("\(topic.participantCount)")
+                    .font(Font.num(Theme.fontSize(26), .bold))
+                    .tracking(-0.8)
+                    .foregroundStyle(Theme.tPrimary)
+                Text(L("个账号在讨论"))
+                    .font(.system(size: Theme.fontSize(10.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                Spacer(minLength: 6)
+                Text(L("%@ 个来源 · %@", topic.sourceCount, NewsText.ago(topic.latestAt, now: now)))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(1)
+            }
+            .padding(.top, 11)
+            NewsHeatBar(ratio: ratio(topic), height: 6).padding(.top, 8)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 13)
+        .padding(.bottom, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(glow(NewsTone.hot, radius: 18))
+        .glassCard(radius: 18)
+        .newsTapCard(radius: 18) {
+            Disclosure.toggle($heroOpen)
+        }
+    }
+
+    private func duo(now: Date) -> some View {
+        let pair = Array(store.hot[1...2])
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(pair) { topic in duoCard(topic) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            DisclosureReveal(open: duoOpen != nil) {
+                if let rank = duoOpen, let topic = store.hot.first(where: { $0.rank == rank }) {
+                    duoDetail(topic, now: now).padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private func duoCard(_ topic: HotTopic) -> some View {
+        let selected = duoOpen == topic.rank
+        return VStack(alignment: .leading, spacing: 0) {
+            rankLabel(topic.rank, size: 9)
+            Text(topic.title)
+                .font(.system(size: Theme.fontSize(13), weight: .semibold))
+                .foregroundStyle(Theme.tPrimary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            Spacer(minLength: 10)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("\(topic.participantCount)")
+                    .font(Font.num(Theme.fontSize(18), .bold))
+                    .foregroundStyle(Theme.tPrimary)
+                Text(L("个账号在讨论"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(1)
+            }
+            NewsHeatBar(ratio: ratio(topic), height: 4).padding(.top, 7)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, minHeight: 146, maxHeight: .infinity, alignment: .topLeading)
+        .glassCard(radius: 16)
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(NewsTone.hot.opacity(selected ? 0.9 : 0), lineWidth: 1.5)
+        }
+        .newsTapCard(radius: 16) {
+            let opening = duoOpen != topic.rank
+            if opening { store.loadDigest(topic.storyPublicId) }
+            withAnimation(Motion.disclose(opening: opening)) { duoOpen = opening ? topic.rank : nil }
+        }
+    }
+
+    private func duoDetail(_ topic: HotTopic, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(topic.title)
+                    .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button {
+                    withAnimation(Motion.disclose(opening: false)) { duoOpen = nil }
+                } label: {
+                    Text(L("收起")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            digest(topic, open: true, closedLines: nil).padding(.top, 5)
+            sourcesLine(L("来源：%@ · %@", topic.sourceSummary(), NewsText.ago(topic.latestAt, now: now))).padding(.top, 6)
+            linkButtons(topic.links).padding(.top, 9)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(radius: 16)
+    }
+
+    private func restList(now: Date) -> some View {
+        let rest = Array(store.hot.dropFirst(3))
+        return VStack(spacing: 0) {
+            ForEach(Array(rest.enumerated()), id: \.element.id) { index, topic in
+                if index > 0 { rule }
+                restRow(topic, now: now)
+            }
+        }
+        .padding(.horizontal, 12)
+        .glassCard()
+    }
+
+    private func restRow(_ topic: HotTopic, now: Date) -> some View {
+        let open = openRows.contains(topic.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if !open { store.loadDigest(topic.storyPublicId) }
+                Disclosure.toggle(topic.id, in: $openRows)
+            } label: {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 9) {
+                        Text(String(format: "%02d", topic.rank))
+                            .font(.system(size: Theme.fontSize(10.5), weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Theme.tTertiary)
+                            .frame(width: 20, alignment: .leading)
+                        HStack(spacing: 5) {
+                            if store.newIDs.contains(topic.id) { NewsNewTag() }
+                            Text(topic.title)
+                                .font(.system(size: Theme.fontSize(12.5), weight: open ? .semibold : .regular))
+                                .foregroundStyle(Theme.tPrimary)
+                                .lineLimit(open ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: open)
+                        }
+                        Spacer(minLength: 6)
+                        Text("\(topic.participantCount)")
+                            .font(Font.num(Theme.fontSize(13), .bold))
+                            .foregroundStyle(Theme.tPrimary)
+                    }
+                    NewsHeatBar(ratio: ratio(topic), height: 4).padding(.leading, 29)
+                }
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DisclosureHeaderStyle(bleed: 6, inset: 2))
+            DisclosureReveal(open: open) {
+                VStack(alignment: .leading, spacing: 0) {
+                    digest(topic, open: true, closedLines: nil)
+                    sourcesLine(L("%@ · %@", topic.sourceSummary(), NewsText.ago(topic.latestAt, now: now))).padding(.top, 6)
+                    linkButtons(topic.links).padding(.top, 9)
+                }
+                .padding(.leading, 29)
+                .padding(.bottom, 11)
+            }
+        }
+    }
+
+    /// 事件摘要：收起时第一段限几行，展开显示全部段落；还没拉到时是两行骨架；AIHOT 没写摘要时给一句提示。
+    @ViewBuilder
+    private func digest(_ topic: HotTopic, open: Bool, closedLines: Int?) -> some View {
+        let id = topic.storyPublicId ?? ""
+        if let paragraphs = store.digests[id], !paragraphs.isEmpty {
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array((open ? paragraphs : [paragraphs[0]]).enumerated()), id: \.offset) { _, text in
+                    Text(text)
+                        .font(.system(size: Theme.fontSize(11)))
+                        .foregroundStyle(Theme.tSecondary)
+                        .lineSpacing(3)
+                        .lineLimit(open ? nil : closedLines)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else if store.digests[id] != nil || topic.storyPublicId == nil {
+            digestNote(L("这件事还没有摘要，可以先看原文。"))
+        } else if store.isRateLimited && !store.isLoading(story: id) {
+            digestNote(L("AIHOT 限流中，摘要稍后自动补上。"))
+        } else if store.failedDigests.contains(id) && !store.isLoading(story: id) {
+            digestNote(L("摘要暂时拿不到，可以先看原文，稍后会自动再试。"))
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                SkeletonBlock(height: 10, radius: 4)
+                SkeletonBlock(height: 10, radius: 4).padding(.trailing, 60)
+            }
+        }
+    }
+
+    private func digestNote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: Theme.fontSize(11)))
+            .foregroundStyle(Theme.tTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: - 日报
+
+    private var currentDate: String? {
+        if let selectedDate, store.dates.contains(selectedDate) { return selectedDate }
+        return store.dates.first
+    }
+
+    @ViewBuilder
+    private var dailyPage: some View {
+        let now = Date()
+        VStack(alignment: .leading, spacing: 0) {
+            if selectedDate == nil, let hint = dailyHint(now: now) {
+                HStack(spacing: 5) {
+                    Image(systemName: "clock").font(.system(size: Theme.fontSize(9.5)))
+                    Text(hint).font(.system(size: Theme.fontSize(10)))
+                }
+                .foregroundStyle(Theme.tSecondary)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 8)
+            }
+            if let date = currentDate {
+                masthead(date, now: now)
+                if let report = store.dailies[date] {
+                    dailyContent(report, isToday: date == NewsText.shanghaiDate(now))
+                } else if store.failedDailies.contains(date) || store.isRateLimited {
+                    failureCard(L("这期日报暂时拿不到")) { store.retryDaily(date) }
+                } else {
+                    VStack(spacing: 8) {
+                        SkeletonBlock(height: 170, radius: 18)
+                        SkeletonBlock(height: 260, radius: Theme.cardRadius)
+                    }
+                    .onAppear { if !RenderMode.offscreen { store.loadDaily(date) } }
+                }
+            } else if store.dailyFailed || store.isRateLimited {
+                failureCard(L("暂时连不上 AIHOT，日报拿不到")) { store.retryDaily(nil) }
+            } else {
+                VStack(spacing: 8) {
+                    SkeletonBlock(height: 40, radius: 10)
+                    SkeletonBlock(height: 170, radius: 18)
+                    SkeletonBlock(height: 260, radius: Theme.cardRadius)
+                }
+            }
+            footer(L("每天北京时间 08:00 发布 · 内容来自"), url: URL(string: "https://aihot.news/daily")!)
+        }
+    }
+
+    private func dailyHint(now: Date) -> String? {
+        guard let latest = store.dates.first, latest != NewsText.shanghaiDate(now) else { return nil }
+        return NewsText.beforeDailyPublish(now) ? L("今天的日报 08:00 发布，先看上一期") : L("今天的日报还没出，先看上一期")
+    }
+
+    private func masthead(_ date: String, now: Date) -> some View {
+        let index = store.dates.firstIndex(of: date) ?? 0
+        let parts = NewsText.dayParts(date)
+        return HStack(alignment: .center, spacing: 10) {
+            Text(parts.map { String(format: "%02d.%02d", $0.month, $0.day) } ?? date)
+                .font(Font.num(Theme.fontSize(26), .bold))
+                .tracking(-0.6)
+                .foregroundStyle(Theme.tPrimary)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(L("%@ · 日报", parts?.weekday ?? ""))
+                        .font(.system(size: Theme.fontSize(12), weight: .semibold))
+                        .foregroundStyle(Theme.tPrimary)
+                    if let rel = NewsText.relativeDay(date, now: now) {
+                        Text(rel)
+                            .font(.system(size: Theme.fontSize(9), weight: .semibold))
+                            .foregroundStyle(Theme.tSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.controlFill))
+                    }
+                }
+                Text(L("08:00 发布"))
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+            }
+            Spacer(minLength: 6)
+            dayButton("chevron.left", enabled: index + 1 < store.dates.count, tip: L("前一天")) {
+                go(to: store.dates[index + 1], latest: false)
+            }
+            dayButton("chevron.right", enabled: index > 0, tip: L("后一天")) {
+                go(to: store.dates[index - 1], latest: index - 1 == 0)
+            }
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 2)
+        .padding(.bottom, 10)
+    }
+
+    private func go(to date: String, latest: Bool) {
+        store.loadDaily(date)
+        withAnimation(Motion.swap) {
+            selectedDate = latest ? nil : date
+            filter = nil
+            leadOpen = false
+            openItems = []
+        }
+    }
+
+    private func dayButton(_ icon: String, enabled: Bool, tip: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: Theme.fontSize(10), weight: .semibold))
+                .foregroundStyle(Theme.tSecondary)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Theme.controlFill))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.32)
+        .tip(tip)
+    }
+
+    @ViewBuilder
+    private func dailyContent(_ report: DailyReport, isToday: Bool) -> some View {
+        let entries = report.entries
+        if entries.isEmpty {
+            // 当天没有大事：AIHOT 会写一句「今日安静，无大事发生」。
+            VStack(spacing: 7) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: Theme.fontSize(18)))
+                    .foregroundStyle(Theme.tTertiary)
+                Text(report.lead?.title ?? L("这一天没有大事"))
+                    .font(.system(size: Theme.fontSize(13.5), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                if let p = report.lead?.leadParagraph {
+                    Text(p)
+                        .font(.system(size: Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 26)
+            .frame(maxWidth: .infinity)
+            .glassCard(radius: 18)
+        } else {
+            if let lead = report.lead { leadCard(lead, isToday: isToday).staggerIn(0) }
+            categoryOverview(report, isToday: isToday).padding(.top, 14)
+            chips(report).padding(.top, 10).padding(.bottom, 8)
+            itemList(entries).staggerIn(1)
+        }
+    }
+
+    private func leadCard(_ lead: DailyLead, isToday: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(isToday ? L("今日头条") : L("头条"))
+                .font(.system(size: Theme.fontSize(9.5), weight: .bold))
+                .tracking(0.6)
+                .foregroundStyle(Theme.accent)
+            Text(lead.title)
+                .font(.system(size: Theme.fontSize(16), weight: .bold))
+                .foregroundStyle(Theme.tPrimary)
+                .lineSpacing(1)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 5)
+            if let p = lead.leadParagraph, !p.isEmpty {
+                Text(p)
+                    .font(.system(size: Theme.fontSize(11)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .lineSpacing(3)
+                    .lineLimit(leadOpen ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                expandHint(open: leadOpen, closed: L("展开全文")).padding(.top, 6)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 13)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(glow(Theme.accent, radius: 18))
+        .glassCard(radius: 18)
+        .newsTapCard(radius: 18) {
+            Disclosure.toggle($leadOpen)
+        }
+    }
+
+    private func categoryOverview(_ report: DailyReport, isToday: Bool) -> some View {
+        let counts = report.categoryCounts
+        let total = max(counts.reduce(0) { $0 + $1.count }, 1)
+        return HStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(isToday ? L("今天共") : L("这期共"))
+                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
+                    .foregroundStyle(Theme.tSecondary)
+                Text("\(report.entries.count)")
+                    .font(Font.num(Theme.fontSize(15), .bold))
+                    .foregroundStyle(Theme.tPrimary)
+                Text(L("条"))
+                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
+                    .foregroundStyle(Theme.tSecondary)
+            }
+            .fixedSize()
+            GeometryReader { geo in
+                let gaps = CGFloat(max(counts.count - 1, 0)) * 2
+                HStack(spacing: 2) {
+                    ForEach(counts, id: \.category) { entry in
+                        Rectangle()
+                            .fill(NewsTone.category(entry.category))
+                            .opacity(filter == nil || filter == entry.category ? 1 : 0.22)
+                            .frame(width: max((geo.size.width - gaps) * CGFloat(entry.count) / CGFloat(total), 2))
+                    }
+                }
+                .clipShape(Capsule())
+                .animation(Motion.swap, value: filter)
+            }
+            .frame(height: 7)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func chips(_ report: DailyReport) -> some View {
+        FlowRow(spacing: 6) {
+            chip(nil, title: L("全部"), count: nil)
+            ForEach(report.categoryCounts, id: \.category) { entry in
+                chip(entry.category, title: entry.category.title, count: entry.count)
+            }
+        }
+    }
+
+    private func chip(_ category: NewsCategory?, title: String, count: Int?) -> some View {
+        let selected = filter == category
+        return Button {
+            withAnimation(Motion.swap) {
+                filter = category
+                openItems = []
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let category {
+                    Circle().fill(NewsTone.category(category)).frame(width: 6, height: 6)
+                }
+                Text(title)
+                if let count { Text("\(count)").fontWeight(.semibold).monospacedDigit() }
+            }
+            .font(.system(size: Theme.fontSize(10.5), weight: selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Theme.tPrimary : Theme.tSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(Capsule().fill(selected ? Theme.segmentThumb : Theme.controlFill))
+            .shadow(color: .black.opacity(selected ? 0.08 : 0), radius: 1, y: 1)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func itemList(_ entries: [(category: NewsCategory, item: DailyItem)]) -> some View {
+        let shown = Array(entries.enumerated()).filter { filter == nil || $0.element.category == filter }
+        return VStack(spacing: 0) {
+            ForEach(Array(shown.enumerated()), id: \.element.offset) { position, pair in
+                if position > 0 { rule }
+                itemRow(pair.element.category, pair.element.item, key: "\(pair.offset)-\(pair.element.item.id)")
+            }
+        }
+        .padding(.horizontal, 12)
+        .glassCard()
+    }
+
+    private func itemRow(_ category: NewsCategory, _ item: DailyItem, key: String) -> some View {
+        let open = openItems.contains(key)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                Disclosure.toggle(key, in: $openItems)
+            } label: {
+                HStack(alignment: .top, spacing: 9) {
+                    Text(category.title)
+                        .font(.system(size: Theme.fontSize(9), weight: .bold))
+                        .foregroundStyle(NewsTone.category(category))
+                        .frame(width: 24, alignment: .leading)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.title)
+                            .font(.system(size: Theme.fontSize(12.5), weight: .medium))
+                            .foregroundStyle(Theme.tPrimary)
+                            .lineLimit(open ? nil : 2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !item.sourceName.isEmpty {
+                            Text(item.sourceName)
+                                .font(.system(size: Theme.fontSize(9.5)))
+                                .foregroundStyle(Theme.tTertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    DisclosureChevron(open: open, size: 9).padding(.top, 3)
+                }
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DisclosureHeaderStyle(bleed: 6, inset: 2))
+            DisclosureReveal(open: open) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let summary = item.summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.system(size: Theme.fontSize(11)))
+                            .foregroundStyle(Theme.tSecondary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    linkButtons(item.links).padding(.top, 9)
+                }
+                .padding(.leading, 33)
+                .padding(.bottom, 11)
+            }
+        }
+    }
+
+    // MARK: - 小部件
+
+    private var rule: some View {
+        Rectangle().fill(Theme.separator).frame(height: 0.5)
+    }
+
+    private func rankLabel(_ rank: Int, size: CGFloat) -> some View {
+        Text(String(format: "NO.%02d", rank))
+            .font(.system(size: Theme.fontSize(size), weight: .bold, design: .monospaced))
+            .tracking(1.6)
+            .foregroundStyle(NewsTone.hot)
+    }
+
+    private func expandHint(open: Bool, closed: String) -> some View {
+        HStack(spacing: 4) {
+            Text(open ? L("收起") : closed)
+            DisclosureChevron(open: open, size: 8.5, color: Theme.accent)
+        }
+        .font(.system(size: Theme.fontSize(10)))
+        .foregroundStyle(Theme.accent)
+    }
+
+    private func sourcesLine(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: Theme.fontSize(9.5)))
+            .foregroundStyle(Theme.tTertiary)
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func linkButtons(_ links: NewsLinks) -> some View {
+        HStack(spacing: 6) {
+            if let url = links.originalURL { NewsLinkButton(title: L("看原文"), url: url) }
+            if let url = links.aihotURL { NewsLinkButton(title: L("在 AIHOT 打开"), url: url) }
+        }
+    }
+
+    private func glow(_ color: Color, radius: CGFloat) -> some View {
+        RadialGradient(colors: [color.opacity(0.18), color.opacity(0)], center: .topLeading,
+                       startRadius: 0, endRadius: 260)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    private func footer(_ text: String, url: URL) -> some View {
+        HStack(spacing: 3) {
+            Text(text)
+            Link(destination: url) {
+                Text("AIHOT").underline().foregroundStyle(Theme.tSecondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .font(.system(size: Theme.fontSize(9)))
+        .foregroundStyle(Theme.tTertiary)
+        .lineLimit(2)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 14)
+        .padding(.bottom, 2)
+    }
+
+    private func failureCard(_ title: String, retry: @escaping () -> Void) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: store.isRateLimited ? "hourglass" : "wifi.slash")
+                .font(.system(size: Theme.fontSize(18)))
+                .foregroundStyle(Theme.tTertiary)
+            Text(title)
+                .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
+                .foregroundStyle(Theme.tPrimary)
+            Text(store.isRateLimited ? L("AIHOT 限制了访问次数，过一会儿会自动恢复") : L("检查一下网络，或稍后再试"))
+                .font(.system(size: Theme.fontSize(10)))
+                .foregroundStyle(Theme.tTertiary)
+            if !store.isRateLimited {
+                SettingsActionButton(icon: "arrow.clockwise", title: L("重试"), action: retry)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(.vertical, 26)
+        .frame(maxWidth: .infinity)
+        .glassCard(radius: 18)
+    }
+}
+
+/// 热度条：长度 = 讨论账号数和第 1 名相比。
+private struct NewsHeatBar: View {
+    var ratio: Double
+    var height: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.trackFill)
+                Capsule()
+                    .fill(LinearGradient(colors: [NewsTone.hotSoft, NewsTone.hot], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(height, geo.size.width * ratio))
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+private struct NewsNewTag: View {
+    var body: some View {
+        Text(L("新"))
+            .font(.system(size: Theme.fontSize(8.5), weight: .bold))
+            .foregroundStyle(NewsTone.hot)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(NewsTone.hot.opacity(0.16)))
+            .tip(L("上次打开资讯页之后新进榜"))
+    }
+}
+
+private struct NewsLinkButton: View {
+    var title: String
+    var url: URL
+
+    var body: some View {
+        Link(destination: url) {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.right").font(.system(size: Theme.fontSize(9)))
+                Text(title).font(.system(size: Theme.fontSize(10), weight: .medium))
+            }
+            .foregroundStyle(Theme.tPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 整张卡片可点（2026-12-01 用户要求：大卡在范围内随便点一下就展开，不必去点右上角）。
+/// 卡里的链接按钮自己接点击，不会把卡片收起来。
+private struct NewsTapCard: ViewModifier {
+    var radius: CGFloat
+    var action: () -> Void
+    @State private var hover = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Theme.tPrimary.opacity(hover ? 0.03 : 0))
+                    .allowsHitTesting(false)
+                    .animation(Motion.hover, value: hover)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .onTapGesture(perform: action)
+            .onHover { hover = $0 }
+    }
+}
+
+private extension View {
+    func newsTapCard(radius: CGFloat, action: @escaping () -> Void) -> some View {
+        modifier(NewsTapCard(radius: radius, action: action))
+    }
+}

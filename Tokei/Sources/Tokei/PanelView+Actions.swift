@@ -11,6 +11,7 @@ extension PanelView {
             case .cards: return sel.label
             case .quotaHistory: return L("额度")
             case .dashboard: return L("用量")
+            case .news: return newsSection == .hot ? L("热点") : L("日报")
             case .accounts: return L("账号")
             case .projects: return L("项目")
             case .tools: return L("小工具")

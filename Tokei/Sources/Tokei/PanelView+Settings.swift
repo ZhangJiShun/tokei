@@ -32,6 +32,12 @@ extension PanelView {
         .onChange(of: codexSubscriptionLookupEnabled) { _ in store.refresh() }
         .onChange(of: codexLiveQuotaEnabled) { _ in store.refresh() }
         .onChange(of: autoPricingEnabled) { _ in store.refresh() }
+        .onChange(of: aihotNewsEnabled) { enabled in
+            // 关掉资讯：底栏那一格消失，进行中的请求取消；正停在资讯页就回总览。
+            guard !enabled else { return }
+            NewsStore.shared.stopAll()
+            if mode == .news { withAnimation(Motion.page) { mode = .cards } }
+        }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
             ResetMonitor.codex.refresh(enabled: enabled && showCodex)
         }
@@ -1828,6 +1834,8 @@ extension PanelView {
                     .fixedSize(horizontal: false, vertical: true)
                 settingsToggleRow(L("模型价格自动核对"), isOn: $autoPricingEnabled)
                 settingsRowCaption(L("默认开启，可随时关闭。今天用到价格表里没有的模型时，从 OpenRouter 和 OpenAI 官网的公开价目核对价格，不发送用量或凭据；关闭后只用内置价格表。"))
+                settingsToggleRow(L("资讯（AIHOT 热点与日报）"), isOn: $aihotNewsEnabled)
+                settingsRowCaption(L("默认开启，可随时关闭。底栏「资讯」页从 aihot.news 读公开的热点榜和日报，只在打开这一页时联网，不带任何登录信息或用量；关闭后底栏不再显示「资讯」。"))
                 settingsValueRow(L("检查更新")) {
                     Text(Updater.isLocalBuild ? L("每小时") : L("定时"))
                         .font(.system(size: Theme.fontSize(10.5)))

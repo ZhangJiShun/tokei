@@ -61,6 +61,8 @@ public enum TokeiPaths {
     public static func resetAnnouncementsFile(_ slug: String) -> URL {
         tokeiDir().appendingPathComponent("\(slug.replacingOccurrences(of: "-", with: "_"))_reset_announcements.json")
     }
+    /// 资讯页（AIHOT 热点榜、事件摘要、日报）的本地缓存：没网时照样显示上次的内容。
+    public static var newsCacheFile: URL { tokeiDir().appendingPathComponent("aihot_news_cache.json") }
     public static var doubaoWorkQuotaCacheFile: URL { tokeiDir().appendingPathComponent("doubaowork_quota_cache.json") }
     public static var antigravityDirsFile: URL { tokeiDir().appendingPathComponent("antigravity_dirs.json") }
     public static var grokBotAuthMarkerFile: URL { tokeiDir().appendingPathComponent("grok_bot_keychain_authorized") }

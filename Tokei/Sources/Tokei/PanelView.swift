@@ -84,9 +84,13 @@ struct PanelView: View {
     @State var mode: PanelMode = PanelView.initialMode
     /// 「统计」标签里上次看的是额度页还是用量（数据页）：点底部「统计」回到这一半。
     @State var lastStatsMode: PanelMode = .quotaHistory
+    /// 「资讯」页顶部「热点 | 日报」停在哪一边（面板开着期间记住，切走再回来不变）。
+    @State var newsSection: NewsSection = PanelView.initialNewsSection
+    /// 离屏截图（--news-section daily）从日报那一边开始。
+    static var initialNewsSection: NewsSection = .hot
     @State var trailProjects: [TrailProject]?
     enum PanelMode: String {
-        case cards, quotaHistory, dashboard, accounts, projects, tools, settings
+        case cards, quotaHistory, dashboard, news, accounts, projects, tools, settings
         /// 额度页、数据页同属底部「统计」标签。
         var isStats: Bool { self == .quotaHistory || self == .dashboard }
     }
@@ -164,6 +168,7 @@ struct PanelView: View {
     @AppStorage(ResetSource.antigravity.enabledKey) var antigravityResetAnnouncementsEnabled = true
     @AppStorage(ResetSource.claude.enabledKey) var claudeResetAnnouncementsEnabled = true
     @AppStorage(ResetSource.grokBot.enabledKey) var grokBotResetAnnouncementsEnabled = true
+    @AppStorage(AppPreferences.aihotNewsEnabled.name) var aihotNewsEnabled = true
     @AppStorage("codexSubscriptionLookupEnabled") var codexSubscriptionLookupEnabled = true
     @AppStorage("codexLiveQuotaEnabled") var codexLiveQuotaEnabled = true
     @AppStorage("autoPricingEnabled") var autoPricingEnabled = true
@@ -342,6 +347,9 @@ struct PanelView: View {
             if mode.isStats {
                 statsSwitcher
                     .padding(.horizontal, PanelTabBar.edgeInset - Theme.outerPad)
+            } else if mode == .news {
+                newsSwitcher
+                    .padding(.horizontal, PanelTabBar.edgeInset - Theme.outerPad)
             }
         }
         .padding(.horizontal, Theme.outerPad)
@@ -349,13 +357,17 @@ struct PanelView: View {
         .padding(.bottom, 6)
     }
 
-    /// 底部标签栏：总览 · 额度 · 数据 · 账号 · 项目 · 工具 · 设置，固定在面板底部。
+    /// 底部标签栏：总览 · 统计 · 资讯 · 账号 · 项目 · 小工具 · 设置，固定在面板底部。
     var tabBar: some View {
         PanelTabBar(
             tabs: [
                 .init(id: PanelMode.cards.rawValue, icon: "square.grid.2x2", label: L("总览")),
                 // 额度页和数据页合成一个「统计」标签，页面顶部「额度 | 用量」切换（两页内容原样不动）。
                 .init(id: Self.statsTabID, icon: "chart.bar", label: L("统计")),
+            ] + (aihotNewsEnabled ? [
+                // AIHOT 热点榜 + 日报（2026-12-01 效果图 v4）；设置 › 隐私与网络 里关掉后整格不显示。
+                PanelTab(id: PanelMode.news.rawValue, icon: "newspaper", label: L("资讯")),
+            ] : []) + [
                 .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
                 .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
                 .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("小工具")),
@@ -395,6 +407,14 @@ struct PanelView: View {
                             prominent: true)
             if mode == .dashboard && hasMultipleDevices { deviceScopePicker }
         }
+    }
+
+    /// 「资讯」页顶部的「热点 | 日报」切换，样子和统计页的「额度 | 用量」一样。
+    var newsSwitcher: some View {
+        ChoiceSegmented(options: [(id: NewsSection.hot, label: L("热点")),
+                                  (id: NewsSection.daily, label: L("日报"))],
+                        selection: $newsSection,
+                        prominent: true)
     }
 
     @ViewBuilder
@@ -493,6 +513,9 @@ struct PanelView: View {
                 }
             } else if mode == .projects {
                 ProjectTrailView(cached: $trailProjects)
+            } else if mode == .news {
+                NewsPageView(store: NewsStore.shared, section: newsSection,
+                             panelVisible: store.popoverVisible)
             } else if mode == .tools {
                 toolsContent
             } else if mode == .settings {
