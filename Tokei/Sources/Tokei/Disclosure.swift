@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 全面板唯一的折叠 / 展开组件（2026-11-18 效果图 v8 定稿「A 平滑」）。
+// 全面板唯一的折叠 / 展开组件（2026-11-18 效果图 v8 定稿「A 平滑」；总览工具行另有「边缘显影」出场，见 `DisclosureRevealStyle`）。
 //
 // 以前 14 处折叠各写各的：内容 `if open { … }` 一下子插到最终位置，下面的东西还在慢慢让开，
 // 动画那一下内容会叠在别的行上；箭头有 4 种画法，收起和展开一样慢。现在统一成：
@@ -78,14 +78,24 @@ private struct RevealLayout: Layout {
     }
 }
 
+/// 折叠内容的出场方式。
+/// · `.standard`：整块淡入（全面板通用，2026-11-18 定稿「A 平滑」）；
+/// · `.edge`：「边缘显影」（2026-12-01 效果图 v3 定稿「聚光卡片底 + C1 边缘显影」，目前只用在总览工具行）：
+///   动画期间底边是一道 28pt 的柔和渐隐、没有一刀切的裁切线；内容里用 `RevealVStack` 排的每一块，
+///   在长开的边缘到达它时，从微模糊、下沉 8pt 清晰落位；块里的额度条、缓存环从 0 长出（见 `RevealGrow`）。
+enum DisclosureRevealStyle { case standard, edge }
+
 /// 可折叠的内容。收起时不占高度、不响应点击、读屏跳过；从没展开过的内容不会被搭建（省得收着的详情也在后台算）。
 struct DisclosureReveal<Content: View>: View {
     var open: Bool
+    var style: DisclosureRevealStyle
     @ViewBuilder var content: () -> Content
     @State private var built: Bool
+    @State private var contentHeight: CGFloat = 0
 
-    init(open: Bool, @ViewBuilder content: @escaping () -> Content) {
+    init(open: Bool, style: DisclosureRevealStyle = .standard, @ViewBuilder content: @escaping () -> Content) {
         self.open = open
+        self.style = style
         self.content = content
         _built = State(initialValue: open)
     }
@@ -100,21 +110,173 @@ struct DisclosureReveal<Content: View>: View {
         }
     }
 
+    private var edge: Bool { style == .edge }
+
     private var revealed: some View {
         RevealLayout(progress: open ? 1 : 0) {
             if built || open {
                 VStack(alignment: .leading, spacing: 0) { content() }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    // 里面再套的普通折叠（如按模型）把显影上下文清掉，只让这一层的块参与显影。
+                    .environment(\.edgeReveal, edge ? EdgeRevealContext(open: open, height: contentHeight) : nil)
+                    .coordinateSpace(name: EdgeRevealItem.space)
+                    .background(GeometryReader { geo in
+                        Color.clear.preference(key: RevealContentHeightKey.self, value: geo.size.height)
+                    })
+                    .onPreferenceChange(RevealContentHeightKey.self) { contentHeight = $0 }
                     .opacity(open ? 1 : 0)
-                    .animation(Motion.discloseFade(opening: open), value: open)
-                    .transition(.opacity.animation(Motion.discloseFade(opening: true)))
+                    // 边缘显影：展开时整块不再淡入，交给每一块自己出场；收起时照旧整块快速淡掉。
+                    .animation(edge && open ? nil : Motion.discloseFade(opening: open), value: open)
+                    .transition(edge ? .identity : .opacity.animation(Motion.discloseFade(opening: true)))
             }
         }
+        .modifier(EdgeFadeMask(progress: open ? 1 : 0, enabled: edge))
         .animation(Motion.disclose(opening: open), value: open)
         .clipped()
         .allowsHitTesting(open)
         .accessibilityHidden(!open)
         .onChange(of: open) { if $0 { built = true } }
+    }
+}
+
+// MARK: - 边缘显影（DisclosureRevealStyle.edge）
+
+/// 显影上下文：由 `DisclosureReveal(style: .edge)` 传给里面的 `RevealVStack` 各块。
+struct EdgeRevealContext: Equatable {
+    var open: Bool
+    /// 内容的完整高度，用来算「长开的边缘什么时候到达某一块」。
+    var height: CGFloat
+}
+
+/// 每一块传给自己里面的条和环：现在该不该显示、晚多少秒（和这块的出场对齐）。
+struct RevealGrow: Equatable {
+    var shown: Bool
+    var delay: Double
+}
+
+private struct EdgeRevealKey: EnvironmentKey { static let defaultValue: EdgeRevealContext? = nil }
+private struct RevealGrowKey: EnvironmentKey { static let defaultValue: RevealGrow? = nil }
+
+extension EnvironmentValues {
+    var edgeReveal: EdgeRevealContext? {
+        get { self[EdgeRevealKey.self] }
+        set { self[EdgeRevealKey.self] = newValue }
+    }
+    /// 不在边缘显影里时为 nil：条和环照常直接画到当前值。
+    var revealGrow: RevealGrow? {
+        get { self[RevealGrowKey.self] }
+        set { self[RevealGrowKey.self] = newValue }
+    }
+}
+
+private struct RevealContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct RevealItemYKey: PreferenceKey {
+    static let defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
+}
+
+/// 动画期间折叠区底边的柔和渐隐：随高度动画一起插值，长到位时渐隐高度归零（静止时和普通裁切完全一样）。
+private struct EdgeFadeMask: ViewModifier, Animatable {
+    var progress: CGFloat
+    var enabled: Bool
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        if enabled {
+            let fade = 28 * min(1, max(0, (1 - progress) * 10))
+            content.mask(
+                GeometryReader { geo in
+                    VStack(spacing: 0) {
+                        Rectangle().fill(Color.black)
+                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: min(fade, geo.size.height))
+                    }
+                }
+            )
+        } else {
+            content
+        }
+    }
+}
+
+/// 和 `VStack` 一样排版；放在 `DisclosureReveal(style: .edge)` 里时，每个子视图各自按位置显影。
+/// 不在边缘显影里（工具卡片单独出现在别处）时就是普通 VStack。
+struct RevealVStack<Content: View>: View {
+    var alignment: HorizontalAlignment
+    var spacing: CGFloat?
+    var content: Content
+
+    init(alignment: HorizontalAlignment = .leading, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        _VariadicView.Tree(RevealVStackRoot(alignment: alignment, spacing: spacing)) { content }
+    }
+}
+
+private struct RevealVStackRoot: _VariadicView_UnaryViewRoot {
+    var alignment: HorizontalAlignment
+    var spacing: CGFloat?
+
+    func body(children: _VariadicView.Children) -> some View {
+        VStack(alignment: alignment, spacing: spacing) {
+            ForEach(children) { child in
+                child.modifier(EdgeRevealItem())
+            }
+        }
+    }
+}
+
+/// 一块内容的显影：长开的边缘到达它时（按它在内容里的 y 算延迟），从微模糊、下沉 8pt、透明，平滑落位；
+/// 收起时原地快速变虚淡掉（不往下掉），淡完再悄悄挪回下沉位，下次展开仍从下面升上来。
+struct EdgeRevealItem: ViewModifier {
+    static let space = "disclosureReveal"
+    @Environment(\.edgeReveal) private var context
+    @State private var y: CGFloat = 0
+    @State private var appeared = false
+    @State private var parked = true
+
+    func body(content: Content) -> some View {
+        if let context, !Motion.reduced {
+            let shown = context.open && appeared
+            let delay = Motion.revealDelay(y: y, height: context.height)
+            content
+                .environment(\.revealGrow, RevealGrow(shown: shown, delay: delay))
+                .blur(radius: shown ? 0 : (context.open ? 4 : 3))
+                .offset(y: shown || !parked ? 0 : 8)
+                .opacity(shown ? 1 : 0)
+                .animation(Motion.revealItem(opening: shown, delay: delay), value: shown)
+                .background(GeometryReader { geo in
+                    Color.clear.preference(key: RevealItemYKey.self, value: geo.frame(in: .named(Self.space)).minY)
+                })
+                .onPreferenceChange(RevealItemYKey.self) { if $0.isFinite { y = $0 } }
+                .onAppear {
+                    // 第一次展开时内容刚搭好：等这一帧量完位置再出场。
+                    DispatchQueue.main.async { appeared = true }
+                }
+                .onChange(of: context.open) { open in
+                    if open { return }
+                    parked = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Motion.revealParkDelay) {
+                        var quiet = Transaction()
+                        quiet.disablesAnimations = true
+                        withTransaction(quiet) { parked = true }
+                    }
+                }
+        } else {
+            content
+        }
     }
 }
 
