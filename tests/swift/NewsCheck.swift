@@ -387,17 +387,33 @@ struct NewsCheck {
         let afterRefreshStories = NewsFixture.requests.filter { $0.url!.path.hasSuffix(storyID) }.count
         try expect(afterRefreshStories == beforeRefreshStories + 1, "保鲜刷新只拉一次不循环：\(afterRefreshStories - beforeRefreshStories)")
 
-        // 旧版缓存（缺 digestFetchedAt / links.story / highlights）能无损解码，且不会立即重拉已有摘要。
+        // 旧版缓存（缺 digestFetchedAt / links.story / highlights）能无损解码，且重新打开后会自动补齐缺失的新字段：
+        // - 热点缺 links.story：init 清掉旧 ETag，避免 304 永远沿用缺 story 的旧缓存；
+        // - 有条目的日报缺 highlights：loadDaily / refreshVisible 静默重拉补齐「精选」标签，补完后不再重复拉。
         let legacyCacheURL = root.appendingPathComponent("legacy.json")
         let legacyJSON = json("""
         {"hot":[{"rank":1,"id":"a","storyPublicId":"\(storyID)","title":"旧缓存标题","links":{"aihot":"https://aihot.news/items/a"},"sourceCount":3,"participantCount":12,"latestAt":"2026-12-01T04:00:00.000Z"}],
-         "hotFetchedAt":"2026-12-01T04:00:00.000Z","digests":{"\(storyID)":["旧摘要。"]},"dates":["2026-12-01"],
-         "dailies":{"2026-12-01":{"date":"2026-12-01","sections":[]}}}
+         "hotFetchedAt":"2026-12-01T04:00:00.000Z","hotETag":"W/\\"old-hot\\"","digests":{"\(storyID)":["旧摘要。"]},"dates":["2026-12-01"],
+         "dailies":{"2026-12-01":{"date":"2026-12-01","sections":[{"label":"模型发布/更新","items":[{"id":"m2","title":"模型二","links":{"aihot":"https://aihot.news/items/m2"}}]}]}}}
         """)
         try legacyJSON.write(to: legacyCacheURL)
         let legacyStore = NewsStore(session: session, cacheURL: legacyCacheURL, defaults: defaults)
         try expect(legacyStore.hot.count == 1 && legacyStore.digests[storyID] == ["旧摘要。"] && legacyStore.dailies["2026-12-01"] != nil,
                    "旧版缓存格式向后兼容")
+        NewsFixture.reset([
+            "/api/v1/hot-topics": { p in p.respond(200, hotJSON(["a"]), headers: ["ETag": "W/\"new-hot\""]) },
+            "/api/v1/dailies/2026-12-01": { p in p.respond(200, dailyJSON) },
+        ])
+        legacyStore.refreshVisible(now: noon)
+        try wait({ legacyStore.dailies["2026-12-01"]?.highlightIDs == ["m2"] && legacyStore.hot.first?.links.storyURL != nil && !legacyStore.isLoading },
+                 "旧缓存缺 highlights 和 story 时自动静默补拉")
+        let hotReq = NewsFixture.requests.first { $0.url?.path == "/api/v1/hot-topics" }
+        try expect(hotReq?.value(forHTTPHeaderField: "If-None-Match") == nil, "旧缓存热点缺 story 时不带旧 ETag，确保补全 story 链接")
+        let dailyCallsAfterUpgrade = NewsFixture.requests.filter { $0.url?.path == "/api/v1/dailies/2026-12-01" }.count
+        legacyStore.loadDaily("2026-12-01", now: noon.addingTimeInterval(60))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        let dailyCallsLater = NewsFixture.requests.filter { $0.url?.path == "/api/v1/dailies/2026-12-01" }.count
+        try expect(dailyCallsLater == dailyCallsAfterUpgrade, "补拉出 highlights 后不再重复拉同一期日报")
 
         // 跳到别的主机：拒绝。
         let other = NewsStore(session: session, cacheURL: root.appendingPathComponent("other.json"), defaults: defaults)

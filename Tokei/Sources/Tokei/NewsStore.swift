@@ -78,6 +78,7 @@ final class NewsStore: ObservableObject {
     private var hotFailures = 0
     private var lastHotAttempt = Date.distantPast
     private var lastArchiveAttempt = Date.distantPast
+    private var lastDailyAttempt = Date.distantPast
     private var requests: [String: (token: UUID, request: AIHotRequest)] = [:]
     private var seenBaseline: Set<String>?
     /// 界面要过的摘要（第 1 名、展开过的行和小卡）：拉失败或被限流时，之后的 `refreshVisible` 替它们补拉。
@@ -102,7 +103,9 @@ final class NewsStore: ObservableObject {
            let cache = try? NewsDecoding.decoder().decode(Cache.self, from: data) {
             hot = cache.hot.sorted { $0.rank < $1.rank }
             hotFetchedAt = cache.hotFetchedAt
-            hotETag = cache.hot.isEmpty ? nil : cache.hotETag
+            // 旧版缓存的热点没有 links.story：丢弃旧 ETag（保留现有榜单不闪骨架），下次刷新拿 200 补齐事件汇总页链接。
+            let missingStoryLink = hot.contains { $0.storyPublicId != nil && $0.links.story == nil }
+            hotETag = (cache.hot.isEmpty || missingStoryLink) ? nil : cache.hotETag
             digests = cache.digests
             if let fetched = cache.digestFetchedAt {
                 digestFetchedAt = fetched
@@ -147,8 +150,15 @@ final class NewsStore: ObservableObject {
         }
         if let latest = dates.first {
             failedDailies.remove(latest)
-            loadDaily(latest, now: now)
+            let canForceDaily = now.timeIntervalSince(lastDailyAttempt) >= Self.manualRefreshInterval
+            loadDaily(latest, force: canForceDaily, now: now)
         }
+    }
+
+    private func needsDailyRefresh(_ date: String) -> Bool {
+        guard let report = dailies[date] else { return true }
+        // 旧版缓存未持久化 highlights（编辑精选）；有条目的旧缓存静默补拉一次，拉完后归一化为数组不再重拉。
+        return report.highlights == nil && !report.entries.isEmpty
     }
 
     private func needsDigestRefresh(_ topic: HotTopic) -> Bool {
@@ -241,12 +251,14 @@ final class NewsStore: ObservableObject {
         }
     }
 
-    /// 某一期日报：只在要显示时拉一次。
-    func loadDaily(_ date: String, now: Date = Date()) {
-        guard isEnabled, Self.isSafeDate(date), dailies[date] == nil, !failedDailies.contains(date),
+    /// 某一期日报：缺缓存或旧版缓存缺 highlights 字段时静默拉取（已有旧缓存时保留原内容不闪骨架）。
+    func loadDaily(_ date: String, force: Bool = false, now: Date = Date()) {
+        guard isEnabled, Self.isSafeDate(date), force || needsDailyRefresh(date), !failedDailies.contains(date),
               requests["daily-\(date)"] == nil, !blocked(now) else { return }
+        lastDailyAttempt = now
         start("daily-\(date)", path: Self.dailyPath(date), decode: NewsDecoding.daily) { [weak self] outcome in
-            guard let self, case .value(let report, _) = outcome else { return }
+            guard let self, case .value(var report, _) = outcome else { return }
+            if report.highlights == nil { report.highlights = [] }
             self.dailies[date] = report
             self.dailyFailed = false
             self.trimDailies(keeping: date)
@@ -299,6 +311,7 @@ final class NewsStore: ObservableObject {
     func stopAll() {
         if requests["hot"] != nil { lastHotAttempt = .distantPast }
         if requests["archive"] != nil { lastArchiveAttempt = .distantPast }
+        if requests.keys.contains(where: { $0.hasPrefix("daily-") }) { lastDailyAttempt = .distantPast }
         for entry in requests.values { entry.request.cancel() }
         requests.removeAll()
         if saveWorkItem != nil {
