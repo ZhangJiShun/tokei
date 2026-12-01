@@ -65,6 +65,10 @@ struct PanelView: View {
     @State var resetOverviewOpen = false
     /// 四家一览点了某一行：展开那家卡片后滚到它的重置区。
     @State var resetScrollTarget: String?
+    /// 总览工具行展开 / 收起时的跟随滚动（见 `followToolDisclosure`）。
+    @State var toolScrollMetrics = ToolScrollMetrics()
+    /// 滚动内容底部临时垫出的空白：滚动和高度同时动时，不让滚动区按当下的内容高度把滚动位置卡住或弹回。
+    @State var toolScrollSlack: CGFloat = 0
     /// 面板皮肤：每日轮换（七曜，默认）或固定某一套（含玻璃原版），见 Skin.swift。
     @AppStorage(SkinChoice.defaultsKey) var skinChoice = SkinChoice.rotate
     /// 菜单栏动态显示：用哪个 AI 工具，菜单栏就换成它的图标环 + 剩余用量。
@@ -438,6 +442,8 @@ struct PanelView: View {
                         .padding(.vertical, 4)
                         // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
                         .skinSceneAnchor(.scroll)
+                        .environment(\.toolScrollMetrics, toolScrollMetrics)
+                        .padding(.bottom, toolScrollSlack)
                 }
                 // 统计页「额度 | 用量」是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
                 .onChange(of: mode) { next in
@@ -456,11 +462,90 @@ struct PanelView: View {
                     withAnimation(Motion.page) { proxy.scrollTo(target, anchor: .center) }
                     resetScrollTarget = nil
                 }
+                // 工具行展开 / 收起：滚动和卡片高度用同一条弹簧同时走（见 followToolDisclosure）。
+                .onPreferenceChange(RevealHeightsKey.self) { toolScrollMetrics.contents = $0 }
+                .onChange(of: expandedTools) { [old = expandedTools] next in
+                    followToolDisclosure(old: old, next: next, proxy: proxy)
+                }
                 // 深链跳到设置某一行：滚到那一行（它闪的同时）。
                 .onChange(of: settingsFlashKey) { key in
                     guard let key else { return }
                     withAnimation(Motion.page) { proxy.scrollTo(key, anchor: .center) }
                 }
+            }
+        }
+    }
+
+    /// 总览工具行展开 / 收起时的跟随滚动（2026-12-01 录屏：原先卡片长完停半秒才滚，收起时整页瞬间弹回顶部）。
+    /// · 展开：点下去就和高度同一条弹簧一起滚，目标直接是详情底部的锚点（它在长开过程中已经在最终位置），
+    ///   卡片底边一路贴着可见区下沿；卡片比可见区还高时改为行头贴上沿。本来就看得全的不动。
+    /// · 收起：收完后滚动位置会超出范围的，和高度同一条弹簧一起往回滚，不再等内容变短后一下子弹回。
+    /// 位置只在点击时向 AppKit 现量一次（ToolScrollMetrics），动画每帧不做测量；底部临时垫空白，防止滚动中途被卡住或弹回。
+    func followToolDisclosure(old: Set<String>, next: Set<String>, proxy: ScrollViewProxy) {
+        // 四家一览跳过来的展开有自己的滚动目标。
+        guard resetScrollTarget == nil else { return }
+        let opened = next.subtracting(old), closed = old.subtracting(next)
+        guard opened.count + closed.count == 1, let id = opened.first ?? closed.first else { return }
+        let opening = !opened.isEmpty
+        let metrics = toolScrollMetrics
+        guard let first = metrics.snapshot(id, slack: toolScrollSlack) else { return }
+        // 序号放在引用盒子里：@State 在同一次更新里刚写完再读可能还是旧值（46232f9 因此整段不滚）。
+        metrics.token += 1
+        let token = metrics.token
+        let bottomMargin: CGFloat = 6
+        let noAnimation: Transaction = { var t = Transaction(); t.disablesAnimations = true; return t }()
+
+        func releaseSlack(after seconds: Double) async {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if metrics.token == token { withTransaction(noAnimation) { toolScrollSlack = 0 } }
+        }
+
+        if opening {
+            Task { @MainActor in
+                // 第一次展开时内容刚搭出来，等几帧量到完整高度。
+                var height = metrics.contents[id] ?? 0
+                var tries = 0
+                while height <= 0 && tries < 8 {
+                    try? await Task.sleep(nanoseconds: 16_000_000)
+                    tries += 1
+                    height = metrics.contents[id] ?? 0
+                }
+                guard metrics.token == token, expandedTools.contains(id), height > 0 else { return }
+                let snap = metrics.snapshot(id, slack: toolScrollSlack) ?? first
+                let rowHeight = snap.header.height + height + bottomMargin
+                guard snap.header.minY + rowHeight > snap.viewport + 1 else { return }
+                let tall = rowHeight > snap.viewport
+                guard !tall || snap.header.minY > 1 else { return }
+                withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                guard metrics.token == token else { return }
+                withAnimation(Motion.disclose(opening: true)) {
+                    if tall {
+                        proxy.scrollTo(ToolListSection.scrollID(id), anchor: .top)
+                    } else {
+                        proxy.scrollTo(ToolListSection.bottomID(id), anchor: .bottom)
+                    }
+                }
+                await releaseSlack(after: 0.6)
+            }
+        } else {
+            let height = metrics.contents[id] ?? 0
+            let delta = min(height - first.below, first.offset)
+            guard height > 0, delta > 0 else { return }
+            // 同一次更新里先垫住，收起的第一帧内容总高就不会变短、滚动位置不会被一下子卡回去。
+            withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 8_000_000)
+                guard metrics.token == token else { return }
+                // 行头在收起时不动：把它从 y 挪到 y + delta（锚点 k 满足 行头顶 = k ×（可见高 − 行头高））。
+                let header = first.header
+                let span = first.viewport - header.height
+                guard span > 0 else { return }
+                let k = min(1, max(0, (header.minY + delta) / span))
+                withAnimation(Motion.disclose(opening: false)) {
+                    proxy.scrollTo(ToolListSection.scrollID(id), anchor: UnitPoint(x: 0.5, y: k))
+                }
+                await releaseSlack(after: 0.45)
             }
         }
     }
