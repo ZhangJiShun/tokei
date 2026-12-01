@@ -112,37 +112,50 @@ struct ResetAnnouncementCheck {
         try expect(pending.isStale(at: now, fetchedAt: now.addingTimeInterval(-1801)), "stale local cache")
         try expect(pending.isStale(at: now.addingTimeInterval(-600), fetchedAt: now), "future clock skew")
 
-        // 标题栏 / 角标的那一条与短文字。
-        guard case .upcoming(_, let start?)? = pending.highlight(at: now) else { throw NSError(domain: "upcoming highlight", code: 1) }
-        try expect(start == now.addingTimeInterval(3600), "upcoming uses window start")
+        // 阶段（状态设计 v5）：离开始 ≥ 3 小时是「新预告」，< 3 小时是「临近」，时段内是「进行中」。
+        guard case .imminent(_, let start)? = pending.highlight(at: now) else { throw NSError(domain: "imminent within 3h", code: 1) }
+        try expect(start == now.addingTimeInterval(3600), "imminent uses window start")
         try expect(pending.highlight(at: now)!.shortLabel(at: now) == "1h后重置", "hour label")
         try expect(pending.highlight(at: now.addingTimeInterval(1500))!.shortLabel(at: now.addingTimeInterval(1500)) == "35m后重置",
                    "minutes round up")
+        let early = now.addingTimeInterval(-3 * 3600)   // 离开始正好 4 小时
+        guard case .announced(_, _)? = pending.highlight(at: early) else { throw NSError(domain: "far announcement", code: 1) }
+        try expect(pending.highlight(at: early)!.shortLabel(at: early) == "有新预告", "far label")
+        try expect(!pending.highlight(at: early)!.showsBadge, "far announcement never puts a badge on the tool row")
+        try expect(pending.highlight(at: early)!.showsCapsule(seen: false) && !pending.highlight(at: early)!.showsCapsule(seen: true),
+                   "new announcement shows once, gone after seen")
+        let edge = now.addingTimeInterval(-2 * 3600)    // 离开始正好 3 小时：还不算临近
+        guard case .announced? = pending.highlight(at: edge) else { throw NSError(domain: "3h boundary", code: 1) }
+        guard case .imminent? = pending.highlight(at: edge.addingTimeInterval(1)) else { throw NSError(domain: "just under 3h", code: 1) }
+        let soonH = pending.highlight(at: now)!
+        try expect(soonH.showsBadge && soonH.showsCapsule(seen: true) && soonH.seenKey == nil, "imminent always shows, cannot be dismissed")
         guard case .active? = pending.highlight(at: now.addingTimeInterval(3700)) else { throw NSError(domain: "active in window", code: 1) }
-        try expect(pending.highlight(at: now.addingTimeInterval(3700))!.shortLabel(at: now) == "重置进行中", "active label")
+        try expect(pending.highlight(at: now.addingTimeInterval(3700))!.shortLabel(at: now) == "重置中", "active label")
         try expect(ResetFeed.Highlight.compact(3 * 86400) == "3天" && ResetFeed.Highlight.compact(47 * 3600) == "47h", "long countdowns")
 
         let landedOnly = try ResetFeed.decode(feed([confirmedEvent()]))
         try expect(landedOnly.current == nil, "no next reset invented from last event")
         guard case .landed(_, let at)? = landedOnly.highlight(at: now) else { throw NSError(domain: "landed highlight", code: 1) }
         try expect(at == ISO8601DateFormatter().date(from: "2026-10-15T06:00:00Z"), "landed at confirmation time")
-        try expect(landedOnly.highlight(at: now)!.shortLabel(at: now) == "今天已重置", "today label")
-        let tomorrow = now.addingTimeInterval(20 * 3600)
-        try expect(landedOnly.highlight(at: tomorrow)!.shortLabel(at: tomorrow) == "昨天已重置", "yesterday label within 24h")
-        try expect(landedOnly.highlight(at: now.addingTimeInterval(24 * 3600 + 1)) == nil, "landed highlight expires after 24h")
+        let landedH = landedOnly.highlight(at: now)!
+        try expect(landedH.shortLabel(at: now) == "已重置" && landedH.showsBadge, "landed label and badge")
+        try expect(landedH.showsCapsule(seen: false) && !landedH.showsCapsule(seen: true), "landed capsule gone after seen")
+        try expect(landedOnly.highlight(at: now.addingTimeInterval(3 * 3600 - 1)) != nil, "landed lasts just under 3h")
+        try expect(landedOnly.highlight(at: now.addingTimeInterval(3 * 3600)) == nil, "landed highlight expires after 3h")
         try expect(try ResetFeed.decode(feed([])).highlight(at: now) == nil, "empty history has nothing to show")
 
-        // 排序：进行中 > 待生效（越近越先）> 时间未定 > 刚确认。
-        let soon = ResetFeed.Highlight.upcoming(item, now.addingTimeInterval(60))
-        let later = ResetFeed.Highlight.upcoming(item, now.addingTimeInterval(7200))
-        let ranks = [ResetFeed.Highlight.landed(item, now), later, .upcoming(item, nil), soon, .active(item)]
+        // 多家同时有事谁上标题栏：进行中 > 临近（越近越先）> 刚重置 > 新预告。
+        let ranks = [ResetFeed.Highlight.announced(item, now.addingTimeInterval(9 * 3600)), .landed(item, now),
+                     .imminent(item, now.addingTimeInterval(7200)), .imminent(item, now.addingTimeInterval(60)), .active(item)]
             .sorted { $0.rank < $1.rank }.map { $0.shortLabel(at: now) }
-        try expect(ranks == ["重置进行中", "1m后重置", "2h后重置", "已宣布重置", "今天已重置"], "priority order: \(ranks)")
+        try expect(ranks == ["重置中", "1m后重置", "2h后重置", "已重置", "有新预告"], "priority order: \(ranks)")
+        try expect(ResetFeed.Highlight.announced(item, nil).rank > ResetFeed.Highlight.announced(item, now).rank, "time TBD sorts last")
 
         var credit = event
         credit["type"] = "reset_credit"
         let creditFeed = try ResetFeed.decode(feed([credit]))
         try expect(creditFeed.highlight(at: now)!.shortLabel(at: now) == "1h后发卡", "reset cards say 发卡")
+        try checkSeen(pendingData: try feed([event]), landedData: try feed([confirmedEvent()]))
 
         event["status"] = "confirmed"
         event["confirmedAt"] = stamp
@@ -171,7 +184,7 @@ struct ResetAnnouncementCheck {
         event["type"] = "reset_credit"
         let noTime = try ResetFeed.decode(feed([event]))
         try expect(noTime.current!.phase(at: now) == .awaitingTime, "missing time never guessed")
-        try expect(noTime.highlight(at: now)!.shortLabel(at: now) == "已宣布发卡", "announced without time")
+        try expect(noTime.highlight(at: now)!.shortLabel(at: now) == "有发卡预告", "announced without time")
         event["schedule"] = ["from": stamp]
         try expect(try ResetFeed.decode(feed([event])).current!.phase(at: now) == .overdue, "single timestamp expires safely")
 
@@ -299,6 +312,53 @@ struct ResetAnnouncementCheck {
         monitor.refresh(enabled: false, now: now.addingTimeInterval(13000))
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         try expect(!monitor.isRefreshing && !monitor.lastFetchFailed, "disabling cancels without a stale failure callback")
+    }
+
+    // MARK: 看过即收：ResetBoard 记着看过的新预告 / 刚重置，看过的不再上标题栏，临近一直在
+
+    static func checkSeen(pendingData: Data, landedData: Data) throws {
+        let now = Self.now
+        let suiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-seen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: suiteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: suiteDir) }
+        let defaults = UserDefaults(suiteName: suiteDir.appendingPathComponent("defaults").path)!
+        func monitor(_ source: ResetSource, _ data: Data?) throws -> ResetMonitor {
+            let m = ResetMonitor(source: source, cacheURL: suiteDir.appendingPathComponent("\(source.slug).json"))
+            if let data { m.usePreview(try ResetFeed.decode(data), at: now) }
+            return m
+        }
+        let codex = try monitor(.codex, pendingData), gemini = try monitor(.antigravity, landedData)
+        let claude = try monitor(.claude, nil), grok = try monitor(.grokBot, nil)
+        let board = ResetBoard(monitors: [codex, gemini, claude, grok], defaults: defaults)
+        let all = ResetSource.allCases
+        let early = now.addingTimeInterval(-3 * 3600)
+        // 4 小时前：Codex 是新预告，Gemini 的重置还没发生 → 标题栏说 Codex 有新预告。
+        try expect(board.top(among: all, at: early)?.source == .codex, "new announcement reaches the title bar")
+        board.markSeen(all, at: early)
+        try expect(board.top(among: all, at: early) == nil, "seen announcement leaves the title bar quiet")
+        try expect(defaults.stringArray(forKey: ResetBoard.seenDefaultsKey) == ["codex|announced|example"], "seen persisted")
+        let reloaded = ResetBoard(monitors: [codex, gemini, claude, grok], defaults: defaults)
+        try expect(reloaded.top(among: all, at: early) == nil, "seen survives restart")
+        // 到了 now：Codex 进入临近（不受看过影响），Gemini 刚重置（没看过）→ 临近排前面。
+        try expect(reloaded.top(among: all, at: now)?.source == .codex, "imminent beats landed and ignores seen")
+        try expect(reloaded.top(among: [.antigravity], at: now)?.source == .antigravity, "landed shows until seen")
+        reloaded.markSeen([.antigravity], at: now)
+        try expect(reloaded.top(among: [.antigravity], at: now) == nil, "landed gone after seen")
+        try expect(reloaded.top(among: [.claude, .grokBot], at: now) == nil, "quiet sources never show")
+        try expect(reloaded.top(among: [], at: now) == nil, "disabled sources never show")
+        // 临近时看过，之后改期退回 ≥3h 的「新预告」也不再冒出来。
+        let other = UserDefaults(suiteName: suiteDir.appendingPathComponent("defaults2").path)!
+        let late = ResetBoard(monitors: [codex, gemini, claude, grok], defaults: other)
+        late.markSeen([.codex], at: now)
+        try expect(late.top(among: [.codex], at: now)?.source == .codex, "imminent still shows after seen")
+        try expect(late.top(among: [.codex], at: early) == nil, "seen while imminent also covers a later 新预告")
+
+        // 记录有上限：塞满旧记录后再记一条，只留最近 seenLimit 条，新的那条在。
+        defaults.set((0..<(ResetBoard.seenLimit + 10)).map { "old|\($0)" }, forKey: ResetBoard.seenDefaultsKey)
+        let full = ResetBoard(monitors: [codex, gemini, claude, grok], defaults: defaults)
+        full.markSeen([.antigravity], at: now)
+        let kept = defaults.stringArray(forKey: ResetBoard.seenDefaultsKey) ?? []
+        try expect(kept.count == ResetBoard.seenLimit && kept.last == "antigravity|landed|confirmed", "seen list is bounded: \(kept.count)")
     }
 
     static func confirmedEvent() -> [String: Any] {

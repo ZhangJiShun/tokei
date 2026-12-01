@@ -542,11 +542,14 @@ struct PanelView: View {
                 .buttonStyle(.plain)
                 .help(L("多设备同步已连续失败 %@ 次：%@\n%@", store.syncFailStreak, store.syncStatus, store.syncDetail))
             }
-            Spacer(minLength: 0)
-            // 额外重置胶囊放在标题和按钮之间那块空位的正中（2026-12-01 效果图 v4）。
-            ResetTitleCapsule(sources: resetSources, open: $resetOverviewOpen, live: store.popoverVisible)
-                .anchorPreference(key: ResetAnchorKey.self, value: .bounds) { $0 }
-            Spacer(minLength: 0)
+            // 额外重置胶囊放在标题和按钮之间那块空位的正中（2026-12-01 效果图 v4）；两边的 Spacer 和它合成一组，
+            // 组内不再各算 8pt 间距，胶囊多 16pt 放得下工具名。平时（没事）胶囊不出现，这一组就是普通的空白。
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ResetTitleCapsule(sources: resetSources, open: $resetOverviewOpen, live: store.popoverVisible)
+                    .anchorPreference(key: ResetAnchorKey.self, value: .bounds) { $0 }
+                Spacer(minLength: 0)
+            }
             HStack(spacing: 2) {
                 // 「快捷」：原来的亮度、清洁键盘、擦屏幕、换主显示器 4 个按钮收进这一个弹层（见 BrightnessPopover.swift）。
                 ToolbarIconButton(icon: "slider.horizontal.3", active: brightnessOpen) {

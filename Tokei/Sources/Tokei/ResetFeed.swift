@@ -88,46 +88,68 @@ struct ResetFeed: Codable {
     /// Newest event that has landed (confirmed or likely completed).
     var lastLanded: Event? { events.first { $0.hasLanded } }
 
-    /// 标题栏胶囊、工具行角标只说的那一件事：正在进行 / 待生效 / 24 小时内刚确认。
+    /// 一家眼下所处的阶段（2026-12-01 状态设计 v5：平时什么都不挂，只在需要你决定点什么时出现）。
     enum Highlight {
+        /// 有待生效的预告，但离开始还远（≥ 3 小时）或时间未定：只在第一次看到时上标题栏（「有新预告」）。
+        case announced(Event, Date?)
+        /// 离预计开始不到 3 小时：标题栏和工具行都出现。
+        case imminent(Event, Date)
+        /// 处于预计时段 / 正在进行 / 已过预计时间待确认：标题栏和工具行都出现。
         case active(Event)
-        /// 待生效；开始时间未公布时为 nil。
-        case upcoming(Event, Date?)
+        /// 确认到账后 3 小时内：工具行出现；标题栏只在没看过时出现。
         case landed(Event, Date)
 
         var event: Event {
             switch self {
-            case .active(let e), .upcoming(let e, _), .landed(let e, _): return e
+            case .announced(let e, _), .imminent(let e, _), .active(let e), .landed(let e, _): return e
             }
         }
 
-        /// 多家同时有消息时谁上标题栏：进行中 > 待生效（越近越先，时间未定排后）> 刚确认（越新越先）。
+        /// 「看过即收」的阶段按事件记：新预告、刚重置各记一次；临近和进行中不记（时间紧，一直显示到结束）。
+        var seenKey: String? {
+            switch self {
+            case .announced(let e, _): return "announced|\(e.id)"
+            case .landed(let e, _): return "landed|\(e.id)"
+            case .imminent, .active: return nil
+            }
+        }
+
+        /// 标题栏胶囊：临近、进行中一直出现；新预告、刚重置没看过才出现。
+        func showsCapsule(seen: Bool) -> Bool {
+            switch self {
+            case .imminent, .active: return true
+            case .announced, .landed: return !seen
+            }
+        }
+
+        /// 工具行角标：只在临近、进行中、刚重置时出现（新预告离得远，不挂）。
+        var showsBadge: Bool {
+            if case .announced = self { return false }
+            return true
+        }
+
+        /// 多家同时有事时谁上标题栏：进行中 > 临近（越近越先）> 刚重置（越新越先）> 新预告。
         var rank: (Int, TimeInterval) {
             switch self {
             case .active: return (0, 0)
-            case .upcoming(_, let start?): return (1, start.timeIntervalSince1970)
-            case .upcoming(_, nil): return (2, 0)
-            case .landed(_, let at): return (3, -at.timeIntervalSince1970)
+            case .imminent(_, let start): return (1, start.timeIntervalSince1970)
+            case .landed(_, let at): return (2, -at.timeIntervalSince1970)
+            case .announced(_, let start): return (3, start?.timeIntervalSince1970 ?? .greatestFiniteMagnitude)
             }
         }
 
-        /// 胶囊和角标上的短文字，如「16h后重置」「重置进行中」「今天已重置」。
-        func shortLabel(at now: Date, calendar: Calendar = .current) -> String {
+        /// 胶囊和角标上的短文字：「有新预告」「2h后重置」「重置中」「已重置」；发卡事件写「发卡」。
+        func shortLabel(at now: Date) -> String {
             let credit = event.type == "reset_credit"
             switch self {
-            case .active:
-                return credit ? "正在发卡" : "重置进行中"
-            case .upcoming(_, let start?):
-                return Self.compact(start.timeIntervalSince(now)) + (credit ? "后发卡" : "后重置")
-            case .upcoming(_, nil):
-                return credit ? "已宣布发卡" : "已宣布重置"
-            case .landed(_, let at):
-                let day = calendar.isDate(at, inSameDayAs: now) ? "今天" : "昨天"
-                return day + (credit ? "已发卡" : "已重置")
+            case .announced: return credit ? "有发卡预告" : "有新预告"
+            case .imminent(_, let start): return Self.compact(start.timeIntervalSince(now)) + (credit ? "后发卡" : "后重置")
+            case .active: return credit ? "发卡中" : "重置中"
+            case .landed: return credit ? "已发卡" : "已重置"
             }
         }
 
-        /// 只留最大的一个单位，放得进标题栏那块空位：45m / 16h / 3天。
+        /// 只留最大的一个单位：45m / 2h / 3天。
         static func compact(_ seconds: TimeInterval) -> String {
             let s = max(seconds, 60)
             if s < 3600 { return "\(Int((s / 60).rounded(.up)))m" }
@@ -136,19 +158,22 @@ struct ResetFeed: Codable {
         }
     }
 
-    static let landedHighlightWindow: TimeInterval = 24 * 3600
+    /// 离预计开始多久算「临近」、确认后多久内算「刚重置」（Jason 2026-12-01 定：都是 3 小时）。
+    static let imminentWindow: TimeInterval = 3 * 3600
+    static let landedWindow: TimeInterval = 3 * 3600
 
     func highlight(at now: Date) -> Highlight? {
         if let event = current {
             switch event.phase(at: now) {
-            case .scheduled(let start): return .upcoming(event, start)
-            case .awaitingTime, .unknown: return .upcoming(event, nil)
+            case .scheduled(let start):
+                return start.timeIntervalSince(now) < Self.imminentWindow ? .imminent(event, start) : .announced(event, start)
+            case .awaitingTime, .unknown: return .announced(event, nil)
             case .inProgress, .withinWindow, .overdue: return .active(event)
             case .confirmed, .likely: break
             }
         }
         if let event = lastLanded, event.isConfirmed, let at = event.confirmedAt,
-           now.timeIntervalSince(at) < Self.landedHighlightWindow, at.timeIntervalSince(now) < 5 * 60 {
+           now.timeIntervalSince(at) < Self.landedWindow, at.timeIntervalSince(now) < 5 * 60 {
             return .landed(event, at)
         }
         return nil

@@ -314,26 +314,35 @@ private struct ToolListRow: View {
                             .font(.system(size: Theme.fontSize(13), weight: .semibold))
                             .foregroundStyle(Theme.tPrimary)
                             .lineLimit(1)
+                            .layoutPriority(1)
                         if item.sessions > 0 {
                             Text("\(item.sessions)")
                                 .font(.num(Theme.fontSize(10.5), .medium))
                                 .foregroundStyle(item.tint)
                                 .padding(.horizontal, 6).padding(.vertical, 1.5)
                                 .background(Capsule().fill(item.tint.opacity(0.16)))
+                                .fixedSize()
                         }
                         if let source = item.resetSource {
+                            // 角标最先让位：放不下时缩成只有图标（ResetRowBadge 里的 ViewThatFits）。
                             ResetRowBadge(source: source, live: item.live)
+                                .layoutPriority(-1)
                         }
                         Spacer(minLength: 6)
                         if let tokens = item.tokens {
+                            // 数字永远一行、按本来宽度摆（2026-12-01 角标曾把「252.5万」挤成两行）。
                             Text(Fmt.human(tokens))
                                 .font(.num(Theme.fontSize(15), .semibold))
                                 .foregroundStyle(Theme.tPrimary)
+                                .lineLimit(1)
+                                .fixedSize()
                                 .numberTransition(Fmt.human(tokens))
                             if let cost = item.cost {
                                 Text(cost)
                                     .font(.num(Theme.fontSize(11.5)))
                                     .foregroundStyle(Theme.tSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
                                     .frame(minWidth: 48, alignment: .trailing)
                                     .numberTransition(cost)
                             }

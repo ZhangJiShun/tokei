@@ -233,22 +233,60 @@ final class ResetMonitor: ObservableObject {
 }
 
 /// 四家监控合成一个可观察对象：标题栏胶囊、四家一览、工具行角标都跟着它刷新。
+/// 还记着哪些「新预告 / 刚重置」已经看过（点开过四家一览或那家卡片的重置行），看过的不再上标题栏。
 final class ResetBoard: ObservableObject {
     static let shared = ResetBoard()
+    static let seenDefaultsKey = "resetSeenAlerts"
+    /// 只留最近这么多条「看过」记录（事件 7 天后就出了 AIHOT 的窗口，用不着一直存）。
+    static let seenLimit = 120
+
+    private let monitors: [ResetSource: ResetMonitor]
+    private let defaults: UserDefaults
+    @Published private(set) var seen: [String]
     private var subscriptions: [AnyCancellable] = []
 
-    init(monitors: [ResetMonitor] = ResetMonitor.all) {
+    init(monitors: [ResetMonitor] = ResetMonitor.all, defaults: UserDefaults = .standard) {
+        self.monitors = Dictionary(monitors.map { ($0.source, $0) }, uniquingKeysWith: { a, _ in a })
+        self.defaults = defaults
+        seen = defaults.stringArray(forKey: Self.seenDefaultsKey) ?? []
         subscriptions = monitors.map { monitor in
             monitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         }
     }
 
-    /// 标题栏只说一件事：开着的来源里排第一的那条。
+    func monitor(_ source: ResetSource) -> ResetMonitor { monitors[source] ?? ResetMonitor.shared(source) }
+
+    static func seenID(_ source: ResetSource, _ highlight: ResetFeed.Highlight) -> String? {
+        highlight.seenKey.map { "\(source.slug)|\($0)" }
+    }
+
+    func hasSeen(_ source: ResetSource, _ highlight: ResetFeed.Highlight) -> Bool {
+        Self.seenID(source, highlight).map(seen.contains) ?? false
+    }
+
+    /// 把这几家眼下「看过即收」的那条记成看过（四家一览收起时、点开某家卡片的重置行时调用）。
+    func markSeen(_ sources: [ResetSource], at now: Date) {
+        let ids = sources.flatMap { source -> [String] in
+            guard let highlight = monitor(source).highlight(at: now) else { return [] }
+            var ids = Self.seenID(source, highlight).map { [$0] } ?? []
+            // 临近 / 进行中时看过：顺手记下这条的「新预告」，之后 AIHOT 改期退回 ≥3h 也不再当新预告冒出来。
+            if highlight.seenKey == nil { ids.append("\(source.slug)|announced|\(highlight.event.id)") }
+            return ids
+        }
+        .filter { !seen.contains($0) }
+        guard !ids.isEmpty else { return }
+        seen = Array((seen + ids).suffix(Self.seenLimit))
+        defaults.set(seen, forKey: Self.seenDefaultsKey)
+    }
+
+    /// 标题栏只说一件事：该出现的来源里排第一的那条；都不该出现就是 nil（标题栏和平时一样）。
     func top(among sources: [ResetSource], at now: Date) -> (source: ResetSource, highlight: ResetFeed.Highlight)? {
         // 过期 / 拉取失败的来源排到新鲜来源后面：一家接口长期出错时，它缓存里的旧「进行中」不会一直压住别家。
         sources.compactMap { source -> (ResetSource, ResetFeed.Highlight, Int)? in
-            let monitor = ResetMonitor.shared(source)
-            return monitor.highlight(at: now).map { (source, $0, monitor.isStale(at: now) ? 1 : 0) }
+            let feed = self.monitor(source)
+            guard let highlight = feed.highlight(at: now),
+                  highlight.showsCapsule(seen: hasSeen(source, highlight)) else { return nil }
+            return (source, highlight, feed.isStale(at: now) ? 1 : 0)
         }
         .min { ($0.2, $0.1.rank.0, $0.1.rank.1) < ($1.2, $1.1.rank.0, $1.1.rank.1) }
         .map { ($0.0, $0.1) }

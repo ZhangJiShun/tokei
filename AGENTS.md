@@ -70,7 +70,7 @@
 
 - 架构与边界：`tests/test_architecture_boundaries.py`（0 循环依赖、`TokeiCore` 零 UI、禁 `as? AppDelegate`、统一基础设施原语、`dlsym`、macOS 13 API 禁令、`0o700` 权限、`APP_PATHS`、禁 `.agents/` 路径、全仓 `bash -n`、`CLAUDE.md` 软链接）。
 - 真相源与契约：`tests/test_ssot_invariants.py`、`tests/test_infra_concurrency.py`、`tests/test_collector_contracts.py`、`tests/test_sync_safety.py`、`tests/test_updater_security.py`。
-- 界面与规则：`tests/test_panel_typography.py`、`tests/test_liquid_dark_surfaces.py`、`tests/test_motion.py`、`tests/test_settings_links.py`、`tests/test_localization.py`、`tests/test_project_rules.py`。
+- 界面与规则：`tests/test_panel_typography.py`、`tests/test_liquid_dark_surfaces.py`、`tests/test_motion.py`、`tests/test_settings_links.py`、`tests/test_localization.py`、`tests/test_project_rules.py`、`tests/test_reset_layout.py`（重置胶囊不撑宽标题栏、工具行数字不换行）。
 - 本地提交前防呆：`scripts/hooks/pre-commit`（经 `git config core.hooksPath scripts/hooks` 生效）。
 
 ---
