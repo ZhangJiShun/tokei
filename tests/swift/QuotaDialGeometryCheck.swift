@@ -39,7 +39,10 @@ struct QuotaDialGeometryCheck {
         check(QuotaDialGeometry.ring(x: ox, y: oy, size: size, count: 2) == 0, "外圈外沿放宽")
         check(QuotaDialGeometry.ring(x: fx, y: fy, size: size, count: 2) == nil, "放宽有上限")
         check(QuotaDialGeometry.ring(x: 1, y: 1, size: size, count: 0) == nil, "没有窗口不崩")
-        check(QuotaDialGeometry.ring(x: 112, y: 12, size: size, count: 7) == 0, "超过 4 个窗口按 4 圈算")
+        let (mx, my) = point(r: 103, deg: 0, size: size)
+        check(QuotaDialGeometry.ring(x: mx, y: my, size: size, count: 7) == 0, "超过 4 个窗口按 4 圈算（最外圈半径 103）")
+        let (lx, ly) = point(r: 64, deg: 0, size: size)
+        check(QuotaDialGeometry.ring(x: lx, y: ly, size: size, count: 7) == 3, "超过 4 个窗口时最内圈是第 3 圈")
 
         // 角度：12 点钟 0°，3 点钟 90°，6 点钟 180°，9 点钟 270°。
         check(near(QuotaDialGeometry.angle(x: 112, y: 0, size: size), 0), "12 点钟 0°")
