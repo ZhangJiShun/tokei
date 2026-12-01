@@ -11,13 +11,24 @@ fail() {
     exit 1
 }
 
-# 1. 确保 CLAUDE.md 始终是指向 AGENTS.md 的相对软链接
-if [ ! -L "$REPO_ROOT/CLAUDE.md" ] || [ "$(readlink "$REPO_ROOT/CLAUDE.md")" != "AGENTS.md" ]; then
-    fail "CLAUDE.md 必须是指向 AGENTS.md 的相对软链接"
+# 1. 确保 CLAUDE.md 始终是指向 AGENTS.md 的相对软链接（工作区与暂存区双校验）
+if [ -e "$REPO_ROOT/AGENTS.md" ]; then
+    if [ ! -L "$REPO_ROOT/CLAUDE.md" ] || [ "$(readlink "$REPO_ROOT/CLAUDE.md")" != "AGENTS.md" ]; then
+        fail "CLAUDE.md 必须是指向 AGENTS.md 的相对软链接"
+    fi
 fi
-STAGED_CLAUDE_MODE="$(git -c core.quotePath=false ls-files --stage -- CLAUDE.md | awk 'NR==1{m=$1} END{print m}')"
-if [ -n "$STAGED_CLAUDE_MODE" ] && [ "$STAGED_CLAUDE_MODE" != "120000" ]; then
-    fail "暂存区里的 CLAUDE.md 不是软链接（mode=${STAGED_CLAUDE_MODE}），请改回软链接"
+AGENTS_MODE="$(git --literal-pathspecs -c core.quotePath=false ls-files --stage -z -- AGENTS.md | tr '\0' '\n' | awk 'NR==1{m=$1} END{print m}')"
+if [ -n "$AGENTS_MODE" ]; then
+    STAGED_CLAUDE_MODE="$(git --literal-pathspecs -c core.quotePath=false ls-files --stage -z -- CLAUDE.md | tr '\0' '\n' | awk 'NR==1{m=$1} END{print m}')"
+    if [ -z "$STAGED_CLAUDE_MODE" ]; then
+        fail "暂存区缺少 CLAUDE.md（禁止从仓库移除 CLAUDE.md 软链接）"
+    fi
+    if [ "$STAGED_CLAUDE_MODE" != "120000" ]; then
+        fail "暂存区里的 CLAUDE.md 不是软链接（mode=${STAGED_CLAUDE_MODE}），请改回软链接"
+    fi
+    if ! printf 'AGENTS.md' | cmp -s - <(git --literal-pathspecs cat-file blob :0:CLAUDE.md); then
+        fail "暂存区里的 CLAUDE.md 软链接目标不是精确的 AGENTS.md"
+    fi
 fi
 
 USER_NAME="$(id -un)"
@@ -25,12 +36,18 @@ USER_HOME_PREFIX="/Users/${USER_NAME}"
 
 check_added_lines() {
     local file="$1"
+    local diff_out
     local added
-    added="$(git -c core.quotePath=false diff --cached -U0 -- "$file" | awk '/^@@/{in_hunk=1; next} in_hunk && /^\+/{print substr($0, 2)}')"
+    diff_out="$(git --literal-pathspecs -c core.quotePath=false diff --cached --no-color --no-ext-diff --no-textconv -U0 -- "$file")" \
+        || fail "无法读取 ${file} 的暂存 diff"
+    added="$(awk '/^@@ /{in_hunk=1; next} in_hunk && /^\+/{print substr($0, 2)}' <<< "$diff_out")"
     [ -n "$added" ] || return 0
 
-    if grep -E -q '(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY)' <<< "$added"; then
+    if grep -E -q '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY' <<< "$added"; then
         fail "${file} 新增内容命中疑似密钥特征，请清理后再提交"
+    fi
+    if grep -E -i -q '(^|[^A-Za-z0-9])(app_secret|cli_secret|client_secret)[[:space:]]*[:=][[:space:]]*["'\'']?[A-Za-z0-9._-]{16,}["'\'']?' <<< "$added"; then
+        fail "${file} 新增内容命中疑似应用密钥赋值，请清理后再提交"
     fi
 
     case "$file" in
@@ -47,7 +64,7 @@ check_added_lines() {
     esac
 }
 
-# 2. 逐项检查暂存文件（关闭路径转义、按 NUL 分隔，且只校验暂存区内容而非工作区）
+# 2. 逐项检查暂存文件（禁用路径通配符与转义、按 NUL 分隔，且只校验暂存区内容而非工作区）
 while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
 
@@ -55,7 +72,7 @@ while IFS= read -r -d '' f; do
         fail "暂存区包含敏感文件或禁止入库的外部工具文件：${f}"
     fi
 
-    staged_mode="$(git -c core.quotePath=false ls-files --stage -- "$f" | awk 'NR==1{m=$1} END{print m}')"
+    staged_mode="$(git --literal-pathspecs -c core.quotePath=false ls-files --stage -z -- "$f" | tr '\0' '\n' | awk 'NR==1{m=$1} END{print m}')"
     case "$staged_mode" in
         100644|100755)
             ;;
@@ -68,9 +85,9 @@ while IFS= read -r -d '' f; do
 
     case "$f" in
         *.sh|scripts/hooks/*)
-            if ! git show ":${f}" | bash -n; then
+            if ! git --literal-pathspecs cat-file blob ":0:${f}" | bash -n; then
                 fail "${f} 暂存版本的 Shell 语法检查（bash -n）未通过"
             fi
             ;;
     esac
-done < <(git -c core.quotePath=false diff --cached --name-only -z --diff-filter=ACMR)
+done < <(git --literal-pathspecs -c core.quotePath=false diff --cached --name-only -z --diff-filter=ACMR)
