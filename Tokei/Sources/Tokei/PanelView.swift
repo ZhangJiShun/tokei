@@ -61,6 +61,10 @@ struct PanelView: View {
     /// 鼠标移出面板后自动收起（默认开）。固定住的面板不收。
     @AppStorage("panelAutoCollapse") var panelAutoCollapse = true
     @State var brightnessOpen = false
+    /// 标题栏「额外重置」胶囊点开的四家一览。
+    @State var resetOverviewOpen = false
+    /// 四家一览点了某一行：展开那家卡片后滚到它的重置区。
+    @State var resetScrollTarget: String?
     /// 面板皮肤：每日轮换（七曜，默认）或固定某一套（含玻璃原版），见 Skin.swift。
     @AppStorage(SkinChoice.defaultsKey) var skinChoice = SkinChoice.rotate
     /// 菜单栏动态显示：用哪个 AI 工具，菜单栏就换成它的图标环 + 剩余用量。
@@ -75,7 +79,8 @@ struct PanelView: View {
     static var initialMode: PanelMode = .cards
     /// 离屏截图（--expand-models）时把按模型列表全部展开，方便检查明细行。
     static var expandModelsForShot = false
-    static var showCodexResetForShot = false
+    /// 离屏截图（--reset-feed）注入了公告数据的产品：强制显示它们的「额外重置」胶囊、角标和卡片块。
+    static var resetPreviewSources: Set<ResetSource> = []
     @State var mode: PanelMode = PanelView.initialMode
     /// 「统计」标签里上次看的是额度页还是用量（数据页）：点底部「统计」回到这一半。
     @State var lastStatsMode: PanelMode = .quotaHistory
@@ -155,7 +160,10 @@ struct PanelView: View {
     /// 默认关闭：开启后复用 OpenCode 的登录态或它已配置的 Go 密钥查询 Go / Go Plus 额度。
     @AppStorage("openCodeGoQuotaEnabled") var openCodeGoQuotaEnabled = false
     /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
-    @AppStorage(CodexResetMonitor.enabledKey) var codexResetAnnouncementsEnabled = true
+    @AppStorage(ResetSource.codex.enabledKey) var codexResetAnnouncementsEnabled = true
+    @AppStorage(ResetSource.antigravity.enabledKey) var antigravityResetAnnouncementsEnabled = true
+    @AppStorage(ResetSource.claude.enabledKey) var claudeResetAnnouncementsEnabled = true
+    @AppStorage(ResetSource.grokBot.enabledKey) var grokBotResetAnnouncementsEnabled = true
     @AppStorage("codexSubscriptionLookupEnabled") var codexSubscriptionLookupEnabled = true
     @AppStorage("codexLiveQuotaEnabled") var codexLiveQuotaEnabled = true
     @AppStorage("autoPricingEnabled") var autoPricingEnabled = true
@@ -262,6 +270,8 @@ struct PanelView: View {
         )
         .modifier(BrightnessLayer(open: $brightnessOpen, panelVisible: store.popoverVisible,
                                   store: store, awakeMinutes: toolsAwakeMinutes))
+        .modifier(ResetOverviewLayer(open: $resetOverviewOpen, sources: resetSources,
+                                     panelVisible: store.popoverVisible, onSelect: openResetDetail))
         .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
         .environment(\.maskPersonalInfo, store.captureMode)
         .tint(Theme.accent)
@@ -317,7 +327,7 @@ struct PanelView: View {
 
     /// `toolCards` / `dialTools` 的全部输入合成一个键。
     func derivedInputsKey() -> String {
-        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(dialAuto.joined(separator: ","))|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(qwenWorkQuotaEnabled)|\(openCodeGoQuotaEnabled)|\(codexResetAnnouncementsEnabled)|\(toolVisibility)"
+        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(dialAuto.joined(separator: ","))|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(qwenWorkQuotaEnabled)|\(openCodeGoQuotaEnabled)|\(codexResetAnnouncementsEnabled)\(antigravityResetAnnouncementsEnabled)\(claudeResetAnnouncementsEnabled)\(grokBotResetAnnouncementsEnabled)|\(toolVisibility)"
     }
 
     /// 内容树的身份：皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
@@ -413,6 +423,19 @@ struct PanelView: View {
                 .onChange(of: mode) { next in
                     if next.isStats { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
+                // 四家一览点了一行：等卡片展开长好再滚到它的重置区。用 task(id:)：从别的页切回总览时
+                // 这个滚动区是新建的，onChange 收不到初始值；用完清回 nil，下次点同一家也能再触发。
+                .task(id: resetScrollTarget) {
+                    guard let target = resetScrollTarget else { return }
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    // 等待中被取消（比如切到没挂这个 task 的「项目」页）：仍是这次的目标就清掉，免得回总览时自己滚过去。
+                    guard !Task.isCancelled else {
+                        if resetScrollTarget == target { resetScrollTarget = nil }
+                        return
+                    }
+                    withAnimation(Motion.page) { proxy.scrollTo(target, anchor: .center) }
+                    resetScrollTarget = nil
+                }
                 // 深链跳到设置某一行：滚到那一行（它闪的同时）。
                 .onChange(of: settingsFlashKey) { key in
                     guard let key else { return }
@@ -420,6 +443,30 @@ struct PanelView: View {
                 }
             }
         }
+    }
+
+    /// 开着「额外重置提醒」且工具卡没被隐藏的来源（离屏截图注入的预览一律算开着）。
+    var resetSources: [ResetSource] {
+        ResetSource.allCases.filter(showsResetAnnouncements)
+    }
+
+    func showsResetAnnouncements(_ source: ResetSource) -> Bool {
+        if Self.resetPreviewSources.contains(source) { return true }
+        switch source {
+        case .codex: return codexResetAnnouncementsEnabled && showCodex
+        case .antigravity: return antigravityResetAnnouncementsEnabled && showGemini
+        case .claude: return claudeResetAnnouncementsEnabled && showClaude
+        case .grokBot: return grokBotResetAnnouncementsEnabled && showGrokBot
+        }
+    }
+
+    /// 四家一览点了一行：回到总览、展开那家卡片（今天没用过、平时隐藏的也临时显示出来），再滚到它的重置区。
+    func openResetDetail(_ source: ResetSource) {
+        let tool = source.toolID
+        notificationTool = tool
+        expandedTools.insert(tool)
+        if mode != .cards { withAnimation(Motion.page) { mode = .cards } }
+        resetScrollTarget = source.scrollID
     }
 
     /// 顶部箭头的去处：设置目录底部「系统」卡的版本那一行。本地版不在 App 里安装，决定都在那里做。
@@ -495,6 +542,10 @@ struct PanelView: View {
                 .buttonStyle(.plain)
                 .help(L("多设备同步已连续失败 %@ 次：%@\n%@", store.syncFailStreak, store.syncStatus, store.syncDetail))
             }
+            Spacer(minLength: 0)
+            // 额外重置胶囊放在标题和按钮之间那块空位的正中（2026-12-01 效果图 v4）。
+            ResetTitleCapsule(sources: resetSources, open: $resetOverviewOpen, live: store.popoverVisible)
+                .anchorPreference(key: ResetAnchorKey.self, value: .bounds) { $0 }
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 // 「快捷」：原来的亮度、清洁键盘、擦屏幕、换主显示器 4 个按钮收进这一个弹层（见 BrightnessPopover.swift）。
@@ -585,8 +636,7 @@ struct PanelView: View {
                          content: AnyView(claudeBlock(u.claude, cr))),
             ToolCardItem(id: "codex", name: "Codex", visible: showCodex,
                          active: xr.sessions > 0 || u.codex.p5 != nil || u.codex.pw != nil ||
-                             (u.codex.reset_cards?.count ?? 0) > 0 ||
-                             codexResetAnnouncementsEnabled || Self.showCodexResetForShot,
+                             (u.codex.reset_cards?.count ?? 0) > 0,
                          tint: Theme.codex, content: AnyView(codexBlock(u.codex, xr))),
             ToolCardItem(id: "gemini", name: "Gemini", visible: showGemini,
                          active: geminiRange.hasUsage,
@@ -796,6 +846,8 @@ struct PanelView: View {
                 id: card.id, name: card.name, tint: card.tint, sessions: line?.sessions ?? 0,
                 tokens: line.flatMap { ($0.tokens ?? 0) > 0 ? $0.tokens : nil },
                 cost: cost, note: note,
+                resetSource: ResetSource.forTool(card.id).flatMap { resetSources.contains($0) ? $0 : nil },
+                live: store.popoverVisible,
                 detail: AnyView(card.content.id(cardContentIdentity(for: card))))
         }
         let standard = rows.enumerated().filter { shown[$0.offset].presentation == .standard }.map(\.element)

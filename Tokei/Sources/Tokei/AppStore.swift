@@ -194,9 +194,7 @@ final class Store: ObservableObject {
 
     func refresh(prewarmQuotaDetail: Bool = false, forceQuotaRefresh: Bool = false) {
         guard !offline else { return }
-        CodexResetMonitor.shared.refresh(enabled:
-            CodexResetMonitor.isEnabled() &&
-            UserDefaults.standard.object(forKey: "showCodex") as? Bool != false)
+        ResetMonitor.refreshAll()
         quotaDetailPrewarmPending = quotaDetailPrewarmPending || prewarmQuotaDetail
         if forceQuotaRefresh { forceQuotaPending = true }
         if refreshInFlight {

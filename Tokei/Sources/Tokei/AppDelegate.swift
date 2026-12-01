@@ -708,7 +708,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let defaults = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
         let key = [panelLayout.page, "\(store.usageRevision)", store.skin.rawValue,
                    "\(Theme.panelWidth)", "\(store.peers.count)", "\(store.isRefreshing)",
-                   "\(CodexResetMonitor.shared.snapshot?.fetchedAt.timeIntervalSince1970 ?? 0)"].joined(separator: "|")
+                   ResetMonitor.all.map { "\($0.snapshot?.fetchedAt.timeIntervalSince1970 ?? 0)" }
+                       .joined(separator: ",")].joined(separator: "|")
         if panelLayout.page == PanelView.PanelMode.cards.rawValue, let cached = measuredSizeCache,
            cached.key == key, cached.defaults.isEqual(defaults),
            Date().timeIntervalSince(cached.at) < 300 {

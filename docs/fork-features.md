@@ -30,7 +30,7 @@
   - 用量/成本/速度仍是两个账号合计（日志里没有账号标记）；只有额度页的周期 token 按换号时间线估算，换号记录开始之前的周期 token 显示「—」。
   - 采集器 `usage.30s.py`：锚点键 `claude@<组织ID>`，周期输出带 `account`、`tokens_known`；两个以上账号时不再输出混在一起的 `claude` 周期。
   - 额度轨迹的点位带 `claudeOrg`（`QuotaHistoryPoint`），只记当前登录账号的读数，旧点位没有标记，画不进账号视图。
-- **Codex 额外重置动态**（2026-10-27，上游先加后删，本地保留）：`CodexResetFeed/Monitor/AnnouncementView.swift`，Codex 卡底部显示 AIHOT 整理的重置公告；这是新增的外部服务依赖（`aihot.news`），设置「隐私与网络」可关；离屏截图用 `--reset-feed <json>`。
+- **额外重置提醒**（2026-10-27 起只有 Codex，上游先加后删、本地保留；2026-12-01 扩到 Codex / Antigravity / Claude / Grok Bot 四家，改用 AIHOT 文档化的 `/api/v1/<slug>-resets/recent` 接口）：`ResetFeed/Monitor/AnnouncementView.swift`，标题栏胶囊 + 四家一览 + 工具行角标 + 工具卡紧凑块；外部服务依赖 `aihot.news`，每家在「AI 工具」里单独可关；离屏截图用 `--reset-feed <slug>=<json>`、`TOKEI_RESET_SHOT=open`。详见 `docs/reset-announcements.md`。
 - **玻璃面板**：窗口级 `NSVisualEffectView`，背景渐变随当前工具变色（告急时变橙/红）。
 - **小工具标签页**（2026-11-08，HTML 效果图上确认）：底部标签栏第 6 项「小工具」（`PanelMode.tools`，`PanelView+Tools.swift`），放外接显示器、清洁键盘、擦屏幕、防休眠（时长记住上次选择）、久坐提醒，后续新增的小工具都加在这页（「更多工具」空占位卡 2026-11-26 删了）。标题栏图标顺序固定为：亮度 · 清洁键盘 · 擦屏幕 · 复制本页图（设置页隐藏；工具页 2026-11-09 起显示）· 固定 · 刷新；电源键已移除，「退出 Tokei」在设置页「系统」分区（菜单栏图标右键菜单也有）。叫「小工具」是为了不和总览的工具列表、设置的「AI 工具」重名；`KeepAwakeMenu` 组件已不在标题栏使用。离屏截图用 `--mode tools`。
 - **一键切换主显示器**（2026-11-13，HTML 效果图上确认 A+B）：A = 小工具页「外接显示器」卡最上面的「主显示器」分段选择（当前主屏高亮，点另一块即切）；B = 标题栏相机与固定之间的 `rectangle.2.swap` 图标，恰好两块屏时一点互换。只接一块屏时都不出现。

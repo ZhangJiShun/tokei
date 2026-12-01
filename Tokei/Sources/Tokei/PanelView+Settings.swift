@@ -33,7 +33,16 @@ extension PanelView {
         .onChange(of: codexLiveQuotaEnabled) { _ in store.refresh() }
         .onChange(of: autoPricingEnabled) { _ in store.refresh() }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
-            CodexResetMonitor.shared.refresh(enabled: enabled && showCodex)
+            ResetMonitor.codex.refresh(enabled: enabled && showCodex)
+        }
+        .onChange(of: antigravityResetAnnouncementsEnabled) { enabled in
+            ResetMonitor.antigravity.refresh(enabled: enabled && showGemini)
+        }
+        .onChange(of: claudeResetAnnouncementsEnabled) { enabled in
+            ResetMonitor.claude.refresh(enabled: enabled && showClaude)
+        }
+        .onChange(of: grokBotResetAnnouncementsEnabled) { enabled in
+            ResetMonitor.grokBot.refresh(enabled: enabled && showGrokBot)
         }
         .onChange(of: openCodeGoQuotaEnabled) { enabled in
             // 采集器只认配置文件里的同意；写不进去就把开关退回去，免得界面显示开着却一直不查。
@@ -1596,11 +1605,19 @@ extension PanelView {
         })
     }
 
+    /// 四家共用的「额外重置提醒」开关（AIHOT 公开公告，2026-12-01 起从 Codex 扩到四家）。
+    func resetAnnouncementToggle(_ source: ResetSource, isOn: Binding<Bool>) -> some View {
+        settingsChildToggle(L("额外重置提醒"), isOn: isOn,
+                            note: L("默认开启，可随时关闭。每 10 分钟从 AIHOT 获取 %@ 的公开重置公告，不发送登录凭据或用量。有消息时显示在标题栏和工具卡里；预计时间仅供参考，个人额度以 %@ 为准。",
+                                    source.productName, source.productName))
+    }
+
     /// 每个工具的二级设置（原「额度查询与授权」「隐私与网络」里属于这个工具的那些）；没有二级设置的返回 nil。
     func aiToolDetail(_ id: String) -> AnyView? {
         switch id {
         case "claude":
             return AnyView(VStack(alignment: .leading, spacing: 6) {
+                resetAnnouncementToggle(.claude, isOn: $claudeResetAnnouncementsEnabled)
                 settingsChildNote(L("多账号、自动唤醒、会话同步和账号编号都在「账号」页的 Claude 卡里。"))
                 settingsChildButton(icon: "person.2", title: L("去账号页")) {
                     withAnimation(Motion.page) { mode = .accounts }
@@ -1612,18 +1629,20 @@ extension PanelView {
                                     note: L("默认开启，可随时关闭。用 Codex 登录凭据向 chatgpt.com 只读查询最新额度和重置卡；关闭后额度只从 Codex 本地会话日志里读，可能落后于实际。"))
                 settingsChildToggle(L("订阅到期日查询"), isOn: $codexSubscriptionLookupEnabled,
                                     note: L("默认开启，可随时关闭。登录令牌里的到期日续费后不会更新，开启后在日期过期时向 chatgpt.com 核实一次真实到期日（用 Codex 登录凭据，只读，结果缓存，失败 30 分钟内不重试）。"))
-                settingsChildToggle(L("额外重置动态"), isOn: $codexResetAnnouncementsEnabled,
-                                    note: L("默认开启，可随时关闭。每 10 分钟从 AIHOT 获取公开重置公告，不发送登录凭据或用量。预计时间仅供参考，不预测未公布的下一次重置；个人额度以 Codex 为准。"))
+                resetAnnouncementToggle(.codex, isOn: $codexResetAnnouncementsEnabled)
                 settingsChildButton(icon: "person.2", title: L("账号与订阅在「账号」页")) {
                     withAnimation(Motion.page) { mode = .accounts }
                 }
                 .padding(.top, 4)
             })
+        case "gemini":
+            return AnyView(resetAnnouncementToggle(.antigravity, isOn: $antigravityResetAnnouncementsEnabled))
         case "grok":
             return AnyView(settingsChildToggle(L("实时额度查询"), isOn: $grokLiveQuotaEnabled,
                                                note: L("默认只读本机日志，不联网。开启后用本地登录凭据请求账单接口，拿到最新剩余额度。")))
         case "grok-bot":
             return AnyView(VStack(alignment: .leading, spacing: 4) {
+                resetAnnouncementToggle(.grokBot, isOn: $grokBotResetAnnouncementsEnabled)
                 settingsChildToggle(L("额度查询"), isOn: $grokBotQuotaEnabled,
                                     note: L("开启后使用 Grok Bot 自身登录态查询官方额度和 Token，并按 5 分钟缓存。已有授权会保留；未授权或授权失效时后台静默停止。系统授权窗口仅在主动点击授权时显示，登录 Token 仅在助手进程内存中使用。"))
                 if grokBotQuotaEnabled {
@@ -1767,12 +1786,18 @@ extension PanelView {
                   on: showCodex && codexLiveQuotaEnabled),
             .init(tool: "codex", title: L("Codex · 订阅到期日"), host: L("chatgpt.com · 用 Codex 的登录信息"),
                   on: showCodex && codexSubscriptionLookupEnabled),
-            .init(tool: "codex", title: L("Codex · 额外重置动态"), host: L("aihot.news · 公开公告，不带登录信息"),
-                  on: showCodex && codexResetAnnouncementsEnabled),
+            .init(tool: "codex", title: L("Codex · 额外重置提醒"), host: L("aihot.news · 公开公告，不带登录信息"),
+                  on: showsResetAnnouncements(.codex)),
+            .init(tool: "gemini", title: L("Gemini · 额外重置提醒"), host: L("aihot.news · Antigravity 公开公告，不带登录信息"),
+                  on: showsResetAnnouncements(.antigravity)),
+            .init(tool: "claude", title: L("Claude · 额外重置提醒"), host: L("aihot.news · 公开公告，不带登录信息"),
+                  on: showsResetAnnouncements(.claude)),
             .init(tool: "grok", title: L("Grok · 实时额度"), host: L("grok.com · 用本机的登录信息"),
                   on: grokLiveQuotaEnabled),
             .init(tool: "grok-bot", title: L("Grok Bot · 额度"), host: L("Grok Bot 官方接口 · 用它自己的登录信息"),
                   on: grokBotQuotaEnabled),
+            .init(tool: "grok-bot", title: L("Grok Bot · 额外重置提醒"), host: L("aihot.news · 公开公告，不带登录信息"),
+                  on: showsResetAnnouncements(.grokBot)),
             .init(tool: "doubaowork", title: L("Doubao Work · 额度"), host: L("豆包官网 · 登录信息保存在 Tokei"),
                   on: doubaoWorkQuotaEnabled),
             .init(tool: "opencode", title: L("OpenCode · Go 额度"), host: L("opencode.ai · 用 OpenCode 的登录信息"),

@@ -267,6 +267,10 @@ struct ToolListItem: Identifiable {
     var cost: String? = nil
     /// 没有总量时右侧显示的说明，如「仅额度」「暂无活动」「账号级」。
     var note: String? = nil
+    /// 名字后面挂「额外重置」角标的来源（没开这项提醒的工具为 nil）。
+    var resetSource: ResetSource? = nil
+    /// 面板开着：角标里的倒计时按分钟走。
+    var live = false
     var detail: AnyView
 }
 
@@ -316,6 +320,9 @@ private struct ToolListRow: View {
                                 .foregroundStyle(item.tint)
                                 .padding(.horizontal, 6).padding(.vertical, 1.5)
                                 .background(Capsule().fill(item.tint.opacity(0.16)))
+                        }
+                        if let source = item.resetSource {
+                            ResetRowBadge(source: source, live: item.live)
                         }
                         Spacer(minLength: 6)
                         if let tokens = item.tokens {

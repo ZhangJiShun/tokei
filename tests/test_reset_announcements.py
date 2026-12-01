@@ -2,22 +2,26 @@ import subprocess
 import tempfile
 import unittest
 
-from _swift_harness import SRC, SWIFT_TESTS_DIR, compile_swift, skip_unless_macos_swift
+from _swift_harness import CORE_SRC, SRC, SWIFT_TESTS_DIR, compile_swift, skip_unless_macos_swift
 
 
 @skip_unless_macos_swift("macOS Swift/Combine integration")
-class CodexResetAnnouncementTests(unittest.TestCase):
+class ResetAnnouncementTests(unittest.TestCase):
+    """AIHOT 额外重置：Codex、Antigravity、Claude、Grok Bot 四家公开接口。"""
+
     def test_feed_timing_and_network_cache(self):
-        self.run_swift_check("CodexResetAnnouncementCheck.swift")
+        self.run_swift_check("ResetAnnouncementCheck.swift")
 
     def test_network_security_controls(self):
-        self.run_swift_check("CodexResetNetworkSecurityCheck.swift", ("sizes", "redirects"))
+        self.run_swift_check("ResetNetworkSecurityCheck.swift", ("sizes", "redirects"))
 
     def run_swift_check(self, check, groups=(None,)):
         binary = compile_swift(
             [
-                SRC / "CodexResetFeed.swift",
-                SRC / "CodexResetMonitor.swift",
+                CORE_SRC / "AppPreferences.swift",
+                CORE_SRC / "TokeiPaths.swift",
+                SRC / "ResetFeed.swift",
+                SRC / "ResetMonitor.swift",
                 SWIFT_TESTS_DIR / check,
             ]
         )

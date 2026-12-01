@@ -71,6 +71,7 @@ extension PanelView {
                     tint: Theme.claude
                 )
             }
+            resetAnnouncements(.claude)
         }
     }
 
@@ -153,10 +154,16 @@ extension PanelView {
                     tint: Theme.codex
                 )
             }
-            if codexResetAnnouncementsEnabled || Self.showCodexResetForShot {
-                thinDivider
-                CodexResetAnnouncementView(monitor: .shared, live: scrollable && store.popoverVisible)
-            }
+            resetAnnouncements(.codex)
+        }
+    }
+
+    /// AIHOT「额外重置」紧凑块：Codex、Gemini（Antigravity）、Claude、Grok Bot 四张卡的底部共用。
+    @ViewBuilder
+    func resetAnnouncements(_ source: ResetSource, divider: Bool = true) -> some View {
+        if showsResetAnnouncements(source) {
+            if divider { thinDivider }
+            ResetAnnouncementView(monitor: .shared(source), live: scrollable && store.popoverVisible)
         }
     }
 
@@ -359,6 +366,8 @@ extension PanelView {
                 if r.hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: Theme.gemini)
             }
+            // 今天没用过、也没额度时（从四家一览临时点开）卡里只有这一块，顶上不画分隔线。
+            resetAnnouncements(.antigravity, divider: r.hasUsage || quota.available)
         }
     }
 
@@ -926,6 +935,7 @@ extension PanelView {
                     .font(.system(size: Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
             }
+            resetAnnouncements(.grokBot)
         }
     }
 

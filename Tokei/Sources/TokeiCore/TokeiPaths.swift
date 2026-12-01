@@ -57,7 +57,10 @@ public enum TokeiPaths {
     public static var syncDir: URL { tokeiDir().appendingPathComponent("sync", isDirectory: true) }
 
     public static var claudeQuotaSwiftCacheFile: URL { tokeiDir().appendingPathComponent("claude_quota_swift_cache.json") }
-    public static var codexResetAnnouncementsFile: URL { tokeiDir().appendingPathComponent("codex_reset_announcements.json") }
+    /// AIHOT reset calendar cache per product slug (`codex`, `grok-bot`, …).
+    public static func resetAnnouncementsFile(_ slug: String) -> URL {
+        tokeiDir().appendingPathComponent("\(slug.replacingOccurrences(of: "-", with: "_"))_reset_announcements.json")
+    }
     public static var doubaoWorkQuotaCacheFile: URL { tokeiDir().appendingPathComponent("doubaowork_quota_cache.json") }
     public static var antigravityDirsFile: URL { tokeiDir().appendingPathComponent("antigravity_dirs.json") }
     public static var grokBotAuthMarkerFile: URL { tokeiDir().appendingPathComponent("grok_bot_keychain_authorized") }

@@ -465,15 +465,22 @@ enum Shot {
         }
         NSApp.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         let usage = loadUsageForShot()
-        // --reset-feed <json>：用固定的公告数据渲染「额外重置动态」，不联网。
-        if let idx = CommandLine.arguments.firstIndex(of: "--reset-feed"),
-           CommandLine.arguments.count > idx + 1 {
+        // --reset-feed [codex|antigravity|claude|grok-bot=]<json>（可写多次，不写前缀算 codex）：
+        // 用固定的 AIHOT 公告数据渲染「额外重置」胶囊、角标和卡片，不联网。
+        for (idx, arg) in CommandLine.arguments.enumerated() where arg == "--reset-feed" && CommandLine.arguments.count > idx + 1 {
+            let value = CommandLine.arguments[idx + 1]
+            var source = ResetSource.codex
+            var path = value
+            if let eq = value.firstIndex(of: "="), let named = ResetSource(rawValue: String(value[..<eq])) {
+                source = named
+                path = String(value[value.index(after: eq)...])
+            }
             do {
-                let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[idx + 1]))
-                CodexResetMonitor.shared.usePreview(try CodexResetFeed.decode(data))
-                PanelView.showCodexResetForShot = true
+                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                ResetMonitor.shared(source).usePreview(try ResetFeed.decode(data))
+                PanelView.resetPreviewSources.insert(source)
             } catch {
-                fputs("Tokei --reset-feed: \(error)\n", stderr)
+                fputs("Tokei --reset-feed \(source.slug): \(error)\n", stderr)
             }
         }
         // --update-tag <版本号> [--update-skipped]：渲染「上游有新版本」/「已跳过」，不联网。

@@ -80,7 +80,7 @@ private final class FeedFixture: URLProtocol {
 }
 
 @main
-struct CodexResetNetworkSecurityCheck {
+struct ResetNetworkSecurityCheck {
     static func wait(_ condition: () -> Bool) throws {
         let deadline = Date().addingTimeInterval(4)
         while !condition() && Date() < deadline {
@@ -99,8 +99,8 @@ struct CodexResetNetworkSecurityCheck {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let cache = root.appendingPathComponent("cache.json")
-        let monitor = CodexResetMonitor(session: session, cacheURL: cache)
-        let valid = Data("{\"schemaVersion\":1,\"checkedAt\":\"2026-10-15T06:00:00Z\",\"current\":null,\"lastLanded\":null}".utf8)
+        let monitor = ResetMonitor(source: .codex, session: session, cacheURL: cache)
+        let valid = Data("{\"schemaVersion\":1,\"checkedAt\":\"2026-10-15T06:00:00Z\",\"events\":[]}".utf8)
         var now = Date()
         func refresh() { now.addTimeInterval(601); monitor.refresh(enabled: true, now: now) }
         func assertAnonymous() throws {

@@ -22,7 +22,7 @@
 - 上游若又改了 `MenuBarStyle.swift`：该文件已拆成 `MenuBarQuota.swift`（数据）+ `MenuBarIdle.swift`（绘制），把逻辑移植过去，不要恢复旧样式。
 - 上游的顶栏入口（如「额度曲线」按钮）在本地是底部标签栏，对应文案按本地取舍。
 - **纯中文策略（ADR-003）**：本 fork 仅保留简体中文，不维护 `Tokei/Localization/{en,fr,ja,ko}.lproj`。合并上游时遇到 `Tokei/Localization/` 改动直接删除，保留 `L10n.swift` 纯中文透传实现，最后跑 `test_localization`。
-- 不引入 `windows/`、Linux 打包、Windows/Linux CI 与 Windows 专属测试；不取上游读其他进程环境变量拿口令的做法；保留本地账本保护和已保留的功能（如 Codex 额外重置动态）。
+- 不引入 `windows/`、Linux 打包、Windows/Linux CI 与 Windows 专属测试；不取上游读其他进程环境变量拿口令的做法；保留本地账本保护和已保留的功能（如额外重置提醒，本地已扩到四家）。
 
 ### 同步上游的 6 个步骤（用户说「同步上游」时执行）
 
