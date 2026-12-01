@@ -219,6 +219,21 @@ struct Card<Content: View>: View {
     }
 }
 
+/// 显影时传给进度条和圆环的出场状态。
+struct RevealGrow: Equatable {
+    var shown: Bool
+    var delay: Double
+}
+
+private struct RevealGrowKey: EnvironmentKey { static let defaultValue: RevealGrow? = nil }
+
+extension EnvironmentValues {
+    var revealGrow: RevealGrow? {
+        get { self[RevealGrowKey.self] }
+        set { self[RevealGrowKey.self] = newValue }
+    }
+}
+
 // 细进度条(配额用)。
 struct MiniBar: View {
     var value: Double            // 0...100

@@ -184,6 +184,24 @@ struct NewsCheck {
         try expect(NewsFixture.requests.isEmpty, "关掉资讯后不联网")
 
         defaults.set(true, forKey: "aihotNewsEnabled")
+        NewsFixture.reset(["/api/v1/hot-topics": { _ in }, "/api/v1/dailies?limit=30": { _ in }])
+        store.beginViewing()
+        store.refreshVisible(now: noon)
+        try expect(store.isLoading, "打开资讯时开始请求")
+        store.endViewing()
+        try expect(!store.isLoading, "离开资讯时取消请求")
+        NewsFixture.reset([
+            "/api/v1/hot-topics": { p in
+                if hotStatus == 304 { p.respond(304, Data()) }
+                else if hotStatus == 429 { p.respond(429, json("{}"), headers: ["Retry-After": "nan"]) }
+                else { p.respond(200, hotJSON(hotIDs), headers: ["ETag": "W/\"hot-1\""]) }
+            },
+            "/api/v1/dailies?limit=30": { p in p.respond(200, dailiesJSON) },
+            "/api/v1/dailies/2026-12-01": { p in p.respond(200, dailyJSON) },
+            "/api/v1/dailies/2026-11-30": { p in p.respond(200, quietJSON) },
+            "/api/v1/stories/\(storyID)": { p in p.respond(200, storyJSON) },
+        ])
+        store.beginViewing()
         store.refreshVisible(now: noon)
         try wait({ store.dailies["2026-12-01"] != nil && store.digests[storyID] != nil && !store.isLoading }, "首轮拉取")
         let paths = Set(NewsFixture.requests.map { $0.url!.path })

@@ -1788,6 +1788,8 @@ extension PanelView {
 
     var privacyNetworkItems: [PrivacyNetworkItem] {
         [
+            .init(tool: "tokei-news", title: L("Tokei · 资讯"), host: L("aihot.news · 公开资讯，不带登录信息"),
+                  on: aihotNewsEnabled),
             .init(tool: "codex", title: L("Codex · 实时额度"), host: L("chatgpt.com · 用 Codex 的登录信息"),
                   on: showCodex && codexLiveQuotaEnabled),
             .init(tool: "codex", title: L("Codex · 订阅到期日"), host: L("chatgpt.com · 用 Codex 的登录信息"),
@@ -1848,12 +1850,12 @@ extension PanelView {
                                       : L("查作者的 GitHub 发布页有没有新版本；点升级才会下载安装。")))
             }
             .staggerIn(1)
-            settingsSection("network", L("工具的联网查询")) {
-                settingsRowCaption(L("开关在「AI 工具」各自那一行，点一行跳过去。"))
+            settingsSection("network", L("联网查询")) {
+                settingsRowCaption(L("资讯开关在上方；工具开关在「AI 工具」各自那一行。"))
                 ForEach(Array(privacyNetworkItems.enumerated()), id: \.offset) { _, item in
-                    privacyLinkRow(title: item.title, detail: item.host, on: item.on) {
+                    privacyLinkRow(title: item.title, detail: item.host, on: item.on, action: item.tool == "tokei-news" ? nil : {
                         openSettings(.aiTools, row: "ai-\(item.tool)")
-                    }
+                    })
                 }
                 privacyLinkRow(title: L("Kimi · 实时额度"),
                                detail: L("kimi.com · 界面里还不能关（环境变量 TOKEI_KIMI_LIVE_QUOTA=0 可关）"),

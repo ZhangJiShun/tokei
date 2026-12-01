@@ -226,6 +226,8 @@ final class NewsStore: ObservableObject {
 
     /// 关掉资讯页开关：取消所有进行中的请求。
     func stopAll() {
+        if requests["hot"] != nil { lastHotAttempt = .distantPast }
+        if requests["archive"] != nil { lastArchiveAttempt = .distantPast }
         for entry in requests.values { entry.request.cancel() }
         requests.removeAll()
     }
@@ -241,6 +243,7 @@ final class NewsStore: ObservableObject {
 
     /// 离开资讯页：把现在榜上的记成看过。
     func endViewing() {
+        stopAll()
         guard seenBaseline != nil else { return }
         seenBaseline = nil
         let previous = defaults.stringArray(forKey: Self.seenDefaultsKey) ?? []

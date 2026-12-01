@@ -148,24 +148,12 @@ struct EdgeRevealContext: Equatable {
     var height: CGFloat
 }
 
-/// 每一块传给自己里面的条和环：现在该不该显示、晚多少秒（和这块的出场对齐）。
-struct RevealGrow: Equatable {
-    var shown: Bool
-    var delay: Double
-}
-
 private struct EdgeRevealKey: EnvironmentKey { static let defaultValue: EdgeRevealContext? = nil }
-private struct RevealGrowKey: EnvironmentKey { static let defaultValue: RevealGrow? = nil }
 
 extension EnvironmentValues {
     var edgeReveal: EdgeRevealContext? {
         get { self[EdgeRevealKey.self] }
         set { self[EdgeRevealKey.self] = newValue }
-    }
-    /// 不在边缘显影里时为 nil：条和环照常直接画到当前值。
-    var revealGrow: RevealGrow? {
-        get { self[RevealGrowKey.self] }
-        set { self[RevealGrowKey.self] = newValue }
     }
 }
 

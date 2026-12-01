@@ -46,6 +46,7 @@ class AIHotNewsWiringTests(unittest.TestCase):
         settings = self.read("PanelView+Settings.swift")
         self.assertIn("settingsToggleRow(L(\"资讯（AIHOT 热点与日报）\"), isOn: $aihotNewsEnabled)", settings)
         self.assertIn("NewsStore.shared.stopAll()", settings, "关掉开关要取消进行中的请求")
+        self.assertIn('.init(tool: "tokei-news"', settings, "资讯联网应登记在联网一览")
         registry = (ROOT / "docs" / "runtime-side-effects.md").read_text(encoding="utf-8")
         self.assertIn("aihot_news_cache.json", registry, "新的联网与落盘要登记")
 
