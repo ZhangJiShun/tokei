@@ -205,6 +205,8 @@ extension PanelView {
     /// 新 Provider 默认关闭；Antigravity 跟随现有 Gemini / Antigravity 卡片开关。
     static func syncProviderQuotaConfigOnLaunch() {
         let defaults = UserDefaults.standard
+        // OpenCode Go 以配置文件里明确写下的同意为准（采集器只认 JSON 里的 true），反向同步到界面开关。
+        defaults.set(ProviderCredentialStore.openCodeGoQuotaEnabled, forKey: "openCodeGoQuotaEnabled")
         let settings: [(String, String, Bool)] = [
             ("antigravity", "showGemini", true),
             ("devin", "showDevin", true),

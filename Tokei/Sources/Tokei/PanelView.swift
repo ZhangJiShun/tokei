@@ -152,6 +152,8 @@ struct PanelView: View {
     /// 默认关闭：开启后仅查询千问办公桌面端暴露在本机回环地址上的额度接口。
     @AppStorage("qwenWorkQuotaEnabled") var qwenWorkQuotaEnabled = false
     @AppStorage("doubaoWorkQuotaEnabled") var doubaoWorkQuotaEnabled = false
+    /// 默认关闭：开启后复用 OpenCode 的登录态或它已配置的 Go 密钥查询 Go / Go Plus 额度。
+    @AppStorage("openCodeGoQuotaEnabled") var openCodeGoQuotaEnabled = false
     /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
     @AppStorage(CodexResetMonitor.enabledKey) var codexResetAnnouncementsEnabled = true
     @AppStorage("codexSubscriptionLookupEnabled") var codexSubscriptionLookupEnabled = true
@@ -315,7 +317,7 @@ struct PanelView: View {
 
     /// `toolCards` / `dialTools` 的全部输入合成一个键。
     func derivedInputsKey() -> String {
-        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(dialAuto.joined(separator: ","))|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(qwenWorkQuotaEnabled)|\(codexResetAnnouncementsEnabled)|\(toolVisibility)"
+        "\(store.usageRevision)|\(sel)|\(dialToolID)|\(dialAuto.joined(separator: ","))|\(notificationTool ?? "")|\(claudeHideSignedOut)|\(store.skin.rawValue)|\(qwenWorkQuotaEnabled)|\(openCodeGoQuotaEnabled)|\(codexResetAnnouncementsEnabled)|\(toolVisibility)"
     }
 
     /// 内容树的身份：皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
@@ -566,7 +568,8 @@ struct PanelView: View {
         let par = u.prime_agent.ranges.get(sel)
         let wr = u.workbuddy.ranges.get(sel), wair = u.workbuddyAI.ranges.get(sel)
         let cbr = u.codebuddy.ranges.get(sel)
-        let or = u.opencode.ranges.get(sel)
+        let openCodeRange = u.opencode.ranges.get(sel)
+        let openCodeGoQuota = (openCodeGoQuotaEnabled || RenderMode.isOfflineShot) ? u.opencode.quota : nil
         let dshr = u.deepseekHarness.ranges.get(sel)
         let cursorUsage = u.cursor.usage?.ranges.get(sel) ?? TokenUsageRange()
         let zaiUsage = u.zai.usage?.ranges.get(sel) ?? TokenUsageRange()
@@ -696,8 +699,9 @@ struct PanelView: View {
                                                           modelsOpen: modelListOpen("deepseek_harness"),
                                                           inclusiveIO: true,
                                                           toolID: "deepseek_harness"))),
-            ToolCardItem(id: "opencode", name: "OpenCode", visible: showOpenCode, active: or.sessions > 0,
-                         tint: Theme.opencode, content: AnyView(tokenUsageBlock(title: "OpenCode", or, tint: Theme.opencode, modelsOpen: modelListOpen("opencode"), toolID: "opencode"))),
+            ToolCardItem(id: "opencode", name: "OpenCode", visible: showOpenCode,
+                         active: openCodeRange.sessions > 0 || openCodeGoQuota != nil,
+                         tint: Theme.opencode, content: AnyView(openCodeBlock(openCodeRange, quota: openCodeGoQuota))),
             ToolCardItem(id: "qwencode", name: "Qwen Code", visible: showQwenCode, active: qcr.sessions > 0,
                          tint: Theme.qwencode, content: AnyView(tokenUsageBlock(title: "Qwen Code", qcr, tint: Theme.qwencode, modelsOpen: modelListOpen("qwencode"), toolID: "qwencode"))),
             ToolCardItem(id: "qwenwork", name: L("千问办公"), visible: showQwenWork,

@@ -35,6 +35,14 @@ extension PanelView {
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
             CodexResetMonitor.shared.refresh(enabled: enabled && showCodex)
         }
+        .onChange(of: openCodeGoQuotaEnabled) { enabled in
+            // 采集器只认配置文件里的同意；写不进去就把开关退回去，免得界面显示开着却一直不查。
+            if SyncManager.setProviderQuotaEnabled("opencode_go", enabled: enabled) {
+                store.refresh()
+            } else if enabled {
+                openCodeGoQuotaEnabled = false
+            }
+        }
         .onChange(of: doubaoWorkQuotaEnabled) { enabled in
             if SyncManager.setDoubaoWorkQuotaEnabled(enabled) {
                 DoubaoWorkQuotaBridge.shared.configure(enabled: enabled)
@@ -1513,6 +1521,10 @@ extension PanelView {
             if showZai, !zaiKeyStored { return (L("没配置"), true) }
         case "minimax":
             if showMiniMax, !miniMaxKeyStored { return (active ? L("有数据 · 额度没配置") : L("没配置"), true) }
+        case "opencode":
+            if openCodeGoQuotaEnabled, let quota = u?.opencode.quota, !quota.available {
+                return (quota.status == "missing_key" ? L("Go 额度 · 没读到登录") : L("Go 额度 · 查询失败"), true)
+            }
         case "doubaowork":
             if doubaoWorkQuotaEnabled, u?.doubaoWork.quota?.status == "login_required" { return (L("登录已过期"), true) }
         default: break
@@ -1640,6 +1652,9 @@ extension PanelView {
                     DoubaoWorkQuotaBridge.shared.connect()
                 }
             })
+        case "opencode":
+            return AnyView(settingsChildToggle(L("Go / Go Plus 额度查询"), isOn: $openCodeGoQuotaEnabled,
+                                               note: L("默认关闭。开启后自动使用 OpenCode 的登录态或它已配置的 Go 密钥，向 OpenCode 官方额度接口查询 5 小时、周和月额度；Tokei 不保存密钥，额度只留在本机。")))
         case "qwenwork":
             return AnyView(settingsChildToggle(L("额度查询"), isOn: $qwenWorkQuotaEnabled,
                                                note: L("默认关闭。开启后只连接千问办公桌面端在本机 127.0.0.1 提供的受保护接口，不读取或保存登录凭据；需保持其已登录并运行。"))
@@ -1760,6 +1775,8 @@ extension PanelView {
                   on: grokBotQuotaEnabled),
             .init(tool: "doubaowork", title: L("Doubao Work · 额度"), host: L("豆包官网 · 登录信息保存在 Tokei"),
                   on: doubaoWorkQuotaEnabled),
+            .init(tool: "opencode", title: L("OpenCode · Go 额度"), host: L("opencode.ai · 用 OpenCode 的登录信息"),
+                  on: openCodeGoQuotaEnabled),
             .init(tool: "qwenwork", title: L("千问办公 · 额度"), host: L("只连本机 127.0.0.1；千问办公可能随之向官方刷新"),
                   on: qwenWorkQuotaEnabled),
             .init(tool: "cursor", title: L("Cursor · 额度"), host: L("cursor.com · 复用 Cursor.app 的登录信息"),

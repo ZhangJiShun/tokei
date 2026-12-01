@@ -65,7 +65,8 @@ for arch in $ARCHS; do
         arm64|x86_64) ;;
         *) echo "TOKEI_ARCHS 只支持 arm64 / x86_64: $arch" >&2; exit 1 ;;
     esac
-    swift build -c release --arch "$arch" --jobs "$BUILD_JOBS"
+    # Swift Build can share Products/Release across architectures within one scratch directory.
+    swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --jobs "$BUILD_JOBS"
 done
 
 # .app 放哪里：正式打包留在 Tokei/ 下（release.sh 依赖）；本地验证（TOKEI_LOCAL_BUILD=1）默认放缓存目录，
@@ -88,7 +89,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 merge_arches() {
     local product="$1" output="$2" slices=() arch
     for arch in $ARCHS; do
-        slices+=("$(swift build -c release --arch "$arch" --show-bin-path)/$product")
+        slices+=("$(swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --show-bin-path)/$product")
     done
     lipo -create "${slices[@]}" -output "$output"
     for arch in $ARCHS; do

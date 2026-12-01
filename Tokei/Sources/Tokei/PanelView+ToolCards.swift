@@ -365,11 +365,43 @@ extension PanelView {
     /// Devin 的两个来源互不相干，卡片上也分开呈现：上半是 CLI 会话库里的
     /// 本地 token，下半是桌面端启动时写下的套餐额度。任何一半有数据就画那一半。
     func devinBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat) -> some View {
-        tokenAndQuotaBlock(
+        let setupHint = L("请打开一次 Devin 桌面端并登录，它会把套餐额度写入本地；")
+            + L("Token 统计来自 Devin CLI 的会话库。")
+        let quotaHint: String?
+        switch quota.status {
+        case "cache_expired": quotaHint = L("Devin 额度缓存已过期。请打开 Devin 桌面端刷新额度。")
+        case "desktop_cache_missing": quotaHint = setupHint
+        default: quotaHint = nil
+        }
+        return tokenAndQuotaBlock(
             title: "Devin", toolID: "devin", tint: Theme.devin, r, quota: quota,
-            modelsOpen: modelListOpen("devin"),
-            emptyHint: L("请打开一次 Devin 桌面端并登录，它会把套餐额度写入本地；")
-                + L("Token 统计来自 Devin CLI 的会话库。"))
+            modelsOpen: modelListOpen("devin"), emptyHint: setupHint, quotaHint: quotaHint)
+    }
+
+    /// OpenCode：没开 Go 额度查询时和普通 token 卡一样；开了就在 token 下面接 Go / Go Plus 额度，
+    /// 查不到时写明原因（没登录、密钥无效、没有订阅）。
+    @ViewBuilder
+    func openCodeBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat?) -> some View {
+        if let quota {
+            tokenAndQuotaBlock(
+                title: "OpenCode", toolID: "opencode", tint: Theme.opencode, r, quota: quota,
+                modelsOpen: modelListOpen("opencode"),
+                emptyHint: L("暂时无法查询 OpenCode Go 额度。"),
+                quotaHint: quota.available ? nil : openCodeGoQuotaMessage(quota.status),
+                settingsRow: "ai-opencode")
+        } else {
+            tokenUsageBlock(title: "OpenCode", r, tint: Theme.opencode,
+                            modelsOpen: modelListOpen("opencode"), toolID: "opencode")
+        }
+    }
+
+    func openCodeGoQuotaMessage(_ status: String?) -> String {
+        switch status {
+        case "missing_key": return L("请打开已登录的 OpenCode。")
+        case "invalid_key": return L("OpenCode Go 密钥验证失败。请检查 OpenCode 中配置的 Go 密钥。")
+        case "no_subscription": return L("此密钥无权查询 OpenCode Go 额度。请检查密钥权限和 Go 或 Go Plus 订阅状态。")
+        default: return L("暂时无法查询 OpenCode Go 额度。")
+        }
     }
 
     /// MiniMax Code：token 来自桌面端的本地库，额度要用户在设置里填 Token Plan Key
@@ -385,7 +417,8 @@ extension PanelView {
 
     func tokenAndQuotaBlock(
         title: String, toolID: String, tint: Color, _ r: TokenUsageRange,
-        quota: ProviderQuotaStat, modelsOpen: Binding<Bool>, emptyHint: String, settingsRow: String? = nil
+        quota: ProviderQuotaStat, modelsOpen: Binding<Bool>, emptyHint: String,
+        quotaHint: String? = nil, settingsRow: String? = nil
     ) -> some View {
         let hasUsage = r.sessions > 0
         return VStack(alignment: .leading, spacing: 11) {
@@ -404,8 +437,9 @@ extension PanelView {
             if quota.available {
                 if hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: tint)
-            } else if !hasUsage {
-                settingsLinkHint(emptyHint, row: settingsRow)
+            } else if let hint = quotaHint ?? (hasUsage ? nil : emptyHint) {
+                if hasUsage { thinDivider }
+                settingsLinkHint(hint, row: settingsRow)
             }
         }
     }

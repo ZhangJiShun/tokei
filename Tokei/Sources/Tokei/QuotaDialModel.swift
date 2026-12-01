@@ -139,6 +139,10 @@ enum QuotaDialBuilder {
         case "grok-bot": return provider(u.grokBot.quota)
         case "devin": return provider(u.devin.quota)
         case "minimax": return provider(u.minimax.quota)
+        case "opencode":
+            guard UserDefaults.standard.bool(forKey: "openCodeGoQuotaEnabled") || RenderMode.isOfflineShot,
+                  let q = u.opencode.quota, q.available else { return nil }
+            return provider(q)
         default: return nil
         }
         w = w.map { var x = $0; x.remaining = max(0, min(100, x.remaining)); return x }

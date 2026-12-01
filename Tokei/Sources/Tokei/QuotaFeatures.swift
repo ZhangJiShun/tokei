@@ -132,6 +132,10 @@ extension Usage {
         if value.zai.available { value.zai.stale = providerStale(value.zai.updated, value.zai.stale) }
         if value.devin.quota.available { value.devin.quota.stale = providerStale(value.devin.quota.updated, value.devin.quota.stale) }
         if value.minimax.quota.available { value.minimax.quota.stale = providerStale(value.minimax.quota.updated, value.minimax.quota.stale) }
+        if var openCodeGo = value.opencode.quota, openCodeGo.available {
+            openCodeGo.stale = providerStale(openCodeGo.updated, openCodeGo.stale)
+            value.opencode.quota = openCodeGo
+        }
         if value.grokBot.quota.available { value.grokBot.quota.stale = providerStale(value.grokBot.quota.updated, value.grokBot.quota.stale) }
         if value.qwenwork.available { value.qwenwork.stale = providerStale(value.qwenwork.updated, value.qwenwork.stale) }
         if var doubao = value.doubaoWork.quota, doubao.status == "connected",
