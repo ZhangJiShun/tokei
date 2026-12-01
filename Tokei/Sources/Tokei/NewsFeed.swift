@@ -221,6 +221,43 @@ enum NewsText {
         return L("%@ 天前", minutes / 1440)
     }
 
+    /// 正文排版（2026-12-01 效果图 B「一句话 + 分条」）：第一句当一句话摘要，其余按句拆成短条目。
+    /// 按「。！？；」断句，紧跟的右引号、右括号归前一句；段落之间天然断开。只拆不改字，空白句丢掉。
+    static func outline(_ paragraphs: [String]) -> (lead: String, points: [String]) {
+        let sentences = paragraphs.flatMap(splitSentences)
+        guard let lead = sentences.first else { return ("", []) }
+        return (lead, Array(sentences.dropFirst()))
+    }
+
+    static func splitSentences(_ text: String) -> [String] {
+        let enders: Set<Character> = ["。", "！", "？", "；", "!", "?"]
+        let closers: Set<Character> = ["”", "’", "」", "』", "）", ")", "\"", "'"]
+        var result: [String] = []
+        var current = ""
+        var pendingEnd = false
+        for ch in text {
+            if pendingEnd && !closers.contains(ch) && !enders.contains(ch) {
+                result.append(current)
+                current = ""
+                pendingEnd = false
+            }
+            current.append(ch)
+            if enders.contains(ch) { pendingEnd = true }
+        }
+        result.append(current)
+        return result.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// 正文里要加亮的数字（「3–10 倍」「约 6 周」「12 月 7 日」「40%」「$20」）。只认数字带单位，裸数字不亮，免得满屏都是。
+    static let numberPattern = try! NSRegularExpression(pattern:
+        "[$¥￥]?\\d+(?:[.,]\\d+)?(?:\\s*[–\\-~～至到]\\s*\\d+(?:[.,]\\d+)?)?\\s*(?:%|％|倍|周|天|日|小时|分钟|秒|个月|月\\s*\\d+\\s*日|月|年|万|亿|千|百万|美元|元|款|家|人|次|项|名|B\\b|M\\b|K\\b|GB|TB|tokens?)")
+
+    static func numberRanges(in text: String) -> [Range<String.Index>] {
+        let ns = text as NSString
+        return numberPattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            .compactMap { Range($0.range, in: text) }
+    }
+
     static func clock(_ date: Date) -> String {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"

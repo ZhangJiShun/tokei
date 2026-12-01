@@ -115,6 +115,15 @@ struct NewsCheck {
         try expect(NewsText.shortSource("IT之家·人工智能") == "IT之家·人工智能", "没有冒号的原样")
         try expect(NewsText.shortSource("Dario Amodei：Blog（网页）") == "Dario Amodei", "个人博客取名字")
 
+        // 正文「一句话 + 分条」：按句号/分号断句，右引号归前一句，段落之间断开，不改字。
+        let outline = NewsText.outline(["甲宣布更名。速度提升 3–10 倍；内存更低。", "这些功能标注为“即将推出”。未说明时间"])
+        try expect(outline.lead == "甲宣布更名。", "第一句当摘要：\(outline.lead)")
+        try expect(outline.points == ["速度提升 3–10 倍；", "内存更低。", "这些功能标注为“即将推出”。", "未说明时间"], "其余分条：\(outline.points)")
+        try expect(NewsText.outline([]).lead.isEmpty && NewsText.outline(["  "]).points.isEmpty, "空正文不出条目")
+        let text = "提升 3–10 倍，约 6 周，从 12 月 7 日起，GPT 5.5 照常"
+        let lit = NewsText.numberRanges(in: text).map { String(text[$0]) }
+        try expect(lit == ["3–10 倍", "6 周", "12 月 7 日"], "只亮带单位的数字：\(lit)")
+
         let hot = try NewsDecoding.hot(hotJSON(["a", "b", "c"]))
         try expect(hot.map(\.rank) == [1, 2, 3] && hot[0].participantCount == 45, "热点榜按名次")
         try expect(hot[0].sourceSummary() == "indigo、Ars Technica、TechCrunch 等 8 个来源", "来源去重并写总数：\(hot[0].sourceSummary())")

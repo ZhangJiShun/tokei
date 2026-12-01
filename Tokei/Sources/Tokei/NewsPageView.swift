@@ -40,6 +40,8 @@ struct NewsPageView: View {
     @State private var openItems: Set<String> = []
     /// 热点页底部 ⓘ：点开一行小字解释排名和热度条（悬停提示在菜单栏面板里不一定出得来，所以用点按）。
     @State private var hotInfoOpen = false
+    /// 点了「展开全文」的摘要（事件 id）：默认每条只显示前 3 条要点。
+    @State private var fullDigests: Set<String> = []
 
     var body: some View {
         Group {
@@ -162,10 +164,9 @@ struct NewsPageView: View {
                 .padding(.top, 7)
             DisclosureReveal(open: heroOpen) {
                 VStack(alignment: .leading, spacing: 0) {
-                    sourcesLine(L("来源：%@", topic.sourceSummary()))
-                    linkButtons(topic.links).padding(.top, 9)
+                    sourceFooter(L("来源：%@", topic.sourceSummary()), links: topic.links)
                 }
-                .padding(.top, 6)
+                .padding(.top, 10)
             }
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: "flame.fill")
@@ -266,8 +267,8 @@ struct NewsPageView: View {
                 .buttonStyle(.plain)
             }
             digest(topic, open: true, closedLines: nil).padding(.top, 5)
-            sourcesLine(L("来源：%@ · %@", topic.sourceSummary(), NewsText.ago(topic.latestAt, now: now))).padding(.top, 6)
-            linkButtons(topic.links).padding(.top, 9)
+            sourceFooter(L("来源：%@ · %@", topic.sourceSummary(), NewsText.ago(topic.latestAt, now: now)), links: topic.links)
+                .padding(.top, 10)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 12)
@@ -322,8 +323,8 @@ struct NewsPageView: View {
             DisclosureReveal(open: open) {
                 VStack(alignment: .leading, spacing: 0) {
                     digest(topic, open: true, closedLines: nil)
-                    sourcesLine(L("%@ · %@", topic.sourceSummary(), NewsText.ago(topic.latestAt, now: now))).padding(.top, 6)
-                    linkButtons(topic.links).padding(.top, 9)
+                    sourceFooter(L("%@ · %@", topic.sourceSummary(), NewsText.ago(topic.latestAt, now: now)), links: topic.links)
+                        .padding(.top, 10)
                 }
                 .padding(.leading, 29)
                 .padding(.bottom, 11)
@@ -336,16 +337,11 @@ struct NewsPageView: View {
     private func digest(_ topic: HotTopic, open: Bool, closedLines: Int?) -> some View {
         let id = topic.storyPublicId ?? ""
         if let paragraphs = store.digests[id], !paragraphs.isEmpty {
-            VStack(alignment: .leading, spacing: 7) {
-                ForEach(Array((open ? paragraphs : [paragraphs[0]]).enumerated()), id: \.offset) { _, text in
-                    Text(text)
-                        .font(.system(size: Theme.fontSize(11)))
-                        .foregroundStyle(Theme.tSecondary)
-                        .lineSpacing(3)
-                        .lineLimit(open ? nil : closedLines)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            // 「一句话 + 分条」（2026-12-01 效果图 B）：收起的大卡只露一句话；展开后默认 3 条要点，其余点「展开全文」。
+            NewsOutline(paragraphs: paragraphs, tint: NewsTone.hot,
+                        leadOnly: !open, leadLines: open ? nil : closedLines,
+                        limit: open ? Self.outlineLimit : nil,
+                        showAll: open ? fullBinding(id) : nil)
         } else if store.digests[id] != nil || topic.storyPublicId == nil {
             digestNote(L("这件事还没有摘要，可以先看原文。"))
         } else if store.isRateLimited && !store.isLoading(story: id) {
@@ -358,6 +354,13 @@ struct NewsPageView: View {
                 SkeletonBlock(height: 10, radius: 4).padding(.trailing, 60)
             }
         }
+    }
+
+    static let outlineLimit = 3
+
+    private func fullBinding(_ id: String) -> Binding<Bool> {
+        Binding(get: { fullDigests.contains(id) },
+                set: { if $0 { fullDigests.insert(id) } else { fullDigests.remove(id) } })
     }
 
     private func digestNote(_ text: String) -> some View {
@@ -527,14 +530,14 @@ struct NewsPageView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 5)
             if let p = lead.leadParagraph, !p.isEmpty {
-                Text(p)
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .lineSpacing(3)
-                    .lineLimit(leadOpen ? nil : 3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
-                expandHint(open: leadOpen, closed: L("展开全文")).padding(.top, 6)
+                let paragraphs = p.components(separatedBy: "\n")
+                // 和热点同一套「一句话 + 分条」：收起只露一句话，点开看全部要点。
+                NewsOutline(paragraphs: paragraphs, tint: Theme.accent,
+                            leadOnly: !leadOpen, leadLines: leadOpen ? nil : 3)
+                    .padding(.top, 7)
+                if !NewsText.outline(paragraphs).points.isEmpty || leadOpen {
+                    expandHint(open: leadOpen, closed: L("展开全文")).padding(.top, 8)
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -664,13 +667,10 @@ struct NewsPageView: View {
             DisclosureReveal(open: open) {
                 VStack(alignment: .leading, spacing: 0) {
                     if let summary = item.summary, !summary.isEmpty {
-                        Text(summary)
-                            .font(.system(size: Theme.fontSize(11)))
-                            .foregroundStyle(Theme.tSecondary)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
+                        NewsOutline(paragraphs: summary.components(separatedBy: "\n"),
+                                    tint: NewsTone.category(category))
                     }
-                    linkButtons(item.links).padding(.top, 9)
+                    sourceFooter(nil, links: item.links).padding(.top, 8)
                 }
                 .padding(.leading, 33)
                 .padding(.bottom, 11)
@@ -700,18 +700,27 @@ struct NewsPageView: View {
         .foregroundStyle(Theme.accent)
     }
 
-    private func sourcesLine(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: Theme.fontSize(9.5)))
-            .foregroundStyle(Theme.tTertiary)
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func linkButtons(_ links: NewsLinks) -> some View {
-        HStack(spacing: 6) {
-            if let url = links.originalURL { NewsLinkButton(title: L("看原文"), url: url) }
-            if let url = links.aihotURL { NewsLinkButton(title: L("在 AIHOT 打开"), url: url) }
+    /// 正文最底下一行（2026-12-01 Jason 要求）：左边浅色来源，右下角两个小文字链接「原文 ↗ · AIHOT ↗」，不再用按钮底色。
+    /// 来源太长时自己换到第二行，链接始终贴着最后一行的右下角。
+    private func sourceFooter(_ text: String?, links: NewsLinks) -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: 8) {
+            if let text {
+                Text(text)
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .lineSpacing(2)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if let url = links.originalURL { NewsTextLink(title: L("原文"), url: url) }
+                if links.originalURL != nil && links.aihotURL != nil {
+                    Text("·").font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
+                }
+                if let url = links.aihotURL { NewsTextLink(title: "AIHOT", url: url) }
+            }
+            .fixedSize()
         }
     }
 
@@ -783,6 +792,90 @@ struct NewsPageView: View {
     }
 }
 
+/// 正文的「一句话 + 分条」排版（2026-12-01 效果图 B，热点和日报共用）：
+/// 第一句加粗当一句话摘要，左边一条细色线；其余按句拆成带圆点的短条目，句中带单位的数字加亮。
+/// `limit` 给了就默认只显示前几条，多出来的收进「展开全文」（`showAll` 记开关）。只拆句不改字。
+private struct NewsOutline: View {
+    var paragraphs: [String]
+    var tint: Color
+    var leadOnly = false
+    var leadLines: Int?
+    var limit: Int?
+    var showAll: Binding<Bool>?
+
+    var body: some View {
+        let outline = NewsText.outline(paragraphs)
+        let expanded = limit == nil || showAll?.wrappedValue == true
+        let points = expanded ? outline.points : Array(outline.points.prefix(limit ?? 0))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(tint)
+                    .frame(width: 2)
+                Text(outline.lead)
+                    .font(.system(size: Theme.fontSize(12), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .lineSpacing(2.5)
+                    .lineLimit(leadLines)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if !leadOnly && !points.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(Array(points.enumerated()), id: \.offset) { _, point in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("•")
+                                .font(.system(size: Theme.fontSize(11)))
+                                .foregroundStyle(Theme.tTertiary)
+                            Text(Self.highlighted(point))
+                                .font(.system(size: Theme.fontSize(11)))
+                                .foregroundStyle(Theme.tSecondary)
+                                .lineSpacing(3.5)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(.top, 9)
+                .padding(.leading, 1)
+            }
+            if !leadOnly, let limit, let showAll, outline.points.count > limit {
+                Button {
+                    withAnimation(Motion.disclose(opening: !showAll.wrappedValue)) { showAll.wrappedValue.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(showAll.wrappedValue ? L("收起全文") : L("展开全文 · 还有 %@ 条", outline.points.count - limit))
+                        DisclosureChevron(open: showAll.wrappedValue, size: 8, color: Theme.accent)
+                    }
+                    .font(.system(size: Theme.fontSize(10)))
+                    .foregroundStyle(Theme.accent)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+                .padding(.leading, 13)
+            }
+        }
+    }
+
+    /// 带单位的数字换成主文字色 + 半粗，其余保持正文样式。
+    static func highlighted(_ text: String) -> AttributedString {
+        var result = AttributedString()
+        var cursor = text.startIndex
+        for range in NewsText.numberRanges(in: text) {
+            result += AttributedString(String(text[cursor..<range.lowerBound]))
+            var number = AttributedString(String(text[range]))
+            number.foregroundColor = Theme.tPrimary
+            number.font = .system(size: Theme.fontSize(11), weight: .semibold)
+            result += number
+            cursor = range.upperBound
+        }
+        result += AttributedString(String(text[cursor...]))
+        return result
+    }
+}
+
 /// 热度条：长度 = 讨论账号数和第 1 名相比。
 private struct NewsHeatBar: View {
     var ratio: Double
@@ -813,23 +906,23 @@ private struct NewsNewTag: View {
     }
 }
 
-private struct NewsLinkButton: View {
+/// 来源行右下角的小文字链接：「原文 ↗」「AIHOT ↗」，悬停变亮。
+private struct NewsTextLink: View {
     var title: String
     var url: URL
+    @State private var hover = false
 
     var body: some View {
         Link(destination: url) {
-            HStack(spacing: 4) {
-                Image(systemName: "arrow.up.right").font(.system(size: Theme.fontSize(9)))
-                Text(title).font(.system(size: Theme.fontSize(10), weight: .medium))
-            }
-            .foregroundStyle(Theme.tPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
-            .contentShape(Rectangle())
+            Text(title + " ↗")
+                .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                .foregroundStyle(hover ? Theme.tPrimary : Theme.tSecondary)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(Motion.hover, value: hover)
     }
 }
 
