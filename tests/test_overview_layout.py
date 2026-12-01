@@ -62,7 +62,7 @@ class OverviewLayoutTests(unittest.TestCase):
         # 工具行展开后，相机在详情顶部右侧，行头不为它让位（否则点开时金额会被挤左）
         overview = read("OverviewComponents.swift")
         self.assertNotIn("Color.clear.frame(width: 22, height: 1)", overview, "行头不再给相机留位置")
-        self.assertIn(".padding(.top, hasCopy ? 24 : 0)", overview, "相机在详情区顶部单占一条")
+        self.assertIn(".frame(height: 24, alignment: .top)", panel, "相机在详情区顶部单占一条")
         self.assertIn('("gemini", "Gemini / Antigravity", Theme.gemini', panel, "Antigravity 字样保留（显示卡片的药丸标签）")
         self.assertIn("表盘：\\n外圈刻度", read("QuotaDial.swift"), "ⓘ 提示分行，不在词中间断开")
 

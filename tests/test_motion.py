@@ -105,6 +105,28 @@ class MotionTests(unittest.TestCase):
         self.assertNotIn("disablesAnimations", design)
         self.assertIn("withAnimation(Motion.value) { sel = k }", design)
 
+    def test_reveal_grow_does_not_hijack_layout_animation_or_clip_width(self):
+        """边缘显影里的环/条不得直接把 Motion.revealGrow 挂在视图修饰器上，否则会接管外层位置动画导致脱离文字飘动；
+        折叠布局收起无子视图时须保留建议宽度（仅高度为 0），避免首次展开从中间往两边裁切。"""
+        design = read("Design.swift")
+        disclosure = read("Disclosure.swift")
+        overview = read("OverviewComponents.swift")
+        self.assertNotIn(
+            ".animation(Motion.revealGrow(",
+            design,
+            "RingMetricCell/MiniBar 不要用 .animation(Motion.revealGrow(...)) 挂在视图上，改在 onChange 里用 withAnimation 单独驱动进度",
+        )
+        self.assertNotIn(
+            "guard let child = subviews.first else { return .zero }",
+            disclosure,
+            "RevealLayout 无子视图时须保留 proposal.width，不能返回 .zero 导致首次展开横向裁切",
+        )
+        self.assertNotIn(
+            "HasEmbeddedCopyButtonKey",
+            overview,
+            "列表嵌入工具详情的相机按钮留白应直接由 CardHeadRow 占位，不再靠 preference 二次下推 24pt",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

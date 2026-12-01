@@ -2363,10 +2363,16 @@ private struct CardHeadRow: View {
 
     var body: some View {
         if embedded {
-            // 嵌在列表里：复制按钮交给行头（见 ToolListRow），这里不占一行。
-            Color.clear.frame(height: 0)
-                .preference(key: EmbeddedCopyButtonKey.self, value: copyButton)
-                .preference(key: HasEmbeddedCopyButtonKey.self, value: copyButton != nil)
+            // 嵌在列表里：相机按钮直接在详情顶部右侧单占一行，首帧高度即最终高度，不再二次下推 24pt。
+            if let copyButton {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    copyButton
+                }
+                .frame(height: 24, alignment: .top)
+            } else {
+                Color.clear.frame(height: 0)
+            }
         } else {
             HStack(spacing: 7) {
                 if !embedded {

@@ -62,12 +62,17 @@ private struct RevealLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let child = subviews.first else { return .zero }
+        let proposedWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        // 收起且尚未搭建子视图时保留建议宽度、只把高度归 0：否则首次展开时宽度会从 0 居中撑开，
+        // 导致 `.clipped()` 从中间往左右两边揭开并裁掉左侧圆环与右侧数字。
+        guard let child = subviews.first else {
+            return CGSize(width: proposedWidth ?? 0, height: 0)
+        }
         let size = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
         // 高度取整到整点：动画中每帧的高度若是小数，整页排版对齐像素时取整方向来回变，
         // 上面不该动的内容会跟着上下跳 1pt（2026-11-18 录屏逐帧量到的「抖动」）。
         let height = progress >= 1 ? size.height : (size.height * progress).rounded()
-        return CGSize(width: proposal.width ?? size.width, height: max(0, height))
+        return CGSize(width: proposedWidth ?? size.width, height: max(0, height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

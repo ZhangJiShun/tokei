@@ -240,19 +240,48 @@ struct MiniBar: View {
     var tint: Color
     /// 在总览工具行的「边缘显影」里：跟着所在那块出场，从 0 长到当前值（见 Disclosure.swift）。
     @Environment(\.revealGrow) private var grow
-    var body: some View {
-        let shown = grow?.shown == false ? 0 : value
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.trackFill)
-                Capsule()
-                    .fill(tint)
-                    .frame(width: max(3, geo.size.width * min(1, shown / 100)))
+
+    /// 只在独立事务里驱动进度条宽度，不把 `.animation(..., value: grow?.shown)` 挂在视图上，
+    /// 避免覆盖外层 `EdgeRevealItem` 的位移 / 淡入曲线。
+    private struct Fill: View {
+        var target: Double
+        var shown: Bool
+        var delay: Double
+        var tint: Color
+        @State private var displayed: Double
+
+        init(target: Double, shown: Bool, delay: Double, tint: Color) {
+            self.target = target
+            self.shown = shown
+            self.delay = delay
+            self.tint = tint
+            _displayed = State(initialValue: shown ? target : 0)
+        }
+
+        var body: some View {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.trackFill)
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: max(3, geo.size.width * min(1, displayed / 100)))
+                }
+            }
+            .frame(height: 5)
+            .onChange(of: shown) { opening in
+                withAnimation(Motion.revealGrow(opening: opening, delay: delay)) {
+                    displayed = opening ? target : 0
+                }
+            }
+            .onChange(of: target) { next in
+                guard shown else { return }
+                withAnimation(Motion.ring) { displayed = next }
             }
         }
-        .frame(height: 5)
-        .animation(Motion.ring, value: value)
-        .animation(Motion.revealGrow(opening: grow?.shown ?? true, delay: grow?.delay ?? 0), value: grow?.shown)
+    }
+
+    var body: some View {
+        Fill(target: value, shown: grow?.shown ?? true, delay: grow?.delay ?? 0, tint: tint)
     }
 }
 
@@ -323,9 +352,25 @@ struct RingMetricCell: View {
     var label: String
     var tint: Color
     @Environment(\.revealGrow) private var grow
-    var body: some View {
-        let drawn = grow?.shown == false ? 0 : value
-        HStack(spacing: 5) {
+
+    /// 只在独立事务里驱动弧线进度，不把 `.animation(..., value: grow?.shown)` 挂在容器上，
+    /// 避免接管外层 `EdgeRevealItem` 的位移 / 淡入曲线（圆环脱离文字单独慢漂），也不触发旁边文字逐帧重绘。
+    private struct Arc: View {
+        var target: Double
+        var shown: Bool
+        var delay: Double
+        var tint: Color
+        @State private var drawn: Double
+
+        init(target: Double, shown: Bool, delay: Double, tint: Color) {
+            self.target = target
+            self.shown = shown
+            self.delay = delay
+            self.tint = tint
+            _drawn = State(initialValue: shown ? target : 0)
+        }
+
+        var body: some View {
             ZStack {
                 Circle().stroke(Theme.trackFill, lineWidth: 3.2)
                 Circle()
@@ -334,6 +379,21 @@ struct RingMetricCell: View {
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: 24, height: 24)
+            .onChange(of: shown) { opening in
+                withAnimation(Motion.revealGrow(opening: opening, delay: delay)) {
+                    drawn = opening ? target : 0
+                }
+            }
+            .onChange(of: target) { next in
+                guard shown else { return }
+                withAnimation(Motion.ring) { drawn = next }
+            }
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Arc(target: value, shown: grow?.shown ?? true, delay: grow?.delay ?? 0, tint: tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(label)
                     .font(.system(size: Theme.fontSize(10.5)))
@@ -347,8 +407,6 @@ struct RingMetricCell: View {
             }
             Spacer(minLength: 0)
         }
-        .animation(Motion.ring, value: value)
-        .animation(Motion.revealGrow(opening: grow?.shown ?? true, delay: grow?.delay ?? 0), value: grow?.shown)
     }
 }
 

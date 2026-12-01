@@ -75,22 +75,11 @@ struct PanelBackdrop: View {
 
 private struct ToolDetailEmbeddedKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
-    /// 工具详情嵌在总览列表的行里：行头已经有名字和会话数，详情自己的卡头只留复制按钮。
+    /// 工具详情嵌在总览列表的行里：行头已经有名字和会话数，详情自己的卡头只留顶部右侧的复制按钮。
     var toolDetailEmbedded: Bool {
         get { self[ToolDetailEmbeddedKey.self] }
         set { self[ToolDetailEmbeddedKey.self] = newValue }
     }
-}
-
-/// 嵌在列表里的工具详情把自己的复制按钮交给列表行：展开时相机画在详情区顶部右侧（只有图标），
-/// 行头（名字、用量、箭头）展开前后保持不变，不会被相机挤动。
-struct EmbeddedCopyButtonKey: PreferenceKey {
-    static var defaultValue: AnyView? = nil
-    static func reduce(value: inout AnyView?, nextValue: () -> AnyView?) { value = value ?? nextValue() }
-}
-struct HasEmbeddedCopyButtonKey: PreferenceKey {
-    static var defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 // MARK: - 头卡：全部工具合计
@@ -379,7 +368,6 @@ private struct ToolListRow: View {
     var maxTokens: Double
     var open: Bool
     var toggle: () -> Void
-    @State private var hasCopy = false
     @Environment(\.toolScrollMetrics) private var scrollMetrics
 
     var body: some View {
@@ -462,16 +450,9 @@ private struct ToolListRow: View {
             // 统一折叠组件：详情区高度从 0 长开并裁切，下面的工具行按同一条曲线让位。
             // 出场用「边缘显影」（2026-12-01 效果图 v3 定稿）：边缘长到哪、哪一块就清晰落位，条和环从 0 长出。
             DisclosureReveal(open: open, style: .edge, measureID: item.id) {
-                // 相机按钮在详情顶部右侧单占一条（22pt 高），不动行头。
+                // 相机按钮由 CardHeadRow 直接在详情顶部右侧占位（24pt 高），不动行头，也不靠 preference 二次下推。
                 item.detail
                     .environment(\.toolDetailEmbedded, true)
-                    .onPreferenceChange(HasEmbeddedCopyButtonKey.self) { hasCopy = $0 }
-                    .padding(.top, hasCopy ? 24 : 0)
-                    .overlayPreferenceValue(EmbeddedCopyButtonKey.self) { button in
-                        if let button {
-                            button.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        }
-                    }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.horizontal, 12)
                     .padding(.top, 2)
