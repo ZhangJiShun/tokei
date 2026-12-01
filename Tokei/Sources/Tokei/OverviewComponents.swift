@@ -327,6 +327,8 @@ final class ToolScrollMetrics {
     var viewport: CGFloat = 0
     var pageTop: CGFloat = 0
     var page: CGRect = .zero
+    /// 每次展开 / 收起加一，过期的滚动任务看到序号变了就放弃。
+    var token = 0
 }
 
 private struct ToolListRow: View {

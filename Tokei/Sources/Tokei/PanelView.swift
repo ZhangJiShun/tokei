@@ -69,7 +69,6 @@ struct PanelView: View {
     @State var toolScrollMetrics = ToolScrollMetrics()
     /// 滚动内容底部临时垫出的空白：滚动和高度同时动时，不让滚动区按当下的内容高度把滚动位置卡住或弹回。
     @State var toolScrollSlack: CGFloat = 0
-    @State var toolScrollToken = 0
     /// 面板皮肤：每日轮换（七曜，默认）或固定某一套（含玻璃原版），见 Skin.swift。
     @AppStorage(SkinChoice.defaultsKey) var skinChoice = SkinChoice.rotate
     /// 菜单栏动态显示：用哪个 AI 工具，菜单栏就换成它的图标环 + 剩余用量。
@@ -505,52 +504,70 @@ struct PanelView: View {
         guard opened.count + closed.count == 1, let id = opened.first ?? closed.first else { return }
         let opening = !opened.isEmpty
         let metrics = toolScrollMetrics
-        let viewport = metrics.viewport
-        guard viewport > 0, let header = metrics.headers[id] else { return }
-        toolScrollToken += 1
-        let token = toolScrollToken
+        guard metrics.viewport > 0, metrics.headers[id] != nil else { return }
+        // 序号放在引用盒子里：@State 在同一次更新里刚写完再读可能还是旧值（46232f9 因此整段不滚）。
+        metrics.token += 1
+        let token = metrics.token
         let margin: CGFloat = 8
         let noAnimation: Transaction = { var t = Transaction(); t.disablesAnimations = true; return t }()
 
-        func scroll(headerTo y: CGFloat) {
-            let span = viewport - header.height
+        /// 把行头滚到可见区 y 处（行头在自己展开收起时不动，拿它当锚点）。
+        func scroll(headerTo y: CGFloat, header: CGRect, animation: Animation?) {
+            let span = metrics.viewport - header.height
             guard span > 0 else { return }
             let k = min(1, max(0, y / span))
-            withAnimation(Motion.disclose(opening: opening)) {
+            withAnimation(animation) {
                 proxy.scrollTo(ToolListSection.scrollID(id), anchor: UnitPoint(x: 0.5, y: k))
             }
         }
+        /// 整张卡片完整露出时行头该在的位置；已经看得全就返回 nil。
+        func fullyVisibleTop(header: CGRect, height: CGFloat) -> CGFloat? {
+            let viewport = metrics.viewport
+            let rowHeight = header.height + height
+            if rowHeight > viewport - margin * 2 {
+                return header.minY > margin + 1 ? margin : nil
+            }
+            return header.minY + rowHeight > viewport - margin + 1 ? viewport - margin - rowHeight : nil
+        }
         func releaseSlack(after seconds: Double) async {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            if toolScrollToken == token { withTransaction(noAnimation) { toolScrollSlack = 0 } }
+            if metrics.token == token { withTransaction(noAnimation) { toolScrollSlack = 0 } }
         }
 
         if opening {
             Task { @MainActor in
-                // 第一次展开时内容刚搭出来，等一两帧量到完整高度。
-                var height = toolScrollMetrics.contents[id] ?? 0
+                // 第一次展开时内容刚搭出来，等几帧量到完整高度。
+                var height = metrics.contents[id] ?? 0
                 var tries = 0
-                while height <= 0 && tries < 6 {
+                while height <= 0 && tries < 8 {
                     try? await Task.sleep(nanoseconds: 16_000_000)
                     tries += 1
-                    height = toolScrollMetrics.contents[id] ?? 0
+                    height = metrics.contents[id] ?? 0
                 }
-                guard height > 0, toolScrollToken == token, expandedTools.contains(id) else { return }
-                let rowHeight = header.height + height
-                guard header.minY + rowHeight > viewport - margin else { return }
-                let desiredTop = rowHeight > viewport - margin * 2 ? margin : viewport - margin - rowHeight
-                let room = max(0, metrics.page.maxY - viewport + height)
-                let delta = min(header.minY - desiredTop, room)
-                guard delta > 0 else { return }
-                withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
-                try? await Task.sleep(nanoseconds: 8_000_000)
-                guard toolScrollToken == token else { return }
-                scroll(headerTo: header.minY - delta)
-                await releaseSlack(after: 0.6)
+                guard metrics.token == token, expandedTools.contains(id) else { return }
+                // 1) 和高度同一条弹簧同时滚：底部垫好空白，滚动目标不受动画中内容高度的限制。
+                if height > 0, let header = metrics.headers[id],
+                   let top = fullyVisibleTop(header: header, height: height) {
+                    withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                    guard metrics.token == token else { return }
+                    scroll(headerTo: top, header: header, animation: Motion.disclose(opening: true))
+                }
+                // 2) 长完后按真实位置复查一次，没完全露出就补滚到位（保证整张卡片看得全）。
+                try? await Task.sleep(nanoseconds: 480_000_000)
+                guard metrics.token == token, expandedTools.contains(id) else { return }
+                if let header = metrics.headers[id], let height = metrics.contents[id], height > 0,
+                   let top = fullyVisibleTop(header: header, height: height) {
+                    scroll(headerTo: top, header: header, animation: Motion.page)
+                    await releaseSlack(after: 0.35)
+                } else {
+                    await releaseSlack(after: 0)
+                }
             }
         } else {
+            guard let header = metrics.headers[id] else { return }
             let height = metrics.contents[id] ?? 0
-            let below = metrics.page.maxY - viewport
+            let below = metrics.page.maxY - metrics.viewport
             let offset = max(0, -metrics.pageTop)
             let delta = min(height - below, offset)
             guard height > 0, delta > 0 else { return }
@@ -558,8 +575,8 @@ struct PanelView: View {
             withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 8_000_000)
-                guard toolScrollToken == token else { return }
-                scroll(headerTo: header.minY + delta)
+                guard metrics.token == token else { return }
+                scroll(headerTo: header.minY + delta, header: header, animation: Motion.disclose(opening: false))
                 await releaseSlack(after: 0.45)
             }
         }
