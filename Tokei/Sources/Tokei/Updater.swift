@@ -31,7 +31,7 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     static var tracksUpstream: Bool { updateRepo.lowercased() == upstreamRepo }
     /// 这个 fork 自己的发布序号：每发一个 fork 发布页的新版本就加 1，发布页的标签写成「上游版本.序号」（如 v1.0.56.2）。
     /// 只在查 fork 发布页时参与比较；查上游时只比上游版本号。
-    static let forkRevision = 5
+    static let forkRevision = 6
     static var currentVersion: String {
         isLocalBuild && !tracksUpstream ? "\(releaseTag).\(forkRevision)" : releaseTag
     }
