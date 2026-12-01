@@ -54,15 +54,15 @@ private func json(_ s: String) -> Data { Data(s.utf8) }
 
 private let storyID = "03c0909d-80e6-4593-803c-f10a5af664bd"
 
-private func hotJSON(_ ids: [String]) -> Data {
+private func hotJSON(_ ids: [String], latestAt: String = "2026-11-30T23:55:19.000Z") -> Data {
     let items = ids.enumerated().map { i, id in
         """
         {"rank":\(i + 1),"id":"\(id)","storyPublicId":\(i == 0 ? "\"\(storyID)\"" : "null"),"title":"标题\(i + 1)",
          "source":{"name":"X：indigo (@indigox)"},
-         "links":{"aihot":"https://aihot.news/items/\(id)","original":"https://example.com/\(id)","story":null},
+         "links":{"aihot":"https://aihot.news/items/\(id)","original":"https://example.com/\(id)","story":\(i == 0 ? "\"https://aihot.news/story/\(storyID)\"" : "null")},
          "sourceCount":\(8 - i),"signalCount":3,"participantCount":\(45 - i * 5),
          "sourceNames":["X：indigo (@indigox)","Ars Technica：AI（RSS）","TechCrunch：AI（RSS）","IT之家·人工智能","X：indigo (@indigox)"],
-         "latestAt":"2026-11-30T23:55:19.000Z"}
+         "latestAt":"\(latestAt)"}
         """
     }
     return json("{\"schemaVersion\":1,\"count\":\(ids.count),\"items\":[\(items.joined(separator: ","))]}")
@@ -75,14 +75,22 @@ private let dailiesJSON = json("""
 private let dailyJSON = json("""
 {"schemaVersion":1,"report":{"date":"2026-12-01","generatedAt":"2026-12-01T00:00:34.759Z",
  "links":{"aihot":"https://aihot.news/daily/2026-12-01"},
- "lead":{"title":"头条标题","leadParagraph":"导语"},
+ "lead":{"title":"模型一","leadParagraph":"摘要"},
  "sections":[{"label":"模型发布/更新","items":[
    {"id":"m1","title":"模型一","summary":"摘要","source":{"id":"s","name":"字节 Seed 研究动态"},"links":{"aihot":"https://aihot.news/items/m1","original":"javascript:alert(1)"}},
    {"id":"m2","title":"模型二","source":{"name":"Mistral AI"},"links":{"aihot":"https://aihot.news/items/m2"}}]},
   {"label":"论文研究","items":[{"id":"p1","title":"论文一","links":{"aihot":"https://aihot.news/items/p1"}}]},
   {"label":"新的版块","items":[{"id":"o1","title":"其他一","links":{}}]}],
- "flashes":[{"id":"f1","title":"快讯一","source":{"name":"Recraft"},"links":{"aihot":"https://aihot.news/items/f1"},"publishedAt":"2026-11-30T16:17:58.000Z"}],
- "highlights":[]}}
+ "flashes":[{"id":"f1","title":"快讯一","source":{"name":"Recraft"},"links":{"aihot":"https://aihot.news/items/f1","original":"https://example.com/flash1"},"publishedAt":"2026-11-30T16:17:58.000Z"}],
+ "highlights":[{"id":"m2","title":"模型二","links":{"aihot":"https://aihot.news/items/m2"}}]}}
+""")
+
+private let singleLeadDailyJSON = json("""
+{"schemaVersion":1,"report":{"date":"2026-11-29",
+ "links":{"aihot":"https://aihot.news/daily/2026-11-29"},
+ "lead":{"title":"唯一头条","leadParagraph":"唯一一段正文。"},
+ "sections":[{"label":"论文研究","items":[{"id":"s1","title":"唯一头条","summary":"唯一一段正文。","source":{"name":"公众号"},"links":{"aihot":"https://aihot.news/items/s1","original":"https://example.com/s1"}}]}],
+ "flashes":[],"highlights":[]}}
 """)
 
 private let quietJSON = json("""
@@ -115,8 +123,29 @@ struct NewsCheck {
         try expect(NewsText.shortSource("IT之家·人工智能") == "IT之家·人工智能", "没有冒号的原样")
         try expect(NewsText.shortSource("Dario Amodei：Blog（网页）") == "Dario Amodei", "个人博客取名字")
 
+        // 正文「导读段 + 分条」：只在句号/问号/感叹号断句，不在分号处强拆，右引号归前一句，段落之间断开，不改字。
+        let outline = NewsText.outline(["甲宣布更名。速度提升 3–10 倍；内存更低。", "这些功能标注为“即将推出”。未说明时间"])
+        try expect(outline.lead == "甲宣布更名。", "第一句当导读：\(outline.lead)")
+        try expect(outline.points == ["速度提升 3–10 倍；内存更低。", "这些功能标注为“即将推出”。", "未说明时间"], "其余分条不按分号腰斩：\(outline.points)")
+        try expect(NewsText.outline([]).lead.isEmpty && NewsText.outline(["  "]).points.isEmpty, "空正文不出条目")
+        let text = "提升 3–10 倍，约 6 周，从 12 月 7 日起，每 1,000,000 tokens 输入 $1.00、融资 $1,000,000、$10B估值、70B模型、128K上下文、内存 1.55 GiB，B2B、H100B、GPT 5.5 与 Step 5 照常"
+        let lit = NewsText.numberRanges(in: text).map { String(text[$0]) }
+        try expect(lit == ["3–10 倍", "6 周", "12 月 7 日", "1,000,000 tokens", "$1.00", "$1,000,000", "$10B", "70B", "128K", "1.55 GiB"],
+                   "多段千分位、汉字紧贴单位与金额高亮，拒绝 B2B/H100B/版本号误亮：\(lit)")
+
+        // URL 安全白名单：AIHOT 链接只放行 https://aihot.news:443，所有链接拒 userinfo。
+        let badLinks = NewsLinks(aihot: "https://evil.example/items/1",
+                                 original: "https://user:pass@example.com/a",
+                                 story: "http://aihot.news/story/1")
+        try expect(badLinks.aihotURL == nil && badLinks.storyURL == nil && badLinks.originalURL == nil,
+                   "非 aihot.news / 明文 http / 含 userinfo 链接均被拒")
+        let spoofAIHot = NewsLinks(aihot: "https://aihot.news@evil.example/x", original: "https://example.com/ok", story: nil)
+        try expect(spoofAIHot.aihotURL == nil && spoofAIHot.originalURL?.host == "example.com", "userinfo 域名欺骗被拒")
+
         let hot = try NewsDecoding.hot(hotJSON(["a", "b", "c"]))
         try expect(hot.map(\.rank) == [1, 2, 3] && hot[0].participantCount == 45, "热点榜按名次")
+        try expect(hot[0].links.preferredAIHotURL?.path == "/story/\(storyID)", "热点优先跳事件聚合页")
+        try expect(hot[1].links.preferredAIHotURL?.path == "/items/b", "无 story 链接时退回单条报道页")
         try expect(hot[0].sourceSummary() == "indigo、Ars Technica、TechCrunch 等 8 个来源", "来源去重并写总数：\(hot[0].sourceSummary())")
         try expect(hot[0].latestAt != nil, "带毫秒的时间能解析")
         try expect((try? NewsDecoding.hot(json("{\"items\":[]}"))) == nil, "空榜不接受（沿用上一份）")
@@ -127,6 +156,19 @@ struct NewsCheck {
         try expect(daily.entries[0].item.links.originalURL == nil, "javascript: 链接不放行")
         try expect(daily.entries[0].item.links.aihotURL?.host == "aihot.news", "https 链接放行")
         try expect(daily.entries[0].item.sourceName == "字节 Seed 研究动态", "日报来源名")
+        try expect(daily.matchedLeadEntry?.item.id == "m1", "头条匹配到当日对应条目")
+        try expect(daily.highlightIDs == ["m2"], "编辑精选 highlights 识别")
+        try expect(!daily.isSingleLeadOnly, "多条日报非单头条日")
+        try expect(daily.entries[0].item.hasSummary && !daily.entries[4].item.hasSummary, "快讯无摘要识别")
+        try expect(daily.entries[4].item.directURL?.absoluteString == "https://example.com/flash1", "快讯直达优先原文")
+        // 头条链接逐字段回退：匹配条目缺 aihot 链接时回退到整期日报 links.aihot。
+        var partialLead = daily
+        partialLead.sections[0].items[0].links = NewsLinks(aihot: nil, original: "https://example.com/lead-orig", story: nil)
+        try expect(partialLead.resolvedLeadLinks?.originalURL?.absoluteString == "https://example.com/lead-orig" &&
+                   partialLead.resolvedLeadLinks?.aihotURL?.path == "/daily/2026-12-01",
+                   "头条缺失 aihot 链接时逐字段回退到整期日报链接")
+        let singleLead = try NewsDecoding.daily(singleLeadDailyJSON)
+        try expect(singleLead.isSingleLeadOnly && singleLead.matchedLeadEntry?.category == .papers, "全天仅 1 条且与头条重复")
         let quiet = try NewsDecoding.daily(quietJSON)
         try expect(quiet.entries.isEmpty, "安静的一天没有条目")
         let story = try NewsDecoding.story(storyJSON)
@@ -305,6 +347,57 @@ struct NewsCheck {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         try expect(NewsFixture.requests.count == limited, "限流期间不再请求")
         try expect(store.rateLimitedUntil!.timeIntervalSinceNow > 3000, "坏的 Retry-After 按 1 小时")
+
+        // 566/567（每小时 150 次超限封禁 1 小时）和带 Retry-After 的 503 也进入限流退避。
+        let limit566 = NewsStore(session: session, cacheURL: root.appendingPathComponent("s566.json"), defaults: defaults)
+        NewsFixture.reset(["/api/v1/hot-topics": { p in p.respond(566, json("{}")) }])
+        limit566.refreshHot(force: true, now: noon)
+        try wait({ !limit566.isLoading && limit566.isRateLimited }, "566 触发限流")
+        try expect(limit566.rateLimitedUntil!.timeIntervalSinceNow > 3000, "566 按 1 小时退避")
+
+        let limit503 = NewsStore(session: session, cacheURL: root.appendingPathComponent("s503.json"), defaults: defaults)
+        NewsFixture.reset(["/api/v1/hot-topics": { p in p.respond(503, json("{}"), headers: ["Retry-After": "180"]) }])
+        limit503.refreshHot(force: true, now: noon)
+        try wait({ !limit503.isLoading && limit503.isRateLimited }, "带 Retry-After 的 503 触发限流")
+        try expect(limit503.rateLimitedUntil!.timeIntervalSinceNow > 120 && limit503.rateLimitedUntil!.timeIntervalSinceNow <= 200, "503 遵守 Retry-After")
+
+        // 手动刷新遵守 60s 最小间隔，且热点出现新进展（latestAt 推进 ≥ 30 分钟）时自动保鲜旧摘要。
+        let fresh = NewsStore(session: session, cacheURL: root.appendingPathComponent("fresh.json"), defaults: defaults)
+        var storyVersion = 1
+        var latestISO = "2026-12-01T04:00:00.000Z"
+        NewsFixture.reset([
+            "/api/v1/hot-topics": { p in p.respond(200, hotJSON(["a", "b"], latestAt: latestISO), headers: ["ETag": "W/\"f-\(storyVersion)\""]) },
+            "/api/v1/dailies?limit=30": { p in p.respond(200, dailiesJSON) },
+            "/api/v1/dailies/2026-12-01": { p in p.respond(200, dailyJSON) },
+            "/api/v1/stories/\(storyID)": { p in
+                p.respond(200, json("{\"schemaVersion\":1,\"story\":{\"publicId\":\"\(storyID)\",\"digest\":\"第\(storyVersion)版摘要。\",\"reports\":[]}}"))
+            },
+        ])
+        fresh.refreshVisible(now: noon)
+        try wait({ fresh.digests[storyID] == ["第1版摘要。"] && !fresh.isLoading }, "首轮拉回第 1 版摘要")
+        let countAfterFirst = NewsFixture.requests.count
+        fresh.refreshManual(now: noon.addingTimeInterval(20))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        try expect(NewsFixture.requests.count == countAfterFirst, "60 秒内手动刷新不发重复请求")
+        storyVersion = 2
+        latestISO = "2026-12-01T04:45:00.000Z" // 比 noon(04:00Z) 推进 45 分钟（≥ 30 分钟），即便本机时钟落后于 latestAt 也只刷新一次不死循环
+        let beforeRefreshStories = NewsFixture.requests.filter { $0.url!.path.hasSuffix(storyID) }.count
+        fresh.refreshManual(now: noon.addingTimeInterval(70))
+        try wait({ fresh.digests[storyID] == ["第2版摘要。"] && !fresh.isLoading }, "热点新进展触发摘要保鲜刷新")
+        let afterRefreshStories = NewsFixture.requests.filter { $0.url!.path.hasSuffix(storyID) }.count
+        try expect(afterRefreshStories == beforeRefreshStories + 1, "保鲜刷新只拉一次不循环：\(afterRefreshStories - beforeRefreshStories)")
+
+        // 旧版缓存（缺 digestFetchedAt / links.story / highlights）能无损解码，且不会立即重拉已有摘要。
+        let legacyCacheURL = root.appendingPathComponent("legacy.json")
+        let legacyJSON = json("""
+        {"hot":[{"rank":1,"id":"a","storyPublicId":"\(storyID)","title":"旧缓存标题","links":{"aihot":"https://aihot.news/items/a"},"sourceCount":3,"participantCount":12,"latestAt":"2026-12-01T04:00:00.000Z"}],
+         "hotFetchedAt":"2026-12-01T04:00:00.000Z","digests":{"\(storyID)":["旧摘要。"]},"dates":["2026-12-01"],
+         "dailies":{"2026-12-01":{"date":"2026-12-01","sections":[]}}}
+        """)
+        try legacyJSON.write(to: legacyCacheURL)
+        let legacyStore = NewsStore(session: session, cacheURL: legacyCacheURL, defaults: defaults)
+        try expect(legacyStore.hot.count == 1 && legacyStore.digests[storyID] == ["旧摘要。"] && legacyStore.dailies["2026-12-01"] != nil,
+                   "旧版缓存格式向后兼容")
 
         // 跳到别的主机：拒绝。
         let other = NewsStore(session: session, cacheURL: root.appendingPathComponent("other.json"), defaults: defaults)

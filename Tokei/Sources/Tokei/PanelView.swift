@@ -90,6 +90,8 @@ struct PanelView: View {
     @State var lastStatsMode: PanelMode = .quotaHistory
     /// 「资讯」页顶部「热点 | 日报」停在哪一边（面板开着期间记住，切走再回来不变）。
     @State var newsSection: NewsSection = PanelView.initialNewsSection
+    /// 日报翻天时自增，通知外部滚动区回到顶部。
+    @State var newsScrollTopTick = 0
     /// 离屏截图（--news-section daily）从日报那一边开始。
     static var initialNewsSection: NewsSection = .hot
     @State var trailProjects: [TrailProject]?
@@ -445,9 +447,15 @@ struct PanelView: View {
                         .environment(\.toolScrollMetrics, toolScrollMetrics)
                         .padding(.bottom, toolScrollSlack)
                 }
-                // 统计页「额度 | 用量」是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
+                // 统计页「额度 | 用量」和资讯页「热点 | 日报」都是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
                 .onChange(of: mode) { next in
                     if next.isStats { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+                }
+                .onChange(of: newsSection) { _ in
+                    if mode == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+                }
+                .onChange(of: newsScrollTopTick) { _ in
+                    if mode == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
                 // 四家一览点了一行：等卡片展开长好再滚到它的重置区。用 task(id:)：从别的页切回总览时
                 // 这个滚动区是新建的，onChange 收不到初始值；用完清回 nil，下次点同一家也能再触发。
@@ -600,7 +608,8 @@ struct PanelView: View {
                 ProjectTrailView(cached: $trailProjects)
             } else if mode == .news {
                 NewsPageView(store: NewsStore.shared, section: newsSection,
-                             panelVisible: store.popoverVisible)
+                             panelVisible: store.popoverVisible,
+                             onScrollTop: { newsScrollTopTick += 1 })
             } else if mode == .tools {
                 toolsContent
             } else if mode == .settings {
@@ -689,7 +698,8 @@ struct PanelView: View {
     /// 刷新还没结束就继续转，结束了就停。
     var refreshButton: some View {
         RefreshToolbarButton(store: store, timestamp: store.refreshTimestamp,
-                             refreshSpin: $refreshSpin, refreshClickedAt: $refreshClickedAt)
+                             refreshSpin: $refreshSpin, refreshClickedAt: $refreshClickedAt,
+                             onExtraRefresh: mode == .news ? { NewsStore.shared.refreshManual() } : nil)
     }
 
     var deviceScopePicker: some View {
@@ -1189,12 +1199,14 @@ private struct RefreshToolbarButton: View {
     @ObservedObject var timestamp: RefreshTimestampModel
     @Binding var refreshSpin: Bool
     @Binding var refreshClickedAt: Date
+    var onExtraRefresh: (() -> Void)? = nil
 
     var body: some View {
         ToolbarIconButton(icon: "arrow.clockwise", active: false, spinning: refreshSpin) {
             refreshClickedAt = Date()
             refreshSpin = true
             store.refresh(forceQuotaRefresh: true)
+            onExtraRefresh?()
             let clicked = refreshClickedAt
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
                 if refreshClickedAt == clicked { refreshSpin = false }

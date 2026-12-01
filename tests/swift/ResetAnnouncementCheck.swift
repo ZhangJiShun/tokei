@@ -308,8 +308,29 @@ struct ResetAnnouncementCheck {
         try wait(monitor)
         try expect(!monitor.lastFetchFailed && !monitor.isRateLimited, "non-finite Retry-After never stalls polling forever")
 
+        // 566（每小时封 1 小时）和带 Retry-After 的 503 也进入限流退避；无头的 503 仅普通失败。
+        MockFeed.replies = [.init(status: 566, body: Data())]
         monitor.refresh(enabled: true, now: now.addingTimeInterval(13000))
-        monitor.refresh(enabled: false, now: now.addingTimeInterval(13000))
+        try wait(monitor)
+        try expect(monitor.lastFailure == .http(566) && monitor.isRateLimited, "566 marks rate limited")
+        monitor.refresh(enabled: true, force: true, now: now.addingTimeInterval(13000 + 3599))
+        try expect(!monitor.isRefreshing, "566 backs off one hour")
+        monitor.refresh(enabled: true, now: now.addingTimeInterval(13000 + 3600))
+        try wait(monitor)
+        try expect(!monitor.lastFetchFailed, "resumes after 566 hour")
+
+        MockFeed.replies = [.init(status: 503, body: Data(), headers: ["Retry-After": "180"])]
+        monitor.refresh(enabled: true, now: now.addingTimeInterval(18000))
+        try wait(monitor)
+        try expect(monitor.lastFailure == .http(503) && monitor.isRateLimited, "503 with Retry-After marks rate limited")
+        monitor.refresh(enabled: true, force: true, now: now.addingTimeInterval(18000 + 179))
+        try expect(!monitor.isRefreshing, "503 with Retry-After respected")
+        monitor.refresh(enabled: true, now: now.addingTimeInterval(18000 + 180))
+        try wait(monitor)
+        try expect(!monitor.lastFetchFailed, "resumes after 503 Retry-After")
+
+        monitor.refresh(enabled: true, now: now.addingTimeInterval(20000))
+        monitor.refresh(enabled: false, now: now.addingTimeInterval(20000))
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         try expect(!monitor.isRefreshing && !monitor.lastFetchFailed, "disabling cancels without a stale failure callback")
     }

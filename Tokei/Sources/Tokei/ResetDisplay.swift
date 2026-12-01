@@ -186,9 +186,14 @@ struct ResetDisplay {
         guard monitor.lastFetchFailed else { return nil }
         let text: String
         if monitor.snapshot == nil { text = L("重置动态暂不可用") }
-        else if monitor.isRateLimited { text = L("AIHOT 访问次数已达上限") }
+        else if monitor.isRateLimited {
+            text = monitor.lastFailure == .http(503) ? L("AIHOT 服务繁忙，稍后自动重试") : L("AIHOT 访问次数已达上限")
+        }
         else { text = L("刷新失败，显示上次的记录") }
-        return Banner(text: text, detail: monitor.lastFailure.map(ResetText.failure), retryable: !monitor.isRateLimited)
+        let detail = (monitor.lastFailure == .http(503) && monitor.isRateLimited)
+            ? L("来源暂时繁忙（HTTP 503），将按建议稍后自动恢复")
+            : monitor.lastFailure.map(ResetText.failure)
+        return Banner(text: text, detail: detail, retryable: !monitor.isRateLimited)
     }
 
     private static func footer(_ feed: ResetFeed, stale: Bool) -> String {
@@ -343,7 +348,7 @@ enum ResetText {
     static func failure(_ failure: ResetMonitor.Failure) -> String {
         switch failure {
         case .network(let code): return L("网络请求失败（%@），将自动重试", code)
-        case .http(429): return L("AIHOT 访问次数已达上限，1 小时内自动恢复")
+        case .http(429), .http(566), .http(567): return L("AIHOT 访问次数已达上限，1 小时内自动恢复")
         case .http(let status): return L("来源返回 HTTP %@，将自动重试", status)
         case .invalidResponse: return L("来源响应无效，将自动重试")
         case .invalidData: return L("公告数据格式异常，将自动重试")
