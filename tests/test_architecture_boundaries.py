@@ -39,6 +39,7 @@ PURE_MODEL_AND_LOGIC_FILES = (
     "FSEventWatcher.swift",
     "JSONIntegrity.swift",
     "QuotaAlertPolicy.swift",
+    "QuotaDialGeometry.swift",
     "QuotaPace.swift",
     "QuotaPolicy.swift",
     "RefreshPolicy.swift",

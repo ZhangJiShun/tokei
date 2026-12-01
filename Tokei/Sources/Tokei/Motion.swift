@@ -92,6 +92,11 @@ enum Motion {
     static var brightnessFill: Animation { reduced ? fade : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.3) }
     /// 鼠标悬停的高亮：很快，不拖泥带水。
     static var hover: Animation { reduced ? fade : .easeOut(duration: 0.12) }
+    /// 表盘悬停标签跟着鼠标绕圈：跟手、略带惯性的弹簧，鼠标停下约 0.25 秒停稳，不回弹（2026-12-01 效果图方案 B）。
+    /// 「减少动态效果」时直接到位（返回 nil）。
+    static var ringHoverFollow: Animation? { reduced ? nil : .interactiveSpring(response: 0.26, dampingFraction: 0.9) }
+    /// 表盘悬停标签的出现和消失。
+    static var ringHoverFade: Animation { reduced ? fade : .easeOut(duration: 0.18) }
     /// 深链跳到设置某一行时那一行闪一下底色（亮起和褪掉都用它）。
     static var flash: Animation { reduced ? fade : .easeOut(duration: 0.45) }
     /// 庆祝类的弹出（成就徽标）：偏弹的弹簧。「减少动态效果」时调用方应直接跳过这类动画。
