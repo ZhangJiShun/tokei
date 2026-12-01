@@ -52,7 +52,8 @@
 
 ```bash
 gh auth login                       # 用 ZhangJiShun 账号登录
-git clone https://github.com/ZhangJiShun/tokei-glass.git Tokei && cd Tokei
+git clone -o private https://github.com/ZhangJiShun/tokei-glass.git Tokei && cd Tokei
+git remote add origin https://github.com/ZhangJiShun/tokei.git
 git remote add upstream https://github.com/cclank/tokei.git
 git switch glass-redesign           # 默认分支就是它
 git config core.hooksPath scripts/hooks

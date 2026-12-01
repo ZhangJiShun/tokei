@@ -32,8 +32,8 @@
 
 - `Tokei --shot out.png --mode cards|quota|dashboard|projects|tools|settings --scheme light|dark [--settings-page appearance|menubar|aiTools|privacy|sync|data] [--settings-open 折叠行名,…] [--expand claude,codex]`
 - `Tokei --panel-shape --scheme dark --shot out.png`：按真实窗口轮廓裁出面板，看四角。
-- `Tokei --menubar-sample` / `--menubar-idle-sample`：菜单栏「在用」/「空闲」各种状态。
-- `Tokei --usage /path/usage.json`：不跑采集器，直接渲染假数据（看过期、空态）；额度页另支持 `TOKEI_QUOTA_DETAIL_FILE`、`TOKEI_QUOTA_HISTORY_FILE`、`TOKEI_CLAUDE_ACCOUNTS_FILE`；亮度弹层支持 `TOKEI_BRIGHTNESS_DEMO=1`、`TOKEI_BRIGHTNESS_SHOT=open`；重置公告支持 `--reset-feed <json>`。
+- `Tokei --shot out.png --menubar-sample` / `Tokei --shot out.png --menubar-idle-sample`：菜单栏「在用」/「空闲」各种状态（必须带 `--shot`，省略会启动完整 App）。
+- `Tokei --shot out.png --usage /path/usage.json`：不跑采集器，直接渲染假数据（看过期、空态；同样须带 `--shot`）；额度页另支持 `TOKEI_QUOTA_DETAIL_FILE`、`TOKEI_QUOTA_HISTORY_FILE`、`TOKEI_CLAUDE_ACCOUNTS_FILE`；亮度弹层支持 `TOKEI_BRIGHTNESS_DEMO=1`、`TOKEI_BRIGHTNESS_SHOT=open`；重置公告支持 `--reset-feed <json>`。
 - **皮肤**：不加 `--skin` 时自动按当前已装 Tokei 的 `panelSkin` 画（`defaults read com.tokei.app panelSkin`，只读）；要看别的皮肤才显式加 `--skin`。
 - 离屏渲染画不出 AppKit 原生控件（下拉、输入框显示黄色禁止图标）、真实毛玻璃模糊和动画——这些必须如实标成「未验证，需要用户装包后看」。
 
