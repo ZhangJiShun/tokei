@@ -5,7 +5,7 @@ import Foundation
 /// 联网规则（docs/runtime-side-effects.md 有登记）：
 /// - 只在资讯页开着、面板可见时才拉（`refreshVisible`，页面每分钟叫一次，这里自己节流）；关着面板、关掉开关都不联网。
 /// - 热点榜每 10 分钟一次，带 If-None-Match（没变 304）；日报目录 30 分钟一次且只在还没拿到北京时间今天那期时才拉；
-///   某一期日报、某件事的摘要只在要显示时拉一次，之后用本地缓存。
+///   某一期日报只在要显示时拉一次；热点榜前 10 名的摘要在资讯页开着时依次预取（一次一条），之后用本地缓存。
 /// - 任一请求 429：整个资讯页按 Retry-After 停（最长 1 小时）。AIHOT 按 IP 每小时约 150 次，额外重置提醒也算在里面；
 ///   两边各自退避（重置提醒四家合计每小时最多 24 次），没有共享限流状态。
 /// - 失败时界面继续显示上次缓存（`~/.tokei/aihot_news_cache.json`），并标「离线」。
@@ -17,6 +17,10 @@ final class NewsStore: ObservableObject {
     static let responseByteLimit = 2_000_000
     static let cacheByteLimit = 4_000_000
     static let digestKeep = 60
+    /// 预取摘要的范围：热点榜前 10 名（页面上就显示这么多）。
+    static let prefetchCount = 10
+    /// 缓存写盘的后台串行队列（所有实例共用，新实例读缓存前先等它排空）。
+    static let ioQueue = DispatchQueue(label: "tokei.news.cache", qos: .utility)
     static let dailyKeep = 14
     static let seenDefaultsKey = "aihotNewsSeenHotIDs"
     static let seenLimit = 60
@@ -85,6 +89,8 @@ final class NewsStore: ObservableObject {
         configuration = AIHot.sessionConfiguration(from: session)
         self.cacheURL = cacheURL ?? TokeiPaths.newsCacheFile
         self.defaults = defaults
+        // 上一个实例还在后台写缓存的话，等它写完再读，读到的一定是最新一份。
+        Self.ioQueue.sync {}
         if let data = try? Data(contentsOf: self.cacheURL), data.count <= Self.cacheByteLimit,
            let cache = try? NewsDecoding.decoder().decode(Cache.self, from: data) {
             hot = cache.hot.sorted { $0.rank < $1.rank }
@@ -113,6 +119,17 @@ final class NewsStore: ObservableObject {
         if let latest = dates.first { loadDaily(latest) }
         loadDigest(hot.first?.storyPublicId, now: now)
         for id in wantedDigests where digests[id] == nil { loadDigest(id, now: now) }
+        prefetchDigests(now: now)
+    }
+
+    /// 预取榜上其余几条的摘要：一次只拉一条，拉完一条再拉下一条（不一口气打满 AIHOT）。
+    /// 这样点开某一行时摘要通常已经在本地，文字和展开动画一起出来，不会先出骨架、过一会儿才「跳」出字。
+    func prefetchDigests(now: Date = Date()) {
+        guard isEnabled, !blocked(now), !requests.keys.contains(where: { $0.hasPrefix("story-") }) else { return }
+        let next = hot.prefix(Self.prefetchCount).compactMap(\.storyPublicId).first { id in
+            digests[id] == nil && Self.isSafePathSegment(id) && (digestRetryAt[id] ?? .distantPast) <= now
+        }
+        if let next { loadDigest(next, now: now) }
     }
 
     /// 热点卡片的「重试」：立刻再拉热点（被 429 限流时仍不发，提前请求只会续上封禁）。
@@ -150,6 +167,7 @@ final class NewsStore: ObservableObject {
             self.failedDailies.removeAll()
             self.save()
             self.loadDigest(self.hot.first?.storyPublicId)
+            self.prefetchDigests()
         } failure: { [weak self] _ in
             guard let self else { return }
             self.hotFailed = true
@@ -210,8 +228,10 @@ final class NewsStore: ObservableObject {
             self.digestRetryAt[id] = nil
             self.trimDigests()
             self.save()
+            self.prefetchDigests()
         } failure: { [weak self] failure in
             guard let self else { return }
+            defer { self.prefetchDigests() }
             if failure == .http(404) || failure == .invalidData {
                 // AIHOT 确实没有这件事的摘要：记成空，不再拉。
                 self.digests[id] = []
@@ -328,12 +348,17 @@ final class NewsStore: ObservableObject {
         for key in removable.prefix(dailies.count - Self.dailyKeep) { dailies[key] = nil }
     }
 
+    /// 写缓存放到后台串行队列：编码十几期日报 + 几十条摘要再原子写盘要好几毫秒，
+    /// 放在主线程会正好撞上摘要到达时的展开动画，表现为点开后「卡一下」。主线程只拷一份值。
     private func save() {
         let cache = Cache(hot: hot, hotFetchedAt: hotFetchedAt, hotETag: hotETag, digests: digests,
                           dates: dates, datesFetchedAt: datesFetchedAt, dailies: dailies)
-        guard let data = try? NewsDecoding.encoder().encode(cache), data.count <= Self.cacheByteLimit else { return }
-        try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: cacheURL, options: .atomic)
+        let url = cacheURL
+        Self.ioQueue.async {
+            guard let data = try? NewsDecoding.encoder().encode(cache), data.count <= Self.cacheByteLimit else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     deinit { stopAll() }
