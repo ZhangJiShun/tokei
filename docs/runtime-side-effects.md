@@ -1,0 +1,43 @@
+# Tokei 外部副作用、采集兜底与离屏验收参考
+
+本文件记录外部副作用与权限登记、采集器/账本兜底约定、离屏截图完整参数和本地分发打包细节。改动相关能力时按需查阅并同步更新。
+
+---
+
+## 1. 外部副作用与权限登记（改动时保持说明准确）
+
+- **统一自动唤醒与后台刷额度**（`WakeCore.swift` + `WakeOrchestrator.swift` + `ClaudeWakeProvider.swift` + `CodexWakeProvider.swift` + `WakeSectionView.swift`）：
+  - **Claude**：默认开；动态管理 `~/.tokei/claude-acct1`、`claude-acct2`… 独立配置目录，定时探测 `claude auth status`（识别 `loggedIn: false` 与 `loginExpiresAt`，提前 3 天预警、过期立刻停发并通知，一键 `claude auth login --claudeai --email` 重登且 FSEvents 自愈），后台刷额度与自动唤醒解耦（关唤醒默认保留每 30 分钟只读 `/usage` 刷新，35 分钟宽限防边界闪烁），唤醒沿用最小化 Haiku 请求（约 800 token）。
+  - **Codex**：默认开；5 小时窗口结束 2 分钟后本机没用过 Codex，用 `~/.codex` 执行 `codex exec --ephemeral --ignore-user-config -s read-only "Reply with the single word: ok"`（不写会话记录、不进用量统计），同时感知采集器 401/403 `auth_expired` 与 `codex login status`。统一日志 `~/.tokei/wake.log`，状态 `~/.tokei/wake_state.json`（首次自动迁移旧 `autowake_state.json` / `codex_autowake_state.json`）。
+- **Grok Bot 额度**：授权时会改写 Grok Bot 自己的钥匙串项「Grok Bot Safe Storage」的访问控制，把 Tokei 的 helper 加进信任名单；撤销要在「钥匙串访问」里手动删掉该信任项。
+- **更新检查**：本地验证版（`TokeiLocalBuild`）每小时只查 GitHub Releases 的版本号，不连 `dl.lanshuagent.com`、不下载；正式版仍两处都查。查哪个仓库由安装包里的 `TokeiUpdateRepo` 决定：`scripts/dev-install.sh` 写 `cclank/tokei`（提醒同步上游）；`package.sh` 默认写 `ZhangJiShun/tokei`（发给朋友的包：面板出现升级箭头，点「升级」下载、校验 SHA-256、替换并自动重启，版本号 = 上游版本.`Updater.forkRevision`）。
+- **联网开关总表**（`privacyNetworkItems`）：设置在「AI 工具」各工具行 +「隐私与网络」一览——Codex 实时额度（`codexLiveQuotaEnabled` → `TOKEI_CODEX_LIVE_QUOTA=0`）、Codex 订阅到期日、Codex 额外重置动态、Grok 实时额度、Grok Bot 额度、豆包额度、千问办公额度（只连本机）；模型价格自动核对（`autoPricingEnabled` → `TOKEI_AUTO_PRICING=0`）和应用活跃统计在「隐私与网络」。**新增联网查询必须加入 `privacyNetworkItems`**。Kimi 实时额度目前只有环境变量开关。
+- **目录权限**：App 启动时把 `~/.tokei` 收紧到 `0700`（`AppDelegate.restrictTokeiDirectory`，由 `tests/test_architecture_boundaries.py` 守卫）。
+- **上游匿名安装心跳**：App 默认向 `tokei-ops.lanshuagent.com` 发送匿名安装心跳（安装 ID、版本号、系统版本，不含用量数据），设置里 `shareBasicActivity` 可关闭。
+
+---
+
+## 2. 采集器与账本兜底约定
+
+- 账本 `~/.tokei/ledger.json` 写盘前轮转备份成 `ledger.json.bak.1~3`（最新一份不到 1 小时不轮转）。账本读不出来时采集器只读日志、输出 `_errors.ledger`、不写账本，也不自动用备份恢复，恢复由用户决定。
+- 扫描锁最多等 60 秒（`_LOCK_WAIT_SECONDS`），超时不加锁继续并输出 `_errors.scan_lock`；供应商额度查询整体限时 30 秒。**这两个值都必须小于 App 端的采集超时（`DataLoader.routineScanTimeout`）**。
+- App 端采集器超时：先 `SIGTERM`，2 秒后 `SIGKILL`，再等 5 秒读管道就放弃，保证排队锁一定放开。
+- **同步快照脱敏**（`_sync_safe_usage_payload`）：不带任何账号身份；新增带邮箱、组织 ID 的字段时，必须同步在这里剔除并补测试（`tests/test_sync_safety.py`）。
+
+---
+
+## 3. 离屏截图与本地打包参数
+
+### 离屏截图（不启动完整 App）
+
+- `Tokei --shot out.png --mode cards|quota|dashboard|projects|tools|settings --scheme light|dark [--settings-page appearance|menubar|aiTools|privacy|sync|data] [--settings-open 折叠行名,…] [--expand claude,codex]`
+- `Tokei --panel-shape --scheme dark --shot out.png`：按真实窗口轮廓裁出面板，看四角。
+- `Tokei --menubar-sample` / `--menubar-idle-sample`：菜单栏「在用」/「空闲」各种状态。
+- `Tokei --usage /path/usage.json`：不跑采集器，直接渲染假数据（看过期、空态）；额度页另支持 `TOKEI_QUOTA_DETAIL_FILE`、`TOKEI_QUOTA_HISTORY_FILE`、`TOKEI_CLAUDE_ACCOUNTS_FILE`；亮度弹层支持 `TOKEI_BRIGHTNESS_DEMO=1`、`TOKEI_BRIGHTNESS_SHOT=open`；重置公告支持 `--reset-feed <json>`。
+- **皮肤**：不加 `--skin` 时自动按当前已装 Tokei 的 `panelSkin` 画（`defaults read com.tokei.app panelSkin`，只读）；要看别的皮肤才显式加 `--skin`。
+- 离屏渲染画不出 AppKit 原生控件（下拉、输入框显示黄色禁止图标）、真实毛玻璃模糊和动画——这些必须如实标成「未验证，需要用户装包后看」。
+
+### 本地装机与可分发 DMG
+
+- `scripts/dev-install.sh` 在 `~/Library/Caches/tokei-dev-build` 编译，默认 `TOKEI_ARCHS=arm64`、`TOKEI_SKIP_DMG=1`；旧版本备份到 `~/.tokei-dev-backups/`（默认留 10 个，`TOKEI_BACKUP_KEEP`）。攒一批改动验证过再装一次，不用每个小改动都装。
+- 本地验证用 DMG：`TOKEI_LOCAL_BUILD=1 TOKEI_ARCHS=arm64 ./Tokei/package.sh`（或在 `Tokei/` 目录下跑 `./package.sh`），产物复制到 `~/Downloads/` 用新文件名。本地构建的 `.app` 落在 `~/Library/Caches/tokei-package/`（不进项目目录）。**不要在 `Tokei/Tokei.app` 和 `~/Downloads/` 留 `.app`**（会被 Spotlight/启动台收录成第二个 Tokei）。

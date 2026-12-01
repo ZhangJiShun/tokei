@@ -1,0 +1,76 @@
+#!/bin/bash
+# Tokei 本地提交前防呆钩子（耗时 < 2 秒）
+# 启用方式：git config core.hooksPath scripts/hooks
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+fail() {
+    echo "pre-commit 拦截: $*" >&2
+    exit 1
+}
+
+# 1. 确保 CLAUDE.md 始终是指向 AGENTS.md 的相对软链接
+if [ ! -L "$REPO_ROOT/CLAUDE.md" ] || [ "$(readlink "$REPO_ROOT/CLAUDE.md")" != "AGENTS.md" ]; then
+    fail "CLAUDE.md 必须是指向 AGENTS.md 的相对软链接"
+fi
+STAGED_CLAUDE_MODE="$(git -c core.quotePath=false ls-files --stage -- CLAUDE.md | awk 'NR==1{m=$1} END{print m}')"
+if [ -n "$STAGED_CLAUDE_MODE" ] && [ "$STAGED_CLAUDE_MODE" != "120000" ]; then
+    fail "暂存区里的 CLAUDE.md 不是软链接（mode=${STAGED_CLAUDE_MODE}），请改回软链接"
+fi
+
+USER_NAME="$(id -un)"
+USER_HOME_PREFIX="/Users/${USER_NAME}"
+
+check_added_lines() {
+    local file="$1"
+    local added
+    added="$(git -c core.quotePath=false diff --cached -U0 -- "$file" | awk '/^@@/{in_hunk=1; next} in_hunk && /^\+/{print substr($0, 2)}')"
+    [ -n "$added" ] || return 0
+
+    if grep -E -q '(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY)' <<< "$added"; then
+        fail "${file} 新增内容命中疑似密钥特征，请清理后再提交"
+    fi
+
+    case "$file" in
+        tests/*|Tokei/Sources/TokeiUpdateSecurity/*|scripts/publish-public.sh|scripts/hooks/pre-commit)
+            ;;
+        *)
+            if grep -E -i -q '[A-Za-z0-9._%+-]+@(gmail|qq|163|outlook|icloud|hotmail)\.com' <<< "$added"; then
+                fail "${file} 新增内容包含个人邮箱，请改用占位地址"
+            fi
+            if grep -F -q "$USER_HOME_PREFIX" <<< "$added"; then
+                fail "${file} 新增内容包含本机绝对路径 ${USER_HOME_PREFIX}，请改用 ~ 或相对路径"
+            fi
+            ;;
+    esac
+}
+
+# 2. 逐项检查暂存文件（关闭路径转义、按 NUL 分隔，且只校验暂存区内容而非工作区）
+while IFS= read -r -d '' f; do
+    [ -n "$f" ] || continue
+
+    if grep -E -q '(^|/)\.env($|\.)|\.p12$|\.pem$|\.mobileprovision$|^(\.workbuddy|redesign)/|^docs/tokei-redesign-design-tokens\.md$' <<< "$f"; then
+        fail "暂存区包含敏感文件或禁止入库的外部工具文件：${f}"
+    fi
+
+    staged_mode="$(git -c core.quotePath=false ls-files --stage -- "$f" | awk 'NR==1{m=$1} END{print m}')"
+    case "$staged_mode" in
+        100644|100755)
+            ;;
+        *)
+            continue
+            ;;
+    esac
+
+    check_added_lines "$f"
+
+    case "$f" in
+        *.sh|scripts/hooks/*)
+            if ! git show ":${f}" | bash -n; then
+                fail "${f} 暂存版本的 Shell 语法检查（bash -n）未通过"
+            fi
+            ;;
+    esac
+done < <(git -c core.quotePath=false diff --cached --name-only -z --diff-filter=ACMR)
