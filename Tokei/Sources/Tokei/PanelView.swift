@@ -437,19 +437,12 @@ struct PanelView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     Color.clear.frame(height: 0).id(Self.pageTopID)
-                        .background(GeometryReader { geo in
-                            Color.clear.preference(key: ToolPageTopKey.self,
-                                                   value: geo.frame(in: .named(ToolListSection.scrollSpace)).minY)
-                        })
                     pageContent
                         .padding(.horizontal, Theme.outerPad)
                         .padding(.vertical, 4)
                         // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
                         .skinSceneAnchor(.scroll)
-                        .background(GeometryReader { geo in
-                            Color.clear.preference(key: ToolPageFrameKey.self,
-                                                   value: geo.frame(in: .named(ToolListSection.scrollSpace)))
-                        })
+                        .environment(\.toolScrollMetrics, toolScrollMetrics)
                         .padding(.bottom, toolScrollSlack)
                 }
                 // 统计页「额度 | 用量」是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
@@ -470,16 +463,7 @@ struct PanelView: View {
                     resetScrollTarget = nil
                 }
                 // 工具行展开 / 收起：滚动和卡片高度用同一条弹簧同时走（见 followToolDisclosure）。
-                .coordinateSpace(name: ToolListSection.scrollSpace)
-                .background(GeometryReader { geo in
-                    Color.clear
-                        .onAppear { toolScrollMetrics.viewport = geo.size.height }
-                        .onChange(of: geo.size.height) { toolScrollMetrics.viewport = $0 }
-                })
-                .onPreferenceChange(ToolRowFrameKey.self) { toolScrollMetrics.headers = $0 }
                 .onPreferenceChange(RevealHeightsKey.self) { toolScrollMetrics.contents = $0 }
-                .onPreferenceChange(ToolPageTopKey.self) { toolScrollMetrics.pageTop = $0 }
-                .onPreferenceChange(ToolPageFrameKey.self) { toolScrollMetrics.page = $0 }
                 .onChange(of: expandedTools) { [old = expandedTools] next in
                     followToolDisclosure(old: old, next: next, proxy: proxy)
                 }
@@ -493,10 +477,10 @@ struct PanelView: View {
     }
 
     /// 总览工具行展开 / 收起时的跟随滚动（2026-12-01 录屏：原先卡片长完停半秒才滚，收起时整页瞬间弹回顶部）。
-    /// · 展开：点下去就算好卡片长完后的位置，底部会出屏就和高度同一条弹簧一起往上滚，卡片底边一路贴着可见区下沿；
-    ///   卡片比可见区还高时停在顶部贴上沿。本来就看得全的不动。
-    /// · 收起：收完后内容变短、当前滚动位置超出范围的，和高度同一条弹簧一起往回滚，不再等内容变短后一下子弹回。
-    /// 滚动锚在行头上（自己展开收起时行头不动）；底部临时垫一段空白，防止滚动区按动画中的内容高度卡住或弹回。
+    /// · 展开：点下去就和高度同一条弹簧一起滚，目标直接是详情底部的锚点（它在长开过程中已经在最终位置），
+    ///   卡片底边一路贴着可见区下沿；卡片比可见区还高时改为行头贴上沿。本来就看得全的不动。
+    /// · 收起：收完后滚动位置会超出范围的，和高度同一条弹簧一起往回滚，不再等内容变短后一下子弹回。
+    /// 位置只在点击时向 AppKit 现量一次（ToolScrollMetrics），动画每帧不做测量；底部临时垫空白，防止滚动中途被卡住或弹回。
     func followToolDisclosure(old: Set<String>, next: Set<String>, proxy: ScrollViewProxy) {
         // 四家一览跳过来的展开有自己的滚动目标。
         guard resetScrollTarget == nil else { return }
@@ -504,31 +488,13 @@ struct PanelView: View {
         guard opened.count + closed.count == 1, let id = opened.first ?? closed.first else { return }
         let opening = !opened.isEmpty
         let metrics = toolScrollMetrics
-        guard metrics.viewport > 0, metrics.headers[id] != nil else { return }
+        guard let first = metrics.snapshot(id, slack: toolScrollSlack) else { return }
         // 序号放在引用盒子里：@State 在同一次更新里刚写完再读可能还是旧值（46232f9 因此整段不滚）。
         metrics.token += 1
         let token = metrics.token
-        let margin: CGFloat = 8
+        let bottomMargin: CGFloat = 6
         let noAnimation: Transaction = { var t = Transaction(); t.disablesAnimations = true; return t }()
 
-        /// 把行头滚到可见区 y 处（行头在自己展开收起时不动，拿它当锚点）。
-        func scroll(headerTo y: CGFloat, header: CGRect, animation: Animation?) {
-            let span = metrics.viewport - header.height
-            guard span > 0 else { return }
-            let k = min(1, max(0, y / span))
-            withAnimation(animation) {
-                proxy.scrollTo(ToolListSection.scrollID(id), anchor: UnitPoint(x: 0.5, y: k))
-            }
-        }
-        /// 整张卡片完整露出时行头该在的位置；已经看得全就返回 nil。
-        func fullyVisibleTop(header: CGRect, height: CGFloat) -> CGFloat? {
-            let viewport = metrics.viewport
-            let rowHeight = header.height + height
-            if rowHeight > viewport - margin * 2 {
-                return header.minY > margin + 1 ? margin : nil
-            }
-            return header.minY + rowHeight > viewport - margin + 1 ? viewport - margin - rowHeight : nil
-        }
         func releaseSlack(after seconds: Double) async {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             if metrics.token == token { withTransaction(noAnimation) { toolScrollSlack = 0 } }
@@ -544,39 +510,41 @@ struct PanelView: View {
                     tries += 1
                     height = metrics.contents[id] ?? 0
                 }
-                guard metrics.token == token, expandedTools.contains(id) else { return }
-                // 1) 和高度同一条弹簧同时滚：底部垫好空白，滚动目标不受动画中内容高度的限制。
-                if height > 0, let header = metrics.headers[id],
-                   let top = fullyVisibleTop(header: header, height: height) {
-                    withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
-                    try? await Task.sleep(nanoseconds: 20_000_000)
-                    guard metrics.token == token else { return }
-                    scroll(headerTo: top, header: header, animation: Motion.disclose(opening: true))
+                guard metrics.token == token, expandedTools.contains(id), height > 0 else { return }
+                let snap = metrics.snapshot(id, slack: toolScrollSlack) ?? first
+                let rowHeight = snap.header.height + height + bottomMargin
+                guard snap.header.minY + rowHeight > snap.viewport + 1 else { return }
+                let tall = rowHeight > snap.viewport
+                guard !tall || snap.header.minY > 1 else { return }
+                withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                guard metrics.token == token else { return }
+                withAnimation(Motion.disclose(opening: true)) {
+                    if tall {
+                        proxy.scrollTo(ToolListSection.scrollID(id), anchor: .top)
+                    } else {
+                        proxy.scrollTo(ToolListSection.bottomID(id), anchor: .bottom)
+                    }
                 }
-                // 2) 长完后按真实位置复查一次，没完全露出就补滚到位（保证整张卡片看得全）。
-                try? await Task.sleep(nanoseconds: 480_000_000)
-                guard metrics.token == token, expandedTools.contains(id) else { return }
-                if let header = metrics.headers[id], let height = metrics.contents[id], height > 0,
-                   let top = fullyVisibleTop(header: header, height: height) {
-                    scroll(headerTo: top, header: header, animation: Motion.page)
-                    await releaseSlack(after: 0.35)
-                } else {
-                    await releaseSlack(after: 0)
-                }
+                await releaseSlack(after: 0.6)
             }
         } else {
-            guard let header = metrics.headers[id] else { return }
             let height = metrics.contents[id] ?? 0
-            let below = metrics.page.maxY - metrics.viewport
-            let offset = max(0, -metrics.pageTop)
-            let delta = min(height - below, offset)
+            let delta = min(height - first.below, first.offset)
             guard height > 0, delta > 0 else { return }
             // 同一次更新里先垫住，收起的第一帧内容总高就不会变短、滚动位置不会被一下子卡回去。
             withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 8_000_000)
                 guard metrics.token == token else { return }
-                scroll(headerTo: header.minY + delta, header: header, animation: Motion.disclose(opening: false))
+                // 行头在收起时不动：把它从 y 挪到 y + delta（锚点 k 满足 行头顶 = k ×（可见高 − 行头高））。
+                let header = first.header
+                let span = first.viewport - header.height
+                guard span > 0 else { return }
+                let k = min(1, max(0, (header.minY + delta) / span))
+                withAnimation(Motion.disclose(opening: false)) {
+                    proxy.scrollTo(ToolListSection.scrollID(id), anchor: UnitPoint(x: 0.5, y: k))
+                }
                 await releaseSlack(after: 0.45)
             }
         }

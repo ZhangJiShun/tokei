@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // 总览页的通用部件：头卡、工具列表、底部标签栏、面板背景。
 // 都是纯展示视图，数据和动作由 PanelView 传进来，所以这里不依赖 Store。
@@ -296,39 +297,81 @@ struct ToolListSection: View {
 }
 
 extension ToolListSection {
-    /// 总览滚动区的坐标空间名（= 可见区域）。
-    static let scrollSpace = "tool-list-scroll"
+    /// 行头的滚动锚点 id。
     static func scrollID(_ id: String) -> String { "tool-row-\(id)" }
+    /// 详情底部（再往下留 6pt）的滚动锚点 id：它在折叠内容里按完整高度摆放，长开的过程中位置就已经是最终位置。
+    static func bottomID(_ id: String) -> String { "tool-row-bottom-\(id)" }
 }
 
-/// 各工具行的行头在总览滚动区（可见区域）里的位置。行头在自己展开 / 收起时不动，可以当滚动的锚点。
-struct ToolRowFrameKey: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue()) { $1 }
+/// 展开 / 收起时跟随滚动用的尺寸记录：普通引用盒子，读写都不触发重绘。
+/// 位置只在点击那一刻向 AppKit 现量（行头里放一个不画东西的 NSView），动画和滚动的每一帧都不做测量。
+final class ToolScrollMetrics {
+    private final class WeakView { weak var view: NSView? }
+    private var headers: [String: WeakView] = [:]
+    /// 各工具详情展开后的完整高度（`DisclosureReveal(measureID:)` 报上来，只在内容变了时更新）。
+    var contents: [String: CGFloat] = [:]
+    /// 每次展开 / 收起加一，过期的滚动任务看到序号变了就放弃。
+    var token = 0
+
+    func register(_ id: String, view: NSView) {
+        let box = headers[id] ?? WeakView()
+        box.view = view
+        headers[id] = box
+    }
+
+    struct Snapshot {
+        /// 行头在可见区域里的位置（y 向下）。
+        var header: CGRect
+        var viewport: CGFloat
+        /// 已经往下滚了多少。
+        var offset: CGFloat
+        /// 下面还能滚多少（不算临时垫的空白）。
+        var below: CGFloat
+    }
+
+    func snapshot(_ id: String, slack: CGFloat) -> Snapshot? {
+        guard let view = headers[id]?.view, let scroll = view.enclosingScrollView,
+              let doc = scroll.documentView else { return nil }
+        let visible = scroll.contentView.documentVisibleRect
+        let rect = doc.convert(view.bounds, from: view)
+        let docHeight = doc.bounds.height
+        guard visible.height > 0 else { return nil }
+        if doc.isFlipped {
+            return Snapshot(header: CGRect(x: rect.minX, y: rect.minY - visible.minY, width: rect.width, height: rect.height),
+                            viewport: visible.height, offset: visible.minY,
+                            below: docHeight - slack - visible.maxY)
+        }
+        return Snapshot(header: CGRect(x: rect.minX, y: visible.maxY - rect.maxY, width: rect.width, height: rect.height),
+                        viewport: visible.height, offset: docHeight - visible.maxY,
+                        below: visible.minY - slack)
     }
 }
 
-/// 总览滚动内容的顶边 / 整体在可见区域里的位置（算当前滚了多少、下面还能滚多少）。
-struct ToolPageTopKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+private struct ToolScrollMetricsKey: EnvironmentKey { static let defaultValue: ToolScrollMetrics? = nil }
+
+extension EnvironmentValues {
+    var toolScrollMetrics: ToolScrollMetrics? {
+        get { self[ToolScrollMetricsKey.self] }
+        set { self[ToolScrollMetricsKey.self] = newValue }
+    }
 }
 
-struct ToolPageFrameKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
+/// 行头背景里不画东西的 NSView：点击时用它向 AppKit 现量行头在滚动区里的位置。
+private struct ToolHeaderProbe: NSViewRepresentable {
+    var id: String
+    var metrics: ToolScrollMetrics
 
-/// 展开 / 收起时跟随滚动用的尺寸记录：普通引用盒子，滚动时更新不触发重绘。
-final class ToolScrollMetrics {
-    var headers: [String: CGRect] = [:]
-    var contents: [String: CGFloat] = [:]
-    var viewport: CGFloat = 0
-    var pageTop: CGFloat = 0
-    var page: CGRect = .zero
-    /// 每次展开 / 收起加一，过期的滚动任务看到序号变了就放弃。
-    var token = 0
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        metrics.register(id, view: view)
+        return view
+    }
+
+    func updateNSView(_ view: ProbeView, context: Context) { metrics.register(id, view: view) }
+
+    final class ProbeView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 }
 
 private struct ToolListRow: View {
@@ -337,6 +380,7 @@ private struct ToolListRow: View {
     var open: Bool
     var toggle: () -> Void
     @State private var hasCopy = false
+    @Environment(\.toolScrollMetrics) private var scrollMetrics
 
     var body: some View {
         VStack(spacing: 0) {
@@ -408,10 +452,12 @@ private struct ToolListRow: View {
             // 行贴着卡片左右边：悬停底色往里缩 6pt、上下离分隔线 3pt 的圆角块（和设置页的行一种做法），不再是整条直角长方形。
             .buttonStyle(DisclosureHeaderStyle(bleed: -6, inset: 3))
             .id(ToolListSection.scrollID(item.id))
-            .background(GeometryReader { geo in
-                Color.clear.preference(key: ToolRowFrameKey.self,
-                                       value: [item.id: geo.frame(in: .named(ToolListSection.scrollSpace))])
-            })
+            .background {
+                // 离屏截图画不了 AppKit 视图，那时不放。
+                if !RenderMode.offscreen, let scrollMetrics {
+                    ToolHeaderProbe(id: item.id, metrics: scrollMetrics)
+                }
+            }
 
             // 统一折叠组件：详情区高度从 0 长开并裁切，下面的工具行按同一条曲线让位。
             // 出场用「边缘显影」（2026-12-01 效果图 v3 定稿）：边缘长到哪、哪一块就清晰落位，条和环从 0 长出。
@@ -430,6 +476,12 @@ private struct ToolListRow: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 2)
                     .padding(.bottom, 12)
+                    // 滚动锚点：贴在详情底下 6pt 高（上沿对齐详情底边），滚到它就是「整张卡片露出、底下留 6pt」。
+                    .background(alignment: .bottom) {
+                        Color.clear.frame(height: 6)
+                            .alignmentGuide(.bottom) { $0[.top] }
+                            .id(ToolListSection.bottomID(item.id))
+                    }
             }
         }
         // 聚光卡片底：行头的悬停高亮直接长成卡片（四周离分隔线 3pt、离卡片边 5pt），和高度同一条曲线。
