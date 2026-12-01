@@ -102,6 +102,10 @@ enum Motion {
     static var holdRelease: Animation { .easeOut(duration: 0.2) }
 
     static var shine: Animation { .easeInOut(duration: 0.8) }
+    /// 额外重置：状态胶囊的呼吸点（临近 / 进行中），来回循环。
+    static var resetPulse: Animation { .easeInOut(duration: 0.8).repeatForever(autoreverses: true) }
+    /// 额外重置：进度轨道的流光、等待确认节点的闪烁，单向循环。
+    static var resetFlow: Animation { .linear(duration: 1.6).repeatForever(autoreverses: false) }
     /// 撒花的彩屑下落。
     static func fall(duration: Double, delay: Double) -> Animation { .easeIn(duration: duration).delay(delay) }
     /// 从顶部滑入并淡入；「减少动态效果」时只淡入。
