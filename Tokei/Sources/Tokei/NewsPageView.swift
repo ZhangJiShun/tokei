@@ -38,6 +38,8 @@ struct NewsPageView: View {
     @State private var selectedDate: String?
     @State private var filter: NewsCategory?
     @State private var openItems: Set<String> = []
+    /// 热点页底部 ⓘ：点开一行小字解释排名和热度条（悬停提示在菜单栏面板里不一定出得来，所以用点按）。
+    @State private var hotInfoOpen = false
 
     var body: some View {
         Group {
@@ -109,8 +111,10 @@ struct NewsPageView: View {
                     .padding(.bottom, 7)
                     restList(now: now).staggerIn(2)
                 }
-                footer(L("按来源数和讨论热度排名 · 热度条 = 讨论账号数和第 1 名相比 · 内容来自"),
-                       url: URL(string: "https://aihot.news/hot")!)
+                // 底部说明压成一行（2026-12-01）：长解释收进 ⓘ，点开才显示，不再挤成两行。
+                footer(L("按讨论热度排名 · 数据来自"), url: URL(string: "https://aihot.news/hot")!,
+                       info: L("排名看来源数和讨论热度；热度条 = 讨论账号数和第 1 名相比（同一个号只算 1 个）"),
+                       infoOpen: $hotInfoOpen)
             }
         }
     }
@@ -405,7 +409,7 @@ struct NewsPageView: View {
                     SkeletonBlock(height: 260, radius: Theme.cardRadius)
                 }
             }
-            footer(L("每天北京时间 08:00 发布 · 内容来自"), url: URL(string: "https://aihot.news/daily")!)
+            footer(L("每天北京时间 08:00 发布 · 数据来自"), url: URL(string: "https://aihot.news/daily")!)
         }
     }
 
@@ -717,21 +721,44 @@ struct NewsPageView: View {
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 
-    private func footer(_ text: String, url: URL) -> some View {
-        HStack(spacing: 3) {
-            Text(text)
-            Link(destination: url) {
-                Text("AIHOT").underline().foregroundStyle(Theme.tSecondary)
+    /// 页面底部的来源说明：始终一行（放不下就略缩小字号，不换行），文字、AIHOT 链接、ⓘ 按同一条基线对齐；
+    /// 底部多留一点距离，最后一行不贴着标签栏。
+    private func footer(_ text: String, url: URL, info: String? = nil,
+                        infoOpen: Binding<Bool>? = nil) -> some View {
+        VStack(spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(text)
+                Link(destination: url) {
+                    Text("AIHOT").underline().foregroundStyle(Theme.tSecondary)
+                }
+                .buttonStyle(.plain)
+                if let info, let infoOpen {
+                    Button {
+                        withAnimation(Motion.disclose(opening: !infoOpen.wrappedValue)) { infoOpen.wrappedValue.toggle() }
+                    } label: {
+                        Text(Image(systemName: infoOpen.wrappedValue ? "info.circle.fill" : "info.circle"))
+                            .foregroundStyle(Theme.tSecondary)
+                            .padding(.leading, 2)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .iconTip(info)
+                }
             }
-            .buttonStyle(.plain)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            if let info, infoOpen?.wrappedValue == true {
+                Text(info)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
         }
         .font(.system(size: Theme.fontSize(9)))
         .foregroundStyle(Theme.tTertiary)
-        .lineLimit(2)
-        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .padding(.top, 14)
-        .padding(.bottom, 2)
+        .padding(.bottom, 12)
     }
 
     private func failureCard(_ title: String, retry: @escaping () -> Void) -> some View {
