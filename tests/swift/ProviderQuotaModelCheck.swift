@@ -125,6 +125,20 @@ struct ProviderQuotaModelCheck {
         staleHistory.available = false
         try expect(staleHistory.remainingByWindow(at: at).isEmpty, "unavailable quotas are skipped")
 
+        let perWindowStale = try JSONDecoder().decode(ProviderQuotaStat.self, from: Data("""
+        {"available":true,"stale":false,"updated":2000,"windows":[
+          {"id":"antigravity-gemini-5h","used_pct":11,"reset":3000,"updated":1990,"stale":false},
+          {"id":"antigravity-gemini-weekly","used_pct":0,"reset":9000,"updated":1000,"stale":true}
+        ]}
+        """.utf8))
+        try expect(perWindowStale.windows.count == 2 && perWindowStale.windows[1].stale == true,
+                   "per-window stale field decodes")
+        try expect(!perWindowStale.windowIsStale(perWindowStale.windows[0]), "fresh window stays fresh")
+        try expect(perWindowStale.windowIsStale(perWindowStale.windows[1]), "stale window reports stale")
+        try expect(perWindowStale.windowUpdated(perWindowStale.windows[1]) == 1000, "windowUpdated prefers per-window timestamp")
+        try expect(perWindowStale.remainingByWindow(at: at) == ["antigravity-gemini-5h": 89],
+                   "remainingByWindow skips per-window stale entries")
+
         print("provider quota model checks passed")
     }
 }

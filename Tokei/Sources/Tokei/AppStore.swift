@@ -109,6 +109,7 @@ final class Store: ObservableObject {
 
     private var retryCount = 0
     private var refreshInFlight = false { didSet { syncRefreshingFlag() } }
+    private var forceQuotaPending = false
     /// 上一次发布出去的用量指纹（本机、全部设备、显示模式），内容没变就不重新赋值，免得白白唤醒界面。
     private var lastUsageFingerprint: String?
 
@@ -191,13 +192,15 @@ final class Store: ObservableObject {
         lastUpdated = L("缓存数据 · 后台更新中")
     }
 
-    func refresh(prewarmQuotaDetail: Bool = false) {
+    func refresh(prewarmQuotaDetail: Bool = false, forceQuotaRefresh: Bool = false) {
         guard !offline else { return }
         CodexResetMonitor.shared.refresh(enabled:
             CodexResetMonitor.isEnabled() &&
             UserDefaults.standard.object(forKey: "showCodex") as? Bool != false)
         quotaDetailPrewarmPending = quotaDetailPrewarmPending || prewarmQuotaDetail
+        if forceQuotaRefresh { forceQuotaPending = true }
         if refreshInFlight {
+            if forceQuotaRefresh { followUpRefresh = true }
             return
         }
         refreshInFlight = true
@@ -224,7 +227,9 @@ final class Store: ObservableObject {
         // 还没有任何数据（首次建索引）或上一轮超时了：给足时间；平时卡住就早点放弃这一轮。
         let timeout = (usage == nil || lastRefreshTimedOut)
             ? DataLoader.fullScanTimeout : DataLoader.routineScanTimeout
-        DataLoader.load(timeout: timeout) { [weak self] u in
+        let forceQuota = forceQuotaPending
+        forceQuotaPending = false
+        DataLoader.load(timeout: timeout, forceQuotaRefresh: forceQuota) { [weak self] u in
             guard let self = self else { return }
             self.lastRefreshTimedOut = u == nil && Date().timeIntervalSince(startedAt) >= timeout - 1
             guard let loaded = u else {

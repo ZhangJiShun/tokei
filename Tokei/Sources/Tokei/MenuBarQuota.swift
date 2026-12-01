@@ -208,7 +208,7 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
             guard usage.antigravity.available,
                   let w = usage.antigravity.windows.first(where: { $0.id == windowID }),
                   w.usage_known, let used = w.used_pct else { return (nil, nil) }
-            return (used, usage.antigravity.stale)
+            return (used, usage.antigravity.windowIsStale(w))
         }
     }
 

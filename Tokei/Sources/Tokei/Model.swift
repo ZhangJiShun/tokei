@@ -1066,6 +1066,7 @@ struct ProviderQuotaWindow: Codable, Identifiable {
     var group: String?
     var scope: String?
     var updated: Double?
+    var stale: Bool?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1080,6 +1081,7 @@ struct ProviderQuotaWindow: Codable, Identifiable {
         group = try? c.decodeIfPresent(String.self, forKey: .group)
         scope = try? c.decodeIfPresent(String.self, forKey: .scope)
         updated = try? c.decodeIfPresent(Double.self, forKey: .updated)
+        stale = try? c.decodeIfPresent(Bool.self, forKey: .stale)
     }
 }
 
@@ -1116,12 +1118,20 @@ struct ProviderQuotaStat: Codable {
     var updated: Int?
     var stale = false
 
+    func windowIsStale(_ window: ProviderQuotaWindow) -> Bool {
+        stale || window.stale == true
+    }
+
+    func windowUpdated(_ window: ProviderQuotaWindow) -> Int? {
+        window.updated.map { Int($0) } ?? updated
+    }
+
     /// Only current, known quota readings may become history points.
     func remainingByWindow(at date: Date = Date()) -> [String: Double] {
         guard available, !stale else { return [:] }
         let now = Int(date.timeIntervalSince1970)
         return windows.reduce(into: [:]) { result, window in
-            guard !window.id.isEmpty, window.usage_known,
+            guard !window.id.isEmpty, window.usage_known, !windowIsStale(window),
                   let used = window.used_pct, used.isFinite, (0...100).contains(used),
                   window.reset.map({ $0 > now }) ?? true else { return }
             result[window.id] = 100 - used

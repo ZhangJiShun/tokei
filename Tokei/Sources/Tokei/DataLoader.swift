@@ -679,17 +679,19 @@ final class DataLoader {
     /// 日常刷新实测 1~2 秒、缓存失效时十几秒；卡住超过它就放弃这一轮，别让菜单栏数字冻结 10 分钟。
     static let routineScanTimeout: TimeInterval = 180
 
-    static func load(timeout: TimeInterval = fullScanTimeout, _ completion: @escaping (Usage?) -> Void) {
+    static func load(timeout: TimeInterval = fullScanTimeout, forceQuotaRefresh: Bool = false, _ completion: @escaping (Usage?) -> Void) {
+        let extraEnv = forceQuotaRefresh ? ["TOKEI_FORCE_QUOTA_REFRESH": "1"] : [:]
         DispatchQueue.global(qos: .utility).async {
-            let usage = runScript(timeout: timeout)
+            let usage = runScript(timeout: timeout, extraEnv: extraEnv)
             DispatchQueue.main.async { completion(usage) }
         }
     }
 
     static func runScript(args: [String] = ["--json", "--no-sync-snapshot"],
-                          timeout: TimeInterval = fullScanTimeout) -> Usage? {
+                          timeout: TimeInterval = fullScanTimeout,
+                          extraEnv: [String: String] = [:]) -> Usage? {
         // Large first-time indexes may need several minutes; cached UI remains available.
-        let result = runScriptRaw(args: args, timeout: timeout)
+        let result = runScriptRaw(args: args, timeout: timeout, extraEnv: extraEnv)
         guard !result.timedOut, result.exitCode == 0 else {
             fputs("Tokei script failed: exit=\(result.exitCode) timeout=\(result.timedOut)\n\(result.stderr)\n", stderr)
             return nil
@@ -891,7 +893,7 @@ final class DataLoader {
     /// 所有调用方都在后台线程，排队不会卡界面。
     private static let collectorQueueLock = NSLock()
 
-    static func runScriptRaw(args: [String] = ["--json", "--no-sync-snapshot"], timeout: TimeInterval = 8) -> ScriptResult {
+    static func runScriptRaw(args: [String] = ["--json", "--no-sync-snapshot"], timeout: TimeInterval = 8, extraEnv: [String: String] = [:]) -> ScriptResult {
         // ImageRenderer may run onAppear. A supplied fixture must not trigger
         // background collection, native credential reads or provider requests.
         if RenderMode.offscreen && CommandLine.arguments.contains("--usage") {
@@ -939,6 +941,9 @@ final class DataLoader {
             environment.removeValue(forKey: "TOKEI_AUTO_PRICING")
         }
         for (key, value) in ProviderCredentialStore.environmentOverrides() {
+            environment[key] = value
+        }
+        for (key, value) in extraEnv {
             environment[key] = value
         }
         proc.environment = environment

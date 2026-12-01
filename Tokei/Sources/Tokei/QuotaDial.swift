@@ -267,8 +267,9 @@ struct QuotaDialSection: View {
 
     /// 偏旧提示：有读数过期但重置时刻还没到（读数只会偏高）。窗口都已重置时不显示，表盘中央已经说了。
     private func staleBadge(_ tool: QuotaDialTool, now: Date = Date()) -> String? {
-        guard tool.windows.contains(where: { $0.stale && !$0.resetPassed(now: now) }) else { return nil }
-        guard let updated = tool.updated else { return L("读数偏旧") }
+        let staleWindows = tool.windows.filter { $0.stale && !$0.resetPassed(now: now) }
+        guard !staleWindows.isEmpty else { return nil }
+        guard let updated = staleWindows.compactMap(\.updated).min() ?? tool.updated else { return L("读数偏旧") }
         return Self.ageText(seconds: now.timeIntervalSince1970 - Double(updated))
     }
 

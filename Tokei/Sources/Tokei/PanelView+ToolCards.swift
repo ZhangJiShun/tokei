@@ -509,7 +509,7 @@ extension PanelView {
         ForEach(quota.windows) { window in
             if window.usage_known, let used = window.used_pct {
                 // 采集器给的窗口名、说明是中文原文，显示时才翻译。
-                let windowStale = quota.stale || (window.reset.map { $0 <= nowEpoch } ?? false)
+                let windowStale = quota.windowIsStale(window) || (window.reset.map { $0 <= nowEpoch } ?? false)
                 quotaRow(
                     title: L10n.data(window.title),
                     pct: max(0, min(100, 100 - used)),

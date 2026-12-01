@@ -162,6 +162,15 @@ struct MenuBarQuotaSourceCheck {
             .first { $0.kind.displayName == "Codex 5h" }
         try expect(reset?.value == "—" && reset?.remaining == nil && reset?.stale == true,
                    "a window that reset since the reading shows a dash")
+
+        // Antigravity 单窗口过期只影响该窗口在菜单栏的 stale 状态
+        var agyPerWindowStale = usage
+        agyPerWindowStale.antigravity.windows[1].stale = true
+        let agyMetrics = MenuBarQuotaSource.metrics(in: agyPerWindowStale)
+        let agy5h = agyMetrics.first { $0.kind == .quota(.antigravityGemini5h) }
+        let agyWeek = agyMetrics.first { $0.kind == .quota(.antigravityGeminiWeek) }
+        try expect(agy5h?.stale == false && agyWeek?.stale == true,
+                   "per-window stale on antigravity must propagate only to that window")
     }
 
     private static func checkRenderable() throws {

@@ -107,13 +107,23 @@ extension Usage {
         value.kimicode.pw_stale = expired(kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale, maxAge: kimiMaxAge)
         let grokExhausted = (grok.pct ?? 0) >= 100 && (grok.reset ?? 0) > now
         value.grok.stale = expired(grok.pct, grok.q_updated, grok.reset, grok.stale, maxAge: grokExhausted ? QuotaPolicy.exhaustedStaleTTL : QuotaPolicy.standardStaleTTL)
-        if value.antigravity.available, !value.antigravity.stale {
-            if let updated = value.antigravity.updated {
-                if now - updated > QuotaPolicy.antigravityStaleTTL {
+        if value.antigravity.available {
+            if !value.antigravity.stale {
+                if let updated = value.antigravity.updated {
+                    if now - updated > QuotaPolicy.antigravityStaleTTL {
+                        value.antigravity.stale = true
+                    }
+                } else {
                     value.antigravity.stale = true
                 }
-            } else {
-                value.antigravity.stale = true
+            }
+            for idx in value.antigravity.windows.indices {
+                let win = value.antigravity.windows[idx]
+                let winUpdated = win.updated.map { Int($0) } ?? value.antigravity.updated
+                if value.antigravity.stale || win.stale == true
+                    || !QuotaPolicy.isTimestampFresh(winUpdated, now: now, maxAge: QuotaPolicy.antigravityStaleTTL) {
+                    value.antigravity.windows[idx].stale = true
+                }
             }
         }
         if value.cursor.available { value.cursor.stale = providerStale(value.cursor.updated, value.cursor.stale) }
@@ -139,8 +149,10 @@ extension Usage {
         }
         func agySample(_ windowKey: String, id: String) -> QuotaAlertSample {
             let w = antigravity.windows.first(where: { $0.id == id })
+            let winUpdated = w.flatMap { antigravity.windowUpdated($0) } ?? antigravity.updated
+            let winStale = w.map { antigravity.windowIsStale($0) } ?? antigravity.stale
             return sample("antigravity", windowKey, w?.usage_known == true ? w?.used_pct : nil,
-                          antigravity.updated, w?.reset, antigravity.stale)
+                          winUpdated, w?.reset, winStale)
         }
         return [
             sample("claude", "5h", claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale),

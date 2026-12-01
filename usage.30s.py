@@ -10403,6 +10403,7 @@ _ANTIGRAVITY_MIN_AGY_VERSION = (1, 1, 11)        # 更低版本会把 /usage 当
 _ANTIGRAVITY_INUSE_WINDOW = 300                  # 会话库 WAL 5 分钟内写过 = 在用
 _ANTIGRAVITY_INUSE_PROBE_AGE = 180
 _ANTIGRAVITY_IDLE_PROBE_AGE = 1800
+_ANTIGRAVITY_FORCE_PROBE_MIN_INTERVAL = 15
 _ANTIGRAVITY_BACKOFF_STEPS = (60, 120, 240, 480, 600)
 _ANTIGRAVITY_LOGGED_OUT_PAUSE = 6 * 3600
 _ANTIGRAVITY_ORPHAN_AGE = 20
@@ -10658,8 +10659,12 @@ def _antigravity_error_priority(error):
     return 1
 
 
-def _antigravity_running_processes(now_epoch=None, deadline=None):
-    if _antigravity_scan_recently_empty(now_epoch):
+def _force_quota_refresh():
+    return os.environ.get("TOKEI_FORCE_QUOTA_REFRESH") == "1"
+
+
+def _antigravity_running_processes(now_epoch=None, deadline=None, bypass_empty_cache=False):
+    if not bypass_empty_cache and _antigravity_scan_recently_empty(now_epoch):
         return []
     if _IS_WINDOWS:
         # Windows 上的 `ps -ax -o pid=,command=`：每行「pid 命令行」。
@@ -10812,7 +10817,7 @@ def _antigravity_summary_readings(payload):
     return buckets
 
 
-def _antigravity_window_row(bucket_id, remaining, reset, updated=None):
+def _antigravity_window_row(bucket_id, remaining, reset, updated=None, stale=None):
     meta = _antigravity_window_meta(bucket_id)
     row = _provider_window(
         "antigravity-" + bucket_id, meta["title"],
@@ -10826,6 +10831,8 @@ def _antigravity_window_row(bucket_id, remaining, reset, updated=None):
         row["scope"] = meta["scope"]
     if updated is not None:
         row["updated"] = int(updated)
+    if stale is not None:
+        row["stale"] = bool(stale)
     return row
 
 
@@ -10841,7 +10848,7 @@ def _antigravity_rows(readings):
         reading = readings.get(bucket_id) or {}
         rows.append(_antigravity_window_row(
             bucket_id, reading.get("remaining"), reading.get("reset"),
-            updated=reading.get("observed_at")))
+            updated=reading.get("observed_at"), stale=reading.get("stale")))
     return rows
 
 
@@ -10900,11 +10907,44 @@ def _antigravity_is_fresh_5h(bucket_id, reset, observed_at):
                 and reset - observed_at > _ANTIGRAVITY_FRESH_5H_LEFT)
 
 
+def _antigravity_is_full_window_placeholder(bucket_id, remaining, reset, observed_at):
+    if remaining is None or remaining < 1 - 1e-9 or reset is None:
+        return False
+    meta = _antigravity_window_meta(bucket_id)
+    return bool(meta and (reset - observed_at) >= meta["minutes"] * 60 - 300)
+
+
+def _antigravity_confirm_pending(entry, accepted, observed_at, placeholder=False):
+    new_remaining = accepted.get("remaining")
+    new_reset = accepted.get("reset")
+    pending = entry.get("pending")
+    same = False
+    if (isinstance(pending, dict) and isinstance(pending.get("first_seen"), (int, float))
+            and observed_at >= pending["first_seen"]):
+        pending_reset = pending.get("reset")
+        if placeholder and pending.get("placeholder"):
+            same = (pending_reset is None or new_reset is None
+                    or new_reset >= pending_reset - _ANTIGRAVITY_SAME_WINDOW_SLACK)
+        elif not placeholder and not pending.get("placeholder"):
+            same = (pending_reset is None or new_reset is None
+                    or abs(pending_reset - new_reset) <= _ANTIGRAVITY_SAME_WINDOW_SLACK)
+        if same and int(observed_at) - int(pending["first_seen"]) >= _ANTIGRAVITY_RISE_CONFIRM:
+            return accepted
+    out = dict(entry)
+    first_seen = pending["first_seen"] if same else observed_at
+    next_pending = {"remaining": new_remaining, "reset": new_reset, "first_seen": first_seen}
+    if placeholder:
+        next_pending["placeholder"] = True
+    out["pending"] = next_pending
+    return out
+
+
 def _antigravity_merge_window(entry, reading, observed_at, source, bucket_id):
     """一个窗口的新读数并进旧记录。规则：
     - 同一窗口（reset 相差 ≤120 秒）剩余只降不升：取更低的；
     - 回升先记 pending，至少隔 300 秒后再读到仍更高才接受；
-    - reset 明显变晚（>120 秒）或旧窗口已过重置时刻 = 新窗口，直接接受；
+    - reset 明显变晚（>120 秒）或旧窗口已过重置时刻 = 新窗口，直接接受（若旧窗口远未到期且新读数是 100%+整周期占位则先确认 300 秒）；
+    - 更早但仍未过期的新读数先记 pending，持续 300 秒后纠偏；已过期的旧读数直接丢弃；
     - 真没用过的 100%（5h 窗口离重置还超过 4 小时 55 分）直接接受。"""
     new_remaining = reading.get("remaining")
     new_reset = reading.get("reset")
@@ -10922,9 +10962,18 @@ def _antigravity_merge_window(entry, reading, observed_at, source, bucket_id):
         return accepted
     if new_reset is not None and old_reset is not None:
         if new_reset - old_reset > _ANTIGRAVITY_SAME_WINDOW_SLACK:
+            if (old_remaining < 1 - 1e-9
+                    and old_reset > observed_at + _ANTIGRAVITY_SAME_WINDOW_SLACK
+                    and _antigravity_is_full_window_placeholder(
+                        bucket_id, new_remaining, new_reset, observed_at)):
+                return _antigravity_confirm_pending(
+                    entry, accepted, observed_at, placeholder=True)
             return accepted
         if old_reset - new_reset > _ANTIGRAVITY_SAME_WINDOW_SLACK:
-            return dict(entry)  # 比表里还旧的窗口：过时读数，不要
+            if new_reset > observed_at:
+                return _antigravity_confirm_pending(
+                    entry, accepted, observed_at, placeholder=False)
+            return dict(entry)  # 比表里还旧的已过期窗口：过时读数，不要
     if new_reset is None:
         accepted["reset"] = old_reset
     if new_remaining <= old_remaining + 1e-9:
@@ -10933,20 +10982,7 @@ def _antigravity_merge_window(entry, reading, observed_at, source, bucket_id):
         return accepted
     if source and source == entry.get("source") and new_remaining - old_remaining <= 0.02 + 1e-9:
         return accepted
-    pending = entry.get("pending")
-    if isinstance(pending, dict) and isinstance(pending.get("first_seen"), (int, float)):
-        same = (pending.get("reset") is None or new_reset is None
-                or abs(pending["reset"] - new_reset) <= _ANTIGRAVITY_SAME_WINDOW_SLACK)
-        if same and observed_at - pending["first_seen"] >= _ANTIGRAVITY_RISE_CONFIRM:
-            return accepted
-        if not same:
-            pending = None
-    else:
-        pending = None
-    out = dict(entry)
-    out["pending"] = pending or {"remaining": new_remaining, "reset": new_reset,
-                                 "first_seen": observed_at}
-    return out
+    return _antigravity_confirm_pending(entry, accepted, observed_at, placeholder=False)
 
 
 def _antigravity_merge_reading(table, readings, observed_at, source):
@@ -10987,23 +11023,31 @@ def _antigravity_quota_from_table(table, now, in_use=False):
     windows = table.get("windows") if isinstance(table, dict) else None
     if not isinstance(windows, dict) or not windows:
         return {}
-    readings = {
-        key: {
-            "remaining": entry.get("remaining"),
-            "reset": entry.get("reset"),
-            "observed_at": _provider_number(entry.get("observed_at")),
-        }
-        for key, entry in windows.items() if isinstance(entry, dict)
-    }
-    rows = _antigravity_rows(readings)
-    if not rows:
-        return {}
     observed = [_provider_number(entry.get("observed_at")) for entry in windows.values()
                 if isinstance(entry, dict) and entry.get("remaining") is not None]
     observed = [value for value in observed if value is not None]
     latest = max(observed) if observed else (_provider_number(table.get("last_reading_at")) or now)
-    age = now - latest
-    stale = age > (_ANTIGRAVITY_STALE_IN_USE if in_use else _ANTIGRAVITY_STALE_IDLE)
+    stale_after = _ANTIGRAVITY_STALE_IN_USE if in_use else _ANTIGRAVITY_STALE_IDLE
+    stale = (now - latest) > stale_after
+    readings = {}
+    for key, entry in windows.items():
+        if not isinstance(entry, dict):
+            continue
+        win_observed = _provider_number(entry.get("observed_at"))
+        win_stale = stale or (
+            entry.get("remaining") is not None
+            and win_observed is not None
+            and (now - win_observed) > stale_after
+        )
+        readings[key] = {
+            "remaining": entry.get("remaining"),
+            "reset": entry.get("reset"),
+            "observed_at": win_observed,
+            "stale": True if (not stale and win_stale) else None,
+        }
+    rows = _antigravity_rows(readings)
+    if not rows:
+        return {}
     return {
         "available": True,
         "plan": table.get("plan"), "account": table.get("account"),
@@ -11168,9 +11212,10 @@ def _antigravity_wal_activity(state, now, dirs=None):
     return {"in_use": in_use, "became_active": in_use and not was}
 
 
-def _antigravity_probe_due(state, activity, has_agy, last_reading_at, now):
+def _antigravity_probe_due(state, activity, has_agy, last_reading_at, now, force_refresh=False):
     """要不要跑 /usage：在用且读数超过 180 秒（刚从空闲转在用立即探一次）；
-    有 agy 进程但空闲，读数超过 1800 秒；没进程也不在用不探；退避/未登录暂停期间不探。"""
+    有 agy 进程但空闲，读数超过 1800 秒；没进程也不在用不探；退避/未登录暂停期间不探。
+    手动强制刷新时遵守 15 秒最小防抖，防止连续点击狂启进程。"""
     next_allowed = _provider_number(state.get("next_allowed")) or 0
     if now < next_allowed:
         return False
@@ -11180,6 +11225,8 @@ def _antigravity_probe_due(state, activity, has_agy, last_reading_at, now):
     age = None if last_reading_at is None else now - last_reading_at
     last_attempt = _provider_number(state.get("last_attempt"))
     since = None if last_attempt is None else now - last_attempt
+    if force_refresh:
+        return since is None or since < 0 or since >= _ANTIGRAVITY_FORCE_PROBE_MIN_INTERVAL
     if in_use:
         if age is not None and 0 <= age <= _ANTIGRAVITY_INUSE_PROBE_AGE:
             return False
@@ -11536,7 +11583,7 @@ def _antigravity_direct_marker(account):
     return _provider_credential_marker("antigravity", "quota-summary-v5", digest)
 
 
-def _antigravity_direct_quota(processes, preferred_scheme, deadline, now):
+def _antigravity_direct_quota(processes, preferred_scheme, deadline, now, force_refresh=False):
     """只对可直连的 acp / ide（有 csrf_token 或 daemon_ports）直连。返回 (quota, readings, scheme, from_cache, error)。"""
     direct = [
         process for process in processes
@@ -11546,12 +11593,13 @@ def _antigravity_direct_quota(processes, preferred_scheme, deadline, now):
     ]
     if not direct:
         return None, None, None, False, None
-    previous = _latest_cached_provider_quota("antigravity", now_epoch=int(now)) or {}
-    marker = _antigravity_direct_marker(previous.get("account"))
-    cached = _cached_provider_quota("antigravity", marker, _PROVIDER_QUOTA_TTL,
-                                    now_epoch=int(now))
-    if cached:
-        return cached, None, None, True, None
+    if not force_refresh:
+        previous = _latest_cached_provider_quota("antigravity", now_epoch=int(now)) or {}
+        marker = _antigravity_direct_marker(previous.get("account"))
+        cached = _cached_provider_quota("antigravity", marker, _PROVIDER_QUOTA_TTL,
+                                        now_epoch=int(now))
+        if cached:
+            return cached, None, None, True, None
     paths = {
         "summary": "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
         "status": "/exa.language_server_pb.LanguageServerService/GetUserStatus",
@@ -11617,15 +11665,18 @@ def _antigravity_probe_identity(table, readings, now):
     return None, None
 
 
-def fetch_antigravity_quota(now_epoch=None):
+def fetch_antigravity_quota(now_epoch=None, force_refresh=None):
     now = float(now_epoch if now_epoch is not None else _antigravity_now())
+    force_refresh = _force_quota_refresh() if force_refresh is None else bool(force_refresh)
     try:
         _antigravity_reap_orphan_probe(now)
     except Exception:
         pass
     started = _time.monotonic()
     processes = _antigravity_running_processes(
-        now_epoch=now_epoch, deadline=started + _ANTIGRAVITY_PS_TIMEOUT + _ANTIGRAVITY_DIRECT_BUDGET)
+        now_epoch=now_epoch,
+        deadline=started + _ANTIGRAVITY_PS_TIMEOUT + _ANTIGRAVITY_DIRECT_BUDGET,
+        bypass_empty_cache=force_refresh)
     try:
         _antigravity_remember_dirs(processes, now)
     except Exception:
@@ -11648,7 +11699,7 @@ def fetch_antigravity_quota(now_epoch=None):
 
     deadline = _time.monotonic() + _ANTIGRAVITY_DIRECT_BUDGET
     quota, readings, scheme, from_cache, error = _antigravity_direct_quota(
-        processes, state.get("last_scheme"), deadline, now)
+        processes, state.get("last_scheme"), deadline, now, force_refresh=force_refresh)
     if quota and not from_cache:
         new_account = quota.get("account")
         old_account = table.get("account")
@@ -11673,7 +11724,8 @@ def fetch_antigravity_quota(now_epoch=None):
             for process in processes
         )
         last_reading_at = _provider_number(table.get("last_reading_at"))
-        if _antigravity_probe_due(state, activity, has_agy, last_reading_at, now):
+        if _antigravity_probe_due(state, activity, has_agy, last_reading_at, now,
+                                  force_refresh=force_refresh):
             probe = _antigravity_cli_usage_quota(now=now)
             if probe:
                 account, plan = _antigravity_probe_identity(table, probe, now)
@@ -22201,7 +22253,8 @@ def _quota_antigravity_readings(payload, now):
              for key, _title, window in _antigravity_cycle_windows()}
     readings = {}
     for row in quota.get("windows") or []:
-        if not isinstance(row, dict) or row.get("id") not in known or row.get("usage_known") is False:
+        if (not isinstance(row, dict) or row.get("id") not in known
+                or row.get("usage_known") is False or row.get("stale") is True):
             continue
         used, reset = row.get("used_pct"), row.get("reset")
         if (type(used) not in (int, float) or not math.isfinite(used) or not 0 <= used <= 100
@@ -22991,6 +23044,18 @@ def _record_quota_anchor(anchors, tool, reset, used, now, confirmed_reset=False,
     window = window if window in ("week", "month") else "week"
     used = float(used or 0)
     rows = anchors.setdefault(tool, [])
+    pruned = False
+    if used >= _QUOTA_CYCLE_MIN_USED_PCT and reset > now:
+        kept = [
+            row for row in rows
+            if not (row.get("window", "week") == window
+                    and int(row.get("reset", 0)) > reset + _QUOTA_ANCHOR_JITTER
+                    and row.get("max_used", 0) < _QUOTA_CYCLE_MIN_USED_PCT
+                    and int(row.get("first_seen", 0)) <= now)
+        ]
+        if len(kept) != len(rows):
+            rows[:] = kept
+            pruned = True
     previous = [
         row for row in rows
         if int(row.get("reset", 0)) < reset - _QUOTA_ANCHOR_JITTER
@@ -23005,7 +23070,7 @@ def _record_quota_anchor(anchors, tool, reset, used, now, confirmed_reset=False,
     for row in rows:
         if (row.get("window", "week") == window and
                 abs(int(row.get("reset", 0)) - reset) <= _QUOTA_ANCHOR_JITTER):
-            changed = (
+            changed = pruned or (
                 row.get("window") != window or
                 used > row.get("max_used", 0) or
                 now > row.get("last_seen", 0) or

@@ -149,6 +149,43 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(next(iter(rows.values()))[2], 100)
 
+    def test_zero_used_future_phantom_anchor_is_pruned_when_earlier_window_still_consumes(self):
+        real_reset = self.now + 2 * 86400
+        phantom_reset = self.now + 7 * 86400
+        anchors = {
+            "antigravity-gemini-weekly": [
+                {"reset": real_reset, "first_seen": self.now - 86400, "last_seen": self.now - 3600,
+                 "max_used": 28.5, "window": "week", "confirmed_reset": True},
+                {"reset": phantom_reset, "first_seen": self.now - 3000, "last_seen": self.now - 100,
+                 "max_used": 0.0, "window": "week", "confirmed_reset": True},
+            ]
+        }
+        changed = USAGE._record_quota_anchor(
+            anchors, "antigravity-gemini-weekly", real_reset, 40.0, self.now, window="week")
+        self.assertTrue(changed)
+        resets = [row["reset"] for row in anchors["antigravity-gemini-weekly"]]
+        self.assertEqual(resets, [real_reset])
+        cycles = USAGE._quota_anchor_cycles(anchors, "antigravity-gemini-weekly", 10, self.now)
+        self.assertEqual(len(cycles), 1)
+        self.assertTrue(cycles[0][3], "清理幽灵未来锚点后，真实进行中周期应恢复为 current=True")
+        self.assertEqual(cycles[0][1], real_reset)
+
+    def test_real_consumed_later_anchor_is_never_pruned_by_older_reading(self):
+        real_reset = self.now + 2 * 86400
+        later_reset = self.now + 7 * 86400
+        anchors = {
+            "antigravity-gemini-weekly": [
+                {"reset": real_reset, "first_seen": self.now - 86400, "last_seen": self.now - 3600,
+                 "max_used": 28.5, "window": "week", "confirmed_reset": True},
+                {"reset": later_reset, "first_seen": self.now - 3000, "last_seen": self.now - 100,
+                 "max_used": 5.0, "window": "week", "confirmed_reset": True},
+            ]
+        }
+        USAGE._record_quota_anchor(
+            anchors, "antigravity-gemini-weekly", real_reset, 40.0, self.now, window="week")
+        self.assertEqual([row["reset"] for row in anchors["antigravity-gemini-weekly"]],
+                         [real_reset, later_reset])
+
 
 if __name__ == "__main__":
     unittest.main()

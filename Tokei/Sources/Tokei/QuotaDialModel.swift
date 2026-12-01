@@ -19,6 +19,7 @@ struct QuotaDialWindow: Identifiable, Equatable {
     var timeBased: Bool = false
     /// 窗口自带的颜色（如 Fable 周沿用卡片上的橙色）；nil 用工具色。
     var tint: Color?
+    var updated: Int? = nil
 
     func minutesToReset(now: Date = Date()) -> Double? {
         guard let reset else { return nil }
@@ -180,8 +181,8 @@ enum QuotaDialBuilder {
             guard x.usage_known, let used = x.used_pct else { return nil }
             return QuotaDialWindow(id: x.id, title: L10n.data(x.title),
                                    remaining: max(0, min(100, 100 - used)), reset: x.reset,
-                                   windowMinutes: x.window_minutes.map(Double.init), stale: q.stale,
-                                   timeBased: x.id == "zed-cycle")
+                                   windowMinutes: x.window_minutes.map(Double.init), stale: q.windowIsStale(x),
+                                   timeBased: x.id == "zed-cycle", updated: q.windowUpdated(x))
         }
         return w.isEmpty ? nil : (orderedForDial(w), q.plan, q.updated)
     }

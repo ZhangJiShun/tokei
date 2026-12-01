@@ -551,7 +551,7 @@ struct AntigravityAccountCard: View {
                     : (is5h ? "5h" : L("周"))
                 let minutes = Double(w.window_minutes ?? (is5h ? 300 : 10_080))
                 return AccountWindow(id: w.id, title: title, remaining: remainingPercent(used), reset: w.reset,
-                                     tier: is5h ? 0 : 1, stale: quota.stale, minutes: minutes)
+                                     tier: is5h ? 0 : 1, stale: quota.windowIsStale(w), minutes: minutes)
             }
             if !list.isEmpty {
                 result.append(Group(id: spec.key, title: spec.title, windows: list))

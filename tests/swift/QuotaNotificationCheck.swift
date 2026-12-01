@@ -45,6 +45,26 @@ enum RenderMode { static var offscreen = false }
         precondition(usage.quotasForPresentation(at: now).claude.q5_stale == false)
         usage.claude.q_updated = now - 7201
         precondition(usage.quotasForPresentation(at: now).claude.q5_stale == true)
+        usage.antigravity = ProviderQuotaStat()
+        usage.antigravity.available = true
+        usage.antigravity.stale = false
+        usage.antigravity.updated = now - 60
+        usage.antigravity.windows = [
+            try JSONDecoder().decode(ProviderQuotaWindow.self, from: Data("""
+            {"id":"antigravity-gemini-5h","title":"Gemini 5h","used_pct":11,"reset":\(now + 3600),"updated":\(now - 60),"stale":false}
+            """.utf8)),
+            try JSONDecoder().decode(ProviderQuotaWindow.self, from: Data("""
+            {"id":"antigravity-gemini-weekly","title":"Gemini 周","used_pct":0,"reset":\(now + 86400),"updated":\(now - 3600),"stale":false}
+            """.utf8))
+        ]
+        let presentedAgy = usage.quotasForPresentation(at: now)
+        precondition(!presentedAgy.antigravity.stale, "top-level antigravity remains fresh from newest window")
+        precondition(presentedAgy.antigravity.windows[0].stale != true, "fresh antigravity window stays fresh")
+        precondition(presentedAgy.antigravity.windows[1].stale == true, "antigravity window past antigravityStaleTTL marks stale")
+        let agySamples = presentedAgy.alertSamples.filter { $0.tool == "antigravity" }
+        precondition(agySamples.first(where: { $0.window == "gemini-5h" })?.stale == false)
+        precondition(agySamples.first(where: { $0.window == "gemini-week" })?.stale == true)
+        precondition(agySamples.first(where: { $0.window == "gemini-week" })?.updated == now - 3600)
         usage.claude.q_updated = now
         usage.quotaIdentity = ["claude": String(repeating: "a", count: 64)]
         usage.claude.q5 = 80; usage.claude.q_updated = now

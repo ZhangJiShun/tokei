@@ -290,6 +290,31 @@ class DirectPolicyTests(AgyTestBase):
         self.assertNotEqual(USAGE._antigravity_direct_marker("a@example.com"),
                             USAGE._antigravity_direct_marker("b@example.com"))
 
+    def test_force_refresh_bypasses_direct_cache_and_empty_scan_cache(self):
+        payload1 = summary(gemini_5h=(0.9, NOW + 2 * HOUR))
+        payload2 = summary(gemini_5h=(0.8, NOW + 2 * HOUR))
+        process = {"pid": 100, "mode": "acp", "csrf_token": "", "probe": False}
+        USAGE._record_antigravity_scan(False, now_epoch=NOW)
+        with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[process]) as proc_mock, \
+                mock.patch.object(USAGE, "_antigravity_endpoints", return_value=[("http", 100, "", False)]), \
+                mock.patch.object(USAGE, "_antigravity_request", side_effect=[
+                    payload1, {}, payload2, {},
+                ]):
+            first = USAGE.fetch_antigravity_quota(now_epoch=NOW)
+            cached = USAGE.fetch_antigravity_quota(now_epoch=NOW + 10)
+            forced = USAGE.fetch_antigravity_quota(now_epoch=NOW + 11, force_refresh=True)
+        self.assertEqual(first["windows"][0]["used_pct"], 10.0)
+        self.assertEqual(cached["windows"][0]["used_pct"], 10.0, "10 秒后普通刷新命中 5 分钟缓存")
+        self.assertEqual(forced["windows"][0]["used_pct"], 20.0, "强制刷新必须跳过 5 分钟缓存")
+        self.assertTrue(proc_mock.call_args_list[-1].kwargs.get("bypass_empty_cache"))
+        # _record_antigravity_scan(False) 写入了空扫描缓存：强制刷新时 _antigravity_running_processes 不应被它挡住
+        with mock.patch.object(USAGE.subprocess, "run", return_value=mock.Mock(stdout="101 agy acp\n")) as ps_run:
+            self.assertEqual(USAGE._antigravity_running_processes(now_epoch=NOW + 1), [])
+            self.assertEqual(ps_run.call_count, 0)
+            procs = USAGE._antigravity_running_processes(now_epoch=NOW + 1, bypass_empty_cache=True)
+            self.assertEqual(len(procs), 1)
+            self.assertEqual(ps_run.call_count, 1)
+
 
 class CredentialHygieneTests(AgyTestBase):
     def test_env_scraping_and_credential_cache_are_gone(self):
@@ -583,6 +608,10 @@ class TriggerTests(AgyTestBase):
         self.assertFalse(due({}, idle, False, None, NOW))
         # 退避 / 未登录暂停期间：不探
         self.assertFalse(due({"next_allowed": NOW + 1}, woke, True, None, NOW))
+        # 强制刷新：跳过 180/1800 秒节流，但遵守 15 秒最小防抖与 next_allowed 退避
+        self.assertTrue(due({"last_attempt": NOW - 20}, idle, True, NOW - 10, NOW, force_refresh=True))
+        self.assertFalse(due({"last_attempt": NOW - 10}, busy, True, NOW - 10, NOW, force_refresh=True))
+        self.assertFalse(due({"next_allowed": NOW + 1}, busy, True, None, NOW, force_refresh=True))
 
     def test_fetch_only_probes_when_due(self):
         cli = [{"pid": 5, "mode": "cli", "csrf_token": "", "probe": False}]
@@ -697,6 +726,76 @@ class MergeTests(unittest.TestCase):
         self.merge(table, {"gemini-5h": {"remaining": 0.1, "reset": NOW + HOUR}}, NOW + 10, "s")
         self.assertEqual(json.dumps(table, sort_keys=True), before)
 
+    def test_single_full_placeholder_spike_does_not_overwrite_active_weekly_window(self):
+        real_reset = NOW + 3 * 86400
+        table = self.table(gemini_weekly=(0.714, real_reset))
+        # 偶发一次 100% + 7 天后占位重置时间：先记 pending，不直接覆盖
+        spike = self.merge(
+            table,
+            {"gemini-weekly": {"remaining": 1.0, "reset": NOW + 10 + 7 * 86400}},
+            NOW + 10, "antigravity-local",
+        )
+        self.assertAlmostEqual(spike["windows"]["gemini-weekly"]["remaining"], 0.714)
+        self.assertEqual(spike["windows"]["gemini-weekly"]["reset"], real_reset)
+        self.assertIsNotNone(spike["windows"]["gemini-weekly"]["pending"])
+        # 下一次读回真实窗口且消耗继续下降：清掉 pending 并更新
+        recovered = self.merge(
+            spike,
+            {"gemini-weekly": {"remaining": 0.60, "reset": real_reset}},
+            NOW + 310, "antigravity-local",
+        )
+        self.assertAlmostEqual(recovered["windows"]["gemini-weekly"]["remaining"], 0.60)
+        self.assertEqual(recovered["windows"]["gemini-weekly"]["reset"], real_reset)
+        self.assertIsNone(recovered["windows"]["gemini-weekly"]["pending"])
+
+    def test_confirmed_early_reset_to_full_window_is_accepted_after_300s(self):
+        real_reset = NOW + 3 * 86400
+        table = self.table(gemini_weekly=(0.40, real_reset))
+        first = self.merge(
+            table,
+            {"gemini-weekly": {"remaining": 1.0, "reset": NOW + 10 + 7 * 86400}},
+            NOW + 10, "antigravity-local",
+        )
+        self.assertAlmostEqual(first["windows"]["gemini-weekly"]["remaining"], 0.40)
+        # 300 秒后仍返回 100% + 顺延后的 7 天重置时间：确认提前重置
+        confirmed = self.merge(
+            first,
+            {"gemini-weekly": {"remaining": 1.0, "reset": NOW + 315 + 7 * 86400}},
+            NOW + 315, "antigravity-local",
+        )
+        self.assertEqual(confirmed["windows"]["gemini-weekly"]["remaining"], 1.0)
+        self.assertEqual(confirmed["windows"]["gemini-weekly"]["reset"], NOW + 315 + 7 * 86400)
+        self.assertIsNone(confirmed["windows"]["gemini-weekly"]["pending"])
+
+    def test_persistent_earlier_valid_window_heals_poisoned_later_reset(self):
+        poisoned_reset = NOW + 7 * 86400
+        real_reset = NOW + 2 * 86400
+        table = self.table(gemini_weekly=(1.0, poisoned_reset))
+        # 第一次收到更早的有效窗口：先不立即信任，记 pending
+        first = self.merge(
+            table,
+            {"gemini-weekly": {"remaining": 0.60, "reset": real_reset}},
+            NOW + 10, "antigravity-local",
+        )
+        self.assertEqual(first["windows"]["gemini-weekly"]["reset"], poisoned_reset)
+        self.assertIsNotNone(first["windows"]["gemini-weekly"]["pending"])
+        # 持续 300 秒仍收到该有效窗口：自动纠偏
+        healed = self.merge(
+            first,
+            {"gemini-weekly": {"remaining": 0.59, "reset": real_reset}},
+            NOW + 310, "antigravity-local",
+        )
+        self.assertAlmostEqual(healed["windows"]["gemini-weekly"]["remaining"], 0.59)
+        self.assertEqual(healed["windows"]["gemini-weekly"]["reset"], real_reset)
+        self.assertIsNone(healed["windows"]["gemini-weekly"]["pending"])
+        # 已过期的旧窗口永不覆盖
+        expired = self.merge(
+            healed,
+            {"gemini-weekly": {"remaining": 0.10, "reset": NOW + 100}},
+            NOW + 400, "antigravity-local",
+        )
+        self.assertEqual(expired["windows"]["gemini-weekly"]["reset"], real_reset)
+
 
 # ---------- F. 输出 ----------
 
@@ -744,6 +843,22 @@ class OutputTests(AgyTestBase):
         self.assertEqual(stale["source"], "cache")
         self.assertFalse(USAGE._antigravity_quota_from_table(table, NOW + 2400)["stale"])
         self.assertTrue(USAGE._antigravity_quota_from_table(table, NOW + 2401)["stale"])
+
+    def test_per_window_staleness_is_emitted_and_excluded_from_cycle_readings(self):
+        table = USAGE._antigravity_merge_reading(
+            {}, {"gemini-weekly": {"remaining": 1.0, "reset": NOW + 6 * 86400}}, NOW - 3600, "antigravity-local")
+        table = USAGE._antigravity_merge_reading(
+            table, {"gemini-5h": {"remaining": 0.8, "reset": NOW + 4 * HOUR},
+                    "3p-weekly": {"remaining": 0.4, "reset": NOW + 2 * 86400}}, NOW, "antigravity-local")
+        out = USAGE._antigravity_quota_from_table(table, NOW + 60, in_use=True)
+        self.assertFalse(out["stale"], "顶层看最新窗口，仍为新鲜")
+        by_id = {w["id"]: w for w in out["windows"]}
+        self.assertFalse(by_id["antigravity-gemini-5h"].get("stale"))
+        self.assertFalse(by_id["antigravity-3p-weekly"].get("stale"))
+        self.assertTrue(by_id["antigravity-gemini-weekly"].get("stale"), "单独停在 1 小时前的窗口必须标为过期")
+        readings = USAGE._quota_antigravity_readings({"antigravity": out}, NOW + 60)
+        self.assertNotIn("antigravity-gemini-weekly", readings, "过期单窗口不进周期读数")
+        self.assertIn("antigravity-3p-weekly", readings)
 
     def test_reset_windows_keep_past_reset_and_are_pruned_a_day_later(self):
         table = USAGE._antigravity_merge_reading(

@@ -1027,7 +1027,7 @@ private struct RefreshToolbarButton: View {
         ToolbarIconButton(icon: "arrow.clockwise", active: false, spinning: refreshSpin) {
             refreshClickedAt = Date()
             refreshSpin = true
-            store.refresh()
+            store.refresh(forceQuotaRefresh: true)
             let clicked = refreshClickedAt
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
                 if refreshClickedAt == clicked { refreshSpin = false }
