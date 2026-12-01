@@ -391,26 +391,35 @@ private struct ToolListRow: View {
                     .padding(.bottom, 12)
             }
         }
-        // 聚光卡片底：展开的工具行连同详情浮起成一张圆角小卡（四周离分隔线 3pt、离卡片边 5pt），和高度同一条曲线。
+        // 聚光卡片底：行头的悬停高亮直接长成卡片（四周离分隔线 3pt、离卡片边 5pt），和高度同一条曲线。
         // 仍可同时展开多个工具，其余行不变暗（2026-12-01 用户定「聚光卡片底 + C1 边缘显影」）。
-        .background(ToolSpotlightCard(on: open).padding(.horizontal, 5).padding(.vertical, 3))
+        .background(ToolSpotlightCard(on: open))
     }
 }
 
-/// 工具行展开时的浮起卡片底。深色：比一体卡亮一档的淡底 + 0.5pt 细边；浅色：半透明白底 + 细灰边。
+/// 工具行展开时的浮起卡片底：「高亮变卡片」（2026-12-01 效果图 v4 定稿 K1）。
+/// 收着时它和行头的悬停高亮完全重合（圆角 8、左右缩进 6、上下缩进 3、正文色 5% 底，见 `DisclosureHeaderStyle`），
+/// 点下去那一刻高亮不消失，而是直接长成卡片：圆角 8→14、缩进 6→5、底色加深一档并出现 0.5pt 细边，
+/// 高度本来就跟着整行一起长，和内容的逐块浮现是同一个动作。收起时反过来缩回高亮的样子，最后才淡掉。
+/// 只动圆角、内边距、颜色和透明度，没有投影和缩放（真机卡顿的教训）。
 private struct ToolSpotlightCard: View {
     var on: Bool
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let dark = scheme == .dark
+        let radius: CGFloat = on ? 14 : 8
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let cardFill = dark ? Color.white.opacity(0.065) : Color.white.opacity(0.55)
+        let edge = dark ? Color.white.opacity(0.13) : Color.black.opacity(0.07)
         shape
-            .fill(dark ? Color.white.opacity(0.065) : Color.white.opacity(0.55))
-            .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.13) : Color.black.opacity(0.07), lineWidth: 0.5))
-            // 只动透明度：投影 + 缩放每帧都要重算模糊阴影，在毛玻璃窗口上最容易掉帧（2026-12-01 真机反馈卡顿）。
-            .opacity(on ? 1 : 0)
+            .fill(on ? cardFill : Theme.tPrimary.opacity(0.05))
+            .overlay(shape.strokeBorder(edge.opacity(on ? 1 : 0), lineWidth: 0.5))
+            .padding(.horizontal, on ? 5 : 6)
+            .padding(.vertical, 3)
             .animation(Motion.disclose(opening: on) ?? Motion.hover, value: on)
+            .opacity(on ? 1 : 0)
+            .animation(Motion.spotlightFade(opening: on), value: on)
             .allowsHitTesting(false)
     }
 }

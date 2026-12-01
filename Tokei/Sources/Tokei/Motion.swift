@@ -72,6 +72,11 @@ enum Motion {
     static func revealGrow(opening: Bool, delay: Double) -> Animation? {
         reduced ? nil : (opening ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.95).delay(delay + 0.06) : .easeIn(duration: 0.18))
     }
+    /// 「高亮变卡片」的透明度：展开时立刻不透明（第一帧和悬停高亮重合，看起来是高亮在长大），
+    /// 收起时等形状缩回高亮的样子（约 0.2 秒）再用 0.12 秒淡掉。
+    static func spotlightFade(opening: Bool) -> Animation? {
+        reduced ? fade : (opening ? nil : .easeOut(duration: 0.12).delay(0.2))
+    }
     /// 收起淡完之后，块悄悄挪回下沉位的时刻（比 0.18 秒的淡出略晚）。
     static let revealParkDelay: Double = 0.24
     /// 长开的边缘到达内容里 y 处的时刻：按 `disclose(opening: true)` 那条临界阻尼弹簧（response 0.42）反算，提前 0.03 秒开始，
