@@ -117,6 +117,10 @@ struct ClaudeAccountsCard: View {
     @AppStorage("accountsClaudeWakeExpanded") private var wakeExpanded = AccountsShot.expand
     @AppStorage("accountsClaudeSyncExpanded") private var syncExpanded = AccountsShot.expand
     @AppStorage("accountsClaudeManageExpanded") private var manageExpanded = AccountsShot.expand
+    /// 换号 / 同步进行中或停在结果（完成、失败、等登录）时，用户手动收起的记号。
+    /// 原来写成 `syncExpanded || syncBusy`，只要不是空闲就被强制展开，点了也收不回去（停在「已完成」时最明显）。
+    /// 现在：阶段一变就自动展开（进度不会被藏住），但用户点一下可以收起；阶段再变又自动展开。
+    @State private var syncCollapsedWhileBusy = false
 
     var body: some View {
         // 当前登录的账号排第一（最左边），其余按编号；换号后新登录的自动挪到第一个。
@@ -260,6 +264,7 @@ struct ClaudeAccountsCard: View {
         let targetStat = accounts.first { $0.number == shown && !$0.live } ?? accounts.first { !$0.live }
         let target = targetStat.map { ClaudeSwitchTarget(number: $0.number, org: $0.org, email: $0.email) }
         let syncBusy = sync.phase != .idle
+        let syncOpen = syncBusy ? !syncCollapsedWhileBusy : syncExpanded
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 0) {
                 AccountDisclosureRow(icon: "clock.arrow.circlepath", iconColor: .teal, title: L("自动唤醒"),
@@ -278,10 +283,12 @@ struct ClaudeAccountsCard: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 AccountDisclosureRow(icon: "arrow.triangle.2.circlepath", iconColor: .indigo, title: L("换号与同步"),
-                                     expanded: Binding(get: { syncExpanded || syncBusy }, set: { syncExpanded = $0 })) {
+                                     expanded: Binding(get: { syncOpen }, set: { v in
+                                         if syncBusy { syncCollapsedWhileBusy = !v } else { syncExpanded = v }
+                                     })) {
                     ClaudeSessionSyncChip(sync: sync, targetOrg: target?.org)
                 }
-                DisclosureReveal(open: syncExpanded || syncBusy) {
+                DisclosureReveal(open: syncOpen) {
                     ClaudeSessionSyncSection(sync: sync, target: target, showsHeader: false, onCompleted: onChange)
                         .padding(.top, 8)
                 }
@@ -296,6 +303,19 @@ struct ClaudeAccountsCard: View {
                     ClaudeAccountManageGroup(accounts: accounts, onChange: onChange).padding(.top, 4).padding(.bottom, 4)
                 }
             }
+        }
+        // 进入新阶段（开始换号、跑到下一步、出结果）时清掉手动收起的记号，让新进度自动露出来。
+        // 只看阶段「种类」：跑步骤时 step 每跳一下不算，免得刚收起又被弹开。
+        .onChange(of: Self.syncPhaseKind(sync.phase)) { _ in syncCollapsedWhileBusy = false }
+    }
+
+    private static func syncPhaseKind(_ phase: AccountSync.Phase) -> Int {
+        switch phase {
+        case .idle: return 0
+        case .running: return 1
+        case .awaitingLogin: return 2
+        case .done: return 3
+        case .failed: return 4
         }
     }
 

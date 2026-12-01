@@ -5,17 +5,12 @@ import SwiftUI
 //    控件玻璃底，颜色只留在小圆点上；放不下时逐级变短，绝不撑宽标题栏；
 // 2. 点胶囊弹出四家一览 `ResetOverviewPopover`，收起时把看过的记下；点一行跳到那家工具卡的重置区；
 // 3. 工具行角标 `ResetRowBadge`：只在 临近 / 进行中 / 刚重置 时出现，宽度不够先缩成只有图标；
-// 4. 工具卡里的紧凑块 `ResetAnnouncementView`：平时一行（点开看详情），临近 / 进行中 / 刚重置时自动展开。
+// 4. 工具卡里的重置区块 `ResetAnnouncementView`：所有工具、所有状态同一副骨架（通用卡片 2026-12-01），
+//    文案统一由 `ResetDisplay` 算出；平时折叠成一行，临近 / 进行中 / 刚重置 / 拉不到数据时自动展开。
 
 extension ResetSource {
-    var tint: Color {
-        switch self {
-        case .codex: return Theme.codex
-        case .antigravity: return Theme.gemini
-        case .claude: return Theme.claude
-        case .grokBot: return Theme.grokBot
-        }
-    }
+    /// 颜色统一从工具注册表取：新增来源不用在这里逐个加 case。
+    var tint: Color { Theme.toolColor(for: toolID) }
     /// 工具卡里重置区的滚动定位 id（四家一览点一行时滚过去）。
     var scrollID: String { "reset-\(slug)" }
 }
@@ -283,27 +278,18 @@ struct ResetOverviewPopover: View {
         .buttonStyle(DisclosureHeaderStyle(bleed: 0, inset: 2))
     }
 
+    /// 右侧文字和小字都来自 `ResetDisplay`，与工具卡里的状态胶囊同一份文案。
     private func summary(_ source: ResetSource, monitor: ResetMonitor, highlight: ResetFeed.Highlight?,
                          stale: Bool, now: Date) -> (String, Color, String?) {
-        guard let feed = monitor.snapshot?.feed else {
-            return (monitor.lastFetchFailed ? L("暂不可用") : L("读取中…"), Theme.tTertiary, nil)
+        let d = ResetDisplay.make(monitor, board: board, now: now)
+        let color: Color
+        switch d.tone {
+        case .muted: color = stale && d.kind != .idle ? Theme.tSecondary : Theme.tTertiary
+        case .warn: color = Theme.tTertiary
+        case .green: color = .green
+        case .tool: color = source.tint
         }
-        let tint = stale ? Theme.tSecondary : source.tint
-        switch highlight {
-        case .announced(let event, let start?)?, .imminent(let event, let start)?:
-            return (L("%@ 后", Fmt.remaining(Int(start.timeIntervalSince1970), now: now)), tint,
-                    ResetText.windowAndAudience(event, stale: stale))
-        case .announced(let event, nil)?:
-            return (L("已宣布 · 时间待定"), tint, ResetText.audience(event))
-        case .active(let event)?:
-            return (ResetText.activeTitle(event, now: now), tint, ResetText.windowAndAudience(event, stale: stale))
-        case .landed(let event, let at)?:
-            return (L("%@ 已%@", ResetText.dayTime(at, now: now), event.type == "reset_credit" ? L("发卡") : L("重置")),
-                    stale ? Theme.tSecondary : .green, ResetText.audience(event).map { $0 + L(" · 已确认") })
-        case nil:
-            return (stale ? L("上次检查：暂无预告") : L("暂无预告"), Theme.tTertiary,
-                    feed.lastLanded.map { L("最近 %@", ResetText.lastLandedShort($0)) })
-        }
+        return (d.chip, color, d.subline)
     }
 }
 
@@ -347,309 +333,308 @@ struct ResetRowBadge: View {
     }
 }
 
-// MARK: - 工具卡里的紧凑块
+// MARK: - 工具卡里的重置区块（所有工具共用，所有状态同一副骨架）
 
+/// 骨架固定为：标题行（图标 + 「额外重置」+ 可选「新」+ 状态胶囊 + 折叠箭头）→ 出错横幅 → 同一张卡
+/// （名称 · 受众 · 原帖 / 主角大字 / 宣布→开始→确认轨道 / 时间说明）→ 推算依据 → 来源页脚。
+/// 状态只改文字、轨道进度和颜色，不换布局；工具只决定颜色。文案全部来自 `ResetDisplay`。
 struct ResetAnnouncementView: View {
     @ObservedObject var monitor: ResetMonitor
     var live = true
     @ObservedObject private var board = ResetBoard.shared
-    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 用户手动展开 / 收起，只对当时那个状态有效；状态往下走一步就回到默认（临近、进行中、刚重置自动展开）。
+    @State private var manual: (kind: ResetDisplay.Kind, open: Bool)?
 
     private var tint: Color { monitor.source.tint }
+    private var animates: Bool { live && !RenderMode.offscreen && !reduceMotion }
 
     var body: some View {
-        ResetClock(live: live, period: 30) { now in content(now: now) }
-            .id(monitor.source.scrollID)
+        ResetClock(live: live, period: 30) { now in
+            content(ResetDisplay.make(monitor, board: board, now: now), now: now)
+        }
+        .id(monitor.source.scrollID)
+    }
+
+    private func isOpen(_ d: ResetDisplay) -> Bool {
+        if let manual, manual.kind == d.kind { return manual.open }
+        return d.autoExpand
+    }
+
+    private func color(_ tone: ResetDisplay.Tone) -> Color {
+        switch tone {
+        case .tool: return tint
+        case .green: return .green
+        case .warn: return .orange
+        case .muted: return Theme.tTertiary
+        }
     }
 
     @ViewBuilder
-    private func content(now: Date) -> some View {
-        let stale = monitor.isStale(at: now)
-        let highlight = monitor.highlight(at: now)
+    private func content(_ d: ResetDisplay, now: Date) -> some View {
+        let open = isOpen(d)
+        let c = color(d.tone)
         VStack(alignment: .leading, spacing: 6) {
-            failureRow
-            if let feed = monitor.snapshot?.feed, let highlight, highlight.showsBadge {
-                // 临近 / 进行中 / 刚重置：自动展开，倒计时（或「已重置」）做主角。
-                HStack {
-                    title
-                    Spacer(minLength: 4)
-                    Link(destination: monitor.source.pageURL) {
-                        Text("AIHOT ↗").font(.system(size: Theme.fontSize(10)))
-                    }
-                    .foregroundStyle(tint)
+            header(d, open: open, color: c, now: now)
+            if let banner = d.banner { bannerView(banner) }
+            if open {
+                card(d, color: c)
+                if let reason = d.reason {
+                    Text(reason).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
+                        .lineLimit(2).help(reason)
                 }
-                if case .landed(let event, _) = highlight {
-                    eventCard(event, now: now, stale: stale)
-                } else {
-                    eventCard(highlight.event, now: now, stale: stale)
-                    reason(highlight.event, now: now)
-                }
-                footer(feed)
-            } else {
-                // 平时：只占一行，点开看详情；点开也算看过这条新预告。
-                Button {
-                    withAnimation(Motion.disclose(opening: !expanded)) { expanded.toggle() }
-                    if expanded && !RenderMode.offscreen { board.markSeen([monitor.source], at: now) }
-                } label: {
-                    HStack(spacing: 6) {
-                        title
-                        if case .announced? = highlight, let highlight, !board.hasSeen(monitor.source, highlight) {
-                            Text(L("新"))
-                                .font(.system(size: Theme.fontSize(8.5), weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4).padding(.vertical, 1)
-                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(tint))
-                        }
-                        Spacer(minLength: 4)
-                        collapsedSummary(highlight, stale: stale)
-                        DisclosureChevron(open: expanded, size: 8.5)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                if expanded, let feed = monitor.snapshot?.feed {
-                    if case .announced(let event, _)? = highlight {
-                        eventCard(event, now: now, stale: stale)
-                        reason(event, now: now)
-                    } else {
-                        if let event = feed.lastLanded { lastLandedCard(event) }
-                        Text(L("下一次尚未公布，不按固定周期猜。"))
-                            .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-                    }
-                    footer(feed)
-                }
+                Text(d.footer)
+                    .font(.num(Theme.fontSize(9)))
+                    .foregroundStyle(Theme.tTertiary)
             }
         }
         .font(.system(size: Theme.fontSize(10)))
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder
-    private func reason(_ event: ResetFeed.Event, now: Date) -> some View {
-        if let reason = event.window?.reason, !reason.isEmpty, event.phase(at: now) != .confirmed {
-            Text(reason).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-                .lineLimit(2).help(reason)
-        }
-    }
-
-    private var title: some View {
-        Label(L("额外重置"), systemImage: "clock.arrow.circlepath")
-            .font(.system(size: Theme.fontSize(11), weight: .semibold))
-            .foregroundStyle(Theme.tSecondary)
-    }
-
-    @ViewBuilder
-    private func collapsedSummary(_ highlight: ResetFeed.Highlight?, stale: Bool) -> some View {
-        Group {
-            if monitor.snapshot == nil {
-                Text(monitor.lastFetchFailed ? L("暂不可用") : L("读取中…")).foregroundStyle(Theme.tTertiary)
-            } else if case .announced(_, let start?)? = highlight {
-                Text(L("下次 %@ 左右", ResetText.time(start))).foregroundStyle(stale ? Theme.tTertiary : Theme.tSecondary)
-            } else if case .announced? = highlight {
-                Text(L("已宣布 · 时间待定")).foregroundStyle(stale ? Theme.tTertiary : Theme.tSecondary)
-            } else if stale {
-                // 来源本身过期（采集停了 / 状态异常）：不说肯定的「暂无预告」。
-                Text(L("上次检查：暂无预告")).foregroundStyle(Theme.tSecondary)
-            } else if let last = monitor.snapshot?.feed.lastLanded {
-                Text(L("暂无预告 · 最近 %@", ResetText.lastLandedShort(last))).foregroundStyle(Theme.tTertiary)
-            } else {
-                Text(L("暂无预告")).foregroundStyle(Theme.tTertiary)
+    // 标题行：点一下展开 / 收起；展开也算看过这条新预告。
+    private func header(_ d: ResetDisplay, open: Bool, color: Color, now: Date) -> some View {
+        Button {
+            withAnimation(Motion.disclose(opening: !open)) { manual = (d.kind, !open) }
+            if !open && !RenderMode.offscreen { board.markSeen([monitor.source], at: now) }
+        } label: {
+            HStack(spacing: 6) {
+                Label(L("额外重置"), systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
+                    .foregroundStyle(Theme.tSecondary)
+                if d.isNew {
+                    Text(L("新"))
+                        .font(.system(size: Theme.fontSize(8.5), weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(tint))
+                }
+                Spacer(minLength: 4)
+                ResetStatusChip(text: d.chip, color: color, calm: d.calmChip, pulses: d.pulses && animates)
+                DisclosureChevron(open: open, size: 8.5)
             }
+            .contentShape(Rectangle())
         }
-        .font(.num(Theme.fontSize(10)))
-        .lineLimit(1)
+        .buttonStyle(.plain)
     }
 
-    @ViewBuilder
-    private var failureRow: some View {
-        if monitor.lastFetchFailed {
+    private func bannerView(_ banner: ResetDisplay.Banner) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(monitor.snapshot == nil ? L("重置动态暂不可用") : L("刷新失败，显示上次的记录"))
-                    .foregroundStyle(.orange)
+                Text(banner.text).foregroundStyle(.orange)
                 Spacer(minLength: 4)
-                if !monitor.isRateLimited {
+                if banner.retryable {
                     Button(L("重试")) { monitor.refresh(force: true) }
                         .buttonStyle(.plain).foregroundStyle(tint)
                         .disabled(monitor.isRefreshing)
                 }
             }
-            if let failure = monitor.lastFailure {
-                Text(ResetText.failure(failure)).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
+            if let detail = banner.detail {
+                Text(detail).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
             }
         }
     }
 
-    private func eventCard(_ event: ResetFeed.Event, now: Date, stale: Bool) -> some View {
-        let (big, small) = ResetText.countdown(event, now: now)
-        let accent: Color = event.isConfirmed ? .green : tint
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Text(ResetText.name(event))
-                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                if let audience = ResetText.audience(event) {
-                    Text("· " + audience).foregroundStyle(Theme.tSecondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if let url = event.sourceURL {
-                    Link(L("原帖 ↗"), destination: url)
-                        .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(tint)
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(big)
-                    .font(.num(Theme.fontSize(20), .semibold))
-                    .foregroundStyle(stale ? Theme.tSecondary : accent)
-                Text(stale ? small + L(" · 上次记录") : small)
-                    .font(.system(size: Theme.fontSize(10.5)))
-                    .foregroundStyle(Theme.tSecondary)
-            }
-            .padding(.top, 2)
-            if event.isConfirmed, let confirmation = ResetText.confirmation(event) {
-                Text(confirmation).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.tSecondary)
-            } else if let window = ResetText.window(event) {
-                Text(window).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.tSecondary)
-            }
-            if event.type == "reset_credit" {
-                Text(L("发卡后需自行使用，余额以 %@ 为准", monitor.source.productName))
-                    .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-            }
-        }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(stale ? Theme.controlFill.opacity(0.6) : accent.opacity(0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(stale ? Theme.separator : accent.opacity(0.24), lineWidth: 0.5))
-    }
-
-    private func lastLandedCard(_ event: ResetFeed.Event) -> some View {
+    @ViewBuilder
+    private func card(_ d: ResetDisplay, color: Color) -> some View {
+        // 灰 / 橙（无事、出错、过期）用中性底，有事用色调底。
+        let neutral = d.tone == .muted || d.tone == .warn
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(L("最近：%@", ResetText.name(event)))
-                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                Spacer(minLength: 4)
-                if let url = event.sourceURL {
-                    Link(L("原帖 ↗"), destination: url)
-                        .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(tint)
+            if d.kind == .loading {
+                skeleton
+            } else {
+                if d.title != nil || d.sourceURL != nil {
+                    HStack(spacing: 4) {
+                        if let title = d.title {
+                            Text(title)
+                                .font(.system(size: Theme.fontSize(11), weight: .semibold))
+                                .foregroundStyle(Theme.tPrimary)
+                        }
+                        if let audience = d.audience {
+                            Text("· " + audience).foregroundStyle(Theme.tSecondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        if let url = d.sourceURL {
+                            Link(L("原帖 ↗"), destination: url)
+                                .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(tint)
+                        }
+                    }
                 }
-            }
-            if let audience = ResetText.audience(event) {
-                Text(audience).foregroundStyle(Theme.tSecondary).lineLimit(2)
-            }
-            if let confirmation = ResetText.confirmation(event) {
-                Text(confirmation).font(.num(Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(d.big)
+                        .font(.num(Theme.fontSize(20), .semibold))
+                        .foregroundStyle(ink(d, color: color))
+                        .lineLimit(1)
+                    Text(d.small)
+                        .font(.system(size: Theme.fontSize(10.5)))
+                        .foregroundStyle(Theme.tSecondary)
+                        .lineLimit(1)
+                }
+                .padding(.top, 2)
+                if let track = d.track {
+                    ResetTrackView(track: track, color: color, animates: animates)
+                        .padding(.top, 5)
+                }
+                if let meta = d.meta {
+                    Text(meta).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.tSecondary)
+                        .padding(.top, 3)
+                }
+                if let note = d.note {
+                    Text(note).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
+                }
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.controlFill.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.separator, lineWidth: 0.5))
+        .background(shape.fill(neutral ? Theme.controlFill.opacity(0.6) : color.opacity(0.10)))
+        .overlay(shape.strokeBorder(neutral ? Theme.separator : color.opacity(0.24), lineWidth: 0.5))
     }
 
-    private func footer(_ feed: ResetFeed) -> some View {
-        let checked = feed.monitor?.lastVerifiedAt ?? feed.checkedAt
-        let parts = [checked.map { L("检查 %@", ResetText.time($0)) }, L("AIHOT 整理 · 非官方"),
-                     Fmt.localTimeZoneCaption()].compactMap { $0 }
-        return Text(parts.joined(separator: " · "))
-            .font(.num(Theme.fontSize(9)))
-            .foregroundStyle(Theme.tTertiary)
+    private func ink(_ d: ResetDisplay, color: Color) -> Color {
+        switch d.ink {
+        case .accent: return color
+        case .primary: return Theme.tPrimary
+        case .secondary: return Theme.tSecondary
+        case .softGreen: return Color.green.opacity(0.75)
+        }
+    }
+
+    /// 首次读取：卡片形状先占好，不让面板在数据到来时跳一下。
+    private var skeleton: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach([0.46, 0.70, 0.90], id: \.self) { w in
+                GeometryReader { g in
+                    Capsule().fill(Theme.controlFill)
+                        .frame(width: g.size.width * w, height: w == 0.70 ? 14 : 8)
+                }
+                .frame(height: w == 0.70 ? 14 : 8)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 
-// MARK: - 文案（卡片、一览共用）
+/// 状态胶囊：小圆点 + 短文字。有事用色调底，平时用控件灰底。
+struct ResetStatusChip: View {
+    var text: String
+    var color: Color
+    var calm: Bool
+    var pulses: Bool
+    @State private var dim = false
 
-enum ResetText {
-    static func time(_ date: Date) -> String { Fmt.localTime(Int(date.timeIntervalSince1970)) }
-
-    static func name(_ event: ResetFeed.Event) -> String {
-        if event.type == "reset_credit" { return L("重置卡发放") }
-        if let label = event.displayLabel, !label.isEmpty { return label }
-        return event.type == "direct_reset" ? L("额度重置") : L("重置公告")
-    }
-
-    static func audience(_ event: ResetFeed.Event) -> String? {
-        let text = event.presentation?.audienceZh ?? event.presentation?.scopeLabel
-        return (text?.isEmpty ?? true) ? nil : text
-    }
-
-    /// 「预计 12-02 08:00 – 10:00」，同一天的结束时间只写时刻。
-    static func window(_ event: ResetFeed.Event) -> String? {
-        guard let window = event.window else { return nil }
-        if let from = window.from {
-            guard let through = window.through, through > from else { return L("预计 %@", time(from)) }
-            let sameDay = Calendar.current.isDate(from, inSameDayAs: through)
-            let end = sameDay ? clock(through) : time(through)
-            return L("预计 %@ – %@", time(from), end)
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color)
+                .frame(width: 6, height: 6)
+                .background(Circle().fill(color.opacity(0.24)).frame(width: 10, height: 10))
+                .opacity(pulses && dim ? 0.45 : 1)
+            Text(text)
+                .font(.num(Theme.fontSize(10), calm ? .medium : .semibold))
+                .foregroundStyle(calm ? Theme.tSecondary : color)
         }
-        if let through = window.through { return L("预计不晚于 %@", time(through)) }
-        return nil
+        .lineLimit(1)
+        .padding(.leading, 6).padding(.trailing, 7).padding(.vertical, 2)
+        .background(Capsule().fill(calm ? Theme.controlFill : color.opacity(0.16)))
+        .onAppear { startPulse() }
+        .onChange(of: pulses) { _ in startPulse() }
     }
 
-    static func windowAndAudience(_ event: ResetFeed.Event, stale: Bool) -> String? {
-        let parts = [stale ? L("上次记录") : nil, window(event), audience(event)].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private func startPulse() {
+        guard pulses else { dim = false; return }
+        withAnimation(Motion.resetPulse) { dim = true }
     }
+}
 
-    static func clock(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f.string(from: date)
-    }
+/// 「宣布 → 开始 → 确认」轨道：三节点两段，第二段（预计时段）比第一段略长。
+struct ResetTrackView: View {
+    var track: ResetDisplay.Track
+    var color: Color
+    var animates: Bool
+    @State private var phase = false
 
-    /// 「今天 14:19」「昨天 22:05」。
-    static func dayTime(_ date: Date, now: Date) -> String {
-        let day = Calendar.current.isDate(date, inSameDayAs: now) ? L("今天") : L("昨天")
-        return day + " " + clock(date)
-    }
-
-    static func lastLandedShort(_ event: ResetFeed.Event) -> String {
-        let action = event.type == "reset_credit" ? L("发重置卡") : L("重置")
-        if let at = event.confirmedAt {
-            let f = DateFormatter()
-            f.dateFormat = "MM-dd"
-            return f.string(from: at) + " " + action
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { g in
+                let nodes: CGFloat = 8 * 3 + 6 * 2
+                let room = max(0, g.size.width - nodes)
+                HStack(spacing: 3) {
+                    node(track.nodes[0])
+                    segment(0, width: room / 2.3)
+                    node(track.nodes[1])
+                    segment(1, width: room * 1.3 / 2.3)
+                    node(track.nodes[2])
+                }
+                .frame(height: 10)
+            }
+            .frame(height: 10)
+            HStack(spacing: 4) {
+                label(track.labels[0]).frame(maxWidth: .infinity, alignment: .leading)
+                label(track.labels[1]).frame(maxWidth: .infinity, alignment: .center)
+                label(track.labels[2]).frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
-        if let day = event.occurredOn, day.count >= 10 { return String(day.suffix(5)) + " " + action }
-        return action
+        .onAppear { start() }
+        .onChange(of: animates) { _ in start() }
     }
 
-    static func confirmation(_ event: ResetFeed.Event) -> String? {
-        if let confirmed = event.confirmedAt { return L("确认帖 %@ · 非精确到账时间", time(confirmed)) }
-        if let day = event.occurredOn { return L("核实到账日期：%@（来源时区 UTC+8）", day) }
-        if event.confirmationBasis == "receipt_review" { return L("来源已核实到账，具体日期未定") }
-        if (event.presentation?.status ?? event.status) == "likely_completed" { return L("按预计时间应已生效，尚未确认") }
-        return nil
+    private func start() {
+        guard animates, track.flowing != nil || track.nodes.contains(.waiting) else { phase = false; return }
+        withAnimation(Motion.resetFlow) { phase = true }
     }
 
-    static func activeTitle(_ event: ResetFeed.Event, now: Date) -> String {
-        event.phase(at: now) == .overdue ? L("等待确认") : L("进行中")
+    private func label(_ l: ResetDisplay.Track.Label) -> some View {
+        Text(l.text)
+            .font(.num(Theme.fontSize(9)))
+            .foregroundStyle(l.happened ? Theme.tSecondary : Theme.tTertiary)
+            .lineLimit(1)
     }
 
-    /// 卡片里的主角大字 + 旁边的小字。
-    static func countdown(_ event: ResetFeed.Event, now: Date) -> (String, String) {
-        switch event.phase(at: now) {
-        case .scheduled(let start):
-            return (Fmt.remaining(Int(start.timeIntervalSince1970), now: now), L("后开始"))
-        case .withinWindow: return (L("进行中"), L("处于预计时段，等待确认"))
-        case .inProgress: return (L("进行中"), L("等待完成确认"))
-        case .overdue: return (L("等待确认"), L("已过预计时间"))
-        case .awaitingTime: return (L("时间待定"), L("已宣布，等公布具体时间"))
-        case .confirmed: return (event.type == "reset_credit" ? L("已发卡") : L("已重置"), L("以账户显示为准"))
-        case .likely: return (L("应已生效"), L("尚未确认"))
-        case .unknown: return (L("待核实"), L("请查看原帖"))
+    @ViewBuilder
+    private func node(_ n: ResetDisplay.Track.Node) -> some View {
+        switch n {
+        case .on:
+            Circle().fill(color).frame(width: 8, height: 8)
+                .background(Circle().fill(color.opacity(0.22)).frame(width: 13, height: 13))
+        case .off:
+            Circle().strokeBorder(Theme.tTertiary, lineWidth: 1.5).frame(width: 8, height: 8)
+        case .dashed:
+            Circle().strokeBorder(color, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2])).frame(width: 8, height: 8)
+        case .waiting:
+            // 已过预计时间、还没人确认：终点空心闪烁。
+            Circle().strokeBorder(color, lineWidth: 1.5).frame(width: 8, height: 8)
+                .opacity(animates && phase ? 0.35 : 1)
         }
     }
 
-    static func failure(_ failure: ResetMonitor.Failure) -> String {
-        switch failure {
-        case .network(let code): return L("网络请求失败（%@），将自动重试", code)
-        case .http(429): return L("AIHOT 访问次数已达上限，1 小时内自动恢复")
-        case .http(let status): return L("来源返回 HTTP %@，将自动重试", status)
-        case .invalidResponse: return L("来源响应无效，将自动重试")
-        case .invalidData: return L("公告数据格式异常，将自动重试")
+    @ViewBuilder
+    private func segment(_ index: Int, width: CGFloat) -> some View {
+        switch track.segments[index] {
+        case .dashed:
+            Path { p in p.move(to: CGPoint(x: 0, y: 1.5)); p.addLine(to: CGPoint(x: width, y: 1.5)) }
+                .stroke(Theme.tTertiary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [2, 3]))
+                .frame(width: width, height: 3)
+        case .fill(let p):
+            let filled = width * CGFloat(p)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.trackFill)
+                Capsule().fill(color).frame(width: filled)
+                if track.flowing == index && animates && filled > 4 {
+                    // 流光：一小段亮色沿已走过的部分循环移动。
+                    LinearGradient(colors: [.clear, .white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: max(12, filled * 0.35))
+                        .offset(x: phase ? filled : -max(12, filled * 0.35))
+                        .frame(width: filled, alignment: .leading)
+                        .clipped()
+                }
+                if index == 1, let mark = track.nowMark {
+                    RoundedRectangle(cornerRadius: 1).fill(Theme.tPrimary)
+                        .frame(width: 2, height: 9)
+                        .offset(x: max(0, width * CGFloat(mark) - 1))
+                }
+            }
+            .frame(width: width, height: 3)
         }
     }
 }

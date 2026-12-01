@@ -56,16 +56,18 @@ struct QuotaDialView: View {
     var tool: QuotaDialTool
     var size: CGFloat
 
-    private let threeRadii: [Double] = [100, 84, 68]
-    private let threeStrokes: [Double] = [9, 8, 7]
-    private let fourRadii: [Double] = [103, 90, 77, 64]
-    private let fourStrokes: [Double] = [7.5, 7, 6.5, 6]
+    /// 悬停：鼠标正指着第几圈（nil = 没指着）。
+    @State private var hoverRing: Int?
+    /// 标签显示哪一圈：移开淡出时保留最后那圈，内容不跳。
+    @State private var shownRing = 0
+    /// 鼠标的连续角度（度，12 点钟为 0，顺时针），见 `QuotaDialGeometry.unwrap`。
+    @State private var hoverAngle: Double = 0
 
     var body: some View {
         let k = size / 260
-        let wins = Array(tool.windows.prefix(4))
-        let radii = wins.count >= 4 ? fourRadii : threeRadii
-        let strokes = wins.count >= 4 ? fourStrokes : threeStrokes
+        let wins = Array(tool.windows.prefix(QuotaDialGeometry.maxRings))
+        let radii = QuotaDialGeometry.radii(count: wins.count)
+        let strokes = QuotaDialGeometry.strokes(count: wins.count)
         let now = Date()
         let first = wins.first
         // 第一个窗口已过去的比例决定点亮多少格刻度。
@@ -85,7 +87,12 @@ struct QuotaDialView: View {
                 .stroke(Theme.accent, style: StrokeStyle(lineWidth: 1.8 * k, lineCap: .round))
 
             ForEach(Array(wins.enumerated()), id: \.offset) { i, w in
-                let r = radii[i], sw = strokes[i]
+                let r = radii[i]
+                // 悬停：被指的那圈加粗 30%、变亮，其余圈变淡（方案 B）。
+                let focused = hoverRing == i
+                let dimmed = hoverRing != nil && !focused
+                let sw = strokes[i] * (focused ? 1.3 : 1)
+                let tier: Double = w.tint == nil && dialTone(w.remaining) == .ok ? WindowTier.opacity(i) : 1
                 Circle()
                     .stroke(Theme.trackFill, lineWidth: sw * k)
                     .frame(width: 2 * r * k, height: 2 * r * k)
@@ -97,15 +104,66 @@ struct QuotaDialView: View {
                     .frame(width: 2 * r * k, height: 2 * r * k)
                     // 窗口自带色、告急色保持满色；同色的几环才用透明度分层。
                     .opacity(w.resetPassed(now: now) ? 0
-                             : w.tint == nil && dialTone(w.remaining) == .ok ? WindowTier.opacity(i) : 1)
+                             : focused ? tier + (1 - tier) * 0.6
+                             : dimmed ? tier * 0.6 : tier)
                 if let pace = w.pace(now: now) {
                     PaceMarkShape(fraction: pace.expectedRemaining, radius: r, stroke: sw)
                         .stroke(Theme.tPrimary, style: StrokeStyle(lineWidth: 2.2 * k, lineCap: .round))
                 }
             }
             centre(first, k: k, now: now)
+            if !wins.isEmpty {
+                let i = min(shownRing, wins.count - 1)
+                let w = wins[i]
+                QuotaDialOrbitOverlay(ring: i,
+                                      title: Self.centreTitle(w.title),
+                                      remaining: Int(w.remaining.rounded()),
+                                      color: dialColor(w, tool: tool.tint),
+                                      count: wins.count,
+                                      angle: hoverAngle,
+                                      visible: hoverRing != nil && !w.resetPassed(now: now),
+                                      size: size)
+            }
         }
         .frame(width: size, height: size)
+        .contentShape(Rectangle())
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            hover(phase, count: wins.count)
+        }
+        // 换工具（圈数可能变）时收起悬停，等鼠标再动一下重新命中。
+        .onChange(of: tool.id) { _ in hoverRing = nil }
+    }
+
+    /// 鼠标在表盘上移动：算出指着哪一圈和角度，圆点、标签跟着走（`Motion.ringHoverFollow`）。
+    private func hover(_ phase: HoverPhase, count: Int) {
+        switch phase {
+        case .active(let p):
+            let ring = QuotaDialGeometry.ring(x: p.x, y: p.y, size: size, count: count)
+            let raw = QuotaDialGeometry.angle(x: p.x, y: p.y, size: size)
+            guard let ring else {
+                if hoverRing != nil { withAnimation(Motion.ringHoverFade) { hoverRing = nil } }
+                return
+            }
+            if hoverRing == nil {
+                // 刚移上来：标签直接出现在鼠标处淡入，不从上一次的位置飞过来。
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    hoverAngle = QuotaDialGeometry.unwrap(raw, from: hoverAngle)
+                    shownRing = ring
+                }
+                withAnimation(Motion.ringHoverFade) { hoverRing = ring }
+            } else {
+                withAnimation(Motion.ringHoverFollow) {
+                    hoverAngle = QuotaDialGeometry.unwrap(raw, from: hoverAngle)
+                }
+                if ring != hoverRing {
+                    withAnimation(Motion.hover) { hoverRing = ring; shownRing = ring }
+                }
+            }
+        case .ended:
+            if hoverRing != nil { withAnimation(Motion.ringHoverFade) { hoverRing = nil } }
+        }
     }
 
     /// 表盘中央用的窗口名：去掉「Gemini 」这类工具前缀。
@@ -188,6 +246,8 @@ struct QuotaDialSection: View {
                 // 右边的说明文字跟着淡换。
                 QuotaDialView(tool: tool, size: 224)
                     .animation(Motion.ring, value: tool)
+                    // 悬停标签会伸到表盘两侧，压在下面的转盘之上。
+                    .zIndex(1)
                     // 皮肤近景（篝火、小猫）对齐这个表盘。
                     .skinSceneAnchor(.dial)
                 // 弧形转盘紧贴表盘：表盘大小固定，转盘位置就永远不变；会变高变矮的名字与额度行放在它下面。
