@@ -373,8 +373,7 @@ private struct ToolListRow: View {
             .buttonStyle(DisclosureHeaderStyle(bleed: -6, inset: 3))
 
             // 统一折叠组件：详情区高度从 0 长开并裁切，下面的工具行按同一条曲线让位。
-            // 出场用「边缘显影」（2026-12-01 效果图 v3 定稿）：边缘长到哪、哪一块就清晰落位，条和环从 0 长出。
-            DisclosureReveal(open: open, style: .edge) {
+            DisclosureReveal(open: open) {
                 // 相机按钮在详情顶部右侧单占一条（22pt 高），不动行头。
                 item.detail
                     .environment(\.toolDetailEmbedded, true)
@@ -391,28 +390,6 @@ private struct ToolListRow: View {
                     .padding(.bottom, 12)
             }
         }
-        // 聚光卡片底：展开的工具行连同详情浮起成一张圆角小卡（四周离分隔线 3pt、离卡片边 5pt），和高度同一条曲线。
-        // 仍可同时展开多个工具，其余行不变暗（2026-12-01 用户定「聚光卡片底 + C1 边缘显影」）。
-        .background(ToolSpotlightCard(on: open).padding(.horizontal, 5).padding(.vertical, 3))
-    }
-}
-
-/// 工具行展开时的浮起卡片底。深色：比一体卡亮一档的淡底 + 0.5pt 细边 + 很轻的投影；浅色：半透明白底 + 细灰边。
-private struct ToolSpotlightCard: View {
-    var on: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let dark = scheme == .dark
-        shape
-            .fill(dark ? Color.white.opacity(0.065) : Color.white.opacity(0.55))
-            .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.13) : Color.black.opacity(0.07), lineWidth: 0.5))
-            .shadow(color: .black.opacity(dark ? 0.28 : 0.08), radius: 11, y: 4)
-            .opacity(on ? 1 : 0)
-            .scaleEffect(on || Motion.reduced ? 1 : 0.965)
-            .animation(Motion.disclose(opening: on) ?? Motion.hover, value: on)
-            .allowsHitTesting(false)
     }
 }
 

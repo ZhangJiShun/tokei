@@ -11,7 +11,7 @@ extension PanelView {
             (value: c.q7, stale: c.q7_stale),
             (value: c.qf, stale: c.qf_stale),
         ])
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("Claude Code", tint: Theme.claude, sessions: r.sessions, toolID: "claude")
             if r.sessions > 0 {
                 CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.claude,
@@ -80,7 +80,7 @@ extension PanelView {
     func codexBlock(_ x: CodexStat, _ r: CodexRange) -> some View {
         let hasQuotaData = x.p5 != nil || x.pw != nil || x.reserveQuota != nil ||
             (x.reset_cards?.count ?? 0) > 0
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("Codex", tint: Theme.codex, sessions: r.sessions, toolID: "codex")
             if r.sessions > 0 {
                 CostHeadline(value: Fmt.human(r.in + r.cached + r.out), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: nativeMoney(r.cost))
@@ -172,7 +172,7 @@ extension PanelView {
     // 因此这里必须能表达"读数已过期",而不是把上一次的百分比一直显示下去。
     @ViewBuilder
     func kimiCodeBlock(_ x: KimiCodeStat, _ r: TokenUsageRange) -> some View {
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("Kimi Code", tint: Theme.kimicode, sessions: r.sessions, toolID: "kimicode")
             if r.sessions > 0 {
                 CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason),
@@ -330,7 +330,7 @@ extension PanelView {
         quota: ProviderQuotaStat
     ) -> some View {
         let usageLabel = sel.label
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             if r.hasUsage {
                 cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessions,
                          toolID: "gemini")
@@ -430,7 +430,7 @@ extension PanelView {
         quotaHint: String? = nil, settingsRow: String? = nil
     ) -> some View {
         let hasUsage = r.sessions > 0
-        return RevealVStack(alignment: .leading, spacing: 11) {
+        return VStack(alignment: .leading, spacing: 11) {
             cardHead(title, tint: tint, sessions: r.sessions, toolID: toolID)
             if hasUsage {
                 CostHeadline(value: Fmt.human(r.totalTokens),
@@ -468,7 +468,7 @@ extension PanelView {
     ) -> some View {
         let rangeData = usage ?? TokenUsageRange()
         let hasUsage = rangeData.totalTokens > 0 || rangeData.requests > 0
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHeadPlain(title, tint: tint, toolID: hasUsage ? toolID : nil, range: range)
             if hasUsage {
                 providerTokenUsageContent(rangeData, modelsOpen: modelsOpen, tint: tint)
@@ -638,7 +638,7 @@ extension PanelView {
     func doubaoWorkBlock(_ r: DoubaoWorkRange) -> some View {
         let stat = store.usage?.doubaoWork
         let quota = stat?.quota.flatMap { $0.windows.isEmpty ? nil : $0 }
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("Doubao Work", tint: Theme.doubaoWork, toolID: "doubaowork")
             if let login = stat?.quota, login.status == "login_required",
                login.balance?.available != nil || !login.windows.isEmpty {
@@ -862,7 +862,7 @@ extension PanelView {
         let hasUsage = usage.totalTokens > 0 || usage.requests > 0
         let usageStatus = stat.quota.usage_fetch?.status
         let quotaUpdated = stat.quota.available && !stat.quota.stale && stat.quota.source == "grok-bot-api"
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("Grok Bot", tint: Theme.grokBot,
                      sessions: r.sessions > 0 ? r.sessions : usage.sessions,
                      toolID: (hasActivity || hasUsage) ? "grok-bot" : nil,
@@ -960,7 +960,7 @@ extension PanelView {
         ])
         let periodEnded = SubscriptionQuotaPresentation.hasResetSinceReading(
             stale: g.stale == true, reset: g.reset)
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("Grok", tint: Theme.grok, sessions: r.sessions, toolID: "grok")
             if hasUsage {
                 CostHeadline(value: Fmt.human(r.tokens),
@@ -1155,7 +1155,7 @@ extension PanelView {
     // MARK: - 千问办公额度卡片
     @ViewBuilder
     func qwenWorkBlock(_ quota: QwenWorkQuota) -> some View {
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHeadPlain(L("千问办公"), tint: Theme.qwenwork)
 
             if quota.available || quota.remaining != nil || !quota.segments.isEmpty || quota.shared != nil {
@@ -1352,7 +1352,7 @@ extension PanelView {
     // MARK: - Qoder IDE 卡片
     @ViewBuilder
     func qoderIdeBlock(_ q: QoderIdeStat, _ r: QoderIdeRange) -> some View {
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHeadPlain("Qoder Desktop", tint: Theme.qoder, toolID: "qoder")
             let total = r.in + r.cached + r.out
             if r.calls > 0 || total > 0 {
@@ -1399,7 +1399,7 @@ extension PanelView {
     // MARK: - QoderWork 卡片
     @ViewBuilder
     func qoderworkBlock(_ q: QoderStat, _ r: QoderRange) -> some View {
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHeadPlain("QoderWork", tint: Theme.qoderwork, toolID: "qoderwork")
             if r.calls > 0 || r.totalTokens > 0 {
                 if r.totalTokens > 0 {
@@ -1439,7 +1439,7 @@ extension PanelView {
     func qodercliBlock(_ q: QoderStat, _ r: QoderRange, name: String, toolID: String,
                        tint: Color, modelsOpen: Binding<Bool>) -> some View {
         let exactTokens = r.usage_available && r.totalTokens > 0
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHeadPlain(name, tint: tint, toolID: toolID)
             if r.calls > 0 || r.totalTokens > 0 {
                 if exactTokens {
@@ -1485,7 +1485,7 @@ extension PanelView {
     // MARK: - Hermes 卡片
     @ViewBuilder
     func hermesBlock(_ r: HermesRange, modelsOpen: Binding<Bool>) -> some View {
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("Hermes", tint: Theme.hermes, sessions: r.sessions, toolID: "hermes")
             if r.sessions > 0 {
                 CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason), caption: L("%@ 总量", sel.label), tint: Theme.hermes, cost: nativeMoney(r.cost))
@@ -1511,7 +1511,7 @@ extension PanelView {
     // MARK: - OpenClaw 卡片
     @ViewBuilder
     func openclawBlock(_ r: OpenClawRange, modelsOpen: Binding<Bool>) -> some View {
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("OpenClaw", tint: Theme.openclaw, sessions: r.sessions, toolID: "openclaw")
             if r.in + r.out + r.cr + r.cw + r.reason > 0 {
                 CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.openclaw, cost: nativeMoney(r.cost))
@@ -1565,7 +1565,7 @@ extension PanelView {
     // MARK: - Token usage cards
     @ViewBuilder
     func copilotOutputBlock(_ r: TokenUsageRange) -> some View {
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead("GitHub Copilot", tint: Theme.copilot, sessions: r.sessions, toolID: "copilot")
             if r.sessions > 0 || r.out + r.reason > 0 || r.credits > 0 {
                 CostHeadline(value: Fmt.human(r.out + r.reason), caption: "\(sel.label) · \(L("仅输出"))", tint: Theme.copilot)
@@ -1589,7 +1589,7 @@ extension PanelView {
                          showsCost: Bool = true, showsCredits: Bool = false,
                          reasonIncludedInOutput: Bool = false,
                          toolID: String? = nil) -> some View {
-        RevealVStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 11) {
             cardHead(title, tint: tint, sessions: r.sessions, toolID: toolID)
             if r.sessions > 0 {
                 let total = r.in + r.out + r.cr + r.cw + (reasonIncludedInOutput ? 0 : r.reason)

@@ -63,27 +63,6 @@ enum Motion {
     static func discloseFade(opening: Bool) -> Animation {
         reduced ? fade : (opening ? .easeOut(duration: 0.26).delay(0.04) : .easeOut(duration: 0.14))
     }
-    /// 「边缘显影」每一块的出场（2026-12-01 效果图 v3 定稿「聚光卡片底 + C1 边缘显影」）：
-    /// 展开时等长开的边缘到达这块（`revealDelay`），再用 0.5 秒平滑弹簧从微模糊、下沉 8pt 落位；收起时 0.18 秒原地变虚淡掉。
-    static func revealItem(opening: Bool, delay: Double) -> Animation? {
-        reduced ? nil : (opening ? .spring(response: 0.5, dampingFraction: 1).delay(delay) : .easeIn(duration: 0.18))
-    }
-    /// 显影块里的额度条、缓存环从 0 长到当前值：比这块晚 0.06 秒，0.95 秒先快后缓；收起时跟着块一起淡掉。
-    static func revealGrow(opening: Bool, delay: Double) -> Animation? {
-        reduced ? nil : (opening ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.95).delay(delay + 0.06) : .easeIn(duration: 0.18))
-    }
-    /// 收起淡完之后，块悄悄挪回下沉位的时刻（比 0.18 秒的淡出略晚）。
-    static let revealParkDelay: Double = 0.24
-    /// 长开的边缘到达内容里 y 处的时刻：按 `disclose(opening: true)` 那条临界阻尼弹簧（response 0.42）反算，提前 0.03 秒开始，
-    /// 让块刚好在底边渐隐里浮出来。
-    static func revealDelay(y: CGFloat, height: CGFloat) -> Double {
-        guard height > 0, y.isFinite else { return 0 }
-        let fraction = min(1, max(0, Double(y + 6) / Double(height)))
-        let omega = 2 * Double.pi / 0.42
-        var t = 0.0
-        while t < 0.62, 1 - (1 + omega * t) * exp(-omega * t) < fraction { t += 0.01 }
-        return max(0, t - 0.03)
-    }
     /// 总览弧形转盘的转动：无回弹的弹簧（临界阻尼），被打断时接着当前速度走，约 0.4 秒停稳（2026-11-25 效果图 v9）。
     static var carousel: Animation { reduced ? fade : .spring(response: 0.42, dampingFraction: 1) }
     /// 弧形转盘的弧线进场：从中间往两边画出，1 秒。

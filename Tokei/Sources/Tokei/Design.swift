@@ -219,40 +219,21 @@ struct Card<Content: View>: View {
     }
 }
 
-/// 显影时传给进度条和圆环的出场状态。
-struct RevealGrow: Equatable {
-    var shown: Bool
-    var delay: Double
-}
-
-private struct RevealGrowKey: EnvironmentKey { static let defaultValue: RevealGrow? = nil }
-
-extension EnvironmentValues {
-    var revealGrow: RevealGrow? {
-        get { self[RevealGrowKey.self] }
-        set { self[RevealGrowKey.self] = newValue }
-    }
-}
-
 // 细进度条(配额用)。
 struct MiniBar: View {
     var value: Double            // 0...100
     var tint: Color
-    /// 在总览工具行的「边缘显影」里：跟着所在那块出场，从 0 长到当前值（见 Disclosure.swift）。
-    @Environment(\.revealGrow) private var grow
     var body: some View {
-        let shown = grow?.shown == false ? 0 : value
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.trackFill)
                 Capsule()
                     .fill(tint)
-                    .frame(width: max(3, geo.size.width * min(1, shown / 100)))
+                    .frame(width: max(3, geo.size.width * min(1, value / 100)))
             }
         }
         .frame(height: 5)
         .animation(Motion.ring, value: value)
-        .animation(Motion.revealGrow(opening: grow?.shown ?? true, delay: grow?.delay ?? 0), value: grow?.shown)
     }
 }
 
@@ -322,14 +303,12 @@ struct RingMetricCell: View {
     var value: Double
     var label: String
     var tint: Color
-    @Environment(\.revealGrow) private var grow
     var body: some View {
-        let drawn = grow?.shown == false ? 0 : value
         HStack(spacing: 5) {
             ZStack {
                 Circle().stroke(Theme.trackFill, lineWidth: 3.2)
                 Circle()
-                    .trim(from: 0, to: max(0.001, min(1, drawn / 100)))
+                    .trim(from: 0, to: max(0.001, min(1, value / 100)))
                     .stroke(tint, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
@@ -348,7 +327,6 @@ struct RingMetricCell: View {
             Spacer(minLength: 0)
         }
         .animation(Motion.ring, value: value)
-        .animation(Motion.revealGrow(opening: grow?.shown ?? true, delay: grow?.delay ?? 0), value: grow?.shown)
     }
 }
 
