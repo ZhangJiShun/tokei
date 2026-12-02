@@ -76,6 +76,27 @@ class TabBarRevealTests(unittest.TestCase):
         panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
         self.assertNotIn("tabZoneHover", panel, "热区不能再用 onContinuousHover 判断")
 
+    def test_dark_bar_has_backing_in_every_frame(self):
+        """装机逐帧实测：深色底栏垫系统毛玻璃时，毛玻璃跟不上胶囊变形，展开前几帧图标直接压在页面字上。"""
+        bar = (SRC / "FloatingTabBar.swift").read_text(encoding="utf-8")
+        self.assertNotRegex(bar, r"\.(ultraThin|thin|regular|thick|ultraThick)Material",
+                            "悬浮底栏不能用系统毛玻璃（变形动画里会掉帧没底色），深色底用 Theme.floatingBarFillDark")
+        self.assertIn("surface: { FloatingTrackBacking() }", bar,
+                      "胶囊里的格子要自带同色底，和格子一起淡入淡出，任何一帧格子底下都有底色")
+        theme = (SRC / "Theme.swift").read_text(encoding="utf-8")
+        m = re.search(r"static let floatingBarFillDark = (.+)", theme)
+        self.assertIsNotNone(m, "找不到 Theme.floatingBarFillDark")
+        self.assertNotIn(".opacity(", m.group(1), "深色底栏底色要完全不透明：「更多」菜单只有一层底，半透明时底下的字会透出来")
+
+    def test_panel_returns_to_top_after_close(self):
+        """装机实测：面板视图关上后一直留着，下次打开停在上次滚到的地方，看着像一打开就在底部，
+        「在顶部先藏起底栏」也就失效。关上后必须滚回页面顶部。"""
+        panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
+        m = re.search(r"\.onChange\(of: store\.popoverVisible\) \{ visible in\s*guard !visible, usesFloatingTabBar else \{ return \}(.*?)\n                \}",
+                      panel, re.S)
+        self.assertIsNotNone(m, "页面滚动区要在面板关上（popoverVisible 变 false）时处理滚回顶部")
+        self.assertIn("proxy.scrollTo(Self.pageTopID, anchor: .top)", m.group(1))
+
 
 if __name__ == "__main__":
     unittest.main()

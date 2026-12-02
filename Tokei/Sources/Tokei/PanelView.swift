@@ -514,6 +514,15 @@ struct PanelView: View {
                 .onChange(of: newsSection) { _ in
                     if mode == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
+                // 面板关上后滚回顶部：视图树关上后一直留着，不滚回去下次打开会停在上次滚到的地方
+                // （看着像一打开就在底部），悬浮底栏「在顶部先藏起」也就不起作用。等关上一会儿再滚，看不到页面跳；
+                // 这期间又打开了就不动。
+                .onChange(of: store.popoverVisible) { visible in
+                    guard !visible, usesFloatingTabBar else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + TabBarFoldModel.scrollResetDelay) {
+                        if !store.popoverVisible { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+                    }
+                }
                 .onChange(of: newsScrollTopTick) { _ in
                     if mode == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
