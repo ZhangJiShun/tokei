@@ -34,22 +34,19 @@ enum TabBarStyle: String, CaseIterable {
 final class TabBarFoldModel: ObservableObject {
     /// 页面还在顶部那段：整条藏起来。
     @Published private(set) var nearTop = false
-    /// 鼠标停在底部唤出来了：藏起来的那段也整条显示，鼠标移开再藏回去。
+    /// 鼠标停在底部唤出来了，或刚点底栏换了页：藏起来的那段也整条显示，鼠标离开底栏再藏回去。
     @Published private(set) var peeking = false
-    /// 点过标签栏、换了页：底栏留着不藏（装机实测换页后新页面在顶部、底栏立刻藏掉，像点完就消失）。
-    /// 只在重新打开面板时清掉，或者往下滚过出现线（本来就该显示）时清掉；之后再滚回顶部才按规则藏。
-    @Published private(set) var pinned = false
     /// 这次变化用的动画（nil = 直接到位，比如打开面板时）。在发布状态之前设好，视图重画时读到的就是这次的。
     private(set) var animation: Animation?
 
-    var presence: TabBarReveal.Presence { TabBarReveal.presence(nearTop: nearTop, peeking: peeking || pinned) }
+    var presence: TabBarReveal.Presence { TabBarReveal.presence(nearTop: nearTop, peeking: peeking) }
 
     /// 设置里「滚动时自动隐藏」；经典样式时外面会传 false。关掉后一直整条显示，也不藏。
     var autoFold = true {
         didSet {
             guard autoFold != oldValue else { return }
-            // 刚在设置里打开：人正在设置页操作，先别把底栏收走（按「点过标签栏」处理）。
-            if autoFold { pinned = true; refreshNearTop(animated: true) } else { pinned = false; update(nearTop: false, peeking: false) }
+            // 刚在设置里打开：先整条留着，按「点过标签栏」处理（鼠标不在底栏上，0.5 秒后在顶部就滑下去，正好看到效果）。
+            if autoFold { holdUntilPointerLeaves(); refreshNearTop(animated: true) } else { update(nearTop: false, peeking: false) }
         }
     }
     /// 「更多」菜单开着：不藏。
@@ -77,7 +74,7 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     private var overZone = false
-    /// 面板打开的时刻：打开后 1 秒内内容变高（数据刚加载完）仍按「在顶部就藏」处理，之后内容变高不收走底栏。
+    /// 面板打开 / 换页的时刻：之后 1 秒内内容变高（数据刚加载完）仍按「在顶部就藏」处理，之后内容变高不收走底栏。
     private var openedAt: CFTimeInterval = 0
     static let openSettleWindow: CFTimeInterval = 1.0
     /// 最近一次滚轮 / 触控板事件（含惯性）：这之后这么久内的滚动算用户自己滚的。
@@ -102,7 +99,6 @@ final class TabBarFoldModel: ObservableObject {
         intentTask?.cancel()
         leaveTask?.cancel()
         animation = nil
-        pinned = false
         openedAt = CACurrentMediaTime()
         update(nearTop: computeNearTop(), peeking: false, animated: false)
     }
@@ -115,12 +111,23 @@ final class TabBarFoldModel: ObservableObject {
         leaveTask?.cancel()
     }
 
-    /// 切页、点过标签栏、从「更多」选了一页：底栏一直留着，直到重新打开面板或往下滚过出现线。
-    /// 不然新页面在顶部，底栏一点完就藏掉。
+    /// 切页、点过标签栏、从「更多」选了一页：新页面在顶部时，底栏先留着，等鼠标离开底栏 0.5 秒再滑下去，
+    /// 之后滚到出现线再滑上来（12/3 用户定：切到模块页后不要一直显示）。
+    /// 不能在鼠标底下立刻藏掉（12/2 装机实测像点完就消失），所以按「唤出」处理：鼠标还停在底栏上就一直在。
     func interacted() {
-        guard autoFold, presence == .expanded, !pinned else { return }
-        animation = nil
-        pinned = true
+        guard autoFold, presence == .expanded else { return }
+        // 新页面的数据可能晚一点才加载完、页才变长：和刚打开面板一样，这 1 秒内变长仍按「在顶部就藏」。
+        openedAt = CACurrentMediaTime()
+        holdUntilPointerLeaves()
+    }
+
+    /// 先整条留着（不播动画，本来就显示着），鼠标不在底栏上了再按位置决定藏不藏。
+    private func holdUntilPointerLeaves() {
+        if !peeking {
+            animation = nil
+            peeking = true
+        }
+        scheduleLeave()
     }
 
     /// 鼠标在唤出热区里：藏起来时只认贴底正中一小条（底部 32pt、左右各 80pt），显示时是底部一整条。
@@ -155,8 +162,6 @@ final class TabBarFoldModel: ObservableObject {
     /// `allowHide`：false 时只许滑出、不许藏（内容变高变矮不是用户在滚，不能把正显示着的底栏收走）。
     private func refreshNearTop(animated: Bool, allowHide: Bool = true) {
         let top = computeNearTop()
-        // 滚过出现线了：底栏本来就该显示，换页留下的「不藏」到此为止，之后滚回顶部照常藏。
-        if !top, pinned { pinned = false }
         guard top != nearTop else { return }
         if top, !allowHide, presence == .expanded { return }
         // 鼠标正停在底栏上、「更多」菜单开着、正拖着选中块时页面滚回顶部那段：先不藏，等这些都结束。
@@ -195,7 +200,7 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     /// 内容变高变矮（展开工具卡、换统计区间、数据加载完）：只许让底栏出来，不许把显示着的收走
-    /// （比如在总览顶部展开一张工具卡，页面变得能滚了，底栏不能突然藏掉）。刚打开面板那 1 秒除外。
+    /// （比如在总览顶部展开一张工具卡，页面变得能滚了，底栏不能突然藏掉）。刚打开面板、刚换页那 1 秒除外。
     private func contentResized() {
         refreshNearTop(animated: true, allowHide: CACurrentMediaTime() - openedAt < Self.openSettleWindow)
     }
@@ -211,7 +216,7 @@ final class TabBarFoldModel: ObservableObject {
     /// 出来用 `tabBarSlide`，藏起用稍快的 `tabBarSlideOut`（退场比进场快一点，苹果的习惯）。
     private func update(nearTop nextTop: Bool, peeking nextPeek: Bool, animated: Bool = true) {
         guard nextTop != nearTop || nextPeek != peeking else { return }
-        let willHide = TabBarReveal.presence(nearTop: nextTop, peeking: nextPeek || pinned) == .hidden
+        let willHide = TabBarReveal.presence(nearTop: nextTop, peeking: nextPeek) == .hidden
         self.animation = animated ? (willHide ? Motion.tabBarSlideOut : Motion.tabBarSlide) : nil
         nearTop = nextTop
         peeking = nextPeek
@@ -237,7 +242,7 @@ final class TabBarFoldModel: ObservableObject {
             })
         }
         // 切到新页面（新的滚动区，在顶部）：探针是在 SwiftUI 刷新 / 布局途中交来滚动区的，状态推到下一轮再改。
-        // 刚点过标签栏时 pinned 开着，所以新页面在顶部也不藏。
+        // 刚点过标签栏时 peeking 开着，新页面在顶部也先不藏，鼠标离开底栏再藏。
         DispatchQueue.main.async { [weak self, weak scroll] in
             guard let self, let scroll, self.scrollView === scroll else { return }
             self.refreshNearTop(animated: true)

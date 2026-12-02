@@ -30,11 +30,18 @@ class TabBarRevealTests(unittest.TestCase):
         self.assertNotIn("matchedGeometryEffect", text, "方案 B 不再有圆钮变形")
         model = text[text.index("final class TabBarFoldModel"):text.index("struct TabBarScrollProbe")]
         self.assertNotIn("idleDelay", model, "只跟着滚动走，不能再靠闲置计时自己收（苹果做法）")
-        # 装机实测：点「统计」等标签换页后，新页面在顶部，底栏一点完就藏掉。点过标签栏后要留着。
-        self.assertIn("peeking: peeking || pinned", model, "点过标签栏后底栏要留着不藏")
+        # 12/2 装机实测：点「统计」等标签换页后，底栏在鼠标底下立刻藏掉，像点完就消失；
+        # 12/3 用户又定：切到模块页后不要一直显示，在顶部就藏、滚到出现线再出来。
+        # 所以换页按「唤出」处理：鼠标还在底栏上就留着，离开底栏 0.5 秒后在顶部就滑下去。
+        self.assertNotIn("pinned", model, "换页后不能一直留着底栏（12/3 用户定）")
         interacted = model[model.index("func interacted()"):model.index("private func zoneHover")]
-        self.assertIn("pinned = true", interacted)
-        self.assertNotIn("scheduleLeave", interacted, "换页后的「不藏」不能随鼠标移开撤掉")
+        self.assertIn("holdUntilPointerLeaves()", interacted)
+        self.assertIn("openedAt = CACurrentMediaTime()", interacted, "新页面数据晚到、页变长时也要能藏")
+        hold = model[model.index("private func holdUntilPointerLeaves()"):model.index("private func zoneHover")]
+        self.assertIn("peeking = true", hold, "换页时不能在鼠标底下立刻藏掉")
+        self.assertIn("scheduleLeave()", hold, "鼠标离开底栏后要按位置藏回去")
+        leave = model[model.index("private func scheduleLeave()"):model.index("private func scrollChanged()")]
+        self.assertIn("guard peeking, !hovering", leave, "鼠标还停在底栏上不藏")
         # 场景清单 docs/floating-tabbar-scenarios.md 第 11、12 条：只有用户自己滚回顶部才藏。
         self.assertIn("allowHide: CACurrentMediaTime() - lastWheel < Self.userScrollWindow", model,
                       "程序滚动（切「热点 / 日报」回顶等）不能收走底栏")
