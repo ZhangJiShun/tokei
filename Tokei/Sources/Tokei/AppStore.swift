@@ -15,7 +15,7 @@ final class Store: ObservableObject {
     private(set) var usageRevision = 0
     /// 面板视图树的隐藏闸门：面板收起后不再把 Store 的变化转发给视图树，见 `StoreGate`。
     lazy var gate = StoreGate(source: objectWillChange)
-    @Published var localUsage: Usage?
+    @Published var localUsage: Usage? { didSet { recordResetEvidence(localUsage) } }
     @Published var allDevicesUsage: Usage?
     let refreshTimestamp = RefreshTimestampModel()
     var lastUpdated: String {
@@ -171,6 +171,28 @@ final class Store: ObservableObject {
         usage = ((syncEnabled && showAllDevices) ? (allDevicesUsage ?? localUsage) : localUsage)?.quotasForPresentation()
         if updateStatusTitle {
             onStatusNeedsRefresh?()
+        }
+    }
+
+    /// 本机读到的周额度交给额外重置提醒做佐证（周额度提前回满 = 发生了额外重置，见 `ResetLocalEvidence`）。
+    /// 只看本机读数；离屏截图和只读 fixture 不记。
+    private func recordResetEvidence(_ usage: Usage?) {
+        guard let usage, !offline, !RenderMode.offscreen else { return }
+        let now = Int(Date().timeIntervalSince1970)
+        let codex = usage.codex
+        if codex.pw_stale != true, let used = codex.pw, let reset = codex.rw {
+            ResetLocalEvidence.shared.observe(ResetSource.codex.slug, .init(key: "codex", used: used, reset: reset,
+                                                            at: codex.q_updated ?? now))
+        }
+        let claude = usage.claude
+        if let live = claude.accounts?.first(where: \.live) {
+            if live.q7_stale != true, let used = live.q7, let reset = live.q7_reset {
+                ResetLocalEvidence.shared.observe(ResetSource.claude.slug, .init(key: "claude|" + live.org, used: used, reset: reset,
+                                                                 at: live.q_updated ?? now))
+            }
+        } else if claude.q7_stale != true, let used = claude.q7, let reset = claude.q7_reset {
+            ResetLocalEvidence.shared.observe(ResetSource.claude.slug, .init(key: "claude", used: used, reset: reset,
+                                                             at: claude.q_updated ?? now))
         }
     }
 

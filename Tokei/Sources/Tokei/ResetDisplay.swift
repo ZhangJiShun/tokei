@@ -12,6 +12,10 @@ struct ResetDisplay {
         case announcedTBD, announced, imminent
         case withinWindow, inProgress, overdue
         case landed, likely
+        /// 截止型（2026-12-02 v6）：只知道「某时之前」，不倒计时、不算「重置中」。
+        case deadline
+        /// 准点型过了预计时间 6 小时还没确认、或截止型过了截止：灰色「待确认」，不再上标题栏和工具行。
+        case unconfirmed
     }
 
     /// 颜色只有四种语义：工具色（有事）、绿（额度回来了）、橙（拉取出错）、灰（无事 / 过期）。
@@ -37,6 +41,21 @@ struct ResetDisplay {
         var retryable: Bool
     }
 
+    /// 卡片下面的说明（ⓘ 两行）：第一行引原帖 / 依据，第二行写结论。
+    struct Reason: Equatable {
+        var quote: String
+        var conclusion: String?
+    }
+
+    /// 刚重置时同一家还有下一条预告：卡片里第二条、四家一览第二行（2026-12-02 v6 方案 A）。
+    struct Next: Equatable {
+        var title: String
+        var isNew: Bool
+        var line: String
+        var detail: String?
+        var sourceURL: URL?
+    }
+
     var kind: Kind
     var tone: Tone
     var stale: Bool
@@ -55,12 +74,13 @@ struct ResetDisplay {
     var ink: Ink
     var track: Track?
     var meta: String?
-    var reason: String?
+    var reason: Reason?
     var note: String?
     var banner: Banner?
     var footer: String
     /// 四家一览里名字下面那行小字。
     var subline: String?
+    var next: Next?
 
     /// 「应已生效」在预计结束后多久内还单独展示（之后回到「暂无预告 · 最近 …」）。
     static let likelyWindow: TimeInterval = 24 * 3600
@@ -78,10 +98,11 @@ struct ResetDisplay {
                         meta: failed ? L("AIHOT 恢复后自动补上，不影响额度数据") : nil,
                         reason: nil, note: nil, banner: banner,
                         footer: [L("AIHOT 整理 · 非官方"), Fmt.localTimeZoneCaption()].compactMap { $0 }.joined(separator: " · "),
-                        subline: nil)
+                        subline: nil, next: nil)
         }
         let feed = snapshot.feed
-        let highlight = feed.highlight(at: now)
+        let highlights = monitor.highlights(at: now)
+        let highlight = highlights.first
         let footer = footer(feed, stale: stale && !monitor.lastFetchFailed)
 
         // 先定状态和事件。
@@ -89,9 +110,13 @@ struct ResetDisplay {
         var event: ResetFeed.Event?
         var start: Date?
         var landedAt: Date?
+        var localAt: Date?
         switch highlight {
-        case .announced(let e, let s)?: kind = s == nil ? .announcedTBD : .announced; event = e; start = s
+        case .announced(let e, let s)?:
+            event = e
+            if e.timing == .deadline { kind = .deadline } else { kind = s == nil ? .announcedTBD : .announced; start = s }
         case .imminent(let e, let s)?: kind = .imminent; event = e; start = s
+        case .deadlineSoon(let e, _)?: kind = .deadline; event = e
         case .active(let e)?:
             event = e
             switch e.phase(at: now) {
@@ -99,10 +124,12 @@ struct ResetDisplay {
             case .overdue: kind = .overdue
             default: kind = .withinWindow
             }
-        case .landed(let e, let at)?: kind = .landed; event = e; landedAt = at
+        case .landed(let e, let at, let local)?: kind = .landed; event = e; landedAt = at; localAt = local
         case nil:
             kind = .idle
-            if let last = feed.lastLanded, last.phase(at: now) == .likely,
+            if let pending = feed.current, feed.isOverdueCapped(pending, at: now) {
+                kind = .unconfirmed; event = pending
+            } else if let last = feed.lastLanded, last.phase(at: now) == .likely,
                let end = last.window?.through, now.timeIntervalSince(end) < likelyWindow {
                 kind = .likely; event = last
             }
@@ -115,7 +142,7 @@ struct ResetDisplay {
         var d = Self(kind: kind, tone: .tool, stale: stale, chip: "", calmChip: false, pulses: false,
                      isNew: false, autoExpand: false, title: event.map(ResetText.name), audience: event.flatMap(ResetText.audience),
                      sourceURL: event?.sourceURL, big: "", small: "", ink: .accent, track: nil, meta: nil,
-                     reason: nil, note: nil, banner: banner, footer: footer, subline: nil)
+                     reason: nil, note: nil, banner: banner, footer: footer, subline: nil, next: nil)
         if let event { (d.big, d.small) = ResetText.countdown(event, now: now) }
 
         switch kind {
@@ -137,19 +164,30 @@ struct ResetDisplay {
             d.chip = L("已宣布 · 时间待定"); d.calmChip = true
         case .announced:
             d.chip = L("下次 %@ 左右", ResetText.time(start!)); d.calmChip = true
+        case .deadline:
+            let end = event?.window?.through ?? now
+            let soon = end.timeIntervalSince(now) < ResetFeed.imminentWindow
+            d.chip = ResetText.deadline(end, now: now)
+            d.calmChip = !soon; d.autoExpand = soon
+            d.big = ResetText.deadline(end, now: now)
+            d.small = soon ? L("截止还剩 %@", Fmt.remaining(Int(end.timeIntervalSince1970), now: now)) : L("官方没给具体时间")
         case .imminent:
             d.chip = L("%@ 后%@", Fmt.remaining(Int(start!.timeIntervalSince1970), now: now), verb)
             d.pulses = true; d.autoExpand = true
         case .withinWindow, .inProgress:
             d.chip = verb + L("中"); d.pulses = true; d.autoExpand = true
         case .overdue:
-            d.chip = L("等待确认"); d.ink = .primary; d.autoExpand = true
-            if let end = event?.window?.through {
-                d.small = L("已过预计时间 %@", Fmt.remaining(Int(now.timeIntervalSince1970), now: end))
-            }
+            d.chip = verb + L("中"); d.pulses = true; d.autoExpand = true
+            d.big = L("进行中"); d.small = L("已过预计时间，等确认")
+        case .unconfirmed:
+            d.tone = .muted; d.calmChip = true; d.ink = .secondary
+            d.chip = L("待确认"); d.big = L("待确认")
+            d.small = event?.timing == .deadline ? L("已过截止时间，官方还没确认") : L("已过预计时间 6 小时，官方还没确认")
         case .landed:
-            d.tone = .green; d.autoExpand = true
+            // 方案 A：中性字 + 小绿勾，不整块染绿。
+            d.tone = .green; d.autoExpand = true; d.calmChip = true; d.ink = .primary
             d.chip = L("%@ 已%@", ResetText.clock(landedAt!), verb)
+            if localAt != nil { d.small = L("你的周额度已提前恢复") }
         case .likely:
             d.tone = .green; d.calmChip = true; d.ink = .softGreen
             d.chip = L("应已生效")
@@ -157,16 +195,32 @@ struct ResetDisplay {
         }
 
         if let event {
-            d.isNew = (kind == .announced || kind == .announcedTBD) && !seen
-            d.meta = event.isConfirmed ? ResetText.confirmation(event)
-                : kind == .likely ? ResetText.confirmation(event) : ResetText.window(event)
-            if !event.isConfirmed, kind != .likely, let reason = event.window?.reason, !reason.isEmpty { d.reason = reason }
-            if credit { d.note = L("发卡后需自行使用，余额以 %@ 为准", monitor.source.productName) }
+            if case .announced? = highlight { d.isNew = !seen }
             switch kind {
-            case .landed: d.subline = ResetText.audience(event).map { $0 + L(" · 已确认") }
-            case .likely: d.subline = ResetText.audience(event).map { $0 + L(" · 未确认") }
-            default: d.subline = ResetText.windowAndAudience(event, stale: stale)
+            case .landed:
+                d.meta = ResetText.landedSources(event, local: localAt)
+                d.subline = localAt != nil ? ResetText.landedSourcesShort(event) : ResetText.audience(event).map { $0 + L(" · 已确认") }
+            case .likely:
+                d.meta = ResetText.confirmation(event)
+                d.subline = ResetText.audience(event).map { $0 + L(" · 未确认") }
+            case .deadline:
+                d.meta = ResetText.possibleWindow(event)
+                let end = event.window?.through ?? now
+                d.subline = end.timeIntervalSince(now) < ResetFeed.imminentWindow
+                    ? L("时间不定 · 截止还剩 %@", Fmt.remaining(Int(end.timeIntervalSince1970), now: now))
+                    : [stale ? L("上次记录") : nil, L("时间不定"), ResetText.audience(event)].compactMap { $0 }.joined(separator: " · ")
+            default:
+                d.meta = event.isConfirmed ? ResetText.confirmation(event) : ResetText.window(event)
+                d.subline = ResetText.windowAndAudience(event, stale: stale)
             }
+            d.reason = ResetText.reason(event, kind: kind)
+            if credit { d.note = L("发卡后需自行使用，余额以 %@ 为准", monitor.source.productName) }
+        }
+        // 刚重置时还有下一条预告：一起说，先说已重置（方案 A）。
+        if kind == .landed, let pending = feed.current, pending.id != event?.id,
+           !feed.isOverdueCapped(pending, at: now) {
+            let next = highlights.first { $0.event.id == pending.id }
+            d.next = ResetText.next(pending, isNew: next.map { !board.hasSeen(monitor.source, $0) } ?? false, now: now)
         }
         d.track = track(kind, event: event, start: start, landedAt: landedAt, credit: credit, now: now)
 
@@ -219,11 +273,11 @@ struct ResetDisplay {
         let announce = Track.Label(text: L("宣布"), happened: event != nil)
         let beginLabel = Track.Label(text: from.map { begin + " " + short($0, now: now) }
                                          ?? (kind == .announcedTBD ? begin + " " + L("待定") : begin),
-                                     happened: [Kind.withinWindow, .inProgress, .overdue, .landed, .likely].contains(kind))
+                                     happened: [Kind.withinWindow, .inProgress, .overdue, .unconfirmed, .landed, .likely].contains(kind))
         let finishText: String = {
             switch kind {
             case .landed: return finish + " " + (landedAt.map { short($0, now: now) } ?? "")
-            case .overdue: return finish + " " + L("等待中")
+            case .overdue, .unconfirmed: return finish + " " + L("等待中")
             case .likely: return finish + " " + L("未确认")
             default: return through.map { finish + " ~" + short($0, now: now) } ?? finish
             }
@@ -251,8 +305,11 @@ struct ResetDisplay {
             }
             return Track(nodes: [.on, .on, .off], segments: [.fill(1), .fill(p ?? 0.3)], flowing: 1,
                          nowMark: p, labels: labels)
-        case .overdue:
+        case .overdue, .unconfirmed:
             return Track(nodes: [.on, .on, .waiting], segments: [.fill(1), .fill(1)], flowing: nil, nowMark: nil, labels: labels)
+        case .deadline:
+            // 截止型不画进度：只知道「之前」，画了反而像准点倒计时。
+            return nil
         case .landed:
             return Track(nodes: [.on, .on, .on], segments: [.fill(1), .fill(1)], flowing: nil, nowMark: nil, labels: labels)
         case .likely:
@@ -335,6 +392,7 @@ enum ResetText {
         switch event.phase(at: now) {
         case .scheduled(let start):
             return (Fmt.remaining(Int(start.timeIntervalSince1970), now: now), L("后开始"))
+        case .deadline(let end): return (deadline(end, now: now), L("官方没给具体时间"))
         case .withinWindow: return (L("进行中"), L("处于预计时段，等待确认"))
         case .inProgress: return (L("进行中"), L("等待完成确认"))
         case .overdue: return (L("等待确认"), L("已过预计时间"))
@@ -343,6 +401,75 @@ enum ResetText {
         case .likely: return (L("应已生效"), L("尚未确认"))
         case .unknown: return (L("待核实"), L("请查看原帖"))
         }
+    }
+
+    /// 截止型的说法：同一天「16:00 前」，明天「明天 16:00 前」，再远「12-05 16:00 前」。
+    static func deadline(_ end: Date, now: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDate(end, inSameDayAs: now) { return L("%@ 前", clock(end)) }
+        if let tomorrow = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(end, inSameDayAs: tomorrow) {
+            return L("明天 %@ 前", clock(end))
+        }
+        return L("%@ 前", time(end))
+    }
+
+    /// 「可能时段 今天 16:00 – 明天 16:00」；不知道开头时写「最晚 …」。
+    static func possibleWindow(_ event: ResetFeed.Event) -> String? {
+        guard let through = event.window?.through else { return nil }
+        guard let from = event.window?.from, from < through else { return L("最晚 %@", time(through)) }
+        let sameDay = Calendar.current.isDate(from, inSameDayAs: through)
+        return L("可能时段 %@ – %@", time(from), sameDay ? clock(through) : time(through))
+    }
+
+    /// 刚重置的依据：「本机检测 12:46 · 官方确认帖 12:44」「本机检测 15:05 · 官方尚未发帖确认」。
+    static func landedSources(_ event: ResetFeed.Event, local: Date?) -> String? {
+        guard let local else { return confirmation(event) }
+        let official = event.confirmedAt.map { L("官方确认帖 %@", clock($0)) } ?? L("官方尚未发帖确认")
+        return L("本机检测 %@", clock(local)) + " · " + official
+    }
+
+    /// 四家一览的小字：「本机检测到额度恢复 · 官方 12:44 已确认」。
+    static func landedSourcesShort(_ event: ResetFeed.Event) -> String {
+        let official = event.confirmedAt.map { L("官方 %@ 已确认", clock($0)) } ?? L("官方尚未发帖")
+        return L("本机检测到额度恢复") + " · " + official
+    }
+
+    /// 卡片下面 ⓘ 两行：第一行原帖 / 依据，第二行结论。
+    static func reason(_ event: ResetFeed.Event, kind: ResetDisplay.Kind) -> ResetDisplay.Reason? {
+        let quote = event.window?.reason.flatMap { $0.isEmpty ? nil : $0 }
+        switch kind {
+        case .withinWindow, .inProgress, .overdue:
+            return .init(quote: L("等确认：官方发帖，或本机发现额度提前回满"), conclusion: L("哪个先到用哪个"))
+        case .deadline:
+            return .init(quote: quote ?? L("来源只给了截止时间"), conclusion: L("只知道截止时间 · 不倒计时"))
+        case .announced, .imminent:
+            guard let quote else { return nil }
+            return .init(quote: quote, conclusion: L("时间明确，按准点倒计时"))
+        case .announcedTBD:
+            return quote.map { .init(quote: $0, conclusion: L("等公布具体时间")) }
+        case .unconfirmed:
+            return .init(quote: L("没等到官方确认，也没发现本机额度回满"), conclusion: L("以账户里显示的额度为准"))
+        case .landed, .likely, .idle, .loading, .unavailable:
+            return nil
+        }
+    }
+
+    /// 刚重置时的「下一次」：一行时间，截止型再补一行可能时段。
+    static func next(_ event: ResetFeed.Event, isNew: Bool, now: Date) -> ResetDisplay.Next {
+        let line: String
+        var detail: String?
+        switch event.phase(at: now) {
+        case .deadline(let end):
+            line = deadline(end, now: now) + " · " + L("时间未定")
+            detail = possibleWindow(event)
+        case .scheduled(let start):
+            line = L("预计 %@ 左右", time(start))
+        case .awaitingTime, .unknown:
+            line = L("时间待定")
+        default:
+            line = window(event) ?? L("进行中")
+        }
+        return .init(title: L("下一次：%@", name(event)), isNew: isNew, line: line, detail: detail, sourceURL: event.sourceURL)
     }
 
     static func failure(_ failure: ResetMonitor.Failure) -> String {

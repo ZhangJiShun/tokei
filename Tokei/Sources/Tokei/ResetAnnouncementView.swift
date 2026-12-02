@@ -1,9 +1,10 @@
 import SwiftUI
 
 // AIHOT「额外重置」在面板里的四处（外观 2026-12-01 效果图 v4，出现时机 v5「有事才出现」）：
-// 1. 标题栏胶囊 `ResetTitleCapsule`：只在 临近 / 进行中 / 新预告（没看过）/ 刚重置（没看过）时出现，四家里只说最急的一条；
-//    控件玻璃底，颜色只留在小圆点上；放不下时逐级变短，绝不撑宽标题栏；
-// 2. 点胶囊弹出四家一览 `ResetOverviewPopover`，收起时把看过的记下；点一行跳到那家工具卡的重置区；
+// 1. 标题栏胶囊 `ResetTitleCapsule`：只在 临近 / 进行中 / 新预告（没看过）/ 截止临近（没看过）/ 刚重置（没看过）时出现，
+//    四家里只说最急的一条；淡底胶囊（2026-12-02 v6）：工具图标套一圈工具色细环，已重置文字绿色，重置中细环轻轻呼吸；
+//    放不下时逐级变短（图标 + 完整文字 → 图标 + 短文字 → 只剩图标），绝不撑宽标题栏；
+// 2. 点胶囊弹出四家一览 `ResetOverviewPopover`（每行用工具图标），收起时把看过的记下；点一行跳到那家工具卡的重置区；
 // 3. 工具行角标 `ResetRowBadge`：只在 临近 / 进行中 / 刚重置 时出现，宽度不够先缩成只有图标；
 // 4. 工具卡里的重置区块 `ResetAnnouncementView`：所有工具、所有状态同一副骨架（通用卡片 2026-12-01），
 //    文案统一由 `ResetDisplay` 算出；平时折叠成一行，临近 / 进行中 / 刚重置 / 拉不到数据时自动展开。
@@ -11,15 +12,33 @@ import SwiftUI
 extension ResetSource {
     /// 颜色统一从工具注册表取：新增来源不用在这里逐个加 case。
     var tint: Color { Theme.toolColor(for: toolID) }
+    /// 工具图标：和工具卡、轮盘用同一套（Grok Bot 不在活动工具登记表里，用它的单色图形按工具色上色）。
+    var iconMark: AccountToolMark {
+        if let tool = ActivityTool.all.first(where: { $0.id == toolID || $0.usageIDs.contains(toolID) }) {
+            return .tool(tool)
+        }
+        return .mask(toolID == "grok-bot" ? "grokbot" : toolID, tint)
+    }
     /// 工具卡里重置区的滚动定位 id（四家一览点一行时滚过去）。
     var scrollID: String { "reset-\(slug)" }
 }
 
 extension ResetFeed.Highlight {
     var isLanded: Bool { if case .landed = self { return true } else { return false } }
-    /// 刚重置用绿色（额度回来了），其余用工具色；数据过期 / 拉取失败时一律灰。
+    var isActive: Bool { if case .active = self { return true } else { return false } }
+    /// 胶囊最窄一级之前的短文字：「2h后」「16:00前」「重置中」「已重置」「新预告」。
+    func tinyLabel(at now: Date) -> String {
+        switch self {
+        case .imminent(_, let start): return Self.compact(start.timeIntervalSince(now)) + "后"
+        case .deadlineSoon(_, let end): return Self.clock(end) + "前"
+        case .announced: return L("新预告")
+        case .active, .landed: return shortLabel(at: now)
+        }
+    }
+    /// 细环、角标都用工具色；数据过期 / 拉取失败时一律灰。
+    /// 「已重置」不再整条染绿（2026-12-02 Jason 选 v11 方案 A：中性字 + 小绿勾）。
     func tint(_ source: ResetSource, stale: Bool) -> Color {
-        stale ? Theme.tTertiary : (isLanded ? .green : source.tint)
+        stale ? Theme.tTertiary : source.tint
     }
 }
 
@@ -54,33 +73,16 @@ struct ResetTitleCapsule: View {
         }
     }
 
-    /// 标题栏上单独立着的小控件：液态玻璃皮肤用分层后的控件底（深色不叠白玻璃，见 test_liquid_dark_surfaces），其余皮肤用控件灰底。
-    @ViewBuilder
-    private var capsuleSurface: some View {
-        if Theme.liquid {
-            LiquidControlSurface(shape: Capsule(), lift: 0.5)
-        } else {
-            Capsule().fill(Theme.controlFill)
-                .overlay(Capsule().strokeBorder(Theme.separator, lineWidth: 0.5))
-        }
-    }
-
-    /// 胶囊本体：小圆点 + 工具名 + 短文字；name / label 为 nil 时省掉那一段（最窄时只剩圆点）。
-    private func capsuleBody(dot: Color, name: String?, label: String?,
-                             stale: Bool, landed: Bool, failed: Bool) -> some View {
+    /// 胶囊本体：工具图标（套工具色细环）+ 短文字；label 为 nil 时只剩图标。
+    /// 淡底：半透明灰底 + 发丝边，深浅色都不叠白玻璃（2026-12-02 Jason：白底和面板不协调）。
+    private func capsuleBody(_ source: ResetSource, ring: Color, label: String?,
+                             stale: Bool, landed: Bool, breathing: Bool, failed: Bool) -> some View {
         HStack(spacing: 5) {
-            Circle().fill(dot)
-                .frame(width: 6, height: 6)
-                .background(Circle().fill(dot.opacity(0.24)).frame(width: 10, height: 10))
-            if let name {
-                Text(name)
-                    .font(.system(size: Theme.fontSize(10), weight: .medium))
-                    .foregroundStyle(stale ? Theme.tTertiary : Theme.tSecondary)
-            }
+            ResetCapsuleIcon(mark: source.iconMark, ring: ring, stale: stale, breathing: breathing, done: landed)
             if let label {
                 Text(label)
-                    .font(.num(Theme.fontSize(10), stale || landed ? .medium : .semibold))
-                    .foregroundStyle(stale || landed ? Theme.tSecondary : Theme.tPrimary)
+                    .font(.num(Theme.fontSize(11), .semibold))
+                    .foregroundStyle(stale ? Theme.tSecondary : Theme.tPrimary)
             }
             if failed {
                 Circle().fill(Color.orange).frame(width: 5, height: 5)
@@ -88,9 +90,12 @@ struct ResetTitleCapsule: View {
         }
         .lineLimit(1)
         .fixedSize()
-        .padding(.leading, 8).padding(.trailing, label == nil ? 8 : 9)
-        .frame(height: 22)
-        .background(capsuleSurface)
+        .padding(.leading, 3).padding(.trailing, label == nil && !failed ? 3 : 10)
+        .frame(height: 24)
+        .background(
+            Capsule().fill(Theme.controlFill)
+                .overlay(Capsule().strokeBorder(Theme.separator, lineWidth: 0.5))
+        )
         .contentShape(Capsule())
     }
 
@@ -98,24 +103,64 @@ struct ResetTitleCapsule: View {
         let monitor = board.monitor(source)
         let stale = monitor.isStale(at: now)
         let landed = highlight.isLanded
-        let dotColor = highlight.tint(source, stale: stale)
-        let label = highlight.shortLabel(at: now)
+        let ring = highlight.tint(source, stale: stale)
+        let breathing = highlight.isActive && !stale && live
+        let failed = monitor.lastFetchFailed
         return Button {
             withAnimation(open ? Motion.popoverClose : Motion.popoverOpen) { open.toggle() }
         } label: {
-            // 标题栏空位随页面和字号变化：放不下时先省工具名，再只留时间，绝不把整条标题栏撑宽
+            // 标题栏空位随页面和字号变化：放不下时先换短文字，再只留图标，绝不把整条标题栏撑宽
             //（2026-12-01 曾用 fixedSize 撑出面板，统计页 Logo 和刷新按钮被裁掉）。
             ViewThatFits(in: .horizontal) {
-                capsuleBody(dot: dotColor, name: source.panelName, label: label,
-                            stale: stale, landed: landed, failed: monitor.lastFetchFailed)
-                capsuleBody(dot: dotColor, name: nil, label: label,
-                            stale: stale, landed: landed, failed: monitor.lastFetchFailed)
-                capsuleBody(dot: dotColor, name: nil, label: nil,
-                            stale: stale, landed: landed, failed: monitor.lastFetchFailed)
+                capsuleBody(source, ring: ring, label: highlight.shortLabel(at: now),
+                            stale: stale, landed: landed, breathing: breathing, failed: failed)
+                capsuleBody(source, ring: ring, label: highlight.tinyLabel(at: now),
+                            stale: stale, landed: landed, breathing: breathing, failed: failed)
+                capsuleBody(source, ring: ring, label: nil,
+                            stale: stale, landed: landed, breathing: breathing, failed: failed)
             }
         }
         .buttonStyle(.plain)
-        .iconTip(L("额外重置 · 四家一览"))
+        .iconTip(source.panelName + " · " + highlight.shortLabel(at: now))
+    }
+}
+
+/// 胶囊里的工具图标：外面一圈工具色细环（已重置为绿），重置中时细环轻轻呼吸；数据过期时图标去色变淡。
+private struct ResetCapsuleIcon: View {
+    var mark: AccountToolMark
+    var ring: Color
+    var stale: Bool
+    var breathing: Bool
+    /// 已重置：图标右下角一个小绿勾，是整条胶囊里唯一的绿色。
+    var done = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var wide = false
+
+    var body: some View {
+        // 图标放大到 14pt、底下垫一层不透明圆片：11pt 叠在半透明底上会发虚（2026-12-02）。
+        AccountToolIcon(mark: mark, size: 14)
+            .saturation(stale ? 0 : 1)
+            .opacity(stale ? 0.55 : 1)
+            .frame(width: 18, height: 18)
+            .background(Circle().fill(Theme.bubbleFill))
+            .overlay(Circle().strokeBorder(ring, lineWidth: 1.5))
+            .background(
+                Circle().stroke(ring.opacity(0.3), lineWidth: 3)
+                    .frame(width: 18, height: 18)
+                    .opacity(animating && wide ? 1 : 0)
+            )
+            .overlay(alignment: .bottomTrailing) {
+                if done && !stale { ResetDoneCheck(size: 9).offset(x: 3, y: 3) }
+            }
+            .onAppear { start() }
+            .onChange(of: animating) { _ in start() }
+    }
+
+    private var animating: Bool { breathing && !reduceMotion && !RenderMode.offscreen }
+
+    private func start() {
+        guard animating else { wide = false; return }
+        withAnimation(Motion.resetPulse) { wide = true }
     }
 }
 
@@ -231,11 +276,6 @@ struct ResetOverviewPopover: View {
                     Rectangle().fill(Theme.separator).frame(height: 0.5)
                     row(source, now: now)
                 }
-                Rectangle().fill(Theme.separator).frame(height: 0.5)
-                Text(L("AIHOT 整理 · 非官方 · 点一行看详情"))
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .padding(.horizontal, 4).padding(.top, 7)
             }
             .padding(10)
             .frame(width: Self.width)
@@ -247,28 +287,44 @@ struct ResetOverviewPopover: View {
         let monitor = board.monitor(source)
         let stale = monitor.isStale(at: now)
         let highlight = monitor.highlight(at: now)
-        let (right, rightColor, sub) = summary(source, monitor: monitor, highlight: highlight, stale: stale, now: now)
+        let d = ResetDisplay.make(monitor, board: board, now: now)
+        let (right, rightColor, sub) = summary(source, d: d, highlight: highlight, stale: stale)
         return Button { onSelect(source) } label: {
             HStack(alignment: .top, spacing: 9) {
-                Circle().fill(source.tint).frame(width: 8, height: 8)
-                    .background(Circle().fill(source.tint.opacity(0.22)).frame(width: 13, height: 13))
-                    .frame(width: 13, height: 16)
+                // 和标题栏胶囊、工具卡同一套工具图标（2026-12-02：不再用颜色点）。
+                AccountToolIcon(mark: source.iconMark, size: 14)
+                    .saturation(stale ? 0 : 1)
+                    .opacity(stale ? 0.6 : 1)
+                    .frame(width: 14, height: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(source.panelName)
                             .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
                             .foregroundStyle(Theme.tPrimary)
                         Spacer(minLength: 4)
-                        Text(right)
-                            .font(.num(Theme.fontSize(10.5), .medium))
-                            .foregroundStyle(rightColor)
-                            .lineLimit(1)
+                        HStack(spacing: 3) {
+                            if d.kind == .landed && !stale { ResetDoneCheck(size: 10) }
+                            Text(right)
+                                .font(.num(Theme.fontSize(10.5), .medium))
+                                .foregroundStyle(rightColor)
+                                .lineLimit(1)
+                        }
                     }
                     if let sub {
                         Text(sub)
                             .font(.num(Theme.fontSize(9)))
                             .foregroundStyle(Theme.tTertiary)
                             .lineLimit(1)
+                    }
+                    if let next = d.next {
+                        // 刚重置时同一家的下一条预告：先说已重置，再说下一次（方案 A）。
+                        HStack(spacing: 4) {
+                            Text(L("下一次：%@", next.line))
+                                .font(.num(Theme.fontSize(9)))
+                                .foregroundStyle(Theme.tTertiary)
+                                .lineLimit(1)
+                            if next.isNew { ResetNewTag(tint: source.tint) }
+                        }
                     }
                 }
             }
@@ -279,14 +335,13 @@ struct ResetOverviewPopover: View {
     }
 
     /// 右侧文字和小字都来自 `ResetDisplay`，与工具卡里的状态胶囊同一份文案。
-    private func summary(_ source: ResetSource, monitor: ResetMonitor, highlight: ResetFeed.Highlight?,
-                         stale: Bool, now: Date) -> (String, Color, String?) {
-        let d = ResetDisplay.make(monitor, board: board, now: now)
+    private func summary(_ source: ResetSource, d: ResetDisplay, highlight: ResetFeed.Highlight?,
+                         stale: Bool) -> (String, Color, String?) {
         let color: Color
         switch d.tone {
         case .muted: color = stale && d.kind != .idle ? Theme.tSecondary : Theme.tTertiary
         case .warn: color = Theme.tTertiary
-        case .green: color = .green
+        case .green: color = d.kind == .landed ? Theme.tPrimary : Theme.tSecondary
         case .tool: color = source.tint
         }
         return (d.chip, color, d.subline)
@@ -303,12 +358,12 @@ struct ResetRowBadge: View {
     var body: some View {
         ResetClock(live: live) { now in
             let monitor = board.monitor(source)
-            if let highlight = monitor.highlight(at: now), highlight.showsBadge {
+            if let highlight = board.badgeHighlight(source, at: now) {
                 let stale = monitor.isStale(at: now)
                 let color = highlight.tint(source, stale: stale)
                 // 工具行本来就满：放不下时只留图标，Token 数字永远不让位（见 test_reset_layout）。
                 ViewThatFits(in: .horizontal) {
-                    pill(color: color, stale: stale, label: highlight.shortLabel(at: now), landed: highlight.isLanded)
+                    pill(color: color, stale: stale, label: highlight.badgeLabel(at: now), landed: highlight.isLanded)
                     pill(color: color, stale: stale, label: nil, landed: highlight.isLanded)
                 }
                 // 菜单栏面板收不到系统 toolTip（macOS 26/27），缩成图标时靠项目自己的悬停提示说明。
@@ -318,18 +373,24 @@ struct ResetRowBadge: View {
     }
 
     private func pill(color: Color, stale: Bool, label: String?, landed: Bool) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: Theme.fontSize(8.5), weight: .semibold))
+        // 已重置：灰底 + 普通字，只把图标换成小绿勾（方案 A）。
+        let done = landed && !stale
+        return HStack(spacing: 3) {
+            if done {
+                ResetDoneCheck(size: 10)
+            } else {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: Theme.fontSize(8.5), weight: .semibold))
+            }
             if let label {
                 Text(label).font(.num(Theme.fontSize(9.5), landed ? .medium : .semibold))
             }
         }
         .lineLimit(1)
         .fixedSize()
-        .foregroundStyle(color)
+        .foregroundStyle(done ? Theme.tPrimary : color)
         .padding(.leading, 5).padding(.trailing, label == nil ? 5 : 6).padding(.vertical, 2)
-        .background(Capsule().fill(stale ? Theme.controlFill : color.opacity(0.16)))
+        .background(Capsule().fill(stale || done ? Theme.controlFill : color.opacity(0.16)))
     }
 }
 
@@ -379,13 +440,13 @@ struct ResetAnnouncementView: View {
             if let banner = d.banner { bannerView(banner) }
             if open {
                 card(d, color: c)
-                if let reason = d.reason {
-                    Text(reason).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-                        .lineLimit(2).help(reason)
-                }
+                if let next = d.next { nextCard(next) }
+                if let reason = d.reason { reasonView(reason) }
+                // 页脚一行写完，放不下截尾，不换行（2026-12-02 Jason）。
                 Text(d.footer)
                     .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(1).truncationMode(.tail)
             }
         }
         .font(.system(size: Theme.fontSize(10)))
@@ -402,13 +463,7 @@ struct ResetAnnouncementView: View {
                 Label(L("额外重置"), systemImage: "clock.arrow.circlepath")
                     .font(.system(size: Theme.fontSize(11), weight: .semibold))
                     .foregroundStyle(Theme.tSecondary)
-                if d.isNew {
-                    Text(L("新"))
-                        .font(.system(size: Theme.fontSize(8.5), weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(tint))
-                }
+                if d.isNew { ResetNewTag(tint: tint) }
                 Spacer(minLength: 4)
                 ResetStatusChip(text: d.chip, color: color, calm: d.calmChip, pulses: d.pulses && animates)
                 DisclosureChevron(open: open, size: 8.5)
@@ -438,8 +493,8 @@ struct ResetAnnouncementView: View {
 
     @ViewBuilder
     private func card(_ d: ResetDisplay, color: Color) -> some View {
-        // 灰 / 橙（无事、出错、过期）用中性底，有事用色调底。
-        let neutral = d.tone == .muted || d.tone == .warn
+        // 灰 / 橙（无事、出错、过期）和已重置用中性底，有事用色调底。
+        let neutral = d.tone == .muted || d.tone == .warn || d.kind == .landed
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 2) {
             if d.kind == .loading {
@@ -463,6 +518,7 @@ struct ResetAnnouncementView: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if d.kind == .landed && !d.stale { ResetDoneCheck(size: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 } }
                     Text(d.big)
                         .font(.num(Theme.fontSize(20), .semibold))
                         .foregroundStyle(ink(d, color: color))
@@ -492,6 +548,56 @@ struct ResetAnnouncementView: View {
         .overlay(shape.strokeBorder(neutral ? Theme.separator : color.opacity(0.24), lineWidth: 0.5))
     }
 
+    /// 卡片下面的说明：ⓘ + 两行（第一行原帖 / 依据，第二行结论），各一行写完，放不下截尾。
+    private func reasonView(_ reason: ResetDisplay.Reason) -> some View {
+        HStack(alignment: .top, spacing: 5) {
+            Image(systemName: "info.circle")
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(reason.quote)
+                    .font(.system(size: Theme.fontSize(9.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .lineLimit(1).truncationMode(.tail)
+                if let conclusion = reason.conclusion {
+                    Text(conclusion)
+                        .font(.system(size: Theme.fontSize(9)))
+                        .foregroundStyle(Theme.tTertiary)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+            }
+        }
+        .help(reason.quote)
+    }
+
+    /// 刚重置时同一家的下一条预告：中性底的第二张小卡。
+    private func nextCard(_ next: ResetDisplay.Next) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(next.title)
+                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .lineLimit(1)
+                if next.isNew { ResetNewTag(tint: tint) }
+                Spacer(minLength: 4)
+                if let url = next.sourceURL {
+                    Link(L("原帖 ↗"), destination: url)
+                        .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(tint)
+                }
+            }
+            Text(next.line).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.tSecondary).lineLimit(1)
+            if let detail = next.detail {
+                Text(detail).font(.num(Theme.fontSize(9))).foregroundStyle(Theme.tTertiary).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(Theme.controlFill.opacity(0.6)))
+        .overlay(shape.strokeBorder(Theme.separator, lineWidth: 0.5))
+    }
+
     private func ink(_ d: ResetDisplay, color: Color) -> Color {
         switch d.ink {
         case .accent: return color
@@ -513,6 +619,33 @@ struct ResetAnnouncementView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// 已重置的小绿勾：白勾绿圆，「已重置」在面板里唯一的绿色（2026-12-02 方案 A）。
+struct ResetDoneCheck: View {
+    var size: CGFloat
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .resizable()
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, Color.green)
+            .frame(width: size, height: size)
+            .background(Circle().fill(Theme.bubbleFill).padding(-1))
+    }
+}
+
+/// 「新」小角标：没看过的预告。
+struct ResetNewTag: View {
+    var tint: Color
+
+    var body: some View {
+        Text(L("新"))
+            .font(.system(size: Theme.fontSize(8.5), weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4).padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(tint))
     }
 }
 

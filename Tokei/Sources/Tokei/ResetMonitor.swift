@@ -213,7 +213,15 @@ final class ResetMonitor: ObservableObject {
         return lastFetchFailed || snapshot.feed.isStale(at: now, fetchedAt: snapshot.fetchedAt)
     }
 
-    func highlight(at now: Date) -> ResetFeed.Highlight? { snapshot?.feed.highlight(at: now) }
+    /// 本机额度佐证；测试里换成临时偏好域。
+    var localEvidence: ResetLocalEvidence = .shared
+
+    /// 这家眼下该提的事（含本机额度提前回满），按优先级排好。
+    func highlights(at now: Date) -> [ResetFeed.Highlight] {
+        snapshot?.feed.highlights(at: now, local: localEvidence.detections(source.slug)) ?? []
+    }
+
+    func highlight(at now: Date) -> ResetFeed.Highlight? { highlights(at: now).first }
 
     deinit { requestTask?.cancel() }
 
@@ -245,6 +253,11 @@ final class ResetBoard: ObservableObject {
         subscriptions = monitors.map { monitor in
             monitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         }
+        // 本机检测到提前回满时也要刷新胶囊（同一份佐证只订一次）。
+        var watched = Set<ObjectIdentifier>()
+        for local in monitors.map(\.localEvidence) where watched.insert(ObjectIdentifier(local)).inserted {
+            subscriptions.append(local.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() })
+        }
     }
 
     func monitor(_ source: ResetSource) -> ResetMonitor { monitors[source] ?? ResetMonitor.shared(source) }
@@ -257,14 +270,30 @@ final class ResetBoard: ObservableObject {
         Self.seenID(source, highlight).map(seen.contains) ?? false
     }
 
+    /// 这家该上标题栏的那条：按优先级第一条还没看过（或不能收）的；都看过了就是 nil。
+    /// 刚重置和新预告同时在时，先报已重置，看过后才轮到新预告（2026-12-02 v6 方案 A）。
+    func capsuleHighlight(_ source: ResetSource, at now: Date) -> ResetFeed.Highlight? {
+        monitor(source).highlights(at: now).first { $0.showsCapsule(seen: hasSeen(source, $0)) }
+    }
+
+    /// 工具行角标：按优先级第一条该挂角标的。
+    func badgeHighlight(_ source: ResetSource, at now: Date) -> ResetFeed.Highlight? {
+        monitor(source).highlights(at: now).first { $0.showsBadge }
+    }
+
     /// 把这几家眼下「看过即收」的那条记成看过（四家一览收起时、点开某家卡片的重置行时调用）。
     func markSeen(_ sources: [ResetSource], at now: Date) {
+        // 四家一览里同一家的「已重置」和「下一次」一起看到了，两条都记成看过。
         let ids = sources.flatMap { source -> [String] in
-            guard let highlight = monitor(source).highlight(at: now) else { return [] }
-            var ids = Self.seenID(source, highlight).map { [$0] } ?? []
-            // 临近 / 进行中时看过：顺手记下这条的「新预告」，之后 AIHOT 改期退回 ≥3h 也不再当新预告冒出来。
-            if highlight.seenKey == nil { ids.append("\(source.slug)|announced|\(highlight.event.id)") }
-            return ids
+            monitor(source).highlights(at: now).flatMap { highlight -> [String] in
+                var ids = Self.seenID(source, highlight).map { [$0] } ?? []
+                // 临近 / 进行中 / 截止临近时看过：顺手记下这条的「新预告」，之后 AIHOT 改期退回 ≥3h 也不再当新预告冒出来。
+                switch highlight {
+                case .imminent, .active, .deadlineSoon: ids.append("\(source.slug)|announced|\(highlight.event.id)")
+                case .announced, .landed: break
+                }
+                return ids
+            }
         }
         .filter { !seen.contains($0) }
         guard !ids.isEmpty else { return }
@@ -276,10 +305,8 @@ final class ResetBoard: ObservableObject {
     func top(among sources: [ResetSource], at now: Date) -> (source: ResetSource, highlight: ResetFeed.Highlight)? {
         // 过期 / 拉取失败的来源排到新鲜来源后面：一家接口长期出错时，它缓存里的旧「进行中」不会一直压住别家。
         sources.compactMap { source -> (ResetSource, ResetFeed.Highlight, Int)? in
-            let feed = self.monitor(source)
-            guard let highlight = feed.highlight(at: now),
-                  highlight.showsCapsule(seen: hasSeen(source, highlight)) else { return nil }
-            return (source, highlight, feed.isStale(at: now) ? 1 : 0)
+            guard let highlight = capsuleHighlight(source, at: now) else { return nil }
+            return (source, highlight, self.monitor(source).isStale(at: now) ? 1 : 0)
         }
         .min { ($0.2, $0.1.rank.0, $0.1.rank.1) < ($1.2, $1.1.rank.0, $1.1.rank.1) }
         .map { ($0.0, $0.1) }
