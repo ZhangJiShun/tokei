@@ -189,7 +189,7 @@ extension PanelView {
                 ? L("经典：原来贴底的 7 格，一直显示")
                 : L("悬浮：常用 4 页 + 「更多」，不用时缩成底部一颗圆钮（液态玻璃皮肤）"))
             if tabBarStyle != TabBarStyle.classic.rawValue {
-                settingsToggleRow(L("不用时自动折叠"), isOn: $tabBarAutoFold)
+                settingsToggleRow(L("滚动时自动隐藏"), isOn: $tabBarAutoFold)
                 settingsRowCaption(L("闲置或往下滚时缩成圆钮，鼠标停到底部就展开"))
             }
         }

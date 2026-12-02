@@ -62,7 +62,7 @@ struct PanelView: View {
     @AppStorage("panelAutoCollapse") var panelAutoCollapse = true
     /// 标签栏样式：悬浮（胶囊 + 「更多」圆钮，液态玻璃皮肤默认）/ 经典（原来贴底的 7 格）。2026-12-02 效果图定稿。
     @AppStorage(TabBarStyle.defaultsKey) var tabBarStyle = TabBarStyle.floating.rawValue
-    /// 悬浮标签栏不用时自动折叠成底部正中一颗圆钮。
+    /// 悬浮标签栏滚动时自动隐藏：页面在顶部那段藏起，往下滚到 45% 滑出来。
     @AppStorage(TabBarStyle.autoFoldKey) var tabBarAutoFold = true
     /// 悬浮标签栏的折叠规则（闲置、滚动、悬停、打开面板）。
     @StateObject var tabFold = TabBarFoldModel()
@@ -263,6 +263,8 @@ struct PanelView: View {
                         if usesFloatingTabBar {
                             GeometryReader { geo in
                                 floatingTabBar.frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+                                    // 藏起来时整条滑到页面底边下面：裁掉，不画到面板外。
+                                    .clipped()
                             }
                         }
                     }
@@ -323,7 +325,7 @@ struct PanelView: View {
             if usesFloatingTabBar {
                 if visible {
                     syncTabFoldSettings()
-                    // 等新页面的滚动区就位（量得出能不能滚）再决定开面板时是否直接折叠。
+                    // 等新页面的滚动区就位（量得出能不能滚）再决定开面板时是否直接藏起。
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { tabFold.panelOpened() }
                 } else {
                     tabFold.panelClosed()
@@ -473,10 +475,9 @@ struct PanelView: View {
                         prominent: true)
     }
 
-    /// 悬浮底栏要在页面底部垫的空白：自动折叠时只放得下圆钮；关掉自动折叠时胶囊一直展开，按胶囊留。
+    /// 悬浮底栏要在页面底部垫的空白：滚到底时胶囊一定是出来的（关掉自动隐藏时一直在），都按整条胶囊留。
     var floatingTabBarInset: CGFloat {
-        guard usesFloatingTabBar else { return 0 }
-        return tabBarAutoFold ? FloatingTabBar.contentInset : FloatingTabBar.expandedContentInset
+        usesFloatingTabBar ? FloatingTabBar.contentInset : 0
     }
 
     @ViewBuilder
