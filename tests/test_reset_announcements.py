@@ -22,6 +22,7 @@ class ResetAnnouncementTests(unittest.TestCase):
                 CORE_SRC / "TokeiPaths.swift",
                 SRC / "AIHotClient.swift",
                 SRC / "ResetFeed.swift",
+                SRC / "ResetLocalEvidence.swift",
                 SRC / "ResetMonitor.swift",
                 SWIFT_TESTS_DIR / check,
             ]

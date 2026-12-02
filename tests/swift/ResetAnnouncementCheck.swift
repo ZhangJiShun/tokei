@@ -36,6 +36,8 @@ struct ResetAnnouncementCheck {
     static func main() throws {
         try checkSources()
         try checkFeed()
+        try checkTiming()
+        try checkLocalEvidence()
         try checkMonitor()
         print("reset announcement checks passed")
     }
@@ -145,7 +147,7 @@ struct ResetAnnouncementCheck {
         try expect(try ResetFeed.decode(feed([])).highlight(at: now) == nil, "empty history has nothing to show")
 
         // 多家同时有事谁上标题栏：进行中 > 临近（越近越先）> 刚重置 > 新预告。
-        let ranks = [ResetFeed.Highlight.announced(item, now.addingTimeInterval(9 * 3600)), .landed(item, now),
+        let ranks = [ResetFeed.Highlight.announced(item, now.addingTimeInterval(9 * 3600)), .landed(item, now, local: nil),
                      .imminent(item, now.addingTimeInterval(7200)), .imminent(item, now.addingTimeInterval(60)), .active(item)]
             .sorted { $0.rank < $1.rank }.map { $0.shortLabel(at: now) }
         try expect(ranks == ["重置中", "1m后重置", "2h后重置", "已重置", "有新预告"], "priority order: \(ranks)")
@@ -206,6 +208,123 @@ struct ResetAnnouncementCheck {
         try rejects(JSONSerialization.data(withJSONObject: unsupported))
         // 旧接口（api/site/codex-reset）的缓存没有 events，读到时当作不可用，不会显示错东西。
         try rejects(Data("{\"schemaVersion\":1,\"checkedAt\":\"\(stamp)\",\"current\":null,\"lastLanded\":null}".utf8))
+    }
+
+    // MARK: v6（2026-12-02）：准点 / 截止两类、先报已重置、「重置中」封顶 6 小时
+
+    static func checkTiming() throws {
+        let now = Self.now   // 北京 14:00
+        // 截止型：同帖「明天再重置一次、当天结束前完成」，AIHOT 给 16:00 – 明天 16:00、precision=deadline。
+        let deadline: [String: Any] = [
+            "id": "tomorrow", "type": "direct_reset", "status": "announced",
+            "presentation": ["status": "announced"],
+            "schedule": ["from": "2026-10-15T16:00:00+08:00", "through": "2026-10-16T16:00:00+08:00",
+                         "precision": "deadline"],
+        ]
+        var morning = confirmedEvent()
+        morning["confirmedAt"] = "2026-10-15T12:44:00+08:00"   // 中午已确认重置
+        let feed = try ResetFeed.decode(feed([deadline, morning]))
+        let next = feed.current!
+        try expect(next.timing == .deadline, "precision=deadline is a deadline-type event")
+        let end = ISO8601DateFormatter().date(from: "2026-10-16T08:00:00Z")!
+        try expect(next.phase(at: now) == .deadline(end), "deadline phase before the window opens")
+        try expect(next.phase(at: now.addingTimeInterval(5 * 3600)) == .deadline(end), "still deadline inside the window, never 重置中")
+        try expect(next.phase(at: end) == .overdue, "past the deadline it is unconfirmed")
+
+        // 旧 bug：14:00 显示「1h后重置」。现在先报上午的已重置，下一条只是新预告。
+        let hs = feed.highlights(at: now)
+        try expect(hs.count == 2, "landed and next announcement both present: \(hs.count)")
+        guard case .landed(let e, _, let local)? = hs.first else { throw NSError(domain: "landed first", code: 1) }
+        try expect(e.id == "confirmed" && local == nil, "landed comes before the new announcement")
+        guard case .announced(let a, _) = hs[1] else { throw NSError(domain: "deadline far is announced", code: 1) }
+        try expect(a.id == "tomorrow" && hs[1].shortLabel(at: now) == "有新预告", "far deadline only says 有新预告")
+        try expect(!hs[1].showsBadge, "far deadline never puts a badge on the tool row")
+        // 截止型时段开了以后（16:30）：不倒计时，不算重置中，标题栏只剩看过即收的新预告。
+        let afternoon = now.addingTimeInterval(2.5 * 3600)
+        guard case .announced? = feed.highlight(at: afternoon) else { throw NSError(domain: "open deadline window stays quiet", code: 1) }
+        // 离截止不到 3 小时：「16:00前重置」，看过即收。
+        let close = end.addingTimeInterval(-2 * 3600 - 50 * 60)
+        guard case .deadlineSoon(_, let due)? = feed.highlight(at: close) else { throw NSError(domain: "deadline soon", code: 1) }
+        try expect(due == end, "deadline soon uses the deadline")
+        let soon = feed.highlight(at: close)!
+        try expect(soon.shortLabel(at: close) == "16:00前重置" && soon.badgeLabel(at: close) == "16:00前", "deadline labels")
+        try expect(soon.showsBadge && soon.showsCapsule(seen: false) && !soon.showsCapsule(seen: true), "deadline soon dismissable")
+        try expect(soon.seenKey == "deadline|tomorrow", "deadline seen key")
+        try expect(feed.highlight(at: end.addingTimeInterval(60)) == nil, "past deadline never hangs as 重置中")
+        try expect(feed.isOverdueCapped(next, at: end.addingTimeInterval(60)), "past deadline is capped")
+
+        // 只有「不晚于」也是截止型；时段 > 2 小时没标 precision 也按截止型。
+        var wide = deadline
+        wide["schedule"] = ["from": "2026-10-15T15:00:00+08:00", "through": "2026-10-15T19:00:00+08:00"]
+        try expect(try ResetFeed.decode(feed([wide])).current!.timing == .deadline, "window over 2h is deadline type")
+        wide["schedule"] = ["through": "2026-10-15T19:00:00+08:00"]
+        try expect(try ResetFeed.decode(feed([wide])).current!.timing == .deadline, "only a latest time is deadline type")
+        wide["schedule"] = nil
+        try expect(try ResetFeed.decode(feed([wide])).current!.timing == nil, "no time is undetermined")
+
+        // 准点型过了预计时间：重置中最多挂 6 小时，之后不再上标题栏。
+        let point: [String: Any] = [
+            "id": "point", "type": "direct_reset", "status": "announced",
+            "presentation": ["status": "announced"],
+            "estimate": ["from": "2026-10-15T08:00:00+08:00", "through": "2026-10-15T09:00:00+08:00"],
+        ]
+        let pf = try ResetFeed.decode(feed([point]))
+        let pointStart = ISO8601DateFormatter().date(from: "2026-10-15T00:00:00Z")!
+        try expect(pf.current!.timing == .point, "1h window is point type")
+        guard case .active? = pf.highlight(at: pointStart.addingTimeInterval(3600 + 5 * 3600)) else {
+            throw NSError(domain: "overdue within 6h is still 重置中", code: 1)
+        }
+        try expect(pf.highlight(at: pointStart.addingTimeInterval(3600 + 6 * 3600)) == nil, "overdue capped after 6h")
+        try expect(pf.isOverdueCapped(pf.current!, at: pointStart.addingTimeInterval(3600 + 6 * 3600)), "capped flag")
+    }
+
+    // MARK: 本机额度佐证：周额度在原定时间之前回满 = 提前重置
+
+    static func checkLocalEvidence() throws {
+        let suiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-local-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: suiteDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: suiteDir) }
+        let defaults = UserDefaults(suiteName: suiteDir.appendingPathComponent("defaults").path)!
+        let local = ResetLocalEvidence(defaults: defaults)
+        let t = Int(Self.now.timeIntervalSince1970)   // 北京 14:00
+        let day = 86400
+        typealias R = ResetLocalEvidence.Reading
+        try expect(!local.observe("codex", R(key: "codex", used: 62, reset: t + 3 * day, at: t - 600)), "first reading")
+        try expect(!local.observe("codex", R(key: "codex", used: 63, reset: t + 3 * day + 30, at: t - 300)), "jitter is not a reset")
+        try expect(local.observe("codex", R(key: "codex", used: 0, reset: t + 7 * day, at: t)), "early refill detected")
+        try expect(local.detections("codex") == [Self.now], "detection time recorded")
+        try expect(ResetLocalEvidence(defaults: defaults).detections("codex") == [Self.now], "detections persist")
+        // 自然到期、空窗口漂移、换账号都不算。
+        try expect(!ResetLocalEvidence.isEarlyReset(from: R(key: "c", used: 50, reset: t, at: t - 60),
+                                                     to: R(key: "c", used: 0, reset: t + 7 * day, at: t + 60)), "natural reset")
+        try expect(!ResetLocalEvidence.isEarlyReset(from: R(key: "c", used: 0, reset: t + day, at: t - 60),
+                                                     to: R(key: "c", used: 0, reset: t + 7 * day, at: t)), "idle drift")
+        try expect(!ResetLocalEvidence.isEarlyReset(from: R(key: "claude|a", used: 40, reset: t + day, at: t - 60),
+                                                     to: R(key: "claude|b", used: 5, reset: t + 6 * day, at: t)), "account switch")
+
+        // 准点型预告 15:00，本机 14:00 就发现回满（预计前后 6 小时内）：直接算已重置，来源写本机检测。
+        let point: [String: Any] = [
+            "id": "point", "type": "direct_reset", "status": "announced",
+            "presentation": ["status": "announced"],
+            "estimate": ["from": "2026-10-15T15:00:00+08:00", "through": "2026-10-15T16:00:00+08:00"],
+        ]
+        let pf = try ResetFeed.decode(feed([point]))
+        guard case .landed(let e, let at, let by)? = pf.highlight(at: Self.now, local: local.detections("codex")) else {
+            throw NSError(domain: "local evidence lands the announcement", code: 1)
+        }
+        try expect(e.id == "point" && at == Self.now && by == Self.now, "landed by local detection")
+        try expect(pf.highlight(at: Self.now, local: [Self.now.addingTimeInterval(-8 * 3600)])?.isLandedCase == false,
+                   "refill outside the possible window does not count")
+        // 已确认那条认领了这次回满，就不能再拿去证明下一条。
+        var confirmed = confirmedEvent()
+        confirmed["confirmedAt"] = "2026-10-15T13:58:00+08:00"
+        let both = try ResetFeed.decode(feed([point, confirmed]))
+        let hs = both.highlights(at: Self.now, local: [Self.now])
+        try expect(hs.count == 2, "one landed + one imminent: \(hs.count)")
+        try expect(hs.contains { if case .landed(let e, _, let l) = $0 { return e.id == "confirmed" && l == Self.now }; return false },
+                   "confirmed event claims the refill")
+        try expect(hs.contains { if case .imminent(let e, _) = $0 { return e.id == "point" }; return false },
+                   "next announcement keeps counting down")
     }
 
     // MARK: 拉取：匿名只读、节流、缓存、304、429、失败退避
@@ -395,4 +514,8 @@ struct ResetAnnouncementCheck {
         }
         try expect(!monitor.isRefreshing, "network callback timed out")
     }
+}
+
+private extension ResetFeed.Highlight {
+    var isLandedCase: Bool { if case .landed = self { return true } else { return false } }
 }
