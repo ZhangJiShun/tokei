@@ -7,7 +7,7 @@ import AppKit
 // 设置 › 外观与皮肤 › 界面 里可以换回「经典」（原来贴底的 7 格），也可以关掉自动折叠。
 //
 // 动画只动位移、缩放、透明度和这一小块玻璃自己的外框。浅色玻璃不加背景模糊（面板本身已是一层毛玻璃，
-// 见 LiquidGlass.swift 开头）；深色是「卡片同款」暗底，几乎不透明、挡住滚过的字（见 `FloatingGlass`）。
+// 见 LiquidGlass.swift 开头）；深色是「卡片同款」暗底，不透明、挡住滚过的字（见 `FloatingGlass`）。
 
 /// 标签栏样式（设置里那一行）。
 enum TabBarStyle: String, CaseIterable {
@@ -573,7 +573,7 @@ private struct FloatingTrackBacking: View {
 /// 浅色：控件层的亮边玻璃 + 轻投影。
 /// 深色（2026-12-02 效果图「卡片同款」定稿）：和总览大卡同一种暗底（`LiquidContentSurface`：略沉的暗面 +
 /// 上亮下淡的 0.5pt 发丝边，无光泽、无投影），整页只剩一种暗面。原来写死的近黑底（白 12% × 82%）+ 黑 32% 投影
-/// 在偏色的面板上像一块黑胶布。胶囊下面有内容滚过，所以底色几乎不透明，颜色直接取大卡的平均色
+/// 在偏色的面板上像一块黑胶布。胶囊下面有内容滚过，所以底色不透明，颜色直接取大卡的平均色
 /// （见 `Theme.floatingBarFillDark`）。不垫系统毛玻璃：它不跟着胶囊变形，展开 / 折叠的前几帧图标会直接压在字上。
 private struct FloatingGlass<S: InsettableShape>: View {
     var shape: S

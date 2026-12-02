@@ -83,6 +83,10 @@ class TabBarRevealTests(unittest.TestCase):
                             "悬浮底栏不能用系统毛玻璃（变形动画里会掉帧没底色），深色底用 Theme.floatingBarFillDark")
         self.assertIn("surface: { FloatingTrackBacking() }", bar,
                       "胶囊里的格子要自带同色底，和格子一起淡入淡出，任何一帧格子底下都有底色")
+        theme = (SRC / "Theme.swift").read_text(encoding="utf-8")
+        m = re.search(r"static let floatingBarFillDark = (.+)", theme)
+        self.assertIsNotNone(m, "找不到 Theme.floatingBarFillDark")
+        self.assertNotIn(".opacity(", m.group(1), "深色底栏底色要完全不透明：「更多」菜单只有一层底，半透明时底下的字会透出来")
 
     def test_panel_returns_to_top_after_close(self):
         """装机实测：面板视图关上后一直留着，下次打开停在上次滚到的地方，看着像一打开就在底部，
