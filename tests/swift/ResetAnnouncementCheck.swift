@@ -133,11 +133,12 @@ struct ResetAnnouncementCheck {
         try expect(soonH.showsBadge && soonH.showsCapsule(seen: true) && soonH.seenKey == nil, "imminent always shows, cannot be dismissed")
         guard case .active? = pending.highlight(at: now.addingTimeInterval(3700)) else { throw NSError(domain: "active in window", code: 1) }
         try expect(pending.highlight(at: now.addingTimeInterval(3700))!.shortLabel(at: now) == "重置中", "active label")
+        try expect(ResetFeed.Highlight.compact(2 * 3600 - 60) == "2h", "1h59m rounds to 2h, matching the 2h00m card")
         try expect(ResetFeed.Highlight.compact(3 * 86400) == "3天" && ResetFeed.Highlight.compact(47 * 3600) == "47h", "long countdowns")
 
         let landedOnly = try ResetFeed.decode(feed([confirmedEvent()]))
         try expect(landedOnly.current == nil, "no next reset invented from last event")
-        guard case .landed(_, let at)? = landedOnly.highlight(at: now) else { throw NSError(domain: "landed highlight", code: 1) }
+        guard case .landed(_, let at, _)? = landedOnly.highlight(at: now) else { throw NSError(domain: "landed highlight", code: 1) }
         try expect(at == ISO8601DateFormatter().date(from: "2026-10-15T06:00:00Z"), "landed at confirmation time")
         let landedH = landedOnly.highlight(at: now)!
         try expect(landedH.shortLabel(at: now) == "已重置" && landedH.showsBadge, "landed label and badge")
@@ -256,11 +257,11 @@ struct ResetAnnouncementCheck {
         // 只有「不晚于」也是截止型；时段 > 2 小时没标 precision 也按截止型。
         var wide = deadline
         wide["schedule"] = ["from": "2026-10-15T15:00:00+08:00", "through": "2026-10-15T19:00:00+08:00"]
-        try expect(try ResetFeed.decode(feed([wide])).current!.timing == .deadline, "window over 2h is deadline type")
+        try expect(try ResetFeed.decode(Self.feed([wide])).current!.timing == .deadline, "window over 2h is deadline type")
         wide["schedule"] = ["through": "2026-10-15T19:00:00+08:00"]
-        try expect(try ResetFeed.decode(feed([wide])).current!.timing == .deadline, "only a latest time is deadline type")
+        try expect(try ResetFeed.decode(Self.feed([wide])).current!.timing == .deadline, "only a latest time is deadline type")
         wide["schedule"] = nil
-        try expect(try ResetFeed.decode(feed([wide])).current!.timing == nil, "no time is undetermined")
+        try expect(try ResetFeed.decode(Self.feed([wide])).current!.timing == nil, "no time is undetermined")
 
         // 准点型过了预计时间：重置中最多挂 6 小时，之后不再上标题栏。
         let point: [String: Any] = [
@@ -268,7 +269,7 @@ struct ResetAnnouncementCheck {
             "presentation": ["status": "announced"],
             "estimate": ["from": "2026-10-15T08:00:00+08:00", "through": "2026-10-15T09:00:00+08:00"],
         ]
-        let pf = try ResetFeed.decode(feed([point]))
+        let pf = try ResetFeed.decode(Self.feed([point]))
         let pointStart = ISO8601DateFormatter().date(from: "2026-10-15T00:00:00Z")!
         try expect(pf.current!.timing == .point, "1h window is point type")
         guard case .active? = pf.highlight(at: pointStart.addingTimeInterval(3600 + 5 * 3600)) else {
@@ -308,7 +309,7 @@ struct ResetAnnouncementCheck {
             "presentation": ["status": "announced"],
             "estimate": ["from": "2026-10-15T15:00:00+08:00", "through": "2026-10-15T16:00:00+08:00"],
         ]
-        let pf = try ResetFeed.decode(feed([point]))
+        let pf = try ResetFeed.decode(Self.feed([point]))
         guard case .landed(let e, let at, let by)? = pf.highlight(at: Self.now, local: local.detections("codex")) else {
             throw NSError(domain: "local evidence lands the announcement", code: 1)
         }

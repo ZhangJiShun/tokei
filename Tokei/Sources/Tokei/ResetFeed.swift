@@ -212,7 +212,8 @@ struct ResetFeed: Codable {
         static func compact(_ seconds: TimeInterval) -> String {
             let s = max(seconds, 60)
             if s < 3600 { return "\(Int((s / 60).rounded(.up)))m" }
-            if s < 48 * 3600 { return "\(Int(s / 3600))h" }
+            // 小时四舍五入：还差 1h59m 写「2h」，和卡片里的「2h00m」对得上（直接舍掉会写成 1h）。
+            if s < 47.5 * 3600 { return "\(Int((s / 3600).rounded()))h" }
             return "\(Int(s / 86400))天"
         }
 
