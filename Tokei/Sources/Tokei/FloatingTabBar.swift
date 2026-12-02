@@ -27,20 +27,24 @@ enum TabBarStyle: String, CaseIterable {
     }
 }
 
-/// 悬浮标签栏什么时候折叠、什么时候展开（效果图右侧「什么时候折叠 / 展开 / 不折叠」三栏）。
-/// 只管状态和计时，不画东西；面板打开、滚动、悬停、切页时由 PanelView 喂事件进来。
+/// 悬浮标签栏什么时候藏起来、折叠、展开（效果图右侧「什么时候折叠 / 展开 / 不折叠」三栏，2026-12-02 装机后改过）。
+/// 只管状态和计时，不画东西；面板打开、滚动、悬停、切页时由 PanelView 喂事件进来。纯规则在 TokeiCore 的 `TabBarReveal`。
 /// 只在主线程用（SwiftUI 视图和 AppKit 事件回调都在主线程）；计时用主队列的 DispatchWorkItem。
 final class TabBarFoldModel: ObservableObject {
-    /// 折叠成底部正中一颗圆钮。
+    /// 折叠成底部正中一颗圆钮（页面在顶部时这颗圆钮也藏起来，见 `presence`）。
     @Published private(set) var folded = false
-    /// 这次折叠 / 展开要不要播动画：打开面板时直接到位，不晃一下。
-    @Published private(set) var animates = true
+    /// 页面还在顶部附近：折叠时整颗藏起来，往下滚过一段才弹出。
+    @Published private(set) var nearTop = false
+    /// 这次变化用的动画（nil = 直接到位，比如打开面板时）。在发布状态之前设好，视图重画时读到的就是这次的。
+    private(set) var animation: Animation?
 
-    /// 设置里「不用时自动折叠」；经典样式时外面会传 false。
+    var presence: TabBarReveal.Presence { TabBarReveal.presence(folded: folded, nearTop: nearTop) }
+
+    /// 设置里「不用时自动折叠」；经典样式时外面会传 false。关掉后一直整条显示，也不藏。
     var autoFold = true {
         didSet {
             guard autoFold != oldValue else { return }
-            if autoFold { scheduleIdle() } else { cancelIdle(); setFolded(false) }
+            if autoFold { refreshNearTop(animated: true); scheduleIdle() } else { cancelIdle(); update(folded: false, nearTop: false) }
         }
     }
     /// 「更多」菜单开着：不折叠。
@@ -53,63 +57,69 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     static let idleDelay: TimeInterval = 2.5
-    static let leaveDelay: TimeInterval = 0.8
+    /// 鼠标离开后多久收起（原 0.8 秒，装机后嫌收得拖沓）。
+    static let leaveDelay: TimeInterval = 0.5
     /// 鼠标停留 0.12 秒才展开：只是路过（比如去点最底下那行）不算。
     static let hoverIntentDelay: TimeInterval = 0.12
-    /// 连续往下滚超过 24pt 折叠、往上滚超过 20pt 展开。
+    /// 展开时连续往下滚超过 24pt 折叠。
     static let foldScrollDistance: CGFloat = 24
-    static let expandScrollDistance: CGFloat = 20
-    /// 内容比可见区高出这么多才算「要滚动」；一屏放得下的页不折叠（折了也露不出新内容）。
-    static let scrollableSlack: CGFloat = 40
+    /// 滚轮事件之后这么久内的滚动算用户自己滚的（程序滚动，比如展开工具卡时的跟随滚动，不折叠）。
+    static let userScrollWindow: TimeInterval = 0.35
 
-    /// 当前页的滚动区（每页一个，切页时由 `TabBarScrollProbe` 换掉）。
-    weak var scrollView: NSScrollView?
+    /// 当前页的滚动区（每页一个，切页时由 `TabBarScrollProbe` 换掉）：换了就改听新的滚动位置。
+    weak var scrollView: NSScrollView? {
+        didSet {
+            guard scrollView !== oldValue else { return }
+            observeScroll()
+        }
+    }
 
-    private var overBar = false
     private var overZone = false
     private var idleTask: DispatchWorkItem?
     private var intentTask: DispatchWorkItem?
     private var leaveTask: DispatchWorkItem?
     private var scrollAccum: CGFloat = 0
+    private var lastOffset: CGFloat = 0
+    private var lastWheel: CFTimeInterval = 0
     private var wheelMonitor: Any?
+    private var moveMonitors: [Any] = []
+    private var scrollObservers: [NSObjectProtocol] = []
 
-    private var hovering: Bool { overBar || overZone }
+    /// 鼠标在展开热区里（热区盖住了胶囊和圆钮；「更多」菜单开着另由 menuOpen 挡住折叠）。
+    private var hovering: Bool { overZone }
 
     // MARK: 事件
 
-    /// 面板打开：长页面直接是折叠状态、不播动画（圆钮里的图标已经说明在哪页）；短页面保持展开。
+    /// 面板打开：长页面直接是折叠状态、不播动画（在顶部时连圆钮也不出现）；短页面保持展开。
     func panelOpened() {
         startWheelMonitor()
+        startPointerMonitor()
         scrollAccum = 0
-        overBar = false
+        lastOffset = scrollOffset
         overZone = false
-        let fold = autoFold && contentScrollable
-        if fold != folded { setFolded(fold, animated: false) }
+        let fold = autoFold && contentFoldable
+        update(folded: fold, nearTop: computeNearTop(), animation: nil)
         if !fold { scheduleIdle() }
     }
 
     func panelClosed() {
         stopWheelMonitor()
+        stopPointerMonitor()
+        overZone = false
         cancelIdle()
         intentTask?.cancel()
         leaveTask?.cancel()
     }
 
-    /// 切页、点过标签栏、从「更多」选了一页：展开一下，再按闲置规则收回。
+    /// 切页、点过标签栏、从「更多」选了一页：展开一下，再按闲置规则收回（新页面在顶部就收成藏起来）。
     func interacted() {
         scrollAccum = 0
         setFolded(false)
         scheduleIdleIfIdle()
     }
 
-    /// 鼠标在标签栏（胶囊、圆钮、菜单）上。
-    func barHover(_ inside: Bool) {
-        overBar = inside
-        pointerChanged()
-    }
-
-    /// 鼠标在展开热区里：折叠时只认圆钮周围（底部 56pt、左右各 80pt），展开时是底部 64pt。
-    func zoneHover(_ inside: Bool) {
+    /// 鼠标在展开热区里：折叠或藏起来时只认底部正中一小块（底部 52pt、左右各 80pt），展开时是底部一整条。
+    private func zoneHover(_ inside: Bool) {
         guard inside != overZone else { return }
         overZone = inside
         pointerChanged()
@@ -126,13 +136,34 @@ final class TabBarFoldModel: ObservableObject {
 
     private var contentScrollable: Bool {
         guard let scroll = scrollView, let doc = scroll.documentView else { return true }
-        return doc.bounds.height - scroll.contentView.bounds.height > Self.scrollableSlack
+        return TabBarReveal.isScrollable(contentHeight: doc.bounds.height, visibleHeight: scroll.contentView.bounds.height)
     }
 
-    private var atContentEnd: Bool {
-        guard let scroll = scrollView, let doc = scroll.documentView else { return false }
+    /// 能不能收成圆钮（比「能滚」宽一点：胶囊会压住最后一行的页也收）。
+    private var contentFoldable: Bool {
+        guard let scroll = scrollView, let doc = scroll.documentView else { return true }
+        return TabBarReveal.canFold(contentHeight: doc.bounds.height, visibleHeight: scroll.contentView.bounds.height)
+    }
+
+    /// 往下滚了多少（0 = 顶部）。SwiftUI 的滚动内容是翻转坐标，保险起见两种都算。
+    private var scrollOffset: CGFloat {
+        guard let scroll = scrollView, let doc = scroll.documentView else { return 0 }
         let visible = scroll.contentView.bounds
-        return doc.isFlipped ? visible.maxY >= doc.bounds.height - 4 : visible.minY <= 4
+        return doc.isFlipped ? visible.minY : doc.bounds.height - visible.maxY
+    }
+
+    private func computeNearTop() -> Bool {
+        guard autoFold, let scroll = scrollView, let doc = scroll.documentView else { return false }
+        let visibleHeight = scroll.contentView.bounds.height
+        return TabBarReveal.isNearTop(offset: Double(scrollOffset),
+                                      maxOffset: Double(doc.bounds.height - visibleHeight),
+                                      scrollable: contentScrollable, wasNearTop: nearTop)
+    }
+
+    private func refreshNearTop(animated: Bool) {
+        let top = computeNearTop()
+        guard top != nearTop else { return }
+        update(folded: folded, nearTop: top, animation: animated ? transition(to: TabBarReveal.presence(folded: folded, nearTop: top)) : nil)
     }
 
     private func pointerChanged() {
@@ -153,26 +184,23 @@ final class TabBarFoldModel: ObservableObject {
         }
     }
 
-    /// 用户自己滚（滚轮 / 触控板）。程序滚动（展开工具卡时的跟随滚动）不产生滚轮事件，天然不算。
-    private func userScrolled(deltaY: CGFloat) {
-        guard autoFold, deltaY != 0 else { return }
-        if atContentEnd {
-            // 滚到底：展开，看完了正好切页（iOS 也是这样）。
-            scrollAccum = 0
-            if folded { setFolded(false); scheduleIdleIfIdle() }
-            return
+    /// 滚动位置变了（用户滚、程序滚、内容变高变矮都会来）：过了顶部那一段弹出圆钮、回到顶部藏起来；
+    /// 展开时用户自己往下滚一段就收成圆钮。往上滚、滚到底不再自动展开（一路滚下来底栏不来回伸缩）。
+    private func scrollChanged() {
+        let offset = scrollOffset
+        let delta = offset - lastOffset
+        lastOffset = offset
+        guard autoFold else { return }
+        if delta != 0, CACurrentMediaTime() - lastWheel < Self.userScrollWindow {
+            scrollAccum = (scrollAccum == 0 || (delta > 0) == (scrollAccum > 0)) ? scrollAccum + delta : delta
+            // 还在顶部那段时先不收：不然一次下滑里会先「收起藏掉」、滚过 100pt 又「弹出」，播两段动画。
+            if scrollAccum > Self.foldScrollDistance, !folded, !hovering, !menuOpen, !dragging, !computeNearTop() {
+                scrollAccum = 0
+                update(folded: true, nearTop: computeNearTop(), animation: transition(to: .folded))
+                return
+            }
         }
-        // AppKit 的 deltaY < 0 是往下翻（看更下面的内容）。
-        let down = -deltaY
-        scrollAccum = (scrollAccum == 0 || (down > 0) == (scrollAccum > 0)) ? scrollAccum + down : down
-        if scrollAccum > Self.foldScrollDistance, !folded, !hovering, !menuOpen, !dragging {
-            setFolded(true)
-            scrollAccum = 0
-        } else if scrollAccum < -Self.expandScrollDistance, folded {
-            setFolded(false)
-            scrollAccum = 0
-            scheduleIdleIfIdle()
-        }
+        refreshNearTop(animated: true)
     }
 
     private func scheduleIdleIfIdle() {
@@ -202,21 +230,64 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     private func foldIfIdle() {
-        guard autoFold, !folded, !hovering, !menuOpen, !dragging, contentScrollable else { return }
+        guard autoFold, !folded, !hovering, !menuOpen, !dragging, contentFoldable else { return }
         setFolded(true)
     }
 
-    private func setFolded(_ value: Bool, animated: Bool = true) {
-        guard value != folded || animates != animated else { return }
-        animates = animated
-        folded = value
-        if !animated {
-            // 下一轮恢复成播动画（这一轮的变化已经按「不播」提交）。
-            DispatchQueue.main.async { [weak self] in self?.animates = true }
+    private func setFolded(_ value: Bool) {
+        let top = computeNearTop()
+        update(folded: value, nearTop: top, animation: transition(to: TabBarReveal.presence(folded: value, nearTop: top)))
+    }
+
+    /// 从现在的样子变到 `next` 用哪条动画。
+    private func transition(to next: TabBarReveal.Presence) -> Animation? {
+        switch (presence, next) {
+        case (_, .expanded): return Motion.tabBarExpand
+        case (.hidden, .folded): return Motion.tabBarAppear
+        case (.folded, .hidden): return Motion.tabBarHide
+        default: return Motion.tabBarFold
         }
     }
 
-    // MARK: 滚轮
+    private func update(folded nextFolded: Bool, nearTop nextTop: Bool, animation: Animation? = Motion.tabBarFold) {
+        guard nextFolded != folded || nextTop != nearTop else { return }
+        self.animation = animation
+        folded = nextFolded
+        nearTop = nextTop
+    }
+
+    // MARK: 滚动位置与滚轮
+
+    private func observeScroll() {
+        scrollObservers.forEach(NotificationCenter.default.removeObserver)
+        scrollObservers = []
+        scrollAccum = 0
+        guard let scroll = scrollView else { return }
+        lastOffset = scrollOffset
+        let center = NotificationCenter.default
+        scroll.contentView.postsBoundsChangedNotifications = true
+        scrollObservers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+            self?.scrollChanged()
+        })
+        if let doc = scroll.documentView {
+            // 内容变高变矮（展开工具卡、换统计区间）：能不能滚、还在不在顶部都可能变。
+            doc.postsFrameChangedNotifications = true
+            // 这个通知在布局过程中同步送到：推到下一轮再改状态，不在 SwiftUI 刷新途中发布变化。
+            scrollObservers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: doc, queue: .main) { [weak self] _ in
+                DispatchQueue.main.async { self?.scrollChanged() }
+            })
+        }
+        // 切到新页面（新的滚动区，在顶部）：标签栏这时多半正展开着，直接到位。探针是在 SwiftUI 刷新 / 布局途中
+        // 交来滚动区的，状态推到下一轮再改。
+        DispatchQueue.main.async { [weak self, weak scroll] in
+            guard let self, let scroll, self.scrollView === scroll else { return }
+            self.lastOffset = self.scrollOffset
+            let top = self.computeNearTop()
+            guard top != self.nearTop else { return }
+            self.update(folded: self.folded, nearTop: top,
+                        animation: self.folded ? self.transition(to: TabBarReveal.presence(folded: true, nearTop: top)) : nil)
+        }
+    }
 
     private func startWheelMonitor() {
         guard wheelMonitor == nil else { return }
@@ -226,30 +297,93 @@ final class TabBarFoldModel: ObservableObject {
         }
     }
 
-    deinit { stopWheelMonitor() }
+    deinit {
+        stopWheelMonitor()
+        stopPointerMonitor()
+        scrollObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     private func stopWheelMonitor() {
         if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
         wheelMonitor = nil
     }
 
+    /// 鼠标位置：和悬停卡片一样用全局 + 本地两个 mouseMoved 监视。macOS 26/27 的菜单栏面板收不到
+    /// NSTrackingArea（SwiftUI 的 onHover / onContinuousHover 靠它），装机实测一下子移到底部正中唤不出底栏、
+    /// 点下去穿到了后面的工具行。全局监视收发给别的应用的移动，本地的补上发给 Tokei 自己窗口的。
+    private func startPointerMonitor() {
+        guard moveMonitors.isEmpty else { return }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
+            self?.pointerMoved()
+        }) { moveMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
+            self?.pointerMoved()
+            return event
+        }) { moveMonitors.append(local) }
+    }
+
+    private func stopPointerMonitor() {
+        moveMonitors.forEach(NSEvent.removeMonitor)
+        moveMonitors = []
+    }
+
+    /// 热区以当前页滚动区为准（悬浮标签栏贴着它的底边、和它一样宽）。
+    private func pointerMoved() {
+        guard let scroll = scrollView, let window = scroll.window, window.isVisible else { zoneHover(false); return }
+        let p = scroll.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        let b = scroll.bounds
+        guard b.contains(p) else { zoneHover(false); return }
+        let fromBottom = scroll.isFlipped ? b.maxY - p.y : p.y - b.minY
+        let inside = folded
+            ? fromBottom <= FloatingTabBar.foldedZoneHeight && abs(p.x - b.midX) <= FloatingTabBar.foldedZoneHalfWidth
+            : fromBottom <= FloatingTabBar.expandedZoneHeight
+        zoneHover(inside)
+    }
+
+    /// 只记下「用户刚滚过」：真正的滚动距离从滚动位置算（滚轮、触控板惯性都准）。
     private func handleWheel(_ event: NSEvent) {
         guard let scroll = scrollView, let window = scroll.window, event.window === window else { return }
         let point = scroll.convert(event.locationInWindow, from: nil)
         guard scroll.bounds.contains(point) else { return }
-        userScrolled(deltaY: event.scrollingDeltaY)
+        lastWheel = CACurrentMediaTime()
     }
 }
 
-/// 放进页面滚动内容里：把外面那个 NSScrollView 交给折叠规则（判断能不能滚、滚到底没有、滚轮落在哪）。
+/// 放进页面滚动内容里：把外面那个 NSScrollView 交给折叠规则（能不能滚、滚到哪了、滚轮落在哪）。
+/// 和 `SkinSceneAnchor` 一样在进窗口、每次布局时都上报：只在 SwiftUI 刷新时找一次会漏（装机实测没接上）。
 struct TabBarScrollProbe: NSViewRepresentable {
     let model: TabBarFoldModel
 
-    func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
+    func makeNSView(context: Context) -> ProbeView { ProbeView(model: model) }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async { [weak view] in
-            guard let scroll = view?.enclosingScrollView else { return }
+    func updateNSView(_ view: ProbeView, context: Context) {
+        view.model = model
+        view.report()
+    }
+
+    final class ProbeView: NSView {
+        weak var model: TabBarFoldModel?
+
+        init(model: TabBarFoldModel) {
+            self.model = model
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            report()
+        }
+
+        override func layout() {
+            super.layout()
+            report()
+        }
+
+        func report() {
+            guard window != nil, let scroll = enclosingScrollView, let model, model.scrollView !== scroll else { return }
             model.scrollView = scroll
         }
     }
@@ -267,14 +401,16 @@ struct FloatingTabBar: View {
     @State private var menuOpen = false
     @Namespace private var glass
 
-    static let barHeight: CGFloat = 56
-    static let foldedSize: CGFloat = 44
-    static let margin: CGFloat = 14
+    static let barHeight = CGFloat(TabBarReveal.expandedHeight)
+    static let foldedSize = CGFloat(TabBarReveal.foldedSize)
+    static let margin = CGFloat(TabBarReveal.bottomMargin)
     static let gap: CGFloat = 8
-    /// 页面内容底部要留的空白：展开时最后一行能滚到胶囊上面。
-    static let contentInset: CGFloat = barHeight + margin + 6
-    /// 鼠标展开热区：折叠时圆钮周围（底部 56pt、左右各 80pt），展开时底部 64pt 整条。
-    static let foldedZoneHeight: CGFloat = 56
+    /// 页面内容底部要留的空白：只放得下折叠圆钮（悬浮的胶囊展开时盖住一点内容没关系）。
+    static let contentInset = CGFloat(TabBarReveal.contentInset)
+    /// 关掉自动折叠时胶囊一直展开：按胶囊留空，最后一行滚到底不被盖住。
+    static let expandedContentInset = CGFloat(TabBarReveal.expandedContentInset)
+    /// 鼠标展开热区：折叠或藏起来时圆钮周围（底部 52pt、左右各 80pt），展开时底部 64pt 整条。
+    static let foldedZoneHeight: CGFloat = 52
     static let foldedZoneHalfWidth: CGFloat = 80
     static let expandedZoneHeight: CGFloat = 64
 
@@ -293,7 +429,9 @@ struct FloatingTabBar: View {
             }
             if model.folded { folded } else { expanded }
         }
-        .animation(model.animates ? (model.folded ? Motion.tabBarFold : Motion.tabBarExpand) : nil, value: model.folded)
+        .animation(model.animation, value: model.presence)
+        // 页面在顶部、圆钮藏着时新版本橙点出现 / 消失：圆钮跟着弹出 / 收起，不突然闪现。
+        .animation(hidden ? Motion.tabBarHide : Motion.tabBarAppear, value: hidden)
         .onChange(of: menuOpen) { model.menuOpen = $0 }
         .onChange(of: model.folded) { if $0 { menuOpen = false } }
     }
@@ -318,7 +456,6 @@ struct FloatingTabBar: View {
                     FloatingGlass(shape: Capsule(style: .continuous))
                         .matchedGeometryEffect(id: "glass", in: glass)
                 }
-                .onHover { model.barHover($0) }
             moreButton
                 .matchedGeometryEffect(id: "more", in: glass)
         }
@@ -358,7 +495,6 @@ struct FloatingTabBar: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .onHover { model.barHover($0) }
         .help(L("更多"))
     }
 
@@ -374,7 +510,6 @@ struct FloatingTabBar: View {
         .padding(5)
         .frame(width: 172)
         .background(FloatingGlass(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
-        .onHover { model.barHover($0) }
     }
 
     // MARK: 折叠
@@ -395,7 +530,7 @@ struct FloatingTabBar: View {
             .frame(width: Self.foldedSize, height: Self.foldedSize)
             .overlay(alignment: .topTrailing) {
                 // 折叠后「更多」圆钮收起来了，有新版本的橙点挂到这颗圆钮上，不丢提示。
-                if !badged.isEmpty && !badged.contains(selected) {
+                if foldedBadged {
                     Circle().fill(Color.orange).frame(width: 7, height: 7).offset(x: -6, y: 6)
                 }
             }
@@ -408,10 +543,18 @@ struct FloatingTabBar: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .onHover { model.barHover($0) }
         .help(currentTab?.label ?? "")
+        // 页面在顶部：整颗缩小淡出、点不到；往下滚过一段从正中弹出来。
+        .scaleEffect(hidden ? 0.5 : 1)
+        .opacity(hidden ? 0 : 1)
+        .allowsHitTesting(!hidden)
+        .accessibilityHidden(hidden)
         .padding(.bottom, Self.margin)
     }
+
+    /// 有新版本时折叠圆钮挂着橙点（「更多」收起来了，别处不显示），在顶部也不藏，不丢提示。
+    private var hidden: Bool { model.presence == .hidden && !foldedBadged }
+    private var foldedBadged: Bool { !badged.isEmpty && !badged.contains(selected) }
 }
 
 /// 悬浮胶囊、圆钮、菜单共用的底：不透一点底下的字（内容会从下面滚过去）。
