@@ -10,7 +10,7 @@
 
 ## 更新时间
 
-2026-12-02 04:48 UTC
+2026-12-02 04:53 UTC
 
 ## 最后更新的账号和会话
 
@@ -19,7 +19,7 @@
 
 ## 状态
 
-交接机制已完成并合并（PR #10）；接手核对完成；本次只修正 LATEST.md 与实际状态的出入。
+交接机制已完成并合并（PR #10），项目指令已粘贴，接手实测已通过；本次修正 LATEST.md 的 PR #11 待合并。唯一剩下的事项是 PR #9 的 Mac 验证。
 
 ## 目标与边界
 
@@ -34,10 +34,12 @@
 - PR #8 `feat/mouse-glow` 已关闭未合并（鼠标跟随柔光点，Jason 决定放弃）。
 - 交接机制已在主分支：`AGENTS.md`（`CLAUDE.md` 软链接）第 7 节「跨账号交接约定」，以及 `docs/handoff/` 下 `LATEST.md`、`PROMPTS.md`、`PROJECT_INSTRUCTIONS.md`、`archive/.gitkeep`。`AGENTS.md` 当前 92 行、7881 字节，在 130 行 / 12KB 上限内。
 - 私有仓 `ZhangJiShun/tokei-glass` 可见性为 `private`，默认分支 `glass-redesign`；云端克隆里它的远程名是 `origin`。
+- PR #11（本次 LATEST.md 修正，草稿，`claude/project-thread-sx6jkq` → `glass-redesign`）已开，用 GitHub API 查到。
+- 项目指令（`PROJECT_INSTRUCTIONS.md` 的文本）已粘贴到项目设置：Jason 2026-12-02 12:53（Asia/Taipei）告知。
+- 接手流程实测已通过（用 `PROMPTS.md` 的「接手」提示词在账号 B 跑通，读写私有仓正常）：Jason 告知，本线程本身就是这次实测。
 
 未验证：
 - PR #9 `feat/floating-tabbar`（底部标签栏改悬浮胶囊，草稿，1 个提交 `c6307b1`）：描述写明云端 Python 测试全绿，但未在 Mac 上 `swift build`、未装机看效果；由另一个线程负责在 Mac 上编译装机，本线程不动它。
-- 第二个账号能否读写本私有仓库、第二个账号的项目设置里是否已粘贴 `PROJECT_INSTRUCTIONS.md`：本线程无法直接确认（本线程能读写仓库，说明至少这个账号可以）。
 
 ## 关键决定
 
@@ -49,20 +51,16 @@
 ## 阻塞与待确认
 
 - PR #9：待 Mac 上编译、装机，Jason 确认效果后决定是否合并。
-- 把 `docs/handoff/PROJECT_INSTRUCTIONS.md` 的文本粘贴到另一个账号的项目设置：待 Jason 确认是否已做。
-- 本次 LATEST.md 修正的推送和开 PR：待 Jason 批准。
 
 ## 下一步
 
-1. 推送本次修正分支并开 PR 合进 `glass-redesign`（待 Jason 批准）。
-2. 在另一个账号用 `docs/handoff/PROMPTS.md` 的「接手」提示词实测一次，并确认它能读写私有仓。
-3. PR #9 悬浮标签栏在 Mac 上 `swift build` + `scripts/dev-install.sh` 验证（另一个线程负责）。
+1. PR #9 悬浮标签栏在 Mac 上 `swift build` + `scripts/dev-install.sh` 验证（另一个线程负责）。
 
 ## 相关分支、PR 与路径
 
 - 主分支：`glass-redesign`（私有仓默认分支）
 - 本次修正分支：`claude/project-thread-sx6jkq`
-- 在开 PR：#9 `feat/floating-tabbar` → `glass-redesign`（草稿）
+- 在开 PR：#9 `feat/floating-tabbar` → `glass-redesign`（草稿）；#11 本次 LATEST.md 修正 → `glass-redesign`（草稿，待合并）
 - 远端遗留分支（对应 PR 均已合并或关闭，可日后清理，需 Jason 同意）：`chore/handoff-setup`、`feat/mouse-glow`、`feat/reset-card-unified`、`feat/ring-hover-orbit-label`、`feat/tool-expand-spotlight`、`fix/expand-smooth`、`fix/news-expand`、`fix/news-footer-oneline`、`fix/sync-row-collapse`
 - 交接文件：`docs/handoff/LATEST.md`、`docs/handoff/PROMPTS.md`、`docs/handoff/PROJECT_INSTRUCTIONS.md`、`docs/handoff/archive/`
 
