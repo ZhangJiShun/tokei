@@ -102,6 +102,12 @@ enum Motion {
     static var carouselTint: Animation? {
         reduced ? nil : .easeOut(duration: 0.5).delay(0.5)
     }
+    /// 悬浮标签栏展开（2026-12-02 效果图定稿 A3「水滴分裂」）：轻回弹的弹簧，胶囊撑开、「更多」圆钮同时从正中分出去。
+    static var tabBarExpand: Animation { reduced ? fade : .spring(response: 0.48, dampingFraction: 0.78) }
+    /// 悬浮标签栏折叠：干脆减速、不回弹（看内容时底下不晃），比展开快。
+    static var tabBarFold: Animation { reduced ? fade : .timingCurve(0.4, 0, 0.2, 1, duration: 0.42) }
+    /// 标签栏里的格子、圆钮图标淡入淡出（跟在外框后面一点）。
+    static var tabBarContent: Animation { reduced ? fade : .easeOut(duration: 0.22).delay(0.08) }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
     /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。

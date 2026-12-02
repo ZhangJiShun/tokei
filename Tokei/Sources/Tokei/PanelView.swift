@@ -60,6 +60,14 @@ struct PanelView: View {
     @AppStorage("panelBackdropMotion") var backdropMotion = true
     /// 鼠标移出面板后自动收起（默认开）。固定住的面板不收。
     @AppStorage("panelAutoCollapse") var panelAutoCollapse = true
+    /// 标签栏样式：悬浮（胶囊 + 「更多」圆钮，液态玻璃皮肤默认）/ 经典（原来贴底的 7 格）。2026-12-02 效果图定稿。
+    @AppStorage(TabBarStyle.defaultsKey) var tabBarStyle = TabBarStyle.floating.rawValue
+    /// 悬浮标签栏不用时自动折叠成底部正中一颗圆钮。
+    @AppStorage(TabBarStyle.autoFoldKey) var tabBarAutoFold = true
+    /// 悬浮标签栏的折叠规则（闲置、滚动、悬停、打开面板）。
+    @StateObject var tabFold = TabBarFoldModel()
+    /// 页面区（标题栏和底部之间）的大小：算鼠标是否在标签栏展开热区里。
+    @State var pageAreaSize: CGSize = .zero
     @State var brightnessOpen = false
     /// 标题栏「额外重置」胶囊点开的四家一览。
     @State var resetOverviewOpen = false
@@ -252,7 +260,21 @@ struct PanelView: View {
                             .id(mode.isStats ? Self.statsTabID : mode.rawValue)
                             .transition(Motion.pageTransition)
                     }
-                    tabBar
+                    // 悬浮标签栏浮在页面上（内容从它下面滚过去），经典样式仍贴在底部占一行。
+                    .overlay(alignment: .bottom) {
+                        if usesFloatingTabBar {
+                            GeometryReader { geo in
+                                floatingTabBar.frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+                            }
+                        }
+                    }
+                    .background(GeometryReader { geo in
+                        Color.clear
+                            .onAppear { pageAreaSize = geo.size }
+                            .onChange(of: geo.size) { pageAreaSize = $0 }
+                    })
+                    .onContinuousHover { tabZoneHover($0) }
+                    if !usesFloatingTabBar { tabBar }
                 }
                 // 换语言、换皮肤时整棵内容树重建：各页面是独立视图，输入不变时不会自己重算文案和配色。
                 .id(contentIdentity)
@@ -289,6 +311,7 @@ struct PanelView: View {
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
         .onChange(of: mode) { next in
             if next.isStats { lastStatsMode = next }
+            if usesFloatingTabBar { tabFold.interacted() }
             layout.pageDidChange(next.rawValue, width: pageWidth(for: next))
         }
         .onChange(of: store.quotaNavigationTool) { tool in
@@ -300,7 +323,19 @@ struct PanelView: View {
             withAnimation(Motion.page) { mode = .cards }
             store.quotaNavigationTool = nil
         }
+        .onAppear { syncTabFoldSettings() }
+        .onChange(of: tabBarStyle) { _ in syncTabFoldSettings() }
+        .onChange(of: tabBarAutoFold) { _ in syncTabFoldSettings() }
         .onChange(of: store.popoverVisible) { visible in
+            if usesFloatingTabBar {
+                if visible {
+                    syncTabFoldSettings()
+                    // 等新页面的滚动区就位（量得出能不能滚）再决定开面板时是否直接折叠。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { tabFold.panelOpened() }
+                } else {
+                    tabFold.panelClosed()
+                }
+            }
             if visible {
                 // 从额度提醒跳进来的，停在提醒的那个工具上，不自动换。
                 dialAuto = (notificationTool == nil && store.quotaNavigationTool == nil) ? store.dialAutoCandidates : []
@@ -363,37 +398,75 @@ struct PanelView: View {
         .padding(.bottom, 6)
     }
 
-    /// 底部标签栏：总览 · 统计 · 资讯 · 账号 · 项目 · 小工具 · 设置，固定在面板底部。
+    /// 底部 7 个标签：总览 · 统计 · 资讯 · 账号 · 项目 · 小工具 · 设置（资讯可在设置里关掉）。
+    var panelTabs: [PanelTab] {
+        [
+            .init(id: PanelMode.cards.rawValue, icon: "square.grid.2x2", label: L("总览")),
+            // 额度页和数据页合成一个「统计」标签，页面顶部「额度 | 用量」切换（两页内容原样不动）。
+            .init(id: Self.statsTabID, icon: "chart.bar", label: L("统计")),
+        ] + (aihotNewsEnabled ? [
+            // AIHOT 热点榜 + 日报（2026-12-01 效果图 v4）；设置 › 隐私与网络 里关掉后整格不显示。
+            PanelTab(id: PanelMode.news.rawValue, icon: "newspaper", label: L("资讯")),
+        ] : []) + [
+            .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
+            .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
+            .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("小工具")),
+            .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
+        ]
+    }
+
+    var selectedTabID: String { mode.isStats ? Self.statsTabID : mode.rawValue }
+    /// 有待装的新版本时「设置」挂橙点（悬浮样式下挂在「更多」圆钮和折叠圆钮上）。
+    var badgedTabs: Set<String> { updater.pendingUpdateTag == nil ? [] : [PanelMode.settings.rawValue] }
+
+    /// 悬浮标签栏只在液态玻璃皮肤下用（其他皮肤的底栏各有自己的造型）；设置里选了经典就贴底。
+    var usesFloatingTabBar: Bool { Theme.liquid && tabBarStyle != TabBarStyle.classic.rawValue }
+
+    func selectTab(_ id: String) {
+        if id == Self.statsTabID {
+            guard !mode.isStats else { return }
+            withAnimation(Motion.page) { mode = lastStatsMode }
+            return
+        }
+        // 已在设置的子页里，再点「设置」回到目录（系统设置、iOS 都是这样）。
+        if id == PanelMode.settings.rawValue, mode == .settings, settingsPage != nil {
+            withAnimation(Motion.page) { settingsPage = nil }
+            return
+        }
+        guard let next = PanelMode(rawValue: id), next != mode else { return }
+        withAnimation(Motion.page) { mode = next }
+    }
+
+    /// 经典样式：贴底的 7 格，固定在面板底部。
     var tabBar: some View {
-        PanelTabBar(
-            tabs: [
-                .init(id: PanelMode.cards.rawValue, icon: "square.grid.2x2", label: L("总览")),
-                // 额度页和数据页合成一个「统计」标签，页面顶部「额度 | 用量」切换（两页内容原样不动）。
-                .init(id: Self.statsTabID, icon: "chart.bar", label: L("统计")),
-            ] + (aihotNewsEnabled ? [
-                // AIHOT 热点榜 + 日报（2026-12-01 效果图 v4）；设置 › 隐私与网络 里关掉后整格不显示。
-                PanelTab(id: PanelMode.news.rawValue, icon: "newspaper", label: L("资讯")),
-            ] : []) + [
-                .init(id: PanelMode.accounts.rawValue, icon: "person.2", label: L("账号")),
-                .init(id: PanelMode.projects.rawValue, icon: "folder", label: L("项目")),
-                .init(id: PanelMode.tools.rawValue, icon: "wrench.and.screwdriver", label: L("小工具")),
-                .init(id: PanelMode.settings.rawValue, icon: "gearshape", label: L("设置")),
-            ],
-            selected: mode.isStats ? Self.statsTabID : mode.rawValue,
-            badged: updater.pendingUpdateTag == nil ? [] : [PanelMode.settings.rawValue]
-        ) { id in
-            if id == Self.statsTabID {
-                guard !mode.isStats else { return }
-                withAnimation(Motion.page) { mode = lastStatsMode }
-                return
-            }
-            // 已在设置的子页里，再点「设置」回到目录（系统设置、iOS 都是这样）。
-            if id == PanelMode.settings.rawValue, mode == .settings, settingsPage != nil {
-                withAnimation(Motion.page) { settingsPage = nil }
-                return
-            }
-            guard let next = PanelMode(rawValue: id), next != mode else { return }
-            withAnimation(Motion.page) { mode = next }
+        PanelTabBar(tabs: panelTabs, selected: selectedTabID,
+                    badged: updater.pendingUpdateTag == nil ? [] : [PanelMode.settings.rawValue]) { selectTab($0) }
+    }
+
+    /// 悬浮样式：前 4 个放胶囊里，其余进「更多」（资讯关掉时项目补位到外面）。
+    var floatingTabBar: some View {
+        let tabs = panelTabs
+        return FloatingTabBar(mainTabs: Array(tabs.prefix(4)), moreTabs: Array(tabs.dropFirst(4)),
+                              selected: selectedTabID, badged: badgedTabs, model: tabFold) { selectTab($0) }
+    }
+
+    func syncTabFoldSettings() {
+        tabFold.autoFold = usesFloatingTabBar && tabBarAutoFold
+    }
+
+    /// 鼠标在不在展开热区：折叠时只认圆钮周围一小块（去点最底下那行的左右两边不会弹出来挡住），展开时是底部一整条。
+    func tabZoneHover(_ phase: HoverPhase) {
+        guard usesFloatingTabBar else { return }
+        switch phase {
+        case .active(let p):
+            let fromBottom = pageAreaSize.height - p.y
+            let inside = tabFold.folded
+                ? fromBottom <= FloatingTabBar.foldedZoneHeight
+                    && abs(p.x - pageAreaSize.width / 2) <= FloatingTabBar.foldedZoneHalfWidth
+                : fromBottom <= FloatingTabBar.expandedZoneHeight
+            tabFold.zoneHover(inside)
+        case .ended:
+            tabFold.zoneHover(false)
         }
     }
 
@@ -423,6 +496,8 @@ struct PanelView: View {
                         prominent: true)
     }
 
+    var floatingTabBarInset: CGFloat { usesFloatingTabBar ? FloatingTabBar.contentInset : 0 }
+
     @ViewBuilder
     var pageScroll: some View {
         if mode == .projects {
@@ -431,6 +506,8 @@ struct PanelView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.horizontal, Theme.outerPad)
                     .padding(.vertical, 4)
+                    .padding(.bottom, floatingTabBarInset)
+                    .background { if usesFloatingTabBar { TabBarScrollProbe(model: tabFold) } }
                     // 滚动条跟随皮肤：无槽细滑块（接了鼠标也不出现白色的传统滚动条）。
                     .skinScroller()
                     .skinSceneAnchor(.scroll)
@@ -446,6 +523,9 @@ struct PanelView: View {
                         .skinSceneAnchor(.scroll)
                         .environment(\.toolScrollMetrics, toolScrollMetrics)
                         .padding(.bottom, toolScrollSlack)
+                        // 悬浮标签栏盖在内容上：底部垫出它的高度，最后一行能滚到它上面。
+                        .padding(.bottom, floatingTabBarInset)
+                        .background { if usesFloatingTabBar { TabBarScrollProbe(model: tabFold) } }
                 }
                 // 统计页「额度 | 用量」和资讯页「热点 | 日报」都是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
                 .onChange(of: mode) { next in

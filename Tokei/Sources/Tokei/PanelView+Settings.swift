@@ -165,7 +165,7 @@ extension PanelView {
         return L("双额度显示：%@。", shown)
     }
 
-    /// 外观与皮肤子页的「界面」卡：字体大小、背景动效、自动收起（皮肤在它上面的 SkinPicker 里）。
+    /// 外观与皮肤子页的「界面」卡：字体大小、背景动效、自动收起、标签栏样式（皮肤在它上面的 SkinPicker 里）。
     var settingsAppearanceSection: some View {
         settingsSection("textformat.size", L("界面")) {
             settingsControlRow(L("字体大小")) {
@@ -178,6 +178,20 @@ extension PanelView {
             settingsRowCaption(L("皮肤背景里的云、光斑、水纹会慢慢动"))
             settingsToggleRow(L("鼠标移开后自动收起"), isOn: $panelAutoCollapse)
             settingsRowCaption(L("固定面板（标题栏图钉）时不收起"))
+            // 2026-12-02 悬浮标签栏：做成设置项，随时能换回原来贴底的 7 格。
+            settingsControlRow(L("标签栏样式")) {
+                ChoiceSegmented(
+                    options: TabBarStyle.allCases.map { (id: $0.rawValue, label: $0.label) },
+                    selection: $tabBarStyle)
+                    .frame(width: 104)
+            }
+            settingsRowCaption(tabBarStyle == TabBarStyle.classic.rawValue
+                ? L("经典：原来贴底的 7 格，一直显示")
+                : L("悬浮：常用 4 页 + 「更多」，不用时缩成底部一颗圆钮（液态玻璃皮肤）"))
+            if tabBarStyle != TabBarStyle.classic.rawValue {
+                settingsToggleRow(L("不用时自动折叠"), isOn: $tabBarAutoFold)
+                settingsRowCaption(L("闲置或往下滚时缩成圆钮，鼠标停到底部就展开"))
+            }
         }
     }
 
