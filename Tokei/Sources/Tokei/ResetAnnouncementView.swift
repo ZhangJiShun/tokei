@@ -80,8 +80,8 @@ struct ResetTitleCapsule: View {
             ResetCapsuleIcon(mark: source.iconMark, ring: ring, stale: stale, breathing: breathing)
             if let label {
                 Text(label)
-                    .font(.num(Theme.fontSize(10.5), .semibold))
-                    .foregroundStyle(stale ? Theme.tSecondary : (landed ? Color.green : Theme.tPrimary))
+                    .font(.num(Theme.fontSize(11), .semibold))
+                    .foregroundStyle(stale ? Theme.tSecondary : (landed ? Self.landedInk : Theme.tPrimary))
             }
             if failed {
                 Circle().fill(Color.orange).frame(width: 5, height: 5)
@@ -89,14 +89,17 @@ struct ResetTitleCapsule: View {
         }
         .lineLimit(1)
         .fixedSize()
-        .padding(.leading, 3).padding(.trailing, label == nil && !failed ? 3 : 9)
-        .frame(height: 22)
+        .padding(.leading, 3).padding(.trailing, label == nil && !failed ? 3 : 10)
+        .frame(height: 24)
         .background(
-            Capsule().fill(Theme.tSecondary.opacity(0.09))
+            Capsule().fill(Theme.controlFill)
                 .overlay(Capsule().strokeBorder(Theme.separator, lineWidth: 0.5))
         )
         .contentShape(Capsule())
     }
+
+    /// 「已重置」的绿字：系统绿在浅色彩底上太淡（2026-12-02 Jason：发虚看不清），浅色用深一档的绿。
+    static let landedInk = Color(light: Color(red: 0.10, green: 0.53, blue: 0.24), dark: Color(red: 0.42, green: 0.86, blue: 0.50))
 
     private func capsule(_ source: ResetSource, _ highlight: ResetFeed.Highlight, now: Date) -> some View {
         let monitor = board.monitor(source)
@@ -134,14 +137,16 @@ private struct ResetCapsuleIcon: View {
     @State private var wide = false
 
     var body: some View {
-        AccountToolIcon(mark: mark, size: 11)
+        // 图标放大到 14pt、底下垫一层不透明圆片：11pt 叠在半透明底上会发虚（2026-12-02）。
+        AccountToolIcon(mark: mark, size: 14)
             .saturation(stale ? 0 : 1)
             .opacity(stale ? 0.55 : 1)
-            .frame(width: 16, height: 16)
-            .overlay(Circle().strokeBorder(ring.opacity(0.7), lineWidth: 1.5))
+            .frame(width: 18, height: 18)
+            .background(Circle().fill(Theme.bubbleFill))
+            .overlay(Circle().strokeBorder(ring, lineWidth: 1.5))
             .background(
                 Circle().stroke(ring.opacity(0.3), lineWidth: 3)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 18, height: 18)
                     .opacity(animating && wide ? 1 : 0)
             )
             .onAppear { start() }
@@ -330,7 +335,7 @@ struct ResetOverviewPopover: View {
         switch d.tone {
         case .muted: color = stale && d.kind != .idle ? Theme.tSecondary : Theme.tTertiary
         case .warn: color = Theme.tTertiary
-        case .green: color = .green
+        case .green: color = ResetTitleCapsule.landedInk
         case .tool: color = source.tint
         }
         return (d.chip, color, d.subline)
