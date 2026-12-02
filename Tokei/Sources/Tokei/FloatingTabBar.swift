@@ -6,8 +6,8 @@ import AppKit
 // 不用时整条收拢成底部正中一颗玻璃圆钮（里面是当前页图标），鼠标停过去展开。
 // 设置 › 外观与皮肤 › 界面 里可以换回「经典」（原来贴底的 7 格），也可以关掉自动折叠。
 //
-// 动画只动位移、缩放、透明度和这一小块玻璃自己的外框；不加背景模糊（面板本身已是一层毛玻璃，
-// 见 LiquidGlass.swift 开头），所以离屏截图和真实窗口一样。
+// 动画只动位移、缩放、透明度和这一小块玻璃自己的外框。浅色玻璃不加背景模糊（面板本身已是一层毛玻璃，
+// 见 LiquidGlass.swift 开头）；深色是「卡片同款」暗底，下面垫一层系统毛玻璃把滚过的字糊掉（见 `FloatingGlass`）。
 
 /// 标签栏样式（设置里那一行）。
 enum TabBarStyle: String, CaseIterable {
@@ -414,13 +414,27 @@ struct FloatingTabBar: View {
     }
 }
 
-/// 悬浮胶囊、圆钮、菜单共用的玻璃：不透一点底下的字（内容会从下面滚过去），控件层的亮边 + 轻投影。
+/// 悬浮胶囊、圆钮、菜单共用的底：不透一点底下的字（内容会从下面滚过去）。
+/// 浅色：控件层的亮边玻璃 + 轻投影。
+/// 深色（2026-12-02 效果图「卡片同款」定稿）：和总览大卡同一种暗底（`LiquidContentSurface`：略沉的暗面 +
+/// 上亮下淡的 0.5pt 发丝边，无光泽、无投影），整页只剩一种暗面。原来写死的近黑底（白 12% × 82%）+ 黑 32% 投影
+/// 在偏色的面板上像一块黑胶布。胶囊下面有内容滚过，所以先垫一层系统毛玻璃把字糊掉；糊开的字会把底提亮，
+/// 暗面给到黑 32%（卡片是 16%），看上去和卡片一样深。
 private struct FloatingGlass<S: InsettableShape>: View {
     var shape: S
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        shape.fill(Color(light: Color.white.opacity(0.78), dark: Color(white: 0.12).opacity(0.82)))
-            .overlay(LiquidControlSurface(shape: shape, lift: 1.2))
-            .shadow(color: Color(light: Color.black.opacity(0.14), dark: Color.black.opacity(0.32)), radius: 10, y: 4)
+        if scheme == .dark {
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill(Theme.floatingBarFillDark))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Theme.contentCardEdgeTopDark, Theme.contentCardEdgeBottomDark],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
+        } else {
+            shape.fill(Color.white.opacity(0.78))
+                .overlay(LiquidControlSurface(shape: shape, lift: 1.2))
+                .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+        }
     }
 }
 

@@ -189,6 +189,8 @@ enum Theme {
     static let contentCardFillDark = Color.black.opacity(0.16)
     static let contentCardEdgeTopDark = Color.white.opacity(0.09)
     static let contentCardEdgeBottomDark = Color.white.opacity(0.035)
+    /// 悬浮标签栏深色底（`FloatingGlass`）：和内容卡片同一种暗面，但下面垫了毛玻璃、糊开的字会提亮，所以给到 32%，看上去和卡片（16%）一样深。
+    static let floatingBarFillDark = Color.black.opacity(0.32)
     /// 深色内容卡片悬停时叠的白（只微微提亮，不浮起）。
     static let contentCardHoverLiftDark = 0.03
     /// 液态分段控件的槽（`LiquidTrackSurface`）深色值：浅浅的凹槽，上边暗、下边亮一点；选中镜片仍是玻璃。
