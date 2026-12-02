@@ -299,6 +299,7 @@ struct PanelView: View {
                                      panelVisible: store.popoverVisible, onSelect: openResetDetail))
         .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
         .environment(\.maskPersonalInfo, store.captureMode)
+        .environment(\.tokeiPanelVisible, RenderMode.offscreen ? true : gate.isOpen)
         .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
         .onChange(of: mode) { next in
@@ -660,7 +661,8 @@ struct PanelView: View {
     var pageContent: some View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
             if mode.isStats {
-                KeepAliveSwitch(selection: mode, ids: [PanelMode.quotaHistory, PanelMode.dashboard]) { page in
+                KeepAliveSwitch(selection: mode, ids: [PanelMode.quotaHistory, PanelMode.dashboard],
+                                trimModel: store.panelTrimModel) { page in
                     if page == .quotaHistory {
                         QuotaHistoryView(history: store.quotaHistory,
                                          accounts: store.usage?.claude.accounts ?? [],

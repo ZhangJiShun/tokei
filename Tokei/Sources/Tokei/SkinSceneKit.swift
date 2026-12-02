@@ -53,7 +53,10 @@ struct PerlinNoise {
 
 enum SkinTexture {
     private static var cache: [String: CGImage] = [:]
-    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    static func purgeCache() {
+        cache.removeAll()
+    }
 
     /// 噪声纹理：每个像素算分形噪声 n，透明度 = clamp(amul × n + aadd)，颜色固定。
     /// 和效果图的 SVG feTurbulence + feColorMatrix 同一个思路：
@@ -98,7 +101,7 @@ enum SkinTexture {
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
         if blur > 0, let b = blurred(image, radius: blur * scale) { image = b }
-        if cache.count > 80 { cache.removeAll() }
+        if cache.count >= 16 { cache.removeAll() }
         cache[key] = image
         return image
     }
@@ -120,20 +123,23 @@ enum SkinTexture {
         guard var image = ctx.makeImage() else { return nil }
         if blur > 0, let b = blurred(image, radius: Double(blur * scale)) { image = b }
         if let key {
-            if cache.count > 80 { cache.removeAll() }
+            if cache.count >= 16 { cache.removeAll() }
             cache[key] = image
         }
         return image
     }
 
-    /// 高斯模糊：放在无限大的透明底上再模糊，边缘自然淡出成透明，裁回原尺寸。
+    /// 高斯模糊：放在无限大的透明底上再模糊，边缘自然淡出成透明，裁回原尺寸。按需建上下文避免常驻显存/内存。
     static func blurred(_ image: CGImage, radius: Double) -> CGImage? {
-        let input = CIImage(cgImage: image)
-        guard let f = CIFilter(name: "CIGaussianBlur") else { return nil }
-        f.setValue(input.composited(over: CIImage(color: .clear)), forKey: kCIInputImageKey)
-        f.setValue(radius, forKey: kCIInputRadiusKey)
-        guard let out = f.outputImage?.cropped(to: input.extent) else { return nil }
-        return ciContext.createCGImage(out, from: input.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        autoreleasepool {
+            let ciContext = CIContext(options: [.cacheIntermediates: false])
+            let input = CIImage(cgImage: image)
+            guard let f = CIFilter(name: "CIGaussianBlur") else { return nil }
+            f.setValue(input.composited(over: CIImage(color: .clear)), forKey: kCIInputImageKey)
+            f.setValue(radius, forKey: kCIInputRadiusKey)
+            guard let out = f.outputImage?.cropped(to: input.extent) else { return nil }
+            return ciContext.createCGImage(out, from: input.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        }
     }
 }
 

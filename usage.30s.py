@@ -1149,6 +1149,36 @@ def parse_ts(s: str):
         return None
 
 
+_FAST_ISO_MINUTE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d)(?::\d\d(?:\.\d+)?)?(Z|[+-]\d\d:\d\d)$")
+
+
+def _fast_local_day_hour(ts_str, cache=None):
+    """按分钟复用安全的本地日期和小时；不确定时使用原解析路径。"""
+    cache = {} if cache is None else cache
+    try:
+        match = _FAST_ISO_MINUTE.fullmatch(ts_str)
+        if match:
+            dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+            key = match.group(1, 2)
+            if key not in cache:
+                start = dt.replace(second=0, microsecond=0).astimezone()
+                end = (dt.replace(second=0, microsecond=0) + timedelta(seconds=59, microseconds=999999)).astimezone()
+                if (start.date() == end.date() and start.hour == end.hour
+                        and start.utcoffset() == end.utcoffset()):
+                    cache[key] = (start.date().isoformat(), start.hour)
+                else:
+                    cache[key] = None
+            if cache[key] is not None:
+                return cache[key]
+    except (ValueError, TypeError, OverflowError, OSError):
+        pass
+    dt = parse_ts(ts_str)
+    if dt is None:
+        return None
+    local = dt.astimezone()
+    return local.date().isoformat(), local.hour
+
+
 def human(n: float) -> str:
     n = float(n)
     if n >= 1_000_000:
@@ -1392,6 +1422,8 @@ def _scan_cache_note(cache, key, paths=None):
     """精确报告：只有 cache[key] 变了；给了 paths 就是其中这几个条目（会话文件路径）。
     保存时据此只重编这个键 / 这几个桶。cache["_dirty"] 照样置真，其他读它的逻辑不受影响。"""
     dict.__setitem__(cache, "_dirty", True)
+    if not isinstance(cache, _ScanCache):
+        return  # 普通字典本来就全量写盘，也需保持可直接 JSON 序列化
     if paths is None:
         dict.setdefault(cache, "_dirty_keys", set()).add(key)
     else:
@@ -1705,12 +1737,14 @@ _LEDGER_VERSION = 1
 
 
 _LEDGER_CACHE = {"data": None, "dirty": False, "urgent": False, "readonly": False}
+_LEDGER_TOOL_DIGESTS = {}
 # 只有今天的数变了时，距上次落盘不到这么久就先不写：今天的日志都还在，晚几分钟入账不丢数，
 # 省得活跃时每 30 秒把整份账本（约 1 MB）重写一遍。历史天的变化、迁移照旧立刻写。
 _LEDGER_TODAY_FLUSH_INTERVAL = 600
 
 
 def _ledger_mark_dirty(days=None):
+    _LEDGER_TOOL_DIGESTS.clear()
     _LEDGER_CACHE["dirty"] = True
     today = date.today().isoformat()
     if days is None or any(day != today for day in days):
@@ -1831,6 +1865,7 @@ def _validate_ledger(ledger):
 
 
 def _load_ledger_from_disk():
+    _LEDGER_TOOL_DIGESTS.clear()
     if os.path.exists(os.path.join(os.path.dirname(_LEDGER_FILE), "restore-pending.json")):
         raise LedgerReadError("Ledger restore unfinished; original copies preserved")
     try:
@@ -2014,6 +2049,7 @@ def _rotate_ledger_backups(now=None):
 
 
 def _save_ledger(ledger):
+    _LEDGER_TOOL_DIGESTS.clear()
     _validate_ledger(ledger)
     _prune_ledger_sources(ledger)
     tmp = None
@@ -2506,6 +2542,16 @@ def _scan_memo_digest(value):
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
+def _ledger_tool_digest(tool):
+    ledger = _load_ledger()
+    cached = _LEDGER_TOOL_DIGESTS.get(tool)
+    if cached is not None and cached[0] is ledger:
+        return cached[1]
+    digest = _scan_memo_digest(ledger.get("tools", {}).get(tool))
+    _LEDGER_TOOL_DIGESTS[tool] = (ledger, digest)
+    return digest
+
+
 def _scan_memo_encode(value):
     if isinstance(value, dict):
         return {str(k): _scan_memo_encode(v) for k, v in value.items()}
@@ -2526,6 +2572,33 @@ def _scan_memo_decode(value):
     return value
 
 
+def _scan_memo_roundtrip_safe(value):
+    """只接受编码解码后确定保留原值的内置类型。"""
+    kind = type(value)
+    if value is None or kind in (bool, int, str):
+        return True
+    if kind is float:
+        import math
+        return math.isfinite(value)
+    if kind is list:
+        return all(_scan_memo_roundtrip_safe(item) for item in value)
+    if kind is dict:
+        return (not (len(value) == 1 and "__set__" in value)
+                and all(type(key) is str and _scan_memo_roundtrip_safe(item)
+                        for key, item in value.items()))
+    if kind is set:
+        if not all(type(item) in (bool, int, float, str) or item is None for item in value):
+            return False
+        if not all(_scan_memo_roundtrip_safe(item) for item in value):
+            return False
+        try:
+            sorted(value)
+        except TypeError:
+            return False
+        return True
+    return False
+
+
 _SCRIPT_IDENTITY = {}
 
 
@@ -2541,8 +2614,22 @@ def _script_content_identity():
         return None
     if path not in _SCRIPT_IDENTITY:
         try:
-            with open(path, "rb") as f:
-                _SCRIPT_IDENTITY[path] = hashlib.sha1(f.read()).hexdigest()[:16]
+            st = os.stat(path)
+            _scan_memo_entries()
+            previous = _SCAN_MEMO.get("script")
+            if (isinstance(previous, dict) and previous.get("path") == path
+                    and previous.get("mtime_ns") == st.st_mtime_ns
+                    and previous.get("size") == st.st_size
+                    and isinstance(previous.get("sha1"), str)
+                    and re.fullmatch(r"[0-9a-f]{16}", previous["sha1"])):
+                identity = previous["sha1"]
+            else:
+                with open(path, "rb") as f:
+                    identity = hashlib.sha1(f.read()).hexdigest()[:16]
+                _SCAN_MEMO["script"] = {"path": path, "mtime_ns": st.st_mtime_ns,
+                                        "size": st.st_size, "sha1": identity}
+                _SCAN_MEMO["script_dirty"] = True
+            _SCRIPT_IDENTITY[path] = identity
         except OSError:
             _SCRIPT_IDENTITY[path] = None
     return _SCRIPT_IDENTITY[path]
@@ -2564,12 +2651,15 @@ def _scan_memo_entries():
     entries = _SCAN_MEMO["entries"]
     if entries is None:
         entries = {}
+        _SCAN_MEMO["script"] = None
+        _SCAN_MEMO["script_dirty"] = False
         try:
             with open(_scan_memo_file(), "r", encoding="utf-8") as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict) and loaded.get("v") == _SCAN_MEMO_VERSION \
                     and isinstance(loaded.get("tools"), dict):
                 entries = loaded["tools"]
+                _SCAN_MEMO["script"] = loaded.get("_script")
         except (OSError, ValueError):
             entries = {}
         _SCAN_MEMO["entries"] = entries
@@ -2593,12 +2683,14 @@ def _scan_memo_run(tool, parts, run):
     """parts：除通用状态外，本工具结果还依赖的东西（要能 json 序列化）。run：真正的扫描。"""
     if not _SCAN_MEMO["active"] or os.environ.get("TOKEI_NO_SCAN_MEMO") == "1":
         return run()
+    # 调用者可能直接修改已加载的账本；跨扫描调用不能假定它一定报告了变更。
+    _LEDGER_TOOL_DIGESTS.clear()
     key = before = None
     try:
         context = _scan_memo_context()
         if context is not None:
             key = _scan_memo_digest([context, parts])
-            before = _scan_memo_digest(_load_ledger().get("tools", {}).get(tool))
+            before = _ledger_tool_digest(tool)
             entry = _scan_memo_entries().get(tool)
             if (isinstance(entry, dict) and entry.get("key") == key
                     and entry.get("ledger") == before and "result" in entry):
@@ -2609,9 +2701,9 @@ def _scan_memo_run(tool, parts, run):
     result = run()
     try:
         if (key is not None and not _SCAN_MEMO.get("unsettled") and
-                _scan_memo_digest(_load_ledger().get("tools", {}).get(tool)) == before):
-            encoded = _scan_memo_encode(result)
-            if _scan_memo_decode(json.loads(json.dumps(encoded))) == result:
+                _ledger_tool_digest(tool) == before):
+            if _scan_memo_roundtrip_safe(result):
+                encoded = _scan_memo_encode(result)
                 _SCAN_MEMO["pending"][tool] = {"key": key, "ledger": before, "result": encoded}
     except Exception:
         pass
@@ -2620,13 +2712,17 @@ def _scan_memo_run(tool, parts, run):
 
 def _scan_memo_flush():
     pending, _SCAN_MEMO["pending"] = _SCAN_MEMO["pending"], {}
-    if not pending:
+    if not pending and not _SCAN_MEMO.get("script_dirty"):
         return
     try:
         entries = dict(_scan_memo_entries())
         entries.update(pending)
-        _atomic_write_json(_scan_memo_file(), {"v": _SCAN_MEMO_VERSION, "tools": entries})
+        payload = {"v": _SCAN_MEMO_VERSION, "tools": entries}
+        if _SCAN_MEMO.get("script") is not None:
+            payload["_script"] = _SCAN_MEMO["script"]
+        _atomic_write_json(_scan_memo_file(), payload)
         _SCAN_MEMO["entries"] = entries
+        _SCAN_MEMO["script_dirty"] = False
     except Exception:
         pass
 
@@ -3742,7 +3838,7 @@ def _scan_claude_uncached(bounds, cache):
     if not os.path.isdir(CLAUDE_DIR):
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            changed = True
 
     today_d = bounds["today"].date()
     yest_d = bounds["yesterday"].date()
@@ -3798,12 +3894,12 @@ def _scan_claude_uncached(bounds, cache):
                "proj": entry.get("proj")}
         for path, entry in fc.items()
     }
+    time_cache = {}
     for path, event in selected_events:
-        dt = parse_ts(event.get("timestamp", ""))
-        if dt is None:
+        local_time = _fast_local_day_hour(event.get("timestamp", ""), time_cache)
+        if local_time is None:
             continue
-        dt = dt.astimezone()
-        day_key = dt.date().isoformat()
+        day_key, hour = local_time
         aggregate = aggregates[path]
         if not aggregate["proj"] and event.get("cwd"):
             aggregate["proj"] = event["cwd"]
@@ -3819,9 +3915,9 @@ def _scan_claude_uncached(bounds, cache):
             _perf_add(day.setdefault("perf", {}), model, event["out"], timing[0],
                       timing[1] if len(timing) > 1 else None)
         amount = _claude_event_total(event)
-        aggregate["hours"][dt.hour] += amount
-        aggregate["day_hours"].setdefault(day_key, [0] * 24)[dt.hour] += amount
-        aggregate["dh"].add(f"{day_key}:{dt.hour}")
+        aggregate["hours"][hour] += amount
+        aggregate["day_hours"].setdefault(day_key, [0] * 24)[hour] += amount
+        aggregate["dh"].add(f"{day_key}:{hour}")
 
     for path, aggregate in aggregates.items():
         entry = fc[path]
@@ -3836,7 +3932,7 @@ def _scan_claude_uncached(bounds, cache):
                 touched.add(path)
 
     if changed:
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "claude")
     elif touched:
         _scan_cache_note(cache, "claude", touched)
 
@@ -6101,19 +6197,19 @@ def _codex_perf_backfill_targets(file_cache, paths, now=None):
 def _scan_codex_core(bounds, cache):
     """Codex 扫描里只由本机文件（会话日志 + 扫描缓存 + 账本）决定的那一段：解析/去重/对账/汇总，
     到「各文件里最新的额度读数」为止。联网读额度、读 config.toml 的部分留在 scan_codex 里每轮照做。"""
-    reserve_ledger_before = _scan_memo_digest(_load_ledger().get("tools", {}).get("codex_reserve"))
-    fc = cache.setdefault("codex", {})
+    reserve_ledger_before = _ledger_tool_digest("codex_reserve")
+    rollout_files = _codex_rollout_files()
+    fc = cache.setdefault("codex", {}) if rollout_files or "codex" in cache else {}
     if _codex_migrate_event_cache(fc):
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "codex")
     if (cache.get("_pricing_changed")
             and _reprice_codex_event_caches(
                 fc, cache.get("_pricing_changed_models") or [],
                 cache.get("_pricing_cost_multipliers") or {})):
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "codex")
     B = {k: {"in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0.0,
              "sessions": set(), "models": {}}
          for k in RANGE_KEYS}
-    rollout_files = _codex_rollout_files()
     today_d = bounds["today"].date()
     yest_d = bounds["yesterday"].date()
     week_d = bounds["week"].date()
@@ -6152,7 +6248,7 @@ def _scan_codex_core(bounds, cache):
         event_cache_ready = _codex_event_cache_ready(f, entry, repair_short=True)
         if (event_cache_ready and isinstance(entry, dict)
                 and entry.get("event_cache_size") != previous_event_cache_size):
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "codex", [f])
         if (not entry or entry.get("sig") != sig
                 or entry.get("parser_version") != _CODEX_PARSER_VERSION
                 or entry.get("accounting_version") != _CODEX_ACCOUNTING_VERSION
@@ -6417,7 +6513,7 @@ def _scan_codex_core(bounds, cache):
             }
             if history_base is not _CODEX_UNKNOWN:
                 fc[f]["history_base"] = history_base
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "codex", [f])
             _SCAN_MEMO["unsettled"] = True    # 这一轮解析过文件：结果不进整工具复用
             if _time.monotonic() >= next_checkpoint:
                 _save_scan_cache(cache)
@@ -6426,7 +6522,7 @@ def _scan_codex_core(bounds, cache):
     for p in stale:
         fc.pop(p, None)
         _codex_remove_event_cache(p)
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "codex")
     _codex_sweep_orphan_event_cache(fc)
 
     linked_paths = _codex_link_segment_mirrors(fc)
@@ -6448,7 +6544,7 @@ def _scan_codex_core(bounds, cache):
         pending.sort(reverse=True)
         for _, f, entry in pending[:_CODEX_PROJECT_BACKFILL_PER_SCAN]:
             entry["proj"] = _codex_session_cwd(f) or ""
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "codex")
 
     # A session can briefly exist in active and archived directories together.
     # Select the more complete copy before applying fork/replay deduplication.
@@ -6459,7 +6555,7 @@ def _scan_codex_core(bounds, cache):
             dedupe_paths.add(f)
         if entry.get("canonical") != is_canonical:
             entry["canonical"] = is_canonical
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "codex", [f])
 
     # Different runtime segments can overlap responses while sharing a thread ID.
     # Rebuild these groups together so a warm scan cannot retain a stale duplicate.
@@ -6474,7 +6570,7 @@ def _scan_codex_core(bounds, cache):
             if entry.get("dedupe_peers") != peers:
                 entry["dedupe_peers"] = peers
                 dedupe_paths.add(path)
-                cache["_dirty"] = True
+                _scan_cache_note(cache, "codex", [path])
         if len(paths) > 1:
             seen = set()
             for path in paths:
@@ -6492,7 +6588,7 @@ def _scan_codex_core(bounds, cache):
                 seen_responses=shared_seen.get(f))
         except OSError:
             _codex_clear_event_cache(fc)
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "codex")
             raise
         if (entry.get("drop_count") != drop_count or
                 entry.get("dedupe_open") != dedupe_open or
@@ -6500,13 +6596,13 @@ def _scan_codex_core(bounds, cache):
             entry["drop_count"] = drop_count
             entry["dedupe_open"] = dedupe_open
             entry["deduped_days"] = deduped_days
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "codex", [f])
 
     for f, entry in fc.items():
         days = entry.get("deduped_days", {}) if f in canonical_fc else {}
         if entry.get("days") != days:
             entry["days"] = days
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "codex", [f])
 
     # Assembly: per-day → range buckets
     def _codex_range_keys(d):
@@ -6632,7 +6728,7 @@ def _codex_memo_parts(bounds, cache):
     return {"roots": roots, "codex_dir": CODEX_DIR, "files": _scan_memo_files_digest(paths),
             "bounds": _memo_bounds(bounds), "cache": fingerprint,
             "versions": [_CODEX_PARSER_VERSION, _CODEX_ACCOUNTING_VERSION, _CODEX_PERF_VERSION],
-            "reserve_ledger": _scan_memo_digest(_load_ledger().get("tools", {}).get("codex_reserve")),
+            "reserve_ledger": _ledger_tool_digest("codex_reserve"),
             "gc_due": _cache_gc_due("codex_events")}
 
 
@@ -7186,13 +7282,26 @@ def _reprice_antigravity_ledger():
 def scan_gemini(bounds, cache):
     _reprice_antigravity_ledger()
     ledger_touch("gemini")
-    fc = cache.setdefault("gemini", {})
     files = _gemini_session_files()
+    if not _SCAN_MEMO["active"] or cache.get("_pricing_changed"):
+        return _scan_gemini_uncached(bounds, cache, files)
+    inputs = list(files) + [p + "-wal" for p in files if p.endswith(".db")]
+    parts = {"roots": [GEMINI_DIR, GEMINI_DIRS, os.environ.get("TOKEI_GEMINI_DIR")],
+             "files": _scan_memo_files_digest(inputs),
+             "quota_exists": os.path.isfile(_ANTIGRAVITY_QUOTA_USAGE_FILE),
+             "versions": [_GEMINI_PARSE_VERSION, _ANTIGRAVITY_ROLE_PRICING_VERSION],
+             "bounds": _memo_bounds(bounds)}
+    return _scan_memo_run("gemini", parts, lambda: _scan_gemini_uncached(bounds, cache, files))
+
+
+def _scan_gemini_uncached(bounds, cache, files):
+    fc = cache.setdefault("gemini", {}) if files or "gemini" in cache else {}
     if not files:
-        _remember_antigravity_quota_usage(fc)
+        if fc:
+            _remember_antigravity_quota_usage(fc)
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "gemini")
 
     stale = set(fc)
     for path in files:
@@ -7214,12 +7323,13 @@ def scan_gemini(bounds, cache):
         parsed["sig"] = signature
         parsed["mtime"] = stat.st_mtime_ns
         fc[path] = parsed
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "gemini", [path])
 
-    _remember_antigravity_quota_usage(fc)
+    if fc or files:
+        _remember_antigravity_quota_usage(fc)
     for path in stale:
         fc.pop(path, None)
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "gemini")
 
     sessions = {}
     for path, entry in fc.items():
@@ -7230,12 +7340,13 @@ def scan_gemini(bounds, cache):
             sessions[sid] = (score, entry)
 
     days = {}
+    time_cache = {}
     for sid, (_, entry) in sessions.items():
         for event in entry.get("events", []):
-            dt = parse_ts(event.get("timestamp", ""))
-            if dt is None:
+            local_time = _fast_local_day_hour(event.get("timestamp", ""), time_cache)
+            if local_time is None:
                 continue
-            dt = dt.astimezone()
+            day_key, hour = local_time
             tokens = event.get("tokens") or {}
             model = event.get("model") or "unknown"
             inp = int(tokens.get("input", 0) or 0)
@@ -7243,7 +7354,6 @@ def scan_gemini(bounds, cache):
             cached = int(tokens.get("cached", 0) or 0)
             thoughts = int(tokens.get("thoughts", 0) or 0)
             cost = _gemini_event_cost(model, inp, out, cached, thoughts)
-            day_key = dt.date().isoformat()
             day = days.setdefault(
                 day_key, {"in": 0, "out": 0, "cached": 0, "thoughts": 0,
                           "cost": 0.0, "models": {}, "sessions": set(), "hours": [0] * 24,
@@ -7254,7 +7364,7 @@ def scan_gemini(bounds, cache):
                 _perf_add(day.setdefault("perf", {}), model, out, timing[1], timing[0])
             day["in"] += inp; day["out"] += out; day["cached"] += cached
             day["thoughts"] += thoughts; day["cost"] += cost; day["sessions"].add(sid)
-            day["hours"][dt.hour] += inp + out + thoughts
+            day["hours"][hour] += inp + out + thoughts
             model_usage = day["models"].setdefault(
                 model, {"in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0.0})
             model_usage["in"] += inp; model_usage["out"] += out
@@ -7472,16 +7582,16 @@ _GROK_USAGE_PARSER_VERSION = 1
 
 
 def _load_grok_usage_records(cache):
-    old = cache.get("grok_usage", {})
-    if not isinstance(old, dict) or old.get("version") != _GROK_USAGE_VERSION:
-        old = {}
     try:
         stat = os.stat(GROK_LOG)
     except OSError:
         if cache.pop("grok_usage", None) is not None:
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "grok_usage")
         return []
 
+    old = cache.get("grok_usage", {})
+    if not isinstance(old, dict) or old.get("version") != _GROK_USAGE_VERSION:
+        old = {}
     signature = f"{stat.st_mtime_ns}:{stat.st_size}"
     complete_offset = _codex_complete_offset(GROK_LOG, stat.st_size)
     file_id = f"{stat.st_dev}:{stat.st_ino}"
@@ -7538,7 +7648,7 @@ def _load_grok_usage_records(cache):
     }
     if updated != old:
         cache["grok_usage"] = updated
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "grok_usage")
     return records
 
 
@@ -12543,6 +12653,28 @@ def scan_provider_quotas(errors=None, *, opencode_go_quota=False):
 
 def scan_grok(bounds, cache=None):
     ledger_touch("grok")
+    if cache is None or not _SCAN_MEMO["active"] or cache.get("_pricing_changed"):
+        return _scan_grok_uncached(bounds, cache)
+    summaries = sorted(glob.glob(os.path.join(GROK_DIR, "*", "*", "summary.json")))
+    paths = [GROK_LOG]
+    for summary in summaries:
+        directory = os.path.dirname(summary)
+        paths.extend(os.path.join(directory, name) for name in
+                     ("summary.json", "signals.json", "updates.jsonl", "events.jsonl"))
+    try:
+        stat = os.stat(GROK_LOG)
+        complete = _codex_complete_offset(GROK_LOG, stat.st_size)
+        log_identity = [stat.st_dev, stat.st_ino, complete, _codex_offset_guard(GROK_LOG, complete)]
+    except OSError:
+        log_identity = None
+    parts = {"dir": GROK_DIR, "isdir": os.path.isdir(GROK_DIR), "log": GROK_LOG,
+             "log_identity": log_identity, "files": _scan_memo_files_digest(paths),
+             "versions": [_GROK_USAGE_VERSION, _GROK_USAGE_PARSER_VERSION],
+             "bounds": _memo_bounds(bounds)}
+    return _scan_memo_run("grok", parts, lambda: _scan_grok_uncached(bounds, cache))
+
+
+def _scan_grok_uncached(bounds, cache=None):
     cache = cache if cache is not None else {"v": _SCAN_CACHE_VERSION}
     file_cache = cache.setdefault("grok", {})
     B = {k: {"tokens": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0,
@@ -12577,14 +12709,14 @@ def scan_grok(bounds, cache=None):
         if parsed is None:
             if summary_path in file_cache:
                 file_cache.pop(summary_path, None)
-                cache["_dirty"] = True
+                _scan_cache_note(cache, "grok")
             continue
         file_cache[summary_path] = parsed
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "grok", [summary_path])
 
     for summary_path in stale:
         file_cache.pop(summary_path, None)
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "grok")
 
     sessions = {}
     for path, entry in file_cache.items():
@@ -12793,7 +12925,7 @@ def scan_qoder(bounds, cache):
                 b["ctx_count"] += calls
 
     if changed:
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "qoder")
     return {"ranges": B, "model": model}
 
 
@@ -12817,7 +12949,7 @@ def scan_qoder_ide(bounds, cache):
     if not _tokei_config().get("qoder_ide_enabled"):
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "qoder_ide")
         return empty
 
     ledger_touch("qoder_ide")
@@ -12825,7 +12957,7 @@ def scan_qoder_ide(bounds, cache):
     if not qoder_ide_db:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "qoder_ide")
         return empty
 
     sqlite_sig = _sqlite_signature(qoder_ide_db)
@@ -12921,7 +13053,7 @@ def scan_qoder_ide(bounds, cache):
                 conn.close()
 
         fc["data"] = {"sig": sig, "days": days, "model": latest_model}
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "qoder_ide", ["data"])
         entry = fc["data"]
 
     # 按时间范围聚合（sessions/sub_agents 用 set 去重，避免跨天会话被多算）
@@ -12976,7 +13108,7 @@ def _hermes_log_perf(cache):
     paths = [path for path in paths if os.path.isfile(path)]
     for path in set(store) - set(paths):
         store.pop(path, None)
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "hermes_logs")
     for path in paths:
         try:
             st = os.stat(path)
@@ -12998,7 +13130,7 @@ def _hermes_log_perf(cache):
         except OSError:
             continue
         store[path] = {"sig": sig, "days": days}
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "hermes_logs", [path])
     merged = {}
     for entry in store.values():
         for day_key, perf in (entry.get("days") or {}).items():
@@ -13482,7 +13614,7 @@ def scan_qodercli(bounds, cache, tool="qodercli"):
         fc.clear()
         fc["_parser"] = _QODERCLI_PARSER_VERSION
         fc["_requests"] = {}
-        cache["_dirty"] = True
+        _scan_cache_note(cache, tool)
     request_index = fc.setdefault("_requests", {})
     root = _qodercli_dir(tool)
     paths = []
@@ -13522,16 +13654,16 @@ def scan_qodercli(bounds, cache, tool="qodercli"):
         fc[path] = {"sig": sig, "parser": _QODERCLI_PARSER_VERSION,
                     "days": parsed["days"], "model": parsed["model"],
                     "sub": (os.sep + "subagents" + os.sep) in path}
-        cache["_dirty"] = True
+        _scan_cache_note(cache, tool)  # 同时更新了 _requests 索引
         if parsed["model"] and st.st_mtime_ns > latest_mtime:
             latest_mtime = st.st_mtime_ns
             latest_model = parsed["model"]
     for path in stale:
         fc.pop(path, None)
-        cache["_dirty"] = True
+        _scan_cache_note(cache, tool)
     if latest_model and fc.get("_model") != latest_model:
         fc["_model"] = latest_model
-        cache["_dirty"] = True
+        _scan_cache_note(cache, tool)
 
     B = _empty_qodercli()["ranges"]
     live_days = _qodercli_usage_days(fc, use_cached=False)
@@ -13561,7 +13693,7 @@ def scan_qodercli(bounds, cache, tool="qodercli"):
 
     if fc.get("_usage_days") != live_days:
         fc["_usage_days"] = live_days
-        cache["_dirty"] = True
+        _scan_cache_note(cache, tool)
     for key in RANGE_KEYS:
         B[key]["sessions"] = len(range_sessions[key])
         B[key]["sub_agents"] = len(range_subagents[key])
@@ -13602,7 +13734,7 @@ def scan_hermes(bounds, cache):
     if not db_paths:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "hermes")
 
     stale = set(fc.keys())
     for db_path in db_paths:
@@ -13615,10 +13747,10 @@ def scan_hermes(bounds, cache):
                 or entry.get("version") != _HERMES_SCAN_VERSION):
             days = _scan_hermes_db(db_path, _sq)
             fc[db_path] = {"sig": sig, "days": days, "version": _HERMES_SCAN_VERSION}
-            changed = True
+            _scan_cache_note(cache, "hermes", [db_path])
     for p in stale:
         fc.pop(p, None)
-        changed = True
+        _scan_cache_note(cache, "hermes")
 
     B = {k: {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0,
              "sessions": 0, "models": {}} for k in RANGE_KEYS}
@@ -13669,8 +13801,6 @@ def scan_hermes(bounds, cache):
             continue
         for k in classify_date(d, bounds):
             _perf_merge(B[k].setdefault("perf", {}), perf)
-    if changed:
-        cache["_dirty"] = True
     return {"ranges": B}
 
 
@@ -14272,7 +14402,7 @@ def scan_openclaw(bounds, cache):
                 mm["cost"] += mv.get("cost", 0)
 
     if changed:
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "openclaw")
     return {"ranges": B}
 
 
@@ -14464,7 +14594,7 @@ def scan_pi(bounds, cache):
     if not roots:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "pi")
 
     seen_files = set()
     for root in roots:
@@ -14529,11 +14659,11 @@ def scan_pi(bounds, cache):
                 continue
             fc[f] = {"sig": sig, "parser": _PI_PARSER_VERSION,
                      "days": days, "proj": proj, "sid": sid}
-            changed = True
+            _scan_cache_note(cache, "pi", [f])
 
     for p in stale:
         fc.pop(p, None)
-        changed = True
+        _scan_cache_note(cache, "pi")
 
     live_days = {}
     for f, entry in fc.items():
@@ -14556,8 +14686,6 @@ def scan_pi(bounds, cache):
             continue
         for k in classify_date(d, bounds):
             _merge_token_day(B[k], day)
-    if changed:
-        cache["_dirty"] = True
     return {"ranges": B}
 
 
@@ -14717,7 +14845,7 @@ def scan_prime_agent(bounds, cache):
                 day_projects.setdefault(day_key, set()).add(proj_name)
         B["all"]["sessions"].add(sid)
     if changed:
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "prime_agent")
     # 会话与项目名随天入账本:日志被清理后,那天的会话数与"在干什么"仍答得出。
     for day_key, day in days.items():
         day["sessions"] = sorted(day_sessions.get(day_key, set()))
@@ -14959,7 +15087,7 @@ def _workbuddy_log_timing(cache, tool_key, root):
              if os.path.isdir(log_root) else set())
     for path in set(store) - files:
         store.pop(path, None)
-        cache["_dirty"] = True
+        _scan_cache_note(cache, tool_key + "_logs")
     for path in files:
         try:
             st = os.stat(path)
@@ -14985,7 +15113,7 @@ def _workbuddy_log_timing(cache, tool_key, root):
             continue
         store[path] = {"sig": sig, "timing": {rid: [ttft[rid], done[rid]]
                                               for rid in ttft if rid in done}}
-        cache["_dirty"] = True
+        _scan_cache_note(cache, tool_key + "_logs", [path])
     timing = {}
     for entry in store.values():
         timing.update(entry.get("timing") or {})
@@ -15079,11 +15207,11 @@ def _scan_workbuddy_root_uncached(bounds, cache, root, tool_key):
             continue
         fc[path] = {"sig": sig, "parser": _WORKBUDDY_PARSER_VERSION,
                     "records": records, "proj": project, "sid": str(session_id)}
-        changed = True
+        _scan_cache_note(cache, tool_key, [path])
 
     for path in stale:
         fc.pop(path, None)
-        changed = True
+        _scan_cache_note(cache, tool_key)
 
     days = {}
     ledger_sources = {}
@@ -15127,8 +15255,6 @@ def _scan_workbuddy_root_uncached(bounds, cache, root, tool_key):
             continue
         for range_key in classify_date(day_date, bounds):
             _merge_token_day(B[range_key], day)
-    if changed:
-        cache["_dirty"] = True
     return {"ranges": B}
 
 
@@ -15277,11 +15403,11 @@ def scan_grok_bot(bounds, cache):
             parsed = _grok_bot_parse_blob(real_path)
             parsed["sig"] = list(signature)
             file_cache[real_path] = parsed
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "grok_bot", [real_path])
     for path in list(file_cache):
         if path not in seen:
             del file_cache[path]
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "grok_bot")
 
     roster_rows = []
     transcripts = []
@@ -15322,7 +15448,7 @@ def scan_grok_bot(bounds, cache):
         if entry.get("sid") != sid or "project" in entry:
             entry["sid"] = sid
             entry.pop("project", None)
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "grok_bot", [path])
         for day_key, day in (entry.get("days") or {}).items():
             try:
                 local_day = date.fromisoformat(day_key)
@@ -16070,7 +16196,7 @@ def scan_doubaowork(bounds, cache):
                     raise _DoubaoDataError("cache rotated during read")
                 file_cache[root] = {"version": _DOUBAOWORK_CACHE_VERSION, "sig": signature,
                                     "blobs": _doubao_blob_signatures(blob_paths), "rows": parsed}
-                cache["_dirty"] = True
+                _scan_cache_note(cache, "doubaowork", [root])
         except (OSError, ValueError, UnicodeError, struct.error):
             parsed = old.get("rows", [])  # Retry next scan; retain last good metadata.
         for item in parsed:
@@ -16080,7 +16206,7 @@ def scan_doubaowork(bounds, cache):
     for root in list(file_cache):
         if root not in seen:
             del file_cache[root]
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "doubaowork")
 
     days, sources = {}, {}
     for item in rows.values():
@@ -16254,7 +16380,7 @@ def scan_deepseek_harness(bounds, cache):
     else:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "deepseek_harness")
         return {"ranges": B}
 
     files = set(glob.glob(os.path.join(source_dir, pattern), recursive=True))
@@ -16345,11 +16471,11 @@ def scan_deepseek_harness(bounds, cache):
         records = sorted(candidates.values(), key=lambda record: record["ts"])
         fc[path] = {"sig": sig, "records": records, "proj": project, "sid": session_id,
                     "cost_version": _DEEPSEEK_HARNESS_COST_VERSION}
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "deepseek_harness", [path])
 
     for path in stale:
         fc.pop(path, None)
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "deepseek_harness")
 
     days = {}
     ledger_sources = {}
@@ -16664,7 +16790,7 @@ def scan_opencode(bounds, cache):
     if not db_paths and not json_dirs:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "opencode")
         return {"ranges": B}
 
     stale = set(fc.keys())
@@ -16773,7 +16899,7 @@ def scan_opencode(bounds, cache):
             B[range_key]["sessions"].update(day.get("sessions", []))
 
     if changed:
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "opencode")
     return {"ranges": B}
 
 
@@ -16850,7 +16976,7 @@ def scan_zcode(bounds, cache):
     if not os.path.isfile(ZCODE_DB):
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "zcode")
         return {"ranges": B}
 
     cache_key = "db:" + os.path.realpath(ZCODE_DB)
@@ -16861,7 +16987,7 @@ def scan_zcode(bounds, cache):
         entry = {"sig": signature, "days": _scan_zcode_database(ZCODE_DB), "version": 2}
         fc.clear()
         fc[cache_key] = entry
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "zcode")
 
     for day_key, day in ledger_reconcile("zcode", entry.get("days", {})).items():
         try:
@@ -17146,7 +17272,7 @@ def scan_devin(bounds, cache):
     if not db_path:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "devin")
         return {"ranges": B}
 
     db_path = os.path.realpath(db_path)
@@ -17173,7 +17299,7 @@ def scan_devin(bounds, cache):
                  "recheck_pending": reused and bool(partitions)}
         fc.clear()
         fc[cache_key] = entry
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "devin", [cache_key])
 
     for day_key, day in ledger_reconcile("devin", entry.get("days", {})).items():
         try:
@@ -17580,7 +17706,7 @@ def scan_minimax(bounds, cache):
     if not db_path:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "minimax")
         return {"ranges": B}
 
     db_path = os.path.realpath(db_path)
@@ -17593,13 +17719,13 @@ def scan_minimax(bounds, cache):
                  "runs": previous.get("runs") or [], "through": previous.get("through") or 0}
         fc.clear()
         fc[cache_key] = entry
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "minimax")
 
     offsets, pending = entry.setdefault("logs", {}), entry.setdefault("pending", {})
     before = dict(offsets)
     learned = _minimax_read_turn_models(_minimax_log_dir(db_path), offsets, pending)
     if offsets != before:
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "minimax", [cache_key])
 
     signature = _sqlite_signature(db_path)
     if learned or "days" not in entry or entry.get("sig") != signature:
@@ -17612,7 +17738,7 @@ def scan_minimax(bounds, cache):
                         or value[1] < horizon]:
             del pending[turn_id]
         entry.update({"sig": signature, "days": days, "runs": runs, "through": through})
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "minimax", [cache_key])
 
     for day_key, day in ledger_reconcile("minimax", entry.get("days", {})).items():
         try:
@@ -17676,7 +17802,7 @@ def scan_mimocode(bounds, cache):
     if not db_paths:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "mimocode")
         return {"ranges": B}
 
     db_path = db_paths[0]
@@ -17689,7 +17815,7 @@ def scan_mimocode(bounds, cache):
         entry = {"sig": signature, "days": days, "version": _MIMOCODE_SCAN_VERSION}
         fc.clear()
         fc[cache_key] = entry
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "mimocode")
 
     for day_key, day in ledger_reconcile("mimocode", entry.get("days", {})).items():
         try:
@@ -17971,7 +18097,7 @@ def scan_qwencode(bounds, cache):
     if sig is None:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "qwencode")
         return {"ranges": B}
 
     # 3：没有公开价的模型不再按 Opus 兜底价估美元；4：不带厂商前缀的模型名按名字查价；
@@ -17980,7 +18106,7 @@ def scan_qwencode(bounds, cache):
         entries = _qwen_entries(token_files, summary_file)
         fc.clear()
         fc.update({"sig": sig, "entries": entries, "accounting_version": 6})
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "qwencode")
 
     live_days = {}
     ledger_sources = {}
@@ -18623,7 +18749,7 @@ def scan_kimicode(bounds, cache):
     if not files:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "kimicode")
 
     projects = _kimi_project_map()
     mirrors = _kimi_mirror_sources(groups)
@@ -18653,14 +18779,14 @@ def scan_kimicode(bounds, cache):
                 "agent": context["agent"],
                 "parser_version": _KIMI_PARSER_VERSION,
             }
-            changed = True
+            _scan_cache_note(cache, "kimicode", [path])
         elif any(entry.get(key) != context[key] for key in ("sid", "proj", "agent")):
             entry.update(context)
-            changed = True
+            _scan_cache_note(cache, "kimicode", [path])
 
     for path in stale:
         fc.pop(path, None)
-        changed = True
+        _scan_cache_note(cache, "kimicode")
 
     live_days = {}
     live_sessions = {}
@@ -18693,8 +18819,6 @@ def scan_kimicode(bounds, cache):
         for range_key in classify_date(local_day, bounds):
             _merge_token_day(B[range_key], day)
             B[range_key]["sessions"].update(day.get("sessions", []))
-    if changed:
-        cache["_dirty"] = True
     return {"ranges": B}
 
 
@@ -18881,7 +19005,7 @@ def scan_musecode(bounds, cache):
     if not files:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "musecode")
     stale = set(fc)
     changed = False
     for path in files:
@@ -18902,11 +19026,11 @@ def scan_musecode(bounds, cache):
                 "proj": proj,
                 "parser_version": _MUSE_PARSER_VERSION,
             }
-            changed = True
+            _scan_cache_note(cache, "musecode", [path])
 
     for path in stale:
         fc.pop(path, None)
-        changed = True
+        _scan_cache_note(cache, "musecode")
 
     live_days = {}
     live_sessions = {}
@@ -18938,8 +19062,6 @@ def scan_musecode(bounds, cache):
         for range_key in classify_date(local_day, bounds):
             _merge_token_day(B[range_key], day)
             B[range_key]["sessions"].update(day.get("sessions", []))
-    if changed:
-        cache["_dirty"] = True
     return {"ranges": B}
 
 
@@ -19114,7 +19236,7 @@ def scan_cmdcode(bounds, cache):
     files = _cmdcode_session_files()
     if not files and fc:
         fc.clear()
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "cmdcode")
     stale = set(fc)
     changed = False
     for path in files:
@@ -19136,11 +19258,11 @@ def scan_cmdcode(bounds, cache):
                 "proj": proj,
                 "parser_version": _CMDCODE_PARSER_VERSION,
             }
-            changed = True
+            _scan_cache_note(cache, "cmdcode", [path])
 
     for path in stale:
         fc.pop(path, None)
-        changed = True
+        _scan_cache_note(cache, "cmdcode")
 
     live_days = {}
     live_sessions = {}
@@ -19176,7 +19298,7 @@ def scan_cmdcode(bounds, cache):
             source_days[identity][day_key]["_accounting_version"] = _CMDCODE_PARSER_VERSION
         if entry.get("days") != entry_days:
             entry["days"] = entry_days
-            changed = True
+            _scan_cache_note(cache, "cmdcode", [path])
         for day_key, day in entry_days.items():
             _merge_live_token_day(live_days.setdefault(day_key, _empty_token_day()), day)
             session = entry.get("sid") or path
@@ -19197,8 +19319,6 @@ def scan_cmdcode(bounds, cache):
         for range_key in classify_date(local_day, bounds):
             _merge_token_day(B[range_key], day)
             B[range_key]["sessions"].update(live_sessions.get(day_key, set()))
-    if changed:
-        cache["_dirty"] = True
     return {"ranges": B}
 
 
@@ -19626,7 +19746,7 @@ def scan_copilot(bounds, cache):
     if not files:
         if fc:
             fc.clear()
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "copilot")
     stale = set(fc)
     changed = False
     for path in files:
@@ -19653,17 +19773,17 @@ def scan_copilot(bounds, cache):
                 "proj": proj,
                 "parser_version": _COPILOT_PARSER_VERSION,
             }
-            changed = True
+            _scan_cache_note(cache, "copilot", [path])
     for path in stale:
         fc.pop(path, None)
-        changed = True
+        _scan_cache_note(cache, "copilot")
 
     canonical = _copilot_canonical_days(fc)
     for path, entry in fc.items():
         days = canonical.get(path, {})
         if entry.get("canonical_days") != days:
             entry["canonical_days"] = days
-            changed = True
+            _scan_cache_note(cache, "copilot", [path])
     live_days = {}
     live_sessions = {}
     live_projects = {}
@@ -19707,8 +19827,6 @@ def scan_copilot(bounds, cache):
         for range_key in classify_date(local_day, bounds):
             _merge_token_day(B[range_key], day)
             B[range_key]["sessions"].update(day.get("sessions") or live_sessions.get(day_key, set()))
-    if changed:
-        cache["_dirty"] = True
     for bucket in B.values():
         bucket["coverage"] = "output_only"
     return {"ranges": B}
@@ -20979,7 +21097,7 @@ def _record_pricing_changes(models):
         pending.update(changed)
         cache["_pricing_changed"] = True
         cache["_pricing_changed_models"] = sorted(pending)
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "_pricing_changed_models")
         _save_scan_cache(cache)
 
     _with_scan_cache_lock(mark)()

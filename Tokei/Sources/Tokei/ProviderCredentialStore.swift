@@ -45,6 +45,9 @@ enum ProviderCredentialStore {
     private static var providerConfigURL: URL { TokeiPaths.configFile }
 #endif
     private static let interactionLock = NSLock()
+    private static let cacheLock = NSLock()
+    private static var overridesCache: (configMtime: Date?, configSize: Int?, zedMtime: Date?, envKeyDigest: String, cachedAt: Date, values: [String: String])?
+    private static let overridesCacheTTL: TimeInterval = 60
     private static let clearedMarker = "__TOKEI_PROVIDER_CLEARED_V1__"
     private static let openCodeGoProvider = "opencode_go"
 
@@ -96,6 +99,7 @@ enum ProviderCredentialStore {
 
     @discardableResult
     static func setToken(_ token: String, for provider: ProviderSecret) -> Bool {
+        defer { invalidateOverridesCache() }
         let value = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.isEmpty {
             let currentStatus = writeTokenData(
@@ -107,6 +111,12 @@ enum ProviderCredentialStore {
         return writeTokenData(
             Data(value.utf8), for: provider, service: service, createIfMissing: true
         ) == errSecSuccess
+    }
+
+    static func invalidateOverridesCache() {
+        cacheLock.lock()
+        overridesCache = nil
+        cacheLock.unlock()
     }
 
     private static func writeTokenData(
@@ -129,7 +139,32 @@ enum ProviderCredentialStore {
         return SecItemAdd(item as CFDictionary, nil)
     }
 
+    private static func fileStamp(_ url: URL) -> (mtime: Date?, size: Int?) {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return (attrs?[.modificationDate] as? Date, (attrs?[.size] as? NSNumber)?.intValue)
+    }
+
     static func environmentOverrides() -> [String: String] {
+        let cfgStamp = fileStamp(providerConfigURL)
+        let zedURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/zed/settings.json")
+        let zedStamp = fileStamp(zedURL)
+        let env = ProcessInfo.processInfo.environment
+        let envDigest = ["TOKEI_SUB2API_QUOTA", "TOKEI_ZAI_QUOTA", "TOKEI_MINIMAX_QUOTA", "TOKEI_ZED_QUOTA"]
+            .map { env[$0] ?? "" }
+            .joined(separator: "|")
+        let now = Date()
+        cacheLock.lock()
+        if let hit = overridesCache,
+           hit.configMtime == cfgStamp.mtime,
+           hit.configSize == cfgStamp.size,
+           hit.zedMtime == zedStamp.mtime,
+           hit.envKeyDigest == envDigest,
+           now.timeIntervalSince(hit.cachedAt) < overridesCacheTTL {
+            cacheLock.unlock()
+            return hit.values
+        }
+        cacheLock.unlock()
+
         var result: [String: String] = [:]
         if providerQuotaEnabled("sub2api"), let token = token(for: .sub2api) {
             result["SUB2API_API_KEY"] = token
@@ -144,6 +179,9 @@ enum ProviderCredentialStore {
             result["TOKEI_ZED_USER_ID"] = credentials.userID
             result["TOKEI_ZED_ACCESS_TOKEN"] = credentials.accessToken
         }
+        cacheLock.lock()
+        overridesCache = (cfgStamp.mtime, cfgStamp.size, zedStamp.mtime, envDigest, Date(), result)
+        cacheLock.unlock()
         return result
     }
 

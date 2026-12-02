@@ -52,13 +52,36 @@ final class ActivityWatcher {
     /// SQLite 的 WAL 写入，系统基本不报「内容变了」的文件事件（实测 30MB 的 WAL 写了 25 秒一个事件都没有），
     /// 所以这类工具靠定时 stat 目录里的 WAL。几十个文件 stat 一遍是微秒级，只在监听这类目录时才有定时器。
     private var pollTimer: DispatchSourceTimer?
+    private var walRoots: [ActivityLogLocations.Root] = []
+    private var lastGrowthAt = Date.distantPast
+    private var currentPollInterval: TimeInterval = ActivityWatcher.pollInterval
+    private var isPaused = false
     static let pollInterval: TimeInterval = 2
+    static let idlePollInterval: TimeInterval = 8
+    static let idleBackoffAfter: TimeInterval = 180
 
     static func fileStamp(_ path: String) -> FileStamp? {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
         let modified = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9
         return FileStamp(size: UInt64(max(0, info.st_size)), modified: modified)
+    }
+
+    /// 零 Cocoa/NSURL 分配列目录，避免 2 秒轮询触发海量 CFURL 分配与 CPU 热点。
+    static func listDirectory(_ path: String) -> [String] {
+        guard let dir = opendir(path) else { return [] }
+        defer { closedir(dir) }
+        var names: [String] = []
+        while let entry = readdir(dir) {
+            let len = Int(entry.pointee.d_namlen)
+            if len == 0 { continue }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: len + 1) { String(cString: $0) }
+            }
+            if name == "." || name == ".." { continue }
+            names.append(name)
+        }
+        return names
     }
 
     init(home: String = FileManager.default.homeDirectoryForCurrentUser.path) {
@@ -102,9 +125,26 @@ final class ActivityWatcher {
         ActivityClock.shared.update(tools: [])
     }
 
+    /// 锁屏 / 睡眠时暂停 WAL 轮询；恢复时按当前活跃度重建定时器，避免在队列上空转。
+    func setPaused(_ paused: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.isPaused != paused else { return }
+            self.isPaused = paused
+            if paused {
+                self.pollTimer?.cancel()
+                self.pollTimer = nil
+            } else if !self.walRoots.isEmpty {
+                self.schedulePollTimerLocked(interval: Self.pollInterval, immediate: true)
+            }
+        }
+    }
+
     private func stopStream() {
-        pollTimer?.cancel()
-        pollTimer = nil
+        queue.sync {
+            pollTimer?.cancel()
+            pollTimer = nil
+            walRoots = []
+        }
         watcher.stop()
         watched = []
     }
@@ -117,13 +157,27 @@ final class ActivityWatcher {
 
     private func startPolling(roots: [ActivityLogLocations.Root]) {
         guard !roots.isEmpty else { return }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
         // 立刻跑第一轮记基线，2 秒后的第二轮就能认出写入；同步在 queue 上清基线，避免 timer 先触发产生竞态。
         queue.sync {
             pollPrimed = false
             walFilter = WALWriteFilter()
+            walRoots = roots
+            lastGrowthAt = Date()
+            currentPollInterval = Self.pollInterval
+            if !isPaused {
+                schedulePollTimerLocked(interval: Self.pollInterval, immediate: true)
+            }
         }
-        timer.schedule(deadline: .now(), repeating: Self.pollInterval, leeway: .milliseconds(500))
+    }
+
+    private func schedulePollTimerLocked(interval: TimeInterval, immediate: Bool) {
+        pollTimer?.cancel()
+        currentPollInterval = interval
+        let roots = walRoots
+        guard !roots.isEmpty, !isPaused else { pollTimer = nil; return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let leeway: DispatchTimeInterval = interval >= Self.idlePollInterval ? .seconds(2) : .milliseconds(400)
+        timer.schedule(deadline: immediate ? .now() : .now() + interval, repeating: interval, leeway: leeway)
         timer.setEventHandler { [weak self] in self?.pollGrowth(roots: roots) }
         timer.resume()
         pollTimer = timer
@@ -131,16 +185,26 @@ final class ActivityWatcher {
 
     /// 在 watcher 队列上：stat 各目录里该工具的 WAL，真被写了才算活动（规则见 `WALWriteFilter`）。第一轮只记基线。
     private func pollGrowth(roots: [ActivityLogLocations.Root]) {
+        guard !isPaused else { return }
         let tools = Self.pollTools(roots: roots, filter: &walFilter, primed: pollPrimed, stampOf: Self.fileStamp)
         pollPrimed = true
-        guard !tools.isEmpty else { return }
-        deliver(tools)
+        let now = Date()
+        if !tools.isEmpty {
+            lastGrowthAt = now
+            if currentPollInterval != Self.pollInterval {
+                schedulePollTimerLocked(interval: Self.pollInterval, immediate: false)
+            }
+            deliver(tools)
+        } else if now.timeIntervalSince(lastGrowthAt) >= Self.idleBackoffAfter,
+                  currentPollInterval != Self.idlePollInterval {
+            schedulePollTimerLocked(interval: Self.idlePollInterval, immediate: false)
+        }
     }
 
     /// 一轮轮询（纯逻辑，文件状态由调用方注入）：列出各目录里的活动文件交给过滤器，返回有写入的工具（去重，按目录顺序）。
     /// `primed` 为真时，之前没见过的文件当作新建（新会话的 WAL 第一次被看到就已经有内容）。
     static func pollTools(roots: [ActivityLogLocations.Root], filter: inout WALWriteFilter, primed: Bool,
-                          list: (String) -> [String] = { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] },
+                          list: (String) -> [String] = { ActivityWatcher.listDirectory($0) },
                           stampOf: (String) -> FileStamp?) -> [ActivityTool] {
         var candidates: [(path: String, created: Bool)] = []
         var owner: [String: ActivityTool] = [:]

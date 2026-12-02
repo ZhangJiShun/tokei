@@ -557,11 +557,18 @@ final class StatusHoverCardController: NSObject {
 
     /// 面板已经打开时不弹（面板本身就是详情）。
     var isSuppressed: () -> Bool = { false }
+    /// 锁屏、屏幕睡眠、系统睡眠时暂停鼠标监听命中计算。
+    var isPaused = false {
+        didSet {
+            if isPaused && window.isVisible { hide() }
+        }
+    }
 
     private let model = StatusHoverModel()
     private let window: NSPanel
     private let host: NSHostingView<MiniPanelView>
-    /// 打开期间收到的「换了一块」的内容（换工具、行数变了）：先存着，收起后再换上。
+    /// 隐藏期间或打开期间换工具的内容：先存着，下次 `show()` 再写给 `model.content`，
+    /// 避免卡片关着时每次后台刷新都在离屏做 SwiftUI + RenderBox 字形光栅化。
     private var pending: StatusHoverContent?
     private weak var button: NSStatusBarButton?
     private var isHovering = false
@@ -569,6 +576,8 @@ final class StatusHoverCardController: NSObject {
     private var hideTimer: Timer?
     private var moveMonitor: Any?
     private var localMoveMonitor: Any?
+    private var screenObserver: NSObjectProtocol?
+    private var menuBarBands: [NSRect] = []
 
     var isShown: Bool { window.isVisible }
 
@@ -600,6 +609,13 @@ final class StatusHoverCardController: NSObject {
     /// 挂到菜单栏按钮上，开始监视鼠标。
     func attach(to button: NSStatusBarButton) {
         self.button = button
+        refreshMenuBarBands()
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refreshMenuBarBands()
+        }
         if let moveMonitor { NSEvent.removeMonitor(moveMonitor) }
         moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
             self?.pointerMoved()
@@ -615,15 +631,34 @@ final class StatusHoverCardController: NSObject {
     deinit {
         if let moveMonitor { NSEvent.removeMonitor(moveMonitor) }
         if let localMoveMonitor { NSEvent.removeMonitor(localMoveMonitor) }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+    }
+
+    private func refreshMenuBarBands() {
+        menuBarBands = NSScreen.screens.map { screen in
+            let menuThickness = max(44, screen.frame.maxY - screen.visibleFrame.maxY + 10)
+            return NSRect(x: screen.frame.minX,
+                          y: screen.frame.maxY - menuThickness,
+                          width: screen.frame.width,
+                          height: menuThickness + 4)
+        }
+    }
+
+    private func isInMenuBarBand(_ point: NSPoint) -> Bool {
+        if menuBarBands.isEmpty { refreshMenuBarBands() }
+        return menuBarBands.contains { $0.contains(point) }
     }
 
     /// 鼠标动了。「在里面」= 在菜单栏项的矩形里，或在已经弹出的卡片上：
     /// 从按钮移进卡片不算离开，卡片会一直留着；两处都不在了才开始收起。
-    /// 没弹出时先用 y 坐标一刀排除——绝大多数鼠标移动发生在屏幕中间，到这里就返回了。
+    /// 没弹出时先用菜单栏屏幕带宽一刀排除——绝大多数鼠标移动不到 `buttonWindow.frame` 就返回了。
     private func pointerMoved() {
+        guard !isPaused else { return }
+        if !window.isVisible && isSuppressed() { return }
         guard let buttonWindow = button?.window else { return }
         let point = NSEvent.mouseLocation
         let inCard = window.isVisible && window.frame.insetBy(dx: -2, dy: -2).contains(point)
+        if !window.isVisible && !isHovering && !isInMenuBarBand(point) { return }
         let frame = buttonWindow.frame
         let inButton = point.y >= frame.minY - 2 && point.y <= frame.maxY + 2
             && frame.insetBy(dx: -1, dy: 0).contains(point)
@@ -634,21 +669,24 @@ final class StatusHoverCardController: NSObject {
         }
     }
 
-    /// 内容变了。已经弹着时只接受「同一块」的更新（同一个工具、同样的行，数字可以变），
-    /// 换工具、行数变了的先存着，收起后再换上：面板不会在鼠标下面换了个工具或长高一截。
+    /// 内容变了。卡片隐藏时不写进 `model.content`，先缓存在 `pending`，等 `show()` 真正显示前再一次换上；
+    /// 已经弹着时只接受「同一块」的更新（同一个工具、同样的行，数字可以变），换工具、行数变了的也先存着，收起后再换上。
     func update(_ content: StatusHoverContent) {
-        if window.isVisible, content.panel?.identity != model.content.panel?.identity {
+        if !window.isVisible {
+            if (pending ?? model.content) == content { return }
+            pending = content
+            return
+        }
+        if content.panel?.identity != model.content.panel?.identity {
             pending = content
             return
         }
         pending = nil
         guard model.content != content else { return }
         model.content = content
-        if window.isVisible {
-            if content.isEmpty { hide(); return }
-            host.layoutSubtreeIfNeeded()
-            place()
-        }
+        if content.isEmpty { hide(); return }
+        host.layoutSubtreeIfNeeded()
+        place()
     }
 
     private func cancelHide() {
@@ -662,10 +700,6 @@ final class StatusHoverCardController: NSObject {
         cancelHide()
         window.orderOut(nil)
         model.visible = false
-        if let pending {
-            self.pending = nil
-            model.content = pending
-        }
     }
 
     func pointerEntered() {
@@ -680,6 +714,7 @@ final class StatusHoverCardController: NSObject {
         if window.isVisible { return }
         showTimer?.invalidate()
         let timer = Timer(timeInterval: Self.showDelay, repeats: false) { [weak self] _ in self?.show() }
+        timer.tolerance = 0.03
         RunLoop.main.add(timer, forMode: .common)
         showTimer = timer
     }
@@ -694,13 +729,19 @@ final class StatusHoverCardController: NSObject {
             guard let self, !self.isHovering else { return }
             self.hide()
         }
+        timer.tolerance = 0.02
         RunLoop.main.add(timer, forMode: .common)
         hideTimer = timer
     }
 
     private func show() {
         showTimer = nil
-        guard isHovering, !isSuppressed(), !model.content.isEmpty else { return }
+        guard isHovering, !isPaused, !isSuppressed() else { return }
+        if let pending {
+            self.pending = nil
+            model.content = pending
+        }
+        guard !model.content.isEmpty else { return }
         model.visible = true
         host.layoutSubtreeIfNeeded()
         place()

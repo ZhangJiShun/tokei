@@ -13,28 +13,67 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     private var enabled = false
     private var timer: Timer?
     private var timeout: DispatchWorkItem?
-    private var sleepObserver: NSObjectProtocol?
-    private var wakeObserver: NSObjectProtocol?
-    private var isSystemAsleep = false
+    private var powerObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var pauseReasons: Set<String> = []
+    private var isSystemAsleep: Bool { !pauseReasons.isEmpty }
     private var wakeResumeWork: DispatchWorkItem?
     private var webView: WKWebView?
     private var window: NSWindow?
     private var statusLabel: NSTextField?
     private var received = false
     private var snapshot: DoubaoWorkQuota?
+    private var isPanelVisible = false
+    private var lastActivityAt = Date.distantPast
+    private static let activeInterval: TimeInterval = 300
+    private static let idleInterval: TimeInterval = 900
+
+    private var refreshInterval: TimeInterval {
+        (isPanelVisible || Date().timeIntervalSince(lastActivityAt) < 1800)
+            ? Self.activeInterval : Self.idleInterval
+    }
 
     private var cacheURL: URL {
         TokeiPaths.doubaoWorkQuotaCacheFile
     }
 
+    func setPanelVisible(_ visible: Bool) {
+        isPanelVisible = visible
+        if visible {
+            pauseReasons.removeAll()
+        }
+        guard visible, enabled, !isSystemAsleep, snapshot?.status != "login_required" else { return }
+        if timer?.fireDate.timeIntervalSinceNow ?? .infinity > Self.activeInterval {
+            scheduleTimer(after: Self.activeInterval)
+        }
+        if let updated = snapshot?.updated,
+           Int(Date().timeIntervalSince1970) - updated >= Int(Self.activeInterval) {
+            refresh()
+        }
+    }
+
+    func noteActivity() {
+        lastActivityAt = Date()
+        guard enabled, !isSystemAsleep, snapshot?.status != "login_required" else { return }
+        if (timer?.fireDate.timeIntervalSinceNow ?? .infinity) > Self.activeInterval {
+            scheduleTimer(after: Self.activeInterval)
+        }
+    }
+
     private func installPowerObserversIfNeeded() {
-        if sleepObserver == nil {
-            sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
-            ) { [weak self] _ in
+        guard powerObservers.isEmpty else { return }
+        let wc = NSWorkspace.shared.notificationCenter
+        let dc = DistributedNotificationCenter.default()
+        let pairs: [(NotificationCenter, Notification.Name, Notification.Name, String)] = [
+            (wc, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, "sleep"),
+            (wc, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, "screens"),
+            (dc, Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"), "locked"),
+            (dc, Notification.Name("com.apple.screensaver.didstart"), Notification.Name("com.apple.screensaver.didstop"), "screensaver"),
+        ]
+        for (center, pause, resume, reason) in pairs {
+            powerObservers.append((center, center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    self.isSystemAsleep = true
+                    self.pauseReasons.insert(reason)
                     self.wakeResumeWork?.cancel()
                     self.wakeResumeWork = nil
                     self.timeout?.cancel()
@@ -44,36 +83,48 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
                         self.unloadWebView()
                     }
                 }
-            }
-        }
-        if wakeObserver == nil {
-            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-            ) { [weak self] _ in
+            }))
+            powerObservers.append((center, center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    self.isSystemAsleep = false
+                    self.pauseReasons.remove(reason)
+                    guard self.enabled, !self.isSystemAsleep,
+                          self.snapshot?.status != "login_required" else { return }
                     self.wakeResumeWork?.cancel()
                     let work = DispatchWorkItem { [weak self] in
                         MainActor.assumeIsolated {
                             guard let self, self.enabled, !self.isSystemAsleep,
                                   self.snapshot?.status != "login_required" else { return }
-                            self.startTimerIfNeeded()
-                            self.refresh()
+                            let age = self.snapshot?.updated.map { Int(Date().timeIntervalSince1970) - $0 }
+                            let interval = self.refreshInterval
+                            if let age, age >= 0, Double(age) < interval {
+                                self.scheduleTimer(after: max(15, interval - Double(age)))
+                            } else {
+                                self.scheduleTimer(after: interval)
+                                self.refresh()
+                            }
                         }
                     }
                     self.wakeResumeWork = work
                     DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
                 }
-            }
+            }))
         }
     }
 
-    private func startTimerIfNeeded() {
-        guard enabled, timer == nil, !isSystemAsleep else { return }
-        let tick = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+    private func scheduleTimer(after delay: TimeInterval? = nil) {
+        guard enabled, !isSystemAsleep else { return }
+        timer?.invalidate()
+        let interval = delay ?? refreshInterval
+        let tick = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.timer = nil
+                self.scheduleTimer(after: self.refreshInterval)
+                self.refresh()
+            }
         }
+        tick.tolerance = min(max(10, interval * 0.15), 90)
         RunLoop.main.add(tick, forMode: .common)
         timer = tick
     }
@@ -98,11 +149,22 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         if snapshot?.status == "login_required" {
             return
         }
-        startTimerIfNeeded()
+        let interval = refreshInterval
+        if snapshot?.status == "connected",
+           let updated = snapshot?.updated {
+            let age = Int(Date().timeIntervalSince1970) - updated
+            if age >= 0 && Double(age) < interval {
+                // 冷启动时本地快照仍在有效期内：延后到剩余有效期再碰 WebKit，不无故拉起 Networking XPC。
+                scheduleTimer(after: max(15, interval - Double(age)))
+                return
+            }
+        }
+        scheduleTimer(after: interval)
         refresh()
     }
 
     func connect() {
+        pauseReasons.removeAll()
         UserDefaults.standard.set(true, forKey: Self.defaultsKey)
         guard SyncManager.setDoubaoWorkQuotaEnabled(true), makeWebView() else { return }
         if !enabled { configure(enabled: true) }
@@ -290,7 +352,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         timeout?.cancel()
         snapshot = quota
         save(quota)
-        startTimerIfNeeded()
+        scheduleTimer(after: refreshInterval)
         statusLabel?.stringValue = L("已连接，后续每 5 分钟静默刷新")
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.unloadWebView() }

@@ -655,6 +655,7 @@ struct ResetStatusChip: View {
     var color: Color
     var calm: Bool
     var pulses: Bool
+    @Environment(\.tokeiPanelVisible) private var panelVisible
     @State private var dim = false
 
     var body: some View {
@@ -662,7 +663,7 @@ struct ResetStatusChip: View {
             Circle().fill(color)
                 .frame(width: 6, height: 6)
                 .background(Circle().fill(color.opacity(0.24)).frame(width: 10, height: 10))
-                .opacity(pulses && dim ? 0.45 : 1)
+                .opacity(panelVisible && pulses && dim ? 0.45 : 1)
             Text(text)
                 .font(.num(Theme.fontSize(10), calm ? .medium : .semibold))
                 .foregroundStyle(calm ? Theme.tSecondary : color)
@@ -672,10 +673,11 @@ struct ResetStatusChip: View {
         .background(Capsule().fill(calm ? Theme.controlFill : color.opacity(0.16)))
         .onAppear { startPulse() }
         .onChange(of: pulses) { _ in startPulse() }
+        .onChange(of: panelVisible) { _ in startPulse() }
     }
 
     private func startPulse() {
-        guard pulses else { dim = false; return }
+        guard panelVisible, pulses else { dim = false; return }
         withAnimation(Motion.resetPulse) { dim = true }
     }
 }
@@ -685,6 +687,7 @@ struct ResetTrackView: View {
     var track: ResetDisplay.Track
     var color: Color
     var animates: Bool
+    @Environment(\.tokeiPanelVisible) private var panelVisible
     @State private var phase = false
 
     var body: some View {
@@ -710,10 +713,11 @@ struct ResetTrackView: View {
         }
         .onAppear { start() }
         .onChange(of: animates) { _ in start() }
+        .onChange(of: panelVisible) { _ in start() }
     }
 
     private func start() {
-        guard animates, track.flowing != nil || track.nodes.contains(.waiting) else { phase = false; return }
+        guard panelVisible, animates, track.flowing != nil || track.nodes.contains(.waiting) else { phase = false; return }
         withAnimation(Motion.resetFlow) { phase = true }
     }
 
@@ -737,7 +741,7 @@ struct ResetTrackView: View {
         case .waiting:
             // 已过预计时间、还没人确认：终点空心闪烁。
             Circle().strokeBorder(color, lineWidth: 1.5).frame(width: 8, height: 8)
-                .opacity(animates && phase ? 0.35 : 1)
+                .opacity(panelVisible && animates && phase ? 0.35 : 1)
         }
     }
 

@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 
 @main
@@ -40,6 +41,18 @@ struct ClaudeCacheWatcherCheck {
 
         // 一个账号换号后到下一轮刷新之间：要求实时性的那两个参数不能被随手调大。
         check(L.settleDelay <= 2 && L.minTriggerGap <= 15, "latency budget")
+
+        // FSEvents 丢事件 / 重扫标志必须作废目录遍历跳过缓存。
+        let itemOnly = FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified)
+        check(!L.shouldInvalidateCache(flags: itemOnly), "normal modified flag alone")
+        for flag in [
+            kFSEventStreamEventFlagMustScanSubDirs,
+            kFSEventStreamEventFlagKernelDropped,
+            kFSEventStreamEventFlagUserDropped,
+            kFSEventStreamEventFlagRootChanged,
+        ] {
+            check(L.shouldInvalidateCache(flags: FSEventStreamEventFlags(flag)), "rescan flag \(flag)")
+        }
         print("claude cache watcher checks passed")
     }
 }

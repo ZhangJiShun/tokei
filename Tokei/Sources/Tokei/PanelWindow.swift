@@ -207,11 +207,20 @@ final class PanelController: NSObject {
 
     // MARK: 鼠标移开自动收起
 
+    func refreshCollapseTimer() {
+        if isShown && autoCollapseEnabled() && !isPinned() {
+            if collapseTimer == nil { startCollapseTimer() }
+        } else {
+            stopCollapseTimer()
+        }
+    }
+
     private func startCollapseTimer() {
         stopCollapseTimer()
-        guard autoCollapseEnabled() else { return }
+        guard autoCollapseEnabled(), !isPinned() else { return }
         // .common：滚动、拖动时 runloop 会换模式，默认模式的定时器会停摆。
         let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in self?.collapseTick() }
+        timer.tolerance = 0.05
         RunLoop.main.add(timer, forMode: .common)
         collapseTimer = timer
     }
@@ -223,8 +232,8 @@ final class PanelController: NSObject {
 
     private func collapseTick() {
         guard isShown else { return stopCollapseTimer() }
-        // 设置里中途关掉了：停掉，不再判断。
-        guard autoCollapseEnabled() else { return stopCollapseTimer() }
+        // 设置里中途关掉了或已固定：停掉，不再每 0.15 秒轮询。
+        guard autoCollapseEnabled(), !isPinned() else { return stopCollapseTimer() }
         let mouse = NSEvent.mouseLocation
         let inside = window.frame.insetBy(dx: -10, dy: -10).contains(mouse) || isOverAnchor(mouse)
         if collapse.update(inside: inside, suppressed: isSuppressed(), now: ProcessInfo.processInfo.systemUptime) {

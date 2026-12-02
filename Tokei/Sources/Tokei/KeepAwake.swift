@@ -17,7 +17,23 @@ final class KeepAwake: ObservableObject {
 
     var lowBatteryGuard: Bool {
         get { UserDefaults.standard.value(for: AppPreferences.keepAwakeLowBattery) }
-        set { UserDefaults.standard.setValue(newValue, for: AppPreferences.keepAwakeLowBattery); objectWillChange.send() }
+        set {
+            UserDefaults.standard.setValue(newValue, for: AppPreferences.keepAwakeLowBattery)
+            syncBatteryTimer()
+            objectWillChange.send()
+        }
+    }
+
+    private func syncBatteryTimer() {
+        batteryTimer?.invalidate()
+        batteryTimer = nil
+        guard active && lowBatteryGuard else { return }
+        let bt = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            self?.checkBattery()
+        }
+        bt.tolerance = 10
+        RunLoop.main.add(bt, forMode: .common)
+        batteryTimer = bt
     }
 
     func toggle() { active ? stop() : start(minutes: nil) }
@@ -69,18 +85,15 @@ final class KeepAwake: ObservableObject {
         active = true
         endsAt = end
         if let end = end {
-            let t = Timer(timeInterval: max(1, end.timeIntervalSinceNow), repeats: false) { [weak self] _ in
+            let interval = max(1, end.timeIntervalSinceNow)
+            let t = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
                 self?.stop()
             }
+            t.tolerance = min(max(0.5, interval * 0.05), 10)
             RunLoop.main.add(t, forMode: .common)
             timer = t
         }
-        // 定时器无条件建:checkBattery 里会看开关,运行中再开"低电量保护"也生效。
-        let bt = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
-            self?.checkBattery()
-        }
-        RunLoop.main.add(bt, forMode: .common)
-        batteryTimer = bt
+        syncBatteryTimer()
         notifyMenu()
     }
 

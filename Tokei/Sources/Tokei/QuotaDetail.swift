@@ -150,8 +150,27 @@ final class QuotaDetailRepository: ObservableObject {
     private let fileURL: URL
     private let readOnly: Bool
     private var loadedAt: Date?
+    private var loadedCyclesMtime: Date?
     private var forcedReloadPending = false
-    private let freshness: TimeInterval = 30
+    private let freshness: TimeInterval = 60
+
+    func clearMemoryCache() {
+        payload = nil
+        loadedAt = nil
+        loadedCyclesMtime = nil
+    }
+
+    func rehydrateIfNeeded() {
+        guard payload == nil else { return }
+        payload = (try? Data(contentsOf: fileURL))
+            .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
+    }
+
+    private static func quotaCyclesMtime() -> Date? {
+        let cyclesPath = TokeiPaths.tokeiDir().appendingPathComponent("quota_cycles.json").path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: cyclesPath) else { return nil }
+        return attrs[.modificationDate] as? Date
+    }
 
     /// 环境变量 TOKEI_QUOTA_DETAIL_FILE 可改指到别的文件（离屏截图用假数据验证，不碰真数据）。
     private static var defaultFileURL: URL {
@@ -161,14 +180,21 @@ final class QuotaDetailRepository: ObservableObject {
     init(fileURL: URL = QuotaDetailRepository.defaultFileURL, readOnly: Bool = false) {
         self.fileURL = fileURL
         self.readOnly = readOnly
-        // 脚本要跑 1~3 秒,先把上次的结果摆出来,别让人对着空面板等。
-        payload = (try? Data(contentsOf: fileURL))
-            .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
+        if readOnly {
+            payload = (try? Data(contentsOf: fileURL))
+                .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
+        }
     }
 
     func load(force: Bool = false) {
+        if payload == nil {
+            payload = (try? Data(contentsOf: fileURL))
+                .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
+        }
         if readOnly { return }
-        if !force, let loadedAt, Date().timeIntervalSince(loadedAt) < freshness {
+        let currentMtime = Self.quotaCyclesMtime()
+        if !force, let loadedAt, Date().timeIntervalSince(loadedAt) < freshness,
+           loadedCyclesMtime == currentMtime, payload != nil {
             return
         }
         if refreshing {
@@ -186,10 +212,12 @@ final class QuotaDetailRepository: ObservableObject {
             if decoded != nil {
                 try? data.write(to: self.fileURL, options: .atomic)
             }
+            let fetchedCyclesMtime = Self.quotaCyclesMtime()
             DispatchQueue.main.async {
                 self.refreshing = false
                 if let decoded {
                     self.loadedAt = Date()
+                    self.loadedCyclesMtime = fetchedCyclesMtime
                     self.payload = decoded
                 } else {
                     fputs("Tokei quota detail failed: exit=\(result.exitCode) "
