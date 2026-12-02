@@ -324,17 +324,40 @@ final class DataLoader {
     }
 
     /// 缓存目录里两万多个文件，扫一遍要几百毫秒；一次刷新要用两遍，面板开着时 10 秒刷新一次。
-    /// 而这份额度要等 Claude 桌面版自己去刷新才会变（几分钟一次），所以 60 秒内直接复用上次的结果。
+    /// 而这份额度要等 Claude 桌面版自己去刷新才会变（几分钟一次），所以 60 秒内直接复用上次的结果；
+    /// 当 FSEvents 监听运行中且没有收到任何 `*_0` 写入事件时，进一步跳过目录遍历，只重算时间敏感的 stale 与 CLI 兜底。
     private static let claudeQuotaScanReuse: TimeInterval = 60
+    private static let claudeWatcherRescanInterval = 600
     private static var lastClaudeQuotaScan: (at: Date, result: [String: Any]?)?
     /// 单独一把小锁：作废复用的一方（主线程）不能去等正在进行的扫描（那把锁要拿几百毫秒）。
     private static let claudeQuotaReuseLock = NSLock()
     private static var claudeQuotaReuseInvalidated = false
+    private static var claudeCacheWatcherActive = false
+    private static var claudeCacheWriteGeneration: UInt64 = 0
+    private static var scannedClaudeCacheGeneration: UInt64 = 0
+    private static var lastClaudeSnapshotMeta: (snapshot: ClaudeQuotaSnapshot?, discoveryAt: Int)?
 
     /// 看到 Claude 换号时调用：下一轮扫描不复用 60 秒内的结果。
     static func invalidateClaudeQuotaScanReuse() {
         claudeQuotaReuseLock.lock()
         claudeQuotaReuseInvalidated = true
+        claudeCacheWriteGeneration &+= 1
+        claudeQuotaReuseLock.unlock()
+    }
+
+    static func noteClaudeCacheWrite() {
+        claudeQuotaReuseLock.lock()
+        claudeCacheWriteGeneration &+= 1
+        claudeQuotaReuseLock.unlock()
+    }
+
+    static func setClaudeCacheWatcherActive(_ active: Bool) {
+        claudeQuotaReuseLock.lock()
+        if !claudeCacheWatcherActive && active {
+            // 监听刚接上时先强制完整核对一次，确立基线。
+            claudeCacheWriteGeneration &+= 1
+        }
+        claudeCacheWatcherActive = active
         claudeQuotaReuseLock.unlock()
     }
 
@@ -344,76 +367,97 @@ final class DataLoader {
         claudeQuotaReuseLock.lock()
         let invalidated = claudeQuotaReuseInvalidated
         claudeQuotaReuseInvalidated = false
+        let watcherActive = claudeCacheWatcherActive
+        let currentGen = claudeCacheWriteGeneration
         claudeQuotaReuseLock.unlock()
         if !invalidated, let last = lastClaudeQuotaScan {
             let age = now.timeIntervalSince(last.at)
             if age >= 0 && age < claudeQuotaScanReuse { return last.result }
         }
-        let result = scanClaudeQuotaNow(now: now)
+        let hasCustomDir = !(ProcessInfo.processInfo.environment["TOKEI_CLAUDE_CACHE_DIR"] ?? "").isEmpty
+        let nowEpoch = Int(now.timeIntervalSince1970)
+        if !invalidated && watcherActive && !hasCustomDir &&
+            currentGen == scannedClaudeCacheGeneration,
+            let meta = lastClaudeSnapshotMeta,
+            nowEpoch - meta.discoveryAt < min(ClaudeAccounts.discoveryInterval, claudeWatcherRescanInterval) {
+            let desktopQuota = meta.snapshot.map { claudeQuotaDictionary($0, now: nowEpoch) }
+            let merged = combineClaudeQuotaWithCLI(desktopQuota: desktopQuota, nowEpoch: nowEpoch)
+            lastClaudeQuotaScan = (now, merged)
+            return merged
+        }
+        let result = scanClaudeQuotaNow(now: now, capturedWriteGen: currentGen)
         lastClaudeQuotaScan = (now, result)
         return result
     }
 
-    private static func scanClaudeQuotaNow(now: Date) -> [String: Any]? {
-        let nowEpoch = Int(now.timeIntervalSince1970)
-        let horizon = now.timeIntervalSince1970 + claudeQuotaFutureSkew
-        let records = claudeCacheRecords().filter { $0.modified <= horizon }
-        var recordsByPath: [String: ClaudeCacheRecord] = [:]
-        for record in records { recordsByPath[record.path] = record }
-        let original = loadClaudeQuotaState()
-        var state = original
-        let initialScan = state.scanModified < 0
-        let boundary = Set(state.scanBoundary)
-        let changed = records.filter {
-            $0.modified > state.scanModified ||
-                ($0.modified == state.scanModified && !boundary.contains($0.signature))
-        }
-        noteClaudeActiveAccount(records: records)
-        if !changed.isEmpty {
-            noteClaudeSubscriptions(in: Array(changed.prefix(200)))
-        }
-        var inspected = Set<String>()
-        var selected: (ClaudeCacheRecord, ClaudeQuotaSnapshot)?
-
-        func inspect(_ record: ClaudeCacheRecord) -> (ClaudeCacheRecord, ClaudeQuotaSnapshot)? {
-            inspected.insert(record.path)
-            guard let snapshot = parseClaudeQuota(record) else { return nil }
-            return (record, snapshot)
-        }
-
-        for record in changed {
-            if let value = inspect(record) {
-                selected = value
-                break
+    private static func scanClaudeQuotaNow(now: Date, capturedWriteGen: UInt64) -> [String: Any]? {
+        autoreleasepool {
+            let nowEpoch = Int(now.timeIntervalSince1970)
+            let horizon = now.timeIntervalSince1970 + claudeQuotaFutureSkew
+            let records = claudeCacheRecords().filter { $0.modified <= horizon }
+            var recordsByPath: [String: ClaudeCacheRecord] = [:]
+            for record in records { recordsByPath[record.path] = record }
+            let original = loadClaudeQuotaState()
+            var state = original
+            let initialScan = state.scanModified < 0
+            let boundary = Set(state.scanBoundary)
+            let changed = records.filter {
+                $0.modified > state.scanModified ||
+                    ($0.modified == state.scanModified && !boundary.contains($0.signature))
             }
-        }
+            noteClaudeActiveAccount(records: records)
+            if !changed.isEmpty {
+                noteClaudeSubscriptions(in: Array(changed.prefix(200)))
+            }
+            var inspected = Set<String>()
+            var selected: (ClaudeCacheRecord, ClaudeQuotaSnapshot)?
 
-        var candidateInvalid = false
-        let candidateRecord = state.candidate.flatMap { recordsByPath[$0.path] }
-        if selected == nil, let candidate = state.candidate {
-            if let record = candidateRecord {
-                let changedCandidate = record.modified != candidate.modified || record.size != candidate.size
-                if changedCandidate {
-                    if !inspected.contains(record.path) {
-                        selected = inspect(record)
-                    }
-                    candidateInvalid = selected == nil
+            func inspect(_ record: ClaudeCacheRecord) -> (ClaudeCacheRecord, ClaudeQuotaSnapshot)? {
+                inspected.insert(record.path)
+                guard let snapshot = parseClaudeQuota(record) else { return nil }
+                return (record, snapshot)
+            }
+
+            for record in changed {
+                if let value = inspect(record) {
+                    selected = value
+                    break
                 }
-            } else {
-                candidateInvalid = true
             }
-        }
 
-        let desktopQuota = finishClaudeQuotaScan(
-            records: records,
-            original: original,
-            state: &state,
-            selected: &selected,
-            inspected: &inspected,
-            candidateInvalid: candidateInvalid,
-            initialScan: initialScan,
-            nowEpoch: nowEpoch
-        )
+            var candidateInvalid = false
+            let candidateRecord = state.candidate.flatMap { recordsByPath[$0.path] }
+            if selected == nil, let candidate = state.candidate {
+                if let record = candidateRecord {
+                    let changedCandidate = record.modified != candidate.modified || record.size != candidate.size
+                    if changedCandidate {
+                        if !inspected.contains(record.path) {
+                            selected = inspect(record)
+                        }
+                        candidateInvalid = selected == nil
+                    }
+                } else {
+                    candidateInvalid = true
+                }
+            }
+
+            let desktopQuota = finishClaudeQuotaScan(
+                records: records,
+                original: original,
+                state: &state,
+                selected: &selected,
+                inspected: &inspected,
+                candidateInvalid: candidateInvalid,
+                initialScan: initialScan,
+                nowEpoch: nowEpoch
+            )
+            scannedClaudeCacheGeneration = capturedWriteGen
+            lastClaudeSnapshotMeta = (state.snapshot, nowEpoch)
+            return combineClaudeQuotaWithCLI(desktopQuota: desktopQuota, nowEpoch: nowEpoch)
+        }
+    }
+
+    private static func combineClaudeQuotaWithCLI(desktopQuota: [String: Any]?, nowEpoch: Int) -> [String: Any]? {
         // 客户端缓存没有新读数时，用自动唤醒读取器写进账号记录的命令行读数（本函数自己不联网）。
         guard !hasFreshClaudeCoreQuota(desktopQuota),
               let cliQuota = ClaudeAccounts.freshestCLISnapshot(from: ClaudeAccounts.load(), now: nowEpoch) else {
@@ -546,6 +590,8 @@ final class DataLoader {
         TokeiPaths.dshDecompressedDir
     }
 
+    private static var lastDeepSeekCheck: (path: String, checkedAt: Date, rootMtime: Date?)?
+
     @discardableResult
     private static func prepareDeepSeekHarnessSessions() -> URL {
         deepSeekPreparationLock.lock()
@@ -568,6 +614,15 @@ final class DataLoader {
         guard fm.fileExists(atPath: sourceRoot.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             return outputRoot
         }
+        let now = Date()
+        let rootMtime = (try? fm.attributesOfItem(atPath: sourceRoot.path))?[.modificationDate] as? Date
+        if let cached = lastDeepSeekCheck,
+           cached.path == sourceRoot.path,
+           cached.rootMtime == rootMtime,
+           now.timeIntervalSince(cached.checkedAt) < 10 {
+            return outputRoot
+        }
+        lastDeepSeekCheck = (sourceRoot.path, now, rootMtime)
         try? fm.createDirectory(at: outputRoot, withIntermediateDirectories: true,
                                 attributes: [.posixPermissions: 0o700])
         let manifestURL = outputRoot.appendingPathComponent("manifest.json")
@@ -700,25 +755,27 @@ final class DataLoader {
         }
         let data = Data(result.stdout.utf8)
         do {
-            guard var raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-            if let collectorErrors = raw["_errors"] as? [String: Any], !collectorErrors.isEmpty {
-                let summary = collectorErrors.keys.sorted()
-                    .map { "\($0)=\(collectorErrors[$0] ?? "")" }
-                    .joined(separator: "; ")
-                TokeiLog.error("collector", "reported errors: \(summary)")
+            return try autoreleasepool {
+                guard var raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+                if let collectorErrors = raw["_errors"] as? [String: Any], !collectorErrors.isEmpty {
+                    let summary = collectorErrors.keys.sorted()
+                        .map { "\($0)=\(collectorErrors[$0] ?? "")" }
+                        .joined(separator: "; ")
+                    TokeiLog.error("collector", "reported errors: \(summary)")
+                }
+                for key in raw.keys where key.hasPrefix("_") { raw.removeValue(forKey: key) }
+                if var claude = raw["claude"] as? [String: Any] {
+                    ClaudeQuotaSelection.apply(to: &raw, native: scanClaudeQuota())
+                    claude = raw["claude"] as? [String: Any] ?? claude
+                    normalizeClaudeQuota(&claude)
+                    raw["claude"] = claude
+                    ClaudeAccounts.attach(to: &raw)
+                }
+                let cleaned = try JSONSerialization.data(withJSONObject: raw)
+                let usage = try Usage.decode(from: cleaned)
+                persistCachedUsage(cleaned)
+                return usage
             }
-            for key in raw.keys where key.hasPrefix("_") { raw.removeValue(forKey: key) }
-            if var claude = raw["claude"] as? [String: Any] {
-                ClaudeQuotaSelection.apply(to: &raw, native: scanClaudeQuota())
-                claude = raw["claude"] as? [String: Any] ?? claude
-                normalizeClaudeQuota(&claude)
-                raw["claude"] = claude
-                ClaudeAccounts.attach(to: &raw)
-            }
-            let cleaned = try JSONSerialization.data(withJSONObject: raw)
-            let usage = try Usage.decode(from: cleaned)
-            persistCachedUsage(cleaned)
-            return usage
         } catch {
             fputs("Tokei decode error: \(error)\n", stderr)
             return nil
@@ -731,8 +788,15 @@ final class DataLoader {
     private static func persistCachedUsage(_ data: Data) {
         persistLock.lock()
         defer { persistLock.unlock() }
-        // 内容和上次写入的完全相同、文件还在，就不重写（每轮 ~180KB 的原子写 + chmod）。
-        if lastPersistedUsage == data, FileManager.default.fileExists(atPath: lastUsageURL.path) { return }
+        // 内容和上次写入的完全相同、文件还在，就不重写（每轮 ~180KB 的原子写）；
+        // 只刷新 mtime，让 --quota-detail 的 60 秒 last_usage.json 复用窗口保持有效。
+        if lastPersistedUsage == data, FileManager.default.fileExists(atPath: lastUsageURL.path) {
+            try? FileManager.default.setAttributes(
+                [.modificationDate: Date()],
+                ofItemAtPath: lastUsageURL.path
+            )
+            return
+        }
         do {
             try FileManager.default.createDirectory(
                 at: lastUsageURL.deletingLastPathComponent(),

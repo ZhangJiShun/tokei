@@ -127,6 +127,7 @@ extension PanelView {
             DispatchQueue.main.async {
                 zedAuthorizing = false
                 if persistentSucceeded {
+                    ProviderCredentialStore.invalidateOverridesCache()
                     zedAuthorizationResult = L("授权成功，正在刷新 Zed 额度")
                     store.refresh()
                 } else if interactiveSucceeded {

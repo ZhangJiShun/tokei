@@ -186,6 +186,20 @@ extension View {
     }
 }
 
+private struct TokeiPanelVisibleKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues {
+    /// 主面板当前是否正在屏幕上显示；隐藏时用于门控骨架屏与连续动画，离屏截图默认为 true。
+    var tokeiPanelVisible: Bool {
+        get { self[TokeiPanelVisibleKey.self] }
+        set { self[TokeiPanelVisibleKey.self] = newValue }
+    }
+}
+
+/// 面板长时隐藏后的轻量清理信号：只触发 `KeepAliveSwitch` 卸载非当前子页，不唤醒整个 `StoreGate`。
+final class PanelTrimModel: ObservableObject {
+    @Published var token: Int = 0
+}
+
 // MARK: - 页内切换（不重建）
 
 /// 页面里的「A | B」切换（如统计页的额度 | 用量）：看过的那几页都留着，切换只是显示其中一页，
@@ -194,12 +208,21 @@ extension View {
 struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     var selection: ID
     var ids: [ID]
+    @ObservedObject var trimModel: PanelTrimModel
     @ViewBuilder var content: (ID) -> Content
     @State private var visited: Set<ID> = []
     /// 刚被换下去、还在淡出的那页：淡出的 0.1 秒里仍占着位置、叠在新页下面，
     /// 不会一下子缩没，中间就不会闪一帧空白。
     @State private var leaving: ID?
     @State private var current: ID?
+
+    init(selection: ID, ids: [ID], trimModel: PanelTrimModel = PanelTrimModel(),
+         @ViewBuilder content: @escaping (ID) -> Content) {
+        self.selection = selection
+        self.ids = ids
+        self._trimModel = ObservedObject(wrappedValue: trimModel)
+        self.content = content
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -230,6 +253,11 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                 if leaving == old { leaving = nil }
             }
+        }
+        .onChange(of: trimModel.token) { _ in
+            visited = [selection]
+            leaving = nil
+            current = selection
         }
     }
 }
@@ -281,13 +309,14 @@ struct SkeletonBlock: View {
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return NSColor(red: 120 / 255, green: 120 / 255, blue: 128 / 255, alpha: isDark ? 0.26 : 0.14)
     })
+    @Environment(\.tokeiPanelVisible) private var panelVisible
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
             .fill(fill)
             .frame(height: height)
             .overlay {
-                if !Motion.reduced && !RenderMode.offscreen {
+                if panelVisible && !Motion.reduced && !RenderMode.offscreen {
                     GeometryReader { geo in
                         TimelineView(.animation(minimumInterval: 1.0 / 24)) { context in
                             let t = context.date.timeIntervalSinceReferenceDate

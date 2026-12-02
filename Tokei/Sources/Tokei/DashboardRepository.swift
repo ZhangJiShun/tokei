@@ -13,6 +13,14 @@ final class DashboardRepository: ObservableObject {
     private var retryCount: [String: Int] = [:]
     private let freshness: TimeInterval = 30
 
+    /// 面板长时间关闭后释放已缓存的大型历史账本负载，下次打开用量页再按需加载。
+    func clearMemoryCache() {
+        payloads.removeAll()
+        loadedAt.removeAll()
+        failedPeriods.removeAll()
+        retryCount.removeAll()
+    }
+
     func payload(for period: WrappedPeriod) -> DashboardPayload? {
         payloads[period.rawValue]
     }

@@ -88,31 +88,65 @@ enum ToolIcons {
         return nil
     }
 
+    /// 立即光栅化为 64×64pt @2x（128×128 像素）实体位图，避免懒绘图闭包把 1024×1024 原图永久锁在 appCache 里。
+    private static func rasterized64(_ draw: (NSRect) -> Void) -> NSImage {
+        autoreleasepool {
+            let ptSize = NSSize(width: 64, height: 64)
+            let pxSide = 128
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pxSide,
+                pixelsHigh: pxSide,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else {
+                return NSImage(size: ptSize)
+            }
+            rep.size = ptSize
+            NSGraphicsContext.saveGraphicsState()
+            if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.current = ctx
+                ctx.imageInterpolation = .high
+                draw(NSRect(origin: .zero, size: ptSize))
+                ctx.flushGraphics()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            let image = NSImage(size: ptSize)
+            image.addRepresentation(rep)
+            return image
+        }
+    }
+
+    static func rasterizedPreviewForTest(_ raw: NSImage) -> NSImage {
+        largestRendition(of: raw)
+    }
+
     /// 始终从最大的那张图缩放：有的 App（如 Grok）自带的 icns 里 16、32、48 这几个小尺寸本身就是坏的，
     /// 画到 12pt 时系统会取到它们，显示成彩色噪点。
     private static func largestRendition(of icon: NSImage) -> NSImage {
         guard let big = icon.representations.max(by: { $0.pixelsWide < $1.pixelsWide }), big.pixelsWide >= 256
         else { return icon }
-        return NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
-            big.draw(in: rect)
-            return true
-        }
+        return rasterized64 { rect in big.draw(in: rect) }
     }
 
     /// macOS App 图标的形状：画布 1024 里留边 100、圆角约为边长的 22.5%。
     private static func masked(_ raw: NSImage) -> NSImage {
-        NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+        rasterized64 { rect in
             let inset = rect.width * 100 / 1024
             let body = rect.insetBy(dx: inset, dy: inset)
             NSBezierPath(roundedRect: body, xRadius: body.width * 0.225, yRadius: body.width * 0.225).addClip()
             raw.draw(in: body)
-            return true
         }
     }
 
     /// 没有 App 图标时：彩色图放进白色圆角方块，大小和 App 图标一致。
     private static func tile(_ image: NSImage?) -> NSImage {
-        NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+        rasterized64 { rect in
             let inset = rect.width * 100 / 1024
             let body = rect.insetBy(dx: inset, dy: inset)
             let path = NSBezierPath(roundedRect: body, xRadius: body.width * 0.225, yRadius: body.width * 0.225)
@@ -122,7 +156,6 @@ enum ToolIcons {
             path.lineWidth = 1
             path.stroke()
             image?.draw(in: body.insetBy(dx: body.width * 0.16, dy: body.width * 0.16))
-            return true
         }
     }
 }

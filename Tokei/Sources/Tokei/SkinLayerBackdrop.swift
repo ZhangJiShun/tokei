@@ -125,6 +125,18 @@ final class SkinLayerView: NSView {
         relayoutScene()
     }
 
+    /// 面板长时间收起时卸载离屏场景子图层，保留 `hasBuilt = true` 以便下次打开前同步无感重建。
+    func trimOffscreenLayers() {
+        guard hasBuilt, !isPanelVisible else { return }
+        needsRebuild = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        root.speed = 0
+        root.sublayers?.forEach { $0.removeFromSuperlayer() }
+        scene = SceneLayers()
+        CATransaction.commit()
+    }
+
     /// 按滚动位置和表盘位置摆三层（远景视差、近景对齐表盘、地面贴内容底部）。
     func relayoutScene() {
         guard bounds.width > 0 else { return }

@@ -7,6 +7,25 @@ import CryptoKit
 
 final class RefreshTimestampModel: ObservableObject {
     @Published var lastUpdated: String = L("加载中…")
+    private(set) var isVisible: Bool = RenderMode.offscreen
+    private var pendingUpdated: String?
+
+    func update(_ value: String) {
+        if isVisible || RenderMode.offscreen {
+            pendingUpdated = nil
+            if lastUpdated != value { lastUpdated = value }
+        } else {
+            pendingUpdated = value
+        }
+    }
+
+    func setVisible(_ visible: Bool) {
+        isVisible = visible
+        if visible, let pending = pendingUpdated {
+            pendingUpdated = nil
+            if lastUpdated != pending { lastUpdated = pending }
+        }
+    }
 }
 
 final class Store: ObservableObject {
@@ -15,12 +34,13 @@ final class Store: ObservableObject {
     private(set) var usageRevision = 0
     /// 面板视图树的隐藏闸门：面板收起后不再把 Store 的变化转发给视图树，见 `StoreGate`。
     lazy var gate = StoreGate(source: objectWillChange)
+    let panelTrimModel = PanelTrimModel()
     @Published var localUsage: Usage? { didSet { recordResetEvidence(localUsage) } }
     @Published var allDevicesUsage: Usage?
     let refreshTimestamp = RefreshTimestampModel()
     var lastUpdated: String {
         get { refreshTimestamp.lastUpdated }
-        set { refreshTimestamp.lastUpdated = newValue }
+        set { refreshTimestamp.update(newValue) }
     }
     @Published var loadError: String?
     @Published var peers: [PeerDevice] = []
@@ -71,6 +91,7 @@ final class Store: ObservableObject {
     var onDynamicSettingsChanged: (() -> Void)?
     var onLocalUsageObserved: ((Usage) -> Void)?
     var onQuotaAlertActiveTools: (() -> Set<String>)?
+    var onRefreshSettled: (() -> Void)?
 
     func notifyStatusNeedsRefresh() { onStatusNeedsRefresh?() }
     func notifyDynamicSettingsChanged() { onDynamicSettingsChanged?() }
@@ -109,6 +130,7 @@ final class Store: ObservableObject {
 
     private var retryCount = 0
     private var refreshInFlight = false { didSet { syncRefreshingFlag() } }
+    var isRefreshRunning: Bool { refreshInFlight }
     private var forceQuotaPending = false
     /// 上一次发布出去的用量指纹（本机、全部设备、显示模式），内容没变就不重新赋值，免得白白唤醒界面。
     private var lastUsageFingerprint: String?
@@ -122,10 +144,12 @@ final class Store: ObservableObject {
     }
 
     private static func fingerprint(_ usage: Usage) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(usage) else { return UUID().uuidString }
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        autoreleasepool {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(usage) else { return UUID().uuidString }
+            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
     }
 
     private static func peerKeys(_ peers: [PeerDevice]) -> [String] {
@@ -331,9 +355,11 @@ final class Store: ObservableObject {
                     self.recordQuotaHistory(local, claudeQuotaSource: allDevices)
                     self.lastUpdated = L("更新 %@", Fmt.hmsFormatter.string(from: Date()))
                     self.onStatusNeedsRefresh?()
-                    if !self.dashboardPrewarmStarted {
-                        self.dashboardPrewarmStarted = true
-                        DashboardRepository.shared.load(.all, force: true)
+                    if self.popoverVisible {
+                        if !self.dashboardPrewarmStarted {
+                            self.dashboardPrewarmStarted = true
+                            DashboardRepository.shared.load(.all, force: true)
+                        }
                     }
                     self.prewarmQuotaDetailIfReady()
                     self.finishRefresh()
@@ -344,10 +370,10 @@ final class Store: ObservableObject {
 
     private func prewarmQuotaDetailIfReady() {
         // 不再要求「没有排队中的刷新」：面板开着时刷新很密，那个条件几乎总为真，
-        // 预热就一直轮空。重入由 QuotaDetailRepository 自己的门闩挡。
+        // 预热就一直轮空。重入由 QuotaDetailRepository 自己的门闩挡，且 60 秒内周期未变直接复用内存结果。
         guard quotaDetailPrewarmPending, popoverVisible else { return }
         quotaDetailPrewarmPending = false
-        QuotaDetailRepository.shared.load(force: true)
+        QuotaDetailRepository.shared.load(force: false)
     }
 
     private func finishRefresh() {
@@ -356,6 +382,15 @@ final class Store: ObservableObject {
             followUpRefresh = false
             DispatchQueue.main.async { [weak self] in self?.refresh() }
         }
+        onRefreshSettled?()
+    }
+
+    /// 面板长时间关闭后释放重型视图与数据缓存（保留磁盘文件，下次打开秒读）。
+    func trimIdleMemoryCaches() {
+        guard !popoverVisible else { return }
+        panelTrimModel.token &+= 1
+        DashboardRepository.shared.clearMemoryCache()
+        QuotaDetailRepository.shared.clearMemoryCache()
     }
 
     /// 本轮刷新进行中又来了外部变化（Claude 换号）：这一轮可能已经读过旧数据，结束后再补一轮。
@@ -466,8 +501,11 @@ final class Store: ObservableObject {
         guard !offline else { return }
         stopAutoSync()
         guard syncEnabled else { return }
-        autoSyncTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(minutes * 60),
-                                             repeats: true) { [weak self] _ in self?.doSync() }
+        let syncSec = TimeInterval(minutes * 60)
+        let timer = Timer.scheduledTimer(withTimeInterval: syncSec,
+                                         repeats: true) { [weak self] _ in self?.doSync() }
+        timer.tolerance = min(max(syncSec * 0.1, 10), 60)
+        autoSyncTimer = timer
         let startupWorkItem = DispatchWorkItem { [weak self] in
             self?.autoSyncStartupWorkItem = nil
             self?.doSync()

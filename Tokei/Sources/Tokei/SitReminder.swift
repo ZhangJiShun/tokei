@@ -10,8 +10,9 @@ final class SitReminder: ObservableObject {
     private var timer: Timer?
     private var workStart: Date?
     private var lastTick: Date?                  // 上一次 tick 的时间,用来发现"中间睡过/离开过"
-    private var sleepObservers: [NSObjectProtocol] = []
+    private var sleepObservers: [(NotificationCenter, NSObjectProtocol)] = []
     private let idleAwayThreshold: Double = 300   // 空闲 ≥5 分钟 = 离开,计时清零
+    private var pauseReasons: Set<String> = []
 
     var enabled: Bool { UserDefaults.standard.value(for: AppPreferences.sitReminderOn) }
     var intervalMin: Int {
@@ -21,17 +22,44 @@ final class SitReminder: ObservableObject {
 
     func updateRunning() { enabled ? start() : stop() }
 
+    private func scheduleTimer() {
+        timer?.invalidate()
+        let scheduled = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+        scheduled.tolerance = 5
+        timer = scheduled
+    }
+
     func start() {
         stop()
         workStart = Date()
         lastTick = Date()
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
-        // 系统或屏幕睡眠 = 离开,计时清零;观察者随提醒开关成对添加和移除。
+        pauseReasons.removeAll()
+        scheduleTimer()
+        // 系统睡眠、息屏或锁屏期间彻底停掉定时器，恢复时才重连，不空转查 IOHIDSystem。
         let nc = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-            sleepObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.workStart = nil
-            })
+        let dc = DistributedNotificationCenter.default()
+        let pairs: [(NotificationCenter, Notification.Name, Notification.Name, String)] = [
+            (nc, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, "sleep"),
+            (nc, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, "screens"),
+            (dc, Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"), "locked"),
+        ]
+        for (center, pause, resume, reason) in pairs {
+            sleepObservers.append((center, center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.pauseReasons.insert(reason)
+                self.workStart = nil
+                self.lastTick = nil
+                self.timer?.invalidate()
+                self.timer = nil
+            }))
+            sleepObservers.append((center, center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.pauseReasons.remove(reason)
+                guard self.pauseReasons.isEmpty, self.enabled, self.timer == nil else { return }
+                self.workStart = Date()
+                self.lastTick = Date()
+                self.scheduleTimer()
+            }))
         }
     }
 
@@ -39,8 +67,8 @@ final class SitReminder: ObservableObject {
         timer?.invalidate(); timer = nil
         workStart = nil
         lastTick = nil
-        let nc = NSWorkspace.shared.notificationCenter
-        sleepObservers.forEach { nc.removeObserver($0) }
+        pauseReasons.removeAll()
+        sleepObservers.forEach { $0.0.removeObserver($0.1) }
         sleepObservers.removeAll()
     }
 

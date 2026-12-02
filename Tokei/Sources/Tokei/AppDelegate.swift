@@ -26,13 +26,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Claude 桌面版换号：看到新组织 ID 的请求就立刻刷新（见 ClaudeCacheWatcher.swift）。
     let claudeCacheWatcher = ClaudeCacheWatcher()
     private var activityExpiryTimer: Timer?
+    private var rootCheckTimer: Timer?
+    private var idleTrimWorkItem: DispatchWorkItem?
     private var lastActivityRootCheck = Date.distantPast
     private let dynamicSettingsLock = NSLock()
     private var dynamicSettingsCache: DynamicMenuBarSettings?
     private var dynamicSettingsLoadedAt = Date.distantPast
     private var defaultsObserver: NSObjectProtocol?
-    /// 打开面板量尺寸的缓存：条件都没变就复用上次的结果，见 `measuredPanelSize`。
-    private var measuredSizeCache: (key: String, defaults: NSDictionary, size: CGSize, at: Date)?
+    private var lastRelevantDefaultsKey = ""
+    /// 打开面板量尺寸的缓存：结构条件没变就按页签复用上次结果，见 `measuredPanelSize`。
+    private var measuredSizeCache: [String: (key: String, size: CGSize, at: Date)] = [:]
+    private var isPanelShown: Bool { panelController != nil && panelController.isShown }
     /// 菜单栏项的悬停卡片（代替系统提示）。
     let hoverCard = StatusHoverCardController()
     /// 面板背景动画层跟着皮肤、面板可见、「背景动效」开关走。
@@ -95,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onDynamicSettingsChanged = { [weak self] in self?.dynamicSettingsDidChange() }
         store.onLocalUsageObserved = { [weak self] usage in self?.observeToolTotals(usage) }
         store.onQuotaAlertActiveTools = { [weak self] in self?.quotaAlertActiveTools() ?? [] }
+        store.onRefreshSettled = { [weak self] in self?.scheduleNextRefreshTimer() }
         WakeOrchestrator.shared.onUsageRefreshNeeded = { [weak self] in self?.store.refreshForExternalChange() }
     }
 
@@ -117,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let b = statusItem.button {
             hoverCard.attach(to: b)
         }
-        hoverCard.isSuppressed = { [weak self] in self?.panelController.isShown ?? false }
+        hoverCard.isSuppressed = { [weak self] in self?.isPanelShown ?? false }
         // 皮肤：启动时按设置和今天星期几定下来；过 0 点（系统发「日期变了」通知）时换到下一套。
         store.refreshSkin()
         NotificationCenter.default.addObserver(
@@ -131,47 +136,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.updateStatusTitle()
         }
 
-        let host = NSHostingView(rootView: PanelView(
-            store: store,
-            layout: panelLayout
-        ))
-        // 页面切换只改变固定画布内部内容，窗口大小不由 SwiftUI 的内容尺寸驱动。
-        host.sizingOptions = []
-        store.snapshotHost = host
-        // 面板此刻是收起的：先关闸，数据变化攒着，打开时再一次性补上（见 StoreGate）。
+        // 面板此刻是收起的：先关闸，懒建主面板视图树直到第一次点击或 --autoshow。
         store.gate.setOpen(false)
-        panelController = PanelController(content: host)
-        // 面板背景交给系统动画引擎（SkinLayerView）：换皮肤、面板开 / 关、改「背景动效」开关时同步过去。
+        // 面板背景交给系统动画引擎（SkinLayerView）：换皮肤、面板开 / 关、改「背景动效」开关、固定状态改变时同步过去。
         store.$skin.sink { [weak self] skin in self?.updatePanelBackdrop(skin: skin) }.store(in: &backdropSubscriptions)
         store.$popoverVisible.sink { [weak self] visible in self?.updatePanelBackdrop(visible: visible) }.store(in: &backdropSubscriptions)
-        // 同步作废动态显示设置的缓存（queue 为 nil：在发通知的线程上立刻执行）。
+        store.$panelPinned.sink { [weak self] pinned in
+            guard let self else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.panelController?.refreshCollapseTimer()
+                if pinned { self.cancelIdleTrim() } else if !self.isPanelShown { self.scheduleIdleTrim() }
+            }
+        }.store(in: &backdropSubscriptions)
+        // 只在关注的外观/动态设置键真变了时清缓存与刷新背景，避免记录时间戳之类无关写盘震动全仓。
+        lastRelevantDefaultsKey = Self.relevantDefaultsDigest()
         defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { [weak self] _ in self?.invalidateDynamicSettings() }
-        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updatePanelBackdrop() }
-            .store(in: &backdropSubscriptions)
-        panelController.isPinned = { [weak self] in self?.store.panelPinned ?? false }
-        panelController.autoCollapseEnabled = {
-            UserDefaults.standard.value(for: AppPreferences.panelAutoCollapse)
-        }
-        panelController.onVisibilityChange = { [weak self] visible in
-            // 打开面板时顺手核对一下今天的皮肤（睡眠跨天、改了系统日期也能对上）。
-            if visible { self?.store.refreshSkin() }
-            // 外接显示器亮度：每次打开面板直接探测一次。不能只靠视图里的 onChange——面板收起后闸门关着，
-            // 视图可能没看到「已收起」，再打开时判断不出变化，探测就不发生，按钮一旦消失就回不来。
-            if visible { BrightnessModel.shared.probe() }
-            if visible { WakeOrchestrator.shared.verifyPendingReloginsIfNeeded() }
-            // 先开闸再标记可见（补上隐藏期间错过的更新，首帧就是最新数据）；收起时反过来，
-            // 让「已收起」这次变化先传到视图树，再关闸。
-            if visible { self?.store.gate.setOpen(true) }
-            self?.store.popoverVisible = visible
-            if !visible { self?.store.gate.setOpen(false) }
-        }
-        panelLayout.onPageWidthChange = { [weak self] in
-            // 等这一轮视图更新结束再动窗口。
-            DispatchQueue.main.async { self?.refitPanelForPage() }
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let digest = Self.relevantDefaultsDigest()
+            guard digest != self.lastRelevantDefaultsKey else { return }
+            self.lastRelevantDefaultsKey = digest
+            self.invalidateDynamicSettings()
+            self.measuredSizeCache.removeAll()
+            self.updatePanelBackdrop()
+            self.scheduleNextRefreshTimer()
         }
 
         // 启动时先把 Qoder IDE / Grok / 千问办公额度开关落盘到 config.json,
@@ -203,34 +193,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ActivityReporter.shared.reportLaunchIfNeeded(appVersion: Updater.releaseTag)
         autoFetchPricing()
         WakeOrchestrator.shared.start()
-        // 用 .common 模式而不是 Timer.scheduledTimer 的默认 .default：
-        // 后者在你滚动或拖动面板时 runloop 进入 .eventTracking，定时器直接停摆——
-        // 越是盯着面板翻看越不更新。这里每 2 秒空转一次，到点了才真去刷。
-        let tick = Timer(timeInterval: StatusTiming.tick, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
-            // 想要的节奏，再按上次耗时退避：一次刷新至少要留出同样长的空闲，
-            // 否则扫描慢的机器上刷新会连成一片。快的机器不受影响。
-            if !self.refreshPauseReasons.isEmpty {
-                // 万一漏收了「解锁/唤醒」通知：用户都打开面板了，人肯定在，解除暂停。
-                guard self.store.popoverVisible else { return }
-                self.refreshPauseReasons.removeAll()
-            }
-            let due = max(self.wantedRefreshInterval(), self.store.lastRefreshDuration * 2)
-            self.refreshToolActivityRootsIfDue()
-            guard Date().timeIntervalSince(self.store.lastRefreshStartedAt) >= due else { return }
-            self.store.refresh()
-        }
-        RunLoop.main.add(tick, forMode: .common)
-        timer = tick
+        // 用单次按需调度 + tolerance 替代 2 秒空转，空闲期不再每天唤醒 43,200 次；
+        // 目录核对拆给 120 秒低频维护定时器（锁屏/睡眠时停止）。
+        scheduleNextRefreshTimer()
+        scheduleRootCheckTimer()
         observeRefreshPauses()
         observePanelEnvironment()
-        Timer.scheduledTimer(withTimeInterval: Updater.automaticCheckInterval, repeats: true) { _ in
+        let updateTimer = Timer.scheduledTimer(withTimeInterval: Updater.automaticCheckInterval, repeats: true) { _ in
             Updater.shared.checkForUpdate()
         }
+        updateTimer.tolerance = 300
 
         // 全局监视器只收到「别的 App 里」的点击，点面板自己不会进来。固定住的面板不收。
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self = self, self.panelController.isShown, !self.store.panelPinned else { return }
+            guard let self = self, self.isPanelShown, !self.store.panelPinned else { return }
             self.panelController.hide()
         }
 
@@ -239,12 +215,168 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if CommandLine.arguments.contains("--autoshow") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.ensurePanelController()
                 self?.togglePanel()
             }
         }
         if CommandLine.arguments.contains("--doubaowork-connect") {
             DispatchQueue.main.async { DoubaoWorkQuotaBridge.shared.connect() }
         }
+    }
+
+    private func ensurePanelController() {
+        guard panelController == nil else { return }
+        let host = NSHostingView(rootView: PanelView(
+            store: store,
+            layout: panelLayout
+        ))
+        // 页面切换只改变固定画布内部内容，窗口大小不由 SwiftUI 的内容尺寸驱动。
+        host.sizingOptions = []
+        store.snapshotHost = host
+        store.gate.setOpen(false)
+        let controller = PanelController(content: host)
+        controller.isPinned = { [weak self] in self?.store.panelPinned ?? false }
+        controller.autoCollapseEnabled = {
+            UserDefaults.standard.value(for: AppPreferences.panelAutoCollapse)
+        }
+        controller.onVisibilityChange = { [weak self] visible in
+            guard let self else { return }
+            if visible { self.store.refreshSkin() }
+            if visible { BrightnessModel.shared.probe() }
+            if visible { WakeOrchestrator.shared.verifyPendingReloginsIfNeeded() }
+            self.store.refreshTimestamp.setVisible(visible)
+            MainActor.assumeIsolated { DoubaoWorkQuotaBridge.shared.setPanelVisible(visible) }
+            if visible {
+                self.cancelIdleTrim()
+                self.store.gate.setOpen(true)
+            }
+            self.store.popoverVisible = visible
+            if !visible {
+                self.store.gate.setOpen(false)
+                self.scheduleIdleTrim()
+            }
+            self.updatePanelBackdrop(visible: visible)
+            self.scheduleNextRefreshTimer()
+        }
+        panelController = controller
+        panelLayout.onPageWidthChange = { [weak self] in
+            // 等这一轮视图更新结束再动窗口。
+            DispatchQueue.main.async { self?.refitPanelForPage() }
+        }
+        updatePanelBackdrop(skin: store.skin, visible: false)
+    }
+
+    private func scheduleIdleTrim() {
+        cancelIdleTrim()
+        guard !isPanelShown, !store.panelPinned else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isPanelShown, !self.store.panelPinned else { return }
+            self.store.trimIdleMemoryCaches()
+            self.measuredSizeCache.removeAll()
+            (self.panelController?.window.contentView as? PanelContainerView)?.backdrop?.trimOffscreenLayers()
+            SkinTexture.purgeCache()
+        }
+        idleTrimWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180, execute: work)
+    }
+
+    private func cancelIdleTrim() {
+        idleTrimWorkItem?.cancel()
+        idleTrimWorkItem = nil
+    }
+
+    private func scheduleRootCheckTimer() {
+        rootCheckTimer?.invalidate()
+        guard refreshPauseReasons.isEmpty else { rootCheckTimer = nil; return }
+        let rootTimer = Timer(timeInterval: max(StatusTiming.rootCheckInterval, 120), repeats: true) { [weak self] _ in
+            self?.refreshToolActivityRootsIfDue()
+        }
+        rootTimer.tolerance = 20
+        RunLoop.main.add(rootTimer, forMode: .common)
+        rootCheckTimer = rootTimer
+    }
+
+    private func scheduleNextRefreshTimer(now: Date = Date()) {
+        timer?.invalidate()
+        timer = nil
+        guard refreshPauseReasons.isEmpty else { return }
+        if store.isRefreshRunning {
+            let safety = Timer(timeInterval: 15, repeats: false) { [weak self] _ in
+                self?.scheduleNextRefreshTimer()
+            }
+            safety.tolerance = 3
+            RunLoop.main.add(safety, forMode: .common)
+            timer = safety
+            return
+        }
+        if store.usage == nil {
+            let wait = Timer(timeInterval: StatusTiming.tick, repeats: false) { [weak self] _ in
+                guard let self, self.refreshPauseReasons.isEmpty else { return }
+                let due = max(self.wantedRefreshInterval(), self.store.lastRefreshDuration * 2)
+                if Date().timeIntervalSince(self.store.lastRefreshStartedAt) >= due {
+                    self.store.refresh()
+                }
+                self.scheduleNextRefreshTimer()
+            }
+            wait.tolerance = 0.3
+            RunLoop.main.add(wait, forMode: .common)
+            timer = wait
+            return
+        }
+        let due = max(wantedRefreshInterval(now: now), store.lastRefreshDuration * 2)
+        let remaining = store.lastRefreshStartedAt.addingTimeInterval(due).timeIntervalSince(now)
+        if remaining <= 0.1 {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.refreshPauseReasons.isEmpty else { return }
+                self.store.refresh()
+                self.scheduleNextRefreshTimer()
+            }
+            return
+        }
+        let tick = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
+            guard let self, self.refreshPauseReasons.isEmpty else { return }
+            self.store.refresh()
+            self.scheduleNextRefreshTimer()
+        }
+        tick.tolerance = min(max(remaining * 0.15, 0.2), 5.0)
+        RunLoop.main.add(tick, forMode: .common)
+        timer = tick
+    }
+
+    private static func relevantDefaultsDigest() -> String {
+        let ud = UserDefaults.standard
+        let fixed: [String] = [
+            ud.value(for: AppPreferences.panelSkin),
+            ud.value(for: AppPreferences.panelFontSize),
+            "\(ud.value(for: AppPreferences.panelBackdropMotion))",
+            "\(ud.value(for: AppPreferences.panelAutoCollapse))",
+            ud.string(forKey: "tabBarStyle") ?? "",
+            "\(ud.object(forKey: "tabBarAutoFold") as? Bool ?? true)",
+            "\(ud.value(for: AppPreferences.hideProjects))",
+            "\(ud.value(for: AppPreferences.claudeHideSignedOut))",
+            "\(ud.value(for: AppPreferences.aihotNewsEnabled))",
+            "\(ud.value(for: AppPreferences.syncEnabled))",
+            "\(ud.value(for: AppPreferences.showAllDevices))",
+            "\(ud.value(for: AppPreferences.codexResetAnnouncementsEnabled))",
+            "\(ud.value(for: AppPreferences.antigravityResetAnnouncementsEnabled))",
+            "\(ud.value(for: AppPreferences.claudeResetAnnouncementsEnabled))",
+            "\(ud.value(for: AppPreferences.grokBotResetAnnouncementsEnabled))",
+            "\(ud.value(for: AppPreferences.grokLiveQuotaEnabled))",
+            "\(ud.value(for: AppPreferences.grokBotQuotaEnabled))",
+            "\(ud.value(for: AppPreferences.qwenWorkQuotaEnabled))",
+            "\(ud.value(for: AppPreferences.doubaoWorkQuotaEnabled))",
+            "\(ud.bool(forKey: "openCodeGoQuotaEnabled"))",
+            ud.string(forKey: "overviewDialTool") ?? "",
+            "\(ud.bool(forKey: "codexSubscriptionLookupEnabled"))",
+            "\(ud.bool(forKey: "codexLiveQuotaEnabled"))",
+            "\(ud.bool(forKey: DynamicMenuBarSettings.enabledKey))",
+            "\(ud.double(forKey: DynamicMenuBarSettings.holdKey))",
+            ud.string(forKey: DynamicMenuBarSettings.windowKey) ?? "",
+        ]
+        let toolFlags = ToolRegistry.all.map { "\(AppPreferences.isToolVisible($0.id, in: ud))" }
+        let menuQuotaFlags = MenuBarQuotaSource.allCases.map { "\($0.isEnabled)" }
+        let dynamicToolFlags = ActivityTool.all.map { "\(ud.object(forKey: $0.defaultsKey) as? Bool ?? true)" }
+        return (fixed + toolFlags + menuQuotaFlags + dynamicToolFlags).joined(separator: "|")
     }
 
     /// 这一轮想要的刷新间隔：面板开着最快；关着时看各工具最近一次活动，久没动静就放慢。
@@ -258,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sinceLastActive: activityTracker.lastActive.values.max().map { now.timeIntervalSince($0) })
     }
 
-    /// 人不在电脑前（锁屏、屏幕睡眠、屏保、系统睡眠）时停掉定时刷新，回来立刻补刷一次。
+    /// 人不在电脑前（锁屏、屏幕睡眠、屏保、系统睡眠）时停掉定时刷新与轮询，回来立刻补刷一次。
     private func observeRefreshPauses() {
         let workspace = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()
@@ -270,12 +402,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ]
         for (center, pause, resume, reason) in pairs {
             let a = center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
-                self?.refreshPauseReasons.insert(reason)
+                guard let self else { return }
+                self.refreshPauseReasons.insert(reason)
+                self.timer?.invalidate()
+                self.timer = nil
+                self.rootCheckTimer?.invalidate()
+                self.rootCheckTimer = nil
+                self.activityWatcher.setPaused(true)
+                self.hoverCard.isPaused = true
             }
             let b = center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
                 guard let self, self.refreshPauseReasons.remove(reason) != nil,
                       self.refreshPauseReasons.isEmpty else { return }
+                self.activityWatcher.setPaused(false)
+                self.hoverCard.isPaused = false
+                self.scheduleRootCheckTimer()
+                self.refreshToolActivityRootsIfDue()
+                DataLoader.noteClaudeCacheWrite()
                 self.store.refresh()
+                self.scheduleNextRefreshTimer()
             }
             systemObservers += [(center, a), (center, b)]
         }
@@ -287,19 +432,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let space = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self, self.panelController.isShown, !self.store.panelPinned else { return }
+            guard let self, self.isPanelShown, !self.store.panelPinned else { return }
             self.panelController.hide()
         }
         let screens = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self, self.panelController.isShown else { return }
+            guard let self else { return }
+            self.measuredSizeCache.removeAll()
+            guard self.isPanelShown else { return }
             let pinned = self.store.panelPinned
             self.panelController.hide()
             guard pinned else { return }
             // 状态栏窗口要晚一拍才挪到新屏幕上，太早量会拿到旧屏幕的位置。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self, !self.panelController.isShown,
+                guard let self, !self.isPanelShown,
                       let button = self.panelAnchorButton ?? self.statusItem.button else { return }
                 self.showPanel(anchorButton: button)
             }
@@ -443,6 +590,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 不用等定时刷新。Claude 在设置里关掉时不理会。缓存目录还不存在时，打开面板会再试一次。
     private func setUpClaudeAccountWatch() {
         guard !RenderMode.offscreen else { return }
+        claudeCacheWatcher.onCacheWrite = {
+            DataLoader.noteClaudeCacheWrite()
+        }
         claudeCacheWatcher.onSwitch = { [weak self] _ in
             guard let self, UserDefaults.standard.object(forKey: "showClaude") as? Bool != false else { return }
             DataLoader.invalidateClaudeQuotaScanReuse()
@@ -450,6 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.store.refreshForExternalChange()
         }
         claudeCacheWatcher.start()
+        DataLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
     }
 
     /// 启动时恢复「刚刚在用谁」：文件监听要等日志被写一次才知道，所以先读各工具会话日志的最后修改时间，
@@ -479,19 +630,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         activityWatcher.refresh(tools: Set(ActivityTool.all))
     }
 
-    /// 定时器每 `StatusTiming.tick` 秒来问一次；真正去核对目录的间隔是 `StatusTiming.rootCheckInterval`（比如刚装了 Kimi，会话目录后来才出现）。
+    /// 定时器来问目录是否增减（比如刚装了 Kimi，会话目录后来才出现）。
     func refreshToolActivityRootsIfDue() {
         guard Date().timeIntervalSince(lastActivityRootCheck) >= StatusTiming.rootCheckInterval else { return }
         lastActivityRootCheck = Date()
         refreshToolActivityWatcher()
+        if !RenderMode.offscreen {
+            claudeCacheWatcher.start()
+            DataLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
+        }
     }
 
     /// 会话日志有写入（主线程）。
     private func handleToolActivity(_ event: ToolActivityEvent) {
+        if event.tool.usageIDs.contains("doubaowork") {
+            MainActor.assumeIsolated { DoubaoWorkQuotaBridge.shared.noteActivity() }
+        }
         let settings = dynamicSettings
         let previous = activityTracker.lastActive[event.tool]
         // 每个工具的活动都记下：打开面板时表盘要停在正在用的工具上，不受菜单栏「参与的工具」限制。
         activityTracker.note(event.tool, at: event.at)
+        scheduleNextRefreshTimer()
         guard (settings.enabled && settings.tools.contains(event.tool)) || quotaAlertTools.contains(event.tool) else { return }
         // 刚开始用（或隔了很久又用）：顺手刷新一次，让环里的剩余量是新的。
         if previous == nil || event.at.timeIntervalSince(previous ?? event.at) > settings.hold {
@@ -544,14 +703,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem.button else { return }
         store.quotaNavigationTool = tool
         panelAnchorButton = button
-        if !panelController.isShown {
+        if !isPanelShown {
             showPanel(anchorButton: button)
         }
     }
 
     /// 到期定时器：到「显示内容会自己变」的那一刻（有工具被淘汰、或当前工具失去粘滞）重画一次，
-    /// 不做任何动画。另有一个常驻的 2 秒 tick（见 applicationDidFinishLaunching）只负责调度刷新，
-    /// 不直接重画菜单栏；画面指纹没变时重画是空操作。
+    /// 不做任何动画。画面指纹没变时重画是空操作。
     private func scheduleDynamicExpiry() {
         activityExpiryTimer?.invalidate()
         activityExpiryTimer = nil
@@ -562,6 +720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let timer = Timer(fire: next.addingTimeInterval(StatusTiming.expirySlack), interval: 0, repeats: false) { [weak self] _ in
             self?.updateStatusTitle()
         }
+        timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
         activityExpiryTimer = timer
     }
@@ -584,7 +743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         statusItem?.isVisible = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.panelController.isShown,
+            guard let self, !self.isPanelShown,
                   let button = self.statusItem?.button, button.window != nil else { return }
             self.panelAnchorButton = button
             self.togglePanel(anchorButton: button)
@@ -613,7 +772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverCard.hide()
         if NSApp.currentEvent?.type == .rightMouseUp,
            let event = NSApp.currentEvent {
-            if panelController.isShown { panelController.hide() }
+            if isPanelShown { panelController.hide() }
             NSMenu.popUpContextMenu(statusMenu, with: event, for: sender)
             return
         }
@@ -627,7 +786,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 锁键盘前先收起面板，免得它盖在遮罩下面还留着。
     func hidePanelForKeyboardLock() {
-        if panelController.isShown { panelController.hide() }
+        if isPanelShown { panelController.hide() }
     }
 
     @objc func togglePanel() {
@@ -637,7 +796,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func togglePanel(anchorButton b: NSStatusBarButton) {
-        if panelController.isShown {
+        if isPanelShown {
             panelController.hide()
         } else {
             showPanel(anchorButton: b)
@@ -646,7 +805,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPanel(anchorButton button: NSStatusBarButton) {
         hoverCard.hide()   // 不论从哪条路径打开面板，悬停卡片都先收起，避免两块叠在一起
-        if !RenderMode.offscreen { claudeCacheWatcher.start() }   // 启动时还没有缓存目录的话，这里补上（已在盯就什么都不做）
+        if !refreshPauseReasons.isEmpty {
+            refreshPauseReasons.removeAll()
+            activityWatcher.setPaused(false)
+            hoverCard.isPaused = false
+            scheduleRootCheckTimer()
+        }
+        if !RenderMode.offscreen {
+            claudeCacheWatcher.start()   // 启动时还没有缓存目录的话，这里补上（已在盯就什么都不做）
+            DataLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
+        }
+        QuotaDetailRepository.shared.rehydrateIfNeeded()
+        ensurePanelController()
         store.refresh(prewarmQuotaDetail: true)
         store.dialAutoCandidates = activityTracker.dialCandidates(now: Date(), hold: dynamicSettings.hold)
         updatePanelLayout(for: button)
@@ -666,7 +836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         anchorWindowObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
                 [weak self, weak button] _ in
-                guard let self, let button, self.panelController.isShown else { return }
+                guard let self, let button, self.isPanelShown else { return }
                 self.panelController.reposition(size: self.panelLayout.contentSize, anchorButton: button)
             }
         }
@@ -677,7 +847,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 现在所有页面同宽，所以平时走不到这里；只有 PanelLayoutContext 判断宽度真的变了才会来，
     /// 切页签、刷新数据都不经过这里，画布照旧固定，不会重新挑选屏幕和锚点（issue #97）。
     private func refitPanelForPage() {
-        guard panelController.isShown, let button = panelAnchorButton ?? statusItem.button else { return }
+        guard isPanelShown, let button = panelAnchorButton ?? statusItem.button else { return }
         updatePanelLayout(for: button)
         panelController.reposition(size: panelLayout.contentSize, anchorButton: button)
         followAnchorWindow(of: button)
@@ -689,6 +859,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             anchorVisibleFrame: button.window?.screen?.visibleFrame,
             fallbackVisibleFrame: NSScreen.screens.first?.visibleFrame
         )
+    }
+
+    private func panelSizeCacheKey(for page: String) -> String {
+        let now = Date()
+        let resets = ResetMonitor.all.map { monitor in
+            let h = monitor.highlight(at: now)
+            return "\(monitor.source.rawValue):\(h?.event.id ?? ""):\(h?.seenKey ?? "")"
+        }.joined(separator: ",")
+        let activeShape: String = {
+            guard page == PanelView.PanelMode.cards.rawValue, let u = store.usage else { return "none" }
+            let todayLines = UsageSummaryBuilder.toolLines(usage: u, range: .today, visibility: .allVisible)
+                .map { "\($0.id):\(($0.tokens ?? 0) > 0 ? 1 : 0):\(($0.sessions ?? 0) > 0 ? 1 : 0):\((($0.cost ?? 0) > 0 || ($0.cost_cny ?? 0) > 0) ? 1 : 0)" }
+                .joined(separator: ",")
+            let allLines = UsageSummaryBuilder.toolLines(usage: u, range: .all, visibility: .allVisible)
+                .map { "\($0.id):\(($0.tokens ?? 0) > 0 ? 1 : 0):\(($0.sessions ?? 0) > 0 ? 1 : 0)" }
+                .joined(separator: ",")
+            let dialShape = ToolRegistry.all.map {
+                "\($0.id):\(QuotaDialBuilder.windows(forToolID: $0.id, usage: u)?.windows.count ?? 0)"
+            }.joined(separator: ",")
+            let claudeAccountShape = (u.claude.accounts ?? []).map {
+                "\($0.number):\($0.live ? 1 : 0):\(QuotaDialBuilder.windows(forToolID: "claude#\($0.number)", usage: u)?.windows.count ?? 0)"
+            }.joined(separator: ",")
+            let grokBotAll = u.grokBot.ranges.get(.all)
+            let grokBotActive = u.grokBot.quota.available
+                || grokBotAll.sessions > 0 || grokBotAll.in > 0 || grokBotAll.out > 0 || grokBotAll.credits > 0
+            let quotaShape = [
+                "ca=\(u.claude.accounts?.count ?? 0):\(claudeAccountShape)",
+                "cq=\(u.claude.q5 != nil ? 1 : 0)\(u.claude.q7 != nil ? 1 : 0)\(u.claude.qf != nil ? 1 : 0)",
+                "cx=\(u.codex.reset_cards?.count ?? 0):\(u.codex.p5 != nil ? 1 : 0)\(u.codex.pw != nil ? 1 : 0)",
+                "gk=\(u.grok.pct != nil ? 1 : 0):\(grokBotActive ? 1 : 0)",
+                "dw=\(u.doubaoWork.hasActivity ? 1 : 0):\(u.doubaoWork.quota?.status ?? ""):\(u.doubaoWork.quota?.balance?.items.count ?? 0)",
+                "qw=\(u.qwenwork.available ? 1 : 0):\(u.qwenwork.remaining != nil ? 1 : 0):\(u.qwenwork.segments.count):\(u.qwenwork.shared != nil ? 1 : 0)",
+                "km=\(u.kimicode.hasQuota ? 1 : 0):\(u.kimicode.hasStaleQuota ? 1 : 0)",
+                "oc=\(u.opencode.quota != nil ? 1 : 0):dv=\(u.devin.quota.available ? 1 : 0):mm=\(u.minimax.quota.available ? 1 : 0)",
+                "pv=\(u.antigravity.available ? 1 : 0)\(u.cursor.available ? 1 : 0)\(u.zed.available ? 1 : 0)\(u.sub2api.available ? 1 : 0)\(u.zai.available ? 1 : 0):\((u.cursor.usage?.ranges.get(.all).requests ?? 0) > 0 ? 1 : 0)",
+                "cr=\(u.copilot.ranges.get(.all).credits > 0 ? 1 : 0)\(u.codebuddy.ranges.get(.all).credits > 0 ? 1 : 0):\(u.openclaw.ranges.get(.all).tasks > 0 ? 1 : 0)",
+            ].joined(separator: "|")
+            return "\(todayLines)|\(allLines)|\(dialShape)|\(quotaShape)"
+        }()
+        return [
+            page,
+            store.skin.rawValue,
+            "\(Theme.panelWidth)",
+            "\(store.usage == nil ? 0 : 1):\(store.loadError != nil ? 1 : 0)",
+            "\(store.syncEnabled && !store.peers.isEmpty)",
+            "\(store.syncFailStreak >= 3)",
+            resets,
+            activeShape,
+            Self.relevantDefaultsDigest(),
+        ].joined(separator: "|")
     }
 
     /// 量一次面板内容的自然尺寸。
@@ -703,25 +923,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let previous = PanelView.initialMode
         PanelView.initialMode = PanelView.PanelMode(rawValue: panelLayout.page) ?? .cards
         defer { PanelView.initialMode = previous }
-        // 总览页（打开最频繁的一页）：页面、用量内容、皮肤、语言、所有设置开关、面板宽度都没变，
-        // 就直接复用上次量出来的尺寸，不再新建一整棵视图树。其他页的内容是异步加载的，照旧每次重量。
-        let defaults = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
-        let key = [panelLayout.page, "\(store.usageRevision)", store.skin.rawValue,
-                   "\(Theme.panelWidth)", "\(store.peers.count)", "\(store.isRefreshing)",
-                   ResetMonitor.all.map { "\($0.snapshot?.fetchedAt.timeIntervalSince1970 ?? 0)" }
-                       .joined(separator: ",")].joined(separator: "|")
-        if panelLayout.page == PanelView.PanelMode.cards.rawValue, let cached = measuredSizeCache,
-           cached.key == key, cached.defaults.isEqual(defaults),
+        // 按结构条件按页签缓存尺寸：常规 30 秒只涨了 token 数字不重建第二棵 PanelView 视图树。
+        let key = panelSizeCacheKey(for: panelLayout.page)
+        if let cached = measuredSizeCache[panelLayout.page],
+           cached.key == key,
            Date().timeIntervalSince(cached.at) < 300 {
             return cached.size
         }
-        let probe = NSHostingController(
-            rootView: PanelView(store: store, layout: panelLayout, scrollable: false))
-        probe.view.layoutSubtreeIfNeeded()
-        let size = probe.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude,
-                                                 height: CGFloat.greatestFiniteMagnitude))
-        let result = size.width > 0 && size.height > 0 ? size : .zero
-        measuredSizeCache = (key, defaults, result, Date())
+        let result = autoreleasepool { () -> CGSize in
+            let probe = NSHostingController(
+                rootView: PanelView(store: store, layout: panelLayout, scrollable: false))
+            probe.view.layoutSubtreeIfNeeded()
+            let size = probe.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude,
+                                                     height: CGFloat.greatestFiniteMagnitude))
+            return size.width > 0 && size.height > 0 ? size : .zero
+        }
+        measuredSizeCache[panelLayout.page] = (key, result, Date())
         return result
     }
 }

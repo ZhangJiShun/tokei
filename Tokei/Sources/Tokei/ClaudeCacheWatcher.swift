@@ -29,6 +29,16 @@ enum ClaudeAccountSwitchLogic {
     static func shouldTrigger(lastTrigger: Date, now: Date) -> Bool {
         now.timeIntervalSince(lastTrigger) >= minTriggerGap || now < lastTrigger
     }
+
+    static func shouldInvalidateCache(flags: FSEventStreamEventFlags) -> Bool {
+        let rescanMask = FSEventStreamEventFlags(
+            kFSEventStreamEventFlagMustScanSubDirs
+                | kFSEventStreamEventFlagKernelDropped
+                | kFSEventStreamEventFlagUserDropped
+                | kFSEventStreamEventFlagRootChanged
+        )
+        return (flags & rescanMask) != 0
+    }
 }
 
 /// 盯着 Claude 桌面版的 HTTP 缓存目录：换号登录后，桌面版一秒内就会写下一批带新组织 ID 的请求，
@@ -37,6 +47,8 @@ enum ClaudeAccountSwitchLogic {
 final class ClaudeCacheWatcher {
     /// 在主线程回调，参数是新看到的组织 ID。
     var onSwitch: ((String) -> Void)?
+    /// 任意 `*_0` 缓存写入时通知（在 watcher 队列回调），供扫描器免去空扫两万文件。
+    var onCacheWrite: (() -> Void)?
 
     private let watcher = FSEventWatcher()
     private let queue = DispatchQueue(label: "app.tokei.claude-cache-watcher", qos: .utility)
@@ -55,14 +67,16 @@ final class ClaudeCacheWatcher {
             .appendingPathComponent("Library/Application Support/Claude/Cache/Cache_Data").path
     }
 
+    var isWatching: Bool { watcher.isRunning }
+
     /// 可以重复调用：已经在盯就什么都不做；目录还不存在（没装或没打开过 Claude）就下次再试。
     func start() {
         guard !watcher.isRunning else { return }
         var isDir: ObjCBool = false
         let dir = Self.directory
         guard FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else { return }
-        watcher.start(paths: [FSEventWatcher.canonicalPath(dir)], latency: 0.5, noDefer: false, queue: queue) { [weak self] paths, _ in
-            self?.receive(paths)
+        watcher.start(paths: [FSEventWatcher.canonicalPath(dir)], latency: 0.5, noDefer: false, queue: queue) { [weak self] paths, flags in
+            self?.receive(paths, flags: flags)
         }
     }
 
@@ -71,8 +85,12 @@ final class ClaudeCacheWatcher {
     }
 
     /// 在 queue 上：记下新写的条目文件，攒 `settleDelay` 秒再一起读。
-    private func receive(_ paths: [String]) {
+    private func receive(_ paths: [String], flags: [FSEventStreamEventFlags] = []) {
         let entries = paths.filter(ClaudeAccountSwitchLogic.isCacheEntry)
+        let mustRescan = flags.contains(where: ClaudeAccountSwitchLogic.shouldInvalidateCache(flags:))
+        if mustRescan || !entries.isEmpty {
+            onCacheWrite?()
+        }
         guard !entries.isEmpty else { return }
         pending.formUnion(entries)
         guard !flushScheduled else { return }
