@@ -35,9 +35,10 @@ extension ResetFeed.Highlight {
         case .active, .landed: return shortLabel(at: now)
         }
     }
-    /// 刚重置用绿色（额度回来了），其余用工具色；数据过期 / 拉取失败时一律灰。
+    /// 细环、角标都用工具色；数据过期 / 拉取失败时一律灰。
+    /// 「已重置」不再整条染绿（2026-12-02 Jason 选 v11 方案 A：中性字 + 小绿勾）。
     func tint(_ source: ResetSource, stale: Bool) -> Color {
-        stale ? Theme.tTertiary : (isLanded ? .green : source.tint)
+        stale ? Theme.tTertiary : source.tint
     }
 }
 
@@ -77,11 +78,11 @@ struct ResetTitleCapsule: View {
     private func capsuleBody(_ source: ResetSource, ring: Color, label: String?,
                              stale: Bool, landed: Bool, breathing: Bool, failed: Bool) -> some View {
         HStack(spacing: 5) {
-            ResetCapsuleIcon(mark: source.iconMark, ring: ring, stale: stale, breathing: breathing)
+            ResetCapsuleIcon(mark: source.iconMark, ring: ring, stale: stale, breathing: breathing, done: landed)
             if let label {
                 Text(label)
                     .font(.num(Theme.fontSize(11), .semibold))
-                    .foregroundStyle(stale ? Theme.tSecondary : (landed ? Self.landedInk : Theme.tPrimary))
+                    .foregroundStyle(stale ? Theme.tSecondary : Theme.tPrimary)
             }
             if failed {
                 Circle().fill(Color.orange).frame(width: 5, height: 5)
@@ -97,9 +98,6 @@ struct ResetTitleCapsule: View {
         )
         .contentShape(Capsule())
     }
-
-    /// 「已重置」的绿字：系统绿在浅色彩底上太淡（2026-12-02 Jason：发虚看不清），浅色用深一档的绿。
-    static let landedInk = Color(light: Color(red: 0.10, green: 0.53, blue: 0.24), dark: Color(red: 0.42, green: 0.86, blue: 0.50))
 
     private func capsule(_ source: ResetSource, _ highlight: ResetFeed.Highlight, now: Date) -> some View {
         let monitor = board.monitor(source)
@@ -133,6 +131,8 @@ private struct ResetCapsuleIcon: View {
     var ring: Color
     var stale: Bool
     var breathing: Bool
+    /// 已重置：图标右下角一个小绿勾，是整条胶囊里唯一的绿色。
+    var done = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var wide = false
 
@@ -149,6 +149,9 @@ private struct ResetCapsuleIcon: View {
                     .frame(width: 18, height: 18)
                     .opacity(animating && wide ? 1 : 0)
             )
+            .overlay(alignment: .bottomTrailing) {
+                if done && !stale { ResetDoneCheck(size: 9).offset(x: 3, y: 3) }
+            }
             .onAppear { start() }
             .onChange(of: animating) { _ in start() }
     }
@@ -299,10 +302,13 @@ struct ResetOverviewPopover: View {
                             .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
                             .foregroundStyle(Theme.tPrimary)
                         Spacer(minLength: 4)
-                        Text(right)
-                            .font(.num(Theme.fontSize(10.5), .medium))
-                            .foregroundStyle(rightColor)
-                            .lineLimit(1)
+                        HStack(spacing: 3) {
+                            if d.kind == .landed && !stale { ResetDoneCheck(size: 10) }
+                            Text(right)
+                                .font(.num(Theme.fontSize(10.5), .medium))
+                                .foregroundStyle(rightColor)
+                                .lineLimit(1)
+                        }
                     }
                     if let sub {
                         Text(sub)
@@ -335,7 +341,7 @@ struct ResetOverviewPopover: View {
         switch d.tone {
         case .muted: color = stale && d.kind != .idle ? Theme.tSecondary : Theme.tTertiary
         case .warn: color = Theme.tTertiary
-        case .green: color = ResetTitleCapsule.landedInk
+        case .green: color = d.kind == .landed ? Theme.tPrimary : Theme.tSecondary
         case .tool: color = source.tint
         }
         return (d.chip, color, d.subline)
@@ -367,18 +373,24 @@ struct ResetRowBadge: View {
     }
 
     private func pill(color: Color, stale: Bool, label: String?, landed: Bool) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: Theme.fontSize(8.5), weight: .semibold))
+        // 已重置：灰底 + 普通字，只把图标换成小绿勾（方案 A）。
+        let done = landed && !stale
+        return HStack(spacing: 3) {
+            if done {
+                ResetDoneCheck(size: 10)
+            } else {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: Theme.fontSize(8.5), weight: .semibold))
+            }
             if let label {
                 Text(label).font(.num(Theme.fontSize(9.5), landed ? .medium : .semibold))
             }
         }
         .lineLimit(1)
         .fixedSize()
-        .foregroundStyle(color)
+        .foregroundStyle(done ? Theme.tPrimary : color)
         .padding(.leading, 5).padding(.trailing, label == nil ? 5 : 6).padding(.vertical, 2)
-        .background(Capsule().fill(stale ? Theme.controlFill : color.opacity(0.16)))
+        .background(Capsule().fill(stale || done ? Theme.controlFill : color.opacity(0.16)))
     }
 }
 
@@ -481,8 +493,8 @@ struct ResetAnnouncementView: View {
 
     @ViewBuilder
     private func card(_ d: ResetDisplay, color: Color) -> some View {
-        // 灰 / 橙（无事、出错、过期）用中性底，有事用色调底。
-        let neutral = d.tone == .muted || d.tone == .warn
+        // 灰 / 橙（无事、出错、过期）和已重置用中性底，有事用色调底。
+        let neutral = d.tone == .muted || d.tone == .warn || d.kind == .landed
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 2) {
             if d.kind == .loading {
@@ -506,6 +518,7 @@ struct ResetAnnouncementView: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if d.kind == .landed && !d.stale { ResetDoneCheck(size: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 } }
                     Text(d.big)
                         .font(.num(Theme.fontSize(20), .semibold))
                         .foregroundStyle(ink(d, color: color))
@@ -606,6 +619,20 @@ struct ResetAnnouncementView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// 已重置的小绿勾：白勾绿圆，「已重置」在面板里唯一的绿色（2026-12-02 方案 A）。
+struct ResetDoneCheck: View {
+    var size: CGFloat
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .resizable()
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, Color.green)
+            .frame(width: size, height: size)
+            .background(Circle().fill(Theme.bubbleFill).padding(-1))
     }
 }
 

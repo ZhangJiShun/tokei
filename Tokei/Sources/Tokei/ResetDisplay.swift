@@ -184,7 +184,8 @@ struct ResetDisplay {
             d.chip = L("待确认"); d.big = L("待确认")
             d.small = event?.timing == .deadline ? L("已过截止时间，官方还没确认") : L("已过预计时间 6 小时，官方还没确认")
         case .landed:
-            d.tone = .green; d.autoExpand = true
+            // 方案 A：中性字 + 小绿勾，不整块染绿。
+            d.tone = .green; d.autoExpand = true; d.calmChip = true; d.ink = .primary
             d.chip = L("%@ 已%@", ResetText.clock(landedAt!), verb)
             if localAt != nil { d.small = L("你的周额度已提前恢复") }
         case .likely:
