@@ -1,7 +1,7 @@
-"""悬浮标签栏的出现规则与底部留白（2026-12-02 装机后用户指出两处）。
+"""悬浮标签栏的出现规则与底部留白。
 
-1. 圆钮是悬浮的，页面底部却按展开胶囊留了 76pt 空白，滚到底时圆钮单独占一大条。
-2. 面板一打开在顶部时圆钮就压在内容上；应先不出现，往下滚到一定位置再弹出来。
+2026-12-02 用户看过四个方案的效果图后选定方案 B「整条滑出」：面板刚打开、页面在顶部时底栏整条藏起，
+往下滚到能滚距离的 45% 整条滑上来完整展开，滚回去滑下去；只跟滚动走，不靠闲置计时自己收。
 另外装机实测：滚动区只在 SwiftUI 刷新时找一次会漏接，往回滚、滚到底的规则都没生效，
 探针必须像 SkinSceneAnchor 一样在进窗口、每次布局时上报，并按滚动位置（不是只按滚轮）判断。
 """
@@ -20,17 +20,34 @@ class TabBarRevealTests(unittest.TestCase):
     def test_bar_uses_shared_metrics_and_hides_at_top(self):
         text = (SRC / "FloatingTabBar.swift").read_text(encoding="utf-8")
         self.assertIn("static let contentInset = CGFloat(TabBarReveal.contentInset)", text,
-                      "底部留白必须取 TabBarReveal.contentInset（有单测守着上限），不要在视图里另写数字")
-        self.assertIn("static let foldedSize = CGFloat(TabBarReveal.foldedSize)", text)
+                      "底部留白必须取 TabBarReveal.contentInset（有单测守着），不要在视图里另写数字")
+        self.assertIn("static let hiddenOffset = CGFloat(TabBarReveal.hiddenOffset)", text)
         self.assertIn("static let margin = CGFloat(TabBarReveal.bottomMargin)", text)
-        self.assertIn(".animation(model.animation, value: model.presence)", text,
-                      "藏起来 / 圆钮 / 展开三种样子要一起驱动动画")
-        self.assertRegex(text, r"\.opacity\(hidden \? 0 : 1\)", "页面在顶部时折叠圆钮要淡出")
-        self.assertIn(".allowsHitTesting(!hidden)", text, "藏起来的圆钮不能挡点击")
-        self.assertIn("model.presence == .hidden && !foldedBadged", text, "有新版本橙点时圆钮在顶部也不藏，不丢提示")
+        self.assertIn(".animation(model.animation, value: model.presence)", text, "藏起 / 显示要驱动动画")
+        self.assertIn(".offset(y: hidden && !Motion.reduced ? Self.hiddenOffset : 0)", text, "藏起来是整条往下滑出（方案 B）")
+        self.assertIn(".opacity(hidden ? 0 : 1)", text, "藏起时一起淡出（减弱动态效果时只淡出、不滑）")
+        self.assertIn(".allowsHitTesting(!hidden)", text, "藏起来的底栏不能挡点击")
+        self.assertNotIn("matchedGeometryEffect", text, "方案 B 不再有圆钮变形")
+        model = text[text.index("final class TabBarFoldModel"):text.index("struct TabBarScrollProbe")]
+        self.assertNotIn("idleDelay", model, "只跟着滚动走，不能再靠闲置计时自己收（苹果做法）")
+        # 装机实测：点「统计」等标签换页后，新页面在顶部，底栏一点完就藏掉。点过标签栏后要留着。
+        self.assertIn("peeking: peeking || pinned", model, "点过标签栏后底栏要留着不藏")
+        interacted = model[model.index("func interacted()"):model.index("private func zoneHover")]
+        self.assertIn("pinned = true", interacted)
+        self.assertNotIn("scheduleLeave", interacted, "换页后的「不藏」不能随鼠标移开撤掉")
+        # 场景清单 docs/floating-tabbar-scenarios.md 第 11、12 条：只有用户自己滚回顶部才藏。
+        self.assertIn("allowHide: CACurrentMediaTime() - lastWheel < Self.userScrollWindow", model,
+                      "程序滚动（切「热点 / 日报」回顶等）不能收走底栏")
+        self.assertIn("DispatchQueue.main.async { self?.contentResized() }", model,
+                      "内容变高变矮只许让底栏出来，不能收走")
+        self.assertIn("if top, !allowHide, presence == .expanded { return }", model)
+        core = (CORE_SRC / "TabBarRevealLogic.swift").read_text(encoding="utf-8")
+        self.assertIn("public static let revealRatio: Double = 0.45", core, "出现线是能滚距离的 45%（用户定的）")
         panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
-        self.assertIn("tabBarAutoFold ? FloatingTabBar.contentInset : FloatingTabBar.expandedContentInset", panel,
-                      "关掉自动折叠时胶囊常驻展开，底部要按胶囊留空")
+        self.assertIn("usesFloatingTabBar ? FloatingTabBar.contentInset : 0", panel,
+                      "滚到底时胶囊一定出来，底部要按整条胶囊留空")
+        self.assertRegex(panel, r"floatingTabBar\.frame\(width: geo\.size\.width, height: geo\.size\.height, alignment: \.bottom\)\s*(//[^\n]*\s*)*\.clipped\(\)",
+                         "滑出去的底栏要裁掉，不能画到面板外")
 
     def test_probe_reports_on_window_and_layout(self):
         text = (SRC / "FloatingTabBar.swift").read_text(encoding="utf-8")
@@ -40,31 +57,39 @@ class TabBarRevealTests(unittest.TestCase):
         self.assertNotIn("DispatchQueue.main.async", probe, "探针不要靠下一轮异步找滚动区")
         self.assertIn("NSView.boundsDidChangeNotification", text, "要按滚动位置判断顶部，不能只看滚轮")
 
-    def test_animations_snappy_but_smooth(self):
-        """2026-12-02 用户装机后先嫌展开、折叠「有点慢，不够干脆」，改快后又嫌「太生硬」：
-        外框动画一律用弹簧（不许用戛然而止的定时曲线），响应时间夹在 0.25～0.36 秒之间。"""
+    def test_slide_animation_is_smooth_spring(self):
+        """方案 B：整条上下滑 + 淡入淡出，用不回弹的弹簧（等同 SwiftUI smooth 预设），能被中途打断；退场比进场快一点。"""
         motion = (SRC / "Motion.swift").read_text(encoding="utf-8")
 
-        def line(name: str) -> str:
+        def spring(name):
             m = re.search(rf"static var {name}: Animation \{{([^\n]*)\}}", motion)
             self.assertIsNotNone(m, f"Motion.{name} 不见了")
-            return m.group(1)
+            m = re.fullmatch(r"\s*reduced \? fade : \.spring\(response: ([0-9.]+), dampingFraction: ([0-9.]+)\)\s*", m.group(1))
+            self.assertIsNotNone(m, f"Motion.{name} 只能是一条弹簧（减弱动态效果时淡入淡出）")
+            self.assertEqual(float(m.group(2)), 1.0, f"Motion.{name} 不回弹")
+            return float(m.group(1))
 
-        for name in ("tabBarExpand", "tabBarFold", "tabBarAppear", "tabBarHide"):
-            m = re.fullmatch(r"\s*reduced \? fade : \.spring\(response: ([0-9.]+), dampingFraction: ([0-9.]+)\)\s*", line(name))
-            self.assertIsNotNone(m, f"Motion.{name} 只能是一条弹簧（不许定时曲线，也不许再挂 delay / speed）")
-            response, damping = float(m.group(1)), float(m.group(2))
-            self.assertLessEqual(response, 0.36, f"Motion.{name} 弹簧响应不能超过 0.36 秒（会拖沓）")
-            self.assertGreaterEqual(response, 0.25, f"Motion.{name} 弹簧响应不能低于 0.25 秒（会生硬）")
-            self.assertGreaterEqual(damping, 0.78, f"Motion.{name} 回弹不能太大（阻尼不低于 0.78）")
-        m = re.fullmatch(r"\s*reduced \? fade : \.easeOut\(duration: ([0-9.]+)\)\.delay\(([0-9.]+)\)\s*", line("tabBarContent"))
-        self.assertIsNotNone(m, "Motion.tabBarContent 要是 easeOut(duration:).delay()，不再挂别的")
-        self.assertTrue(0.15 <= float(m.group(1)) <= 0.25, "格子淡入 0.15～0.25 秒，和外框变形重叠")
-        self.assertLessEqual(float(m.group(2)), 0.08, "格子淡入最多晚 0.08 秒，不然和外框脱节")
+        show, hide = spring("tabBarSlide"), spring("tabBarSlideOut")
+        self.assertTrue(0.35 <= show <= 0.5, "滑上来 0.35～0.5 秒")
+        self.assertTrue(0.28 <= hide < show, "滑下去比滑上来快一点，但不能快到像闪掉")
+        for old in ("tabBarExpand", "tabBarFold", "tabBarAppear", "tabBarHide", "tabBarContent"):
+            self.assertNotIn(f"static var {old}:", motion, f"旧的圆钮动画 {old} 应已删掉")
         bar = (SRC / "FloatingTabBar.swift").read_text(encoding="utf-8")
+        self.assertIn(".compositingGroup()\n                .offset(y: hidden && !Motion.reduced ? Self.hiddenOffset : 0)", bar,
+                      "整条先拍成一层再滑、再淡出，不然淡出途中各部分叠出重影")
         m = re.search(r"static let leaveDelay: TimeInterval = ([0-9.]+)", bar)
         self.assertIsNotNone(m, "找不到 TabBarFoldModel.leaveDelay")
-        self.assertLessEqual(float(m.group(1)), 0.5, "鼠标离开后最多等 0.5 秒就收起")
+        self.assertLessEqual(float(m.group(1)), 0.5, "鼠标离开后最多等 0.5 秒就藏回去")
+
+    def test_smooth_page_switch_and_no_panel_rerender(self):
+        """装机实测：从「更多」菜单点页面像卡了一下；滑出 / 滑下时整个面板跟着重算。"""
+        bar = (SRC / "FloatingTabBar.swift").read_text(encoding="utf-8")
+        menu = bar[bar.index("private var moreMenu"):bar.index("/// 页面在顶部那段：整条藏起来")]
+        self.assertIn("DispatchQueue.main.async { onSelect(id) }", menu, "菜单里选页要推到下一轮，先让菜单收起")
+        panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
+        self.assertIn("@State var tabFold = TabBarFoldModel()", panel,
+                      "面板只持有底栏规则、不订阅，不然每次滑出 / 滑下整个面板都要重算")
+
     def test_hover_zone_uses_global_mouse_monitor(self):
         """macOS 26/27 菜单栏面板收不到 NSTrackingArea：装机实测鼠标一下子移到底部正中唤不出底栏，
         点击穿到后面的工具行。热区必须像悬停卡片一样用全局 + 本地 mouseMoved 监视，不能靠 SwiftUI 悬停。"""

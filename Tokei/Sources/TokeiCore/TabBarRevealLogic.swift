@@ -1,62 +1,53 @@
 import Foundation
 
-// 悬浮标签栏的纯规则：什么时候整颗藏起来、什么时候以圆钮出现、页面底部要垫多少空白。
+// 悬浮标签栏的纯规则：什么时候整条藏起来、什么时候滑出来、页面底部要垫多少空白。
 // 不碰 AppKit / SwiftUI（那些在 FloatingTabBar.swift），所以能单独编译检查（tests/swift/TabBarRevealCheck.swift）。
 //
-// 2026-12-02 装机后用户反馈：① 圆钮「悬浮」却在页面底部单独占了一大条空白；
-// ② 面板一打开在顶部时圆钮就压在内容上，应该先不出现，往下滚到一定位置再弹出来。
-
+// 2026-12-02 用户看过四个方案的效果图后选定方案 B「整条滑出」（照 Safari 滑动隐藏工具栏）：
+// 面板刚打开、页面在顶部时整条藏在面板底边下面；往下滚到「能滚距离的 45%」整条滑上来、完整展开；
+// 滚回去（比出现线再往上一截）滑下去。不再有折叠圆钮，也不靠闲置计时自己收。
 public enum TabBarReveal {
     /// 标签栏此刻的样子。
     public enum Presence: Equatable {
-        /// 页面在顶部：整颗藏起来（鼠标停到底部正中仍能唤出整条）。
+        /// 页面在顶部那段：整条藏在面板底边下面（鼠标停到底部正中仍能唤出）。
         case hidden
-        /// 底部正中一颗圆钮。
-        case folded
         /// 胶囊 + 「更多」圆钮。
         case expanded
     }
 
-    /// 折叠圆钮的直径。
-    public static let foldedSize: Double = 40
-    /// 圆钮 / 胶囊离面板底边的距离。
+    /// 胶囊离面板底边的距离。
     public static let bottomMargin: Double = 8
-    /// 页面内容最后一行和圆钮之间留的缝。
+    /// 页面内容最后一行和胶囊之间留的缝。
     public static let contentGap: Double = 4
-    /// 页面内容底部垫的空白：只放得下圆钮本身（展开的胶囊是临时的，盖住一点内容没关系）。
-    public static let contentInset: Double = foldedSize + bottomMargin + contentGap
-    /// 展开胶囊的高度。
+    /// 胶囊的高度。
     public static let expandedHeight: Double = 56
-    /// 关掉自动折叠时胶囊一直展开：页面底部按胶囊留空，滚到底最后一行不被盖住。
-    public static let expandedContentInset: Double = expandedHeight + bottomMargin + contentGap
-
-    /// 往下滚过这么多才弹出圆钮；页面能滚的距离不够时按能滚距离的一半算，保证滚到底一定出现。
-    public static let revealOffset: Double = 100
-    /// 滚回去时要比弹出的位置再往上一截才藏起来，停在临界点附近不会一闪一闪。
+    /// 页面内容底部垫的空白：滚到底时胶囊一定是出来的，留白要放得下整条胶囊，最后一行不被盖住。
+    public static let contentInset: Double = expandedHeight + bottomMargin + contentGap
+    /// 藏起来时往下滑多远：胶囊 + 离底 + 一点余量，整条完全出了面板底边。
+    public static let hiddenOffset: Double = expandedHeight + bottomMargin + 12
+    /// 往下滚到能滚距离的这个比例，整条滑出来（用户在效果图上定的 45%）。
+    public static let revealRatio: Double = 0.45
+    /// 出现线最多这么远：统计这类很长的页，45% 要滑很久很久才出来（装机实测）。效果图那一页能滚约 280pt，
+    /// 45% ≈ 128pt，所以封顶 140pt，短页仍按 45%，长页滚一小段就出来。
+    public static let maxRevealOffset: Double = 140
+    /// 滚回去时要比出现线再往上一截（出现线的 60%）才藏起来，停在临界点附近不会一闪一闪。
     public static let hideRatio: Double = 0.6
-    /// 内容比可见区高出这么多才算「要滚动」；一屏放得下的页不折叠、不藏（折了也露不出新内容）。
+    /// 内容比可见区高出这么多才算「要滚动」；一屏放得下的页不藏（没有别的办法让它出来）。
     public static let scrollableSlack: Double = 40
 
     public static func isScrollable(contentHeight: Double, visibleHeight: Double) -> Bool {
         contentHeight - visibleHeight > scrollableSlack
     }
 
-    /// 自动折叠能不能收成圆钮：能滚的页，或者展开的胶囊会盖到最后一行的页（底部只按圆钮留了空，
-    /// 胶囊比圆钮高出的那截会压住内容，不收就一直压着）。一屏放得下还有富余的页保持展开。
-    public static func canFold(contentHeight: Double, visibleHeight: Double) -> Bool {
-        contentHeight - visibleHeight > contentInset - expandedContentInset
-    }
-
-    /// 页面是否还在顶部附近（圆钮该藏起来）。`maxOffset` 是能滚的最大距离；`wasNearTop` 是上一次的结论（用来防抖）。
+    /// 页面是否还在顶部那段（标签栏该藏起来）。`maxOffset` 是能滚的最大距离；`wasNearTop` 是上一次的结论（用来防抖）。
     public static func isNearTop(offset: Double, maxOffset: Double, scrollable: Bool, wasNearTop: Bool) -> Bool {
         guard scrollable, maxOffset > 0 else { return false }
-        let reveal = min(revealOffset, maxOffset / 2)
+        let reveal = min(maxOffset * revealRatio, maxRevealOffset)
         return offset < (wasNearTop ? reveal : reveal * hideRatio)
     }
 
-    /// 折叠状态 + 是否在顶部 → 标签栏的样子。展开时不管在不在顶部都整条显示（鼠标正停在上面或刚切过页）。
-    public static func presence(folded: Bool, nearTop: Bool) -> Presence {
-        guard folded else { return .expanded }
-        return nearTop ? .hidden : .folded
+    /// 在顶部那段 + 鼠标没停在底部 → 藏起来；其余都整条显示。
+    public static func presence(nearTop: Bool, peeking: Bool) -> Presence {
+        nearTop && !peeking ? .hidden : .expanded
     }
 }
