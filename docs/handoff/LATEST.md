@@ -6,20 +6,20 @@
 
 ## 任务名称
 
-搭建跨账号交接机制（初版，同时记录玻璃版当前整体进度）
+搭建跨账号交接机制（已合并），并核对接手后的实际状态
 
 ## 更新时间
 
-2026-12-02 04:25 UTC
+2026-12-02 04:48 UTC
 
 ## 最后更新的账号和会话
 
-- 账号：有 Projects 功能的账号（账号 A）
-- 会话：claude.ai 项目「Tokei」里的线程「搭建跨账号交接机制」
+- 账号：账号 B（接手方）
+- 会话：claude.ai 项目「Tokei」里的线程「接手项目并核对交接状态」
 
 ## 状态
 
-进行中（交接机制文件已生成，待用户确认后在 `chore/handoff-setup` 本地提交；推送和开 PR 待用户另行批准）
+交接机制已完成并合并（PR #10）；接手核对完成；本次只修正 LATEST.md 与实际状态的出入。
 
 ## 目标与边界
 
@@ -29,39 +29,41 @@
 ## 已完成与验证
 
 已验证（2026-12-02 用 `git log` / GitHub API 查到）：
-- 主分支 `glass-redesign` 最新提交 `ccb70b8`（2026-12-01 16:27 UTC，北京时间 12-02 00:27）：修复总览工具展开时缓存命中圆环飘动和首帧裁切。
-- 2026-12-01 已合并的 PR：#1、#2、#3、#4、#5（11:12 UTC）；#6 `fix/expand-smooth`、#7 `fix/news-expand`（16:24 UTC）。
-- PR #8 `feat/mouse-glow`（面板鼠标跟随柔光点）已关闭，未合并。
-- 交接机制：`CLAUDE.md` 末尾追加「跨账号交接约定」，新增 `docs/handoff/` 下 `LATEST.md`、`PROMPTS.md`、`PROJECT_INSTRUCTIONS.md`、`archive/.gitkeep`。
+- 主分支 `glass-redesign` 最新提交 `35efc43`（2026-12-02 04:39 UTC）：合并 PR #10（交接机制），其上一条是 `ccb70b8`（修复总览工具展开时缓存命中圆环飘动和首帧裁切）。
+- 已合并 PR：#1–#5（2026-12-01 11:12 UTC）、#6、#7（2026-12-01 16:24 UTC）、#10（2026-12-02 04:39 UTC，交接机制）。
+- PR #8 `feat/mouse-glow` 已关闭未合并（鼠标跟随柔光点，Jason 决定放弃）。
+- 交接机制已在主分支：`AGENTS.md`（`CLAUDE.md` 软链接）第 7 节「跨账号交接约定」，以及 `docs/handoff/` 下 `LATEST.md`、`PROMPTS.md`、`PROJECT_INSTRUCTIONS.md`、`archive/.gitkeep`。`AGENTS.md` 当前 92 行、7881 字节，在 130 行 / 12KB 上限内。
+- 私有仓 `ZhangJiShun/tokei-glass` 可见性为 `private`，默认分支 `glass-redesign`；云端克隆里它的远程名是 `origin`。
 
 未验证：
-- PR #9 `feat/floating-tabbar`（底部标签栏改悬浮胶囊）：PR 描述写明云端 Python 测试全绿，但**未在 Mac 上 `swift build`、未装机看效果**。
-- 第二个账号能否读写本私有仓库（需用户在该账号接入 GitHub 后确认）。
+- PR #9 `feat/floating-tabbar`（底部标签栏改悬浮胶囊，草稿，1 个提交 `c6307b1`）：描述写明云端 Python 测试全绿，但未在 Mac 上 `swift build`、未装机看效果；由另一个线程负责在 Mac 上编译装机，本线程不动它。
+- 第二个账号能否读写本私有仓库、第二个账号的项目设置里是否已粘贴 `PROJECT_INSTRUCTIONS.md`：本线程无法直接确认（本线程能读写仓库，说明至少这个账号可以）。
 
 ## 关键决定
 
-- 「当前仓库」按私有仓 `ZhangJiShun/tokei-glass` 理解（玻璃版实际开发和所有在开 PR 都在这里）；公开仓 `ZhangJiShun/tokei` 只经 `scripts/publish-public.sh` 更新。
-- 交接约定直接写进 `CLAUDE.md` 本体，不依赖 `@` 导入。
-- 2026-12-01 起玻璃版 PR 统一开在私有仓；公开仓的旧 PR 已关闭。
+- 「当前仓库」按私有仓 `ZhangJiShun/tokei-glass` 理解；公开仓 `ZhangJiShun/tokei` 只经 `scripts/publish-public.sh` 更新，云端线程不往公开仓推送。
+- 交接约定直接写进 `CLAUDE.md`（即 `AGENTS.md`）本体，不依赖 `@` 导入。
+- 2026-12-01 起玻璃版 PR 统一开在私有仓，base 为 `glass-redesign`；公开仓的旧 PR 已关闭。
+- 云端是 Linux，编译不了 Swift；要编译的改动在 Jason 的 Mac 上验证。
 
 ## 阻塞与待确认
 
-- 待用户确认交接文件内容，之后才在 `chore/handoff-setup` 本地提交。
-- 推送 `chore/handoff-setup` 和开 PR：待用户批准。
-- PR #9：待用户在 Mac 上编译、装机确认效果后决定是否合并。
+- PR #9：待 Mac 上编译、装机，Jason 确认效果后决定是否合并。
+- 把 `docs/handoff/PROJECT_INSTRUCTIONS.md` 的文本粘贴到另一个账号的项目设置：待 Jason 确认是否已做。
+- 本次 LATEST.md 修正的推送和开 PR：待 Jason 批准。
 
 ## 下一步
 
-1. 用户确认后，在 `chore/handoff-setup` 本地提交交接文件；获批后推送并开 PR 合进 `glass-redesign`。
-2. 用户把 `docs/handoff/PROJECT_INSTRUCTIONS.md` 里的文本粘贴到两个账号的项目设置。
-3. 在第二个账号用 `docs/handoff/PROMPTS.md` 的「接手」提示词实测一次。
-4. （推断）PR #9 悬浮标签栏在 Mac 上 `swift build` + `scripts/dev-install.sh` 验证。
+1. 推送本次修正分支并开 PR 合进 `glass-redesign`（待 Jason 批准）。
+2. 在另一个账号用 `docs/handoff/PROMPTS.md` 的「接手」提示词实测一次，并确认它能读写私有仓。
+3. PR #9 悬浮标签栏在 Mac 上 `swift build` + `scripts/dev-install.sh` 验证（另一个线程负责）。
 
 ## 相关分支、PR 与路径
 
 - 主分支：`glass-redesign`（私有仓默认分支）
-- 本任务分支：`chore/handoff-setup`（仅本地，未推送）
+- 本次修正分支：`claude/project-thread-sx6jkq`
 - 在开 PR：#9 `feat/floating-tabbar` → `glass-redesign`（草稿）
+- 远端遗留分支（对应 PR 均已合并或关闭，可日后清理，需 Jason 同意）：`chore/handoff-setup`、`feat/mouse-glow`、`feat/reset-card-unified`、`feat/ring-hover-orbit-label`、`feat/tool-expand-spotlight`、`fix/expand-smooth`、`fix/news-expand`、`fix/news-footer-oneline`、`fix/sync-row-collapse`
 - 交接文件：`docs/handoff/LATEST.md`、`docs/handoff/PROMPTS.md`、`docs/handoff/PROJECT_INSTRUCTIONS.md`、`docs/handoff/archive/`
 
 ## 注意事项
