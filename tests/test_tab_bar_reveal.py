@@ -30,6 +30,17 @@ class TabBarRevealTests(unittest.TestCase):
         self.assertNotIn("matchedGeometryEffect", text, "方案 B 不再有圆钮变形")
         model = text[text.index("final class TabBarFoldModel"):text.index("struct TabBarScrollProbe")]
         self.assertNotIn("idleDelay", model, "只跟着滚动走，不能再靠闲置计时自己收（苹果做法）")
+        # 装机实测：点「统计」等标签换页后，新页面在顶部，底栏一点完就藏掉。点过标签栏后要留着。
+        self.assertIn("peeking: peeking || pinned", model, "点过标签栏后底栏要留着不藏")
+        interacted = model[model.index("func interacted()"):model.index("private func zoneHover")]
+        self.assertIn("pinned = true", interacted)
+        self.assertNotIn("scheduleLeave", interacted, "换页后的「不藏」不能随鼠标移开撤掉")
+        # 场景清单 docs/floating-tabbar-scenarios.md 第 11、12 条：只有用户自己滚回顶部才藏。
+        self.assertIn("allowHide: CACurrentMediaTime() - lastWheel < Self.userScrollWindow", model,
+                      "程序滚动（切「热点 / 日报」回顶等）不能收走底栏")
+        self.assertIn("DispatchQueue.main.async { self?.contentResized() }", model,
+                      "内容变高变矮只许让底栏出来，不能收走")
+        self.assertIn("if top, !allowHide, presence == .expanded { return }", model)
         core = (CORE_SRC / "TabBarRevealLogic.swift").read_text(encoding="utf-8")
         self.assertIn("public static let revealRatio: Double = 0.45", core, "出现线是能滚距离的 45%（用户定的）")
         panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")

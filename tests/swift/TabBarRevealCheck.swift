@@ -9,13 +9,16 @@ struct TabBarRevealCheck {
     static func main() {
         typealias R = TabBarReveal
         check(R.revealRatio == 0.45, "出现线是能滚距离的 45%（用户在效果图上定的）")
-        // 长页面（能滚 600pt）：出现线 270pt。
-        check(R.isNearTop(offset: 0, maxOffset: 600, scrollable: true, wasNearTop: false), "面板刚打开在顶部要藏起来")
-        check(R.isNearTop(offset: 269, maxOffset: 600, scrollable: true, wasNearTop: true), "还没滚到 45% 不出现")
-        check(!R.isNearTop(offset: 271, maxOffset: 600, scrollable: true, wasNearTop: true), "滚过 45% 要出现")
-        // 防抖：出现后滚回到 200pt 不藏，回到 162pt（出现线的 60%）以内才藏。
-        check(!R.isNearTop(offset: 200, maxOffset: 600, scrollable: true, wasNearTop: false), "刚出现后在临界点附近不能一闪就藏")
-        check(R.isNearTop(offset: 150, maxOffset: 600, scrollable: true, wasNearTop: false), "滚回顶部那段要藏起来")
+        // 中等页面（能滚 280pt）：出现线 = 45% = 126pt。
+        check(R.isNearTop(offset: 0, maxOffset: 280, scrollable: true, wasNearTop: false), "面板刚打开在顶部要藏起来")
+        check(R.isNearTop(offset: 125, maxOffset: 280, scrollable: true, wasNearTop: true), "还没滚到 45% 不出现")
+        check(!R.isNearTop(offset: 127, maxOffset: 280, scrollable: true, wasNearTop: true), "滚过 45% 要出现")
+        // 很长的页（统计页，能滚 3000pt）：出现线封顶 140pt，不用滑很久很久。
+        check(!R.isNearTop(offset: 141, maxOffset: 3000, scrollable: true, wasNearTop: true), "长页滚过 140pt 就要出现")
+        check(R.isNearTop(offset: 139, maxOffset: 3000, scrollable: true, wasNearTop: true), "长页没滚到 140pt 不出现")
+        // 防抖：出现后滚回到 100pt 不藏，回到 84pt（出现线的 60%）以内才藏。
+        check(!R.isNearTop(offset: 100, maxOffset: 3000, scrollable: true, wasNearTop: false), "刚出现后在临界点附近不能一闪就藏")
+        check(R.isNearTop(offset: 80, maxOffset: 3000, scrollable: true, wasNearTop: false), "滚回顶部那段要藏起来")
         // 只能滚一点的页面：按比例算，滚到底一定出现。
         check(!R.isNearTop(offset: 60, maxOffset: 60, scrollable: true, wasNearTop: true), "能滚 60pt 的页面滚到底必须出现")
         check(R.isNearTop(offset: 10, maxOffset: 60, scrollable: true, wasNearTop: true), "能滚 60pt 的页面在顶部仍藏起来")

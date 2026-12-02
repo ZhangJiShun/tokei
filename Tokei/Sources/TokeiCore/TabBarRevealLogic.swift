@@ -27,6 +27,9 @@ public enum TabBarReveal {
     public static let hiddenOffset: Double = expandedHeight + bottomMargin + 12
     /// 往下滚到能滚距离的这个比例，整条滑出来（用户在效果图上定的 45%）。
     public static let revealRatio: Double = 0.45
+    /// 出现线最多这么远：统计这类很长的页，45% 要滑很久很久才出来（装机实测）。效果图那一页能滚约 280pt，
+    /// 45% ≈ 128pt，所以封顶 140pt，短页仍按 45%，长页滚一小段就出来。
+    public static let maxRevealOffset: Double = 140
     /// 滚回去时要比出现线再往上一截（出现线的 60%）才藏起来，停在临界点附近不会一闪一闪。
     public static let hideRatio: Double = 0.6
     /// 内容比可见区高出这么多才算「要滚动」；一屏放得下的页不藏（没有别的办法让它出来）。
@@ -39,7 +42,7 @@ public enum TabBarReveal {
     /// 页面是否还在顶部那段（标签栏该藏起来）。`maxOffset` 是能滚的最大距离；`wasNearTop` 是上一次的结论（用来防抖）。
     public static func isNearTop(offset: Double, maxOffset: Double, scrollable: Bool, wasNearTop: Bool) -> Bool {
         guard scrollable, maxOffset > 0 else { return false }
-        let reveal = maxOffset * revealRatio
+        let reveal = min(maxOffset * revealRatio, maxRevealOffset)
         return offset < (wasNearTop ? reveal : reveal * hideRatio)
     }
 
