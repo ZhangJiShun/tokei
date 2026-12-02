@@ -45,6 +45,7 @@ PURE_MODEL_AND_LOGIC_FILES = (
     "RefreshPolicy.swift",
     "SubprocessRunner.swift",
     "SubscriptionQuotaState.swift",
+    "TabBarRevealLogic.swift",
     "TokeiPaths.swift",
     "ToolRegistry.swift",
     "UsageEmptyState.swift",

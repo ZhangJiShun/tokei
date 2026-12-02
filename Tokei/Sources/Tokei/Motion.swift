@@ -102,12 +102,18 @@ enum Motion {
     static var carouselTint: Animation? {
         reduced ? nil : .easeOut(duration: 0.5).delay(0.5)
     }
-    /// 悬浮标签栏展开（2026-12-02 效果图定稿 A3「水滴分裂」）：轻回弹的弹簧，胶囊撑开、「更多」圆钮同时从正中分出去。
-    static var tabBarExpand: Animation { reduced ? fade : .spring(response: 0.48, dampingFraction: 0.78) }
-    /// 悬浮标签栏折叠：干脆减速、不回弹（看内容时底下不晃），比展开快。
-    static var tabBarFold: Animation { reduced ? fade : .timingCurve(0.4, 0, 0.2, 1, duration: 0.42) }
-    /// 标签栏里的格子、圆钮图标淡入淡出（跟在外框后面一点）。
-    static var tabBarContent: Animation { reduced ? fade : .easeOut(duration: 0.22).delay(0.08) }
+    /// 悬浮标签栏展开（2026-12-02 效果图定稿 A3「水滴分裂」）：胶囊撑开、「更多」圆钮同时从正中分出去。
+    /// 装机后先嫌慢（0.48 秒弹簧），改快后又嫌生硬（定时曲线戛然而止）：全部用弹簧，约 0.3 秒看着到位、
+    /// 余下一点点减速收尾，外框变形和格子淡入重叠着走。上下限有 tests/test_tab_bar_reveal.py 守着。
+    static var tabBarExpand: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.82) }
+    /// 悬浮标签栏折叠：不回弹的弹簧（临界阻尼），比展开稍快，收尾是减速停住而不是一下卡住。
+    static var tabBarFold: Animation { reduced ? fade : .spring(response: 0.3, dampingFraction: 1) }
+    /// 往下滚过页面顶部那段：折叠圆钮从正中弹出来（轻回弹）。
+    static var tabBarAppear: Animation { reduced ? fade : .spring(response: 0.3, dampingFraction: 0.8) }
+    /// 滚回页面顶部：圆钮缩小淡出，不回弹。
+    static var tabBarHide: Animation { reduced ? fade : .spring(response: 0.26, dampingFraction: 1) }
+    /// 标签栏里的格子、圆钮图标淡入淡出：跟在外框后面一点点，和外框变形重叠。
+    static var tabBarContent: Animation { reduced ? fade : .easeOut(duration: 0.2).delay(0.05) }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
     /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。

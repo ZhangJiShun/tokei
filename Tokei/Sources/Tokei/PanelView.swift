@@ -66,8 +66,6 @@ struct PanelView: View {
     @AppStorage(TabBarStyle.autoFoldKey) var tabBarAutoFold = true
     /// 悬浮标签栏的折叠规则（闲置、滚动、悬停、打开面板）。
     @StateObject var tabFold = TabBarFoldModel()
-    /// 页面区（标题栏和底部之间）的大小：算鼠标是否在标签栏展开热区里。
-    @State var pageAreaSize: CGSize = .zero
     @State var brightnessOpen = false
     /// 标题栏「额外重置」胶囊点开的四家一览。
     @State var resetOverviewOpen = false
@@ -268,12 +266,6 @@ struct PanelView: View {
                             }
                         }
                     }
-                    .background(GeometryReader { geo in
-                        Color.clear
-                            .onAppear { pageAreaSize = geo.size }
-                            .onChange(of: geo.size) { pageAreaSize = $0 }
-                    })
-                    .onContinuousHover { tabZoneHover($0) }
                     if !usesFloatingTabBar { tabBar }
                 }
                 // 换语言、换皮肤时整棵内容树重建：各页面是独立视图，输入不变时不会自己重算文案和配色。
@@ -454,22 +446,6 @@ struct PanelView: View {
         tabFold.autoFold = usesFloatingTabBar && tabBarAutoFold
     }
 
-    /// 鼠标在不在展开热区：折叠时只认圆钮周围一小块（去点最底下那行的左右两边不会弹出来挡住），展开时是底部一整条。
-    func tabZoneHover(_ phase: HoverPhase) {
-        guard usesFloatingTabBar else { return }
-        switch phase {
-        case .active(let p):
-            let fromBottom = pageAreaSize.height - p.y
-            let inside = tabFold.folded
-                ? fromBottom <= FloatingTabBar.foldedZoneHeight
-                    && abs(p.x - pageAreaSize.width / 2) <= FloatingTabBar.foldedZoneHalfWidth
-                : fromBottom <= FloatingTabBar.expandedZoneHeight
-            tabFold.zoneHover(inside)
-        case .ended:
-            tabFold.zoneHover(false)
-        }
-    }
-
     static let statsTabID = "stats"
     static let pageTopID = "page-top"
 
@@ -496,7 +472,11 @@ struct PanelView: View {
                         prominent: true)
     }
 
-    var floatingTabBarInset: CGFloat { usesFloatingTabBar ? FloatingTabBar.contentInset : 0 }
+    /// 悬浮底栏要在页面底部垫的空白：自动折叠时只放得下圆钮；关掉自动折叠时胶囊一直展开，按胶囊留。
+    var floatingTabBarInset: CGFloat {
+        guard usesFloatingTabBar else { return 0 }
+        return tabBarAutoFold ? FloatingTabBar.contentInset : FloatingTabBar.expandedContentInset
+    }
 
     @ViewBuilder
     var pageScroll: some View {
