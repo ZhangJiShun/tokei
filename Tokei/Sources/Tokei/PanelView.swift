@@ -64,8 +64,10 @@ struct PanelView: View {
     @AppStorage(TabBarStyle.defaultsKey) var tabBarStyle = TabBarStyle.floating.rawValue
     /// 悬浮标签栏滚动时自动隐藏：页面在顶部那段藏起，往下滚到 45% 滑出来。
     @AppStorage(TabBarStyle.autoFoldKey) var tabBarAutoFold = true
-    /// 悬浮标签栏的折叠规则（闲置、滚动、悬停、打开面板）。
-    @StateObject var tabFold = TabBarFoldModel()
+    /// 悬浮标签栏的隐藏规则（滚动、悬停、换页、打开面板）。用 @State 只持有、不订阅：它的状态只有
+    /// `FloatingTabBar` 在看（那边 @ObservedObject）；这里订阅的话，每次滑出 / 滑下整个面板都要重算，
+    /// 动画第一帧会顿一下。
+    @State var tabFold = TabBarFoldModel()
     @State var brightnessOpen = false
     /// 标题栏「额外重置」胶囊点开的四家一览。
     @State var resetOverviewOpen = false

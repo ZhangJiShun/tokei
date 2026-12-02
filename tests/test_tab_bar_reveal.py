@@ -25,7 +25,7 @@ class TabBarRevealTests(unittest.TestCase):
         self.assertIn("static let margin = CGFloat(TabBarReveal.bottomMargin)", text)
         self.assertIn(".animation(model.animation, value: model.presence)", text, "藏起 / 显示要驱动动画")
         self.assertIn(".offset(y: hidden && !Motion.reduced ? Self.hiddenOffset : 0)", text, "藏起来是整条往下滑出（方案 B）")
-        self.assertIn(".opacity(hidden && Motion.reduced ? 0 : 1)", text, "减弱动态效果时只淡出、不滑")
+        self.assertIn(".opacity(hidden ? 0 : 1)", text, "藏起时一起淡出（减弱动态效果时只淡出、不滑）")
         self.assertIn(".allowsHitTesting(!hidden)", text, "藏起来的底栏不能挡点击")
         self.assertNotIn("matchedGeometryEffect", text, "方案 B 不再有圆钮变形")
         model = text[text.index("final class TabBarFoldModel"):text.index("struct TabBarScrollProbe")]
@@ -58,20 +58,37 @@ class TabBarRevealTests(unittest.TestCase):
         self.assertIn("NSView.boundsDidChangeNotification", text, "要按滚动位置判断顶部，不能只看滚轮")
 
     def test_slide_animation_is_smooth_spring(self):
-        """方案 B 只有一条动画：整条上下滑，用不回弹的弹簧（等同 SwiftUI smooth 预设），能被中途打断。"""
+        """方案 B：整条上下滑 + 淡入淡出，用不回弹的弹簧（等同 SwiftUI smooth 预设），能被中途打断；退场比进场快一点。"""
         motion = (SRC / "Motion.swift").read_text(encoding="utf-8")
-        m = re.search(r"static var tabBarSlide: Animation \{([^\n]*)\}", motion)
-        self.assertIsNotNone(m, "Motion.tabBarSlide 不见了")
-        m = re.fullmatch(r"\s*reduced \? fade : \.spring\(response: ([0-9.]+), dampingFraction: ([0-9.]+)\)\s*", m.group(1))
-        self.assertIsNotNone(m, "Motion.tabBarSlide 只能是一条弹簧（减弱动态效果时淡入淡出）")
-        self.assertTrue(0.35 <= float(m.group(1)) <= 0.5, "滑动弹簧响应 0.35～0.5 秒")
-        self.assertEqual(float(m.group(2)), 1.0, "滑出 / 滑下不回弹")
+
+        def spring(name):
+            m = re.search(rf"static var {name}: Animation \{{([^\n]*)\}}", motion)
+            self.assertIsNotNone(m, f"Motion.{name} 不见了")
+            m = re.fullmatch(r"\s*reduced \? fade : \.spring\(response: ([0-9.]+), dampingFraction: ([0-9.]+)\)\s*", m.group(1))
+            self.assertIsNotNone(m, f"Motion.{name} 只能是一条弹簧（减弱动态效果时淡入淡出）")
+            self.assertEqual(float(m.group(2)), 1.0, f"Motion.{name} 不回弹")
+            return float(m.group(1))
+
+        show, hide = spring("tabBarSlide"), spring("tabBarSlideOut")
+        self.assertTrue(0.35 <= show <= 0.5, "滑上来 0.35～0.5 秒")
+        self.assertTrue(0.28 <= hide < show, "滑下去比滑上来快一点，但不能快到像闪掉")
         for old in ("tabBarExpand", "tabBarFold", "tabBarAppear", "tabBarHide", "tabBarContent"):
             self.assertNotIn(f"static var {old}:", motion, f"旧的圆钮动画 {old} 应已删掉")
         bar = (SRC / "FloatingTabBar.swift").read_text(encoding="utf-8")
+        self.assertIn(".compositingGroup()\n                .offset(y: hidden && !Motion.reduced ? Self.hiddenOffset : 0)", bar,
+                      "整条先拍成一层再滑、再淡出，不然淡出途中各部分叠出重影")
         m = re.search(r"static let leaveDelay: TimeInterval = ([0-9.]+)", bar)
         self.assertIsNotNone(m, "找不到 TabBarFoldModel.leaveDelay")
         self.assertLessEqual(float(m.group(1)), 0.5, "鼠标离开后最多等 0.5 秒就藏回去")
+
+    def test_smooth_page_switch_and_no_panel_rerender(self):
+        """装机实测：从「更多」菜单点页面像卡了一下；滑出 / 滑下时整个面板跟着重算。"""
+        bar = (SRC / "FloatingTabBar.swift").read_text(encoding="utf-8")
+        menu = bar[bar.index("private var moreMenu"):bar.index("/// 页面在顶部那段：整条藏起来")]
+        self.assertIn("DispatchQueue.main.async { onSelect(id) }", menu, "菜单里选页要推到下一轮，先让菜单收起")
+        panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
+        self.assertIn("@State var tabFold = TabBarFoldModel()", panel,
+                      "面板只持有底栏规则、不订阅，不然每次滑出 / 滑下整个面板都要重算")
 
     def test_hover_zone_uses_global_mouse_monitor(self):
         """macOS 26/27 菜单栏面板收不到 NSTrackingArea：装机实测鼠标一下子移到底部正中唤不出底栏，

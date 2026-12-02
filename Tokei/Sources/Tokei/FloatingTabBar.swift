@@ -104,7 +104,7 @@ final class TabBarFoldModel: ObservableObject {
         animation = nil
         pinned = false
         openedAt = CACurrentMediaTime()
-        update(nearTop: computeNearTop(), peeking: false, animation: nil)
+        update(nearTop: computeNearTop(), peeking: false, animated: false)
     }
 
     func panelClosed() {
@@ -161,7 +161,7 @@ final class TabBarFoldModel: ObservableObject {
         if top, !allowHide, presence == .expanded { return }
         // 鼠标正停在底栏上、「更多」菜单开着、正拖着选中块时页面滚回顶部那段：先不藏，等这些都结束。
         let peek = peeking || (top && (hovering || menuOpen || dragging))
-        update(nearTop: top, peeking: peek, animation: animated ? Motion.tabBarSlide : nil)
+        update(nearTop: top, peeking: peek, animated: animated)
         if peek && !hovering { scheduleLeave() }
     }
 
@@ -208,9 +208,11 @@ final class TabBarFoldModel: ObservableObject {
         return item
     }
 
-    private func update(nearTop nextTop: Bool, peeking nextPeek: Bool, animation: Animation? = Motion.tabBarSlide) {
+    /// 出来用 `tabBarSlide`，藏起用稍快的 `tabBarSlideOut`（退场比进场快一点，苹果的习惯）。
+    private func update(nearTop nextTop: Bool, peeking nextPeek: Bool, animated: Bool = true) {
         guard nextTop != nearTop || nextPeek != peeking else { return }
-        self.animation = animation
+        let willHide = TabBarReveal.presence(nearTop: nextTop, peeking: nextPeek || pinned) == .hidden
+        self.animation = animated ? (willHide ? Motion.tabBarSlideOut : Motion.tabBarSlide) : nil
         nearTop = nextTop
         peeking = nextPeek
     }
@@ -376,10 +378,12 @@ struct FloatingTabBar: View {
                     .contentShape(Rectangle())
                     .onTapGesture { menuOpen = false }
             }
-            // 藏起来 = 整条往下滑出面板底边（外面裁掉），形状不变；减弱动态效果时只淡出，不滑。
+            // 藏起来 = 整条往下滑出面板底边、同时淡出（外面裁掉），形状不变；减弱动态效果时只淡出，不滑。
+            // 先拍成一层再动：位移和透明度作用在一整块上，淡出途中胶囊、格子、「更多」不会各自半透明叠出重影。
             expanded
+                .compositingGroup()
                 .offset(y: hidden && !Motion.reduced ? Self.hiddenOffset : 0)
-                .opacity(hidden && Motion.reduced ? 0 : 1)
+                .opacity(hidden ? 0 : 1)
                 .allowsHitTesting(!hidden)
                 .accessibilityHidden(hidden)
         }
@@ -451,7 +455,10 @@ struct FloatingTabBar: View {
             ForEach(moreTabs) { tab in
                 FloatingMenuRow(tab: tab, on: tab.id == selected, badged: badged.contains(tab.id)) {
                     menuOpen = false
-                    onSelect(tab.id)
+                    // 和胶囊里的格子一样推到下一轮再换页：先让菜单收起的第一帧画出来，
+                    // 不然新页面的搭建和菜单收起挤在同一帧，点下去像卡了一下（装机实测）。
+                    let id = tab.id
+                    DispatchQueue.main.async { onSelect(id) }
                 }
             }
         }

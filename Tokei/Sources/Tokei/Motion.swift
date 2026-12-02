@@ -102,9 +102,11 @@ enum Motion {
     static var carouselTint: Animation? {
         reduced ? nil : .easeOut(duration: 0.5).delay(0.5)
     }
-    /// 悬浮标签栏整条滑出 / 滑下（2026-12-02 效果图选定方案 B，照 Safari 滑动隐藏工具栏）：一条不回弹的弹簧，
-    /// 约 0.45 秒停稳（等同 SwiftUI 的 smooth 预设，macOS 13 没有那个写法）；动画中途反着滚会从当前位置接着走。
-    static var tabBarSlide: Animation { reduced ? fade : .spring(response: 0.45, dampingFraction: 1) }
+    /// 悬浮标签栏整条滑上来（2026-12-02 效果图选定方案 B，照 Safari 滑动隐藏工具栏）：不回弹的弹簧，
+    /// 约 0.42 秒停稳（等同 SwiftUI 的 smooth 预设，macOS 13 没有那个写法）；动画中途反着滚会从当前位置接着走。
+    static var tabBarSlide: Animation { reduced ? fade : .spring(response: 0.42, dampingFraction: 1) }
+    /// 悬浮标签栏整条滑下去：比出来快一点（退场让路，不拖着），同样不回弹。
+    static var tabBarSlideOut: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 1) }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
     /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。
