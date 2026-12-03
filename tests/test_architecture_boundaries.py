@@ -297,6 +297,26 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 f"bash -n 检查失败 {script.relative_to(ROOT)}:\n{proc.stderr}",
             )
 
+    def test_shell_variables_not_glued_to_non_ascii(self):
+        # `$latest）` 在部分语言环境下会被 bash 当成变量名的一部分，set -u 时直接报 unbound variable 中断脚本
+        # （bash -n 查不出来）。紧跟中文/全角字符的变量必须写成 `${latest}）`。
+        scripts = sorted(
+            list((ROOT / "scripts").glob("*.sh"))
+            + [p for p in (ROOT / "scripts" / "hooks").glob("*") if p.is_file()]
+            + list((ROOT / "Tokei").rglob("*.sh"))
+        )
+        pattern = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]")
+        offenders = []
+        for script in scripts:
+            for lineno, line in enumerate(script.read_text(encoding="utf-8").splitlines(), 1):
+                if pattern.search(line):
+                    offenders.append(f"{script.relative_to(ROOT)}:{lineno}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "变量后面紧跟中文或全角字符时要加花括号，例如把 $latest） 改成 ${latest}）：\n" + "\n".join(offenders),
+        )
+
     def test_claude_md_remains_symlink_to_agents_md(self):
         claude_md = ROOT / "CLAUDE.md"
         self.assertTrue(claude_md.is_symlink(), "CLAUDE.md 必须保持为指向 AGENTS.md 的软链接")

@@ -31,7 +31,7 @@ for arg in "$@"; do
         --no-launch) LAUNCH=0 ;;
         --rollback) ROLLBACK=1 ;;
         -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-        *) echo "未知参数: $arg（--help 看用法）" >&2; exit 1 ;;
+        *) echo "未知参数: ${arg}（--help 看用法）" >&2; exit 1 ;;
     esac
 done
 
@@ -90,7 +90,7 @@ if [ "$ROLLBACK" -eq 1 ]; then
         mv "$INSTALLED" "$BACKUP_DIR/RolledBack-$(version_of "$INSTALLED")-$(date +%Y%m%d-%H%M%S).app"
     fi
     mv "$latest" "$INSTALLED"
-    echo "==> 已回退到 $(version_of "$INSTALLED")（来自 $latest）"
+    echo "==> 已回退到 $(version_of "$INSTALLED")（来自 ${latest}）"
     prune_backups
     launch_app
     exit 0
@@ -114,7 +114,7 @@ if [ -z "${TOKEI_CODESIGN_IDENTITY:-}" ]; then
         export TOKEI_CODESIGN_IDENTITY="$IDENTITY_NAME"
     else
         export TOKEI_CODESIGN_IDENTITY="-"
-        echo "!! 没找到「$IDENTITY_NAME」证书，用 ad-hoc 签名：每次重装后可能要重新保存 Provider 密钥。"
+        echo "!! 没找到「${IDENTITY_NAME}」证书，用 ad-hoc 签名：每次重装后可能要重新保存 Provider 密钥。"
         echo "   一次性解决办法见 AGENTS.md 的「本地签名证书」。"
     fi
 fi
@@ -122,7 +122,7 @@ echo "==> 编译并打包（签名: ${TOKEI_CODESIGN_IDENTITY}，架构: ${TOKEI
 (cd "$BUILD_DIR/Tokei" && TOKEI_UPDATE_REPO="${TOKEI_UPDATE_REPO:-cclank/tokei}" TOKEI_LOCAL_BUILD=1 TOKEI_APP_DIR="$BUILD_DIR/Tokei" TOKEI_SKIP_DMG=1 TOKEI_ARCHS="${TOKEI_ARCHS:-arm64}" ./package.sh)
 
 NEW_APP="$BUILD_DIR/Tokei/Tokei.app"
-[ -d "$NEW_APP" ] || { echo "没有生成 $NEW_APP，打包失败" >&2; exit 1; }
+[ -d "$NEW_APP" ] || { echo "没有生成 ${NEW_APP}，打包失败" >&2; exit 1; }
 codesign --verify --deep --strict "$NEW_APP"
 
 # ---------- 安装（旧版本先备份；备份超过 BACKUP_KEEP 个时最旧的移到废纸篓） ----------
