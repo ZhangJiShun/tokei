@@ -159,7 +159,8 @@ struct QuotaHistoryView: View, Equatable {
             }
             footnote.staggerIn(3)
         }
-        .onAppear(perform: onLoad)
+        // 每次真正切到额度页才去拉一遍明细（会跑一次采集脚本）：常驻页切回来不会再有 onAppear，预搭着没人看时也不拉。
+        .onPageShown(perform: onLoad)
     }
 
     @ViewBuilder

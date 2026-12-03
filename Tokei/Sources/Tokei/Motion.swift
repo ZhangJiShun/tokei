@@ -114,11 +114,10 @@ enum Motion {
     }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
-    /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。
-    static var liquidSlide: Animation { reduced ? fade : .timingCurve(0.34, 1.42, 0.5, 1, duration: 0.55) }
-    /// 切换时整条轻轻鼓一下：0.12 秒鼓起，再缓缓回落。
-    static var liquidBulgeIn: Animation { .easeOut(duration: 0.12) }
-    static var liquidBulgeOut: Animation { .spring(response: 0.38, dampingFraction: 0.7) }
+    /// 液态玻璃皮肤的选中镜片滑动（2026-12-04 方案 4「节奏收紧」）：弹簧，约 0.38 秒停稳，轻轻回弹一次。
+    /// 原来是 0.55 秒、过冲 42% 的固定曲线：尾巴拖得长，连点时被打断会从零速度重新起步、轨迹折一下；
+    /// 弹簧被打断时接着当时的速度走，连点也是一条顺滑的线。
+    static var liquidSlide: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.74) }
     /// 液态玻璃开关：按住时滑块变大变透明。
     static var liquidKnob: Animation { reduced ? fade : .spring(response: 0.3, dampingFraction: 0.6) }
     /// 亮度弹层展开：带一点回弹的弹簧，从标题栏按钮下面长出来。
@@ -171,6 +170,9 @@ enum Motion {
 
     /// 新页从后面换上来：晚一点点再淡入并轻轻上浮 6pt，旧页先让开，两页不长时间叠影。
     static var pageReveal: Animation { reduced ? page : page.delay(0.05) }
+    /// 换页的淡入（`pageReveal`：晚 0.05 秒 + 0.28 秒）跑完要多久。页面换上来以后要做的加载、重算等它跑完再做，
+    /// 加载完引起的重排就不会撞上淡入和镜片滑动（见 `onPageShown`）。
+    static var pageSettle: TimeInterval { reduced ? 0.14 : 0.34 }
 
     /// 页内切换（顶部选项不动、下面换内容，如回顾的时间范围、额度周期的工具）的通用规则
     /// （2026-11-17 对比效果图定稿「建议版」，回到改版前的节奏）：
@@ -221,8 +223,10 @@ extension Motion {
     static let commitOrder = 2_000_000
 
     /// 所有切换控件共用的顺序（底栏、分段条、会换行的胶囊……都调这一个，改顺序只改这里）：
-    /// 调用前这一帧已经把新选项变成选中样式（高亮块 / 镜片不动）；画出来后执行 `select`（换内容的重活在这一轮做完）；
-    /// 提交完再执行 `settle`（高亮块 / 镜片起步）。见 `LiquidTrack`「顺序」。
+    /// 按下那一帧调用方先把新选项变成选中样式；画出来后执行 `select`（换内容）；提交完再执行 `settle`（收尾）。
+    /// 镜片 / 高亮块什么时候起步由调用方按「新内容是不是已经搭好」决定（2026-12-04 方案 4，见 `LiquidTrack`「顺序」）：
+    /// - 搭好了（`ready`，绝大多数切换）：按下那一帧就起步，`select` 只是换个显示，很轻，镜片全程不被冻住；
+    /// - 还没搭好（整页第一次打开等）：镜片留在原处，等 `settle`——内容搭完、提交完才起步，不会滑到一半被搭页的重活冻住。
     static func switchInOrder(select: @escaping () -> Void, settle: @escaping () -> Void) {
         afterCommit {
             select()
@@ -245,10 +249,15 @@ final class PanelTrimModel: ObservableObject {
 /// 顺序和整页切换一样（2026-12-03 实测：额度 ↔ 用量来回切一次占住界面线程 0.07–0.12 秒）：
 /// 外面换了选中，这一轮先把新的那页在后面排好版（看不见）；排好、提交完，下一轮才淡入、旧页淡出。
 /// 原来排版和淡入在同一轮，淡入刚开始就被排版冻住，排完一下子跳到半透明。
+///
+/// 2026-12-04 方案 4：`prewarm` 打开时，这一页显示出来、安静一会儿以后，把还没看过的那几半也在后面悄悄搭好，
+/// 第一次切过去也不用现搭；搭好了哪几半用 `onBuilt` 报给外面，切换控件据此决定镜片按下当帧就走还是等搭好再滑。
 struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     var selection: ID
     var ids: [ID]
     @ObservedObject var trimModel: PanelTrimModel
+    var prewarm: Bool
+    var onBuilt: (Set<ID>) -> Void
     @ViewBuilder var content: (ID) -> Content
     @State private var visited: Set<ID> = []
     /// 刚被换下去、还在淡出的那页：淡出的 0.1 秒里仍占着位置、叠在新页下面，
@@ -260,12 +269,19 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     @State private var preparing: ID?
     /// 外层整页还在后面悄悄搭时（见 `PanelView.go(to:)`），里面的卡片也先不浮现。
     @Environment(\.tokeiPageActive) private var pageActive
+    /// `pageActive` 的副本：延迟执行的预搭要读「此刻」这一页还在不在显示，读环境值拿到的是排定那一刻的旧值。
+    @State private var pageShown = false
+    /// 预搭排了一次就加一；页面被切走、又排了新的一次时，旧的那次作废。
+    @State private var prewarmSerial = 0
 
     init(selection: ID, ids: [ID], trimModel: PanelTrimModel = PanelTrimModel(),
+         prewarm: Bool = false, onBuilt: @escaping (Set<ID>) -> Void = { _ in },
          @ViewBuilder content: @escaping (ID) -> Content) {
         self.selection = selection
         self.ids = ids
         self._trimModel = ObservedObject(wrappedValue: trimModel)
+        self.prewarm = prewarm
+        self.onBuilt = onBuilt
         self.content = content
     }
 
@@ -293,9 +309,23 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
                 }
             }
         }
-        .onAppear { visited.insert(selection); current = selection }
+        .onAppear {
+            // 报给外面的名单就地算好再传：@State 刚写完马上读，同一次更新里可能还是旧值。
+            let built = visited.union([selection])
+            visited = built
+            current = selection
+            onBuilt(built)
+            pageShown = pageActive
+            if pageActive { schedulePrewarm() }
+        }
+        .onChange(of: pageActive) { pageShown = $0 }
+        .onChange(of: pageShown) { shown in
+            if shown { schedulePrewarm() } else { prewarmSerial &+= 1 }
+        }
         .onChange(of: selection) { next in
-            visited.insert(next)
+            let built = visited.union([next])
+            visited = built
+            onBuilt(built)
             // 还没换过去就又切回正在显示的这页：不用再排版，作废上一次。
             guard next != current else { preparing = nil; return }
             preparing = next
@@ -317,7 +347,82 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
             leaving = nil
             preparing = nil
             current = selection
+            prewarmSerial &+= 1
+            onBuilt([selection])
         }
+    }
+
+    /// 页面显示着、安静下来以后（不在切换中），一次搭一个还没看过的子页（看不见、不动画），搭完再排下一个。
+    /// 搭一个子页会占住界面线程零点一秒上下，所以等页面淡入、卡片浮现都跑完再来，也不一口气全搭。
+    private func schedulePrewarm() {
+        guard prewarm, !RenderMode.offscreen, ids.contains(where: { !visited.contains($0) }) else { return }
+        prewarmSerial &+= 1
+        let serial = prewarmSerial
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            guard serial == prewarmSerial, pageShown else { return }
+            // 正在切换：等它换完（`leaving` 清掉）再来。
+            guard preparing == nil, leaving == nil else { schedulePrewarm(); return }
+            guard let next = ids.first(where: { !visited.contains($0) }) else { return }
+            let built = visited.union([next])
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { visited = built }
+            onBuilt(built)
+            schedulePrewarm()
+        }
+    }
+}
+
+// MARK: - 常驻页的「显示出来了」
+
+/// 页面真正显示出来时做的事（加载数据、记成看过……）。原来写在 onAppear 里：页面每次切过去都重新搭，onAppear 每次都会来。
+/// 2026-12-04 方案 4 主页面常驻以后，切走只是藏起来，切回来不再触发 onAppear；在后面预搭的页出现时也还没人看。
+/// 所以改成认「这一页是不是正在显示」（`tokeiPageActive`）：出现时就在显示、或者从藏着变成显示，都算一次，
+/// 等换页淡入跑完（`Motion.pageSettle`）再执行；这期间又被切走就不执行。
+private struct PageShown: ViewModifier {
+    var action: () -> Void
+    @Environment(\.tokeiPageActive) private var pageActive
+    @State private var serial = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if pageActive { fire() } }
+            .onChange(of: pageActive) { active in
+                if active { fire() } else { serial &+= 1 }
+            }
+    }
+
+    private func fire() {
+        serial &+= 1
+        let mine = serial
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle) {
+            if serial == mine { action() }
+        }
+    }
+}
+
+/// 报告这一页是不是正在显示：出现时报一次，之后每次变化再报（给要在回调里判断「现在在不在显示」的视图存一份）。
+private struct PageActivity: ViewModifier {
+    var perform: (Bool) -> Void
+    @Environment(\.tokeiPageActive) private var pageActive
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { perform(pageActive) }
+            .onChange(of: pageActive, perform: perform)
+    }
+}
+
+extension View {
+    /// 页面真正显示出来时执行（见 `PageShown`）：取代页面里的 onAppear 加载，常驻页每次切回来都会再执行一次，
+    /// 在后面预搭着、没人看的时候不执行。等换页淡入跑完（`Motion.pageSettle`）再执行。
+    func onPageShown(perform action: @escaping () -> Void) -> some View {
+        modifier(PageShown(action: action))
+    }
+
+    /// 这一页是不是正在显示，出现时和每次变化时报告（见 `PageActivity`）。
+    func onPageActivity(_ perform: @escaping (Bool) -> Void) -> some View {
+        modifier(PageActivity(perform: perform))
     }
 }
 

@@ -470,7 +470,7 @@ struct SegmentedTabs: View {
     @Binding var sel: RangeKey
     // 高亮跟着 sel 走会等数据重载完才动,点下去像没反应。本地状态先动,再回同步。
     @State private var highlighted: RangeKey
-    /// 经典样式按下的那一项：字先加粗，高亮块等数据换好再滑（和液态玻璃同一套顺序，见 `Motion.switchInOrder`）。
+    /// 经典样式按下、外面还没换过来的那一项：字先加粗（高亮块同一帧滑过去，见下面 onTapGesture）。
     @State private var pressed: RangeKey?
     @State private var pressSerial = 0
     @Namespace private var ns
@@ -528,15 +528,16 @@ struct SegmentedTabs: View {
                     .contentShape(Rectangle())
                     .onTapGesture {
                         guard k != (pressed ?? sel) else { return }
-                        // 统一顺序（见 `Motion.switchInOrder`）：这一帧字先加粗；画出来后换数据（数字滚动、环和条生长走统一的数值动画）；
-                        // 提交完高亮块才用弹簧滑过去。窗口是固定画布，内容怎么动都不会改变窗口的大小和位置（见 Motion.swift）。
+                        // 统一顺序（见 `Motion.switchInOrder`）：时间范围的数据采集时已按 6 档算好，换档只是换个数，
+                        // 所以这一帧字加粗、高亮块同时用弹簧滑过去；画出来后换数据（数字滚动、环和条生长走统一的数值动画）。
+                        // 窗口是固定画布，内容怎么动都不会改变窗口的大小和位置（见 Motion.swift）。
                         pressed = k
                         pressSerial &+= 1
                         let serial = pressSerial
+                        withAnimation(Motion.spring) { highlighted = k }
                         Motion.switchInOrder(select: { withAnimation(Motion.value) { sel = k } }, settle: {
                             guard serial == pressSerial else { return }
                             pressed = nil
-                            withAnimation(Motion.spring) { highlighted = k }
                         })
                     }
             }
@@ -544,7 +545,7 @@ struct SegmentedTabs: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
         .onChange(of: sel) { value in
-            // 自己按出来的：高亮块等 settle 再滑（连点时中间那次的换数据也不算外部改动）；外面改的（比如别处同步了范围）直接跟上。
+            // 自己按出来的：高亮块按下时已经滑过去（连点时中间那次的换数据也不算外部改动）；外面改的（比如别处同步了范围）直接跟上。
             guard pressed == nil, highlighted != value else { return }
             highlighted = value
         }
@@ -618,10 +619,13 @@ struct ChoiceSegmented<ID: Hashable>: View {
     var prominent = false
     /// 某个选项名字后面带的账号角标数字（Claude 多账号）；返回 nil 不带。
     var badge: ((ID) -> Int?)? = nil
+    /// 这一项的新内容是不是已经搭好（见 `Motion.switchInOrder`）：nil 或返回 true 时高亮块 / 镜片按下当帧就走；
+    /// 返回 false（统计「额度 | 用量」、资讯「热点 | 日报」第一次切过去）时等内容搭好再滑。
+    var ready: ((ID) -> Bool)? = nil
     @State private var hover: Int?
-    /// 不走 `LiquidTrack` 的两种排法（会换行的胶囊、经典皮肤的分段条）也用同一套顺序（2026-12-03）：
-    /// 按下那一帧新选项先变选中样式（字加粗），高亮块不动；画出来后才改外面的选中（换内容的重活在这一轮做完）；
-    /// 提交完高亮块才滑过去——动画开始前重活已经做完，不会滑到一半被冻住。
+    /// 不走 `LiquidTrack` 的两种排法（会换行的胶囊、经典皮肤的分段条）也用同一套顺序（2026-12-04 方案 4）：
+    /// 按下那一帧新选项先变选中样式（字加粗）；内容已搭好时高亮块同一帧就滑过去，没搭好时留在原处；
+    /// 画出来后才改外面的选中；提交完收尾（没搭好的那条路这时高亮块才滑）。
     @State private var pending: ID?
     /// 换内容期间高亮块留在哪一格（不跟着选中走）；nil 表示跟着选中。
     @State private var held: ID?
@@ -638,6 +642,7 @@ struct ChoiceSegmented<ID: Hashable>: View {
         if Theme.liquid && !capsule {
             // 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
             LiquidTrack(count: options.count, selected: options.firstIndex { $0.id == selection } ?? 0, intensity: 0.5, cellUsesFX: false,
+                        ready: { i in ready?(options[i].id) ?? true },
                         onSelect: { i in selection = options[i].id },
                         surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
                         lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
@@ -707,10 +712,11 @@ struct ChoiceSegmented<ID: Hashable>: View {
             .gesture(DragGesture(minimumDistance: 0).onChanged { _ in press(option.id) })
     }
 
-    /// 按下就选中（不等松开），顺序见 `pending`：这一帧先加粗新选项；画出来后改选中；再提交完高亮块才滑。
+    /// 按下就选中（不等松开），顺序见 `pending`：这一帧先加粗新选项（内容已搭好时高亮块也同一帧滑过去）；
+    /// 画出来后改选中；再提交完收尾（没搭好时高亮块这时才滑）。
     private func press(_ id: ID) {
         guard id != shown else { return }
-        held = thumbAt
+        held = (ready?(id) ?? true) ? id : thumbAt
         pending = id
         pressSerial &+= 1
         let serial = pressSerial

@@ -98,7 +98,8 @@ struct LiquidGlassSurface<S: InsettableShape>: View {
 }
 
 /// 液态玻璃的「切换」手感（2026-11-08 效果图 v10 定稿；底部标签栏、分段控件、表盘工具切换共用）。
-/// 一次切换 0.6 秒：镜片猛地鼓起、由内发光、彩虹边亮起 → 横向拉长、阴影最深、新图标放到最大 → 略窄一点回弹 → 静止。
+/// 一次切换 0.42 秒（2026-12-04 方案 4「节奏收紧」，原来 0.6 秒）：镜片鼓起、由内发光 → 横向拉到最长（和镜片
+/// 最快的那一刻对齐，约 0.09 秒）→ 略窄一点回弹 → 静止。彩虹边、棱镜错位、图标放大都减弱，峰值不再前后错开。
 /// 每一帧都按时间从关键帧曲线上取值（`TimelineView`，跟随屏幕刷新率，120Hz 屏就是 120 帧），
 /// 关键帧之间用单调三次插值连起来，速度连续，不会像分段动画那样在接缝处顿一下。
 /// 拖动时镜片「被拿起来」：保持略鼓、发光、彩虹边（`held`）。
@@ -117,23 +118,22 @@ struct LiquidFXValues: Equatable {
     /// 拖动中：镜片被拿起来。
     static let held = LiquidFXValues(lensScale: CGSize(width: 1.16, height: 1.12), barScale: CGSize(width: 1.012, height: 1.03),
                                      rim: 0.45, rimAngle: 230, glow: 0.35, depth: 1, iconScale: 1.12, prism: 0.3, labelDrop: 0.8)
-    static let duration: Double = 0.6
+    static let duration: Double = 0.42
 
-    /// 时间 t（0…1，占 0.6 秒的比例）上的取值。
+    /// 时间 t（0…1，占 0.42 秒的比例）上的取值。镜片位移是约 0.38 秒停稳的弹簧（`Motion.liquidSlide`），
+    /// 拉伸的峰值放在 0.22（约 0.09 秒）——正是弹簧跑得最快的时候；整条不再鼓（barScale 恒为 1）。
     static func at(_ t: Double) -> LiquidFXValues {
         let t = min(max(t, 0), 1)
         return LiquidFXValues(
-            lensScale: CGSize(width: curve([(0, 1), (0.15, 1.22), (0.5, 1.30), (0.78, 0.94), (1, 1)], t),
-                              height: curve([(0, 1), (0.15, 1.14), (0.5, 1.04), (0.78, 1.04), (1, 1)], t)),
-            barScale: CGSize(width: curve([(0, 1), (0.21, 1.025), (0.83, 1), (1, 1)], t),
-                             height: curve([(0, 1), (0.21, 1.06), (0.83, 1), (1, 1)], t)),
-            rim: curve([(0, 0), (0.12, 0.55), (0.7, 0.3), (1, 0)], t),
+            lensScale: CGSize(width: curve([(0, 1), (0.22, 1.24), (0.5, 1.06), (0.75, 0.98), (1, 1)], t),
+                              height: curve([(0, 1), (0.22, 1.08), (0.5, 1.02), (1, 1)], t)),
+            rim: curve([(0, 0), (0.15, 0.3), (0.6, 0.1), (1, 0)], t),
             rimAngle: 180 + 120 * t,
-            glow: curve([(0, 0.95), (0.29, 0.45), (0.83, 0), (1, 0)], t),
-            depth: curve([(0, 0), (0.3, 1), (1, 0)], t),
-            iconScale: curve([(0, 1), (0.35, 1.28), (0.7, 0.97), (1, 1)], t),
-            prism: curve([(0, 0), (0.2, 0.6), (0.35, 0.55), (0.6, 0), (1, 0)], t),
-            labelDrop: curve([(0, 0), (0.35, 1.5), (1, 0)], t))
+            glow: curve([(0, 0.7), (0.35, 0.3), (0.85, 0), (1, 0)], t),
+            depth: curve([(0, 0), (0.25, 1), (1, 0)], t),
+            iconScale: curve([(0, 1), (0.3, 1.16), (0.65, 0.985), (1, 1)], t),
+            prism: curve([(0, 0), (0.2, 0.3), (0.45, 0), (1, 0)], t),
+            labelDrop: curve([(0, 0), (0.3, 0.8), (1, 0)], t))
     }
 
     /// 两组取值之间按 k（0…1）过渡：拿起、放下时从当前样子平滑接过去，不跳。
@@ -181,7 +181,7 @@ struct LiquidFXValues: Equatable {
     }
 }
 
-/// 播放一次 0.6 秒切换动效的计时器：`trigger` 变了就从头播；播完自动停（不播时 TimelineView 暂停，不耗电）。
+/// 播放一次切换动效（`LiquidFXValues.duration`，0.42 秒）的计时器：`trigger` 变了就从头播；播完自动停（不播时 TimelineView 暂停，不耗电）。
 /// 用在不能拖动的切换上（胶囊一排的选项、表盘工具块）。
 struct LiquidFXTimeline<Trigger: Equatable, Content: View>: View {
     var trigger: Trigger
@@ -199,7 +199,8 @@ struct LiquidFXTimeline<Trigger: Equatable, Content: View>: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: start == nil)) { context in
+        // 跟随屏幕刷新率（120Hz 屏就是 120 帧）：和镜片位移同一个节拍，形状不比位置慢一拍（2026-12-04 撤掉 60 帧上限）。
+        TimelineView(.animation(minimumInterval: nil, paused: start == nil)) { context in
             content(values(at: context.date))
         }
         .onChange(of: TriggerState(trigger: trigger, enabled: enabled)) { next in
@@ -220,23 +221,24 @@ struct LiquidFXTimeline<Trigger: Equatable, Content: View>: View {
 }
 
 /// 液态玻璃的「切换条」：一排等宽格子 + 一颗镜片。
-/// - 点格子：镜片带过冲滑过去，同时播放切换动效。
+/// - 点格子：镜片用弹簧滑过去（轻轻回弹一次），同时播放切换动效。
 /// - 拖动（按住镜片或条上任意位置拖）：镜片被「拿起来」跟着鼠标走，经过的格子跟着高亮；松手吸到最近的格子并选中它。
 /// 底部标签栏、总览顶部日期、设置 / 额度 / 数据页的分段控件都用它（2026-11-09 用户要求：所有切换都能拖）。
 ///
 /// 性能（2026-11-09 用户反馈切换卡顿后重做）：
-/// - 镜片的位置交给系统动画（`Motion.liquidSlide`，带过冲），每帧只动一个位移，最轻；
+/// - 镜片的位置交给系统动画（`Motion.liquidSlide`，弹簧），每帧只动一个位移，最轻；
 ///   而且镜片的位移放在逐帧计时器的外面——放在里面时，计时器一启动就会打断位移动画，镜片直接跳到终点。
 /// - 逐帧计算（拉伸、发光、彩虹边）只发生在镜片自己身上；新图标的放大只发生在新选中的那一格上；
-///   其他格子在切换时不重算。整条轻轻鼓一下用两段普通动画，不逐帧算。
+///   其他格子在切换时不重算。整条不再鼓一下（2026-12-04 去掉）。
 ///
-/// 顺序（2026-12-03 实测后重排，效果图 https://claude.ai/artifact/8eN84RzKQvhbWvQySZ1iHW）：
-/// 换内容是重活（切到统计页一次占住界面线程 0.12–0.16 秒），这期间 SwiftUI 的动画全部停住。原来镜片先动、
-/// 下一轮换内容，镜片刚起步就被冻在原地，换完一下子跳到半路——就是「卡一下」。现在分三步：
-/// 1. 按下那一帧：新格子先变成选中样式（图标变实心、字加粗），镜片不动；
-/// 2. 这一帧画出来后才通知外面换内容（重活在这一轮提交里做完）；
-/// 3. 内容换好、提交完，镜片才滑过去、整条轻鼓一下、新图标放大——动画开始前重活已经做完，中途不会再停。
-/// 轻的切换只晚一两帧，看不出来。外面自己改了选中（别处跳页）也一样，等那一轮提交完再滑。
+/// 顺序（2026-12-04 方案 4，效果图 https://claude.ai/artifact/7FSuau5xigMdfCHbGDht3m）：
+/// 换内容可能是重活（第一次搭统计页占住界面线程 0.11–0.17 秒），这期间 SwiftUI 的动画全部停住。12-03 的改法是
+/// 每次都先等内容搭好再滑，代价是每次起步前都停 0.18 秒左右（装机后用户反馈「卡顿停滞」）。现在按内容是否已经搭好分两条路：
+/// - 搭好了（`ready` 返回 true，默认）：按下那一帧镜片就起步、新格子同时高亮，这一帧提交完再通知外面换内容——
+///   换的只是显示（整页留着、页内两半留着），很轻，镜片全程不被冻住；
+/// - 还没搭好（整页第一次打开、页内另一半第一次切过去）：沿用 12-03 的三步——按下先高亮、镜片不动；
+///   画出来后通知外面换内容；内容搭好、提交完镜片才滑。
+/// 外面自己改了选中（别处跳页）：等那一轮提交完再滑。
 struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     var count: Int
     /// 选中的格子；-1 表示这一排里没有选中项，镜片淡出。
@@ -250,6 +252,9 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     var intensity: CGFloat = 1
     /// 格子自己要不要跑 `LiquidFXTimeline`（只有底栏之类会让图标放大、文字下沉的才需要，分段条设成 false 省掉冗余计时器）。
     var cellUsesFX: Bool = true
+    /// 这一格的新内容是不是已经搭好（见上面「顺序」）：是就按下当帧起步；不是就等内容搭好再滑。
+    /// 默认是：大多数切换只是换个数、换个显示。会触发搭整页的（底栏换页、统计「额度 | 用量」、资讯「热点 | 日报」）由调用方告诉它。
+    var ready: (Int) -> Bool = { _ in true }
     var onSelect: (Int) -> Void
     /// 开始 / 结束拖动时通知外面。
     var onDragging: ((Bool) -> Void)? = nil
@@ -264,12 +269,13 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     @State private var dragBegan: Date?
     /// 按下时的位置：按下那一刻就选中（不等松开），挪开 3pt 以上才算拖动。
     @State private var pressX: CGFloat?
-    /// 每次切换加一：镜片和新选中的那一格据此各自从头播放 0.6 秒的动效。
+    /// 每次切换加一：镜片和新选中的那一格据此各自从头播放 0.42 秒的动效。
     @State private var fxTrigger = 0
-    @State private var bulge = false
     @State private var width: CGFloat = 0
-    /// 按下了、正等外面换好内容的那一格：先按它高亮，镜片等内容换好再滑（见上面「顺序」）。
+    /// 按下了、正等外面换好内容的那一格：先按它高亮，镜片等内容换好再滑（见上面「顺序」，内容还没搭好的那条路）。
     @State private var pending: Int?
+    /// 镜片已经先滑过去、外面还没换过来的那一格（内容已搭好的那条路）：高亮跟着镜片先到这一格。
+    @State private var leading: Int?
     /// 外面传进来的选中，记在状态里：推迟执行的那几步要读到最新的值（结构体里的 `selected` 是按下那一刻的旧值）。
     @State private var current = -1
     /// 第几次按下：连点两格时，只让最后一次的「换好了」放下等待，前一次的不抢先把镜片滑走。
@@ -279,7 +285,7 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     @State private var awaiting: Int?
 
     var body: some View {
-        let lit = dragging ? min(max(Int(pos.rounded()), 0), count - 1) : (pending ?? awaiting ?? selected)
+        let lit = dragging ? min(max(Int(pos.rounded()), 0), count - 1) : (pending ?? awaiting ?? leading ?? selected)
         HStack(spacing: spacing) {
             ForEach(0..<count, id: \.self) { i in
                 Group {
@@ -304,13 +310,14 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
         .gesture(drag)
         .padding(padding)
         .background(surface())
-        .scaleEffect(x: bulge ? 1 + 0.025 * intensity : 1, y: bulge ? 1 + 0.06 * intensity : 1, anchor: UnitPoint(x: 0.5, y: 0.6))
         .onAppear {
             current = selected
             if !placed { pos = CGFloat(max(selected, 0)); placed = true }
         }
         .onChange(of: selected) { value in
             current = value
+            // 镜片已经先滑到这一格（内容已搭好的那条路）：外面跟上了，什么都不用动。
+            if let leading, leading == value { return }
             // 点出来的、内容已搭好正等外面换过来：外面这一刻正式换页（新页开始淡入），镜片同一刻滑。
             if let awaiting, awaiting == value {
                 self.awaiting = nil
@@ -371,10 +378,10 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
                 dragging = false
                 dragBegan = nil
                 onDragging?(false)
-                // 拖到别的格子：和点一样，先高亮、换内容，换好再吸过去；拖回原格子直接吸回去。
+                // 拖到别的格子：和点一样（内容搭好了就直接吸过去，没搭好就先高亮、换内容，换好再吸过去）；拖回原格子直接吸回去。
                 // 「原格子」是正在进行的选择（按下那一刻已经选了按下的格子），不是外面还没换过来的旧选中——
                 // 不然按下 B、拖回 A 松手，B 那次照样走完，停在和松手位置相反的页（审查发现）。
-                let effective = pending ?? awaiting ?? selected
+                let effective = pending ?? awaiting ?? leading ?? selected
                 if target != effective { choose(target) } else { move(to: CGFloat(target)) }
             }
     }
@@ -383,15 +390,37 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
         min(max(Int(x / max(1, cellWidth + spacing)), 0), count - 1)
     }
 
-    /// 见上面「顺序」：这一帧先高亮新格子；画出来后通知外面换内容；内容换好提交完，镜片再滑。
+    /// 见上面「顺序」。内容已搭好：这一帧镜片起步、新格子高亮，画出来后通知外面换内容。
+    /// 还没搭好：这一帧先高亮新格子；画出来后通知外面换内容；内容换好提交完，镜片再滑。
     private func choose(_ index: Int) {
-        guard index != (pending ?? awaiting ?? selected) else { return }
-        pending = index
+        guard index != (pending ?? awaiting ?? leading ?? selected) else { return }
         awaiting = nil
         pressSerial &+= 1
         let serial = pressSerial
+        if ready(index) {
+            pending = nil
+            leading = index
+            move(to: CGFloat(index))
+            Motion.switchInOrder(select: { onSelect(index) },
+                                 settle: { if serial == pressSerial { release(index) } })
+            return
+        }
+        leading = nil
+        pending = index
         Motion.switchInOrder(select: { onSelect(index) },
                              settle: { if serial == pressSerial { settle(index) } })
+    }
+
+    /// 镜片先走的那条路收尾：外面已经换过来就结束；还没换过来（整页切换的第二步在下一轮）再等一轮，
+    /// 还没换过来就是外面没接受这次选择，镜片滑回外面现在的选中。
+    private func release(_ index: Int) {
+        guard leading == index else { return }
+        guard current != index else { leading = nil; return }
+        Motion.afterCommit {
+            guard leading == index else { return }
+            leading = nil
+            slideToCurrent()
+        }
     }
 
     /// 内容换好了：放下「等待」，镜片滑到外面现在的选中。
@@ -409,23 +438,19 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     }
 
     private func slideToCurrent() {
-        guard pending == nil, awaiting == nil, !dragging, current >= 0, pos != CGFloat(current) else { return }
+        guard pending == nil, awaiting == nil, leading == nil, !dragging, current >= 0, pos != CGFloat(current) else { return }
         move(to: CGFloat(current))
     }
 
-    /// 镜片带过冲滑到 target，同时播放切换动效、整条轻轻鼓一下。
+    /// 镜片用弹簧滑到 target，同时播放切换动效（整条不再鼓一下，2026-12-04）。
     private func move(to target: CGFloat) {
         withAnimation(Motion.liquidSlide) { pos = target }
         guard !Motion.reduced else { return }
         fxTrigger += 1
-        withAnimation(Motion.liquidBulgeIn) { bulge = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            withAnimation(Motion.liquidBulgeOut) { bulge = false }
-        }
     }
 }
 
-/// 镜片自己的计时器：切换时播放 0.6 秒动效；拖动时保持「拿起来」的样子。不播时暂停。
+/// 镜片自己的计时器：切换时播放 0.42 秒动效；拖动时保持「拿起来」的样子。不播时暂停。
 private struct LiquidLensTimeline<Content: View>: View {
     var trigger: Int
     var heldSince: Date?
@@ -433,7 +458,7 @@ private struct LiquidLensTimeline<Content: View>: View {
     @State private var start: Date?
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: start == nil && heldSince == nil)) { context in
+        TimelineView(.animation(minimumInterval: nil, paused: start == nil && heldSince == nil)) { context in
             content(values(at: context.date))
         }
         .onChange(of: trigger) { _ in

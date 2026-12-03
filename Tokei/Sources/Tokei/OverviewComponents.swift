@@ -511,6 +511,8 @@ struct PanelTabBar: View {
     var selected: String
     /// 需要提示圆点的标签 id（例如上游有新版本时的「设置」）。
     var badged: Set<String> = []
+    /// 这一格的页面是不是已经搭好留着（见 `PanelView.pageIsReady`）：是就镜片按下当帧起步，不是就等新页搭好再滑。
+    var ready: (String) -> Bool = { _ in false }
     var onSelect: (String) -> Void
     @Namespace private var pill
     /// 经典样式按下、还没换过去的那一格：图标和字先变选中色，高亮块等新页搭好、和新页淡入一起滑（见 `Motion.switchInOrder`）。
@@ -528,10 +530,11 @@ struct PanelTabBar: View {
 
     /// 液态玻璃（2026-11-09 用户定：不悬浮，恢复原版玻璃那样贴齐面板底部边缘）：
     /// 选中块外形是原版的圆角矩形；材质和其他样式保留液态玻璃这一套——灰色半透明、选中图标变实心、文字加粗、文字用正文色；
-    /// 切换手感也保留——选中泡带过冲滑过去、拉伸、彩虹边、由内发光、新图标放大带棱镜错位、整条轻轻鼓一下；按住能拖（`LiquidTrack`）。
+    /// 切换手感也保留——选中泡用弹簧滑过去、拉伸、彩虹边、由内发光、新图标放大带棱镜错位；按住能拖（`LiquidTrack`）。
     private var liquidBar: some View {
         LiquidTrack(count: tabs.count, selected: tabs.firstIndex { $0.id == selected } ?? -1,
                            padding: 0, intensity: 0.8,
+                           ready: { i in ready(tabs[i].id) },
                            // 组件自己会等新格子高亮那一帧画出来再通知换页（见 `LiquidTrack`「顺序」），这里不再多推一轮。
                            onSelect: { i in onSelect(tabs[i].id) },
                            surface: { Color.clear },

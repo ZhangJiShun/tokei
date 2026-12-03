@@ -10,6 +10,14 @@
 3. 搭好、提交完，下一轮镜片滑过去、整条轻鼓、新页淡入同时开始。
 所有横排切换条都走 `LiquidTrack`，不走它的（会换行的胶囊、经典皮肤的分段条）也用同一顺序；
 整页切换的所有入口都走 `PanelView.go(to:)`。
+
+2026-12-04 方案 4（效果图 https://claude.ai/artifact/7FSuau5xigMdfCHbGDht3m ，用户选定「常驻 + 收紧」）：
+装机后用户反馈每次切换起步前「卡顿停滞」——上面那套每次都先等搭页，镜片要停 0.18 秒左右才动。现在按内容是否已经搭好分两条路：
+- 已搭好（`ready`）：镜片按下当帧就起步，画出来后再换内容（只是换个显示，很轻）；
+- 没搭好（第一次打开某页、某一半）：沿用上面三步。
+内容一侧配合：总览、统计、资讯、账号常驻（切走只是藏起来）并在面板打开后空闲时预搭；统计页另一半也预搭。
+节奏收紧：镜片弹簧 0.34/0.74、特效 0.42 秒、去掉整条鼓起、计时器跟随屏幕刷新率。
+用户要求整个面板统一：这些都落在通用组件（`LiquidTrack`、`ChoiceSegmented`、`SegmentedTabs`、`KeepAliveSwitch`、`go(to:)`）里。
 """
 import re
 import sys
@@ -50,15 +58,22 @@ class SwitchOrderTests(unittest.TestCase):
         seq = body(motion, "static func switchInOrder", "\n    }\n}")
         self.assertRegex(seq, r"afterCommit \{\s*select\(\)\s*afterCommit\(settle\)")
 
-    def test_liquid_track_highlights_then_selects_then_slides(self):
+    def test_liquid_track_moves_on_press_when_ready_else_waits(self):
         track = body(read("LiquidGlass.swift"), "struct LiquidTrack<", "private struct LiquidLensTimeline")
         choose = body(track, "private func choose(", "private func settle(")
-        self.assertNotIn("move(to:", choose, "按下时镜片不动")
-        self.assertRegex(choose, r"pending = index[\s\S]*Motion\.switchInOrder\(select: \{ onSelect\(index\) \}",
+        ready_path = body(choose, "if ready(index) {", "return\n")
+        self.assertRegex(ready_path, r"leading = index\s*move\(to: CGFloat\(index\)\)\s*Motion\.switchInOrder\(select: \{ onSelect\(index\) \}",
+                         "内容已搭好：按下当帧镜片起步，画出来后再换内容")
+        self.assertIn("release(index)", ready_path)
+        wait_path = choose[choose.index("return\n", choose.index("if ready(index) {")):]
+        self.assertNotIn("move(to:", wait_path, "内容没搭好：按下时镜片不动")
+        self.assertRegex(wait_path, r"pending = index[\s\S]*Motion\.switchInOrder\(select: \{ onSelect\(index\) \}[\s\S]*settle\(index\)",
                          "先高亮，画出来后换内容，提交完再滑")
         self.assertIn("serial == pressSerial", choose, "连点两格只认最后一次")
+        self.assertIn("var ready: (Int) -> Bool = { _ in true }", track, "默认镜片先走：大多数切换只是换个数、换个显示")
         self.assertNotIn("DispatchQueue.main.async { onSelect", track)
-        self.assertIn("(pending ?? awaiting ?? selected)", track, "等待期间高亮留在新格子上")
+        self.assertIn("(pending ?? awaiting ?? leading ?? selected)", track, "等待期间 / 镜片先走期间高亮留在新格子上")
+        self.assertIn("if let leading, leading == value { return }", track, "外面跟上了镜片先走的那一格，不再滑第二次")
         self.assertIn("pending == nil && awaiting == nil", track, "等内容换好、镜片起步时才播图标动效")
         # 整页切换的第二步和 settle 在同一轮：外面一换过来镜片同一刻起步
         self.assertRegex(track, r"if let awaiting, awaiting == value \{\s*self\.awaiting = nil[\s\S]{0,120}?move\(to: CGFloat\(value\)\)",
@@ -78,8 +93,9 @@ class SwitchOrderTests(unittest.TestCase):
         seg = body(read("Design.swift"), "struct ChoiceSegmented<", "struct AccountBadge")
         press = body(seg, "private func press(", "\n    }\n}")
         self.assertNotIn("DispatchQueue.main.async", press)
-        self.assertRegex(press, r"held = thumbAt\s*pending = id[\s\S]*Motion\.switchInOrder\(select: \{ selection = id \}",
-                         "高亮块留在原处 → 画出来后改选中 → 提交完高亮块才滑（和 LiquidTrack 同一个入口）")
+        self.assertRegex(press, r"held = \(ready\?\(id\) \?\? true\) \? id : thumbAt\s*pending = id[\s\S]*Motion\.switchInOrder\(select: \{ selection = id \}",
+                         "内容已搭好时高亮块当帧滑过去，没搭好留在原处 → 画出来后改选中（和 LiquidTrack 同一个入口）")
+        self.assertIn("ready: { i in ready?(options[i].id) ?? true }", seg, "液态玻璃那种把 ready 交给 LiquidTrack")
         self.assertIn("value: thumbAt)", seg, "高亮块的动画跟着 thumbAt，不跟按下")
 
     def test_every_page_switch_goes_through_go_to(self):
@@ -121,14 +137,14 @@ class SwitchOrderTests(unittest.TestCase):
                          "排好、提交完才换上来")
         self.assertIn(".environment(\\.tokeiPageActive, on && pageActive)", keep)
         news = read("NewsPageView.swift")
-        self.assertIn("KeepAliveSwitch(selection: section, ids: [NewsSection.hot, NewsSection.daily])", news,
+        self.assertIn("KeepAliveSwitch(selection: section, ids: [NewsSection.hot, NewsSection.daily]", news,
                       "热点 | 日报也是先排好再淡入，看过的留着")
 
 
     def test_review_fixes(self):
         """独立审查（2026-12-03）发现的几处。"""
         track = body(read("LiquidGlass.swift"), "struct LiquidTrack<", "private struct LiquidLensTimeline")
-        self.assertIn("let effective = pending ?? awaiting ?? selected", track, "拖回原格子要和正在进行的选择比")
+        self.assertIn("let effective = pending ?? awaiting ?? leading ?? selected", track, "拖回原格子要和正在进行的选择比")
         self.assertIn("if target != effective { choose(target) }", track)
         p = panel()
         self.assertIn("next != (incoming ?? mode)", p, "后面搭着别的页时再点当前页 = 取消那一页")
@@ -198,15 +214,98 @@ class SwitchWeightTests(unittest.TestCase):
         self.assertIn("SpatialTapGesture()", grid)
         self.assertNotIn("ForEach(0..<cols", grid, "热力图应整块用 Canvas 画，不再建几百个独立格子视图和焦点节点")
 
-    def test_liquid_timelines_cap_at_60fps(self):
+    def test_liquid_timelines_follow_display_refresh(self):
+        """2026-12-04 方案 4：特效计时器跟随屏幕刷新率（120Hz 屏 120 帧），和镜片位移同一个节拍。
+        只在切换的 0.42 秒里跑，播完暂停，不常驻耗电。"""
         glass = read("LiquidGlass.swift")
         fx = body(glass, "struct LiquidFXTimeline", "struct LiquidTrack<")
         lens = body(glass, "private struct LiquidLensTimeline", "private struct LiquidTrackWidthKey")
-        self.assertIn("minimumInterval: 1.0 / 60", fx)
-        self.assertIn("minimumInterval: 1.0 / 60", lens)
+        self.assertIn("minimumInterval: nil, paused: start == nil", fx)
+        self.assertIn("minimumInterval: nil, paused: start == nil && heldSince == nil", lens)
+        self.assertNotIn("1.0 / 60", fx + lens)
 
     def test_news_feed_stays_self_contained_without_fmt(self):
         self.assertNotIn("Fmt.", read("NewsFeed.swift"), "NewsCheck 独立编译不包含 Model.swift")
+
+
+class PlanFourTests(unittest.TestCase):
+    """2026-12-04 方案 4「页面常驻 + 节奏收紧」：整个面板的切换入口共用同一套。"""
+
+    def test_rhythm_is_tightened(self):
+        motion = read("Motion.swift")
+        self.assertIn("static var liquidSlide: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.74) }", motion,
+                      "镜片用弹簧：约 0.38 秒停稳，连点时接着当时的速度走")
+        self.assertNotIn("liquidBulge", motion + read("LiquidGlass.swift"), "整条不再鼓一下")
+        glass = read("LiquidGlass.swift")
+        self.assertIn("static let duration: Double = 0.42", glass)
+        self.assertNotIn("barScale: CGSize(width: curve", glass, "整条缩放恒为 1")
+        track = body(glass, "struct LiquidTrack<", "private struct LiquidLensTimeline")
+        self.assertNotIn("bulge", track)
+
+    def test_every_switch_entry_tells_the_track_whether_content_is_ready(self):
+        bar = body(read("FloatingTabBar.swift"), "private var track: some View", "private func moreButton")
+        self.assertIn("ready: { i in ready(mainTabs[i].id) }", bar, "悬浮底栏")
+        dock = body(read("OverviewComponents.swift"), "private var liquidBar: some View", "private var classicBar")
+        self.assertIn("ready: { i in ready(tabs[i].id) }", dock, "贴底底栏")
+        p = panel()
+        self.assertGreaterEqual(p.count("ready: { pageIsReady($0) }"), 2, "两种底栏都按页面是否已搭好")
+        self.assertIn("ready: { statsBuilt.contains($0) }", p, "统计「额度 | 用量」")
+        self.assertIn("ready: { newsBuilt.contains($0) }", p, "资讯「热点 | 日报」")
+        # 时间段 6 档数据采集时已算好：经典分段条高亮块按下当帧就滑（液态玻璃那种走 LiquidTrack 默认 ready）
+        tabs = body(read("Design.swift"), "struct SegmentedTabs", "// 标题栏图标按钮")
+        self.assertRegex(tabs, r"withAnimation\(Motion\.spring\) \{ highlighted = k \}\s*Motion\.switchInOrder")
+
+    def test_main_pages_stay_alive_and_switch_instantly(self):
+        p = panel()
+        keepable = re.search(r"static let keepablePageKeys: \[String\] = \[([^\]]*)\]", p).group(1)
+        for page in ("PanelMode.cards.rawValue", "statsTabID", "PanelMode.news.rawValue", "PanelMode.accounts.rawValue"):
+            self.assertIn(page, keepable)
+        for page in ("projects", "tools", "settings"):
+            self.assertNotIn(page, keepable, "进得少的页不常驻，省内存")
+        go = body(p, "func go(to next: PanelMode", "/// 经典样式")
+        self.assertRegex(go, r"keep\(mode\.pageKey\)[\s\S]*if keptPageKeys\.contains\(next\.pageKey\) \{[\s\S]*withAnimation\(Motion\.pageReveal\) \{ mode = next \}\s*return",
+                         "已搭好的页直接换显示，不再等一轮")
+        slots = body(p, "var pageSlots: [PanelMode] {", "static let pageOrder")
+        self.assertIn("Self.pageOrder.compactMap", slots, "按固定顺序摆，不让滚动视图被搬动")
+        container = body(p, "ForEach(pageSlots, id: \\.pageKey)", ".transition(Motion.pageTransition)")
+        self.assertIn(".animation(shown ? Motion.pageReveal : Motion.pageOut, value: shown)", container, "藏起来的旧页仍很快淡出")
+        self.assertIn(".environment(\\.tokeiPanelVisible, shown && (RenderMode.offscreen || gate.isOpen))", container,
+                      "藏着的页不跑连续动画")
+        self.assertIn("if m.pageKey != mode.pageKey { proxy.scrollTo(Self.pageTopID, anchor: .top) }", p,
+                      "常驻页切走后滚回顶部，切回来和原来一样从顶部开始")
+
+    def test_prewarm_is_idle_one_by_one_and_quiet(self):
+        p = panel()
+        pre = body(p, "func schedulePrewarm(", "func trimKeptPages(")
+        self.assertIn("guard serial == prewarmSerial, store.popoverVisible else { return }", pre, "面板关上就停")
+        self.assertIn("guard incoming == nil else", pre, "正在换页就等换完")
+        self.assertIn("newsSection == .hot", pre, "资讯停在日报时不预搭（日报一出现就联网）")
+        self.assertIn("schedulePrewarm(after: 0.5)", pre, "一页一页隔开搭")
+        self.assertIn(".onReceive(store.panelTrimModel.$token) { trimKeptPages(token: $0) }", p, "面板关久了放掉常驻页")
+        self.assertIn("prewarm: true", body(p, "KeepAliveSwitch(selection: m", "{ page in"), "统计页另一半预搭")
+        news = read("NewsPageView.swift")
+        self.assertNotIn("prewarm: true", news, "日报那一边不预搭")
+        keep = body(read("Motion.swift"), "struct KeepAliveSwitch<", "// MARK: - 常驻页的「显示出来了」")
+        self.assertIn("guard serial == prewarmSerial, pageShown else { return }", keep)
+        self.assertIn("guard preparing == nil, leaving == nil else", keep, "正在切换就等换完")
+
+    def test_hidden_pages_do_not_load_or_go_online(self):
+        p = panel()
+        self.assertIn("panelVisible: store.popoverVisible && m == mode", p, "资讯藏在后面时不联网、不算在看")
+        self.assertIn(".onPageShown { sync.refresh() }", read("AccountsPageView.swift"))
+        self.assertNotIn(".onAppear { sync.refresh() }", read("AccountsPageView.swift"))
+        self.assertIn(".onPageShown(perform: onLoad)", read("QuotaHistoryView.swift"), "额度明细脚本等页面显示出来再跑")
+        dash = read("DashboardView.swift")
+        self.assertIn(".onAppear { loadData(showLoading: true, fetch: false) }", dash, "预搭时只摆缓存，不跑采集")
+        self.assertIn("if store.popoverVisible && pageShown {", dash, "藏着时数据更新不跑 --dashboard 采集")
+        self.assertIn("if visible && pageShown {", dash)
+        wrapped = read("WrappedView.swift")
+        self.assertRegex(wrapped, r"\.onPageShown \{\s*if Self\.checkMilestone", "撒花、记成看过等真正显示出来")
+        shown = body(read("Motion.swift"), "private struct PageShown", "private struct PageActivity")
+        self.assertIn(".onAppear { if pageActive { fire() } }", shown)
+        self.assertIn("if active { fire() } else { serial &+= 1 }", shown, "等淡入期间又被切走就不执行")
+        anchor = body(read("SkinScroller.swift"), "struct SkinSceneAnchor", "extension View")
+        self.assertIn("didSet { if oldValue && !active { resignDial() } }", anchor, "总览藏到后面时近景跟着隐藏")
 
 
 def _extract_swift_blocks(text: str, header_re: re.Pattern[str]) -> list[tuple[str, int, str]]:

@@ -159,6 +159,9 @@ struct DashboardView: View, Equatable {
     }
     @ObservedObject private var dashboardRepository = DashboardRepository.shared
     @State private var scopeStale = false
+    /// 用量页此刻是不是正在显示（统计页和「用量」这一半都在前面）。2026-12-04 起统计页切走只是藏起来、还可能在后面预搭：
+    /// 藏着的时候不跑 --dashboard 采集，只记下数据过期，换上来再补（见 `onPageShown`）。
+    @State private var pageShown = false
     @State private var daily: [DailyCost] = []
     @State private var models: [ModelCost] = []
     @State private var providerModels: [ModelCost] = []
@@ -221,14 +224,24 @@ struct DashboardView: View, Equatable {
                 }
             }
         }
-        .onAppear { loadData(showLoading: true) }
+        // 一出现先摆上缓存（没有就骨架）；真正去拉数据等这一页显示出来（预搭着、没人看时不跑采集）。
+        .onAppear { loadData(showLoading: true, fetch: false) }
+        .onPageActivity { pageShown = $0 }
+        .onPageShown {
+            if scopeStale {
+                scopeStale = false
+                applyCachedScope(animated: false)
+            }
+            dashboardRepository.load(wrappedPeriod)
+        }
         .onChange(of: store.showAllDevices) { _ in applyCachedScope(animated: true) }
         .onChange(of: store.syncEnabled) { _ in applyCachedScope(animated: true) }
         .onReceive(store.$usage) { _ in
             // The popover view tree stays alive while closed: skip the scope recompute and the
             // --dashboard collector unless the panel is actually visible; scopeStale makes the
             // recompute happen when it becomes visible again.
-            if store.popoverVisible {
+            // 2026-12-04：用量页藏在后面（常驻、预搭）时同样不算，换上来时由 onPageShown 补。
+            if store.popoverVisible && pageShown {
                 applyCachedScope(animated: false)
                 dashboardRepository.load(wrappedPeriod, force: true)
             } else {
@@ -238,7 +251,7 @@ struct DashboardView: View, Equatable {
         .onChange(of: store.popoverVisible) { visible in
             // Reopening may skip onAppear. force: false lets the repository's
             // 30s freshness window skip a just-closed reload.
-            if visible {
+            if visible && pageShown {
                 if scopeStale {
                     scopeStale = false
                     applyCachedScope(animated: false)
@@ -565,13 +578,14 @@ struct DashboardView: View, Equatable {
         }
     }
 
-    func loadData(showLoading: Bool = false) {
+    /// `fetch` 为 false 时只摆上缓存（没有就显示骨架），不去拉新数据。
+    func loadData(showLoading: Bool = false, fetch: Bool = true) {
         if let cached = dashboardRepository.payload(for: wrappedPeriod) {
             apply(cached, animated: false)
         } else if showLoading || (daily.isEmpty && models.isEmpty && providerModels.isEmpty && wrapped == nil) {
             loading = true
         }
-        dashboardRepository.load(wrappedPeriod)
+        if fetch { dashboardRepository.load(wrappedPeriod) }
     }
 
     func loadWrapped(_ period: WrappedPeriod) {

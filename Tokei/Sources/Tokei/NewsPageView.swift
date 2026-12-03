@@ -30,8 +30,11 @@ private enum NewsTone {
 struct NewsPageView: View {
     @ObservedObject var store: NewsStore
     var section: NewsSection
+    /// 面板开着、而且资讯页正在显示（2026-12-04 起资讯页切走只是藏起来，见 `PanelView.keptPages`）：只有这时才联网、才算在看。
     var panelVisible: Bool
     var onScrollTop: (() -> Void)? = nil
+    /// 热点 | 日报哪几边已经搭好（`KeepAliveSwitch` 报上来），顶部切换据此决定镜片按下当帧就走还是等搭好再滑。
+    var onBuilt: (Set<NewsSection>) -> Void = { _ in }
     @Environment(\.openURL) private var openURL
 
     @State private var heroOpen = false
@@ -50,7 +53,8 @@ struct NewsPageView: View {
     var body: some View {
         // 热点 | 日报两边看过的都留着（切回来不重搭），换边也是「先在后面排好版、提交完再淡入」，
         // 新的那边卡片也等那一刻才依次浮现（见 `KeepAliveSwitch`；2026-12-03 实测切到日报一次占住界面线程 0.06–0.09 秒）。
-        KeepAliveSwitch(selection: section, ids: [NewsSection.hot, NewsSection.daily]) { s in
+        // 不预搭日报那一边：它一出现就会去拉当天那期（联网），没点进去就不该联网。
+        KeepAliveSwitch(selection: section, ids: [NewsSection.hot, NewsSection.daily], onBuilt: onBuilt) { s in
             if s == .hot { hotPage } else { dailyPage }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

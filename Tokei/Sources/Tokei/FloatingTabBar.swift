@@ -489,6 +489,8 @@ struct FloatingTabBar: View {
     var moreTabs: [PanelTab]
     var selected: String
     var badged: Set<String> = []
+    /// 这一格的页面是不是已经搭好留着（见 `PanelView.pageIsReady`）：是就镜片按下当帧起步，不是就等新页搭好再滑。
+    var ready: (String) -> Bool = { _ in false }
     @ObservedObject var model: TabBarFoldModel
     var onSelect: (String) -> Void
 
@@ -662,6 +664,7 @@ struct FloatingTabBar: View {
     private var track: some View {
         LiquidTrack(count: mainTabs.count, selected: mainTabs.firstIndex { $0.id == selected } ?? -1,
                     padding: 4, intensity: 0.8,
+                    ready: { i in ready(mainTabs[i].id) },
                     // 组件自己会等新格子高亮那一帧画出来再通知换页（见 `LiquidTrack`「顺序」），这里不再多推一轮。
                     onSelect: { i in onSelect(mainTabs[i].id) },
                     onDragging: { model.dragging = $0 },
@@ -673,7 +676,7 @@ struct FloatingTabBar: View {
             .coordinateSpace(name: Self.trackSpace)
             .compositingGroup()
             .onPreferenceChange(FloatingIconCenterKey.self) { center in
-                // 只在真变了时更新（切换时整排轻鼓一下不算），避免多余的重算。
+                // 只在真变了时更新（零点几 pt 的抖动不算），避免多余的重算。
                 if let center, let old = iconCenter, abs(center.x - old.x) < 0.5, abs(center.y - old.y) < 0.5 { return }
                 iconCenter = center
             }

@@ -22,8 +22,9 @@ struct WrappedView: View {
         .overlay(alignment: .top) {
             if showConfetti { ConfettiView().frame(height: 220).allowsHitTesting(false) }
         }
-        .onAppear {
-            funSeed = Int.random(in: 0...2)
+        .onAppear { funSeed = Int.random(in: 0...2) }
+        // 撒花、把成就记成看过：等这一页真正显示出来再做——用量页可能在后面预搭着（看不见），那时记了就错过了。
+        .onPageShown {
             if Self.checkMilestone(data.total_tokens) {
                 showConfetti = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { showConfetti = false }
