@@ -27,6 +27,51 @@ private enum NewsTone {
     }
 }
 
+/// 日报「今天共 N 条」旁的分类比例条（2026-12-03 用户选定方案 C）。
+/// 色段无缝相接 + 整条统一描 1 物理像素淡边和顶部淡高光：亮色、深色、短段都以同一条外边为准，不再看着上凸下凸。
+/// 排位（整像素、最小宽度、铺满）在 TokeiCore 的 CategoryBar 里，有单测守着；这里只负责画。
+private struct CategoryRatioBar: View {
+    let counts: [(category: NewsCategory, count: Int)]
+    let activeFilter: NewsCategory?
+    @Environment(\.displayScale) private var displayScale
+
+    private static let height = CGFloat(CategoryBar.height)
+    private static let rim = Color(light: .black.opacity(0.14), dark: .white.opacity(0.16))
+    private static let sheen = Color(light: .white.opacity(0.28), dark: .white.opacity(0.14))
+
+    var body: some View {
+        GeometryReader { geo in
+            let scale = Double(max(displayScale, 1))
+            let origin = geo.frame(in: .global).origin
+            // 整条起点挪到物理像素格上：前面文字宽度是小数时，段与段交界不会糊出浅色竖缝。
+            let dx = CGFloat(CategoryBar.pixelSnapOffset(Double(origin.x), scale: scale))
+            let dy = CGFloat(CategoryBar.pixelSnapOffset(Double(origin.y), scale: scale))
+            let width = CGFloat(CategoryBar.floorToPixel(Double(geo.size.width - max(dx, 0)), scale: scale))
+            let segments = CategoryBar.segments(counts: counts.map(\.count), width: Double(width), scale: scale)
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(Theme.trackFill)
+                ForEach(Array(zip(counts.indices, segments)), id: \.0) { index, seg in
+                    let category = counts[index].category
+                    Rectangle()
+                        .fill(NewsTone.category(category))
+                        .opacity(activeFilter == nil || activeFilter == category ? 1 : 0.18)
+                        .frame(width: CGFloat(seg.width), height: Self.height)
+                        .offset(x: CGFloat(seg.x))
+                }
+                LinearGradient(stops: [.init(color: Self.sheen, location: 0), .init(color: .clear, location: 0.55)],
+                               startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+            }
+            .frame(width: width, height: Self.height, alignment: .topLeading)
+            .clipShape(Capsule())
+            .overlay(Capsule().strokeBorder(Self.rim, lineWidth: 1 / CGFloat(scale)))
+            .offset(x: dx, y: dy)
+            .animation(Motion.swap, value: activeFilter)
+        }
+        .frame(height: Self.height)
+    }
+}
+
 struct NewsPageView: View {
     @ObservedObject var store: NewsStore
     var section: NewsSection
@@ -624,7 +669,6 @@ struct NewsPageView: View {
 
     private func categoryOverview(_ report: DailyReport, activeFilter: NewsCategory?, isToday: Bool) -> some View {
         let counts = report.categoryCounts
-        let total = max(counts.reduce(0) { $0 + $1.count }, 1)
         return HStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(isToday ? L("今天共") : L("这期共"))
@@ -638,20 +682,7 @@ struct NewsPageView: View {
                     .foregroundStyle(Theme.tSecondary)
             }
             .fixedSize()
-            GeometryReader { geo in
-                let gaps = CGFloat(max(counts.count - 1, 0)) * 2
-                HStack(spacing: 2) {
-                    ForEach(counts, id: \.category) { entry in
-                        Rectangle()
-                            .fill(NewsTone.category(entry.category))
-                            .opacity(activeFilter == nil || activeFilter == entry.category ? 1 : 0.22)
-                            .frame(width: max((geo.size.width - gaps) * CGFloat(entry.count) / CGFloat(total), 2))
-                    }
-                }
-                .clipShape(Capsule())
-                .animation(Motion.swap, value: activeFilter)
-            }
-            .frame(height: 7)
+            CategoryRatioBar(counts: counts, activeFilter: activeFilter)
         }
         .padding(.horizontal, 4)
     }
