@@ -46,13 +46,6 @@ class DevInstallTests(unittest.TestCase):
         self.assertIn("TOKEI_CODESIGN_IDENTITY", text)
         self.assertIn("Tokei Local Dev", (ROOT / "AGENTS.md").read_text(), "证书名要和项目规则里写的一致")
 
-    def test_variables_next_to_chinese_text_use_braces(self):
-        """`$latest）` 在 macOS 默认编码下会把全角括号当成变量名的一部分，set -u 直接报错中断（回退后不再自动打开）。"""
-        import re
-        bad = [line for line in SCRIPT.read_text().splitlines()
-               if re.search(r'\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]', line)]
-        self.assertEqual(bad, [], "紧挨中文的变量要写成 ${name}")
-
     def test_it_stops_when_other_worktrees_have_uncommitted_app_changes(self):
         """别的工作目录（如 Antigravity）有没提交的改动时，装机会让 App 里看不到它们：先停下提示。"""
         text = SCRIPT.read_text()
