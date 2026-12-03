@@ -55,10 +55,19 @@ class TabBarRevealTests(unittest.TestCase):
         # 第 12 条：内容变高变矮只在刚打开 / 刚换页 1 秒内按「在顶部就藏」重算，其余时候不收走底栏。
         self.assertIn("DispatchQueue.main.async { self?.contentResized() }", model)
         resized = model[model.index("private func contentResized()"):model.index("private func after(")]
-        self.assertIn("CACurrentMediaTime() - openedAt < Self.openSettleWindow", resized)
+        self.assertIn("CACurrentMediaTime() - openedAt < Self.openSettleWindow, restHidden() {\n            apply(hidden: true", resized,
+                      "刚打开 / 刚换页 1 秒内只许藏、不许露：不在顶部时归滚动方向管（12-03 第二轮审查）")
+        self.assertNotIn("apply(hidden: restHidden()", resized, "数据晚到不能把刚往上滚藏起的底栏又露出来")
         # 第 14 条：要藏时鼠标还停在底栏上 / 菜单开着 / 正在拖：记下来等结束再藏，不撑开圆钮、不在鼠标底下藏掉。
         apply = model[model.index("private func apply(hidden: Bool, animated: Bool)"):model.index("private func pointerChanged()")]
         self.assertIn("if hidden, !scrollHidden, hovering || menuOpen || dragging {\n            deferredHide = true", apply)
+        # 触控板滚动时光标不动、底栏浮到光标下：要藏时按光标此刻位置再看一眼，只记「在上面」不排展开。
+        self.assertIn("if hidden, !scrollHidden, !overZone, pointerInZoneNow() {", apply,
+                      "任何时候都不在鼠标底下把底栏藏掉（光标停着不动时热区是旧的）")
+        self.assertLess(apply.index("pointerInZoneNow()"), apply.index("deferredHide = true"))
+        settle = model[model.index("private func settle()"):model.index("private func holdUntilPointerLeaves()")]
+        self.assertIn("scrollHidden || deferredHide || restHidden()", settle, "鼠标移开后要把等着的藏起补上")
+        self.assertIn("if !hidden { deferredHide = false }", apply, "又往下滚了就取消等着的藏起")
         core = (CORE_SRC / "TabBarRevealLogic.swift").read_text(encoding="utf-8")
         self.assertIn("public static let directionThreshold: Double = 16", core, "同一方向连续滚够 16pt 才算（用户选的「适中」）")
         for gone in ("revealRatio", "isNearTop", "maxRevealOffset"):

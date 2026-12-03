@@ -23,7 +23,7 @@ enum TabBarStyle: String, CaseIterable {
 
     static let defaultsKey = "tabBarStyle"
     static let autoFoldKey = "tabBarAutoFold"
-    /// 悬浮样式的动画（`TabBarReveal.Mode` 的 rawValue）：圆钮（默认）/ 整条滑出。
+    /// 悬浮样式的动画（`TabBarReveal.Mode` 的 rawValue）：整条滑出（默认）/ 圆钮。
     static let motionKey = "tabBarMotion"
 
     var label: String {
@@ -112,6 +112,8 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     private var overZone = false
+    /// 光标停着没动、是要藏时才发现它在底栏上（`apply`）：鼠标一动按「移上去」重新处理。
+    private var parkedHover = false
     /// 用户滚动的方向（往下滚出现、往上滚藏起）。
     private var direction = TabBarReveal.ScrollDirection()
     /// 该藏了，但鼠标还停在底栏上 / 菜单开着 / 正在拖：等这些结束再藏（`settle`）。
@@ -138,6 +140,7 @@ final class TabBarFoldModel: ObservableObject {
         startPointerMonitor()
         startWheelMonitor()
         overZone = false
+        parkedHover = false
         intentTask?.cancel()
         leaveTask?.cancel()
         animation = nil
@@ -151,6 +154,7 @@ final class TabBarFoldModel: ObservableObject {
         stopPointerMonitor()
         stopWheelMonitor()
         overZone = false
+        parkedHover = false
         intentTask?.cancel()
         leaveTask?.cancel()
     }
@@ -214,8 +218,10 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     /// 鼠标在热区里（藏起 / 圆钮 / 展开三种热区见 `TabBarReveal.pointerInZone`）。
+    /// `parkedHover`：要藏时才发现光标停在底栏上（见 `apply`），只记「在上面」、没排展开；鼠标一动就按正常移上去处理。
     private func zoneHover(_ inside: Bool) {
-        guard inside != overZone else { return }
+        guard inside != overZone || (inside && parkedHover) else { return }
+        parkedHover = false
         overZone = inside
         pointerChanged()
     }
@@ -249,6 +255,12 @@ final class TabBarFoldModel: ObservableObject {
     /// 记下来等这些都结束再藏（`settle`）——任何时候都不在鼠标底下把底栏藏掉。
     private func apply(hidden: Bool, animated: Bool) {
         if !hidden { deferredHide = false }
+        // 触控板双指滚动时光标不动，底栏浮到光标下面也不会有「移上去」：往上滚要藏时按光标此刻的位置再看一眼，
+        // 在底栏上就算停在上面（只记下、不排展开，圆钮不会自己撑开），等鼠标移开再藏（12-03 第二轮审查）。
+        if hidden, !scrollHidden, !overZone, pointerInZoneNow() {
+            overZone = true
+            parkedHover = true
+        }
         if hidden, !scrollHidden, hovering || menuOpen || dragging {
             deferredHide = true
             return
@@ -296,13 +308,15 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     /// 内容变高变矮（展开工具卡、换统计区间、数据加载完）：变成一屏放得下就出现；刚打开面板、刚换页那 1 秒内
-    /// 按「在顶部就藏」重算（数据晚到页才变长）；其余时候不动（比如在总览顶部展开一张工具卡，底栏不能突然藏掉）。
+    /// 在顶部就藏（数据晚到页才变长）；其余时候不动（比如在总览顶部展开一张工具卡，底栏不能突然藏掉）。
+    /// 那 1 秒内只许藏、不许露：不在顶部时显不显示归滚动方向管，不然刚往上滚藏起的底栏、程序滚到重置区时，
+    /// 数据一到就自己冒出来，鼠标停在底栏上记下的「等着藏」也会被清掉（12-03 第二轮审查）。
     private func contentResized() {
         guard autoFold, scrollView != nil else { return }
         if !contentScrollable {
             apply(hidden: false, animated: true)
-        } else if CACurrentMediaTime() - openedAt < Self.openSettleWindow {
-            apply(hidden: restHidden(), animated: true)
+        } else if CACurrentMediaTime() - openedAt < Self.openSettleWindow, restHidden() {
+            apply(hidden: true, animated: true)
         }
     }
 
@@ -396,14 +410,18 @@ final class TabBarFoldModel: ObservableObject {
         moveMonitors = []
     }
 
-    /// 热区以当前页滚动区为准（悬浮标签栏贴着它的底边、和它一样宽）。
     private func pointerMoved() {
-        guard let scroll = scrollView, let window = scroll.window, window.isVisible else { zoneHover(false); return }
+        zoneHover(pointerInZoneNow())
+    }
+
+    /// 光标此刻在不在当前样子的热区里（只算、不改状态）。热区以当前页滚动区为准（悬浮标签栏贴着它的底边、和它一样宽）。
+    private func pointerInZoneNow() -> Bool {
+        guard let scroll = scrollView, let window = scroll.window, window.isVisible else { return false }
         let p = scroll.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
         let b = scroll.bounds
-        guard b.contains(p) else { zoneHover(false); return }
+        guard b.contains(p) else { return false }
         let fromBottom = scroll.isFlipped ? b.maxY - p.y : p.y - b.minY
-        zoneHover(TabBarReveal.pointerInZone(presence, fromBottom: Double(fromBottom), fromCenterX: Double(p.x - b.midX)))
+        return TabBarReveal.pointerInZone(presence, fromBottom: Double(fromBottom), fromCenterX: Double(p.x - b.midX))
     }
 }
 
