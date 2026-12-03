@@ -2,7 +2,7 @@ import SwiftUI
 
 // 底栏「资讯」页：AIHOT 热点榜 + 日报（2026-12-01 效果图 v4「头条榜 × 热度条」合并版）。
 // 热点：第 1 名一张大卡（整张点一下展开）→ 第 2、3 名并排小卡 → 第 4–10 名一行一条，每条一根热度条。
-// 日报：日期刊头 + ‹ › 翻天 → 头条大卡（整张点一下展开）→「今天共 N 条」分类比例条 + 分类筛选 → 条目。
+// 日报：日期刊头 + ‹ › 翻天 → 头条大卡（整张点一下展开）→「今天共 N 条」分隔细线 + 分类筛选 → 条目。
 // 热度只有「多少个账号在讨论」（AIHOT 的 participantCount：它盯的媒体和账号里有多少个不同的号报道 / 发帖 / 转发过，
 // 同一个号只算 1 个，不是全网人数）；热度条长度 = 和第 1 名相比。
 
@@ -16,13 +16,13 @@ private enum NewsTone {
 
     static func category(_ c: NewsCategory) -> Color {
         switch c {
-        case .models: return Color(nsColor: .systemIndigo)
-        case .products: return Color(nsColor: .systemBlue)
-        case .industry: return Color(nsColor: .systemTeal)
-        case .papers: return Color(nsColor: .systemOrange)
-        case .tips: return Color(nsColor: .systemGreen)
-        case .flash: return Color(nsColor: .systemPink)
-        case .other: return Theme.tTertiary
+        case .models:   return Color(light: Color(hex: 0x7C72F5), dark: Color(hex: 0x9D96FF))
+        case .products: return Color(light: Color(hex: 0x1C84EE), dark: Color(hex: 0x4DA6FF))
+        case .industry: return Color(light: Color(hex: 0x00919E), dark: Color(hex: 0x1DB5C4))
+        case .papers:   return Color(light: Color(hex: 0xD16510), dark: Color(hex: 0xEC8B32))
+        case .tips:     return Color(light: Color(hex: 0x20974A), dark: Color(hex: 0x39BA64))
+        case .flash:    return Color(light: Color(hex: 0xEE426B), dark: Color(hex: 0xFF7393))
+        case .other:    return Theme.tTertiary
         }
     }
 }
@@ -552,7 +552,7 @@ struct NewsPageView: View {
                 leadCard(report, lead: lead, matched: matchedLead, isToday: isToday).staggerIn(0)
             }
             if !report.isSingleLeadOnly {
-                categoryOverview(report, activeFilter: activeFilter, isToday: isToday).padding(.top, 14)
+                categoryOverview(report, isToday: isToday).padding(.top, 14)
                 chips(report, activeFilter: activeFilter).padding(.top, 10).padding(.bottom, 8)
                 itemList(entries, activeFilter: activeFilter,
                          leadItemID: matchedLead?.item.id, highlightIDs: report.highlightIDs).staggerIn(1)
@@ -624,10 +624,8 @@ struct NewsPageView: View {
         }
     }
 
-    private func categoryOverview(_ report: DailyReport, activeFilter: NewsCategory?, isToday: Bool) -> some View {
-        let counts = report.categoryCounts
-        let total = max(counts.reduce(0) { $0 + $1.count }, 1)
-        return HStack(spacing: 10) {
+    private func categoryOverview(_ report: DailyReport, isToday: Bool) -> some View {
+        HStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(isToday ? L("今天共") : L("这期共"))
                     .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
@@ -640,20 +638,7 @@ struct NewsPageView: View {
                     .foregroundStyle(Theme.tSecondary)
             }
             .fixedSize()
-            GeometryReader { geo in
-                let gaps = CGFloat(max(counts.count - 1, 0)) * 2
-                HStack(spacing: 2) {
-                    ForEach(counts, id: \.category) { entry in
-                        Rectangle()
-                            .fill(NewsTone.category(entry.category))
-                            .opacity(activeFilter == nil || activeFilter == entry.category ? 1 : 0.22)
-                            .frame(width: max((geo.size.width - gaps) * CGFloat(entry.count) / CGFloat(total), 2))
-                    }
-                }
-                .clipShape(Capsule())
-                .animation(Motion.swap, value: activeFilter)
-            }
-            .frame(height: 7)
+            rule
         }
         .padding(.horizontal, 4)
     }
