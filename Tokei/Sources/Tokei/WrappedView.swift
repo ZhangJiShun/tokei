@@ -366,6 +366,9 @@ struct BadgeView: View {
     let delay: Double
     @State private var bounce: CGFloat = 1
     @State private var shimmer: CGFloat = -1.3
+    /// 金光、轻弹只播一次，而且等用量页真正显示出来再播（它可能在后面预搭着，见 `KeepAliveSwitch`；和 `StaggerIn` 同一个做法）。
+    @State private var played = false
+    @Environment(\.tokeiPageActive) private var pageActive
 
     var body: some View {
         HStack(spacing: 8) {
@@ -402,15 +405,22 @@ struct BadgeView: View {
             }
         }
         .scaleEffect(bounce)
-        .onAppear {
-            guard isNew, !Motion.reduced else { return }
-            bounce = 0.7
-            withAnimation(Motion.pop.delay(delay)) {
-                bounce = 1
-            }
-            withAnimation(Motion.shine.delay(delay + 0.1)) {
-                shimmer = 1.3
-            }
+        .onAppear { start(active: pageActive) }
+        .onChange(of: pageActive) { start(active: $0) }
+    }
+
+    private func start(active: Bool) {
+        guard active, !played, isNew, !Motion.reduced else { return }
+        played = true
+        // 先缩到 0.7 不带动画（换页那一刻外面可能正带着淡入的动画），再弹回 1。
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { bounce = 0.7 }
+        withAnimation(Motion.pop.delay(delay)) {
+            bounce = 1
+        }
+        withAnimation(Motion.shine.delay(delay + 0.1)) {
+            shimmer = 1.3
         }
     }
 }

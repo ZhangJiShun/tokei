@@ -438,7 +438,8 @@ struct NewsPageView: View {
                         SkeletonBlock(height: 170, radius: 18)
                         SkeletonBlock(height: 260, radius: Theme.cardRadius)
                     }
-                    .onAppear { if !RenderMode.offscreen { store.loadDaily(date) } }
+                    // 真正显示出来才去拉这一期（资讯页、日报那一边都可能藏在后面，见 `onPageShown`）。
+                    .onPageShown { if !RenderMode.offscreen { store.loadDaily(date) } }
                 }
             } else if store.dailyFailed || store.isRateLimited {
                 failureCard(L("暂时连不上 AIHOT，日报拿不到")) { store.retryDaily(nil) }

@@ -269,7 +269,9 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     @State private var preparing: ID?
     /// 外层整页还在后面悄悄搭时（见 `PanelView.go(to:)`），里面的卡片也先不浮现。
     @Environment(\.tokeiPageActive) private var pageActive
-    /// `pageActive` 的副本：延迟执行的预搭要读「此刻」这一页还在不在显示，读环境值拿到的是排定那一刻的旧值。
+    /// 面板开着（藏在后面的常驻页是 false，见 `PanelView`）：面板关着时不预搭。
+    @Environment(\.tokeiPanelVisible) private var panelVisible
+    /// 「这一页正显示着、面板也开着」的副本：延迟执行的预搭要读「此刻」的状态，读环境值拿到的是排定那一刻的旧值。
     @State private var pageShown = false
     /// 预搭排了一次就加一；页面被切走、又排了新的一次时，旧的那次作废。
     @State private var prewarmSerial = 0
@@ -315,10 +317,10 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
             visited = built
             current = selection
             onBuilt(built)
-            pageShown = pageActive
-            if pageActive { schedulePrewarm() }
+            pageShown = pageActive && panelVisible
+            if pageActive && panelVisible { schedulePrewarm() }
         }
-        .onChange(of: pageActive) { pageShown = $0 }
+        .onChange(of: pageActive && panelVisible) { pageShown = $0 }
         .onChange(of: pageShown) { shown in
             if shown { schedulePrewarm() } else { prewarmSerial &+= 1 }
         }

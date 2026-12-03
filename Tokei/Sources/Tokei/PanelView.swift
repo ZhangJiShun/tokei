@@ -371,6 +371,8 @@ struct PanelView: View {
         .onChange(of: contentIdentity) { _ in schedulePrewarm() }
         // 面板关了很久（`AppStore.trimIdleMemoryCaches`）：放掉藏在后面的常驻页。
         .onReceive(store.panelTrimModel.$token) { trimKeptPages(token: $0) }
+        // 关掉资讯：它从常驻名单里删掉（不只是不显示），再打开时重新走预搭（日报那一边不预搭）。
+        .onChange(of: aihotNewsEnabled) { enabled in if !enabled { forgetKept(PanelMode.news.rawValue) } }
         .onChange(of: tabBarStyle) { _ in syncTabFoldSettings() }
         .onChange(of: tabBarAutoFold) { _ in syncTabFoldSettings() }
         .onChange(of: tabBarMotion) { _ in syncTabFoldSettings() }
@@ -558,6 +560,14 @@ struct PanelView: View {
         }
     }
 
+    /// 从常驻名单里删掉这一页（不在显示的话下一轮就拆掉）。
+    func forgetKept(_ key: String) {
+        guard keptPages.keys.contains(key) else { return }
+        var next = keptPages
+        next.keys.remove(key)
+        keptPages = next
+    }
+
     /// 面板关了很久（见 `AppStore.trimIdleMemoryCaches`）：放掉藏在后面的常驻页，只留眼前这一页；下次打开再慢慢预搭。
     func trimKeptPages(token: Int) {
         guard token != keptPages.trimToken else { return }
@@ -585,6 +595,8 @@ struct PanelView: View {
         }
         // 要离开的这一页是常驻页的话先记下：换过去以后它藏到后面，不拆掉。
         keep(mode.pageKey)
+        // 还有没预搭的页：往后推，别和这次的镜片滑动、新页淡入撞在一起（预搭一页占住界面线程 0.1 秒上下）。
+        schedulePrewarm()
         var quiet = Transaction()
         quiet.disablesAnimations = true
         if keptPageKeys.contains(next.pageKey) {
@@ -683,6 +695,8 @@ struct PanelView: View {
                     .padding(.vertical, 4)
                     .padding(.bottom, floatingTabBarInset)
                     .background { if usesFloatingTabBar { TabBarScrollProbe(model: tabFold) } }
+                    // 「复制页面图」认这一页的滚动区（常驻页藏在后面时也在窗口里，不能按视图树找第一个）。
+                    .background(PageScrollMarker())
                     // 滚动条跟随皮肤：无槽细滑块（接了鼠标也不出现白色的传统滚动条）。
                     .skinScroller()
                     .skinSceneAnchor(.scroll)
@@ -701,6 +715,8 @@ struct PanelView: View {
                         // 悬浮标签栏盖在内容上：底部垫出它的高度，最后一行能滚到它上面。
                         .padding(.bottom, floatingTabBarInset)
                         .background { if usesFloatingTabBar { TabBarScrollProbe(model: tabFold) } }
+                        // 「复制页面图」认这一页的滚动区（常驻页藏在后面时也在窗口里，不能按视图树找第一个）。
+                        .background(PageScrollMarker())
                 }
                 // 统计页「额度 | 用量」和资讯页「热点 | 日报」都是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
                 .onChange(of: m) { next in

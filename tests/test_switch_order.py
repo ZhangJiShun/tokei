@@ -167,7 +167,7 @@ class SwitchOrderTests(unittest.TestCase):
         bar = body(read("OverviewComponents.swift"), "struct PanelTabBar", "private struct TabBarItem")
         self.assertIn("guard id != pending else { return }", bar, "双击正在换过去的格子不在按下那一帧重复通知")
         self.assertIn("guard pending != nil || id != selected else { onSelect(id); return }", bar)
-        self.assertIn("if serial == pressSerial { pending = nil }", bar)
+        self.assertIn("if serial == pressSerial { pending = nil; leading = nil }", bar)
         store = read("QuotaHistoryStore.swift")
         self.assertRegex(store, r"@Published private\(set\) var points: \[QuotaHistoryPoint\] \{\s*didSet \{ revision &\+= 1 \}",
                          "同一分钟的新读数合并进最后一点时点数和时间都不变，要靠版本号")
@@ -247,6 +247,9 @@ class PlanFourTests(unittest.TestCase):
         self.assertIn("ready: { i in ready(mainTabs[i].id) }", bar, "悬浮底栏")
         dock = body(read("OverviewComponents.swift"), "private var liquidBar: some View", "private var classicBar")
         self.assertIn("ready: { i in ready(tabs[i].id) }", dock, "贴底底栏")
+        classic = body(read("OverviewComponents.swift"), "private var classicBar: some View", "private struct LiquidDockCell")
+        self.assertIn("leading = ready(id) ? id : nil", classic, "经典皮肤的贴底底栏也按目标页是否已搭好：搭好了高亮块当帧就滑")
+        self.assertIn(".animation(Motion.spring, value: pillAt)", classic)
         p = panel()
         self.assertGreaterEqual(p.count("ready: { pageIsReady($0) }"), 2, "两种底栏都按页面是否已搭好")
         self.assertIn("ready: { statsBuilt.contains($0) }", p, "统计「额度 | 用量」")
@@ -294,7 +297,9 @@ class PlanFourTests(unittest.TestCase):
         self.assertIn("panelVisible: store.popoverVisible && m == mode", p, "资讯藏在后面时不联网、不算在看")
         self.assertIn(".onPageShown { sync.refresh() }", read("AccountsPageView.swift"))
         self.assertNotIn(".onAppear { sync.refresh() }", read("AccountsPageView.swift"))
-        self.assertIn(".onPageShown(perform: onLoad)", read("QuotaHistoryView.swift"), "额度明细脚本等页面显示出来再跑")
+        history = read("QuotaHistoryView.swift")
+        self.assertRegex(history, r"\.onPageShown \{\s*guard Date\(\)\.timeIntervalSince\(loadRequestedAt\) > 30 else \{ return \}[\s\S]{0,80}onLoad\(\)",
+                         "额度明细脚本等页面显示出来再跑；页内来回切 30 秒内不重复跑")
         dash = read("DashboardView.swift")
         self.assertIn(".onAppear { loadData(showLoading: true, fetch: false) }", dash, "预搭时只摆缓存，不跑采集")
         self.assertIn("if store.popoverVisible && pageShown {", dash, "藏着时数据更新不跑 --dashboard 采集")
@@ -306,6 +311,27 @@ class PlanFourTests(unittest.TestCase):
         self.assertIn("if active { fire() } else { serial &+= 1 }", shown, "等淡入期间又被切走就不执行")
         anchor = body(read("SkinScroller.swift"), "struct SkinSceneAnchor", "extension View")
         self.assertIn("didSet { if oldValue && !active { resignDial() } }", anchor, "总览藏到后面时近景跟着隐藏")
+
+    def test_review_fixes_plan_four(self):
+        """独立审查（2026-12-04）发现的几处：常驻页藏在后面也在窗口里、预搭的时机。"""
+        share = read("PageShareImage.swift")
+        self.assertIn("shownPageScroll(in: host) ?? pageScrollView(in: host)", share,
+                      "复制页面图先认正在显示的那一页，不按视图树找第一个（会截到藏着的常驻页）")
+        self.assertIn("guard active, window != nil, let scroll = enclosingScrollView", body(share, "struct PageScrollMarker", "\n}\n"))
+        self.assertEqual(panel().count(".background(PageScrollMarker())"), 2, "两种页面滚动区都要报")
+        wrapped = read("WrappedView.swift")
+        badge = body(wrapped, "struct BadgeView", "struct ConfettiView")
+        self.assertIn(".onChange(of: pageActive) { start(active: $0) }", badge, "新成就的金光、轻弹等真正显示出来再播")
+        self.assertIn("guard active, !played, isNew, !Motion.reduced else { return }", badge)
+        news = read("NewsPageView.swift")
+        self.assertIn(".onPageShown { if !RenderMode.offscreen { store.loadDaily(date) } }", news, "日报藏在后面时不联网拉")
+        self.assertNotIn(".onAppear { if !RenderMode.offscreen { store.loadDaily(date) } }", news)
+        p = panel()
+        self.assertIn("forgetKept(PanelMode.news.rawValue)", p, "关掉资讯时从常驻名单删掉")
+        go = body(p, "func go(to next: PanelMode", "/// 经典样式")
+        self.assertRegex(go, r"keep\(mode\.pageKey\)[\s\S]{0,160}schedulePrewarm\(\)", "换页时把预搭往后推")
+        keep = body(read("Motion.swift"), "struct KeepAliveSwitch<", "// MARK: - 常驻页的「显示出来了」")
+        self.assertIn(".onChange(of: pageActive && panelVisible) { pageShown = $0 }", keep, "面板关着时不预搭另一半")
 
 
 def _extract_swift_blocks(text: str, header_re: re.Pattern[str]) -> list[tuple[str, int, str]]:

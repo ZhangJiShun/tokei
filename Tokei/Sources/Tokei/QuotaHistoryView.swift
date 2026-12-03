@@ -65,6 +65,8 @@ struct QuotaHistoryView: View, Equatable {
     let onLoad: () -> Void
     @ObservedObject private var detail = QuotaDetailRepository.shared
     @State private var tool: QuotaHistoryTool = .claude
+    /// 上次因为页面显示出来而去拉明细的时间（见 body 末尾的 onPageShown）。
+    @State private var loadRequestedAt = Date.distantPast
     /// 轨迹选中的 Claude 账号（组织 ID）；nil = 当前登录的那个。只在多账号时有意义。
     @State private var account: String?
     @State private var span: QuotaHistorySpan = .day
@@ -160,7 +162,12 @@ struct QuotaHistoryView: View, Equatable {
             footnote.staggerIn(3)
         }
         // 每次真正切到额度页才去拉一遍明细（会跑一次采集脚本）：常驻页切回来不会再有 onAppear，预搭着没人看时也不拉。
-        .onPageShown(perform: onLoad)
+        // 统计页里「用量 → 额度」来回切也会算一次显示，30 秒内拉过就不再拉，免得来回切时一直跑脚本。
+        .onPageShown {
+            guard Date().timeIntervalSince(loadRequestedAt) > 30 else { return }
+            loadRequestedAt = Date()
+            onLoad()
+        }
     }
 
     @ViewBuilder

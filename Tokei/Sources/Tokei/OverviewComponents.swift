@@ -511,13 +511,17 @@ struct PanelTabBar: View {
     var selected: String
     /// 需要提示圆点的标签 id（例如上游有新版本时的「设置」）。
     var badged: Set<String> = []
-    /// 这一格的页面是不是已经搭好留着（见 `PanelView.pageIsReady`）：是就镜片按下当帧起步，不是就等新页搭好再滑。
+    /// 这一格的页面是不是已经搭好留着（见 `PanelView.pageIsReady`）：是就镜片 / 高亮块按下当帧起步，不是就等新页搭好再滑。
     var ready: (String) -> Bool = { _ in false }
     var onSelect: (String) -> Void
     @Namespace private var pill
-    /// 经典样式按下、还没换过去的那一格：图标和字先变选中色，高亮块等新页搭好、和新页淡入一起滑（见 `Motion.switchInOrder`）。
+    /// 经典样式按下、还没换过去的那一格：图标和字先变选中色（见 `Motion.switchInOrder`；高亮块什么时候滑见 `leading`）。
     @State private var pending: String?
     @State private var pressSerial = 0
+    /// 经典样式：目标页已经搭好（`ready`）时，高亮块按下当帧就滑到这一格（和液态玻璃 `LiquidTrack` 同一条规则，2026-12-04 方案 4）；
+    /// 没搭好时为 nil，高亮块跟着 `selected`，等新页换上来再滑。
+    @State private var leading: String?
+    private var pillAt: String { leading ?? selected }
     /// 同心圆角：高亮块离面板左右、底边都是 6pt，所以半径 = 面板圆角 − 6，贴着面板角时弧线平行。
     static let pillRadius = Theme.panelCornerRadius - 6
     /// 标签栏外缘离面板左右边的距离（有底色胶囊的皮肤 8pt，贴底样式 6pt）。
@@ -547,25 +551,28 @@ struct PanelTabBar: View {
     private var classicBar: some View {
         HStack(spacing: 2) {
             ForEach(tabs) { tab in
-                TabBarItem(tab: tab, on: tab.id == selected, lit: tab.id == (pending ?? selected),
+                TabBarItem(tab: tab, on: tab.id == pillAt, lit: tab.id == (pending ?? selected),
                            badged: badged.contains(tab.id), pill: pill) { press(tab.id) }
             }
         }
         // 高亮块用弹簧滑到新标签；切页本身的淡入淡出由 PanelView 负责。
-        .animation(Motion.spring, value: selected)
+        .animation(Motion.spring, value: pillAt)
         .modifier(TabBarSurface())
     }
 
-    /// 和液态玻璃同一套顺序：这一帧先变选中色，画出来后才通知换页。没在切换时点当前这一格（比如设置子页里再点「设置」回目录）照旧直接通知；
+    /// 和液态玻璃同一套顺序：这一帧先变选中色（目标页已搭好时高亮块同一帧滑过去），画出来后才通知换页。
+    /// 没在切换时点当前这一格（比如设置子页里再点「设置」回目录）照旧直接通知；
     /// 正在换过去的那一格再点一次（双击）不重复通知，免得搭页的重活落回按下那一帧。
     private func press(_ id: String) {
         guard id != pending else { return }
         guard pending != nil || id != selected else { onSelect(id); return }
         pending = id
+        leading = ready(id) ? id : nil
         pressSerial &+= 1
         let serial = pressSerial
         Motion.switchInOrder(select: { onSelect(id) }, settle: {
-            if serial == pressSerial { pending = nil }
+            // 收尾时外面已经换过来：高亮块本来就在这一格，不会再动；没换过来（被取消）就滑回去。
+            if serial == pressSerial { pending = nil; leading = nil }
         })
     }
 }
@@ -632,7 +639,7 @@ private struct TabBarSurface: ViewModifier {
 
 private struct TabBarItem: View {
     var tab: PanelTab
-    /// 高亮块画在这一格（跟着真正的选中走）。
+    /// 高亮块画在这一格（跟着 `PanelTabBar.pillAt`：目标页已搭好时按下就到，否则跟着真正的选中）。
     var on: Bool
     /// 图标和字用选中色（按下就变，见 `PanelTabBar.press`）。
     var lit: Bool
