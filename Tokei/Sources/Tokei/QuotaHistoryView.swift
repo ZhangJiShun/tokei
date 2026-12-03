@@ -66,6 +66,14 @@ struct QuotaHistoryView: View {
     @State private var span: QuotaHistorySpan = .day
     @State private var cycleTool: String?
     @State private var expandedCycleHistory: Set<String> = []
+    @State private var frameCache = FrameCache()
+
+    /// `makeFrame` 的结果按输入记一份：换上这一页时 body 会算好几遍（2026-12-03 采样：每遍要扫一遍全部额度快照，
+    /// 选了账号时还要读一次换号记录文件），输入没变就直接用。时间按 30 秒一档，曲线右端照样跟着走。
+    private final class FrameCache {
+        var key = ""
+        var frame: QuotaHistoryFrame?
+    }
 
     /// 有周期数据的工具,固定顺序 —— 免得刷新一次卡片就换个位置。
     private var cycleTools: [String] {
@@ -981,6 +989,15 @@ struct QuotaHistoryView: View {
     }
 
     private func makeFrame() -> QuotaHistoryFrame {
+        let key = "\(history.points.count)|\(history.points.last?.timestamp ?? 0)|\(tool)|\(span)|\(effectiveAccount ?? "")|\(Int(Date().timeIntervalSince1970 / 30))"
+        if frameCache.key == key, let cached = frameCache.frame { return cached }
+        let frame = buildFrame()
+        frameCache.key = key
+        frameCache.frame = frame
+        return frame
+    }
+
+    private func buildFrame() -> QuotaHistoryFrame {
         let now = Date()
         let start = now.addingTimeInterval(TimeInterval(-span.rawValue * 60 * 60))
         let timeline = effectiveAccount != nil ? ClaudeAccounts.load().timeline : nil

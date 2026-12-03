@@ -458,6 +458,9 @@ struct SegmentedTabs: View {
     @Binding var sel: RangeKey
     // 高亮跟着 sel 走会等数据重载完才动,点下去像没反应。本地状态先动,再回同步。
     @State private var highlighted: RangeKey
+    /// 经典样式按下的那一项：字先加粗，高亮块等数据换好再滑（和液态玻璃同一套顺序，见 `Motion.switchInOrder`）。
+    @State private var pressed: RangeKey?
+    @State private var pressSerial = 0
     @Namespace private var ns
 
     init(sel: Binding<RangeKey>) {
@@ -497,7 +500,7 @@ struct SegmentedTabs: View {
             ForEach(RangeKey.displayCases) { k in
                 let on = k == highlighted
                 Text(k.label)
-                    .font(.system(size: Theme.fontSize(12), weight: on ? .semibold : .regular))
+                    .font(.system(size: Theme.fontSize(12), weight: k == (pressed ?? highlighted) ? .semibold : .regular))
                     .foregroundStyle(Theme.tPrimary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
@@ -512,18 +515,25 @@ struct SegmentedTabs: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        guard sel != k else { return }
-                        // 高亮块用弹簧滑过去；切换范围带来的数据变化走统一的数值动画（数字滚动、环和条生长）。
-                        // 窗口是固定画布，内容怎么动都不会改变窗口的大小和位置（见 Motion.swift）。
-                        withAnimation(Motion.spring) { highlighted = k }
-                        withAnimation(Motion.value) { sel = k }
+                        guard k != (pressed ?? sel) else { return }
+                        // 统一顺序（见 `Motion.switchInOrder`）：这一帧字先加粗；画出来后换数据（数字滚动、环和条生长走统一的数值动画）；
+                        // 提交完高亮块才用弹簧滑过去。窗口是固定画布，内容怎么动都不会改变窗口的大小和位置（见 Motion.swift）。
+                        pressed = k
+                        pressSerial &+= 1
+                        let serial = pressSerial
+                        Motion.switchInOrder(select: { withAnimation(Motion.value) { sel = k } }, settle: {
+                            guard serial == pressSerial else { return }
+                            pressed = nil
+                            withAnimation(Motion.spring) { highlighted = k }
+                        })
                     }
             }
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
         .onChange(of: sel) { value in
-            guard highlighted != value else { return }
+            // 自己按出来的：高亮块等 settle 再滑；外面改的（比如别处同步了范围）直接跟上。
+            guard highlighted != value, pressed != value else { return }
             highlighted = value
         }
     }

@@ -266,8 +266,7 @@ struct PanelView: View {
                         ForEach(pageSlots, id: \.pageKey) { m in
                             let shown = m.pageKey == mode.pageKey
                             pageScroll(for: m)
-                                // 后面搭的页不是完全透明：画面也在这一轮准备好，淡入那一刻不再顿（见 `Motion.preparingOpacity`）。
-                                .opacity(shown ? 1 : Motion.preparingOpacity)
+                                .opacity(shown ? 1 : 0)
                                 .offset(y: shown || Motion.reduced ? 0 : 6)
                                 .allowsHitTesting(shown)
                                 .accessibilityHidden(!shown)
@@ -438,16 +437,17 @@ struct PanelView: View {
 
     func selectTab(_ id: String) {
         if id == Self.statsTabID {
-            guard !mode.isStats else { return }
-            go(to: lastStatsMode)
+            guard !(incoming ?? mode).isStats else { return }
+            go(to: mode.isStats ? mode : lastStatsMode)
             return
         }
         // 已在设置的子页里，再点「设置」回到目录（系统设置、iOS 都是这样）。
-        if id == PanelMode.settings.rawValue, mode == .settings, settingsPage != nil {
+        if id == PanelMode.settings.rawValue, mode == .settings, incoming == nil, settingsPage != nil {
             withAnimation(Motion.page) { settingsPage = nil }
             return
         }
-        guard let next = PanelMode(rawValue: id), next != mode else { return }
+        // 和「将要显示的页」比（后面正搭着别的页时，再点当前页 = 取消那一页，交给 go(to:)）。
+        guard let next = PanelMode(rawValue: id), next != (incoming ?? mode) else { return }
         go(to: next)
     }
 
@@ -547,6 +547,9 @@ struct PanelView: View {
     func pageScroll(for m: PanelMode) -> some View {
         // 正在显示、而且没有下一页在后面搭：只有这时才做「滚到四家一览那一行」这类跟着页面走的事。
         let live = m == mode && incoming == nil
+        // 传给下面 task 的目标：只有正在显示的页拿得到。task 里只认这个值，不回头读 `resetScrollTarget`——
+        // 不然后面搭的页一出现就读到目标开始等，正式换上来时被取消，取消分支会把目标清掉，换上来的页就不滚了（审查发现）。
+        let scrollTarget = live ? resetScrollTarget : nil
         if m == .projects {
             ScrollView(.vertical, showsIndicators: true) {
                 ProjectTrailView(cached: $trailProjects)
@@ -596,8 +599,8 @@ struct PanelView: View {
                 // 四家一览点了一行：等卡片展开长好再滚到它的重置区。用 task(id:)：从别的页切回总览时
                 // 这个滚动区是新建的，onChange 收不到初始值；用完清回 nil，下次点同一家也能再触发。
                 // 新页还在后面搭时不开始：等它正式换上来（旧页同时离开，不会把目标提前清掉）。
-                .task(id: live ? resetScrollTarget : nil) {
-                    guard let target = resetScrollTarget else { return }
+                .task(id: scrollTarget) {
+                    guard let target = scrollTarget else { return }
                     try? await Task.sleep(nanoseconds: 450_000_000)
                     // 等待中被取消（比如切到没挂这个 task 的「项目」页）：仍是这次的目标就清掉，免得回总览时自己滚过去。
                     guard !Task.isCancelled else {
@@ -717,7 +720,7 @@ struct PanelView: View {
         let tool = source.toolID
         notificationTool = tool
         expandedTools.insert(tool)
-        if mode != .cards { go(to: .cards) }
+        if (incoming ?? mode) != .cards { go(to: .cards) }
         resetScrollTarget = source.scrollID
     }
 
@@ -779,7 +782,7 @@ struct PanelView: View {
     var header: some View {
         HStack(spacing: 8) {
             Button {
-                if mode != .cards { go(to: .cards) }
+                if (incoming ?? mode) != .cards { go(to: .cards) }
             } label: {
                 PanelBrandLabel()
                     .contentShape(Rectangle())

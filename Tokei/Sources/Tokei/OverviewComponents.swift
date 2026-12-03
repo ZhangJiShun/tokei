@@ -513,6 +513,9 @@ struct PanelTabBar: View {
     var badged: Set<String> = []
     var onSelect: (String) -> Void
     @Namespace private var pill
+    /// 经典样式按下、还没换过去的那一格：图标和字先变选中色，高亮块等新页搭好、和新页淡入一起滑（见 `Motion.switchInOrder`）。
+    @State private var pending: String?
+    @State private var pressSerial = 0
     /// 同心圆角：高亮块离面板左右、底边都是 6pt，所以半径 = 面板圆角 − 6，贴着面板角时弧线平行。
     static let pillRadius = Theme.panelCornerRadius - 6
     /// 标签栏外缘离面板左右边的距离（有底色胶囊的皮肤 8pt，贴底样式 6pt）。
@@ -541,12 +544,24 @@ struct PanelTabBar: View {
     private var classicBar: some View {
         HStack(spacing: 2) {
             ForEach(tabs) { tab in
-                TabBarItem(tab: tab, on: tab.id == selected, badged: badged.contains(tab.id), pill: pill) { onSelect(tab.id) }
+                TabBarItem(tab: tab, on: tab.id == selected, lit: tab.id == (pending ?? selected),
+                           badged: badged.contains(tab.id), pill: pill) { press(tab.id) }
             }
         }
         // 高亮块用弹簧滑到新标签；切页本身的淡入淡出由 PanelView 负责。
         .animation(Motion.spring, value: selected)
         .modifier(TabBarSurface())
+    }
+
+    /// 和液态玻璃同一套顺序：这一帧先变选中色，画出来后才通知换页。点当前这一格（比如设置子页里再点「设置」回目录）照旧直接通知。
+    private func press(_ id: String) {
+        guard id != (pending ?? selected) else { onSelect(id); return }
+        pending = id
+        pressSerial &+= 1
+        let serial = pressSerial
+        Motion.switchInOrder(select: { onSelect(id) }, settle: {
+            if serial == pressSerial { pending = nil }
+        })
     }
 }
 
@@ -612,7 +627,10 @@ private struct TabBarSurface: ViewModifier {
 
 private struct TabBarItem: View {
     var tab: PanelTab
+    /// 高亮块画在这一格（跟着真正的选中走）。
     var on: Bool
+    /// 图标和字用选中色（按下就变，见 `PanelTabBar.press`）。
+    var lit: Bool
     var badged: Bool
     var pill: Namespace.ID
     var action: () -> Void
@@ -629,7 +647,7 @@ private struct TabBarItem: View {
                     .font(.system(size: Theme.fontSize(10), weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(on ? Theme.accent : (hover ? Theme.tPrimary : Theme.tSecondary))
+            .foregroundStyle(lit ? Theme.accent : (hover ? Theme.tPrimary : Theme.tSecondary))
             .frame(maxWidth: .infinity)
             .padding(.top, 5).padding(.bottom, 4)
             .overlay(alignment: .topTrailing) {

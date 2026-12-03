@@ -301,7 +301,8 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
             // 点出来的、内容已搭好正等外面换过来：外面这一刻正式换页（新页开始淡入），镜片同一刻滑。
             if let awaiting, awaiting == value {
                 self.awaiting = nil
-                slideToCurrent()
+                // 直接用 value：同一次更新里刚写的 @State 马上读回来可能还是旧值。
+                if !dragging, pos != CGFloat(value) { move(to: CGFloat(value)) }
                 return
             }
             // 点出来的、还在等内容换好：等 `settle` 再滑。外面自己改了选中（比如别处跳到设置页）：
@@ -358,7 +359,10 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
                 dragBegan = nil
                 onDragging?(false)
                 // 拖到别的格子：和点一样，先高亮、换内容，换好再吸过去；拖回原格子直接吸回去。
-                if target != selected { choose(target) } else { move(to: CGFloat(target)) }
+                // 「原格子」是正在进行的选择（按下那一刻已经选了按下的格子），不是外面还没换过来的旧选中——
+                // 不然按下 B、拖回 A 松手，B 那次照样走完，停在和松手位置相反的页（审查发现）。
+                let effective = pending ?? awaiting ?? selected
+                if target != effective { choose(target) } else { move(to: CGFloat(target)) }
             }
     }
 
@@ -475,8 +479,20 @@ struct LiquidSelectionLens<S: InsettableShape>: View {
             }
             if fx.rim > 0.001 {
                 // 不加模糊：模糊每帧都要重画，是切换时掉帧的来源之一。
-                shape.strokeBorder(AngularGradient(colors: Self.rainbow, center: .center, angle: .degrees(fx.rimAngle)), lineWidth: 1)
-                    .opacity(fx.rim)
+                // 彩虹边转圈：圆锥渐变只画一次、整块转（转动交给图层合成），描边当遮罩。原来每帧按新角度在界面线程上
+                // 用 CPU 重画一遍圆锥渐变（2026-12-03 采样：镜片动画里单这一项就占了不少）。圆锥渐变绕中心转和改起始角度
+                // 看起来一样。渐变画成边长等于对角线的正方形再转，转到任何角度都盖得住整个镜片
+                // （分段条的镜片宽高比能到 7:1，只按比例放大会在两头漏掉一截，审查发现）。
+                GeometryReader { g in
+                    let side = (g.size.width * g.size.width + g.size.height * g.size.height).squareRoot()
+                    AngularGradient(colors: Self.rainbow, center: .center)
+                        .frame(width: side, height: side)
+                        .rotationEffect(.degrees(fx.rimAngle))
+                        .position(x: g.size.width / 2, y: g.size.height / 2)
+                }
+                .mask(shape.strokeBorder(Color.white, lineWidth: 1))
+                .opacity(fx.rim)
+                .allowsHitTesting(false)
             }
         }
         .shadow(color: Color(light: Color(red: 30 / 255, green: 40 / 255, blue: 70 / 255).opacity(0.16 * d), dark: .black.opacity(0.5 * d)),

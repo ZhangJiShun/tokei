@@ -429,6 +429,11 @@ struct DashboardView: View {
             cells.append(Cell(id: i, row: row, col: col, activity: activityMap[ds] ?? 0, dateStr: ds))
         }
         let cols = (cells.last?.col ?? 0) + 1
+        // 按「列 × 行」一次排好，画格子时直接取（2026-12-03 采样：原来每格都在 371 天里从头找一遍，
+        // 一次 body 约 7 万次比较，是看板换上来时最重的一块）。
+        var grid = Array(repeating: [Cell?](repeating: nil, count: 7), count: cols)
+        for cell in cells { grid[cell.col][cell.row] = cell }
+        let palette = Self.heatColors
         let cellSize: CGFloat = heatRange == 1 ? 20 : 12
         let gap: CGFloat = heatRange == 1 ? 3 : 2
         let radius: CGFloat = heatRange == 1 ? 4 : 2.5
@@ -448,16 +453,19 @@ struct DashboardView: View {
                         ForEach(0..<cols, id: \.self) { c in
                             VStack(spacing: gap) {
                                 ForEach(0..<7, id: \.self) { r in
-                                    let cell = cells.first { $0.row == r && $0.col == c }
+                                    let cell = grid[c][r]
                                     let ds = cell?.dateStr ?? ""
                                     let activity = cell?.activity ?? 0
                                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                        .fill(heatColor(activity: activity, max: maxActivity))
+                                        .fill(heatColor(activity: activity, max: maxActivity, palette: palette))
                                         .frame(width: cellSize, height: cellSize)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                            .strokeBorder(selectedCell == ds ? Theme.tPrimary : .clear, lineWidth: 2)
-                                    )
+                                    // 只有选中的那一格画描边：原来 378 格每格都叠一层透明描边。
+                                    .overlay {
+                                        if !ds.isEmpty, selectedCell == ds {
+                                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                                .strokeBorder(Theme.tPrimary, lineWidth: 2)
+                                        }
+                                    }
                                     .contentShape(Rectangle())
                                     .onTapGesture {
                                         let next = selectedCell == ds ? nil : ds
@@ -498,13 +506,14 @@ struct DashboardView: View {
         ]
     }
 
-    func heatColor(activity: Double, max: Double) -> Color {
-        if activity <= 0 || max <= 0 { return Self.heatColors[0] }
+    /// `palette` 传进来一次算好的 `heatColors`：它每次取都要新建 5 个颜色，几百个格子各取一遍不划算。
+    func heatColor(activity: Double, max: Double, palette: [Color] = Self.heatColors) -> Color {
+        if activity <= 0 || max <= 0 { return palette[0] }
         let ratio = min(activity / max, 1.0)
-        if ratio < 0.15 { return Self.heatColors[1] }
-        if ratio < 0.35 { return Self.heatColors[2] }
-        if ratio < 0.60 { return Self.heatColors[3] }
-        return Self.heatColors[4]
+        if ratio < 0.15 { return palette[1] }
+        if ratio < 0.35 { return palette[2] }
+        if ratio < 0.60 { return palette[3] }
+        return palette[4]
     }
 
     var heatmapLegend: some View {

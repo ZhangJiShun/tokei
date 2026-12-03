@@ -36,7 +36,7 @@ extension PanelView {
             // 关掉资讯：底栏那一格消失，进行中的请求取消；正停在资讯页就回总览。
             guard !enabled else { return }
             NewsStore.shared.stopAll()
-            if mode == .news { go(to: .cards) }
+            if mode == .news || incoming == .news { go(to: .cards) }
         }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
             ResetMonitor.codex.refresh(enabled: enabled && showCodex)

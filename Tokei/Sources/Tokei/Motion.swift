@@ -229,11 +229,6 @@ extension Motion {
             afterCommit(settle)
         }
     }
-
-    /// 后面悄悄准备、还没换上来的内容用的不透明度：不能是 0。SwiftUI 对完全透明的视图不生成画面，
-    /// 那样「生成画面」这步重活会拖到它出现、开始淡入的那一刻，动画一开始就顿一下；
-    /// 留 0.001（肉眼看不见）让它在后面就把画面准备好。
-    static let preparingOpacity = 0.001
 }
 
 /// 面板长时隐藏后的轻量清理信号：只触发 `KeepAliveSwitch` 卸载非当前子页，不唤醒整个 `StoreGate`。
@@ -287,7 +282,7 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
                         // 显示 / 藏起来时排版一步到位，不做动画——否则卡片、数字会从压扁的位置飞过来。
                         // 只在 `on` 变的那一下关掉动画，页面自己的数字滚动、展开收起照常。
                         .animation(nil, value: kept)
-                        .opacity(on ? 1 : (id == preparing ? Motion.preparingOpacity : 0))
+                        .opacity(on ? 1 : 0)
                         .animation(on ? Motion.page : Motion.pageOut, value: on)
                         .allowsHitTesting(on)
                         .accessibilityHidden(!on)
@@ -335,8 +330,7 @@ private struct StaggerIn: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // 还没浮现时也不是完全透明（见 `Motion.preparingOpacity`）：在后面搭的页先把画面准备好。
-            .opacity(shown ? 1 : Motion.preparingOpacity)
+            .opacity(shown ? 1 : 0)
             .offset(y: shown || Motion.reduced ? 0 : 10)
             .onAppear(perform: start)
             .onChange(of: pageActive) { _ in start() }
