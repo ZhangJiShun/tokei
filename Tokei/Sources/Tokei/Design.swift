@@ -692,14 +692,11 @@ struct ChoiceSegmented<ID: Hashable>: View {
         pending = id
         pressSerial &+= 1
         let serial = pressSerial
-        Motion.afterCommit {
-            selection = id
-            Motion.afterCommit {
-                guard serial == pressSerial else { return }
-                pending = nil
-                held = nil
-            }
-        }
+        Motion.switchInOrder(select: { selection = id }, settle: {
+            guard serial == pressSerial else { return }
+            pending = nil
+            held = nil
+        })
     }
 }
 

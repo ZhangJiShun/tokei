@@ -40,12 +40,23 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertIn("DispatchQueue.main.async(execute: body)", fn, "再排到下一轮执行")
         self.assertIn("CFRunLoopWakeUp", fn, "主线程可能正闲着，要叫醒它走到这一步")
         self.assertIn("static let commitOrder = 2_000_000", motion)
+        # 顺序只写一处：所有切换控件都调它
+        seq = body(motion, "static func switchInOrder", "static let preparingOpacity")
+        self.assertRegex(seq, r"afterCommit \{\s*select\(\)\s*afterCommit\(settle\)")
+
+    def test_hidden_content_is_drawn_before_it_shows(self):
+        """设备上实测：只是排好版、完全透明藏着，换上来那一刻照样卡——SwiftUI 不给完全透明的视图生成画面。"""
+        motion = read("Motion.swift")
+        self.assertIn("static let preparingOpacity = 0.001", motion)
+        self.assertIn(".opacity(on ? 1 : (id == preparing ? Motion.preparingOpacity : 0))", motion)
+        self.assertIn(".opacity(shown ? 1 : Motion.preparingOpacity)", motion, "卡片浮现前也先生成画面")
+        self.assertIn(".opacity(shown ? 1 : Motion.preparingOpacity)", panel(), "后面搭的整页也先生成画面")
 
     def test_liquid_track_highlights_then_selects_then_slides(self):
         track = body(read("LiquidGlass.swift"), "struct LiquidTrack<", "private struct LiquidLensTimeline")
         choose = body(track, "private func choose(", "private func settle(")
         self.assertNotIn("move(to:", choose, "按下时镜片不动")
-        self.assertRegex(choose, r"pending = index[\s\S]*Motion\.afterCommit \{\s*onSelect\(index\)\s*Motion\.afterCommit",
+        self.assertRegex(choose, r"pending = index[\s\S]*Motion\.switchInOrder\(select: \{ onSelect\(index\) \}",
                          "先高亮，画出来后换内容，提交完再滑")
         self.assertIn("serial == pressSerial", choose, "连点两格只认最后一次")
         self.assertNotIn("DispatchQueue.main.async { onSelect", track)
@@ -68,8 +79,8 @@ class SwitchOrderTests(unittest.TestCase):
         seg = body(read("Design.swift"), "struct ChoiceSegmented<", "struct AccountBadge")
         press = body(seg, "private func press(", "\n    }\n}")
         self.assertNotIn("DispatchQueue.main.async", press)
-        self.assertRegex(press, r"held = thumbAt\s*pending = id[\s\S]*Motion\.afterCommit \{\s*selection = id\s*Motion\.afterCommit",
-                         "高亮块留在原处 → 画出来后改选中 → 提交完高亮块才滑")
+        self.assertRegex(press, r"held = thumbAt\s*pending = id[\s\S]*Motion\.switchInOrder\(select: \{ selection = id \}",
+                         "高亮块留在原处 → 画出来后改选中 → 提交完高亮块才滑（和 LiquidTrack 同一个入口）")
         self.assertIn("value: thumbAt)", seg, "高亮块的动画跟着 thumbAt，不跟按下")
 
     def test_every_page_switch_goes_through_go_to(self):
@@ -84,7 +95,7 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertNotRegex(p, r"withAnimation\(Motion\.page\) \{\s*(prepare\(\)\s*)?mode = \.", "换页不能绕过 go(to:)")
         self.assertIn("ForEach(pageSlots, id: \\.pageKey)", p)
         container = body(p, "ForEach(pageSlots, id: \\.pageKey)", ".transition(Motion.pageTransition)")
-        for needle in (".opacity(shown ? 1 : 0)", ".allowsHitTesting(shown)", ".environment(\\.tokeiPageActive, shown)"):
+        for needle in (".opacity(shown ? 1 : Motion.preparingOpacity)", ".allowsHitTesting(shown)", ".environment(\\.tokeiPageActive, shown)"):
             self.assertIn(needle, container)
         self.assertIn("insertion: .identity", read("Motion.swift"), "新页不靠出现时的过渡淡入")
 

@@ -266,7 +266,8 @@ struct PanelView: View {
                         ForEach(pageSlots, id: \.pageKey) { m in
                             let shown = m.pageKey == mode.pageKey
                             pageScroll(for: m)
-                                .opacity(shown ? 1 : 0)
+                                // 后面搭的页不是完全透明：画面也在这一轮准备好，淡入那一刻不再顿（见 `Motion.preparingOpacity`）。
+                                .opacity(shown ? 1 : Motion.preparingOpacity)
                                 .offset(y: shown || Motion.reduced ? 0 : 6)
                                 .allowsHitTesting(shown)
                                 .accessibilityHidden(!shown)

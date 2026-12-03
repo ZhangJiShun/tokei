@@ -373,10 +373,8 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
         awaiting = nil
         pressSerial &+= 1
         let serial = pressSerial
-        Motion.afterCommit {
-            onSelect(index)
-            Motion.afterCommit { if serial == pressSerial { settle(index) } }
-        }
+        Motion.switchInOrder(select: { onSelect(index) },
+                             settle: { if serial == pressSerial { settle(index) } })
     }
 
     /// 内容换好了：放下「等待」，镜片滑到外面现在的选中。
