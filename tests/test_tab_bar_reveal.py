@@ -114,7 +114,11 @@ class TabBarRevealTests(unittest.TestCase):
         """装机实测：从「更多」菜单点页面像卡了一下；滑出 / 滑下时整个面板跟着重算。"""
         bar = (SRC / "FloatingTabBar.swift").read_text(encoding="utf-8")
         menu = bar[bar.index("private var moreMenu"):bar.index("/// 当前页那一格的图标中心")]
-        self.assertIn("DispatchQueue.main.async { onSelect(id) }", menu, "菜单里选页要推到下一轮，先让菜单收起")
+        # 2026-12-03 改顺序：先换页（新页在后面悄悄搭好，菜单不动），搭好、提交完菜单收起和新页淡入一起开始。
+        # 原来先收菜单、下一轮再搭页，菜单收到一半被搭页冻住。
+        self.assertNotIn("DispatchQueue.main.async", menu, "菜单不再先收起、下一轮才换页")
+        self.assertLess(menu.index("onSelect(tab.id)"), menu.index("Motion.afterCommit { menuOpen = false }"),
+                        "先换页，提交完再收菜单")
         panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
         self.assertIn("@State var tabFold = TabBarFoldModel()", panel,
                       "面板只持有底栏规则、不订阅，不然每次滑出 / 滑下整个面板都要重算")

@@ -224,6 +224,14 @@ struct LiquidFXTimeline<Trigger: Equatable, Content: View>: View {
 ///   而且镜片的位移放在逐帧计时器的外面——放在里面时，计时器一启动就会打断位移动画，镜片直接跳到终点。
 /// - 逐帧计算（拉伸、发光、彩虹边）只发生在镜片自己身上；新图标的放大只发生在新选中的那一格上；
 ///   其他格子在切换时不重算。整条轻轻鼓一下用两段普通动画，不逐帧算。
+///
+/// 顺序（2026-12-03 实测后重排，效果图 https://claude.ai/artifact/8eN84RzKQvhbWvQySZ1iHW）：
+/// 换内容是重活（切到统计页一次占住界面线程 0.12–0.16 秒），这期间 SwiftUI 的动画全部停住。原来镜片先动、
+/// 下一轮换内容，镜片刚起步就被冻在原地，换完一下子跳到半路——就是「卡一下」。现在分三步：
+/// 1. 按下那一帧：新格子先变成选中样式（图标变实心、字加粗），镜片不动；
+/// 2. 这一帧画出来后才通知外面换内容（重活在这一轮提交里做完）；
+/// 3. 内容换好、提交完，镜片才滑过去、整条轻鼓一下、新图标放大——动画开始前重活已经做完，中途不会再停。
+/// 轻的切换只晚一两帧，看不出来。外面自己改了选中（别处跳页）也一样，等那一轮提交完再滑。
 struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     var count: Int
     /// 选中的格子；-1 表示这一排里没有选中项，镜片淡出。
@@ -253,14 +261,24 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     @State private var fxTrigger = 0
     @State private var bulge = false
     @State private var width: CGFloat = 0
+    /// 按下了、正等外面换好内容的那一格：先按它高亮，镜片等内容换好再滑（见上面「顺序」）。
+    @State private var pending: Int?
+    /// 外面传进来的选中，记在状态里：推迟执行的那几步要读到最新的值（结构体里的 `selected` 是按下那一刻的旧值）。
+    @State private var current = -1
+    /// 第几次按下：连点两格时，只让最后一次的「换好了」放下等待，前一次的不抢先把镜片滑走。
+    @State private var pressSerial = 0
+    /// 内容已经搭好、但外面还没正式换过来的那一格（整页切换要再等一轮才换页，见 `PanelView.go(to:)`）：
+    /// 高亮先留在它上面，外面一换过来，镜片就和新页淡入同一刻起步。
+    @State private var awaiting: Int?
 
     var body: some View {
-        let lit = dragging ? min(max(Int(pos.rounded()), 0), count - 1) : selected
+        let lit = dragging ? min(max(Int(pos.rounded()), 0), count - 1) : (pending ?? awaiting ?? selected)
         HStack(spacing: spacing) {
             ForEach(0..<count, id: \.self) { i in
                 // 每格一个平时暂停的计时器：哪一格变成高亮（或切换时它正高亮），哪一格就播放一次图标放大、棱镜错位、文字下沉；
                 // 其他格子不跑计时器、不重算。
-                LiquidFXTimeline(trigger: "\(fxTrigger)|\(i == lit)", enabled: i == lit && !dragging) { fx in
+                // 等内容换好、镜片起步时才播（pending 期间不播，不然按下就开始、搭页时冻住、起步时又重播一遍）。
+                LiquidFXTimeline(trigger: "\(fxTrigger)|\(i == lit)", enabled: i == lit && !dragging && pending == nil && awaiting == nil) { fx in
                     cell(i, i == lit, i == lit ? fx.scaled(intensity) : .rest)
                 }
                 .frame(maxWidth: .infinity)
@@ -274,11 +292,22 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
         .padding(padding)
         .background(surface())
         .scaleEffect(x: bulge ? 1 + 0.025 * intensity : 1, y: bulge ? 1 + 0.06 * intensity : 1, anchor: UnitPoint(x: 0.5, y: 0.6))
-        .onAppear { if !placed { pos = CGFloat(max(selected, 0)); placed = true } }
+        .onAppear {
+            current = selected
+            if !placed { pos = CGFloat(max(selected, 0)); placed = true }
+        }
         .onChange(of: selected) { value in
-            // 点击、拖动松手时镜片已经先动了；这里只处理外部改了选中（比如别处跳到设置页）。
-            guard !dragging, value >= 0, pos != CGFloat(value) else { return }
-            move(to: CGFloat(value))
+            current = value
+            // 点出来的、内容已搭好正等外面换过来：外面这一刻正式换页（新页开始淡入），镜片同一刻滑。
+            if let awaiting, awaiting == value {
+                self.awaiting = nil
+                slideToCurrent()
+                return
+            }
+            // 点出来的、还在等内容换好：等 `settle` 再滑。外面自己改了选中（比如别处跳到设置页）：
+            // 也等这一轮提交完再滑，这一轮里往往有换页的重活。
+            guard pending == nil, awaiting == nil, !dragging, value >= 0 else { return }
+            Motion.afterCommit { slideToCurrent() }
         }
     }
 
@@ -328,8 +357,8 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
                 dragging = false
                 dragBegan = nil
                 onDragging?(false)
-                move(to: CGFloat(target))
-                if target != selected { notify(target) }
+                // 拖到别的格子：和点一样，先高亮、换内容，换好再吸过去；拖回原格子直接吸回去。
+                if target != selected { choose(target) } else { move(to: CGFloat(target)) }
             }
     }
 
@@ -337,16 +366,36 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
         min(max(Int(x / max(1, cellWidth + spacing)), 0), count - 1)
     }
 
-    /// 镜片先动，下一轮再通知外面换内容：换页、重新加载的重活不压住镜片的第一帧。
-    private func notify(_ index: Int) {
-        DispatchQueue.main.async { onSelect(index) }
+    /// 见上面「顺序」：这一帧先高亮新格子；画出来后通知外面换内容；内容换好提交完，镜片再滑。
+    private func choose(_ index: Int) {
+        guard index != (pending ?? awaiting ?? selected) else { return }
+        pending = index
+        awaiting = nil
+        pressSerial &+= 1
+        let serial = pressSerial
+        Motion.afterCommit {
+            onSelect(index)
+            Motion.afterCommit { if serial == pressSerial { settle(index) } }
+        }
     }
 
-    private func choose(_ index: Int) {
-        guard index != selected else { return }
-        // 镜片先动，再通知外面换内容：换页的重活不压住镜片的第一帧。
-        move(to: CGFloat(index))
-        notify(index)
+    /// 内容换好了：放下「等待」，镜片滑到外面现在的选中。
+    /// 外面还没换过来（整页切换的第二步和这里在同一轮）：高亮留在新格子上等它（见 `awaiting`）；
+    /// 再过一轮还没换过来，就是外面没接受这次选择，回到原来那格。
+    private func settle(_ index: Int) {
+        pending = nil
+        guard current != index else { slideToCurrent(); return }
+        awaiting = index
+        Motion.afterCommit {
+            guard awaiting == index else { return }
+            awaiting = nil
+            slideToCurrent()
+        }
+    }
+
+    private func slideToCurrent() {
+        guard pending == nil, awaiting == nil, !dragging, current >= 0, pos != CGFloat(current) else { return }
+        move(to: CGFloat(current))
     }
 
     /// 镜片带过冲滑到 target，同时播放切换动效、整条轻轻鼓一下。

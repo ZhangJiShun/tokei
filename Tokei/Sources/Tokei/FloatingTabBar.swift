@@ -430,15 +430,22 @@ final class TabBarFoldModel: ObservableObject {
 struct TabBarScrollProbe: NSViewRepresentable {
     let model: TabBarFoldModel
 
-    func makeNSView(context: Context) -> ProbeView { ProbeView(model: model) }
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView(model: model)
+        view.active = context.environment.tokeiPageActive
+        return view
+    }
 
     func updateNSView(_ view: ProbeView, context: Context) {
         view.model = model
+        view.active = context.environment.tokeiPageActive
         view.report()
     }
 
     final class ProbeView: NSView {
         weak var model: TabBarFoldModel?
+        /// 所在的页是不是正在显示：换页时新页先在后面搭（见 `PanelView.go(to:)`），那时不报，免得底栏跟着看不见的页走。
+        var active = true
 
         init(model: TabBarFoldModel) {
             self.model = model
@@ -459,7 +466,7 @@ struct TabBarScrollProbe: NSViewRepresentable {
         }
 
         func report() {
-            guard window != nil, let scroll = enclosingScrollView, let model, model.scrollView !== scroll else { return }
+            guard active, window != nil, let scroll = enclosingScrollView, let model, model.scrollView !== scroll else { return }
             model.scrollView = scroll
         }
     }
@@ -655,10 +662,8 @@ struct FloatingTabBar: View {
     private var track: some View {
         LiquidTrack(count: mainTabs.count, selected: mainTabs.firstIndex { $0.id == selected } ?? -1,
                     padding: 4, intensity: 0.8,
-                    onSelect: { i in
-                        let id = mainTabs[i].id
-                        DispatchQueue.main.async { onSelect(id) }
-                    },
+                    // 组件自己会等新格子高亮那一帧画出来再通知换页（见 `LiquidTrack`「顺序」），这里不再多推一轮。
+                    onSelect: { i in onSelect(mainTabs[i].id) },
                     onDragging: { model.dragging = $0 },
                     surface: { FloatingTrackBacking() },
                     lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx).opacity(contentShown ? 1 : 0) },
@@ -729,11 +734,11 @@ struct FloatingTabBar: View {
         VStack(spacing: 0) {
             ForEach(moreTabs) { tab in
                 FloatingMenuRow(tab: tab, on: tab.id == selected, badged: badged.contains(tab.id)) {
-                    menuOpen = false
-                    // 和胶囊里的格子一样推到下一轮再换页：先让菜单收起的第一帧画出来，
-                    // 不然新页面的搭建和菜单收起挤在同一帧，点下去像卡了一下（装机实测）。
-                    let id = tab.id
-                    DispatchQueue.main.async { onSelect(id) }
+                    // 和胶囊里的格子同一套顺序（2026-12-03）：先换页——新页在后面悄悄搭好，菜单这时不动；
+                    // 搭好、提交完，菜单收起和新页淡入同一刻开始。原来先收菜单、下一轮再搭页，
+                    // 菜单收到一半被搭页冻住（装机实测「卡一下」）。
+                    onSelect(tab.id)
+                    Motion.afterCommit { menuOpen = false }
                 }
             }
         }

@@ -529,11 +529,8 @@ struct PanelTabBar: View {
     private var liquidBar: some View {
         LiquidTrack(count: tabs.count, selected: tabs.firstIndex { $0.id == selected } ?? -1,
                            padding: 0, intensity: 0.8,
-                           onSelect: { i in
-                               // 下一轮再换页：圆角块这一帧先动起来，换页的重活不压住它。
-                               let id = tabs[i].id
-                               DispatchQueue.main.async { onSelect(id) }
-                           },
+                           // 组件自己会等新格子高亮那一帧画出来再通知换页（见 `LiquidTrack`「顺序」），这里不再多推一轮。
+                           onSelect: { i in onSelect(tabs[i].id) },
                            surface: { Color.clear },
                            // 选中块的外形恢复原版：圆角矩形（和面板四角同心），不是胶囊。
                            lens: { fx in LiquidSelectionLens(shape: RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous), fx: fx) },

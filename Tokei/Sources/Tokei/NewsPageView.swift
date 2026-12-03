@@ -48,8 +48,10 @@ struct NewsPageView: View {
     @State private var fullDigests: Set<String> = []
 
     var body: some View {
-        Group {
-            if section == .hot { hotPage } else { dailyPage }
+        // 热点 | 日报两边看过的都留着（切回来不重搭），换边也是「先在后面排好版、提交完再淡入」，
+        // 新的那边卡片也等那一刻才依次浮现（见 `KeepAliveSwitch`；2026-12-03 实测切到日报一次占住界面线程 0.06–0.09 秒）。
+        KeepAliveSwitch(selection: section, ids: [NewsSection.hot, NewsSection.daily]) { s in
+            if s == .hot { hotPage } else { dailyPage }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { if panelVisible { store.beginViewing() } }

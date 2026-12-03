@@ -36,7 +36,7 @@ extension PanelView {
             // 关掉资讯：底栏那一格消失，进行中的请求取消；正停在资讯页就回总览。
             guard !enabled else { return }
             NewsStore.shared.stopAll()
-            if mode == .news { withAnimation(Motion.page) { mode = .cards } }
+            if mode == .news { go(to: .cards) }
         }
         .onChange(of: codexResetAnnouncementsEnabled) { enabled in
             ResetMonitor.codex.refresh(enabled: enabled && showCodex)
@@ -1388,10 +1388,7 @@ extension PanelView {
 
     /// 深链：从别的页直接跳到某个设置子页的某一行（展开它、滚过去、闪一下）。`row` 为 nil 只进子页。
     func openSettings(_ page: SettingsPage?, row: String? = nil) {
-        withAnimation(Motion.page) {
-            mode = .settings
-            settingsPage = page
-        }
+        go(to: .settings) { settingsPage = page }
         guard let row else { return }
         settingsOpen.insert(row)
         if row.hasPrefix("ai-"), aiToolGroups.rest.contains(where: { "ai-\($0.id)" == row }) {
@@ -1650,7 +1647,7 @@ extension PanelView {
                 resetAnnouncementToggle(.claude, isOn: $claudeResetAnnouncementsEnabled)
                 settingsChildNote(L("多账号、自动唤醒、会话同步和账号编号都在「账号」页的 Claude 卡里。"))
                 settingsChildButton(icon: "person.2", title: L("去账号页")) {
-                    withAnimation(Motion.page) { mode = .accounts }
+                    go(to: .accounts)
                 }
             })
         case "codex":
@@ -1661,7 +1658,7 @@ extension PanelView {
                                     note: L("默认开启，可随时关闭。登录令牌里的到期日续费后不会更新，开启后在日期过期时向 chatgpt.com 核实一次真实到期日（用 Codex 登录凭据，只读，结果缓存，失败 30 分钟内不重试）。"))
                 resetAnnouncementToggle(.codex, isOn: $codexResetAnnouncementsEnabled)
                 settingsChildButton(icon: "person.2", title: L("账号与订阅在「账号」页")) {
-                    withAnimation(Motion.page) { mode = .accounts }
+                    go(to: .accounts)
                 }
                 .padding(.top, 4)
             })

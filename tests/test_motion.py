@@ -51,7 +51,9 @@ class MotionTests(unittest.TestCase):
 
     def test_pages_fade_and_cards_stagger(self):
         panel = read("PanelView.swift")
-        self.assertIn("withAnimation(Motion.page) { mode = next }", panel)
+        # 换页统一走 go(to:)：先在后面搭好，下一轮再淡入（2026-12-03，见 test_switch_order.py）
+        self.assertIn("withAnimation(Motion.pageReveal)", panel)
+        self.assertNotRegex(panel, r"withAnimation\(Motion\.page\) \{ mode = ", "换页不能绕过 go(to:) 直接带动画改 mode")
         self.assertNotIn("withAnimation(.easeInOut(duration: 0.35))", panel, "切页不再各写各的时长")
         # 总览和设置：卡片依次浮现
         self.assertGreaterEqual(panel.count(".staggerIn("), 12)

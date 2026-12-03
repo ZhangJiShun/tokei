@@ -139,7 +139,7 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertIn("animationBehavior = .none", window)
         self.assertIn("setFrame(frame, display: true, animate: false)", window)
         # 内容的过渡只在固定画布里：每页是自己的滚动视图，淡入淡出，窗口大小仍由 layout 决定
-        self.assertIn(".id(mode)", panel)
+        self.assertIn("ForEach(pageSlots, id: \\.pageKey)", panel, "每页一个滚动视图，按页面身份区分")
         self.assertIn("Motion.pageTransition", panel)
         self.assertIn("layout.pageDidChange(next.rawValue, width: pageWidth(for: next))", panel)
 

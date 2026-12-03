@@ -597,10 +597,19 @@ struct ChoiceSegmented<ID: Hashable>: View {
     /// 某个选项名字后面带的账号角标数字（Claude 多账号）；返回 nil 不带。
     var badge: ((ID) -> Int?)? = nil
     @State private var hover: Int?
-    /// 胶囊样式：按下那一刻先把高亮挪过去（带动画），下一轮才改外面的选中——换内容的重活不压住镜片。
+    /// 不走 `LiquidTrack` 的两种排法（会换行的胶囊、经典皮肤的分段条）也用同一套顺序（2026-12-03）：
+    /// 按下那一帧新选项先变选中样式（字加粗），高亮块不动；画出来后才改外面的选中（换内容的重活在这一轮做完）；
+    /// 提交完高亮块才滑过去——动画开始前重活已经做完，不会滑到一半被冻住。
     @State private var pending: ID?
+    /// 换内容期间高亮块留在哪一格（不跟着选中走）；nil 表示跟着选中。
+    @State private var held: ID?
+    /// 第几次按下：连点两格时只认最后一次。
+    @State private var pressSerial = 0
     @Namespace private var thumb
+    /// 字加粗跟着它：按下就变。
     private var shown: ID { pending ?? selection }
+    /// 高亮块画在这一格：等内容换好才挪。
+    private var thumbAt: ID { held ?? selection }
 
     var body: some View {
         // 选中块用弹簧滑到新选项；只动这个控件自己，不牵连页面别处。
@@ -613,16 +622,15 @@ struct ChoiceSegmented<ID: Hashable>: View {
                         cell: { i, on, _ in label(options[i], on: on).padding(.horizontal, 4).padding(.vertical, prominent ? 5 : 4) })
         } else if capsule {
             // 胶囊：选项多时自动换行。液态玻璃下选中块也是镜片（换行排布不能拖，只能点）。
-            LiquidFXTimeline(trigger: shown, enabled: Theme.liquid) { fx in
+            LiquidFXTimeline(trigger: thumbAt, enabled: Theme.liquid) { fx in
                 FlowRow(spacing: 6) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option, fx: fx) } }
             }
-            .animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: shown)
-            .onChange(of: selection) { value in if pending == value { pending = nil } }
+            .animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: thumbAt)
         } else {
             HStack(spacing: 2) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option, fx: .rest) } }
                 .padding(2)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
-                .animation(Motion.spring, value: selection)
+                .animation(Motion.spring, value: thumbAt)
         }
     }
 
@@ -642,15 +650,17 @@ struct ChoiceSegmented<ID: Hashable>: View {
     }
 
     private func cell(_ index: Int, _ option: (id: ID, label: String), fx: LiquidFXValues) -> some View {
-        let on = option.id == (capsule ? shown : selection)
-        let radius: CGFloat = capsule ? 99 : 7
         let liquidCapsule = capsule && Theme.liquid
+        // 经典胶囊选中是实心强调色 + 反白字：字要和高亮块一起换，不然白字先落在没底色的胶囊上看不见。
+        let on = option.id == (capsule && !liquidCapsule ? thumbAt : shown)
+        let thumbHere = option.id == thumbAt
+        let radius: CGFloat = capsule ? 99 : 7
         return label(option, on: on)
             .padding(.horizontal, capsule ? 12 : 4)
             .padding(.vertical, capsule || prominent ? 5 : 4)
             .frame(maxWidth: capsule ? nil : .infinity)
             .background {
-                if on {
+                if thumbHere {
                     if liquidCapsule {
                         LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx.scaled(0.35))
                             .matchedGeometryEffect(id: "thumb", in: thumb)
@@ -675,12 +685,21 @@ struct ChoiceSegmented<ID: Hashable>: View {
             .gesture(DragGesture(minimumDistance: 0).onChanged { _ in press(option.id) })
     }
 
-    /// 按下就选中（不等松开）。胶囊样式先挪高亮、下一轮再改选中；其余样式直接改。
+    /// 按下就选中（不等松开），顺序见 `pending`：这一帧先加粗新选项；画出来后改选中；再提交完高亮块才滑。
     private func press(_ id: ID) {
         guard id != shown else { return }
-        guard capsule else { selection = id; return }
+        held = thumbAt
         pending = id
-        DispatchQueue.main.async { selection = id }
+        pressSerial &+= 1
+        let serial = pressSerial
+        Motion.afterCommit {
+            selection = id
+            Motion.afterCommit {
+                guard serial == pressSerial else { return }
+                pending = nil
+                held = nil
+            }
+        }
     }
 }
 

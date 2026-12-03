@@ -96,6 +96,8 @@ struct PanelView: View {
     /// 离屏截图（--reset-feed）注入了公告数据的产品：强制显示它们的「额外重置」胶囊、角标和卡片块。
     static var resetPreviewSources: Set<ResetSource> = []
     @State var mode: PanelMode = PanelView.initialMode
+    /// 正在后面悄悄搭的下一页（见 `go(to:)`）：搭好、提交完，下一轮才正式换成 `mode`。
+    @State var incoming: PanelMode?
     /// 「统计」标签里上次看的是额度页还是用量（数据页）：点底部「统计」回到这一半。
     @State var lastStatsMode: PanelMode = .quotaHistory
     /// 「资讯」页顶部「热点 | 日报」停在哪一边（面板开着期间记住，切走再回来不变）。
@@ -109,6 +111,8 @@ struct PanelView: View {
         case cards, quotaHistory, dashboard, news, accounts, projects, tools, settings
         /// 额度页、数据页同属底部「统计」标签。
         var isStats: Bool { self == .quotaHistory || self == .dashboard }
+        /// 页面的身份：统计的额度、用量是同一页里的两半（页内切换），算一页。
+        var pageKey: String { isStats ? PanelView.statsTabID : rawValue }
     }
     enum ToolCardPresentation: Equatable {
         case standard
@@ -254,13 +258,22 @@ struct PanelView: View {
                 // 标题栏与底部标签栏固定，只有中间的内容区滚动。
                 VStack(spacing: 0) {
                     headerBar
-                    // 每一页是自己的滚动视图（`.id(mode)`）：切页时新页淡入、旧页淡出，滚动位置回到顶部。
-                    // 动的只是内容；窗口是固定画布，大小和位置不会跟着动（见 Motion.swift）。
+                    // 每一页是自己的滚动视图（按 `pageKey` 区分，相当于 `.id(mode)`）：切页时新页淡入、旧页淡出，
+                    // 滚动位置回到顶部。统计页的额度 | 用量是页内切换（KeepAliveSwitch），同一个 pageKey，不算换页。
+                    // 换页分两步（见 `go(to:)`）：新页先放在当前页后面悄悄搭好（看不见、不能点、卡片先不浮现），
+                    // 下一轮才淡入并轻轻上浮、旧页很快淡出。动的只是内容；窗口是固定画布，大小和位置不会跟着动（见 Motion.swift）。
                     ZStack(alignment: .top) {
-                        pageScroll
-                            // 统计页的额度 | 用量是页内切换（KeepAliveSwitch），不算换页。
-                            .id(mode.isStats ? Self.statsTabID : mode.rawValue)
-                            .transition(Motion.pageTransition)
+                        ForEach(pageSlots, id: \.pageKey) { m in
+                            let shown = m.pageKey == mode.pageKey
+                            pageScroll(for: m)
+                                .opacity(shown ? 1 : 0)
+                                .offset(y: shown || Motion.reduced ? 0 : 6)
+                                .allowsHitTesting(shown)
+                                .accessibilityHidden(!shown)
+                                .zIndex(shown ? 1 : 0)
+                                .environment(\.tokeiPageActive, shown)
+                                .transition(Motion.pageTransition)
+                        }
                     }
                     // 悬浮标签栏浮在页面上（内容从它下面滚过去），经典样式仍贴在底部占一行。
                     .overlay(alignment: .bottom) {
@@ -282,7 +295,7 @@ struct PanelView: View {
                 // 量尺寸用的自然高度分支：不套滚动视图，也不钉到 layout 的尺寸上。
                 VStack(spacing: 0) {
                     headerBar
-                    pageContent
+                    pageContent(for: mode)
                         .padding(.horizontal, Theme.outerPad)
                         .padding(.vertical, 4)
                     tabBar
@@ -319,7 +332,7 @@ struct PanelView: View {
             dialToolID = tool
             dialAuto = []
             expandedTools.insert(tool)
-            withAnimation(Motion.page) { mode = .cards }
+            go(to: .cards)
             store.quotaNavigationTool = nil
         }
         .onAppear { syncTabFoldSettings() }
@@ -415,7 +428,7 @@ struct PanelView: View {
         ]
     }
 
-    var selectedTabID: String { mode.isStats ? Self.statsTabID : mode.rawValue }
+    var selectedTabID: String { mode.pageKey }
     /// 有待装的新版本时「设置」挂橙点（悬浮样式下挂在「更多」圆钮和折叠圆钮上）。
     var badgedTabs: Set<String> { updater.pendingUpdateTag == nil ? [] : [PanelMode.settings.rawValue] }
 
@@ -425,7 +438,7 @@ struct PanelView: View {
     func selectTab(_ id: String) {
         if id == Self.statsTabID {
             guard !mode.isStats else { return }
-            withAnimation(Motion.page) { mode = lastStatsMode }
+            go(to: lastStatsMode)
             return
         }
         // 已在设置的子页里，再点「设置」回到目录（系统设置、iOS 都是这样）。
@@ -434,7 +447,46 @@ struct PanelView: View {
             return
         }
         guard let next = PanelMode(rawValue: id), next != mode else { return }
-        withAnimation(Motion.page) { mode = next }
+        go(to: next)
+    }
+
+    /// 此刻要摆出来的页：当前页，加上正在后面搭的下一页（如果有）。
+    var pageSlots: [PanelMode] {
+        guard let incoming, incoming.pageKey != mode.pageKey else { return [mode] }
+        return [mode, incoming]
+    }
+
+    /// 换页统一走这里（底栏、「更多」菜单、标题栏点 Tokei 回主页、四家一览跳总览、设置里的跳转、额度提醒跳总览）。
+    /// 2026-12-03 实测：搭一页是重活（统计页一次占住界面线程 0.11–0.17 秒），这期间所有动画都停住。
+    /// 原来新页一出来就开始淡入，搭页把淡入和底栏镜片冻在半路、搭完一下子跳过去——就是「卡一下」。现在分两步：
+    /// 1. 这一轮把新页放在当前页后面悄悄搭好（看不见、不动画），`prepare` 也在这时做（比如设置该停在哪个子页）；
+    /// 2. 搭好、提交完，下一轮才正式换过去：新页淡入上浮、旧页淡出，底栏镜片也在这一刻滑（见 `LiquidTrack`「顺序」），
+    ///    动画开始前重活已经做完，中途不会再停。
+    /// 同一页里的切换（统计的额度 | 用量、已在设置页里换子页）不分两步，直接带动画换。
+    func go(to next: PanelMode, prepare: () -> Void = {}) {
+        guard scrollable, next.pageKey != mode.pageKey else {
+            // 后面正搭着别的页时又回到当前页：那一页作废。
+            incoming = nil
+            withAnimation(Motion.page) {
+                prepare()
+                mode = next
+            }
+            return
+        }
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            prepare()
+            incoming = next
+        }
+        Motion.afterCommit {
+            // 这期间又点了别的页：以最后一次为准，这一步作废。
+            guard incoming == next else { return }
+            withAnimation(Motion.pageReveal) {
+                mode = next
+                incoming = nil
+            }
+        }
     }
 
     /// 经典样式：贴底的 7 格，固定在面板底部。
@@ -468,7 +520,7 @@ struct PanelView: View {
                                       (id: PanelMode.dashboard, label: L("用量"))],
                             selection: Binding(get: { mode }, set: { next in
                                 guard next != mode else { return }
-                                // 镜片已经先动（LiquidTrack 下一轮才通知）；两页常驻，切换只是显示其中一页。
+                                // 两页常驻，切换只是显示其中一页。镜片等这一轮换好才滑（LiquidTrack「顺序」）。
                                 mode = next
                             }),
                             prominent: true)
@@ -489,9 +541,12 @@ struct PanelView: View {
         usesFloatingTabBar ? FloatingTabBar.contentInset(tabBarMode) : 0
     }
 
+    /// 某一页的滚动区。换页时会同时有两页（当前页和后面正在搭的下一页），所以按传进来的 `m` 画，不读 `mode`。
     @ViewBuilder
-    var pageScroll: some View {
-        if mode == .projects {
+    func pageScroll(for m: PanelMode) -> some View {
+        // 正在显示、而且没有下一页在后面搭：只有这时才做「滚到四家一览那一行」这类跟着页面走的事。
+        let live = m == mode && incoming == nil
+        if m == .projects {
             ScrollView(.vertical, showsIndicators: true) {
                 ProjectTrailView(cached: $trailProjects)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -507,7 +562,7 @@ struct PanelView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     Color.clear.frame(height: 0).id(Self.pageTopID)
-                    pageContent
+                    pageContent(for: m)
                         .padding(.horizontal, Theme.outerPad)
                         .padding(.vertical, 4)
                         // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
@@ -519,11 +574,11 @@ struct PanelView: View {
                         .background { if usesFloatingTabBar { TabBarScrollProbe(model: tabFold) } }
                 }
                 // 统计页「额度 | 用量」和资讯页「热点 | 日报」都是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
-                .onChange(of: mode) { next in
+                .onChange(of: m) { next in
                     if next.isStats { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
                 .onChange(of: newsSection) { _ in
-                    if mode == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+                    if m == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
                 // 面板关上后滚回顶部：视图树关上后一直留着，不滚回去下次打开会停在上次滚到的地方
                 // （看着像一打开就在底部），悬浮底栏「在顶部先藏起」也就不起作用。等关上一会儿再滚，看不到页面跳；
@@ -535,11 +590,12 @@ struct PanelView: View {
                     }
                 }
                 .onChange(of: newsScrollTopTick) { _ in
-                    if mode == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+                    if m == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
                 // 四家一览点了一行：等卡片展开长好再滚到它的重置区。用 task(id:)：从别的页切回总览时
                 // 这个滚动区是新建的，onChange 收不到初始值；用完清回 nil，下次点同一家也能再触发。
-                .task(id: resetScrollTarget) {
+                // 新页还在后面搭时不开始：等它正式换上来（旧页同时离开，不会把目标提前清掉）。
+                .task(id: live ? resetScrollTarget : nil) {
                     guard let target = resetScrollTarget else { return }
                     try? await Task.sleep(nanoseconds: 450_000_000)
                     // 等待中被取消（比如切到没挂这个 task 的「项目」页）：仍是这次的目标就清掉，免得回总览时自己滚过去。
@@ -551,8 +607,10 @@ struct PanelView: View {
                     resetScrollTarget = nil
                 }
                 // 工具行展开 / 收起：滚动和卡片高度用同一条弹簧同时走（见 followToolDisclosure）。
-                .onPreferenceChange(RevealHeightsKey.self) { toolScrollMetrics.contents = $0 }
+                // 只认总览页：换页时另一页（没有工具行）报上来的空表不能把总览量到的高度冲掉。
+                .onPreferenceChange(RevealHeightsKey.self) { if m == .cards { toolScrollMetrics.contents = $0 } }
                 .onChange(of: expandedTools) { [old = expandedTools] next in
+                    guard m == .cards else { return }
                     followToolDisclosure(old: old, next: next, proxy: proxy)
                 }
                 // 深链跳到设置某一行：滚到那一行（它闪的同时）。
@@ -658,20 +716,19 @@ struct PanelView: View {
         let tool = source.toolID
         notificationTool = tool
         expandedTools.insert(tool)
-        if mode != .cards { withAnimation(Motion.page) { mode = .cards } }
+        if mode != .cards { go(to: .cards) }
         resetScrollTarget = source.scrollID
     }
 
     /// 顶部箭头的去处：设置目录底部「系统」卡的版本那一行。本地版不在 App 里安装，决定都在那里做。
     func openUpdateSection() {
-        settingsPage = nil
-        withAnimation(Motion.page) { mode = .settings }
+        go(to: .settings) { settingsPage = nil }
     }
 
-    var pageContent: some View {
+    func pageContent(for m: PanelMode) -> some View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
-            if mode.isStats {
-                KeepAliveSwitch(selection: mode, ids: [PanelMode.quotaHistory, PanelMode.dashboard],
+            if m.isStats {
+                KeepAliveSwitch(selection: m, ids: [PanelMode.quotaHistory, PanelMode.dashboard],
                                 trimModel: store.panelTrimModel) { page in
                     if page == .quotaHistory {
                         QuotaHistoryView(history: store.quotaHistory,
@@ -681,19 +738,19 @@ struct PanelView: View {
                         DashboardView(store: store)
                     }
                 }
-            } else if mode == .accounts {
+            } else if m == .accounts {
                 AccountsPageView(store: store) { row in
                     openSettings(.aiTools, row: row)
                 }
-            } else if mode == .projects {
+            } else if m == .projects {
                 ProjectTrailView(cached: $trailProjects)
-            } else if mode == .news {
+            } else if m == .news {
                 NewsPageView(store: NewsStore.shared, section: newsSection,
                              panelVisible: store.popoverVisible,
                              onScrollTop: { newsScrollTopTick += 1 })
-            } else if mode == .tools {
+            } else if m == .tools {
                 toolsContent
-            } else if mode == .settings {
+            } else if m == .settings {
                 settingsContent
             } else if let u = store.usage {
                 overviewContent(u)
@@ -721,7 +778,7 @@ struct PanelView: View {
     var header: some View {
         HStack(spacing: 8) {
             Button {
-                if mode != .cards { withAnimation(Motion.page) { mode = .cards } }
+                if mode != .cards { go(to: .cards) }
             } label: {
                 PanelBrandLabel()
                     .contentShape(Rectangle())

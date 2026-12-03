@@ -164,11 +164,13 @@ enum Motion {
 
     /// 页面整体的出入场：新页淡入、旧页淡出，各用各的节奏。
     static var pageTransition: AnyTransition {
-        // 新页晚一点点再淡入并轻轻上浮 6pt：旧页先让开，两页不长时间叠影。
-        .asymmetric(insertion: (reduced ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .offset(y: 6)))
-                        .animation(page.delay(reduced ? 0 : 0.05)),
-                    removal: AnyTransition.opacity.animation(pageOut))
+        // 新页不靠出现时的过渡淡入：它先在后面悄悄搭好（看不见），下一轮再由 `pageReveal` 淡入上浮（见 `PanelView.go(to:)`）。
+        // 这里只管旧页离开时很快淡出。
+        .asymmetric(insertion: .identity, removal: AnyTransition.opacity.animation(pageOut))
     }
+
+    /// 新页从后面换上来：晚一点点再淡入并轻轻上浮 6pt，旧页先让开，两页不长时间叠影。
+    static var pageReveal: Animation { reduced ? page : page.delay(0.05) }
 
     /// 页内切换（顶部选项不动、下面换内容，如回顾的时间范围、额度周期的工具）的通用规则
     /// （2026-11-17 对比效果图定稿「建议版」，回到改版前的节奏）：
@@ -185,12 +187,38 @@ extension View {
 }
 
 private struct TokeiPanelVisibleKey: EnvironmentKey { static let defaultValue = true }
+private struct TokeiPageActiveKey: EnvironmentKey { static let defaultValue = true }
 extension EnvironmentValues {
     /// 主面板当前是否正在屏幕上显示；隐藏时用于门控骨架屏与连续动画，离屏截图默认为 true。
     var tokeiPanelVisible: Bool {
         get { self[TokeiPanelVisibleKey.self] }
         set { self[TokeiPanelVisibleKey.self] = newValue }
     }
+    /// 这一页是不是当前显示的页。换页时新页先在后面悄悄搭好（见 `PanelView.go(to:)`），那时为 false：
+    /// 卡片的依次浮现先不开始，滚动区也先不报给底栏、皮肤背景，等它真正换上来再说。
+    var tokeiPageActive: Bool {
+        get { self[TokeiPageActiveKey.self] }
+        set { self[TokeiPageActiveKey.self] = newValue }
+    }
+}
+
+extension Motion {
+    /// 等这一轮界面更新（刚改的状态引起的重算、重排、重画）提交完，下一轮再执行 `body`。
+    /// 用来把重活和动画起步分到前后两轮：先换好内容，再开始动，动画就不会被换内容冻在半路
+    /// （2026-12-03 实测：切到统计页一次占住界面线程 0.12–0.16 秒）。
+    /// 做法：在主线程这一轮快要休眠、系统已经把这一轮的界面提交完之后（排在 Core Animation 提交之后），
+    /// 再把 `body` 排到下一轮。
+    static func afterCommit(_ body: @escaping () -> Void) {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, commitOrder + 1) { _, _ in
+            DispatchQueue.main.async(execute: body)
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        // 主线程这一轮可能已经没有别的事、会一直睡下去：叫醒它一次，保证很快走到「快要休眠」这一步。
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    /// Core Animation 在「快要休眠」时提交界面用的次序（系统固定值 2000000）；排在它后面才算这一轮提交完了。
+    static let commitOrder = 2_000_000
 }
 
 /// 面板长时隐藏后的轻量清理信号：只触发 `KeepAliveSwitch` 卸载非当前子页，不唤醒整个 `StoreGate`。
@@ -203,6 +231,10 @@ final class PanelTrimModel: ObservableObject {
 /// 页面里的「A | B」切换（如统计页的额度 | 用量）：看过的那几页都留着，切换只是显示其中一页，
 /// 不重新搭建、不重新加载，所以分段控件的镜片动画不会被换页的重活卡住。
 /// 新显示的那页只淡入（同切页节奏，不移动），被藏起来的页不占高度、不响应点击。
+///
+/// 顺序和整页切换一样（2026-12-03 实测：额度 ↔ 用量来回切一次占住界面线程 0.07–0.12 秒）：
+/// 外面换了选中，这一轮先把新的那页在后面排好版（看不见）；排好、提交完，下一轮才淡入、旧页淡出。
+/// 原来排版和淡入在同一轮，淡入刚开始就被排版冻住，排完一下子跳到半透明。
 struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     var selection: ID
     var ids: [ID]
@@ -212,7 +244,12 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     /// 刚被换下去、还在淡出的那页：淡出的 0.1 秒里仍占着位置、叠在新页下面，
     /// 不会一下子缩没，中间就不会闪一帧空白。
     @State private var leaving: ID?
+    /// 正在显示的那页：外面换了选中后先不跟，等新页在后面排好版再换（见上面「顺序」）。
     @State private var current: ID?
+    /// 新选中、正在后面排版的那页（看不见、不能点）。
+    @State private var preparing: ID?
+    /// 外层整页还在后面悄悄搭时（见 `PanelView.go(to:)`），里面的卡片也先不浮现。
+    @Environment(\.tokeiPageActive) private var pageActive
 
     init(selection: ID, ids: [ID], trimModel: PanelTrimModel = PanelTrimModel(),
          @ViewBuilder content: @escaping (ID) -> Content) {
@@ -223,11 +260,12 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     }
 
     var body: some View {
+        let front = current ?? selection
         ZStack(alignment: .top) {
             ForEach(ids, id: \.self) { id in
-                if id == selection || visited.contains(id) {
-                    let on = id == selection
-                    let kept = on || id == leaving
+                if id == selection || id == front || visited.contains(id) {
+                    let on = id == front
+                    let kept = on || id == leaving || id == preparing
                     content(id)
                         .frame(height: kept ? nil : 0, alignment: .top)
                         .clipped()
@@ -239,22 +277,32 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
                         .allowsHitTesting(on)
                         .accessibilityHidden(!on)
                         .zIndex(on ? 1 : 0)
+                        .environment(\.tokeiPageActive, on && pageActive)
                 }
             }
         }
         .onAppear { visited.insert(selection); current = selection }
         .onChange(of: selection) { next in
             visited.insert(next)
-            let old = current
-            current = next
-            leaving = old
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                if leaving == old { leaving = nil }
+            // 还没换过去就又切回正在显示的这页：不用再排版，作废上一次。
+            guard next != current else { preparing = nil; return }
+            preparing = next
+            Motion.afterCommit {
+                // 这期间又换了一次：以最后一次为准。
+                guard preparing == next else { return }
+                let old = current
+                current = next
+                preparing = nil
+                leaving = old
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    if leaving == old { leaving = nil }
+                }
             }
         }
         .onChange(of: trimModel.token) { _ in
             visited = [selection]
             leaving = nil
+            preparing = nil
             current = selection
         }
     }
@@ -267,15 +315,20 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
 private struct StaggerIn: ViewModifier {
     var index: Int
     @State private var shown = RenderMode.offscreen
+    /// 新页先在后面搭好时不开始浮现，等它真正换上来（和页面淡入同一时刻）再开始。
+    @Environment(\.tokeiPageActive) private var pageActive
 
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
             .offset(y: shown || Motion.reduced ? 0 : 10)
-            .onAppear {
-                guard !shown else { return }
-                withAnimation(Motion.stagger(index)) { shown = true }
-            }
+            .onAppear(perform: start)
+            .onChange(of: pageActive) { _ in start() }
+    }
+
+    private func start() {
+        guard !shown, pageActive else { return }
+        withAnimation(Motion.stagger(index)) { shown = true }
     }
 }
 

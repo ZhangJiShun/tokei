@@ -75,11 +75,20 @@ struct SkinSceneAnchor: NSViewRepresentable {
     enum Role { case dial, scroll }
     var role: Role
 
-    func makeNSView(context: Context) -> AnchorView { AnchorView(role: role) }
-    func updateNSView(_ view: AnchorView, context: Context) { view.report() }
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView(role: role)
+        view.active = context.environment.tokeiPageActive
+        return view
+    }
+    func updateNSView(_ view: AnchorView, context: Context) {
+        view.active = context.environment.tokeiPageActive
+        view.report()
+    }
 
     final class AnchorView: NSView {
         let role: Role
+        /// 所在的页是不是正在显示：换页时新页先在后面搭（见 `PanelView.go(to:)`），那时不报，背景不跟着看不见的页走。
+        var active = true
         init(role: Role) {
             self.role = role
             super.init(frame: .zero)
@@ -107,7 +116,7 @@ struct SkinSceneAnchor: NSViewRepresentable {
         }
 
         func report() {
-            guard let main = SkinLayerView.main, let window, window === main.window else { return }
+            guard active, let main = SkinLayerView.main, let window, window === main.window else { return }
             switch role {
             case .dial:
                 if main.dialAnchor !== self { main.dialAnchor = self } else { main.relayoutScene() }
