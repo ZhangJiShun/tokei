@@ -989,7 +989,7 @@ struct QuotaHistoryView: View {
     }
 
     private func makeFrame() -> QuotaHistoryFrame {
-        let key = "\(history.points.count)|\(history.points.last?.timestamp ?? 0)|\(tool)|\(span)|\(effectiveAccount ?? "")|\(Int(Date().timeIntervalSince1970 / 30))"
+        let key = "\(history.revision)|\(tool)|\(span)|\(effectiveAccount ?? "")|\(Int(Date().timeIntervalSince1970 / 30))"
         if frameCache.key == key, let cached = frameCache.frame { return cached }
         let frame = buildFrame()
         frameCache.key = key

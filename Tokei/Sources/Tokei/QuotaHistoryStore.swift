@@ -92,7 +92,11 @@ private struct QuotaHistoryState: Codable {
 final class QuotaHistoryStore: ObservableObject {
     static let shared = QuotaHistoryStore()
 
-    @Published private(set) var points: [QuotaHistoryPoint]
+    @Published private(set) var points: [QuotaHistoryPoint] {
+        didSet { revision &+= 1 }
+    }
+    /// 点位每变一次加一（含同一分钟的读数合并进最后一个点），给界面做缓存判断用。
+    private(set) var revision = 0
 
     private let fileURL: URL
     private let retentionSeconds: Int

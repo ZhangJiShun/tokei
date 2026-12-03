@@ -136,6 +136,22 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertIn("Motion.switchInOrder(select: { onSelect(id) }", bar)
         self.assertIn("lit: tab.id == (pending ?? selected)", bar)
 
+    def test_review_round_two(self):
+        """第 2 轮审查（2026-12-03）：连点只认最后一次、双击不重复通知、额度画面缓存认数据版本。"""
+        tabs = body(read("Design.swift"), "struct SegmentedTabs", "// 标题栏图标按钮")
+        self.assertIn("guard serial == pressSerial else { return }", tabs, "连点时只有最后一次让高亮块滑")
+        self.assertIn("guard pressed == nil, highlighted != value else { return }", tabs,
+                      "连点 A→B→C 时 B 的换数据不算外部改动，高亮块不先跳到 B")
+        bar = body(read("OverviewComponents.swift"), "struct PanelTabBar", "private struct TabBarItem")
+        self.assertIn("guard id != pending else { return }", bar, "双击正在换过去的格子不在按下那一帧重复通知")
+        self.assertIn("guard pending != nil || id != selected else { onSelect(id); return }", bar)
+        self.assertIn("if serial == pressSerial { pending = nil }", bar)
+        store = read("QuotaHistoryStore.swift")
+        self.assertRegex(store, r"@Published private\(set\) var points: \[QuotaHistoryPoint\] \{\s*didSet \{ revision &\+= 1 \}",
+                         "同一分钟的新读数合并进最后一点时点数和时间都不变，要靠版本号")
+        make = body(read("QuotaHistoryView.swift"), "private func makeFrame()", "private func buildFrame()")
+        self.assertIn('let key = "\\(history.revision)|\\(tool)|\\(span)|\\(effectiveAccount ?? "")|', make)
+
 
 class SwitchWeightTests(unittest.TestCase):
     """减重（2026-12-03 在用户 Mac 上采样切换时的界面线程，按占用挑出来的几处）。"""

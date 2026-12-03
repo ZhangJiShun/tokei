@@ -553,9 +553,11 @@ struct PanelTabBar: View {
         .modifier(TabBarSurface())
     }
 
-    /// 和液态玻璃同一套顺序：这一帧先变选中色，画出来后才通知换页。点当前这一格（比如设置子页里再点「设置」回目录）照旧直接通知。
+    /// 和液态玻璃同一套顺序：这一帧先变选中色，画出来后才通知换页。没在切换时点当前这一格（比如设置子页里再点「设置」回目录）照旧直接通知；
+    /// 正在换过去的那一格再点一次（双击）不重复通知，免得搭页的重活落回按下那一帧。
     private func press(_ id: String) {
-        guard id != (pending ?? selected) else { onSelect(id); return }
+        guard id != pending else { return }
+        guard pending != nil || id != selected else { onSelect(id); return }
         pending = id
         pressSerial &+= 1
         let serial = pressSerial

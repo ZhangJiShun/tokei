@@ -532,8 +532,8 @@ struct SegmentedTabs: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
         .onChange(of: sel) { value in
-            // 自己按出来的：高亮块等 settle 再滑；外面改的（比如别处同步了范围）直接跟上。
-            guard highlighted != value, pressed != value else { return }
+            // 自己按出来的：高亮块等 settle 再滑（连点时中间那次的换数据也不算外部改动）；外面改的（比如别处同步了范围）直接跟上。
+            guard pressed == nil, highlighted != value else { return }
             highlighted = value
         }
     }
