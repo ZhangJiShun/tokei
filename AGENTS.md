@@ -50,6 +50,8 @@
 2. **装机**：改动影响 App 时跑 `scripts/dev-install.sh` 并确认新版本启动；失败即停，不提交。
 3. **提交并备份**：提交本次文件 → 推 `private` 并核对远端。一条龙到备份为止，**不自动公开、不自动发版**。
 
+**装机防覆盖**（多个会话/工具共用同一个 `/Applications/Tokei.app`，后装的会盖掉先装的）：自己的改动先提交并推到 `private` 再装。缺最新主线提交、或其他工作目录有未提交改动时，`scripts/dev-install.sh` 会自动拦下（`tests/test_dev_install.py` 守着）；被拦下先解决，不经用户同意不用 `TOKEI_ALLOW_STALE` / `TOKEI_ALLOW_DIRTY_OTHERS` 跳过。
+
 **仍要先问**：推到 `origin`/`private` 以外的远程、改写历史、动 `main`、同步上游、发版。
 
 ---
