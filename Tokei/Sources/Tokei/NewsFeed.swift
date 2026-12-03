@@ -241,6 +241,23 @@ enum NewsText {
         cal.timeZone = shanghai
         return cal
     }()
+    private static let clockLock = NSLock()
+    private static var clockFormatterCache: (key: String, formatter: DateFormatter)?
+
+    /// 系统时区、系统语言环境的 "HH:mm" 格式器：运行中改设置照样跟着变，不依赖 Model.swift（NewsCheck 独立编译）。
+    private static func localClockFormatter() -> DateFormatter {
+        let zone = NSTimeZone.default
+        let locale = Locale.current
+        let key = "\(zone.identifier)|\(locale.identifier)"
+        clockLock.lock(); defer { clockLock.unlock() }
+        if let cached = clockFormatterCache, cached.key == key { return cached.formatter }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        f.timeZone = zone
+        f.locale = locale
+        clockFormatterCache = (key, f)
+        return f
+    }
 
     /// 北京时间的日期 "yyyy-MM-dd"（日报按北京时间切日）。
     static func shanghaiDate(_ date: Date) -> String {
@@ -319,7 +336,7 @@ enum NewsText {
 
     static func clock(_ date: Date) -> String {
         // 共用格式器（和每次新建一个等价：系统时区、系统语言环境），页面重画时不再反复新建。
-        Fmt.hmFormatter.string(from: date)
+        localClockFormatter().string(from: date)
     }
 }
 

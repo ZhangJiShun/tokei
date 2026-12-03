@@ -43,6 +43,7 @@ private enum QuotaHistorySpan: Int, CaseIterable, Identifiable {
 }
 
 private struct QuotaHistoryFrame {
+    var key: String
     var now: Date
     var start: Date
     var projection: QuotaHistoryProjection
@@ -52,7 +53,10 @@ private struct QuotaHistoryFrame {
     var daily: [QuotaDailyConsumption]
 }
 
-struct QuotaHistoryView: View {
+struct QuotaHistoryView: View, Equatable {
+    static func == (lhs: QuotaHistoryView, rhs: QuotaHistoryView) -> Bool {
+        lhs.history === rhs.history && lhs.accounts == rhs.accounts
+    }
     private static let collapsedCycleLimit = 8
 
     @ObservedObject var history: QuotaHistoryStore
@@ -879,6 +883,7 @@ struct QuotaHistoryView: View {
 
     private func quotaChart(_ frame: QuotaHistoryFrame) -> some View {
         QuotaHistoryChart(
+            frameKey: frame.key,
             projection: frame.projection,
             start: frame.start,
             end: frame.now,
@@ -889,6 +894,7 @@ struct QuotaHistoryView: View {
                 }
             )
         )
+        .equatable()
     }
 
     private var emptyState: some View {
@@ -991,7 +997,8 @@ struct QuotaHistoryView: View {
     private func makeFrame() -> QuotaHistoryFrame {
         let key = "\(history.revision)|\(tool)|\(span)|\(effectiveAccount ?? "")|\(Int(Date().timeIntervalSince1970 / 30))"
         if frameCache.key == key, let cached = frameCache.frame { return cached }
-        let frame = buildFrame()
+        var frame = buildFrame()
+        frame.key = key
         frameCache.key = key
         frameCache.frame = frame
         return frame
@@ -1003,6 +1010,7 @@ struct QuotaHistoryView: View {
         let timeline = effectiveAccount != nil ? ClaudeAccounts.load().timeline : nil
         let allScoped = scoped(history.points, timeline: timeline)
         return QuotaHistoryFrame(
+            key: "",
             now: now,
             start: start,
             projection: QuotaHistoryProjection(
@@ -1204,12 +1212,17 @@ private struct QuotaDailyChart: View {
 
 /// Owns hover state so pointer movement redraws only the chart, not the parent
 /// page and its complete history projection.
-private struct QuotaHistoryChart: View {
+private struct QuotaHistoryChart: View, Equatable {
+    let frameKey: String
     let projection: QuotaHistoryProjection
     let start: Date
     let end: Date
     let span: QuotaHistorySpan
     let colors: [String: Color]
+
+    static func == (lhs: QuotaHistoryChart, rhs: QuotaHistoryChart) -> Bool {
+        lhs.frameKey == rhs.frameKey && lhs.span == rhs.span && lhs.colors == rhs.colors
+    }
 
     @State private var hover: (sample: QuotaHoverSample, x: CGFloat)?
 

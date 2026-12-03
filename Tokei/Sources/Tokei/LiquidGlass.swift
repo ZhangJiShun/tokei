@@ -194,7 +194,7 @@ struct LiquidFXTimeline<Trigger: Equatable, Content: View>: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: start == nil)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: start == nil)) { context in
             content(values(at: context.date))
         }
         .onChange(of: trigger) { _ in
@@ -243,6 +243,8 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
     var lensOutset: CGFloat = 0
     /// 动效幅度（底部标签栏 0.8，分段控件 0.5）。
     var intensity: CGFloat = 1
+    /// 格子自己要不要跑 `LiquidFXTimeline`（只有底栏之类会让图标放大、文字下沉的才需要，分段条设成 false 省掉冗余计时器）。
+    var cellUsesFX: Bool = true
     var onSelect: (Int) -> Void
     /// 开始 / 结束拖动时通知外面。
     var onDragging: ((Bool) -> Void)? = nil
@@ -275,11 +277,17 @@ struct LiquidTrack<Cell: View, Lens: View, Surface: View>: View {
         let lit = dragging ? min(max(Int(pos.rounded()), 0), count - 1) : (pending ?? awaiting ?? selected)
         HStack(spacing: spacing) {
             ForEach(0..<count, id: \.self) { i in
-                // 每格一个平时暂停的计时器：哪一格变成高亮（或切换时它正高亮），哪一格就播放一次图标放大、棱镜错位、文字下沉；
-                // 其他格子不跑计时器、不重算。
-                // 等内容换好、镜片起步时才播（pending 期间不播，不然按下就开始、搭页时冻住、起步时又重播一遍）。
-                LiquidFXTimeline(trigger: "\(fxTrigger)|\(i == lit)", enabled: i == lit && !dragging && pending == nil && awaiting == nil) { fx in
-                    cell(i, i == lit, i == lit ? fx.scaled(intensity) : .rest)
+                Group {
+                    if cellUsesFX {
+                        // 每格一个平时暂停的计时器：哪一格变成高亮（或切换时它正高亮），哪一格就播放一次图标放大、棱镜错位、文字下沉；
+                        // 其他格子不跑计时器、不重算。
+                        // 等内容换好、镜片起步时才播（pending 期间不播，不然按下就开始、搭页时冻住、起步时又重播一遍）。
+                        LiquidFXTimeline(trigger: "\(fxTrigger)|\(i == lit)", enabled: i == lit && !dragging && pending == nil && awaiting == nil) { fx in
+                            cell(i, i == lit, i == lit ? fx.scaled(intensity) : .rest)
+                        }
+                    } else {
+                        cell(i, i == lit, .rest)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
@@ -420,7 +428,7 @@ private struct LiquidLensTimeline<Content: View>: View {
     @State private var start: Date?
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: start == nil && heldSince == nil)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: start == nil && heldSince == nil)) { context in
             content(values(at: context.date))
         }
         .onChange(of: trigger) { _ in
@@ -485,18 +493,27 @@ struct LiquidSelectionLens<S: InsettableShape>: View {
                 // （分段条的镜片宽高比能到 7:1，只按比例放大会在两头漏掉一截，审查发现）。
                 GeometryReader { g in
                     let side = (g.size.width * g.size.width + g.size.height * g.size.height).squareRoot()
-                    AngularGradient(colors: Self.rainbow, center: .center)
+                    let wheel = AngularGradient(colors: Self.rainbow, center: .center)
                         .frame(width: side, height: side)
-                        .rotationEffect(.degrees(fx.rimAngle))
-                        .position(x: g.size.width / 2, y: g.size.height / 2)
+                    Group {
+                        if RenderMode.offscreen {
+                            wheel
+                        } else {
+                            // 圆锥渐变缓存成一张纹理再交给图层旋转，避免每帧在主线程按像素重画一遍。
+                            wheel.drawingGroup()
+                        }
+                    }
+                    .rotationEffect(.degrees(fx.rimAngle))
+                    .position(x: g.size.width / 2, y: g.size.height / 2)
                 }
                 .mask(shape.strokeBorder(Color.white, lineWidth: 1))
                 .opacity(fx.rim)
                 .allowsHitTesting(false)
             }
         }
+        // 阴影半径固定（只在透明度上渐变），避免每一帧按新半径重算一次模糊卷积。
         .shadow(color: Color(light: Color(red: 30 / 255, green: 40 / 255, blue: 70 / 255).opacity(0.16 * d), dark: .black.opacity(0.5 * d)),
-                radius: 6 * d, y: 4 * d)
+                radius: d > 0.001 ? 6 : 0, y: d > 0.001 ? 4 : 0)
         .scaleEffect(x: fx.lensScale.width, y: fx.lensScale.height)
     }
 }

@@ -475,7 +475,7 @@ struct SegmentedTabs: View {
     /// 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
     private var liquidBody: some View {
         let keys = RangeKey.displayCases
-        return LiquidTrack(count: keys.count, selected: keys.firstIndex(of: highlighted) ?? 0, intensity: 0.5,
+        return LiquidTrack(count: keys.count, selected: keys.firstIndex(of: highlighted) ?? 0, intensity: 0.5, cellUsesFX: false,
                            onSelect: { i in
                                let k = keys[i]
                                highlighted = k
@@ -625,7 +625,7 @@ struct ChoiceSegmented<ID: Hashable>: View {
         // 选中块用弹簧滑到新选项；只动这个控件自己，不牵连页面别处。
         if Theme.liquid && !capsule {
             // 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
-            LiquidTrack(count: options.count, selected: options.firstIndex { $0.id == selection } ?? 0, intensity: 0.5,
+            LiquidTrack(count: options.count, selected: options.firstIndex { $0.id == selection } ?? 0, intensity: 0.5, cellUsesFX: false,
                         onSelect: { i in selection = options[i].id },
                         surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
                         lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },

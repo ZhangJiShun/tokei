@@ -325,6 +325,13 @@ struct PanelView: View {
             if next.isStats { lastStatsMode = next }
             if usesFloatingTabBar { tabFold.interacted() }
             layout.pageDidChange(next.rawValue, width: pageWidth(for: next))
+            // 进到「统计」页且切页动画跑完后，悄悄预热「用量」缓存，切过去时直接有数不再先出骨架再换页。
+            if next == .quotaHistory, store.popoverVisible, !RenderMode.offscreen {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                    guard mode.isStats, store.popoverVisible else { return }
+                    DashboardRepository.shared.load(.all, force: false)
+                }
+            }
         }
         .onChange(of: store.quotaNavigationTool) { tool in
             guard let tool else { return }
@@ -738,8 +745,10 @@ struct PanelView: View {
                         QuotaHistoryView(history: store.quotaHistory,
                                          accounts: store.usage?.claude.accounts ?? [],
                                          onLoad: store.loadQuotaDetail)
+                            .equatable()
                     } else {
                         DashboardView(store: store)
+                            .equatable()
                     }
                 }
             } else if m == .accounts {

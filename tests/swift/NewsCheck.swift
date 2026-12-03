@@ -188,6 +188,8 @@ struct NewsCheck {
         try expect(!NewsText.beforeDailyPublish(late), "08:00 后")
         try expect(NewsText.relativeDay("2026-12-01", now: early) == "昨天", "相对日期")
         try expect(NewsText.dayParts("2026-12-01")?.weekday == "周二", "周几")
+        let clockStr = NewsText.clock(late)
+        try expect(clockStr.count == 5 && clockStr.dropFirst(2).first == ":", "HH:mm 时钟格式")
     }
 
     static func checkStore() throws {

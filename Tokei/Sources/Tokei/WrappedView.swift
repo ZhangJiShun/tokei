@@ -309,7 +309,7 @@ struct WrappedView: View {
     /// 液态玻璃：和其他分段控件同一套可点、可拖的镜片（`LiquidTrack`）。
     private var liquidPeriodPicker: some View {
         let all = WrappedPeriod.allCases
-        return LiquidTrack(count: all.count, selected: all.firstIndex(of: period) ?? 0, intensity: 0.5,
+        return LiquidTrack(count: all.count, selected: all.firstIndex(of: period) ?? 0, intensity: 0.5, cellUsesFX: false,
                            onSelect: { i in selectPeriod(all[i]) },
                            surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
                            lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
@@ -388,15 +388,17 @@ struct BadgeView: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(Color.primary.opacity(0.05)))
         .overlay {
-            GeometryReader { geo in
-                LinearGradient(colors: [.clear, .white.opacity(0.55), .clear],
-                               startPoint: .leading, endPoint: .trailing)
-                    .frame(width: geo.size.width * 0.45)
-                    .offset(x: shimmer * geo.size.width)
-                    .blendMode(.plusLighter)
+            if isNew && !Motion.reduced {
+                GeometryReader { geo in
+                    LinearGradient(colors: [.clear, .white.opacity(0.55), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(width: geo.size.width * 0.45)
+                        .offset(x: shimmer * geo.size.width)
+                        .blendMode(.plusLighter)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .allowsHitTesting(false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .allowsHitTesting(false)
         }
         .scaleEffect(bounce)
         .onAppear {

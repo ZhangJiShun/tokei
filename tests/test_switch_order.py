@@ -181,6 +181,27 @@ class SwitchWeightTests(unittest.TestCase):
         self.assertNotIn("angle: .degrees(fx.rimAngle)", lens, "每帧按新角度重画圆锥渐变")
         self.assertIn(".rotationEffect(.degrees(fx.rimAngle))", lens)
 
+    def test_keep_alive_switch_preserves_vertical_size_when_hidden(self):
+        keep = body(read("Motion.swift"), "struct KeepAliveSwitch<", "// MARK: - 卡片依次浮现")
+        self.assertIn(".fixedSize(horizontal: false, vertical: true)", keep,
+                      "隐藏页压成 0 高度前必须保留纵向自然排版，避免切走/切回按 0 高度重排")
+
+    def test_heatmap_uses_canvas_instead_of_per_cell_views(self):
+        grid = body(read("DashboardView.swift"), "var heatmapGrid: some View", "static var heatColors")
+        self.assertIn("Canvas {", grid)
+        self.assertIn("SpatialTapGesture()", grid)
+        self.assertNotIn("ForEach(0..<cols", grid, "热力图应整块用 Canvas 画，不再建几百个独立格子视图和焦点节点")
+
+    def test_liquid_timelines_cap_at_60fps(self):
+        glass = read("LiquidGlass.swift")
+        fx = body(glass, "struct LiquidFXTimeline", "struct LiquidTrack<")
+        lens = body(glass, "private struct LiquidLensTimeline", "private struct LiquidTrackWidthKey")
+        self.assertIn("minimumInterval: 1.0 / 60", fx)
+        self.assertIn("minimumInterval: 1.0 / 60", lens)
+
+    def test_news_feed_stays_self_contained_without_fmt(self):
+        self.assertNotIn("Fmt.", read("NewsFeed.swift"), "NewsCheck 独立编译不包含 Model.swift")
+
 
 if __name__ == "__main__":
     unittest.main()

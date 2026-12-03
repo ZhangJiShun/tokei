@@ -277,6 +277,8 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
                     let on = id == front
                     let kept = on || id == leaving || id == preparing
                     content(id)
+                        // 藏起来时仍按纵向自然高度排版（只在外层压成 0 并裁切），避免每次切走/切回都逼着图表和热力图按 0 高度重排一遍。
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(height: kept ? nil : 0, alignment: .top)
                         .clipped()
                         // 显示 / 藏起来时排版一步到位，不做动画——否则卡片、数字会从压扁的位置飞过来。
@@ -304,7 +306,8 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
                 current = next
                 preparing = nil
                 leaving = old
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                // 等新页 0.28 秒淡入跑完再把旧页压成 0 高度，避免在动画正中间触发整页重排。
+                DispatchQueue.main.asyncAfter(deadline: .now() + (Motion.reduced ? 0.14 : 0.32)) {
                     if leaving == old { leaving = nil }
                 }
             }

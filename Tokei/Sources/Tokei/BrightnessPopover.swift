@@ -410,7 +410,7 @@ struct BrightnessPresets: View {
     private var liquidBody: some View {
         let presets = BrightnessLogic.presets
         let hit = BrightnessLogic.matchingPreset(model.percent)
-        return LiquidTrack(count: presets.count, selected: hit ?? -1, padding: inset, intensity: 0.5,
+        return LiquidTrack(count: presets.count, selected: hit ?? -1, padding: inset, intensity: 0.5, cellUsesFX: false,
                            onSelect: { i in withAnimation(Motion.brightnessFill) { model.setPercent(presets[i]) } },
                            surface: { Capsule().fill(BrightnessStyle.track) },
                            lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
