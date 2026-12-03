@@ -53,6 +53,15 @@ class DevInstallTests(unittest.TestCase):
                if re.search(r'\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]', line)]
         self.assertEqual(bad, [], "紧挨中文的变量要写成 ${name}")
 
+    def test_it_stops_when_other_worktrees_have_uncommitted_app_changes(self):
+        """别的工作目录（如 Antigravity）有没提交的改动时，装机会让 App 里看不到它们：先停下提示。"""
+        text = SCRIPT.read_text()
+        self.assertIn("git -C \"$REPO\" worktree list --porcelain", text)
+        self.assertIn("TOKEI_ALLOW_DIRTY_OTHERS", text)
+        self.assertIn("\nensure_no_dirty_worktrees\n", text)
+        self.assertLess(text.index("\nensure_no_dirty_worktrees\n"), text.index("# ---------- 编译 ----------"))
+        self.assertIn("装机前三条", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

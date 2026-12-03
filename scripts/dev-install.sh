@@ -15,6 +15,7 @@
 #   TOKEI_ARCHS             默认 arm64（只编 Apple 芯片，快一倍；要通用二进制设成 "arm64 x86_64"）
 #   TOKEI_CODESIGN_IDENTITY 签名证书名；不设时自动找名为「Tokei Local Dev」的本地证书，找不到就 ad-hoc
 #   TOKEI_ALLOW_STALE       设成 1 跳过「必须包含最新主线」检查（只在明确要装旧版对比时用）
+#   TOKEI_ALLOW_DIRTY_OTHERS 设成 1 跳过「其他工作目录有未提交改动」检查（确认要盖掉它们时用）
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,7 +32,7 @@ for arg in "$@"; do
     case "$arg" in
         --no-launch) LAUNCH=0 ;;
         --rollback) ROLLBACK=1 ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "未知参数: ${arg}（--help 看用法）" >&2; exit 1 ;;
     esac
 done
@@ -136,6 +137,42 @@ ensure_contains_mainline() {
     exit 1
 }
 ensure_contains_mainline
+
+# ---------- 防盖掉：同一仓库的其他工作目录有没提交的改动 ----------
+# 例：Antigravity 在主目录改了还没提交，另一个讨论串在自己的 worktree 装机，App 就被换成不含那些改动的版本。
+# 只看会打进 App 的文件；当前目录的未提交改动本来就会被编进去，不用拦。
+APP_PATHSPECS=(Tokei usage.30s.py pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
+ensure_no_dirty_worktrees() {
+    [ "${TOKEI_ALLOW_DIRTY_OTHERS:-0}" = "1" ] && return 0
+    git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || return 0
+    local here wt changes found=0
+    here="$(cd "$REPO" && pwd -P)"
+    while IFS= read -r wt; do
+        [ -d "$wt" ] || continue
+        [ "$(cd "$wt" && pwd -P)" = "$here" ] && continue
+        changes="$(git -C "$wt" status --porcelain -- "${APP_PATHSPECS[@]}" 2>/dev/null | head -n 8)"
+        [ -n "$changes" ] || continue
+        if [ "$found" -eq 0 ]; then
+            echo "" >&2
+            echo "!! 下面这些工作目录有没提交的改动，现在装机会让 App 里看不到它们：" >&2
+        fi
+        found=1
+        echo "   ${wt}（分支 $(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)）" >&2
+        printf '%s\n' "$changes" | sed 's/^/       /' >&2
+    done < <(git -C "$REPO" worktree list --porcelain | sed -n 's/^worktree //p')
+    [ "$found" -eq 1 ] || return 0
+    echo "   建议：先在那边提交并推到私有仓，再合并进要装的分支后装机。" >&2
+    if [ -t 0 ] && [ -t 1 ]; then
+        local answer=""
+        read -r -p "   仍要继续安装吗？[y/N] " answer || true
+        case "$answer" in y|Y|yes|YES) return 0 ;; esac
+        echo "已取消安装。" >&2
+        exit 1
+    fi
+    echo "   非交互运行，默认不装；确认要盖掉：TOKEI_ALLOW_DIRTY_OTHERS=1 scripts/dev-install.sh" >&2
+    exit 1
+}
+ensure_no_dirty_worktrees
 
 # ---------- 编译 ----------
 echo "==> 同步源码到构建目录: $BUILD_DIR"
