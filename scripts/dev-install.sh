@@ -14,6 +14,8 @@
 #   TOKEI_DEV_BUILD_DIR     构建目录，默认 ~/Library/Caches/tokei-dev-build（保留编译缓存，不碰仓库里的 Tokei.app）
 #   TOKEI_ARCHS             默认 arm64（只编 Apple 芯片，快一倍；要通用二进制设成 "arm64 x86_64"）
 #   TOKEI_CODESIGN_IDENTITY 签名证书名；不设时自动找名为「Tokei Local Dev」的本地证书，找不到就 ad-hoc
+#   TOKEI_ALLOW_STALE       设成 1 跳过「必须包含最新主线」检查（只在明确要装旧版对比时用）
+#   TOKEI_ALLOW_DIRTY_OTHERS 设成 1 跳过「其他工作目录有未提交改动」检查（确认要盖掉它们时用）
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,8 +32,8 @@ for arg in "$@"; do
     case "$arg" in
         --no-launch) LAUNCH=0 ;;
         --rollback) ROLLBACK=1 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-        *) echo "未知参数: $arg（--help 看用法）" >&2; exit 1 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        *) echo "未知参数: ${arg}（--help 看用法）" >&2; exit 1 ;;
     esac
 done
 
@@ -90,11 +92,87 @@ if [ "$ROLLBACK" -eq 1 ]; then
         mv "$INSTALLED" "$BACKUP_DIR/RolledBack-$(version_of "$INSTALLED")-$(date +%Y%m%d-%H%M%S).app"
     fi
     mv "$latest" "$INSTALLED"
-    echo "==> 已回退到 $(version_of "$INSTALLED")（来自 $latest）"
+    echo "==> 已回退到 $(version_of "$INSTALLED")（来自 ${latest}）"
     prune_backups
     launch_app
     exit 0
 fi
+
+# ---------- 防回退：要装的代码必须包含最新主线 ----------
+# 多个讨论串 / 工具各用各的分支编译，却都装到同一个 /Applications/Tokei.app，后装的赢。
+# 旧分支一装，别人刚合并进主线的改动就从 App 里「消失」了（2026-12 连续几次版本回退的根因）。
+# 所以装机前先拉一下私有仓的 glass-redesign，当前代码不包含它就拒绝安装。
+MAIN_BRANCH="glass-redesign"
+ensure_contains_mainline() {
+    if [ "${TOKEI_ALLOW_STALE:-0}" = "1" ]; then
+        echo "!! TOKEI_ALLOW_STALE=1：跳过主线检查，可能装上比主线旧的版本"
+        return 0
+    fi
+    git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || { echo "!! 不在 git 仓库里，跳过主线检查"; return 0; }
+    local remote="" name url
+    while read -r name url _; do
+        case "$url" in *ZhangJiShun/tokei-glass*) remote="$name"; break ;; esac
+    done < <(git -C "$REPO" remote -v)
+    if [ -z "$remote" ]; then
+        echo "!! 没找到私有仓 tokei-glass 的远程，跳过主线检查"
+        return 0
+    fi
+    echo "==> 核对是否包含最新主线（$remote/${MAIN_BRANCH}）"
+    if ! git -C "$REPO" fetch --quiet "$remote" "+refs/heads/$MAIN_BRANCH:refs/remotes/$remote/$MAIN_BRANCH" 2>/dev/null; then
+        echo "!! 拉取 $remote/$MAIN_BRANCH 失败（可能没网），按本地已知的主线核对"
+    fi
+    local main_ref="refs/remotes/$remote/$MAIN_BRANCH"
+    git -C "$REPO" rev-parse --verify --quiet "$main_ref" >/dev/null || { echo "!! 本地没有 $remote/${MAIN_BRANCH}，跳过主线检查"; return 0; }
+    if git -C "$REPO" merge-base --is-ancestor "$main_ref" HEAD; then
+        return 0
+    fi
+    local missing
+    missing="$(git -C "$REPO" rev-list --count "HEAD..$main_ref")"
+    echo "" >&2
+    echo "!! 拒绝安装：当前代码（$(git -C "$REPO" rev-parse --abbrev-ref HEAD) @ $(git -C "$REPO" rev-parse --short HEAD)）缺少主线上 $missing 个提交，装上去会盖掉已有的新功能/修复。" >&2
+    echo "   主线最近几条：" >&2
+    git -C "$REPO" log --oneline -5 "HEAD..$main_ref" | sed 's/^/     /' >&2
+    echo "   解决：先合并主线（git merge $remote/${MAIN_BRANCH}）再装；或 PR 已合并就切到 $MAIN_BRANCH 拉最新后再装。" >&2
+    echo "   确实要装旧版对比：TOKEI_ALLOW_STALE=1 scripts/dev-install.sh" >&2
+    exit 1
+}
+ensure_contains_mainline
+
+# ---------- 防盖掉：同一仓库的其他工作目录有没提交的改动 ----------
+# 例：Antigravity 在主目录改了还没提交，另一个讨论串在自己的 worktree 装机，App 就被换成不含那些改动的版本。
+# 只看会打进 App 的文件；当前目录的未提交改动本来就会被编进去，不用拦。
+APP_PATHSPECS=(Tokei usage.30s.py pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
+ensure_no_dirty_worktrees() {
+    [ "${TOKEI_ALLOW_DIRTY_OTHERS:-0}" = "1" ] && return 0
+    git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || return 0
+    local here wt changes found=0
+    here="$(cd "$REPO" && pwd -P)"
+    while IFS= read -r wt; do
+        [ -d "$wt" ] || continue
+        [ "$(cd "$wt" && pwd -P)" = "$here" ] && continue
+        changes="$(git -C "$wt" status --porcelain -- "${APP_PATHSPECS[@]}" 2>/dev/null | head -n 8)"
+        [ -n "$changes" ] || continue
+        if [ "$found" -eq 0 ]; then
+            echo "" >&2
+            echo "!! 下面这些工作目录有没提交的改动，现在装机会让 App 里看不到它们：" >&2
+        fi
+        found=1
+        echo "   ${wt}（分支 $(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)）" >&2
+        printf '%s\n' "$changes" | sed 's/^/       /' >&2
+    done < <(git -C "$REPO" worktree list --porcelain | sed -n 's/^worktree //p')
+    [ "$found" -eq 1 ] || return 0
+    echo "   建议：先在那边提交并推到私有仓，再合并进要装的分支后装机。" >&2
+    if [ -t 0 ] && [ -t 1 ]; then
+        local answer=""
+        read -r -p "   仍要继续安装吗？[y/N] " answer || true
+        case "$answer" in y|Y|yes|YES) return 0 ;; esac
+        echo "已取消安装。" >&2
+        exit 1
+    fi
+    echo "   非交互运行，默认不装；确认要盖掉：TOKEI_ALLOW_DIRTY_OTHERS=1 scripts/dev-install.sh" >&2
+    exit 1
+}
+ensure_no_dirty_worktrees
 
 # ---------- 编译 ----------
 echo "==> 同步源码到构建目录: $BUILD_DIR"
@@ -114,7 +192,7 @@ if [ -z "${TOKEI_CODESIGN_IDENTITY:-}" ]; then
         export TOKEI_CODESIGN_IDENTITY="$IDENTITY_NAME"
     else
         export TOKEI_CODESIGN_IDENTITY="-"
-        echo "!! 没找到「$IDENTITY_NAME」证书，用 ad-hoc 签名：每次重装后可能要重新保存 Provider 密钥。"
+        echo "!! 没找到「${IDENTITY_NAME}」证书，用 ad-hoc 签名：每次重装后可能要重新保存 Provider 密钥。"
         echo "   一次性解决办法见 AGENTS.md 的「本地签名证书」。"
     fi
 fi
@@ -122,7 +200,7 @@ echo "==> 编译并打包（签名: ${TOKEI_CODESIGN_IDENTITY}，架构: ${TOKEI
 (cd "$BUILD_DIR/Tokei" && TOKEI_UPDATE_REPO="${TOKEI_UPDATE_REPO:-cclank/tokei}" TOKEI_LOCAL_BUILD=1 TOKEI_APP_DIR="$BUILD_DIR/Tokei" TOKEI_SKIP_DMG=1 TOKEI_ARCHS="${TOKEI_ARCHS:-arm64}" ./package.sh)
 
 NEW_APP="$BUILD_DIR/Tokei/Tokei.app"
-[ -d "$NEW_APP" ] || { echo "没有生成 $NEW_APP，打包失败" >&2; exit 1; }
+[ -d "$NEW_APP" ] || { echo "没有生成 ${NEW_APP}，打包失败" >&2; exit 1; }
 codesign --verify --deep --strict "$NEW_APP"
 
 # ---------- 安装（旧版本先备份；备份超过 BACKUP_KEEP 个时最旧的移到废纸篓） ----------
