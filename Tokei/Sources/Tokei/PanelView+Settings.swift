@@ -189,7 +189,7 @@ extension PanelView {
                 ? L("经典：原来贴底的 7 格，一直显示")
                 : L("悬浮：常用 4 页 + 「更多」，浮在页面底部（液态玻璃皮肤）"))
             if tabBarStyle != TabBarStyle.classic.rawValue {
-                // 2026-12-03 方案 A「圆钮」定为默认，原来的方案 B「整条滑出」留着可选。
+                // 2026-12-03 用户选定「整条滑出」为默认，方案 A「圆钮」留着可选。
                 settingsControlRow(L("标签栏动画")) {
                     ChoiceSegmented(
                         options: TabBarReveal.Mode.allCases.map { (id: $0.rawValue, label: $0.label) },
@@ -197,10 +197,10 @@ extension PanelView {
                         .frame(width: 130)
                 }
                 settingsRowCaption(tabBarMode == .slide
-                    ? L("整条滑出：往下滚一段整条滑上来，滚回顶部滑下去")
-                    : L("圆钮：往下滚一段只浮出一颗圆钮，鼠标移上去展开"))
+                    ? L("整条滑出：往下滚整条滑上来，往上滚滑下去")
+                    : L("圆钮：往下滚只浮出一颗圆钮，鼠标移上去展开；往上滚藏起"))
                 settingsToggleRow(L("滚动时自动隐藏"), isOn: $tabBarAutoFold)
-                settingsRowCaption(L("页面在顶部时藏起，鼠标停到底部正中也能唤出"))
+                settingsRowCaption(L("页面在顶部和往上滚时藏起，鼠标停到底部正中也能唤出"))
             }
         }
     }

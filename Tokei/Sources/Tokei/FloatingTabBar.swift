@@ -1,12 +1,13 @@
 import SwiftUI
 import AppKit
 
-// MARK: - 悬浮标签栏（2026-12-02 效果图定稿 v14；12-03 加效果图方案 A「圆钮」，和原来的方案 B「整条滑出」二选一）
+// MARK: - 悬浮标签栏（2026-12-02 效果图定稿 v14；12-03 加效果图方案 A「圆钮」，和方案 B「整条滑出」二选一）
 // 液态玻璃皮肤下，底部 7 格改成：玻璃胶囊放 4 个常用页 + 右边单独一颗「更多」圆钮。
-// 设置 › 外观与皮肤 › 界面 里「标签栏动画」二选一（`TabBarReveal.Mode`）：
-// - 圆钮（默认）：页面在顶部那段藏起（沉在面板底边下面）；往下滚过出现线（能滚距离的 45%，最多 140pt）只浮出正中一颗
-//   收起的圆钮（里面是当前页图标），不自动展开；鼠标移到圆钮上停一下（或点一下）才展开成整条，离开半秒收回。
-// - 整条滑出：页面在顶部那段整条藏起，滚过出现线整条滑上来（12-02 那版，照 Safari 滑动隐藏工具栏）。
+// 什么时候出现（12-03 用户看效果图定）：跟着滚动方向，往下滚出现、往上滚藏起（同一方向连续滚够 16pt 才算）；
+// 刚打开面板、换页后新页面在顶部时藏着。设置 › 外观与皮肤 › 界面 里「标签栏动画」二选一（`TabBarReveal.Mode`）：
+// - 整条滑出（默认）：出现的是整条底栏，从面板底边下面滑上来（12-02 那版的动画）。
+// - 圆钮：出现的是正中一颗收起的圆钮（里面是当前页图标），不自动展开；鼠标移到圆钮上停一下（或点一下）才展开成整条，
+//   离开半秒收回。
 // 两种都是藏着时鼠标停到底部正中能直接唤出。同一处还能换回「经典」（原来贴底的 7 格），也可以关掉自动隐藏。
 //
 // 动画：圆钮 ↔ 展开是同一组视图改尺寸位置（一条不回弹的弹簧，见 `Motion.tabBarSlide`），不是两个视图互换；
@@ -43,23 +44,23 @@ extension TabBarReveal.Mode {
     }
 }
 
-/// 悬浮标签栏什么时候藏起来、什么时候出现、什么时候展开（12-02 定出现线规则，12-03 加方案 A「圆钮」，B「整条滑出」留作选项）。
+/// 悬浮标签栏什么时候藏起来、什么时候出现、什么时候展开（12-03：整条滑出默认、圆钮可选；跟着滚动方向出现 / 藏起）。
 /// 只管状态和计时，不画东西；面板打开、滚动、悬停、切页时由 PanelView 喂事件进来。纯规则在 TokeiCore 的 `TabBarReveal`。
-/// 藏起 / 出现只跟着滚动位置走（顶部那段藏起，滚过出现线出来，滚回去沉下去）；圆钮那种展开只跟着鼠标走（移上去展开，离开收回），
-/// 不靠闲置计时自己收（苹果的做法）。
+/// 藏起 / 出现只跟着用户滚动的方向走（往下滚出现，往上滚藏起；刚打开面板、换页后在顶部时藏着）；
+/// 圆钮那种展开只跟着鼠标走（移上去展开，离开收回），不靠闲置计时自己收（苹果的做法）。
 /// 只在主线程用（SwiftUI 视图和 AppKit 事件回调都在主线程）；计时用主队列的 DispatchWorkItem。
 final class TabBarFoldModel: ObservableObject {
-    /// 页面还在顶部那段：藏起来（没展开时）。
-    @Published private(set) var nearTop = false
+    /// 滚动认定该藏起（往上滚了，或页面在顶部）：没展开时藏起来。
+    @Published private(set) var scrollHidden = false
     /// 展开着：鼠标移到圆钮 / 底部正中停了一下、点了圆钮，或刚点底栏换了页。鼠标离开底栏半秒收回（顶部那段直接藏起）。
     @Published private(set) var peeking = false
     /// 这次变化用的动画（nil = 直接到位，比如打开面板时）。在发布状态之前设好，视图重画时读到的就是这次的。
     private(set) var animation: Animation?
 
-    var presence: TabBarReveal.Presence { TabBarReveal.presence(mode, nearTop: nearTop, peeking: peeking) }
+    var presence: TabBarReveal.Presence { TabBarReveal.presence(mode, scrollHidden: scrollHidden, peeking: peeking) }
 
-    /// 设置里「标签栏动画」：圆钮（默认，12-03 方案 A）/ 整条滑出（12-02 方案 B，12-03 用户要求留着可选）。
-    var mode: TabBarReveal.Mode = .orb {
+    /// 设置里「标签栏动画」：整条滑出（默认，12-03 用户选定）/ 圆钮（12-03 方案 A，留着可选）。
+    var mode: TabBarReveal.Mode = .slide {
         willSet {
             guard newValue != mode else { return }
             // 换动画直接到位、不播形变：在设置页里换，底栏本来就不在视线焦点上；硬播的话两种排法之间没有像样的中间态。
@@ -73,8 +74,17 @@ final class TabBarFoldModel: ObservableObject {
     var autoFold = true {
         didSet {
             guard autoFold != oldValue else { return }
-            // 刚在设置里打开：先整条留着，按「点过标签栏」处理（鼠标不在底栏上，0.5 秒后按位置收起或藏起，正好看到效果）。
-            if autoFold { holdUntilPointerLeaves(); refreshNearTop(animated: true) } else { update(nearTop: false, peeking: false) }
+            // 刚在设置里打开：不立刻收走，按「点过标签栏」处理（鼠标不在底栏上，0.5 秒后按位置收起或藏起，正好看到效果）。
+            // 圆钮露着时不撑开成整条，只是晚一点再按位置决定藏不藏。
+            if !autoFold {
+                deferredHide = false
+                update(scrollHidden: false, peeking: false)
+            } else if presence == .expanded {
+                holdUntilPointerLeaves()
+                apply(hidden: restHidden(), animated: true)
+            } else {
+                settleLater()
+            }
         }
     }
     /// 「更多」菜单开着：不藏。
@@ -102,6 +112,10 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     private var overZone = false
+    /// 用户滚动的方向（往下滚出现、往上滚藏起）。
+    private var direction = TabBarReveal.ScrollDirection()
+    /// 该藏了，但鼠标还停在底栏上 / 菜单开着 / 正在拖：等这些结束再藏（`settle`）。
+    private var deferredHide = false
     /// 面板打开 / 换页的时刻：之后 1 秒内内容变高（数据刚加载完）仍按「在顶部就藏」处理，之后内容变高不收走底栏。
     private var openedAt: CFTimeInterval = 0
     static let openSettleWindow: CFTimeInterval = 1.0
@@ -127,8 +141,10 @@ final class TabBarFoldModel: ObservableObject {
         intentTask?.cancel()
         leaveTask?.cancel()
         animation = nil
+        deferredHide = false
         openedAt = CACurrentMediaTime()
-        update(nearTop: computeNearTop(), peeking: false, animated: false)
+        direction.reset(offset: Double(scrollOffset), at: openedAt)
+        update(scrollHidden: restHidden(), peeking: false, animated: false)
     }
 
     func panelClosed() {
@@ -140,13 +156,34 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     /// 切页、点过标签栏、从「更多」选了一页：新页面在顶部时，底栏先留着，等鼠标离开底栏 0.5 秒再滑下去，
-    /// 之后滚到出现线再滑上来（12/3 用户定：切到模块页后不要一直显示）。
+    /// 之后往下滚再出来（12/3 用户定：切到模块页后不要一直显示）。
     /// 不能在鼠标底下立刻藏掉（12/2 装机实测像点完就消失），所以按「唤出」处理：鼠标还停在底栏上就一直在。
     func interacted() {
-        guard autoFold, presence == .expanded else { return }
-        // 新页面的数据可能晚一点才加载完、页才变长：和刚打开面板一样，这 1 秒内变长仍按「在顶部就藏」。
+        guard autoFold else { return }
+        // 新页面的数据可能晚一点才加载完、页才变长：和刚打开面板一样，这 1 秒内变长仍按「在顶部就藏」（藏起时换页也一样）。
         openedAt = CACurrentMediaTime()
-        holdUntilPointerLeaves()
+        switch presence {
+        case .expanded: holdUntilPointerLeaves()
+        // 圆钮露着时从别处换页（标题栏「主页」、统计页切「额度 / 用量」等）：不撑开，0.5 秒后在顶部就藏起。
+        // 统计页两页共用一个滚动区，切过去只有程序滚回顶部（不许藏），不这样处理圆钮会一直留在新页顶部（12-03 审查）。
+        case .collapsed: settleLater()
+        case .hidden: break
+        }
+    }
+
+    /// 圆钮露着（没展开）：不撑开，0.5 秒后鼠标不在底栏上、菜单没开、没在拖，在顶部就藏起。
+    private func settleLater() {
+        leaveTask = after(Self.leaveDelay, replacing: leaveTask) { [weak self] in
+            guard let self, !self.hovering, !self.menuOpen, !self.dragging, !self.peeking else { return }
+            self.settle()
+        }
+    }
+
+    /// 鼠标走了、菜单关了、拖完了：该藏就藏（往上滚过、等着藏、或者页面在顶部），否则按滚动方向留着。
+    private func settle() {
+        let hide = scrollHidden || deferredHide || restHidden()
+        deferredHide = false
+        update(scrollHidden: hide, peeking: false)
     }
 
     /// 先整条留着（不播动画，本来就显示着），鼠标不在底栏上了再按位置决定藏不藏。
@@ -155,14 +192,25 @@ final class TabBarFoldModel: ObservableObject {
             animation = nil
             peeking = true
         }
+        recheckPointer()
         scheduleLeave()
     }
 
     /// 点了收起的圆钮：直接展开（不等悬停 0.12 秒），鼠标离开再收。
-    func tapExpand() {
+    /// 读屏（VoiceOver）展开时鼠标不在底栏上，不排「离开就收」，等鼠标真动了再说，不然来不及移到格子上。
+    func tapExpand(fromAccessibility: Bool = false) {
         intentTask?.cancel()
-        update(nearTop: nearTop, peeking: true)
+        update(scrollHidden: scrollHidden, peeking: true)
+        guard !fromAccessibility else { return }
+        recheckPointer()
         scheduleLeave()
+    }
+
+    /// 按鼠标此刻的位置重算在不在热区里。热区平时只在鼠标移动时算：触控板双指滚动时光标不动，底栏浮到光标下面，
+    /// 这时「在不在底栏上」还是之前藏着时算的，点完 0.5 秒就会在鼠标底下收起 / 藏掉（12-03 审查）。
+    /// 只在点过之后重算；不在每次出现时重算，不然滚动时圆钮浮到静止的光标下会自己展开（展开只跟着鼠标走）。
+    private func recheckPointer() {
+        pointerMoved()
     }
 
     /// 鼠标在热区里（藏起 / 圆钮 / 展开三种热区见 `TabBarReveal.pointerInZone`）。
@@ -186,23 +234,28 @@ final class TabBarFoldModel: ObservableObject {
         return doc.isFlipped ? visible.minY : doc.bounds.height - visible.maxY
     }
 
-    private func computeNearTop() -> Bool {
-        guard autoFold, let scroll = scrollView, let doc = scroll.documentView else { return false }
-        let visibleHeight = scroll.contentView.bounds.height
-        return TabBarReveal.isNearTop(offset: Double(scrollOffset),
-                                      maxOffset: Double(doc.bounds.height - visibleHeight),
-                                      scrollable: contentScrollable, wasNearTop: nearTop)
+    /// 能滚的最大距离。
+    private var maxScrollOffset: CGFloat {
+        guard let scroll = scrollView, let doc = scroll.documentView else { return 0 }
+        return max(0, doc.bounds.height - scroll.contentView.bounds.height)
     }
 
-    /// `allowHide`：false 时只许浮出、不许藏（内容变高变矮、程序滚动不是用户在滚，不能把正显示着的圆钮 / 底栏收走）。
-    private func refreshNearTop(animated: Bool, allowHide: Bool = true) {
-        let top = computeNearTop()
-        guard top != nearTop else { return }
-        if top, !allowHide, presence != .hidden { return }
-        // 鼠标正停在底栏上、「更多」菜单开着、正拖着选中块时页面滚回顶部那段：先不藏，等这些都结束。
-        let peek = peeking || (top && (hovering || menuOpen || dragging))
-        update(nearTop: top, peeking: peek, animated: animated)
-        if peek && !hovering { scheduleLeave() }
+    /// 不是用户在滚的时候（刚打开面板、换页、数据刚加载完）该不该藏着：能滚的页在顶部就藏，一屏放得下的不藏。
+    private func restHidden() -> Bool {
+        autoFold && scrollView != nil && TabBarReveal.hiddenAtRest(offset: Double(scrollOffset), scrollable: contentScrollable)
+    }
+
+    /// 改「该不该藏」。鼠标正停在底栏上、「更多」菜单开着、正拖着选中块时要藏：先不藏（圆钮也不撑开），
+    /// 记下来等这些都结束再藏（`settle`）——任何时候都不在鼠标底下把底栏藏掉。
+    private func apply(hidden: Bool, animated: Bool) {
+        if !hidden { deferredHide = false }
+        if hidden, !scrollHidden, hovering || menuOpen || dragging {
+            deferredHide = true
+            return
+        }
+        guard hidden != scrollHidden else { return }
+        update(scrollHidden: hidden, peeking: peeking, animated: animated)
+        if peeking && !hovering { scheduleLeave() }
     }
 
     private func pointerChanged() {
@@ -211,7 +264,7 @@ final class TabBarFoldModel: ObservableObject {
             guard presence != .expanded else { return }
             intentTask = after(Self.hoverIntentDelay, replacing: intentTask) { [weak self] in
                 guard let self, self.hovering else { return }
-                self.update(nearTop: self.nearTop, peeking: true)
+                self.update(scrollHidden: self.scrollHidden, peeking: true)
             }
         } else {
             intentTask?.cancel()
@@ -219,25 +272,38 @@ final class TabBarFoldModel: ObservableObject {
         }
     }
 
-    /// 鼠标不在底栏上了：过一会儿收起（滚过出现线收成圆钮，页面在顶部那段直接藏起）。
+    /// 鼠标不在底栏上了：过一会儿收起 / 藏起（圆钮那种收回圆钮，往上滚过或在顶部就藏起）。
     private func scheduleLeave() {
-        guard peeking, !hovering else { return }
+        guard peeking || deferredHide, !hovering else { return }
         leaveTask = after(Self.leaveDelay, replacing: leaveTask) { [weak self] in
             guard let self, !self.hovering, !self.menuOpen, !self.dragging else { return }
-            self.update(nearTop: self.computeNearTop(), peeking: false)
+            self.settle()
         }
     }
 
-    /// 滚动位置变了：过了出现线滑出来；回到顶部那段只有用户自己滚上去才藏。程序滚动（资讯切「热点 / 日报」
-    /// 回到顶部、展开工具卡的跟随滚动）不收走底栏，不然人刚点完东西底栏就没了。
+    /// 滚动位置变了：只认用户自己滚的（滚轮、触控板和它的惯性），往下滚够 16pt 出现、往上滚够 16pt 藏起。
+    /// 程序滚动（资讯切「热点 / 日报」回到顶部、展开工具卡的跟随滚动）只记位置、不算方向，不改显示，
+    /// 不然人刚点完东西底栏就没了。
     private func scrollChanged() {
-        refreshNearTop(animated: true, allowHide: CACurrentMediaTime() - lastWheel < Self.userScrollWindow)
+        let now = CACurrentMediaTime()
+        guard now - lastWheel < Self.userScrollWindow else {
+            direction.reset(offset: Double(scrollOffset), at: now)
+            return
+        }
+        let show = direction.feed(offset: Double(scrollOffset), maxOffset: Double(maxScrollOffset), at: now)
+        guard autoFold, contentScrollable, let show else { return }
+        apply(hidden: !show, animated: true)
     }
 
-    /// 内容变高变矮（展开工具卡、换统计区间、数据加载完）：只许让底栏出来，不许把显示着的收走
-    /// （比如在总览顶部展开一张工具卡，页面变得能滚了，底栏不能突然藏掉）。刚打开面板、刚换页那 1 秒除外。
+    /// 内容变高变矮（展开工具卡、换统计区间、数据加载完）：变成一屏放得下就出现；刚打开面板、刚换页那 1 秒内
+    /// 按「在顶部就藏」重算（数据晚到页才变长）；其余时候不动（比如在总览顶部展开一张工具卡，底栏不能突然藏掉）。
     private func contentResized() {
-        refreshNearTop(animated: true, allowHide: CACurrentMediaTime() - openedAt < Self.openSettleWindow)
+        guard autoFold, scrollView != nil else { return }
+        if !contentScrollable {
+            apply(hidden: false, animated: true)
+        } else if CACurrentMediaTime() - openedAt < Self.openSettleWindow {
+            apply(hidden: restHidden(), animated: true)
+        }
     }
 
     /// 主队列上延迟执行；同一个计时只留最新的一次。
@@ -249,11 +315,11 @@ final class TabBarFoldModel: ObservableObject {
     }
 
     /// 变大（浮出、展开）用 `tabBarSlide`，变小（收起、藏起）用稍快的 `tabBarSlideOut`（退场比进场快一点，苹果的习惯）。
-    private func update(nearTop nextTop: Bool, peeking nextPeek: Bool, animated: Bool = true) {
-        guard nextTop != nearTop || nextPeek != peeking else { return }
-        let next = TabBarReveal.presence(mode, nearTop: nextTop, peeking: nextPeek)
+    private func update(scrollHidden nextHidden: Bool, peeking nextPeek: Bool, animated: Bool = true) {
+        guard nextHidden != scrollHidden || nextPeek != peeking else { return }
+        let next = TabBarReveal.presence(mode, scrollHidden: nextHidden, peeking: nextPeek)
         self.animation = animated ? (next < presence ? Motion.tabBarSlideOut : Motion.tabBarSlide) : nil
-        nearTop = nextTop
+        scrollHidden = nextHidden
         peeking = nextPeek
     }
 
@@ -280,7 +346,8 @@ final class TabBarFoldModel: ObservableObject {
         // 刚点过标签栏时 peeking 开着，新页面在顶部也先不藏，鼠标离开底栏再藏。
         DispatchQueue.main.async { [weak self, weak scroll] in
             guard let self, let scroll, self.scrollView === scroll else { return }
-            self.refreshNearTop(animated: true)
+            self.direction.reset(offset: Double(self.scrollOffset), at: CACurrentMediaTime())
+            self.apply(hidden: self.restHidden(), animated: true)
         }
     }
 
@@ -405,6 +472,10 @@ struct FloatingTabBar: View {
     @State private var contentShown = false
     /// 当前页图标在格子那一排里的中心（按排版位置量，不受收起时的平移影响）：收起时据此把它对准圆心。
     @State private var iconCenter: CGPoint?
+    /// 圆钮刚展开的这一小会儿，圆钮那块仍由圆钮接住点击（见 `catchOrbTaps`）。
+    @State private var orbCatch = false
+    @State private var orbCatchTask: DispatchWorkItem?
+    @State private var lastPresence: TabBarReveal.Presence?
 
     static let barHeight = CGFloat(TabBarReveal.expandedHeight)
     static let margin = CGFloat(TabBarReveal.bottomMargin)
@@ -419,6 +490,8 @@ struct FloatingTabBar: View {
     static func hiddenOffset(_ mode: TabBarReveal.Mode) -> CGFloat { CGFloat(TabBarReveal.hiddenOffset(mode)) }
     /// 格子那一排的坐标系名字（量当前页图标位置用）。
     static let trackSpace = "FloatingTabBar.track"
+    /// 圆钮展开后多久内，点圆钮那块仍算点圆钮（约等于展开动画的时长）。
+    static let orbCatchWindow: TimeInterval = 0.45
 
     private var selectedMore: PanelTab? { moreTabs.first { $0.id == selected } }
     private var moreBadged: Bool { moreTabs.contains { badged.contains($0.id) } }
@@ -460,10 +533,15 @@ struct FloatingTabBar: View {
         }
         .animation(model.animation, value: model.presence)
         .animation(menuOpen ? Motion.popoverOpen : Motion.popoverClose, value: menuOpen)
-        .onAppear { contentShown = contentTarget }
+        .onAppear {
+            contentShown = contentTarget
+            lastPresence = model.presence
+        }
         .onChange(of: menuOpen) { model.menuOpen = $0 }
         .onChange(of: model.presence) { presence in
             if presence != .expanded { menuOpen = false }
+            if presence == .expanded, model.mode == .orb, lastPresence != .expanded { catchOrbTaps() }
+            lastPresence = presence
             syncContent(animated: model.animation != nil)
         }
         // 设置里换了动画：直接到位（模型那边这次不带动画）。
@@ -479,6 +557,17 @@ struct FloatingTabBar: View {
         } else {
             contentShown = show
         }
+    }
+
+    /// 圆钮刚展开时，圆钮原来那块继续由圆钮接住点击：鼠标停上去 0.12 秒就展开了，人「移过去再点」的那一下
+    /// 会落在展开后正中那一格（资讯 / 账号）上，按下就换页，被带去了别的页（12-03 审查）。过了展开动画再点，
+    /// 就是看着整条点的，交给格子。
+    private func catchOrbTaps() {
+        orbCatchTask?.cancel()
+        orbCatch = true
+        let task = DispatchWorkItem { orbCatch = false }
+        orbCatchTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.orbCatchWindow, execute: task)
     }
 
     /// 各部分在面板里的位置（左上角为原点）。
@@ -533,11 +622,12 @@ struct FloatingTabBar: View {
                 .frame(width: moreRect.width, height: moreRect.height)
                 .offset(x: moreRect.minX, y: moreRect.minY)
                 .allowsHitTesting(!compact)
-                .accessibilityHidden(compact && !inMore)
+                // 收起时（当前页在「更多」里，圆钮看着就是「更多」）也交给「展开标签栏」，读屏里不叠两个按钮。
+                .accessibilityHidden(compact)
             orbButton
                 .frame(width: l.orb.width, height: l.orb.height)
                 .offset(x: l.orb.minX, y: l.orb.minY)
-                .allowsHitTesting(compact)
+                .allowsHitTesting(compact || orbCatch)
                 .accessibilityHidden(!compact)
         }
     }
@@ -613,7 +703,7 @@ struct FloatingTabBar: View {
             .accessibilityElement()
             .accessibilityLabel(L("展开标签栏"))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { model.tapExpand() }
+            .accessibilityAction { model.tapExpand(fromAccessibility: true) }
             .help(L("展开标签栏"))
     }
 

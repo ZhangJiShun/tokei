@@ -62,10 +62,10 @@ struct PanelView: View {
     @AppStorage("panelAutoCollapse") var panelAutoCollapse = true
     /// 标签栏样式：悬浮（胶囊 + 「更多」圆钮，液态玻璃皮肤默认）/ 经典（原来贴底的 7 格）。2026-12-02 效果图定稿。
     @AppStorage(TabBarStyle.defaultsKey) var tabBarStyle = TabBarStyle.floating.rawValue
-    /// 悬浮标签栏滚动时自动隐藏：页面在顶部那段藏起，往下滚到 45% 出来。
+    /// 悬浮标签栏滚动时自动隐藏：页面在顶部藏起，往下滚出现、往上滚藏起。
     @AppStorage(TabBarStyle.autoFoldKey) var tabBarAutoFold = true
-    /// 悬浮标签栏的动画：圆钮（默认，12-03 方案 A）/ 整条滑出（12-02 方案 B）。
-    @AppStorage(TabBarStyle.motionKey) var tabBarMotion = TabBarReveal.Mode.orb.rawValue
+    /// 悬浮标签栏的动画：整条滑出（默认，12-03 用户选定）/ 圆钮（12-03 方案 A，可选）。
+    @AppStorage(TabBarStyle.motionKey) var tabBarMotion = TabBarReveal.Mode.slide.rawValue
     /// 悬浮标签栏的隐藏规则（滚动、悬停、换页、打开面板）。用 @State 只持有、不订阅：它的状态只有
     /// `FloatingTabBar` 在看（那边 @ObservedObject）；这里订阅的话，每次滑出 / 滑下整个面板都要重算，
     /// 动画第一帧会顿一下。
@@ -455,8 +455,8 @@ struct PanelView: View {
         tabFold.autoFold = usesFloatingTabBar && tabBarAutoFold
     }
 
-    /// 设置里存的「标签栏动画」；认不出的值按默认的圆钮。
-    var tabBarMode: TabBarReveal.Mode { TabBarReveal.Mode(rawValue: tabBarMotion) ?? .orb }
+    /// 设置里存的「标签栏动画」；认不出的值按默认的整条滑出。
+    var tabBarMode: TabBarReveal.Mode { TabBarReveal.Mode(rawValue: tabBarMotion) ?? .slide }
 
     static let statsTabID = "stats"
     static let pageTopID = "page-top"
