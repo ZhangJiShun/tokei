@@ -161,8 +161,8 @@ struct QuotaHistoryView: View, Equatable {
             }
             footnote.staggerIn(3)
         }
-        // 每次真正切到额度页才去拉一遍明细（会跑一次采集脚本）：常驻页切回来不会再有 onAppear，预搭着没人看时也不拉。
-        // 统计页里「用量 → 额度」来回切也会算一次显示，30 秒内拉过就不再拉，免得来回切时一直跑脚本。
+        // 额度页真正显示出来才去拉一遍明细（会跑一次采集脚本）：常驻页切回来不会再有 onAppear，预搭着没人看时也不拉。
+        // 最多 30 秒拉一次：统计页里「用量 → 额度」来回切、从别的页很快切回来都算显示，不必每次都跑脚本，明细最多旧 30 秒。
         .onPageShown {
             guard Date().timeIntervalSince(loadRequestedAt) > 30 else { return }
             loadRequestedAt = Date()
