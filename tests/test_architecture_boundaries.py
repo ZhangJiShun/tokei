@@ -30,7 +30,6 @@ PURE_MODEL_AND_LOGIC_FILES = (
     "AtomicFileStore.swift",
     "AutoWakeCore.swift",
     "BrightnessLogic.swift",
-    "CategoryBarLayout.swift",
     "ClaudeDesktopSwitcher.swift",
     "CodexWakeCore.swift",
     "WakeCore.swift",

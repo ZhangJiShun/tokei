@@ -157,7 +157,7 @@ struct DailyReport: Codable, Equatable {
         return NewsLinks(aihot: aihot, original: original, story: story)
     }
 
-    /// 出现过的分类和条数（保持版块顺序），用于比例条和筛选胶囊。
+    /// 出现过的分类和条数（保持版块顺序），用于分类筛选胶囊。
     var categoryCounts: [(category: NewsCategory, count: Int)] {
         var order: [NewsCategory] = []
         var counts: [NewsCategory: Int] = [:]
