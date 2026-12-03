@@ -107,6 +107,11 @@ enum Motion {
     static var tabBarSlide: Animation { reduced ? fade : .spring(response: 0.42, dampingFraction: 1) }
     /// 悬浮标签栏整条滑下去：比出来快一点（退场让路，不拖着），同样不回弹。
     static var tabBarSlideOut: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 1) }
+    /// 圆钮展开 / 收起时，别的格子、页名、选中块的淡入淡出（12-03 方案 A）：单独一次事务，不改形变的弹簧。
+    /// 展开时等玻璃先长出一点再淡进（不然字挤在还没长开的玻璃里）；收起时很快淡掉，只剩当前页图标滑回圆心。
+    static func tabBarContent(show: Bool) -> Animation {
+        reduced ? fade : (show ? .easeOut(duration: 0.2).delay(0.06) : .easeOut(duration: 0.1))
+    }
     /// 控件的高亮块、开关：弹簧。
     static var spring: Animation { reduced ? fade : .spring(response: 0.34, dampingFraction: 0.8) }
     /// 液态玻璃皮肤的选中镜片滑动：0.55 秒，滑过头一点再回来（2026-11-08 效果图 v10 定稿：cubic-bezier(.34,1.42,.5,1)）。

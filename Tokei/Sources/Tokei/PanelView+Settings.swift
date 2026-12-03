@@ -187,10 +187,20 @@ extension PanelView {
             }
             settingsRowCaption(tabBarStyle == TabBarStyle.classic.rawValue
                 ? L("经典：原来贴底的 7 格，一直显示")
-                : L("悬浮：常用 4 页 + 「更多」，不用时缩成底部一颗圆钮（液态玻璃皮肤）"))
+                : L("悬浮：常用 4 页 + 「更多」，浮在页面底部（液态玻璃皮肤）"))
             if tabBarStyle != TabBarStyle.classic.rawValue {
+                // 2026-12-03 方案 A「圆钮」定为默认，原来的方案 B「整条滑出」留着可选。
+                settingsControlRow(L("标签栏动画")) {
+                    ChoiceSegmented(
+                        options: TabBarReveal.Mode.allCases.map { (id: $0.rawValue, label: $0.label) },
+                        selection: $tabBarMotion)
+                        .frame(width: 130)
+                }
+                settingsRowCaption(tabBarMode == .slide
+                    ? L("整条滑出：往下滚一段整条滑上来，滚回顶部滑下去")
+                    : L("圆钮：往下滚一段只浮出一颗圆钮，鼠标移上去展开"))
                 settingsToggleRow(L("滚动时自动隐藏"), isOn: $tabBarAutoFold)
-                settingsRowCaption(L("闲置或往下滚时缩成圆钮，鼠标停到底部就展开"))
+                settingsRowCaption(L("页面在顶部时藏起，鼠标停到底部正中也能唤出"))
             }
         }
     }
