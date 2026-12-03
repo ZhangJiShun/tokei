@@ -12,10 +12,16 @@
 整页切换的所有入口都走 `PanelView.go(to:)`。
 """
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tests"))
+
+from _swift_harness import SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+
 SRC = ROOT / "Tokei" / "Sources" / "Tokei"
 
 
@@ -95,8 +101,8 @@ class SwitchOrderTests(unittest.TestCase):
     def test_hidden_page_stays_quiet_until_shown(self):
         motion = read("Motion.swift")
         stagger = body(motion, "private struct StaggerIn", "\n}\n")
-        self.assertIn("guard !shown, pageActive else { return }", stagger, "后面搭的页卡片先不浮现")
-        self.assertIn(".onChange(of: pageActive)", stagger)
+        self.assertIn(".onChange(of: pageActive) { start(active: $0) }", stagger,
+                      "必须用 onChange 传入的新值启动浮现，不能丢掉新值回头读旧快照里的 self.pageActive")
         probe = body(read("FloatingTabBar.swift"), "struct TabBarScrollProbe", "/// 悬浮标签栏本体")
         self.assertIn("view.active = context.environment.tokeiPageActive", probe)
         self.assertIn("guard active,", probe, "看不见的页不把滚动区报给底栏")
@@ -201,6 +207,273 @@ class SwitchWeightTests(unittest.TestCase):
 
     def test_news_feed_stays_self_contained_without_fmt(self):
         self.assertNotIn("Fmt.", read("NewsFeed.swift"), "NewsCheck 独立编译不包含 Model.swift")
+
+
+def _extract_swift_blocks(text: str, header_re: re.Pattern[str]) -> list[tuple[str, int, str]]:
+    """Return (name, start_line, block_text) for brace-balanced Swift blocks."""
+    results: list[tuple[str, int, str]] = []
+    for m in header_re.finditer(text):
+        name = m.group(1)
+        brace_open = text.find("{", m.end() - 1)
+        if brace_open < 0:
+            continue
+        start_line = text.count("\n", 0, m.start()) + 1
+        depth = 0
+        i = brace_open
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch == "/" and i + 1 < n and text[i + 1] == "/":
+                nl = text.find("\n", i + 2)
+                i = n if nl < 0 else nl + 1
+                continue
+            if ch == '"':
+                i += 1
+                while i < n and text[i] != '"':
+                    if text[i] == "\\":
+                        i += 2
+                    else:
+                        i += 1
+                i += 1
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    results.append((name, start_line, text[m.start():i + 1]))
+                    break
+            i += 1
+    return results
+
+
+def _iter_onchange_calls(block: str) -> list[tuple[int, str, str, str]]:
+    """Parse `.onChange(of: <watched>) { [capture] [param in] <body> }` with balanced parens and braces.
+    Returns (offset_in_block, watched_expr, param_name_or_empty, closure_body_after_in)."""
+    out: list[tuple[int, int, str, str, str]] = []
+    needle = ".onChange("
+    pos = 0
+    n = len(block)
+    while True:
+        idx = block.find(needle, pos)
+        if idx < 0:
+            break
+        pos = idx + len(needle)
+        # Balanced parens for (.onChange(of: ...))
+        p_open = idx + len(".onChange")
+        p_depth = 0
+        i = p_open
+        p_close = -1
+        while i < n:
+            if block[i] == "(":
+                p_depth += 1
+            elif block[i] == ")":
+                p_depth -= 1
+                if p_depth == 0:
+                    p_close = i
+                    break
+            i += 1
+        if p_close < 0:
+            continue
+        inside_parens = block[p_open + 1:p_close].strip()
+        if not inside_parens.startswith("of:"):
+            continue
+        watched = inside_parens[3:].strip()
+        # Find opening `{` of trailing closure
+        j = p_close + 1
+        while j < n and block[j].isspace():
+            j += 1
+        if j >= n or block[j] != "{":
+            continue
+        b_open = j
+        b_depth = 0
+        k = b_open
+        b_close = -1
+        while k < n:
+            ch = block[k]
+            if ch == "/" and k + 1 < n and block[k + 1] == "/":
+                nl = block.find("\n", k + 2)
+                k = n if nl < 0 else nl + 1
+                continue
+            if ch == '"':
+                k += 1
+                while k < n and block[k] != '"':
+                    k += 2 if block[k] == "\\" else 1
+                k += 1
+                continue
+            if ch == "{":
+                b_depth += 1
+            elif ch == "}":
+                b_depth -= 1
+                if b_depth == 0:
+                    b_close = k
+                    break
+            k += 1
+        if b_close < 0:
+            continue
+        raw_closure = re.sub(r"//[^\n]*", "", block[b_open + 1:b_close])
+        # Optional capture list `[old = ...]` and parameter `param in`
+        header_m = re.match(
+            r"^\s*(?:\[[^\]]*\]\s*)?([A-Za-z_][A-Za-z0-9_]*)\s+in\b",
+            raw_closure,
+        )
+        if header_m:
+            param = header_m.group(1)
+            body_text = raw_closure[header_m.end():]
+        else:
+            param = ""
+            body_text = raw_closure
+        out.append((idx, watched, param, body_text))
+    return out
+
+
+class OnChangeSnapshotGuardTests(unittest.TestCase):
+    """机械守卫：SwiftUI（macOS 13）单参数 `.onChange(of: X) { ... }` 闭包捕获的是变更前的 View/ViewModifier 值快照。
+    1. 丢掉新值 `{ _ in ... }` 后再回头读 `self` 上的值属性/`@Environment`/`@Binding`，读到的是变更前旧值；
+    2. 即使接收了单参数 `{ next in ... }`，若顺手直接读 `self` 上另一个会同帧变化的可变值快照属性（如 `MiniBar.Fill` 在
+       `onChange(of: shown)` 里读 `target`/`delay`、在 `onChange(of: target)` 里读 `shown`），同帧更新时也会读到旧值。"""
+
+    _STRUCT_RE = re.compile(
+        r"(?:private\s+|fileprivate\s+|internal\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*:\s*[^{]*\b(?:View|ViewModifier)\b[^{]*\{"
+    )
+    _FUNC_RE = re.compile(r"func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)[^{]*\{")
+    _REF_WRAPPER_RE = re.compile(r"@(?:State|AppStorage|ObservedObject|StateObject|EnvironmentObject)\b")
+    _REF_TYPE_NAMES = {
+        "Store", "StoreGate", "PanelLayoutContext", "TabBarFoldModel", "PanelTrimModel",
+        "NewsStore", "QuotaHistoryStore", "Updater", "LoginItemManager", "AccountSync",
+        "MonitorKeyControl", "BrightnessModel", "RefreshTimestampModel", "ToolScrollMetrics",
+        "DerivedCache", "FrameCache",
+    }
+    # 静态样式/几何配置常量（建好视图后不会随状态切换翻转）与动作回调闭包
+    _STATIC_CONFIG_PROPS = {
+        "index", "intensity", "spacing", "padding", "lensOutset", "tint", "color",
+        "radius", "bleed", "inset", "width", "height", "prominent", "capsule",
+    }
+
+    def test_no_onchange_reads_stale_struct_snapshot(self):
+        offenders: list[str] = []
+        for path in sorted(SRC.glob("*.swift")):
+            source = path.read_text(encoding="utf-8")
+            for struct_name, struct_line, block in _extract_swift_blocks(source, self._STRUCT_RE):
+                direct_snapshot_props: set[str] = set()
+                binding_props: set[str] = set()
+                computed_candidates: list[tuple[str, str]] = []
+                depth = 0
+                lines = block.splitlines()
+                for idx, raw in enumerate(lines):
+                    clean_line = raw.split("//")[0]
+                    stripped = clean_line.strip()
+                    if depth == 1 and stripped and not self._REF_WRAPPER_RE.search(stripped) and "static " not in stripped:
+                        m = re.match(
+                            r"(?:@\w+(?:\([^)]*\))?\s+)*(?:private\s+|fileprivate\s+)?(var|let)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*([^={]+))?(.*)",
+                            stripped,
+                        )
+                        if m:
+                            kind, prop, typ, rest = m.group(1), m.group(2), (m.group(3) or "").strip(), m.group(4)
+                            base_typ = typ.split(".")[0].strip()
+                            is_closure = "->" in typ
+                            if (
+                                prop != "body"
+                                and not is_closure
+                                and prop not in self._STATIC_CONFIG_PROPS
+                                and base_typ not in self._REF_TYPE_NAMES
+                                and prop not in {"store", "gate", "layout", "model", "trimModel", "updater", "loginItem", "sync"}
+                            ):
+                                if "@Binding" in stripped or base_typ.startswith("Binding<"):
+                                    binding_props.add(prop)
+                                elif "{" in rest and kind == "var" and "@Environment" not in stripped:
+                                    # 收集单行或多行计算属性完整花括号体
+                                    comp_lines = [rest]
+                                    c_depth = rest.count("{") - rest.count("}")
+                                    look = idx + 1
+                                    while c_depth > 0 and look < len(lines):
+                                        seg = lines[look].split("//")[0]
+                                        comp_lines.append(seg)
+                                        c_depth += seg.count("{") - seg.count("}")
+                                        look += 1
+                                    computed_candidates.append((prop, "\n".join(comp_lines)))
+                                else:
+                                    direct_snapshot_props.add(prop)
+                    depth += clean_line.count("{") - clean_line.count("}")
+
+                snapshot_props = set(direct_snapshot_props) | set(binding_props)
+                for prop, expr in computed_candidates:
+                    if any(re.search(r"(?<![.\w])" + re.escape(dp) + r"\b", expr) for dp in snapshot_props):
+                        snapshot_props.add(prop)
+
+                if not snapshot_props:
+                    continue
+
+                methods: dict[str, str] = {}
+                for fn_name, _, fn_block in _extract_swift_blocks(block, self._FUNC_RE):
+                    if fn_name != "body":
+                        brace = fn_block.find("{")
+                        methods[fn_name] = fn_block[brace + 1:-1] if brace >= 0 else ""
+
+                for offset, watched_expr, param, closure_clean in _iter_onchange_calls(block):
+                    watches_snapshot = any(
+                        re.search(r"(?<![.\w])" + re.escape(p) + r"\b", watched_expr) for p in snapshot_props
+                    )
+                    if not watches_snapshot:
+                        continue
+
+                    expanded = closure_clean
+                    for call in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)", closure_clean):
+                        if call in methods:
+                            expanded += "\n" + re.sub(r"//[^\n]*", "", methods[call])
+
+                    # 允许与新参数做显式新旧对比（如 `next.trigger != trigger`、`next.tools.map(\.id) != tools.map(\.id)`）
+                    if param and param != "_":
+                        expanded = re.sub(
+                            rf"\b{re.escape(param)}(?:\.[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)*\s*[!=]=\s*[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)*",
+                            " ",
+                            expanded,
+                        )
+                        # 允许收起弹层时把刚展示过的静态列表记已读（`!isOpen ... visible = sources`）与幂等关闭 `@Binding`（`if open { open = false }`）
+                        for bp in binding_props:
+                            expanded = re.sub(rf"\bif\s+{re.escape(bp)}\s*\{{\s*{re.escape(bp)}\s*=\s*false\s*\}}", " ", expanded)
+                        expanded = re.sub(r"\bvisible\s*=\s*sources\b", " ", expanded)
+
+                    stale_reads = sorted(
+                        p for p in snapshot_props
+                        if p != param
+                        and re.search(r"(?<![.\w])" + re.escape(p) + r"\b(?!\s*:(?!=))(?!\s*=[^=])", expanded)
+                    )
+                    if stale_reads:
+                        abs_line = struct_line + block.count("\n", 0, offset)
+                        offenders.append(
+                            f"{path.name}:{abs_line} ({struct_name}.onChange(of: {watched_expr}) 闭包参数 `{param or '$0'}` 中读取了 self 旧快照属性 {', '.join(stale_reads)})"
+                        )
+
+        self.assertEqual(
+            [],
+            offenders,
+            "禁止在 View/ViewModifier 的 `.onChange(of:)` 闭包中直接读取 self 上的可变值快照/@Environment/@Binding 属性；"
+            "请从闭包新值参数读取，多属性联动时合为 Equatable 状态键监听：\n  "
+            + "\n  ".join(offenders),
+        )
+
+
+class SwitchVisibilityRuntimeTests(unittest.TestCase):
+    """真实 AppKit NSHostingView + NSPanel 运行时回归（RenderMode.offscreen = false）：
+    验证整页两步切换、KeepAliveSwitch 子页切换后 StaggerIn 卡片真正变为不透明，以及 LiquidFXTimeline 同帧启用不漏播。"""
+
+    @skip_unless_macos_swift()
+    def test_live_window_switch_visibility_and_fx_timeline(self):
+        res = run_swift_check(
+            [
+                SRC / "L10n.swift",
+                SRC / "PanelTypography.swift",
+                SRC / "Skin.swift",
+                SRC / "Theme.swift",
+                SRC / "Motion.swift",
+                SRC / "LiquidGlass.swift",
+                SWIFT_TESTS_DIR / "SwitchVisibilityCheck.swift",
+            ],
+            frameworks=["AppKit", "SwiftUI", "QuartzCore"],
+            run_timeout=30,
+        )
+        self.assertIn("OK", res.stdout)
 
 
 if __name__ == "__main__":

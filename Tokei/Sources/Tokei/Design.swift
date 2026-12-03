@@ -250,6 +250,12 @@ struct MiniBar: View {
         var tint: Color
         @State private var displayed: Double
 
+        private struct GrowState: Equatable {
+            var target: Double
+            var shown: Bool
+            var delay: Double
+        }
+
         init(target: Double, shown: Bool, delay: Double, tint: Color) {
             self.target = target
             self.shown = shown
@@ -268,14 +274,14 @@ struct MiniBar: View {
                 }
             }
             .frame(height: 5)
-            .onChange(of: shown) { opening in
-                withAnimation(Motion.revealGrow(opening: opening, delay: delay)) {
-                    displayed = opening ? target : 0
+            .onChange(of: GrowState(target: target, shown: shown, delay: delay)) { next in
+                if next.shown != shown {
+                    withAnimation(Motion.revealGrow(opening: next.shown, delay: next.delay)) {
+                        displayed = next.shown ? next.target : 0
+                    }
+                } else if next.shown, next.target != target {
+                    withAnimation(Motion.ring) { displayed = next.target }
                 }
-            }
-            .onChange(of: target) { next in
-                guard shown else { return }
-                withAnimation(Motion.ring) { displayed = next }
             }
         }
     }
@@ -362,6 +368,12 @@ struct RingMetricCell: View {
         var tint: Color
         @State private var drawn: Double
 
+        private struct GrowState: Equatable {
+            var target: Double
+            var shown: Bool
+            var delay: Double
+        }
+
         init(target: Double, shown: Bool, delay: Double, tint: Color) {
             self.target = target
             self.shown = shown
@@ -379,14 +391,14 @@ struct RingMetricCell: View {
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: 24, height: 24)
-            .onChange(of: shown) { opening in
-                withAnimation(Motion.revealGrow(opening: opening, delay: delay)) {
-                    drawn = opening ? target : 0
+            .onChange(of: GrowState(target: target, shown: shown, delay: delay)) { next in
+                if next.shown != shown {
+                    withAnimation(Motion.revealGrow(opening: next.shown, delay: next.delay)) {
+                        drawn = next.shown ? next.target : 0
+                    }
+                } else if next.shown, next.target != target {
+                    withAnimation(Motion.ring) { drawn = next.target }
                 }
-            }
-            .onChange(of: target) { next in
-                guard shown else { return }
-                withAnimation(Motion.ring) { drawn = next }
             }
         }
     }

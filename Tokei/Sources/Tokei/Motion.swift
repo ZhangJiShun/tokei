@@ -335,12 +335,12 @@ private struct StaggerIn: ViewModifier {
         content
             .opacity(shown ? 1 : 0)
             .offset(y: shown || Motion.reduced ? 0 : 10)
-            .onAppear(perform: start)
-            .onChange(of: pageActive) { _ in start() }
+            .onAppear { start(active: pageActive) }
+            .onChange(of: pageActive) { start(active: $0) }
     }
 
-    private func start() {
-        guard !shown, pageActive else { return }
+    private func start(active: Bool) {
+        guard !shown, active else { return }
         withAnimation(Motion.stagger(index)) { shown = true }
     }
 }

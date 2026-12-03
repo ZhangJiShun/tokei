@@ -189,6 +189,11 @@ struct LiquidFXTimeline<Trigger: Equatable, Content: View>: View {
     var content: (LiquidFXValues) -> Content
     @State private var start: Date?
 
+    private struct TriggerState: Equatable {
+        var trigger: Trigger
+        var enabled: Bool
+    }
+
     init(trigger: Trigger, enabled: Bool = true, @ViewBuilder content: @escaping (LiquidFXValues) -> Content) {
         self.trigger = trigger; self.enabled = enabled; self.content = content
     }
@@ -197,8 +202,8 @@ struct LiquidFXTimeline<Trigger: Equatable, Content: View>: View {
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: start == nil)) { context in
             content(values(at: context.date))
         }
-        .onChange(of: trigger) { _ in
-            guard enabled, !Motion.reduced else { return }
+        .onChange(of: TriggerState(trigger: trigger, enabled: enabled)) { next in
+            guard next.trigger != trigger, next.enabled, !Motion.reduced else { return }
             let begin = Date()
             start = begin
             DispatchQueue.main.asyncAfter(deadline: .now() + LiquidFXValues.duration + 0.05) {
