@@ -182,9 +182,10 @@ class SwitchOrderTests(unittest.TestCase):
         stagger = body(m, "private struct StaggerIn", "extension View {")
         self.assertIn(".offset(y: shown || Motion.reduced || still ? 0 : 10)", stagger)
         chips = body(read("Design.swift"), "struct FilterChipRow<", "/// 一行放不下就折行的横排")
-        self.assertIn("LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx.scaled(0.35))", chips, "液态玻璃下选中的是镜片")
-        self.assertIn("Motion.switchInOrder(select:", chips, "选中块按下就走，画出来后才换列表")
-        self.assertIn(".animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: at)", chips)
+        self.assertIn("Motion.switchInOrder(select:", chips, "白块点下就换，画出来后才换列表")
+        self.assertIn(".animation(Motion.swap, value: on)", chips, "白块原地淡换")
+        for banned in ("matchedGeometryEffect", "LiquidSelectionLens", "LiquidFXTimeline"):
+            self.assertNotIn(banned, chips, "分开、会换行的胶囊不用液态镜片滑动（2026-12-04 Jason 装机后反馈）")
 
     def test_review_fixes(self):
         """独立审查（2026-12-03）发现的几处。"""

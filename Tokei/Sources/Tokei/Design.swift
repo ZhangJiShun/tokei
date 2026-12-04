@@ -817,12 +817,11 @@ struct PanelSwitchStyle: ToggleStyle {
     }
 }
 
-/// 筛选胶囊（放不下就折行）：全面板的筛选胶囊都用它（2026-12-04 日报分类筛选，Jason 选「方案 1」）。
-/// - 液态玻璃皮肤：未选中是液态玻璃小面（`LiquidControlSurface`），选中的是镜片（`LiquidSelectionLens`），
-///   用弹簧（`Motion.liquidSlide`）滑到新的一格，滑的同时播一次拉伸、发光、彩虹边（幅度 0.35，同 `ChoiceSegmented` 胶囊）；
-/// - 经典皮肤：灰底胶囊 + 白色选中块，用弹簧滑过去。
-/// 顺序同 `Motion.switchInOrder` 的「搭好了」那条路：点下（松开）那一帧字加粗、选中块起步，画出来后才把选中交给外面（`select`）。
-/// 用按钮而不是「按下就选」的手势：一排胶囊会换行、常在滚动区里，按钮的点按更不容易误触，也保留无障碍的按钮语义。
+/// 筛选胶囊（放不下就折行）：全面板的筛选胶囊都用它（2026-12-04 日报分类筛选）。
+/// 样子两种皮肤一样：灰底胶囊 + 白色选中块。点了哪格，白块就在那一格**原地淡入**（旧的那格同时淡出），不滑动。
+/// 不用液态玻璃镜片：胶囊一个个分开、还会换行，镜片跨格滑就是斜着飞过去，不像在一条轨道里走；一排玻璃面也比选中的还亮，
+/// 主次反了（Jason 装机后反馈，2026-12-04）。液态玻璃的滑动只留给连成一条的切换条（`ChoiceSegmented` / `LiquidTrack`）。
+/// 顺序同 `Motion.switchInOrder` 的「搭好了」那条路：点下（松开）那一帧白块开始换格，画出来后才把选中交给外面（`select`）。
 /// 外面换列表时要关掉动画（行多了少了不做排版动画），列表本身用 `CrossfadeSwitch` 原地淡换。
 struct FilterChipRow<ID: Hashable>: View {
     struct Option {
@@ -835,26 +834,21 @@ struct FilterChipRow<ID: Hashable>: View {
     var options: [Option]
     var selection: ID
     var select: (ID) -> Void
-    /// 选中块正停在 / 正滑向哪一格（按下就变）；nil 表示跟着外面的选中走。
+    /// 白块正停在哪一格（点下就变）；nil 表示跟着外面的选中走。
     @State private var thumbAt: ID?
-    /// 第几次按下：连点两格时只认最后一次。
+    /// 第几次点：连点两格时只认最后一次。
     @State private var pressSerial = 0
-    @State private var hover: Int?
-    @Namespace private var thumb
 
     var body: some View {
         let at = thumbAt ?? selection
-        LiquidFXTimeline(trigger: at, enabled: Theme.liquid) { fx in
-            FlowRow(spacing: 6) {
-                ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                    chip(index, option, on: option.id == at, fx: fx)
-                }
+        FlowRow(spacing: 6) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                chip(option, on: option.id == at)
             }
         }
-        .animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: at)
     }
 
-    private func chip(_ index: Int, _ option: Option, on: Bool, fx: LiquidFXValues) -> some View {
+    private func chip(_ option: Option, on: Bool) -> some View {
         Button { press(option.id) } label: {
             HStack(spacing: 4) {
                 if let dot = option.dot {
@@ -868,38 +862,30 @@ struct FilterChipRow<ID: Hashable>: View {
             .padding(.horizontal, 9)
             .frame(height: 24)
             .background {
-                if on {
-                    if Theme.liquid {
-                        LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx.scaled(0.35))
-                            .matchedGeometryEffect(id: "thumb", in: thumb)
-                    } else {
-                        Capsule().fill(Theme.segmentThumb)
-                            .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
-                            .matchedGeometryEffect(id: "thumb", in: thumb)
-                    }
-                } else if Theme.liquid {
-                    LiquidControlSurface(shape: Capsule(style: .continuous), lift: hover == index ? 0.95 : 0.7, hover: hover == index)
-                } else {
+                ZStack {
                     Capsule().fill(Theme.controlFill)
+                    Capsule().fill(Theme.segmentThumb)
+                        .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
+                        .opacity(on ? 1 : 0)
+                        // 白块只在原地淡入淡出（不滑动、不缩放）。
+                        .animation(Motion.swap, value: on)
                 }
             }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 ? index : (hover == index ? nil : hover) }
     }
 
     private func press(_ id: ID) {
         guard id != (thumbAt ?? selection) else { return }
         pressSerial &+= 1
         let serial = pressSerial
-        // 选中块的滑动由上面的 `.animation(value:)` 带：按下这一帧就起步。
         thumbAt = id
         Motion.switchInOrder(select: {
             guard serial == pressSerial else { return }
             select(id)
         }, settle: {
-            // 外面已经换成这一格：选中块改回跟着外面走（位置不变，不会跳）。
+            // 外面已经换成这一格：白块改回跟着外面走（还是同一格，不会再动）。
             guard serial == pressSerial else { return }
             thumbAt = nil
         })
