@@ -75,11 +75,23 @@ struct SkinSceneAnchor: NSViewRepresentable {
     enum Role { case dial, scroll }
     var role: Role
 
-    func makeNSView(context: Context) -> AnchorView { AnchorView(role: role) }
-    func updateNSView(_ view: AnchorView, context: Context) { view.report() }
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView(role: role)
+        view.active = context.environment.tokeiPageActive
+        return view
+    }
+    func updateNSView(_ view: AnchorView, context: Context) {
+        view.active = context.environment.tokeiPageActive
+        view.report()
+    }
 
     final class AnchorView: NSView {
         let role: Role
+        /// 所在的页是不是正在显示：换页时新页先在后面搭（见 `PanelView.go(to:)`），那时不报，背景不跟着看不见的页走。
+        /// 2026-12-04 起主页面常驻：总览切走只是藏起来、表盘还在窗口里，所以变成不显示时也要像离开窗口一样交出表盘锚点。
+        var active = true {
+            didSet { if oldValue && !active { resignDial() } }
+        }
         init(role: Role) {
             self.role = role
             super.init(frame: .zero)
@@ -95,10 +107,15 @@ struct SkinSceneAnchor: NSViewRepresentable {
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             // 离开窗口（换到别的页面）：表盘没了，近景跟着隐藏。
-            if newWindow == nil, role == .dial, let main = SkinLayerView.main, main.dialAnchor === self {
+            if newWindow == nil { resignDial() }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        /// 表盘不在眼前了（离开窗口，或所在的页被藏到后面）：近景跟着隐藏，切回来 `report()` 会再接上。
+        private func resignDial() {
+            if role == .dial, let main = SkinLayerView.main, main.dialAnchor === self {
                 main.dialAnchor = nil
             }
-            super.viewWillMove(toWindow: newWindow)
         }
 
         override func layout() {
@@ -107,7 +124,7 @@ struct SkinSceneAnchor: NSViewRepresentable {
         }
 
         func report() {
-            guard let main = SkinLayerView.main, let window, window === main.window else { return }
+            guard active, let main = SkinLayerView.main, let window, window === main.window else { return }
             switch role {
             case .dial:
                 if main.dialAnchor !== self { main.dialAnchor = self } else { main.relayoutScene() }

@@ -352,6 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "\(ud.value(for: AppPreferences.panelAutoCollapse))",
             ud.string(forKey: "tabBarStyle") ?? "",
             "\(ud.object(forKey: "tabBarAutoFold") as? Bool ?? true)",
+            ud.string(forKey: "tabBarMotion") ?? "",
             "\(ud.value(for: AppPreferences.hideProjects))",
             "\(ud.value(for: AppPreferences.claudeHideSignedOut))",
             "\(ud.value(for: AppPreferences.aihotNewsEnabled))",

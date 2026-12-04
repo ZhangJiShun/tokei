@@ -25,3 +25,8 @@
 - **出了什么错**：日报「今天共 N 条」旁的 6 色无缝比例条冷暖相邻且叠了顶部高光，像素虽对齐但戴近视眼镜看有横向色差台阶感，与 2026-12-03 方案 A 极简预期不符。
 - **哪一层漏了**：离屏截图（只查到像素边界同一行）与实机佩戴眼镜直视观感存在差异。
 - **补了什么防线**：改为「今天共 N 条」+ 中性 `rule` 细线及浅/深等明度分类色板，删除 `CategoryBarLayout.swift`，并用 `tests/test_category_bar.py` 守卫禁止加回彩色比例条。
+
+### 2026-12-03 · 切页预排版后 StaggerIn 读旧快照导致面板内容空白（提交 3a202e4）
+- **出了什么错**：两步切页先以 `tokeiPageActive = false` 后台搭页，下一拍切为 `true` 时 `StaggerIn` 的 `.onChange(of: pageActive) { _ in start() }` 丢弃新值、回头读捕获结构体里的旧 `false`，导致切过一次标签后整页卡片永久停在透明度 `0`。
+- **哪一层漏了**：离屏截图（`RenderMode.offscreen = true` 直接跳过进场动画）与源码字面断言（`test_switch_order.py` 未跑真实窗口切页）。
+- **补了什么防线**：`Motion.swift`、`LiquidGlass.swift`、`Design.swift`、`ArcToolCarousel.swift`、`ResetAnnouncementView.swift` 统一显式接收 `.onChange` 新值或合成 `Equatable` 状态键；新增 `tests/swift/SwitchVisibilityCheck.swift` 真实窗口像素显隐回归及 `tests/test_switch_order.py` 全仓 `.onChange` 旧快照静态守卫。

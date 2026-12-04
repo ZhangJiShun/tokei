@@ -124,17 +124,44 @@ struct HeatDetailCard: View {
     }
 }
 
-struct DashboardView: View {
+struct DashboardView: View, Equatable {
     let store: Store
     /// 观察面板闸门而不是 Store：面板收起时不随后台刷新重算（见 StoreGate）。
     @ObservedObject private var gate: StoreGate
 
+    static func == (lhs: DashboardView, rhs: DashboardView) -> Bool {
+        lhs.store === rhs.store
+    }
+
     init(store: Store) {
         self.store = store
         self._gate = ObservedObject(wrappedValue: store.gate)
+        if let cached = DashboardRepository.shared.payload(for: .all) {
+            let resolved = Self.resolveScope(
+                store: store,
+                period: .all,
+                rangeKey: .all,
+                baseDaily: cached.daily,
+                baseModels: cached.models,
+                baseProviderModels: cached.provider_models ?? [],
+                baseWrapped: cached.wrapped
+            )
+            _baseDaily = State(initialValue: cached.daily)
+            _baseModels = State(initialValue: cached.models)
+            _baseProviderModels = State(initialValue: cached.provider_models ?? [])
+            _baseWrapped = State(initialValue: cached.wrapped)
+            _daily = State(initialValue: resolved.daily)
+            _models = State(initialValue: resolved.models)
+            _providerModels = State(initialValue: resolved.providerModels)
+            _wrapped = State(initialValue: resolved.wrapped)
+            _loading = State(initialValue: false)
+        }
     }
     @ObservedObject private var dashboardRepository = DashboardRepository.shared
     @State private var scopeStale = false
+    /// 用量页此刻是不是正在显示（统计页和「用量」这一半都在前面）。2026-12-04 起统计页切走只是藏起来、还可能在后面预搭：
+    /// 藏着的时候不跑 --dashboard 采集，只记下数据过期，换上来再补（见 `onPageShown`）。
+    @State private var pageShown = false
     @State private var daily: [DailyCost] = []
     @State private var models: [ModelCost] = []
     @State private var providerModels: [ModelCost] = []
@@ -197,14 +224,24 @@ struct DashboardView: View {
                 }
             }
         }
-        .onAppear { loadData(showLoading: true) }
+        // 一出现先摆上缓存（没有就骨架）；真正去拉数据等这一页显示出来（预搭着、没人看时不跑采集）。
+        .onAppear { loadData(showLoading: true, fetch: false) }
+        .onPageActivity { pageShown = $0 }
+        .onPageShown {
+            if scopeStale {
+                scopeStale = false
+                applyCachedScope(animated: false)
+            }
+            dashboardRepository.load(wrappedPeriod)
+        }
         .onChange(of: store.showAllDevices) { _ in applyCachedScope(animated: true) }
         .onChange(of: store.syncEnabled) { _ in applyCachedScope(animated: true) }
         .onReceive(store.$usage) { _ in
             // The popover view tree stays alive while closed: skip the scope recompute and the
             // --dashboard collector unless the panel is actually visible; scopeStale makes the
             // recompute happen when it becomes visible again.
-            if store.popoverVisible {
+            // 2026-12-04：用量页藏在后面（常驻、预搭）时同样不算，换上来时由 onPageShown 补。
+            if store.popoverVisible && pageShown {
                 applyCachedScope(animated: false)
                 dashboardRepository.load(wrappedPeriod, force: true)
             } else {
@@ -214,7 +251,7 @@ struct DashboardView: View {
         .onChange(of: store.popoverVisible) { visible in
             // Reopening may skip onAppear. force: false lets the repository's
             // 30s freshness window skip a just-closed reload.
-            if visible {
+            if visible && pageShown {
                 if scopeStale {
                     scopeStale = false
                     applyCachedScope(animated: false)
@@ -429,6 +466,11 @@ struct DashboardView: View {
             cells.append(Cell(id: i, row: row, col: col, activity: activityMap[ds] ?? 0, dateStr: ds))
         }
         let cols = (cells.last?.col ?? 0) + 1
+        // 按「列 × 行」一次排好，画格子时直接取（2026-12-03 采样：原来每格都在 371 天里从头找一遍，
+        // 一次 body 约 7 万次比较，是看板换上来时最重的一块）。
+        var grid = Array(repeating: [Cell?](repeating: nil, count: 7), count: cols)
+        for cell in cells { grid[cell.col][cell.row] = cell }
+        let palette = Self.heatColors
         let cellSize: CGFloat = heatRange == 1 ? 20 : 12
         let gap: CGFloat = heatRange == 1 ? 3 : 2
         let radius: CGFloat = heatRange == 1 ? 4 : 2.5
@@ -444,42 +486,57 @@ struct DashboardView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: gap) {
-                        ForEach(0..<cols, id: \.self) { c in
-                            VStack(spacing: gap) {
-                                ForEach(0..<7, id: \.self) { r in
-                                    let cell = cells.first { $0.row == r && $0.col == c }
+                    let step = cellSize + gap
+                    let gridW = max(cellSize, CGFloat(cols) * step - gap)
+                    let gridH = 7 * step - gap
+                    HStack(spacing: 0) {
+                        Canvas { ctx, _ in
+                            for c in 0..<cols {
+                                for r in 0..<7 {
+                                    let cell = grid[c][r]
                                     let ds = cell?.dateStr ?? ""
                                     let activity = cell?.activity ?? 0
-                                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                        .fill(heatColor(activity: activity, max: maxActivity))
-                                        .frame(width: cellSize, height: cellSize)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                            .strokeBorder(selectedCell == ds ? Theme.tPrimary : .clear, lineWidth: 2)
-                                    )
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        let next = selectedCell == ds ? nil : ds
-                                        withAnimation(Motion.disclose(opening: next != nil)) { selectedCell = next }
+                                    let rect = CGRect(x: CGFloat(c) * step, y: CGFloat(r) * step, width: cellSize, height: cellSize)
+                                    let path = Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
+                                    ctx.fill(path, with: .color(heatColor(activity: activity, max: maxActivity, palette: palette)))
+                                    // 只有选中的那一格画描边：原来 378 格每格都叠一层透明描边。
+                                    if !ds.isEmpty, selectedCell == ds {
+                                        let inset = rect.insetBy(dx: 1, dy: 1)
+                                        ctx.stroke(Path(roundedRect: inset, cornerRadius: max(0, radius - 1), style: .continuous),
+                                                   with: .color(Theme.tPrimary), lineWidth: 2)
                                     }
-                                    .accessibilityElement()
-                                    .accessibilityLabel(ds)
-                                    .accessibilityAddTraits(.isButton)
                                 }
                             }
-                            .id(c)
                         }
+                        .frame(width: gridW, height: gridH)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            SpatialTapGesture().onEnded { value in
+                                let c = Int(value.location.x / step)
+                                let r = Int(value.location.y / step)
+                                guard c >= 0, c < cols, r >= 0, r < 7 else { return }
+                                // 落在格间缝隙上不误触相邻格子。
+                                let localX = value.location.x - CGFloat(c) * step
+                                let localY = value.location.y - CGFloat(r) * step
+                                guard localX <= cellSize, localY <= cellSize else { return }
+                                let ds = grid[c][r]?.dateStr ?? ""
+                                guard !ds.isEmpty else { return }
+                                let next = selectedCell == ds ? nil : ds
+                                withAnimation(Motion.disclose(opening: next != nil)) { selectedCell = next }
+                            }
+                        )
+                        .accessibilityElement()
+                        .accessibilityLabel(L("活跃热力图"))
                         Color.clear.frame(width: 1, height: 1).id("heatEnd")
                     }
                 }
                 .onAppear {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    DispatchQueue.main.async {
                         proxy.scrollTo("heatEnd", anchor: .trailing)
                     }
                 }
                 .onChange(of: heatRange) { _ in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    DispatchQueue.main.async {
                         proxy.scrollTo("heatEnd", anchor: .trailing)
                     }
                 }
@@ -498,13 +555,14 @@ struct DashboardView: View {
         ]
     }
 
-    func heatColor(activity: Double, max: Double) -> Color {
-        if activity <= 0 || max <= 0 { return Self.heatColors[0] }
+    /// `palette` 传进来一次算好的 `heatColors`：它每次取都要新建 5 个颜色，几百个格子各取一遍不划算。
+    func heatColor(activity: Double, max: Double, palette: [Color] = Self.heatColors) -> Color {
+        if activity <= 0 || max <= 0 { return palette[0] }
         let ratio = min(activity / max, 1.0)
-        if ratio < 0.15 { return Self.heatColors[1] }
-        if ratio < 0.35 { return Self.heatColors[2] }
-        if ratio < 0.60 { return Self.heatColors[3] }
-        return Self.heatColors[4]
+        if ratio < 0.15 { return palette[1] }
+        if ratio < 0.35 { return palette[2] }
+        if ratio < 0.60 { return palette[3] }
+        return palette[4]
     }
 
     var heatmapLegend: some View {
@@ -520,13 +578,14 @@ struct DashboardView: View {
         }
     }
 
-    func loadData(showLoading: Bool = false) {
+    /// `fetch` 为 false 时只摆上缓存（没有就显示骨架），不去拉新数据。
+    func loadData(showLoading: Bool = false, fetch: Bool = true) {
         if let cached = dashboardRepository.payload(for: wrappedPeriod) {
             apply(cached, animated: false)
         } else if showLoading || (daily.isEmpty && models.isEmpty && providerModels.isEmpty && wrapped == nil) {
             loading = true
         }
-        dashboardRepository.load(wrappedPeriod)
+        if fetch { dashboardRepository.load(wrappedPeriod) }
     }
 
     func loadWrapped(_ period: WrappedPeriod) {
@@ -551,22 +610,22 @@ struct DashboardView: View {
 
     func applyCachedScope(animated: Bool) {
         let update = {
-            let fallback = DashboardData(daily: baseDaily, models: baseModels)
-            let scoped = scopedUsage()
+            let scoped = Self.scopedUsage(for: store)
             let providerUsage = scoped ?? store.localUsage ?? store.usage
-            let grokBotModels = grokBotModelsForCurrentScope(usage: providerUsage)
-            providerModels = baseProviderModels.filter { $0.tool != "grok_bot" }
-            if let scoped {
-                let scopedDaily = allDeviceDaily(period: wrappedPeriod)
-                daily = scopedDaily
-                models = Self.dashboardData(from: scoped, period: wrappedPeriod, fallback: fallback)
-                    .models.filter { $0.tool != "grok_bot" } + grokBotModels
-                wrapped = allDeviceWrapped(from: scoped, period: wrappedPeriod, daily: scopedDaily)
-            } else {
-                daily = baseDaily
-                models = baseModels.filter { $0.tool != "grok_bot" } + grokBotModels
-                wrapped = baseWrapped
-            }
+            let resolved = Self.resolveScope(
+                store: store,
+                period: wrappedPeriod,
+                rangeKey: providerRangeKey,
+                baseDaily: baseDaily,
+                baseModels: baseModels,
+                baseProviderModels: baseProviderModels,
+                baseWrapped: baseWrapped,
+                grokBotModels: grokBotModelsForCurrentScope(usage: providerUsage)
+            )
+            providerModels = resolved.providerModels
+            daily = resolved.daily
+            models = resolved.models
+            wrapped = resolved.wrapped
             if !daily.isEmpty || !models.isEmpty || !providerModels.isEmpty
                 || wrapped != nil {
                 withAnimation(Motion.page) { loading = false }
@@ -579,8 +638,52 @@ struct DashboardView: View {
         }
     }
 
+    private struct ResolvedScope {
+        var daily: [DailyCost]
+        var models: [ModelCost]
+        var providerModels: [ModelCost]
+        var wrapped: WrappedData?
+    }
+
+    private static func resolveScope(
+        store: Store,
+        period: WrappedPeriod,
+        rangeKey: RangeKey,
+        baseDaily: [DailyCost],
+        baseModels: [ModelCost],
+        baseProviderModels: [ModelCost],
+        baseWrapped: WrappedData?,
+        grokBotModels overrideGrokBotModels: [ModelCost]? = nil
+    ) -> ResolvedScope {
+        let fallback = DashboardData(daily: baseDaily, models: baseModels)
+        let scoped = scopedUsage(for: store)
+        let providerUsage = scoped ?? store.localUsage ?? store.usage
+        let grokBotModels = overrideGrokBotModels ?? grokBotModels(for: rangeKey, usage: providerUsage, baseModels: baseModels)
+        let providerModels = baseProviderModels.filter { $0.tool != "grok_bot" }
+        if let scoped {
+            let scopedDaily = allDeviceDaily(baseDaily: baseDaily, peers: store.peers, period: period)
+            return ResolvedScope(
+                daily: scopedDaily,
+                models: dashboardData(from: scoped, period: period, fallback: fallback)
+                    .models.filter { $0.tool != "grok_bot" } + grokBotModels,
+                providerModels: providerModels,
+                wrapped: allDeviceWrapped(from: scoped, period: period, daily: scopedDaily, baseWrapped: baseWrapped, peers: store.peers)
+            )
+        }
+        return ResolvedScope(
+            daily: baseDaily,
+            models: baseModels.filter { $0.tool != "grok_bot" } + grokBotModels,
+            providerModels: providerModels,
+            wrapped: baseWrapped
+        )
+    }
+
     private func grokBotModelsForCurrentScope(usage: Usage?) -> [ModelCost] {
-        guard let range = usage?.grokBot.quota.usage?.ranges.get(providerRangeKey) else {
+        Self.grokBotModels(for: providerRangeKey, usage: usage, baseModels: baseModels)
+    }
+
+    private static func grokBotModels(for rangeKey: RangeKey, usage: Usage?, baseModels: [ModelCost]) -> [ModelCost] {
+        guard let range = usage?.grokBot.quota.usage?.ranges.get(rangeKey) else {
             return baseModels.filter { $0.tool == "grok_bot" }
         }
         return range.models.map { model in
@@ -602,16 +705,12 @@ struct DashboardView: View {
         }
     }
 
-    private func scopedUsage() -> Usage? {
+    private static func scopedUsage(for store: Store) -> Usage? {
         guard store.syncEnabled, store.showAllDevices, !store.peers.isEmpty else { return nil }
         return store.allDevicesUsage ?? store.usage
     }
 
-    private func peerDashboards() -> [PeerDashboardSnapshot] {
-        store.peers.compactMap(\.dashboard)
-    }
-
-    private func allDeviceDaily(period: WrappedPeriod) -> [DailyCost] {
+    private static func allDeviceDaily(baseDaily: [DailyCost], peers: [PeerDevice], period: WrappedPeriod) -> [DailyCost] {
         var byDate: [String: DailyCost] = [:]
         for item in baseDaily {
             if let existing = byDate[item.date] {
@@ -620,7 +719,7 @@ struct DashboardView: View {
                 byDate[item.date] = item
             }
         }
-        for snapshot in peerDashboards() {
+        for snapshot in peers.compactMap(\.dashboard) {
             for item in snapshot.daily where DashboardAggregator.includes(dateString: item.date, in: period) {
                 if let existing = byDate[item.date] {
                     byDate[item.date] = DashboardAggregator.mergeDaily(existing, item)
@@ -632,8 +731,14 @@ struct DashboardView: View {
         return byDate.values.sorted { $0.date < $1.date }
     }
 
-    private func allDeviceWrapped(from usage: Usage, period: WrappedPeriod, daily scopedDaily: [DailyCost]) -> WrappedData {
-        let peerWrapped = store.peers.compactMap { peer -> WrappedData? in
+    private static func allDeviceWrapped(
+        from usage: Usage,
+        period: WrappedPeriod,
+        daily scopedDaily: [DailyCost],
+        baseWrapped: WrappedData?,
+        peers: [PeerDevice]
+    ) -> WrappedData {
+        let peerWrapped = peers.compactMap { peer -> WrappedData? in
             guard let dashboard = peer.dashboard,
                   Self.rangeBoundsMatch(peer.rangeBounds, period: period) else { return nil }
             return dashboard.wrapped[period.rawValue]

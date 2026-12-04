@@ -21,6 +21,14 @@ struct ArcToolCarousel: View {
     /// 拖动多少点转过一格。
     private static let stepWidth: CGFloat = 62
 
+    private struct CarouselSelection: Equatable {
+        var selectedID: String
+        var tools: [QuotaDialTool]
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.selectedID == rhs.selectedID && lhs.tools.map(\.id) == rhs.tools.map(\.id)
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
@@ -34,20 +42,23 @@ struct ArcToolCarousel: View {
         .contentShape(Rectangle())
         .gesture(drag)
         .onAppear {
-            phi = Double(selectedIndex)
+            phi = Double(Self.selectedIndex(for: selectedID, in: tools))
             intro()
         }
-        .onChange(of: selectedID) { _ in follow() }
-        .onChange(of: tools.map(\.id)) { _ in
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { phi = Double(selectedIndex) }
+        .onChange(of: CarouselSelection(selectedID: selectedID, tools: tools)) { next in
+            if next.tools.map(\.id) != tools.map(\.id) {
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { phi = Double(Self.selectedIndex(for: next.selectedID, in: next.tools)) }
+            } else {
+                follow(selection: next.selectedID, in: next.tools)
+            }
         }
     }
 
     private var n: Int { max(tools.count, 1) }
 
-    private var selectedIndex: Int {
-        let id = QuotaDialBuilder.resolve(selection: selectedID, in: tools)?.id
+    private static func selectedIndex(for selection: String, in tools: [QuotaDialTool]) -> Int {
+        let id = QuotaDialBuilder.resolve(selection: selection, in: tools)?.id
         return tools.firstIndex(where: { $0.id == id }) ?? 0
     }
 
@@ -69,12 +80,13 @@ struct ArcToolCarousel: View {
     }
 
     /// 选中项在别处变了（如工具列表变化、恢复上次选择）：转到它那里，走最近的一侧。
-    private func follow() {
-        let target = selectedIndex
-        let current = Self.mod(Int(phi.rounded()), n)
+    private func follow(selection: String, in list: [QuotaDialTool]) {
+        let count = max(list.count, 1)
+        let target = Self.selectedIndex(for: selection, in: list)
+        let current = Self.mod(Int(phi.rounded()), count)
         guard target != current else { return }
-        var d = Self.mod(target - current, n)
-        if d > n / 2 { d -= n }
+        var d = Self.mod(target - current, count)
+        if d > count / 2 { d -= count }
         withAnimation(Motion.carousel) { phi = phi.rounded() + Double(d) }
     }
 

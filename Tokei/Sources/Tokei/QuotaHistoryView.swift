@@ -43,6 +43,7 @@ private enum QuotaHistorySpan: Int, CaseIterable, Identifiable {
 }
 
 private struct QuotaHistoryFrame {
+    var key: String
     var now: Date
     var start: Date
     var projection: QuotaHistoryProjection
@@ -52,7 +53,10 @@ private struct QuotaHistoryFrame {
     var daily: [QuotaDailyConsumption]
 }
 
-struct QuotaHistoryView: View {
+struct QuotaHistoryView: View, Equatable {
+    static func == (lhs: QuotaHistoryView, rhs: QuotaHistoryView) -> Bool {
+        lhs.history === rhs.history && lhs.accounts == rhs.accounts
+    }
     private static let collapsedCycleLimit = 8
 
     @ObservedObject var history: QuotaHistoryStore
@@ -61,11 +65,21 @@ struct QuotaHistoryView: View {
     let onLoad: () -> Void
     @ObservedObject private var detail = QuotaDetailRepository.shared
     @State private var tool: QuotaHistoryTool = .claude
+    /// 上次因为页面显示出来而去拉明细的时间（见 body 末尾的 onPageShown）。
+    @State private var loadRequestedAt = Date.distantPast
     /// 轨迹选中的 Claude 账号（组织 ID）；nil = 当前登录的那个。只在多账号时有意义。
     @State private var account: String?
     @State private var span: QuotaHistorySpan = .day
     @State private var cycleTool: String?
     @State private var expandedCycleHistory: Set<String> = []
+    @State private var frameCache = FrameCache()
+
+    /// `makeFrame` 的结果按输入记一份：换上这一页时 body 会算好几遍（2026-12-03 采样：每遍要扫一遍全部额度快照，
+    /// 选了账号时还要读一次换号记录文件），输入没变就直接用。时间按 30 秒一档，曲线右端照样跟着走。
+    private final class FrameCache {
+        var key = ""
+        var frame: QuotaHistoryFrame?
+    }
 
     /// 有周期数据的工具,固定顺序 —— 免得刷新一次卡片就换个位置。
     private var cycleTools: [String] {
@@ -147,7 +161,13 @@ struct QuotaHistoryView: View {
             }
             footnote.staggerIn(3)
         }
-        .onAppear(perform: onLoad)
+        // 额度页真正显示出来才去拉一遍明细（会跑一次采集脚本）：常驻页切回来不会再有 onAppear，预搭着没人看时也不拉。
+        // 最多 30 秒拉一次：统计页里「用量 → 额度」来回切、从别的页很快切回来都算显示，不必每次都跑脚本，明细最多旧 30 秒。
+        .onPageShown {
+            guard Date().timeIntervalSince(loadRequestedAt) > 30 else { return }
+            loadRequestedAt = Date()
+            onLoad()
+        }
     }
 
     @ViewBuilder
@@ -871,6 +891,7 @@ struct QuotaHistoryView: View {
 
     private func quotaChart(_ frame: QuotaHistoryFrame) -> some View {
         QuotaHistoryChart(
+            frameKey: frame.key,
             projection: frame.projection,
             start: frame.start,
             end: frame.now,
@@ -881,6 +902,7 @@ struct QuotaHistoryView: View {
                 }
             )
         )
+        .equatable()
     }
 
     private var emptyState: some View {
@@ -981,11 +1003,22 @@ struct QuotaHistoryView: View {
     }
 
     private func makeFrame() -> QuotaHistoryFrame {
+        let key = "\(history.revision)|\(tool)|\(span)|\(effectiveAccount ?? "")|\(Int(Date().timeIntervalSince1970 / 30))"
+        if frameCache.key == key, let cached = frameCache.frame { return cached }
+        var frame = buildFrame()
+        frame.key = key
+        frameCache.key = key
+        frameCache.frame = frame
+        return frame
+    }
+
+    private func buildFrame() -> QuotaHistoryFrame {
         let now = Date()
         let start = now.addingTimeInterval(TimeInterval(-span.rawValue * 60 * 60))
         let timeline = effectiveAccount != nil ? ClaudeAccounts.load().timeline : nil
         let allScoped = scoped(history.points, timeline: timeline)
         return QuotaHistoryFrame(
+            key: "",
             now: now,
             start: start,
             projection: QuotaHistoryProjection(
@@ -1187,12 +1220,17 @@ private struct QuotaDailyChart: View {
 
 /// Owns hover state so pointer movement redraws only the chart, not the parent
 /// page and its complete history projection.
-private struct QuotaHistoryChart: View {
+private struct QuotaHistoryChart: View, Equatable {
+    let frameKey: String
     let projection: QuotaHistoryProjection
     let start: Date
     let end: Date
     let span: QuotaHistorySpan
     let colors: [String: Color]
+
+    static func == (lhs: QuotaHistoryChart, rhs: QuotaHistoryChart) -> Bool {
+        lhs.frameKey == rhs.frameKey && lhs.span == rhs.span && lhs.colors == rhs.colors
+    }
 
     @State private var hover: (sample: QuotaHoverSample, x: CGFloat)?
 

@@ -22,8 +22,9 @@ struct WrappedView: View {
         .overlay(alignment: .top) {
             if showConfetti { ConfettiView().frame(height: 220).allowsHitTesting(false) }
         }
-        .onAppear {
-            funSeed = Int.random(in: 0...2)
+        .onAppear { funSeed = Int.random(in: 0...2) }
+        // 撒花、把成就记成看过：等这一页真正显示出来再做——用量页可能在后面预搭着（看不见），那时记了就错过了。
+        .onPageShown {
             if Self.checkMilestone(data.total_tokens) {
                 showConfetti = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { showConfetti = false }
@@ -309,7 +310,7 @@ struct WrappedView: View {
     /// 液态玻璃：和其他分段控件同一套可点、可拖的镜片（`LiquidTrack`）。
     private var liquidPeriodPicker: some View {
         let all = WrappedPeriod.allCases
-        return LiquidTrack(count: all.count, selected: all.firstIndex(of: period) ?? 0, intensity: 0.5,
+        return LiquidTrack(count: all.count, selected: all.firstIndex(of: period) ?? 0, intensity: 0.5, cellUsesFX: false,
                            onSelect: { i in selectPeriod(all[i]) },
                            surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
                            lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
@@ -365,6 +366,9 @@ struct BadgeView: View {
     let delay: Double
     @State private var bounce: CGFloat = 1
     @State private var shimmer: CGFloat = -1.3
+    /// 金光、轻弹只播一次，而且等用量页真正显示出来再播（它可能在后面预搭着，见 `KeepAliveSwitch`；和 `StaggerIn` 同一个做法）。
+    @State private var played = false
+    @Environment(\.tokeiPageActive) private var pageActive
 
     var body: some View {
         HStack(spacing: 8) {
@@ -388,26 +392,35 @@ struct BadgeView: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(Color.primary.opacity(0.05)))
         .overlay {
-            GeometryReader { geo in
-                LinearGradient(colors: [.clear, .white.opacity(0.55), .clear],
-                               startPoint: .leading, endPoint: .trailing)
-                    .frame(width: geo.size.width * 0.45)
-                    .offset(x: shimmer * geo.size.width)
-                    .blendMode(.plusLighter)
+            if isNew && !Motion.reduced {
+                GeometryReader { geo in
+                    LinearGradient(colors: [.clear, .white.opacity(0.55), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(width: geo.size.width * 0.45)
+                        .offset(x: shimmer * geo.size.width)
+                        .blendMode(.plusLighter)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .allowsHitTesting(false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .allowsHitTesting(false)
         }
         .scaleEffect(bounce)
-        .onAppear {
-            guard isNew, !Motion.reduced else { return }
-            bounce = 0.7
-            withAnimation(Motion.pop.delay(delay)) {
-                bounce = 1
-            }
-            withAnimation(Motion.shine.delay(delay + 0.1)) {
-                shimmer = 1.3
-            }
+        .onAppear { start(active: pageActive) }
+        .onChange(of: pageActive) { start(active: $0) }
+    }
+
+    private func start(active: Bool) {
+        guard active, !played, isNew, !Motion.reduced else { return }
+        played = true
+        // 先缩到 0.7 不带动画（换页那一刻外面可能正带着淡入的动画），再弹回 1。
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { bounce = 0.7 }
+        withAnimation(Motion.pop.delay(delay)) {
+            bounce = 1
+        }
+        withAnimation(Motion.shine.delay(delay + 0.1)) {
+            shimmer = 1.3
         }
     }
 }

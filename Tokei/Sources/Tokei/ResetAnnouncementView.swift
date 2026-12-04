@@ -152,13 +152,13 @@ private struct ResetCapsuleIcon: View {
             .overlay(alignment: .bottomTrailing) {
                 if done && !stale { ResetDoneCheck(size: 9).offset(x: 3, y: 3) }
             }
-            .onAppear { start() }
-            .onChange(of: animating) { _ in start() }
+            .onAppear { start(animating: animating) }
+            .onChange(of: animating) { start(animating: $0) }
     }
 
     private var animating: Bool { breathing && !reduceMotion && !RenderMode.offscreen }
 
-    private func start() {
+    private func start(animating: Bool) {
         guard animating else { wide = false; return }
         withAnimation(Motion.resetPulse) { wide = true }
     }
@@ -663,7 +663,7 @@ struct ResetStatusChip: View {
             Circle().fill(color)
                 .frame(width: 6, height: 6)
                 .background(Circle().fill(color.opacity(0.24)).frame(width: 10, height: 10))
-                .opacity(panelVisible && pulses && dim ? 0.45 : 1)
+                .opacity(activePulse && dim ? 0.45 : 1)
             Text(text)
                 .font(.num(Theme.fontSize(10), calm ? .medium : .semibold))
                 .foregroundStyle(calm ? Theme.tSecondary : color)
@@ -671,13 +671,14 @@ struct ResetStatusChip: View {
         .lineLimit(1)
         .padding(.leading, 6).padding(.trailing, 7).padding(.vertical, 2)
         .background(Capsule().fill(calm ? Theme.controlFill : color.opacity(0.16)))
-        .onAppear { startPulse() }
-        .onChange(of: pulses) { _ in startPulse() }
-        .onChange(of: panelVisible) { _ in startPulse() }
+        .onAppear { startPulse(active: activePulse) }
+        .onChange(of: activePulse) { startPulse(active: $0) }
     }
 
-    private func startPulse() {
-        guard panelVisible, pulses else { dim = false; return }
+    private var activePulse: Bool { panelVisible && pulses }
+
+    private func startPulse(active: Bool) {
+        guard active else { dim = false; return }
         withAnimation(Motion.resetPulse) { dim = true }
     }
 }
@@ -711,13 +712,16 @@ struct ResetTrackView: View {
                 label(track.labels[2]).frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
-        .onAppear { start() }
-        .onChange(of: animates) { _ in start() }
-        .onChange(of: panelVisible) { _ in start() }
+        .onAppear { start(active: activeFlow) }
+        .onChange(of: activeFlow) { start(active: $0) }
     }
 
-    private func start() {
-        guard panelVisible, animates, track.flowing != nil || track.nodes.contains(.waiting) else { phase = false; return }
+    private var activeFlow: Bool {
+        panelVisible && animates && (track.flowing != nil || track.nodes.contains(.waiting))
+    }
+
+    private func start(active: Bool) {
+        guard active else { phase = false; return }
         withAnimation(Motion.resetFlow) { phase = true }
     }
 

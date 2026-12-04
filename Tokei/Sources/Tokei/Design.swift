@@ -250,6 +250,12 @@ struct MiniBar: View {
         var tint: Color
         @State private var displayed: Double
 
+        private struct GrowState: Equatable {
+            var target: Double
+            var shown: Bool
+            var delay: Double
+        }
+
         init(target: Double, shown: Bool, delay: Double, tint: Color) {
             self.target = target
             self.shown = shown
@@ -268,14 +274,14 @@ struct MiniBar: View {
                 }
             }
             .frame(height: 5)
-            .onChange(of: shown) { opening in
-                withAnimation(Motion.revealGrow(opening: opening, delay: delay)) {
-                    displayed = opening ? target : 0
+            .onChange(of: GrowState(target: target, shown: shown, delay: delay)) { next in
+                if next.shown != shown {
+                    withAnimation(Motion.revealGrow(opening: next.shown, delay: next.delay)) {
+                        displayed = next.shown ? next.target : 0
+                    }
+                } else if next.shown, next.target != target {
+                    withAnimation(Motion.ring) { displayed = next.target }
                 }
-            }
-            .onChange(of: target) { next in
-                guard shown else { return }
-                withAnimation(Motion.ring) { displayed = next }
             }
         }
     }
@@ -362,6 +368,12 @@ struct RingMetricCell: View {
         var tint: Color
         @State private var drawn: Double
 
+        private struct GrowState: Equatable {
+            var target: Double
+            var shown: Bool
+            var delay: Double
+        }
+
         init(target: Double, shown: Bool, delay: Double, tint: Color) {
             self.target = target
             self.shown = shown
@@ -379,14 +391,14 @@ struct RingMetricCell: View {
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: 24, height: 24)
-            .onChange(of: shown) { opening in
-                withAnimation(Motion.revealGrow(opening: opening, delay: delay)) {
-                    drawn = opening ? target : 0
+            .onChange(of: GrowState(target: target, shown: shown, delay: delay)) { next in
+                if next.shown != shown {
+                    withAnimation(Motion.revealGrow(opening: next.shown, delay: next.delay)) {
+                        drawn = next.shown ? next.target : 0
+                    }
+                } else if next.shown, next.target != target {
+                    withAnimation(Motion.ring) { drawn = next.target }
                 }
-            }
-            .onChange(of: target) { next in
-                guard shown else { return }
-                withAnimation(Motion.ring) { drawn = next }
             }
         }
     }
@@ -458,6 +470,9 @@ struct SegmentedTabs: View {
     @Binding var sel: RangeKey
     // 高亮跟着 sel 走会等数据重载完才动,点下去像没反应。本地状态先动,再回同步。
     @State private var highlighted: RangeKey
+    /// 经典样式按下、外面还没换过来的那一项：字先加粗（高亮块同一帧滑过去，见下面 onTapGesture）。
+    @State private var pressed: RangeKey?
+    @State private var pressSerial = 0
     @Namespace private var ns
 
     init(sel: Binding<RangeKey>) {
@@ -472,7 +487,7 @@ struct SegmentedTabs: View {
     /// 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
     private var liquidBody: some View {
         let keys = RangeKey.displayCases
-        return LiquidTrack(count: keys.count, selected: keys.firstIndex(of: highlighted) ?? 0, intensity: 0.5,
+        return LiquidTrack(count: keys.count, selected: keys.firstIndex(of: highlighted) ?? 0, intensity: 0.5, cellUsesFX: false,
                            onSelect: { i in
                                let k = keys[i]
                                highlighted = k
@@ -497,7 +512,7 @@ struct SegmentedTabs: View {
             ForEach(RangeKey.displayCases) { k in
                 let on = k == highlighted
                 Text(k.label)
-                    .font(.system(size: Theme.fontSize(12), weight: on ? .semibold : .regular))
+                    .font(.system(size: Theme.fontSize(12), weight: k == (pressed ?? highlighted) ? .semibold : .regular))
                     .foregroundStyle(Theme.tPrimary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
@@ -512,18 +527,26 @@ struct SegmentedTabs: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        guard sel != k else { return }
-                        // 高亮块用弹簧滑过去；切换范围带来的数据变化走统一的数值动画（数字滚动、环和条生长）。
+                        guard k != (pressed ?? sel) else { return }
+                        // 统一顺序（见 `Motion.switchInOrder`）：时间范围的数据采集时已按 6 档算好，换档只是换个数，
+                        // 所以这一帧字加粗、高亮块同时用弹簧滑过去；画出来后换数据（数字滚动、环和条生长走统一的数值动画）。
                         // 窗口是固定画布，内容怎么动都不会改变窗口的大小和位置（见 Motion.swift）。
+                        pressed = k
+                        pressSerial &+= 1
+                        let serial = pressSerial
                         withAnimation(Motion.spring) { highlighted = k }
-                        withAnimation(Motion.value) { sel = k }
+                        Motion.switchInOrder(select: { withAnimation(Motion.value) { sel = k } }, settle: {
+                            guard serial == pressSerial else { return }
+                            pressed = nil
+                        })
                     }
             }
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
         .onChange(of: sel) { value in
-            guard highlighted != value else { return }
+            // 自己按出来的：高亮块按下时已经滑过去（连点时中间那次的换数据也不算外部改动）；外面改的（比如别处同步了范围）直接跟上。
+            guard pressed == nil, highlighted != value else { return }
             highlighted = value
         }
     }
@@ -596,33 +619,45 @@ struct ChoiceSegmented<ID: Hashable>: View {
     var prominent = false
     /// 某个选项名字后面带的账号角标数字（Claude 多账号）；返回 nil 不带。
     var badge: ((ID) -> Int?)? = nil
+    /// 这一项的新内容是不是已经搭好（见 `Motion.switchInOrder`）：nil 或返回 true 时高亮块 / 镜片按下当帧就走；
+    /// 返回 false（统计「额度 | 用量」、资讯「热点 | 日报」第一次切过去）时等内容搭好再滑。
+    var ready: ((ID) -> Bool)? = nil
     @State private var hover: Int?
-    /// 胶囊样式：按下那一刻先把高亮挪过去（带动画），下一轮才改外面的选中——换内容的重活不压住镜片。
+    /// 不走 `LiquidTrack` 的两种排法（会换行的胶囊、经典皮肤的分段条）也用同一套顺序（2026-12-04 方案 4）：
+    /// 按下那一帧新选项先变选中样式（字加粗）；内容已搭好时高亮块同一帧就滑过去，没搭好时留在原处；
+    /// 画出来后才改外面的选中；提交完收尾（没搭好的那条路这时高亮块才滑）。
     @State private var pending: ID?
+    /// 换内容期间高亮块留在哪一格（不跟着选中走）；nil 表示跟着选中。
+    @State private var held: ID?
+    /// 第几次按下：连点两格时只认最后一次。
+    @State private var pressSerial = 0
     @Namespace private var thumb
+    /// 字加粗跟着它：按下就变。
     private var shown: ID { pending ?? selection }
+    /// 高亮块画在这一格：等内容换好才挪。
+    private var thumbAt: ID { held ?? selection }
 
     var body: some View {
         // 选中块用弹簧滑到新选项；只动这个控件自己，不牵连页面别处。
         if Theme.liquid && !capsule {
             // 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
-            LiquidTrack(count: options.count, selected: options.firstIndex { $0.id == selection } ?? 0, intensity: 0.5,
+            LiquidTrack(count: options.count, selected: options.firstIndex { $0.id == selection } ?? 0, intensity: 0.5, cellUsesFX: false,
+                        ready: { i in ready?(options[i].id) ?? true },
                         onSelect: { i in selection = options[i].id },
                         surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
                         lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
                         cell: { i, on, _ in label(options[i], on: on).padding(.horizontal, 4).padding(.vertical, prominent ? 5 : 4) })
         } else if capsule {
             // 胶囊：选项多时自动换行。液态玻璃下选中块也是镜片（换行排布不能拖，只能点）。
-            LiquidFXTimeline(trigger: shown, enabled: Theme.liquid) { fx in
+            LiquidFXTimeline(trigger: thumbAt, enabled: Theme.liquid) { fx in
                 FlowRow(spacing: 6) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option, fx: fx) } }
             }
-            .animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: shown)
-            .onChange(of: selection) { value in if pending == value { pending = nil } }
+            .animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: thumbAt)
         } else {
             HStack(spacing: 2) { ForEach(Array(options.enumerated()), id: \.offset) { index, option in cell(index, option, fx: .rest) } }
                 .padding(2)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
-                .animation(Motion.spring, value: selection)
+                .animation(Motion.spring, value: thumbAt)
         }
     }
 
@@ -642,15 +677,17 @@ struct ChoiceSegmented<ID: Hashable>: View {
     }
 
     private func cell(_ index: Int, _ option: (id: ID, label: String), fx: LiquidFXValues) -> some View {
-        let on = option.id == (capsule ? shown : selection)
-        let radius: CGFloat = capsule ? 99 : 7
         let liquidCapsule = capsule && Theme.liquid
+        // 经典胶囊选中是实心强调色 + 反白字：字要和高亮块一起换，不然白字先落在没底色的胶囊上看不见。
+        let on = option.id == (capsule && !liquidCapsule ? thumbAt : shown)
+        let thumbHere = option.id == thumbAt
+        let radius: CGFloat = capsule ? 99 : 7
         return label(option, on: on)
             .padding(.horizontal, capsule ? 12 : 4)
             .padding(.vertical, capsule || prominent ? 5 : 4)
             .frame(maxWidth: capsule ? nil : .infinity)
             .background {
-                if on {
+                if thumbHere {
                     if liquidCapsule {
                         LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx.scaled(0.35))
                             .matchedGeometryEffect(id: "thumb", in: thumb)
@@ -675,12 +712,19 @@ struct ChoiceSegmented<ID: Hashable>: View {
             .gesture(DragGesture(minimumDistance: 0).onChanged { _ in press(option.id) })
     }
 
-    /// 按下就选中（不等松开）。胶囊样式先挪高亮、下一轮再改选中；其余样式直接改。
+    /// 按下就选中（不等松开），顺序见 `pending`：这一帧先加粗新选项（内容已搭好时高亮块也同一帧滑过去）；
+    /// 画出来后改选中；再提交完收尾（没搭好时高亮块这时才滑）。
     private func press(_ id: ID) {
         guard id != shown else { return }
-        guard capsule else { selection = id; return }
+        held = (ready?(id) ?? true) ? id : thumbAt
         pending = id
-        DispatchQueue.main.async { selection = id }
+        pressSerial &+= 1
+        let serial = pressSerial
+        Motion.switchInOrder(select: { selection = id }, settle: {
+            guard serial == pressSerial else { return }
+            pending = nil
+            held = nil
+        })
     }
 }
 

@@ -226,33 +226,53 @@ enum NewsText {
 
     static let shanghai = TimeZone(identifier: "Asia/Shanghai")!
 
-    /// 北京时间的日期 "yyyy-MM-dd"（日报按北京时间切日）。
-    static func shanghaiDate(_ date: Date) -> String {
+    /// 北京时间 "yyyy-MM-dd" 的格式器和日历只建一次（2026-12-03 采样：日报每画一次都新建好几个格式器，
+    /// 日期处理占了日报那一轮的一成左右）。时区、语言环境都是固定的，不随系统设置变；建好后只读使用，跨线程安全。
+    private static let shanghaiDayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = shanghai
         f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        return f
+    }()
+    private static let shanghaiCalendar: Calendar = {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = shanghai
+        return cal
+    }()
+    private static let clockLock = NSLock()
+    private static var clockFormatterCache: (key: String, formatter: DateFormatter)?
+
+    /// 系统时区、系统语言环境的 "HH:mm" 格式器：运行中改设置照样跟着变，不依赖 Model.swift（NewsCheck 独立编译）。
+    private static func localClockFormatter() -> DateFormatter {
+        let zone = NSTimeZone.default
+        let locale = Locale.current
+        let key = "\(zone.identifier)|\(locale.identifier)"
+        clockLock.lock(); defer { clockLock.unlock() }
+        if let cached = clockFormatterCache, cached.key == key { return cached.formatter }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        f.timeZone = zone
+        f.locale = locale
+        clockFormatterCache = (key, f)
+        return f
+    }
+
+    /// 北京时间的日期 "yyyy-MM-dd"（日报按北京时间切日）。
+    static func shanghaiDate(_ date: Date) -> String {
+        shanghaiDayFormatter.string(from: date)
     }
 
     /// 北京时间今天 08:00 之前（今天的日报还没发）。
     static func beforeDailyPublish(_ now: Date) -> Bool {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = shanghai
-        return cal.component(.hour, from: now) < 8
+        shanghaiCalendar.component(.hour, from: now) < 8
     }
 
     /// 日报日期 "2026-12-01" → (月, 日, 周几)。
     static func dayParts(_ date: String) -> (month: Int, day: Int, weekday: String)? {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = shanghai
-        f.dateFormat = "yyyy-MM-dd"
-        guard let d = f.date(from: date) else { return nil }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = shanghai
+        guard let d = shanghaiDayFormatter.date(from: date) else { return nil }
+        let cal = shanghaiCalendar
         let names = ["", L("周日"), L("周一"), L("周二"), L("周三"), L("周四"), L("周五"), L("周六")]
         return (cal.component(.month, from: d), cal.component(.day, from: d), names[cal.component(.weekday, from: d)])
     }
@@ -315,9 +335,8 @@ enum NewsText {
     }
 
     static func clock(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f.string(from: date)
+        // 共用格式器（和每次新建一个等价：系统时区、系统语言环境），页面重画时不再反复新建。
+        localClockFormatter().string(from: date)
     }
 }
 

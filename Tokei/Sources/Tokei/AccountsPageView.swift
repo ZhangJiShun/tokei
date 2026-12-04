@@ -47,7 +47,8 @@ struct AccountsPageView: View {
                                 onOpenSettings: { onOpenSettings("ai-grok") }).staggerIn(5)
             }
         }
-        .onAppear { sync.refresh() }
+        // 每次真正切到账号页再读一遍会话同步状态（常驻页切回来不会再有 onAppear，预搭着的时候也不读）。
+        .onPageShown { sync.refresh() }
     }
 }
 

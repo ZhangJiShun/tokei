@@ -127,7 +127,8 @@ class QuotaDetailCacheTests(unittest.TestCase):
         self.assertIn('func loadQuotaDetail()', main)
         self.assertIn('QuotaDetailRepository.shared.load(force: true)', main)
         self.assertIn('onLoad: store.loadQuotaDetail', panel)
-        self.assertIn('.onAppear(perform: onLoad)', history)
+        # 2026-12-04 统计页常驻、可能在后面预搭：改成真正显示出来才拉（见 Motion.swift `onPageShown`）
+        self.assertRegex(history, r'\.onPageShown \{[\s\S]{0,160}onLoad\(\)')
         self.assertNotIn('.onAppear { detail.load() }', history)
         self.assertIn('private var forcedReloadPending = false', repository)
         self.assertIn('forcedReloadPending = forcedReloadPending || force', repository)

@@ -43,7 +43,7 @@ enum PageShareImage {
     /// 滚动、截图、滚回原位都在同一个主线程调用里同步完成，屏幕上看不到滚动。
     @MainActor
     static func snapshotBody(host: NSView) -> NSImage? {
-        guard let scroll = pageScrollView(in: host), let doc = scroll.documentView else { return nil }
+        guard let scroll = shownPageScroll(in: host) ?? pageScrollView(in: host), let doc = scroll.documentView else { return nil }
         let clip = scroll.contentView
         let saved = clip.bounds.origin
         let viewport = max(clip.bounds.height, 1)
@@ -126,7 +126,18 @@ enum PageShareImage {
         withTransaction(transaction) { store.captureMode = on }
     }
 
-    /// 页面的滚动视图（SwiftUI 的 ScrollView 在 macOS 上是 NSScrollView）。
+    /// 正在显示的那一页报上来的滚动区（见 `PageScrollMarker`）。2026-12-04 起常驻页藏在后面时也还在窗口里（透明、
+    /// 不能点），按视图树找第一个会截到藏着的页，所以先认它；它不在这个窗口里（比如截图检查另建的窗口）再退回按树找。
+    @MainActor
+    private static func shownPageScroll(in host: NSView) -> NSScrollView? {
+        guard let scroll = shownScroll, scroll.documentView != nil, scroll.isDescendant(of: host) else { return nil }
+        return scroll
+    }
+
+    /// 正在显示的那一页的滚动区，由 `PageScrollMarker` 更新。
+    static weak var shownScroll: NSScrollView?
+
+    /// 页面的滚动视图（SwiftUI 的 ScrollView 在 macOS 上是 NSScrollView）。只在没有 `shownScroll` 时兜底用。
     @MainActor
     private static func pageScrollView(in view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView, scroll.documentView != nil, scroll.frame.width > 200 { return scroll }
@@ -175,5 +186,42 @@ private struct PageShareCanvas: View {
         .frame(width: content.size.width)
         .background { PanelBackdrop(tint: context.tint, opaqueBase: true, skin: SkinRuntime.current) }
         .shareImageShape()
+    }
+}
+
+/// 放进每一页滚动内容的背景里：所在的页正在显示时，把外面的滚动视图报给「复制页面图」（`PageShareImage.shownScroll`）。
+/// 和 `TabBarScrollProbe`、`SkinSceneAnchor` 一样认 `tokeiPageActive`，在进窗口、每次布局时都上报。
+struct PageScrollMarker: NSViewRepresentable {
+    func makeNSView(context: Context) -> MarkerView {
+        let view = MarkerView()
+        view.active = context.environment.tokeiPageActive
+        return view
+    }
+
+    func updateNSView(_ view: MarkerView, context: Context) {
+        view.active = context.environment.tokeiPageActive
+        view.report()
+    }
+
+    final class MarkerView: NSView {
+        /// 所在的页是不是正在显示：藏在后面的常驻页、后面正在搭的下一页都不报。
+        var active = true
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            report()
+        }
+
+        override func layout() {
+            super.layout()
+            report()
+        }
+
+        func report() {
+            guard active, window != nil, let scroll = enclosingScrollView, PageShareImage.shownScroll !== scroll else { return }
+            PageShareImage.shownScroll = scroll
+        }
     }
 }

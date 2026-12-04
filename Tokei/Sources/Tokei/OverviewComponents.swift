@@ -511,8 +511,17 @@ struct PanelTabBar: View {
     var selected: String
     /// 需要提示圆点的标签 id（例如上游有新版本时的「设置」）。
     var badged: Set<String> = []
+    /// 这一格的页面是不是已经搭好留着（见 `PanelView.pageIsReady`）：是就镜片 / 高亮块按下当帧起步，不是就等新页搭好再滑。
+    var ready: (String) -> Bool = { _ in false }
     var onSelect: (String) -> Void
     @Namespace private var pill
+    /// 经典样式按下、还没换过去的那一格：图标和字先变选中色（见 `Motion.switchInOrder`；高亮块什么时候滑见 `leading`）。
+    @State private var pending: String?
+    @State private var pressSerial = 0
+    /// 经典样式：目标页已经搭好（`ready`）时，高亮块按下当帧就滑到这一格（和液态玻璃 `LiquidTrack` 同一条规则，2026-12-04 方案 4）；
+    /// 没搭好时为 nil，高亮块跟着 `selected`，等新页换上来再滑。
+    @State private var leading: String?
+    private var pillAt: String { leading ?? selected }
     /// 同心圆角：高亮块离面板左右、底边都是 6pt，所以半径 = 面板圆角 − 6，贴着面板角时弧线平行。
     static let pillRadius = Theme.panelCornerRadius - 6
     /// 标签栏外缘离面板左右边的距离（有底色胶囊的皮肤 8pt，贴底样式 6pt）。
@@ -525,15 +534,13 @@ struct PanelTabBar: View {
 
     /// 液态玻璃（2026-11-09 用户定：不悬浮，恢复原版玻璃那样贴齐面板底部边缘）：
     /// 选中块外形是原版的圆角矩形；材质和其他样式保留液态玻璃这一套——灰色半透明、选中图标变实心、文字加粗、文字用正文色；
-    /// 切换手感也保留——选中泡带过冲滑过去、拉伸、彩虹边、由内发光、新图标放大带棱镜错位、整条轻轻鼓一下；按住能拖（`LiquidTrack`）。
+    /// 切换手感也保留——选中泡用弹簧滑过去、拉伸、彩虹边、由内发光、新图标放大带棱镜错位；按住能拖（`LiquidTrack`）。
     private var liquidBar: some View {
         LiquidTrack(count: tabs.count, selected: tabs.firstIndex { $0.id == selected } ?? -1,
                            padding: 0, intensity: 0.8,
-                           onSelect: { i in
-                               // 下一轮再换页：圆角块这一帧先动起来，换页的重活不压住它。
-                               let id = tabs[i].id
-                               DispatchQueue.main.async { onSelect(id) }
-                           },
+                           ready: { i in ready(tabs[i].id) },
+                           // 组件自己会等新格子高亮那一帧画出来再通知换页（见 `LiquidTrack`「顺序」），这里不再多推一轮。
+                           onSelect: { i in onSelect(tabs[i].id) },
                            surface: { Color.clear },
                            // 选中块的外形恢复原版：圆角矩形（和面板四角同心），不是胶囊。
                            lens: { fx in LiquidSelectionLens(shape: RoundedRectangle(cornerRadius: Self.pillRadius, style: .continuous), fx: fx) },
@@ -544,12 +551,29 @@ struct PanelTabBar: View {
     private var classicBar: some View {
         HStack(spacing: 2) {
             ForEach(tabs) { tab in
-                TabBarItem(tab: tab, on: tab.id == selected, badged: badged.contains(tab.id), pill: pill) { onSelect(tab.id) }
+                TabBarItem(tab: tab, on: tab.id == pillAt, lit: tab.id == (pending ?? selected),
+                           badged: badged.contains(tab.id), pill: pill) { press(tab.id) }
             }
         }
         // 高亮块用弹簧滑到新标签；切页本身的淡入淡出由 PanelView 负责。
-        .animation(Motion.spring, value: selected)
+        .animation(Motion.spring, value: pillAt)
         .modifier(TabBarSurface())
+    }
+
+    /// 和液态玻璃同一套顺序：这一帧先变选中色（目标页已搭好时高亮块同一帧滑过去），画出来后才通知换页。
+    /// 没在切换时点当前这一格（比如设置子页里再点「设置」回目录）照旧直接通知；
+    /// 正在换过去的那一格再点一次（双击）不重复通知，免得搭页的重活落回按下那一帧。
+    private func press(_ id: String) {
+        guard id != pending else { return }
+        guard pending != nil || id != selected else { onSelect(id); return }
+        pending = id
+        leading = ready(id) ? id : nil
+        pressSerial &+= 1
+        let serial = pressSerial
+        Motion.switchInOrder(select: { onSelect(id) }, settle: {
+            // 收尾时外面已经换过来：高亮块本来就在这一格，不会再动；没换过来（被取消）就滑回去。
+            if serial == pressSerial { pending = nil; leading = nil }
+        })
     }
 }
 
@@ -615,7 +639,10 @@ private struct TabBarSurface: ViewModifier {
 
 private struct TabBarItem: View {
     var tab: PanelTab
+    /// 高亮块画在这一格（跟着 `PanelTabBar.pillAt`：目标页已搭好时按下就到，否则跟着真正的选中）。
     var on: Bool
+    /// 图标和字用选中色（按下就变，见 `PanelTabBar.press`）。
+    var lit: Bool
     var badged: Bool
     var pill: Namespace.ID
     var action: () -> Void
@@ -632,7 +659,7 @@ private struct TabBarItem: View {
                     .font(.system(size: Theme.fontSize(10), weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(on ? Theme.accent : (hover ? Theme.tPrimary : Theme.tSecondary))
+            .foregroundStyle(lit ? Theme.accent : (hover ? Theme.tPrimary : Theme.tSecondary))
             .frame(maxWidth: .infinity)
             .padding(.top, 5).padding(.bottom, 4)
             .overlay(alignment: .topTrailing) {
