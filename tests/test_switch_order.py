@@ -140,6 +140,20 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertIn("KeepAliveSwitch(selection: section, ids: [NewsSection.hot, NewsSection.daily]", news,
                       "热点 | 日报也是先排好再淡入，看过的留着")
 
+    def test_daily_day_flip_prepares_then_fades(self):
+        """2026-12-04 Jason 反馈日报 ‹ › 翻天很卡：原来整块包在 withAnimation 里，十几行和玻璃卡逐个变形。"""
+        news = read("NewsPageView.swift")
+        go = body(news, "private func go(to date: String, latest: Bool)", "private func dayButton")
+        self.assertNotIn("withAnimation", go, "翻天不能把整期内容的替换包进动画")
+        self.assertIn("quiet.disablesAnimations = true", go, "换数据那一轮不做动画")
+        self.assertRegex(go, r"Motion\.afterCommit \{\s*guard serial == dayEnterSerial else \{ return \}\s*dayEntering = false",
+                         "排好、提交完才淡入；连点时只认最后一次")
+        page = body(news, "private var dailyPage: some View", "private func dailyHint")
+        self.assertIn(".id(date)", page, "每一天是一棵新的内容树，不让上一期逐行变形成下一期")
+        self.assertIn(".transformEnvironment(\\.tokeiPageActive) { if dayEntering { $0 = false } }", page,
+                      "后面排版时卡片先不浮现")
+        self.assertIn(".animation(dayEntering ? nil : Motion.page, value: dayEntering)", page)
+
 
     def test_review_fixes(self):
         """独立审查（2026-12-03）发现的几处。"""

@@ -43,6 +43,10 @@ struct NewsPageView: View {
     @State private var leadOpen = false
     /// nil = 最新一期。
     @State private var selectedDate: String?
+    /// 刚翻到另一天、新一期还在后面排版（看不见）：排好、提交完才淡入，卡片同时依次浮现（见 `go(to:latest:)`）。
+    @State private var dayEntering = false
+    /// 翻天排了一次就加一：连点几下时，只有最后一次的「排好了」算数。
+    @State private var dayEnterSerial = 0
     @State private var filter: NewsCategory?
     @State private var openItems: Set<String> = []
     /// 热点页底部 ⓘ：点开一行小字解释排名和热度条（悬停提示在菜单栏面板里不一定出得来，所以用点按）。
@@ -429,18 +433,27 @@ struct NewsPageView: View {
             }
             if let date = currentDate {
                 masthead(date, now: now)
-                if let report = store.dailies[date] {
-                    dailyContent(report, isToday: date == NewsText.shanghaiDate(now))
-                } else if store.failedDailies.contains(date) || store.isRateLimited {
-                    failureCard(L("这期日报暂时拿不到")) { store.retryDaily(date) }
-                } else {
-                    VStack(spacing: 8) {
-                        SkeletonBlock(height: 170, radius: 18)
-                        SkeletonBlock(height: 260, radius: Theme.cardRadius)
+                VStack(alignment: .leading, spacing: 0) {
+                    if let report = store.dailies[date] {
+                        dailyContent(report, isToday: date == NewsText.shanghaiDate(now))
+                    } else if store.failedDailies.contains(date) || store.isRateLimited {
+                        failureCard(L("这期日报暂时拿不到")) { store.retryDaily(date) }
+                    } else {
+                        VStack(spacing: 8) {
+                            SkeletonBlock(height: 170, radius: 18)
+                            SkeletonBlock(height: 260, radius: Theme.cardRadius)
+                        }
+                        // 真正显示出来才去拉这一期（资讯页、日报那一边都可能藏在后面，见 `onPageShown`）。
+                        .onPageShown { if !RenderMode.offscreen { store.loadDaily(date) } }
                     }
-                    // 真正显示出来才去拉这一期（资讯页、日报那一边都可能藏在后面，见 `onPageShown`）。
-                    .onPageShown { if !RenderMode.offscreen { store.loadDaily(date) } }
                 }
+                // 每一天是一棵新的内容树：翻天时整块换掉，不让上一期的十几行、头条卡、筛选胶囊逐个变形成下一期
+                // （2026-12-04 Jason 反馈翻天很卡：原来整块包在 0.2 秒动画里，每行的高度、文字、带投影的玻璃卡尺寸一起插值）。
+                .id(date)
+                // 新一期还在后面排版时算「没在显示」：卡片的依次浮现（`staggerIn`）等排好、提交完才开始，不会被排版冻在半路。
+                .transformEnvironment(\.tokeiPageActive) { if dayEntering { $0 = false } }
+                .opacity(dayEntering ? 0 : 1)
+                .animation(dayEntering ? nil : Motion.page, value: dayEntering)
             } else if store.dailyFailed || store.isRateLimited {
                 failureCard(L("暂时连不上 AIHOT，日报拿不到")) { store.retryDaily(nil) }
             } else {
@@ -498,15 +511,27 @@ struct NewsPageView: View {
         .padding(.bottom, 10)
     }
 
+    /// 翻天：和整页切换同一个顺序（见 `KeepAliveSwitch`）——这一轮只换数据、把新一期在后面排好版（看不见、不做动画），
+    /// 提交完下一轮才淡入，头条卡和条目再依次浮现。只动透明度和位移，不插值高度和玻璃卡尺寸。
     private func go(to date: String, latest: Bool) {
         store.loadDaily(date)
-        withAnimation(Motion.swap) {
+        dayEnterSerial &+= 1
+        let serial = dayEnterSerial
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            dayEntering = !RenderMode.offscreen
             selectedDate = latest ? nil : date
             filter = nil
             leadOpen = false
             openItems = []
         }
         onScrollTop?()
+        guard !RenderMode.offscreen else { return }
+        Motion.afterCommit {
+            guard serial == dayEnterSerial else { return }
+            dayEntering = false
+        }
     }
 
     private func dayButton(_ icon: String, enabled: Bool, tip: String, action: @escaping () -> Void) -> some View {
