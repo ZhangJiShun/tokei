@@ -242,6 +242,12 @@ class PlanFourTests(unittest.TestCase):
         track = body(glass, "struct LiquidTrack<", "private struct LiquidLensTimeline")
         self.assertNotIn("bulge", track)
 
+    def test_rainbow_rim_keeps_original_strength(self):
+        # 12-04 节奏收紧时把彩虹边、棱镜错位减半，用户反馈「彩虹弥散效果没了」，恢复原来的亮度，只跟着变短。
+        glass = read("LiquidGlass.swift")
+        self.assertIn("rim: curve([(0, 0), (0.12, 0.55), (0.7, 0.3), (1, 0)], t),", glass)
+        self.assertIn("prism: curve([(0, 0), (0.2, 0.6), (0.35, 0.55), (0.6, 0), (1, 0)], t),", glass)
+
     def test_every_switch_entry_tells_the_track_whether_content_is_ready(self):
         bar = body(read("FloatingTabBar.swift"), "private var track: some View", "private func moreButton")
         self.assertIn("ready: { i in ready(mainTabs[i].id) }", bar, "悬浮底栏")
