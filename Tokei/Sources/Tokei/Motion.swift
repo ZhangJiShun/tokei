@@ -203,8 +203,8 @@ extension EnvironmentValues {
         get { self[TokeiPageActiveKey.self] }
         set { self[TokeiPageActiveKey.self] = newValue }
     }
-    /// 卡片出现时只淡入、不从下方 10pt 升上来（`staggerIn`）。资讯页用：翻天、筛选时上面的日期不动、下面的卡片往上飘，
-    /// 看着像文字在漂（2026-12-04 Jason 反馈，选「方案 1 原地淡换」）。
+    /// 卡片出现时直接到位、不从下方 10pt 升上来（`staggerIn`），由外层容器整块淡入。资讯页用：原来翻天、筛选时
+    /// 上面的日期不动、下面的卡片往上飘，看着像文字在漂（2026-12-04 Jason 反馈，选「方案 1 原地淡换」）。
     var tokeiStaggerStill: Bool {
         get { self[TokeiStaggerStillKey.self] }
         set { self[TokeiStaggerStillKey.self] = newValue }
@@ -456,28 +456,28 @@ struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
     @ViewBuilder var content: (Key) -> Content
     /// 已经淡入、正在显示的 key；和 `key` 不一样说明新内容还在后面排版。
     @State private var settled: Key?
-    /// 正在淡出的旧内容。
-    @State private var fading: Key?
-    @State private var fadingOut = false
-    /// 换了一次就加一：连点几下时，只有最后一次的「排好了」「拆旧的」算数。
+    /// 正在淡出的旧内容（连点时可能不止一份，各自淡完各自拆）。
+    @State private var fading: [Fade] = []
+    /// 换了一次就加一：连点几下时，只有最后一次的「排好了」算数；也给每份淡出的旧内容编号，拆的时候只拆自己那份。
     @State private var serial = 0
     @Environment(\.tokeiPageActive) private var pageActive
+
+    private struct Fade { var key: Key; var token: Int }
 
     var body: some View {
         // 「还在后面排版」就地按传进来的 key 算：换 key 的这一轮立刻藏好新内容、旧内容原样盖着，不会闪一帧。
         let entering = settled != nil && settled != key
-        let ghost: Key? = entering ? settled : fading
-        let keys = (ghost.map { $0 == key ? [] : [$0] } ?? []) + [key]
+        let fadingKeys = fading.map(\.key).filter { $0 != key }
+        let holding: [Key] = entering ? [settled!].filter { !fadingKeys.contains($0) } : []
         ZStack(alignment: .top) {
             // 按 key 认身份：刚才显示的那份原样留下来淡出（不重搭、卡片不重播浮现），新的一份是一棵新树，
-            // 不让上一批的行、卡片逐个变形成下一批。
-            ForEach(keys, id: \.self) { k in
+            // 不让上一批的行、卡片逐个变形成下一批。旧的叠在新的上面；淡出期间高度按两者较大的算，
+            // 不会压到下面的内容（同 `KeepAliveSwitch` 的 `leaving`），拆掉后一步到位。
+            ForEach(fadingKeys + holding + [key], id: \.self) { k in
                 let front = k == key
                 content(k)
                     .fixedSize(horizontal: false, vertical: true)
-                    // 旧的叠在新的上面、不占位：排版高度只按新内容。
-                    .frame(height: front ? nil : 0, alignment: .top)
-                    .opacity(front ? (entering ? 0 : 1) : (!entering && fadingOut ? 0 : 1))
+                    .opacity(front ? (entering ? 0 : 1) : (fadingKeys.contains(k) ? 0 : 1))
                     .environment(\.tokeiPageActive, pageActive && front && !entering)
                     .allowsHitTesting(front && !entering)
                     .accessibilityHidden(!front)
@@ -488,19 +488,19 @@ struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
         .onChange(of: key) { next in
             serial &+= 1
             let mine = serial
-            guard !RenderMode.offscreen else { settled = next; fading = nil; return }
+            guard !RenderMode.offscreen else { settled = next; fading = []; return }
             Motion.afterCommit {
                 guard mine == serial else { return }
-                // 旧的那份换个名义继续盖着（同一个 key、同一棵树，不重搭），再同时开始淡出 / 淡入。
-                fading = settled
-                fadingOut = false
+                let old = settled
+                // 刚才显示的那份（同一个 key、同一棵树，不重搭）开始淡出，新的同时淡入。
                 // 动画只跟这一次修改走：同一轮恰好到达的网络回包（骨架换正文）不会被一起带上动画。
+                withAnimation(Motion.crossOut) {
+                    fading.removeAll { $0.key == next }
+                    if let old, old != next { fading.append(Fade(key: old, token: mine)) }
+                }
                 withAnimation(Motion.crossIn) { settled = next }
-                withAnimation(Motion.crossOut) { fadingOut = true }
                 DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossSettle) {
-                    guard mine == serial else { return }
-                    fading = nil
-                    fadingOut = false
+                    fading.removeAll { $0.token == mine }
                 }
             }
         }
@@ -559,6 +559,14 @@ private struct StaggerIn: ViewModifier {
 
     private func start(active: Bool) {
         guard !shown, active else { return }
+        // 「不浮起」的页面由外层容器整块淡入（`CrossfadeSwitch`、`KeepAliveSwitch`），卡片直接到位，
+        // 不再叠一层自己的淡入（两层淡入相乘，交叉淡换的中段会暗一下，2026-12-04 审查发现）。
+        if still {
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { shown = true }
+            return
+        }
         withAnimation(Motion.stagger(index)) { shown = true }
     }
 }

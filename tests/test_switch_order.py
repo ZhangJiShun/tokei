@@ -168,7 +168,12 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertIn(".environment(\\.tokeiPageActive, pageActive && front && !entering)", cross)
         self.assertRegex(cross, r"Motion\.afterCommit \{\s*guard mine == serial else \{ return \}[\s\S]*withAnimation\(Motion\.crossIn\) \{ settled = next \}",
                          "排好、提交完才淡换")
-        self.assertIn(".frame(height: front ? nil : 0, alignment: .top)", cross, "旧内容叠着淡出、不占位")
+        self.assertIn("fading.removeAll { $0.token == mine }", cross, "每份淡出的旧内容淡完拆自己那份，连点不会一下子消失")
+        stagger_still = body(m, "private func start(active: Bool)", "extension View {")
+        self.assertIn("if still {", stagger_still, "不浮起的页面卡片直接到位，不叠两层淡入")
+        news = read("NewsPageView.swift")
+        self.assertIn("@State private var dayUI: [String: DailyUI]", news, "每一期自己的筛选 / 展开状态：旧一期淡出时保持原样")
+        self.assertNotIn("filter = nil", body(news, "private func go(to date: String, latest: Bool)", "private func dayButton"))
         for banned in (".offset(", ".blur(", ".scaleEffect(", ".shadow("):
             self.assertNotIn(banned, cross, "原地淡换只动透明度")
         swap = body(m, "struct SwapIn<", "// MARK: - 卡片依次浮现")

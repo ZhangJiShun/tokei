@@ -821,7 +821,8 @@ struct PanelSwitchStyle: ToggleStyle {
 /// - 液态玻璃皮肤：未选中是液态玻璃小面（`LiquidControlSurface`），选中的是镜片（`LiquidSelectionLens`），
 ///   用弹簧（`Motion.liquidSlide`）滑到新的一格，滑的同时播一次拉伸、发光、彩虹边（幅度 0.35，同 `ChoiceSegmented` 胶囊）；
 /// - 经典皮肤：灰底胶囊 + 白色选中块，用弹簧滑过去。
-/// 顺序同 `Motion.switchInOrder` 的「搭好了」那条路：按下那一帧字加粗、选中块起步，画出来后才把选中交给外面（`select`）。
+/// 顺序同 `Motion.switchInOrder` 的「搭好了」那条路：点下（松开）那一帧字加粗、选中块起步，画出来后才把选中交给外面（`select`）。
+/// 用按钮而不是「按下就选」的手势：一排胶囊会换行、常在滚动区里，按钮的点按更不容易误触，也保留无障碍的按钮语义。
 /// 外面换列表时要关掉动画（行多了少了不做排版动画），列表本身用 `CrossfadeSwitch` 原地淡换。
 struct FilterChipRow<ID: Hashable>: View {
     struct Option {

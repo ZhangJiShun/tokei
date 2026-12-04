@@ -8,6 +8,13 @@ import SwiftUI
 
 enum NewsSection: String { case hot, daily }
 
+/// 一期日报的界面状态：分类筛选、头条展开、展开的行（见 `NewsPageView.dayUI`）。
+struct DailyUI: Equatable {
+    var filter: NewsCategory?
+    var leadOpen = false
+    var openItems: Set<String> = []
+}
+
 private enum NewsTone {
     static let hot = Color(light: Color(red: 0.894, green: 0.341, blue: 0.180), dark: Color(red: 1.0, green: 0.478, blue: 0.271))
     static let hotSoft = Color(light: Color(red: 0.961, green: 0.627, blue: 0.357), dark: Color(red: 1.0, green: 0.702, blue: 0.420))
@@ -40,13 +47,13 @@ struct NewsPageView: View {
     @State private var heroOpen = false
     @State private var duoOpen: Int?
     @State private var openRows: Set<String> = []
-    @State private var leadOpen = false
     /// nil = 最新一期。
     @State private var selectedDate: String?
     /// ‹ › 按了几次：每按一次，按钮上播一次液态玻璃的按下动效。
     @State private var dayPressCount = [0, 0]
-    @State private var filter: NewsCategory?
-    @State private var openItems: Set<String> = []
+    /// 每一期日报自己的界面状态（分类筛选、头条展开、展开的行），按日期分开存：翻天时旧一期淡出期间保持原样，
+    /// 不会先被一下子收起再淡出；新的一期从头开始（2026-12-04 审查发现）。
+    @State private var dayUI: [String: DailyUI] = [:]
     /// 热点页底部 ⓘ：点开一行小字解释排名和热度条（悬停提示在菜单栏面板里不一定出得来，所以用点按）。
     @State private var hotInfoOpen = false
     /// 点了「展开全文」的摘要（事件 id）：默认每条只显示前 3 条要点。
@@ -69,10 +76,8 @@ struct NewsPageView: View {
             if visible { store.beginViewing() } else { store.endViewing() }
         }
         // 新一期日报到达或归档更新导致当前日期切换时，清掉上一期的分类筛选与展开状态，避免旧分类在新一期里滤出空卡片。
-        .onChange(of: currentDate) { _ in
-            filter = nil
-            leadOpen = false
-            openItems = []
+        .onChange(of: currentDate) { date in
+            if let date { dayUI[date] = nil }
         }
         // 只在资讯页开着、面板可见时联网；每分钟叫一次，节流在 NewsStore 里。
         .task(id: panelVisible) {
@@ -452,11 +457,16 @@ struct NewsPageView: View {
         }
     }
 
+    /// 某一期日报的界面状态（没存过就是初始状态）。
+    private func ui(_ date: String) -> Binding<DailyUI> {
+        Binding(get: { dayUI[date] ?? DailyUI() }, set: { dayUI[date] = $0 })
+    }
+
     @ViewBuilder
     private func dayBody(_ date: String, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let report = store.dailies[date] {
-                dailyContent(report, isToday: date == NewsText.shanghaiDate(now))
+                dailyContent(report, ui: ui(date), isToday: date == NewsText.shanghaiDate(now))
             } else if store.failedDailies.contains(date) || store.isRateLimited {
                 failureCard(L("这期日报暂时拿不到")) { store.retryDaily(date) }
             } else {
@@ -488,6 +498,9 @@ struct NewsPageView: View {
             }
             .font(Font.num(Theme.fontSize(26), .bold))
             .foregroundStyle(Theme.tPrimary)
+            // 拆成逐位以后，旁白仍按整串日期读，不一个字一个字念。
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(String(digits))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     SwapIn(value: L("%@ · 日报", parts?.weekday ?? "")) { Text($0) }
@@ -529,9 +542,8 @@ struct NewsPageView: View {
         quiet.disablesAnimations = true
         withTransaction(quiet) {
             selectedDate = latest ? nil : date
-            filter = nil
-            leadOpen = false
-            openItems = []
+            // 新的一期从头开始；旧的一期留着自己的状态淡出。
+            dayUI[date] = nil
         }
         onScrollTop?()
     }
@@ -570,7 +582,7 @@ struct NewsPageView: View {
     }
 
     @ViewBuilder
-    private func dailyContent(_ report: DailyReport, isToday: Bool) -> some View {
+    private func dailyContent(_ report: DailyReport, ui: Binding<DailyUI>, isToday: Bool) -> some View {
         let entries = report.entries
         if entries.isEmpty {
             // 当天没有大事：AIHOT 会写一句「今日安静，无大事发生」。
@@ -595,18 +607,18 @@ struct NewsPageView: View {
             .glassCard(radius: 18)
         } else {
             let matchedLead = report.matchedLeadEntry
-            let activeFilter = filter.flatMap { current in
+            let activeFilter = ui.wrappedValue.filter.flatMap { current in
                 report.categoryCounts.contains(where: { $0.category == current }) ? current : nil
             }
             if let lead = report.lead {
-                leadCard(report, lead: lead, matched: matchedLead, isToday: isToday).staggerIn(0)
+                leadCard(report, lead: lead, matched: matchedLead, isToday: isToday, open: ui.leadOpen).staggerIn(0)
             }
             if !report.isSingleLeadOnly {
                 categoryOverview(report, isToday: isToday).padding(.top, 14)
-                chips(report, activeFilter: activeFilter).padding(.top, 10).padding(.bottom, 8)
+                chips(report, activeFilter: activeFilter, ui: ui).padding(.top, 10).padding(.bottom, 8)
                 // 筛选后列表原地淡换（行多了少了直接到位，不做排版动画）。
                 CrossfadeSwitch(key: activeFilter) { shownFilter in
-                    itemList(entries, activeFilter: shownFilter,
+                    itemList(entries, activeFilter: shownFilter, openItems: ui.openItems,
                              leadItemID: matchedLead?.item.id, highlightIDs: report.highlightIDs)
                 }
                 .staggerIn(1)
@@ -615,7 +627,9 @@ struct NewsPageView: View {
     }
 
     private func leadCard(_ report: DailyReport, lead: DailyLead,
-                          matched: (category: NewsCategory, item: DailyItem)?, isToday: Bool) -> some View {
+                          matched: (category: NewsCategory, item: DailyItem)?, isToday: Bool,
+                          open leadOpenBinding: Binding<Bool>) -> some View {
+        let leadOpen = leadOpenBinding.wrappedValue
         let paragraphs = (lead.leadParagraph ?? "").components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         let outline = NewsText.outline(paragraphs)
         let resolvedLinks = report.resolvedLeadLinks
@@ -674,7 +688,7 @@ struct NewsPageView: View {
         .background(glow(Theme.accent, radius: 18))
         .glassCard(radius: 18)
         .newsTapCard(radius: 18) {
-            if canExpand { Disclosure.toggle($leadOpen) }
+            if canExpand { Disclosure.toggle(leadOpenBinding) }
         }
     }
 
@@ -697,7 +711,7 @@ struct NewsPageView: View {
         .padding(.horizontal, 4)
     }
 
-    private func chips(_ report: DailyReport, activeFilter: NewsCategory?) -> some View {
+    private func chips(_ report: DailyReport, activeFilter: NewsCategory?, ui: Binding<DailyUI>) -> some View {
         let options = [FilterChipRow<NewsCategory?>.Option(id: nil, title: L("全部"))]
             + report.categoryCounts.map { entry in
                 FilterChipRow<NewsCategory?>.Option(id: entry.category, title: entry.category.title,
@@ -708,14 +722,14 @@ struct NewsPageView: View {
             var quiet = Transaction()
             quiet.disablesAnimations = true
             withTransaction(quiet) {
-                filter = category
-                openItems = []
+                ui.wrappedValue.filter = category
+                ui.wrappedValue.openItems = []
             }
         }
     }
 
     private func itemList(_ entries: [(category: NewsCategory, item: DailyItem)],
-                          activeFilter: NewsCategory?,
+                          activeFilter: NewsCategory?, openItems: Binding<Set<String>>,
                           leadItemID: String?, highlightIDs: Set<String>) -> some View {
         // 「全部」视图下去掉已在顶部头条大卡展示的那一条；切到具体单分类时保留并标「头条」微标，看单分类不漏内容。
         let shown = Array(entries.enumerated()).filter { entry in
@@ -730,7 +744,7 @@ struct NewsPageView: View {
                 let isLead = leadItemID != nil && item.id == leadItemID
                 let isPick = !isLead && highlightIDs.contains(item.id)
                 itemRow(pair.element.category, item,
-                        key: "\(pair.offset)-\(item.id)",
+                        key: "\(pair.offset)-\(item.id)", openItems: openItems,
                         isLead: isLead, isPick: isPick)
             }
         }
@@ -742,7 +756,7 @@ struct NewsPageView: View {
 
     @ViewBuilder
     private func itemRow(_ category: NewsCategory, _ item: DailyItem,
-                         key: String, isLead: Bool, isPick: Bool) -> some View {
+                         key: String, openItems: Binding<Set<String>>, isLead: Bool, isPick: Bool) -> some View {
         // 无摘要条目（主要是「快讯」）：有外链则右侧外链箭头点一下直达原文；无外链则做静态行，不画假展开空壳。
         if !item.hasSummary, let url = item.directURL {
             Button {
@@ -754,11 +768,11 @@ struct NewsPageView: View {
         } else if !item.hasSummary {
             dailyRowHeader(category: category, item: item, open: false, isLead: isLead, isPick: isPick, trailing: .none)
         } else {
-            let open = openItems.contains(key)
+            let open = openItems.wrappedValue.contains(key)
             let hasLinks = item.links.originalURL != nil || item.links.aihotURL != nil
             VStack(alignment: .leading, spacing: 0) {
                 Button {
-                    Disclosure.toggle(key, in: $openItems)
+                    Disclosure.toggle(key, in: openItems)
                 } label: {
                     dailyRowHeader(category: category, item: item, open: open, isLead: isLead, isPick: isPick, trailing: .chevron(open: open))
                 }
