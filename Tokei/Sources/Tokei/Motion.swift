@@ -453,6 +453,9 @@ extension Motion {
 /// 调用方换 `key` 时要关掉动画（`Transaction.disablesAnimations`），不然新内容会被逐行变形过来。
 struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
     var key: Key
+    /// 先在后面悄悄搭好的几份（日报：前一天、后一天）：点过去时不用现搭，切换几乎没有重活。
+    /// 等当前这份淡入跑完（`Motion.pageSettle`）、而且这一页正显示着、面板开着才搭；藏着时不占高度、看不见、不能点。
+    var prewarm: [Key] = []
     @ViewBuilder var content: (Key) -> Content
     /// 已经淡入、正在显示的 key；和 `key` 不一样说明新内容还在后面排版。
     @State private var settled: Key?
@@ -460,7 +463,11 @@ struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
     @State private var fading: [Fade] = []
     /// 换了一次就加一：连点几下时，只有最后一次的「排好了」算数；也给每份淡出的旧内容编号，拆的时候只拆自己那份。
     @State private var serial = 0
+    /// 已经在后面搭好的几份（见 `prewarm`）。
+    @State private var warm: [Key] = []
+    @State private var warmSerial = 0
     @Environment(\.tokeiPageActive) private var pageActive
+    @Environment(\.tokeiPanelVisible) private var panelVisible
 
     private struct Fade { var key: Key; var token: Int }
 
@@ -469,22 +476,37 @@ struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
         let entering = settled != nil && settled != key
         let fadingKeys = fading.map(\.key).filter { $0 != key }
         let holding: [Key] = entering ? [settled!].filter { !fadingKeys.contains($0) } : []
+        let shown = fadingKeys + holding + [key]
+        let parked = warm.filter { !shown.contains($0) }
         ZStack(alignment: .top) {
             // 按 key 认身份：刚才显示的那份原样留下来淡出（不重搭、卡片不重播浮现），新的一份是一棵新树，
             // 不让上一批的行、卡片逐个变形成下一批。旧的叠在新的上面；淡出期间高度按两者较大的算，
             // 不会压到下面的内容（同 `KeepAliveSwitch` 的 `leaving`），拆掉后一步到位。
-            ForEach(fadingKeys + holding + [key], id: \.self) { k in
+            // 后面搭好的几份也在这里（同一个身份）：点过去时直接拿来用，不重搭。
+            ForEach(shown + parked, id: \.self) { k in
                 let front = k == key
+                let isParked = !shown.contains(k)
                 content(k)
                     .fixedSize(horizontal: false, vertical: true)
-                    .opacity(front ? (entering ? 0 : 1) : (fadingKeys.contains(k) ? 0 : 1))
+                    // 藏着的那几份：按自然高度排好版，只在外层压成 0 并裁掉（同 `KeepAliveSwitch`）。
+                    .frame(height: isParked ? 0 : nil, alignment: .top)
+                    // 只裁藏着的：正显示的那份不裁，玻璃卡的投影不会被切掉（裁不裁只换形状，不换视图身份）。
+                    .clipShape(ParkedClip(parked: isParked))
+                    .opacity(isParked ? 0 : front ? (entering ? 0 : 1) : (fadingKeys.contains(k) ? 0 : 1))
                     .environment(\.tokeiPageActive, pageActive && front && !entering)
                     .allowsHitTesting(front && !entering)
                     .accessibilityHidden(!front)
                     .zIndex(front ? 0 : 1)
             }
         }
-        .onAppear { settled = key }
+        .onAppear {
+            settled = key
+            scheduleWarm(prewarm, active: pageActive && panelVisible)
+        }
+        // 只用传进来的新值（macOS 13 的 onChange 闭包里读属性、环境值是上一次的）。
+        .onChange(of: WarmInput(keys: prewarm, active: pageActive && panelVisible)) { input in
+            scheduleWarm(input.keys, active: input.active)
+        }
         .onChange(of: key) { next in
             serial &+= 1
             let mine = serial
@@ -504,6 +526,33 @@ struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
                 }
             }
         }
+    }
+
+    private struct WarmInput: Equatable {
+        var keys: [Key]
+        var active: Bool
+    }
+
+    /// 等淡入跑完再在后面搭（搭的那一下会占住界面线程，不能撞上切换动画）；页面藏着、面板关着时不搭，
+    /// 已经搭好的留着（不拆，切回来还能用）。离屏截图不搭。
+    private func scheduleWarm(_ keys: [Key], active: Bool) {
+        warmSerial &+= 1
+        let mine = warmSerial
+        guard active, !RenderMode.offscreen else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle) {
+            guard mine == warmSerial else { return }
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { warm = keys }
+        }
+    }
+}
+
+/// `CrossfadeSwitch` 藏着的那几份裁成自己的框；正显示的那份四周放宽，投影、溢出照常画。
+private struct ParkedClip: Shape {
+    var parked: Bool
+    func path(in rect: CGRect) -> Path {
+        Path(parked ? rect : rect.insetBy(dx: -400, dy: -400))
     }
 }
 

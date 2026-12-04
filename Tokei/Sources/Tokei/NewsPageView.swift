@@ -441,7 +441,8 @@ struct NewsPageView: View {
                 masthead(date, now: now)
                 // 翻天：旧一期和新一期原地交叉淡换，不位移、不浮起（`CrossfadeSwitch`）。每一天是一棵新的内容树，
                 // 不让上一期的十几行、头条卡、筛选胶囊逐个变形成下一期（2026-12-04 Jason 反馈翻天很卡）。
-                CrossfadeSwitch(key: date) { day in
+                // 前一天、后一天（已经拉到的）先在后面搭好：点 ‹ › 时直接拿来淡换，不用现搭（2026-12-04 Jason 反馈翻天仍卡）。
+                CrossfadeSwitch(key: date, prewarm: neighborDays(of: date).filter { store.dailies[$0] != nil }) { day in
                     dayBody(day, now: now)
                 }
             } else if store.dailyFailed || store.isRateLimited {
@@ -462,6 +463,12 @@ struct NewsPageView: View {
         Binding(get: { dayUI[date] ?? DailyUI() }, set: { dayUI[date] = $0 })
     }
 
+    /// 前一天、后一天（`store.dates` 新的在前）。
+    private func neighborDays(of date: String) -> [String] {
+        guard let i = store.dates.firstIndex(of: date) else { return [] }
+        return [i + 1, i - 1].filter { store.dates.indices.contains($0) }.map { store.dates[$0] }
+    }
+
     @ViewBuilder
     private func dayBody(_ date: String, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -477,6 +484,11 @@ struct NewsPageView: View {
                 // 真正显示出来才去拉这一期（资讯页、日报那一边都可能藏在后面，见 `onPageShown`）。
                 .onPageShown { if !RenderMode.offscreen { store.loadDaily(date) } }
             }
+        }
+        // 看着这一期时顺手把前一天、后一天的数据拉好（已有的不重拉）：点 ‹ › 不用等网络，也不会先出骨架再换正文。
+        .onPageShown {
+            guard !RenderMode.offscreen else { return }
+            for day in neighborDays(of: date) { store.loadDaily(day) }
         }
     }
 

@@ -149,7 +149,8 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertNotIn("withAnimation", go, "翻天不能把整期内容的替换包进动画：淡换交给 CrossfadeSwitch")
         self.assertIn("quiet.disablesAnimations = true", go, "换数据那一轮不做动画")
         page = body(news, "private var dailyPage: some View", "private func dailyHint")
-        self.assertIn("CrossfadeSwitch(key: date)", page, "翻天原地交叉淡换，每一天是一棵新的内容树")
+        self.assertIn("CrossfadeSwitch(key: date, prewarm: neighborDays(of: date)", page, "翻天原地交叉淡换；前后一天先在后面搭好")
+        self.assertIn("for day in neighborDays(of: date) { store.loadDaily(day) }", news, "看着这一期时顺手拉好前后一天的数据")
         self.assertIn(".environment(\\.tokeiStaggerStill, true)", news, "资讯页卡片只淡入、不从下方浮起")
         mast = body(news, "private func masthead(", "private func go(to")
         self.assertIn("SwapIn(value: ch)", mast, "日期逐位原地淡换，不位移")
@@ -168,6 +169,9 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertIn(".environment(\\.tokeiPageActive, pageActive && front && !entering)", cross)
         self.assertRegex(cross, r"Motion\.afterCommit \{\s*guard mine == serial else \{ return \}[\s\S]*withAnimation\(Motion\.crossIn\) \{ settled = next \}",
                          "排好、提交完才淡换")
+        self.assertIn(".onChange(of: WarmInput(keys: prewarm, active: pageActive && panelVisible)) { input in", cross,
+                      "预搭只用传进来的新值（onChange 旧闭包坑）")
+        self.assertIn("DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle)", cross, "预搭等淡入跑完再搭")
         self.assertIn("fading.removeAll { $0.token == mine }", cross, "每份淡出的旧内容淡完拆自己那份，连点不会一下子消失")
         stagger_still = body(m, "private func start(active: Bool)", "extension View {")
         self.assertIn("if still {", stagger_still, "不浮起的页面卡片直接到位，不叠两层淡入")
