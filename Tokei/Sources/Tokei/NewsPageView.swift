@@ -488,7 +488,9 @@ struct NewsPageView: View {
         // 看着这一期时顺手把前一天、后一天的数据拉好（已有的不重拉）：点 ‹ › 不用等网络，也不会先出骨架再换正文。
         .onPageShown {
             guard !RenderMode.offscreen else { return }
-            for day in neighborDays(of: date) { store.loadDaily(day) }
+            let neighbors = neighborDays(of: date)
+            store.pinnedDailies = Set([date] + neighbors)
+            for day in neighbors { store.loadDaily(day, prefetch: true) }
         }
     }
 

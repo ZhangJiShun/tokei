@@ -521,6 +521,12 @@ struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
                     if let old, old != next { fading.append(Fade(key: old, token: mine)) }
                 }
                 withAnimation(Motion.crossIn) { settled = next }
+                // 刚离开的那份接着留在后面（翻回去不用重搭）：淡出拆掉后直接转成藏着的，不拆树。
+                if let old, old != next, !warm.contains(old) {
+                    var quiet = Transaction()
+                    quiet.disablesAnimations = true
+                    withTransaction(quiet) { warm.append(old) }
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossSettle) {
                     fading.removeAll { $0.token == mine }
                 }
@@ -533,17 +539,28 @@ struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
         var active: Bool
     }
 
-    /// 等淡入跑完再在后面搭（搭的那一下会占住界面线程，不能撞上切换动画）；页面藏着、面板关着时不搭，
-    /// 已经搭好的留着（不拆，切回来还能用）。离屏截图不搭。
+    /// 等淡入跑完再在后面搭（搭的那一下会占住界面线程，不能撞上切换动画）；一轮只搭一份，提交完再搭下一份。
+    /// 页面藏着、面板关着时不搭，已经搭好的留着（切回来还能用）。离屏截图不搭。
     private func scheduleWarm(_ keys: [Key], active: Bool) {
         warmSerial &+= 1
         let mine = warmSerial
-        guard active, !RenderMode.offscreen else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle) {
-            guard mine == warmSerial else { return }
+        guard active, !RenderMode.offscreen, !(keys.isEmpty && warm.isEmpty) else { return }
+        // 从 key 变化算起：没预搭的那一份要先搭（约 0.1 秒）再淡入 0.28 秒，留够余量不压在淡入尾段。
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle + 0.12) { warmStep(keys, mine) }
+    }
+
+    private func warmStep(_ keys: [Key], _ mine: Int) {
+        guard mine == warmSerial else { return }
+        // 不再是邻居的拆掉（很轻）；还缺的只补一份。
+        var next = warm.filter { keys.contains($0) }
+        if let missing = keys.first(where: { !next.contains($0) }) { next.append(missing) }
+        if next != warm {
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { warm = keys }
+            withTransaction(quiet) { warm = next }
+        }
+        if keys.contains(where: { !next.contains($0) }) {
+            Motion.afterCommit { warmStep(keys, mine) }
         }
     }
 }

@@ -5,7 +5,7 @@ import Foundation
 /// 联网规则（docs/runtime-side-effects.md 有登记）：
 /// - 只在资讯页开着、面板可见时才拉（`refreshVisible`，页面每分钟叫一次，这里自己节流）；关着面板、关掉开关都不联网。
 /// - 热点榜每 10 分钟一次，带 If-None-Match（没变 304）；顶部手动刷新遵守 AIHOT 最短 60 秒间隔；
-///   日报目录 30 分钟一次且只在还没拿到北京时间今天那期时才拉；某一期日报只在要显示时拉一次；
+///   日报目录 30 分钟一次且只在还没拿到北京时间今天那期时才拉；某一期日报只在要显示时拉一次，另外看着某一期时预拉它的前后一天（已有缓存的不拉）；
 ///   热点榜前 10 名的摘要在资讯页开着时依次预取（一次一条），之后用本地缓存；热点有新进展（latestAt 推进 ≥ 30 分钟）按需保鲜刷新。
 /// - 任一请求 429 / 566 / 567 或带 Retry-After 的 503：整个资讯页按退避时长停（最长 1 小时）。AIHOT 按 IP 每小时约 150 次，
 ///   额外重置提醒也算在里面；两边各自退避（重置提醒四家合计每小时最多 24 次），没有共享限流状态。
@@ -252,7 +252,12 @@ final class NewsStore: ObservableObject {
     }
 
     /// 某一期日报：缺缓存或旧版缓存缺 highlights 字段时静默拉取（已有旧缓存时保留原内容不闪骨架）。
-    func loadDaily(_ date: String, force: Bool = false, now: Date = Date()) {
+    /// 日报页正在看的那期和它的前后一天：缓存淘汰时不删（见 `trimDailies`）。
+    var pinnedDailies: Set<String> = []
+
+    /// `prefetch`：看着某一期时顺手预拉前后一天。失败不记进 `failedDailies`——用户真点过去时还能再试，
+    /// 不会因为一次后台预拉失败就直接显示「这期日报暂时拿不到」。
+    func loadDaily(_ date: String, force: Bool = false, prefetch: Bool = false, now: Date = Date()) {
         guard isEnabled, Self.isSafeDate(date), force || needsDailyRefresh(date), !failedDailies.contains(date),
               requests["daily-\(date)"] == nil, !blocked(now) else { return }
         lastDailyAttempt = now
@@ -264,7 +269,7 @@ final class NewsStore: ObservableObject {
             self.trimDailies(keeping: date)
             self.save()
         } failure: { [weak self] _ in
-            self?.failedDailies.insert(date)
+            if !prefetch { self?.failedDailies.insert(date) }
         }
     }
 
@@ -412,10 +417,11 @@ final class NewsStore: ObservableObject {
         }
     }
 
-    /// 只留最近 14 期，但刚拉到的那期（往回翻到很早的日期时）一定留着，否则它刚存进来就被删、页面一直是骨架。
+    /// 只留最近 14 期，但刚拉到的那期（往回翻到很早的日期时）、正在看的那期和它的前后一天（`pinnedDailies`）一定留着，
+    /// 否则它刚存进来就被删、页面一直是骨架；预拉邻居也不能把正在看的挤掉（2026-12-04 审查发现）。
     private func trimDailies(keeping date: String) {
         guard dailies.count > Self.dailyKeep else { return }
-        let removable = dailies.keys.filter { $0 != date && $0 != dates.first }.sorted()
+        let removable = dailies.keys.filter { $0 != date && $0 != dates.first && !pinnedDailies.contains($0) }.sorted()
         for key in removable.prefix(dailies.count - Self.dailyKeep) { dailies[key] = nil }
     }
 
