@@ -140,6 +140,56 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertIn("KeepAliveSwitch(selection: section, ids: [NewsSection.hot, NewsSection.daily]", news,
                       "热点 | 日报也是先排好再淡入，看过的留着")
 
+    def test_daily_day_flip_prepares_then_fades(self):
+        """2026-12-04 Jason 反馈日报 ‹ › 翻天很卡、文字「飘」，选效果图「方案 1 原地淡换」。"""
+        news = read("NewsPageView.swift")
+        go = body(news, "private func go(to date: String, latest: Bool)", "private func dayButton")
+        swap = body(go, "withTransaction(quiet) {", "onScrollTop?()")
+        self.assertIn("selectedDate = latest ? nil : date", swap)
+        self.assertNotIn("withAnimation", go, "翻天不能把整期内容的替换包进动画：淡换交给 CrossfadeSwitch")
+        self.assertIn("quiet.disablesAnimations = true", go, "换数据那一轮不做动画")
+        page = body(news, "private var dailyPage: some View", "private func dailyHint")
+        self.assertIn("CrossfadeSwitch(key: date, prewarm: neighborDays(of: date)", page, "翻天原地交叉淡换；前后一天先在后面搭好")
+        self.assertIn("for day in neighbors { store.loadDaily(day, prefetch: true) }", news, "看着这一期时顺手拉好前后一天的数据")
+        self.assertIn(".environment(\\.tokeiStaggerStill, true)", news, "资讯页卡片只淡入、不从下方浮起")
+        mast = body(news, "private func masthead(", "private func go(to")
+        self.assertIn("SwapIn(value: ch)", mast, "日期逐位原地淡换，不位移")
+        self.assertNotIn(".offset(", mast)
+        self.assertIn("CrossfadeSwitch(key: activeFilter)", news, "筛选后列表原地淡换")
+        chips = body(news, "private func chips(", "private func itemList(")
+        self.assertIn("FilterChipRow(", chips, "筛选胶囊走全面板共用组件")
+        self.assertNotIn("withAnimation", chips, "分类筛选是行数增减，直接到位不做排版动画")
+        self.assertIn("quiet.disablesAnimations = true", chips)
+
+    def test_crossfade_components(self):
+        """原地淡换的通用组件：先排好再淡换，只动透明度；连点只认最后一次。"""
+        m = read("Motion.swift")
+        cross = body(m, "struct CrossfadeSwitch<", "struct SwapIn<")
+        self.assertIn("let entering = settled != nil && settled != key", cross, "换 key 的这一轮就地藏好新内容")
+        self.assertIn(".environment(\\.tokeiPageActive, pageActive && front && !entering)", cross)
+        self.assertRegex(cross, r"Motion\.afterCommit \{\s*guard mine == serial else \{ return \}[\s\S]*withAnimation\(Motion\.crossIn\) \{ settled = next \}",
+                         "排好、提交完才淡换")
+        self.assertIn(".onChange(of: WarmInput(keys: prewarm, active: pageActive && panelVisible)) { input in", cross,
+                      "预搭只用传进来的新值（onChange 旧闭包坑）")
+        self.assertIn("DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle + 0.12) { warmStep(keys, mine) }", cross, "预搭等淡入跑完再搭"); self.assertIn("Motion.afterCommit { warmStep(keys, mine) }", cross, "一轮只搭一份")
+        self.assertIn("fading.removeAll { $0.token == mine }", cross, "每份淡出的旧内容淡完拆自己那份，连点不会一下子消失")
+        stagger_still = body(m, "private func start(active: Bool)", "extension View {")
+        self.assertIn("if still {", stagger_still, "不浮起的页面卡片直接到位，不叠两层淡入")
+        news = read("NewsPageView.swift")
+        self.assertIn("@State private var dayUI: [String: DailyUI]", news, "每一期自己的筛选 / 展开状态：旧一期淡出时保持原样")
+        self.assertNotIn("filter = nil", body(news, "private func go(to date: String, latest: Bool)", "private func dayButton"))
+        for banned in (".offset(", ".blur(", ".scaleEffect(", ".shadow("):
+            self.assertNotIn(banned, cross, "原地淡换只动透明度")
+        swap = body(m, "struct SwapIn<", "// MARK: - 卡片依次浮现")
+        self.assertIn("Motion.afterCommit", swap)
+        self.assertNotIn(".offset(", swap, "日期不飘：只淡换不位移")
+        stagger = body(m, "private struct StaggerIn", "extension View {")
+        self.assertIn(".offset(y: shown || Motion.reduced || still ? 0 : 10)", stagger)
+        chips = body(read("Design.swift"), "struct FilterChipRow<", "/// 一行放不下就折行的横排")
+        self.assertIn("Motion.switchInOrder(select:", chips, "白块点下就换，画出来后才换列表")
+        self.assertIn(".animation(Motion.swap, value: on)", chips, "白块原地淡换")
+        for banned in ("matchedGeometryEffect", "LiquidSelectionLens", "LiquidFXTimeline"):
+            self.assertNotIn(banned, chips, "分开、会换行的胶囊不用液态镜片滑动（2026-12-04 Jason 装机后反馈）")
 
     def test_review_fixes(self):
         """独立审查（2026-12-03）发现的几处。"""

@@ -190,6 +190,7 @@ extension View {
 
 private struct TokeiPanelVisibleKey: EnvironmentKey { static let defaultValue = true }
 private struct TokeiPageActiveKey: EnvironmentKey { static let defaultValue = true }
+private struct TokeiStaggerStillKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     /// 主面板当前是否正在屏幕上显示；隐藏时用于门控骨架屏与连续动画，离屏截图默认为 true。
     var tokeiPanelVisible: Bool {
@@ -201,6 +202,12 @@ extension EnvironmentValues {
     var tokeiPageActive: Bool {
         get { self[TokeiPageActiveKey.self] }
         set { self[TokeiPageActiveKey.self] = newValue }
+    }
+    /// 卡片出现时直接到位、不从下方 10pt 升上来（`staggerIn`），由外层容器整块淡入。资讯页用：原来翻天、筛选时
+    /// 上面的日期不动、下面的卡片往上飘，看着像文字在漂（2026-12-04 Jason 反馈，选「方案 1 原地淡换」）。
+    var tokeiStaggerStill: Bool {
+        get { self[TokeiStaggerStillKey.self] }
+        set { self[TokeiStaggerStillKey.self] = newValue }
     }
 }
 
@@ -428,6 +435,174 @@ extension View {
     }
 }
 
+// MARK: - 原地交叉淡换（2026-12-04 Jason 选效果图「方案 1 原地淡换」）
+
+extension Motion {
+    /// 原地淡换里旧内容淡出：0.14 秒、先慢后快。
+    static var crossOut: Animation { reduced ? fade : .easeIn(duration: 0.14) }
+    /// 原地淡换里新内容淡入：晚 0.04 秒起步、0.24 秒、先快后慢，和旧内容叠着过渡，中间没有空白。
+    static var crossIn: Animation { reduced ? fade : .easeOut(duration: 0.24).delay(0.04) }
+    /// 淡出跑完多久把旧内容拆掉。
+    static var crossSettle: TimeInterval { 0.2 }
+}
+
+/// 整块换内容（日报 ‹ › 翻天、筛选后的列表……以后页面里「换一批内容」都用它）：**原地交叉淡换，不位移、不浮起**。
+/// 顺序和整页切换一样（见 `KeepAliveSwitch`）：外面换了 `key` 的这一轮，新内容在后面排版（透明、不做动画、
+/// `tokeiPageActive` 为 false），旧内容仍盖在上面原样显示（叠在新内容上、不占位，排版高度按新内容）；
+/// 提交完下一轮旧的淡出（`Motion.crossOut`）、新的淡入（`Motion.crossIn`），淡出跑完再拆掉旧的。只动透明度。
+/// 调用方换 `key` 时要关掉动画（`Transaction.disablesAnimations`），不然新内容会被逐行变形过来。
+struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
+    var key: Key
+    /// 先在后面悄悄搭好的几份（日报：前一天、后一天）：点过去时不用现搭，切换几乎没有重活。
+    /// 等当前这份淡入跑完（`Motion.pageSettle`）、而且这一页正显示着、面板开着才搭；藏着时不占高度、看不见、不能点。
+    var prewarm: [Key] = []
+    @ViewBuilder var content: (Key) -> Content
+    /// 已经淡入、正在显示的 key；和 `key` 不一样说明新内容还在后面排版。
+    @State private var settled: Key?
+    /// 正在淡出的旧内容（连点时可能不止一份，各自淡完各自拆）。
+    @State private var fading: [Fade] = []
+    /// 换了一次就加一：连点几下时，只有最后一次的「排好了」算数；也给每份淡出的旧内容编号，拆的时候只拆自己那份。
+    @State private var serial = 0
+    /// 已经在后面搭好的几份（见 `prewarm`）。
+    @State private var warm: [Key] = []
+    @State private var warmSerial = 0
+    @Environment(\.tokeiPageActive) private var pageActive
+    @Environment(\.tokeiPanelVisible) private var panelVisible
+
+    private struct Fade { var key: Key; var token: Int }
+
+    var body: some View {
+        // 「还在后面排版」就地按传进来的 key 算：换 key 的这一轮立刻藏好新内容、旧内容原样盖着，不会闪一帧。
+        let entering = settled != nil && settled != key
+        let fadingKeys = fading.map(\.key).filter { $0 != key }
+        let holding: [Key] = entering ? [settled!].filter { !fadingKeys.contains($0) } : []
+        let shown = fadingKeys + holding + [key]
+        let parked = warm.filter { !shown.contains($0) }
+        ZStack(alignment: .top) {
+            // 按 key 认身份：刚才显示的那份原样留下来淡出（不重搭、卡片不重播浮现），新的一份是一棵新树，
+            // 不让上一批的行、卡片逐个变形成下一批。旧的叠在新的上面；淡出期间高度按两者较大的算，
+            // 不会压到下面的内容（同 `KeepAliveSwitch` 的 `leaving`），拆掉后一步到位。
+            // 后面搭好的几份也在这里（同一个身份）：点过去时直接拿来用，不重搭。
+            ForEach(shown + parked, id: \.self) { k in
+                let front = k == key
+                let isParked = !shown.contains(k)
+                content(k)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // 藏着的那几份：按自然高度排好版，只在外层压成 0 并裁掉（同 `KeepAliveSwitch`）。
+                    .frame(height: isParked ? 0 : nil, alignment: .top)
+                    // 只裁藏着的：正显示的那份不裁，玻璃卡的投影不会被切掉（裁不裁只换形状，不换视图身份）。
+                    .clipShape(ParkedClip(parked: isParked))
+                    .opacity(isParked ? 0 : front ? (entering ? 0 : 1) : (fadingKeys.contains(k) ? 0 : 1))
+                    .environment(\.tokeiPageActive, pageActive && front && !entering)
+                    .allowsHitTesting(front && !entering)
+                    .accessibilityHidden(!front)
+                    .zIndex(front ? 0 : 1)
+            }
+        }
+        .onAppear {
+            settled = key
+            scheduleWarm(prewarm, active: pageActive && panelVisible)
+        }
+        // 只用传进来的新值（macOS 13 的 onChange 闭包里读属性、环境值是上一次的）。
+        .onChange(of: WarmInput(keys: prewarm, active: pageActive && panelVisible)) { input in
+            scheduleWarm(input.keys, active: input.active)
+        }
+        .onChange(of: key) { next in
+            serial &+= 1
+            let mine = serial
+            guard !RenderMode.offscreen else { settled = next; fading = []; return }
+            Motion.afterCommit {
+                guard mine == serial else { return }
+                let old = settled
+                // 刚才显示的那份（同一个 key、同一棵树，不重搭）开始淡出，新的同时淡入。
+                // 动画只跟这一次修改走：同一轮恰好到达的网络回包（骨架换正文）不会被一起带上动画。
+                withAnimation(Motion.crossOut) {
+                    fading.removeAll { $0.key == next }
+                    if let old, old != next { fading.append(Fade(key: old, token: mine)) }
+                }
+                withAnimation(Motion.crossIn) { settled = next }
+                // 刚离开的那份接着留在后面（翻回去不用重搭）：淡出拆掉后直接转成藏着的，不拆树。
+                if let old, old != next, !warm.contains(old) {
+                    var quiet = Transaction()
+                    quiet.disablesAnimations = true
+                    withTransaction(quiet) { warm.append(old) }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossSettle) {
+                    fading.removeAll { $0.token == mine }
+                }
+            }
+        }
+    }
+
+    private struct WarmInput: Equatable {
+        var keys: [Key]
+        var active: Bool
+    }
+
+    /// 等淡入跑完再在后面搭（搭的那一下会占住界面线程，不能撞上切换动画）；一轮只搭一份，提交完再搭下一份。
+    /// 页面藏着、面板关着时不搭，已经搭好的留着（切回来还能用）。离屏截图不搭。
+    private func scheduleWarm(_ keys: [Key], active: Bool) {
+        warmSerial &+= 1
+        let mine = warmSerial
+        guard active, !RenderMode.offscreen, !(keys.isEmpty && warm.isEmpty) else { return }
+        // 从 key 变化算起：没预搭的那一份要先搭（约 0.1 秒）再淡入 0.28 秒，留够余量不压在淡入尾段。
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle + 0.12) { warmStep(keys, mine) }
+    }
+
+    private func warmStep(_ keys: [Key], _ mine: Int) {
+        guard mine == warmSerial else { return }
+        // 不再是邻居的拆掉（很轻）；还缺的只补一份。
+        var next = warm.filter { keys.contains($0) }
+        if let missing = keys.first(where: { !next.contains($0) }) { next.append(missing) }
+        if next != warm {
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { warm = next }
+        }
+        if keys.contains(where: { !next.contains($0) }) {
+            Motion.afterCommit { warmStep(keys, mine) }
+        }
+    }
+}
+
+/// `CrossfadeSwitch` 藏着的那几份裁成自己的框；正显示的那份四周放宽，投影、溢出照常画。
+private struct ParkedClip: Shape {
+    var parked: Bool
+    func path(in rect: CGRect) -> Path {
+        Path(parked ? rect : rect.insetBy(dx: -400, dy: -400))
+    }
+}
+
+/// 原地淡换的一小段文字 / 小部件（日报日期的每一位数字、「周五 · 日报」、「今天」角标）：
+/// 外面换值的那一轮先不动，提交完下一轮旧的淡出、新的淡入，叠在同一个位置，**不位移**，和 `CrossfadeSwitch` 同时开始。
+/// 值没变的不动——日期 12.04 → 12.03 只有最后一位在换，别的字纹丝不动。
+struct SwapIn<Value: Hashable, Content: View>: View {
+    var value: Value
+    @ViewBuilder var content: (Value) -> Content
+    @State private var shown: Value?
+    @State private var serial = 0
+
+    var body: some View {
+        let v = shown ?? value
+        ZStack {
+            content(v)
+                .id(v)
+                .transition(.asymmetric(insertion: .opacity.animation(Motion.crossIn),
+                                        removal: .opacity.animation(Motion.crossOut)))
+        }
+        .onAppear { shown = value }
+        .onChange(of: value) { next in
+            serial &+= 1
+            let mine = serial
+            guard !RenderMode.offscreen else { shown = next; return }
+            Motion.afterCommit {
+                guard mine == serial else { return }
+                withAnimation(Motion.crossIn) { shown = next }
+            }
+        }
+    }
+}
+
 // MARK: - 卡片依次浮现
 
 /// 视图第一次出现时从下方 10pt 淡入，`index` 越大越晚。
@@ -437,17 +612,27 @@ private struct StaggerIn: ViewModifier {
     @State private var shown = RenderMode.offscreen
     /// 新页先在后面搭好时不开始浮现，等它真正换上来（和页面淡入同一时刻）再开始。
     @Environment(\.tokeiPageActive) private var pageActive
+    /// 这一页要求卡片「不浮起」（见 `tokeiStaggerStill`）：只淡入、不从下方升上来。
+    @Environment(\.tokeiStaggerStill) private var still
 
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown || Motion.reduced ? 0 : 10)
+            .offset(y: shown || Motion.reduced || still ? 0 : 10)
             .onAppear { start(active: pageActive) }
             .onChange(of: pageActive) { start(active: $0) }
     }
 
     private func start(active: Bool) {
         guard !shown, active else { return }
+        // 「不浮起」的页面由外层容器整块淡入（`CrossfadeSwitch`、`KeepAliveSwitch`），卡片直接到位，
+        // 不再叠一层自己的淡入（两层淡入相乘，交叉淡换的中段会暗一下，2026-12-04 审查发现）。
+        if still {
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { shown = true }
+            return
+        }
         withAnimation(Motion.stagger(index)) { shown = true }
     }
 }

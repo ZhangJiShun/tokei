@@ -817,6 +817,81 @@ struct PanelSwitchStyle: ToggleStyle {
     }
 }
 
+/// 筛选胶囊（放不下就折行）：全面板的筛选胶囊都用它（2026-12-04 日报分类筛选）。
+/// 样子两种皮肤一样：灰底胶囊 + 白色选中块。点了哪格，白块就在那一格**原地淡入**（旧的那格同时淡出），不滑动。
+/// 不用液态玻璃镜片：胶囊一个个分开、还会换行，镜片跨格滑就是斜着飞过去，不像在一条轨道里走；一排玻璃面也比选中的还亮，
+/// 主次反了（Jason 装机后反馈，2026-12-04）。液态玻璃的滑动只留给连成一条的切换条（`ChoiceSegmented` / `LiquidTrack`）。
+/// 顺序同 `Motion.switchInOrder` 的「搭好了」那条路：点下（松开）那一帧白块开始换格，画出来后才把选中交给外面（`select`）。
+/// 外面换列表时要关掉动画（行多了少了不做排版动画），列表本身用 `CrossfadeSwitch` 原地淡换。
+struct FilterChipRow<ID: Hashable>: View {
+    struct Option {
+        var id: ID
+        var title: String
+        var dot: Color? = nil
+        var count: Int? = nil
+    }
+
+    var options: [Option]
+    var selection: ID
+    var select: (ID) -> Void
+    /// 白块正停在哪一格（点下就变）；nil 表示跟着外面的选中走。
+    @State private var thumbAt: ID?
+    /// 第几次点：连点两格时只认最后一次。
+    @State private var pressSerial = 0
+
+    var body: some View {
+        let at = thumbAt ?? selection
+        FlowRow(spacing: 6) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                chip(option, on: option.id == at)
+            }
+        }
+    }
+
+    private func chip(_ option: Option, on: Bool) -> some View {
+        Button { press(option.id) } label: {
+            HStack(spacing: 4) {
+                if let dot = option.dot {
+                    Circle().fill(dot).frame(width: 6, height: 6)
+                }
+                Text(option.title)
+                if let count = option.count { Text("\(count)").fontWeight(.semibold).monospacedDigit() }
+            }
+            .font(.system(size: Theme.fontSize(10.5), weight: on ? .semibold : .regular))
+            .foregroundStyle(on ? Theme.tPrimary : Theme.tSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background {
+                ZStack {
+                    Capsule().fill(Theme.controlFill)
+                    Capsule().fill(Theme.segmentThumb)
+                        .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
+                        .opacity(on ? 1 : 0)
+                        // 白块只在原地淡入淡出（不滑动、不缩放）。
+                        .animation(Motion.swap, value: on)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func press(_ id: ID) {
+        guard id != (thumbAt ?? selection) else { return }
+        pressSerial &+= 1
+        let serial = pressSerial
+        thumbAt = id
+        Motion.switchInOrder(select: {
+            guard serial == pressSerial else { return }
+            select(id)
+        }, settle: {
+            // 外面已经换成这一格：白块改回跟着外面走（还是同一格，不会再动）。
+            guard serial == pressSerial else { return }
+            thumbAt = nil
+        })
+    }
+}
+
 /// 一行放不下就折行的横排（图例胶囊用）。
 struct FlowRow: Layout {
     var spacing: CGFloat = 6
