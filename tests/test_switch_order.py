@@ -141,24 +141,45 @@ class SwitchOrderTests(unittest.TestCase):
                       "热点 | 日报也是先排好再淡入，看过的留着")
 
     def test_daily_day_flip_prepares_then_fades(self):
-        """2026-12-04 Jason 反馈日报 ‹ › 翻天很卡：原来整块包在 withAnimation 里，十几行和玻璃卡逐个变形。"""
+        """2026-12-04 Jason 反馈日报 ‹ › 翻天很卡、文字「飘」，选效果图「方案 1 原地淡换」。"""
         news = read("NewsPageView.swift")
         go = body(news, "private func go(to date: String, latest: Bool)", "private func dayButton")
         swap = body(go, "withTransaction(quiet) {", "onScrollTop?()")
         self.assertIn("selectedDate = latest ? nil : date", swap)
-        self.assertEqual(go.count("withAnimation"), 1, "翻天不能把整期内容的替换包进动画，只有提交后的淡入带动画")
+        self.assertNotIn("withAnimation", go, "翻天不能把整期内容的替换包进动画：淡换交给 CrossfadeSwitch")
         self.assertIn("quiet.disablesAnimations = true", go, "换数据那一轮不做动画")
-        self.assertRegex(go, r"Motion\.afterCommit \{\s*guard serial == dayEnterSerial else \{ return \}[\s\S]{0,80}withAnimation\(Motion\.page\) \{ dayEntering = false \}",
-                         "排好、提交完才淡入（动画只跟这一次修改走）；连点时只认最后一次")
         page = body(news, "private var dailyPage: some View", "private func dailyHint")
-        self.assertIn(".id(date)", page, "每一天是一棵新的内容树，不让上一期逐行变形成下一期")
-        self.assertIn(".transformEnvironment(\\.tokeiPageActive) { if dayEntering { $0 = false } }", page,
-                      "后面排版时卡片先不浮现")
-        self.assertNotIn(".animation(dayEntering", page, "不用隐式动画：会把同一轮到达的回包也带上动画")
-        chip = body(news, "private func chip(_ category: NewsCategory?", "} label: {")
-        self.assertNotIn("withAnimation", chip, "分类筛选也是行数增减，直接到位不做排版动画")
-        self.assertIn("quiet.disablesAnimations = true", chip)
+        self.assertIn("CrossfadeSwitch(key: date)", page, "翻天原地交叉淡换，每一天是一棵新的内容树")
+        self.assertIn(".environment(\\.tokeiStaggerStill, true)", news, "资讯页卡片只淡入、不从下方浮起")
+        mast = body(news, "private func masthead(", "private func go(to")
+        self.assertIn("SwapIn(value: ch)", mast, "日期逐位原地淡换，不位移")
+        self.assertNotIn(".offset(", mast)
+        self.assertIn("CrossfadeSwitch(key: activeFilter)", news, "筛选后列表原地淡换")
+        chips = body(news, "private func chips(", "private func itemList(")
+        self.assertIn("FilterChipRow(", chips, "筛选胶囊走全面板共用组件")
+        self.assertNotIn("withAnimation", chips, "分类筛选是行数增减，直接到位不做排版动画")
+        self.assertIn("quiet.disablesAnimations = true", chips)
 
+    def test_crossfade_components(self):
+        """原地淡换的通用组件：先排好再淡换，只动透明度；连点只认最后一次。"""
+        m = read("Motion.swift")
+        cross = body(m, "struct CrossfadeSwitch<", "struct SwapIn<")
+        self.assertIn("let entering = settled != nil && settled != key", cross, "换 key 的这一轮就地藏好新内容")
+        self.assertIn(".environment(\\.tokeiPageActive, pageActive && front && !entering)", cross)
+        self.assertRegex(cross, r"Motion\.afterCommit \{\s*guard mine == serial else \{ return \}[\s\S]*withAnimation\(Motion\.crossIn\) \{ settled = next \}",
+                         "排好、提交完才淡换")
+        self.assertIn(".frame(height: front ? nil : 0, alignment: .top)", cross, "旧内容叠着淡出、不占位")
+        for banned in (".offset(", ".blur(", ".scaleEffect(", ".shadow("):
+            self.assertNotIn(banned, cross, "原地淡换只动透明度")
+        swap = body(m, "struct SwapIn<", "// MARK: - 卡片依次浮现")
+        self.assertIn("Motion.afterCommit", swap)
+        self.assertNotIn(".offset(", swap, "日期不飘：只淡换不位移")
+        stagger = body(m, "private struct StaggerIn", "extension View {")
+        self.assertIn(".offset(y: shown || Motion.reduced || still ? 0 : 10)", stagger)
+        chips = body(read("Design.swift"), "struct FilterChipRow<", "/// 一行放不下就折行的横排")
+        self.assertIn("LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx.scaled(0.35))", chips, "液态玻璃下选中的是镜片")
+        self.assertIn("Motion.switchInOrder(select:", chips, "选中块按下就走，画出来后才换列表")
+        self.assertIn(".animation(Theme.liquid ? Motion.liquidSlide : Motion.spring, value: at)", chips)
 
     def test_review_fixes(self):
         """独立审查（2026-12-03）发现的几处。"""
