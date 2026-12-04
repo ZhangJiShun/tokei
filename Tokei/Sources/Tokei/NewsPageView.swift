@@ -453,7 +453,6 @@ struct NewsPageView: View {
                 // 新一期还在后面排版时算「没在显示」：卡片的依次浮现（`staggerIn`）等排好、提交完才开始，不会被排版冻在半路。
                 .transformEnvironment(\.tokeiPageActive) { if dayEntering { $0 = false } }
                 .opacity(dayEntering ? 0 : 1)
-                .animation(dayEntering ? nil : Motion.page, value: dayEntering)
             } else if store.dailyFailed || store.isRateLimited {
                 failureCard(L("暂时连不上 AIHOT，日报拿不到")) { store.retryDaily(nil) }
             } else {
@@ -530,7 +529,8 @@ struct NewsPageView: View {
         guard !RenderMode.offscreen else { return }
         Motion.afterCommit {
             guard serial == dayEnterSerial else { return }
-            dayEntering = false
+            // 动画只跟这一次修改走：同一轮恰好到达的网络回包（骨架换正文）不会被一起带上动画。
+            withAnimation(Motion.page) { dayEntering = false }
         }
     }
 
@@ -684,7 +684,11 @@ struct NewsPageView: View {
 
     private func chip(_ category: NewsCategory?, title: String, count: Int?, selected: Bool) -> some View {
         Button {
-            withAnimation(Motion.swap) {
+            // 列表行多了少了直接到位，不做排版动画（`Motion` 页内切换规则）：原来包在 0.2 秒动画里，
+            // 被滤掉的行逐个淡出、留下的行一起滑、带投影的玻璃卡高度跟着插值，和翻天是同一种卡（2026-12-04）。
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) {
                 filter = category
                 openItems = []
             }

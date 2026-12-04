@@ -144,15 +144,20 @@ class SwitchOrderTests(unittest.TestCase):
         """2026-12-04 Jason 反馈日报 ‹ › 翻天很卡：原来整块包在 withAnimation 里，十几行和玻璃卡逐个变形。"""
         news = read("NewsPageView.swift")
         go = body(news, "private func go(to date: String, latest: Bool)", "private func dayButton")
-        self.assertNotIn("withAnimation", go, "翻天不能把整期内容的替换包进动画")
+        swap = body(go, "withTransaction(quiet) {", "onScrollTop?()")
+        self.assertIn("selectedDate = latest ? nil : date", swap)
+        self.assertEqual(go.count("withAnimation"), 1, "翻天不能把整期内容的替换包进动画，只有提交后的淡入带动画")
         self.assertIn("quiet.disablesAnimations = true", go, "换数据那一轮不做动画")
-        self.assertRegex(go, r"Motion\.afterCommit \{\s*guard serial == dayEnterSerial else \{ return \}\s*dayEntering = false",
-                         "排好、提交完才淡入；连点时只认最后一次")
+        self.assertRegex(go, r"Motion\.afterCommit \{\s*guard serial == dayEnterSerial else \{ return \}[\s\S]{0,80}withAnimation\(Motion\.page\) \{ dayEntering = false \}",
+                         "排好、提交完才淡入（动画只跟这一次修改走）；连点时只认最后一次")
         page = body(news, "private var dailyPage: some View", "private func dailyHint")
         self.assertIn(".id(date)", page, "每一天是一棵新的内容树，不让上一期逐行变形成下一期")
         self.assertIn(".transformEnvironment(\\.tokeiPageActive) { if dayEntering { $0 = false } }", page,
                       "后面排版时卡片先不浮现")
-        self.assertIn(".animation(dayEntering ? nil : Motion.page, value: dayEntering)", page)
+        self.assertNotIn(".animation(dayEntering", page, "不用隐式动画：会把同一轮到达的回包也带上动画")
+        chip = body(news, "private func chip(_ category: NewsCategory?", "} label: {")
+        self.assertNotIn("withAnimation", chip, "分类筛选也是行数增减，直接到位不做排版动画")
+        self.assertIn("quiet.disablesAnimations = true", chip)
 
 
     def test_review_fixes(self):
