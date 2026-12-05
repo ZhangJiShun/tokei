@@ -76,6 +76,12 @@ struct CodexWakeCheck {
         p = WakeStateMachine.decidePassiveWake(WakeTargetState(phase: .needsLogin, authExpiredAt: now - 60, lastKnownReset: now - 600), mode: .wakeAndRefresh, now: now, userActiveSinceEnd: false)
         check(!p.shouldWake && p.state.nextCheck == now + WakePolicy.needsLoginRecheck, "expired login blocks passive wake")
 
+        // 上次唤醒失败后，窗口又被用户开起来：旧失败记录清掉，不再挂「异常」
+        p = WakeStateMachine.decidePassiveWake(WakeTargetState(phase: .error, lastKnownReset: now + 300, lastWakeOK: false, failCount: 1, lastErrorSummary: "x"), mode: .wakeAndRefresh, now: now, userActiveSinceEnd: false)
+        check(p.state.phase == .active && p.state.failCount == 0 && p.state.lastWakeOK == nil && p.state.lastErrorSummary == nil, "stale failure cleared when window running")
+        p = WakeStateMachine.decidePassiveWake(WakeTargetState(phase: .error, lastKnownReset: now - 600, lastWakeOK: false, failCount: 1), mode: .wakeAndRefresh, now: now, userActiveSinceEnd: true)
+        check(p.state.failCount == 0 && p.state.lastWakeOK == nil, "stale failure cleared when user started window")
+
         // MARK: 3. 唤醒之后
         var a = WakeStateMachine.applyWakeOutcome(WakeTargetState(failCount: 2), outcome: .ok(reading: nil, estimatedReset: nil, confirmMethod: "codex-reply"), supportsBackgroundQuota: false, now: now)
         check(a.state.phase == .active && a.state.lastWakeOK == true && a.state.failCount == 0 && a.state.lastKnownReset == now + w, "ok resets failures and estimates window")

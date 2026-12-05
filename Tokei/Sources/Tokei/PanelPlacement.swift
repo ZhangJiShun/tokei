@@ -5,17 +5,15 @@ enum PanelPlacement {
     static let verticalMargin: CGFloat = 40
     /// 面板最多占屏幕可见高度的多少。
     ///
-    /// 内容天然比任何屏幕都长（实测约 1569 点），所以"贴合内容"如果不封顶，
-    /// 等于每次都顶满屏幕，看着很压抑。按比例封顶才是跟着屏幕走的做法：
-    /// 之前写死的 840 在 1112 高的屏幕上正好约 3/4，换到 13 寸上却会顶满。
-    /// 面板占屏幕的份额固定，无论哪块屏幕看起来都是同一个观感。
+    /// 按比例封顶才是跟着屏幕走的做法：写死的 840 在 1112 高的屏幕上正好约 3/4，
+    /// 换到 13 寸上却会顶满。面板占屏幕的份额固定，无论哪块屏幕看起来都是同一个观感。
     /// 实测取值：0.618 / 0.718 / 0.8 依次偏短，0.88 在 1122 高的屏幕上约 987 点，
     /// 距离顶满（1082）仍留约 95 点余量，不至于贴边。
     static let heightRatio: CGFloat = 0.88
     static let minimumHeight: CGFloat = 320
     static let minimumWidth: CGFloat = 322
     static let fallbackVisibleHeight: CGFloat = 900
-    /// 还没量到内容时用的尺寸（启动那一刻）。面板真正打开前一定会按内容重量一次，
+    /// 还没挂到菜单栏按钮下时用的尺寸（启动那一刻）。面板真正打开前一定会按屏幕重算一次，
     /// 所以这只是个不至于太离谱的起点，不是目标尺寸。
     /// 宽度与 `Theme.panelWidth` 一致；这里写字面量，是为了让本文件能脱离 UI 代码单独编译、单独测试。
     static let provisionalSize = CGSize(width: 380, height: 640)
@@ -46,26 +44,24 @@ enum PanelPlacement {
         return max(minimumHeight, min(room, visibleHeight * heightRatio))
     }
 
-    /// 面板该有多大：内容要多少给多少，再夹进这块屏幕装得下的范围。
+    /// 面板该有多大：宽度跟着当前页，高度**永远**取这块屏幕的上限。
     ///
-    /// 不写死高度。写死的值对某一台机器也许刚好，换一块屏幕不是浪费就是超出——
-    /// 之前的 840 在 1152 高的屏幕上白白少用了两百多点，而在 13 寸上又偏高。
+    /// 不按页面内容量高度：面板记得上次停在哪一页，开着换页又不改尺寸（issue #97），
+    /// 按内容量的话，停在设置、数据这类短页面关掉，下次打开就整个矮一截，
+    /// 再切回首页也还是那个矮框。首页内容本来就比任何屏幕长，统一取上限，
+    /// 每次打开都一样高；短页面底部留白，比首页被装进矮框好。
+    ///
+    /// 不写死高度：写死的值对某一台机器也许刚好，换一块屏幕不是浪费就是超出。
     ///
     /// 在面板打开**之前**调用；开着的时候只在换到宽度不同的页面时调用一次，并像打开时
-    /// 一样挂到菜单栏按钮下重新显示（issue #105）。其余时候开着改尺寸会让 NSPopover 重新
+    /// 一样挂到菜单栏按钮下重新显示（issue #105）。其余时候开着改尺寸会让窗口重新
     /// 挑选屏幕和锚点（全屏 Space、外接显示器下尤其明显），那正是固定画布要挡掉的事。
-    static func contentSize(fitting contentSize: CGSize,
-                            anchorVisibleFrame: NSRect?,
-                            fallbackVisibleFrame: NSRect? = nil) -> CGSize {
-        let ceiling = maximumHeight(anchorVisibleFrame: anchorVisibleFrame,
-                                    fallbackVisibleFrame: fallbackVisibleFrame)
-        let height = contentSize.height > 0
-            ? min(max(contentSize.height, minimumHeight), ceiling)
-            : min(provisionalSize.height, ceiling)
-        let width = contentSize.width > 0
-            ? max(contentSize.width, minimumWidth)
-            : provisionalSize.width
-        return CGSize(width: width.rounded(.up), height: height.rounded(.up))
+    static func panelSize(width: CGFloat,
+                          anchorVisibleFrame: NSRect?,
+                          fallbackVisibleFrame: NSRect? = nil) -> CGSize {
+        let height = maximumHeight(anchorVisibleFrame: anchorVisibleFrame,
+                                   fallbackVisibleFrame: fallbackVisibleFrame)
+        return CGSize(width: max(width, minimumWidth).rounded(.up), height: height.rounded(.up))
     }
 }
 
@@ -76,9 +72,11 @@ final class PanelLayoutContext: ObservableObject {
     ///
     /// 现在所有页面同宽（Theme.panelWidth），换页不再改变宽度；`pageDidChange` 的宽度判断
     /// 保留着，将来有页面要不同宽度时照旧生效（issue #105）。
-    /// 画布在打开前按当前页量好；开着的时候只有「换页并且宽度变了」才需要重新摆放
-    /// 弹窗。切页签、刷新数据宽度都不变，照旧是固定画布（issue #97）。
+    /// 画布在打开前按当前页的宽度、屏幕的高度上限定好；开着的时候只有「换页并且宽度变了」
+    /// 才需要重新摆放。切页签、刷新数据宽度都不变，照旧是固定画布（issue #97）。
     private(set) var page = "cards"
+    /// 当前页要多宽（PanelView 换页时报告）。
+    private(set) var pageWidth = PanelPlacement.provisionalSize.width
     var onPageWidthChange: (() -> Void)?
 
     init(contentSize: CGSize = PanelPlacement.provisionalSize) {
@@ -88,15 +86,15 @@ final class PanelLayoutContext: ObservableObject {
     func pageDidChange(_ page: String, width: CGFloat) {
         guard page != self.page else { return }
         self.page = page
+        pageWidth = width
         guard abs(width - contentSize.width) > 0.5 else { return }
         onPageWidthChange?()
     }
 
-    func update(fitting fittingSize: CGSize,
-                anchorVisibleFrame: NSRect?,
+    func update(anchorVisibleFrame: NSRect?,
                 fallbackVisibleFrame: NSRect?) {
-        let nextSize = PanelPlacement.contentSize(
-            fitting: fittingSize,
+        let nextSize = PanelPlacement.panelSize(
+            width: pageWidth,
             anchorVisibleFrame: anchorVisibleFrame,
             fallbackVisibleFrame: fallbackVisibleFrame
         )

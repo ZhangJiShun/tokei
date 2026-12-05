@@ -109,7 +109,7 @@ public enum CodexWakeOutput {
         if allLower.contains("usage limit") || allLower.contains("rate limit reached") || allLower.contains("hit your limit") {
             return .weekLimit(resetAt: weekReset)
         }
-        guard status != nil else { return .failed(reason: "no output (timeout or program not found)") }
+        guard status != nil else { return .failed(reason: "Codex 超过 2 分半钟没有回应（多半是网络卡住，会自动重试）") }
         let hint = errors.last ?? text.split(whereSeparator: \.isNewline).last.map(String.init) ?? "exit \(status!)"
         return .failed(reason: WakeAuthTextClassifier.sanitizeError(hint))
     }

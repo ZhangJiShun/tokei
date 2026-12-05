@@ -50,48 +50,44 @@ struct PopoverPlacementCheck {
             ) == PanelPlacement.minimumHeight,
             "small screens should retain a usable minimum panel height"
         )
-        // 内容要多少给多少：以前写死 840，在 1040 高的屏幕上白白少用一百多点。
+        // 高度永远取这块屏幕的上限，不看页面内容：停在短页面（设置、数据）关掉，
+        // 下次打开也不能矮一截，否则切回首页还是被装在矮框里。
+        let ceilingExternal = (1040 * PanelPlacement.heightRatio).rounded(.up)
         try expect(
-            PanelPlacement.contentSize(
-                fitting: CGSize(width: 322, height: 400),
+            PanelPlacement.panelSize(
+                width: 380,
                 anchorVisibleFrame: external,
                 fallbackVisibleFrame: focused
-            ) == CGSize(width: 322, height: 400),
-            "a panel shorter than the ceiling should keep its own height"
-        )
-        // 但不能超出这块屏幕装得下的范围。
-        try expect(
-            PanelPlacement.contentSize(
-                fitting: CGSize(width: 640, height: 5000),
-                anchorVisibleFrame: external,
-                fallbackVisibleFrame: focused
-            ) == CGSize(width: 640, height: (1040 * PanelPlacement.heightRatio).rounded(.up)),
-            "content taller than the screen must be clamped to a share of it"
+            ) == CGSize(width: 380, height: ceilingExternal),
+            "the panel always opens at the screen's ceiling height"
         )
         // 换一块屏幕就是另一个上限——没有哪台机器的数字被写死。
         try expect(
-            PanelPlacement.contentSize(
-                fitting: CGSize(width: 640, height: 5000),
-                anchorVisibleFrame: focused
-            ).height == (900 * PanelPlacement.heightRatio).rounded(.up),
+            PanelPlacement.panelSize(width: 380, anchorVisibleFrame: focused).height
+                == (900 * PanelPlacement.heightRatio).rounded(.up),
             "the ceiling follows the screen, not a hardcoded constant"
         )
-        // 小屏也要留住可用的最小高度。
+        // 小屏也要留住可用的最小高度；宽度不能比最窄可用宽度还窄。
         try expect(
-            PanelPlacement.contentSize(
-                fitting: CGSize(width: 322, height: 100),
+            PanelPlacement.panelSize(
+                width: 100,
                 anchorVisibleFrame: NSRect(x: 0, y: 0, width: 800, height: 300)
-            ).height == PanelPlacement.minimumHeight,
-            "tiny content still gets a usable minimum height"
+            ) == CGSize(width: PanelPlacement.minimumWidth, height: PanelPlacement.minimumHeight),
+            "tiny screens keep a usable minimum size"
         )
-        // 还没量到内容时给一个不离谱的起点，而不是 0。
-        try expect(
-            PanelPlacement.contentSize(
-                fitting: .zero,
-                anchorVisibleFrame: external
-            ) == PanelPlacement.provisionalSize,
-            "an unmeasured panel falls back to the provisional size"
-        )
+        // 面板记得上次停在哪一页：换到哪一页，重新打开的高度都一样。
+        let remembered = PanelLayoutContext()
+        remembered.update(anchorVisibleFrame: external, fallbackVisibleFrame: focused)
+        let openedOnCards = remembered.contentSize
+        remembered.pageDidChange("settings", width: PanelPlacement.provisionalSize.width)
+        remembered.update(anchorVisibleFrame: external, fallbackVisibleFrame: focused)
+        try expect(remembered.contentSize == openedOnCards && openedOnCards.height == ceilingExternal,
+                   "reopening on a short page must not shrink the panel")
+        // 换到更宽的页面：宽度跟着页面走，高度照旧是上限。
+        remembered.pageDidChange("wide", width: 640)
+        remembered.update(anchorVisibleFrame: external, fallbackVisibleFrame: focused)
+        try expect(remembered.contentSize == CGSize(width: 640, height: ceilingExternal),
+                   "width follows the page, height stays at the ceiling")
 
         try checkWindowFrame()
         try checkAutoCollapse()

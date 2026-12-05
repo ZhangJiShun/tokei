@@ -34,6 +34,8 @@ final class StatusHoverModel: ObservableObject {
     @Published var content = StatusHoverContent(title: "Tokei")
     /// 卡片正弹着（收起后视图树还在，靠它让小绿点停下）。
     @Published var visible = false
+    /// 只有卡片已经弹着时的后台刷新才播条长变化 / 数字滚动；`show()` 换上待显示内容时一律直接到位。
+    var animateUpdates = false
 }
 
 /// 离屏样本用：把一份内容放进迷你面板（带圆角底，近似玻璃）。
@@ -219,7 +221,7 @@ struct MiniPanelView: View {
                     Text(big.value)
                         .font(.num(Theme.fontSize(20), .semibold))
                         .foregroundStyle(big.warning ? Theme.Glass.tTertiary : Theme.Glass.tPrimary)
-                        .numberTransition(big.value)
+                        .hoverNumberTransition(big.value, active: model.animateUpdates)
                     Text(big.label)
                         .font(.system(size: Theme.fontSize(10.5)))
                         .foregroundStyle(Theme.Glass.tSecondary)
@@ -402,14 +404,14 @@ struct MiniPanelView: View {
                     Text(pct)
                         .font(.num(Theme.fontSize(11), .semibold))
                         .foregroundStyle(textColor)
-                        .numberTransition(pct)
+                        .hoverNumberTransition(pct, active: model.animateUpdates)
                 }
                 Spacer(minLength: 6)
                 if amountRow {
                     Text(pct)
                         .font(.num(Theme.fontSize(10.5), .semibold))
                         .foregroundStyle(textColor)
-                        .numberTransition(pct)
+                        .hoverNumberTransition(pct, active: model.animateUpdates)
                     if !trailing.isEmpty {
                         Text("· " + trailing)
                             .font(.num(Theme.fontSize(10)))
@@ -427,26 +429,7 @@ struct MiniPanelView: View {
             // 条的高度由轨道自己定死（3pt）。填充条和配速刻度各画在轨道的一层叠加里：
             // 刻度比条高，如果和填充条放在同一个 ZStack，会把容器撑高，弹性高度的填充条跟着变粗。
             let fraction = min(1, max(0, (row.remaining ?? 0) / 100))
-            Capsule().fill(Theme.Glass.trackFill)
-                .frame(height: 3)
-                .overlay {
-                    GeometryReader { proxy in
-                        Capsule().fill(color)
-                            .frame(width: proxy.size.width * fraction, height: proxy.size.height)
-                            .animation(Motion.ring, value: fraction)
-                    }
-                }
-                .overlay {
-                    if let pace = row.pace {
-                        // 匀速消耗此刻应剩的位置：刻度在条的右边 = 用得比匀速快。
-                        GeometryReader { proxy in
-                            RoundedRectangle(cornerRadius: 0.75)
-                                .fill(Theme.Glass.tPrimary.opacity(0.5))
-                                .frame(width: 1.5, height: 7)
-                                .position(x: proxy.size.width * pace, y: proxy.size.height / 2)
-                        }
-                    }
-                }
+            HoverQuotaBar(fraction: fraction, color: color, pace: row.pace, animate: model.animateUpdates)
         }
     }
 
@@ -501,15 +484,7 @@ struct MiniPanelView: View {
             if let remaining = row.remaining {
                 let fraction = min(1, max(0, remaining / 100))
                 let color = Theme.quotaBarColor(remaining: remaining, base: base, tier: 0, stale: row.stale)
-                Capsule().fill(Theme.Glass.trackFill)
-                    .frame(height: 3)
-                    .overlay {
-                        GeometryReader { proxy in
-                            Capsule().fill(color)
-                                .frame(width: proxy.size.width * fraction, height: proxy.size.height)
-                                .animation(Motion.ring, value: fraction)
-                        }
-                    }
+                HoverQuotaBar(fraction: fraction, color: color, animate: model.animateUpdates)
                 Text("\(MenuBarPercent.int(remaining))%")
                     .font(.num(Theme.fontSize(10.5), .semibold))
                     .foregroundStyle(row.stale ? color : (remaining <= 30 ? color : base))
@@ -545,6 +520,65 @@ struct MiniPanelView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) { Rectangle().fill(Theme.Glass.separator).frame(height: 1).padding(.horizontal, -13) }
         .padding(.top, 10)
+    }
+}
+
+/// 悬停面板的细进度条：只在独立事务里驱动填充宽度，不把 `Motion.ring` 作为视图修饰器直接挂上，
+/// 避免打开时窗口调整高度或 `pending` 切换顺带把进度条位置动画成从上往下飘。
+private struct HoverQuotaBar: View {
+    private struct UpdateKey: Equatable {
+        var fraction: Double
+        var animate: Bool
+    }
+
+    var fraction: Double
+    var color: Color
+    var pace: Double? = nil
+    var animate: Bool
+    @State private var displayed: Double
+
+    init(fraction: Double, color: Color, pace: Double? = nil, animate: Bool) {
+        self.fraction = fraction
+        self.color = color
+        self.pace = pace
+        self.animate = animate
+        _displayed = State(initialValue: fraction)
+    }
+
+    var body: some View {
+        Capsule().fill(Theme.Glass.trackFill)
+            .frame(height: 3)
+            .overlay {
+                GeometryReader { proxy in
+                    Capsule().fill(color)
+                        .frame(width: proxy.size.width * displayed, height: proxy.size.height)
+                }
+            }
+            .overlay {
+                if let pace {
+                    // 匀速消耗此刻应剩的位置：刻度在条的右边 = 用得比匀速快。
+                    GeometryReader { proxy in
+                        RoundedRectangle(cornerRadius: 0.75)
+                            .fill(Theme.Glass.tPrimary.opacity(0.5))
+                            .frame(width: 1.5, height: 7)
+                            .position(x: proxy.size.width * pace, y: proxy.size.height / 2)
+                    }
+                }
+            }
+            .onChange(of: UpdateKey(fraction: fraction, animate: animate)) { next in
+                if next.animate {
+                    withAnimation(Motion.ring) { displayed = next.fraction }
+                } else {
+                    displayed = next.fraction
+                }
+            }
+    }
+}
+
+private extension View {
+    func hoverNumberTransition<V: Equatable>(_ value: V, active: Bool) -> some View {
+        contentTransition(active ? .numericText() : .identity)
+            .animation(active ? Motion.value : nil, value: value)
     }
 }
 
@@ -683,6 +717,7 @@ final class StatusHoverCardController: NSObject {
         }
         pending = nil
         guard model.content != content else { return }
+        model.animateUpdates = true
         model.content = content
         if content.isEmpty { hide(); return }
         host.layoutSubtreeIfNeeded()
@@ -700,6 +735,7 @@ final class StatusHoverCardController: NSObject {
         cancelHide()
         window.orderOut(nil)
         model.visible = false
+        model.animateUpdates = false
     }
 
     func pointerEntered() {
@@ -737,14 +773,16 @@ final class StatusHoverCardController: NSObject {
     private func show() {
         showTimer = nil
         guard isHovering, !isPaused, !isSuppressed() else { return }
+        model.animateUpdates = false
         if let pending {
             self.pending = nil
             model.content = pending
         }
         guard !model.content.isEmpty else { return }
-        model.visible = true
         host.layoutSubtreeIfNeeded()
         place()
+        model.visible = true
+        host.layoutSubtreeIfNeeded()
         window.alphaValue = 0
         window.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in

@@ -30,7 +30,7 @@ final class RefreshTimestampModel: ObservableObject {
 
 final class Store: ObservableObject {
     @Published var usage: Usage? { didSet { usageRevision &+= 1 } }
-    /// `usage` 每被赋值一次加一：面板拿它当缓存键（背景色、量尺寸），不用逐字段比较整份用量。
+    /// `usage` 每被赋值一次加一：面板拿它当缓存键（背景色等），不用逐字段比较整份用量。
     private(set) var usageRevision = 0
     /// 面板视图树的隐藏闸门：面板收起后不再把 Store 的变化转发给视图树，见 `StoreGate`。
     lazy var gate = StoreGate(source: objectWillChange)

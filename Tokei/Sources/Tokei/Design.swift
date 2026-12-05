@@ -194,6 +194,8 @@ struct Card<Content: View>: View {
     var tint: Color
     @ViewBuilder var content: () -> Content
     @State private var hover = false
+    /// 面板开着、这一页（这一半）正显示着。藏在后面的常驻页、面板收起时不挂跟踪区域：跟踪区域不认透明和不接点击。
+    @Environment(\.tokeiPanelVisible) private var panelVisible
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         content()
@@ -214,8 +216,121 @@ struct Card<Content: View>: View {
                         lineWidth: 0.5)
                 }
             }
-            .onHover { hover = $0 }
+            // 卡片的悬停高亮用 AppKit 的跟踪区域（放在背景里、不包住内容），不用 SwiftUI 的 onHover。
+            // 2026-12-04 Mac 二分：onHover 包着额度曲线时，滚动每帧都要连带重算里面的图表，额度页约一半的帧超时；
+            // 去掉卡片悬停后降到四分之一，只改判定形状（contentShape）无效。跟踪区域只在进出时回调，不随滚动牵动内容。
+            // 离屏截图（ImageRenderer）画不了 AppKit 视图，会画成禁止图标，截图时不挂。
+            // 已知差异：跟踪区域按几何位置判断，光标停在悬浮底栏上时，底栏下面那张卡片也会亮（透过玻璃看得到）。
+            .background {
+                if panelVisible && !RenderMode.offscreen && !PerfVariant.noCardHover { HoverTracker(hover: $hover) }
+            }
+            // 面板收起（窗口只是藏起来，收不到「光标出去」）、页面切走时清掉，下次打开不会还亮着。
+            .onChange(of: panelVisible) { visible in if !visible { hover = false } }
             .animation(Motion.hover, value: hover)
+    }
+}
+
+/// 只报「光标进来 / 出去」的 AppKit 跟踪区域，铺满所在视图、不接点击（见 `Card`）。
+/// 跟踪区域按几何位置判断，前面盖着的按钮、图表不影响。
+///
+/// 滚动期间不改悬停：光标停在面板上滚动时，卡片一张张从光标底下滑过，每张都会「进来 / 出去」一次，
+/// 每次都触发卡片高亮动画、连带重算卡片里的内容（2026-12-04 Mac 实测：额度曲线卡因此让额度页约一半的帧超时）。
+/// 网页和系统列表也是这样：滚动中不跟悬停，停下 `settle` 秒后按光标此刻的位置补一次。
+struct HoverTracker: NSViewRepresentable {
+    @Binding var hover: Bool
+
+    func makeNSView(context: Context) -> TrackerView {
+        let view = TrackerView()
+        view.onChange = { inside in if hover != inside { hover = inside } }
+        return view
+    }
+
+    func updateNSView(_ view: TrackerView, context: Context) {
+        view.onChange = { inside in if hover != inside { hover = inside } }
+    }
+
+    final class TrackerView: NSView {
+        static let settle: TimeInterval = 0.15
+        var onChange: ((Bool) -> Void)?
+        private var area: NSTrackingArea?
+        private var scrollObserver: NSObjectProtocol?
+        private weak var observedClip: NSClipView?
+        private var lastScroll: CFTimeInterval = 0
+        private var recheck: DispatchWorkItem?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if area == nil {
+                let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil)
+                addTrackingArea(a)
+                area = a
+            }
+        }
+
+        override func mouseEntered(with event: NSEvent) { report(true) }
+        override func mouseExited(with event: NSEvent) { report(false) }
+
+        private func report(_ inside: Bool) {
+            if CACurrentMediaTime() - lastScroll < Self.settle {
+                scheduleRecheck()
+            } else {
+                onChange?(inside)
+            }
+        }
+
+        /// 滚动停下后按光标此刻的位置补一次（滚动中只记下、不改）。
+        private func scheduleRecheck() {
+            recheck?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                if CACurrentMediaTime() - self.lastScroll < Self.settle {
+                    self.scheduleRecheck()
+                    return
+                }
+                guard let window = self.window else { return }
+                let point = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                self.onChange?(self.visibleRect.contains(point))
+            }
+            recheck = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.settle, execute: item)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observeScroll()
+            if window == nil {
+                recheck?.cancel()
+                // 拆树发生在 SwiftUI 提交更新途中：推到下一轮再改状态。
+                let report = onChange
+                DispatchQueue.main.async { report?(false) }
+            }
+        }
+
+        /// 先进窗口、后挪进滚动区时，在这里补上滚动监听（`observeScroll` 按滚动区去重，重复调不叠加）。
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            observeScroll()
+        }
+
+        private func observeScroll() {
+            let clip = window == nil ? nil : enclosingScrollView?.contentView
+            guard clip !== observedClip else { return }
+            if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+            scrollObserver = nil
+            observedClip = clip
+            guard let clip else { return }
+            clip.postsBoundsChangedNotifications = true
+            scrollObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: clip, queue: nil
+            ) { [weak self] _ in self?.lastScroll = CACurrentMediaTime() }
+        }
+
+        deinit {
+            if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        }
     }
 }
 
@@ -924,4 +1039,16 @@ struct FlowRow: Layout {
     }
 }
 
+// MARK: - 测量对照开关
 
+/// 测量用的对照开关（`TOKEI_PERF_VARIANT`，逗号分隔，见 ScrollPerfHarness.swift；正常启动时为空、全部不生效）。
+enum PerfVariant {
+    static let all: Set<String> = Set(
+        (ProcessInfo.processInfo.environment["TOKEI_PERF_VARIANT"] ?? "")
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    )
+    /// 页面内容整段不参与命中检测（只用来量命中检测区域的开销上限，正常使用绝不打开）。
+    static let noHit = all.contains("nohit")
+    /// 卡片（Card）不挂悬停区域。
+    static let noCardHover = all.contains("nocardhover")
+}

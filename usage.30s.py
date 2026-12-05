@@ -7066,6 +7066,21 @@ def _antigravity_step_timestamp(metadata):
     return None
 
 
+# Tokei 自动唤醒在这个名字的目录里跑 agy，agy 会把工作目录写进会话库的 trajectory_metadata_blob；
+# 认出来就不计入用量统计（唤醒发完也会删掉这条会话，但账本只涨不跌，扫进来就去不掉了）。
+# 必须与 Swift `AntigravityWake.workDirectoryName` 相同（tests/test_antigravity_wake.py 守着）。
+_ANTIGRAVITY_WAKE_DIR_NAME = "tokei-agy-wake"
+
+
+def _antigravity_is_wake_conversation(conn):
+    try:
+        rows = conn.execute("SELECT data FROM trajectory_metadata_blob").fetchall()
+    except sqlite3.Error:
+        return False
+    marker = ("/" + _ANTIGRAVITY_WAKE_DIR_NAME).encode()
+    return any(isinstance(data, (bytes, bytearray)) and marker in data for (data,) in rows)
+
+
 def _load_antigravity_db(path):
     """从 Antigravity conversations/*.db 的 gen_metadata 表解析逐步 token 用量"""
     events = []
@@ -7073,6 +7088,8 @@ def _load_antigravity_db(path):
     conn = None
     try:
         conn = _sqlite_open_readonly(path, timeout=1)
+        if _antigravity_is_wake_conversation(conn):
+            return None
         rows = conn.execute("SELECT idx, data FROM gen_metadata ORDER BY idx ASC").fetchall()
         try:
             step_rows = conn.execute("SELECT idx, metadata FROM steps").fetchall()

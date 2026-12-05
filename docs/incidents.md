@@ -30,3 +30,8 @@
 - **出了什么错**：两步切页先以 `tokeiPageActive = false` 后台搭页，下一拍切为 `true` 时 `StaggerIn` 的 `.onChange(of: pageActive) { _ in start() }` 丢弃新值、回头读捕获结构体里的旧 `false`，导致切过一次标签后整页卡片永久停在透明度 `0`。
 - **哪一层漏了**：离屏截图（`RenderMode.offscreen = true` 直接跳过进场动画）与源码字面断言（`test_switch_order.py` 未跑真实窗口切页）。
 - **补了什么防线**：`Motion.swift`、`LiquidGlass.swift`、`Design.swift`、`ArcToolCarousel.swift`、`ResetAnnouncementView.swift` 统一显式接收 `.onChange` 新值或合成 `Equatable` 状态键；新增 `tests/swift/SwitchVisibilityCheck.swift` 真实窗口像素显隐回归及 `tests/test_switch_order.py` 全仓 `.onChange` 旧快照静态守卫。
+
+### 2026-12-04 · 统计页滚动卡：藏着的另一半跟着每次滚动重算
+- **出了什么错**：统计页「额度 | 用量」两半叠在同一个滚动区里（藏着的一半压成 0 高度常驻），SwiftUI 每滚一下都要把整个滚动区的视图依赖图过一遍，藏着的额度曲线（每个点都有量位置和悬停区域）也跟着过；120Hz 屏上约一半的帧超过 8.3ms，体感「卡卡的、刷新率不高」。玻璃模糊、投影、圆角蒙版、皮肤背景层实测都不是原因（全关掉 GPU 少约 1.5ms/帧，掉帧不变）。
+- **哪一层漏了**：仅真机可见（离屏截图没有滚动；源码断言看不出依赖图大小）。
+- **补了什么防线**：两半各用自己的滚动区（`KeepAliveSwitch(fillsSpace:)`），`tests/test_switch_order.py::test_stats_halves_scroll_separately` 守着不再叠回去；加了 `Tokei --scroll-perf` 测量工具（见 `docs/runtime-side-effects.md`）。资讯页「热点 | 日报」是同一种结构，内容短、影响小，待日报那边的改动合并后再分。

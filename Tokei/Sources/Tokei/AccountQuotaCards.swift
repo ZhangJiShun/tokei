@@ -533,6 +533,7 @@ struct GrokBotAccountCard: View {
 /// 两组模型（Gemini；Claude · GPT）各有 5h 与周两个窗口：分两小组，组内 5h 在左、周在右。
 struct AntigravityAccountCard: View {
     var quota: ProviderQuotaStat
+    @AppStorage("accountsAntigravityWakeExpanded") private var wakeExpanded = AccountsShot.expand
 
     /// 读到过额度、或有账号信息才出这张卡（没装 Antigravity 的人不用看到空卡）。
     static func isVisible(_ q: ProviderQuotaStat) -> Bool {
@@ -610,6 +611,8 @@ struct AntigravityAccountCard: View {
                     }
                 }
                 UpdatedLine(updated: quota.updated)
+                CardDivider()
+                AntigravityWakeSection(expanded: $wakeExpanded)
             }
         }
     }

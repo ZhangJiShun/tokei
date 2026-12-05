@@ -88,8 +88,8 @@ struct PanelView: View {
     /// 「参与的工具」开关：登记表里每个工具一个，存在各自的 defaultsKey 里；
     /// 改动时加一，让设置页和菜单栏跟着刷新。
     @State var dynamicToolTick = 0
-    /// 新建的面板从哪一页开始。打开前量尺寸时按面板当前停留的页面临时设置（issue #105），
-    /// 离屏截图检查各页面也用它（Tokei --shot out.png --mode settings）；平时恒为卡片页。
+    /// 新建的面板从哪一页开始。离屏截图检查各页面用它（Tokei --shot out.png --mode settings）；
+    /// 平时恒为卡片页。
     static var initialMode: PanelMode = .cards
     /// 离屏截图（--expand-models）时把按模型列表全部展开，方便检查明细行。
     static var expandModelsForShot = false
@@ -313,7 +313,8 @@ struct PanelView: View {
                 .frame(width: w)
                 .frame(maxHeight: maxPanelHeight)
             } else {
-                // 量尺寸用的自然高度分支：不套滚动视图，也不钉到 layout 的尺寸上。
+                // 离屏截图用的自然高度分支：不套滚动视图，也不钉到 layout 的尺寸上。
+                // 真实面板的高度只取屏幕上限（PanelPlacement.panelSize），不看这里。
                 VStack(spacing: 0) {
                     headerBar
                     pageContent(for: mode)
@@ -322,8 +323,8 @@ struct PanelView: View {
                     tabBar
                 }
                 .id(contentIdentity)
-                // 数据 / 项目 / 额度页的内容是异步加载的，量尺寸那一刻往往还是空的或很短；
-                // 不给下限的话，面板会按那个短高度打开，之后一直卡在很矮的画布上。
+                // 数据 / 项目 / 额度页的内容是异步加载的，截图那一刻往往还是空的或很短；
+                // 给个下限，截出来的图不至于只剩一条。
                 .frame(minHeight: mode == .cards || mode == .settings ? nil : 720, alignment: .top)
                 .frame(width: w, alignment: .top)
             }
@@ -682,11 +683,6 @@ struct PanelView: View {
     /// 某一页的滚动区。换页时会同时有两页（当前页和后面正在搭的下一页），所以按传进来的 `m` 画，不读 `mode`。
     @ViewBuilder
     func pageScroll(for m: PanelMode) -> some View {
-        // 正在显示、而且没有下一页在后面搭：只有这时才做「滚到四家一览那一行」这类跟着页面走的事。
-        let live = m == mode && incoming == nil
-        // 传给下面 task 的目标：只有正在显示的页拿得到。task 里只认这个值，不回头读 `resetScrollTarget`——
-        // 不然后面搭的页一出现就读到目标开始等，正式换上来时被取消，取消分支会把目标清掉，换上来的页就不滚了（审查发现）。
-        let scrollTarget = live ? resetScrollTarget : nil
         if m == .projects {
             ScrollView(.vertical, showsIndicators: true) {
                 ProjectTrailView(cached: $trailProjects)
@@ -701,75 +697,97 @@ struct PanelView: View {
                     .skinScroller()
                     .skinSceneAnchor(.scroll)
             }
+        } else if m.isStats {
+            // 统计页「额度 | 用量」两半各自一个滚动区，藏着的那一半放在后面另一个滚动区里（看过或预搭过就留着，切换当帧就走）。
+            // 原来两半叠在同一个滚动区里：SwiftUI 每滚一下都要把滚动区里的整张视图依赖图过一遍，藏着的额度曲线
+            // （每个点都有量位置和悬停区域）也跟着过，图大了一倍——2026-12-04 实测一半的帧超过 120Hz 的 8.3ms，
+            // 分开后超的帧从约 650/1300 降到个位数。
+            KeepAliveSwitch(selection: m, ids: [PanelMode.quotaHistory, PanelMode.dashboard],
+                            trimModel: store.panelTrimModel, prewarm: true, fillsSpace: true,
+                            onBuilt: { built in if statsBuilt != built { statsBuilt = built } }) { page in
+                pageScrollArea(for: page)
+            }
         } else {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    Color.clear.frame(height: 0).id(Self.pageTopID)
-                    pageContent(for: m)
-                        .padding(.horizontal, Theme.outerPad)
-                        .padding(.vertical, 4)
-                        // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
-                        .skinSceneAnchor(.scroll)
-                        .environment(\.toolScrollMetrics, toolScrollMetrics)
-                        .padding(.bottom, toolScrollSlack)
-                        // 悬浮标签栏盖在内容上：底部垫出它的高度，最后一行能滚到它上面。
-                        .padding(.bottom, floatingTabBarInset)
-                        .background { if usesFloatingTabBar { TabBarScrollProbe(model: tabFold) } }
-                        // 「复制页面图」认这一页的滚动区（常驻页藏在后面时也在窗口里，不能按视图树找第一个）。
-                        .background(PageScrollMarker())
+            pageScrollArea(for: m)
+        }
+    }
+
+    /// 一页的滚动区（项目页除外）。统计页的两半各用一个（见 `pageScroll(for:)`）。
+    func pageScrollArea(for m: PanelMode) -> some View {
+        // 正在显示、而且没有下一页在后面搭：只有这时才做「滚到四家一览那一行」这类跟着页面走的事。
+        let live = m == mode && incoming == nil
+        // 传给下面 task 的目标：只有正在显示的页拿得到。task 里只认这个值，不回头读 `resetScrollTarget`——
+        // 不然后面搭的页一出现就读到目标开始等，正式换上来时被取消，取消分支会把目标清掉，换上来的页就不滚了（审查发现）。
+        let scrollTarget = live ? resetScrollTarget : nil
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                Color.clear.frame(height: 0).id(Self.pageTopID)
+                pageContent(for: m)
+                    .padding(.horizontal, Theme.outerPad)
+                    .padding(.vertical, 4)
+                    // 皮肤背景跟着这个滚动区协调（远景视差、地面贴内容底部）。
+                    .skinSceneAnchor(.scroll)
+                    .environment(\.toolScrollMetrics, toolScrollMetrics)
+                    .padding(.bottom, toolScrollSlack)
+                    // 悬浮标签栏盖在内容上：底部垫出它的高度，最后一行能滚到它上面。
+                    .padding(.bottom, floatingTabBarInset)
+                    .background { if usesFloatingTabBar { TabBarScrollProbe(model: tabFold) } }
+                    // 「复制页面图」认这一页的滚动区（常驻页藏在后面时也在窗口里，不能按视图树找第一个）。
+                    .background(PageScrollMarker())
+                    .allowsHitTesting(!PerfVariant.noHit)
+            }
+            // 统计页「额度 | 用量」切到这一半：从顶部开始，不停在上次滚到的位置（两半各有滚动区，见 `pageScroll(for:)`）。
+            // 资讯页「热点 | 日报」仍是同一个滚动区里的页内切换，见下面 newsSection。
+            .onChange(of: mode) { next in
+                if m.isStats, next == m { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+            }
+            .onChange(of: newsSection) { _ in
+                if m == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+            }
+            // 面板关上后滚回顶部：视图树关上后一直留着，不滚回去下次打开会停在上次滚到的地方
+            // （看着像一打开就在底部），悬浮底栏「在顶部先藏起」也就不起作用。等关上一会儿再滚，看不到页面跳；
+            // 这期间又打开了就不动。
+            .onChange(of: store.popoverVisible) { visible in
+                guard !visible, usesFloatingTabBar else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + TabBarFoldModel.scrollResetDelay) {
+                    if !store.popoverVisible { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
-                // 统计页「额度 | 用量」和资讯页「热点 | 日报」都是页内切换（同一个滚动区）：切过去回到顶部，不停在上一页滚到的位置。
-                .onChange(of: m) { next in
-                    if next.isStats { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+            }
+            .onChange(of: newsScrollTopTick) { _ in
+                if m == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+            }
+            // 常驻页被切走（藏到后面）：等淡出跑完滚回顶部，下次切回来和原来重新搭页一样从顶部开始。
+            .onChange(of: m.pageKey == mode.pageKey) { shown in
+                guard !shown else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle) {
+                    if m.pageKey != mode.pageKey { proxy.scrollTo(Self.pageTopID, anchor: .top) }
                 }
-                .onChange(of: newsSection) { _ in
-                    if m == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
+            }
+            // 四家一览点了一行：等卡片展开长好再滚到它的重置区。用 task(id:)：从别的页切回总览时
+            // 这个滚动区是新建的，onChange 收不到初始值；用完清回 nil，下次点同一家也能再触发。
+            // 新页还在后面搭时不开始：等它正式换上来（旧页同时离开，不会把目标提前清掉）。
+            .task(id: scrollTarget) {
+                guard let target = scrollTarget else { return }
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                // 等待中被取消（比如切到没挂这个 task 的「项目」页）：仍是这次的目标就清掉，免得回总览时自己滚过去。
+                guard !Task.isCancelled else {
+                    if resetScrollTarget == target { resetScrollTarget = nil }
+                    return
                 }
-                // 面板关上后滚回顶部：视图树关上后一直留着，不滚回去下次打开会停在上次滚到的地方
-                // （看着像一打开就在底部），悬浮底栏「在顶部先藏起」也就不起作用。等关上一会儿再滚，看不到页面跳；
-                // 这期间又打开了就不动。
-                .onChange(of: store.popoverVisible) { visible in
-                    guard !visible, usesFloatingTabBar else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + TabBarFoldModel.scrollResetDelay) {
-                        if !store.popoverVisible { proxy.scrollTo(Self.pageTopID, anchor: .top) }
-                    }
-                }
-                .onChange(of: newsScrollTopTick) { _ in
-                    if m == .news { proxy.scrollTo(Self.pageTopID, anchor: .top) }
-                }
-                // 常驻页被切走（藏到后面）：等淡出跑完滚回顶部，下次切回来和原来重新搭页一样从顶部开始。
-                .onChange(of: m.pageKey == mode.pageKey) { shown in
-                    guard !shown else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle) {
-                        if m.pageKey != mode.pageKey { proxy.scrollTo(Self.pageTopID, anchor: .top) }
-                    }
-                }
-                // 四家一览点了一行：等卡片展开长好再滚到它的重置区。用 task(id:)：从别的页切回总览时
-                // 这个滚动区是新建的，onChange 收不到初始值；用完清回 nil，下次点同一家也能再触发。
-                // 新页还在后面搭时不开始：等它正式换上来（旧页同时离开，不会把目标提前清掉）。
-                .task(id: scrollTarget) {
-                    guard let target = scrollTarget else { return }
-                    try? await Task.sleep(nanoseconds: 450_000_000)
-                    // 等待中被取消（比如切到没挂这个 task 的「项目」页）：仍是这次的目标就清掉，免得回总览时自己滚过去。
-                    guard !Task.isCancelled else {
-                        if resetScrollTarget == target { resetScrollTarget = nil }
-                        return
-                    }
-                    withAnimation(Motion.page) { proxy.scrollTo(target, anchor: .center) }
-                    resetScrollTarget = nil
-                }
-                // 工具行展开 / 收起：滚动和卡片高度用同一条弹簧同时走（见 followToolDisclosure）。
-                // 只认总览页：换页时另一页（没有工具行）报上来的空表不能把总览量到的高度冲掉。
-                .onPreferenceChange(RevealHeightsKey.self) { if m == .cards { toolScrollMetrics.contents = $0 } }
-                .onChange(of: expandedTools) { [old = expandedTools] next in
-                    guard m == .cards else { return }
-                    followToolDisclosure(old: old, next: next, proxy: proxy)
-                }
-                // 深链跳到设置某一行：滚到那一行（它闪的同时）。
-                .onChange(of: settingsFlashKey) { key in
-                    guard let key else { return }
-                    withAnimation(Motion.page) { proxy.scrollTo(key, anchor: .center) }
-                }
+                withAnimation(Motion.page) { proxy.scrollTo(target, anchor: .center) }
+                resetScrollTarget = nil
+            }
+            // 工具行展开 / 收起：滚动和卡片高度用同一条弹簧同时走（见 followToolDisclosure）。
+            // 只认总览页：换页时另一页（没有工具行）报上来的空表不能把总览量到的高度冲掉。
+            .onPreferenceChange(RevealHeightsKey.self) { if m == .cards { toolScrollMetrics.contents = $0 } }
+            .onChange(of: expandedTools) { [old = expandedTools] next in
+                guard m == .cards else { return }
+                followToolDisclosure(old: old, next: next, proxy: proxy)
+            }
+            // 深链跳到设置某一行：滚到那一行（它闪的同时）。
+            .onChange(of: settingsFlashKey) { key in
+                guard let key else { return }
+                withAnimation(Motion.page) { proxy.scrollTo(key, anchor: .center) }
             }
         }
     }
@@ -879,21 +897,15 @@ struct PanelView: View {
 
     func pageContent(for m: PanelMode) -> some View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
-            if m.isStats {
-                // 统计页显示着、安静下来以后，另一半也在后面预搭好（方案 4），第一次切「额度 | 用量」也不用现搭。
-                KeepAliveSwitch(selection: m, ids: [PanelMode.quotaHistory, PanelMode.dashboard],
-                                trimModel: store.panelTrimModel, prewarm: true,
-                                onBuilt: { built in if statsBuilt != built { statsBuilt = built } }) { page in
-                    if page == .quotaHistory {
-                        QuotaHistoryView(history: store.quotaHistory,
-                                         accounts: store.usage?.claude.accounts ?? [],
-                                         onLoad: store.loadQuotaDetail)
-                            .equatable()
-                    } else {
-                        DashboardView(store: store)
-                            .equatable()
-                    }
-                }
+            // 统计页的两半各在自己的滚动区里（另一半在后面预搭、常驻，见 `pageScroll(for:)`），这里只画传进来的这一半。
+            if m == .quotaHistory {
+                QuotaHistoryView(history: store.quotaHistory,
+                                 accounts: store.usage?.claude.accounts ?? [],
+                                 onLoad: store.loadQuotaDetail)
+                    .equatable()
+            } else if m == .dashboard {
+                DashboardView(store: store)
+                    .equatable()
             } else if m == .accounts {
                 AccountsPageView(store: store) { row in
                     openSettings(.aiTools, row: row)

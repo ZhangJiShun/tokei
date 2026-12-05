@@ -39,6 +39,13 @@
 - **皮肤**：不加 `--skin` 时自动按当前已装 Tokei 的 `panelSkin` 画（`defaults read com.tokei.app panelSkin`，只读）；要看别的皮肤才显式加 `--skin`。
 - 离屏渲染画不出 AppKit 原生控件（下拉、输入框显示黄色禁止图标）、真实毛玻璃模糊和动画——这些必须如实标成「未验证，需要用户装包后看」。
 
+### 滚动性能测量（不启动完整 App）
+
+- `Tokei --scroll-perf [--mode cards|dashboard|quota|news|accounts] [--expand claude,codex] [--perf-seconds 6] [--perf-speed 1500] [--perf-hover] [--perf-flick]`（`ScrollPerfHarness.swift`）：在主屏右上角开一个真实面板（毛玻璃、皮肤背景层、圆角蒙版齐全，读真实数据和已装 Tokei 的设置；设置只读，但页面本身的加载照常发生，例如 `--mode quota` 会像真机一样跑一次额度详情查询并写额度详情缓存），跟着屏幕刷新逐帧送触控板滚动事件，打印每帧主线程耗时和掉帧。不走 AppDelegate（不发心跳、不检查更新）。
+- `--perf-hover` 把光标挪到面板中间并让面板接收鼠标；不加时会先把光标挪到主屏左下角（两种都会移动真实光标）。`--perf-flick` 模拟触控板甩动 + 松手后的惯性滑行。
+- 对照：`TOKEI_PERF_VARIANT=nomask,noblur,nobackdrop,noanim,nohit,nocardhover`（逗号分隔）关掉对应的层再量；`nohit` 让页面内容不参与命中检测，`nocardhover` 让卡片不挂悬停跟踪区域。
+- 「App 准备画面」的真实耗时以 Instruments 的 Animation Hitches 为准：先启动测量版，再 `xcrun xctrace record --template 'Animation Hitches' --attach <PID>`。**不要用 `--launch`**：它会去启动 `/Applications/Tokei.app` 里装好的正式版。
+
 ### 本地装机与可分发 DMG
 
 - `scripts/dev-install.sh` 在 `~/Library/Caches/tokei-dev-build` 编译，默认 `TOKEI_ARCHS=arm64`、`TOKEI_SKIP_DMG=1`；旧版本备份到 `~/.tokei-dev-backups/`（默认留 10 个，`TOKEI_BACKUP_KEEP`）。攒一批改动验证过再装一次，不用每个小改动都装。

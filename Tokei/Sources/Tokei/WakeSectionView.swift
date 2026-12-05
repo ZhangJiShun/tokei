@@ -12,6 +12,8 @@ struct WakeDisplayItem: Identifiable {
     /// 优先显示外部已知邮箱，否则回退到调度器记录的邮箱。
     var email: String?
     var tint: Color
+    /// 同一工具有几个不靠编号区分的目标（如 Antigravity 两组模型）时，收起态摘要里每个状态前的短名。
+    var summaryTitle: String? = nil
 
     var id: WakeTargetID { target.id }
 }
@@ -97,6 +99,12 @@ struct WakeSummaryStrip: View {
                 HStack(spacing: 4) {
                     if let badge = item.badgeNumber {
                         AccountBadge(number: badge, tint: item.tint, size: 14)
+                    }
+                    if let title = item.summaryTitle {
+                        Text(title)
+                            .font(.system(size: Theme.fontSize(11)))
+                            .foregroundStyle(Theme.tTertiary)
+                            .lineLimit(1)
                     }
                     Circle().fill(wakeToneColor(p.summaryTone)).frame(width: 6, height: 6)
                     Text(p.summaryLabel)
@@ -263,18 +271,22 @@ struct WakeTargetRow: View {
     }
 
     private func actionNote(_ action: WakePrimaryAction) -> String? {
-        let isClaude = item.target.id.tool == "claude"
+        let tool = item.target.id.tool
         switch action {
         case .none:
             return nil
         case .login:
-            return isClaude
-                ? L("首次需在独立命令行目录授权一次，不影响桌面版和其他账号。")
-                : L("首次需在终端运行 codex login，用的是你平时的 Codex 账号。")
+            switch tool {
+            case "claude": return L("首次需在独立命令行目录授权一次，不影响桌面版和其他账号。")
+            case AntigravityWake.toolId: return L("首次需在终端运行 agy 用 Google 账号登录一次。")
+            default: return L("首次需在终端运行 codex login，用的是你平时的 Codex 账号。")
+            }
         case .relogin:
-            return isClaude
-                ? L("命令行登录约 30 天续一次；终端授权完成后会自动恢复额度刷新与唤醒。")
-                : L("Codex 登录令牌已失效；终端重新登录后会自动恢复。")
+            switch tool {
+            case "claude": return L("命令行登录约 30 天续一次；终端授权完成后会自动恢复额度刷新与唤醒。")
+            case AntigravityWake.toolId: return L("Antigravity 命令行登录已失效；终端重新登录后点「已重登，验证」即可恢复。")
+            default: return L("Codex 登录令牌已失效；终端重新登录后会自动恢复。")
+            }
         case .renew(let days):
             return L("命令行登录还有 %@ 天到期，提前重新授权即可无缝续期。", "\(days)")
         }
@@ -311,7 +323,11 @@ struct WakeTargetRow: View {
         let base: String
         switch p.statusKind {
         case .binaryMissing:
-            base = item.target.id.tool == "codex" ? L("没找到 codex 命令行") : L("没找到 claude 命令行")
+            switch item.target.id.tool {
+            case "codex": base = L("没找到 codex 命令行")
+            case AntigravityWake.toolId: base = L("没找到 agy 命令行")
+            default: base = L("没找到 claude 命令行")
+            }
         case .unconfigured:
             base = L("需要在命令行登录一次")
         case .authExpired:
@@ -368,7 +384,8 @@ struct WakeGroupBody: View {
 
     var body: some View {
         let _ = orchestrator.revision
-        let supportsBG = orchestrator.provider(for: toolId)?.supportsBackgroundQuota == true
+        // 「关唤醒时仍后台刷新额度」只管 Claude（见 `WakeOrchestrator.mode(for:)`）。
+        let supportsBG = toolId == "claude" && orchestrator.provider(for: toolId)?.supportsBackgroundQuota == true
         VStack(alignment: .leading, spacing: 6) {
             AccountInsetGroup {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -462,6 +479,40 @@ struct CodexWakeSection: View {
                     items: items,
                     note: L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"),
                     tip: L("窗口结束后等 2 分钟，你没用 Codex，就用本机的 codex 命令行发一句最短的话把新窗口点着，一直循环。这句话不写会话记录，不算进用量统计。")
+                )
+                .padding(.top, 4).padding(.bottom, 4)
+            }
+        }
+    }
+}
+
+/// Antigravity 卡底部的可折叠「自动唤醒」行：Gemini、Claude · GPT 两组模型各一行，各自开关。
+struct AntigravityWakeSection: View {
+    @Binding var expanded: Bool
+    @ObservedObject private var orchestrator = WakeOrchestrator.shared
+
+    var body: some View {
+        let _ = orchestrator.revision
+        let items = orchestrator.targets(for: AntigravityWake.toolId).map { target in
+            WakeDisplayItem(
+                target: target,
+                badgeNumber: nil,
+                email: nil,
+                tint: Theme.gemini,
+                summaryTitle: AntigravityWakeGroup.from(target.id) == .gemini ? "Gemini" : "Claude · GPT"
+            )
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            AccountDisclosureRow(icon: "clock.arrow.circlepath", iconColor: .teal, title: L("自动唤醒"),
+                                 expanded: $expanded) {
+                WakeSummaryStrip(items: items)
+            }
+            DisclosureReveal(open: expanded) {
+                WakeGroupBody(
+                    toolId: AntigravityWake.toolId,
+                    items: items,
+                    note: L("窗口结束 2 分钟后没开新会话，自动发一条消息点着新窗口"),
+                    tip: L("两组模型各有自己的 5 小时窗口，分开唤醒。用本机的 agy 命令行和这一组最便宜的模型发一句最短的话，发完删掉这条会话，不算进用量统计。Claude · GPT 那组每次约用掉周额度的 0.4%，不需要可以单独关掉。")
                 )
                 .padding(.top, 4).padding(.bottom, 4)
             }

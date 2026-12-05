@@ -34,8 +34,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dynamicSettingsLoadedAt = Date.distantPast
     private var defaultsObserver: NSObjectProtocol?
     private var lastRelevantDefaultsKey = ""
-    /// 打开面板量尺寸的缓存：结构条件没变就按页签复用上次结果，见 `measuredPanelSize`。
-    private var measuredSizeCache: [String: (key: String, size: CGSize, at: Date)] = [:]
     private var isPanelShown: Bool { panelController != nil && panelController.isShown }
     /// 菜单栏项的悬停卡片（代替系统提示）。
     let hoverCard = StatusHoverCardController()
@@ -159,7 +157,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard digest != self.lastRelevantDefaultsKey else { return }
             self.lastRelevantDefaultsKey = digest
             self.invalidateDynamicSettings()
-            self.measuredSizeCache.removeAll()
             self.updatePanelBackdrop()
             self.scheduleNextRefreshTimer()
         }
@@ -272,7 +269,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.isPanelShown, !self.store.panelPinned else { return }
             self.store.trimIdleMemoryCaches()
-            self.measuredSizeCache.removeAll()
             (self.panelController?.window.contentView as? PanelContainerView)?.backdrop?.trimOffscreenLayers()
             SkinTexture.purgeCache()
         }
@@ -439,9 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let screens = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.measuredSizeCache.removeAll()
-            guard self.isPanelShown else { return }
+            guard let self, self.isPanelShown else { return }
             let pinned = self.store.panelPinned
             self.panelController.hide()
             guard pinned else { return }
@@ -843,7 +837,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 换到宽度不同的页面（issue #105）：按新页面重新量，再重新摆放。
+    /// 换到宽度不同的页面（issue #105）：按新页面的宽度重算，再重新摆放。
     ///
     /// 现在所有页面同宽，所以平时走不到这里；只有 PanelLayoutContext 判断宽度真的变了才会来，
     /// 切页签、刷新数据都不经过这里，画布照旧固定，不会重新挑选屏幕和锚点（issue #97）。
@@ -856,91 +850,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updatePanelLayout(for button: NSStatusBarButton) {
         panelLayout.update(
-            fitting: measuredPanelSize(),
             anchorVisibleFrame: button.window?.screen?.visibleFrame,
             fallbackVisibleFrame: NSScreen.screens.first?.visibleFrame
         )
-    }
-
-    private func panelSizeCacheKey(for page: String) -> String {
-        let now = Date()
-        let resets = ResetMonitor.all.map { monitor in
-            let h = monitor.highlight(at: now)
-            return "\(monitor.source.rawValue):\(h?.event.id ?? ""):\(h?.seenKey ?? "")"
-        }.joined(separator: ",")
-        let activeShape: String = {
-            guard page == PanelView.PanelMode.cards.rawValue, let u = store.usage else { return "none" }
-            let todayLines = UsageSummaryBuilder.toolLines(usage: u, range: .today, visibility: .allVisible)
-                .map { "\($0.id):\(($0.tokens ?? 0) > 0 ? 1 : 0):\(($0.sessions ?? 0) > 0 ? 1 : 0):\((($0.cost ?? 0) > 0 || ($0.cost_cny ?? 0) > 0) ? 1 : 0)" }
-                .joined(separator: ",")
-            let allLines = UsageSummaryBuilder.toolLines(usage: u, range: .all, visibility: .allVisible)
-                .map { "\($0.id):\(($0.tokens ?? 0) > 0 ? 1 : 0):\(($0.sessions ?? 0) > 0 ? 1 : 0)" }
-                .joined(separator: ",")
-            let dialShape = ToolRegistry.all.map {
-                "\($0.id):\(QuotaDialBuilder.windows(forToolID: $0.id, usage: u)?.windows.count ?? 0)"
-            }.joined(separator: ",")
-            let claudeAccountShape = (u.claude.accounts ?? []).map {
-                "\($0.number):\($0.live ? 1 : 0):\(QuotaDialBuilder.windows(forToolID: "claude#\($0.number)", usage: u)?.windows.count ?? 0)"
-            }.joined(separator: ",")
-            let grokBotAll = u.grokBot.ranges.get(.all)
-            let grokBotActive = u.grokBot.quota.available
-                || grokBotAll.sessions > 0 || grokBotAll.in > 0 || grokBotAll.out > 0 || grokBotAll.credits > 0
-            let quotaShape = [
-                "ca=\(u.claude.accounts?.count ?? 0):\(claudeAccountShape)",
-                "cq=\(u.claude.q5 != nil ? 1 : 0)\(u.claude.q7 != nil ? 1 : 0)\(u.claude.qf != nil ? 1 : 0)",
-                "cx=\(u.codex.reset_cards?.count ?? 0):\(u.codex.p5 != nil ? 1 : 0)\(u.codex.pw != nil ? 1 : 0)",
-                "gk=\(u.grok.pct != nil ? 1 : 0):\(grokBotActive ? 1 : 0)",
-                "dw=\(u.doubaoWork.hasActivity ? 1 : 0):\(u.doubaoWork.quota?.status ?? ""):\(u.doubaoWork.quota?.balance?.items.count ?? 0)",
-                "qw=\(u.qwenwork.available ? 1 : 0):\(u.qwenwork.remaining != nil ? 1 : 0):\(u.qwenwork.segments.count):\(u.qwenwork.shared != nil ? 1 : 0)",
-                "km=\(u.kimicode.hasQuota ? 1 : 0):\(u.kimicode.hasStaleQuota ? 1 : 0)",
-                "oc=\(u.opencode.quota != nil ? 1 : 0):dv=\(u.devin.quota.available ? 1 : 0):mm=\(u.minimax.quota.available ? 1 : 0)",
-                "pv=\(u.antigravity.available ? 1 : 0)\(u.cursor.available ? 1 : 0)\(u.zed.available ? 1 : 0)\(u.sub2api.available ? 1 : 0)\(u.zai.available ? 1 : 0):\((u.cursor.usage?.ranges.get(.all).requests ?? 0) > 0 ? 1 : 0)",
-                "cr=\(u.copilot.ranges.get(.all).credits > 0 ? 1 : 0)\(u.codebuddy.ranges.get(.all).credits > 0 ? 1 : 0):\(u.openclaw.ranges.get(.all).tasks > 0 ? 1 : 0)",
-            ].joined(separator: "|")
-            return "\(todayLines)|\(allLines)|\(dialShape)|\(quotaShape)"
-        }()
-        return [
-            page,
-            store.skin.rawValue,
-            "\(Theme.panelWidth)",
-            "\(store.usage == nil ? 0 : 1):\(store.loadError != nil ? 1 : 0)",
-            "\(store.syncEnabled && !store.peers.isEmpty)",
-            "\(store.syncFailStreak >= 3)",
-            resets,
-            activeShape,
-            Self.relevantDefaultsDigest(),
-        ].joined(separator: "|")
-    }
-
-    /// 量一次面板内容的自然尺寸。
-    ///
-    /// 用一个一次性的 host 渲染 `scrollable: false` 的同一个视图——那个分支不套
-    /// 滚动视图、也不把自己钉到 layout 的尺寸上，所以报出来的就是内容本身要多大。
-    /// 直接问正在显示的 host 是问不出来的：它被固定画布钉死，只会回答画布的尺寸。
-    ///
-    /// 只在打开之前调用，开着的时候绝不重量——见 `PanelPlacement.contentSize`。
-    private func measuredPanelSize() -> CGSize {
-        // 按面板当前停留的页面量：关掉时停在设置页，重开时也得按设置页的宽度来（issue #105）。
-        let previous = PanelView.initialMode
-        PanelView.initialMode = PanelView.PanelMode(rawValue: panelLayout.page) ?? .cards
-        defer { PanelView.initialMode = previous }
-        // 按结构条件按页签缓存尺寸：常规 30 秒只涨了 token 数字不重建第二棵 PanelView 视图树。
-        let key = panelSizeCacheKey(for: panelLayout.page)
-        if let cached = measuredSizeCache[panelLayout.page],
-           cached.key == key,
-           Date().timeIntervalSince(cached.at) < 300 {
-            return cached.size
-        }
-        let result = autoreleasepool { () -> CGSize in
-            let probe = NSHostingController(
-                rootView: PanelView(store: store, layout: panelLayout, scrollable: false))
-            probe.view.layoutSubtreeIfNeeded()
-            let size = probe.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude,
-                                                     height: CGFloat.greatestFiniteMagnitude))
-            return size.width > 0 && size.height > 0 ? size : .zero
-        }
-        measuredSizeCache[panelLayout.page] = (key, result, Date())
-        return result
     }
 }
 

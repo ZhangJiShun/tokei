@@ -51,6 +51,17 @@ class AutoWakeTests(unittest.TestCase):
         )
         self.assertIn("codex wake checks passed", result.stdout)
 
+    @skip_unless_macos_swift()
+    def test_antigravity_usage_and_wake_parser(self):
+        result = run_swift_check(
+            [
+                CORE_SRC / "WakeCore.swift",
+                CORE_SRC / "AntigravityWakeCore.swift",
+                SWIFT_TESTS_DIR / "AntigravityWakeCheck.swift",
+            ]
+        )
+        self.assertIn("antigravity wake checks passed", result.stdout)
+
     def test_claude_wake_command_stays_minimal_and_isolated(self):
         source = (SRC / "ClaudeWakeProvider.swift").read_text()
         # 唤醒必须是最小请求：不带工具定义、不写会话历史；不能用 --bare（不读钥匙串）。

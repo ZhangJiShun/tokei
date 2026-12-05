@@ -111,6 +111,9 @@ if let idx = CommandLine.arguments.firstIndex(of: "--page-shot") {
     Shot.pageShot(path: out)
 }
 
+// 开发用：量滚动时每帧主线程耗时和掉帧（见 ScrollPerfHarness.swift），不启动完整 App。
+if CommandLine.arguments.contains("--scroll-perf") { ScrollPerf.run() }
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

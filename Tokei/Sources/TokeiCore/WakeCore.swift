@@ -607,6 +607,7 @@ public enum WakeStateMachine {
         if let reset = state.lastKnownReset, reset > now {
             state.phase = .active
             state.idleSince = nil
+            clearStaleFailure(&state)
             state.nextCheck = min(reset + WakePolicy.grace, now + WakePolicy.passiveRecheckInterval)
             return (state, false)
         }
@@ -616,6 +617,7 @@ public enum WakeStateMachine {
             state.phase = .active
             state.idleSince = nil
             state.lastKnownReset = now + WakePolicy.windowLength
+            clearStaleFailure(&state)
             state.nextCheck = now + WakePolicy.passiveRecheckInterval
             return (state, false)
         }
@@ -626,6 +628,14 @@ public enum WakeStateMachine {
         }
         state.phase = .idle
         return (state, true)
+    }
+
+    /// 新窗口已经开着（用户自己在用）时，之前那次没确认的唤醒已经没有意义，清掉旧的失败记录，避免界面一直挂着「异常」。
+    private static func clearStaleFailure(_ state: inout WakeTargetState) {
+        state.failCount = 0
+        state.failureNotified = false
+        state.lastWakeOK = nil
+        state.lastErrorSummary = nil
     }
 
     /// 唤醒命令执行完成后的统一状态收敛：
@@ -1100,4 +1110,11 @@ public protocol WakeProvider: AnyObject {
     func openLoginTerminal(target: WakeTargetDescriptor, emailHint: String?)
     /// 根据旧版状态文件做一次性只读迁移（可选）。
     func loadLegacyStates() -> [WakeTargetID: WakeTargetState]
+    /// 读额度不花钱也不限流（如 Antigravity 的 `agy usage`）：窗口到点时先读一次再决定唤不唤，
+    /// 不按上次记下的重置时间直接唤醒（用户可能已经自己用起来了）。
+    var readsQuotaForFree: Bool { get }
+}
+
+public extension WakeProvider {
+    var readsQuotaForFree: Bool { false }
 }

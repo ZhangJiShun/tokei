@@ -264,6 +264,10 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     var ids: [ID]
     @ObservedObject var trimModel: PanelTrimModel
     var prewarm: Bool
+    /// 每一页是自己的滚动区（统计页「额度 | 用量」）：藏着的页保持撑满，不压成 0 高度。
+    /// 为什么要各自一个滚动区：两半放在同一个滚动区里时，藏着的那一半也跟着每次滚动重算一遍
+    /// （2026-12-04 实测：统计页一半的帧超过 120Hz 的 8.3ms，分开后几乎不再超）。
+    var fillsSpace: Bool
     var onBuilt: (Set<ID>) -> Void
     @ViewBuilder var content: (ID) -> Content
     @State private var visited: Set<ID> = []
@@ -284,12 +288,13 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     @State private var prewarmSerial = 0
 
     init(selection: ID, ids: [ID], trimModel: PanelTrimModel = PanelTrimModel(),
-         prewarm: Bool = false, onBuilt: @escaping (Set<ID>) -> Void = { _ in },
+         prewarm: Bool = false, fillsSpace: Bool = false, onBuilt: @escaping (Set<ID>) -> Void = { _ in },
          @ViewBuilder content: @escaping (ID) -> Content) {
         self.selection = selection
         self.ids = ids
         self._trimModel = ObservedObject(wrappedValue: trimModel)
         self.prewarm = prewarm
+        self.fillsSpace = fillsSpace
         self.onBuilt = onBuilt
         self.content = content
     }
@@ -303,9 +308,8 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
                     let kept = on || id == leaving || id == preparing
                     content(id)
                         // 藏起来时仍按纵向自然高度排版（只在外层压成 0 并裁切），避免每次切走/切回都逼着图表和热力图按 0 高度重排一遍。
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(height: kept ? nil : 0, alignment: .top)
-                        .clipped()
+                        // 每一页自带滚动区时（`fillsSpace`）不压：藏着的滚动区照样撑满、只是透明。
+                        .modifier(KeepAliveCollapse(kept: kept, fillsSpace: fillsSpace))
                         // 显示 / 藏起来时排版一步到位，不做动画——否则卡片、数字会从压扁的位置飞过来。
                         // 只在 `on` 变的那一下关掉动画，页面自己的数字滚动、展开收起照常。
                         .animation(nil, value: kept)
@@ -315,6 +319,9 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
                         .accessibilityHidden(!on)
                         .zIndex(on ? 1 : 0)
                         .environment(\.tokeiPageActive, on && pageActive)
+                        // 和外层常驻页同一条规矩（见 `PanelView`）：藏着的子页不跑骨架微光、呼吸灯这类连续动画，
+                        // 否则它们每秒几十次让整张视图图重算，滚动正在显示的那页也跟着变慢。
+                        .environment(\.tokeiPanelVisible, on && panelVisible)
                 }
             }
         }
@@ -378,6 +385,24 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
             withTransaction(quiet) { visited = built }
             onBuilt(built)
             schedulePrewarm()
+        }
+    }
+}
+
+/// `KeepAliveSwitch` 里藏着的页怎么占位：默认按纵向自然高度排好、外层压成 0 高度并裁掉；
+/// 每页自带滚动区时（`fillsSpace`）原样撑满，只靠透明藏起来。
+private struct KeepAliveCollapse: ViewModifier {
+    var kept: Bool
+    var fillsSpace: Bool
+
+    func body(content: Content) -> some View {
+        if fillsSpace {
+            content
+        } else {
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(height: kept ? nil : 0, alignment: .top)
+                .clipped()
         }
     }
 }
@@ -494,6 +519,8 @@ struct CrossfadeSwitch<Key: Hashable, Content: View>: View {
                     .clipShape(ParkedClip(parked: isParked))
                     .opacity(isParked ? 0 : front ? (entering ? 0 : 1) : (fadingKeys.contains(k) ? 0 : 1))
                     .environment(\.tokeiPageActive, pageActive && front && !entering)
+                    // 藏着的那几份不跑连续动画、卡片不挂悬停跟踪区域（跟踪区域不认裁切和透明，同 `KeepAliveSwitch`）。
+                    .environment(\.tokeiPanelVisible, panelVisible && !isParked)
                     .allowsHitTesting(front && !entering)
                     .accessibilityHidden(!front)
                     .zIndex(front ? 0 : 1)

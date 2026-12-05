@@ -42,8 +42,6 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertEqual(app_source.count("panelController.reposition(size: "), 2)
         self.assertEqual(app_source.count("refitPanelForPage()"), 2, "定义一处，只由换页回调调用")
         self.assertIn("panelLayout.onPageWidthChange", app_source)
-        # 关掉时停在设置页，重开也得按设置页量
-        self.assertIn("PanelView.PanelMode(rawValue: panelLayout.page)", app_source)
         self.assertIn("layout.pageDidChange(next.rawValue, width: pageWidth(for: next))",
                       panel_source)
 
@@ -143,24 +141,25 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertIn("Motion.pageTransition", panel)
         self.assertIn("layout.pageDidChange(next.rawValue, width: pageWidth(for: next))", panel)
 
-    def test_panel_size_follows_content_and_screen_not_a_hardcoded_constant(self):
-        """面板高度不能是写死的数：对某台机器合适的值，换块屏幕不是浪费就是超出。
+    def test_panel_height_is_the_screen_ceiling_not_page_content(self):
+        """面板高度只看屏幕，不看页面内容，也不写死。
 
-        之前 preferredHeight = 840，在 1152 高的屏幕上白白少用两百多点。
+        之前按「上次停留那一页」的内容量高度：停在设置、数据这类短页面关掉，下次打开就矮一截，
+        开着又不改尺寸，切回首页还是那个矮框。写死的数（以前的 840）换块屏幕又不是浪费就是超出。
         """
         placement = (ROOT / "Tokei/Sources/Tokei/PanelPlacement.swift").read_text()
         app_source = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
 
         self.assertNotIn("preferredHeight", placement, "高度不得写死")
         self.assertNotIn("preferredWidth", placement, "宽度不得写死")
-        self.assertIn("fitting contentSize: CGSize", placement, "尺寸须由内容算出")
-        self.assertIn("maximumHeight(", placement, "仍须被屏幕夹住")
         # 封顶按屏幕比例，不是绝对值——否则换块屏幕不是顶满就是浪费
         self.assertIn("heightRatio", placement, "上限须按屏幕比例")
         self.assertIn("visibleHeight * heightRatio", placement)
-        # 量内容必须发生在打开之前：开着的时候改尺寸会让窗口重新挑选屏幕和锚点
-        self.assertIn("measuredPanelSize()", app_source)
-        self.assertIn("scrollable: false", app_source, "量的是不套滚动视图的那份")
+        self.assertIn("let height = maximumHeight(", placement, "高度直接取屏幕上限")
+        # 不得再按页面内容量面板尺寸：短页面会把下次打开的面板压矮
+        for banned in ("fitting contentSize", "measuredPanelSize", "sizeThatFits"):
+            self.assertNotIn(banned, placement + app_source,
+                             f"不要按页面内容量面板高度（{banned}）：高度只取屏幕上限，见 PanelPlacement.panelSize")
 
 
 if __name__ == "__main__":

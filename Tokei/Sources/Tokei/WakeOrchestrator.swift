@@ -54,7 +54,7 @@ final class WakeOrchestrator: ObservableObject {
     }
 
     init(
-        providers: [WakeProvider] = [ClaudeWakeProvider(), CodexWakeProvider()],
+        providers: [WakeProvider] = [ClaudeWakeProvider(), CodexWakeProvider(), AntigravityWakeProvider()],
         stateURL: URL = TokeiPaths.wakeOrchestratorStateFile(),
         logURL: URL = TokeiPaths.wakeLogFile()
     ) {
@@ -208,13 +208,13 @@ final class WakeOrchestrator: ObservableObject {
 
     /// 综合计算某个目标当前的运行模式：
     /// - 开了自动唤醒 -> `.wakeAndRefresh`
-    /// - 关了自动唤醒：对支持后台读额度的工具（Claude）若开启「关唤醒时仍后台刷额度」则降级为 `.refreshOnly`，否则 `.disabled`。
+    /// - 关了自动唤醒：Claude 若开启「关唤醒时仍后台刷额度」则降级为 `.refreshOnly`（这个开关只管 Claude），否则 `.disabled`。
     func mode(for id: WakeTargetID) -> WakeChannelMode {
         let masterClaudeOn = id.tool != "claude" || UserDefaults.standard.value(for: AppPreferences.autoWakeEnabled)
         if masterClaudeOn && isAutoWakeEnabled(id) {
             return .wakeAndRefresh
         }
-        if let provider = providers[id.tool], provider.supportsBackgroundQuota, claudeBackgroundRefreshEnabled {
+        if id.tool == "claude", let provider = providers[id.tool], provider.supportsBackgroundQuota, claudeBackgroundRefreshEnabled {
             return .refreshOnly
         }
         return .disabled
@@ -652,7 +652,7 @@ final class WakeOrchestrator: ObservableObject {
         var shouldWake = false
         var observedReading: WakeQuotaReading?
 
-        if !force && WakeStateMachine.wakeDue(st, mode: mode, now: now) {
+        if !force && !provider.readsQuotaForFree && WakeStateMachine.wakeDue(st, mode: mode, now: now) {
             shouldWake = true
         } else {
             guard let reading = provider.probeQuota(target: target, binary: binary, now: now) else {
@@ -679,7 +679,8 @@ final class WakeOrchestrator: ObservableObject {
             if let event = decision.notification {
                 deliverNotification(event, targetId: target.id, displayLabel: label)
             }
-            if reading.recognized && !reading.authExpired {
+            // 上次唤醒没成、这次又要唤醒时不清零连续失败：否则每轮都从第 1 次算起，退避永远拉不长。
+            if reading.recognized && !reading.authExpired && !(shouldWake && st.lastWakeOK == false) {
                 _ = backedOff(target.id, baseNext: st.nextCheck, failed: false, now: now)
             }
         }
@@ -915,6 +916,9 @@ final class WakeOrchestrator: ObservableObject {
         if target.id.tool == "claude" {
             let num = claudeDisplayNumber(for: target)
             return L("Claude 账号 %@", "\(num)")
+        }
+        if let group = AntigravityWakeGroup.from(target.id) {
+            return "Antigravity · " + L(group.label)
         }
         return provider.displayName
     }

@@ -1134,25 +1134,15 @@ private struct QuotaDailyChart: View {
         }
         .frame(height: 235)
         .chartOverlay { proxy in
-            GeometryReader { geometry in
-                let plot = geometry[proxy.plotAreaFrame]
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            guard plot.contains(location),
-                                  let date: Date = proxy.value(atX: location.x - plot.minX)
-                            else {
-                                hover = nil
-                                return
-                            }
-                            hover = nearestPoint(to: date)
-                        case .ended:
-                            hover = nil
-                        }
-                    }
+            ChartHoverLayer(proxy: proxy) { location, plot in
+                guard let location, plot.contains(location),
+                      let date: Date = proxy.value(atX: location.x - plot.minX)
+                else {
+                    hover = nil
+                    return
+                }
+                hover = nearestPoint(to: date)
+            } bubble: { plot in
                 if let hover {
                     hoverBubble(hover, plot: plot)
                 }
@@ -1305,27 +1295,17 @@ private struct QuotaHistoryChart: View, Equatable {
         }
         .frame(height: 235)
         .chartOverlay { proxy in
-            GeometryReader { geometry in
-                let plot = geometry[proxy.plotAreaFrame]
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            guard plot.contains(location),
-                                  let date: Date = proxy.value(atX: location.x - plot.minX),
-                                  let sample = projection.nearestHoverSample(to: date),
-                                  let x = proxy.position(forX: sample.timestamp)
-                            else {
-                                hover = nil
-                                return
-                            }
-                            hover = (sample: sample, x: x + plot.minX)
-                        case .ended:
-                            hover = nil
-                        }
-                    }
+            ChartHoverLayer(proxy: proxy) { location, plot in
+                guard let location, plot.contains(location),
+                      let date: Date = proxy.value(atX: location.x - plot.minX),
+                      let sample = projection.nearestHoverSample(to: date),
+                      let x = proxy.position(forX: sample.timestamp)
+                else {
+                    hover = nil
+                    return
+                }
+                hover = (sample: sample, x: x + plot.minX)
+            } bubble: { plot in
                 if let hover {
                     hoverBubble(at: hover, plot: plot)
                 }

@@ -43,6 +43,18 @@ class StatusHoverBehaviourTests(unittest.TestCase):
         self.assertIn("minimumInterval: 1.0 / 24", self.card)
         self.assertIn("visible && !Motion.reduced", self.card)
 
+    def test_bar_animation_does_not_drift_on_open(self):
+        """悬停进度条不能直接把 .animation(Motion.ring, ...) 挂在视图上（否则 show 时调窗口高度会拖着线条从上往下飘）；
+        打开换入 pending 内容时须先关动画、摆好位置再显示。"""
+        code_only = "\n".join(line.split("//")[0] for line in self.card.splitlines())
+        self.assertNotIn(".animation(Motion.ring,", code_only)
+        self.assertIn("withAnimation(Motion.ring)", code_only)
+        show_start = self.ctl.index("private func show()")
+        show_block = self.ctl[show_start:show_start + 500]
+        self.assertIn("model.animateUpdates = false", show_block)
+        self.assertLess(show_block.index("model.animateUpdates = false"), show_block.index("model.content = pending"))
+        self.assertLess(show_block.index("place()"), show_block.index("model.visible = true"))
+
 
 if __name__ == "__main__":
     unittest.main()

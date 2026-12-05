@@ -253,6 +253,50 @@ class SwitchWeightTests(unittest.TestCase):
         self.assertNotIn("angle: .degrees(fx.rimAngle)", lens, "每帧按新角度重画圆锥渐变")
         self.assertIn(".rotationEffect(.degrees(fx.rimAngle))", lens)
 
+    def test_stats_halves_scroll_separately(self):
+        """2026-12-04 实测：额度 | 用量两半叠在同一个滚动区里，藏着的那一半也跟着每次滚动重算，统计页一半的帧超过 120Hz 预算。"""
+        p = panel()
+        scroll = body(p, "func pageScroll(for m: PanelMode)", "func pageScrollArea(for m: PanelMode)")
+        self.assertIn("fillsSpace: true", scroll, "统计页两半各自一个滚动区，藏着的保持撑满")
+        self.assertIn("pageScrollArea(for: page)", scroll)
+        content = body(p, "func pageContent(for m: PanelMode)", "} else if m == .accounts {")
+        self.assertNotIn("KeepAliveSwitch", content, "不能再把两半叠进同一个滚动区")
+        keep = body(read("Motion.swift"), "struct KeepAliveSwitch<", "// MARK: - 常驻页的「显示出来了」")
+        self.assertRegex(keep, r"if fillsSpace \{\s*content\s*\} else", "自带滚动区的页藏着时不压成 0 高度")
+
+    def test_hidden_subpages_stop_continuous_animations(self):
+        """2026-12-04 滚动卡顿排查：外层常驻页藏起时关掉连续动画，KeepAliveSwitch 的子页漏了，
+        藏着的统计页另一半、资讯页另一半里骨架微光仍按 24fps 跑。新页面用 KeepAliveSwitch 就自动继承。"""
+        keep = body(read("Motion.swift"), "struct KeepAliveSwitch<", "// MARK: - 卡片依次浮现")
+        self.assertIn(".environment(\\.tokeiPanelVisible, on && panelVisible)", keep)
+        cross = body(read("Motion.swift"), "struct CrossfadeSwitch<", "// MARK:")
+        self.assertIn(".environment(\\.tokeiPanelVisible, panelVisible && !isParked)", cross, "CrossfadeSwitch 藏着的几份同样关掉")
+        scroll = panel()
+        self.assertIn(".environment(\\.tokeiPanelVisible, shown &&", scroll, "外层常驻页同样关掉")
+
+    def test_chart_overlays_do_not_rebuild_on_scroll(self):
+        """2026-12-04 采样：滚动额度页时 chartOverlay 里的 GeometryReader 每帧重跑，悬停层、气泡跟着整块重建。
+        所有图表悬停统一走 ChartHoverLayer（GeometryReader 里只量绘图区），新图表自动继承。"""
+        for path in sorted(SRC.glob("*.swift")):
+            text = path.read_text(encoding="utf-8")
+            for m in re.finditer(r"\.chartOverlay \{ proxy in\s*\n\s*(\S+)", text):
+                self.assertTrue(m.group(1).startswith("ChartHoverLayer("),
+                                f"{path.name}: chartOverlay 里直接写 {m.group(1)}，改用 ChartHoverLayer")
+        layer = read("ChartHoverLayer.swift")
+        reader = body(layer, "GeometryReader { geometry in", "Rectangle()")
+        self.assertIn("Color.clear.preference(", reader, "GeometryReader 里只量绘图区")
+        self.assertNotIn("bubble", reader)
+
+    def test_card_hover_uses_simple_shape(self):
+        """2026-12-04 Mac 二分：额度曲线卡的悬停区域包着整张图表，滚动时每帧按内容逐个判定，额度页约一半的帧超时。
+        Card 的悬停改用背景里的 AppKit 跟踪区域（所有用 Card 的页面自动继承）。"""
+        card = body(read("Design.swift"), "struct Card<Content: View>: View", "/// 显影时传给")
+        self.assertIn("HoverTracker(hover: $hover)", card, "卡片悬停走背景里的 AppKit 跟踪区域")
+        self.assertIn("panelVisible && !RenderMode.offscreen", card, "藏着的页、离屏截图都不挂跟踪区域")
+        self.assertNotIn(".onHover", card, "不用 onHover 包住卡片内容")
+        tracker = body(read("Design.swift"), "struct HoverTracker: NSViewRepresentable", "/// 显影时传给")
+        self.assertIn("scheduleRecheck()", tracker, "滚动期间不改悬停，停下后按光标位置补一次")
+
     def test_keep_alive_switch_preserves_vertical_size_when_hidden(self):
         keep = body(read("Motion.swift"), "struct KeepAliveSwitch<", "// MARK: - 卡片依次浮现")
         self.assertIn(".fixedSize(horizontal: false, vertical: true)", keep,
