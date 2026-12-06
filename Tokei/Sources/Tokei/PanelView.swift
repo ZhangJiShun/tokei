@@ -794,7 +794,7 @@ struct PanelView: View {
 
     /// 总览工具行展开 / 收起时的跟随滚动（2026-12-01 录屏：原先卡片长完停半秒才滚，收起时整页瞬间弹回顶部）。
     /// · 展开：点下去就和高度同一条弹簧一起滚，目标直接是详情底部的锚点（它在长开过程中已经在最终位置），
-    ///   卡片底边一路贴着可见区下沿；卡片比可见区还高时改为行头贴上沿。本来就看得全的不动。
+    ///   卡片底边一路贴着可见区下沿（悬浮底栏时贴着底栏上沿）；卡片比可见区还高时改为行头贴上沿。本来就看得全的不动。
     /// · 收起：收完后滚动位置会超出范围的，和高度同一条弹簧一起往回滚，不再等内容变短后一下子弹回。
     /// 位置只在点击时向 AppKit 现量一次（ToolScrollMetrics），动画每帧不做测量；底部临时垫空白，防止滚动中途被卡住或弹回。
     func followToolDisclosure(old: Set<String>, next: Set<String>, proxy: ScrollViewProxy) {
@@ -809,6 +809,7 @@ struct PanelView: View {
         metrics.token += 1
         let token = metrics.token
         let bottomMargin: CGFloat = 6
+        let barInset = floatingTabBarInset
         let noAnimation: Transaction = { var t = Transaction(); t.disablesAnimations = true; return t }()
 
         func releaseSlack(after seconds: Double) async {
@@ -829,17 +830,23 @@ struct PanelView: View {
                 guard metrics.token == token, expandedTools.contains(id), height > 0 else { return }
                 let snap = metrics.snapshot(id, slack: toolScrollSlack) ?? first
                 let rowHeight = snap.header.height + height + bottomMargin
-                guard snap.header.minY + rowHeight > snap.viewport + 1 else { return }
-                let tall = rowHeight > snap.viewport
+                // 悬浮底栏叠在内容上，可视区最下面这一截被它盖着：卡片要露在它上面才算看全
+                // （2026-12-06：换成悬浮底栏后仍对齐可视区最下沿，卡片最后一行滚到了底栏下面）。
+                let visible = snap.viewport - barInset
+                guard snap.header.minY + rowHeight > visible + 1 else { return }
+                let tall = rowHeight > visible
                 guard !tall || snap.header.minY > 1 else { return }
                 withTransaction(noAnimation) { toolScrollSlack = max(toolScrollSlack, height) }
                 try? await Task.sleep(nanoseconds: 16_000_000)
                 guard metrics.token == token else { return }
+                // 底部锚点（详情底下 6pt 高）的下沿对到「可视区底 − 底栏高」：锚点 k 满足 锚点顶 = k ×（可视高 − 6）。
+                let span = snap.viewport - bottomMargin
+                let k = span > 0 ? min(1, max(0, (visible - bottomMargin) / span)) : 1
                 withAnimation(Motion.disclose(opening: true)) {
                     if tall {
                         proxy.scrollTo(ToolListSection.scrollID(id), anchor: .top)
                     } else {
-                        proxy.scrollTo(ToolListSection.bottomID(id), anchor: .bottom)
+                        proxy.scrollTo(ToolListSection.bottomID(id), anchor: UnitPoint(x: 0.5, y: k))
                     }
                 }
                 await releaseSlack(after: 0.6)
