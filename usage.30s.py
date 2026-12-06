@@ -10923,7 +10923,9 @@ def _antigravity_remaining(value):
 
 def _antigravity_summary_readings(payload):
     """RetrieveUserQuotaSummary（或 /usage 转换后）的 groups → {窗口 id: {remaining, reset}}。
-    只含响应里真有的窗口；remaining 为 None 表示这个窗口读不出数。"""
+    只含响应里真有的窗口；remaining 为 None 表示这个窗口读不出数。
+    周额度用光后官方把 5h 档标成 disabled（给 remaining=1、没有重置时间），记成 {"disabled": True}：
+    不能当成剩 100%，也不能跳过（否则旧读数一直挂着显示过期）。"""
     root = payload.get("response") if isinstance(payload, dict) \
         and isinstance(payload.get("response"), dict) else payload
     groups = root.get("groups") if isinstance(root, dict) and isinstance(root.get("groups"), list) else []
@@ -10942,8 +10944,9 @@ def _antigravity_summary_readings(payload):
             continue
         group_seen = set()
         for bucket in group.get("buckets") or []:
-            if not isinstance(bucket, dict) or bucket.get("disabled") is True:
+            if not isinstance(bucket, dict):
                 continue
+            disabled = bucket.get("disabled") is True
             cadence = " ".join(str(bucket.get(key) or "") for key in
                                ("window", "bucketId", "displayName")).lower().replace("_", "-")
             if any(marker in cadence for marker in ("weekly", "week", "7d")):
@@ -10957,13 +10960,16 @@ def _antigravity_summary_readings(payload):
             if bucket_id == "gemini-argon-5h" or bucket_id in group_seen:
                 continue
             group_seen.add(bucket_id)
+            if disabled:
+                buckets.setdefault(bucket_id, {"remaining": None, "reset": None, "disabled": True})
+                continue
             # Connect JSON flattens the oneof; older clients wrap `remaining`.
             remaining = _antigravity_remaining(bucket)
             if remaining is None:
                 remaining = _antigravity_remaining(bucket.get("remaining"))
             reset = _provider_epoch(bucket.get("resetTime"))
             existing = buckets.get(bucket_id)
-            if existing is not None:
+            if existing is not None and not existing.get("disabled"):
                 old_remaining = existing.get("remaining")
                 if remaining is None or (old_remaining is not None and remaining >= old_remaining):
                     continue
@@ -10971,13 +10977,15 @@ def _antigravity_summary_readings(payload):
     return buckets
 
 
-def _antigravity_window_row(bucket_id, remaining, reset, updated=None, stale=None):
+def _antigravity_window_row(bucket_id, remaining, reset, updated=None, stale=None, disabled=False):
     meta = _antigravity_window_meta(bucket_id)
+    if disabled:
+        remaining = reset = None
     row = _provider_window(
         "antigravity-" + bucket_id, meta["title"],
         (1 - remaining) * 100 if remaining is not None else None,
         reset, meta["minutes"],
-        "暂时无法读取" if remaining is None else None,
+        ("周额度用完，暂不适用" if disabled else "暂时无法读取") if remaining is None else None,
         usage_known=remaining is not None)
     row["cadence"] = meta["cadence"]
     row["group"] = meta["group"]
@@ -10995,14 +11003,16 @@ def _antigravity_rows(readings):
     if not readings:
         return []
     ids = [key for key, _title, _minutes in _ANTIGRAVITY_QUOTA_WINDOWS]
-    if _ANTIGRAVITY_ARGON_WINDOW[0] in readings:
+    argon = readings.get(_ANTIGRAVITY_ARGON_WINDOW[0])
+    if isinstance(argon, dict) and argon.get("disabled") is not True:
         ids.append(_ANTIGRAVITY_ARGON_WINDOW[0])
     rows = []
     for bucket_id in ids:
         reading = readings.get(bucket_id) or {}
         rows.append(_antigravity_window_row(
             bucket_id, reading.get("remaining"), reading.get("reset"),
-            updated=reading.get("observed_at"), stale=reading.get("stale")))
+            updated=reading.get("observed_at"), stale=reading.get("stale"),
+            disabled=reading.get("disabled") is True))
     return rows
 
 
@@ -11146,6 +11156,10 @@ def _antigravity_merge_reading(table, readings, observed_at, source):
     for bucket_id, reading in (readings or {}).items():
         if not _antigravity_window_meta(bucket_id) or not isinstance(reading, dict):
             continue
+        if reading.get("disabled") is True:
+            windows[bucket_id] = {"remaining": None, "reset": None, "observed_at": observed_at,
+                                  "source": source, "pending": None, "disabled": True}
+            continue
         windows[bucket_id] = _antigravity_merge_window(
             windows.get(bucket_id), reading, observed_at, source, bucket_id)
     out["windows"] = windows
@@ -11198,6 +11212,7 @@ def _antigravity_quota_from_table(table, now, in_use=False):
             "reset": entry.get("reset"),
             "observed_at": win_observed,
             "stale": True if (not stale and win_stale) else None,
+            "disabled": entry.get("disabled") is True,
         }
     rows = _antigravity_rows(readings)
     if not rows:
@@ -11580,6 +11595,7 @@ def _antigravity_usage_payload(output):
                 "displayName": bucket.get("name"),
                 "remainingFraction": bucket.get("remaining_fraction"),
                 "resetTime": bucket.get("reset_time"),
+                "disabled": bucket.get("disabled") is True,
             })
         converted.append({"displayName": group.get("name"), "buckets": buckets})
     return {"groups": converted}
@@ -11706,7 +11722,7 @@ def _antigravity_cli_usage_quota(now=None, binary=None):
             payload = _antigravity_usage_payload(stdout)
             if payload and status in (None, "SUCCESS"):
                 readings = {key: value for key, value in _antigravity_summary_readings(payload).items()
-                            if value.get("remaining") is not None}
+                            if value.get("remaining") is not None or value.get("disabled")}
         if readings:
             state.update({"failures": 0, "next_allowed": 0, "reason": None,
                           "last_success": now})

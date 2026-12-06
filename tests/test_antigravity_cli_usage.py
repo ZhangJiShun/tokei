@@ -948,6 +948,44 @@ class OutputTests(AgyTestBase):
         self.assertEqual(USAGE._ANTIGRAVITY_MODEL_ALIASES.get("gemini-pro-orchestrator-neon"),
                          "google/gemini-4-neon")
 
+    def test_disabled_5h_bucket_clears_old_reading_from_both_sources(self):
+        # 周额度用光后官方把 5h 档标成 disabled（remaining_fraction=1、没有重置时间）：
+        # 不能留着旧读数一直显示「读数已过期」，也不能当成剩 100%。
+        cli_output = json.dumps({"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [
+            {"name": "Claude and GPT models", "buckets": [
+                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0,
+                 "reset_time": "2027-01-15T08:00:00Z"},
+                {"id": "3p-5h", "window": "5h", "disabled": True, "remaining_fraction": 1}]}]}}})
+        direct_payload = {"groups": [{"displayName": "Claude and GPT models", "buckets": [
+            {"bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 0,
+             "resetTime": "2027-01-15T08:00:00Z"},
+            {"bucketId": "3p-5h", "window": "5h", "remainingFraction": 1, "disabled": True}]}]}
+        for source, payload in (("antigravity-cli-usage", USAGE._antigravity_usage_payload(cli_output)),
+                                ("antigravity-local", direct_payload)):
+            with self.subTest(source=source):
+                old = USAGE._antigravity_merge_reading(
+                    {}, {"3p-5h": {"remaining": 0.13, "reset": NOW + HOUR},
+                         "gemini-5h": {"remaining": 0.8, "reset": NOW + 2 * HOUR}},
+                    NOW - 3000, source)
+                table = USAGE._antigravity_merge_reading(
+                    old, USAGE._antigravity_summary_readings(payload), NOW, source)
+                table = USAGE._antigravity_merge_reading(
+                    table, {"gemini-5h": {"remaining": 0.7, "reset": NOW + 2 * HOUR}}, NOW, source)
+                for later in (NOW, NOW + USAGE._ANTIGRAVITY_RISE_CONFIRM + 1):
+                    if later != NOW:
+                        table = USAGE._antigravity_merge_reading(
+                            table, USAGE._antigravity_summary_readings(payload), later, source)
+                    out = USAGE._antigravity_quota_from_table(table, later, in_use=True)
+                    row = {w["id"]: w for w in out["windows"]}["antigravity-3p-5h"]
+                    self.assertFalse(row["usage_known"])
+                    self.assertIsNone(row["used_pct"])
+                    self.assertEqual(row["detail"], "周额度用完，暂不适用")
+                    self.assertNotIn("stale", row)
+                    self.assertFalse(out["stale"])
+                quota = USAGE._normalize_antigravity_quota_summary(payload)
+                row = {w["id"]: w for w in quota["windows"]}["antigravity-3p-5h"]
+                self.assertEqual(row["detail"], "周额度用完，暂不适用")
+
     def test_probe_result_is_merged_with_cli_usage_source(self):
         processes = [{"pid": 5, "mode": "cli", "csrf_token": "", "probe": False}]
         readings = {"gemini-5h": {"remaining": 0.25, "reset": NOW + 3 * HOUR}}
