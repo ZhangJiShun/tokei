@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let claudeCacheWatcher = ClaudeCacheWatcher()
     private var activityExpiryTimer: Timer?
     private var rootCheckTimer: Timer?
+    private var updateTimer: Timer?
+    private var lastAutomaticUpdateCheck = Date()
     private var idleTrimWorkItem: DispatchWorkItem?
     private var lastActivityRootCheck = Date.distantPast
     private let dynamicSettingsLock = NSLock()
@@ -197,10 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         scheduleRootCheckTimer()
         observeRefreshPauses()
         observePanelEnvironment()
-        let updateTimer = Timer.scheduledTimer(withTimeInterval: Updater.automaticCheckInterval, repeats: true) { _ in
-            Updater.shared.checkForUpdate()
-        }
-        updateTimer.tolerance = 300
+        scheduleUpdateCheck()
 
         // 全局监视器只收到「别的 App 里」的点击，点面板自己不会进来。固定住的面板不收。
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -388,6 +387,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sinceLastActive: activityTracker.lastActive.values.max().map { now.timeIntervalSince($0) })
     }
 
+    private func scheduleUpdateCheck() {
+        updateTimer?.invalidate()
+        guard refreshPauseReasons.isEmpty else { updateTimer = nil; return }
+        let lastCheck = max(lastAutomaticUpdateCheck, Updater.shared.lastCheckedAt ?? .distantPast)
+        let delay = BackgroundPausePolicy.delay(lastRun: lastCheck, interval: Updater.automaticCheckInterval, now: Date())
+        updateTimer = Timer.scheduledTimer(withTimeInterval: max(0.01, delay), repeats: false) { [weak self] _ in
+            guard let self, self.refreshPauseReasons.isEmpty else { return }
+            self.lastAutomaticUpdateCheck = Date()
+            Updater.shared.checkForUpdate()
+            self.scheduleUpdateCheck()
+        }
+        updateTimer?.tolerance = 300
+    }
+
     /// 人不在电脑前（锁屏、屏幕睡眠、屏保、系统睡眠）时停掉定时刷新与轮询，回来立刻补刷一次。
     private func observeRefreshPauses() {
         let workspace = NSWorkspace.shared.notificationCenter
@@ -402,6 +415,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let a = center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.refreshPauseReasons.insert(reason)
+                self.store.setAutoSyncPaused(true)
+                self.updateTimer?.invalidate()
+                self.updateTimer = nil
                 self.timer?.invalidate()
                 self.timer = nil
                 self.rootCheckTimer?.invalidate()
@@ -412,6 +428,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let b = center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
                 guard let self, self.refreshPauseReasons.remove(reason) != nil,
                       self.refreshPauseReasons.isEmpty else { return }
+                self.store.setAutoSyncPaused(false)
+                self.scheduleUpdateCheck()
                 self.activityWatcher.setPaused(false)
                 self.hoverCard.isPaused = false
                 self.scheduleRootCheckTimer()
@@ -813,6 +831,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hoverCard.hide()   // 不论从哪条路径打开面板，悬停卡片都先收起，避免两块叠在一起
         if !refreshPauseReasons.isEmpty {
             refreshPauseReasons.removeAll()
+            store.setAutoSyncPaused(false)
+            scheduleUpdateCheck()
             activityWatcher.setPaused(false)
             hoverCard.isPaused = false
             scheduleRootCheckTimer()

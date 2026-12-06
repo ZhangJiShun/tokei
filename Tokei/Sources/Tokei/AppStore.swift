@@ -126,6 +126,9 @@ final class Store: ObservableObject {
     let sitReminder = SitReminder()
     var autoSyncTimer: Timer?
     private var autoSyncStartupWorkItem: DispatchWorkItem?
+    private var autoSyncPaused = false
+    private var autoSyncInterval: TimeInterval?
+    private var lastSyncStartedAt: Date?
 
     @AppStorage("showAllDevices") var showAllDevices = true
     @AppStorage("syncEnabled") var syncEnabled = false
@@ -465,6 +468,7 @@ final class Store: ObservableObject {
             syncDetail = L("请先完成多设备同步配置")
             return
         }
+        lastSyncStartedAt = Date()
         syncing = true
         syncStatus = L("正在同步")
         syncSucceeded = nil
@@ -504,17 +508,39 @@ final class Store: ObservableObject {
         guard !offline else { return }
         stopAutoSync()
         guard syncEnabled else { return }
-        let syncSec = TimeInterval(minutes * 60)
-        let timer = Timer.scheduledTimer(withTimeInterval: syncSec,
-                                         repeats: true) { [weak self] _ in self?.doSync() }
-        timer.tolerance = min(max(syncSec * 0.1, 10), 60)
-        autoSyncTimer = timer
+        let interval = TimeInterval(minutes * 60)
+        autoSyncInterval = interval
+        guard !autoSyncPaused else { return }
+        scheduleAutoSync(after: interval)
         let startupWorkItem = DispatchWorkItem { [weak self] in
-            self?.autoSyncStartupWorkItem = nil
-            self?.doSync()
+            guard let self, !self.autoSyncPaused, self.autoSyncInterval != nil else { return }
+            self.autoSyncStartupWorkItem = nil
+            self.doSync()
         }
         autoSyncStartupWorkItem = startupWorkItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: startupWorkItem)
+    }
+
+    private func scheduleAutoSync(after delay: TimeInterval) {
+        guard !autoSyncPaused, let interval = autoSyncInterval else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: max(0.01, delay), repeats: false) { [weak self] _ in
+            guard let self, !self.autoSyncPaused, self.autoSyncInterval != nil else { return }
+            self.doSync()
+            self.scheduleAutoSync(after: interval)
+        }
+        timer.tolerance = min(max(interval * 0.1, 10), 60)
+        autoSyncTimer = timer
+    }
+
+    func setAutoSyncPaused(_ paused: Bool) {
+        guard autoSyncPaused != paused else { return }
+        autoSyncPaused = paused
+        autoSyncStartupWorkItem?.cancel()
+        autoSyncStartupWorkItem = nil
+        autoSyncTimer?.invalidate()
+        autoSyncTimer = nil
+        guard !autoSyncPaused, let interval = autoSyncInterval, syncEnabled, !offline else { return }
+        scheduleAutoSync(after: BackgroundPausePolicy.delay(lastRun: lastSyncStartedAt, interval: interval, now: Date()))
     }
 
     func stopAutoSync() {
@@ -522,6 +548,6 @@ final class Store: ObservableObject {
         autoSyncStartupWorkItem = nil
         autoSyncTimer?.invalidate()
         autoSyncTimer = nil
+        autoSyncInterval = nil
     }
 }
-

@@ -33,6 +33,8 @@ struct BrightnessLayer: ViewModifier {
         ["open", "open-volume"].contains(ProcessInfo.processInfo.environment["TOKEI_BRIGHTNESS_SHOT"] ?? "")
     }
 
+    @State private var mount = PopoverMount()
+
     func body(content: Content) -> some View {
         content
             .overlayPreferenceValue(BrightnessAnchorKey.self) { anchor in
@@ -48,6 +50,7 @@ struct BrightnessLayer: ViewModifier {
                                     .contentShape(Rectangle())
                                     .onTapGesture { close() }
                             }
+                            if mount.mounted || open {
                             QuickPopover(model: model, mainDisplay: mainDisplay, keepAwake: store.keepAwake,
                                          store: store, awakeMinutes: awakeMinutes,
                                          brightnessEnabled: enabled, open: open, close: close)
@@ -56,9 +59,15 @@ struct BrightnessLayer: ViewModifier {
                                              anchor: UnitPoint(x: (r.midX - left) / width, y: 0))
                                 .opacity(open ? 1 : 0)
                                 .allowsHitTesting(open)
-                                .animation(open ? Motion.popoverOpen : Motion.popoverClose, value: open)
+                                .modifier(AnimationCompletionObserver(value: open ? 1 : 0, target: 0) { [token = mount.token(for: open)] in
+                                if mount.shouldFinish(token, open: open) { mount.finish(token, open: open) }
+                            })
+                            .animation(open ? Motion.popoverOpen : Motion.popoverClose, value: open)
+                                .transition(.scale(scale: 0.55, anchor: UnitPoint(x: (r.midX - left) / width, y: 0)).combined(with: .opacity))
                                 .offset(x: left, y: r.maxY + 4)
+                            }
                         }
+                        .animation(open ? Motion.popoverOpen : Motion.popoverClose, value: open)
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                     }
                 }
@@ -69,6 +78,8 @@ struct BrightnessLayer: ViewModifier {
             .onChange(of: enabled) { _ in
                 model.probe()   // 关掉时回到「未探测」，打开时立刻探测
             }
+            .onChange(of: open) { value in mount.change(value) }
+            .onAppear { if open { mount.change(true) } }
             .onChange(of: panelVisible) { visible in
                 if visible { model.probe() } else if open { open = false }
             }

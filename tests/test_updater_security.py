@@ -140,10 +140,9 @@ class UpdaterSecurityTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertGreaterEqual(main.count("Updater.shared.checkForUpdate()"), 2)
         self.assertNotIn("checkForUpdate(userInitiated: true)", main)
-        self.assertIn(
-            "Timer.scheduledTimer(withTimeInterval: Updater.automaticCheckInterval",
-            main,
-        )
+        # 自动检查仍按 automaticCheckInterval 的周期排期（睡眠暂停后按上次检查时间补算剩余等待）。
+        self.assertIn("interval: Updater.automaticCheckInterval", main)
+        self.assertIn("Updater.shared.checkForUpdate()\n            self.scheduleUpdateCheck()", main)
 
 
 if __name__ == "__main__":

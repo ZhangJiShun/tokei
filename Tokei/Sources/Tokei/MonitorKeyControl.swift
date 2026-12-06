@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ApplicationServices
 import CoreAudio
 
@@ -17,13 +18,28 @@ final class MonitorKeyControl: ObservableObject {
     @Published private(set) var trusted = AXIsProcessTrusted()
 
     private let eventTap = SystemEventTap()
+    private let snapshotLock = NSLock()
+    private struct Snapshot {
+        var available = false
+        var volumeAvailable = false
+        var audioIsDisplay = false
+        var externalFrames: [CGRect] = []
+    }
+    private var snapshot = Snapshot()
+    /// 拦截线程只读这份快照；屏幕、显示器探测结果、声音输出变化时在主线程重算，平时不轮询。
+    private var modelObserver: AnyCancellable?
+    private var screenObserver: NSObjectProtocol?
+    private var audioIsDisplay = false
+    private var audioListener: AudioObjectPropertyListenerBlock?
+    private var audioAddress = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     /// 同一次按键可能同时以「普通按键」和「媒体键」两种事件到达，短时间内只认先到的那种，免得一次按两步。
     private enum Source { case keyboard, media }
     private var lastHandled: (source: Source, time: TimeInterval)?
     /// 显示器读不到时，按键触发重新探测的上一次时间（限流用）。
     private var lastProbeRetry: TimeInterval = 0
 
-    deinit { eventTap.stop() }
+    deinit { removeTap() }
 
     /// 按设置装上或拆掉拦截。启动时、设置开关变化时、小工具页出现时调用；`prompt` 为 true 时没权限就弹系统授权提示。
     func apply(prompt: Bool = false) {
@@ -38,13 +54,32 @@ final class MonitorKeyControl: ObservableObject {
             return
         }
         guard !eventTap.isRunning else { return }
-        installTap()
+        audioIsDisplay = Self.audioOutputIsDisplay()
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self else { return }
+            self.audioIsDisplay = Self.audioOutputIsDisplay()
+            self.refreshSnapshot()
+        }
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &audioAddress, .main, listener) == noErr {
+            audioListener = listener
+        } else {
+            audioIsDisplay = false
+        }
+        refreshSnapshot()
+        guard installTap() else { removeTap(); return }
         BrightnessModel.shared.probe()
+        // objectWillChange 在值改之前发出，挪到下一轮主循环再读新值。
+        modelObserver = BrightnessModel.shared.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.refreshSnapshot() }
+        }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.refreshSnapshot() }
     }
 
-    private func installTap() {
+    private func installTap() -> Bool {
         let mask = SystemEventTap.mask(for: [.keyDown, .keyUp], includeSystemDefined: true)
-        eventTap.start(mask: mask) { [weak self] type, event in
+        return eventTap.start(mask: mask, mode: .background) { [weak self] type, event in
             guard let self else { return .pass }
             return self.handle(type: type, event: event)
         }
@@ -52,49 +87,74 @@ final class MonitorKeyControl: ObservableObject {
 
     private func removeTap() {
         eventTap.stop()
+        if let audioListener {
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &audioAddress, .main, audioListener)
+        }
+        audioListener = nil
+        modelObserver = nil
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
     }
 
     // MARK: 事件
 
     fileprivate func handle(type: CGEventType, event: CGEvent) -> SystemEventTap.Disposition {
+        let key: BrightnessLogic.MonitorKey
+        let source: Source
+        let isDown: Bool
         switch type {
         case .keyDown, .keyUp:
             let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
-            guard let key = BrightnessLogic.monitorKey(keyboardKeyCode: code), shouldHandle(key) else { return .pass }
-            if type == .keyDown { perform(key, from: .keyboard) }
-            return .consume
+            guard let target = BrightnessLogic.monitorKey(keyboardKeyCode: code) else { return .pass }
+            key = target; source = .keyboard; isDown = type == .keyDown
         default:
-            guard type.rawValue == 14, let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 else { return .pass }
-            let data = ns.data1
-            let code = (data & 0xFFFF0000) >> 16
-            let isDown = ((data & 0xFF00) >> 8) == 0xA
-            guard let key = BrightnessLogic.monitorKey(systemKeyCode: code), shouldHandle(key) else { return .pass }
-            if isDown { perform(key, from: .media) }
-            return .consume
+            guard type.rawValue == 14, let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8,
+                  let target = BrightnessLogic.monitorKey(systemKeyCode: (ns.data1 & 0xFFFF0000) >> 16)
+            else { return .pass }
+            key = target; source = .media; isDown = ((ns.data1 & 0xFF00) >> 8) == 0xA
+        }
+        snapshotLock.lock()
+        let current = snapshot
+        snapshotLock.unlock()
+        guard current.available else {
+            DispatchQueue.main.async { [weak self] in self?.retryProbe() }
+            return .pass
+        }
+        // 用当前光标位置而不是事件自带坐标：第三方工具合成的媒体键坐标可能是 (0,0)。CGEvent(source:) 可在后台线程调用。
+        let cursor = CGEvent(source: nil)?.location ?? event.location
+        guard current.externalFrames.contains(where: { $0.contains(cursor) }) else { return .pass }
+        guard key.isBrightness || (current.volumeAvailable && current.audioIsDisplay) else { return .pass }
+        if isDown { DispatchQueue.main.async { [weak self] in self?.perform(key, from: source) } }
+        return .consume
+    }
+
+    private func retryProbe() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastProbeRetry > 3 {
+            lastProbeRetry = now
+            BrightnessModel.shared.probe()
         }
     }
 
-    /// 这个键现在该不该由我们接管。
-    private func shouldHandle(_ key: BrightnessLogic.MonitorKey) -> Bool {
-        guard Self.enabled else { return false }
+    private func refreshSnapshot() {
+        let screens = NSScreen.screens
+        let primaryHeight = screens.first?.frame.height ?? 0
+        let frames = screens.compactMap { screen -> CGRect? in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+                  CGDisplayIsBuiltin(id) == 0 else { return nil }
+            let frame = screen.frame
+            return CGRect(x: frame.minX, y: primaryHeight - frame.maxY, width: frame.width, height: frame.height)
+        }
         let model = BrightnessModel.shared
-        guard model.availability == .available else {
-            // 没探测过就探测；上次没读到（比如显示器刚唤醒）也隔 3 秒再试，不然按键会一直失灵。
-            let now = ProcessInfo.processInfo.systemUptime
-            if model.availability == .unknown || now - lastProbeRetry > 3 {
-                lastProbeRetry = now
-                model.probe()
-            }
-            return false
-        }
-        guard Self.mouseIsOnExternalDisplay() else { return false }
-        if !key.isBrightness {
-            guard model.volume != nil, Self.audioOutputIsDisplay() else { return false }
-        }
-        return true
+        let updated = Snapshot(available: model.availability == .available, volumeAvailable: model.volume != nil,
+                               audioIsDisplay: audioIsDisplay, externalFrames: frames)
+        snapshotLock.lock()
+        snapshot = updated
+        snapshotLock.unlock()
     }
 
     private func perform(_ key: BrightnessLogic.MonitorKey, from source: Source) {
+        guard eventTap.isRunning, Self.enabled, BrightnessModel.enabled else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if let last = lastHandled, last.source != source, now - last.time < 0.08 { return }
         lastHandled = (source, now)
@@ -107,14 +167,6 @@ final class MonitorKeyControl: ObservableObject {
     }
 
     // MARK: 判断条件
-
-    private static func mouseIsOnExternalDisplay() -> Bool {
-        let location = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(location, $0.frame, false) }),
-              let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-        else { return false }
-        return CGDisplayIsBuiltin(id) == 0
-    }
 
     /// 系统当前的声音输出是不是走显示器线（DisplayPort / HDMI）。
     private static func audioOutputIsDisplay() -> Bool {

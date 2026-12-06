@@ -58,6 +58,8 @@ struct ReminderLayer: ViewModifier {
     }
     private static var shotTab: ReminderPopover.Tab { shotValue == "all" ? .all : .todo }
 
+    @State private var mount = PopoverMount()
+
     func body(content: Content) -> some View {
         content
             .overlayPreferenceValue(ReminderAnchorKey.self) { anchor in
@@ -72,6 +74,7 @@ struct ReminderLayer: ViewModifier {
                                     .contentShape(Rectangle())
                                     .onTapGesture { close() }
                             }
+                            if mount.mounted || open {
                             ReminderPopover(usage: usage, tab: $tab, onJump: { tool in
                                 close()
                                 onJump(tool)
@@ -79,13 +82,21 @@ struct ReminderLayer: ViewModifier {
                             .scaleEffect(open ? 1 : 0.55, anchor: UnitPoint(x: (r.midX - left) / width, y: 0))
                             .opacity(open ? 1 : 0)
                             .allowsHitTesting(open)
+                            .modifier(AnimationCompletionObserver(value: open ? 1 : 0, target: 0) { [token = mount.token(for: open)] in
+                                if mount.shouldFinish(token, open: open) { mount.finish(token, open: open) }
+                            })
                             .animation(open ? Motion.popoverOpen : Motion.popoverClose, value: open)
+                            .transition(.scale(scale: 0.55, anchor: UnitPoint(x: (r.midX - left) / width, y: 0)).combined(with: .opacity))
                             .offset(x: left, y: r.maxY + 4)
+                            }
                         }
+                        .animation(open ? Motion.popoverOpen : Motion.popoverClose, value: open)
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                     }
                 }
             }
+            .onChange(of: open) { value in mount.change(value) }
+            .onAppear { if open { mount.change(true) } }
             .onChange(of: panelVisible) { visible in if !visible { open = false } }
             .onChange(of: open) { isOpen in if isOpen, Self.shotValue == nil { tab = .todo } }
             .onAppear { if Self.shotValue != nil { open = true } }

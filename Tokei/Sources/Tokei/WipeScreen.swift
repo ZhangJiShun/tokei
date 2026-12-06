@@ -22,6 +22,8 @@ final class WipeScreen: ObservableObject {
     private var timer: Timer?
     private let keyboardTap = SystemEventTap()
     private var activity: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
+    private var hintScreenID: CGDirectDisplayID?
 
     deinit {
         stop()
@@ -37,14 +39,11 @@ final class WipeScreen: ObservableObject {
         let now = Date()
         guardRules = WipeScreenGuard(startedAt: now, timeout: Double(Self.minutes) * 60,
                                      mouseAt: NSEvent.mouseLocation)
-        let hintScreen = FullscreenCoverWindow.screenUnderMouse()
-        windows = FullscreenCoverWindow.show(
-            opaque: true,
-            backgroundColor: .black,
-            acceptsMouseMovedEvents: true
-        ) { screen in
-            WipeScreenCover(showHint: screen == hintScreen)
-        }
+        hintScreenID = FullscreenCoverWindow.screenID(FullscreenCoverWindow.screenUnderMouse())
+        rebuildWindows()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.rebuildWindows() }
         installMouseMonitors()
         if AXIsProcessTrusted() { installKeyboardTap() }
         // 擦屏期间别让显示器空闲睡眠（睡了再叫醒可能要输密码）。
@@ -63,6 +62,8 @@ final class WipeScreen: ObservableObject {
 
     func stop() {
         guard active else { return }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
         timer?.invalidate(); timer = nil
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
@@ -73,6 +74,16 @@ final class WipeScreen: ObservableObject {
         FullscreenCoverWindow.closeAll(&windows)
         guardRules = nil
         active = false
+    }
+
+    private func rebuildWindows() {
+        let layout = FullscreenCoverWindow.currentLayout(preferred: hintScreenID, size: .zero)
+        hintScreenID = layout?.id
+        let newWindows = FullscreenCoverWindow.show(opaque: true, backgroundColor: .black, acceptsMouseMovedEvents: true) { screen in
+            WipeScreenCover(showHint: FullscreenCoverWindow.screenID(screen) == layout?.id)
+        }
+        FullscreenCoverWindow.closeAll(&windows)
+        windows = newWindows
     }
 
     // MARK: 鼠标

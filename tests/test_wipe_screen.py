@@ -4,6 +4,16 @@ from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unl
 
 
 class WipeScreenTests(unittest.TestCase):
+    def test_screen_changes_are_observed_and_removed(self):
+        source = (SRC / "WipeScreen.swift").read_text()
+        self.assertIn("didChangeScreenParametersNotification", source)
+        self.assertIn("removeObserver", source)
+
+    @skip_unless_macos_swift()
+    def test_screen_layout_selection(self):
+        result = run_swift_check([SRC / "FullscreenCoverWindow.swift", SWIFT_TESTS_DIR / "FullscreenCoverWindowCheck.swift"])
+        self.assertIn("screen layout checks passed", result.stdout)
+
     @skip_unless_macos_swift()
     def test_restore_rules(self):
         result = run_swift_check(

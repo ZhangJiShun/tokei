@@ -19,6 +19,8 @@ struct PanelView: View {
     }
 
     final class DerivedCache {
+        var cardsKey: String?
+        var cards: [ToolCardItem] = []
         var tintKey: String?
         var tint: Color = Theme.accent
         var tintAt = Date.distantPast
@@ -142,9 +144,15 @@ struct PanelView: View {
         let active: Bool
         let tint: Color
         var presentation: ToolCardPresentation = .standard
-        private let makeContent: () -> AnyView
+        private var makeContent: (() -> AnyView)?
         /// 详情内容惰性构建：列表里折叠着的工具不会去算它那一整块视图。
-        var content: AnyView { makeContent() }
+        var content: AnyView { makeContent?() ?? AnyView(EmptyView()) }
+
+        func metadataOnly() -> ToolCardItem {
+            var copy = self
+            copy.makeContent = nil
+            return copy
+        }
 
         init(id: String, name: String, visible: Bool, active: Bool, tint: Color,
              presentation: ToolCardPresentation = .standard,
@@ -417,7 +425,7 @@ struct PanelView: View {
         let cache = derivedCache
         if cache.tintKey == key, Date().timeIntervalSince(cache.tintAt) < 30 { return cache.tint }
         let tint: Color
-        if let tool = dialSelection(in: dialTools(for: u, cards: toolCards(for: u))) {
+        if let tool = dialSelection(in: dialTools(for: u, cards: cachedToolCards(for: u))) {
             if let first = tool.windows.first, !first.stale, !first.resetPassed(now: Date()) {
                 tint = Theme.quotaTint(remaining: first.remaining, base: tool.tint)
             } else {
@@ -430,6 +438,22 @@ struct PanelView: View {
         cache.tint = tint
         cache.tintAt = Date()
         return tint
+    }
+
+    /// 展开的详情才需要带闭包的完整卡片；同一次刷新里第一行展开时算一次，其余行共用。
+    final class LazyToolCards {
+        private let make: () -> [ToolCardItem]
+        private(set) lazy var value: [ToolCardItem] = make()
+        init(_ make: @escaping () -> [ToolCardItem]) { self.make = make }
+    }
+
+    func cachedToolCards(for usage: Usage) -> [ToolCardItem] {
+        let key = derivedInputsKey()
+        if derivedCache.cardsKey != key {
+            derivedCache.cards = toolCards(for: usage).map { $0.metadataOnly() }
+            derivedCache.cardsKey = key
+        }
+        return derivedCache.cards
     }
 
     /// `toolCards` / `dialTools` 的全部输入合成一个键。
@@ -1268,7 +1292,8 @@ struct PanelView: View {
     /// 总览页不再是一摞卡片：表盘（额度）→ 头卡（合计）→ 工具列表（点开看原来的详情）。
     @ViewBuilder
     func overviewContent(_ u: Usage) -> some View {
-        let cards = toolCards(for: u)
+        let cards = cachedToolCards(for: u)
+        let fullCards = LazyToolCards { self.toolCards(for: u) }
         let tools = dialTools(for: u, cards: cards)
         let lines = UsageSummaryBuilder.toolLines(usage: u, range: sel, visibility: toolVisibility)
             .filter { $0.id != "codex_reserve" }   // Reserve 的用量并在 Codex 详情里，不单算一行
@@ -1300,7 +1325,10 @@ struct PanelView: View {
                 cost: cost, note: note,
                 resetSource: ResetSource.forTool(card.id).flatMap { resetSources.contains($0) ? $0 : nil },
                 live: store.popoverVisible,
-                detail: AnyView(card.content.id(cardContentIdentity(for: card))))
+                detail: {
+                    guard let full = fullCards.value.first(where: { $0.id == card.id }) else { return AnyView(EmptyView()) }
+                    return AnyView(full.content.id(self.cardContentIdentity(for: card)))
+                })
         }
         let standard = rows.enumerated().filter { shown[$0.offset].presentation == .standard }.map(\.element)
             .sorted { ($0.tokens ?? -1) > ($1.tokens ?? -1) }

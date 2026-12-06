@@ -31,6 +31,8 @@ final class KeyboardLock: ObservableObject {
     private let eventTap = SystemEventTap()
     private var windows: [NSWindow] = []
     private var timer: Timer?
+    private var screenObserver: NSObjectProtocol?
+    private var buttonScreenID: CGDirectDisplayID?
 
     static let buttonSize = CGSize(width: 240, height: 48)
 
@@ -51,17 +53,13 @@ final class KeyboardLock: ObservableObject {
         guard !locked, !isBlocked() else { return }
         guard AXIsProcessTrusted() else { askForPermission(); return }
         hidePanel()
-        let screen = FullscreenCoverWindow.screenUnderMouse()
-        buttonRect = FullscreenCoverWindow.globalRect(of: Self.buttonSize, centeredOn: screen).insetBy(dx: -8, dy: -8)
         blockMouseNow = Self.blockMouse
         guard installTap() else { askForPermission(); return }
-        windows = FullscreenCoverWindow.show(
-            opaque: false,
-            backgroundColor: .clear,
-            acceptsFirstMouse: true
-        ) { currentScreen in
-            KeyboardLockCover(lock: self, showButton: currentScreen == screen)
-        }
+        buttonScreenID = FullscreenCoverWindow.screenID(FullscreenCoverWindow.screenUnderMouse())
+        rebuildWindows()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.rebuildWindows() }
         let seconds = Double(Self.minutes) * 60
         endsAt = Date().addingTimeInterval(seconds)
         let t = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
@@ -73,11 +71,24 @@ final class KeyboardLock: ObservableObject {
     }
 
     func unlock() {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
         timer?.invalidate(); timer = nil
         eventTap.stop()
         FullscreenCoverWindow.closeAll(&windows)
         endsAt = nil
         locked = false
+    }
+
+    private func rebuildWindows() {
+        let layout = FullscreenCoverWindow.currentLayout(preferred: buttonScreenID, size: Self.buttonSize)
+        buttonScreenID = layout?.id
+        buttonRect = layout?.rect.insetBy(dx: -8, dy: -8) ?? .zero
+        let newWindows = FullscreenCoverWindow.show(opaque: false, backgroundColor: .clear, acceptsFirstMouse: true) { screen in
+            KeyboardLockCover(lock: self, showButton: FullscreenCoverWindow.screenID(screen) == layout?.id)
+        }
+        FullscreenCoverWindow.closeAll(&windows)
+        windows = newWindows
     }
 
     // MARK: 事件拦截

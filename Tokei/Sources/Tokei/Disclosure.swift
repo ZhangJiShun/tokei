@@ -87,6 +87,49 @@ private struct RevealLayout: Layout {
 /// · `.standard`：整块淡入（全面板通用，2026-11-18 定稿「A 平滑」）；
 /// · `.edge`：「边缘显影」（2026-12-01 效果图 v3 定稿「聚光卡片底 + C1 边缘显影」，目前只用在总览工具行）：
 ///   内容里用 `RevealVStack` 排的每一块，在长开的边缘到达它时从下沉 6pt 淡入落位（不用模糊和遮罩，见 `EdgeRevealItem` 的性能说明）；块里的额度条、缓存环从 0 长出（见 `RevealGrow`）。
+// 动画结束才拆内容；代号让已经被重新打开的旧收起失效。
+// 调用方先问 shouldFinish 再写：收起后每次重绘都会回调，无变化时写 @State 会引发重复刷新。
+struct PopoverMount {
+    private(set) var mounted = false
+    private(set) var generation = 0
+    private(set) var isOpen = false
+
+    func token(for open: Bool) -> Int { generation + (isOpen == open ? 0 : 1) }
+
+    mutating func change(_ open: Bool) {
+        guard open != isOpen else { return }
+        isOpen = open
+        generation += 1
+        if open { mounted = true }
+    }
+
+    func shouldFinish(_ token: Int, open: Bool) -> Bool { mounted && !open && token == generation }
+
+    mutating func finish(_ token: Int, open: Bool) {
+        if shouldFinish(token, open: open) { mounted = false }
+    }
+}
+
+struct AnimationCompletionObserver: AnimatableModifier {
+    var target: CGFloat
+    var completion: () -> Void
+    var animatableData: CGFloat {
+        didSet {
+            guard animatableData == target else { return }
+            let completion = completion
+            DispatchQueue.main.async { completion() }
+        }
+    }
+
+    init(value: CGFloat, target: CGFloat, completion: @escaping () -> Void) {
+        self.animatableData = value
+        self.target = target
+        self.completion = completion
+    }
+
+    func body(content: Content) -> some View { content }
+}
+
 enum DisclosureRevealStyle { case standard, edge }
 
 /// 可折叠的内容。收起时不占高度、不响应点击、读屏跳过；从没展开过的内容不会被搭建（省得收着的详情也在后台算）。
@@ -98,12 +141,15 @@ struct DisclosureReveal<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @State private var built: Bool
     @State private var contentHeight: CGFloat = 0
+    @State private var mount = PopoverMount()
+    var unmountWhenClosed: Bool
 
     init(open: Bool, style: DisclosureRevealStyle = .standard, measureID: String? = nil,
          @ViewBuilder content: @escaping () -> Content) {
         self.open = open
         self.style = style
         self.measureID = measureID
+        self.unmountWhenClosed = style == .edge && measureID != nil
         self.content = content
         _built = State(initialValue: open)
     }
@@ -122,7 +168,7 @@ struct DisclosureReveal<Content: View>: View {
 
     private var revealed: some View {
         RevealLayout(progress: open ? 1 : 0) {
-            if built || open {
+            if open || (unmountWhenClosed ? mount.mounted : built) {
                 VStack(alignment: .leading, spacing: 0) { content() }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     // 里面再套的普通折叠（如按模型）把显影上下文清掉，只让这一层的块参与显影。
@@ -138,11 +184,25 @@ struct DisclosureReveal<Content: View>: View {
                     .transition(edge ? AnyTransition.identity : AnyTransition.opacity.animation(Motion.discloseFade(opening: true)))
             }
         }
+        .modifier(AnimationCompletionObserver(value: open ? 1 : 0, target: 0) { [token = mount.token(for: open)] in
+            if unmountWhenClosed && !Motion.reduced && mount.shouldFinish(token, open: open) { mount.finish(token, open: open) }
+        })
         .animation(Motion.disclose(opening: open), value: open)
         .clipped()
         .allowsHitTesting(open)
         .accessibilityHidden(!open)
-        .onChange(of: open) { if $0 { built = true } }
+        .onAppear { if open { mount.change(true) } }
+        .onChange(of: open) { value in
+            if value { built = true }
+            mount.change(value)
+            if !value && Motion.reduced {
+                let token = mount.generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    // 用闭包参数：此处的 open 是旧快照；重新打开会让代号变化，旧的卸载自动作废。
+                    if mount.shouldFinish(token, open: value) { mount.finish(token, open: value) }
+                }
+            }
+        }
         .preference(key: RevealHeightsKey.self, value: measureID.map { [$0: contentHeight] } ?? [:])
     }
 }

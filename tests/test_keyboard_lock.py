@@ -17,6 +17,11 @@ class KeyboardLockSettingsTests(unittest.TestCase):
         self.assertIn("KeyboardLock.minuteChoices.map", panel)
         self.assertFalse(re.search(r"\[5, 10, 20\]", panel), "旧的 5 / 10 / 20 选项不该再出现")
 
+    def test_screen_changes_are_observed_and_removed(self):
+        source = (SRC / "KeyboardLock.swift").read_text()
+        self.assertIn("didChangeScreenParametersNotification", source)
+        self.assertIn("removeObserver", source)
+
     @skip_unless_macos_swift()
     def test_system_event_tap_consumes_events_and_keyboard_lock_decisions(self):
         result = run_swift_check(

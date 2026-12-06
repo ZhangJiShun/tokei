@@ -261,7 +261,7 @@ struct ToolListItem: Identifiable {
     var resetSource: ResetSource? = nil
     /// 面板开着：角标里的倒计时按分钟走。
     var live = false
-    var detail: AnyView
+    var detail: () -> AnyView
 }
 
 struct ToolListSection: View {
@@ -451,7 +451,7 @@ private struct ToolListRow: View {
             // 出场用「边缘显影」（2026-12-01 效果图 v3 定稿）：边缘长到哪、哪一块就清晰落位，条和环从 0 长出。
             DisclosureReveal(open: open, style: .edge, measureID: item.id) {
                 // 相机按钮由 CardHeadRow 直接在详情顶部右侧占位（24pt 高），不动行头，也不靠 preference 二次下推。
-                item.detail
+                item.detail()
                     .environment(\.toolDetailEmbedded, true)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.horizontal, 12)

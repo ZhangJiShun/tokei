@@ -180,6 +180,8 @@ struct ResetOverviewLayer: ViewModifier {
     var panelVisible: Bool
     var onSelect: (ResetSource) -> Void
 
+    @State private var mount = PopoverMount()
+
     func body(content: Content) -> some View {
         content
             .overlayPreferenceValue(ResetAnchorKey.self) { anchor in
@@ -194,6 +196,7 @@ struct ResetOverviewLayer: ViewModifier {
                                     .contentShape(Rectangle())
                                     .onTapGesture { close() }
                             }
+                            if mount.mounted || open {
                             ResetOverviewPopover(sources: sources, live: open && panelVisible) { source in
                                 close()
                                 onSelect(source)
@@ -201,13 +204,21 @@ struct ResetOverviewLayer: ViewModifier {
                             .scaleEffect(open ? 1 : 0.55, anchor: UnitPoint(x: (r.midX - left) / width, y: 0))
                             .opacity(open ? 1 : 0)
                             .allowsHitTesting(open)
+                            .modifier(AnimationCompletionObserver(value: open ? 1 : 0, target: 0) { [token = mount.token(for: open)] in
+                                if mount.shouldFinish(token, open: open) { mount.finish(token, open: open) }
+                            })
                             .animation(open ? Motion.popoverOpen : Motion.popoverClose, value: open)
+                            .transition(.scale(scale: 0.55, anchor: UnitPoint(x: (r.midX - left) / width, y: 0)).combined(with: .opacity))
                             .offset(x: left, y: r.maxY + 6)
+                            }
                         }
+                        .animation(open ? Motion.popoverOpen : Motion.popoverClose, value: open)
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                     }
                 }
             }
+            .onChange(of: open) { value in mount.change(value) }
+            .onAppear { if open { mount.change(true) } }
             .onChange(of: panelVisible) { visible in if !visible { open = false } }
             .onChange(of: sources) { next in if next.isEmpty { open = false } }
             // 收起四家一览就算看过：「新预告」「刚重置」的胶囊收起，等状态往下走一步才再出现。

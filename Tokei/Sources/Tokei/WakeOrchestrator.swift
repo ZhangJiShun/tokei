@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import CoreGraphics
 
 /// 统一的多工具、多账号「凭据健康 + 后台额度刷新 + 自动唤醒」编排引擎。
 /// 替代原先各自为政的 `AutoWakeManager` 与 `CodexWakeManager`，所有工具共用：
@@ -23,6 +24,7 @@ final class WakeOrchestrator: ObservableObject {
     private let providerOrder: [String]
     private let stateURL: URL
     private let logURL: URL
+    private let isAnyDisplayAwake: () -> Bool
 
     private let queue = DispatchQueue(label: "com.tokei.wake.orchestrator")
     private var workerQueues: [String: DispatchQueue] = [:]
@@ -56,7 +58,8 @@ final class WakeOrchestrator: ObservableObject {
     init(
         providers: [WakeProvider] = [ClaudeWakeProvider(), CodexWakeProvider(), AntigravityWakeProvider()],
         stateURL: URL = TokeiPaths.wakeOrchestratorStateFile(),
-        logURL: URL = TokeiPaths.wakeLogFile()
+        logURL: URL = TokeiPaths.wakeLogFile(),
+        isAnyDisplayAwake: @escaping () -> Bool = WakeOrchestrator.anyDisplayAwake
     ) {
         var map: [String: WakeProvider] = [:]
         var order: [String] = []
@@ -75,6 +78,8 @@ final class WakeOrchestrator: ObservableObject {
         self.providerOrder = order
         self.stateURL = stateURL
         self.logURL = logURL
+        self.isAnyDisplayAwake = isAnyDisplayAwake
+        self.systemAwake = isAnyDisplayAwake()
         self.workerQueues = initialWorkers
         self.binaryFound = initialBinaryFound
 
@@ -405,9 +410,20 @@ final class WakeOrchestrator: ObservableObject {
         }
     }
 
+    private static func anyDisplayAwake() -> Bool {
+        var count: UInt32 = 0
+        // 没有在线显示器（无头 Mac、外接屏掉线）时无从判断暗唤醒，按醒着处理，免得唤醒一直停摆。
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return true }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return false }
+        return displays.prefix(Int(count)).contains { CGDisplayIsAsleep($0) == 0 }
+    }
+
     private func systemDidWake() {
         queue.async { [weak self] in
             guard let self else { return }
+            // Power Nap 暗唤醒也会发 didWake，但显示器没亮；这时不算醒来，等 screensDidWake 再接手。
+            guard self.isAnyDisplayAwake() else { self.systemAwake = false; return }
             self.systemAwake = true
             self.lock.lock()
             self.failureStreak.removeAll()
@@ -435,6 +451,8 @@ final class WakeOrchestrator: ObservableObject {
     }
 
     private func tick() {
+        // 兜底纠正：暗唤醒后若错过了 screensDidWake，这里发现显示器已亮就恢复。
+        if !systemAwake && isAnyDisplayAwake() { systemAwake = true }
         guard systemAwake else { return }
         let now = Self.now()
         lock.lock()
@@ -488,6 +506,8 @@ final class WakeOrchestrator: ObservableObject {
             }
         }
 
+        // 手动「立即唤醒」不受暗唤醒判断限制。
+        guard force || queue.sync(execute: { systemAwake }) else { return }
         guard let provider = providers[id.tool],
               let target = provider.discoverTargets().first(where: { $0.id == id }) else { return }
 
@@ -929,7 +949,9 @@ final class WakeOrchestrator: ObservableObject {
             "\(d.value(for: AppPreferences.autoWakeEnabled))",
             "\(d.value(for: AppPreferences.claudeBackgroundQuotaRefresh))",
             "\(d.value(for: AppPreferences.codexAutoWakeEnabled))",
-            targets(for: "claude").map { "\($0.id.key)=\(isAutoWakeEnabled($0.id))" }.joined(separator: ","),
+            providerOrder.flatMap { toolId in
+                targets(for: toolId).map { "\(toolId):\($0.id.key)=\(isAutoWakeEnabled($0.id))" }
+            }.joined(separator: ","),
             d.value(for: AppPreferences.autoWakeClaudePath),
         ]
         return parts.joined(separator: "|")

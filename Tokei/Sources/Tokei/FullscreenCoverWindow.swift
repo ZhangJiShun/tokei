@@ -13,14 +13,32 @@ enum FullscreenCoverWindow {
         return NSScreen.screens.first { NSMouseInRect(location, $0.frame, false) } ?? NSScreen.main
     }
 
-    /// Computes a global CGEvent-coordinate rect (origin at primary screen's top-left)
-    /// centered on `screen`.
-    static func globalRect(of size: CGSize, centeredOn screen: NSScreen?) -> CGRect {
-        let frame = screen?.frame ?? .zero
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? frame.height
-        let cx = frame.midX
-        let cy = primaryHeight - frame.midY
-        return CGRect(x: cx - size.width / 2, y: cy - size.height / 2, width: size.width, height: size.height)
+    /// 按钮所在屏：优先原来那块，不在了就用鼠标所在屏，再不行用第一块；矩形是 CGEvent 全局坐标（主屏左上角为原点）。
+    struct ScreenGeometry {
+        let id: CGDirectDisplayID
+        let frame: CGRect
+    }
+
+    static func layout(screens: [ScreenGeometry], preferred: CGDirectDisplayID?, fallback: CGDirectDisplayID?, size: CGSize) -> (id: CGDirectDisplayID, rect: CGRect)? {
+        guard let chosen = screens.first(where: { $0.id == preferred })
+                ?? screens.first(where: { $0.id == fallback }) ?? screens.first else { return nil }
+        let primaryHeight = screens.first?.frame.height ?? 0
+        let frame = chosen.frame
+        let rect = CGRect(x: frame.midX - size.width / 2, y: primaryHeight - frame.midY - size.height / 2,
+                          width: size.width, height: size.height)
+        return (chosen.id, rect)
+    }
+
+    static func screenID(_ screen: NSScreen?) -> CGDirectDisplayID? {
+        screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
+    static func currentLayout(preferred: CGDirectDisplayID?, size: CGSize) -> (id: CGDirectDisplayID, rect: CGRect)? {
+        let screens = NSScreen.screens.compactMap { screen -> ScreenGeometry? in
+            guard let id = screenID(screen) else { return nil }
+            return ScreenGeometry(id: id, frame: screen.frame)
+        }
+        return layout(screens: screens, preferred: preferred, fallback: screenID(screenUnderMouse()), size: size)
     }
 
     static func show<Content: View>(
