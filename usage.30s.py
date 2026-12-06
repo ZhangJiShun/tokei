@@ -8684,7 +8684,8 @@ def _provider_quota_exhausted_reset_at(quota, now_epoch=None):
     return min(exhausted_resets) if exhausted_resets else None
 
 
-def _read_cached_provider_quota(provider, marker, max_age, now_epoch=None, stale=False, match_marker=True):
+def _read_cached_provider_quota(provider, marker, max_age, now_epoch=None, stale=False, match_marker=True,
+                                stretch_when_exhausted=True):
     with _PROVIDER_QUOTA_CACHE_LOCK:
         root = _load_json(PROVIDER_QUOTA_CACHE, {})
     entry = (root.get("providers") or {}).get(provider) if isinstance(root, dict) else None
@@ -8702,7 +8703,7 @@ def _read_cached_provider_quota(provider, marker, max_age, now_epoch=None, stale
         return None
     exhausted_until = _provider_quota_exhausted_reset_at(quota, now_epoch=now_epoch)
     # Exhaustion slows polling, but recheck at least hourly for changed limits.
-    if max_age is not None and exhausted_until is not None and age < 3600:
+    if stretch_when_exhausted and max_age is not None and exhausted_until is not None and age < 3600:
         max_age = max(max_age, 3600)
     if max_age is not None and age > max_age:
         return None
@@ -8713,9 +8714,11 @@ def _read_cached_provider_quota(provider, marker, max_age, now_epoch=None, stale
     return out
 
 
-def _cached_provider_quota(provider, marker, max_age, now_epoch=None, stale=False):
+def _cached_provider_quota(provider, marker, max_age, now_epoch=None, stale=False,
+                           stretch_when_exhausted=True):
     return _read_cached_provider_quota(
-        provider, marker, max_age, now_epoch=now_epoch, stale=stale, match_marker=True
+        provider, marker, max_age, now_epoch=now_epoch, stale=stale, match_marker=True,
+        stretch_when_exhausted=stretch_when_exhausted,
     )
 
 
@@ -11747,8 +11750,10 @@ def _antigravity_direct_quota(processes, preferred_scheme, deadline, now, force_
     if not force_refresh:
         previous = _latest_cached_provider_quota("antigravity", now_epoch=int(now)) or {}
         marker = _antigravity_direct_marker(previous.get("account"))
+        # 直连只问本机服务，不必像远程接口那样「某组用光就一小时才重查」；
+        # 否则会超过在用时 600 秒的过期线，面板挂近一小时「读数已过期」。
         cached = _cached_provider_quota("antigravity", marker, _PROVIDER_QUOTA_TTL,
-                                        now_epoch=int(now))
+                                        now_epoch=int(now), stretch_when_exhausted=False)
         if cached:
             return cached, None, None, True, None
     paths = {

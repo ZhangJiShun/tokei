@@ -290,6 +290,25 @@ class DirectPolicyTests(AgyTestBase):
         self.assertNotEqual(USAGE._antigravity_direct_marker("a@example.com"),
                             USAGE._antigravity_direct_marker("b@example.com"))
 
+    def test_exhausted_group_does_not_stretch_direct_cache_past_five_minutes(self):
+        # Claude/GPT 周额度用光时，通用缓存会把有效期拉到一小时；Antigravity 在用时读数 10 分钟就算过期，
+        # 两者相撞会让面板挂近一小时「读数已过期」，所以直连缓存只认 5 分钟。
+        payload = summary(gemini_5h=(0.8, NOW + 2 * HOUR), gemini_weekly=(0.7, NOW + 3 * 86400),
+                          **{"3p_weekly": (0.0, NOW + 4 * 86400)})
+        process = {"pid": 100, "mode": "acp", "csrf_token": "", "probe": False}
+        later = NOW + USAGE._PROVIDER_QUOTA_TTL + 10
+        with mock.patch.object(USAGE, "_antigravity_running_processes", return_value=[process]), \
+                mock.patch.object(USAGE, "_antigravity_endpoints", return_value=[("http", 100, "", False)]), \
+                mock.patch.object(USAGE, "_antigravity_wal_activity",
+                                  return_value={"in_use": True, "became_active": False}), \
+                mock.patch.object(USAGE, "_antigravity_request",
+                                  side_effect=[payload, {}, payload, {}]) as request:
+            USAGE.fetch_antigravity_quota(now_epoch=NOW)
+            quota = USAGE.fetch_antigravity_quota(now_epoch=later)
+        self.assertEqual(request.call_count, 4, "过了 5 分钟必须重新直连，不能因某组用光就沿用一小时缓存")
+        self.assertEqual(quota["updated"], later)
+        self.assertFalse(quota["stale"])
+
     def test_force_refresh_bypasses_direct_cache_and_empty_scan_cache(self):
         payload1 = summary(gemini_5h=(0.9, NOW + 2 * HOUR))
         payload2 = summary(gemini_5h=(0.8, NOW + 2 * HOUR))
