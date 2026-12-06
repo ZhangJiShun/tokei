@@ -443,6 +443,30 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             + "\n".join(new_offenders),
         )
 
+    def test_no_unbounded_color_clear_column_placeholder(self):
+        # Color.clear 在横向默认无限伸展（maxWidth: .infinity）：拿它做按钮/文字列的空态占位时，
+        # 如果没写固定 width:（或只写了 minWidth:/height:），会把同行元素挤歪。应改用同字号隐藏文本 .hidden() 或显式 frame(width:)。
+        group_min_width = re.compile(
+            r"Group\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*Color\.clear(?!\s*\.frame\(\s*width:)[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*\.frame\(\s*minWidth:"
+        )
+        control_else_clear = re.compile(
+            r"if\b[^{]+\{\s*(?:Button|Text|Image|Label)\b[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*else\s*\{\s*Color\.clear(?:\.frame\((?!\s*width:)[^)]*\))?\s*\}"
+        )
+        offenders: list[str] = []
+        for path in sorted(SRC.glob("*.swift")):
+            cleaned = _strip_comments(path.read_text(encoding="utf-8"))
+            for pat in (group_min_width, control_else_clear):
+                for m in pat.finditer(cleaned):
+                    lineno = cleaned.count("\n", 0, m.start()) + 1
+                    offenders.append(f"{path.name}:{lineno}")
+        self.assertEqual(
+            sorted(set(offenders)),
+            [],
+            "禁止用未限制横向宽度的 Color.clear 做控件列空态占位（会在 HStack 中吞掉弹性宽度导致错位）；"
+            "请改用同字号 Text(...).hidden() 或显式 Color.clear.frame(width: ..., height: ...)：\n"
+            + "\n".join(sorted(set(offenders))),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

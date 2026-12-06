@@ -263,19 +263,21 @@ struct ReminderPopover: View {
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            Group {
-                if e.isManualEditable, canEdit(e) {
-                    Button(e.until == nil ? L("填写") : L("修改")) { edit(e) }
-                        .buttonStyle(.plain)
-                        .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                } else {
-                    Color.clear.frame(height: 1)
-                }
+            let actionFont = Font.system(size: Theme.fontSize(10.5), weight: .semibold)
+            if e.isManualEditable, canEdit(e) {
+                Button(e.until == nil ? L("填写") : L("修改")) { edit(e) }
+                    .buttonStyle(.plain)
+                    .font(actionFont)
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            } else {
+                Text(L("修改"))
+                    .font(actionFont)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .hidden()
             }
-            .frame(minWidth: 30, alignment: .trailing)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 7)
