@@ -31,20 +31,25 @@ struct AccountsPageView: View {
 
             if let claude = usage?.claude {
                 ClaudeAccountsCard(claude: claude, sync: sync, onChange: { store.refresh() }).staggerIn(1)
+                    .id(SubscriptionCatalog.cardScrollID(tool: "claude"))
             }
             if let codex = usage?.codex, CodexAccountCard.hasContent(codex) {
                 CodexAccountCard(codex: codex).staggerIn(2)
+                    .id(SubscriptionCatalog.cardScrollID(tool: "codex"))
             }
             if let agy = usage?.antigravity, AntigravityAccountCard.isVisible(agy) {
                 AntigravityAccountCard(quota: agy).staggerIn(3)
+                    .id(SubscriptionCatalog.cardScrollID(tool: "antigravity"))
             }
             if let bot = usage?.grokBot.quota,
                GrokBotAccountCard.isVisible(bot, queryEnabled: grokBotQuotaEnabled) {
                 GrokBotAccountCard(quota: bot, queryEnabled: grokBotQuotaEnabled).staggerIn(4)
+                    .id(SubscriptionCatalog.cardScrollID(tool: "grok-bot"))
             }
             if let grok = usage?.grok, GrokAccountCard.isVisible(grok, liveEnabled: grokLiveQuotaEnabled) {
                 GrokAccountCard(grok: grok, liveEnabled: grokLiveQuotaEnabled,
                                 onOpenSettings: { onOpenSettings("ai-grok") }).staggerIn(5)
+                    .id(SubscriptionCatalog.cardScrollID(tool: "grok"))
             }
         }
         // 每次真正切到账号页再读一遍会话同步状态（常驻页切回来不会再有 onAppear，预搭着的时候也不读）。

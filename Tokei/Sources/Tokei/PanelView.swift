@@ -73,6 +73,7 @@ struct PanelView: View {
     @State var brightnessOpen = false
     /// 标题栏「额外重置」胶囊点开的四家一览。
     @State var resetOverviewOpen = false
+    @State var reminderOpen = false
     /// 四家一览点了某一行：展开那家卡片后滚到它的重置区。
     @State var resetScrollTarget: String?
     /// 总览工具行展开 / 收起时的跟随滚动（见 `followToolDisclosure`）。
@@ -338,6 +339,8 @@ struct PanelView: View {
                                   store: store, awakeMinutes: toolsAwakeMinutes))
         .modifier(ResetOverviewLayer(open: $resetOverviewOpen, sources: resetSources,
                                      panelVisible: store.popoverVisible, onSelect: openResetDetail))
+        .modifier(ReminderLayer(open: $reminderOpen, usage: store.usage, panelVisible: store.popoverVisible,
+                                onJump: openAccountCard, onDataChanged: { store.refresh() }))
         .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
         .environment(\.maskPersonalInfo, store.captureMode)
         .environment(\.tokeiPanelVisible, RenderMode.offscreen ? true : gate.isOpen)
@@ -363,6 +366,11 @@ struct PanelView: View {
             expandedTools.insert(tool)
             go(to: .cards)
             store.quotaNavigationTool = nil
+        }
+        .onChange(of: store.subscriptionNavigationTool) { tool in
+            guard let tool else { return }
+            openAccountCard(tool)
+            store.subscriptionNavigationTool = nil
         }
         .onAppear {
             syncTabFoldSettings()
@@ -897,6 +905,12 @@ struct PanelView: View {
         resetScrollTarget = source.scrollID
     }
 
+    /// 提醒里点「看账号」：切到账号页，再滚到那张账号卡。
+    func openAccountCard(_ tool: String) {
+        if (incoming ?? mode) != .accounts { go(to: .accounts) }
+        resetScrollTarget = SubscriptionCatalog.cardScrollID(tool: tool)
+    }
+
     /// 顶部箭头的去处：设置目录底部「系统」卡的版本那一行。本地版不在 App 里安装，决定都在那里做。
     func openUpdateSection() {
         go(to: .settings) { settingsPage = nil }
@@ -983,6 +997,8 @@ struct PanelView: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 2) {
+                // 提醒中心：订阅快到期等要处理的事都在这里（2026-12-06 效果图 v2）。
+                ReminderBellButton(usage: store.usage, open: $reminderOpen)
                 // 「快捷」：原来的亮度、清洁键盘、擦屏幕、换主显示器 4 个按钮收进这一个弹层（见 BrightnessPopover.swift）。
                 ToolbarIconButton(icon: "slider.horizontal.3", active: brightnessOpen) {
                     withAnimation(brightnessOpen ? Motion.popoverClose : Motion.popoverOpen) {

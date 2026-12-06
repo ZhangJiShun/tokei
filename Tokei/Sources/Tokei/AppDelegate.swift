@@ -107,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.quotaAlerts.attach()
         MonitorKeyControl.shared.apply()   // 设置里开了「键盘控制外接屏」且有权限时，启动就接管
         store.quotaAlerts.onOpenTool = { [weak self] tool in self?.showQuotaTool(tool) }
+        store.quotaAlerts.onOpenSubscription = { [weak self] tool in self?.showSubscriptionTool(tool) }
         // macOS 26 上用可变宽度初始化时，状态栏项偶发在按钮拿到标题、图标之前就被压没，
         // 进程在跑、菜单栏却看不到图标（issue #8，用户在 26.5 上复现并验证了这套处理）。
         // 先按正方形占位并显式设为可见；拿到内容后 fitStatusItemWidth 再按内容定宽。
@@ -697,6 +698,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showQuotaTool(_ tool: String) {
         guard let button = statusItem.button else { return }
         store.quotaNavigationTool = tool
+        panelAnchorButton = button
+        if !isPanelShown {
+            showPanel(anchorButton: button)
+        }
+    }
+
+    /// 点了订阅到期通知：打开面板，由面板切到账号页、滚到那张卡。
+    private func showSubscriptionTool(_ tool: String) {
+        guard let button = statusItem.button else { return }
+        store.subscriptionNavigationTool = tool
         panelAnchorButton = button
         if !isPanelShown {
             showPanel(anchorButton: button)

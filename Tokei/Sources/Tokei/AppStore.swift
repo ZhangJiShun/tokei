@@ -82,6 +82,8 @@ final class Store: ObservableObject {
     var lastLocalSuccessAt: Date?
     @Published var lastRefreshFailed = false
     @Published var quotaNavigationTool: String?
+    /// 点了订阅到期通知要跳到的账号卡（工具键）；面板处理完清回 nil。
+    @Published var subscriptionNavigationTool: String?
     let quotaAlerts = QuotaAlertCoordinator()
     private var quotaAlertsSubscription: AnyCancellable?
 
@@ -306,6 +308,7 @@ final class Store: ObservableObject {
             self.onLocalUsageObserved?(local)
             WakeOrchestrator.shared.observeCodex(local.codex)
             self.quotaAlerts.observe(local, activeTools: self.onQuotaAlertActiveTools?() ?? [])
+            SubscriptionReminderNotifier.observe(local)
             let syncEnabled = self.syncEnabled
             let syncing = self.syncing
             let currentPeers = self.peers

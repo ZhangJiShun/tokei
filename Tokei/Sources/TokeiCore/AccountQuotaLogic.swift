@@ -16,7 +16,7 @@ public enum WindowTier {
     public static let staleOpacity = QuotaPolicy.staleOpacity
 }
 
-/// Codex 订阅到期条的状态。
+/// 订阅到期条的状态（Codex 起的名字，现在各家账号共用）。
 public enum CodexSubscriptionState: Equatable, Sendable {
     case active(days: Int)
     case expiringSoon(days: Int)
@@ -25,13 +25,16 @@ public enum CodexSubscriptionState: Equatable, Sendable {
     /// 只是本机这份到期日是旧的。不能标红「已过期」。
     case tokenOutdated
 
-    /// 剩余天数向上取整：还剩 8 天零 3 小时算 9 天。≤3 天提醒。
+    /// 剩几天变橙，也是提醒中心开始提醒的门槛（`SubscriptionReminderPolicy.leadDays`）。
+    public static let warnDays = 5
+
+    /// 剩余天数向上取整：还剩 8 天零 3 小时算 9 天。≤5 天提醒。
     /// `quotaFresh`：实时额度正常读到（没过期）。
     public static func resolve(until: Int?, now: Int, quotaFresh: Bool = false) -> CodexSubscriptionState? {
         guard let until else { return nil }
         if until <= now { return quotaFresh ? .tokenOutdated : .expired }
         let days = max(1, Int((Double(until - now) / 86_400).rounded(.up)))
-        return days <= 3 ? .expiringSoon(days: days) : .active(days: days)
+        return days <= warnDays ? .expiringSoon(days: days) : .active(days: days)
     }
 }
 

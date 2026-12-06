@@ -13,9 +13,7 @@ struct CodexAccountCard: View {
     @AppStorage("accountsCodexWakeExpanded") private var wakeExpanded = AccountsShot.expand
 
     /// 有任何可显示的东西才出这张卡（没装 Codex 的人不用看到一张空卡）。
-    static func hasContent(_ c: CodexStat) -> Bool {
-        c.p5 != nil || c.pw != nil || c.account != nil || c.plan != nil || c.auth_expired == true
-    }
+    static func hasContent(_ c: CodexStat) -> Bool { AccountVisibility.codex(c) }
 
     private var windows: [AccountWindow] {
         [AccountWindow(id: "5h", title: "5h", remaining: remainingPercent(codex.p5), reset: codex.r5, tier: 0,
@@ -46,11 +44,7 @@ struct CodexAccountCard: View {
                         withAnimation(Motion.disclose(opening: true)) { wakeExpanded = true }
                     }
                 }
-                if let state = CodexSubscriptionState.resolve(until: codex.account?.subscription_until, now: now,
-                                                  quotaFresh: (codex.p5 != nil && codex.p5_stale != true) || (codex.pw != nil && codex.pw_stale != true)),
-                   let until = codex.account?.subscription_until {
-                    SubscriptionStrip(state: state, until: until)
-                }
+                AccountSubscriptionSlot(base: SubscriptionCatalog.codexEntry(codex), now: now)
                 UpdatedLine(updated: codex.q_updated)
                 CardDivider()
                 CodexWakeSection(email: codex.account?.email, expanded: $wakeExpanded)
@@ -59,12 +53,73 @@ struct CodexAccountCard: View {
     }
 }
 
-/// 订阅有效期条：绿（正常）、橙（≤3 天）、红（已过期）。天数和到期日都显示。
-/// 手填到期日时支持点击直接打开编辑框微调或续期。
+/// 账号卡里的订阅一栏：有到期日出有效期条；官方读不到又没填时出虚线条“填订阅到期日”。
+/// 数据和铃铛里的总表是同一份（`SubscriptionCatalog` + `SubscriptionReminderStore`）。
+struct AccountSubscriptionSlot: View {
+    var base: SubscriptionEntry
+    var now: Int = Int(Date().timeIntervalSince1970)
+    /// Claude 的手填日期存在账号管理里，点开用那边的编辑窗；其他工具用通用小窗。
+    var onClaudeEdit: (() -> Void)? = nil
+    @ObservedObject private var store = SubscriptionReminderStore.shared
+
+    var body: some View {
+        let e = store.state.merged([base]).first ?? base
+        if let until = e.until, let state = e.state(now: now) {
+            SubscriptionStrip(state: state, until: until, dateOnly: e.source == .manual,
+                              manual: e.source == .manual, onTap: e.source == .manual ? edit(e) : nil)
+        } else if e.until == nil, !e.hidden {
+            EmptySubscriptionStrip(onTap: edit(e)) { store.hideEmptyStrip(id: e.id) }
+        }
+    }
+
+    private func edit(_ e: SubscriptionEntry) -> () -> Void {
+        onClaudeEdit ?? { SubscriptionDateEditor.present(for: e) }
+    }
+}
+
+/// 没填到期日时的淡虚线条：点一下填，点 × 收起（以后在铃铛「订阅到期日」里还能填）。
+private struct EmptySubscriptionStrip: View {
+    var onTap: () -> Void
+    var onHide: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Button(action: onTap) {
+                HStack(spacing: 7) {
+                    Image(systemName: "calendar.badge.plus").font(.system(size: Theme.fontSize(11)))
+                    Text(L("填订阅到期日，快到期时提醒你"))
+                        .font(.system(size: Theme.fontSize(11.5), weight: .medium))
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button(action: onHide) {
+                Image(systemName: "xmark").font(.system(size: Theme.fontSize(9), weight: .semibold))
+                    .foregroundStyle(Theme.tTertiary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .tip(L("不需要；以后可在铃铛「订阅到期日」里填写"))
+        }
+        .foregroundStyle(hover ? Theme.tPrimary : Theme.tSecondary)
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hover ? Theme.controlFill : Color.clear))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(Theme.separator, style: StrokeStyle(lineWidth: 0.8, dash: [3, 3])))
+        .onHover { hover = $0 }
+    }
+}
+
+/// 订阅有效期条：绿（正常）、橙（≤5 天，和提醒中心同一门槛）、红（已过期）。天数和到期日都显示。
+/// 手填到期日时标「手填」，点击直接打开编辑框微调或续期。
 private struct SubscriptionStrip: View {
     var state: CodexSubscriptionState
     var until: Int
     var dateOnly: Bool = false
+    var manual: Bool = false
     var onTap: (() -> Void)? = nil
 
     var body: some View {
@@ -79,6 +134,13 @@ private struct SubscriptionStrip: View {
         let content = HStack(spacing: 7) {
             Image(systemName: "calendar").font(.system(size: Theme.fontSize(11)))
             Text(text).font(.system(size: Theme.fontSize(11.5), weight: .semibold))
+            if manual {
+                Text(L("手填"))
+                    .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
+                    .opacity(0.8)
+                    .padding(.horizontal, 4).padding(.vertical, 0.5)
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(color.opacity(0.6), lineWidth: 0.5))
+            }
             Spacer(minLength: 4)
             Text(Self.format(until, dateOnly: dateOnly)).font(.num(Theme.fontSize(10.5)))
         }
@@ -211,20 +273,8 @@ struct ClaudeAccountsCard: View {
                     EmptyView()
                 }
             }
-            if let until = a.subscription_until,
-               let state = CodexSubscriptionState.resolve(
-                   until: until,
-                   now: Int(Date().timeIntervalSince1970),
-                   quotaFresh: (a.q5 != nil && a.q5_stale != true) || (a.q7 != nil && a.q7_stale != true)
-               ) {
-                let isManual = a.subscription_source == ClaudeSubscriptionSource.manual.rawValue
-                SubscriptionStrip(
-                    state: state,
-                    until: until,
-                    dateOnly: isManual,
-                    onTap: isManual ? { ClaudeAccountProfileEditor.present(for: a) { onChange() } } : nil
-                )
-            }
+            AccountSubscriptionSlot(base: SubscriptionCatalog.claudeEntry(a),
+                                    onClaudeEdit: { ClaudeAccountProfileEditor.present(for: a) { onChange() } })
             UpdatedLine(updated: a.q_updated)
         }
     }
@@ -336,7 +386,8 @@ struct ClaudeAccountsCard: View {
                 SubscriptionStrip(
                     state: state,
                     until: until,
-                    dateOnly: claude.subscription_source == ClaudeSubscriptionSource.manual.rawValue
+                    dateOnly: claude.subscription_source == ClaudeSubscriptionSource.manual.rawValue,
+                    manual: claude.subscription_source == ClaudeSubscriptionSource.manual.rawValue
                 )
             }
             UpdatedLine(updated: claude.q_updated)
@@ -432,7 +483,7 @@ struct GrokAccountCard: View {
     var liveEnabled: Bool
     var onOpenSettings: () -> Void
 
-    static func isVisible(_ g: GrokStat, liveEnabled: Bool) -> Bool { g.pct != nil || liveEnabled }
+    static func isVisible(_ g: GrokStat, liveEnabled: Bool) -> Bool { AccountVisibility.grok(g, liveEnabled: liveEnabled) }
 
     var body: some View {
         let state = GrokQuotaCardState.resolve(
@@ -473,6 +524,7 @@ struct GrokAccountCard: View {
                 case .waiting:
                     CardNote(text: L("实时额度已开启，还没读到额度，稍等下一次刷新。"))
                 }
+                AccountSubscriptionSlot(base: SubscriptionCatalog.grokEntry(grok))
             }
         }
     }
@@ -499,7 +551,9 @@ struct GrokBotAccountCard: View {
     var quota: ProviderQuotaStat
     var queryEnabled: Bool
 
-    static func isVisible(_ q: ProviderQuotaStat, queryEnabled: Bool) -> Bool { q.available || queryEnabled }
+    static func isVisible(_ q: ProviderQuotaStat, queryEnabled: Bool) -> Bool {
+        AccountVisibility.grokBot(q, queryEnabled: queryEnabled)
+    }
 
     var body: some View {
         let windows = quota.windows.filter { $0.usage_known && $0.used_pct != nil }
@@ -522,6 +576,7 @@ struct GrokBotAccountCard: View {
                     AccountWindowsView(windows: list, tint: Theme.grokBot)
                     AccountPaceLine(windows: list)
                 }
+                AccountSubscriptionSlot(base: SubscriptionCatalog.grokBotEntry(quota))
                 UpdatedLine(updated: quota.updated)
             }
         }
@@ -536,9 +591,7 @@ struct AntigravityAccountCard: View {
     @AppStorage("accountsAntigravityWakeExpanded") private var wakeExpanded = AccountsShot.expand
 
     /// 读到过额度、或有账号信息才出这张卡（没装 Antigravity 的人不用看到空卡）。
-    static func isVisible(_ q: ProviderQuotaStat) -> Bool {
-        q.available || q.account != nil || q.plan != nil
-    }
+    static func isVisible(_ q: ProviderQuotaStat) -> Bool { AccountVisibility.antigravity(q) }
 
     private struct Group: Identifiable {
         var id: String
@@ -610,6 +663,7 @@ struct AntigravityAccountCard: View {
                         })
                     }
                 }
+                AccountSubscriptionSlot(base: SubscriptionCatalog.antigravityEntry(quota))
                 UpdatedLine(updated: quota.updated)
                 CardDivider()
                 AntigravityWakeSection(expanded: $wakeExpanded)

@@ -27,6 +27,8 @@ struct AccountQuotaLogicCheck {
         check(CodexSubscriptionState.resolve(until: now + 60, now: now, quotaFresh: true) == .expiringSoon(days: 1), "future date unaffected by quotaFresh")
         check(CodexSubscriptionState.resolve(until: now + 8 * 86_400 + 3 * 3600, now: now) == .active(days: 9), "round up")
         check(CodexSubscriptionState.resolve(until: now + 3 * 86_400, now: now) == .expiringSoon(days: 3), "3 days warns")
+        check(CodexSubscriptionState.resolve(until: now + 5 * 86_400, now: now) == .expiringSoon(days: 5), "5 days warns")
+        check(CodexSubscriptionState.resolve(until: now + 6 * 86_400, now: now) == .active(days: 6), "6 days stays green")
         check(CodexSubscriptionState.resolve(until: now + 60, now: now) == .expiringSoon(days: 1), "under a day is 1")
 
         // Grok 空态：有额度最优先；开关关着先说开关；开着再区分过期 / 没登录 / 等待
@@ -92,8 +94,8 @@ struct AccountQuotaLogicCheck {
         let dateOnly = ClaudeSubscriptionLogic.parseDetailsJSON(dateOnlyJSON, timeZone: utc)
         check(dateOnly?.until != nil, "yyyy-MM-dd next_charge_date parsed")
 
-        let offRes = ClaudeSubscriptionLogic.resolve(officialUntil: now + 5 * 86_400, manualUntil: now + 2 * 86_400, now: now)
-        check(offRes?.source == .official && offRes?.state == .active(days: 5), "official beats manual")
+        let offRes = ClaudeSubscriptionLogic.resolve(officialUntil: now + 10 * 86_400, manualUntil: now + 2 * 86_400, now: now)
+        check(offRes?.source == .official && offRes?.state == .active(days: 10), "official beats manual")
         let manRes = ClaudeSubscriptionLogic.resolve(officialUntil: nil, manualUntil: now + 2 * 86_400, now: now)
         check(manRes?.source == .manual && manRes?.state == .expiringSoon(days: 2), "manual fills in when official nil")
         let outdatedMan = ClaudeSubscriptionLogic.resolve(officialUntil: nil, manualUntil: now - 10, now: now, quotaFresh: true)

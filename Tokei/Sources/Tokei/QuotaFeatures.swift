@@ -189,6 +189,10 @@ final class QuotaAlertCoordinator: NSObject, ObservableObject, UNUserNotificatio
     private var latestSamples: [String: QuotaAlertSample] = [:]
     private var latestActiveTools: Set<String> = []
     var onOpenTool: ((String) -> Void)?
+    /// 订阅到期通知在 userInfo 里放工具键用的名字（SubscriptionReminderNotifier 发通知时写、这里读）。
+    static let subscriptionToolKey = "tokeiSubscriptionTool"
+    /// 点了订阅到期通知：打开面板跳到那张账号卡（参数是工具键）。
+    var onOpenSubscription: ((String) -> Void)?
 
     var settings: QuotaAlertSettings {
         var value = QuotaAlertSettings()
@@ -301,7 +305,9 @@ final class QuotaAlertCoordinator: NSObject, ObservableObject, UNUserNotificatio
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        if let tool = response.notification.request.content.userInfo["tokeiQuotaTool"] as? String,
+        if let tool = response.notification.request.content.userInfo[Self.subscriptionToolKey] as? String {
+            DispatchQueue.main.async { [weak self] in self?.onOpenSubscription?(tool) }
+        } else if let tool = response.notification.request.content.userInfo["tokeiQuotaTool"] as? String,
            let cardID = QuotaAlertPolicy.overviewCardID(forAlertTool: tool) {
             DispatchQueue.main.async { [weak self] in self?.onOpenTool?(cardID) }
         }
