@@ -19,6 +19,7 @@ extension PanelView {
             toolsMonitorSection.staggerIn(1)
             toolsKeyboardSection.staggerIn(2)
             toolsWipeSection.staggerIn(3)
+            ToolsDockSectionView().staggerIn(4)
             settingsSection("cup.and.saucer", L("防休眠")) {
                 settingsToggleRow(L("保持唤醒"), isOn: Binding(
                     get: { ka.active },
@@ -42,8 +43,8 @@ extension PanelView {
                 settingsToggleRow(L("低电量保护"), isOn: Binding(
                     get: { ka.lowBatteryGuard }, set: { ka.lowBatteryGuard = $0 }))
             }
-            .staggerIn(4)
-            settingsReminderSection.staggerIn(5)
+            .staggerIn(5)
+            settingsReminderSection.staggerIn(6)
         }
     }
 
@@ -93,6 +94,65 @@ extension PanelView {
         ToolsMonitorSectionView()
     }
 
+}
+
+/// 工具页的「程序坞」卡（2026-12-06 效果图方案 B）：一键 `killall Dock`，系统会自动把程序坞拉起来。
+/// 程序坞连续运行多天后偶尔不再把自己占的那块报给系统，窗口放大后底部会钻到程序坞下面，重启一下就好。
+private struct ToolsDockSectionView: View {
+    private enum Outcome { case done, failed }
+    @State private var outcome: Outcome?
+    @State private var running = false
+    @State private var attempt = 0
+
+    var body: some View {
+        PanelView.settingsSection("dock.rectangle", L("程序坞")) {
+            PanelView.settingsControlRow(L("重启程序坞")) {
+                PanelView.settingsActionButton(icon: "dock.rectangle", title: L("重启")) { restart() }
+            }
+            Text(L("放大窗口后底部钻到程序坞下面时，点一下"))
+                .font(.system(size: Theme.fontSize(9.5)))
+                .foregroundStyle(Theme.tTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            switch outcome {
+            case .done:
+                Label(L("程序坞已重启"), systemImage: "checkmark")
+                    .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                    .foregroundStyle(Theme.okGreen)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            case .failed:
+                Label(L("没能重启程序坞，请稍后再试"), systemImage: "exclamationmark.triangle")
+                    .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                    .foregroundStyle(Theme.warnOrange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            case nil:
+                EmptyView()
+            }
+        }
+    }
+
+    private func restart() {
+        guard !running else { return }
+        running = true
+        attempt += 1
+        let current = attempt
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ok = SubprocessRunner.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/killall"),
+                arguments: ["Dock"],
+                timeout: 10,
+                discardOutput: true
+            ).succeeded
+            DispatchQueue.main.async {
+                running = false
+                outcome = ok ? .done : .failed
+                // 4 秒后提示自己收起；期间又点了一次就让新的那次说了算。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    if attempt == current { outcome = nil }
+                }
+            }
+        }
+    }
 }
 
 private struct ToolsMonitorSectionView: View {
