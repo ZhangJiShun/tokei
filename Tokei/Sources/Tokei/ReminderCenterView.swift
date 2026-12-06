@@ -96,7 +96,7 @@ struct ReminderLayer: ViewModifier {
 
 struct ReminderPopover: View {
     enum Tab: Hashable { case todo, all }
-    static let width: CGFloat = 300
+    static let width: CGFloat = 316
     var usage: Usage?
     @Binding var tab: Tab
     var onJump: (String) -> Void
@@ -116,7 +116,7 @@ struct ReminderPopover: View {
                 ChoiceSegmented(options: [(id: Tab.todo, label: due.isEmpty ? L("待处理") : L("待处理 %@", "\(due.count)")),
                                           (id: Tab.all, label: L("订阅到期日"))],
                                 selection: $tab)
-                    .frame(width: 168)
+                    .frame(width: max(168, Theme.fontSize(168)))
             }
             .padding(.leading, 4)
             if tab == .todo {
@@ -261,17 +261,21 @@ struct ReminderPopover: View {
                         .foregroundStyle(Theme.tTertiary)
                 }
             }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             Group {
                 if e.isManualEditable, canEdit(e) {
                     Button(e.until == nil ? L("填写") : L("修改")) { edit(e) }
                         .buttonStyle(.plain)
                         .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
                         .foregroundStyle(Theme.accent)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 } else {
                     Color.clear.frame(height: 1)
                 }
             }
-            .frame(width: 28, alignment: .trailing)
+            .frame(minWidth: 30, alignment: .trailing)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 7)
