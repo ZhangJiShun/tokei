@@ -146,36 +146,35 @@ def _content_hash(
     return h.hexdigest()[:24]
 
 
-_PURE_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = (
-    ("TokeiPaths", "TokeiPaths.swift"),
-    ("AppPreferences", "AppPreferences.swift"),
-    ("ToolRegistry", "ToolRegistry.swift"),
-    ("QuotaPolicy", "QuotaPolicy.swift"),
-    ("ClaudeSubscriptionLogic", "AccountQuotaLogic.swift"),
-    ("ClaudeSubscriptionDetails", "AccountQuotaLogic.swift"),
-    ("ClaudeSubscriptionSource", "AccountQuotaLogic.swift"),
-    ("ClaudeSubscriptionResolution", "AccountQuotaLogic.swift"),
-    ("CodexSubscriptionState", "AccountQuotaLogic.swift"),
+def _strip_swift_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
+
+
+def _core_public_symbols() -> tuple[tuple[str, str], ...]:
+    """Auto-discover public symbols declared under TokeiCore so new core files need no manual registration."""
+    if not CORE_SRC.is_dir():
+        return ()
+    decl_pat = re.compile(
+        r"^(?:public\s+)(?:final\s+|indirect\s+)?(?:struct|class|enum|protocol|actor|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)",
+        re.M,
+    )
+    discovered: list[tuple[str, str]] = []
+    for path in sorted(CORE_SRC.glob("*.swift")):
+        cleaned = _strip_swift_comments(path.read_text(encoding="utf-8"))
+        for match in decl_pat.finditer(cleaned):
+            discovered.append((match.group(1), path.name))
+    return tuple(discovered)
+
+
+_EXPLICIT_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = (
     ("UsageMetrics", "UsageMetrics.swift"),
-    ("SubprocessRunner", "SubprocessRunner.swift"),
-    ("CryptoDigest", "SubprocessRunner.swift"),
-    ("AtomicFileStore", "AtomicFileStore.swift"),
-    ("TokeiLog", "AtomicFileStore.swift"),
-    ("ClaudeDesktopSwitcher", "ClaudeDesktopSwitcher.swift"),
-    ("ClaudeDesktopSliceMeta", "ClaudeDesktopSwitcher.swift"),
-    ("ClaudeDesktopSwitchError", "ClaudeDesktopSwitcher.swift"),
-    ("FSEventWatcher", "FSEventWatcher.swift"),
     ("SystemEventTap", "SystemEventTap.swift"),
     ("FullscreenCoverWindow", "FullscreenCoverWindow.swift"),
     ("WakeActivityProbe", "WakeSchedulerRuntime.swift"),
     ("WakeRuntimeSupport", "WakeSchedulerRuntime.swift"),
     ("WakeProcessRunner", "WakeSchedulerRuntime.swift"),
-    ("WakeTargetID", "WakeCore.swift"),
-    ("WakeStateMachine", "WakeCore.swift"),
-    ("WakePresentationBuilder", "WakeCore.swift"),
-    ("WakeAuthTextClassifier", "WakeCore.swift"),
-    ("WakePolicy", "WakeCore.swift"),
-    ("WakeProvider", "WakeCore.swift"),
     ("ImageExport", "ImageExport.swift"),
     ("Theme", "Theme.swift"),
     ("LiquidGlassSurface", "LiquidGlass.swift"),
@@ -191,11 +190,9 @@ _PURE_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = (
     ("SyncSetupService", "SyncSetupService.swift"),
 )
 
-
-def _strip_swift_comments(text: str) -> str:
-    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-    text = re.sub(r"//[^\n]*", "", text)
-    return text
+_PURE_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = tuple(
+    dict.fromkeys(_core_public_symbols() + _EXPLICIT_SSOT_SYMBOLS)
+)
 
 
 def _locate_source(filename: str) -> Path | None:

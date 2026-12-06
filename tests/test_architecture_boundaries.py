@@ -322,6 +322,127 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertTrue(claude_md.is_symlink(), "CLAUDE.md 必须保持为指向 AGENTS.md 的软链接")
         self.assertEqual(claude_md.readlink().as_posix(), "AGENTS.md")
 
+    def test_swift_tests_reuse_shared_harness_not_raw_swiftc(self):
+        allowed_raw_swiftc = {"test_grok_bot_real_keychain.py"}
+        raw_call = re.compile(r'subprocess\.\w+\(\s*\[\s*["\']swiftc["\']')
+        offenders = []
+        for path in sorted((ROOT / "tests").glob("test_*.py")):
+            if path.name in allowed_raw_swiftc:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if raw_call.search(text):
+                offenders.append(path.name)
+        self.assertEqual(
+            offenders,
+            [],
+            "新增纯核心 Swift 单测须复用 tests/_swift_harness.py，禁止手写临时目录冷编 swiftc："
+            + ", ".join(offenders),
+        )
+
+    def test_no_windows_directory_or_non_macos_ci_workflows(self):
+        self.assertFalse((ROOT / "windows").exists(), "个人 macOS fork 禁止引入 windows/ 目录")
+        wf_dir = ROOT / ".github" / "workflows"
+        if wf_dir.is_dir():
+            bad = [
+                p.name
+                for p in sorted(wf_dir.glob("*"))
+                if p.is_file() and re.search(r"(linux|windows)", p.name, re.I)
+            ]
+            self.assertEqual(bad, [], f"禁止引入非 macOS 工作流：{bad}")
+
+    def test_no_cross_process_env_sniffing(self):
+        forbidden = (
+            re.compile(r"\bps\s+(?:-?eww|eww)\b"),
+            re.compile(r"\bKERN_PROCARGS\b"),
+            re.compile(r"/proc/[^/\s]+/environ"),
+        )
+        targets = _all_swift_files() + [ROOT / "usage.30s.py"]
+        offenders = []
+        for path in targets:
+            text = path.read_text(encoding="utf-8")
+            cleaned = _strip_comments(text) if path.suffix == ".swift" else text
+            for idx, line in enumerate(cleaned.splitlines(), 1):
+                for pat in forbidden:
+                    if pat.search(line):
+                        offenders.append(f"{path.relative_to(ROOT)}:{idx}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "禁止读取其他进程的环境变量（安全边界）：\n" + "\n".join(offenders),
+        )
+
+    def test_local_scripts_never_invoke_upstream_release_sh(self):
+        offenders = []
+        for script in sorted((ROOT / "scripts").glob("*.sh")):
+            for idx, line in enumerate(script.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.split("#", 1)[0]
+                if "release.sh" in code:
+                    offenders.append(f"{script.relative_to(ROOT)}:{idx}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "本地脚本禁止调用上游 release.sh：\n" + "\n".join(offenders),
+        )
+
+    def test_panel_geometry_and_brightness_overlay_invariants(self):
+        theme = _strip_comments((SRC / "Theme.swift").read_text(encoding="utf-8"))
+        self.assertRegex(theme, r"static\s+let\s+panelWidth\s*:\s*CGFloat\s*=\s*380\b")
+        self.assertRegex(theme, r"static\s+let\s+panelCornerRadius\s*:\s*CGFloat\s*=\s*20\b")
+        brightness_popover = _strip_comments((SRC / "BrightnessPopover.swift").read_text(encoding="utf-8"))
+        self.assertIsNone(
+            re.search(r"\b(NSWindow|NSPanel)\s*\(", brightness_popover),
+            "快捷/亮度弹层必须画在面板内部 SwiftUI 叠层里，禁止另开 NSWindow/NSPanel",
+        )
+
+    def test_no_new_raw_app_storage_keys_duplicating_app_preferences(self):
+        # 已有历史欠账只减不增；新增视图偏好须统一写 @AppStorage(AppPreferences.<key>.name)。
+        known_raw_debt = {
+            ("AccountQuotaCards.swift", "claudeHideSignedOut"),
+            ("AccountsPageView.swift", "grokBotQuotaEnabled"),
+            ("AccountsPageView.swift", "grokLiveQuotaEnabled"),
+            ("AppStore.swift", "showAllDevices"),
+            ("AppStore.swift", "syncEnabled"),
+            ("DashboardView.swift", "hideProjects"),
+            ("PanelView.swift", "autoPricingEnabled"),
+            ("PanelView.swift", "autoSync"),
+            ("PanelView.swift", "claudeHideSignedOut"),
+            ("PanelView.swift", "codexLiveQuotaEnabled"),
+            ("PanelView.swift", "codexSubscriptionLookupEnabled"),
+            ("PanelView.swift", "deviceName"),
+            ("PanelView.swift", "doubaoWorkQuotaEnabled"),
+            ("PanelView.swift", "grokBotQuotaEnabled"),
+            ("PanelView.swift", "grokLiveQuotaEnabled"),
+            ("PanelView.swift", "panelAutoCollapse"),
+            ("PanelView.swift", "panelBackdropMotion"),
+            ("PanelView.swift", "quotaAlertPredict"),
+            ("PanelView.swift", "quotaAlertQuiet"),
+            ("PanelView.swift", "quotaAlertQuietEnd"),
+            ("PanelView.swift", "quotaAlertQuietStart"),
+            ("PanelView.swift", "quotaAlertThreshold"),
+            ("PanelView.swift", "qwenWorkQuotaEnabled"),
+            ("PanelView.swift", "sitReminderInterval"),
+            ("PanelView.swift", "sitReminderOn"),
+            ("PanelView.swift", "syncDir"),
+            ("PanelView.swift", "syncInterval"),
+            ("ProjectTrailView.swift", "hideProjects"),
+        }
+        prefs_text = (CORE_SRC / "AppPreferences.swift").read_text(encoding="utf-8")
+        pref_names = set(re.findall(r'PrefKey\(\s*"([^"]+)"', prefs_text))
+        found: set[tuple[str, str]] = set()
+        for path in sorted(SRC.glob("*.swift")):
+            cleaned = _strip_comments(path.read_text(encoding="utf-8"))
+            for match in re.finditer(r'@AppStorage\(\s*"([^"]+)"', cleaned):
+                key = match.group(1)
+                if key in pref_names:
+                    found.add((path.name, key))
+        new_offenders = sorted(f"{fn}: @AppStorage(\"{key}\")" for fn, key in (found - known_raw_debt))
+        self.assertEqual(
+            new_offenders,
+            [],
+            "新增 @AppStorage 必须引用 AppPreferences.<key>.name（禁止手写字符串字面量）：\n"
+            + "\n".join(new_offenders),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -46,7 +46,7 @@ class TabBarRevealTests(unittest.TestCase):
         self.assertIn("scheduleLeave()", hold, "鼠标离开底栏后要按位置藏回去")
         leave = model[model.index("private func scheduleLeave()"):model.index("private func scrollChanged()")]
         self.assertIn("guard peeking || deferredHide, !hovering", leave, "鼠标还停在底栏上不藏")
-        # 场景清单 docs/floating-tabbar-scenarios.md 第 11 条：只认用户自己滚的方向，程序滚动只记位置。
+        # 只认用户自己滚的方向，程序滚动只记位置。
         scroll = model[model.index("private func scrollChanged()"):model.index("private func contentResized()")]
         self.assertIn("guard now - lastWheel < Self.userScrollWindow else {\n            direction.reset(", scroll,
                       "程序滚动（切「热点 / 日报」回顶等）不算方向、不改显示")

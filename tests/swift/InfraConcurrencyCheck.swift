@@ -64,6 +64,12 @@ struct InfraConcurrencyCheck {
         // 4. FSEventWatcher canonicalPath resolves realpath
         let realTmp = FSEventWatcher.canonicalPath(tmpDir.path)
         try expect(!realTmp.isEmpty, "canonicalPath must return non-empty resolved path")
+        let varTmp = FSEventWatcher.canonicalPath("/var/tmp")
+        let privateVarTmp = FSEventWatcher.canonicalPath("/private/var/tmp")
+        try expect(
+            varTmp == privateVarTmp && varTmp.hasPrefix("/private/var"),
+            "canonicalPath must resolve /var symlink to /private/var, got \(varTmp)"
+        )
 
         print("infra concurrency checks passed")
     }

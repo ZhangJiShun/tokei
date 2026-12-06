@@ -18,7 +18,7 @@ import SwiftUI
 //   nobackdrop 藏掉皮肤背景动画层          noanim      背景层留着但不动
 //   nohit      页面内容不参与命中检测（量按钮、悬停等交互区域每帧跟着滚动更新的开销上限）
 //   nocardhover 卡片（Card）不挂悬停跟踪区域
-// （2026-12-04 量过：这几层都不是滚动卡的原因，见 docs/incidents.md。）
+// （2026-12-04 量过：这几层都不是滚动卡的原因。）
 enum ScrollPerf {
     private static let variants: Set<String> = PerfVariant.all
     private static var window: PanelWindow?

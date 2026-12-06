@@ -68,7 +68,7 @@ check_added_lines() {
 while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
 
-    if grep -E -q '(^|/)\.env($|\.)|\.p12$|\.pem$|\.mobileprovision$|^(\.workbuddy|redesign)/|^docs/tokei-redesign-design-tokens\.md$' <<< "$f"; then
+    if grep -E -q '(^|/)\.env($|\.)|\.p12$|\.pem$|\.mobileprovision$|^\.claude/settings\.local\.json$|^(\.workbuddy|redesign)/|^docs/tokei-redesign-design-tokens\.md$' <<< "$f"; then
         fail "暂存区包含敏感文件或禁止入库的外部工具文件：${f}"
     fi
 

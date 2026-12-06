@@ -53,6 +53,65 @@ class SettingsLinkTests(unittest.TestCase):
         bad = sorted(f"{name}: ai-{t}" for name, t in targets if t not in tool_ids)
         self.assertEqual(bad, [], "深链指向 AI 工具页里没有的工具：\n" + "\n".join(bad))
 
+    def test_every_network_preference_is_registered_in_privacy_ui(self):
+        prefs_text = (ROOT / "Tokei" / "Sources" / "TokeiCore" / "AppPreferences.swift").read_text(encoding="utf-8")
+        net_start = prefs_text.index("// Network & provider quota lookups")
+        net_end = prefs_text.index("// Quota alerts", net_start)
+        net_section = prefs_text[net_start:net_end]
+        pref_keys = re.findall(r"public\s+static\s+let\s+(\w+)\s*=\s*PrefKey\(", net_section)
+        self.assertTrue(pref_keys, "未从 AppPreferences.swift 提取到联网偏好键")
+
+        settings = (SRC / "PanelView+Settings.swift").read_text(encoding="utf-8")
+        items_start = settings.index("var privacyNetworkItems: [PrivacyNetworkItem]")
+        page_start = settings.index("var settingsPrivacyPage: some View", items_start)
+        items_block = settings[items_start:page_start]
+        page_block = settings[page_start:page_start + 3500]
+
+        reset_map = {
+            "codexResetAnnouncementsEnabled": "showsResetAnnouncements(.codex)",
+            "antigravityResetAnnouncementsEnabled": "showsResetAnnouncements(.antigravity)",
+            "claudeResetAnnouncementsEnabled": "showsResetAnnouncements(.claude)",
+            "grokBotResetAnnouncementsEnabled": "showsResetAnnouncements(.grokBot)",
+        }
+
+        missing = []
+        for key in pref_keys:
+            if key in reset_map:
+                if reset_map[key] not in items_block:
+                    missing.append(f"{key} -> {reset_map[key]}")
+            elif key == "autoPricingEnabled":
+                if key not in page_block:
+                    missing.append(f"{key} (settingsPrivacyPage)")
+            elif key not in items_block:
+                missing.append(f"{key} (privacyNetworkItems)")
+
+        self.assertIn("openCodeGoQuotaEnabled", items_block)
+        self.assertEqual(
+            missing,
+            [],
+            "新增或现有的联网偏好键未登记到「隐私与网络」界面：\n" + "\n".join(missing),
+        )
+
+    def test_every_privacy_network_item_tool_matches_settings_row(self):
+        settings = (SRC / "PanelView+Settings.swift").read_text(encoding="utf-8")
+        switch_block = settings[settings.index("var settingsCardSwitches: [SettingsCardSwitch] {"):]
+        switch_block = switch_block[:switch_block.index("\n    }\n")]
+        tool_ids = set(re.findall(r'\(\s*"([\w-]+)"\s*,', switch_block))
+
+        items_start = settings.index("var privacyNetworkItems: [PrivacyNetworkItem]")
+        page_start = settings.index("var settingsPrivacyPage: some View", items_start)
+        items_block = settings[items_start:page_start]
+        item_tools = set(re.findall(r'\.init\(\s*tool:\s*"([\w-]+)"', items_block))
+        self.assertTrue(item_tools, "未从 privacyNetworkItems 提取到 tool ID")
+
+        orphans = sorted(t for t in item_tools if t != "tokei-news" and t not in tool_ids)
+        self.assertEqual(
+            orphans,
+            [],
+            "privacyNetworkItems 中存在在 settingsCardSwitches 找不到对应行（无法深链跳转）的工具：\n"
+            + "\n".join(orphans),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

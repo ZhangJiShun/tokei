@@ -44,7 +44,6 @@ class DevInstallTests(unittest.TestCase):
         text = SCRIPT.read_text()
         self.assertIn("Tokei Local Dev", text)
         self.assertIn("TOKEI_CODESIGN_IDENTITY", text)
-        self.assertIn("Tokei Local Dev", (ROOT / "AGENTS.md").read_text(), "证书名要和项目规则里写的一致")
 
     def test_it_stops_when_other_worktrees_have_uncommitted_app_changes(self):
         """别的工作目录（如 Antigravity）有没提交的改动时，装机会让 App 里看不到它们：先停下提示。"""
@@ -53,7 +52,6 @@ class DevInstallTests(unittest.TestCase):
         self.assertIn("TOKEI_ALLOW_DIRTY_OTHERS", text)
         self.assertIn("\nensure_no_dirty_worktrees\n", text)
         self.assertLess(text.index("\nensure_no_dirty_worktrees\n"), text.index("# ---------- 编译 ----------"))
-        self.assertIn("装机防覆盖", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
 
     def test_it_refuses_to_install_code_missing_latest_mainline(self):
         """缺私有仓 glass-redesign 最新提交的代码装上去会盖掉刚合并的改动：编译前必须拒装。"""
@@ -64,7 +62,6 @@ class DevInstallTests(unittest.TestCase):
         self.assertIn("TOKEI_ALLOW_STALE", text)
         self.assertIn("\nensure_contains_mainline\n", text)
         self.assertLess(text.index("\nensure_contains_mainline\n"), text.index("# ---------- 编译 ----------"))
-        self.assertIn("装机防覆盖", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ import Foundation
 
 /// 资讯页的数据仓库：AIHOT 热点榜、事件摘要、日报。
 ///
-/// 联网规则（docs/runtime-side-effects.md 有登记）：
+/// 联网规则（由 tests/test_aihot_news.py 与 AIHotClient 守卫）：
 /// - 只在资讯页开着、面板可见时才拉（`refreshVisible`，页面每分钟叫一次，这里自己节流）；关着面板、关掉开关都不联网。
 /// - 热点榜每 10 分钟一次，带 If-None-Match（没变 304）；顶部手动刷新遵守 AIHOT 最短 60 秒间隔；
 ///   日报目录 30 分钟一次且只在还没拿到北京时间今天那期时才拉；某一期日报只在要显示时拉一次，另外看着某一期时预拉它的前后一天（已有缓存的不拉）；

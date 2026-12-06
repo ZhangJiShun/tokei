@@ -193,7 +193,7 @@ if [ -z "${TOKEI_CODESIGN_IDENTITY:-}" ]; then
     else
         export TOKEI_CODESIGN_IDENTITY="-"
         echo "!! 没找到「${IDENTITY_NAME}」证书，用 ad-hoc 签名：每次重装后可能要重新保存 Provider 密钥。"
-        echo "   一次性解决办法见 AGENTS.md 的「本地签名证书」。"
+        echo "   一次性解决办法：钥匙串访问 → 证书助理 → 创建自签名代码签名证书「Tokei Local Dev」。"
     fi
 fi
 echo "==> 编译并打包（签名: ${TOKEI_CODESIGN_IDENTITY}，架构: ${TOKEI_ARCHS:-arm64}）"

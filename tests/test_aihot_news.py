@@ -47,8 +47,10 @@ class AIHotNewsWiringTests(unittest.TestCase):
         self.assertIn("settingsToggleRow(L(\"资讯（AIHOT 热点与日报）\"), isOn: $aihotNewsEnabled)", settings)
         self.assertIn("NewsStore.shared.stopAll()", settings, "关掉开关要取消进行中的请求")
         self.assertIn('.init(tool: "tokei-news"', settings, "资讯联网应登记在联网一览")
-        registry = (ROOT / "docs" / "runtime-side-effects.md").read_text(encoding="utf-8")
-        self.assertIn("aihot_news_cache.json", registry, "新的联网与落盘要登记")
+        news_store = self.read("NewsStore.swift")
+        aihot_client = self.read("AIHotClient.swift")
+        self.assertIn("aihot_news_cache.json", news_store, "资讯缓存文件名契约应保持一致")
+        self.assertIn("aihot.news", aihot_client, "AIHOT 客户端必须校验目标域名")
 
     def test_news_page_never_polls_offscreen_or_when_hidden(self):
         page = self.read("NewsPageView.swift")

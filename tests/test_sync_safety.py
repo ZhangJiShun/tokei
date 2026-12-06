@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import io
 import json
 import stat
@@ -147,6 +148,38 @@ class SyncSnapshotSafetyTests(unittest.TestCase):
                 self.assertEqual(USAGE.write_sync_snapshot(), 0)
             snapshot = json.loads((Path(tmp) / "test-device.json").read_text(encoding="utf-8"))
             self.assertEqual(snapshot["_quota_anchors"], {"codex": anchors["codex"]})
+
+    def test_sync_safe_payload_never_mutates_input_and_handles_malformed_fields(self):
+        payload = {
+            "_errors": {
+                "antigravity_quota": "http://127.0.0.1:9999/secret",
+                "opencode_go_quota": "token=abc",
+                "claude": "network timeout",
+            },
+            "codex": {"account": {"email": "alice@example.invalid"}, "ranges": {"today": {"in": 10}}},
+            "claude": {"accounts": [{"org": "org-1"}], "q5": 12, "ranges": {"today": {"in": 20}}},
+            "kimicode": {"p5": 10, "pw": 20, "plan": "pro", "ranges": {"today": {"in": 30}}},
+            "devin": {"quota": {"email": "devin@example.invalid"}, "ranges": {}},
+            "minimax": {"quota": {"account": "acct"}, "ranges": {}},
+            "opencode": {"quota": {"pct": 50}, "ranges": {}},
+            "_quota_anchors": {
+                "claude@org-uuid-1": [{"reset": 1700000000}],
+                "codex": [{"reset": 1700000000}],
+            },
+        }
+        original = copy.deepcopy(payload)
+        sanitized = USAGE._sync_safe_usage_payload(payload)
+        self.assertEqual(payload, original, "_sync_safe_usage_payload 不得原地修改调用方传入的字典")
+        self.assertEqual(sanitized["_errors"], {"claude": "network timeout"})
+        self.assertNotIn("account", sanitized["codex"])
+        self.assertNotIn("accounts", sanitized["claude"])
+        self.assertEqual(sanitized["kimicode"], {"ranges": {"today": {"in": 30}}})
+
+        malformed = {"_errors": "not-a-dict", "kimicode": None, "codex": []}
+        malformed_copy = copy.deepcopy(malformed)
+        out = USAGE._sync_safe_usage_payload(malformed)
+        self.assertEqual(malformed, malformed_copy)
+        self.assertEqual(out["_errors"], "not-a-dict")
 
 
 if __name__ == "__main__":

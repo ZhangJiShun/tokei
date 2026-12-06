@@ -122,6 +122,16 @@ class CollectorContractTests(unittest.TestCase):
             float(USAGE._LOCK_WAIT_SECONDS),
             "DataLoader.routineScanTimeout must strictly exceed collector _LOCK_WAIT_SECONDS",
         )
+        self.assertGreater(
+            routine_timeout,
+            float(USAGE._PROVIDER_QUOTA_TOTAL_TIMEOUT),
+            "DataLoader.routineScanTimeout must strictly exceed collector _PROVIDER_QUOTA_TOTAL_TIMEOUT",
+        )
+        self.assertGreater(
+            routine_timeout,
+            float(USAGE._LOCK_WAIT_SECONDS) + float(USAGE._PROVIDER_QUOTA_TOTAL_TIMEOUT),
+            "DataLoader.routineScanTimeout must strictly exceed lock wait + provider quota total timeout",
+        )
 
     def test_dataloader_logs_collector_errors_before_stripping(self):
         text = DATALOADER_SWIFT.read_text(encoding="utf-8")

@@ -55,6 +55,21 @@ class StatusHoverBehaviourTests(unittest.TestCase):
         self.assertLess(show_block.index("model.animateUpdates = false"), show_block.index("model.content = pending"))
         self.assertLess(show_block.index("place()"), show_block.index("model.visible = true"))
 
+    def test_global_mouse_monitor_retained_and_cleaned_up(self):
+        """macOS 状态栏窗口收不到 NSTrackingArea，悬停卡片必须保留全局鼠标监视并在 deinit 释放。"""
+        attach_start = self.ctl.index("func attach(to button: NSStatusBarButton)")
+        deinit_start = self.ctl.index("deinit {")
+        attach_block = self.ctl[attach_start:deinit_start]
+        deinit_block = self.ctl[deinit_start:self.ctl.index("private func refreshMenuBarBands()")]
+        self.assertIn("addGlobalMonitorForEvents(matching: .mouseMoved)", attach_block)
+        self.assertIn("removeMonitor(moveMonitor)", deinit_block)
+
+    def test_hover_card_hosting_view_keeps_sizing_options_for_fitting_size(self):
+        """悬停卡片依赖 fittingSize 量尺寸，不能把 NSHostingView.sizingOptions 置空。"""
+        code_only = "\n".join(line.split("//")[0] for line in self.card.splitlines())
+        self.assertNotRegex(code_only, r"\bsizingOptions\s*=\s*\[\s*\]")
+        self.assertIn("fittingSize", code_only)
+
 
 if __name__ == "__main__":
     unittest.main()

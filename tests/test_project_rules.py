@@ -1,5 +1,6 @@
 import getpass
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -16,49 +17,42 @@ class ProjectRulesTests(unittest.TestCase):
         self.assertEqual(os.readlink(claude), "AGENTS.md")
         self.assertTrue((ROOT / "AGENTS.md").is_file())
 
-    def test_agents_md_keeps_the_backup_and_sync_manual(self):
-        text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        for needle in (
-            "ZhangJiShun/tokei-glass",      # 私有备份仓库
-            "git push private glass-redesign",
-            "同步上游",
-            "同步记录",
-            "scripts/publish-public.sh",      # 公开仓库只能经这个脚本更新（有安全检查）
-            "不手敲 `git push origin`",
-            "scripts/dev-install.sh",
-            "release.sh",
-        ):
-            self.assertIn(needle, text, f"AGENTS.md 缺少：{needle}")
+    def test_agent_docs_have_no_broken_local_links(self):
+        """根指令及可选 REVIEW.md 若引用仓库内文件或目录路径，目标必须真实存在。"""
+        path_pat = re.compile(
+            r"(?:`|\()((?:docs|scripts|tests|Tokei)/[A-Za-z0-9_./-]+|(?:REVIEW\.md|CONTEXT\.md|usage\.30s\.py|release\.sh))(?=`|\))"
+        )
+        broken = []
+        for doc_name in ("AGENTS.md", "REVIEW.md"):
+            doc = ROOT / doc_name
+            if not doc.is_file():
+                continue
+            in_fence = False
+            for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+                if line.strip().startswith("```"):
+                    in_fence = not in_fence
+                    continue
+                if in_fence:
+                    continue
+                for m in path_pat.finditer(line):
+                    ref = m.group(1)
+                    if any(ch in ref for ch in ("<", "*", "{", "…")) or "tokei-redesign-" in ref:
+                        continue
+                    target = ROOT / ref.rstrip("/")
+                    if not target.exists():
+                        broken.append(f"{doc_name}:{lineno} -> {ref}")
+        self.assertEqual(broken, [], "指令文档中存在断链：\n" + "\n".join(broken))
 
-    def test_agents_md_stays_concise_and_links_split_docs(self):
+    def test_agents_md_stays_within_budget(self):
         agents_path = ROOT / "AGENTS.md"
         text = agents_path.read_text(encoding="utf-8")
         lines = text.splitlines()
-        self.assertLessEqual(len(lines), 130, f"AGENTS.md 应保持精简索引（当前 {len(lines)} 行）")
+        self.assertLessEqual(len(lines), 40, f"AGENTS.md 应保持精简（当前 {len(lines)} 行）")
         self.assertLessEqual(
             len(text.encode("utf-8")),
-            12288,
-            f"AGENTS.md 字节数超出精简上限（当前 {len(text.encode('utf-8'))} B）",
+            2560,
+            f"AGENTS.md 字节数超出上限（当前 {len(text.encode('utf-8'))} B）",
         )
-        for doc_rel in (
-            "REVIEW.md",
-            "CONTEXT.md",
-            "docs/sync-and-backup.md",
-            "docs/fork-features.md",
-            "docs/runtime-side-effects.md",
-            "docs/incidents.md",
-        ):
-            self.assertIn(doc_rel, text, f"AGENTS.md 缺少拆分文档索引：{doc_rel}")
-            self.assertTrue((ROOT / doc_rel).is_file(), f"索引指向的文件不存在：{doc_rel}")
-
-    def test_review_md_exists_and_stays_concise(self):
-        review_path = ROOT / "REVIEW.md"
-        self.assertTrue(review_path.is_file(), "缺少根目录 REVIEW.md")
-        text = review_path.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        self.assertLessEqual(len(lines), 120, f"REVIEW.md 应保持精简（当前 {len(lines)} 行）")
-        for needle in ("高危红线区", "忽略路径", "三轮刹车", "必须修", "小建议", "历史遗留"):
-            self.assertIn(needle, text, f"REVIEW.md 缺少核心章节或规则：{needle}")
 
     def test_pre_commit_hook_syntax_and_guards(self):
         hook = ROOT / "scripts" / "hooks" / "pre-commit"
@@ -104,6 +98,12 @@ class ProjectRulesTests(unittest.TestCase):
             self.assertEqual(clean.returncode, 0, f"正常提交被误拦：{clean.stderr}")
 
             # 2. 敏感文件与中文路径下的敏感文件必须拦截（验证 core.quotePath=false）
+            (repo / ".claude").mkdir()
+            (repo / ".claude" / "settings.local.json").write_text('{"permissions":{}}\n', encoding="utf-8")
+            subprocess.run(["git", "add", "-f", ".claude/settings.local.json"], cwd=repo, check=True)
+            self.assertNotEqual(run_hook(repo).returncode, 0, ".claude/settings.local.json 未被拦住")
+            unstage_and_remove(repo, ".claude/settings.local.json")
+
             (repo / "中文目录").mkdir()
             (repo / "中文目录" / ".env").write_text("SECRET=1\n", encoding="utf-8")
             subprocess.run(["git", "add", "-f", "中文目录/.env"], cwd=repo, check=True)
