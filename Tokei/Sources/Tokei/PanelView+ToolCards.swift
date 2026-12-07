@@ -78,11 +78,10 @@ extension PanelView {
     // MARK: - Codex 卡片
     @ViewBuilder
     func codexBlock(_ x: CodexStat, _ r: CodexRange) -> some View {
-        let hasQuotaData = x.p5 != nil || x.pw != nil || x.reserveQuota != nil ||
-            (x.reset_cards?.count ?? 0) > 0
+        let reserve = x.reserveRanges?.get(sel)
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Codex", tint: Theme.codex, sessions: r.sessions, toolID: "codex")
-            if r.sessions > 0 {
+            if r.hasUsage {
                 CostHeadline(value: Fmt.human(r.in + r.cached + r.out), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: nativeMoney(r.cost))
                 metricGrid([],
                     hit: r.hit, extra: {
@@ -98,13 +97,13 @@ extension PanelView {
                     tokenModelDisclosure(r.models, open: modelListOpen("codex"), tint: Theme.codex,
                                          reasonIncludedInOutput: true, perf: r.perf)
                 }
-            } else if hasQuotaData {
+            } else if x.hasQuotaData && reserve?.hasUsage != true {
                 usageEmptyHint(recent: recentUsageHint { key in
                     let range = x.ranges.get(key)
                     return range.in + range.out + range.reason
                 })
             }
-            if hasQuotaData {
+            if x.hasQuotaData {
                 thinDivider
             }
             if let p5 = x.p5 {
@@ -122,7 +121,7 @@ extension PanelView {
                          reset: q.resetsAt, tint: Theme.codex, stale: q.stale == true)
             }
             // Reserve 用量明细:只有按模型一行,紧跟额度行。
-            if let reserve = x.reserveRanges?.get(sel), reserve.sessions > 0 {
+            if let reserve, reserve.hasUsage {
                 codexReserveBlock(reserve)
             }
             if x.p5_stale == true || x.pw_stale == true || x.reserveQuota?.stale == true {
@@ -144,7 +143,7 @@ extension PanelView {
                         .background(Capsule().fill(Theme.codex.opacity(0.16)))
                 }
             }
-            if r.sessions > 0 && !hasQuotaData {
+            if r.hasUsage && !x.hasQuotaData {
                 thinDivider
                 quotaStateNotice(
                     title: L("暂未读取到额度数据"),
@@ -343,7 +342,8 @@ extension PanelView {
                         .init("bolt.fill", L("缓存"), Fmt.human(r.cached)),
                     ]
                     if r.thoughts > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.thoughts))) }
-                    return items + perfMetrics(r.perf)
+                    let speedHelp = L("共 %@ 个有效请求。回复 token 合计 ÷ 流式时长合计。流式时长从首个 token 到结束，包含流中的思考时间。首个 token 前的等待见 TTFT。", r.perf?.n ?? 0)
+                    return items + perfMetrics(r.perf, speedHelp: speedHelp)
                 }(), tint: Theme.gemini)
                 if !r.models.isEmpty {
                     let geminiRows = r.models.map { m in
@@ -393,15 +393,32 @@ extension PanelView {
     func openCodeBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat?) -> some View {
         if let quota {
             tokenAndQuotaBlock(
-                title: "OpenCode", toolID: "opencode", tint: Theme.opencode, r, quota: quota,
+                title: "OpenCode", toolID: "opencode", tint: Theme.opencode, r,
+                quota: openCodeQuotaForDisplay(quota),
                 modelsOpen: modelListOpen("opencode"),
                 emptyHint: L("暂时无法查询 OpenCode Go 额度。"),
                 quotaHint: quota.available ? nil : openCodeGoQuotaMessage(quota.status),
-                settingsRow: "ai-opencode")
+                settingsRow: "ai-opencode",
+                expiresAtReset: true)
         } else {
             tokenUsageBlock(title: "OpenCode", r, tint: Theme.opencode,
                             modelsOpen: modelListOpen("opencode"), toolID: "opencode")
         }
+    }
+
+    private func openCodeQuotaForDisplay(_ quota: ProviderQuotaStat) -> ProviderQuotaStat {
+        var display = quota
+        display.windows = quota.windows.map { window in
+            var displayWindow = window
+            switch window.id {
+            case "opencode-go-5h": displayWindow.title = "5h 剩余" // l10n-ignore
+            case "opencode-go-weekly": displayWindow.title = "周剩余" // l10n-ignore
+            case "opencode-go-monthly": displayWindow.title = "月剩余" // l10n-ignore
+            default: break
+            }
+            return displayWindow
+        }
+        return display
     }
 
     func openCodeGoQuotaMessage(_ status: String?) -> String {
@@ -427,7 +444,8 @@ extension PanelView {
     func tokenAndQuotaBlock(
         title: String, toolID: String, tint: Color, _ r: TokenUsageRange,
         quota: ProviderQuotaStat, modelsOpen: Binding<Bool>, emptyHint: String,
-        quotaHint: String? = nil, settingsRow: String? = nil
+        quotaHint: String? = nil, settingsRow: String? = nil,
+        expiresAtReset: Bool = false
     ) -> some View {
         let hasUsage = r.sessions > 0
         return RevealVStack(alignment: .leading, spacing: 11) {
@@ -445,7 +463,7 @@ extension PanelView {
             }
             if quota.available {
                 if hasUsage { thinDivider }
-                providerQuotaContent(quota, tint: tint)
+                providerQuotaContent(quota, tint: tint, expiresAtReset: expiresAtReset)
             } else if let hint = quotaHint ?? (hasUsage ? nil : emptyHint) {
                 if hasUsage { thinDivider }
                 settingsLinkHint(hint, row: settingsRow)
@@ -531,7 +549,9 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func providerQuotaContent(_ quota: ProviderQuotaStat, tint: Color) -> some View {
+    func providerQuotaContent(
+        _ quota: ProviderQuotaStat, tint: Color, expiresAtReset: Bool = false
+    ) -> some View {
         if quota.plan != nil || quota.account != nil {
             HStack(spacing: 6) {
                 if let plan = quota.plan, !plan.isEmpty {
@@ -552,14 +572,17 @@ extension PanelView {
         ForEach(quota.windows) { window in
             if window.usage_known, let used = window.used_pct {
                 // 采集器给的窗口名、说明是中文原文，显示时才翻译。
-                let windowStale = quota.windowIsStale(window) || (window.reset.map { $0 <= nowEpoch } ?? false)
+                let windowStale = expiresAtReset
+                    ? (quota.stale || SubscriptionQuotaPresentation.hasResetSinceReading(stale: true, reset: window.reset))
+                    : (quota.windowIsStale(window) || (window.reset.map { $0 <= nowEpoch } ?? false))
                 quotaRow(
                     title: L10n.data(window.title),
                     pct: max(0, min(100, 100 - used)),
                     detail: window.detail.map { L10n.data($0) },
                     reset: window.reset,
                     tint: tint,
-                    stale: windowStale
+                    stale: windowStale,
+                    dimWhenStale: !expiresAtReset
                 )
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -859,13 +882,21 @@ extension PanelView {
         displayedRange: RangeKey
     ) -> some View {
         let hasActivity = r.sessions > 0 || r.calls > 0 || r.turns > 0
-        let hasUsage = usage.totalTokens > 0 || usage.requests > 0
+        let hasSelectedUsage = usage.totalTokens > 0 || usage.requests > 0
         let usageStatus = stat.quota.usage_fetch?.status
         let quotaUpdated = stat.quota.available && !stat.quota.stale && stat.quota.source == "grok-bot-api"
+        let recentUsage: TokenUsageRange? = {
+            guard displayedRange == .today, !hasSelectedUsage, usageStatus != "complete",
+                  let fetch = stat.quota.usage_fetch, fetch.latest_day != nil,
+                  let latest = fetch.latest_usage, latest.totalTokens > 0 else { return nil }
+            return latest
+        }()
+        let hasUsage = hasSelectedUsage || recentUsage != nil
+        let periodLabel = recentUsage == nil ? displayedRange.label : stat.quota.usage_fetch?.latest_day
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Grok Bot", tint: Theme.grokBot,
                      sessions: r.sessions > 0 ? r.sessions : usage.sessions,
-                     toolID: (hasActivity || hasUsage) ? "grok-bot" : nil,
+                     toolID: (hasActivity || hasSelectedUsage) ? "grok-bot" : nil,
                      range: displayedRange)
             if hasUsage {
                 if displayedRange != sel {
@@ -874,12 +905,16 @@ extension PanelView {
                         .foregroundStyle(Theme.tTertiary)
                 }
                 providerTokenUsageContent(
-                    usage,
+                    recentUsage ?? usage,
                     modelsOpen: modelListOpen("grok-bot"),
                     tint: Theme.grokBot,
-                    periodLabel: displayedRange.label
+                    periodLabel: periodLabel
                 )
-                if usageStatus == "unavailable" {
+                if recentUsage != nil {
+                    Text(L("今日 Token 明细待更新"))
+                        .font(.system(size: Theme.fontSize(8.5)))
+                        .foregroundStyle(Theme.tTertiary)
+                } else if usageStatus == "unavailable" {
                     Text(L("官方用量暂未更新 · 显示已保存的记录"))
                         .font(.system(size: Theme.fontSize(8.5)))
                         .foregroundStyle(Theme.tTertiary)
@@ -889,7 +924,9 @@ extension PanelView {
                         .foregroundStyle(Theme.tTertiary)
                 }
                 if hasActivity {
-                    Text(L("本地记录 · %@ 条消息 · %@ 次响应", r.turns, r.calls))
+                    Text(recentUsage == nil
+                         ? L("本地记录 · %@ 条消息 · %@ 次响应", r.turns, r.calls)
+                         : L("今日本地记录 · %@ 条消息 · %@ 次响应", r.turns, r.calls))
                         .font(.system(size: Theme.fontSize(8.5)))
                         .foregroundStyle(Theme.tTertiary)
                 }
@@ -927,7 +964,7 @@ extension PanelView {
             }
             if stat.quota.available {
                 if hasActivity || hasUsage { thinDivider }
-                providerQuotaContent(stat.quota, tint: Theme.grokBot)
+                providerQuotaContent(stat.quota, tint: Theme.grokBot, expiresAtReset: true)
             } else if grokBotQuotaEnabled {
                 Text(GrokBotHelperManager.isBackgroundAccessBlocked
                      ? L("为避免系统授权弹窗，已暂停后台查询；历史统计保留")
@@ -946,7 +983,8 @@ extension PanelView {
         if quota.available && !quota.stale && quota.source == "grok-bot-api" {
             return quota.usage_fetch?.status == "complete"
                 ? L("额度已更新 · 该时段暂无官方用量记录")
-                : L("额度已更新 · 该时段用量明细暂不可用")
+                : quota.usage_fetch?.latest_day.map { L("最近一笔 Token 明细 · %@", $0) }
+                    ?? L("额度已更新 · 该时段用量明细暂不可用")
         }
         return L("本地活动 · 该时段用量明细暂不可用")
     }
@@ -955,11 +993,12 @@ extension PanelView {
     @ViewBuilder
     func grokBlock(_ g: GrokStat, _ r: GrokRange) -> some View {
         let hasUsage = r.sessions > 0 || r.usage_calls > 0
-        let quotaState = SubscriptionQuotaState.resolve([
-            (value: g.pct, stale: g.stale),
-        ])
         let periodEnded = SubscriptionQuotaPresentation.hasResetSinceReading(
-            stale: g.stale == true, reset: g.reset)
+            stale: true, reset: g.reset)
+        let stale = g.stale == true || periodEnded
+        // 旧版采集器在周期过期后会抹掉 reset 并把用量清零。
+        let used = stale && g.reset == nil && g.pct == 0 ? nil : g.pct
+        let quotaState = SubscriptionQuotaState.resolve([(value: used, stale: stale)])
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Grok", tint: Theme.grok, sessions: r.sessions, toolID: "grok")
             if hasUsage {
@@ -974,6 +1013,9 @@ extension PanelView {
                         }
                         items.append(.init("arrow.down", L("输入"), Fmt.human(r.in)))
                         items.append(.init("bolt.fill", L("缓存读"), Fmt.human(r.cr)))
+                        if r.cw > 0 {
+                            items.append(.init("square.stack", L("缓存写"), Fmt.human(r.cw)))
+                        }
                         items.append(.init("arrow.up", L("输出"), Fmt.human(r.out)))
                         if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
                         items.append(.init("waveform", L("调用"), "\(r.usage_calls)"))
@@ -995,7 +1037,11 @@ extension PanelView {
                         items.append(.init("speedometer", L("响应"), String(format: "%.1fs", Double(response) / 1000)))
                     }
                     // 首字时间 Grok 自己已有统计，这里只补输出速度
-                    items += perfMetrics(r.perf, includeTTFT: false)
+                    let estimated = r.perf?.estimated ?? 0
+                    let speedHelp = estimated > 0
+                        ? L("%@ 次调用按客户端思考和输出阶段估算，计入推理 Token，扣除首字等待和工具执行时间。", estimated)
+                        : nil
+                    items += perfMetrics(r.perf, includeTTFT: false, speedHelp: speedHelp)
                     if (r.errors ?? 0) > 0 {
                         items.append(.init("exclamationmark.triangle", L("错误"), "\(r.errors ?? 0)"))
                     }
@@ -1022,17 +1068,17 @@ extension PanelView {
             } else if quotaState != .unavailable {
                 usageEmptyHint(recent: recentUsageHint { key in
                     let range = g.ranges.get(key)
-                    return range.in + range.out + range.cr + range.reason
+                    return range.in + range.out + range.cr + range.cw + range.reason
                 })
             }
 
-            if let pct = g.pct {
+            if let pct = used {
                 thinDivider
                 let title = (g.window == "month") ? L("月 剩余") : L("周 剩余")
                 // 总剩余：同一周额度池。分产品 usagePercent 是该产品在池内的占用占比，不是独立额度剩余。
                 quotaRow(title: title, pct: 100 - pct, reset: g.reset,
-                         tint: Theme.grok, stale: g.stale == true)
-                cycleSpendRow("grok", reset: g.reset)
+                         tint: Theme.grok, stale: stale, dimWhenStale: false)
+                if !periodEnded { cycleSpendRow("grok", reset: g.reset) }
                 // 周期结束后，分产品占比说的是上一个周期，不再列出
                 ForEach(periodEnded ? [] : g.products.filter { $0.pct != nil }) { product in
                     if let used = product.pct {
@@ -1060,7 +1106,7 @@ extension PanelView {
             } else if g.auth_expired == true {
                 if hasUsage { thinDivider }
                 grokAuthExpiredNotice(g)
-            } else if hasUsage {
+            } else if hasUsage || g.pct != nil {
                 thinDivider
                 quotaStateNotice(
                     title: L("暂未读取到额度数据"),
@@ -1103,6 +1149,7 @@ extension PanelView {
 
     func grokQuotaSourceLabel(_ source: String?) -> String {
         switch source {
+        case "cli": return "Grok CLI"
         case "live": return L("Grok 实时接口")
         case "cache": return L("Grok 本地缓存")
         default: return L("Grok 本地日志")
@@ -1774,13 +1821,14 @@ extension PanelView {
 
     /// 输出速度、首字时间两格，只在有样本时出现。速度 = 输出 token 总数 ÷ 生成总时长，
     /// 拿不到首字时间的请求速度含等待（端到端）；首字时间有长尾，取中位数。
-    func perfMetrics(_ perf: PerfStat?, includeTTFT: Bool = true) -> [Metric] {
+    func perfMetrics(_ perf: PerfStat?, includeTTFT: Bool = true, speedHelp: String? = nil) -> [Metric] {
         guard let perf, perf.n > 0 else { return [] }
         let includesWait = (perf.en ?? 0) > 0
-        var items: [Metric] = [.init("gauge.medium", includesWait ? L("输出速度（含等待）") : L("输出速度"), Fmt.tps(perf.tps),
+        var items: [Metric] = [.init("gauge.medium", includesWait ? L("输出速度（含等待）") : L("输出速度"),
+                                     Fmt.tps(perf.tps, estimated: (perf.estimated ?? 0) > 0),
                                      help: includesWait
                                        ? L("输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度", perf.n, perf.en ?? 0)
-                                       : L("输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算", perf.n))]
+                                       : speedHelp ?? L("输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算", perf.n))]
         if includeTTFT, let ttft = perf.ttft {
             items.append(.init("timer", L("首字时间"), Fmt.seconds(ttft),
                                help: L("从发出请求到收到第一个 token 的时间，%@ 个请求的中位数", perf.tn ?? perf.n)))
@@ -2127,7 +2175,8 @@ extension PanelView {
                 if let perf {
                     HStack(spacing: 2) {
                         Text((perf.en ?? 0) > 0 ? L("速度（含等待）") : L("速度")).font(labelFont).foregroundStyle(Theme.tSecondary)
-                        Text(Fmt.tps(perf.tps)).font(tagFont).foregroundStyle(tint)
+                        Text(Fmt.tps(perf.tps, estimated: (perf.estimated ?? 0) > 0))
+                            .font(tagFont).foregroundStyle(tint)
                         if let ttft = perf.ttft {
                             Text("·").font(tagFont).foregroundStyle(tint.opacity(0.6))
                             Text(L("首字")).font(labelFont).foregroundStyle(Theme.tSecondary)
@@ -2195,14 +2244,15 @@ extension PanelView {
     /// 会在有和没有之间反复横跳，用户既看不出上次是多少，也说不清是坏了还是
     /// 真没有。压暗加上下方的过期提示，足以说明「这是最后一次读到的值」。
     func quotaRow(title: String, pct: Double, detail: String? = nil, reset: Int?,
-                  tint: Color, stale: Bool = false) -> some View {
+                  tint: Color, stale: Bool = false, dimWhenStale: Bool = true) -> some View {
         // ≤15% 红（原有规则）；15–30% 橙（新增预警）。颜色和数字同时变化，不只靠颜色。
+        let dimmed = stale && dimWhenStale
         let low = pct <= 15 && !stale
         let warn = pct <= 30 && !low && !stale
-        let barTint = stale ? tint.opacity(0.4) : Theme.quotaTint(remaining: pct, base: tint)
+        let barTint = dimmed ? tint.opacity(0.4) : Theme.quotaTint(remaining: pct, base: tint)
         let valueStyle: AnyShapeStyle = low ? AnyShapeStyle(Color.red)
             : warn ? AnyShapeStyle(Color.orange)
-            : AnyShapeStyle(stale ? Theme.tTertiary : Theme.tPrimary)
+            : AnyShapeStyle(dimmed ? Theme.tTertiary : Theme.tPrimary)
         let resetSinceReading = SubscriptionQuotaPresentation.hasResetSinceReading(
             stale: stale, reset: reset)
         return VStack(spacing: 5) {
@@ -2235,7 +2285,7 @@ extension PanelView {
                 MiniBar(value: pct, tint: barTint)
             }
         }
-        .opacity(stale ? 0.65 : 1)
+        .opacity(dimmed ? 0.65 : 1)
         .help(resetSinceReading
               ? L("窗口已在 %@ 重置，还没读到新窗口的额度", Fmt.reset(reset))
               : stale ? L("上次读到的额度，尚未刷新")

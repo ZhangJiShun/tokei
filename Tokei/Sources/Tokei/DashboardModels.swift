@@ -63,6 +63,7 @@ struct DailyCost: Codable, Identifiable {
     var g_in: Int?
     var g_out: Int?
     var g_cr: Int?
+    var g_cw: Int?
     var g_reason: Int?
     var tokens: Int = 0
     var id: String { date }

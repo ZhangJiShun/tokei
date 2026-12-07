@@ -16,7 +16,7 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
     }
 
-    static let releaseTag = "v1.0.59"
+    static let releaseTag = "v1.0.60"
     static let isLocalBuild = Bundle.main.object(forInfoDictionaryKey: "TokeiLocalBuild") as? Bool ?? false
 
     /// 本地验证版去哪个 GitHub 仓库查「有没有新版本」。由安装包里的 `TokeiUpdateRepo` 决定：

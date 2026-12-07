@@ -1087,6 +1087,11 @@ struct PanelView: View {
             }
             return (sel, selected, selectedUsage)
         }()
+        let hasGrokBotRecentUsage = grokBotDisplay.key == .today
+            && grokBotDisplay.usage.totalTokens == 0 && grokBotDisplay.usage.requests == 0
+            && u.grokBot.quota.usage_fetch?.status != "complete"
+            && u.grokBot.quota.usage_fetch?.latest_day != nil
+            && (u.grokBot.quota.usage_fetch?.latest_usage?.totalTokens ?? 0) > 0
         let qr = u.qoder.ranges.get(sel), qwr = u.qoderwork.ranges.get(sel)
         let qclir = u.qodercli.ranges.get(sel), qclicnr = u.qodercliCN.ranges.get(sel)
         let hr = u.hermes.ranges.get(sel)
@@ -1111,8 +1116,8 @@ struct PanelView: View {
                          tint: Theme.claude,
                          content: AnyView(claudeBlock(u.claude, cr))),
             ToolCardItem(id: "codex", name: "Codex", visible: showCodex,
-                         active: xr.sessions > 0 || u.codex.p5 != nil || u.codex.pw != nil ||
-                             (u.codex.reset_cards?.count ?? 0) > 0,
+                         active: xr.hasUsage || u.codex.reserveRanges?.get(sel).hasUsage == true ||
+                             u.codex.hasQuotaData,
                          tint: Theme.codex, content: AnyView(codexBlock(u.codex, xr))),
             ToolCardItem(id: "gemini", name: "Gemini", visible: showGemini,
                          active: geminiRange.hasUsage,
@@ -1158,6 +1163,7 @@ struct PanelView: View {
                              grokBotDisplay.range.calls > 0 ||
                              grokBotDisplay.usage.totalTokens > 0 ||
                              grokBotDisplay.usage.requests > 0 ||
+                             hasGrokBotRecentUsage ||
                              u.grokBot.quota.available,
                          tint: Theme.grokBot,
                          presentation: grokBotDisplay.range.sessions == 0 &&
@@ -1165,6 +1171,7 @@ struct PanelView: View {
                              grokBotDisplay.range.turns == 0 &&
                              grokBotDisplay.usage.totalTokens == 0 &&
                              grokBotDisplay.usage.requests == 0 &&
+                             !hasGrokBotRecentUsage &&
                              u.grokBot.quota.available
                              ? .compactStatus : .standard,
                          content: AnyView(grokBotBlock(

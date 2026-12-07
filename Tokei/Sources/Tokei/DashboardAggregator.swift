@@ -107,6 +107,7 @@ enum DashboardAggregator {
                   g_in: (lhs.g_in ?? 0) + (rhs.g_in ?? 0),
                   g_out: (lhs.g_out ?? 0) + (rhs.g_out ?? 0),
                   g_cr: (lhs.g_cr ?? 0) + (rhs.g_cr ?? 0),
+                  g_cw: (lhs.g_cw ?? 0) + (rhs.g_cw ?? 0),
                   g_reason: (lhs.g_reason ?? 0) + (rhs.g_reason ?? 0),
                   tokens: lhs.tokens + rhs.tokens)
     }

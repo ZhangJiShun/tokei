@@ -66,6 +66,7 @@ struct QuotaCycle: Codable, Identifiable {
     var window_title: String?
     var usage_scope: String?
     var projection_available: Bool?
+    var cached_reading_at: Int?
 
     var id: String { "\(tool)-\(account ?? "")-\(window_id ?? "")-\(start)" }
     var isMonthly: Bool { window == "month" }
@@ -76,7 +77,7 @@ struct QuotaCycle: Codable, Identifiable {
     var durationDays: Double { Double(end - start) / 86400 }
 
     private var projectionUsage: Double? {
-        guard projection_available != false, let used = used_pct, used.isFinite,
+        guard cached_reading_at == nil, projection_available != false, let used = used_pct, used.isFinite,
               used > 0, used <= 100 else { return nil }
         guard tool == "antigravity" || used >= 3 else { return nil }
         return used
@@ -89,7 +90,7 @@ struct QuotaCycle: Codable, Identifiable {
         return projected.isFinite && projected < Double(Int.max) ? Int(projected) : nil
     }
 
-    /// 照当前进度外推整个周期的成本，口径同 projectedTotal。
+    /// 按相同额度比例估算用满时的 API 成本。
     var projectedCost: Double? {
         guard let used = projectionUsage,
               let cost, cost.isFinite, cost > 0 else { return nil }
@@ -160,10 +161,24 @@ final class QuotaDetailRepository: ObservableObject {
         loadedCyclesMtime = nil
     }
 
+    private func readCachedPayload() -> QuotaDetailPayload? {
+        (try? Data(contentsOf: fileURL))
+            .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
+            .map { cached in
+                guard !readOnly else { return cached }
+                var sanitized = cached
+                // Older detail caches use a historical peak for the current cycle.
+                for index in sanitized.cycles.indices
+                    where sanitized.cycles[index].current && sanitized.cycles[index].projection_available == nil {
+                    sanitized.cycles[index].used_pct = nil
+                }
+                return sanitized
+            }
+    }
+
     func rehydrateIfNeeded() {
         guard payload == nil else { return }
-        payload = (try? Data(contentsOf: fileURL))
-            .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
+        payload = readCachedPayload()
     }
 
     private static func quotaCyclesMtime() -> Date? {
@@ -181,15 +196,13 @@ final class QuotaDetailRepository: ObservableObject {
         self.fileURL = fileURL
         self.readOnly = readOnly
         if readOnly {
-            payload = (try? Data(contentsOf: fileURL))
-                .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
+            payload = readCachedPayload()
         }
     }
 
     func load(force: Bool = false) {
         if payload == nil {
-            payload = (try? Data(contentsOf: fileURL))
-                .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
+            payload = readCachedPayload()
         }
         if readOnly { return }
         let currentMtime = Self.quotaCyclesMtime()

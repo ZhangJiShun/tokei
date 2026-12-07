@@ -466,7 +466,7 @@ struct QuotaHistoryView: View, Equatable {
                 }
                 if let projected = cycle.projectedTotal {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L("照这个用法，整个周期约"))
+                        Text(L("用满额度约"))
                             .font(.system(size: Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tTertiary)
                         Text(Fmt.human(projected))
@@ -482,6 +482,7 @@ struct QuotaHistoryView: View, Equatable {
                                 .swapTransition(projectedCost)
                         }
                     }
+                    .help(L("按本周期已记录用量与额度比例折算，估算随模型组合和设备覆盖变化。"))
                 }
                 Spacer(minLength: 0)
             }
@@ -492,6 +493,11 @@ struct QuotaHistoryView: View, Equatable {
                 if let used = cycle.used_pct {
                     Text((cycle.tokensKnown ? " · " : "") + L("已用 %@%%", String(format: "%.0f", used)))
                         .swapTransition(used)
+                } else {
+                    Text((cycle.tokensKnown ? " · " : "") + L("暂未获取到额度数据"))
+                }
+                if let cachedAt = cycle.cached_reading_at {
+                    Text(" · " + L("上次读到 · %@", Fmt.reset(cachedAt)))
                 }
             }
             .font(.num(Theme.fontSize(9.5)))
