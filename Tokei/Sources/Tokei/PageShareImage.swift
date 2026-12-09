@@ -10,6 +10,8 @@ import AppKit
 enum PageShareImage {
     /// 单张图最高多少点（再长的页面，比如项目很多的项目页，只截到这里）。
     static let maxHeight: CGFloat = 6000
+    /// 3 倍：贴进聊天、文档后常被放大显示，2 倍会发糊（2026-11-04 用户反馈）。
+    static let renderScale: CGFloat = 3
 
     struct Context {
         var tint: Color     // 背景渐变的工具色（和面板当前的背景一致）
@@ -176,7 +178,7 @@ enum PageShareImage {
     /// 截取用的位图：按分享图的倍数（3 倍）直接画，而不是用窗口自己的 2 倍——那样贴进合成图时要再放大，
     /// 文字发虚（2026-11-04 用户反馈）。
     private static func captureRep(for rect: NSRect) -> NSBitmapImageRep? {
-        let scale = UsageShareImage.renderScale
+        let scale = renderScale
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
                                    pixelsWide: Int((rect.width * scale).rounded()),
                                    pixelsHigh: Int((rect.height * scale).rounded()),
@@ -224,8 +226,8 @@ enum PageShareImage {
         let renderer = ImageRenderer(
             content: PageShareCanvas(content: body, context: context, inset: inset, radius: radius)
                 .environment(\.colorScheme, dark ? .dark : .light))
-        // 和单个工具的分享图同一个倍数；页面内容本身是从窗口截下来的（屏幕的 2 倍），头部、落款、背景按 3 倍画。
-        let scale = UsageShareImage.renderScale
+        // 页面内容和头部、落款、背景都按 3 倍画（内容截取时也按这个倍数，见 `captureRep`）。
+        let scale = renderScale
         renderer.scale = scale
         guard let cg = renderer.cgImage else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: CGFloat(cg.width) / scale, height: CGFloat(cg.height) / scale))

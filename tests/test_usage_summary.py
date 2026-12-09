@@ -25,7 +25,6 @@ class UsageSummaryBuilderTests(unittest.TestCase):
                 TOKEI_SRC / "Motion.swift",
                 TOKEI_SRC / "PanelTypography.swift",
                 TOKEI_SRC / "UsageSummaryBuilder.swift",
-                TOKEI_SRC / "UsageShareImage.swift",
                 SWIFT_TESTS_DIR / "UsageSummaryBuilderCheck.swift",
             ]
         )

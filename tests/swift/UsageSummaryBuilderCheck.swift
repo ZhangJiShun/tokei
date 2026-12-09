@@ -236,59 +236,11 @@ struct UsageSummaryBuilderCheck {
             usage: usage, range: .today, visibility: hideGemini
         ).contains("输入"), "text totals include input detail")
 
-        // Generated share images (per-tool).
-        try MainActor.assumeIsolated {
-            guard let copilotLine, let copilotPng = UsageShareImage.pngData(
-                line: copilotLine, range: .today, updated: nil
-            ) else { throw TestFailure.assertion("Copilot output-only share PNG missing") }
-            try expect(copilotPng.count > 800 && copilotPng.starts(with: [0x89, 0x50, 0x4E, 0x47]), "Copilot output-only share PNG invalid")
-            guard let codexLine = UsageSummaryBuilder.line(
-                forToolID: "codex", usage: usage, range: .today, visibility: allVisible
-            ) else {
-                throw TestFailure.assertion("codex line missing")
-            }
-            guard let singlePng = UsageShareImage.pngData(
-                line: codexLine, range: .today, updated: "更新 12:00:00"
-            ) else {
-                throw TestFailure.assertion("single-tool png nil")
-            }
-            try expect(singlePng.count > 800, "single png too small")
-
-            let wrote = UsageShareImage.copyToPasteboard(
-                line: codexLine, range: .today, updated: "更新 12:00:00"
-            )
-            try expect(wrote, "single-tool copyToPasteboard failed")
-            let pb = NSPasteboard.general
-            let hasImage = pb.canReadObject(forClasses: [NSImage.self], options: nil)
-                || pb.data(forType: .png) != nil
-            try expect(hasImage, "pasteboard should contain image/png")
-
-            guard let cursorLine = cursorLine,
-                  let cursorPng = UsageShareImage.pngData(line: cursorLine, range: .today) else {
-                throw TestFailure.assertion("cursor pngData failed")
-            }
-            try expect(cursorPng.count > 800, "cursor png too small")
-            try expect(cursorPng.starts(with: [0x89, 0x50, 0x4E, 0x47]), "cursor not a PNG")
-
-            guard let grokBotLine = grokBotLine,
-                  let grokBotPng = UsageShareImage.pngData(line: grokBotLine, range: .lastWeek) else {
-                throw TestFailure.assertion("grok-bot pngData failed")
-            }
-            try expect(grokBotPng.count > 800, "grok-bot png too small")
-            try expect(grokBotPng.starts(with: [0x89, 0x50, 0x4E, 0x47]), "grok-bot not a PNG")
-
-            let cursorWrote = UsageShareImage.copyToPasteboard(line: cursorLine, range: .today)
-            try expect(cursorWrote, "cursor copyToPasteboard failed")
-
-            let grokWrote = UsageShareImage.copyToPasteboard(line: grokBotLine, range: .lastWeek)
-            try expect(grokWrote, "grok-bot copyToPasteboard failed")
-        }
-
-        // 分享图按展示名取主题色；漏登记的工具会掉进默认灰（Muse/Kimi/Prime/DeepSeek 曾全灰）。
+        // 工具主题色按展示名取；漏登记的工具会掉进默认灰（Muse/Kimi/Prime/DeepSeek 曾全灰）。
         let gray = NSColor(Theme.tTertiary)
         for name in ["Prime Agent", "DeepSeek Harness", "Kimi Code", "Muse Code", "GitHub Copilot", "Cursor", "Grok Bot", "z.ai"] {
-            let tint = NSColor(UsageShareImage.tint(for: name))
-            try expect(!tint.isEqual(gray), "\(name) share tint must not be gray")
+            let tint = NSColor(Theme.toolColor(for: name))
+            try expect(!tint.isEqual(gray), "\(name) tool tint must not be gray")
         }
 
         // 复制页面图时账号邮箱打码：邮箱留前 3 位和域名，非邮箱的账号名留前 2 个字符。

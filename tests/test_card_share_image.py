@@ -54,6 +54,7 @@ class CardShareImageTests(unittest.TestCase):
         body = actions[actions.index("func copySingleToolImage("):actions.index("func loadProviderSettings(")]
         self.assertIn("PageShareImage.copyCard(", body, "小相机要从面板上原样截整张卡")
         self.assertNotIn("UsageShareImage", body, "不要回到另画的精简摘要图")
+        self.assertFalse((SRC / "UsageShareImage.swift").exists(), "旧的精简摘要图已删除，不要再加回来")
         overview = (SRC / "OverviewComponents.swift").read_text(encoding="utf-8")
         self.assertIn("ToolCardMarker(id: item.id)", overview, "工具卡行要报出自己的位置")
 

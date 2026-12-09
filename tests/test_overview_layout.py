@@ -48,8 +48,7 @@ class OverviewLayoutTests(unittest.TestCase):
         """真机逐页点检发现的几处小问题，各留一条守卫。"""
         over, panel = read("OverviewComponents.swift"), read("PanelView.swift")
         self.assertIn("filter { $0.percent > 0 }", over, "四舍五入为 0% 的图例项不显示")
-        for name in ("PanelView.swift", "UsageShareImage.swift"):
-            self.assertNotIn('label: "Cache Hit"', read(name), "中文界面里不能硬编码英文")
+        self.assertNotIn('label: "Cache Hit"', panel, "中文界面里不能硬编码英文")
         self.assertNotIn('sessions")', read("ProjectTrailView.swift"), "项目页的会话数走 L()")
         self.assertIn('L("%@ 个会话"', read("ProjectTrailView.swift"))
         wrapped = read("WrappedView.swift") + "\n" + read("DashboardModels.swift")

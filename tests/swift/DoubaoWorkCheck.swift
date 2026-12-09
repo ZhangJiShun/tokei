@@ -196,13 +196,6 @@ struct DoubaoWorkCheck {
         let rejected = try fixture(badPackage)
         try expect(rejected.doubaoWork.quota == nil, "invalid balance rejects the snapshot")
 
-        _ = NSApplication.shared
-        guard let png = UsageShareImage.pngData(line: line, range: .today), !png.isEmpty else {
-            throw Failure.assertion("activity-only share must render a real PNG")
-        }
-        if CommandLine.arguments.count > 1 {
-            try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
-        }
-        print("Doubao Work decoding, sync union, zero-period sharing and native PNG checks passed")
+        print("Doubao Work decoding, sync union and zero-period summary checks passed")
     }
 }
