@@ -266,11 +266,63 @@ private struct RevealVStackRoot: _VariadicView_UnaryViewRoot {
     var spacing: CGFloat?
 
     func body(children: _VariadicView.Children) -> some View {
-        VStack(alignment: alignment, spacing: spacing) {
-            ForEach(children) { child in
-                child.modifier(EdgeRevealItem())
+        RevealVStackBody(children: children, alignment: alignment, spacing: spacing)
+    }
+}
+
+private struct RevealVStackBody: View {
+    var children: _VariadicView.Children
+    var alignment: HorizontalAlignment
+    var spacing: CGFloat?
+    @Environment(\.cardShareCapture) private var cardShareCapture
+
+    var body: some View {
+        if let spacing {
+            // 复制单张卡片图的那一瞬间，标了 `cardShareExcluded()` 的项压成 0 高、透明，它前面的间距也不算
+            // （见 `PageShareImage.captureCard`）。子项一直留在树里，不删不加：删了再加回来，出场动画和额度条
+            // 都会从头再播一遍。间距因此由每一项自己在上面补（前面已有露出来的项才补）。
+            let firstShown = children.firstIndex { !hides($0) }
+            VStack(alignment: alignment, spacing: 0) {
+                ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+                    let hidden = hides(child)
+                    child.modifier(EdgeRevealItem())
+                        .padding(.top, !hidden && firstShown.map { index > $0 } == true ? spacing : 0)
+                        .frame(height: hidden ? 0 : nil, alignment: .top)
+                        .opacity(hidden ? 0 : 1)
+                        .accessibilityHidden(hidden)
+                }
+            }
+        } else {
+            VStack(alignment: alignment, spacing: nil) {
+                ForEach(children) { child in
+                    child.modifier(EdgeRevealItem())
+                }
             }
         }
+    }
+
+    private func hides(_ child: _VariadicView.Children.Element) -> Bool {
+        cardShareCapture && child[CardShareExcludedTrait.self]
+    }
+}
+
+private struct CardShareExcludedTrait: _ViewTraitKey { static let defaultValue = false }
+
+private struct CardShareCaptureKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// 正在复制单张工具卡成图（只在截图的那一瞬间为 true）。
+    var cardShareCapture: Bool {
+        get { self[CardShareCaptureKey.self] }
+        set { self[CardShareCaptureKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// 工具卡里不进「复制单张卡片图」的部分：额度、额度提示、套餐、额外重置预告等。
+    /// 只对卡片竖排（`RevealVStack`）的直接子项生效；包在 `Group` 上时里面每一项都算。
+    func cardShareExcluded() -> some View {
+        _trait(CardShareExcludedTrait.self, true)
     }
 }
 

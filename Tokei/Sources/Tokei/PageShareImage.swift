@@ -28,58 +28,126 @@ enum PageShareImage {
     /// 中间不让系统提交画面，所以屏幕上看不到这一闪。
     @MainActor
     static func capture(host: NSView, store: Store, context: Context, completion: @escaping (NSImage?) -> Void) {
+        let restore = scrollKeeper(shownPageScroll(in: host) ?? pageScrollView(in: host))
         setCapture(true, store: store)
         host.layoutSubtreeIfNeeded()
         let body = snapshotBody(host: host)
         setCapture(false, store: store)
         host.layoutSubtreeIfNeeded()
+        restore()
         guard let body else { return completion(nil) }
         let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         completion(compose(body: body, context: context, dark: dark))
     }
 
+    /// 复制单张工具卡（卡片里的小相机）：和整页图同一套，从面板上原样截下这张卡——卡片现在展开到什么样
+    /// （按模型明细开没开、哪些模型展开），图里就是什么样；额度部分不进图（各卡用 `cardShareExcluded()` 标出）。
+    /// 外面套整页图同款的品牌头、时间标签和落款。
+    /// 卡片位置由 `ToolCardMarker` 报上来。
+    @MainActor
+    static func copyCard(id: String, host: NSView, store: Store, context: Context, completion: @escaping (Bool) -> Void) {
+        guard let image = captureCard(id: id, host: host, store: store, context: context) else { return completion(false) }
+        ImageExport.writeToPasteboardAsync(image, completion: completion)
+    }
+
+    @MainActor
+    static func captureCard(id: String, host: NSView, store: Store, context: Context) -> NSImage? {
+        guard let marker = ToolCardMarker.view(for: id), marker.window != nil else { return nil }
+        let restore = scrollKeeper(marker.enclosingScrollView)
+        setCapture(true, store: store, card: true)
+        host.layoutSubtreeIfNeeded()
+        // 只截卡片底（`ToolSpotlightCard`：左右缩 5、上下缩 3、圆角 14）以内，外层大卡片的底色不带进来。
+        let body = snapshotBody(host: host, scrollView: marker.enclosingScrollView) { doc in
+            let r = doc.convert(marker.bounds, from: marker).insetBy(dx: cardInset.width, dy: cardInset.height)
+            return CGRect(x: r.minX, y: doc.isFlipped ? r.minY : doc.bounds.height - r.maxY,
+                          width: r.width, height: r.height)
+        }
+        setCapture(false, store: store, card: true)
+        host.layoutSubtreeIfNeeded()
+        restore()
+        guard let body else { return nil }
+        let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return compose(body: body, context: context, dark: dark,
+                       inset: Theme.outerPad + cardInset.width, radius: cardRadius)
+    }
+
+    /// 截图前记下滚动位置，截完（页面恢复原高后）滚回去。截图时相机行、额度这些会收起，页面变短，
+    /// 滚在底部附近时系统会把滚动位置往回收；不在变短之前记下，截完页面就会往上跳一截。
+    @MainActor
+    private static func scrollKeeper(_ scroll: NSScrollView?) -> () -> Void {
+        guard let scroll, let doc = scroll.documentView else { return {} }
+        let clip = scroll.contentView
+        let origin = clip.bounds.origin
+        let fromBottom = doc.bounds.height - origin.y
+        return {
+            // 保持可见区离内容顶部的距离不变：翻转坐标（SwiftUI 的滚动区）直接还原；不翻转时按新的内容高度换算。
+            let y = doc.isFlipped ? origin.y : doc.bounds.height - fromBottom
+            clip.scroll(to: NSPoint(x: origin.x, y: y))
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// 和 `ToolSpotlightCard` 展开后的样子一致。
+    private static let cardInset = CGSize(width: 5, height: 3)
+    private static let cardRadius: CGFloat = 14
+
+
     /// 页面滚动区的完整内容。一屏一屏往下滚、每滚一屏截一段、最后拼起来：懒加载的区块
     /// （LazyVGrid / LazyVStack）只有在屏幕上时才会生成，滚过去就释放，所以不能一次截整个内容区。
     /// 滚动、截图、滚回原位都在同一个主线程调用里同步完成，屏幕上看不到滚动。
+    ///
+    /// `region` 给出要截的那一块（内容区坐标、y 从上往下算）；不给就是整个内容区。每一步都重新问一次，
+    /// 因为懒加载内容生成后位置和高度会变。
     @MainActor
-    static func snapshotBody(host: NSView) -> NSImage? {
-        guard let scroll = shownPageScroll(in: host) ?? pageScrollView(in: host), let doc = scroll.documentView else { return nil }
+    static func snapshotBody(host: NSView, scrollView: NSScrollView? = nil,
+                             region: ((NSView) -> CGRect)? = nil) -> NSImage? {
+        guard let scroll = scrollView ?? shownPageScroll(in: host) ?? pageScrollView(in: host),
+              let doc = scroll.documentView else { return nil }
         let clip = scroll.contentView
         let saved = clip.bounds.origin
         let viewport = max(clip.bounds.height, 1)
-        let width = doc.bounds.width
+        func area() -> CGRect {
+            let full = CGRect(x: 0, y: 0, width: doc.bounds.width, height: doc.bounds.height)
+            let r = (region?(doc) ?? full).intersection(full)
+            return CGRect(x: r.minX, y: r.minY, width: r.width, height: min(r.height, maxHeight))
+        }
         func scrollTo(_ y: CGFloat) {
-            clip.scroll(to: NSPoint(x: saved.x, y: y))
+            // 不滚过头：截的那一块在页面最底下时，最后一屏停在底部，这一段照样在可见区里。
+            let top = max(0, min(y, doc.bounds.height - viewport))
+            clip.scroll(to: NSPoint(x: saved.x, y: doc.isFlipped ? top : doc.bounds.height - top - viewport))
             scroll.reflectScrolledClipView(clip)
             host.layoutSubtreeIfNeeded()
         }
-        func rect(y: CGFloat, height: CGFloat) -> NSRect {
-            NSRect(x: 0, y: doc.isFlipped ? y : doc.bounds.height - y - height, width: width, height: height)
+        func rect(x: CGFloat, width: CGFloat, y: CGFloat, height: CGFloat) -> NSRect {
+            NSRect(x: x, y: doc.isFlipped ? y : doc.bounds.height - y - height, width: width, height: height)
         }
+        // y 记的是相对这一块顶部的位置。
         var slices: [(y: CGFloat, height: CGFloat, image: CGImage)] = []
         var scale: CGFloat = 2
-        var position: CGFloat = 0
         var index: CGFloat = 0
         while true {
-            // 页面高度会随懒加载内容生成而变，每一步都重新量。
-            let total = min(doc.bounds.height, maxHeight)
-            // 最后一段贴着底部（滚动条滚不过头），和上一段有重叠，画上去的内容是一样的。
-            position = min(index * viewport, max(0, total - viewport))
-            scrollTo(position)
-            let height = min(viewport, total - position)
-            let r = rect(y: position, height: height)
-            if height > 0, let rep = captureRep(for: r) {
+            let box = area()
+            let total = box.height
+            // 最后一段贴着这一块的底，和上一段有重叠，画上去的内容是一样的。
+            let position = min(index * viewport, max(0, total - viewport))
+            scrollTo(box.minY + position)
+            let fresh = area()
+            let height = min(viewport, fresh.height - position)
+            let r = rect(x: fresh.minX, width: fresh.width, y: fresh.minY + position, height: height)
+            if height > 0, fresh.width > 0, let rep = captureRep(for: r) {
                 doc.cacheDisplay(in: r, to: rep)
                 if let cg = rep.cgImage {
                     slices.append((position, height, cg))
-                    scale = CGFloat(cg.width) / width
+                    scale = CGFloat(cg.width) / fresh.width
                 }
             }
-            if position + viewport >= total { break }
+            if position + viewport >= fresh.height { break }
             index += 1
         }
-        scrollTo(saved.y)
-        let total = min(doc.bounds.height, maxHeight)
+        scrollTo(doc.isFlipped ? saved.y : doc.bounds.height - saved.y - viewport)
+        let final = area()
+        let width = final.width
+        let total = final.height
         guard width > 0, total > 0, !slices.isEmpty,
               let context = CGContext(
                 data: nil, width: Int((width * scale).rounded()), height: Int((total * scale).rounded()),
@@ -119,11 +187,14 @@ enum PageShareImage {
     }
 
     @MainActor
-    private static func setCapture(_ on: Bool, store: Store) {
+    private static func setCapture(_ on: Bool, store: Store, card: Bool = false) {
         // 进出分享版都不做动画，否则会拍到过渡中的一帧。
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
-        withTransaction(transaction) { store.captureMode = on }
+        withTransaction(transaction) {
+            store.captureMode = on
+            if card { store.cardCaptureMode = on }
+        }
     }
 
     /// 正在显示的那一页报上来的滚动区（见 `PageScrollMarker`）。2026-12-04 起常驻页藏在后面时也还在窗口里（透明、
@@ -148,9 +219,10 @@ enum PageShareImage {
     /// 头部 + 页面内容 + 落款，放在面板同款的背景上，四角裁成面板的圆角（圆角外是透明的，
     /// 白底的聊天 / 文档里会显示成白色，深色的底板上则是干净的）。
     @MainActor
-    private static func compose(body: NSImage, context: Context, dark: Bool) -> NSImage? {
+    private static func compose(body: NSImage, context: Context, dark: Bool,
+                                inset: CGFloat = 0, radius: CGFloat = 0) -> NSImage? {
         let renderer = ImageRenderer(
-            content: PageShareCanvas(content: body, context: context)
+            content: PageShareCanvas(content: body, context: context, inset: inset, radius: radius)
                 .environment(\.colorScheme, dark ? .dark : .light))
         // 和单个工具的分享图同一个倍数；页面内容本身是从窗口截下来的（屏幕的 2 倍），头部、落款、背景按 3 倍画。
         let scale = UsageShareImage.renderScale
@@ -163,6 +235,10 @@ enum PageShareImage {
 private struct PageShareCanvas: View {
     var content: NSImage
     var context: PageShareImage.Context
+    /// 内容左右再留多少（单张卡片截下来不带页面边距，补上后和整页图一样宽）。
+    var inset: CGFloat = 0
+    /// 内容的圆角（单张卡片按卡片的圆角裁，整页不裁）。
+    var radius: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -177,13 +253,15 @@ private struct PageShareCanvas: View {
             Image(nsImage: content)
                 .resizable()
                 .frame(width: content.size.width, height: content.size.height)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .padding(.horizontal, inset)
             Text(context.footer)
                 .font(.num(Theme.fontSize(10)))
                 .foregroundStyle(Theme.tTertiary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 40)
         }
-        .frame(width: content.size.width)
+        .frame(width: content.size.width + inset * 2)
         .background { PanelBackdrop(tint: context.tint, opaqueBase: true, skin: SkinRuntime.current) }
         .shareImageShape()
     }

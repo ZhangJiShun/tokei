@@ -468,6 +468,10 @@ private struct ToolListRow: View {
         // 聚光卡片底：行头的悬停高亮直接长成卡片（四周离分隔线 3pt、离卡片边 5pt），和高度同一条曲线。
         // 仍可同时展开多个工具，其余行不变暗（2026-12-01 用户定「聚光卡片底 + C1 边缘显影」）。
         .background(ToolSpotlightCard(on: open))
+        // 卡片里的小相机按这张卡的范围截图（见 `PageShareImage.copyCard`）；离屏截图画不了 AppKit 视图，那时不放。
+        .background {
+            if !RenderMode.offscreen || RenderMode.realWindowShot { ToolCardMarker(id: item.id) }
+        }
     }
 }
 

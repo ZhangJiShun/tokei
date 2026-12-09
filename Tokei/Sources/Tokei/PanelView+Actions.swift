@@ -38,24 +38,27 @@ extension PanelView {
         }
     }
 
-    /// Generate a single-tool share card (native-style) for one agent/card.
+    /// 复制单张工具卡：从面板上原样截下这张卡（见 `PageShareImage.copyCard`），和「复制本页图」同一套画法。
     func copySingleToolImage(id: String, range: RangeKey? = nil) {
-        let targetRange = range ?? sel
-        guard let usage = store.usage,
-              let line = UsageSummaryBuilder.line(
-                forToolID: id, usage: usage, range: targetRange, visibility: toolVisibility
-              ) else { return }
-        let ok = UsageShareImage.copyToPasteboard(
-            line: line, range: targetRange, updated: store.lastUpdated
-        )
-        guard ok else { return }
+        // 只拦这张卡自己正显示对勾的那 1.6 秒；换一张卡可以马上再复制。
+        guard let host = store.snapshotHost, !store.captureMode, copiedToolID != id else { return }
+        let context = PageShareImage.Context(
+            tint: backdropTint,
+            label: (range ?? sel).label,
+            footer: [L("Tokei · 知度"), UsageSummaryBuilder.formatUpdatedLine(store.lastUpdated)]
+                .compactMap { $0 }.joined(separator: " · "))
+        // 和整页图一样先把对勾画出来再截，点下去立刻有反应；失败换回相机。
         copyFeedback = false
         copiedToolID = id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-            if copiedToolID == id { copiedToolID = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
+            PageShareImage.copyCard(id: id, host: host, store: store, context: context) { ok in
+                guard ok else { if copiedToolID == id { copiedToolID = nil }; return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    if copiedToolID == id { copiedToolID = nil }
+                }
+            }
         }
     }
-
 
     func loadProviderSettings() {
         guard !RenderMode.offscreen else { return }

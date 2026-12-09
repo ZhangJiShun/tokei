@@ -374,9 +374,10 @@ enum Shot {
     /// `--page-shot`：走和真实相机按钮同一条路径（把面板放进真实的 NSHostingView，等数据加载完，
     /// 再套上「分享版」截下来），用来检查复制页面图的成品。和 `--shot` 的区别是数据页、项目页的内容
     /// 是加载完的，不是骨架屏。
-    static func pageShot(path: String) {
+    static func pageShot(path: String, card: String? = nil) {
         _ = NSApplication.shared
         RenderMode.offscreen = true
+        RenderMode.realWindowShot = true
         NewsStore.networkDisabled = true
         var scheme: ColorScheme = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
         if let i = CommandLine.arguments.firstIndex(of: "--scheme"), CommandLine.arguments.count > i + 1 {
@@ -431,8 +432,12 @@ enum Shot {
                 tint: Theme.accent, label: modeName == "cards" ? RangeKey.today.label : modeName,
                 footer: [L("Tokei · 知度"), UsageSummaryBuilder.formatUpdatedLine(store.lastUpdated)]
                     .compactMap { $0 }.joined(separator: " · "))
-            PageShareImage.capture(host: host, store: store, context: context) { image = $0; finished = true }
-            while !finished { spin(0.05) }
+            if let card {
+                image = PageShareImage.captureCard(id: card, host: host, store: store, context: context)
+            } else {
+                PageShareImage.capture(host: host, store: store, context: context) { image = $0; finished = true }
+                while !finished { spin(0.05) }
+            }
             guard let image, let png = ImageExport.pngData(from: image) else {
                 fputs("Tokei --page-shot: render failed\n", stderr)
                 exit(1)
@@ -564,47 +569,18 @@ enum Shot {
     }
 }
 
-// PR / 文档用单工具分享图（与卡片「复制此工具用量图」同一路径，避免 --shot 整面板截图）。
+// 单张工具卡的分享图（卡片里的小相机）：和真实按钮同一条路径——总览里展开这张卡，从真实窗口截下来。
+// Tokei --share-shot out.png --tool gemini [--usage fixture.json] [--scheme light|dark]
 enum ShareShot {
     static func run(path: String) {
-        _ = NSApplication.shared
-        guard let usage = Shot.loadUsageForShot() else { exit(1) }
         guard let toolIdx = CommandLine.arguments.firstIndex(of: "--tool"),
               CommandLine.arguments.count > toolIdx + 1 else {
             fputs("Tokei --share-shot: missing --tool <id>\n", stderr)
             exit(1)
         }
         let toolID = CommandLine.arguments[toolIdx + 1]
-        let range: RangeKey = {
-            if let rIdx = CommandLine.arguments.firstIndex(of: "--range"),
-               CommandLine.arguments.count > rIdx + 1,
-               let key = RangeKey(rawValue: CommandLine.arguments[rIdx + 1]) {
-                return key
-            }
-            return .today
-        }()
-        let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
-        MainActor.assumeIsolated {
-            guard let line = UsageSummaryBuilder.line(
-                forToolID: toolID, usage: usage, range: range, visibility: .allVisible
-            ) else {
-                fputs("Tokei --share-shot: no usage for tool \(toolID)\n", stderr)
-                exit(1)
-            }
-            guard let png = UsageShareImage.pngData(
-                line: line, range: range, updated: L("更新于 %@", stamp)
-            ) else {
-                fputs("Tokei --share-shot: render failed\n", stderr)
-                exit(1)
-            }
-            do {
-                try png.write(to: URL(fileURLWithPath: path))
-            } catch {
-                fputs("Tokei --share-shot: \(error)\n", stderr)
-                exit(1)
-            }
-        }
-        exit(0)
+        PanelView.initialExpandedTools.insert(toolID)
+        Shot.pageShot(path: path, card: toolID)
     }
 }
 

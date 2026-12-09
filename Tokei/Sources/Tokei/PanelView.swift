@@ -351,6 +351,7 @@ struct PanelView: View {
                                 onJump: openAccountCard, onDataChanged: { store.refresh() }))
         .background { PanelBackdrop(tint: backdropTint, skin: store.skin) }
         .environment(\.maskPersonalInfo, store.captureMode)
+        .environment(\.cardShareCapture, store.cardCaptureMode)
         .environment(\.tokeiPanelVisible, RenderMode.offscreen ? true : gate.isOpen)
         .tint(Theme.accent)
         // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。

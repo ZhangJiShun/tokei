@@ -1,7 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// 单个工具的分享图（每张工具卡上的小相机）。整页的图见 `PageShareImage`。
+/// 单个工具的精简摘要图。卡片里的小相机已改成从面板原样截整张卡（`PageShareImage.copyCard`），这里只剩测试在用；
+/// 分享图共用的倍数、剪贴板写入还在这里。
 /// 画法跟着面板走：浅 / 深色跟随当前外观，底是面板同款的皮肤与渐变，宽度和面板一致。
 enum UsageShareImage {
     static let singleWidth: CGFloat = Theme.panelWidth

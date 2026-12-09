@@ -12,7 +12,7 @@ extension PanelView {
             (value: c.qf, stale: c.qf_stale),
         ])
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Claude Code", tint: Theme.claude, sessions: r.sessions, toolID: "claude")
+            cardHead("Claude Code", tint: Theme.claude, sessions: r.sessions, toolID: r.sessions > 0 ? "claude" : nil)
             if r.sessions > 0 {
                 CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.claude,
                              cost: nativeMoney(r.cost))
@@ -41,6 +41,7 @@ extension PanelView {
                 })
             }
 
+            Group {
             if quotaState != .unavailable, let accounts = c.accounts, accounts.count >= 2 {
                 // 桌面版登录了多个账号：额度按账号拆成几小块，数字角标对应表盘上的账号。
                 thinDivider
@@ -72,6 +73,8 @@ extension PanelView {
                 )
             }
             resetAnnouncements(.claude)
+            }
+            .cardShareExcluded()
         }
     }
 
@@ -80,7 +83,8 @@ extension PanelView {
     func codexBlock(_ x: CodexStat, _ r: CodexRange) -> some View {
         let reserve = x.reserveRanges?.get(sel)
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Codex", tint: Theme.codex, sessions: r.sessions, toolID: "codex")
+            cardHead("Codex", tint: Theme.codex, sessions: r.sessions,
+                     toolID: r.hasUsage || reserve?.hasUsage == true ? "codex" : nil)
             if r.hasUsage {
                 CostHeadline(value: Fmt.human(r.in + r.cached + r.out), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: nativeMoney(r.cost))
                 metricGrid([],
@@ -103,6 +107,7 @@ extension PanelView {
                     return range.in + range.out + range.reason
                 })
             }
+            Group {
             if x.hasQuotaData {
                 thinDivider
             }
@@ -120,10 +125,13 @@ extension PanelView {
                 quotaRow(title: L("Reserve 剩余"), pct: 100 - pct, detail: L("常规额度外"),
                          reset: q.resetsAt, tint: Theme.codex, stale: q.stale == true)
             }
+            }
+            .cardShareExcluded()
             // Reserve 用量明细:只有按模型一行,紧跟额度行。
             if let reserve, reserve.hasUsage {
                 codexReserveBlock(reserve)
             }
+            Group {
             if x.p5_stale == true || x.pw_stale == true || x.reserveQuota?.stale == true {
                 staleQuotaFootnote(
                     updated: x.q_updated,
@@ -154,6 +162,8 @@ extension PanelView {
                 )
             }
             resetAnnouncements(.codex)
+            }
+            .cardShareExcluded()
         }
     }
 
@@ -172,7 +182,7 @@ extension PanelView {
     @ViewBuilder
     func kimiCodeBlock(_ x: KimiCodeStat, _ r: TokenUsageRange) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Kimi Code", tint: Theme.kimicode, sessions: r.sessions, toolID: "kimicode")
+            cardHead("Kimi Code", tint: Theme.kimicode, sessions: r.sessions, toolID: r.sessions > 0 ? "kimicode" : nil)
             if r.sessions > 0 {
                 CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason),
                              caption: L("%@ 总量", sel.label), tint: Theme.kimicode)
@@ -188,6 +198,7 @@ extension PanelView {
             } else {
                 emptyHint
             }
+            Group {
             if x.hasQuota || x.hasStaleQuota {
                 thinDivider
             }
@@ -226,6 +237,8 @@ extension PanelView {
                     tint: Theme.kimicode
                 )
             }
+            }
+            .cardShareExcluded()
         }
     }
 
@@ -359,15 +372,17 @@ extension PanelView {
                                     periodLabel: usageLabel)
                 }
             } else if quota.available {
-                cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessions,
-                         toolID: "gemini")
+                cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessions)
             }
+            Group {
             if quota.available {
                 if r.hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: Theme.gemini)
             }
             // 今天没用过、也没额度时（从四家一览临时点开）卡里只有这一块，顶上不画分隔线。
             resetAnnouncements(.antigravity, divider: r.hasUsage || quota.available)
+            }
+            .cardShareExcluded()
         }
     }
 
@@ -449,7 +464,7 @@ extension PanelView {
     ) -> some View {
         let hasUsage = r.sessions > 0
         return RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead(title, tint: tint, sessions: r.sessions, toolID: toolID)
+            cardHead(title, tint: tint, sessions: r.sessions, toolID: hasUsage ? toolID : nil)
             if hasUsage {
                 CostHeadline(value: Fmt.human(r.totalTokens),
                              caption: L("%@ 总量", sel.label), tint: tint,
@@ -461,6 +476,7 @@ extension PanelView {
                     tokenModelDisclosure(r.models, open: modelsOpen, tint: tint, perf: r.perf)
                 }
             }
+            Group {
             if quota.available {
                 if hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: tint, expiresAtReset: expiresAtReset)
@@ -468,6 +484,8 @@ extension PanelView {
                 if hasUsage { thinDivider }
                 settingsLinkHint(hint, row: settingsRow)
             }
+            }
+            .cardShareExcluded()
         }
     }
 
@@ -491,12 +509,15 @@ extension PanelView {
             if hasUsage {
                 providerTokenUsageContent(rangeData, modelsOpen: modelsOpen, tint: tint)
             }
+            Group {
             if quota.available {
                 if hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: tint)
             } else if !hasUsage {
                 settingsLinkHint(setupHint, row: settingsRow)
             }
+            }
+            .cardShareExcluded()
         }
     }
 
@@ -662,18 +683,21 @@ extension PanelView {
         let stat = store.usage?.doubaoWork
         let quota = stat?.quota.flatMap { $0.windows.isEmpty ? nil : $0 }
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Doubao Work", tint: Theme.doubaoWork, toolID: "doubaowork")
+            cardHead("Doubao Work", tint: Theme.doubaoWork, toolID: r.sessions > 0 ? "doubaowork" : nil)
+            // 额度（登录提示、额度包、5h / 周剩余、连接按钮）不进单张卡片图，会话数留着。
             if let login = stat?.quota, login.status == "login_required",
                login.balance?.available != nil || !login.windows.isEmpty {
-                doubaoLoginNotice(updated: login.updated)
+                doubaoLoginNotice(updated: login.updated).cardShareExcluded()
                 doubaoSessionsRow(r)
                 Text(L("Tokei 里单独保存的豆包官网登录已失效，和豆包 App 本身的登录无关。"))
                     .font(.system(size: Theme.fontSize(8.5)))
                     .foregroundStyle(Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .cardShareExcluded()
             } else if let package = stat?.quota, package.packageOnly, let balance = package.balance {
-                doubaoPackages(balance, fresh: package.isFresh(), updated: package.updated)
+                doubaoPackages(balance, fresh: package.isFresh(), updated: package.updated).cardShareExcluded()
                 doubaoSessionsRow(r)
+                Group {
                 if package.isFresh() {
                     Text(L("读自豆包官网「订阅与额度管理」 · 更新于 %@", Fmt.localTime(package.updated ?? 0)))
                         .font(.system(size: Theme.fontSize(8.5)))
@@ -687,9 +711,12 @@ extension PanelView {
                         doubaoConnectButton(L("重新连接"))
                     }
                 }
+                }
+                .cardShareExcluded()
             } else if let quota {
                 let fresh = quota.isFresh()
                 let rows = quota.windows.sorted { $0.window_type < $1.window_type }
+                Group {
                 ForEach(Array(rows.enumerated()), id: \.element.window_type) { tier, window in
                     // 多窗口按工具色深浅区分（WindowTier），和表盘、额度条同一规则。
                     let tint = Theme.doubaoWork.opacity(WindowTier.opacity(tier))
@@ -710,13 +737,9 @@ extension PanelView {
                                  stale: !fresh || window.hasReset())
                     }
                 }
-                HStack {
-                    Text(DoubaoWorkStat.activityLabel(for: sel))
-                    Spacer()
-                    Text(Fmt.human(r.sessions)).font(.num(Theme.fontSize(10.5)))
                 }
-                .font(.system(size: Theme.fontSize(10)))
-                .foregroundStyle(Theme.tSecondary)
+                .cardShareExcluded()
+                doubaoSessionsRow(r)
                 if !fresh {
                     HStack {
                         Text(L("上次读取的额度，等待刷新"))
@@ -725,6 +748,7 @@ extension PanelView {
                         Spacer()
                         doubaoConnectButton(L("重新连接"))
                     }
+                    .cardShareExcluded()
                 }
             } else {
                 CostHeadline(value: Fmt.human(r.sessions),
@@ -738,8 +762,10 @@ extension PanelView {
                         .font(.system(size: Theme.fontSize(8.5)))
                         .foregroundStyle(Theme.staleAmber)
                         .fixedSize(horizontal: false, vertical: true)
+                        .cardShareExcluded()
                 }
                 doubaoConnectButton(stat?.quota == nil ? L("连接豆包账号查看额度") : L("重新连接"), icon: true)
+                    .cardShareExcluded()
             }
         }
     }
@@ -896,7 +922,7 @@ extension PanelView {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Grok Bot", tint: Theme.grokBot,
                      sessions: r.sessions > 0 ? r.sessions : usage.sessions,
-                     toolID: (hasActivity || hasSelectedUsage) ? "grok-bot" : nil,
+                     toolID: (hasActivity || hasUsage) ? "grok-bot" : nil,
                      range: displayedRange)
             if hasUsage {
                 if displayedRange != sel {
@@ -962,6 +988,7 @@ extension PanelView {
                     .font(.system(size: Theme.fontSize(8.5)))
                     .foregroundStyle(Theme.tTertiary)
             }
+            Group {
             if stat.quota.available {
                 if hasActivity || hasUsage { thinDivider }
                 providerQuotaContent(stat.quota, tint: Theme.grokBot, expiresAtReset: true)
@@ -973,6 +1000,8 @@ extension PanelView {
                     .foregroundStyle(Theme.tTertiary)
             }
             resetAnnouncements(.grokBot)
+            }
+            .cardShareExcluded()
         }
     }
 
@@ -1000,7 +1029,7 @@ extension PanelView {
         let used = stale && g.reset == nil && g.pct == 0 ? nil : g.pct
         let quotaState = SubscriptionQuotaState.resolve([(value: used, stale: stale)])
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Grok", tint: Theme.grok, sessions: r.sessions, toolID: "grok")
+            cardHead("Grok", tint: Theme.grok, sessions: r.sessions, toolID: hasUsage ? "grok" : nil)
             if hasUsage {
                 CostHeadline(value: Fmt.human(r.tokens),
                              caption: r.usage_available ? L("%@ 真实用量", sel.label) : L("%@ 上下文快照", sel.label),
@@ -1072,6 +1101,7 @@ extension PanelView {
                 })
             }
 
+            Group {
             if let pct = used {
                 thinDivider
                 let title = (g.window == "month") ? L("月 剩余") : L("周 剩余")
@@ -1116,6 +1146,8 @@ extension PanelView {
                     tint: Theme.grok
                 )
             }
+            }
+            .cardShareExcluded()
         }
     }
 
@@ -1886,6 +1918,8 @@ extension PanelView {
     func cardHead(_ title: String, tint: Color, sessions: Int = 0, toolID: String? = nil, range: RangeKey? = nil) -> some View {
         CardHeadRow(title: title, tint: tint, sessions: sessions,
                     copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint, range: range)) })
+            // 嵌在列表里时这一行只放相机按钮：复制成图时整行拿掉，连它占的间距一起收。
+            .cardShareExcluded()
     }
 
     /// 工具名前的圆点：工具色只出现在这里、进度条和命中环上。
@@ -1899,6 +1933,8 @@ extension PanelView {
     func cardHeadPlain(_ title: String, tint: Color, toolID: String? = nil, range: RangeKey? = nil) -> some View {
         CardHeadRow(title: title, tint: tint, sessions: 0,
                     copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint, range: range)) })
+            // 嵌在列表里时这一行只放相机按钮：复制成图时整行拿掉，连它占的间距一起收。
+            .cardShareExcluded()
     }
 
     @ViewBuilder
@@ -2410,11 +2446,13 @@ private struct CardHeadRow: View {
     var sessions: Int
     var copyButton: AnyView?
     @Environment(\.toolDetailEmbedded) private var embedded
+    @Environment(\.maskPersonalInfo) private var capturing
 
     var body: some View {
         if embedded {
             // 嵌在列表里：相机按钮直接在详情顶部右侧单占一行，首帧高度即最终高度，不再二次下推 24pt。
-            if let copyButton {
+            // 复制成图时整行由 `cardShareExcluded()` 拿掉；这里再保险不画按钮。
+            if let copyButton, !capturing {
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
                     copyButton

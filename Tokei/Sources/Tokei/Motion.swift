@@ -13,6 +13,8 @@ enum RenderMode {
     /// 离屏截图加 `--no-backdrop`：不画面板底（近似毛玻璃、皮肤静态帧），只出透明底的内容层，
     /// 用来把真实面板叠到效果图里的动画背景上。
     static var transparentBackdrop = false
+    /// `--page-shot` / `--share-shot`：面板放在真实窗口里截，AppKit 小部件（比如工具卡的位置标记）照常放。
+    static var realWindowShot = false
     /// 是否处于只读 fixture 离屏截图模式（`--usage` 搭配 `--shot` / `--share-shot` / `--page-shot`）。
     static var isOfflineShot: Bool {
         CommandLine.arguments.contains("--usage") &&

@@ -74,6 +74,8 @@ final class Store: ObservableObject {
     }
     /// 复制页面图的瞬间为 true：页面里的邮箱打码、操作控件隐藏，截完立刻复原。
     @Published var captureMode = false
+    /// 复制单张工具卡成图的瞬间为 true（和 `captureMode` 一起开）：卡片里的额度部分不进图。
+    @Published var cardCaptureMode = false
     /// 面板内容的承载视图，复制页面图时从它截图。
     weak var snapshotHost: NSView?
     /// 正在跑刷新。空态卡片靠它区分「这个区间真没用量」和「还没刷出来」——
