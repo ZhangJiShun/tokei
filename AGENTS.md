@@ -11,6 +11,6 @@
 
 ## 红线
 - 日常开发在 `glass-redesign`（备份到 `private`），`main` 不动；公开仓 `origin` 只走 `scripts/publish-public.sh`，不直接 `git push origin`。
-- 禁止运行 `release.sh`；禁止为验证启动完整 App；不读改 `.env`，不 `git reset --hard`。
-- 界面改造或 UI 调整（小文字/排版微调除外）先在 `~/Downloads/` 做基于真实面板的 HTML 效果图确认再改 Swift。
+- 不运行 `release.sh`；验证界面用上面的离屏截图，不为验证启动完整 App。
+- 界面效果图（何时要做见全局规则）放 `~/Downloads/`。
 - `CLAUDE.md` 是指向 `AGENTS.md` 的软链接，只改 `AGENTS.md`。
