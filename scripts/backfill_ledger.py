@@ -29,6 +29,20 @@ def day_total(d):
     return sum(float(d.get(k, 0) or 0) for k in FIELDS)
 
 
+def read_ledger_for_merge(path):
+    """只有账本文件不存在时才从空账本开始；文件存在却读不出来就报错，绝不覆盖原件。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            ledger = json.load(f)
+    except FileNotFoundError:
+        return {"v": 1, "tools": {}}, None
+    except (OSError, ValueError) as error:
+        return None, f"{type(error).__name__}: {error}"
+    if not isinstance(ledger, dict) or ledger.get("v") != 1 or not isinstance(ledger.get("tools", {}), dict):
+        return None, "账本格式不认识"
+    return ledger, None
+
+
 def git_show(rev, path):
     r = subprocess.run(["git", "-C", SYNC_DIR, "show", f"{rev}:{path}"],
                        capture_output=True, text=True)
@@ -198,11 +212,10 @@ def main():
                 time.sleep(delay)
                 delay = min(delay * 2, 0.25)
 
-        try:
-            with open(LEDGER_FILE) as f:
-                ledger = json.load(f)
-        except (OSError, json.JSONDecodeError, ValueError):
-            ledger = {"v": 1, "tools": {}}
+        ledger, error = read_ledger_for_merge(LEDGER_FILE)
+        if error:
+            print(f"账本读取失败,已停止回填且未改动原文件: {error}", file=sys.stderr)
+            return 1
         stored = ledger.setdefault("tools", {}).setdefault("claude", {})
         updated = 0
         for dk, v in days.items():

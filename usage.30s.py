@@ -1923,7 +1923,8 @@ def _load_ledger_from_disk():
 
 def ledger_flush():
     """把内存账本变更落盘:短锁内与磁盘最新状态做天级高水位合并后原子写。
-    每轮扫描只调一次,替代此前每工具一次的 15 轮锁+读+写(性能回归根因)。"""
+    每轮扫描只调一次,替代此前每工具一次的 15 轮锁+读+写(性能回归根因)。
+    写盘失败时保留待写状态并返回错误说明(由 compute 放进 _errors),其余情况返回 None。"""
     if not _LEDGER_CACHE["dirty"] or _LEDGER_CACHE["data"] is None:
         return
     if _LEDGER_CACHE.get("readonly"):
@@ -1982,7 +1983,7 @@ def ledger_flush():
                     # 不然对账每轮都认为这天变了
                     stored[dk] = day
         if not _save_ledger(fresh):
-            return
+            return f"账本写入失败,本轮历史用量未保存: {_LEDGER_SAVE_ERROR['message']}"
         _LEDGER_CACHE["data"] = fresh
         _LEDGER_CACHE["dirty"] = False
         _LEDGER_CACHE["urgent"] = False
@@ -2075,7 +2076,11 @@ def _rotate_ledger_backups(now=None):
         return False
 
 
+_LEDGER_SAVE_ERROR = {"message": None}
+
+
 def _save_ledger(ledger):
+    _LEDGER_SAVE_ERROR["message"] = None
     _LEDGER_TOOL_DIGESTS.clear()
     _validate_ledger(ledger)
     _prune_ledger_sources(ledger)
@@ -2092,7 +2097,8 @@ def _save_ledger(ledger):
         os.chmod(tmp, 0o600)
         os.replace(tmp, _LEDGER_FILE)
         return True
-    except Exception:
+    except Exception as error:
+        _LEDGER_SAVE_ERROR["message"] = f"{type(error).__name__}: {error}"
         if tmp:
             try:
                 os.unlink(tmp)
@@ -2323,11 +2329,15 @@ def _ledger_merge_sources(kept, current, tool=None):
         # the whole old total plus all currently visible sessions.
         sources["legacy"] = _perf_drop_empty(_ledger_values(kept, live, subtract=True))
     for source, snapshot in current.items():
-        authoritative_codex_source = (
-            tool in ("codex", "codex_reserve")
-            and snapshot.get("_accounting_version", 0) >= _CODEX_ACCOUNTING_VERSION
+        # Claude 日志只追加不改写：仍在盘上的来源以本轮去重后的贡献为准，可以变小或清零，
+        # 这样同一调用从子代理副本改归主会话时不会两边都留。
+        authoritative_source = (
+            (tool in ("codex", "codex_reserve")
+             and snapshot.get("_accounting_version", 0) >= _CODEX_ACCOUNTING_VERSION)
+            or (tool == "claude"
+                and snapshot.get("_accounting_version", 0) >= _CLAUDE_ACCOUNTING_VERSION)
         )
-        if authoritative_codex_source or _ledger_source_preferred(snapshot, sources.get(source)):
+        if authoritative_source or _ledger_source_preferred(snapshot, sources.get(source)):
             sources[source] = snapshot
     # A fully reconstructed token remainder has no remaining token-priced cost.
     # This also repairs orphan USD from an earlier aggregate-to-CNY migration.
@@ -4014,8 +4024,8 @@ def _scan_claude_uncached(bounds, cache):
     claude_sources = _ledger_file_sources(
         fc, lambda path, _: os.path.basename(path),
         accounting_version=_CLAUDE_ACCOUNTING_VERSION)
-    # 仍在盘上的会话升级到新版口径后，若某天不再产生事件（例如旧版虚增的 [1m]/续接侧调用），
-    # 用同来源 ID 的新版空记录替换旧版快照；已删除日志仍保留在账本中。
+    # 仍在盘上的会话若某天不再产生事件（旧版虚增的 [1m]/续接侧调用，或去重把同一调用
+    # 改归到另一个文件），用同来源 ID 的新版空记录替换账本里的旧快照；已删除日志仍保留。
     stored_claude = _load_ledger()["tools"].get("claude") or {}
     if stored_claude:
         live_identities = {}
@@ -4030,8 +4040,7 @@ def _scan_claude_uncached(bounds, cache):
                 if dk in live_day_keys or not isinstance(kept, dict):
                     continue
                 prev_src = (kept.get("_sources") or {}).get(source_id)
-                if (isinstance(prev_src, dict)
-                        and prev_src.get("_accounting_version", 0) < _CLAUDE_ACCOUNTING_VERSION):
+                if isinstance(prev_src, dict) and _ledger_token_sum(prev_src, "claude"):
                     claude_sources.setdefault(ident, {})[dk] = {
                         "_accounting_version": _CLAUDE_ACCOUNTING_VERSION,
                     }
@@ -20760,7 +20769,9 @@ def _compute_locked(local_only=False, *, opencode_go_quota=False):
         cache["_dirty"] = True
     if not scan_lock_timed_out:
         _save_scan_cache(cache)
-    ledger_flush()
+    ledger_write_error = ledger_flush()
+    if ledger_write_error:
+        errors["ledger_write"] = ledger_write_error
     if not scan_lock_timed_out:
         _scan_memo_flush()
 

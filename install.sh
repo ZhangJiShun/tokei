@@ -105,13 +105,42 @@ echo "[✓] 配置已写入 $TOKEI_DIR/config.json"
 SYNC_SCRIPT="$TOKEI_DIR/sync.sh"
 cat > "$SYNC_SCRIPT" <<'SYNCEOF'
 #!/usr/bin/env bash
-cd "$HOME/.tokei/sync" || exit 1
+# 只提交本机快照；同步仓库里有任何其他改动就停下，不上传、不覆盖。
+set -euo pipefail
 TOKEI="$HOME/.tokei"
-PYTHONPATH="$TOKEI" python3 "$TOKEI/usage.30s.py" --json >/dev/null 2>&1
-git pull -q --rebase --autostash 2>/dev/null
-git add -A
-git diff --cached --quiet || git commit -qm "tokei sync $(cat $HOME/.tokei/config.json | python3 -c 'import sys,json;print(json.load(sys.stdin).get("device_id","unknown"))' 2>/dev/null || echo unknown)"
-git push -q 2>/dev/null
+cd "$TOKEI/sync"
+if command -v flock >/dev/null 2>&1; then
+    exec 9>"$TOKEI/sync.lock"
+    flock -n 9 || exit 0
+fi
+device_id=$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.tokei/config.json"))).get("device_id",""))')
+[ -n "$device_id" ] || { echo "Tokei sync: config.json 缺少 device_id" >&2; exit 1; }
+device_file="$device_id.json"
+stop_if_other_changes() {
+    local others
+    others=$(git -c core.quotePath=false status --porcelain=v1 --untracked-files=all -- . ":(exclude,literal)$device_file")
+    if [ -n "$others" ]; then
+        echo "Tokei sync: 同步仓库有本机快照以外的改动，已停止（未提交、未覆盖）：" >&2
+        echo "$others" >&2
+        exit 1
+    fi
+}
+stop_if_other_changes
+PYTHONPATH="$TOKEI" python3 "$TOKEI/usage.30s.py" --json >/dev/null
+[ -f "$device_file" ] || { echo "Tokei sync: 没有生成本机快照 $device_file" >&2; exit 1; }
+stop_if_other_changes
+git add -- ":(literal)$device_file"
+git diff --cached --quiet || git commit -q --only -m "tokei sync $device_id" -- ":(literal)$device_file"
+for attempt in 1 2 3; do
+    git fetch -q origin main
+    if ! git rebase -q origin/main; then
+        git rebase --abort 2>/dev/null || true
+        exit 1
+    fi
+    git push -q origin HEAD:main && exit 0
+    sleep "$attempt"
+done
+exit 1
 SYNCEOF
 chmod +x "$SYNC_SCRIPT"
 echo "[✓] 同步脚本: $SYNC_SCRIPT"

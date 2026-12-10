@@ -59,6 +59,7 @@ private enum SyncManagerIntegrationCheck {
         try testSecondTransactionCannotEnterLockedRepository()
         try testPushRaceRetriesAndPreservesBothDevices()
         try testAheadCommitChangingPeerIsRejectedBeforeSnapshot()
+        try testUncommittedPeerEditsArePreservedAndRejected()
         try testMismatchedOwnedMarkerPreservesRealRebaseState()
         try testMatchingOwnedMarkerPreservesRealRebaseState()
         try testPythonSupervisorTimesOutAndTerminatesSnapshot()
@@ -70,7 +71,7 @@ private enum SyncManagerIntegrationCheck {
         try testSaveConfigRejectsDeviceIdentityChangeInIsolatedHome()
         try testInheritedGitDirectoryCannotRedirectSync()
         try testPeerLoaderReportsBadFilesIndependently()
-        print("SyncManager integration checks passed: 22")
+        print("SyncManager integration checks passed: 23")
     }
 
     private static func testQwenWorkAbsoluteQuotaDecoding() throws {
@@ -467,6 +468,44 @@ private enum SyncManagerIntegrationCheck {
             .output
         try expect(statusAfter == statusBefore,
                    "unsafe local history rejection changed the worktree")
+    }
+
+    private static func testUncommittedPeerEditsArePreservedAndRejected() throws {
+        for staged in [false, true] {
+            let fixture = try makeFixture(clones: ["client"])
+            let repo = fixture.clones["client"]!
+            let peerFile = repo.appendingPathComponent("device-b.json")
+            try Data("{\"_device\":\"device-b\",\"_ts\":1}".utf8).write(to: peerFile)
+            _ = try git(["add", "device-b.json"], at: repo)
+            _ = try git(["commit", "-m", "peer snapshot"], at: repo)
+            _ = try git(["push", "origin", "HEAD:main"], at: repo)
+            let remoteBefore = try bareHead(fixture.origin)
+            let edited = "{\"_device\":\"device-b\",\"_ts\":2,\"hand\":\"edited\"}"
+            try Data(edited.utf8).write(to: peerFile)
+            if staged {
+                _ = try git(["add", "device-b.json"], at: repo)
+            }
+            let sentinel = fixture.root.appendingPathComponent("peer-edit-snapshot-ran")
+
+            let result = try synchronize(
+                repo: repo,
+                deviceID: "device-a",
+                shell: "touch \(quote(sentinel.path)); printf '{}' > device-a.json"
+            )
+
+            let label = staged ? "staged" : "unstaged"
+            try expect(result.code == .dirtyRepository,
+                       "\(label) peer edit should stop sync: \(result.output)")
+            try expect(result.output.contains("device-b.json"),
+                       "\(label) peer edit error should name the file: \(result.output)")
+            let after = try String(contentsOf: peerFile, encoding: .utf8)
+            try expect(after == edited, "\(label) peer edit was overwritten")
+            try expect(!FileManager.default.fileExists(atPath: sentinel.path),
+                       "snapshot ran despite \(label) peer edit")
+            let remoteAfter = try bareHead(fixture.origin)
+            try expect(remoteAfter == remoteBefore,
+                       "\(label) peer edit rejection changed the remote")
+        }
     }
 
     private static func testMismatchedOwnedMarkerPreservesRealRebaseState() throws {

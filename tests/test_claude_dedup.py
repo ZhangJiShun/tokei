@@ -92,6 +92,75 @@ class ClaudeDedupTests(unittest.TestCase):
         self.assertEqual(result["ranges"]["all"]["in"], 60)
 
 
+class ClaudeLedgerAttributionTests(unittest.TestCase):
+    """跨轮扫描时，去重把同一调用改归到另一个文件，账本不能两边都留。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.ledger_tmp = tempfile.TemporaryDirectory()
+        self.old_dir = USAGE.CLAUDE_DIR
+        self.old_ledger_file = USAGE._LEDGER_FILE
+        self.old_ledger_cache = dict(USAGE._LEDGER_CACHE)
+        USAGE.CLAUDE_DIR = self.tmp.name
+        USAGE._LEDGER_FILE = str(Path(self.ledger_tmp.name) / "ledger.json")
+        USAGE._LEDGER_CACHE["data"] = None
+        USAGE._LEDGER_CACHE["dirty"] = False
+        self.cache = {"v": USAGE._SCAN_CACHE_VERSION}
+        self.timestamp = datetime.now().astimezone()
+
+    def tearDown(self):
+        USAGE.CLAUDE_DIR = self.old_dir
+        USAGE._LEDGER_FILE = self.old_ledger_file
+        USAGE._LEDGER_CACHE.clear()
+        USAGE._LEDGER_CACHE.update(self.old_ledger_cache)
+        self.tmp.cleanup()
+        self.ledger_tmp.cleanup()
+
+    def write(self, name, records):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+        return path
+
+    def scan_and_flush(self, reload_from_disk=False):
+        if reload_from_disk:
+            USAGE._LEDGER_CACHE["data"] = None
+            USAGE._LEDGER_CACHE["dirty"] = False
+        result = USAGE.scan_claude(USAGE.range_bounds(), self.cache)
+        USAGE.ledger_flush()
+        return result["ranges"]["all"]
+
+    def test_call_moving_from_sidechain_copy_to_parent_is_counted_once(self):
+        self.write("project/session/subagents/agent.jsonl", [
+            assistant("msg-1", 100, request_id="req", sidechain=True, timestamp=self.timestamp),
+        ])
+        first = self.scan_and_flush()
+        self.assertEqual(first["in"], 100)
+
+        self.write("project/session.jsonl", [
+            assistant("msg-1", 100, request_id="req", sidechain=False, timestamp=self.timestamp),
+        ])
+        second = self.scan_and_flush()
+        self.assertEqual(second["in"], 100)
+        self.assertAlmostEqual(second["cost"], first["cost"])
+
+        third = self.scan_and_flush(reload_from_disk=True)
+        self.assertEqual(third["in"], 100)
+
+    def test_deleted_log_history_is_still_kept(self):
+        kept = self.write("project/old.jsonl", [
+            assistant("msg-old", 70, timestamp=self.timestamp),
+        ])
+        self.write("project/new.jsonl", [
+            assistant("msg-new", 30, timestamp=self.timestamp),
+        ])
+        self.assertEqual(self.scan_and_flush()["in"], 100)
+        kept.unlink()
+        self.assertEqual(self.scan_and_flush()["in"], 100)
+        self.assertEqual(self.scan_and_flush(reload_from_disk=True)["in"], 100)
+
+
 if __name__ == "__main__":
     unittest.main()
 

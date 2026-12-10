@@ -325,14 +325,11 @@ enum SyncSetupService {
         sync_git fetch origin main || fail 25 "拉取 origin/main 失败"
         sync_git show-ref --verify --quiet refs/remotes/origin/main \
           || fail 25 "origin/main 不存在"
-        tracked_peer_files=$(sync_git ls-files --cached -- \
+        changed_peer_files=$(sync_git diff --name-only HEAD -- \
           "$peer_json_pathspec" "$exclude_pathspec") \
-          || fail 23 "无法枚举其他设备快照"
-        if [ -n "$tracked_peer_files" ]; then
-          sync_git restore --source=HEAD --staged --worktree -- \
-            "$peer_json_pathspec" "$exclude_pathspec" \
-            || fail 23 "无法恢复其他设备快照"
-        fi
+          || fail 23 "无法检查其他设备快照"
+        [ -z "$changed_peer_files" ] \
+          || fail 23 "其他设备快照有未提交改动，已停止且未覆盖：$(printf '%s' "$changed_peer_files" | tr '\\n' ' ')"
         other_changes=$(sync_git status --porcelain=v1 --untracked-files=all \
           -- . "$exclude_pathspec") \
           || fail 23 "无法检查同步仓库工作区状态"
