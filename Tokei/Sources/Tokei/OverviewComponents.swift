@@ -370,6 +370,16 @@ private struct ToolListRow: View {
     var toggle: () -> Void
     @Environment(\.toolScrollMetrics) private var scrollMetrics
 
+    /// 金额的一行：不缩、不截断，放不下由外面的 ViewThatFits 换成两行。
+    private func costLine(_ text: String, size: CGFloat = 11.5) -> some View {
+        Text(text)
+            .font(.num(Theme.fontSize(size)))
+            .foregroundStyle(Theme.tSecondary)
+            .lineLimit(1)
+            .fixedSize()
+            .numberTransition(text)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Button(action: toggle) {
@@ -406,13 +416,21 @@ private struct ToolListRow: View {
                                 .fixedSize()
                                 .numberTransition(Fmt.human(tokens))
                             if let cost = item.cost {
-                                Text(cost)
-                                    .font(.num(Theme.fontSize(11.5)))
-                                    .foregroundStyle(Theme.tSecondary)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                    .frame(minWidth: 48, alignment: .trailing)
-                                    .numberTransition(cost)
+                                // 美元 + 人民币一行放不下时（大字号、名字长），人民币叠到第二行，和总卡片一样；
+                                // 先前金额被当成可缩到 48 宽，溢出后盖住左边的用量数字（「1.3亿」压在「$10.43」上）。
+                                let parts = cost.components(separatedBy: " + ")
+                                ViewThatFits(in: .horizontal) {
+                                    costLine(cost)
+                                    if parts.count > 1 {
+                                        VStack(alignment: .trailing, spacing: 0) {
+                                            costLine(parts[0])
+                                            costLine("+ " + parts.dropFirst().joined(separator: " + "), size: 10)
+                                        }
+                                    }
+                                }
+                                .frame(minWidth: 48, alignment: .trailing)
+                                // 先于中间的 Spacer 取空间：不然两者平分剩余，一行明明放得下也被拆成两行。
+                                .layoutPriority(0.5)
                             }
                         } else if let note = item.note {
                             Text(note)
