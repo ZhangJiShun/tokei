@@ -358,12 +358,6 @@ enum ResetText {
         return f.string(from: date)
     }
 
-    /// 「今天 14:19」「昨天 22:05」。
-    static func dayTime(_ date: Date, now: Date) -> String {
-        let day = Calendar.current.isDate(date, inSameDayAs: now) ? L("今天") : L("昨天")
-        return day + " " + clock(date)
-    }
-
     static func lastLandedShort(_ event: ResetFeed.Event) -> String {
         let action = event.type == "reset_credit" ? L("发重置卡") : L("重置")
         if let at = event.confirmedAt {
@@ -381,10 +375,6 @@ enum ResetText {
         if event.confirmationBasis == "receipt_review" { return L("来源已核实到账，具体日期未定") }
         if (event.presentation?.status ?? event.status) == "likely_completed" { return L("按预计时间应已生效，尚未确认") }
         return nil
-    }
-
-    static func activeTitle(_ event: ResetFeed.Event, now: Date) -> String {
-        event.phase(at: now) == .overdue ? L("等待确认") : L("进行中")
     }
 
     /// 卡片里的主角大字 + 旁边的小字。

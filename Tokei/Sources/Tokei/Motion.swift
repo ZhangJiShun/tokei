@@ -244,9 +244,10 @@ extension Motion {
     }
 }
 
-/// 面板长时隐藏后的轻量清理信号：只触发 `KeepAliveSwitch` 卸载非当前子页，不唤醒整个 `StoreGate`。
+/// 面板长时隐藏后的轻量清理信号：触发隐藏子页及重型视图卸载，不唤醒整个 `StoreGate`。
 final class PanelTrimModel: ObservableObject {
     @Published var token: Int = 0
+    @Published var isTrimmed: Bool = false
 }
 
 // MARK: - 页内切换（不重建）
@@ -259,13 +260,11 @@ final class PanelTrimModel: ObservableObject {
 /// 外面换了选中，这一轮先把新的那页在后面排好版（看不见）；排好、提交完，下一轮才淡入、旧页淡出。
 /// 原来排版和淡入在同一轮，淡入刚开始就被排版冻住，排完一下子跳到半透明。
 ///
-/// 2026-12-04 方案 4：`prewarm` 打开时，这一页显示出来、安静一会儿以后，把还没看过的那几半也在后面悄悄搭好，
-/// 第一次切过去也不用现搭；搭好了哪几半用 `onBuilt` 报给外面，切换控件据此决定镜片按下当帧就走还是等搭好再滑。
+/// 访问过的子页会保留下来，搭好了哪几半用 `onBuilt` 报给外面，切换控件据此决定镜片按下当帧就走还是等搭好再滑。
 struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     var selection: ID
     var ids: [ID]
     @ObservedObject var trimModel: PanelTrimModel
-    var prewarm: Bool
     /// 每一页是自己的滚动区（统计页「额度 | 用量」）：藏着的页保持撑满，不压成 0 高度。
     /// 为什么要各自一个滚动区：两半放在同一个滚动区里时，藏着的那一半也跟着每次滚动重算一遍
     /// （2026-12-04 实测：统计页一半的帧超过 120Hz 的 8.3ms，分开后几乎不再超）。
@@ -282,111 +281,86 @@ struct KeepAliveSwitch<ID: Hashable, Content: View>: View {
     @State private var preparing: ID?
     /// 外层整页还在后面悄悄搭时（见 `PanelView.go(to:)`），里面的卡片也先不浮现。
     @Environment(\.tokeiPageActive) private var pageActive
-    /// 面板开着（藏在后面的常驻页是 false，见 `PanelView`）：面板关着时不预搭。
+    /// 面板开着（藏在后面的常驻页是 false，见 `PanelView`）：同步给子页用于门控连续动画。
     @Environment(\.tokeiPanelVisible) private var panelVisible
-    /// 「这一页正显示着、面板也开着」的副本：延迟执行的预搭要读「此刻」的状态，读环境值拿到的是排定那一刻的旧值。
-    @State private var pageShown = false
-    /// 预搭排了一次就加一；页面被切走、又排了新的一次时，旧的那次作废。
-    @State private var prewarmSerial = 0
 
     init(selection: ID, ids: [ID], trimModel: PanelTrimModel = PanelTrimModel(),
-         prewarm: Bool = false, fillsSpace: Bool = false, onBuilt: @escaping (Set<ID>) -> Void = { _ in },
+         fillsSpace: Bool = false, onBuilt: @escaping (Set<ID>) -> Void = { _ in },
          @ViewBuilder content: @escaping (ID) -> Content) {
         self.selection = selection
         self.ids = ids
         self._trimModel = ObservedObject(wrappedValue: trimModel)
-        self.prewarm = prewarm
         self.fillsSpace = fillsSpace
         self.onBuilt = onBuilt
         self.content = content
     }
 
     var body: some View {
-        let front = current ?? selection
-        ZStack(alignment: .top) {
-            ForEach(ids, id: \.self) { id in
-                if id == selection || id == front || visited.contains(id) {
-                    let on = id == front
-                    let kept = on || id == leaving || id == preparing
-                    content(id)
-                        // 藏起来时仍按纵向自然高度排版（只在外层压成 0 并裁切），避免每次切走/切回都逼着图表和热力图按 0 高度重排一遍。
-                        // 每一页自带滚动区时（`fillsSpace`）不压：藏着的滚动区照样撑满、只是透明。
-                        .modifier(KeepAliveCollapse(kept: kept, fillsSpace: fillsSpace))
-                        // 显示 / 藏起来时排版一步到位，不做动画——否则卡片、数字会从压扁的位置飞过来。
-                        // 只在 `on` 变的那一下关掉动画，页面自己的数字滚动、展开收起照常。
-                        .animation(nil, value: kept)
-                        .opacity(on ? 1 : 0)
-                        .animation(on ? Motion.page : Motion.pageOut, value: on)
-                        .allowsHitTesting(on)
-                        .accessibilityHidden(!on)
-                        .zIndex(on ? 1 : 0)
-                        .environment(\.tokeiPageActive, on && pageActive)
-                        // 和外层常驻页同一条规矩（见 `PanelView`）：藏着的子页不跑骨架微光、呼吸灯这类连续动画，
-                        // 否则它们每秒几十次让整张视图图重算，滚动正在显示的那页也跟着变慢。
-                        .environment(\.tokeiPanelVisible, on && panelVisible)
+        Group {
+            if trimModel.isTrimmed && !RenderMode.offscreen {
+                EmptyView()
+            } else {
+                let front = current ?? selection
+                ZStack(alignment: .top) {
+                    ForEach(ids, id: \.self) { id in
+                        if id == selection || id == front || visited.contains(id) {
+                            let on = id == front
+                            let kept = on || id == leaving || id == preparing
+                            content(id)
+                                // 藏起来时仍按纵向自然高度排版（只在外层压成 0 并裁切），避免每次切走/切回都逼着图表和热力图按 0 高度重排一遍。
+                                // 每一页自带滚动区时（`fillsSpace`）不压：藏着的滚动区照样撑满、只是透明。
+                                .modifier(KeepAliveCollapse(kept: kept, fillsSpace: fillsSpace))
+                                // 显示 / 藏起来时排版一步到位，不做动画——否则卡片、数字会从压扁的位置飞过来。
+                                // 只在 `on` 变的那一下关掉动画，页面自己的数字滚动、展开收起照常。
+                                .animation(nil, value: kept)
+                                .opacity(on ? 1 : 0)
+                                .animation(on ? Motion.page : Motion.pageOut, value: on)
+                                .allowsHitTesting(on)
+                                .accessibilityHidden(!on)
+                                .zIndex(on ? 1 : 0)
+                                .environment(\.tokeiPageActive, on && pageActive)
+                                // 和外层常驻页同一条规矩（见 `PanelView`）：藏着的子页不跑骨架微光、呼吸灯这类连续动画，
+                                // 否则它们每秒几十次让整张视图图重算，滚动正在显示的那页也跟着变慢。
+                                .environment(\.tokeiPanelVisible, on && panelVisible)
+                        }
+                    }
                 }
-            }
-        }
-        .onAppear {
-            // 报给外面的名单就地算好再传：@State 刚写完马上读，同一次更新里可能还是旧值。
-            let built = visited.union([selection])
-            visited = built
-            current = selection
-            onBuilt(built)
-            pageShown = pageActive && panelVisible
-            if pageActive && panelVisible { schedulePrewarm() }
-        }
-        .onChange(of: pageActive && panelVisible) { pageShown = $0 }
-        .onChange(of: pageShown) { shown in
-            if shown { schedulePrewarm() } else { prewarmSerial &+= 1 }
-        }
-        .onChange(of: selection) { next in
-            let built = visited.union([next])
-            visited = built
-            onBuilt(built)
-            // 还没换过去就又切回正在显示的这页：不用再排版，作废上一次。
-            guard next != current else { preparing = nil; return }
-            preparing = next
-            Motion.afterCommit {
-                // 这期间又换了一次：以最后一次为准。
-                guard preparing == next else { return }
-                let old = current
-                current = next
-                preparing = nil
-                leaving = old
-                // 等新页 0.28 秒淡入跑完再把旧页压成 0 高度，避免在动画正中间触发整页重排。
-                DispatchQueue.main.asyncAfter(deadline: .now() + (Motion.reduced ? 0.14 : 0.32)) {
-                    if leaving == old { leaving = nil }
+                .onAppear {
+                    // 报给外面的名单就地算好再传：@State 刚写完马上读，同一次更新里可能还是旧值。
+                    let built = visited.union([selection])
+                    visited = built
+                    current = selection
+                    onBuilt(built)
+                }
+                .onChange(of: selection) { next in
+                    let built = visited.union([next])
+                    visited = built
+                    onBuilt(built)
+                    // 还没换过去就又切回正在显示的这页：不用再排版，作废上一次。
+                    guard next != current else { preparing = nil; return }
+                    preparing = next
+                    Motion.afterCommit {
+                        // 这期间又换了一次：以最后一次为准。
+                        guard preparing == next else { return }
+                        let old = current
+                        current = next
+                        preparing = nil
+                        leaving = old
+                        // 等新页 0.28 秒淡入跑完再把旧页压成 0 高度，避免在动画正中间触发整页重排。
+                        DispatchQueue.main.asyncAfter(deadline: .now() + (Motion.reduced ? 0.14 : 0.32)) {
+                            if leaving == old { leaving = nil }
+                        }
+                    }
                 }
             }
         }
         .onChange(of: trimModel.token) { _ in
-            visited = [selection]
+            let trimmed = trimModel.isTrimmed && !RenderMode.offscreen
+            visited = trimmed ? [] : [selection]
             leaving = nil
             preparing = nil
-            current = selection
-            prewarmSerial &+= 1
-            onBuilt([selection])
-        }
-    }
-
-    /// 页面显示着、安静下来以后（不在切换中），一次搭一个还没看过的子页（看不见、不动画），搭完再排下一个。
-    /// 搭一个子页会占住界面线程零点一秒上下，所以等页面淡入、卡片浮现都跑完再来，也不一口气全搭。
-    private func schedulePrewarm() {
-        guard prewarm, !RenderMode.offscreen, ids.contains(where: { !visited.contains($0) }) else { return }
-        prewarmSerial &+= 1
-        let serial = prewarmSerial
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            guard serial == prewarmSerial, pageShown else { return }
-            // 正在切换：等它换完（`leaving` 清掉）再来。
-            guard preparing == nil, leaving == nil else { schedulePrewarm(); return }
-            guard let next = ids.first(where: { !visited.contains($0) }) else { return }
-            let built = visited.union([next])
-            var quiet = Transaction()
-            quiet.disablesAnimations = true
-            withTransaction(quiet) { visited = built }
-            onBuilt(built)
-            schedulePrewarm()
+            current = trimmed ? nil : selection
+            onBuilt(trimmed ? [] : [selection])
         }
     }
 }
@@ -412,28 +386,55 @@ private struct KeepAliveCollapse: ViewModifier {
 // MARK: - 常驻页的「显示出来了」
 
 /// 页面真正显示出来时做的事（加载数据、记成看过……）。原来写在 onAppear 里：页面每次切过去都重新搭，onAppear 每次都会来。
-/// 2026-12-04 方案 4 主页面常驻以后，切走只是藏起来，切回来不再触发 onAppear；在后面预搭的页出现时也还没人看。
-/// 所以改成认「这一页是不是正在显示」（`tokeiPageActive`）：出现时就在显示、或者从藏着变成显示，都算一次，
-/// 等换页淡入跑完（`Motion.pageSettle`）再执行；这期间又被切走就不执行。
+/// 2026-12-04 方案 4 主页面常驻以后，切走只是藏起来，切回来不再触发 onAppear；在后面先排好、还没切上来的页出现时也还没人看。
+/// 所以改成认「这一页是不是正在显示且面板可见」（`tokeiPageActive && tokeiPanelVisible`）：出现时就在显示、或者从藏着变成显示，都算一次，
+/// 等换页淡入跑完（`Motion.pageSettle`）再执行；这期间切走、收起面板或卸载就取消延迟任务。
 private struct PageShown: ViewModifier {
     var action: () -> Void
     @Environment(\.tokeiPageActive) private var pageActive
-    @State private var serial = 0
+    @Environment(\.tokeiPanelVisible) private var panelVisible
+    @State private var holder = DelayHolder()
+
+    private final class DelayHolder {
+        var serial = 0
+        var workItem: DispatchWorkItem?
+        var isActive = false
+        deinit { workItem?.cancel() }
+    }
 
     func body(content: Content) -> some View {
         content
-            .onAppear { if pageActive { fire() } }
-            .onChange(of: pageActive) { active in
-                if active { fire() } else { serial &+= 1 }
+            .onAppear {
+                let active = pageActive && panelVisible
+                holder.isActive = active
+                if active { fire() } else { cancel() }
+            }
+            .onChange(of: pageActive && panelVisible) { active in
+                holder.isActive = active
+                if active { fire() } else { cancel() }
+            }
+            .onDisappear {
+                holder.isActive = false
+                cancel()
             }
     }
 
     private func fire() {
-        serial &+= 1
-        let mine = serial
-        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle) {
-            if serial == mine { action() }
+        cancel()
+        let mine = holder.serial
+        let item = DispatchWorkItem { [weak holder] in
+            guard let holder, holder.serial == mine, holder.isActive else { return }
+            holder.workItem = nil
+            action()
         }
+        holder.workItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.pageSettle, execute: item)
+    }
+
+    private func cancel() {
+        holder.serial &+= 1
+        holder.workItem?.cancel()
+        holder.workItem = nil
     }
 }
 
@@ -451,7 +452,7 @@ private struct PageActivity: ViewModifier {
 
 extension View {
     /// 页面真正显示出来时执行（见 `PageShown`）：取代页面里的 onAppear 加载，常驻页每次切回来都会再执行一次，
-    /// 在后面预搭着、没人看的时候不执行。等换页淡入跑完（`Motion.pageSettle`）再执行。
+    /// 在后面先排好、还没显示的时候不执行。等换页淡入跑完（`Motion.pageSettle`）再执行。
     func onPageShown(perform action: @escaping () -> Void) -> some View {
         modifier(PageShown(action: action))
     }

@@ -100,6 +100,12 @@ merge_arches Tokei "$APP/Contents/MacOS/Tokei"
 merge_arches TokeiGrokBotHelper "$APP/Contents/Helpers/TokeiGrokBotHelper"
 chmod 755 "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
 
+if [ "$LOCAL_BUILD" = true ]; then
+    # 仅本地开发装机瘦身：SwiftPM release 构建目录已有原始副本，这里只对合并后的两个二进制安全剥离调试与局部符号；
+    # 正式发布（TOKEI_LOCAL_BUILD=0）保持原产物与签名流程不变。
+    strip -S -x "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
+fi
+
 # 打包 Python 脚本和配置到 Resources
 cp "$PROJ_DIR/usage.30s.py" "$APP/Contents/Resources/"
 cp "$PROJ_DIR/doubaowork-quota.js" "$APP/Contents/Resources/"

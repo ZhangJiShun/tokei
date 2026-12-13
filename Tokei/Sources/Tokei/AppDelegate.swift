@@ -5,8 +5,6 @@ import Combine
 /// 菜单栏状态项相关的时间常数。集中放这里，注释里引用名字而不是写死数字。
 /// （「停手多久恢复」是用户设置，见 `DynamicMenuBarSettings.hold`；粘滞 `ToolActivityTracker.stickiness`。）
 private enum StatusTiming {
-    /// 常驻 tick 的间隔：只用来调度刷新和核对目录，不直接重画菜单栏。
-    static let tick: TimeInterval = 2
     /// 真正去核对会话目录的最小间隔（比如刚装了 Kimi，会话目录后来才出现）。
     static let rootCheckInterval: TimeInterval = 60
     /// 同一个工具、同一个正在显示的状态下，两次日志事件间隔小于它就不重画。
@@ -34,6 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let dynamicSettingsLock = NSLock()
     private var dynamicSettingsCache: DynamicMenuBarSettings?
     private var dynamicSettingsLoadedAt = Date.distantPast
+    private var quotaAlertToolsCache: Set<ActivityTool>?
+    private var quotaAlertToolsLoadedAt = Date.distantPast
+    private var lastActivityRedrawAt: [ActivityTool: Date] = [:]
+    private var scheduledRefreshIsSafety = false
+    private var immediateRefreshQueued = false
     private var defaultsObserver: NSObjectProtocol?
     private var lastRelevantDefaultsKey = ""
     private var isPanelShown: Bool { panelController != nil && panelController.isShown }
@@ -142,12 +145,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 面板背景交给系统动画引擎（SkinLayerView）：换皮肤、面板开 / 关、改「背景动效」开关、固定状态改变时同步过去。
         store.$skin.sink { [weak self] skin in self?.updatePanelBackdrop(skin: skin) }.store(in: &backdropSubscriptions)
         store.$popoverVisible.sink { [weak self] visible in self?.updatePanelBackdrop(visible: visible) }.store(in: &backdropSubscriptions)
-        store.$panelPinned.sink { [weak self] pinned in
+        store.$panelPinned.sink { [weak self] _ in
             guard let self else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.panelController?.refreshCollapseTimer()
-                if pinned { self.cancelIdleTrim() } else if !self.isPanelShown { self.scheduleIdleTrim() }
             }
         }.store(in: &backdropSubscriptions)
         // 只在关注的外观/动态设置键真变了时清缓存与刷新背景，避免记录时间戳之类无关写盘震动全仓。
@@ -174,7 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DoubaoWorkQuotaBridge.shared.configure(enabled: doubaoQuotaEnabled)
         NotificationCenter.default.addObserver(forName: DoubaoWorkQuotaBridge.changed,
                                                object: nil, queue: .main) { [weak self] _ in
-            self?.store.refresh()
+            guard let self, self.refreshPauseReasons.isEmpty else { return }
+            self.store.refresh()
         }
         PanelView.syncProviderQuotaConfigOnLaunch()
         if var syncConfig = store.syncManager.config {
@@ -245,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { DoubaoWorkQuotaBridge.shared.setPanelVisible(visible) }
             if visible {
                 self.cancelIdleTrim()
+                self.store.restoreFromIdleTrim()
                 self.store.gate.setOpen(true)
             }
             self.store.popoverVisible = visible
@@ -265,9 +269,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func scheduleIdleTrim() {
         cancelIdleTrim()
-        guard !isPanelShown, !store.panelPinned else { return }
+        guard !isPanelShown, !store.popoverVisible else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.isPanelShown, !self.store.panelPinned else { return }
+            guard let self, !self.isPanelShown, !self.store.popoverVisible else { return }
             self.store.trimIdleMemoryCaches()
             (self.panelController?.window.contentView as? PanelContainerView)?.backdrop?.trimOffscreenLayers()
             SkinTexture.purgeCache()
@@ -293,50 +297,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func scheduleNextRefreshTimer(now: Date = Date()) {
-        timer?.invalidate()
-        timer = nil
-        guard refreshPauseReasons.isEmpty else { return }
+        guard refreshPauseReasons.isEmpty else {
+            timer?.invalidate()
+            timer = nil
+            scheduledRefreshIsSafety = false
+            immediateRefreshQueued = false
+            return
+        }
         if store.isRefreshRunning {
+            if let existing = timer, existing.isValid, scheduledRefreshIsSafety { return }
+            timer?.invalidate()
             let safety = Timer(timeInterval: 15, repeats: false) { [weak self] _ in
+                self?.scheduledRefreshIsSafety = false
                 self?.scheduleNextRefreshTimer()
             }
             safety.tolerance = 3
             RunLoop.main.add(safety, forMode: .common)
             timer = safety
-            return
-        }
-        if store.usage == nil {
-            let wait = Timer(timeInterval: StatusTiming.tick, repeats: false) { [weak self] _ in
-                guard let self, self.refreshPauseReasons.isEmpty else { return }
-                let due = max(self.wantedRefreshInterval(), self.store.lastRefreshDuration * 2)
-                if Date().timeIntervalSince(self.store.lastRefreshStartedAt) >= due {
-                    self.store.refresh()
-                }
-                self.scheduleNextRefreshTimer()
-            }
-            wait.tolerance = 0.3
-            RunLoop.main.add(wait, forMode: .common)
-            timer = wait
+            scheduledRefreshIsSafety = true
             return
         }
         let due = max(wantedRefreshInterval(now: now), store.lastRefreshDuration * 2)
-        let remaining = store.lastRefreshStartedAt.addingTimeInterval(due).timeIntervalSince(now)
+        let targetFireDate = store.lastRefreshStartedAt.addingTimeInterval(due)
+        let remaining = targetFireDate.timeIntervalSince(now)
         if remaining <= 0.1 {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.refreshPauseReasons.isEmpty else { return }
-                self.store.refresh()
-                self.scheduleNextRefreshTimer()
-            }
+            queueImmediateRefresh()
             return
         }
+        if let existing = timer, existing.isValid, !scheduledRefreshIsSafety,
+           abs(existing.fireDate.timeIntervalSince(targetFireDate)) <= 1.0 {
+            return
+        }
+        timer?.invalidate()
         let tick = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
             guard let self, self.refreshPauseReasons.isEmpty else { return }
-            self.store.refresh()
+            if self.store.usage != nil || Date().timeIntervalSince(self.store.lastRefreshStartedAt) >= due {
+                self.store.refresh()
+            }
             self.scheduleNextRefreshTimer()
         }
         tick.tolerance = min(max(remaining * 0.15, 0.2), 5.0)
         RunLoop.main.add(tick, forMode: .common)
         timer = tick
+        scheduledRefreshIsSafety = false
+    }
+
+    private func queueImmediateRefresh() {
+        timer?.invalidate()
+        timer = nil
+        scheduledRefreshIsSafety = false
+        guard !immediateRefreshQueued else { return }
+        immediateRefreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.immediateRefreshQueued = false
+            guard self.refreshPauseReasons.isEmpty, !self.store.isRefreshRunning else {
+                self.scheduleNextRefreshTimer()
+                return
+            }
+            self.store.refresh()
+            self.scheduleNextRefreshTimer()
+        }
     }
 
     private static func relevantDefaultsDigest() -> String {
@@ -369,6 +390,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "\(ud.bool(forKey: DynamicMenuBarSettings.enabledKey))",
             "\(ud.double(forKey: DynamicMenuBarSettings.holdKey))",
             ud.string(forKey: DynamicMenuBarSettings.windowKey) ?? "",
+            "\(ud.value(for: AppPreferences.quotaAlertsEnabled))",
+            (ud.stringArray(forKey: QuotaAlertCoordinator.windowsKey) ?? []).sorted().joined(separator: ","),
         ]
         let toolFlags = ToolRegistry.all.map { "\(AppPreferences.isToolVisible($0.id, in: ud))" }
         let menuQuotaFlags = MenuBarQuotaSource.allCases.map { "\($0.isEnabled)" }
@@ -376,15 +399,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return (fixed + toolFlags + menuQuotaFlags + dynamicToolFlags).joined(separator: "|")
     }
 
-    /// 这一轮想要的刷新间隔：面板开着最快；关着时看各工具最近一次活动，久没动静就放慢。
+    /// 这一轮想要的刷新间隔：面板开着最快；关着时看各工具最近一次活动，久没动静就逐步退避；
+    /// 若已知某个额度窗口即将重置，会提前收口以在重置后及时补刷。
     /// 没开动态显示和额度提醒时不监听会话日志、也就不知道有没有活动，按 2 分钟走。
     private func wantedRefreshInterval(now: Date = Date()) -> TimeInterval {
         let watching = dynamicSettings.enabled || !quotaAlertTools.isEmpty
+        let nextResetAfterRefresh = store.lastRefreshStartedAt > .distantPast
+            ? nextQuotaReset(after: store.lastRefreshStartedAt, now: now)?.timeIntervalSince(store.lastRefreshStartedAt)
+            : nil
         return RefreshPolicy.interval(
             visible: store.popoverVisible,
             watching: watching,
             hadActivityEvent: lastActivityEventAt > store.lastRefreshStartedAt,
-            sinceLastActive: activityTracker.lastActive.values.max().map { now.timeIntervalSince($0) })
+            sinceLastActive: activityTracker.lastActive.values.max().map { now.timeIntervalSince($0) },
+            nextResetAfterRefresh: nextResetAfterRefresh)
+    }
+
+    private func nextQuotaReset(after date: Date, now: Date) -> Date? {
+        guard let usage = store.usage else { return nil }
+        let threshold = max(Int(date.timeIntervalSince1970), Int(now.timeIntervalSince1970) - 3600)
+        var earliest: Int?
+        func note(_ reset: Int?) {
+            guard let reset, reset > threshold else { return }
+            if let current = earliest {
+                if reset < current { earliest = reset }
+            } else {
+                earliest = reset
+            }
+        }
+        for sample in usage.alertSamples { note(sample.reset) }
+        for account in usage.claude.accounts ?? [] {
+            note(account.q5_reset)
+            note(account.q7_reset)
+            note(account.qf_reset)
+        }
+        note(usage.codex.reserveQuota?.resetsAt)
+        if let doubao = usage.doubaoWork.quota {
+            for win in doubao.windows { note(win.reset) }
+            for item in doubao.balance?.items ?? [] where item.time_type == 1 { note(item.end) }
+        }
+        let providers: [ProviderQuotaStat] = [
+            usage.cursor, usage.zed, usage.sub2api, usage.zai,
+            usage.grokBot.quota, usage.devin.quota, usage.minimax.quota,
+        ]
+        for provider in providers where provider.available {
+            for win in provider.windows { note(win.reset) }
+        }
+        if let opencode = usage.opencode.quota, opencode.available {
+            for win in opencode.windows { note(win.reset) }
+        }
+        return earliest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }
 
     private func scheduleUpdateCheck() {
@@ -420,6 +484,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.updateTimer = nil
                 self.timer?.invalidate()
                 self.timer = nil
+                self.scheduledRefreshIsSafety = false
+                self.immediateRefreshQueued = false
+                self.activityExpiryTimer?.invalidate()
+                self.activityExpiryTimer = nil
                 self.rootCheckTimer?.invalidate()
                 self.rootCheckTimer = nil
                 self.activityWatcher.setPaused(true)
@@ -435,6 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.scheduleRootCheckTimer()
                 self.refreshToolActivityRootsIfDue()
                 DataLoader.noteClaudeCacheWrite()
+                self.updateStatusTitle()
                 self.store.refresh()
                 self.scheduleNextRefreshTimer()
             }
@@ -588,6 +657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func invalidateDynamicSettings() {
         dynamicSettingsLock.lock()
         dynamicSettingsCache = nil
+        quotaAlertToolsCache = nil
         dynamicSettingsLock.unlock()
     }
 
@@ -611,6 +681,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, UserDefaults.standard.object(forKey: "showClaude") as? Bool != false else { return }
             DataLoader.invalidateClaudeQuotaScanReuse()
             WakeOrchestrator.shared.notifyDesktopAccountChanged()
+            guard self.refreshPauseReasons.isEmpty else { return }
             self.store.refreshForExternalChange()
         }
         claudeCacheWatcher.start()
@@ -660,20 +731,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if event.tool.usageIDs.contains("doubaowork") {
             MainActor.assumeIsolated { DoubaoWorkQuotaBridge.shared.noteActivity() }
         }
-        let settings = dynamicSettings
         let previous = activityTracker.lastActive[event.tool]
         // 每个工具的活动都记下：打开面板时表盘要停在正在用的工具上，不受菜单栏「参与的工具」限制。
         activityTracker.note(event.tool, at: event.at)
+        guard refreshPauseReasons.isEmpty else { return }
+        let settings = dynamicSettings
+        let alertTools = quotaAlertTools
         scheduleNextRefreshTimer()
-        guard (settings.enabled && settings.tools.contains(event.tool)) || quotaAlertTools.contains(event.tool) else { return }
+        guard (settings.enabled && settings.tools.contains(event.tool)) || alertTools.contains(event.tool) else { return }
         // 刚开始用（或隔了很久又用）：顺手刷新一次，让环里的剩余量是新的。
         if previous == nil || event.at.timeIntervalSince(previous ?? event.at) > settings.hold {
             store.refresh()
         }
         guard settings.enabled && settings.tools.contains(event.tool) else { return }
-        // 同一个工具还在持续写入、而且就是当前显示的那个：显示内容不会变，不必每个事件都重画。
-        if activityTracker.displayed == event.tool, let previous,
-           event.at.timeIntervalSince(previous) < StatusTiming.sameToolRedrawThrottle { return }
+        // 同一工具在活跃窗内持续写入、且当前菜单栏主图标仍在粘滞期内时，按工具节流重画，避免事件风暴。
+        let displayedSticky = activityTracker.displayed.flatMap { shown in
+            activityTracker.lastActive[shown].map { event.at.timeIntervalSince($0) < ToolActivityTracker.stickiness }
+        } ?? false
+        if let previous, event.at.timeIntervalSince(previous) <= settings.hold,
+           displayedSticky,
+           let lastRedraw = lastActivityRedrawAt[event.tool],
+           event.at.timeIntervalSince(lastRedraw) < StatusTiming.sameToolRedrawThrottle {
+            return
+        }
+        lastActivityRedrawAt[event.tool] = event.at
         updateStatusTitle()
     }
 
@@ -708,9 +789,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var quotaAlertTools: Set<ActivityTool> {
+        dynamicSettingsLock.lock()
+        if let cached = quotaAlertToolsCache, Date().timeIntervalSince(quotaAlertToolsLoadedAt) < 30 {
+            dynamicSettingsLock.unlock()
+            return cached
+        }
+        dynamicSettingsLock.unlock()
         let settings = store.quotaAlerts.settings
-        guard settings.enabled else { return [] }
-        return Set(settings.windows.compactMap { ActivityTool(rawValue: String($0.split(separator: ":").first ?? "")) })
+        let fresh: Set<ActivityTool> = settings.enabled
+            ? Set(settings.windows.compactMap { ActivityTool(rawValue: String($0.split(separator: ":").first ?? "")) })
+            : []
+        dynamicSettingsLock.lock()
+        quotaAlertToolsCache = fresh
+        quotaAlertToolsLoadedAt = Date()
+        dynamicSettingsLock.unlock()
+        return fresh
     }
 
     private func showQuotaTool(_ tool: String) {
@@ -732,16 +825,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 到期定时器：到「显示内容会自己变」的那一刻（有工具被淘汰、或当前工具失去粘滞）重画一次，
+    /// 到期定时器：到「显示内容会自己变」的那一刻（有工具被淘汰、当前工具失去粘滞或额度重置）重画一次，
     /// 不做任何动画。画面指纹没变时重画是空操作。
     private func scheduleDynamicExpiry() {
+        guard refreshPauseReasons.isEmpty else {
+            activityExpiryTimer?.invalidate()
+            activityExpiryTimer = nil
+            return
+        }
+        let now = Date()
+        let settings = dynamicSettings
+        let activityChange = settings.enabled
+            ? activityTracker.nextChange(now: now, hold: settings.hold, enabled: settings.tools)
+            : nil
+        let resetChange = nextQuotaReset(after: now, now: now)
+        guard let next = [activityChange, resetChange].compactMap({ $0 }).min() else {
+            activityExpiryTimer?.invalidate()
+            activityExpiryTimer = nil
+            return
+        }
+        let fireAt = next.addingTimeInterval(StatusTiming.expirySlack)
+        if let existing = activityExpiryTimer, existing.isValid,
+           abs(existing.fireDate.timeIntervalSince(fireAt)) <= 0.1 {
+            return
+        }
         activityExpiryTimer?.invalidate()
         activityExpiryTimer = nil
-        let settings = dynamicSettings
-        guard settings.enabled,
-              let next = activityTracker.nextChange(now: Date(), hold: settings.hold, enabled: settings.tools)
-        else { return }
-        let timer = Timer(fire: next.addingTimeInterval(StatusTiming.expirySlack), interval: 0, repeats: false) { [weak self] _ in
+        let timer = Timer(fire: fireAt, interval: 0, repeats: false) { [weak self] _ in
             self?.updateStatusTitle()
         }
         timer.tolerance = 0.2
@@ -788,7 +898,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 TokeiLog.error("pricing", "auto update failed (exit=\(result.exitCode), timeout=\(result.timedOut))")
                 return
             }
-            DispatchQueue.main.async { self?.store.refresh() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.refreshPauseReasons.isEmpty else { return }
+                self.store.refresh()
+            }
         }
     }
 

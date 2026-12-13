@@ -153,9 +153,15 @@ final class QuotaDetailRepository: ObservableObject {
     private var loadedAt: Date?
     private var loadedCyclesMtime: Date?
     private var forcedReloadPending = false
+    private var reloadAfterTrimPending = false
+    private var inFlightGeneration: Int?
+    private var memoryGeneration: Int = 0
     private let freshness: TimeInterval = 60
 
     func clearMemoryCache() {
+        memoryGeneration &+= 1
+        forcedReloadPending = false
+        reloadAfterTrimPending = false
         payload = nil
         loadedAt = nil
         loadedCyclesMtime = nil
@@ -212,9 +218,14 @@ final class QuotaDetailRepository: ObservableObject {
         }
         if refreshing {
             forcedReloadPending = forcedReloadPending || force
+            if inFlightGeneration != memoryGeneration {
+                reloadAfterTrimPending = true
+            }
             return
         }
         refreshing = true
+        let generation = memoryGeneration
+        inFlightGeneration = generation
 
         DispatchQueue.global(qos: .utility).async {
             let result = DataLoader.runScriptRaw(args: ["--quota-detail"], timeout: 30)
@@ -228,17 +239,24 @@ final class QuotaDetailRepository: ObservableObject {
             let fetchedCyclesMtime = Self.quotaCyclesMtime()
             DispatchQueue.main.async {
                 self.refreshing = false
-                if let decoded {
-                    self.loadedAt = Date()
-                    self.loadedCyclesMtime = fetchedCyclesMtime
-                    self.payload = decoded
-                } else {
-                    fputs("Tokei quota detail failed: exit=\(result.exitCode) "
-                          + "timeout=\(result.timedOut)\n", stderr)
+                self.inFlightGeneration = nil
+                if self.memoryGeneration == generation {
+                    if let decoded {
+                        self.loadedAt = Date()
+                        self.loadedCyclesMtime = fetchedCyclesMtime
+                        self.payload = decoded
+                    } else {
+                        fputs("Tokei quota detail failed: exit=\(result.exitCode) "
+                              + "timeout=\(result.timedOut)\n", stderr)
+                    }
                 }
                 if self.forcedReloadPending {
                     self.forcedReloadPending = false
+                    self.reloadAfterTrimPending = false
                     self.load(force: true)
+                } else if self.reloadAfterTrimPending {
+                    self.reloadAfterTrimPending = false
+                    self.load(force: false)
                 }
             }
         }

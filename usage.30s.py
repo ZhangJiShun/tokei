@@ -1269,16 +1269,25 @@ _CODEX_SCAN_CHECKPOINT_INTERVAL = 5.0
 _GEMINI_DAYS_CACHE_KEY = "_gemini_dashboard_days"
 _GROK_DAYS_CACHE_KEY = "_grok_dashboard_days"
 _CURSOR_PROVIDER_DAYS_CACHE_KEY = "_cursor_provider_days"
+_CURSOR_PROVIDER_DAYS_ACCOUNT_KEY = "_cursor_provider_days_account"
 _ZAI_PROVIDER_DAYS_CACHE_KEY = "_zai_provider_days"
 _GROK_BOT_PROVIDER_DAYS_CACHE_KEY = "_grok_bot_provider_days"
 
 
+def _scan_cache_writable():
+    return not _SCAN_LOCK_STATE.get("readonly")
+
+
 def _remove_codex_event_cache_dir():
+    if not _scan_cache_writable():
+        return
     import shutil
     shutil.rmtree(f"{_SCAN_CACHE_FILE}{_CODEX_EVENT_CACHE_SUFFIX}", ignore_errors=True)
 
 
 def _migrate_legacy_scan_cache():
+    if not _scan_cache_writable():
+        return
     if (_SCAN_CACHE_FILE != _DEFAULT_SCAN_CACHE_FILE
             or os.path.exists(_SCAN_CACHE_FILE)
             or os.path.exists(os.path.join(_scan_shard_dir(), _SCAN_SHARD_MANIFEST))
@@ -1726,6 +1735,8 @@ def _load_scan_cache():
 
 
 def _save_scan_cache(cache):
+    if not _scan_cache_writable():
+        return
     prev_keys = cache.get("_keys", set())
     current_keys = {k for k in cache if not k.startswith("_")}
     entries = dict.get(cache, "_dirty_entries")
@@ -2523,7 +2534,7 @@ def ledger_touch(tool):
         pass
 
 
-_SCAN_LOCK_STATE = {"timed_out": False}
+_SCAN_LOCK_STATE = {"timed_out": False, "readonly": False}
 
 
 def _with_scan_cache_lock(fn):
@@ -2535,16 +2546,23 @@ def _with_scan_cache_lock(fn):
             os.makedirs(lock_dir, exist_ok=True)
         lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600)
         try:
+            prev_readonly = bool(_SCAN_LOCK_STATE.get("readonly"))
             try:
                 _lock_file(lock_fd)
             except OSError:
                 # 等锁超时（持锁方卡住）或平台不支持：照常执行，与没有平台锁时一致；
-                # 记一笔，让 _compute_locked 在输出里带上 scan_lock 错误标记。
+                # 记一笔，让 _compute_locked 在输出里带上 scan_lock 错误标记，并禁止写共享缓存。
                 _SCAN_LOCK_STATE["timed_out"] = True
-                return fn(*args, **kwargs)
+                _SCAN_LOCK_STATE["readonly"] = True
+                try:
+                    return fn(*args, **kwargs)
+                finally:
+                    _SCAN_LOCK_STATE["readonly"] = prev_readonly
             try:
+                _SCAN_LOCK_STATE["readonly"] = False
                 return fn(*args, **kwargs)
             finally:
+                _SCAN_LOCK_STATE["readonly"] = prev_readonly
                 _unlock_file(lock_fd)
         finally:
             os.close(lock_fd)
@@ -2704,14 +2722,82 @@ def _scan_memo_entries():
     return entries
 
 
-def _scan_memo_files_digest(paths):
+def _tool_scan_cache(cache, key, has_sources=False):
+    if has_sources or key in cache:
+        return cache.setdefault(key, {})
+    return {}
+
+
+def _ledger_has_tool(tool):
+    tools = _load_ledger().get("tools")
+    return bool(isinstance(tools, dict) and tools.get(tool))
+
+
+def _walk_matching_files(roots, matcher, *, skip_hidden=True):
+    """一次 os.scandir 遍历收集匹配的文件与 stat，安全跟随软链接并防环。"""
+    import stat as _stat
+    items = []
+    visited_dirs = set()
+    visited_files = set()
+    for root in roots:
+        try:
+            st = os.stat(root)
+        except OSError:
+            continue
+        if not _stat.S_ISDIR(st.st_mode):
+            continue
+        root_key = (st.st_dev, st.st_ino)
+        if root_key in visited_dirs:
+            continue
+        root_items = []
+        stack = [(root, root_key)]
+        while stack:
+            current, current_key = stack.pop()
+            if current_key in visited_dirs:
+                continue
+            visited_dirs.add(current_key)
+            subdirs = []
+            try:
+                with os.scandir(current) as entries:
+                    for entry in sorted(entries, key=lambda e: e.name):
+                        name = entry.name
+                        if skip_hidden and name.startswith("."):
+                            continue
+                        try:
+                            if entry.is_dir(follow_symlinks=True):
+                                st = entry.stat(follow_symlinks=True)
+                                key = (st.st_dev, st.st_ino)
+                                if key not in visited_dirs:
+                                    subdirs.append((entry.path, key))
+                            elif matcher(name):
+                                st = entry.stat(follow_symlinks=True)
+                                if _stat.S_ISREG(st.st_mode):
+                                    root_items.append((entry.path, st))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+            for subdir in reversed(subdirs):
+                stack.append(subdir)
+        root_items.sort(key=lambda pair: pair[0])
+        for path, st in root_items:
+            file_key = (st.st_dev, st.st_ino)
+            if file_key not in visited_files:
+                visited_files.add(file_key)
+                items.append((path, st))
+    return items
+
+
+def _scan_memo_files_digest(paths, stats=None):
     """一组输入文件的签名摘要；某个读不到就当不存在（和扫描本身一样跳过）。"""
     sigs = []
     for path in paths:
-        try:
-            st = os.stat(path)
-        except OSError:
-            continue
+        st = stats.get(path) if stats else None
+        if st is None:
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
         sigs.append((path, st.st_mtime_ns, st.st_size))
     sigs.sort()
     return _scan_memo_digest(sigs)
@@ -3861,29 +3947,37 @@ def _merge_claude_model(models, name, usage):
 
 
 def scan_claude(bounds, cache):
-    if not _SCAN_MEMO["active"] or cache.get("_pricing_changed"):
-        return _scan_claude_uncached(bounds, cache)   # 还要原地重算缓存事件的价格，不走复用
+    isdir = os.path.isdir(CLAUDE_DIR)
+    manifest_items = _walk_matching_files([CLAUDE_DIR], lambda name: name.endswith(".jsonl")) if isdir else []
+    if not _SCAN_MEMO["active"] or cache.get("_pricing_changed") or (
+            not isdir and "claude" not in cache and not _ledger_has_tool("claude")):
+        return _scan_claude_uncached(bounds, cache, manifest=(isdir, manifest_items))
     parts = {"files": _scan_memo_files_digest(
-                 glob.glob(os.path.join(CLAUDE_DIR, "**", "*.jsonl"), recursive=True)),
-             "dir": CLAUDE_DIR, "isdir": os.path.isdir(CLAUDE_DIR),
+                 [path for path, _ in manifest_items],
+                 stats=dict(manifest_items)),
+             "dir": CLAUDE_DIR, "isdir": isdir,
              "bounds": _memo_bounds(bounds), "perf_v": _CLAUDE_PERF_VERSION}
-    return _scan_memo_run("claude", parts, lambda: _scan_claude_uncached(bounds, cache))
+    return _scan_memo_run("claude", parts, lambda: _scan_claude_uncached(bounds, cache, manifest=(isdir, manifest_items)))
 
 
-def _scan_claude_uncached(bounds, cache):
-    fc = cache.setdefault("claude", {})
+def _scan_claude_uncached(bounds, cache, manifest=None):
+    if manifest is None:
+        isdir = os.path.isdir(CLAUDE_DIR)
+        manifest_items = _walk_matching_files([CLAUDE_DIR], lambda name: name.endswith(".jsonl")) if isdir else []
+    else:
+        isdir, manifest_items = manifest
+    fc = _tool_scan_cache(cache, "claude", bool(manifest_items))
     changed = False        # 说不清改了哪些条目（重算价格、删条目）：保存时整键重编
     touched = set()        # 精确知道变了的条目（会话文件路径）：保存时只重编它们所在的桶
-    if (cache.get("_pricing_changed")
+    if (fc and cache.get("_pricing_changed")
             and _reprice_claude_events(fc, cache.get("_pricing_changed_models") or [])):
         changed = True
     B = {k: {"in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0.0, "models": {}, "sessions": set()}
          for k in RANGE_KEYS}
     cur_file, cur_mtime = None, -1.0
-    if not os.path.isdir(CLAUDE_DIR):
-        if fc:
-            fc.clear()
-            changed = True
+    if not isdir and fc:
+        fc.clear()
+        changed = True
 
     today_d = bounds["today"].date()
     yest_d = bounds["yesterday"].date()
@@ -3895,12 +3989,8 @@ def _scan_claude_uncached(bounds, cache):
 
     stale = set(fc.keys())
 
-    for f in glob.glob(os.path.join(CLAUDE_DIR, "**", "*.jsonl"), recursive=True):
+    for f, st in manifest_items:
         stale.discard(f)
-        try:
-            st = os.stat(f)
-        except OSError:
-            continue
         mtime, size = st.st_mtime, st.st_size
         if mtime > cur_mtime:
             cur_mtime = mtime
@@ -4841,9 +4931,14 @@ def _codex_event_cache_has_expected_events(file_path, expected_count):
     return count == expected_count and (expected_count == 0 or last_byte == b"\n")
 
 
+_CODEX_MEM_EVENTS = None
+
+
 def _codex_event_cache_ready(file_path, entry, repair_short=False):
     if not isinstance(entry, dict) or entry.get("event_count") is None:
         return False
+    if _CODEX_MEM_EVENTS is not None and file_path in _CODEX_MEM_EVENTS:
+        return True
     try:
         expected_size = int(entry.get("event_cache_size", -1))
         actual_size = os.path.getsize(_codex_event_cache_path(file_path))
@@ -4869,6 +4964,10 @@ def _codex_event_cache_ready(file_path, entry, repair_short=False):
 
 
 def _codex_write_event_cache(file_path, events):
+    if not _scan_cache_writable():
+        if _CODEX_MEM_EVENTS is not None:
+            _CODEX_MEM_EVENTS[file_path] = list(events)
+        return 0
     directory = _codex_event_cache_dir()
     os.makedirs(directory, mode=0o700, exist_ok=True)
     try:
@@ -4894,6 +4993,13 @@ def _codex_write_event_cache(file_path, events):
 
 
 def _codex_append_event_cache(file_path, events, expected_size):
+    if not _scan_cache_writable():
+        if _CODEX_MEM_EVENTS is not None:
+            existing = _CODEX_MEM_EVENTS.get(file_path)
+            if existing is None:
+                existing = list(_iter_codex_cached_events(file_path))
+            _CODEX_MEM_EVENTS[file_path] = existing + list(events)
+        return 0
     destination = _codex_event_cache_path(file_path)
     with open(destination, "r+b") as handle:
         current_size = os.fstat(handle.fileno()).st_size
@@ -4909,6 +5015,10 @@ def _codex_append_event_cache(file_path, events, expected_size):
 
 
 def _codex_remove_event_cache(file_path):
+    if _CODEX_MEM_EVENTS is not None:
+        _CODEX_MEM_EVENTS.pop(file_path, None)
+    if not _scan_cache_writable():
+        return
     try:
         os.remove(_codex_event_cache_path(file_path))
     except OSError:
@@ -4940,6 +5050,8 @@ def _cache_gc_due(name, now=None):
 
 
 def _cache_gc_mark(name, now=None):
+    if not _scan_cache_writable():
+        return
     now = _time.time() if now is None else now
     path = _cache_gc_stamp_path()
     stamps = _load_json(path, {})
@@ -4953,6 +5065,8 @@ def _cache_gc_mark(name, now=None):
 
 def _codex_sweep_orphan_event_cache(file_cache, now=None, force=False):
     """删掉不被任何 Codex 扫描条目引用的事件副本，返回 (删除个数, 字节数)。"""
+    if not _scan_cache_writable():
+        return 0, 0
     now = _time.time() if now is None else now
     if not force and not _cache_gc_due("codex_events", now):
         return 0, 0
@@ -4983,12 +5097,16 @@ def _codex_sweep_orphan_event_cache(file_cache, now=None, force=False):
 
 def _deepseek_sweep_decompressed_cache(root=None, now=None, force=False):
     """清掉 Swift 端解压副本目录里不在 manifest 的陈旧散落文件和空目录，返回 (个数, 字节数)。"""
+    if not _scan_cache_writable():
+        return 0, 0
     now = _time.time() if now is None else now
     root = root or DEEPSEEK_HARNESS_DIR
+    if not os.path.isdir(root):
+        return 0, 0
     if not force and not _cache_gc_due("dsh_sessions", now):
         return 0, 0
     manifest = _load_json(os.path.join(root, "manifest.json"), None)
-    if not isinstance(manifest, dict) or not os.path.isdir(root):
+    if not isinstance(manifest, dict):
         return 0, 0  # 不是 Tokei 自己维护的目录（或清单读不出来），不动
     keep = set()
     for relative in manifest:
@@ -5028,6 +5146,11 @@ def _codex_clear_event_cache(file_cache):
 
 
 def _iter_codex_cached_events(file_path, start_index=0, limit=None):
+    if _CODEX_MEM_EVENTS is not None and file_path in _CODEX_MEM_EVENTS:
+        slice_end = None if limit is None else start_index + limit
+        for event in _CODEX_MEM_EVENTS[file_path][start_index:slice_end]:
+            yield event
+        return
     emitted = 0
     with open(_codex_event_cache_path(file_path), "r", encoding="utf-8") as handle:
         for index, line in enumerate(handle):
@@ -6130,23 +6253,39 @@ def _codex_session_meta(path, max_lines=20, max_line_bytes=2 * 1024 * 1024):
     return None, None, None
 
 
-def _codex_rollout_files():
+_CODEX_ROUND_STATE = None
+
+
+def _codex_rollout_manifest():
     roots = _existing_dirs(
         _path_candidates("TOKEI_CODEX_DIR", CODEX_DIR) +
         _path_candidates("TOKEI_CODEX_ARCHIVED_DIR", CODEX_ARCHIVED_DIR)
     )
     files = []
+    stats = {}
     seen = set()
-    for root in roots:
-        paths = glob.glob(os.path.join(root, "**", "rollout-*.jsonl"), recursive=True)
-        # Codex Desktop compacts old rollouts to zstd ('legacy_to_paginated_v1').
-        paths += glob.glob(os.path.join(root, "**", "rollout-*.jsonl.zst"), recursive=True)
-        for path in sorted(paths):
-            real = _realpath_in_dir(path)
-            key = os.path.normcase(real)
-            if key not in seen and os.path.isfile(real):
-                seen.add(key)
-                files.append(real)
+    for path, st in _walk_matching_files(
+            roots,
+            lambda name: name.startswith("rollout-")
+            and (name.endswith(".jsonl") or name.endswith(".jsonl.zst"))):
+        real = _realpath_in_dir(path)
+        key = os.path.normcase(real)
+        if key not in seen:
+            seen.add(key)
+            files.append(real)
+            stats[real] = st
+    return roots, files, stats
+
+
+def _codex_rollout_files():
+    round_state = _CODEX_ROUND_STATE
+    if round_state is not None and round_state.get("files") is not None:
+        return round_state["files"]
+    roots, files, stats = _codex_rollout_manifest()
+    if round_state is not None:
+        round_state["roots"] = roots
+        round_state["files"] = files
+        round_state["stats"] = stats
     return files
 
 
@@ -6216,17 +6355,19 @@ _CODEX_PERF_BACKFILL_DAYS = 7
 _CODEX_PERF_BACKFILL_BYTES = 120 * 1024 * 1024
 
 
-def _codex_perf_backfill_targets(file_cache, paths, now=None):
+def _codex_perf_backfill_targets(file_cache, paths, now=None, stats=None):
     now = _time.time() if now is None else now
     candidates = []
     for path in paths:
         entry = file_cache.get(path)
         if not isinstance(entry, dict) or entry.get("perf_v") == _CODEX_PERF_VERSION:
             continue
-        try:
-            st = os.stat(path)
-        except OSError:
-            continue
+        st = stats.get(path) if stats else None
+        if st is None:
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
         if now - st.st_mtime <= _CODEX_PERF_BACKFILL_DAYS * 86400:
             candidates.append((st.st_mtime, st.st_size, path))
     targets, budget = set(), _CODEX_PERF_BACKFILL_BYTES
@@ -6241,496 +6382,509 @@ def _codex_perf_backfill_targets(file_cache, paths, now=None):
 def _scan_codex_core(bounds, cache):
     """Codex 扫描里只由本机文件（会话日志 + 扫描缓存 + 账本）决定的那一段：解析/去重/对账/汇总，
     到「各文件里最新的额度读数」为止。联网读额度、读 config.toml 的部分留在 scan_codex 里每轮照做。"""
-    reserve_ledger_before = _ledger_tool_digest("codex_reserve")
-    rollout_files = _codex_rollout_files()
-    fc = cache.setdefault("codex", {}) if rollout_files or "codex" in cache else {}
-    if _codex_migrate_event_cache(fc):
-        _scan_cache_note(cache, "codex")
-    if (cache.get("_pricing_changed")
-            and _reprice_codex_event_caches(
-                fc, cache.get("_pricing_changed_models") or [],
-                cache.get("_pricing_cost_multipliers") or {})):
-        _scan_cache_note(cache, "codex")
-    B = {k: {"in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0.0,
-             "sessions": set(), "models": {}}
-         for k in RANGE_KEYS}
-    today_d = bounds["today"].date()
-    yest_d = bounds["yesterday"].date()
-    week_d = bounds["week"].date()
-    lw_start_d = bounds["last_week"].date()
-    lw_end_d = bounds["last_week_end"].date()
-    month_d = bounds["month"].date()
-    year_d = bounds["year"].date()
+    global _CODEX_MEM_EVENTS
+    prev_mem_events = _CODEX_MEM_EVENTS
+    if not _scan_cache_writable() and _CODEX_MEM_EVENTS is None:
+        _CODEX_MEM_EVENTS = {}
+    try:
+        reserve_ledger_before = _ledger_tool_digest("codex_reserve")
+        rollout_files = _codex_rollout_files()
+        stat_map = (_CODEX_ROUND_STATE or {}).get("stats") or {}
+        fc = _tool_scan_cache(cache, "codex", bool(rollout_files))
+        if fc and _codex_migrate_event_cache(fc):
+            _scan_cache_note(cache, "codex")
+        if (fc and cache.get("_pricing_changed")
+                and _reprice_codex_event_caches(
+                    fc, cache.get("_pricing_changed_models") or [],
+                    cache.get("_pricing_cost_multipliers") or {})):
+            _scan_cache_note(cache, "codex")
+        B = {k: {"in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0.0,
+                 "sessions": set(), "models": {}}
+             for k in RANGE_KEYS}
+        today_d = bounds["today"].date()
+        yest_d = bounds["yesterday"].date()
+        week_d = bounds["week"].date()
+        lw_start_d = bounds["last_week"].date()
+        lw_end_d = bounds["last_week_end"].date()
+        month_d = bounds["month"].date()
+        year_d = bounds["year"].date()
 
-    cur_file, cur_mtime = None, -1.0
-    stale = set(fc.keys())
-    dedupe_paths = set()
-    active_root = os.path.realpath(CODEX_DIR) if os.path.isdir(CODEX_DIR) else None
-    next_checkpoint = _time.monotonic() + _CODEX_SCAN_CHECKPOINT_INTERVAL
-    perf_backfill = _codex_perf_backfill_targets(fc, rollout_files)
+        cur_file, cur_mtime = None, -1.0
+        stale = set(fc.keys())
+        dedupe_paths = set()
+        active_root = os.path.realpath(CODEX_DIR) if os.path.isdir(CODEX_DIR) else None
+        next_checkpoint = _time.monotonic() + _CODEX_SCAN_CHECKPOINT_INTERVAL
+        perf_backfill = _codex_perf_backfill_targets(fc, rollout_files, stats=stat_map)
 
-    for f in rollout_files:
-        stale.discard(f)
-        try:
-            st = os.stat(f)
-        except OSError:
-            continue
-        mtime, size = st.st_mtime, st.st_size
-        is_zst = f.endswith(".zst")
-        try:
-            is_active = active_root is not None and os.path.commonpath((f, active_root)) == active_root
-        except ValueError:
-            is_active = False
-        if is_active and mtime > cur_mtime:
-            cur_mtime = mtime
-            cur_file = f
-        sig = f"{st.st_mtime_ns}:{size}"
-        entry = fc.get(f)
-        previous_event_cache_size = (
-            entry.get("event_cache_size") if isinstance(entry, dict) else None
-        )
-        event_cache_ready = _codex_event_cache_ready(f, entry, repair_short=True)
-        if (event_cache_ready and isinstance(entry, dict)
-                and entry.get("event_cache_size") != previous_event_cache_size):
-            _scan_cache_note(cache, "codex", [f])
-        if (not entry or entry.get("sig") != sig
-                or entry.get("parser_version") != _CODEX_PARSER_VERSION
-                or entry.get("accounting_version") != _CODEX_ACCOUNTING_VERSION
-                or not event_cache_ready or f in perf_backfill):
-            # Compressed rollouts are immutable snapshots: always parse them whole
-            # (offsets would refer to compressed bytes, not records).
-            complete_offset = None if is_zst else _codex_complete_offset(f, size)
-            file_id = f"{st.st_dev}:{st.st_ino}"
-            append_from = None
-            if (isinstance(entry, dict) and f not in perf_backfill and not is_zst
-                    and entry.get("parser_version") == _CODEX_PARSER_VERSION
-                    and entry.get("accounting_version") == _CODEX_ACCOUNTING_VERSION):
-                old_offset = int(entry.get("parsed_size", 0) or 0)
-                if (entry.get("file_id") == file_id and old_offset < complete_offset
-                        and entry.get("parsed_guard") == _codex_offset_guard(f, old_offset)
-                        and event_cache_ready):
-                    append_from = old_offset
-
-            if append_from is None:
-                events = []
-                session_id, forked_from_id, history_base = _codex_session_meta(f)
-                file_limits = None; file_limits_ts = None; file_plan = None
-                file_g_limits = None; file_g_ts = None; file_g_plan = None
-                file_r_limits = None; file_r_ts = None
-                file_last_total = None
-                prev_total_key = None
-                file_model = None
-                response_ids = set()
-                pending_responses = []
-                last_legacy_snapshot = None
-                perf_trigger = perf_first = None
-                parse_start = 0
-            else:
-                events = []
-                session_id = entry.get("session_id")
-                forked_from_id = entry.get("forked_from_id")
-                # 老缓存没有这个键时保持「未知」，由 _codex_page_key 按需补读。
-                history_base = entry.get("history_base", _CODEX_UNKNOWN)
-                file_limits = entry.get("limits"); file_limits_ts = entry.get("limits_ts")
-                file_plan = entry.get("plan")
-                file_g_limits = entry.get("g_limits"); file_g_ts = entry.get("g_ts")
-                file_g_plan = entry.get("g_plan")
-                file_r_limits = entry.get("reserve_limits"); file_r_ts = entry.get("reserve_limits_ts")
-                file_last_total = entry.get("last_total")
-                previous = entry.get("prev_total_key")
-                prev_total_key = tuple(previous) if isinstance(previous, (list, tuple)) else None
-                file_model = entry.get("active_model")
-                response_ids = set(entry.get("response_ids") or [])
-                pending_responses = list(entry.get("pending_responses") or [])
-                last_legacy_snapshot = entry.get("last_legacy_snapshot")
-                perf_trigger, perf_first = (list(entry.get("perf_state") or []) + [None, None])[:2]
-                parse_start = append_from
-
+        for f in rollout_files:
+            stale.discard(f)
+            st = stat_map.get(f)
+            if st is None:
+                try:
+                    st = os.stat(f)
+                except OSError:
+                    continue
+            mtime, size = st.st_mtime, st.st_size
+            is_zst = f.endswith(".zst")
             try:
-                for record_kind, record in _iter_codex_usage_records(
-                        f, start_offset=parse_start, end_offset=complete_offset):
-                    if record_kind == "model":
-                        file_model = record
-                        continue
-                    if record_kind == "trigger":
-                        # 工具结果 / 用户消息写入：下一个请求从这一刻开始
-                        trigger_ts = parse_ts(record)
-                        if trigger_ts:
-                            perf_trigger = int(trigger_ts.timestamp() * 1000)
-                            perf_first = None
-                        continue
-                    if record_kind == "item":
-                        # 模型开始输出思考或回复；一个请求取最早的那一刻作为首字时间
-                        if (perf_trigger is None or record >= perf_trigger) and (
-                                perf_first is None or record < perf_first):
-                            perf_first = record
-                        continue
-                    try:
-                        o = json.loads(record.decode("utf-8", errors="ignore"))
-                    except Exception:
-                        continue
-                    ts = parse_ts(o.get("timestamp", ""))
-                    if not ts:
-                        continue
-                    payload = o.get("payload") or {}
-                    if payload.get("type") == "task_started":
-                        pending_responses = []
-                        last_legacy_snapshot = None
-                        perf_trigger = int(ts.timestamp() * 1000)
-                        perf_first = None
-                        continue
-                    is_response = o.get("type") == "token_usage_record"
-                    response_id = None
-                    if is_response:
-                        usage = payload.get("usage") or {}
-                        if not isinstance(usage, dict):
-                            continue
-                        # Persist the mirror across incremental scans split between the
-                        # authoritative record and its legacy token_count notification.
-                        response_usage = [usage.get(k, 0) or 0 for k in (
-                            "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")]
-                        raw_id = payload.get("response_id")
-                        response_id = hashlib.sha256(str(raw_id).encode()).hexdigest() if raw_id else None
-                        if response_id and response_id in response_ids:
-                            continue
-                        if response_id:
-                            response_ids.add(response_id)
-                        response_total = payload.get("thread_token_usage") or {}
-                        snapshot_key = [response_total.get(k, 0) or 0 for k in (
-                            "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")] + response_usage
-                        if response_total and snapshot_key == last_legacy_snapshot:
-                            # Attach identity to the legacy event already counted, so
-                            # overlapping runtime segments can deduplicate it too.
-                            prior_events = events
-                            if not prior_events and append_from is not None:
-                                prior_events = list(_iter_codex_cached_events(f))
-                            if (response_id and prior_events
-                                    and list(prior_events[-1][2:10]) == snapshot_key):
-                                prior_events[-1][12] = response_id
-                                if prior_events is not events:
-                                    entry["event_cache_size"] = _codex_write_event_cache(f, prior_events)
-                                    dedupe_paths.add(f)
-                            last_legacy_snapshot = None
-                            continue  # Legacy-first dual write, already counted.
-                        pending_responses.append(response_usage)
-                        owner = payload.get("thread_id")
-                        if owner and session_id and owner != session_id:
-                            continue  # A fork copied a parent's response and its mirror.
-                        info = {"last_token_usage": usage,
-                                "total_token_usage": payload.get("thread_token_usage") or {}}
-                    else:
-                        info = payload.get("info") or {}
-                    last = info.get("last_token_usage") or {}
-                    total = info.get("total_token_usage") or {}
-                    total_key = None
-                    duplicate_total = False
-                    if total:
-                        total_key = (total.get("input_tokens", 0) or 0,
-                                     total.get("cached_input_tokens", 0) or 0,
-                                     total.get("output_tokens", 0) or 0,
-                                     total.get("reasoning_output_tokens", 0) or 0)
-                        duplicate_total = not is_response and total_key == prev_total_key
-                        prev_total_key = total_key
-                        file_last_total = total
-                    if not is_response and last:
-                        mirror = [last.get(k, 0) or 0 for k in (
-                            "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")]
-                        last_legacy_snapshot = list(total_key or (None,) * 4) + mirror
-                        if mirror in pending_responses:
-                            duplicate_total = True
-                            pending_responses.remove(mirror)
-                            if _codex_is_reserve_limits(payload.get("rate_limits")):
-                                if _codex_backfill_reserve_mirror(f, events, entry, mirror):
-                                    dedupe_paths.add(f)
-                    rl = (o.get("payload") or {}).get("rate_limits")
-                    if ts and rl:
-                        ts_iso = ts.isoformat()
-                        if file_g_ts is None or ts_iso > file_g_ts:
-                            file_g_ts = ts_iso
-                            file_g_limits = rl
-                            file_g_plan = rl.get("plan_type")
-                        if rl.get("limit_id") == "codex" and (file_limits_ts is None or ts_iso > file_limits_ts):
-                            file_limits_ts = ts_iso
-                            file_limits = rl
-                            file_plan = rl.get("plan_type")
-                        # Reserve 是第二缸油:额度独立展示,不混入主额度读数。
-                        if _codex_is_reserve_limits(rl) and (file_r_ts is None or ts_iso > file_r_ts):
-                            file_r_ts = ts_iso
-                            file_r_limits = rl
-                    # Codex may emit the same cumulative snapshot twice; in that case
-                    # last_token_usage is repeated too, so counting it again overstates usage.
-                    if ts and last and not duplicate_total:
-                        dk = ts.astimezone().date().isoformat()
-                        li = last.get("input_tokens", 0) or 0
-                        lc = last.get("cached_input_tokens", 0) or 0
-                        lo = last.get("output_tokens", 0) or 0
-                        lr = last.get("reasoning_output_tokens", 0) or 0
-                        # 无模型字段(老版本 CLI 日志/截断会话)标为 unknown,不冒充 gpt-5.5;
-                        # 计费仍按 gpt-5.5 保守估算(下行 price_model 兜底)
-                        model = _model_identity_id(file_model) or "unknown"
-                        # 同一文件可先走主额度后切 Reserve:事件级额度优先于文件级模型。
-                        if _codex_is_reserve_limits(rl):
-                            model = _CODEX_RESERVE_MODEL
-                        cost = _codex_estimated_cost(model, li, lc, lo)
-                        totals = total_key if total_key is not None else (None, None, None, None)
-                        # 这个请求的计时：有首字时间就算纯生成（并给出首字延迟），否则算端到端
-                        end_ms = ts.timestamp() * 1000
-                        gen = ttft = None
-                        if perf_first is not None and end_ms > perf_first:
-                            gen = round((end_ms - perf_first) / 1000, 3)
-                            if perf_trigger is not None and perf_first >= perf_trigger:
-                                ttft = round((perf_first - perf_trigger) / 1000, 3)
-                        elif perf_trigger is not None and end_ms > perf_trigger:
-                            gen = round((end_ms - perf_trigger) / 1000, 3)
-                        # timestamp, local day, cumulative usage, incremental usage, cost,
-                        # model, response id, generation seconds, time to first token
-                        if li or lc or lo or lr:
-                            events.append([ts.isoformat(), dk, *totals, li, lc, lo, lr, cost, model,
-                                           response_id, gen, ttft])
-                            perf_trigger = perf_first = None
-            except OSError:
-                continue
+                is_active = active_root is not None and os.path.commonpath((f, active_root)) == active_root
+            except ValueError:
+                is_active = False
+            if is_active and mtime > cur_mtime:
+                cur_mtime = mtime
+                cur_file = f
+            sig = f"{st.st_mtime_ns}:{size}"
+            entry = fc.get(f)
+            previous_event_cache_size = (
+                entry.get("event_cache_size") if isinstance(entry, dict) else None
+            )
+            event_cache_ready = _codex_event_cache_ready(f, entry, repair_short=True)
+            if (event_cache_ready and isinstance(entry, dict)
+                    and entry.get("event_cache_size") != previous_event_cache_size):
+                _scan_cache_note(cache, "codex", [f])
+            if (not entry or entry.get("sig") != sig
+                    or entry.get("parser_version") != _CODEX_PARSER_VERSION
+                    or entry.get("accounting_version") != _CODEX_ACCOUNTING_VERSION
+                    or not event_cache_ready or f in perf_backfill):
+                # Compressed rollouts are immutable snapshots: always parse them whole
+                # (offsets would refer to compressed bytes, not records).
+                complete_offset = None if is_zst else _codex_complete_offset(f, size)
+                file_id = f"{st.st_dev}:{st.st_ino}"
+                append_from = None
+                if (isinstance(entry, dict) and f not in perf_backfill and not is_zst
+                        and entry.get("parser_version") == _CODEX_PARSER_VERSION
+                        and entry.get("accounting_version") == _CODEX_ACCOUNTING_VERSION):
+                    old_offset = int(entry.get("parsed_size", 0) or 0)
+                    if (entry.get("file_id") == file_id and old_offset < complete_offset
+                            and entry.get("parsed_guard") == _codex_offset_guard(f, old_offset)
+                            and event_cache_ready):
+                        append_from = old_offset
 
-            if append_from is None:
-                event_cache_size = _codex_write_event_cache(f, events)
-                metadata = _codex_event_metadata(events)
-                deduped_days = {}
-                drop_count = 0
-                dedupe_open = True
-                was_canonical = False
-                dedupe_paths.add(f)
-            else:
-                event_cache_size = _codex_append_event_cache(
-                    f, events, int(entry.get("event_cache_size", 0) or 0))
-                metadata = {
-                    "event_count": int(entry.get("event_count", 0) or 0) + len(events),
-                    "first_keys": entry.get("first_keys") or [],
-                    "first_event_ts": entry.get("first_event_ts"),
-                    "last_event_ts": (
-                        str(events[-1][0]) if events else entry.get("last_event_ts")
-                    ),
-                }
-                if len(metadata["first_keys"]) < 2 and metadata["event_count"]:
-                    prefix_events = list(_iter_codex_cached_events(f, limit=2))
-                    prefix_metadata = _codex_event_metadata(prefix_events)
-                    metadata["first_keys"] = prefix_metadata["first_keys"]
-                    metadata["first_event_ts"] = prefix_metadata["first_event_ts"]
-                deduped_days = entry.get("deduped_days")
-                if not isinstance(deduped_days, dict):
-                    deduped_days = dict(entry.get("days") or {})
-                drop_count = int(entry.get("drop_count", 0) or 0)
-                dedupe_open = bool(entry.get("dedupe_open"))
-                was_canonical = bool(entry.get("canonical"))
-                if dedupe_open:
+                if append_from is None:
+                    events = []
+                    session_id, forked_from_id, history_base = _codex_session_meta(f)
+                    file_limits = None; file_limits_ts = None; file_plan = None
+                    file_g_limits = None; file_g_ts = None; file_g_plan = None
+                    file_r_limits = None; file_r_ts = None
+                    file_last_total = None
+                    prev_total_key = None
+                    file_model = None
+                    response_ids = set()
+                    pending_responses = []
+                    last_legacy_snapshot = None
+                    perf_trigger = perf_first = None
+                    parse_start = 0
+                else:
+                    events = []
+                    session_id = entry.get("session_id")
+                    forked_from_id = entry.get("forked_from_id")
+                    # 老缓存没有这个键时保持「未知」，由 _codex_page_key 按需补读。
+                    history_base = entry.get("history_base", _CODEX_UNKNOWN)
+                    file_limits = entry.get("limits"); file_limits_ts = entry.get("limits_ts")
+                    file_plan = entry.get("plan")
+                    file_g_limits = entry.get("g_limits"); file_g_ts = entry.get("g_ts")
+                    file_g_plan = entry.get("g_plan")
+                    file_r_limits = entry.get("reserve_limits"); file_r_ts = entry.get("reserve_limits_ts")
+                    file_last_total = entry.get("last_total")
+                    previous = entry.get("prev_total_key")
+                    prev_total_key = tuple(previous) if isinstance(previous, (list, tuple)) else None
+                    file_model = entry.get("active_model")
+                    response_ids = set(entry.get("response_ids") or [])
+                    pending_responses = list(entry.get("pending_responses") or [])
+                    last_legacy_snapshot = entry.get("last_legacy_snapshot")
+                    perf_trigger, perf_first = (list(entry.get("perf_state") or []) + [None, None])[:2]
+                    parse_start = append_from
+
+                try:
+                    for record_kind, record in _iter_codex_usage_records(
+                            f, start_offset=parse_start, end_offset=complete_offset):
+                        if record_kind == "model":
+                            file_model = record
+                            continue
+                        if record_kind == "trigger":
+                            # 工具结果 / 用户消息写入：下一个请求从这一刻开始
+                            trigger_ts = parse_ts(record)
+                            if trigger_ts:
+                                perf_trigger = int(trigger_ts.timestamp() * 1000)
+                                perf_first = None
+                            continue
+                        if record_kind == "item":
+                            # 模型开始输出思考或回复；一个请求取最早的那一刻作为首字时间
+                            if (perf_trigger is None or record >= perf_trigger) and (
+                                    perf_first is None or record < perf_first):
+                                perf_first = record
+                            continue
+                        try:
+                            o = json.loads(record.decode("utf-8", errors="ignore"))
+                        except Exception:
+                            continue
+                        ts = parse_ts(o.get("timestamp", ""))
+                        if not ts:
+                            continue
+                        payload = o.get("payload") or {}
+                        if payload.get("type") == "task_started":
+                            pending_responses = []
+                            last_legacy_snapshot = None
+                            perf_trigger = int(ts.timestamp() * 1000)
+                            perf_first = None
+                            continue
+                        is_response = o.get("type") == "token_usage_record"
+                        response_id = None
+                        if is_response:
+                            usage = payload.get("usage") or {}
+                            if not isinstance(usage, dict):
+                                continue
+                            # Persist the mirror across incremental scans split between the
+                            # authoritative record and its legacy token_count notification.
+                            response_usage = [usage.get(k, 0) or 0 for k in (
+                                "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")]
+                            raw_id = payload.get("response_id")
+                            response_id = hashlib.sha256(str(raw_id).encode()).hexdigest() if raw_id else None
+                            if response_id and response_id in response_ids:
+                                continue
+                            if response_id:
+                                response_ids.add(response_id)
+                            response_total = payload.get("thread_token_usage") or {}
+                            snapshot_key = [response_total.get(k, 0) or 0 for k in (
+                                "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")] + response_usage
+                            if response_total and snapshot_key == last_legacy_snapshot:
+                                # Attach identity to the legacy event already counted, so
+                                # overlapping runtime segments can deduplicate it too.
+                                prior_events = events
+                                if not prior_events and append_from is not None:
+                                    prior_events = list(_iter_codex_cached_events(f))
+                                if (response_id and prior_events
+                                        and list(prior_events[-1][2:10]) == snapshot_key):
+                                    prior_events[-1][12] = response_id
+                                    if prior_events is not events:
+                                        entry["event_cache_size"] = _codex_write_event_cache(f, prior_events)
+                                        dedupe_paths.add(f)
+                                last_legacy_snapshot = None
+                                continue  # Legacy-first dual write, already counted.
+                            pending_responses.append(response_usage)
+                            owner = payload.get("thread_id")
+                            if owner and session_id and owner != session_id:
+                                continue  # A fork copied a parent's response and its mirror.
+                            info = {"last_token_usage": usage,
+                                    "total_token_usage": payload.get("thread_token_usage") or {}}
+                        else:
+                            info = payload.get("info") or {}
+                        last = info.get("last_token_usage") or {}
+                        total = info.get("total_token_usage") or {}
+                        total_key = None
+                        duplicate_total = False
+                        if total:
+                            total_key = (total.get("input_tokens", 0) or 0,
+                                         total.get("cached_input_tokens", 0) or 0,
+                                         total.get("output_tokens", 0) or 0,
+                                         total.get("reasoning_output_tokens", 0) or 0)
+                            duplicate_total = not is_response and total_key == prev_total_key
+                            prev_total_key = total_key
+                            file_last_total = total
+                        if not is_response and last:
+                            mirror = [last.get(k, 0) or 0 for k in (
+                                "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")]
+                            last_legacy_snapshot = list(total_key or (None,) * 4) + mirror
+                            if mirror in pending_responses:
+                                duplicate_total = True
+                                pending_responses.remove(mirror)
+                                if _codex_is_reserve_limits(payload.get("rate_limits")):
+                                    if _codex_backfill_reserve_mirror(f, events, entry, mirror):
+                                        dedupe_paths.add(f)
+                        rl = (o.get("payload") or {}).get("rate_limits")
+                        if ts and rl:
+                            ts_iso = ts.isoformat()
+                            if file_g_ts is None or ts_iso > file_g_ts:
+                                file_g_ts = ts_iso
+                                file_g_limits = rl
+                                file_g_plan = rl.get("plan_type")
+                            if rl.get("limit_id") == "codex" and (file_limits_ts is None or ts_iso > file_limits_ts):
+                                file_limits_ts = ts_iso
+                                file_limits = rl
+                                file_plan = rl.get("plan_type")
+                            # Reserve 是第二缸油:额度独立展示,不混入主额度读数。
+                            if _codex_is_reserve_limits(rl) and (file_r_ts is None or ts_iso > file_r_ts):
+                                file_r_ts = ts_iso
+                                file_r_limits = rl
+                        # Codex may emit the same cumulative snapshot twice; in that case
+                        # last_token_usage is repeated too, so counting it again overstates usage.
+                        if ts and last and not duplicate_total:
+                            dk = ts.astimezone().date().isoformat()
+                            li = last.get("input_tokens", 0) or 0
+                            lc = last.get("cached_input_tokens", 0) or 0
+                            lo = last.get("output_tokens", 0) or 0
+                            lr = last.get("reasoning_output_tokens", 0) or 0
+                            # 无模型字段(老版本 CLI 日志/截断会话)标为 unknown,不冒充 gpt-5.5;
+                            # 计费仍按 gpt-5.5 保守估算(下行 price_model 兜底)
+                            model = _model_identity_id(file_model) or "unknown"
+                            # 同一文件可先走主额度后切 Reserve:事件级额度优先于文件级模型。
+                            if _codex_is_reserve_limits(rl):
+                                model = _CODEX_RESERVE_MODEL
+                            cost = _codex_estimated_cost(model, li, lc, lo)
+                            totals = total_key if total_key is not None else (None, None, None, None)
+                            # 这个请求的计时：有首字时间就算纯生成（并给出首字延迟），否则算端到端
+                            end_ms = ts.timestamp() * 1000
+                            gen = ttft = None
+                            if perf_first is not None and end_ms > perf_first:
+                                gen = round((end_ms - perf_first) / 1000, 3)
+                                if perf_trigger is not None and perf_first >= perf_trigger:
+                                    ttft = round((perf_first - perf_trigger) / 1000, 3)
+                            elif perf_trigger is not None and end_ms > perf_trigger:
+                                gen = round((end_ms - perf_trigger) / 1000, 3)
+                            # timestamp, local day, cumulative usage, incremental usage, cost,
+                            # model, response id, generation seconds, time to first token
+                            if li or lc or lo or lr:
+                                events.append([ts.isoformat(), dk, *totals, li, lc, lo, lr, cost, model,
+                                               response_id, gen, ttft])
+                                perf_trigger = perf_first = None
+                except OSError:
+                    continue
+
+                if append_from is None:
+                    event_cache_size = _codex_write_event_cache(f, events)
+                    metadata = _codex_event_metadata(events)
+                    deduped_days = {}
+                    drop_count = 0
+                    dedupe_open = True
+                    was_canonical = False
                     dedupe_paths.add(f)
                 else:
-                    for event in events:
-                        _codex_add_event(deduped_days, event)
+                    event_cache_size = _codex_append_event_cache(
+                        f, events, int(entry.get("event_cache_size", 0) or 0))
+                    metadata = {
+                        "event_count": int(entry.get("event_count", 0) or 0) + len(events),
+                        "first_keys": entry.get("first_keys") or [],
+                        "first_event_ts": entry.get("first_event_ts"),
+                        "last_event_ts": (
+                            str(events[-1][0]) if events else entry.get("last_event_ts")
+                        ),
+                    }
+                    if len(metadata["first_keys"]) < 2 and metadata["event_count"]:
+                        prefix_events = list(_iter_codex_cached_events(f, limit=2))
+                        prefix_metadata = _codex_event_metadata(prefix_events)
+                        metadata["first_keys"] = prefix_metadata["first_keys"]
+                        metadata["first_event_ts"] = prefix_metadata["first_event_ts"]
+                    deduped_days = entry.get("deduped_days")
+                    if not isinstance(deduped_days, dict):
+                        deduped_days = dict(entry.get("days") or {})
+                    drop_count = int(entry.get("drop_count", 0) or 0)
+                    dedupe_open = bool(entry.get("dedupe_open"))
+                    was_canonical = bool(entry.get("canonical"))
+                    if dedupe_open:
+                        dedupe_paths.add(f)
+                    else:
+                        for event in events:
+                            _codex_add_event(deduped_days, event)
 
-            fc[f] = {
-                "sig": sig, "days": entry.get("days", {}) if isinstance(entry, dict) else {},
-                "deduped_days": deduped_days,
-                "session_id": session_id, "forked_from_id": forked_from_id,
-                "limits": file_limits, "limits_ts": file_limits_ts, "plan": file_plan,
-                "g_limits": file_g_limits, "g_ts": file_g_ts, "g_plan": file_g_plan,
-                "reserve_limits": file_r_limits, "reserve_limits_ts": file_r_ts,
-                "last_total": file_last_total, "prev_total_key": prev_total_key,
-                "active_model": file_model, "parser_version": _CODEX_PARSER_VERSION,
-                "accounting_version": _CODEX_ACCOUNTING_VERSION,
-                "response_ids": sorted(response_ids), "pending_responses": pending_responses,
-                "last_legacy_snapshot": last_legacy_snapshot,
-                "perf_state": [perf_trigger, perf_first],
-                # 整份解析过的才带全了计时；只续读过新增部分的，旧事件还没有
-                "perf_v": (_CODEX_PERF_VERSION if append_from is None
-                           else (entry.get("perf_v") if isinstance(entry, dict) else None)),
-                "file_id": file_id, "parsed_size": complete_offset,
-                "parsed_guard": (None if complete_offset is None
-                                 else _codex_offset_guard(f, complete_offset)),
-                "event_cache_size": event_cache_size,
-                "event_count": metadata["event_count"],
-                "first_keys": metadata["first_keys"],
-                "first_event_ts": metadata["first_event_ts"],
-                "last_event_ts": metadata["last_event_ts"],
-                "drop_count": drop_count, "dedupe_open": dedupe_open,
-                "canonical": was_canonical,
-                "dedupe_peers": entry.get("dedupe_peers") if isinstance(entry, dict) else None,
-            }
-            if history_base is not _CODEX_UNKNOWN:
-                fc[f]["history_base"] = history_base
-            _scan_cache_note(cache, "codex", [f])
-            _SCAN_MEMO["unsettled"] = True    # 这一轮解析过文件：结果不进整工具复用
-            if _time.monotonic() >= next_checkpoint:
-                _save_scan_cache(cache)
-                next_checkpoint = _time.monotonic() + _CODEX_SCAN_CHECKPOINT_INTERVAL
+                fc[f] = {
+                    "sig": sig, "days": entry.get("days", {}) if isinstance(entry, dict) else {},
+                    "deduped_days": deduped_days,
+                    "session_id": session_id, "forked_from_id": forked_from_id,
+                    "limits": file_limits, "limits_ts": file_limits_ts, "plan": file_plan,
+                    "g_limits": file_g_limits, "g_ts": file_g_ts, "g_plan": file_g_plan,
+                    "reserve_limits": file_r_limits, "reserve_limits_ts": file_r_ts,
+                    "last_total": file_last_total, "prev_total_key": prev_total_key,
+                    "active_model": file_model, "parser_version": _CODEX_PARSER_VERSION,
+                    "accounting_version": _CODEX_ACCOUNTING_VERSION,
+                    "response_ids": sorted(response_ids), "pending_responses": pending_responses,
+                    "last_legacy_snapshot": last_legacy_snapshot,
+                    "perf_state": [perf_trigger, perf_first],
+                    # 整份解析过的才带全了计时；只续读过新增部分的，旧事件还没有
+                    "perf_v": (_CODEX_PERF_VERSION if append_from is None
+                               else (entry.get("perf_v") if isinstance(entry, dict) else None)),
+                    "file_id": file_id, "parsed_size": complete_offset,
+                    "parsed_guard": (None if complete_offset is None
+                                     else _codex_offset_guard(f, complete_offset)),
+                    "event_cache_size": event_cache_size,
+                    "event_count": metadata["event_count"],
+                    "first_keys": metadata["first_keys"],
+                    "first_event_ts": metadata["first_event_ts"],
+                    "last_event_ts": metadata["last_event_ts"],
+                    "drop_count": drop_count, "dedupe_open": dedupe_open,
+                    "canonical": was_canonical,
+                    "dedupe_peers": entry.get("dedupe_peers") if isinstance(entry, dict) else None,
+                }
+                if history_base is not _CODEX_UNKNOWN:
+                    fc[f]["history_base"] = history_base
+                _scan_cache_note(cache, "codex", [f])
+                _SCAN_MEMO["unsettled"] = True    # 这一轮解析过文件：结果不进整工具复用
+                if _scan_cache_writable() and _time.monotonic() >= next_checkpoint:
+                    _save_scan_cache(cache)
+                    next_checkpoint = _time.monotonic() + _CODEX_SCAN_CHECKPOINT_INTERVAL
 
-    for p in stale:
-        fc.pop(p, None)
-        _codex_remove_event_cache(p)
-        _scan_cache_note(cache, "codex")
-    _codex_sweep_orphan_event_cache(fc)
-
-    linked_paths = _codex_link_segment_mirrors(fc)
-    if linked_paths:
-        dedupe_paths.update(linked_paths)
-    # 项目路径按需补齐,让 Codex 参与项目足迹与回顾页。没读到也写空串占位,
-    # 免得每轮扫描都为同一批读不出 cwd 的会话重复开文件。
-    horizon = (datetime.now() - timedelta(days=_CODEX_PROJECT_BACKFILL_DAYS)).isoformat()
-    pending, skipped = [], []
-    for f, entry in fc.items():
-        if not isinstance(entry, dict) or "proj" in entry:
-            continue
-        stamp = str(entry.get("last_event_ts") or "")
-        (pending if stamp >= horizon else skipped).append((stamp, f, entry))
-    if pending or skipped:
-        # 窗口外的直接占位，不开文件；窗口内的最近活跃优先，按轮次上限分摊。
-        for _, _f, entry in skipped:
-            entry["proj"] = ""
-        pending.sort(reverse=True)
-        for _, f, entry in pending[:_CODEX_PROJECT_BACKFILL_PER_SCAN]:
-            entry["proj"] = _codex_session_cwd(f) or ""
-        _scan_cache_note(cache, "codex")
-
-    # A session can briefly exist in active and archived directories together.
-    # Select the more complete copy before applying fork/replay deduplication.
-    canonical_fc = _codex_canonical_file_cache(fc)
-    for f, entry in fc.items():
-        is_canonical = f in canonical_fc
-        if is_canonical and not entry.get("canonical"):
-            dedupe_paths.add(f)
-        if entry.get("canonical") != is_canonical:
-            entry["canonical"] = is_canonical
-            _scan_cache_note(cache, "codex", [f])
-
-    # Different runtime segments can overlap responses while sharing a thread ID.
-    # Rebuild these groups together so a warm scan cannot retain a stale duplicate.
-    session_groups = {}
-    for path, entry in canonical_fc.items():
-        session_groups.setdefault(entry.get("session_id") or path, []).append(path)
-    shared_seen = {}
-    for sid, paths in session_groups.items():
-        peers = sorted(paths)
-        for path in paths:
-            entry = canonical_fc[path]
-            if entry.get("dedupe_peers") != peers:
-                entry["dedupe_peers"] = peers
-                dedupe_paths.add(path)
-                _scan_cache_note(cache, "codex", [path])
-        if len(paths) > 1:
-            seen = set()
-            for path in paths:
-                shared_seen[path] = seen
-                dedupe_paths.add(path)
-
-    for f in sorted(dedupe_paths):
-        entry = canonical_fc.get(f)
-        if entry is None:
-            continue
-        try:
-            drop_count, dedupe_open = _codex_cached_drop_count(f, entry, canonical_fc)
-            deduped_days = _codex_days_from_cached_events(
-                f, start_index=drop_count, event_count=entry.get("event_count"),
-                seen_responses=shared_seen.get(f))
-        except OSError:
-            _codex_clear_event_cache(fc)
+        for p in stale:
+            fc.pop(p, None)
+            _codex_remove_event_cache(p)
             _scan_cache_note(cache, "codex")
-            raise
-        if (entry.get("drop_count") != drop_count or
-                entry.get("dedupe_open") != dedupe_open or
-                entry.get("deduped_days") != deduped_days):
-            entry["drop_count"] = drop_count
-            entry["dedupe_open"] = dedupe_open
-            entry["deduped_days"] = deduped_days
-            _scan_cache_note(cache, "codex", [f])
+        if _scan_cache_writable() and (rollout_files or fc or os.path.isdir(_codex_event_cache_dir())):
+            _codex_sweep_orphan_event_cache(fc)
 
-    for f, entry in fc.items():
-        days = entry.get("deduped_days", {}) if f in canonical_fc else {}
-        if entry.get("days") != days:
-            entry["days"] = days
-            _scan_cache_note(cache, "codex", [f])
+        if fc:
+            linked_paths = _codex_link_segment_mirrors(fc)
+            if linked_paths:
+                dedupe_paths.update(linked_paths)
+            # 项目路径按需补齐,让 Codex 参与项目足迹与回顾页。没读到也写空串占位,
+            # 免得每轮扫描都为同一批读不出 cwd 的会话重复开文件。
+            horizon = (datetime.now() - timedelta(days=_CODEX_PROJECT_BACKFILL_DAYS)).isoformat()
+            pending, skipped = [], []
+            for f, entry in fc.items():
+                if not isinstance(entry, dict) or "proj" in entry:
+                    continue
+                stamp = str(entry.get("last_event_ts") or "")
+                (pending if stamp >= horizon else skipped).append((stamp, f, entry))
+            if pending or skipped:
+                # 窗口外的直接占位，不开文件；窗口内的最近活跃优先，按轮次上限分摊。
+                for _, _f, entry in skipped:
+                    entry["proj"] = ""
+                pending.sort(reverse=True)
+                for _, f, entry in pending[:_CODEX_PROJECT_BACKFILL_PER_SCAN]:
+                    entry["proj"] = _codex_session_cwd(f) or ""
+                _scan_cache_note(cache, "codex")
 
-    # Assembly: per-day → range buckets
-    def _codex_range_keys(d):
-        ks = ["all"]
-        if d == today_d: ks.append("today")
-        if d == yest_d: ks.append("yesterday")
-        if d >= week_d: ks.append("week")
-        if lw_start_d <= d < lw_end_d: ks.append("last_week")
-        if d >= month_d: ks.append("month")
-        if d >= year_d: ks.append("year")
-        return ks
+        # A session can briefly exist in active and archived directories together.
+        # Select the more complete copy before applying fork/replay deduplication.
+        canonical_fc = _codex_canonical_file_cache(fc) if fc else {}
+        for f, entry in fc.items():
+            is_canonical = f in canonical_fc
+            if is_canonical and not entry.get("canonical"):
+                dedupe_paths.add(f)
+            if entry.get("canonical") != is_canonical:
+                entry["canonical"] = is_canonical
+                _scan_cache_note(cache, "codex", [f])
 
-    (live_days, live_reserve_days, main_sources, reserve_sources,
-     main_sessions, reserve_sessions) = _codex_split_sources(canonical_fc)
-    _codex_migrate_mixed_ledger(main_sources, reserve_sources)
+        # Different runtime segments can overlap responses while sharing a thread ID.
+        # Rebuild these groups together so a warm scan cannot retain a stale duplicate.
+        session_groups = {}
+        for path, entry in canonical_fc.items():
+            session_groups.setdefault(entry.get("session_id") or path, []).append(path)
+        shared_seen = {}
+        for sid, paths in session_groups.items():
+            peers = sorted(paths)
+            for path in paths:
+                entry = canonical_fc[path]
+                if entry.get("dedupe_peers") != peers:
+                    entry["dedupe_peers"] = peers
+                    dedupe_paths.add(path)
+                    _scan_cache_note(cache, "codex", [path])
+            if len(paths) > 1:
+                seen = set()
+                for path in paths:
+                    shared_seen[path] = seen
+                    dedupe_paths.add(path)
 
-    merged_days = ledger_reconcile("codex", live_days, main_sources)
-    merged_reserve_days = ledger_reconcile(
-        "codex_reserve", live_reserve_days, reserve_sources)
-
-    def _assemble_codex_ranges(target, days, sessions):
-        for dk, day in days.items():
-            try:
-                d = date.fromisoformat(dk)
-            except ValueError:
+        for f in sorted(dedupe_paths):
+            entry = canonical_fc.get(f)
+            if entry is None:
                 continue
-            for key in _codex_range_keys(d):
-                bucket = target[key]
-                bucket["in"] += day.get("in", 0)
-                bucket["cached"] += day.get("cached", 0)
-                bucket["out"] += day.get("out", 0)
-                bucket["reason"] += day.get("reason", 0)
-                bucket["cost"] += day.get("cost", 0.0)
-                bucket["sessions"].update(sessions.get(dk, ()))
-                for model, usage in (day.get("models") or {}).items():
-                    _add_model_usage(
-                        bucket["models"], model, usage.get("in", 0),
-                        usage.get("out", 0), usage.get("cr", 0),
-                        usage.get("cw", 0), usage.get("reason", 0),
-                        usage.get("cost", 0))
-                if day.get("perf"):
-                    _perf_merge(bucket.setdefault("perf", {}), day["perf"])
+            try:
+                drop_count, dedupe_open = _codex_cached_drop_count(f, entry, canonical_fc)
+                deduped_days = _codex_days_from_cached_events(
+                    f, start_index=drop_count, event_count=entry.get("event_count"),
+                    seen_responses=shared_seen.get(f))
+            except OSError:
+                _codex_clear_event_cache(fc)
+                _scan_cache_note(cache, "codex")
+                raise
+            if (entry.get("drop_count") != drop_count or
+                    entry.get("dedupe_open") != dedupe_open or
+                    entry.get("deduped_days") != deduped_days):
+                entry["drop_count"] = drop_count
+                entry["dedupe_open"] = dedupe_open
+                entry["deduped_days"] = deduped_days
+                _scan_cache_note(cache, "codex", [f])
 
-    _assemble_codex_ranges(B, merged_days, main_sessions)
+        for f, entry in fc.items():
+            days = entry.get("deduped_days", {}) if f in canonical_fc else {}
+            if entry.get("days") != days:
+                entry["days"] = days
+                _scan_cache_note(cache, "codex", [f])
 
-    # Reserve is independently attributed down to source, session, day and hour.
-    RB = {k: {"in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0.0,
-              "sessions": set(), "models": {}}
-          for k in RANGE_KEYS}
-    _assemble_codex_ranges(RB, merged_reserve_days, reserve_sessions)
+        # Assembly: per-day → range buckets
+        def _codex_range_keys(d):
+            ks = ["all"]
+            if d == today_d: ks.append("today")
+            if d == yest_d: ks.append("yesterday")
+            if d >= week_d: ks.append("week")
+            if lw_start_d <= d < lw_end_d: ks.append("last_week")
+            if d >= month_d: ks.append("month")
+            if d >= year_d: ks.append("year")
+            return ks
 
-    # Find latest limits across all cached files
-    latest_limits = None; latest_ts = None; plan_type = None
-    reserve_limits = None; reserve_ts = None
-    g_limits = None; g_ts = None
-    for entry in fc.values():
-        if entry.get("limits_ts"):
-            if latest_ts is None or entry["limits_ts"] > latest_ts:
-                latest_ts = entry["limits_ts"]
-                latest_limits = entry["limits"]
-                plan_type = entry["plan"]
-        if entry.get("reserve_limits_ts"):
-            if reserve_ts is None or entry["reserve_limits_ts"] > reserve_ts:
-                reserve_ts = entry["reserve_limits_ts"]
-                reserve_limits = entry["reserve_limits"]
-        if entry.get("g_ts"):
-            if g_ts is None or entry["g_ts"] > g_ts:
-                g_ts = entry["g_ts"]
-                g_limits = entry["g_limits"]
+        (live_days, live_reserve_days, main_sources, reserve_sources,
+         main_sessions, reserve_sessions) = _codex_split_sources(canonical_fc)
+        _codex_migrate_mixed_ledger(main_sources, reserve_sources)
 
-    if _SCAN_MEMO["active"] and _codex_perf_backfill_targets(fc, rollout_files):
-        _SCAN_MEMO["unsettled"] = True    # 计时回填按轮次限额，还没补完
-    if _SCAN_MEMO["active"] and _scan_memo_digest(
-            _load_ledger().get("tools", {}).get("codex_reserve")) != reserve_ledger_before:
-        _SCAN_MEMO["unsettled"] = True    # Reserve 的账本段这一轮被改了
-    return {
-        "B": B, "RB": RB,
-        "days": _codex_reduced_days(merged_days),
-        "reserve_days": _codex_reduced_days(merged_reserve_days),
-        "latest_limits": latest_limits, "plan_type": plan_type, "latest_ts": latest_ts,
-        "reserve_limits": reserve_limits, "reserve_ts": reserve_ts,
-        "g_limits": g_limits, "g_ts": g_ts,
-        "cur_total": (fc.get(cur_file) or {}).get("last_total") if cur_file else None,
-    }
+        merged_days = ledger_reconcile("codex", live_days, main_sources)
+        merged_reserve_days = ledger_reconcile(
+            "codex_reserve", live_reserve_days, reserve_sources)
+
+        def _assemble_codex_ranges(target, days, sessions):
+            for dk, day in days.items():
+                try:
+                    d = date.fromisoformat(dk)
+                except ValueError:
+                    continue
+                for key in _codex_range_keys(d):
+                    bucket = target[key]
+                    bucket["in"] += day.get("in", 0)
+                    bucket["cached"] += day.get("cached", 0)
+                    bucket["out"] += day.get("out", 0)
+                    bucket["reason"] += day.get("reason", 0)
+                    bucket["cost"] += day.get("cost", 0.0)
+                    bucket["sessions"].update(sessions.get(dk, ()))
+                    for model, usage in (day.get("models") or {}).items():
+                        _add_model_usage(
+                            bucket["models"], model, usage.get("in", 0),
+                            usage.get("out", 0), usage.get("cr", 0),
+                            usage.get("cw", 0), usage.get("reason", 0),
+                            usage.get("cost", 0))
+                    if day.get("perf"):
+                        _perf_merge(bucket.setdefault("perf", {}), day["perf"])
+
+        _assemble_codex_ranges(B, merged_days, main_sessions)
+
+        # Reserve is independently attributed down to source, session, day and hour.
+        RB = {k: {"in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0.0,
+                  "sessions": set(), "models": {}}
+              for k in RANGE_KEYS}
+        _assemble_codex_ranges(RB, merged_reserve_days, reserve_sessions)
+
+        # Find latest limits across all cached files
+        latest_limits = None; latest_ts = None; plan_type = None
+        reserve_limits = None; reserve_ts = None
+        g_limits = None; g_ts = None
+        for entry in fc.values():
+            if entry.get("limits_ts"):
+                if latest_ts is None or entry["limits_ts"] > latest_ts:
+                    latest_ts = entry["limits_ts"]
+                    latest_limits = entry["limits"]
+                    plan_type = entry["plan"]
+            if entry.get("reserve_limits_ts"):
+                if reserve_ts is None or entry["reserve_limits_ts"] > reserve_ts:
+                    reserve_ts = entry["reserve_limits_ts"]
+                    reserve_limits = entry["reserve_limits"]
+            if entry.get("g_ts"):
+                if g_ts is None or entry["g_ts"] > g_ts:
+                    g_ts = entry["g_ts"]
+                    g_limits = entry["g_limits"]
+
+        if _SCAN_MEMO["active"] and perf_backfill and _codex_perf_backfill_targets(
+                fc, rollout_files, stats=stat_map):
+            _SCAN_MEMO["unsettled"] = True    # 计时回填按轮次限额，还没补完
+        if _SCAN_MEMO["active"] and _scan_memo_digest(
+                _load_ledger().get("tools", {}).get("codex_reserve")) != reserve_ledger_before:
+            _SCAN_MEMO["unsettled"] = True    # Reserve 的账本段这一轮被改了
+        return {
+            "B": B, "RB": RB,
+            "days": _codex_reduced_days(merged_days),
+            "reserve_days": _codex_reduced_days(merged_reserve_days),
+            "latest_limits": latest_limits, "plan_type": plan_type, "latest_ts": latest_ts,
+            "reserve_limits": reserve_limits, "reserve_ts": reserve_ts,
+            "g_limits": g_limits, "g_ts": g_ts,
+            "cur_total": (fc.get(cur_file) or {}).get("last_total") if cur_file else None,
+        }
+    finally:
+        _CODEX_MEM_EVENTS = prev_mem_events
 
 
 def _codex_reduced_days(days):
@@ -6762,14 +6916,17 @@ def _codex_memo_parts(bounds, cache):
     fingerprint = _scan_cache_fingerprint(cache, "codex")
     if fingerprint is None or cache.get("_pricing_changed"):
         return None
-    roots = _existing_dirs(
-        _path_candidates("TOKEI_CODEX_DIR", CODEX_DIR) +
-        _path_candidates("TOKEI_CODEX_ARCHIVED_DIR", CODEX_ARCHIVED_DIR))
-    paths = []
-    for root in roots:
-        # 比 _codex_rollout_files 的两个模式只宽不窄：多出来的文件只会让复用更保守。
-        paths += glob.glob(os.path.join(root, "**", "rollout-*.jsonl*"), recursive=True)
-    return {"roots": roots, "codex_dir": CODEX_DIR, "files": _scan_memo_files_digest(paths),
+    if _CODEX_ROUND_STATE is not None:
+        paths = _codex_rollout_files()
+        roots = _CODEX_ROUND_STATE.get("roots")
+        if roots is None:
+            roots = _existing_dirs(
+                _path_candidates("TOKEI_CODEX_DIR", CODEX_DIR) +
+                _path_candidates("TOKEI_CODEX_ARCHIVED_DIR", CODEX_ARCHIVED_DIR))
+        stats = _CODEX_ROUND_STATE.get("stats")
+    else:
+        roots, paths, stats = _codex_rollout_manifest()
+    return {"roots": roots, "codex_dir": CODEX_DIR, "files": _scan_memo_files_digest(paths, stats=stats),
             "bounds": _memo_bounds(bounds), "cache": fingerprint,
             "versions": [_CODEX_PARSER_VERSION, _CODEX_ACCOUNTING_VERSION, _CODEX_PERF_VERSION],
             "reserve_ledger": _ledger_tool_digest("codex_reserve"),
@@ -6777,12 +6934,18 @@ def _codex_memo_parts(bounds, cache):
 
 
 def scan_codex(bounds, cache, local_only=False):
+    global _CODEX_ROUND_STATE
     ledger_touch("codex")
-    parts = _codex_memo_parts(bounds, cache) if _SCAN_MEMO["active"] else None
-    if parts is None:
-        core = _codex_core_scan_tracked(bounds, cache)
-    else:
-        core = _scan_memo_run("codex", parts, lambda: _codex_core_scan_tracked(bounds, cache))
+    prev_round = _CODEX_ROUND_STATE
+    _CODEX_ROUND_STATE = {"roots": None, "files": None, "stats": None}
+    try:
+        parts = _codex_memo_parts(bounds, cache) if _SCAN_MEMO["active"] else None
+        if parts is None:
+            core = _codex_core_scan_tracked(bounds, cache)
+        else:
+            core = _scan_memo_run("codex", parts, lambda: _codex_core_scan_tracked(bounds, cache))
+    finally:
+        _CODEX_ROUND_STATE = prev_round
     B, RB = core["B"], core["RB"]
     merged_days, merged_reserve_days = core["days"], core["reserve_days"]
     latest_limits, plan_type, latest_ts = core["latest_limits"], core["plan_type"], core["latest_ts"]
@@ -6949,6 +7112,8 @@ def _gemini_session_files():
     roots = _path_candidates("TOKEI_GEMINI_DIR", GEMINI_DIR, *GEMINI_DIRS)
     patterns = []
     for root in roots:
+        if not os.path.isdir(root):
+            continue
         patterns.extend((
             os.path.join(root, "*.db"),
             os.path.join(root, "**", "*.db"),
@@ -7354,7 +7519,10 @@ def scan_gemini(bounds, cache):
     _reprice_antigravity_ledger(cache.get("_pricing_changed_models") or ())
     ledger_touch("gemini")
     files = _gemini_session_files()
-    if not _SCAN_MEMO["active"] or cache.get("_pricing_changed"):
+    if (not _SCAN_MEMO["active"] or cache.get("_pricing_changed")
+            or (not files and "gemini" not in cache
+                and not os.path.isfile(_ANTIGRAVITY_QUOTA_USAGE_FILE)
+                and not _ledger_has_tool("gemini"))):
         return _scan_gemini_uncached(bounds, cache, files)
     inputs = list(files) + [p + "-wal" for p in files if p.endswith(".db")]
     parts = {"roots": [GEMINI_DIR, GEMINI_DIRS, os.environ.get("TOKEI_GEMINI_DIR")],
@@ -7871,7 +8039,7 @@ def _merge_grok_saved_usage(cache, inference, sessions):
     layouts = ((GROK_DIR, "*", "*"), (GROK_HOME, "agent-host", "sessions", "*"),
                (GROK_HOME, "agent-host-daemon", "sessions", "*"))
     paths = {path for layout in layouts for path in glob.glob(os.path.join(*layout, "usage.json"))}
-    files = cache.setdefault("grok_saved_usage", {})
+    files = _tool_scan_cache(cache, "grok_saved_usage", bool(paths))
     by_session = {}
     for path in sorted(paths):
         try:
@@ -7886,7 +8054,7 @@ def _merge_grok_saved_usage(cache, inference, sessions):
                 continue
             entry["sig"] = sig
             files[path] = entry
-            cache["_dirty"] = True
+            _scan_cache_note(cache, "grok_saved_usage", [path])
         rank = (max((turn["time"] for turn in entry["turns"]), default=0),
                 len(entry["turns"]), bool(entry["project"]), modified)
         current = by_session.get(entry["sid"])
@@ -7894,7 +8062,7 @@ def _merge_grok_saved_usage(cache, inference, sessions):
             by_session[entry["sid"]] = (rank, entry)
     for path in files.keys() - paths:
         del files[path]
-        cache["_dirty"] = True
+        _scan_cache_note(cache, "grok_saved_usage")
 
     if not by_session:
         return inference
@@ -9080,7 +9248,8 @@ def _latest_cached_provider_quota(provider, max_age=None, now_epoch=None, stale=
     )
 
 
-def _save_provider_quota_cache(provider, marker, quota, fetched_at=None, *, cache_unavailable=False):
+def _save_provider_quota_cache(provider, marker, quota, fetched_at=None, *, cache_unavailable=False,
+                               extra_entry=None):
     usage = quota.get("usage") if isinstance(quota, dict) else None
     usage_ranges = usage.get("ranges") if isinstance(usage, dict) else None
     has_usage = isinstance(usage_ranges, dict) and any(
@@ -9099,11 +9268,16 @@ def _save_provider_quota_cache(provider, marker, quota, fetched_at=None, *, cach
         providers = root.get("providers")
         if not isinstance(providers, dict):
             providers = {}
-        providers[provider] = {
+        entry = {
             "marker": marker,
             "fetched_at": int(fetched_at if fetched_at is not None else datetime.now().timestamp()),
             "quota": quota,
         }
+        if isinstance(extra_entry, dict):
+            for key, value in extra_entry.items():
+                if key not in ("marker", "fetched_at", "quota") and value is not None:
+                    entry[key] = value
+        providers[provider] = entry
         root = {"version": 1, "providers": providers}
         try:
             _atomic_write_json(PROVIDER_QUOTA_CACHE, root)
@@ -10254,14 +10428,220 @@ def _grok_bot_quota_from_cursor(cursor_quota):
     }
 
 
+def _cursor_accounts_compatible(same_sub, acc1, acc2):
+    a1 = acc1.strip().lower() if isinstance(acc1, str) and acc1.strip() else None
+    a2 = acc2.strip().lower() if isinstance(acc2, str) and acc2.strip() else None
+    if not a1 or not a2 or a1 == a2:
+        return True
+    return bool(same_sub and (("@" in a1) != ("@" in a2)))
+
+
+def _cursor_account_identity(session, user_info=None):
+    session = session if isinstance(session, dict) else {}
+    user_info = user_info if isinstance(user_info, dict) else {}
+    sub = user_info.get("sub")
+    sub = sub.strip() if isinstance(sub, str) and sub.strip() else None
+    sess_sub = session.get("subject")
+    sess_sub = sess_sub.strip() if isinstance(sess_sub, str) and sess_sub.strip() else None
+    if sub and sess_sub and sub != sess_sub:
+        return {"conflict": True, "sub_marker": None, "account": None}
+    effective_sub = sub or sess_sub
+    email = user_info.get("email")
+    email = email.strip().lower() if isinstance(email, str) and email.strip() else None
+    sess_acc = session.get("account")
+    sess_acc = sess_acc.strip().lower() if isinstance(sess_acc, str) and sess_acc.strip() else None
+    if not _cursor_accounts_compatible(bool(effective_sub), email, sess_acc):
+        return {"conflict": True, "sub_marker": None, "account": None}
+    sub_marker = (_provider_credential_marker("cursor-acct-sub-v1", effective_sub)
+                  if effective_sub else None)
+    return {
+        "conflict": False,
+        "sub_marker": sub_marker,
+        "account": email or sess_acc,
+    }
+
+
+def _cursor_same_account_entry(entry, marker, identity):
+    if not isinstance(entry, dict) or identity.get("conflict"):
+        return False
+    entry_sub = entry.get("sub_marker")
+    curr_sub = identity.get("sub_marker")
+    same_sub = bool(entry_sub and curr_sub and entry_sub == curr_sub)
+    if entry_sub and curr_sub:
+        if not same_sub:
+            return False
+    elif not marker or entry.get("marker") != marker:
+        return False
+    cached_quota = entry.get("quota")
+    cached_acc = cached_quota.get("account") if isinstance(cached_quota, dict) else None
+    return _cursor_accounts_compatible(same_sub, cached_acc, identity.get("account"))
+
+
+def _cursor_cached_entry():
+    with _PROVIDER_QUOTA_CACHE_LOCK:
+        root = _load_json(PROVIDER_QUOTA_CACHE, {})
+    entry = (root.get("providers") or {}).get("cursor") if isinstance(root, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def _cursor_previous_usage(marker, identity):
+    entry = _cursor_cached_entry()
+    if not _cursor_same_account_entry(entry, marker, identity):
+        return None
+    old_usage = (entry.get("quota") or {}).get("usage")
+    if not isinstance(old_usage, dict):
+        return None
+    old_days = old_usage.get("days")
+    if isinstance(old_days, dict) and old_days:
+        return _provider_usage_from_days(old_days)
+    ranges = old_usage.get("ranges")
+    if isinstance(ranges, dict) and any(
+            isinstance(row, dict) and (
+                _provider_usage_int(row.get("tokens")) > 0
+                or _provider_usage_int(row.get("requests")) > 0
+            )
+            for row in ranges.values()):
+        return json.loads(json.dumps(old_usage))
+    return None
+
+
+def _cursor_bound_request_identity(session, cursor_quota=None, *, use_cache=True):
+    if not isinstance(session, dict) or not session:
+        return None
+    raw_marker = session.get("marker")
+    marker = _provider_credential_marker("cursor-usage-v1", raw_marker) if raw_marker else None
+    quota_acc = cursor_quota.get("account") if isinstance(cursor_quota, dict) else None
+    quota_acc = quota_acc.strip().lower() if isinstance(quota_acc, str) and quota_acc.strip() else None
+    identity = _cursor_account_identity(session)
+    if identity.get("conflict"):
+        return {"conflict": True, "marker": marker, "sub_marker": None, "account": None,
+                "acct_key": None, "usage_ok": None}
+    sub_marker = identity.get("sub_marker")
+    account = identity.get("account")
+    usage_ok = None
+    if use_cache and marker:
+        entry = _cursor_cached_entry()
+        if isinstance(entry, dict) and entry.get("marker") == marker:
+            if not _cursor_same_account_entry(entry, marker, identity):
+                return {"conflict": True, "marker": marker, "sub_marker": None, "account": None,
+                        "acct_key": None, "usage_ok": None}
+            sub_marker = sub_marker or entry.get("sub_marker")
+            cached_acc = (entry.get("quota") or {}).get("account")
+            if isinstance(cached_acc, str) and cached_acc.strip():
+                cached_acc = cached_acc.strip().lower()
+                if not _cursor_accounts_compatible(bool(sub_marker), cached_acc, account):
+                    return {"conflict": True, "marker": marker, "sub_marker": None, "account": None,
+                            "acct_key": None, "usage_ok": None}
+                if "@" in cached_acc or not account:
+                    account = cached_acc
+            usage_ok = entry.get("usage_ok")
+    if quota_acc:
+        if not _cursor_accounts_compatible(bool(sub_marker), quota_acc, account):
+            return {"conflict": True, "marker": marker, "sub_marker": None, "account": None,
+                    "acct_key": None, "usage_ok": None}
+        if "@" in quota_acc or not account:
+            account = quota_acc
+    acct_key = sub_marker or marker
+    return {
+        "conflict": False,
+        "marker": marker,
+        "sub_marker": sub_marker,
+        "account": account,
+        "acct_key": acct_key,
+        "usage_ok": usage_ok,
+    }
+
+
+def _cursor_identities_consistent(req_info, curr_info):
+    if not isinstance(req_info, dict) or not isinstance(curr_info, dict):
+        return False
+    if req_info.get("conflict") or curr_info.get("conflict"):
+        return False
+    req_sub = req_info.get("sub_marker")
+    curr_sub = curr_info.get("sub_marker")
+    same_sub = bool(req_sub and curr_sub and req_sub == curr_sub)
+    if req_sub and curr_sub:
+        if not same_sub:
+            return False
+    elif not req_info.get("marker") or req_info.get("marker") != curr_info.get("marker"):
+        return False
+    return _cursor_accounts_compatible(same_sub, req_info.get("account"), curr_info.get("account"))
+
+
+def _update_cursor_provider_days(cache, cursor_quota, errors, cursor_state=None):
+    def set_account(account_key):
+        if cache.get(_CURSOR_PROVIDER_DAYS_ACCOUNT_KEY) != account_key:
+            if account_key is None:
+                cache.pop(_CURSOR_PROVIDER_DAYS_ACCOUNT_KEY, None)
+            else:
+                cache[_CURSOR_PROVIDER_DAYS_ACCOUNT_KEY] = account_key
+            _scan_cache_note(cache, _CURSOR_PROVIDER_DAYS_ACCOUNT_KEY)
+
+    if not _provider_quota_enabled("cursor"):
+        _cache_dashboard_days(cache, _CURSOR_PROVIDER_DAYS_CACHE_KEY, {})
+        set_account(None)
+        return
+
+    if isinstance(cursor_state, dict):
+        req_info = cursor_state.get("request_info")
+        curr_info = cursor_state.get("current_info")
+        consistent = bool(cursor_state.get("consistent"))
+    else:
+        session = _cursor_session()
+        req_info = _cursor_bound_request_identity(session, cursor_quota)
+        curr_info = _cursor_bound_request_identity(session, use_cache=False) if session else None
+        consistent = _cursor_identities_consistent(req_info, curr_info)
+
+    if not req_info or not curr_info or not consistent:
+        _cache_dashboard_days(cache, _CURSOR_PROVIDER_DAYS_CACHE_KEY, {})
+        curr_key = (curr_info.get("acct_key")
+                    if isinstance(curr_info, dict) and not curr_info.get("conflict") else None)
+        set_account(curr_key)
+        return
+
+    acct_key = req_info.get("acct_key")
+    quota = cursor_quota if isinstance(cursor_quota, dict) else {}
+    incoming_days = ((quota.get("usage") or {}).get("days") or {})
+    usage_failed = bool((errors or {}).get("cursor_quota")) or not quota or bool(quota.get("stale"))
+    if req_info.get("usage_ok") is False:
+        usage_failed = True
+    if "usage" not in quota:
+        usage_failed = True
+
+    if incoming_days:
+        _cache_dashboard_days(cache, _CURSOR_PROVIDER_DAYS_CACHE_KEY, incoming_days)
+        set_account(acct_key)
+        return
+    if not usage_failed:
+        _cache_dashboard_days(cache, _CURSOR_PROVIDER_DAYS_CACHE_KEY, {})
+        set_account(acct_key)
+        return
+    if acct_key is not None and cache.get(_CURSOR_PROVIDER_DAYS_ACCOUNT_KEY) == acct_key:
+        return
+    _cache_dashboard_days(cache, _CURSOR_PROVIDER_DAYS_CACHE_KEY, {})
+    set_account(acct_key)
+
+
 def fetch_cursor_quota(session=None, force=False):
+    session_from_env = session is None
     session = session or _cursor_session()
     if not session:
         return {}
     marker = _provider_credential_marker("cursor-usage-v1", session["marker"])
+    req_identity = _cursor_account_identity(session)
+    if req_identity.get("conflict"):
+        return {}
     if not force:
         cached = _cached_provider_quota("cursor", marker, _PROVIDER_QUOTA_TTL)
         if cached:
+            entry = _cursor_cached_entry()
+            if entry and entry.get("marker") == marker and not _cursor_same_account_entry(entry, marker, req_identity):
+                return {}
+            if session_from_env:
+                req_info = _cursor_bound_request_identity(session, cached)
+                curr_info = _cursor_bound_request_identity(_cursor_session(), use_cache=False)
+                if not _cursor_identities_consistent(req_info, curr_info):
+                    return {}
             return cached
     headers = {"Cookie": session["cookie"]}
     base = "https://cursor.com"
@@ -10272,6 +10652,9 @@ def fetch_cursor_quota(session=None, force=False):
             user_info = _provider_json_request(base + "/api/auth/me", headers=headers)
         except Exception:
             pass
+        identity = _cursor_account_identity(session, user_info=user_info)
+        if identity.get("conflict"):
+            return {}
         request_usage = None
         user_id = (user_info or {}).get("sub") if isinstance(user_info, dict) else None
         user_id = user_id or session.get("subject") or session.get("user_id")
@@ -10290,16 +10673,40 @@ def fetch_cursor_quota(session=None, force=False):
                 headers={**headers, "Origin": base}, method="POST", body={})
         except Exception:
             pass
-        usage = _provider_usage_from_days({})
+        usage = None
+        usage_ok = False
         try:
             usage = _normalize_cursor_usage_events(_fetch_cursor_usage_events(session))
+            usage_ok = True
         except Exception:
-            pass
+            usage = _cursor_previous_usage(marker, identity)
+        if usage is None:
+            usage = _provider_usage_from_days({})
         quota = _normalize_cursor_quota(
             summary, request_usage=request_usage, sand_usage=sand_usage,
             user_info=user_info, identity=session)
+        curr_acc = quota.get("account")
+        if not (isinstance(curr_acc, str) and "@" in curr_acc):
+            prev_entry = _cursor_cached_entry()
+            if _cursor_same_account_entry(prev_entry, marker, identity):
+                prev_acc = (prev_entry.get("quota") or {}).get("account")
+                if isinstance(prev_acc, str) and "@" in prev_acc:
+                    quota["account"] = prev_acc.strip()
         quota["usage"] = usage
-        _save_provider_quota_cache("cursor", marker, quota)
+        if session_from_env:
+            req_info = {
+                "conflict": False,
+                "marker": marker,
+                "sub_marker": identity.get("sub_marker"),
+                "account": identity.get("account"),
+                "acct_key": identity.get("sub_marker") or marker,
+            }
+            curr_info = _cursor_bound_request_identity(_cursor_session(), use_cache=False)
+            if not _cursor_identities_consistent(req_info, curr_info):
+                return {}
+        _save_provider_quota_cache(
+            "cursor", marker, quota,
+            extra_entry={"sub_marker": identity.get("sub_marker"), "usage_ok": usage_ok})
         grok_bot_quota = _normalize_grok_bot_quota(
             sand_usage, user_info=user_info, identity=session)
         if grok_bot_quota:
@@ -10309,6 +10716,14 @@ def fetch_cursor_quota(session=None, force=False):
         fallback = _cached_provider_quota(
             "cursor", marker, _PROVIDER_QUOTA_FALLBACK_TTL, stale=True)
         if fallback:
+            entry = _cursor_cached_entry()
+            if entry and entry.get("marker") == marker and not _cursor_same_account_entry(entry, marker, req_identity):
+                return {}
+            if session_from_env:
+                req_info = _cursor_bound_request_identity(session, fallback)
+                curr_info = _cursor_bound_request_identity(_cursor_session(), use_cache=False)
+                if not _cursor_identities_consistent(req_info, curr_info):
+                    return {}
             return fallback
         raise
 
@@ -13098,7 +13513,7 @@ def scan_opencode_go_quota():
 _PROVIDER_QUOTA_TOTAL_TIMEOUT = 30.0
 
 
-def scan_provider_quotas(errors=None, *, opencode_go_quota=False):
+def scan_provider_quotas(errors=None, *, opencode_go_quota=False, cursor_state=None):
     all_scans = {
         "zed": scan_zed_quota,
         "sub2api": scan_sub2api_quota,
@@ -13118,11 +13533,27 @@ def scan_provider_quotas(errors=None, *, opencode_go_quota=False):
         def cursor_bundle():
             cursor_quota, grok_bot_quota, failures = {}, {}, {}
             if cursor_enabled:
+                request_session = _cursor_session()
+                if cursor_state is not None:
+                    cursor_state["request_session"] = request_session
                 try:
-                    session = _cursor_session()
-                    cursor_quota = fetch_cursor_quota(session) if session else {}
+                    cursor_quota = fetch_cursor_quota(request_session) if request_session else {}
                 except Exception as error:
                     failures["cursor_quota"] = f"{type(error).__name__}: {error}"
+                if request_session:
+                    req_info = _cursor_bound_request_identity(request_session, cursor_quota)
+                    curr_info = _cursor_bound_request_identity(_cursor_session(), use_cache=False)
+                    consistent = _cursor_identities_consistent(req_info, curr_info)
+                    if not consistent:
+                        cursor_quota = {}
+                    if cursor_state is not None:
+                        cursor_state["request_info"] = req_info
+                        cursor_state["current_info"] = curr_info
+                        cursor_state["consistent"] = consistent
+                elif cursor_state is not None:
+                    cursor_state["request_info"] = None
+                    cursor_state["current_info"] = None
+                    cursor_state["consistent"] = True
             # Native Grok Bot authorization is always tried first. Its own
             # fallback can reuse Cursor when the native login is unavailable.
             if grok_bot_enabled:
@@ -13175,14 +13606,39 @@ def scan_provider_quotas(errors=None, *, opencode_go_quota=False):
                 result["grok_bot"] = grok_bot_quota
         else:
             result[name] = value if isinstance(value, dict) else {}
+    if cursor_enabled and cursor_state is not None and "current_info" not in cursor_state:
+        request_session = cursor_state.get("request_session")
+        if request_session:
+            req_info = _cursor_bound_request_identity(request_session)
+            curr_info = _cursor_bound_request_identity(_cursor_session(), use_cache=False)
+            cursor_state["request_info"] = req_info
+            cursor_state["current_info"] = curr_info
+            cursor_state["consistent"] = _cursor_identities_consistent(req_info, curr_info)
+        else:
+            cursor_state["request_info"] = None
+            cursor_state["current_info"] = None
+            cursor_state["consistent"] = True
     return result
+
+
+def _grok_has_sources():
+    return (
+        os.path.isdir(GROK_DIR)
+        or os.path.isfile(GROK_LOG)
+        or os.path.isdir(os.path.join(GROK_HOME, "agent-host", "sessions"))
+        or os.path.isdir(os.path.join(GROK_HOME, "agent-host-daemon", "sessions"))
+    )
 
 
 def scan_grok(bounds, cache=None):
     ledger_touch("grok")
-    if cache is None or not _SCAN_MEMO["active"] or cache.get("_pricing_changed"):
+    has_sources = _grok_has_sources()
+    if (cache is None or not _SCAN_MEMO["active"] or cache.get("_pricing_changed")
+            or (not has_sources and "grok" not in cache
+                and "grok_saved_usage" not in cache and "grok_usage" not in cache
+                and not _ledger_has_tool("grok"))):
         return _scan_grok_uncached(bounds, cache)
-    summaries = sorted(glob.glob(os.path.join(GROK_DIR, "*", "*", "summary.json")))
+    summaries = sorted(glob.glob(os.path.join(GROK_DIR, "*", "*", "summary.json"))) if os.path.isdir(GROK_DIR) else []
     paths = [GROK_LOG]
     for summary in summaries:
         directory = os.path.dirname(summary)
@@ -13208,7 +13664,6 @@ def scan_grok(bounds, cache=None):
 
 def _scan_grok_uncached(bounds, cache=None):
     cache = cache if cache is not None else {"v": _SCAN_CACHE_VERSION}
-    file_cache = cache.setdefault("grok", {})
     B = {k: {"tokens": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0,
              "cost": 0.0, "models": {}, "usage_sessions": set(), "usage_calls": 0,
              "sessions": set(), "turns": 0, "tools": 0,
@@ -13219,6 +13674,7 @@ def _scan_grok_uncached(bounds, cache=None):
     latest_model = None
     summary_paths = (sorted(glob.glob(os.path.join(GROK_DIR, "*", "*", "summary.json")))
                      if os.path.isdir(GROK_DIR) else [])
+    file_cache = _tool_scan_cache(cache, "grok", bool(summary_paths))
     stale = set(file_cache)
     for summary_path in summary_paths:
         stale.discard(summary_path)
@@ -13335,14 +13791,14 @@ def _qoder_db_path():
 def scan_qoder(bounds, cache):
     import sqlite3 as _sqlite3
     ledger_touch("qoderwork")
-    fc = cache.setdefault("qoder", {})
+    qoder_db = _qoder_db_path()
+    fc = _tool_scan_cache(cache, "qoder", bool(qoder_db))
     changed = False
 
     # --- Part 1: DB (all queries cached together by sig) ---
     db_days = {}
     sub_chat_days = {}  # date_str → count
     model = None
-    qoder_db = _qoder_db_path()
     if qoder_db:
         sqlite_sig = _sqlite_signature(qoder_db)
         sig = f"{os.path.realpath(qoder_db)}|{sqlite_sig}" if sqlite_sig else None
@@ -13478,119 +13934,125 @@ def _empty_qoder_ide():
 
 def scan_qoder_ide(bounds, cache):
     import sqlite3 as _sq
-    fc = cache.setdefault("qoder_ide", {})
     empty = _empty_qoder_ide()
 
     # 默认关闭，需在 config.json 中显式启用
     if not _tokei_config().get("qoder_ide_enabled"):
-        if fc:
-            fc.clear()
-            _scan_cache_note(cache, "qoder_ide")
+        if "qoder_ide" in cache:
+            fc = cache["qoder_ide"]
+            if fc:
+                fc.clear()
+                _scan_cache_note(cache, "qoder_ide")
         return empty
 
     ledger_touch("qoder_ide")
     qoder_ide_db = _qoder_ide_db_path()
+    fc = _tool_scan_cache(cache, "qoder_ide", bool(qoder_ide_db))
     if not qoder_ide_db:
         if fc:
             fc.clear()
             _scan_cache_note(cache, "qoder_ide")
-        return empty
+        if not _ledger_has_tool("qoder_ide"):
+            return empty
+        entry = {}
+    else:
+        sqlite_sig = _sqlite_signature(qoder_ide_db)
+        if not sqlite_sig:
+            if not _ledger_has_tool("qoder_ide"):
+                return empty
+            entry = {}
+        else:
+            sig = f"{os.path.realpath(qoder_ide_db)}|{sqlite_sig}"
+            entry = fc.get("data")
+            if not entry or entry.get("sig") != sig:
+                days = {}  # date_str → {in, out, cached, session_ids, sub_agent_ids, calls, messages, duration}
+                latest_model = None
+                conn = None
+                try:
+                    conn = _sqlite_open_readonly(qoder_ide_db, timeout=1)
+                    conn.execute("PRAGMA query_only=ON")
+                    # token 用量 & 计数 per day
+                    for row in conn.execute("""
+                        SELECT date(gmt_create/1000, 'unixepoch', 'localtime') as day,
+                               COALESCE(SUM(json_extract(token_info, '$.prompt_tokens')), 0),
+                               COALESCE(SUM(json_extract(token_info, '$.completion_tokens')), 0),
+                               COALESCE(SUM(json_extract(token_info, '$.cached_tokens')), 0),
+                               COUNT(DISTINCT request_id),
+                               COUNT(*)
+                        FROM chat_message
+                        WHERE token_info IS NOT NULL AND token_info != ''
+                        GROUP BY day
+                    """):
+                        dk, ti, to_, cached, calls, msgs = row
+                        if not dk:
+                            continue
+                        days[dk] = {"in": int(ti), "out": int(to_), "cached": int(cached),
+                                    "session_ids": [], "sub_agent_ids": [],
+                                    "calls": int(calls), "messages": int(msgs), "duration": 0,
+                                    "hours": [0] * 24}
+                    for row in conn.execute("""
+                        SELECT date(gmt_create/1000, 'unixepoch', 'localtime') as day,
+                               CAST(strftime('%H', gmt_create/1000, 'unixepoch', 'localtime') AS INTEGER),
+                               COALESCE(SUM(json_extract(token_info, '$.prompt_tokens')), 0) +
+                               COALESCE(SUM(json_extract(token_info, '$.completion_tokens')), 0)
+                        FROM chat_message
+                        WHERE token_info IS NOT NULL AND token_info != ''
+                        GROUP BY day, strftime('%H', gmt_create/1000, 'unixepoch', 'localtime')
+                    """):
+                        dk, hour, tokens = row
+                        if dk in days and hour is not None:
+                            days[dk]["hours"][int(hour)] += int(tokens or 0)
+                    # collect session_ids per day, split by type (user vs sub-agent)
+                    sub_agent_sids = set()
+                    try:
+                        for row in conn.execute("""
+                            SELECT session_id FROM chat_session
+                            WHERE session_type LIKE 'agent_sub_%'
+                        """):
+                            sub_agent_sids.add(row[0])
+                    except Exception:
+                        pass
+                    for row in conn.execute("""
+                        SELECT date(gmt_create/1000, 'unixepoch', 'localtime') as day,
+                               session_id
+                        FROM chat_message
+                        WHERE token_info IS NOT NULL AND token_info != ''
+                        GROUP BY day, session_id
+                    """):
+                        dk, sid = row
+                        if dk and dk in days and sid:
+                            if sid in sub_agent_sids:
+                                days[dk]["sub_agent_ids"].append(sid)
+                            else:
+                                days[dk]["session_ids"].append(sid)
+                    # duration per day (sum of per-request time spans)
+                    for row in conn.execute("""
+                        SELECT date(min_ts/1000, 'unixepoch', 'localtime') as day,
+                               SUM(max_ts - min_ts) / 1000 as dur_sec
+                        FROM (SELECT request_id, MIN(gmt_create) as min_ts, MAX(gmt_create) as max_ts
+                              FROM chat_message GROUP BY request_id HAVING COUNT(*) > 1) sub
+                        GROUP BY day
+                    """):
+                        dk, dur = row
+                        if dk and dk in days:
+                            days[dk]["duration"] = int(dur)
+                    # latest model
+                    row = conn.execute("""
+                        SELECT json_extract(model_info, '$.model_key') FROM chat_message
+                        WHERE model_info IS NOT NULL AND model_info != ''
+                        ORDER BY gmt_create DESC LIMIT 1
+                    """).fetchone()
+                    if row and row[0]:
+                        latest_model = row[0]
+                except Exception:
+                    pass
+                finally:
+                    if conn is not None:
+                        conn.close()
 
-    sqlite_sig = _sqlite_signature(qoder_ide_db)
-    if not sqlite_sig:
-        return empty
-    sig = f"{os.path.realpath(qoder_ide_db)}|{sqlite_sig}"
-
-    entry = fc.get("data")
-    if not entry or entry.get("sig") != sig:
-        days = {}  # date_str → {in, out, cached, session_ids, sub_agent_ids, calls, messages, duration}
-        latest_model = None
-        conn = None
-        try:
-            conn = _sqlite_open_readonly(qoder_ide_db, timeout=1)
-            conn.execute("PRAGMA query_only=ON")
-            # token 用量 & 计数 per day
-            for row in conn.execute("""
-                SELECT date(gmt_create/1000, 'unixepoch', 'localtime') as day,
-                       COALESCE(SUM(json_extract(token_info, '$.prompt_tokens')), 0),
-                       COALESCE(SUM(json_extract(token_info, '$.completion_tokens')), 0),
-                       COALESCE(SUM(json_extract(token_info, '$.cached_tokens')), 0),
-                       COUNT(DISTINCT request_id),
-                       COUNT(*)
-                FROM chat_message
-                WHERE token_info IS NOT NULL AND token_info != ''
-                GROUP BY day
-            """):
-                dk, ti, to_, cached, calls, msgs = row
-                if not dk:
-                    continue
-                days[dk] = {"in": int(ti), "out": int(to_), "cached": int(cached),
-                            "session_ids": [], "sub_agent_ids": [],
-                            "calls": int(calls), "messages": int(msgs), "duration": 0,
-                            "hours": [0] * 24}
-            for row in conn.execute("""
-                SELECT date(gmt_create/1000, 'unixepoch', 'localtime') as day,
-                       CAST(strftime('%H', gmt_create/1000, 'unixepoch', 'localtime') AS INTEGER),
-                       COALESCE(SUM(json_extract(token_info, '$.prompt_tokens')), 0) +
-                       COALESCE(SUM(json_extract(token_info, '$.completion_tokens')), 0)
-                FROM chat_message
-                WHERE token_info IS NOT NULL AND token_info != ''
-                GROUP BY day, strftime('%H', gmt_create/1000, 'unixepoch', 'localtime')
-            """):
-                dk, hour, tokens = row
-                if dk in days and hour is not None:
-                    days[dk]["hours"][int(hour)] += int(tokens or 0)
-            # collect session_ids per day, split by type (user vs sub-agent)
-            sub_agent_sids = set()
-            try:
-                for row in conn.execute("""
-                    SELECT session_id FROM chat_session
-                    WHERE session_type LIKE 'agent_sub_%'
-                """):
-                    sub_agent_sids.add(row[0])
-            except Exception:
-                pass
-            for row in conn.execute("""
-                SELECT date(gmt_create/1000, 'unixepoch', 'localtime') as day,
-                       session_id
-                FROM chat_message
-                WHERE token_info IS NOT NULL AND token_info != ''
-                GROUP BY day, session_id
-            """):
-                dk, sid = row
-                if dk and dk in days and sid:
-                    if sid in sub_agent_sids:
-                        days[dk]["sub_agent_ids"].append(sid)
-                    else:
-                        days[dk]["session_ids"].append(sid)
-            # duration per day (sum of per-request time spans)
-            for row in conn.execute("""
-                SELECT date(min_ts/1000, 'unixepoch', 'localtime') as day,
-                       SUM(max_ts - min_ts) / 1000 as dur_sec
-                FROM (SELECT request_id, MIN(gmt_create) as min_ts, MAX(gmt_create) as max_ts
-                      FROM chat_message GROUP BY request_id HAVING COUNT(*) > 1) sub
-                GROUP BY day
-            """):
-                dk, dur = row
-                if dk and dk in days:
-                    days[dk]["duration"] = int(dur)
-            # latest model
-            row = conn.execute("""
-                SELECT json_extract(model_info, '$.model_key') FROM chat_message
-                WHERE model_info IS NOT NULL AND model_info != ''
-                ORDER BY gmt_create DESC LIMIT 1
-            """).fetchone()
-            if row and row[0]:
-                latest_model = row[0]
-        except Exception:
-            pass
-        finally:
-            if conn is not None:
-                conn.close()
-
-        fc["data"] = {"sig": sig, "days": days, "model": latest_model}
-        _scan_cache_note(cache, "qoder_ide", ["data"])
-        entry = fc["data"]
+                fc["data"] = {"sig": sig, "days": days, "model": latest_model}
+                _scan_cache_note(cache, "qoder_ide", ["data"])
+                entry = fc["data"]
 
     # 按时间范围聚合（sessions/sub_agents 用 set 去重，避免跨天会话被多算）
     # 仅 enabled 且正常扫描才会走到这里,disabled 分支在上方早已返回,绝不触碰账本
@@ -13636,12 +14098,12 @@ _HERMES_API_CALL = re.compile(
 
 def _hermes_log_perf(cache):
     """{日期: {模型: 速度样本}}，按日志文件签名缓存。"""
-    store = cache.setdefault("hermes_logs", {})
     paths = [os.path.join(HOME, ".hermes", "logs", "agent.log")]
     profiles = os.path.join(HOME, ".hermes", "profiles")
     if os.path.isdir(profiles):
         paths += [os.path.join(profiles, name, "logs", "agent.log") for name in os.listdir(profiles)]
     paths = [path for path in paths if os.path.isfile(path)]
+    store = _tool_scan_cache(cache, "hermes_logs", bool(paths))
     for path in set(store) - set(paths):
         store.pop(path, None)
         _scan_cache_note(cache, "hermes_logs")
@@ -14145,16 +14607,18 @@ def _qodercli_usage_days(entries, use_cached=True):
 def scan_qodercli(bounds, cache, tool="qodercli"):
     _prepare_qodercli_ledger(tool)
     ledger_touch(tool)
-    fc = cache.setdefault(tool, {})
-    if fc.get("_parser") != _QODERCLI_PARSER_VERSION:
+    root = _qodercli_dir(tool)
+    has_dir = os.path.isdir(root)
+    has_cache = has_dir or tool in cache
+    fc = _tool_scan_cache(cache, tool, has_dir)
+    if has_cache and fc.get("_parser") != _QODERCLI_PARSER_VERSION:
         fc.clear()
         fc["_parser"] = _QODERCLI_PARSER_VERSION
         fc["_requests"] = {}
         _scan_cache_note(cache, tool)
-    request_index = fc.setdefault("_requests", {})
-    root = _qodercli_dir(tool)
+    request_index = fc.setdefault("_requests", {}) if has_cache else {}
     paths = []
-    if os.path.isdir(root):
+    if has_dir:
         paths = glob.glob(os.path.join(root, "*", "*.jsonl"))
         paths += glob.glob(os.path.join(root, "*", "*", "subagents", "*.jsonl"))
         paths = sorted(set(paths))
@@ -14227,7 +14691,7 @@ def scan_qodercli(bounds, cache, tool="qodercli"):
                     range_sessions[key].add(path)
                     B[key]["turns"] += day.get("turns", 0)
 
-    if fc.get("_usage_days") != live_days:
+    if has_cache and fc.get("_usage_days") != live_days:
         fc["_usage_days"] = live_days
         _scan_cache_note(cache, tool)
     for key in RANGE_KEYS:
@@ -14263,10 +14727,10 @@ _HERMES_SCAN_VERSION = 2
 def scan_hermes(bounds, cache):
     import sqlite3 as _sq
     ledger_touch("hermes")
-    fc = cache.setdefault("hermes", {})
     changed = False
 
     db_paths = _hermes_db_paths()
+    fc = _tool_scan_cache(cache, "hermes", bool(db_paths))
     if not db_paths:
         if fc:
             fc.clear()
@@ -14769,7 +15233,9 @@ def _openclaw_selected_sessions(tool_cache):
 def scan_openclaw(bounds, cache):
     import sqlite3 as _sq
     ledger_touch("openclaw")
-    fc = cache.setdefault("openclaw", {})
+    has_db_candidates = bool(_openclaw_db_paths())
+    has_agents_dir = os.path.isdir(OPENCLAW_AGENTS)
+    fc = _tool_scan_cache(cache, "openclaw", has_db_candidates or has_agents_dir)
     changed = False
 
     today_d = bounds["today"].date()
@@ -14795,7 +15261,7 @@ def scan_openclaw(bounds, cache):
              "cost": 0.0, "sessions": set(), "models": {}} for k in RANGE_KEYS}
 
     # --- Part 1: SQLite task counts ---
-    db_path = _openclaw_task_db_path(_sq)
+    db_path = _openclaw_task_db_path(_sq) if has_db_candidates else None
     if db_path:
         sig = _sqlite_signature(db_path)
         entry = fc.get("_db")
@@ -14824,9 +15290,9 @@ def scan_openclaw(bounds, cache):
         changed = True
 
     # --- Part 2: dynamically discovered agent SQLite usage ---
-    registry_ok, agent_db_paths = _openclaw_agent_db_paths(_sq)
+    registry_ok, agent_db_paths = _openclaw_agent_db_paths(_sq) if has_db_candidates else (True, [])
     active_sqlite_keys = set()
-    zstd_available = _openclaw_zstd_available()
+    zstd_available = _openclaw_zstd_available() if agent_db_paths else False
     for agent_db_path in agent_db_paths:
         entry_key = "sqlite:" + os.path.realpath(agent_db_path)
         active_sqlite_keys.add(entry_key)
@@ -14902,7 +15368,7 @@ def scan_openclaw(bounds, cache):
     for day in live_days.values():
         day["_ledger_version"] = _OPENCLAW_LEDGER_VERSION
 
-    if fc.get("_selected_days") != live_days:
+    if (has_db_candidates or has_agents_dir or "openclaw" in cache) and fc.get("_selected_days") != live_days:
         fc["_selected_days"] = live_days
         changed = True
 
@@ -15122,11 +15588,11 @@ _PI_PARSER_VERSION = 7
 def scan_pi(bounds, cache):
     _prepare_unpriced_cost_ledger("pi")
     ledger_touch("pi")
-    fc = cache.setdefault("pi", {})
     changed = False
     B = _empty_token_ranges()
 
     roots = [d for d in _pi_session_dirs() if os.path.isdir(d)]
+    fc = _tool_scan_cache(cache, "pi", bool(roots))
     if not roots:
         if fc:
             fc.clear()
@@ -15313,9 +15779,9 @@ _PRIME_PARSER_VERSION = 2
 
 def scan_prime_agent(bounds, cache):
     ledger_touch("prime_agent")
-    fc = cache.setdefault("prime_agent", {})
     B = _empty_token_ranges()
     roots = _prime_agent_session_dirs()
+    fc = _tool_scan_cache(cache, "prime_agent", bool(roots))
     seen_files = set()
     for root in roots:
         seen_files.update(os.path.realpath(f) for f in glob.glob(
@@ -15618,9 +16084,9 @@ def _workbuddy_epoch(value):
 def _workbuddy_log_timing(cache, tool_key, root):
     """requestId → (首字 ms, 流式总耗时 ms)。日志按文件签名缓存，没变的不重读。"""
     log_root = os.path.join(os.path.dirname(root), "logs")
-    store = cache.setdefault(tool_key + "_logs", {})
     files = (set(glob.glob(os.path.join(log_root, "**", "*.log"), recursive=True))
              if os.path.isdir(log_root) else set())
+    store = _tool_scan_cache(cache, tool_key + "_logs", bool(files))
     for path in set(store) - files:
         store.pop(path, None)
         _scan_cache_note(cache, tool_key + "_logs")
@@ -15657,12 +16123,16 @@ def _workbuddy_log_timing(cache, tool_key, root):
 
 
 def _scan_workbuddy_root(bounds, cache, root, tool_key):
-    if not _SCAN_MEMO["active"] or cache.get("_pricing_changed"):
+    log_root = os.path.join(os.path.dirname(root), "logs")
+    has_dirs = os.path.isdir(root) or os.path.isdir(log_root)
+    if (not _SCAN_MEMO["active"] or cache.get("_pricing_changed")
+            or (not has_dirs and tool_key not in cache
+                and (tool_key + "_logs") not in cache
+                and not _ledger_has_tool(tool_key))):
         return _scan_workbuddy_root_uncached(bounds, cache, root, tool_key)
     if (tool_key in _UNPRICED_COST_TOOLS
             and _load_ledger().get(f"{tool_key}_unpriced_schema") != _UNPRICED_COST_SCHEMA):
         return _scan_workbuddy_root_uncached(bounds, cache, root, tool_key)   # 账本迁移还没做完
-    log_root = os.path.join(os.path.dirname(root), "logs")
     parts = {"root": root, "tool": tool_key, "parser": _WORKBUDDY_PARSER_VERSION,
              "files": _scan_memo_files_digest(
                  glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True)
@@ -15679,10 +16149,10 @@ def _scan_workbuddy_root_uncached(bounds, cache, root, tool_key):
     if tool_key in _UNPRICED_COST_TOOLS:
         _prepare_unpriced_cost_ledger(tool_key)
     ledger_touch(tool_key)
-    fc = cache.setdefault(tool_key, {})
     B = _empty_token_ranges()
     files = (set(glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True))
              if os.path.isdir(root) else set())
+    fc = _tool_scan_cache(cache, tool_key, bool(files))
     stale = set(fc.keys())
     changed = False
     for path in sorted(files):
@@ -15918,8 +16388,8 @@ def _grok_bot_parse_blob(path):
 
 def scan_grok_bot(bounds, cache):
     ledger_touch("grok_bot")
-    file_cache = cache.setdefault("grok_bot", {})
     roots = _existing_dirs(GROK_BOT_DIRS)
+    file_cache = _tool_scan_cache(cache, "grok_bot", bool(roots))
     seen = set()
     for root in roots:
         real_root = os.path.realpath(root)
@@ -16714,9 +17184,10 @@ def _doubaowork_quota_cache(now=None):
 
 def scan_doubaowork(bounds, cache):
     ledger_touch("doubaowork")
-    file_cache = cache.setdefault("doubaowork", {})
+    databases = _doubao_databases()
+    file_cache = _tool_scan_cache(cache, "doubaowork", bool(databases))
     seen, rows = set(), {}
-    for root in _doubao_databases():
+    for root in databases:
         seen.add(root)
         old = file_cache.get(root)
         old = old if isinstance(old, dict) and old.get("version") == _DOUBAOWORK_CACHE_VERSION else {}
@@ -16901,7 +17372,6 @@ def _open_dsh_session(path):
 
 def scan_deepseek_harness(bounds, cache):
     ledger_touch("deepseek_harness")
-    fc = cache.setdefault("deepseek_harness", {})
     B = _empty_token_ranges()
     _deepseek_sweep_decompressed_cache()
     # macOS App 先把 ~/.dsh/sessions 解压到 DEEPSEEK_HARNESS_DIR 再增量扫描；
@@ -16914,12 +17384,18 @@ def scan_deepseek_harness(bounds, cache):
         source_dir = DEEPSEEK_HARNESS_RAW_DIR
         pattern = "**/*.jsonl.zstd"
     else:
+        source_dir = None
+        pattern = None
+    fc = _tool_scan_cache(cache, "deepseek_harness", source_dir is not None)
+    if source_dir is None:
         if fc:
             fc.clear()
             _scan_cache_note(cache, "deepseek_harness")
-        return {"ranges": B}
-
-    files = set(glob.glob(os.path.join(source_dir, pattern), recursive=True))
+        if not _ledger_has_tool("deepseek_harness"):
+            return {"ranges": B}
+        files = set()
+    else:
+        files = set(glob.glob(os.path.join(source_dir, pattern), recursive=True))
     stale = set(fc.keys())
     for path in sorted(files):
         stale.discard(path)
@@ -17318,16 +17794,17 @@ def _scan_opencode_database(path, estimate_missing_cost=False):
 
 def scan_opencode(bounds, cache):
     ledger_touch("opencode")
-    fc = cache.setdefault("opencode", {})
     changed = False
     B = _empty_token_ranges()
     db_paths = _opencode_db_paths()
     json_dirs = _opencode_json_dirs()
+    fc = _tool_scan_cache(cache, "opencode", bool(db_paths or json_dirs))
     if not db_paths and not json_dirs:
         if fc:
             fc.clear()
             _scan_cache_note(cache, "opencode")
-        return {"ranges": B}
+        if not _ledger_has_tool("opencode"):
+            return {"ranges": B}
 
     stale = set(fc.keys())
     db_message_ids = set()
@@ -17507,23 +17984,26 @@ def _scan_zcode_database(path):
 
 def scan_zcode(bounds, cache):
     ledger_touch("zcode")
-    fc = cache.setdefault("zcode", {})
     B = _empty_token_ranges()
-    if not os.path.isfile(ZCODE_DB):
+    has_db = os.path.isfile(ZCODE_DB)
+    fc = _tool_scan_cache(cache, "zcode", has_db)
+    if not has_db:
         if fc:
             fc.clear()
             _scan_cache_note(cache, "zcode")
-        return {"ranges": B}
-
-    cache_key = "db:" + os.path.realpath(ZCODE_DB)
-    signature = _sqlite_signature(ZCODE_DB)
-    entry = fc.get(cache_key)
-    # 2：附上每次调用的计时
-    if not entry or entry.get("sig") != signature or entry.get("version") != 2:
-        entry = {"sig": signature, "days": _scan_zcode_database(ZCODE_DB), "version": 2}
-        fc.clear()
-        fc[cache_key] = entry
-        _scan_cache_note(cache, "zcode")
+        if not _ledger_has_tool("zcode"):
+            return {"ranges": B}
+        entry = {}
+    else:
+        cache_key = "db:" + os.path.realpath(ZCODE_DB)
+        signature = _sqlite_signature(ZCODE_DB)
+        entry = fc.get(cache_key)
+        # 2：附上每次调用的计时
+        if not entry or entry.get("sig") != signature or entry.get("version") != 2:
+            entry = {"sig": signature, "days": _scan_zcode_database(ZCODE_DB), "version": 2}
+            fc.clear()
+            fc[cache_key] = entry
+            _scan_cache_note(cache, "zcode")
 
     for day_key, day in ledger_reconcile("zcode", entry.get("days", {})).items():
         try:
@@ -17802,40 +18282,42 @@ def _scan_devin_cli_database(path, partitions=None):
 
 def scan_devin(bounds, cache):
     ledger_touch("devin")
-    fc = cache.setdefault("devin", {})
     B = _empty_token_ranges()
     db_path = _devin_cli_db_path()
+    fc = _tool_scan_cache(cache, "devin", bool(db_path))
     if not db_path:
         if fc:
             fc.clear()
             _scan_cache_note(cache, "devin")
-        return {"ranges": B}
-
-    db_path = os.path.realpath(db_path)
-    cache_key = "db:" + db_path
-    signature = _sqlite_signature(db_path)
-    entry = fc.get(cache_key)
-    stat = os.stat(db_path)
-    file_id = f"{stat.st_dev}:{stat.st_ino}"
-    now = int(_time.time())
-    valid_cache = (entry and entry.get("version") == _DEVIN_COST_VERSION
-                   and entry.get("file_id") == file_id)
-    last_full_scan = entry.get("last_full_scan", 0) if valid_cache else 0
-    recheck_due = now - last_full_scan >= _DEVIN_SESSION_RECHECK_SECONDS
-    if (not valid_cache or entry.get("sig") != signature
-            or (entry.get("recheck_pending") and recheck_due)):
-        # Recheck sessions after writes in case older rows changed without advancing
-        # the session activity timestamp, including when the writer has since stopped.
-        partitions = dict(entry.get("partitions", {})) if valid_cache and not recheck_due else {}
-        reused = bool(partitions)
-        days = _scan_devin_cli_database(db_path, partitions)
-        entry = {"sig": signature, "file_id": file_id, "days": days,
-                 "partitions": partitions, "version": _DEVIN_COST_VERSION,
-                 "last_full_scan": last_full_scan if reused else now,
-                 "recheck_pending": reused and bool(partitions)}
-        fc.clear()
-        fc[cache_key] = entry
-        _scan_cache_note(cache, "devin", [cache_key])
+        if not _ledger_has_tool("devin"):
+            return {"ranges": B}
+        entry = {}
+    else:
+        db_path = os.path.realpath(db_path)
+        cache_key = "db:" + db_path
+        signature = _sqlite_signature(db_path)
+        entry = fc.get(cache_key)
+        stat = os.stat(db_path)
+        file_id = f"{stat.st_dev}:{stat.st_ino}"
+        now = int(_time.time())
+        valid_cache = (entry and entry.get("version") == _DEVIN_COST_VERSION
+                       and entry.get("file_id") == file_id)
+        last_full_scan = entry.get("last_full_scan", 0) if valid_cache else 0
+        recheck_due = now - last_full_scan >= _DEVIN_SESSION_RECHECK_SECONDS
+        if (not valid_cache or entry.get("sig") != signature
+                or (entry.get("recheck_pending") and recheck_due)):
+            # Recheck sessions after writes in case older rows changed without advancing
+            # the session activity timestamp, including when the writer has since stopped.
+            partitions = dict(entry.get("partitions", {})) if valid_cache and not recheck_due else {}
+            reused = bool(partitions)
+            days = _scan_devin_cli_database(db_path, partitions)
+            entry = {"sig": signature, "file_id": file_id, "days": days,
+                     "partitions": partitions, "version": _DEVIN_COST_VERSION,
+                     "last_full_scan": last_full_scan if reused else now,
+                     "recheck_pending": reused and bool(partitions)}
+            fc.clear()
+            fc[cache_key] = entry
+            _scan_cache_note(cache, "devin", [cache_key])
 
     for day_key, day in ledger_reconcile("devin", entry.get("days", {})).items():
         try:
@@ -18236,45 +18718,47 @@ def _scan_minimax_database(path, pending, runs, through):
 
 def scan_minimax(bounds, cache):
     ledger_touch("minimax")
-    fc = cache.setdefault("minimax", {})
     B = _empty_token_ranges()
     db_path = _minimax_db_path()
+    fc = _tool_scan_cache(cache, "minimax", bool(db_path))
     if not db_path:
         if fc:
             fc.clear()
             _scan_cache_note(cache, "minimax")
-        return {"ranges": B}
+        if not _ledger_has_tool("minimax"):
+            return {"ranges": B}
+        entry = {}
+    else:
+        db_path = os.path.realpath(db_path)
+        cache_key = "db:" + db_path
+        entry = fc.get(cache_key)
+        if not isinstance(entry, dict) or entry.get("version") != _MINIMAX_SCAN_VERSION:
+            previous = entry if isinstance(entry, dict) else {}
+            # 口径升级只作废计算结果；runs 是从已轮转掉的日志里攒下来的证据，要留着。
+            entry = {"version": _MINIMAX_SCAN_VERSION, "logs": {}, "pending": {},
+                     "runs": previous.get("runs") or [], "through": previous.get("through") or 0}
+            fc.clear()
+            fc[cache_key] = entry
+            _scan_cache_note(cache, "minimax")
 
-    db_path = os.path.realpath(db_path)
-    cache_key = "db:" + db_path
-    entry = fc.get(cache_key)
-    if not isinstance(entry, dict) or entry.get("version") != _MINIMAX_SCAN_VERSION:
-        previous = entry if isinstance(entry, dict) else {}
-        # 口径升级只作废计算结果；runs 是从已轮转掉的日志里攒下来的证据，要留着。
-        entry = {"version": _MINIMAX_SCAN_VERSION, "logs": {}, "pending": {},
-                 "runs": previous.get("runs") or [], "through": previous.get("through") or 0}
-        fc.clear()
-        fc[cache_key] = entry
-        _scan_cache_note(cache, "minimax")
+        offsets, pending = entry.setdefault("logs", {}), entry.setdefault("pending", {})
+        before = dict(offsets)
+        learned = _minimax_read_turn_models(_minimax_log_dir(db_path), offsets, pending)
+        if offsets != before:
+            _scan_cache_note(cache, "minimax", [cache_key])
 
-    offsets, pending = entry.setdefault("logs", {}), entry.setdefault("pending", {})
-    before = dict(offsets)
-    learned = _minimax_read_turn_models(_minimax_log_dir(db_path), offsets, pending)
-    if offsets != before:
-        _scan_cache_note(cache, "minimax", [cache_key])
-
-    signature = _sqlite_signature(db_path)
-    if learned or "days" not in entry or entry.get("sig") != signature:
-        days, runs, through, matched = _scan_minimax_database(
-            db_path, pending, entry.get("runs") or [], entry.get("through") or 0)
-        horizon = int(_time.time()) - _MINIMAX_PENDING_TTL
-        for turn_id in [turn_id for turn_id, value in pending.items()
-                        if turn_id in matched or not isinstance(value, list)
-                        or len(value) != 2 or not isinstance(value[1], int)
-                        or value[1] < horizon]:
-            del pending[turn_id]
-        entry.update({"sig": signature, "days": days, "runs": runs, "through": through})
-        _scan_cache_note(cache, "minimax", [cache_key])
+        signature = _sqlite_signature(db_path)
+        if learned or "days" not in entry or entry.get("sig") != signature:
+            days, runs, through, matched = _scan_minimax_database(
+                db_path, pending, entry.get("runs") or [], entry.get("through") or 0)
+            horizon = int(_time.time()) - _MINIMAX_PENDING_TTL
+            for turn_id in [turn_id for turn_id, value in pending.items()
+                            if turn_id in matched or not isinstance(value, list)
+                            or len(value) != 2 or not isinstance(value[1], int)
+                            or value[1] < horizon]:
+                del pending[turn_id]
+            entry.update({"sig": signature, "days": days, "runs": runs, "through": through})
+            _scan_cache_note(cache, "minimax", [cache_key])
 
     for day_key, day in ledger_reconcile("minimax", entry.get("days", {})).items():
         try:
@@ -18332,26 +18816,28 @@ _MIMOCODE_SCAN_VERSION = 5
 
 def scan_mimocode(bounds, cache):
     ledger_touch("mimocode")
-    fc = cache.setdefault("mimocode", {})
     B = _empty_token_ranges()
     db_paths = _mimocode_db_paths()
+    fc = _tool_scan_cache(cache, "mimocode", bool(db_paths))
     if not db_paths:
         if fc:
             fc.clear()
             _scan_cache_note(cache, "mimocode")
-        return {"ranges": B}
-
-    db_path = db_paths[0]
-    cache_key = "db:" + db_path
-    signature = _sqlite_signature(db_path)
-    entry = fc.get(cache_key)
-    if (not entry or entry.get("sig") != signature
-            or entry.get("version") != _MIMOCODE_SCAN_VERSION):
-        days, _ = _scan_opencode_database(db_path, estimate_missing_cost=True)
-        entry = {"sig": signature, "days": days, "version": _MIMOCODE_SCAN_VERSION}
-        fc.clear()
-        fc[cache_key] = entry
-        _scan_cache_note(cache, "mimocode")
+        if not _ledger_has_tool("mimocode"):
+            return {"ranges": B}
+        entry = {}
+    else:
+        db_path = db_paths[0]
+        cache_key = "db:" + db_path
+        signature = _sqlite_signature(db_path)
+        entry = fc.get(cache_key)
+        if (not entry or entry.get("sig") != signature
+                or entry.get("version") != _MIMOCODE_SCAN_VERSION):
+            days, _ = _scan_opencode_database(db_path, estimate_missing_cost=True)
+            entry = {"sig": signature, "days": days, "version": _MIMOCODE_SCAN_VERSION}
+            fc.clear()
+            fc[cache_key] = entry
+            _scan_cache_note(cache, "mimocode")
 
     for day_key, day in ledger_reconcile("mimocode", entry.get("days", {})).items():
         try:
@@ -18624,21 +19110,21 @@ def _qwen_source_signature(paths):
 def scan_qwencode(bounds, cache):
     _prepare_unpriced_cost_ledger("qwencode")
     ledger_touch("qwencode")
-    fc = cache.setdefault("qwencode", {})
     B = _empty_token_ranges()
     token_files = _qwen_token_usage_files()
     summary_file = QWEN_CODE_USAGE if os.path.isfile(QWEN_CODE_USAGE) else None
     sources = token_files + ([summary_file] if summary_file else [])
     sig = _qwen_source_signature(sources)
+    fc = _tool_scan_cache(cache, "qwencode", sig is not None)
     if sig is None:
         if fc:
             fc.clear()
             _scan_cache_note(cache, "qwencode")
-        return {"ranges": B}
-
+        if not _ledger_has_tool("qwencode"):
+            return {"ranges": B}
     # 3：没有公开价的模型不再按 Opus 兜底价估美元；4：不带厂商前缀的模型名按名字查价；
     # 5：没有的沿用上一个版本的价；6：附上每次调用的计时
-    if fc.get("sig") != sig or fc.get("accounting_version") != 6:
+    elif fc.get("sig") != sig or fc.get("accounting_version") != 6:
         entries = _qwen_entries(token_files, summary_file)
         fc.clear()
         fc.update({"sig": sig, "entries": entries, "accounting_version": 6})
@@ -19278,10 +19764,10 @@ def _scan_kimi_wire(path, exclude=None, seen=None):
 
 def scan_kimicode(bounds, cache):
     ledger_touch("kimicode")
-    fc = cache.setdefault("kimicode", {})
     B = _empty_token_ranges()
     groups = _kimi_wire_groups()
     files = _kimi_wire_files(groups)
+    fc = _tool_scan_cache(cache, "kimicode", bool(files))
     if not files:
         if fc:
             fc.clear()
@@ -19535,9 +20021,9 @@ def _scan_muse_session(path):
 
 def scan_musecode(bounds, cache):
     ledger_touch("musecode")
-    fc = cache.setdefault("musecode", {})
     B = _empty_token_ranges()
     files = _muse_session_files()
+    fc = _tool_scan_cache(cache, "musecode", bool(files))
     if not files:
         if fc:
             fc.clear()
@@ -19767,9 +20253,9 @@ def _scan_cmdcode_session(path):
 
 def scan_cmdcode(bounds, cache):
     ledger_touch("cmdcode")
-    fc = cache.setdefault("cmdcode", {})
     B = _empty_token_ranges()
     files = _cmdcode_session_files()
+    fc = _tool_scan_cache(cache, "cmdcode", bool(files))
     if not files and fc:
         fc.clear()
         _scan_cache_note(cache, "cmdcode")
@@ -20276,9 +20762,9 @@ def _copilot_canonical_days(files):
 
 def scan_copilot(bounds, cache):
     ledger_touch("copilot")
-    fc = cache.setdefault("copilot", {})
     B = _empty_token_ranges()
     files = _copilot_session_files()
+    fc = _tool_scan_cache(cache, "copilot", bool(files))
     if not files:
         if fc:
             fc.clear()
@@ -20707,7 +21193,7 @@ def compute(local_only=False, *, opencode_go_quota=False):
 @_with_scan_cache_lock
 def _compute_locked(local_only=False, *, opencode_go_quota=False):
     errors = {}
-    scan_lock_timed_out = _SCAN_LOCK_STATE.pop("timed_out", False)
+    scan_lock_timed_out = bool(_SCAN_LOCK_STATE.get("timed_out"))
     if scan_lock_timed_out:
         errors["scan_lock"] = (f"TimeoutError: waited {int(_LOCK_WAIT_SECONDS)}s for the scan lock; "
                                "ran without it")
@@ -20995,11 +21481,12 @@ def _compute_locked(local_only=False, *, opencode_go_quota=False):
                         and kimi_binding_cache.get("fetched_at") == kimi_updated else None)
         kimi_quota = _kimi_quota_values(kimi_limits, updated_at=kimi_updated)
         grok_bot_cache_key = _grok_bot_provider_days_cache_key()
-        provider_quotas = scan_provider_quotas(errors, opencode_go_quota=opencode_go_quota)
+        cursor_state = {}
+        provider_quotas = scan_provider_quotas(
+            errors, opencode_go_quota=opencode_go_quota, cursor_state=cursor_state)
         grok_quota = provider_quotas.get("grok") or {}
-        _cache_dashboard_days(
-            cache, _CURSOR_PROVIDER_DAYS_CACHE_KEY,
-            ((provider_quotas.get("cursor") or {}).get("usage") or {}).get("days", {}))
+        _update_cursor_provider_days(
+            cache, provider_quotas.get("cursor"), errors, cursor_state=cursor_state)
         _cache_dashboard_days(
             cache, _ZAI_PROVIDER_DAYS_CACHE_KEY,
             ((provider_quotas.get("zai") or {}).get("usage") or {}).get("days", {}))

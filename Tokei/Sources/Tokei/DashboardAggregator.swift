@@ -331,21 +331,6 @@ enum DashboardAggregator {
         UsageMetrics.totalCost(in: usage, range: key)
     }
 
-    static func tokenUsageTotal(
-        _ r: TokenUsageRange,
-        reasonIncludedInOutput: Bool = false
-    ) -> Int {
-        r.in + r.out + r.cr + r.cw + (reasonIncludedInOutput ? 0 : r.reason)
-    }
-
-    static func hermesTotal(_ r: HermesRange) -> Int {
-        r.in + r.out + r.cr + r.cw + r.reason
-    }
-
-    static func openClawTotal(_ r: OpenClawRange) -> Int {
-        r.in + r.out + r.cr + r.cw + r.reason
-    }
-
     static func tokenModelTotal(
         _ m: TokenModelStat,
         reasonIncludedInOutput: Bool = false

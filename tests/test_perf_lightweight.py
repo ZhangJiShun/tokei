@@ -101,6 +101,20 @@ class PerfLightweightTests(unittest.TestCase):
         self.assertIn('"overviewDialTool"', app)
         self.assertIn("DataLoader.noteClaudeCacheWrite()", app)
 
+    def test_idle_reclaim_and_on_demand_loading_guards(self):
+        app = (SRC / "AppDelegate.swift").read_text(encoding="utf-8")
+        trim_fn = _extract_swift_func(app, "private func scheduleIdleTrim()")
+        self.assertIn("180", trim_fn)
+        self.assertNotIn("panelPinned", trim_fn)
+
+        store = (SRC / "AppStore.swift").read_text(encoding="utf-8")
+        self.assertNotIn("dashboardPrewarmStarted", store)
+        self.assertIn("prewarmQuotaDetailIfReady", store)
+
+        panel = (SRC / "PanelView.swift").read_text(encoding="utf-8")
+        self.assertNotIn("func schedulePrewarm(", panel)
+        self.assertNotIn("DashboardRepository.shared.load(", panel)
+
 
 if __name__ == "__main__":
     unittest.main()

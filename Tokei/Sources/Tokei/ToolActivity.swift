@@ -320,6 +320,7 @@ struct WALWriteFilter {
 
     /// - Parameter files: 本批候选 `(路径, 是否新建)`。返回真被写了的路径。
     mutating func accept(_ files: [(path: String, created: Bool)], stampOf: (String) -> FileStamp?) -> [String] {
+        guard !files.isEmpty else { return [] }
         var written: [String] = []
         var seen = Set<String>()
         for file in files where seen.insert(file.path).inserted {
@@ -355,11 +356,19 @@ enum ActivityLogLocations {
         }
     }
 
+    /// 判断路径是否严格位于 `rootPath` 目录内（避免 `/a/b-old` 误命中 `/a/b`）。
+    static func hasRootPrefix(_ path: String, rootPath: String) -> Bool {
+        guard path.hasPrefix(rootPath) else { return false }
+        if path.count == rootPath.count { return true }
+        let boundary = path.index(path.startIndex, offsetBy: rootPath.count)
+        return path[boundary] == "/"
+    }
+
     /// 这条路径的写入算不算该工具的「活动」。
     /// 只认真正随对话增长的文件：Claude / Codex 的 jsonl、Kimi 的 wire.jsonl、Grok 的 events.jsonl。
     /// Grok 的 summary.json、*.lock 之类会被它自己在后台改写，不能当作用户在用。
     static func tool(forPath path: String, roots: [Root]) -> ActivityTool? {
-        guard let root = roots.first(where: { path == $0.path || path.hasPrefix($0.path + "/") }) else { return nil }
+        guard let root = roots.first(where: { hasRootPrefix(path, rootPath: $0.path) }) else { return nil }
         return isActivityFile((path as NSString).lastPathComponent, tool: root.tool) ? root.tool : nil
     }
 

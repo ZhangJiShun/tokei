@@ -171,7 +171,6 @@ final class Store: ObservableObject {
     private func assign<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<Store, T>, _ value: T) {
         if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
     }
-    private var dashboardPrewarmStarted = false
     private var quotaDetailPrewarmPending = false
     /// 上一次刷新开跑的时刻。调度按它算间隔，所以「面板打开顺手刷的那次」
     /// 也算数，不会开完面板立刻又被定时器刷一遍。
@@ -306,7 +305,6 @@ final class Store: ObservableObject {
             }
             let local = loaded.quotasForPresentation()
             self.lastRefreshDuration = Date().timeIntervalSince(startedAt)
-            self.lastLocalSuccessAt = Date()
             self.assign(\.lastRefreshFailed, false)
             self.retryCount = 0
             self.assign(\.loadError, nil)
@@ -314,62 +312,94 @@ final class Store: ObservableObject {
             WakeOrchestrator.shared.observeCodex(local.codex)
             self.quotaAlerts.observe(local, activeTools: self.onQuotaAlertActiveTools?() ?? [])
             SubscriptionReminderNotifier.observe(local)
-            let syncEnabled = self.syncEnabled
-            let syncing = self.syncing
-            let currentPeers = self.peers
-            let showAllDevices = self.showAllDevices
-            let prevFingerprint = self.lastUsageFingerprint
-            let hasUsage = self.usage != nil
-            let syncManager = self.syncManager
+            self.mergePeersAndPublish(local: local, isFullRefresh: true)
+        }
+    }
 
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                var allDevices = local
-                let newPeers: [PeerDevice]
-                let peerIssues: [PeerLoadIssue]?
-                if syncEnabled {
-                    if syncing && !currentPeers.isEmpty {
-                        newPeers = currentPeers
-                        peerIssues = nil
-                    } else {
-                        // 同步进行中若内存 peers 为空(如启动初期),仍从磁盘读快照,
-                        // 避免首次刷新只显示本机数据造成"暂无数据→过一会才有"的闪变
-                        let report = syncManager.loadPeers()
-                        newPeers = report.peers
-                        peerIssues = report.issues
-                    }
-                    if !newPeers.isEmpty { allDevices = SyncManager.merge(local: local, peers: newPeers) }
+    private func mergePeersAndPublish(local: Usage, isFullRefresh: Bool) {
+        if mergeInFlight {
+            if isFullRefresh {
+                pendingFullMergeLocal = local
+            } else {
+                pendingPeerReloadDuringMerge = true
+            }
+            return
+        }
+        mergeInFlight = true
+
+        let syncEnabled = self.syncEnabled
+        let syncing = self.syncing
+        let currentPeers = self.peers
+        let showAllDevices = self.showAllDevices
+        let prevFingerprint = self.lastUsageFingerprint
+        let hasUsage = self.usage != nil
+        let syncManager = self.syncManager
+        let skippedPeerReloadForActiveSync = isFullRefresh && syncEnabled && syncing && !currentPeers.isEmpty
+        if !skippedPeerReloadForActiveSync {
+            pendingPeerReloadAfterRefresh = false
+            pendingPeerReloadDuringMerge = false
+        }
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var allDevices = local
+            let newPeers: [PeerDevice]
+            let peerIssues: [PeerLoadIssue]?
+            if syncEnabled {
+                if skippedPeerReloadForActiveSync {
+                    newPeers = currentPeers
+                    peerIssues = nil
                 } else {
-                    newPeers = []
-                    peerIssues = []
+                    // 同步进行中若内存 peers 为空(如启动初期),仍从磁盘读快照,
+                    // 避免首次刷新只显示本机数据造成"暂无数据→过一会才有"的闪变
+                    let report = syncManager.loadPeers()
+                    newPeers = report.peers
+                    peerIssues = report.issues
                 }
-                // 指纹没变（用量内容、同步显示模式都和上次一样）就不重新赋值三份 Usage，界面不会被白白唤醒。
-                let fingerprint = Store.fingerprint(local)
-                    + (newPeers.isEmpty ? "" : "|" + Store.fingerprint(allDevices))
-                    + "|\(syncEnabled && showAllDevices)"
-                let usageChanged = fingerprint != prevFingerprint || !hasUsage
+                if !newPeers.isEmpty { allDevices = SyncManager.merge(local: local, peers: newPeers) }
+            } else {
+                newPeers = []
+                peerIssues = []
+            }
+            // 指纹没变（用量内容、同步显示模式都和上次一样）就不重新赋值三份 Usage，界面不会被白白唤醒。
+            let fingerprint = Store.fingerprint(local)
+                + (newPeers.isEmpty ? "" : "|" + Store.fingerprint(allDevices))
+                + "|\(syncEnabled && showAllDevices)"
+            let usageChanged = fingerprint != prevFingerprint || !hasUsage
 
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    if let peerIssues { self.setPeerLoadIssues(peerIssues) }
-                    if usageChanged || Store.peerKeys(newPeers) != Store.peerKeys(self.peers) {
-                        self.peers = newPeers
-                    }
-                    if usageChanged {
-                        self.lastUsageFingerprint = fingerprint
-                        self.localUsage = local
-                        self.allDevicesUsage = allDevices
-                        self.applyDisplayMode(updateStatusTitle: false)
-                    }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let peerIssues { self.setPeerLoadIssues(peerIssues) }
+                if usageChanged || Store.peerKeys(newPeers) != Store.peerKeys(self.peers) {
+                    self.peers = newPeers
+                }
+                if usageChanged {
+                    self.lastUsageFingerprint = fingerprint
+                    self.localUsage = local
+                    self.allDevicesUsage = allDevices
+                    self.applyDisplayMode(updateStatusTitle: false)
+                }
+                if isFullRefresh {
+                    self.lastLocalSuccessAt = Date()
                     self.recordQuotaHistory(local, claudeQuotaSource: allDevices)
                     self.lastUpdated = L("更新 %@", Fmt.hmsFormatter.string(from: Date()))
-                    self.onStatusNeedsRefresh?()
-                    if self.popoverVisible {
-                        if !self.dashboardPrewarmStarted {
-                            self.dashboardPrewarmStarted = true
-                            DashboardRepository.shared.load(.all, force: true)
-                        }
-                    }
+                }
+                self.onStatusNeedsRefresh?()
+                if isFullRefresh {
                     self.prewarmQuotaDetailIfReady()
+                }
+
+                self.mergeInFlight = false
+                if let nextLocal = self.pendingFullMergeLocal {
+                    self.pendingFullMergeLocal = nil
+                    self.mergePeersAndPublish(local: nextLocal, isFullRefresh: true)
+                } else if self.pendingPeerReloadDuringMerge {
+                    self.pendingPeerReloadDuringMerge = false
+                    if let latestLocal = self.localUsage {
+                        self.mergePeersAndPublish(local: latestLocal, isFullRefresh: false)
+                    }
+                }
+
+                if isFullRefresh {
                     self.finishRefresh()
                 }
             }
@@ -389,6 +419,11 @@ final class Store: ObservableObject {
         if followUpRefresh {
             followUpRefresh = false
             DispatchQueue.main.async { [weak self] in self?.refresh() }
+        } else if pendingPeerReloadAfterRefresh {
+            pendingPeerReloadAfterRefresh = false
+            if let local = localUsage {
+                mergePeersAndPublish(local: local, isFullRefresh: false)
+            }
         }
         onRefreshSettled?()
     }
@@ -396,13 +431,28 @@ final class Store: ObservableObject {
     /// 面板长时间关闭后释放重型视图与数据缓存（保留磁盘文件，下次打开秒读）。
     func trimIdleMemoryCaches() {
         guard !popoverVisible else { return }
+        panelTrimModel.isTrimmed = true
         panelTrimModel.token &+= 1
         DashboardRepository.shared.clearMemoryCache()
         QuotaDetailRepository.shared.clearMemoryCache()
     }
 
+    func restoreFromIdleTrim() {
+        if panelTrimModel.isTrimmed {
+            panelTrimModel.isTrimmed = false
+        }
+    }
+
     /// 本轮刷新进行中又来了外部变化（Claude 换号）：这一轮可能已经读过旧数据，结束后再补一轮。
     private var followUpRefresh = false
+    /// 同步进行中若当前这轮刷新跳过了对端重读或完整刷新失败，刷新收尾时补一次对端重读（不再重扫本机）。
+    private var pendingPeerReloadAfterRefresh = false
+    /// 串行化完整刷新与仅重读 peers 的合并发布，防止并发交错或旧结果覆盖新结果。
+    private var mergeInFlight = false
+    private var pendingFullMergeLocal: Usage?
+    private var pendingPeerReloadDuringMerge = false
+    /// 同步成功后直接复用本机刷新结果的最长有效期（秒）；过期或上次失败时走完整刷新。
+    static let syncLocalReuseTTL: TimeInterval = 60
 
     /// 外部信号要求尽快刷新：没在刷就立刻刷；正在刷就等这一轮结束再补一轮（`refresh()` 遇到进行中会直接放弃）。
     func refreshForExternalChange() {
@@ -489,7 +539,7 @@ final class Store: ObservableObject {
                         self.syncSucceeded = true
                         self.syncFailStreak = 0
                         self.syncStatus = L("已同步 %@", Fmt.hmFormatter.string(from: Date()))
-                        self.refresh()
+                        self.refreshAfterSuccessfulSync()
                     } else if result.code == .busy {
                         self.syncSucceeded = nil
                         self.syncStatus = L("同步任务已在运行")
@@ -504,6 +554,35 @@ final class Store: ObservableObject {
                 }
             }
         }
+    }
+
+    static func shouldReuseLocalUsageAfterSync(
+        localUsage: Usage?,
+        lastLocalSuccessAt: Date?,
+        lastRefreshFailed: Bool,
+        now: Date = Date(),
+        maxAge: TimeInterval = syncLocalReuseTTL
+    ) -> Bool {
+        guard !lastRefreshFailed, localUsage != nil else { return false }
+        guard let lastLocalSuccessAt else { return false }
+        let age = now.timeIntervalSince(lastLocalSuccessAt)
+        return age >= 0 && age <= maxAge
+    }
+
+    private func refreshAfterSuccessfulSync() {
+        guard !refreshInFlight else {
+            pendingPeerReloadAfterRefresh = true
+            return
+        }
+        if Self.shouldReuseLocalUsageAfterSync(
+            localUsage: localUsage,
+            lastLocalSuccessAt: lastLocalSuccessAt,
+            lastRefreshFailed: lastRefreshFailed
+        ), let local = localUsage {
+            mergePeersAndPublish(local: local, isFullRefresh: false)
+            return
+        }
+        refresh()
     }
 
     func startAutoSync(minutes: Int) {

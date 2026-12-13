@@ -6,6 +6,7 @@ struct PanelView: View {
     let store: Store
     /// 面板视图树观察闸门而不是直接观察 Store：面板收起时 Store 的变化不会重算整棵树（见 StoreGate）。
     @ObservedObject var gate: StoreGate
+    @ObservedObject var trimModel: PanelTrimModel
     @ObservedObject var layout: PanelLayoutContext
     var scrollable: Bool
     /// 背景色、设置页「有数据」名单的缓存：没有变化的输入就不重新构造三十多张工具卡。
@@ -14,6 +15,7 @@ struct PanelView: View {
     init(store: Store, layout: PanelLayoutContext = PanelLayoutContext(), scrollable: Bool = true) {
         self.store = store
         self._gate = ObservedObject(wrappedValue: store.gate)
+        self._trimModel = ObservedObject(wrappedValue: store.panelTrimModel)
         self._layout = ObservedObject(wrappedValue: layout)
         self.scrollable = scrollable
     }
@@ -26,6 +28,16 @@ struct PanelView: View {
         var tintAt = Date.distantPast
         var activeKey: String?
         var activeIDs: Set<String>?
+
+        func reset() {
+            cardsKey = nil
+            cards = []
+            tintKey = nil
+            tint = Theme.accent
+            tintAt = .distantPast
+            activeKey = nil
+            activeIDs = nil
+        }
     }
     @State var sel: RangeKey = .today
     @State var codexResetCardsOpen = false
@@ -104,8 +116,6 @@ struct PanelView: View {
     /// 留着不拆的主页面（2026-12-04 方案 4「页面常驻」，见 `keepablePageKeys`）：切走只是藏到后面，切回来不用重搭，
     /// 换页只换显示，底栏镜片按下当帧就能起步。
     @State var keptPages = KeptPages()
-    /// 空闲预搭排了一次就加一；面板关上、又排了新的一次时，旧的那次作废（见 `schedulePrewarm`）。
-    @State var prewarmSerial = 0
     /// 统计页「额度 | 用量」、资讯页「热点 | 日报」里已经搭好的那几半（`KeepAliveSwitch` 报上来）：
     /// 顶部切换据此决定镜片按下当帧就走，还是等那一半搭好再滑。
     @State var statsBuilt: Set<PanelMode> = []
@@ -119,6 +129,10 @@ struct PanelView: View {
     /// 离屏截图（--news-section daily）从日报那一边开始。
     static var initialNewsSection: NewsSection = .hot
     @State var trailProjects: [TrailProject]?
+    /// 静置回收会卸载子页面视图树；这几份轻量选择留在 PanelView，重开时沿用上次的统计区间与跨度。
+    @State var dashboardSelection = DashboardSelectionState()
+    @State var quotaSelection = QuotaHistorySelectionState()
+    @State var projectSelection = ProjectTrailSelectionState()
     enum PanelMode: String {
         case cards, quotaHistory, dashboard, news, accounts, projects, tools, settings
         /// 额度页、数据页同属底部「统计」标签。
@@ -288,7 +302,7 @@ struct PanelView: View {
                     // 换页分两步（见 `go(to:)`）：新页先放在当前页后面悄悄搭好（看不见、不能点、卡片先不浮现），
                     // 下一轮才淡入并轻轻上浮、旧页很快淡出。动的只是内容；窗口是固定画布，大小和位置不会跟着动（见 Motion.swift）。
                     ZStack(alignment: .top) {
-                        // 2026-12-04 方案 4：总览、统计、资讯、账号看过（或空闲时预搭过）就留着，切走只是藏到后面（`keptPages`）。
+                        // 2026-12-04 方案 4：总览、统计、资讯、账号看过就留着，切走只是藏到后面（`keptPages`）。
                         ForEach(pageSlots, id: \.pageKey) { m in
                             let shown = m.pageKey == mode.pageKey
                             pageScroll(for: m)
@@ -359,13 +373,6 @@ struct PanelView: View {
             if next.isStats { lastStatsMode = next }
             if usesFloatingTabBar { tabFold.interacted() }
             layout.pageDidChange(next.rawValue, width: pageWidth(for: next))
-            // 进到「统计」页且切页动画跑完后，悄悄预热「用量」缓存，切过去时直接有数不再先出骨架再换页。
-            if next == .quotaHistory, store.popoverVisible, !RenderMode.offscreen {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                    guard mode.isStats, store.popoverVisible else { return }
-                    DashboardRepository.shared.load(.all, force: false)
-                }
-            }
         }
         .onChange(of: store.quotaNavigationTool) { tool in
             guard let tool else { return }
@@ -383,13 +390,10 @@ struct PanelView: View {
         }
         .onAppear {
             syncTabFoldSettings()
-            schedulePrewarm()
         }
-        // 换皮肤整棵内容树重建，常驻页名单作废（见 `keptPageKeys`）：打开着的话再慢慢预搭回来。
-        .onChange(of: contentIdentity) { _ in schedulePrewarm() }
         // 面板关了很久（`AppStore.trimIdleMemoryCaches`）：放掉藏在后面的常驻页。
         .onReceive(store.panelTrimModel.$token) { trimKeptPages(token: $0) }
-        // 关掉资讯：它从常驻名单里删掉（不只是不显示），再打开时重新走预搭（日报那一边不预搭）。
+        // 关掉资讯：它从常驻名单里删掉（不只是不显示）。
         .onChange(of: aihotNewsEnabled) { enabled in if !enabled { forgetKept(PanelMode.news.rawValue) } }
         .onChange(of: tabBarStyle) { _ in syncTabFoldSettings() }
         .onChange(of: tabBarAutoFold) { _ in syncTabFoldSettings() }
@@ -407,11 +411,9 @@ struct PanelView: View {
             if visible {
                 // 从额度提醒跳进来的，停在提醒的那个工具上，不自动换。
                 dialAuto = (notificationTool == nil && store.quotaNavigationTool == nil) ? store.dialAutoCandidates : []
-                schedulePrewarm()
             } else {
                 // dialAuto 不在这里清：收起动画里表盘不该跳回别的工具，下次打开会重新算。
                 notificationTool = nil
-                prewarmSerial &+= 1
             }
         }
         .onChange(of: skinChoice) { _ in store.refreshSkin() }
@@ -419,6 +421,7 @@ struct PanelView: View {
 
     /// 背景渐变的颜色：跟着表盘当前的工具走；它的第一个额度告急时变橙 / 红。
     var backdropTint: Color {
+        if trimModel.isTrimmed && !RenderMode.offscreen { return Theme.accent }
         guard let u = store.usage else { return Theme.accent }
         // 算一次要构造三十多张工具卡再算全部额度区间；输入没变（用量内容、所选时间范围、表盘工具、
         // 显示开关、皮肤）就直接用上次的结果。额度的「已重置 / 过期」跟时间有关，所以最长信 30 秒。
@@ -527,6 +530,7 @@ struct PanelView: View {
     /// 此刻要摆出来的页：当前页、正在后面搭的下一页（如果有）、藏在后面的常驻页。
     /// 按固定顺序排（不按谁是当前页挪位置）：ForEach 里的页挪位置会让 SwiftUI 搬动底下的滚动视图。
     var pageSlots: [PanelMode] {
+        if trimModel.isTrimmed && !RenderMode.offscreen { return [] }
         let kept = keptPageKeys
         let next = incoming?.pageKey
         return Self.pageOrder.compactMap { (key: String) -> PanelMode? in
@@ -575,25 +579,6 @@ struct PanelView: View {
         withTransaction(quiet) { keptPages = next }
     }
 
-    /// 面板打开、安静下来以后，把还没搭的常驻页一页一页在后面悄悄搭好（看不见、卡片先不浮现、不联网），
-    /// 之后第一次点过去也是镜片按下就走。搭一页会占住界面线程 0.1 秒上下，所以等打开的动画跑完再来，
-    /// 一页一页隔开搭；正在换页就等换完，面板关上就停。资讯停在「日报」时不预搭（日报一出现就会联网拉当天那期）。
-    func schedulePrewarm(after delay: Double = 1.0) {
-        guard scrollable, !RenderMode.offscreen else { return }
-        prewarmSerial &+= 1
-        let serial = prewarmSerial
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            guard serial == prewarmSerial, store.popoverVisible else { return }
-            guard incoming == nil else { schedulePrewarm(after: 0.6); return }
-            let waiting = Self.keepablePageKeys.first { key in
-                isKeepable(key) && !pageIsReady(key) && (key != PanelMode.news.rawValue || newsSection == .hot)
-            }
-            guard let key = waiting else { return }
-            keep(key)
-            schedulePrewarm(after: 0.5)
-        }
-    }
-
     /// 从常驻名单里删掉这一页（不在显示的话下一轮就拆掉）。
     func forgetKept(_ key: String) {
         guard keptPages.keys.contains(key) else { return }
@@ -602,11 +587,15 @@ struct PanelView: View {
         keptPages = next
     }
 
-    /// 面板关了很久（见 `AppStore.trimIdleMemoryCaches`）：放掉藏在后面的常驻页，只留眼前这一页；下次打开再慢慢预搭。
+    /// 面板关了很久（见 `AppStore.trimIdleMemoryCaches`）：放掉隐藏常驻页、项目列表与衍生缓存（当前视图树由 `trimModel.isTrimmed` 一并卸载，重开恢复 `mode`）。
     func trimKeptPages(token: Int) {
         guard token != keptPages.trimToken else { return }
-        let key = mode.pageKey
-        keptPages = KeptPages(identity: contentIdentity, keys: isKeepable(key) ? [key] : [], trimToken: token)
+        keptPages = KeptPages(identity: contentIdentity, keys: [], trimToken: token)
+        incoming = nil
+        trailProjects = nil
+        statsBuilt = []
+        newsBuilt = []
+        derivedCache.reset()
     }
 
     /// 换页统一走这里（底栏、「更多」菜单、标题栏点 Tokei 回主页、四家一览跳总览、设置里的跳转、额度提醒跳总览）。
@@ -629,8 +618,6 @@ struct PanelView: View {
         }
         // 要离开的这一页是常驻页的话先记下：换过去以后它藏到后面，不拆掉。
         keep(mode.pageKey)
-        // 还有没预搭的页：往后推，别和这次的镜片滑动、新页淡入撞在一起（预搭一页占住界面线程 0.1 秒上下）。
-        schedulePrewarm()
         var quiet = Transaction()
         quiet.disablesAnimations = true
         if keptPageKeys.contains(next.pageKey) {
@@ -693,7 +680,7 @@ struct PanelView: View {
                                 mode = next
                             }),
                             prominent: true,
-                            // 那一半已经搭好：镜片按下当帧就走；还没搭（第一次、预搭还没轮到）：等搭好再滑。
+                            // 那一半已经搭好：镜片按下当帧就走；还没搭（第一次打开或刚回收后）：等搭好再滑。
                             ready: { statsBuilt.contains($0) })
             if mode == .dashboard && hasMultipleDevices { deviceScopePicker }
         }
@@ -718,7 +705,7 @@ struct PanelView: View {
     func pageScroll(for m: PanelMode) -> some View {
         if m == .projects {
             ScrollView(.vertical, showsIndicators: true) {
-                ProjectTrailView(cached: $trailProjects)
+                ProjectTrailView(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.horizontal, Theme.outerPad)
                     .padding(.vertical, 4)
@@ -731,12 +718,12 @@ struct PanelView: View {
                     .skinSceneAnchor(.scroll)
             }
         } else if m.isStats {
-            // 统计页「额度 | 用量」两半各自一个滚动区，藏着的那一半放在后面另一个滚动区里（看过或预搭过就留着，切换当帧就走）。
+            // 统计页「额度 | 用量」两半各自一个滚动区，看过的另一半放在后面另一个滚动区里（切换当帧就走）。
             // 原来两半叠在同一个滚动区里：SwiftUI 每滚一下都要把滚动区里的整张视图依赖图过一遍，藏着的额度曲线
             // （每个点都有量位置和悬停区域）也跟着过，图大了一倍——2026-12-04 实测一半的帧超过 120Hz 的 8.3ms，
             // 分开后超的帧从约 650/1300 降到个位数。
             KeepAliveSwitch(selection: m, ids: [PanelMode.quotaHistory, PanelMode.dashboard],
-                            trimModel: store.panelTrimModel, prewarm: true, fillsSpace: true,
+                            trimModel: store.panelTrimModel, fillsSpace: true,
                             onBuilt: { built in if statsBuilt != built { statsBuilt = built } }) { page in
                 pageScrollArea(for: page)
             }
@@ -943,21 +930,22 @@ struct PanelView: View {
 
     func pageContent(for m: PanelMode) -> some View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
-            // 统计页的两半各在自己的滚动区里（另一半在后面预搭、常驻，见 `pageScroll(for:)`），这里只画传进来的这一半。
+            // 统计页的两半各在自己的滚动区里（看过的另一半在后面常驻，见 `pageScroll(for:)`），这里只画传进来的这一半。
             if m == .quotaHistory {
                 QuotaHistoryView(history: store.quotaHistory,
                                  accounts: store.usage?.claude.accounts ?? [],
+                                 selection: quotaSelection,
                                  onLoad: store.loadQuotaDetail)
                     .equatable()
             } else if m == .dashboard {
-                DashboardView(store: store)
+                DashboardView(store: store, selection: dashboardSelection)
                     .equatable()
             } else if m == .accounts {
                 AccountsPageView(store: store) { row in
                     openSettings(.aiTools, row: row)
                 }
             } else if m == .projects {
-                ProjectTrailView(cached: $trailProjects)
+                ProjectTrailView(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
             } else if m == .news {
                 // 资讯页切走只是藏到后面（常驻）：只在它正显示着时才算面板可见——联网刷新、「看过」记录都跟着停。
                 NewsPageView(store: NewsStore.shared, section: newsSection,

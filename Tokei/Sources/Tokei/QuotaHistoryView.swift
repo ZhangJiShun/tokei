@@ -7,7 +7,7 @@ private extension QuotaHistoryTool {
     }
 }
 
-private enum QuotaHistorySpan: Int, CaseIterable, Identifiable {
+enum QuotaHistorySpan: Int, CaseIterable, Identifiable {
     case hour = 1
     case sixHours = 6
     case day = 24
@@ -53,26 +53,64 @@ private struct QuotaHistoryFrame {
     var daily: [QuotaDailyConsumption]
 }
 
+final class QuotaHistorySelectionState: ObservableObject {
+    @Published var tool: QuotaHistoryTool = .claude
+    @Published var account: String?
+    @Published var span: QuotaHistorySpan = .day
+    @Published var cycleTool: String?
+    @Published var expandedCycleHistory: Set<String> = []
+}
+
 struct QuotaHistoryView: View, Equatable {
     static func == (lhs: QuotaHistoryView, rhs: QuotaHistoryView) -> Bool {
-        lhs.history === rhs.history && lhs.accounts == rhs.accounts
+        lhs.history === rhs.history && lhs.accounts == rhs.accounts && lhs.selection === rhs.selection
     }
     private static let collapsedCycleLimit = 8
 
     @ObservedObject var history: QuotaHistoryStore
     /// 桌面版登录了多个 Claude 账号时的账号列表（两个以上才有）；周期卡、轨迹按它拆开。
     var accounts: [ClaudeAccountStat] = []
+    @ObservedObject private var selection: QuotaHistorySelectionState
     let onLoad: () -> Void
     @ObservedObject private var detail = QuotaDetailRepository.shared
-    @State private var tool: QuotaHistoryTool = .claude
     /// 上次因为页面显示出来而去拉明细的时间（见 body 末尾的 onPageShown）。
     @State private var loadRequestedAt = Date.distantPast
-    /// 轨迹选中的 Claude 账号（组织 ID）；nil = 当前登录的那个。只在多账号时有意义。
-    @State private var account: String?
-    @State private var span: QuotaHistorySpan = .day
-    @State private var cycleTool: String?
-    @State private var expandedCycleHistory: Set<String> = []
     @State private var frameCache = FrameCache()
+
+    init(history: QuotaHistoryStore,
+         accounts: [ClaudeAccountStat] = [],
+         selection: QuotaHistorySelectionState = QuotaHistorySelectionState(),
+         onLoad: @escaping () -> Void) {
+        self.history = history
+        self.accounts = accounts
+        self._selection = ObservedObject(wrappedValue: selection)
+        self.onLoad = onLoad
+    }
+
+    private var tool: QuotaHistoryTool {
+        get { selection.tool }
+        nonmutating set { selection.tool = newValue }
+    }
+
+    private var account: String? {
+        get { selection.account }
+        nonmutating set { selection.account = newValue }
+    }
+
+    private var span: QuotaHistorySpan {
+        get { selection.span }
+        nonmutating set { selection.span = newValue }
+    }
+
+    private var cycleTool: String? {
+        get { selection.cycleTool }
+        nonmutating set { selection.cycleTool = newValue }
+    }
+
+    private var expandedCycleHistory: Set<String> {
+        get { selection.expandedCycleHistory }
+        nonmutating set { selection.expandedCycleHistory = newValue }
+    }
 
     /// `makeFrame` 的结果按输入记一份：换上这一页时 body 会算好几遍（2026-12-03 采样：每遍要扫一遍全部额度快照，
     /// 选了账号时还要读一次换号记录文件），输入没变就直接用。时间按 30 秒一档，曲线右端照样跟着走。
@@ -161,7 +199,7 @@ struct QuotaHistoryView: View, Equatable {
             }
             footnote.staggerIn(3)
         }
-        // 额度页真正显示出来才去拉一遍明细（会跑一次采集脚本）：常驻页切回来不会再有 onAppear，预搭着没人看时也不拉。
+        // 额度页真正显示出来才去拉一遍明细（会跑一次采集脚本）：常驻页切回来不会再有 onAppear，还在后面先排着、没人看时也不拉。
         // 最多 30 秒拉一次：统计页里「用量 → 额度」来回切、从别的页很快切回来都算显示，不必每次都跑脚本，明细最多旧 30 秒。
         .onPageShown {
             guard Date().timeIntervalSince(loadRequestedAt) > 30 else { return }
@@ -334,7 +372,7 @@ struct QuotaHistoryView: View, Equatable {
                 ChoiceSegmented(
                     options: [(id: String?.none, label: L("全部"))]
                         + cycleTools.map { (id: String?.some($0), label: cycleName($0)) },
-                    selection: $cycleTool, capsule: true,
+                    selection: $selection.cycleTool, capsule: true,
                     badge: { $0.flatMap { accountNumber(forKey: $0) } })
             }
         }
@@ -648,7 +686,7 @@ struct QuotaHistoryView: View, Equatable {
             }
             if hiddenCount > 0 {
                 Button {
-                    Disclosure.toggle(key, in: $expandedCycleHistory)
+                    Disclosure.toggle(key, in: $selection.expandedCycleHistory)
                 } label: {
                     HStack(spacing: 5) {
                         DisclosureChevron(open: expanded, size: 8.5, color: tint.opacity(0.9))
@@ -807,7 +845,7 @@ struct QuotaHistoryView: View, Equatable {
             ChoiceSegmented(
                 options: QuotaHistorySpan.allCases.filter { tool != .antigravity || !$0.showsDailyTokens }
                     .map { (id: $0, label: $0.label) },
-                selection: $span)
+                selection: $selection.span)
         }
     }
 

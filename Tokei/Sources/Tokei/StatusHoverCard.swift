@@ -591,10 +591,17 @@ final class StatusHoverCardController: NSObject {
 
     /// 面板已经打开时不弹（面板本身就是详情）。
     var isSuppressed: () -> Bool = { false }
-    /// 锁屏、屏幕睡眠、系统睡眠时暂停鼠标监听命中计算。
+    /// 锁屏、屏幕睡眠、系统睡眠时暂停鼠标监听命中计算，并卸下全局/本地鼠标监视。
     var isPaused = false {
         didSet {
-            if isPaused && window.isVisible { hide() }
+            guard isPaused != oldValue else { return }
+            if isPaused {
+                isHovering = false
+                hide()
+                detachMonitors()
+            } else if let button {
+                attach(to: button)
+            }
         }
     }
 
@@ -650,14 +657,20 @@ final class StatusHoverCardController: NSObject {
         ) { [weak self] _ in
             self?.refreshMenuBarBands()
         }
-        if let moveMonitor { NSEvent.removeMonitor(moveMonitor) }
-        moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
-            self?.pointerMoved()
+        detachMonitors()
+        guard !isPaused else { return }
+        moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            guard let self, !self.isPaused else { return }
+            if !self.window.isVisible && !self.isHovering {
+                if self.isSuppressed() || !self.isInMenuBarBand(event.locationInWindow) { return }
+            }
+            self.pointerMoved()
         }
         // 全局监视收不到发给 Tokei 自己窗口的事件（鼠标正好停在 Tokei 别的窗口上方时），补一个本地的。
-        if let localMoveMonitor { NSEvent.removeMonitor(localMoveMonitor) }
         localMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
-            self?.pointerMoved()
+            guard let self, !self.isPaused else { return event }
+            if !self.window.isVisible && !self.isHovering && self.isSuppressed() { return event }
+            self.pointerMoved()
             return event
         }
     }
@@ -678,6 +691,11 @@ final class StatusHoverCardController: NSObject {
         }
     }
 
+    private func detachMonitors() {
+        if let moveMonitor { NSEvent.removeMonitor(moveMonitor); self.moveMonitor = nil }
+        if let localMoveMonitor { NSEvent.removeMonitor(localMoveMonitor); self.localMoveMonitor = nil }
+    }
+
     private func isInMenuBarBand(_ point: NSPoint) -> Bool {
         if menuBarBands.isEmpty { refreshMenuBarBands() }
         return menuBarBands.contains { $0.contains(point) }
@@ -689,10 +707,10 @@ final class StatusHoverCardController: NSObject {
     private func pointerMoved() {
         guard !isPaused else { return }
         if !window.isVisible && isSuppressed() { return }
-        guard let buttonWindow = button?.window else { return }
         let point = NSEvent.mouseLocation
         let inCard = window.isVisible && window.frame.insetBy(dx: -2, dy: -2).contains(point)
         if !window.isVisible && !isHovering && !isInMenuBarBand(point) { return }
+        guard let buttonWindow = button?.window else { return }
         let frame = buttonWindow.frame
         let inButton = point.y >= frame.minY - 2 && point.y <= frame.maxY + 2
             && frame.insetBy(dx: -1, dy: 0).contains(point)

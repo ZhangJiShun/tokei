@@ -21,6 +21,7 @@
 """
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -377,20 +378,26 @@ class PlanFourTests(unittest.TestCase):
         self.assertIn("if m.pageKey != mode.pageKey { proxy.scrollTo(Self.pageTopID, anchor: .top) }", p,
                       "常驻页切走后滚回顶部，切回来和原来一样从顶部开始")
 
-    def test_prewarm_is_idle_one_by_one_and_quiet(self):
+    def test_visited_pages_only_built_on_demand_and_trimmed_on_idle(self):
         p = panel()
-        pre = body(p, "func schedulePrewarm(", "func trimKeptPages(")
-        self.assertIn("guard serial == prewarmSerial, store.popoverVisible else { return }", pre, "面板关上就停")
-        self.assertIn("guard incoming == nil else", pre, "正在换页就等换完")
-        self.assertIn("newsSection == .hot", pre, "资讯停在日报时不预搭（日报一出现就联网）")
-        self.assertIn("schedulePrewarm(after: 0.5)", pre, "一页一页隔开搭")
+        self.assertNotIn("func schedulePrewarm(", p, "取消空闲后台预搭未访问页面")
+        self.assertNotIn("schedulePrewarm(", p)
+        self.assertNotIn("DashboardRepository.shared.load(", read("PanelView.swift"), "不在切到统计页前预取用量统计")
         self.assertIn(".onReceive(store.panelTrimModel.$token) { trimKeptPages(token: $0) }", p, "面板关久了放掉常驻页")
-        self.assertIn("prewarm: true", body(p, "KeepAliveSwitch(selection: m", "{ page in"), "统计页另一半预搭")
+        self.assertIn("trimModel.isTrimmed && !RenderMode.offscreen", body(p, "var pageSlots: [PanelMode]", "static let pageOrder"))
+        for selection_state in ("dashboardSelection", "quotaSelection", "projectSelection"):
+            self.assertIn(selection_state, p, "静置回收保留轻量统计区间与跨度选择")
+        stats_switch = body(p, "KeepAliveSwitch(selection: m", "{ page in")
+        self.assertNotIn("prewarm:", stats_switch, "统计页另一半不预搭")
         news = read("NewsPageView.swift")
-        self.assertNotIn("prewarm: true", news, "日报那一边不预搭")
+        news_switch = body(news, "KeepAliveSwitch(selection: section", "{ s in")
+        self.assertNotIn("prewarm:", news_switch, "日报那一边不预搭")
         keep = body(read("Motion.swift"), "struct KeepAliveSwitch<", "// MARK: - 常驻页的「显示出来了」")
-        self.assertIn("guard serial == prewarmSerial, pageShown else { return }", keep)
-        self.assertIn("guard preparing == nil, leaving == nil else", keep, "正在切换就等换完")
+        self.assertIn("id == selection || id == front || visited.contains(id)", keep, "只搭建当前及访问过的子页")
+        self.assertIn("trimModel.isTrimmed && !RenderMode.offscreen", keep, "静置回收卸载子页视图树")
+        self.assertIn("onBuilt(trimmed ? [] : [selection])", keep)
+        for dead in ("var prewarm", "schedulePrewarm", "prewarmSerial"):
+            self.assertNotIn(dead, keep, f"KeepAliveSwitch 死代码应已移除: {dead}")
 
     def test_hidden_pages_do_not_load_or_go_online(self):
         p = panel()
@@ -407,8 +414,11 @@ class PlanFourTests(unittest.TestCase):
         wrapped = read("WrappedView.swift")
         self.assertRegex(wrapped, r"\.onPageShown \{\s*if Self\.checkMilestone", "撒花、记成看过等真正显示出来")
         shown = body(read("Motion.swift"), "private struct PageShown", "private struct PageActivity")
-        self.assertIn(".onAppear { if pageActive { fire() } }", shown)
-        self.assertIn("if active { fire() } else { serial &+= 1 }", shown, "等淡入期间又被切走就不执行")
+        self.assertIn("@Environment(\\.tokeiPanelVisible)", shown)
+        self.assertIn(".onChange(of: pageActive && panelVisible)", shown)
+        self.assertIn("if active { fire() } else { cancel() }", shown, "等淡入期间又被切走、隐藏或卸载就不执行")
+        self.assertIn(".onDisappear", shown)
+        self.assertIn("workItem?.cancel()", shown)
         anchor = body(read("SkinScroller.swift"), "struct SkinSceneAnchor", "extension View")
         self.assertIn("didSet { if oldValue && !active { resignDial() } }", anchor, "总览藏到后面时近景跟着隐藏")
 
@@ -429,9 +439,14 @@ class PlanFourTests(unittest.TestCase):
         p = panel()
         self.assertIn("forgetKept(PanelMode.news.rawValue)", p, "关掉资讯时从常驻名单删掉")
         go = body(p, "func go(to next: PanelMode", "/// 经典样式")
-        self.assertRegex(go, r"keep\(mode\.pageKey\)[\s\S]{0,160}schedulePrewarm\(\)", "换页时把预搭往后推")
+        self.assertIn("keep(mode.pageKey)", go, "离开常驻页时记入已访问名单")
+        self.assertIn("if keptPageKeys.contains(next.pageKey)", go, "已访问页直接切显示")
+        self.assertRegex(go, r"incoming = next[\s\S]*Motion\.afterCommit", "未访问页先在后面搭好再提交切换")
+        self.assertNotIn("schedulePrewarm", go)
         keep = body(read("Motion.swift"), "struct KeepAliveSwitch<", "// MARK: - 常驻页的「显示出来了」")
-        self.assertIn(".onChange(of: pageActive && panelVisible) { pageShown = $0 }", keep, "面板关着时不预搭另一半")
+        self.assertIn(".environment(\\.tokeiPageActive, on && pageActive)", keep)
+        self.assertIn(".environment(\\.tokeiPanelVisible, on && panelVisible)", keep)
+        self.assertIn(".onChange(of: trimModel.token)", keep, "静置回收触发子页清理与重开重建")
 
 
 def _extract_swift_blocks(text: str, header_re: re.Pattern[str]) -> list[tuple[str, int, str]]:
@@ -699,6 +714,178 @@ class SwitchVisibilityRuntimeTests(unittest.TestCase):
             run_timeout=30,
         )
         self.assertIn("OK", res.stdout)
+
+    @skip_unless_macos_swift()
+    def test_page_shown_cancels_on_hide_and_unmount_and_reloads_on_reopen(self):
+        swift_check = """
+import AppKit
+import SwiftUI
+
+@MainActor
+private final class PageShownProbeModel: ObservableObject {
+    @Published var pageActive = true
+    @Published var panelVisible = true
+    @Published var mounted = true
+    @Published var loadRequestedAt = Date.distantPast
+    var fireCount = 0
+    var throttledLoadCount = 0
+    var unmountFireCount = 0
+    var offscreenFireCount = 0
+}
+
+private struct PageShownProbeView: View {
+    @ObservedObject var model: PageShownProbeModel
+
+    var body: some View {
+        VStack {
+            if model.mounted {
+                Color.clear
+                    .frame(width: 80, height: 40)
+                    .onPageShown {
+                        model.fireCount += 1
+                        if Date().timeIntervalSince(model.loadRequestedAt) > 30 {
+                            model.loadRequestedAt = Date()
+                            model.throttledLoadCount += 1
+                        }
+                    }
+                    .environment(\\.tokeiPageActive, model.pageActive)
+                    .environment(\\.tokeiPanelVisible, model.panelVisible)
+            }
+        }
+        .frame(width: 120, height: 80)
+    }
+}
+
+private struct UnmountProbeView: View {
+    @ObservedObject var model: PageShownProbeModel
+
+    var body: some View {
+        VStack {
+            if model.mounted {
+                Color.clear
+                    .frame(width: 80, height: 40)
+                    .onPageShown {
+                        model.unmountFireCount += 1
+                    }
+                    .environment(\\.tokeiPageActive, true)
+                    .environment(\\.tokeiPanelVisible, true)
+            }
+        }
+        .frame(width: 120, height: 80)
+    }
+}
+
+private struct OffscreenProbeView: View {
+    @ObservedObject var model: PageShownProbeModel
+
+    var body: some View {
+        Color.clear
+            .frame(width: 80, height: 40)
+            .onPageShown {
+                model.offscreenFireCount += 1
+            }
+    }
+}
+
+@MainActor
+private func spin(_ seconds: TimeInterval) {
+    RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+}
+
+@MainActor
+private func waitUntil(_ label: String, timeout: TimeInterval = 3, _ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if condition() { return }
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    preconditionFailure("timed out waiting for \\(label)")
+}
+
+@main
+struct PageShownCancelCheck {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        RenderMode.offscreen = false
+
+        let window = NSPanel(
+            contentRect: NSRect(x: 40, y: 40, width: 160, height: 100),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        window.alphaValue = 0.01
+        window.isReleasedWhenClosed = false
+
+        // 1. 切到页面后在 Motion.pageSettle 内收起面板，延迟回调必须取消，隐藏期间不得触发；重开后按需刷新一次。
+        let model = PageShownProbeModel()
+        let host = NSHostingView(rootView: PageShownProbeView(model: model))
+        host.frame = NSRect(x: 0, y: 0, width: 160, height: 100)
+        window.contentView = host
+        window.orderFrontRegardless()
+        spin(0.05)
+        precondition(model.fireCount == 0, "onPageShown must respect Motion.pageSettle before firing")
+
+        model.panelVisible = false
+        spin(Motion.pageSettle + 0.15)
+        precondition(model.fireCount == 0, "closing panel before pageSettle must cancel pending onPageShown, got \\(model.fireCount)")
+
+        // Reopen: must respect pageSettle order first, then fire once and trigger throttled load once.
+        model.panelVisible = true
+        spin(0.05)
+        precondition(model.fireCount == 0, "reopened onPageShown must still wait Motion.pageSettle")
+        waitUntil("reopen onPageShown fires") { model.fireCount == 1 && model.throttledLoadCount == 1 }
+
+        // Re-closing and reopening within 30s triggers onPageShown again without duplicating throttled load.
+        model.panelVisible = false
+        spin(0.04)
+        model.panelVisible = true
+        waitUntil("second reopen onPageShown fires") { model.fireCount == 2 }
+        precondition(model.throttledLoadCount == 1, "reopen within 30s must not duplicate forced quota load, got \\(model.throttledLoadCount)")
+
+        // 2. 卸载（onDisappear / idle trim）在 pageSettle 内也必须取消延迟任务。
+        let unmountModel = PageShownProbeModel()
+        let unmountHost = NSHostingView(rootView: UnmountProbeView(model: unmountModel))
+        unmountHost.frame = NSRect(x: 0, y: 0, width: 160, height: 100)
+        window.contentView = unmountHost
+        spin(0.05)
+        unmountModel.mounted = false
+        spin(Motion.pageSettle + 0.15)
+        precondition(unmountModel.unmountFireCount == 0, "unmounting before pageSettle must cancel pending onPageShown, got \\(unmountModel.unmountFireCount)")
+
+        // 3. 离屏模式下默认环境仍正常按 pageSettle 触发。
+        RenderMode.offscreen = true
+        let offscreenModel = PageShownProbeModel()
+        let offscreenHost = NSHostingView(rootView: OffscreenProbeView(model: offscreenModel))
+        offscreenHost.frame = NSRect(x: 0, y: 0, width: 160, height: 100)
+        window.contentView = offscreenHost
+        waitUntil("offscreen onPageShown fires") { offscreenModel.offscreenFireCount == 1 }
+        RenderMode.offscreen = false
+
+        window.orderOut(nil)
+        print("page_shown_cancel_ok")
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            check_path = Path(tmp) / "PageShownCancelCheck.swift"
+            check_path.write_text(swift_check, encoding="utf-8")
+            res = run_swift_check(
+                [
+                    SRC / "L10n.swift",
+                    SRC / "PanelTypography.swift",
+                    SRC / "Skin.swift",
+                    SRC / "Theme.swift",
+                    SRC / "Motion.swift",
+                    check_path,
+                ],
+                frameworks=["AppKit", "SwiftUI"],
+                module_name="PageShownCancelCheck",
+                run_timeout=30,
+            )
+            self.assertIn("page_shown_cancel_ok", res.stdout)
 
 
 if __name__ == "__main__":

@@ -56,9 +56,25 @@ final class ActivityWatcher {
     private var lastGrowthAt = Date.distantPast
     private var currentPollInterval: TimeInterval = ActivityWatcher.pollInterval
     private var isPaused = false
+    private struct CachedDirEntries {
+        var mtimeSec: Int
+        var mtimeNsec: Int
+        var activityFiles: [String]
+        var cachedAt: Date
+    }
+    private var dirCache: [String: CachedDirEntries] = [:]
+    private var lastWALEarlyPollAt = Date.distantPast
     static let pollInterval: TimeInterval = 2
     static let idlePollInterval: TimeInterval = 8
+    static let deepIdlePollInterval: TimeInterval = 30
     static let idleBackoffAfter: TimeInterval = 180
+    static let deepIdleBackoffAfter: TimeInterval = 15 * 60
+
+    static func pollIntervalForIdleDuration(_ elapsed: TimeInterval) -> TimeInterval {
+        if elapsed >= deepIdleBackoffAfter { return deepIdlePollInterval }
+        if elapsed >= idleBackoffAfter { return idlePollInterval }
+        return pollInterval
+    }
 
     static func fileStamp(_ path: String) -> FileStamp? {
         var info = stat()
@@ -125,7 +141,7 @@ final class ActivityWatcher {
         ActivityClock.shared.update(tools: [])
     }
 
-    /// 锁屏 / 睡眠时暂停 WAL 轮询；恢复时按当前活跃度重建定时器，避免在队列上空转。
+    /// 锁屏 / 睡眠时暂停 WAL 轮询；恢复时按当前空闲时长重建定时器，避免醒来后在无活动目录上空转。
     func setPaused(_ paused: Bool) {
         queue.async { [weak self] in
             guard let self, self.isPaused != paused else { return }
@@ -134,7 +150,9 @@ final class ActivityWatcher {
                 self.pollTimer?.cancel()
                 self.pollTimer = nil
             } else if !self.walRoots.isEmpty {
-                self.schedulePollTimerLocked(interval: Self.pollInterval, immediate: true)
+                self.dirCache.removeAll()
+                let interval = Self.pollIntervalForIdleDuration(Date().timeIntervalSince(self.lastGrowthAt))
+                self.schedulePollTimerLocked(interval: interval, immediate: true)
             }
         }
     }
@@ -144,13 +162,14 @@ final class ActivityWatcher {
             pollTimer?.cancel()
             pollTimer = nil
             walRoots = []
+            dirCache.removeAll()
         }
         watcher.stop()
         watched = []
     }
 
     private func start(roots: [ActivityLogLocations.Root]) {
-        watcher.start(paths: roots.map(\.path), latency: 0.5, noDefer: true, queue: queue) { [weak self] paths, flags in
+        watcher.start(paths: roots.map(\.path), latency: 0.5, noDefer: false, queue: queue) { [weak self] paths, flags in
             self?.emitUniqueTools(paths: paths, flags: flags)
         }
     }
@@ -162,6 +181,7 @@ final class ActivityWatcher {
             pollPrimed = false
             walFilter = WALWriteFilter()
             walRoots = roots
+            dirCache.removeAll()
             lastGrowthAt = Date()
             currentPollInterval = Self.pollInterval
             if !isPaused {
@@ -176,7 +196,9 @@ final class ActivityWatcher {
         let roots = walRoots
         guard !roots.isEmpty, !isPaused else { pollTimer = nil; return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        let leeway: DispatchTimeInterval = interval >= Self.idlePollInterval ? .seconds(2) : .milliseconds(400)
+        let leeway: DispatchTimeInterval = interval >= Self.deepIdlePollInterval
+            ? .seconds(5)
+            : (interval >= Self.idlePollInterval ? .seconds(2) : .milliseconds(400))
         timer.schedule(deadline: immediate ? .now() : .now() + interval, repeating: interval, leeway: leeway)
         timer.setEventHandler { [weak self] in self?.pollGrowth(roots: roots) }
         timer.resume()
@@ -186,19 +208,49 @@ final class ActivityWatcher {
     /// 在 watcher 队列上：stat 各目录里该工具的 WAL，真被写了才算活动（规则见 `WALWriteFilter`）。第一轮只记基线。
     private func pollGrowth(roots: [ActivityLogLocations.Root]) {
         guard !isPaused else { return }
-        let tools = Self.pollTools(roots: roots, filter: &walFilter, primed: pollPrimed, stampOf: Self.fileStamp)
-        pollPrimed = true
         let now = Date()
+        let tools = Self.pollTools(
+            roots: roots,
+            filter: &walFilter,
+            primed: pollPrimed,
+            list: { [weak self] dir in self?.cachedActivityFiles(in: dir, roots: roots, now: now) ?? [] },
+            stampOf: Self.fileStamp
+        )
+        pollPrimed = true
         if !tools.isEmpty {
             lastGrowthAt = now
             if currentPollInterval != Self.pollInterval {
                 schedulePollTimerLocked(interval: Self.pollInterval, immediate: false)
             }
             deliver(tools)
-        } else if now.timeIntervalSince(lastGrowthAt) >= Self.idleBackoffAfter,
-                  currentPollInterval != Self.idlePollInterval {
-            schedulePollTimerLocked(interval: Self.idlePollInterval, immediate: false)
+        } else {
+            let target = Self.pollIntervalForIdleDuration(now.timeIntervalSince(lastGrowthAt))
+            if target != currentPollInterval {
+                schedulePollTimerLocked(interval: target, immediate: false)
+            }
         }
+    }
+
+    private func cachedActivityFiles(in dir: String, roots: [ActivityLogLocations.Root], now: Date) -> [String] {
+        var st = stat()
+        guard stat(dir, &st) == 0 else {
+            dirCache[dir] = nil
+            return []
+        }
+        let sec = Int(st.st_mtimespec.tv_sec)
+        let nsec = Int(st.st_mtimespec.tv_nsec)
+        if let cached = dirCache[dir],
+           cached.mtimeSec == sec, cached.mtimeNsec == nsec,
+           now.timeIntervalSince(cached.cachedAt) < 60,
+           now.timeIntervalSince1970 - TimeInterval(sec) >= 2 {
+            return cached.activityFiles
+        }
+        let matchingRoots = roots.filter { $0.path == dir }
+        let filtered = Self.listDirectory(dir).filter { name in
+            matchingRoots.contains { $0.tool.isActivityFile(name) }
+        }
+        dirCache[dir] = CachedDirEntries(mtimeSec: sec, mtimeNsec: nsec, activityFiles: filtered, cachedAt: now)
+        return filtered
     }
 
     /// 一轮轮询（纯逻辑，文件状态由调用方注入）：列出各目录里的活动文件交给过滤器，返回有写入的工具（去重，按目录顺序）。
@@ -236,8 +288,34 @@ final class ActivityWatcher {
     ) {
         lock.lock(); let roots = shared; lock.unlock()
         let tools = Self.toolsInBatch(paths: paths, flags: flags, roots: roots)
-        guard !tools.isEmpty else { return }
-        deliver(tools)
+        if !tools.isEmpty {
+            deliver(tools)
+        }
+        guard !walRoots.isEmpty else { return }
+        var shouldPollEarly = false
+        let count = min(paths.count, flags.count)
+        let fileChangeMask = FSEventStreamEventFlags(
+            kFSEventStreamEventFlagItemModified | kFSEventStreamEventFlagItemCreated
+                | kFSEventStreamEventFlagItemRenamed)
+        for i in 0..<count {
+            let path = paths[i]
+            if let walRoot = walRoots.first(where: { ActivityLogLocations.hasRootPrefix(path, rootPath: $0.path) }) {
+                dirCache[walRoot.path] = nil
+                if currentPollInterval > Self.pollInterval,
+                   (flags[i] & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile)) != 0,
+                   (flags[i] & fileChangeMask) != 0,
+                   path.hasSuffix(".db-wal") || path.hasSuffix(".db-shm") {
+                    shouldPollEarly = true
+                }
+            }
+        }
+        if shouldPollEarly, !isPaused {
+            let now = Date()
+            if now.timeIntervalSince(lastWALEarlyPollAt) >= Self.pollInterval {
+                lastWALEarlyPollAt = now
+                pollGrowth(roots: walRoots)
+            }
+        }
     }
 
     /// 本批命中的工具（去重，保持首次出现顺序）。过滤规则与原来的单条 handle 相同：
@@ -249,28 +327,32 @@ final class ActivityWatcher {
         flags: [FSEventStreamEventFlags],
         roots: [ActivityLogLocations.Root]
     ) -> [ActivityTool] {
+        var nonWalCount = 0
+        var nonWalSeen = Set<ActivityTool>()
+        for root in roots where !root.tool.walWrites {
+            if nonWalSeen.insert(root.tool).inserted { nonWalCount += 1 }
+        }
+        guard nonWalCount > 0 else { return [] }
+
         var seen = Set<ActivityTool>()
         var tools: [ActivityTool] = []
         let count = min(paths.count, flags.count)
+        let fileFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile)
+        let changeMask = FSEventStreamEventFlags(
+            kFSEventStreamEventFlagItemModified | kFSEventStreamEventFlagItemCreated
+                | kFSEventStreamEventFlagItemRenamed)
         for index in 0..<count {
-            guard let tool = classify(path: paths[index], flags: flags[index], roots: roots), !tool.walWrites,
-                  seen.insert(tool).inserted else { continue }
-            tools.append(tool)
+            let f = flags[index]
+            guard (f & fileFlag) != 0, (f & changeMask) != 0 else { continue }
+            let path = paths[index]
+            guard let root = roots.first(where: { ActivityLogLocations.hasRootPrefix(path, rootPath: $0.path) }),
+                  !root.tool.walWrites, !seen.contains(root.tool) else { continue }
+            let fileName = (path as NSString).lastPathComponent
+            guard root.tool.isActivityFile(fileName) else { continue }
+            seen.insert(root.tool)
+            tools.append(root.tool)
+            if tools.count == nonWalCount { break }
         }
         return tools
-    }
-
-    /// 只认「文件内容变了 / 新建 / 改名进来」，读取、改权限、改扩展属性都不算。
-    private static func classify(
-        path: String,
-        flags: FSEventStreamEventFlags,
-        roots: [ActivityLogLocations.Root]
-    ) -> ActivityTool? {
-        let isFile = flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0
-        let changed = flags & FSEventStreamEventFlags(
-            kFSEventStreamEventFlagItemModified | kFSEventStreamEventFlagItemCreated
-                | kFSEventStreamEventFlagItemRenamed) != 0
-        guard isFile, changed else { return nil }
-        return ActivityLogLocations.tool(forPath: path, roots: roots)
     }
 }

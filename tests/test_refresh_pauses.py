@@ -41,3 +41,34 @@ class RefreshPauseTests(unittest.TestCase):
         self.assertIn(r'\(toolId):\($0.id.key)', signature)
         self.assertIn('guard force || queue.sync(execute: { systemAwake }) else { return }', source)
         self.assertIn('if !systemAwake && isAnyDisplayAwake() { systemAwake = true }', source)
+
+    def test_pause_blocks_bypass_refreshes_expiry_and_mouse_monitors(self):
+        app = (SRC / 'AppDelegate.swift').read_text(encoding='utf-8')
+        card = (SRC / 'StatusHoverCard.swift').read_text(encoding='utf-8')
+
+        # 暂停期间事件路径、桥接通知、定价回写、换号监听不得绕过定时器拉起刷新或重建到期定时器
+        handle = app[app.index('private func handleToolActivity'):app.index('func observeToolTotals')]
+        self.assertIn('guard refreshPauseReasons.isEmpty else { return }', handle)
+        self.assertLess(handle.index('activityTracker.note('), handle.index('guard refreshPauseReasons.isEmpty else { return }'))
+
+        expiry = app[app.index('private func scheduleDynamicExpiry'):app.index('private func fitStatusItemWidth')]
+        self.assertIn('guard refreshPauseReasons.isEmpty', expiry)
+
+        pauses = app[app.index('private func observeRefreshPauses'):app.index('private func observePanelEnvironment')]
+        self.assertIn('activityExpiryTimer?.invalidate()', pauses)
+
+        doubao_obs = app[app.index('DoubaoWorkQuotaBridge.changed'):app.index('PanelView.syncProviderQuotaConfigOnLaunch')]
+        self.assertIn('refreshPauseReasons.isEmpty', doubao_obs)
+
+        claude_watch = app[app.index('private func setUpClaudeAccountWatch'):app.index('private func seedToolActivityFromLogs')]
+        self.assertIn('refreshPauseReasons.isEmpty', claude_watch)
+
+        pricing = app[app.index('func autoFetchPricing()'):app.index('@objc func handleStatusItemClick')]
+        self.assertIn('refreshPauseReasons.isEmpty', pricing)
+
+        # 悬停卡片暂停时卸下鼠标监视，非暂停时在菜单栏带宽外直接拦截，不触发 NSEvent.mouseLocation / button.window
+        paused_prop = card[card.index('var isPaused = false'):card.index('private let model')]
+        self.assertIn('detachMonitors()', paused_prop)
+        attach = card[card.index('func attach(to button: NSStatusBarButton)'):card.index('deinit {')]
+        self.assertIn('isInMenuBarBand(event.locationInWindow)', attach)
+        self.assertIn('isSuppressed()', attach)

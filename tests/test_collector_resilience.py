@@ -194,6 +194,82 @@ class LockTimeoutTests(unittest.TestCase):
     def test_default_wait_is_below_app_timeout(self):
         self.assertLess(USAGE._LOCK_WAIT_SECONDS, 180)
 
+    def test_scan_lock_timeout_skips_codex_event_writes_checkpoints_and_gc(self):
+        root = Path(self.tmp.name)
+        sessions = root / "codex_sessions" / "2026" / "12" / "13"
+        sessions.mkdir(parents=True)
+        now_iso = USAGE.datetime.now(USAGE.timezone.utc).isoformat()
+        rollout = sessions / "rollout-2026-12-13T10-00-00-lock.jsonl"
+        rollout.write_text(
+            "\n".join([
+                json.dumps({"timestamp": now_iso, "type": "session_meta",
+                            "payload": {"id": "lock-s1", "cwd": "/tmp/p"}}),
+                json.dumps({"timestamp": now_iso, "type": "turn_context",
+                            "payload": {"model": "gpt-5.5"}}),
+                json.dumps({"timestamp": now_iso, "type": "event_msg", "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "total_token_usage": {"input_tokens": 120, "cached_input_tokens": 0,
+                                              "output_tokens": 15, "reasoning_output_tokens": 0},
+                        "last_token_usage": {"input_tokens": 120, "cached_input_tokens": 0,
+                                             "output_tokens": 15, "reasoning_output_tokens": 0},
+                    },
+                }}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        # 预置一个孤儿 Codex 事件文件（超过 30 天）与一个不兼容版本的 manifest，
+        # 验证无锁时既不会写入新事件，也不会清理孤儿或整目录删掉。
+        events_dir = Path(USAGE._codex_event_cache_dir())
+        events_dir.mkdir(parents=True)
+        orphan = events_dir / ("a" * 64 + ".jsonl")
+        orphan.write_text('["old"]\n', encoding="utf-8")
+        old_stamp = time.time() - 30 * 86400
+        os.utime(orphan, (old_stamp, old_stamp))
+
+        shard_dir = Path(USAGE._scan_shard_dir())
+        shard_dir.mkdir(parents=True)
+        manifest = shard_dir / "manifest.json"
+        manifest.write_text(json.dumps({"format": 1, "shards": {}, "meta": {"v": 1}}), encoding="utf-8")
+
+        dsh_dir = root / "dsh_sessions"
+        stray = dsh_dir / "p1" / "s1" / "session.jsonl"
+        stray.parent.mkdir(parents=True)
+        stray.write_text("{}\n", encoding="utf-8")
+        os.utime(stray, (old_stamp, old_stamp))
+        (dsh_dir / "manifest.json").write_text("{}", encoding="utf-8")
+
+        self.hold()
+        with mock.patch.object(USAGE, "_LOCK_WAIT_SECONDS", 0.2), \
+             mock.patch.object(USAGE, "_CODEX_SCAN_CHECKPOINT_INTERVAL", 0.0), \
+             mock.patch.object(USAGE, "CODEX_DIR", str(root / "codex_sessions")), \
+             mock.patch.object(USAGE, "CODEX_ARCHIVED_DIR", str(root / "absent_archived")), \
+             mock.patch.object(USAGE, "DEEPSEEK_HARNESS_DIR", str(dsh_dir)), \
+             mock.patch.object(USAGE, "_LEDGER_FILE", str(root / "ledger.json")), \
+             mock.patch.object(USAGE, "_DEFAULT_SCAN_CACHE_FILE", str(root / "cache.json")), \
+             mock.patch.object(USAGE, "_LEGACY_SCAN_CACHE_FILE", str(root / "absent.json")), \
+             mock.patch.object(USAGE, "_write_sharded_scan_cache") as write_shards, \
+             mock.patch.dict(USAGE._LEDGER_CACHE, data={"v": 1, "tools": {}},
+                             dirty=False, urgent=False, readonly=False):
+            result = USAGE.compute(local_only=True)
+
+        self.assertIn("scan_lock", result["_errors"])
+        self.assertEqual(result["codex"]["ranges"]["all"]["in"], 120)
+        write_shards.assert_not_called()
+        self.assertEqual([p.name for p in events_dir.iterdir()], [orphan.name])
+        self.assertTrue(stray.exists())
+        self.assertFalse((root / "cache_gc.json").exists())
+        self.assertFalse((root / "scan_memo.json").exists())
+        self.assertEqual(json.loads(manifest.read_text())["meta"]["v"], 1)
+
+    def test_record_pricing_changes_skips_write_when_lock_times_out(self):
+        self.hold()
+        with mock.patch.object(USAGE, "_LOCK_WAIT_SECONDS", 0.2), \
+             mock.patch.object(USAGE, "_write_sharded_scan_cache") as write_shards:
+            USAGE._record_pricing_changes(["claude-sonnet-4.6"])
+        write_shards.assert_not_called()
+        self.assertFalse(Path(USAGE._scan_shard_dir()).exists())
+
 
 class ProviderQuotaDeadlineTests(unittest.TestCase):
     def test_stuck_provider_does_not_block_the_rest(self):

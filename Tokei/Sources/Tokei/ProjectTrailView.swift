@@ -16,19 +16,59 @@ struct TrailProject: Codable, Identifiable {
     var id: String { path }
 }
 
+final class ProjectTrailSelectionState: ObservableObject {
+    @Published var query = ""
+    @Published var showTemporary = false
+    @Published var sortByUsage = false
+}
+
 struct ProjectTrailView: View {
+    private final class LoadCoordinator {
+        var isMounted = false
+        var isVisible = false
+        var hasCached = false
+        var loadFailed = false
+        var generation = 0
+        var retryWork: DispatchWorkItem?
+    }
+
     @Binding var cached: [TrailProject]?
+    @ObservedObject var trimModel: PanelTrimModel
+    @ObservedObject private var selection: ProjectTrailSelectionState
     @State private var loading = false
     @State private var inFlight = false
     @State private var loadFailed = false
     @State private var autoRetries = 0
-    @State private var query = ""
-    @State private var showTemporary = false
+    @State private var coordinator = LoadCoordinator()
+    @Environment(\.tokeiPanelVisible) private var panelVisible
+    @Environment(\.tokeiPageActive) private var pageActive
     @AppStorage("pinnedProjects") private var pinnedRaw = ""
     /// 隐藏项目名（和用量页「项目排行」同一个开关）。
     @AppStorage("hideProjects") private var hideProjects = false
+
+    init(cached: Binding<[TrailProject]?>,
+         trimModel: PanelTrimModel = PanelTrimModel(),
+         selection: ProjectTrailSelectionState = ProjectTrailSelectionState()) {
+        self._cached = cached
+        self._trimModel = ObservedObject(wrappedValue: trimModel)
+        self._selection = ObservedObject(wrappedValue: selection)
+    }
+
+    private var query: String {
+        get { selection.query }
+        nonmutating set { selection.query = newValue }
+    }
+
+    private var showTemporary: Bool {
+        get { selection.showTemporary }
+        nonmutating set { selection.showTemporary = newValue }
+    }
+
     /// false = 最近活跃（分组），true = 用量最多（按 token 从多到少，不分组）。
-    @State private var sortByUsage = false
+    private var sortByUsage: Bool {
+        get { selection.sortByUsage }
+        nonmutating set { selection.sortByUsage = newValue }
+    }
 
     private var projects: [TrailProject] { cached ?? [] }
 
@@ -123,7 +163,7 @@ struct ProjectTrailView: View {
             searchBar
             HStack(spacing: 8) {
                 ChoiceSegmented(options: [(id: false, label: L("最近")), (id: true, label: L("用量最多"))],
-                                selection: $sortByUsage)
+                                selection: $selection.sortByUsage)
                     .frame(width: 170)
                 Spacer()
             }
@@ -174,7 +214,38 @@ struct ProjectTrailView: View {
             }
         }
         .animation(Motion.page, value: loading)
-        .onAppear { if cached == nil { loadData() } }
+        .onAppear {
+            coordinator.isMounted = true
+            let visible = panelVisible && pageActive
+            coordinator.isVisible = visible
+            coordinator.hasCached = cached != nil
+            coordinator.loadFailed = loadFailed
+            if visible && (cached == nil || loadFailed) {
+                loadData(silent: cached != nil, manual: true)
+            }
+        }
+        .onDisappear {
+            coordinator.isMounted = false
+            coordinator.isVisible = false
+            coordinator.generation &+= 1
+            inFlight = false
+            loading = false
+            cancelRetry()
+        }
+        .onChange(of: trimModel.token) { _ in
+            coordinator.generation &+= 1
+            inFlight = false
+            loading = false
+            loadFailed = false
+            coordinator.loadFailed = false
+            cancelRetry()
+        }
+        .onChange(of: panelVisible && pageActive) { visible in
+            handleVisibilityChange(visible)
+        }
+        .onChange(of: cached == nil) { isEmpty in
+            coordinator.hasCached = !isEmpty
+        }
     }
 
     var searchBar: some View {
@@ -182,7 +253,7 @@ struct ProjectTrailView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: Theme.fontSize(10), weight: .medium))
                 .foregroundStyle(Theme.tTertiary)
-            TextField(L("搜索项目…"), text: $query)
+            TextField(L("搜索项目…"), text: $selection.query)
                 .font(.system(size: Theme.fontSize(11)))
                 .textFieldStyle(.plain)
                 .foregroundStyle(Theme.tPrimary)
@@ -447,12 +518,35 @@ struct ProjectTrailView: View {
         dateFormatter.date(from: s)
     }
 
+    private func handleVisibilityChange(_ visible: Bool) {
+        coordinator.isVisible = visible
+        if visible {
+            if !coordinator.hasCached || coordinator.loadFailed {
+                loadData(silent: coordinator.hasCached, manual: true)
+            }
+        } else {
+            cancelRetry()
+        }
+    }
+
+    private func cancelRetry() {
+        coordinator.retryWork?.cancel()
+        coordinator.retryWork = nil
+    }
+
     func loadData(silent: Bool = false, manual: Bool = true) {
         // 同一时刻只有一个在途请求，避免重试风暴。
         guard !inFlight else { return }
+        cancelRetry()
         inFlight = true
-        if manual { autoRetries = 0 }
+        if manual {
+            autoRetries = 0
+            loadFailed = false
+            coordinator.loadFailed = false
+        }
         if !silent { loading = true }
+        let generation = coordinator.generation
+        let trimToken = trimModel.token
         DispatchQueue.global(qos: .utility).async {
             let result = DataLoader.runScriptRaw(args: ["--projects"], timeout: 90)
             // 成功返回空数组 = 真没有项目；退出码非 0、超时或解析失败 = 读取失败，不覆盖已有列表。
@@ -460,29 +554,46 @@ struct ProjectTrailView: View {
                 ? try? JSONDecoder().decode([TrailProject].self, from: Data(result.stdout.utf8))
                 : nil
             DispatchQueue.main.async {
+                guard coordinator.isMounted,
+                      coordinator.generation == generation,
+                      trimModel.token == trimToken,
+                      !(trimModel.isTrimmed && !RenderMode.offscreen) else { return }
                 inFlight = false
                 if let list {
                     cached = list
+                    coordinator.hasCached = true
                     loadFailed = false
+                    coordinator.loadFailed = false
                 } else if RenderMode.offscreen {
                     // 离屏截图用假数据时采集器是关的，照旧显示空列表，不算读取失败。
                     cached = cached ?? []
+                    coordinator.hasCached = true
                 } else {
                     loadFailed = true
+                    coordinator.loadFailed = true
                     fputs("Tokei projects failed: exit=\(result.exitCode) timeout=\(result.timedOut)\n", stderr)
-                    scheduleRetry()
+                    if coordinator.isVisible {
+                        scheduleRetry()
+                    }
                 }
                 withAnimation(Motion.page) { loading = false }
             }
         }
     }
 
-    /// 失败后 30 秒自动重试一次，最多 3 次；手动点刷新会重新计数。
+    /// 失败后 30 秒自动重试一次，最多 3 次；手动点刷新会重新计数。仅在页面与面板可见时调度和执行。
     private func scheduleRetry() {
-        guard autoRetries < 3, !RenderMode.offscreen else { return }
+        guard coordinator.isVisible, autoRetries < 3, !RenderMode.offscreen else { return }
         autoRetries += 1
+        cancelRetry()
+        let work = DispatchWorkItem {
+            guard coordinator.isVisible, coordinator.loadFailed else { return }
+            coordinator.retryWork = nil
+            loadData(silent: coordinator.hasCached, manual: false)
+        }
+        coordinator.retryWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
-            if loadFailed { loadData(silent: cached != nil, manual: false) }
+            if !work.isCancelled { work.perform() }
         }
     }
 }

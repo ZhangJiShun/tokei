@@ -124,23 +124,31 @@ struct HeatDetailCard: View {
     }
 }
 
+final class DashboardSelectionState: ObservableObject {
+    @Published var wrappedPeriod: WrappedPeriod = .all
+    @Published var heatRange: Int = 2
+}
+
 struct DashboardView: View, Equatable {
     let store: Store
     /// 观察面板闸门而不是 Store：面板收起时不随后台刷新重算（见 StoreGate）。
     @ObservedObject private var gate: StoreGate
+    @ObservedObject private var selection: DashboardSelectionState
 
     static func == (lhs: DashboardView, rhs: DashboardView) -> Bool {
-        lhs.store === rhs.store
+        lhs.store === rhs.store && lhs.selection === rhs.selection
     }
 
-    init(store: Store) {
+    init(store: Store, selection: DashboardSelectionState = DashboardSelectionState()) {
         self.store = store
         self._gate = ObservedObject(wrappedValue: store.gate)
-        if let cached = DashboardRepository.shared.payload(for: .all) {
+        self._selection = ObservedObject(wrappedValue: selection)
+        let period = selection.wrappedPeriod
+        if let cached = DashboardRepository.shared.payload(for: period) {
             let resolved = Self.resolveScope(
                 store: store,
-                period: .all,
-                rangeKey: .all,
+                period: period,
+                rangeKey: Self.rangeKey(for: period),
                 baseDaily: cached.daily,
                 baseModels: cached.models,
                 baseProviderModels: cached.provider_models ?? [],
@@ -159,7 +167,7 @@ struct DashboardView: View, Equatable {
     }
     @ObservedObject private var dashboardRepository = DashboardRepository.shared
     @State private var scopeStale = false
-    /// 用量页此刻是不是正在显示（统计页和「用量」这一半都在前面）。2026-12-04 起统计页切走只是藏起来、还可能在后面预搭：
+    /// 用量页此刻是不是正在显示（统计页和「用量」这一半都在前面）。2026-12-04 起统计页切走只是藏起来：
     /// 藏着的时候不跑 --dashboard 采集，只记下数据过期，换上来再补（见 `onPageShown`）。
     @State private var pageShown = false
     @State private var daily: [DailyCost] = []
@@ -172,17 +180,30 @@ struct DashboardView: View, Equatable {
     @State private var baseWrapped: WrappedData? = nil
     @State private var loading = true
     @State private var loadFailed = false
-    @State private var wrappedPeriod: WrappedPeriod = .all
     @AppStorage("hideProjects") private var hideProjects = false
 
-    private var providerRangeKey: RangeKey {
-        switch wrappedPeriod {
+    private var wrappedPeriod: WrappedPeriod {
+        get { selection.wrappedPeriod }
+        nonmutating set { selection.wrappedPeriod = newValue }
+    }
+
+    private var heatRange: Int {
+        get { selection.heatRange }
+        nonmutating set { selection.heatRange = newValue }
+    }
+
+    private static func rangeKey(for period: WrappedPeriod) -> RangeKey {
+        switch period {
         case .day: return .today
         case .week: return .week
         case .month: return .month
         case .year: return .year
         case .all: return .all
         }
+    }
+
+    private var providerRangeKey: RangeKey {
+        Self.rangeKey(for: wrappedPeriod)
     }
 
     var body: some View {
@@ -203,7 +224,7 @@ struct DashboardView: View, Equatable {
                     .frame(height: 120)
             } else {
                 if let w = wrapped, w.total_tokens > 0 {
-                    WrappedView(data: w, period: $wrappedPeriod) { p in loadWrapped(p) }
+                    WrappedView(data: w, period: $selection.wrappedPeriod) { p in loadWrapped(p) }
                         .staggerIn(0)
                 }
                 if !models.isEmpty {
@@ -224,10 +245,15 @@ struct DashboardView: View, Equatable {
                 }
             }
         }
-        // 一出现先摆上缓存（没有就骨架）；真正去拉数据等这一页显示出来（预搭着、没人看时不跑采集）。
+        // 一出现先摆上缓存（没有就骨架）；真正去拉数据等这一页显示出来（还在后面排着、没人看时不跑采集）。
         .onAppear { loadData(showLoading: true, fetch: false) }
-        .onPageActivity { pageShown = $0 }
+        .onDisappear { dashboardRepository.setVisible(false) }
+        .onPageActivity { active in
+            pageShown = active
+            dashboardRepository.setVisible(store.popoverVisible && active)
+        }
         .onPageShown {
+            dashboardRepository.setVisible(store.popoverVisible && pageShown)
             if scopeStale {
                 scopeStale = false
                 applyCachedScope(animated: false)
@@ -240,7 +266,7 @@ struct DashboardView: View, Equatable {
             // The popover view tree stays alive while closed: skip the scope recompute and the
             // --dashboard collector unless the panel is actually visible; scopeStale makes the
             // recompute happen when it becomes visible again.
-            // 2026-12-04：用量页藏在后面（常驻、预搭）时同样不算，换上来时由 onPageShown 补。
+            // 2026-12-04：用量页藏在后面时同样不算，换上来时由 onPageShown 补。
             if store.popoverVisible && pageShown {
                 applyCachedScope(animated: false)
                 dashboardRepository.load(wrappedPeriod, force: true)
@@ -251,6 +277,7 @@ struct DashboardView: View, Equatable {
         .onChange(of: store.popoverVisible) { visible in
             // Reopening may skip onAppear. force: false lets the repository's
             // 30s freshness window skip a just-closed reload.
+            dashboardRepository.setVisible(visible && pageShown)
             if visible && pageShown {
                 if scopeStale {
                     scopeStale = false
@@ -258,6 +285,10 @@ struct DashboardView: View, Equatable {
                 }
                 dashboardRepository.load(wrappedPeriod, force: false)
             }
+        }
+        .onReceive(store.panelTrimModel.$token) { _ in
+            guard !store.popoverVisible else { return }
+            clearLocalCache()
         }
         .onReceive(dashboardRepository.$payloads) { payloads in
             guard let payload = payloads[wrappedPeriod.rawValue] else { return }
@@ -351,7 +382,6 @@ struct DashboardView: View, Equatable {
 
     // MARK: - Heatmap
 
-    @State private var heatRange = 2  // 0=日(7天) 1=月 2=年
     @State private var selectedCell: String? = nil
     /// 收起动画期间详情卡还要画着上一次选的那天。
     @State private var lastCell: String? = nil
@@ -363,9 +393,9 @@ struct DashboardView: View, Equatable {
                     .font(.system(size: Theme.fontSize(13), weight: .bold))
                 Spacer()
                 ChoiceSegmented(options: [(id: 0, label: L("周")), (id: 1, label: L("月")), (id: 2, label: L("年"))],
-                                selection: $heatRange)
+                                selection: $selection.heatRange)
                     .frame(width: 130)
-                    .onChange(of: heatRange) { _ in selectedCell = nil }
+                    .onChange(of: selection.heatRange) { _ in selectedCell = nil }
             }
             // 统一折叠组件：点格子后详情卡从格子下面长开；换一天只换内容，不重新长。
             VStack(alignment: .leading, spacing: 0) {
@@ -596,6 +626,22 @@ struct DashboardView: View, Equatable {
             apply(cached, animated: false)
         }
         dashboardRepository.load(period)
+    }
+
+    private func clearLocalCache() {
+        baseDaily = []
+        baseModels = []
+        baseProviderModels = []
+        baseWrapped = nil
+        daily = []
+        models = []
+        providerModels = []
+        wrapped = nil
+        selectedCell = nil
+        lastCell = nil
+        scopeStale = false
+        loadFailed = false
+        loading = true
     }
 
     func apply(_ payload: DashboardPayload, animated: Bool) {

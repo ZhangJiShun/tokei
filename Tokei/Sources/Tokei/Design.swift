@@ -863,54 +863,6 @@ struct AccountBadge: View {
     }
 }
 
-/// 下拉选择：灰色半透明按钮 + 系统菜单（替代原生菜单 Picker）。
-struct ChoiceMenu<ID: Hashable>: View {
-    var options: [(id: ID, label: String)]
-    @Binding var selection: ID
-    var minWidth: CGFloat = 112
-
-    var body: some View {
-        let current = options.first { $0.id == selection }?.label ?? ""
-        Menu {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                Button {
-                    selection = option.id
-                } label: {
-                    if option.id == selection {
-                        Label(option.label, systemImage: "checkmark")
-                    } else {
-                        Text(option.label)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(current)
-                    .font(.system(size: Theme.fontSize(11.5)))
-                    .foregroundStyle(Theme.tPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: Theme.fontSize(8.5), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
-            }
-            .padding(.horizontal, 10)
-            .frame(minWidth: minWidth, minHeight: 26)
-            .background {
-                if Theme.liquid {
-                    LiquidControlSurface(shape: Capsule(style: .continuous))
-                } else {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-    }
-}
-
 /// 开关：照本机系统开关（NSSwitch，macOS 26 起）的样子自己画——轨道约 2.3 : 1，胶囊形滑块占轨道宽的六成，
 /// 四周留 1.5pt；「开」用系统强调色（系统设置里换了强调色就跟着变），「关」是系统填充灰。
 /// 自己画是因为面板不是焦点窗口，原生开关在这里会把「开」画成灰色。小号 42×19、常规 52×23（2026-11-18 定稿）。

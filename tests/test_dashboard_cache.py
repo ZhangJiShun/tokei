@@ -12,18 +12,25 @@ except ImportError:
 
 
 class DashboardCacheTests(unittest.TestCase):
-    def test_store_prewarms_once_after_pending_refreshes_finish(self):
+    def test_store_prewarms_quota_detail_on_visible_without_dashboard_prewarm(self):
         root = Path(__file__).resolve().parents[1]
-        source = (root / "Tokei" / "Sources" / "Tokei" / "AppStore.swift").read_text()
+        store = (root / "Tokei" / "Sources" / "Tokei" / "AppStore.swift").read_text()
 
-        self.assertIn(
-            "if !self.dashboardPrewarmStarted",
-            source,
-        )
-        self.assertIn(
-            "DashboardRepository.shared.load(.all, force: true)",
-            source,
-        )
+        self.assertNotIn("dashboardPrewarmStarted", store)
+        self.assertNotIn("DashboardRepository.shared.load(", store)
+        self.assertIn("if !willRetry { self.prewarmQuotaDetailIfReady() }", store)
+        self.assertIn("self.prewarmQuotaDetailIfReady()", store)
+
+        prewarm_fn = _swift_modifier_block(store, "private func prewarmQuotaDetailIfReady()")
+        self.assertIsNotNone(prewarm_fn)
+        self.assertIn("guard quotaDetailPrewarmPending, popoverVisible else { return }", prewarm_fn)
+        self.assertIn("quotaDetailPrewarmPending = false", prewarm_fn)
+        self.assertIn("QuotaDetailRepository.shared.load(force: false)", prewarm_fn)
+
+        repo = (root / "Tokei" / "Sources" / "Tokei" / "DashboardRepository.swift").read_text()
+        self.assertIn("private var inFlight: [String: Int] = [:]", repo)
+        self.assertIn("memoryGeneration &+= 1", repo)
+        self.assertIn("inFlight.removeAll()", repo)
 
     def test_dashboard_days_are_cached_only_when_changed(self):
         cache = {"_dirty": False}

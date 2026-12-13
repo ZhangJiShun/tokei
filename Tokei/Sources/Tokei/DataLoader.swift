@@ -79,7 +79,6 @@ final class DataLoader {
     }
 
     private static let claudeQuotaStaleTTL = 30 * 60
-    private static let claudeExhaustedQuotaStaleTTL = 2 * 60 * 60
     private static let claudeQuotaFullScanInterval = 6 * 60 * 60
     private static let claudeQuotaRetryScanInterval = 5 * 60
     private static let claudeCacheFileLimit = 16 * 1024 * 1024
@@ -856,17 +855,6 @@ final class DataLoader {
               )
         else { return nil }
         return String(data: data, encoding: .utf8)
-    }
-
-    static func writeSyncSnapshot(_ completion: @escaping (Bool) -> Void) {
-        DispatchQueue.global(qos: .utility).async {
-            let result = runScriptRaw(args: ["--write-sync"], timeout: 120)
-            let ok = !result.timedOut && result.exitCode == 0
-            if !ok {
-                fputs("Tokei sync snapshot failed: exit=\(result.exitCode) timeout=\(result.timedOut)\n\(result.stderr)\n", stderr)
-            }
-            DispatchQueue.main.async { completion(ok) }
-        }
     }
 
     private static let pythonPath: String = {

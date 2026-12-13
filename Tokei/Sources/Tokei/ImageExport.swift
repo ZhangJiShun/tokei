@@ -15,39 +15,10 @@ enum ImageExport {
         return pngData(from: cg)
     }
 
-    /// 放进剪贴板的图按「像素尺寸」标注（72 DPI），避免微信、飞书等按 144 DPI 缩半后再放大发糊。
-    static func fullPixelImage(_ image: NSImage) -> NSImage? {
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let rep = NSBitmapImageRep(cgImage: cg)
-        let pixels = NSSize(width: cg.width, height: cg.height)
-        rep.size = pixels
-        let full = NSImage(size: pixels)
-        full.addRepresentation(rep)
-        return full
-    }
-
     @discardableResult
     static func writePNG(_ image: NSImage?, to path: String) -> Bool {
         guard let data = pngData(from: image) else { return false }
         return (try? data.write(to: URL(fileURLWithPath: path))) != nil
-    }
-
-    @MainActor
-    static func writeToPasteboard(_ image: NSImage?) -> Bool {
-        guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
-        let rep = NSBitmapImageRep(cgImage: cg)
-        let pixels = NSSize(width: cg.width, height: cg.height)
-        rep.size = pixels
-        let full = NSImage(size: pixels)
-        full.addRepresentation(rep)
-
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        var ok = pb.writeObjects([full])
-        if let data = rep.representation(using: .png, properties: [:]) {
-            ok = pb.setData(data, forType: .png) || ok
-        }
-        return ok
     }
 
     /// 后台线程直接从 CGImage 编 TIFF + PNG，再回主线程写剪贴板，避免几千像素高的整页图卡住主线程。
