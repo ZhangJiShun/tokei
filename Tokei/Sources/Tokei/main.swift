@@ -24,6 +24,12 @@ if let idx = CommandLine.arguments.firstIndex(of: "--make-icon") {
     AppIconRenderer.run(path: out)
 }
 
+if let idx = CommandLine.arguments.firstIndex(of: "--make-iconset") {
+    let out = CommandLine.arguments.count > idx + 1
+        ? CommandLine.arguments[idx + 1] : "/tmp/AppIcon.iconset"
+    AppIconRenderer.runIconset(dir: out)
+}
+
 if let idx = CommandLine.arguments.firstIndex(of: "--lang"),
    CommandLine.arguments.count > idx + 1 {
     // 离屏截图检查各语言排版用：Tokei --lang en --shot /tmp/en.png

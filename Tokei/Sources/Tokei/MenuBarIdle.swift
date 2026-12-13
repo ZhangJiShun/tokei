@@ -107,7 +107,7 @@ struct MenuBarIdlePreview: View {
         HStack(spacing: 6) {
             switch plan.content {
             case .mark:
-                Image(systemName: "timer").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.tPrimary)
+                BrandMarkShape(style: .compact).fill(Theme.tPrimary).frame(width: 14, height: 14)
             case .rings(let rings):
                 ForEach(Array(rings.enumerated()), id: \.offset) { _, ring in
                     HStack(spacing: 4) {

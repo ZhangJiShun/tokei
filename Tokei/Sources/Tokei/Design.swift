@@ -98,16 +98,9 @@ struct PanelBrandLabel: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            // 品牌 Logo：香槟金。
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Theme.brand)
-                Image(systemName: "timer")
-                    .font(.system(size: Theme.fontSize(14), weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 28, height: 28)
-            .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+            // 品牌 Logo：珊瑚方块 + 自绘秒表（和应用图标同一套）。
+            BrandTile(size: 28)
+                .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
             .overlay(alignment: .topTrailing) {
                 if let e = Self.festiveEmoji() {
                     Text(e).font(.system(size: Theme.fontSize(11))).offset(x: 6, y: -6)

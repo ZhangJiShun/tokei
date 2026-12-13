@@ -140,8 +140,11 @@ enum Theme {
             separator: ink(light: 0.11, dark: 0.09))
     }
 
+    /// 品牌渐变：应用图标、面板标题栏方块、久坐提醒共用这一份（#F9B396 → #EE8A6E → #DC6450）。
     static var brand: LinearGradient {
-        LinearGradient(colors: [Color(red: 0.97, green: 0.66, blue: 0.55), Color(red: 0.88, green: 0.44, blue: 0.35)],
+        LinearGradient(colors: [Color(red: 0xF9 / 255, green: 0xB3 / 255, blue: 0x96 / 255),
+                                Color(red: 0xEE / 255, green: 0x8A / 255, blue: 0x6E / 255),
+                                Color(red: 0xDC / 255, green: 0x64 / 255, blue: 0x50 / 255)],
                        startPoint: .top, endPoint: .bottom)
     }
 

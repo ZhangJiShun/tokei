@@ -167,13 +167,7 @@ struct ReminderHUDView: View {
     var message: String
     var body: some View {
         HStack(spacing: 11) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Theme.brand)
-                Image(systemName: "timer").font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 44, height: 44)
+            BrandTile(size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.tPrimary)
                 Text(message).font(.system(size: 11)).foregroundStyle(Theme.tSecondary)

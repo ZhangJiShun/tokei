@@ -401,34 +401,10 @@ enum MenuBarDynamic {
 // MARK: - Tokei 标
 
 extension MenuBarDynamic {
-    /// Tokei 自己的标（秒表）。系统符号做成模板图，随菜单栏深浅自动换色。
+    /// Tokei 自己的标（自绘秒表，见 BrandMark）。没有状态点时是模板图，随菜单栏深浅自动换色。
     /// 用在没有任何额度可显示的时候（「仅图标」、额度来源全关、数据还没读到）。
     static func brandMark(dot: NSColor? = nil) -> NSImage {
-        let side: CGFloat = 18
-        let symbol = NSImage(systemSymbolName: "timer", accessibilityDescription: "Tokei")?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
-        guard dot != nil else {
-            let plain = symbol ?? NSImage(size: NSSize(width: side, height: side))
-            plain.isTemplate = true
-            return plain
-        }
-        // 带状态点（保持唤醒 / 额度告急）：模板图不能带颜色，所以改成绘制时取墨色的非模板图。
-        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            if let symbol {
-                let mask = NSImage(size: symbol.size, flipped: false) { r in
-                    symbol.draw(in: r)
-                    MenuBarInk.color.set()
-                    r.fill(using: .sourceAtop)
-                    return true
-                }
-                let size = symbol.size
-                mask.draw(in: NSRect(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2,
-                                     width: size.width, height: size.height))
-            }
-            dot?.setFill()
-            NSBezierPath(ovalIn: NSRect(x: rect.width - 6, y: 0.5, width: 5, height: 5)).fill()
-            return true
-        }
+        BrandMark.menuBarImage(dot: dot, ink: { MenuBarInk.color })
     }
 }
 

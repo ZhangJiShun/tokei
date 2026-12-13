@@ -584,24 +584,24 @@ enum ShareShot {
     }
 }
 
-// 品牌 Logo(用于 app icon / 通知图标):珊瑚渐变 squircle + 白色知度符号。
+// 应用图标（.icns 的每一张都从这里画）：珊瑚渐变圆角方块 + 自绘秒表（BrandMark）。
+// 1024 画布里方块 824、四周留阴影；比 64 像素小的几张用加粗版，见 AppIconRenderer。
 struct LogoView: View {
+    var style: BrandMark.Style = .detail
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 185, style: .continuous)
+        let compact = style == .compact
         ZStack {
             ZStack {
-                RoundedRectangle(cornerRadius: 185, style: .continuous)
-                    .fill(LinearGradient(colors: [
-                        Color(red: 0.97, green: 0.64, blue: 0.50),
-                        Color(red: 0.90, green: 0.46, blue: 0.37),
-                        Color(red: 0.82, green: 0.38, blue: 0.33)],
-                        startPoint: .top, endPoint: .bottom))
-                RoundedRectangle(cornerRadius: 185, style: .continuous)
-                    .fill(LinearGradient(colors: [.white.opacity(0.28), .clear],
-                        startPoint: .top, endPoint: .center))
-                Image(systemName: "timer")
-                    .font(.system(size: 440, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.20), radius: 22, y: 10)
+                shape.fill(Theme.brand)
+                shape.fill(LinearGradient(colors: [.white.opacity(0.16), .clear],
+                                          startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)))
+                shape.strokeBorder(.white.opacity(0.22), lineWidth: 3)
+                BrandMarkShape(style: style)
+                    .fill(.white)
+                    .frame(width: compact ? 572 : 500, height: compact ? 572 : 500)
+                    .shadow(color: Color(red: 0.54, green: 0.18, blue: 0.12).opacity(compact ? 0 : 0.16), radius: 5, y: 6)
             }
             .frame(width: 824, height: 824)
             .shadow(color: .black.opacity(0.28), radius: 34, y: 20)
@@ -610,20 +610,37 @@ struct LogoView: View {
     }
 }
 
+/// `Tokei --make-icon out.png`：画一张 1024 的图标。
+/// `Tokei --make-iconset AppIcon.iconset`：画齐 .icns 要的 10 张（再用 `iconutil -c icns` 打包）。
 enum AppIconRenderer {
     static func run(path: String) {
         _ = NSApplication.shared
+        MainActor.assumeIsolated { write(LogoView(), pixels: 1024, to: path) }
+        exit(0)
+    }
+
+    static func runIconset(dir: String) {
+        _ = NSApplication.shared
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         MainActor.assumeIsolated {
-            let r = ImageRenderer(content: LogoView())
-            r.scale = 1
-            if let cg = r.cgImage {
-                let rep = NSBitmapImageRep(cgImage: cg)
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: URL(fileURLWithPath: path))
-                }
+            for (points, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
+                let pixels = points * scale
+                let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
+                write(LogoView(style: pixels < 64 ? .compact : .detail), pixels: pixels, to: dir + "/" + name)
             }
         }
         exit(0)
+    }
+
+    @MainActor private static func write(_ view: LogoView, pixels: Int, to path: String) {
+        let r = ImageRenderer(content: view)
+        r.scale = CGFloat(pixels) / 1024
+        guard let cg = r.cgImage,
+              let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+            fputs("Tokei: 图标渲染失败 \(path)\n", stderr)
+            return
+        }
+        try? png.write(to: URL(fileURLWithPath: path))
     }
 }
 

@@ -187,6 +187,9 @@ _EXPLICIT_SSOT_SYMBOLS: tuple[tuple[str, str], ...] = (
     ("CardChrome", "LiquidGlass.swift"),
     ("PanelSwitchButtonStyle", "LiquidGlass.swift"),
     ("Motion", "Motion.swift"),
+    ("BrandTile", "BrandMark.swift"),
+    ("BrandMarkShape", "BrandMark.swift"),
+    ("BrandMark", "BrandMark.swift"),
     ("SyncSetupService", "SyncSetupService.swift"),
 )
 
