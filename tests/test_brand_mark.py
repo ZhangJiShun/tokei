@@ -43,6 +43,16 @@ class BrandMarkTests(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertIn(needle, (SRC / name).read_text(encoding="utf-8"))
 
+    def test_panel_tiles_use_thin_glyph_at_original_size(self):
+        # 28pt 标题栏套加粗版时秒表白色面积比原来多一半，看着发胀；方块一律用细线版、圆角 8/28。
+        text = (SRC / "BrandMark.swift").read_text(encoding="utf-8")
+        tile = text[text.index("struct BrandTile"):]
+        tile = tile[:tile.index("\n}\n")]
+        self.assertIn("BrandMarkShape(style: .detail)", tile)
+        self.assertNotIn(".compact", tile)
+        self.assertIn("tileCornerRatio: CGFloat = 8.0 / 28.0", text)
+        self.assertIn("tileGlyphRatio: CGFloat = 0.64", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -67,8 +67,10 @@ enum BrandMark {
         return path(style).copy(using: &t) ?? path(style)
     }
 
-    /// 方块圆角占边长的比例，和系统应用图标一致。
-    static let cornerRatio: CGFloat = 0.225
+    /// 面板里小方块的圆角占边长的比例（28pt 方块圆角 8）。比应用图标的 22.5% 圆一些，小尺寸看着更柔和。
+    static let tileCornerRatio: CGFloat = 8.0 / 28.0
+    /// 秒表占方块边长的比例：和原来系统符号的视觉大小一致。
+    static let tileGlyphRatio: CGFloat = 0.64
 }
 
 /// 秒表标的 SwiftUI 形状。
@@ -77,20 +79,20 @@ struct BrandMarkShape: Shape {
     func path(in rect: CGRect) -> Path { Path(BrandMark.path(style, in: rect)) }
 }
 
-/// 带珊瑚底的品牌方块：面板标题栏（28）、久坐提醒（44）等。比 32pt 小的用加粗版。
+/// 带珊瑚底的品牌方块：面板标题栏（28）、久坐提醒（44）等。
+/// 一律用细线版：28pt 套加粗版会显得秒表发胀（他看过对比定的，tests/test_brand_mark.py 守着）。
 struct BrandTile: View {
     var size: CGFloat
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * BrandMark.cornerRatio, style: .continuous)
-        let compact = size < 32
+        let shape = RoundedRectangle(cornerRadius: size * BrandMark.tileCornerRatio, style: .continuous)
         ZStack {
             shape.fill(Theme.brand)
             shape.fill(LinearGradient(colors: [.white.opacity(0.16), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)))
             shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
-            BrandMarkShape(style: compact ? .compact : .detail)
+            BrandMarkShape(style: .detail)
                 .fill(.white)
-                .frame(width: size * (compact ? 0.68 : 0.6), height: size * (compact ? 0.68 : 0.6))
+                .frame(width: size * BrandMark.tileGlyphRatio, height: size * BrandMark.tileGlyphRatio)
         }
         .frame(width: size, height: size)
     }
