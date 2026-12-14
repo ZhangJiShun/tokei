@@ -60,7 +60,7 @@ class AIHotNewsWiringTests(unittest.TestCase):
     def test_big_cards_open_from_anywhere(self):
         """2026-12-01 用户要求：大卡（热点第 1 名、日报头条）在卡片范围内随便点一下就展开。"""
         page = self.read("NewsPageView.swift")
-        self.assertGreaterEqual(page.count(".newsTapCard(radius: 18)"), 2)
+        self.assertGreaterEqual(page.count(".newsTapCard(radius: Theme.featureCardRadius)"), 2)
 
     def test_news_refinements_wiring(self):
         """细节优化守卫：切页/翻天回顶、顶部刷新联动资讯、快讯无摘要直达、正文不画粗体竖线双标题。"""

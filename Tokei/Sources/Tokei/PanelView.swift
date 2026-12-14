@@ -468,22 +468,22 @@ struct PanelView: View {
     /// 内容树的身份：皮肤变了就整棵重建（配色 token 是全局的，不重建的话没变化的视图不会重新取色）。
     var contentIdentity: String { store.skin.rawValue }
 
-    /// 标题栏 + 首页多一条时间范围切换，固定在面板顶部。
+    /// 标题栏 + 统计/资讯顶部的页内切换条，固定在面板顶部。
     var headerBar: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+                .padding(.horizontal, Theme.headerHorizontalPad)
+                .padding(.top, Theme.headerTopPad)
             // 总览的时间范围切换已挪进「用量一体卡」（2026-11-25 效果图 v9），标题栏下不再有这一条。
             // 「统计」的「额度 | 用量」切换固定在标题栏下面（不跟着页面重建），液态玻璃镜片才能滑过去。
             if mode.isStats {
                 statsSwitcher
-                    .padding(.horizontal, PanelTabBar.edgeInset - Theme.outerPad)
+                    .padding(.horizontal, Theme.outerPad)
             } else if mode == .news {
                 newsSwitcher
-                    .padding(.horizontal, PanelTabBar.edgeInset - Theme.outerPad)
+                    .padding(.horizontal, Theme.outerPad)
             }
         }
-        .padding(.horizontal, Theme.outerPad)
-        .padding(.top, 10)
         .padding(.bottom, 6)
     }
 
@@ -1365,9 +1365,9 @@ struct PanelView: View {
         }
     }
 
-    /// 用量一体卡的圆角与里面时间分段的边距：分段胶囊半径 14 + 边距 6 = 20，四角和胶囊同心。
-    static let hubInset: CGFloat = 6
-    static let hubRadius: CGFloat = 20
+    /// 用量一体卡的圆角与里面时间分段的边距：统一走 Theme 阶梯，四角与内部分段胶囊同心协调。
+    static let hubInset: CGFloat = Theme.hubCardInset
+    static let hubRadius: CGFloat = Theme.hubCardRadius
 
     /// 一体卡里的分组小标题（上面一条细分隔线）。
     func hubSection(_ title: String, trailing: String? = nil) -> some View {

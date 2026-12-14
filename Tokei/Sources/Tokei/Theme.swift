@@ -96,9 +96,26 @@ enum Theme {
 
     /// 所有页面统一的面板宽度（不再有 322 / 640 两套）。
     static let panelWidth: CGFloat = 380
-    /// 面板四角的圆角半径（窗口、复制出来的图共用）。
-    static let panelCornerRadius: CGFloat = 20
-    static let cardRadius: CGFloat = 14
+    /// 面板四角的苹果连续曲率圆角半径（窗口、复制出来的图、离屏轮廓截图共用）。
+    static let panelCornerRadius: CGFloat = 44
+    /// 迷你悬停面板（宽 232）的独立连续圆角，按同比例收敛避免切角。
+    static let miniPanelCornerRadius: CGFloat = 26
+    /// 面板内悬浮弹层（快捷 / 提醒 / 额外重置 / 悬浮底栏「更多」菜单）共用圆角。
+    static let popoverCornerRadius: CGFloat = 22
+    /// 久坐提醒 HUD（320×80，内嵌 44pt 品牌标 r≈12.6 + 边距 12）同心圆角。
+    static let hudCornerRadius: CGFloat = 24
+    /// 总览「用量一体卡」圆角与内部时间分段边距。
+    static let hubCardRadius: CGFloat = 24
+    static let hubCardInset: CGFloat = 8
+    /// 资讯页头条 / 日报首卡等重点大卡片圆角。
+    static let featureCardRadius: CGFloat = 22
+    /// 标准内容卡片圆角（账号 / 额度 / 设置 / 回顾 / 展开工具卡 / 单卡分享图共用）。
+    static let cardRadius: CGFloat = 18
+    /// 卡片内部次级嵌套卡圆角（热力图详情、额外重置说明卡）。
+    static let subCardRadius: CGFloat = 14
+    /// 标题栏为大圆角留出的左右 / 顶部安全内边距（真实面板与分享图头部共用）。
+    static let headerHorizontalPad: CGFloat = 18
+    static let headerTopPad: CGFloat = 15
     static let outerPad: CGFloat = 12
     static let cardSpacing: CGFloat = 10
 

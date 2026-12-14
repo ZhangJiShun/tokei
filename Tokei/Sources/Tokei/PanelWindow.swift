@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// 菜单栏面板的窗口。
 ///
@@ -39,6 +40,8 @@ final class PanelWindow: NSPanel {
 /// 内容用显式的形状蒙版裁（不依赖 `maskedCorners`，离屏渲染也能原样画出来，方便检查）。
 final class PanelContainerView: NSView {
     static let cornerRadius: CGFloat = Theme.panelCornerRadius
+    /// 实例自己的圆角半径：主面板用 `Theme.panelCornerRadius`，迷你悬停面板按自身宽度传入独立值。
+    let cornerRadius: CGFloat
     /// `liquid` 为真且系统是 macOS 26 及以上时，用系统的液态玻璃（折射、高光、边缘都由系统画，和 Dimble 同一套做法），
     /// 内容交给玻璃托管；否则是普通毛玻璃，内容叠在上面。主面板仍用普通毛玻璃（2026-11-02 试过液态版，用户要求恢复）。
     private let glass: NSView
@@ -49,13 +52,15 @@ final class PanelContainerView: NSView {
     private let maskLayer = CAShapeLayer()
     private var maskedSize: CGSize = .zero
 
-    init(content: NSView, liquid: Bool = false, withBackdrop: Bool = false) {
+    init(content: NSView, liquid: Bool = false, withBackdrop: Bool = false,
+         cornerRadius: CGFloat = PanelContainerView.cornerRadius) {
         self.content = content
+        self.cornerRadius = cornerRadius
         var useLiquid = false
         if #available(macOS 26.0, *), liquid { useLiquid = true }
         if #available(macOS 26.0, *), useLiquid {
             let g = NSGlassEffectView()
-            g.cornerRadius = Self.cornerRadius
+            g.cornerRadius = cornerRadius
             // 内容交给玻璃自己托管（和 Dimble 一样）：系统才会按背后的亮暗调整玻璃和文字的衬度。
             g.contentView = content
             glass = g
@@ -82,8 +87,9 @@ final class PanelContainerView: NSView {
         if let backdrop {
             backdrop.frame = bounds
             backdrop.autoresizingMask = [.width, .height]
-            // 背景层的圆角裁形：和内容同一个轮廓（毛玻璃靠 maskImage，图层用自己的圆角）。
-            backdrop.layer?.cornerRadius = Self.cornerRadius
+            // 背景层的圆角裁形：和内容同一个连续曲率轮廓（毛玻璃靠 maskImage，图层用自己的连续圆角）。
+            backdrop.layer?.cornerRadius = cornerRadius
+            backdrop.layer?.cornerCurve = .continuous
             addSubview(backdrop)
         }
         if glass is NSVisualEffectView {
@@ -101,15 +107,14 @@ final class PanelContainerView: NSView {
         updateMask()
     }
 
-    /// 面板轮廓：四个角同一半径的圆角矩形。上下两条边、四个角用的是同一条曲线，
-    /// 所以顶角和底角看起来是一样的。
+    /// 面板轮廓：四个角用苹果连续曲率（squircle），与 SwiftUI `.continuous` 和分享图完全一致。
     static func maskPath(in rect: CGRect, radius r: CGFloat) -> CGPath {
-        CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+        Path(roundedRect: rect, cornerRadius: r, style: .continuous).cgPath
     }
 
     private func updateMask() {
         maskLayer.frame = bounds
-        let path = Self.maskPath(in: bounds, radius: Self.cornerRadius)
+        let path = Self.maskPath(in: bounds, radius: cornerRadius)
         maskLayer.path = path
         guard bounds.size != maskedSize, bounds.width > 0, bounds.height > 0 else { return }
         maskedSize = bounds.size

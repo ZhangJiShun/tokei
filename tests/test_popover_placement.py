@@ -58,9 +58,10 @@ class PopoverPlacementTests(unittest.TestCase):
         self.assertIn("visibleFrame.maxY - size.height", placement, "顶边 = 可见区域上沿 = 菜单栏下沿")
         # 位置由按钮所在屏幕决定，不让系统挑
         self.assertIn("button.window?.screen", window)
-        # 四个角同一个半径：不再有「外扩圆角」那块多出来的窗口区域（玻璃会把它画成残留）
+        # 四个角同一个苹果连续曲率半径：不再有「外扩圆角」那块多出来的窗口区域（玻璃会把它画成残留）
         self.assertIn("maskPath(in:", window)
-        self.assertIn("CGPath(roundedRect:", window)
+        self.assertIn("Path(roundedRect: rect, cornerRadius: r, style: .continuous).cgPath", window)
+        self.assertIn("cornerCurve = .continuous", window)
         for gone in ("flare", "外扩"):
             self.assertNotIn(gone, window + placement + app_source, f"{gone} 已删除")
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))

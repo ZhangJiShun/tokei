@@ -228,7 +228,7 @@ struct OverviewHero: View {
 extension View {
     /// 玻璃卡片：中性半透明底 + 0.5pt 细边（上亮下淡）。设置卡、小工具卡、总览一体卡等共用。
     /// 液态皮肤下是「内容层」：深色用 `LiquidContentSurface`（暗底 + 发丝边），浅色仍是玻璃面。
-    /// `radius` 默认是普通卡片的 14pt；「用量一体卡」用 20pt（= 里面时间分段的半径 14 + 边距 6，同心）。
+    /// `radius` 默认是标准卡片圆角（`Theme.cardRadius`）；「用量一体卡」用 `Theme.hubCardRadius`。
     /// `enabled` 为 false 时什么都不加（嵌在别的卡里时用）。
     @ViewBuilder
     func glassCard(radius: CGFloat = Theme.cardRadius, enabled: Bool = true) -> some View {
@@ -495,7 +495,7 @@ private struct ToolListRow: View {
 
 /// 工具行展开时的浮起卡片底：「高亮变卡片」（2026-12-01 效果图 v4 定稿 K1）。
 /// 收着时它和行头的悬停高亮完全重合（圆角 8、左右缩进 6、上下缩进 3、正文色 5% 底，见 `DisclosureHeaderStyle`），
-/// 点下去那一刻高亮不消失，而是直接长成卡片：圆角 8→14、缩进 6→5、底色加深一档并出现 0.5pt 细边，
+/// 点下去那一刻高亮不消失，而是直接长成卡片：圆角 8→`Theme.cardRadius`、缩进 6→5、底色加深一档并出现 0.5pt 细边，
 /// 高度本来就跟着整行一起长，和内容的逐块浮现是同一个动作。收起时反过来缩回高亮的样子，最后才淡掉。
 /// 只动圆角、内边距、颜色和透明度，没有投影和缩放（真机卡顿的教训）。
 private struct ToolSpotlightCard: View {
@@ -504,7 +504,7 @@ private struct ToolSpotlightCard: View {
 
     var body: some View {
         let dark = scheme == .dark
-        let radius: CGFloat = on ? 14 : 8
+        let radius: CGFloat = on ? Theme.cardRadius : 8
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let cardFill = dark ? Color.white.opacity(0.065) : Color.white.opacity(0.55)
         let edge = dark ? Color.white.opacity(0.13) : Color.black.opacity(0.07)
@@ -544,11 +544,12 @@ struct PanelTabBar: View {
     /// 没搭好时为 nil，高亮块跟着 `selected`，等新页换上来再滑。
     @State private var leading: String?
     private var pillAt: String { leading ?? selected }
-    /// 同心圆角：高亮块离面板左右、底边都是 6pt，所以半径 = 面板圆角 − 6，贴着面板角时弧线平行。
-    static let pillRadius = Theme.panelCornerRadius - 6
-    /// 标签栏外缘离面板左右边的距离（有底色胶囊的皮肤 8pt，贴底样式 6pt）。
-    /// 标题栏下面的顶部切换条（总览时间范围、统计「额度 | 用量」）也用它，上下两条栏同宽（2026-11-17 效果图方案 B）。
-    static var edgeInset: CGFloat { Theme.tabBarWash != nil ? 8 : 6 }
+    /// 经典贴底标签栏的底部避让：面板四角为大连续圆角时，首尾两格需向内避让避免裁切。
+    static let classicBottomInset: CGFloat = 12
+    /// 经典贴底样式选中块圆角：受限于格子高度并和面板底角保持协调，不因大圆角过度变圆。
+    static let pillRadius: CGFloat = min(Theme.panelCornerRadius - classicBottomInset, 18)
+    /// 标签栏外缘离面板左右边的距离：七曜悬浮胶囊 14pt、经典贴底 16pt，均安全避开面板大底角。
+    static var edgeInset: CGFloat { Theme.tabBarWash != nil ? 14 : 16 }
 
     var body: some View {
         if Theme.liquid { liquidBar } else { classicBar }
@@ -636,13 +637,12 @@ private struct LiquidDockCell: View {
 /// 标签栏的底。玻璃皮肤：贴底的细分隔线。七曜皮肤（2026-11-08 效果图方案 B）：悬浮的圆角胶囊，
 /// 底色取皮肤底色 90% + 细描边 + 轻阴影，文字永远落在干净的底上，不被场景（灯、珊瑚、落叶…）压住。
 private struct TabBarSurface: ViewModifier {
-    /// 胶囊外缘离面板左右、底边 8pt；里面的选中块离胶囊边 `inset`，形状同为胶囊，弧线同心。
-    private let radius: CGFloat = 24
+    /// 七曜悬浮胶囊：用连续胶囊与面板底角同心，里面选中块同为胶囊、内缩 `inset`。
     static let inset: CGFloat = 4
 
     func body(content: Content) -> some View {
         if let wash = Theme.tabBarWash {
-            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            let shape = Capsule(style: .continuous)
             content
                 .padding(.horizontal, TabBarSurface.inset).padding(.vertical, TabBarSurface.inset)
                 .background(
@@ -650,10 +650,10 @@ private struct TabBarSurface: ViewModifier {
                         .overlay(shape.strokeBorder(Theme.separator, lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 )
-                .padding(.horizontal, PanelTabBar.edgeInset).padding(.top, 4).padding(.bottom, 8)
+                .padding(.horizontal, PanelTabBar.edgeInset).padding(.top, 4).padding(.bottom, PanelTabBar.classicBottomInset)
         } else {
             content
-                .padding(.horizontal, PanelTabBar.edgeInset).padding(.top, 4).padding(.bottom, 6)
+                .padding(.horizontal, PanelTabBar.edgeInset).padding(.top, 4).padding(.bottom, PanelTabBar.classicBottomInset)
                 .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 0.5) }
         }
     }

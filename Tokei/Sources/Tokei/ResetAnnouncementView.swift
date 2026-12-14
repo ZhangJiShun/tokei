@@ -290,7 +290,7 @@ struct ResetOverviewPopover: View {
             }
             .padding(10)
             .frame(width: Self.width)
-            .brightnessGlass(cornerRadius: 18)
+            .brightnessGlass(cornerRadius: Theme.popoverCornerRadius)
         }
     }
 
@@ -506,7 +506,7 @@ struct ResetAnnouncementView: View {
     private func card(_ d: ResetDisplay, color: Color) -> some View {
         // 灰 / 橙（无事、出错、过期）和已重置用中性底，有事用色调底。
         let neutral = d.tone == .muted || d.tone == .warn || d.kind == .landed
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.subCardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 2) {
             if d.kind == .loading {
                 skeleton
@@ -584,7 +584,7 @@ struct ResetAnnouncementView: View {
 
     /// 刚重置时同一家的下一条预告：中性底的第二张小卡。
     private func nextCard(_ next: ResetDisplay.Next) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.subCardRadius, style: .continuous)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Text(next.title)

@@ -45,7 +45,7 @@ struct MiniPanelSampleCell: View {
 
     var body: some View {
         MiniPanelView(model: model)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.06)))
+            .background(RoundedRectangle(cornerRadius: Theme.miniPanelCornerRadius, style: .continuous).fill(Color.primary.opacity(0.06)))
             .onAppear { model.content = StatusHoverContent(title: "Tokei", panel: content) }
     }
 }
@@ -149,7 +149,7 @@ private struct StatusPill: View {
     }
 }
 
-/// 迷你面板。宽 232，四角 20 的液态玻璃（`PanelContainerView(liquid: true)`；完整面板仍是普通毛玻璃、同为 20pt）。
+/// 迷你面板。宽 232，独立连续圆角（`Theme.miniPanelCornerRadius`，与主面板同比例收敛）的液态玻璃（`PanelContainerView(liquid: true)`）。
 /// 不跟主面板的皮肤：文字层级、轨道、分隔线固定用玻璃那一套（`Theme.Glass`），2026-11-04 用户要求。
 struct MiniPanelView: View {
     @ObservedObject var model: StatusHoverModel
@@ -632,8 +632,8 @@ final class StatusHoverCardController: NSObject {
         window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 240, height: 100),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
-        // 和完整面板同一个玻璃容器：窗口级毛玻璃 + 四角同一圆角。
-        window.contentView = PanelContainerView(content: host, liquid: true)
+        // 和完整面板同一个玻璃容器：窗口级毛玻璃 + 独立连续圆角（按 232 宽收敛，不切角）。
+        window.contentView = PanelContainerView(content: host, liquid: true, cornerRadius: Theme.miniPanelCornerRadius)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true

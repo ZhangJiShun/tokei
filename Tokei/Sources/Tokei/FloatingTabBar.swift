@@ -747,7 +747,7 @@ struct FloatingTabBar: View {
         }
         .padding(5)
         .frame(width: 172)
-        .background(FloatingGlass(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
+        .background(FloatingGlass(shape: RoundedRectangle(cornerRadius: Theme.popoverCornerRadius, style: .continuous)))
     }
 }
 
@@ -867,7 +867,7 @@ private struct FloatingMenuRow: View {
             .padding(.leading, 6).padding(.trailing, 8)
             .frame(height: 34)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.popoverCornerRadius - 5, style: .continuous)
                     .fill(hover ? Theme.controlFill : Color.clear)
             }
             .contentShape(Rectangle())

@@ -219,9 +219,9 @@ struct NewsPageView: View {
         .padding(.top, 13)
         .padding(.bottom, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(glow(NewsTone.hot, radius: 18))
-        .glassCard(radius: 18)
-        .newsTapCard(radius: 18) {
+        .background(glow(NewsTone.hot, radius: Theme.featureCardRadius))
+        .glassCard(radius: Theme.featureCardRadius)
+        .newsTapCard(radius: Theme.featureCardRadius) {
             Disclosure.toggle($heroOpen)
         }
     }
@@ -269,12 +269,12 @@ struct NewsPageView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, minHeight: 146, maxHeight: .infinity, alignment: .topLeading)
-        .glassCard(radius: 16)
+        .glassCard(radius: Theme.cardRadius)
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                 .strokeBorder(NewsTone.hot.opacity(selected ? 0.9 : 0), lineWidth: 1.5)
         }
-        .newsTapCard(radius: 16) {
+        .newsTapCard(radius: Theme.cardRadius) {
             let opening = duoOpen != topic.rank
             if opening { store.loadDigest(topic.storyPublicId) }
             withAnimation(Motion.disclose(opening: opening)) { duoOpen = opening ? topic.rank : nil }
@@ -320,7 +320,7 @@ struct NewsPageView: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(radius: 16)
+        .glassCard(radius: Theme.cardRadius)
     }
 
     private func restList(now: Date) -> some View {
@@ -618,7 +618,7 @@ struct NewsPageView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 26)
             .frame(maxWidth: .infinity)
-            .glassCard(radius: 18)
+            .glassCard(radius: Theme.featureCardRadius)
         } else {
             let matchedLead = report.matchedLeadEntry
             let activeFilter = ui.wrappedValue.filter.flatMap { current in
@@ -699,9 +699,9 @@ struct NewsPageView: View {
         .padding(.top, 13)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(glow(Theme.accent, radius: 18))
-        .glassCard(radius: 18)
-        .newsTapCard(radius: 18) {
+        .background(glow(Theme.accent, radius: Theme.featureCardRadius))
+        .glassCard(radius: Theme.featureCardRadius)
+        .newsTapCard(radius: Theme.featureCardRadius) {
             if canExpand { Disclosure.toggle(leadOpenBinding) }
         }
     }
@@ -962,7 +962,7 @@ struct NewsPageView: View {
         }
         .padding(.vertical, 26)
         .frame(maxWidth: .infinity)
-        .glassCard(radius: 18)
+        .glassCard(radius: Theme.featureCardRadius)
     }
 }
 

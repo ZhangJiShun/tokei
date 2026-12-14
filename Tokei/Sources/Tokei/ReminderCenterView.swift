@@ -138,7 +138,7 @@ struct ReminderPopover: View {
         }
         .padding(8)
         .frame(width: Self.width)
-        .brightnessGlass(cornerRadius: 18)
+        .brightnessGlass(cornerRadius: Theme.popoverCornerRadius)
     }
 
     // MARK: 待处理
@@ -202,7 +202,7 @@ struct ReminderPopover: View {
             Spacer(minLength: 0)
         }
         .padding(9)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: Theme.subCardRadius, style: .continuous)
             .fill(Color(light: Color.black.opacity(0.045), dark: Color.white.opacity(0.07))))
     }
 

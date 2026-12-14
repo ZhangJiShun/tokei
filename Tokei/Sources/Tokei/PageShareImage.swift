@@ -58,7 +58,7 @@ enum PageShareImage {
         let restore = scrollKeeper(marker.enclosingScrollView)
         setCapture(true, store: store, card: true)
         host.layoutSubtreeIfNeeded()
-        // 只截卡片底（`ToolSpotlightCard`：左右缩 5、上下缩 3、圆角 14）以内，外层大卡片的底色不带进来。
+        // 只截卡片底（`ToolSpotlightCard`：左右缩 5、上下缩 3、圆角同 `Theme.cardRadius`）以内，外层大卡片的底色不带进来。
         let body = snapshotBody(host: host, scrollView: marker.enclosingScrollView) { doc in
             let r = doc.convert(marker.bounds, from: marker).insetBy(dx: cardInset.width, dy: cardInset.height)
             return CGRect(x: r.minX, y: doc.isFlipped ? r.minY : doc.bounds.height - r.maxY,
@@ -91,7 +91,7 @@ enum PageShareImage {
 
     /// 和 `ToolSpotlightCard` 展开后的样子一致。
     private static let cardInset = CGSize(width: 5, height: 3)
-    private static let cardRadius: CGFloat = 14
+    private static let cardRadius: CGFloat = Theme.cardRadius
 
 
     /// 页面滚动区的完整内容。一屏一屏往下滚、每滚一屏截一段、最后拼起来：懒加载的区块
@@ -249,8 +249,8 @@ private struct PageShareCanvas: View {
                 Spacer(minLength: 0)
                 SharePill(text: context.label)
             }
-            .padding(.horizontal, Theme.outerPad)
-            .padding(.top, 10)
+            .padding(.horizontal, Theme.headerHorizontalPad)
+            .padding(.top, Theme.headerTopPad)
             .padding(.bottom, 6)
             Image(nsImage: content)
                 .resizable()

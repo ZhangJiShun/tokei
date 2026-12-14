@@ -179,8 +179,8 @@ struct ReminderHUDView: View {
         .frame(width: 320, height: 80, alignment: .leading)
         // 久坐提醒也是一块系统毛玻璃，外观跟随系统。
         .background(VisualEffect())
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.hudCornerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.hudCornerRadius, style: .continuous)
             .strokeBorder(Theme.cardEdge, lineWidth: 0.5))
     }
 }

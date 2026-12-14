@@ -31,8 +31,8 @@ public enum TabBarReveal {
         public static func < (a: Presence, b: Presence) -> Bool { a.rawValue < b.rawValue }
     }
 
-    /// 胶囊离面板底边的距离。
-    public static let bottomMargin: Double = 8
+    /// 胶囊离面板底边 / 左右边的距离：胶囊高 56（端圆 28）+ 边距 16 = 44，与面板四角连续圆角严丝合缝同心。
+    public static let bottomMargin: Double = 16
     /// 页面内容最后一行和圆钮之间留的缝。
     public static let contentGap: Double = 4
     /// 胶囊的高度。
@@ -71,7 +71,7 @@ public enum TabBarReveal {
     public static let hiddenZoneHeight: Double = 32
     public static let hiddenZoneHalfWidth: Double = 80
     public static let collapsedZoneHalfWidth: Double = 40
-    public static let expandedZoneHeight: Double = 64
+    public static let expandedZoneHeight: Double = expandedHeight + bottomMargin
 
     public static func isScrollable(contentHeight: Double, visibleHeight: Double) -> Bool {
         contentHeight - visibleHeight > scrollableSlack

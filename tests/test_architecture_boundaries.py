@@ -387,7 +387,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_panel_geometry_and_brightness_overlay_invariants(self):
         theme = _strip_comments((SRC / "Theme.swift").read_text(encoding="utf-8"))
         self.assertRegex(theme, r"static\s+let\s+panelWidth\s*:\s*CGFloat\s*=\s*380\b")
-        self.assertRegex(theme, r"static\s+let\s+panelCornerRadius\s*:\s*CGFloat\s*=\s*20\b")
+        self.assertRegex(theme, r"static\s+let\s+panelCornerRadius\s*:\s*CGFloat\s*=\s*44\b")
+        self.assertRegex(theme, r"static\s+let\s+miniPanelCornerRadius\s*:\s*CGFloat\s*=\s*26\b")
+        self.assertRegex(theme, r"static\s+let\s+popoverCornerRadius\s*:\s*CGFloat\s*=\s*22\b")
+        self.assertRegex(theme, r"static\s+let\s+cardRadius\s*:\s*CGFloat\s*=\s*18\b")
+        page_share = _strip_comments((SRC / "PageShareImage.swift").read_text(encoding="utf-8"))
+        self.assertIn("Theme.cardRadius", page_share, "单卡分享图必须复用 Theme.cardRadius，防止和展开卡片圆角漂移")
+        hover_card = _strip_comments((SRC / "StatusHoverCard.swift").read_text(encoding="utf-8"))
+        self.assertIn("cornerRadius: Theme.miniPanelCornerRadius", hover_card, "迷你悬停面板必须使用独立圆角，避免被主面板大圆角切角")
         brightness_popover = _strip_comments((SRC / "BrightnessPopover.swift").read_text(encoding="utf-8"))
         self.assertIsNone(
             re.search(r"\b(NSWindow|NSPanel)\s*\(", brightness_popover),

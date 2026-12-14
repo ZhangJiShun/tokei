@@ -120,7 +120,7 @@ struct HeatDetailCard: View {
             }
         }
         .padding(12)
-        .background(CardChrome(radius: 12))
+        .background(CardChrome(radius: Theme.subCardRadius))
     }
 }
 

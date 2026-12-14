@@ -250,7 +250,7 @@ struct QuotaHistoryView: View, Equatable {
             }
         }
         .padding(10)
-        .background(tool.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .background(tool.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     /// 每天用掉了周额度的多少个百分点（issue #85）。Claude 看周 · 全部，其余工具只有一个窗口，取第一个。
@@ -1220,12 +1220,12 @@ private struct QuotaDailyChart: View {
         .padding(.vertical, 6)
         .frame(width: 200, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 7)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Theme.bubbleFill)
                 .shadow(color: Color.black.opacity(0.22), radius: 5, y: 2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(Theme.bubbleEdge, lineWidth: 0.75)
         )
         .offset(x: plot.minX + 6, y: plot.minY + 4)
@@ -1408,12 +1408,12 @@ private struct QuotaHistoryChart: View, Equatable {
                 .padding(.vertical, 6)
                 .frame(width: bubbleWidth, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 7)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(Theme.bubbleFill)
                         .shadow(color: Color.black.opacity(0.22), radius: 5, y: 2)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(Theme.bubbleEdge, lineWidth: 0.75)
                 )
                 .offset(x: anchor, y: plot.minY + 4)

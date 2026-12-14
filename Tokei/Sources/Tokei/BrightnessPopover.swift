@@ -152,7 +152,7 @@ struct QuickPopover: View {
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 32)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .background(RoundedRectangle(cornerRadius: Theme.subCardRadius, style: .continuous)
                     .fill(Color(light: Color.black.opacity(0.045), dark: Color.white.opacity(0.07))))
             }
             if showBrightness {
@@ -163,7 +163,7 @@ struct QuickPopover: View {
         .frame(width: Self.width)
         // 里面的内容比外壳晚一点浮现，收起时一起快速淡出。
         .modifier(BrightnessContentFade(open: open))
-        .brightnessGlass(cornerRadius: 18)
+        .brightnessGlass(cornerRadius: Theme.popoverCornerRadius)
     }
 }
 

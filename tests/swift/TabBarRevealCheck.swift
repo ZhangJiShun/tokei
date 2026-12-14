@@ -62,17 +62,19 @@ struct TabBarRevealCheck {
         check(R.Mode(rawValue: "orb") == .orb && R.Mode(rawValue: "slide") == .slide, "设置里存的值不能改名（改了用户的选择会丢）")
         check(R.Mode.allCases.first == .slide, "设置里默认的整条滑出排在前面")
 
-        // 圆钮和展开后的胶囊同一条中线：收起 / 展开只往两边长，不上下跳。
+        // 圆钮和展开后的胶囊同一条中线：收起 / 展开只往两边长，不上下跳；胶囊端圆 28 + bottomMargin 16 = 44 与面板底角同心。
+        check(R.bottomMargin == 16, "悬浮底栏边距 16pt（与 44pt 面板大圆角同心），实际 \(R.bottomMargin)")
         check(R.orbBottom + R.orbSize / 2 == R.bottomMargin + R.expandedHeight / 2, "圆心和胶囊中线对齐")
         check(R.orbSize == 44, "圆钮 44pt（效果图 A）")
-        // 圆钮：滚到底时是圆钮，留白放得下圆钮，最后一行不被挡；比整条胶囊的 68pt 小。
+        // 圆钮：滚到底时是圆钮，留白放得下圆钮，最后一行不被挡；比整条胶囊留白小。
         check(R.contentInset(.orb) >= R.orbBottom + R.orbSize, "底部留白要放得下圆钮")
-        check(R.contentInset(.orb) <= 64, "圆钮的底部留白比整条胶囊小，实际 \(R.contentInset(.orb))")
+        check(R.contentInset(.orb) < R.contentInset(.slide), "圆钮的底部留白比整条胶囊小，实际 \(R.contentInset(.orb))")
         check(R.hiddenOffset(.orb) > R.orbBottom + R.orbSize, "藏起来时圆钮要完全沉出面板底边")
-        // 整条滑出：和 12/2 那版数值一样，滚到底整条胶囊不盖最后一行，藏起时整条出了面板底边。
-        check(R.contentInset(.slide) == 68, "整条滑出的底部留白仍是 68pt，实际 \(R.contentInset(.slide))")
+        // 整条滑出：滚到底整条胶囊不盖最后一行，藏起时整条出了面板底边。
+        check(R.contentInset(.slide) == R.expandedHeight + R.bottomMargin + R.contentGap, "整条滑出的底部留白 = 胶囊高 + 底边距 + 缝，实际 \(R.contentInset(.slide))")
         check(R.contentInset(.slide) >= R.expandedHeight + R.bottomMargin, "整条滑出：留白放得下整条胶囊")
-        check(R.hiddenOffset(.slide) == 76 && R.hiddenOffset(.slide) > R.expandedHeight + R.bottomMargin, "整条滑出：藏起来整条出了面板底边")
+        check(R.hiddenOffset(.slide) == R.expandedHeight + R.bottomMargin + 12 && R.hiddenOffset(.slide) > R.expandedHeight + R.bottomMargin, "整条滑出：藏起来整条出了面板底边")
+        check(R.expandedZoneHeight == R.expandedHeight + R.bottomMargin, "展开热区覆盖整条胶囊及底边距，实际 \(R.expandedZoneHeight)")
 
         // 热区：收起、藏起的热区里任何一点都在展开的热区里，鼠标停在边上不会来回闪。
         for b in stride(from: 0.0, through: 80.0, by: 2) {
