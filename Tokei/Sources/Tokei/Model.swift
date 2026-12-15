@@ -605,12 +605,13 @@ struct GrokStat: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        // 先后与旧版一致：几个字段同时坏时，报出来的是同一个错
         ranges = try c.decode(GrokRanges.self, forKey: .ranges)
-        products = try c.field(forKey: .products, or: [])
         model = try c.decodeIfPresent(String.self, forKey: .model)
         pct = try c.decodeIfPresent(Double.self, forKey: .pct)
         reset = try c.decodeIfPresent(Int.self, forKey: .reset)
         plan = try c.decodeIfPresent(String.self, forKey: .plan)
+        products = try c.field(forKey: .products, or: [])
         window = try c.decodeIfPresent(String.self, forKey: .window)
         source = try c.decodeIfPresent(String.self, forKey: .source)
         q_updated = try c.decodeIfPresent(Int.self, forKey: .q_updated)
@@ -742,11 +743,9 @@ struct TokenModelStat: Codable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = try c.decode(String.self, forKey: .name)
         modelId = try c.decodeIfPresent(String.self, forKey: .modelId)
+        name = try c.decode(String.self, forKey: .name)
         tokens = try c.decodeIfPresent(Int.self, forKey: .tokens)
-        cost_cny = try c.decodeIfPresent(Double.self, forKey: .cost_cny)
-        pref = try c.decodeIfPresent(String.self, forKey: .pref)
         self.in = try c.field(forKey: .in, or: 0)
         out = try c.field(forKey: .out, or: 0)
         cr = try c.field(forKey: .cr, or: 0)
@@ -754,9 +753,11 @@ struct TokenModelStat: Codable, Identifiable {
         reason = try c.field(forKey: .reason, or: 0)
         cost = try c.field(forKey: .cost, or: 0)
         credits = try c.field(forKey: .credits, or: 0)
+        cost_cny = try c.decodeIfPresent(Double.self, forKey: .cost_cny)
         pin = try c.field(forKey: .pin, or: 0)
         pout = try c.field(forKey: .pout, or: 0)
         pcr = try c.field(forKey: .pcr, or: 0)
+        pref = try c.decodeIfPresent(String.self, forKey: .pref)
     }
 }
 
@@ -847,14 +848,20 @@ struct TokenUsageRange: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(tokens: try c.field(forKey: .tokens, or: 0), hit: try c.field(forKey: .hit, or: 0),
-                  in: try c.field(forKey: .in, or: 0), out: try c.field(forKey: .out, or: 0),
-                  cr: try c.field(forKey: .cr, or: 0), cw: try c.field(forKey: .cw, or: 0),
-                  reason: try c.field(forKey: .reason, or: 0), cost: try c.field(forKey: .cost, or: 0),
-                  credits: try c.field(forKey: .credits, or: 0), requests: try c.field(forKey: .requests, or: 0),
-                  sessions: try c.field(forKey: .sessions, or: 0), models: try c.field(forKey: .models, or: []),
-                  coverage: try c.decodeIfPresent(String.self, forKey: .coverage))
+        tokens = try c.field(forKey: .tokens, or: 0)
+        hit = try c.field(forKey: .hit, or: 0)
+        self.in = try c.field(forKey: .in, or: 0)
+        out = try c.field(forKey: .out, or: 0)
+        cr = try c.field(forKey: .cr, or: 0)
+        cw = try c.field(forKey: .cw, or: 0)
+        reason = try c.field(forKey: .reason, or: 0)
+        cost = try c.field(forKey: .cost, or: 0)
+        credits = try c.field(forKey: .credits, or: 0)
         cost_cny = try c.decodeIfPresent(Double.self, forKey: .cost_cny)
+        requests = try c.field(forKey: .requests, or: 0)
+        sessions = try c.field(forKey: .sessions, or: 0)
+        models = try c.field(forKey: .models, or: [])
+        coverage = try c.decodeIfPresent(String.self, forKey: .coverage)
         perf = c.tolerant(forKey: .perf)
     }
 }
@@ -1508,33 +1515,32 @@ struct Usage: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         quotaIdentity = c.tolerant(forKey: .quotaIdentity, or: [:])
 
-        // 采集器一直都输出的几项：缺了说明数据不完整，整份不收
+        // 会报错的字段按旧版先后解码：几个字段同时坏时，报出来的是同一个错。
+        // 主力工具缺了说明数据不完整，整份不收；后来加的工具旧快照里没有就是空的，写坏了照样报错。
+        func tokens(_ key: CodingKeys) throws -> TokenUsageStat {
+            try c.field(forKey: key, or: TokenUsageStat(ranges: .empty))
+        }
         claude = try c.decode(ClaudeStat.self, forKey: .claude)
         codex = try c.decode(CodexStat.self, forKey: .codex)
         gemini = try c.decode(GeminiStat.self, forKey: .gemini)
         grok = try c.decode(GrokStat.self, forKey: .grok)
-        hermes = try c.decode(HermesStat.self, forKey: .hermes)
-        openclaw = try c.decode(OpenClawStat.self, forKey: .openclaw)
-        opencode = try c.decode(OpenCodeStat.self, forKey: .opencode)
-
-        // 后来加的工具：旧快照里没有就是空的；写坏了照样报错
-        func tokens(_ key: CodingKeys) throws -> TokenUsageStat {
-            try c.field(forKey: key, or: TokenUsageStat(ranges: .empty))
-        }
         grokBot = try c.field(forKey: .grokBot, or: .empty)
+        hermes = try c.decode(HermesStat.self, forKey: .hermes)
         zcode = try tokens(.zcode)
         mimocode = try tokens(.mimocode)
+        openclaw = try c.decode(OpenClawStat.self, forKey: .openclaw)
         pi = try tokens(.pi)
         prime_agent = try tokens(.prime_agent)
         workbuddy = try tokens(.workbuddy)
         workbuddyAI = try tokens(.workbuddyAI)
         codebuddy = try tokens(.codebuddy)
         deepseekHarness = try tokens(.deepseekHarness)
+        opencode = try c.decode(OpenCodeStat.self, forKey: .opencode)
         qwencode = try tokens(.qwencode)
+        kimicode = try c.field(forKey: .kimicode, or: KimiCodeStat(ranges: .empty))
         musecode = try tokens(.musecode)
         cmdcode = try tokens(.cmdcode)
         copilot = try tokens(.copilot)
-        kimicode = try c.field(forKey: .kimicode, or: KimiCodeStat(ranges: .empty))
         antigravity = try c.field(forKey: .antigravity, or: ProviderQuotaStat())
         cursor = try c.field(forKey: .cursor, or: ProviderQuotaStat())
         zed = try c.field(forKey: .zed, or: ProviderQuotaStat())
@@ -1726,8 +1732,8 @@ enum Fmt {
     /// 毫秒时长：1h5m、3m7s、12s。
     static func duration(_ ms: Int) -> String {
         let s = ms / 1000
-        if s >= 3600 { return "\(s / 3600)h\(s % 3600 / 60)m" }
-        if s >= 60 { return "\(s / 60)m\(s % 60)s" }
+        if s >= 3600 { return String(format: "%dh%dm", s / 3600, s % 3600 / 60) }
+        if s >= 60 { return String(format: "%dm%ds", s / 60, s % 60) }
         return "\(s)s"
     }
 
