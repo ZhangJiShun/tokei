@@ -1,64 +1,67 @@
 #!/bin/bash
+# 编译并运行多设备同步层的集成检查（Tokei/Tests/SyncIntegrationChecks.swift）。
+# 编译产物按「源码 + 编译器 + SDK」的指纹缓存，源码没变就直接复用。
 set -euo pipefail
-cd "$(dirname "$0")/.."
+package_dir="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$package_dir"
 
-CACHE_BASE="${TOKEI_TEST_SWIFT_CACHE:-}"
-if [ -z "$CACHE_BASE" ]; then
-  CACHE_HOME="${HOME:-}"
-  case "$CACHE_HOME" in
-    ""|*tokei-test-home-*)
-      USER_NAME="$(id -un)"
-      eval "CACHE_HOME=~$USER_NAME"
-      ;;
+# 测试会把 HOME 指到临时目录；缓存要放在真实用户目录下，才能跨测试复用。
+if [ -n "${TOKEI_TEST_SWIFT_CACHE:-}" ]; then
+  cache_root="$TOKEI_TEST_SWIFT_CACHE"
+else
+  real_home="${HOME:-}"
+  case "$real_home" in
+    ""|*tokei-test-home-*) real_home="$(/usr/bin/dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')" ;;
   esac
-  CACHE_BASE="$CACHE_HOME/Library/Caches/tokei-test-swift-cache"
+  cache_root="$real_home/Library/Caches/tokei-test-swift-cache"
 fi
-MODULE_CACHE="$CACHE_BASE/sync-integration-mc"
-BIN_DIR="$CACHE_BASE/sync-integration-bins"
-mkdir -p "$MODULE_CACHE" "$BIN_DIR"
+module_cache="$cache_root/sync-integration-mc"
+binaries="$cache_root/sync-integration-bins"
+mkdir -p "$module_cache" "$binaries"
 
-SOURCES=(
-  "Sources/Tokei/Model.swift"
-  "Sources/Tokei/DashboardModels.swift"
-  "Sources/TokeiCore/TokeiPaths.swift"
-  "Sources/TokeiCore/QuotaPolicy.swift"
-  "Sources/TokeiCore/AtomicFileStore.swift"
-  "Sources/Tokei/SyncManager.swift"
-  "Sources/Tokei/L10n.swift"
-  "Tests/SyncManagerIntegrationCheck.swift"
+sources=(
+  Sources/TokeiCore/TokeiPaths.swift
+  Sources/TokeiCore/QuotaPolicy.swift
+  Sources/TokeiCore/AtomicFileStore.swift
+  Sources/Tokei/Model.swift
+  Sources/Tokei/DashboardModels.swift
+  Sources/Tokei/L10n.swift
+  Sources/Tokei/SyncModels.swift
+  Sources/Tokei/SyncManager.swift
+  Sources/Tokei/SyncSettingsFile.swift
+  Sources/Tokei/SyncPeerLoader.swift
+  Sources/Tokei/SyncPeriods.swift
+  Sources/Tokei/SyncUsageMerge.swift
+  Sources/Tokei/SyncGitTransaction.swift
+  Tests/SyncIntegrationChecks.swift
 )
 
-SWIFTC_VER="$(swiftc --version 2>&1)"
-SDK_SIG="${SDKROOT:-}"
-if [ -z "$SDK_SIG" ] && command -v xcrun >/dev/null 2>&1; then
-  SDK_SIG="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+sdk="${SDKROOT:-}"
+if [ -z "$sdk" ] && command -v xcrun >/dev/null 2>&1; then
+  sdk="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
 fi
-HASH="$(
+fingerprint="$(
   {
-    printf '%s\n%s\n' "$SWIFTC_VER" "$SDK_SIG"
-    for src in "${SOURCES[@]}"; do
-      printf 'FILE:%s\n' "$src"
-      cat "$src"
-      printf '\0'
+    swiftc --version 2>&1
+    printf 'sdk=%s\n' "$sdk"
+    for source in "${sources[@]}"; do
+      printf '== %s\n' "$source"
+      cat "$source"
     done
-  } | shasum -a 256 | awk '{print substr($1, 1, 24)}'
+  } | shasum -a 256 | cut -c1-24
 )"
 
-OUTPUT="$BIN_DIR/SyncManagerIntegrationCheck_${HASH}"
-if [ ! -x "$OUTPUT" ]; then
-  TMP_BIN="$BIN_DIR/.SyncManagerIntegrationCheck_${HASH}.$$.tmp"
-  trap 'rm -f "$TMP_BIN"' EXIT
-  CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" \
-  SWIFT_MODULECACHE_PATH="$MODULE_CACHE" \
-  SWIFTPM_MODULECACHE_OVERRIDE="$MODULE_CACHE" \
-  swiftc -parse-as-library \
-    -j 1 \
-    -module-name SyncManagerIntegrationCheck \
-    -module-cache-path "$MODULE_CACHE" \
-    "${SOURCES[@]}" \
-    -o "$TMP_BIN"
-  mv -f "$TMP_BIN" "$OUTPUT"
+binary="$binaries/sync-checks-$fingerprint"
+if [ ! -x "$binary" ]; then
+  partial="$binary.partial.$$"
+  trap 'rm -f "$partial"' EXIT
+  CLANG_MODULE_CACHE_PATH="$module_cache" SWIFT_MODULECACHE_PATH="$module_cache" \
+    swiftc -parse-as-library -j 1 \
+      -module-name SyncIntegrationChecks \
+      -module-cache-path "$module_cache" \
+      "${sources[@]}" -o "$partial"
+  mv -f "$partial" "$binary"
   trap - EXIT
 fi
 
-exec "$OUTPUT" "$@"
+exec "$binary" "$@"

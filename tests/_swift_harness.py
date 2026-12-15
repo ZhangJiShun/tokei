@@ -23,6 +23,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "Tokei" / "Sources" / "Tokei"
 CORE_SRC = ROOT / "Tokei" / "Sources" / "TokeiCore"
 SWIFT_TESTS_DIR = ROOT / "tests" / "swift"
+# 多设备同步层（规格 docs/app-spec/sync.md）。编译同步相关检查时整组带上。
+SYNC_SOURCES = [SRC / name for name in (
+    "SyncModels.swift", "SyncManager.swift", "SyncSettingsFile.swift", "SyncPeerLoader.swift",
+    "SyncPeriods.swift", "SyncUsageMerge.swift", "SyncGitTransaction.swift",
+)]
+
+
+def sync_source_text() -> str:
+    """同步层全部源码拼在一起，给按源码检查的测试用。"""
+    return "\n".join(path.read_text(encoding="utf-8") for path in SYNC_SOURCES)
 
 
 def skip_unless_macos_swift(reason: str = "Native Swift tests require macOS and swiftc"):

@@ -1,7 +1,9 @@
+"""同步快照写入与 App 同步入口的安全约束（规格见 docs/app-spec/sync.md）。"""
 import contextlib
 import copy
 import io
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -12,117 +14,119 @@ from unittest import mock
 
 try:
     from .test_codex_limits import USAGE
+    from ._swift_harness import SRC, sync_source_text
 except ImportError:
     from test_codex_limits import USAGE
+    from _swift_harness import SRC, sync_source_text
+
+
+def _snapshot_config(sync_dir, device="test-device"):
+    return {"sync_dir": str(sync_dir), "device_id": device}
+
+
+@contextlib.contextmanager
+def _collector_stubbed(config, ledger=None, anchors=None):
+    """write_sync_snapshot 所需的采集结果全部打桩，只留快照拼装与落盘是真的。"""
+    with mock.patch.object(USAGE, "compute", return_value={}), \
+         mock.patch.object(USAGE, "_pricing_metadata", return_value={}), \
+         mock.patch.object(USAGE, "_load_quota_anchors", return_value=anchors or {}), \
+         mock.patch.object(USAGE, "_load_tokei_config", return_value=config), \
+         mock.patch.object(USAGE, "_load_scan_cache", return_value={}), \
+         mock.patch.object(USAGE, "_load_ledger", return_value=ledger if ledger is not None else {"tools": {}}):
+        yield
 
 
 class SyncSnapshotSafetyTests(unittest.TestCase):
-    def test_app_auto_sync_runs_after_launch_and_reports_git_result(self):
-        root = Path(__file__).resolve().parents[1]
-        main = (root / "Tokei/Sources/Tokei/AppStore.swift").read_text()
-        sync = (root / "Tokei/Sources/Tokei/SyncManager.swift").read_text()
-
-        self.assertIn("autoSyncStartupWorkItem", main)
-        self.assertIn("DispatchQueue.main.asyncAfter(deadline: .now() + 5", main)
-        self.assertIn('@Published var syncStatus = ""', main)
+    def test_app_starts_auto_sync_later_and_surfaces_the_git_outcome(self):
+        store = (SRC / "AppStore.swift").read_text(encoding="utf-8")
+        sync = sync_source_text()
+        # 启动后延迟 5 秒才第一次自动同步，结果显示在界面上
+        self.assertIn("autoSyncStartupWorkItem", store)
+        self.assertIn("DispatchQueue.main.asyncAfter(deadline: .now() + 5", store)
+        self.assertIn('@Published var syncStatus = ""', store)
+        # 同步结果带退出原因回到界面；推送只推审计过的提交号，不再盲推 HEAD、不吞错误
         self.assertIn("completion: @escaping (GitSyncResult) -> Void", sync)
-        self.assertNotIn("git push origin HEAD:main 2>/dev/null", sync)
+        self.assertIn('g push origin "${audited}:refs/heads/main"', sync)
+        self.assertNotIn("push origin HEAD", sync)
+        self.assertNotIn("2>/dev/null; git push", sync)
 
-    def test_replaces_destination_symlink_without_touching_its_target(self):
+    def test_symlinked_snapshot_is_replaced_not_followed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            sync_dir = root / "sync"
+            outside = Path(tmp) / "outside.json"
+            outside.write_text("untouched", encoding="utf-8")
+            sync_dir = Path(tmp) / "repo"
             sync_dir.mkdir()
-            victim = root / "victim.json"
-            victim.write_text("keep", encoding="utf-8")
-            destination = sync_dir / "device.json"
-            destination.symlink_to(victim)
+            link = sync_dir / "mac.json"
+            link.symlink_to(outside)
 
-            self.assertTrue(USAGE._write_sync_snapshot(
-                str(sync_dir), "device", {"value": 42}))
+            self.assertTrue(USAGE._write_sync_snapshot(str(sync_dir), "mac", {"n": 1}))
 
-            self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
-            self.assertFalse(destination.is_symlink())
-            self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), {"value": 42})
+            self.assertEqual(outside.read_text(encoding="utf-8"), "untouched")
+            self.assertTrue(link.is_file() and not link.is_symlink())
+            self.assertEqual(json.loads(link.read_text(encoding="utf-8")), {"n": 1})
             if not USAGE._IS_WINDOWS:
-                self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(link.stat().st_mode), 0o600)
 
-    def test_rejects_path_traversal_and_control_characters(self):
+    def test_device_names_that_escape_or_break_the_file_name_are_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            sync_dir = root / "sync"
+            sync_dir = Path(tmp) / "repo"
             sync_dir.mkdir()
+            for bad in ("../outside", "nested/name", "back\\slash", "tab\tname", "nul\0name", ".", "..", "", "x" * 129):
+                with self.subTest(name=bad):
+                    self.assertFalse(USAGE._write_sync_snapshot(str(sync_dir), bad, {"n": 1}))
+            self.assertFalse((Path(tmp) / "outside.json").exists())
+            self.assertEqual([p for p in os.listdir(sync_dir)], [])
 
-            self.assertFalse(USAGE._write_sync_snapshot(
-                str(sync_dir), "../escaped", {"value": 1}))
-            self.assertFalse(USAGE._write_sync_snapshot(
-                str(sync_dir), "bad\nname", {"value": 1}))
-            self.assertFalse((root / "escaped.json").exists())
-
-    def test_preserves_regular_unicode_device_names(self):
+    def test_unicode_and_spaces_are_valid_device_names(self):
         with tempfile.TemporaryDirectory() as tmp:
-            sync_dir = Path(tmp) / "sync"
-            sync_dir.mkdir()
+            sync_dir = Path(tmp)
+            self.assertTrue(USAGE._write_sync_snapshot(str(sync_dir), "家里的 MacBook", {"n": 2}))
+            self.assertEqual(json.loads((sync_dir / "家里的 MacBook.json").read_text(encoding="utf-8")), {"n": 2})
 
-            self.assertTrue(USAGE._write_sync_snapshot(
-                str(sync_dir), "办公室 Mac", {"value": 7}))
-            self.assertEqual(
-                json.loads((sync_dir / "办公室 Mac.json").read_text(encoding="utf-8")),
-                {"value": 7},
-            )
+    def test_snapshot_reuses_existing_file_name_case(self):
+        # macOS 文件系统不分大小写：已有 Mac-A.json 时写 mac-a，要覆盖原文件而不是另起一个
+        with tempfile.TemporaryDirectory() as tmp:
+            sync_dir = Path(tmp)
+            (sync_dir / "Mac-A.json").write_text("{}", encoding="utf-8")
+            self.assertTrue(USAGE._write_sync_snapshot(str(sync_dir), "mac-a", {"n": 3}))
+            names = sorted(p.name for p in sync_dir.iterdir())
+            self.assertEqual(names, ["Mac-A.json"])
+            self.assertEqual(json.loads((sync_dir / "Mac-A.json").read_text(encoding="utf-8")), {"n": 3})
 
-    def test_app_refresh_can_skip_snapshot_while_remote_json_keeps_compatibility(self):
-        payload = {"value": 9}
-        with mock.patch.object(USAGE, "compute", return_value=payload.copy()), \
-             mock.patch.object(USAGE, "_load_json", return_value={}), \
-             mock.patch.object(USAGE, "_write_configured_sync_snapshot") as writer, \
-             mock.patch.object(sys, "argv", ["usage.30s.py", "--json", "--no-sync-snapshot"]), \
-             contextlib.redirect_stdout(io.StringIO()):
-            USAGE.main_json()
-            writer.assert_not_called()
+    def test_no_sync_snapshot_flag_skips_writer_but_json_output_is_unchanged(self):
+        for argv, expect_write in ((["usage.30s.py", "--json", "--no-sync-snapshot"], False),
+                                   (["usage.30s.py", "--json"], True)):
+            with self.subTest(argv=argv), \
+                 mock.patch.object(USAGE, "compute", return_value={"n": 4}), \
+                 mock.patch.object(USAGE, "_load_json", return_value={}), \
+                 mock.patch.object(USAGE, "_write_configured_sync_snapshot") as writer, \
+                 mock.patch.object(sys, "argv", argv), \
+                 contextlib.redirect_stdout(io.StringIO()) as out:
+                USAGE.main_json()
+            self.assertEqual(json.loads(out.getvalue())["n"], 4)
+            self.assertEqual(writer.called, expect_write)
 
-        with mock.patch.object(USAGE, "compute", return_value=payload.copy()), \
-             mock.patch.object(USAGE, "_load_json", return_value={}), \
-             mock.patch.object(USAGE, "_write_configured_sync_snapshot") as writer, \
-             mock.patch.object(sys, "argv", ["usage.30s.py", "--json"]), \
-             contextlib.redirect_stdout(io.StringIO()):
-            USAGE.main_json()
-            writer.assert_called_once()
+    def test_write_sync_snapshot_exit_code_follows_the_writer(self):
+        for written, code in ((True, 0), (False, 1)):
+            with self.subTest(written=written), \
+                 mock.patch.object(USAGE, "compute", return_value={}), \
+                 mock.patch.object(USAGE, "_load_json", return_value={}), \
+                 mock.patch.object(USAGE, "_write_configured_sync_snapshot", return_value=written):
+                self.assertEqual(USAGE.write_sync_snapshot(), code)
 
-    def test_explicit_sync_snapshot_reports_writer_result(self):
-        with mock.patch.object(USAGE, "compute", return_value={}), \
-             mock.patch.object(USAGE, "_load_json", return_value={}), \
-             mock.patch.object(USAGE, "_write_configured_sync_snapshot", return_value=True):
-            self.assertEqual(USAGE.write_sync_snapshot(), 0)
-
-        with mock.patch.object(USAGE, "compute", return_value={}), \
-             mock.patch.object(USAGE, "_load_json", return_value={}), \
-             mock.patch.object(USAGE, "_write_configured_sync_snapshot", return_value=False):
-            self.assertEqual(USAGE.write_sync_snapshot(), 1)
-
-    def test_explicit_sync_snapshot_preserves_copilot_daily_usage(self):
+    def test_snapshot_carries_ledger_and_copilot_daily_cost(self):
         today = date.today().isoformat()
         for cost in (0, 1.25):
             with self.subTest(cost=cost), tempfile.TemporaryDirectory() as tmp:
-                ledger = {"tools": {"copilot": {
-                    today: {"out": 13, "reason": 7, "credits": 2, "cost": cost}}}}
-                config = {"sync_dir": tmp, "device_id": "test-device"}
-                with mock.patch.object(USAGE, "compute", return_value={}), \
-                     mock.patch.object(USAGE, "_pricing_metadata", return_value={}), \
-                     mock.patch.object(USAGE, "_load_quota_anchors", return_value={}), \
-                     mock.patch.object(USAGE, "_load_tokei_config", return_value=config), \
-                     mock.patch.object(USAGE, "_load_scan_cache", return_value={}), \
-                     mock.patch.object(USAGE, "_load_ledger", return_value=ledger):
+                ledger = {"tools": {"copilot": {today: {"out": 13, "reason": 7, "credits": 2, "cost": cost}}}}
+                with _collector_stubbed(_snapshot_config(tmp), ledger=ledger):
                     self.assertEqual(USAGE.write_sync_snapshot(), 0)
-                snapshot = json.loads((Path(tmp) / "test-device.json").read_text(encoding="utf-8"))
-                self.assertEqual(snapshot["_device"], "test-device")
-                self.assertEqual(snapshot["_ledger"], ledger)
-                daily = snapshot["_dashboard"]["daily"]
-                self.assertEqual(len(daily), 1)
-                self.assertEqual(daily[0]["date"], today)
-                self.assertEqual(daily[0]["copilot"], cost)
-                self.assertEqual(daily[0]["total"], cost)
-                self.assertEqual(daily[0]["tokens"], 20)
+                snap = json.loads((Path(tmp) / "test-device.json").read_text(encoding="utf-8"))
+                self.assertEqual((snap["_device"], snap["_ledger"]), ("test-device", ledger))
+                self.assertIsInstance(snap["_ts"], int)
+                self.assertIn("today", snap["_range_bounds"])
+                [row] = snap["_dashboard"]["daily"]
+                self.assertEqual((row["date"], row["copilot"], row["total"], row["tokens"]), (today, cost, cost, 20))
 
     def test_sync_snapshot_strips_claude_account_anchors_and_keeps_tool_anchors(self):
         anchors = {

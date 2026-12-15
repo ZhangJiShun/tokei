@@ -1,6 +1,6 @@
 import unittest
 
-from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+from _swift_harness import SRC, SWIFT_TESTS_DIR, SYNC_SOURCES, run_swift_check, skip_unless_macos_swift
 
 
 class ReviewSyncMergeTests(unittest.TestCase):
@@ -11,7 +11,7 @@ class ReviewSyncMergeTests(unittest.TestCase):
                 SRC / "Model.swift",
                 SRC / "DashboardModels.swift",
                 SRC / "L10n.swift",
-                SRC / "SyncManager.swift",
+                *SYNC_SOURCES,
                 SWIFT_TESTS_DIR / "SyncManagerMergeCheck.swift",
             ],
             run_timeout=10,

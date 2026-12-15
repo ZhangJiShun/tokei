@@ -1,6 +1,6 @@
 import unittest
 
-from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift, sync_source_text
 
 
 class QoderUsageModelTests(unittest.TestCase):
@@ -63,21 +63,15 @@ class QoderUsageModelTests(unittest.TestCase):
         self.assertIn("cacheRead: r.cr", cli_line)
         self.assertIn("cacheWrite: r.cw", cli_line)
 
-        sync = (ROOT / "Tokei/Sources/Tokei/SyncManager.swift").read_text()
-        self.assertIn(
-            "mergeRanges(&u.qodercli.ranges, peer.usage.qodercli.ranges, pairs)",
-            sync,
-        )
-        self.assertIn(
-            "mergeRanges(&u.qodercliCN.ranges, peer.usage.qodercliCN.ranges, pairs)",
-            sync,
-        )
-        merge_start = sync.index("private static func mergeRanges(_ dst: inout QoderRanges")
-        merge_end = sync.index("private static func mergeRanges(_ dst: inout QoderIdeRanges", merge_start)
+        sync = sync_source_text()
+        self.assertIn("add(\\.qodercli.ranges)", sync)
+        self.assertIn("add(\\.qodercliCN.ranges)", sync)
+        merge_start = sync.index("extension QoderRange: SyncAbsorbing")
+        merge_end = sync.index("extension QoderIdeRange: SyncAbsorbing", merge_start)
         merge = sync[merge_start:merge_end]
-        self.assertIn("d.cr += s.cr", merge)
-        self.assertIn("d.cw += s.cw", merge)
-        self.assertIn("d.credits += s.credits", merge)
+        self.assertIn("cr += o.cr", merge)
+        self.assertIn("cw += o.cw", merge)
+        self.assertIn("credits += o.credits", merge)
 
     def test_qoder_cli_exact_tokens_reach_dashboard_and_menu_bar(self):
         dashboard = (
