@@ -1,0 +1,14 @@
+{"type": "runtime-config", "model": "qwen3.8-max"}
+{"type": "user", "timestamp": "2026-12-14T08:00:00Z", "uuid": "u-2026-12-14T08:00:00Z", "message": {"role": "user", "content": "帮我看看这个函数为什么报错"}}
+{"type": "assistant", "timestamp": "2026-12-14T08:00:04Z", "uuid": "a-2026-12-14T08:00:04Z", "message": {"id": "msg-1", "role": "assistant", "content": [{"type": "thinking", "thinking": "先读文件"}]}}
+{"type": "assistant", "timestamp": "2026-12-14T08:00:09Z", "uuid": "a-2026-12-14T08:00:09Z", "message": {"id": "msg-1", "role": "assistant", "content": [{"type": "text", "text": "I will read the file first."}, {"type": "tool_use", "id": "tool-1", "name": "Read", "input": {"file_path": "/work/demo/app.py"}}], "usage": {"input_tokens": 15000, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 2000, "output_tokens": 320, "credits": 1.5, "request_id": "req-a"}}}
+{"type": "user", "timestamp": "2026-12-14T08:00:12Z", "uuid": "u-2026-12-14T08:00:12Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tool-1", "content": "（已删）"}]}}
+{"type": "assistant", "timestamp": "2026-12-14T08:00:30Z", "uuid": "a-2026-12-14T08:00:30Z", "message": {"id": "msg-2", "role": "assistant", "content": [{"type": "text", "text": "找到了，是空值没判断。"}], "model": "qwen3.8-max", "usage": {"input_tokens": 16000, "cache_read_input_tokens": 15000, "cache_creation": {"ephemeral_5m_input_tokens": 300, "ephemeral_1h_input_tokens": 100}, "output_tokens": 210, "original_credits": "0.8", "request_id": "req-b"}}}
+{"type": "assistant", "timestamp": "2026-12-14T08:00:31Z", "uuid": "a-2026-12-14T08:00:31Z", "message": {"id": "msg-2", "role": "assistant", "content": [{"type": "text", "text": "找到了"}], "usage": {"input_tokens": 100, "output_tokens": 5, "request_id": "req-b"}}}
+{"type": "user", "timestamp": "2026-12-14T08:20:00Z", "uuid": "u-2026-12-14T08:20:00Z", "message": {"role": "user", "content": "<command-name>/clear</command-name>"}}
+{"type": "user", "timestamp": "2026-12-14T08:21:00Z", "uuid": "u-2026-12-14T08:21:00Z", "message": {"role": "user", "content": "meta"}, "isMeta": true}
+{broken
+{"type": "user", "timestamp": "2026-12-15T01:00:00Z", "uuid": "u-2026-12-15T01:00:00Z", "message": {"role": "user", "content": [{"type": "text", "text": "继续，再加个测试"}]}}
+{"type": "assistant", "timestamp": "2026-12-15T01:00:20Z", "uuid": "a-2026-12-15T01:00:20Z", "message": {"id": "msg-3", "role": "assistant", "content": [{"type": "text", "text": "好的"}], "usage": {"input_tokens": 4000, "cache_read_input_tokens": 3500, "output_tokens": 900, "credits": 0.4}}}
+{"type": "assistant", "timestamp": "2026-12-15T01:00:25Z", "uuid": "a-nouse", "message": {"id": null, "role": "assistant", "content": [{"type": "text", "text": "done"}], "usage": {"input_tokens": 0, "output_tokens": 0}}}
+{"type": "assistant", "timestamp": "bad", "message": {}}

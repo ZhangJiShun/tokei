@@ -9,7 +9,8 @@ __pycache__/
 *.png
 tokei-article.md
 Tokei-feature/
-.qoder/
+# 只忽略仓库根目录下 Qoder 自己生成的目录；测试样本里的同名目录要入库
+/.qoder/
 # 菜单栏工具图标（LobeHub，MIT）：运行时用的 PNG 要入库
 !Tokei/Sources/Tokei/Resources/icons/*.png
 
