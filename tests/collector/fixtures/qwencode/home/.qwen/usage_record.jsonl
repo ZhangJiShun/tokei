@@ -1,0 +1,9 @@
+{"version": 1, "sessionId": "s-a", "timestamp": "2026-12-15T03:00:00Z", "project": "/Users/demo/p", "models": {"qwen3.8-max-preview": {"inputTokens": 10000, "cachedTokens": 1000, "outputTokens": 100}}}
+{"version": 1, "sessionId": "s-a", "timestamp": "2026-12-15T04:00:00Z", "project": "/Users/demo/p", "models": {"qwen3.8-max-preview": {"inputTokens": 30000, "cachedTokens": 5000, "outputTokens": 2000, "thoughtsTokens": 500}, "coder-model": {"inputTokens": 3000, "cachedTokens": 3000, "outputTokens": 200}, "qwen3.7-max": {"inputTokens": 4000, "cachedTokens": 1000, "outputTokens": 300}}}
+{"version": 1, "sessionId": "s-b", "timestamp": "2026-12-14T16:00:00Z", "project": "/Users/demo/p", "models": {"qwen3.8-max-preview": {"inputTokens": 100, "outputTokens": 10}}}
+{"version": 1, "sessionId": "s-old", "startTime": 1764000000000, "models": {"qwen3.8-max-preview": {"inputTokens": 50000, "cachedTokens": 20000, "outputTokens": 3000}}}
+{"version": 1, "sessionId": "s-older", "timestamp": "2026-09-01T10:00:00Z", "project": "/Users/demo/p", "models": {"unknown-model-z": {"inputTokens": 1000, "outputTokens": 100}}}
+{"version": 2, "sessionId": "s-v2", "timestamp": "2026-12-15T05:00:00Z", "project": "/Users/demo/p", "models": {"qwen3.8-max-preview": {"inputTokens": 1}}}
+{"version": 1, "sessionId": "s-zero", "timestamp": "2026-12-15T05:00:00Z", "project": "/Users/demo/p", "models": {"qwen3.8-max-preview": {"inputTokens": 0}}}
+{"version": 1, "sessionId": "s-nots", "models": {"qwen3.8-max-preview": {"inputTokens": 5}}}
+not json

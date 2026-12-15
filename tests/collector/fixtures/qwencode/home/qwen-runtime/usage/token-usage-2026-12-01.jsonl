@@ -1,0 +1,1 @@
+{"schemaVersion": 1, "id": "r10", "sessionId": "s-e", "model": "qwen3.8-max-preview", "timestamp": "2026-12-01T23:30:00Z", "inputTokens": 9000, "cachedTokens": 2000, "outputTokens": 700, "thoughtsTokens": 200}

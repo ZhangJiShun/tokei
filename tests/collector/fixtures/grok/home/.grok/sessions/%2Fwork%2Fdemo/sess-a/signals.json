@@ -1,0 +1,1 @@
+{"turnCount": 3, "errorCount": 0, "toolFailureCount": 1, "cancellationCount": 0, "contextTokensUsed": 5442, "contextWindowTokens": 256000, "toolCallCount": 2, "sessionDurationSeconds": 600, "latencySampleCount": 3, "avgTimeToFirstTokenMs": 1200, "avgResponseTimeMs": 9000}

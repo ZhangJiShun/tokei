@@ -1,0 +1,1 @@
+{"sessionId": "grok-sess-d", "turns": [{"turnId": "t-d1", "endedAt": "2026-12-15T02:30:00+00:00", "inputTokens": 2000, "outputTokens": 100, "cachedReadTokens": 500, "cacheCreationTokens": 0, "reasoningTokens": 0, "modelCalls": 1, "primaryModelId": "grok-code-fast-1"}]}

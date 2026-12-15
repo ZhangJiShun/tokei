@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""在本机真实日志上分别跑旧采集脚本 usage.30s.py 和新采集器 collector/，逐字段比较 Claude、Codex 的结果。
+"""在本机真实日志上分别跑旧采集脚本 usage.30s.py 和新采集器 collector/，逐字段比较各工具的结果。
 
 用法：
-    python3 scripts/collector_compare.py            # 两边都冷启动跑一遍，打印对比
+    python3 scripts/collector_compare.py            # 两边都冷启动跑一遍，打印对比（默认 Claude、Codex）
+    python3 scripts/collector_compare.py --tools gemini,grok   # 指定要比的工具
     python3 scripts/collector_compare.py --keep 目录  # 同时把两边的原始输出留在这个目录
 
 比较内容：今天 / 昨天 / 本周 / 上周 / 本月 / 今年 / 全部 七个范围的全部字段（token、成本、会话数、
 模型行、速度统计），逐日逐模型明细，以及由逐日明细算出的近 7 天 / 近 30 天合计。
 
 两边读同一份日志快照：会话日志一直在被写（包括正在用的会话），先后跑两次读到的内容不同，
-所以先用 APFS 克隆（cp -c，瞬间完成、不占额外空间）把 ~/.claude/projects、~/.codex/sessions、
-~/.codex/archived_sessions 和价格文件拷进临时 HOME，两边都把 HOME 指向它。
+所以先用 APFS 克隆（cp -c，瞬间完成、不占额外空间）把要比的工具的日志目录（见 TOOL_CONFIG 的 snapshot）
+和价格文件拷进临时 HOME，两边都把 HOME 指向它。
 
 两边互不干扰：
 - 旧脚本在子进程里以模块方式载入，扫描缓存放临时目录；账本（日志被清理后保留历史的那份记录）
@@ -34,20 +35,71 @@ from datetime import date, timedelta
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OLD_SCRIPT = os.path.join(REPO, "usage.30s.py")
-TOOLS = ("claude", "codex")
+DEFAULT_TOOLS = ("claude", "codex")
 RANGES = ("today", "yesterday", "week", "last_week", "month", "year", "all")
-# 只在旧脚本账本里有用、这一批不输出的逐日字段
+# 只在旧脚本账本里有用、新采集器不输出的逐日字段（另外 "_" 开头的是旧脚本账本的口径版本号，也不比）
 OLD_ONLY_DAY_FIELDS = {"projects", "hours", "model_hours"}
 REL_TOL = 1e-9
-SNAPSHOT_DIRS = (os.path.join(".claude", "projects"), os.path.join(".codex", "sessions"),
-                 os.path.join(".codex", "archived_sessions"))
+_TOKENS = ("in", "out", "cr", "cw", "reason", "cost")
+# 每个工具：旧脚本里的扫描函数、账本里的名字、要克隆进快照的目录和文件（相对 HOME）、
+# 输出里除 ranges 以外要比的字段、近 7/30 天合计的字段
+TOOL_CONFIG = {
+    "claude": {"scan": ("scan_claude",), "ledger": "claude",
+               "snapshot": (os.path.join(".claude", "projects"),),
+               "extras": ("session_name", "session_total"),
+               "rolling": ("in", "out", "cr", "cw", "cost")},
+    "codex": {"scan": ("scan_codex",), "ledger": "codex",
+              "snapshot": (os.path.join(".codex", "sessions"), os.path.join(".codex", "archived_sessions")),
+              "extras": (), "rolling": ("in", "cached", "out", "reason", "cost")},
+    "gemini": {"scan": ("scan_gemini",), "ledger": "gemini",
+               "snapshot": (os.path.join(".gemini", "tmp"),
+                            os.path.join(".gemini", "antigravity-cli", "conversations"),
+                            os.path.join(".gemini", "antigravity", "conversations"),
+                            os.path.join(".gemini", "antigravity-ide", "conversations"),
+                            os.path.join(".gemini", "gemini-cli", "conversations"),
+                            os.path.join(".t3", "userdata", "providers", "antigravity")),
+               "extras": (), "rolling": ("in", "out", "cached", "thoughts", "cost")},
+    "grok": {"scan": ("scan_grok",), "ledger": "grok",
+             "snapshot": (os.path.join(".grok", "sessions"), os.path.join(".grok", "logs"),
+                          os.path.join(".grok", "agent-host", "sessions"),
+                          os.path.join(".grok", "agent-host-daemon", "sessions")),
+             "extras": ("model",), "rolling": _TOKENS + ("calls",)},
+    "qoderwork": {"scan": ("scan_qoder",), "ledger": "qoderwork",
+                  "snapshot": (os.path.join("Library", "Application Support", "QoderWork", "data"),),
+                  "extras": ("model",), "rolling": ("in", "out", "calls")},
+    "qoder": {"scan": ("scan_qoder_ide",), "ledger": "qoder_ide",
+              "snapshot": (os.path.join("Library", "Application Support", "Qoder", "SharedClientCache"),),
+              "extras": ("model",), "rolling": ("in", "out", "cached", "calls")},
+    "qodercli": {"scan": ("scan_qodercli",), "ledger": "qodercli",
+                 "snapshot": (os.path.join(".qoder", "projects"),),
+                 "extras": ("model",), "rolling": ("in", "out", "cr", "cw", "credits", "calls")},
+    "qodercli_cn": {"scan": ("scan_qodercli",), "ledger": "qodercli_cn",
+                    "snapshot": (os.path.join(".qoder-cn", "projects"),),
+                    "extras": ("model",), "rolling": ("in", "out", "cr", "cw", "credits", "calls")},
+    "opencode": {"scan": ("scan_opencode",), "ledger": "opencode",
+                 "snapshot": (os.path.join(".local", "share", "opencode"),),
+                 "extras": (), "rolling": _TOKENS + ("cost_cny",)},
+    "copilot": {"scan": ("scan_copilot",), "ledger": "copilot", "snapshot": (".copilot",),
+                "extras": (), "rolling": ("out", "reason", "credits")},
+    "kimicode": {"scan": ("scan_kimicode",), "ledger": "kimicode",
+                 "snapshot": (".kimi-code", ".kimi"), "extras": (), "rolling": _TOKENS},
+    "qwencode": {"scan": ("scan_qwencode",), "ledger": "qwencode", "snapshot": (".qwen",),
+                 "extras": (), "rolling": _TOKENS},
+}
 SNAPSHOT_FILES = tuple(os.path.join(".tokei", name) for name in
-                       ("pricing.json", "pricing_overrides.json", "pricing_official.json"))
+                       ("pricing.json", "pricing_overrides.json", "pricing_official.json", "config.json"))
+# 这些环境变量会把工具的日志目录指到快照外面，对比时清掉
+_DIR_ENV = ("TOKEI_CODEX_DIR", "TOKEI_CODEX_ARCHIVED_DIR", "TOKEI_HOME", "TOKEI_GEMINI_DIR",
+            "TOKEI_ANTIGRAVITY_DIR", "GROK_HOME", "TOKEI_QODER_DB", "TOKEI_QODER_IDE_DB",
+            "TOKEI_QODERCLI_DIR", "TOKEI_QODERCLI_CN_DIR", "OPENCODE_DATA_DIR", "TOKEI_OPENCODE_DATA_DIR",
+            "TOKEI_OPENCODE_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "TOKEI_COPILOT_DIR",
+            "TOKEI_COPILOT_CLI_DIR", "COPILOT_HOME", "GITHUB_COPILOT_HOME", "TOKEI_COPILOT_HOME",
+            "TOKEI_KIMI_DIR", "KIMI_CODE_HOME", "KIMI_SHARE_DIR", "QWEN_HOME", "QWEN_RUNTIME_DIR")
 
 
 # ---------------------------------------------------------------- 子进程：跑旧脚本
 
-def run_old(out_path, work_dir):
+def run_old(out_path, work_dir, tools):
     os.environ["TOKEI_CACHE_DIR"] = os.path.join(work_dir, "old-cache")
     os.environ["TOKEI_NO_SCAN_MEMO"] = "1"
     os.environ["TOKEI_CODEX_LIVE_QUOTA"] = "0"
@@ -70,30 +122,33 @@ def run_old(out_path, work_dir):
     def disabled(*args, **kwargs):
         raise RuntimeError("disabled for comparison")
 
+    enabled = {name for tool in tools for name in TOOL_CONFIG[tool]["scan"]}
     for name in dir(old):
-        if name.startswith("scan_") and name not in ("scan_claude", "scan_codex") and callable(getattr(old, name)):
+        if name.startswith("scan_") and name not in enabled and callable(getattr(old, name)):
             setattr(old, name, disabled)
 
     result = old.compute(local_only=True)
-    errors = {k: v for k, v in (result.get("errors") or {}).items() if k in TOOLS}
-    payload = {
-        "today": old.range_bounds()["today"].date().isoformat(),
-        "errors": errors,
-        "claude": {"ranges": result["claude"]["ranges"], "days": captured.get("claude", {}),
-                   "session_name": result["claude"]["session_name"],
-                   "session_total": result["claude"]["session_total"]},
-        "codex": {"ranges": result["codex"]["ranges"],
-                  "reserve_ranges": result["codex"]["reserve_ranges"],
-                  "days": captured.get("codex", {}), "reserve_days": captured.get("codex_reserve", {})},
-    }
+    # 旧脚本把出错的工具记在 "_errors" 里
+    errors = {k: v for k, v in (result.get("_errors") or {}).items()
+              if k in tools or k in (TOOL_CONFIG[t]["ledger"] for t in tools)}
+    payload = {"today": old.range_bounds()["today"].date().isoformat(), "errors": errors}
+    for tool in tools:
+        config = TOOL_CONFIG[tool]
+        part = {"ranges": result[tool]["ranges"], "days": captured.get(config["ledger"], {})}
+        for field in config["extras"]:
+            part[field] = result[tool].get(field)
+        if tool == "codex":
+            part["reserve_ranges"] = result["codex"]["reserve_ranges"]
+            part["reserve_days"] = captured.get("codex_reserve", {})
+        payload[tool] = part
     with open(out_path, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, default=sorted)
 
 
 # ---------------------------------------------------------------- 子进程：跑新采集器
 
-def run_new(out_path, cache_dir, entry):
-    command = [sys.executable] + entry + ["--tools", ",".join(TOOLS), "--with-days",
+def run_new(out_path, cache_dir, entry, tools):
+    command = [sys.executable] + entry + ["--tools", ",".join(tools), "--with-days",
                                           "--cache-dir", cache_dir]
     with open(out_path, "w", encoding="utf-8") as handle:
         subprocess.run(command, check=True, stdout=handle, cwd=REPO)
@@ -151,8 +206,9 @@ def _short(value):
     return text if len(text) <= 160 else text[:157] + "..."
 
 
-def _clean_old_days(days):
-    return {day: {k: v for k, v in values.items() if k not in OLD_ONLY_DAY_FIELDS}
+def _clean_days(days):
+    return {day: {k: v for k, v in values.items()
+                  if k not in OLD_ONLY_DAY_FIELDS and not k.startswith("_")}
             for day, values in days.items()}
 
 
@@ -173,11 +229,10 @@ def compare_tool(tool, old, new, today):
             diff.compare(old[section], new.get(section), f"{tool}.{section}")
     for section in ("days", "reserve_days"):
         if section in old:
-            diff.compare(_clean_old_days(old[section]), new.get(section, {}), f"{tool}.{section}")
-    for field in ("session_name", "session_total"):
-        if field in old:
-            diff.compare(old[field], new.get(field), f"{tool}.{field}")
-    fields = ("in", "out", "cr", "cw", "cost") if tool == "claude" else ("in", "cached", "out", "reason", "cost")
+            diff.compare(_clean_days(old[section]), _clean_days(new.get(section, {})), f"{tool}.{section}")
+    for field in TOOL_CONFIG[tool]["extras"]:
+        diff.compare(old.get(field), new.get(field), f"{tool}.{field}")
+    fields = TOOL_CONFIG[tool]["rolling"]
     windows = {}
     for span in (7, 30):
         a = rolling(old.get("days", {}), today, span, fields)
@@ -188,17 +243,17 @@ def compare_tool(tool, old, new, today):
 
 
 def _tokens(totals):
-    return sum(v for k, v in totals.items() if k != "cost")
+    return sum(v for k, v in totals.items() if k not in ("cost", "cost_cny", "credits", "calls"))
 
 
-def report(old_all, new_all, warm_all):
+def report(old_all, new_all, warm_all, tools):
     ok = True
     today = old_all["today"]
     print(f"对比日期：{today}（本机时区）")
     if new_all["today"] != today:
         print(f"⚠ 两边跑的日期不同（新：{new_all['today']}），请重跑")
         return False
-    for tool in TOOLS:
+    for tool in tools:
         print(f"\n== {tool} ==")
         if old_all["errors"].get(tool) or new_all.get("errors", {}).get(tool):
             print(f"  出错：旧 {old_all['errors'].get(tool)} / 新 {new_all.get('errors', {}).get(tool)}")
@@ -208,11 +263,14 @@ def report(old_all, new_all, warm_all):
         diff, windows = compare_tool(tool, old, new, today)
         for key in ("today", "week", "month", "all"):
             a, b = old["ranges"][key], new["ranges"][key]
-            tokens_a = sum(a.get(k, 0) for k in ("in", "out", "cr", "cw", "cached"))
-            tokens_b = sum(b.get(k, 0) for k in ("in", "out", "cr", "cw", "cached"))
-            print(f"  {key:<6} token 旧 {tokens_a:>15,} 新 {tokens_b:>15,}   成本 旧 ${a['cost']:>12,.4f} 新 ${b['cost']:>12,.4f}")
+            fields = ("in", "out", "cr", "cw", "cached", "reason", "thoughts")
+            tokens_a = sum(a.get(k, 0) for k in fields)
+            tokens_b = sum(b.get(k, 0) for k in fields)
+            print(f"  {key:<6} token 旧 {tokens_a:>15,} 新 {tokens_b:>15,}   "
+                  f"成本 旧 ${a.get('cost', 0):>12,.4f} 新 ${b.get('cost', 0):>12,.4f}")
         for span, (a, b) in windows.items():
-            print(f"  近{span:<2}天 token 旧 {_tokens(a):>15,} 新 {_tokens(b):>15,}   成本 旧 ${a['cost']:>12,.4f} 新 ${b['cost']:>12,.4f}")
+            print(f"  近{span:<2}天 token 旧 {_tokens(a):>15,} 新 {_tokens(b):>15,}   "
+                  f"成本 旧 ${a.get('cost', 0):>12,.4f} 新 ${b.get('cost', 0):>12,.4f}")
         print(f"  逐日 {len(old.get('days', {}))} 天；字段比较：完全相同 {diff.exact}，"
               f"仅 0/0.0 写法不同 {diff.type_only}，浮点尾差 {diff.float_tail}（最大 {diff.max_float:.3g}），"
               f"不同 {len(diff.problems)}")
@@ -234,12 +292,12 @@ def report(old_all, new_all, warm_all):
     return ok
 
 
-def make_snapshot(home):
+def make_snapshot(home, tools):
     """把日志和价格文件克隆进临时 HOME（保留修改时间，“当前会话”按修改时间挑）。"""
     real_home = os.path.expanduser("~")
-    for relative in SNAPSHOT_DIRS:
+    for relative in dict.fromkeys(r for tool in tools for r in TOOL_CONFIG[tool]["snapshot"]):
         source = os.path.join(real_home, relative)
-        if os.path.isdir(source):
+        if os.path.exists(source):
             target = os.path.join(home, relative)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             subprocess.run(["cp", "-cRp", source, target], check=True)
@@ -256,30 +314,43 @@ def main():
     parser.add_argument("--pyz", help="用打好的 tokei-collector.pyz 跑新采集器（默认直接跑源码）")
     parser.add_argument("--live", action="store_true",
                         help="不拍快照，直接读真实日志（日志在被写时两边结果可能对不上）")
+    parser.add_argument("--home", help="把这个目录当 HOME（本机没有数据的工具用样本目录对比），先克隆一份再跑")
+    parser.add_argument("--tools", default=",".join(DEFAULT_TOOLS),
+                        help=f"要比的工具，逗号分隔（默认 %(default)s；可选 {','.join(TOOL_CONFIG)}）")
     parser.add_argument("--run-old", nargs=2, metavar=("OUT", "WORK"), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    tools = [t.strip() for t in args.tools.split(",") if t.strip()]
+    unknown = [t for t in tools if t not in TOOL_CONFIG]
+    if unknown:
+        parser.error(f"不认识的工具：{', '.join(unknown)}")
     if args.run_old:
-        run_old(*args.run_old)
+        run_old(*args.run_old, tools)
         return 0
 
     work = tempfile.mkdtemp(prefix="tokei-compare-")
     try:
-        if not args.live:
+        if args.home:
             home = os.path.join(work, "home")
-            make_snapshot(home)
+            subprocess.run(["cp", "-cRp", os.path.abspath(args.home), home], check=True)
             os.environ["HOME"] = home
-            for name in ("TOKEI_CODEX_DIR", "TOKEI_CODEX_ARCHIVED_DIR", "TOKEI_HOME"):
+            for name in _DIR_ENV:
+                os.environ.pop(name, None)
+        elif not args.live:
+            home = os.path.join(work, "home")
+            make_snapshot(home, tools)
+            os.environ["HOME"] = home
+            for name in _DIR_ENV:
                 os.environ.pop(name, None)
         old_out = os.path.join(work, "old.json")
-        subprocess.run([sys.executable, os.path.abspath(__file__), "--run-old", old_out, work],
-                       check=True, cwd=REPO)
+        subprocess.run([sys.executable, os.path.abspath(__file__), "--run-old", old_out, work,
+                        "--tools", ",".join(tools)], check=True, cwd=REPO)
         entry = [os.path.abspath(args.pyz)] if args.pyz else ["-m", "collector"]
         cache = os.path.join(work, "new-cache")
-        new = run_new(os.path.join(work, "new.json"), cache, entry)
-        warm = run_new(os.path.join(work, "new-warm.json"), cache, entry)
+        new = run_new(os.path.join(work, "new.json"), cache, entry, tools)
+        warm = run_new(os.path.join(work, "new-warm.json"), cache, entry, tools)
         with open(old_out, "r", encoding="utf-8") as handle:
             old = json.load(handle)
-        ok = report(old, new, warm)
+        ok = report(old, new, warm, tools)
         if args.keep:
             os.makedirs(args.keep, exist_ok=True)
             for name in ("old.json", "new.json", "new-warm.json"):
