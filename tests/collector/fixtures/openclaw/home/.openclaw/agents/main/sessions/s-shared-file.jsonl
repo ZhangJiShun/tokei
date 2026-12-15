@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"s-shared","timestamp":"2026-12-10T00:00:00.000Z"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"usage":{"input":100,"output":20,"cacheRead":0,"cacheWrite":0,"reasoningTokens":0,"totalTokens":120,"cost":{"total":0.0007}},"model":"gpt-5.5"},"id":"sh1","timestamp":"2026-12-10T01:00:00.000Z"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"usage":{"input":800,"output":150,"cacheRead":3000,"cacheWrite":0,"reasoningTokens":0,"totalTokens":3950,"cost":{"total":0.003}},"model":"gpt-5.5"},"id":"sh2","timestamp":"2026-12-10T02:00:00.000Z"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"usage":{"input":800,"output":150,"cacheRead":3000,"cacheWrite":0,"reasoningTokens":0,"totalTokens":3950,"cost":{"total":0.003}},"model":"gpt-5.5"},"id":"sh2","timestamp":"2026-12-10T02:00:00.000Z"}
+{"type":"message","usage":
+{"type":"message","id":"u9","message":{"role":"user","content":"继续"}}

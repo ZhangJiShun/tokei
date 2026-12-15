@@ -1,0 +1,2 @@
+2026-12-15 10:00:00,123 INFO [agent] agent.conversation_loop: API call #1: model=anthropic/claude-sonnet-5.5 provider=demo in=1000 out=1500 total=2500 latency=20.0s
+2026-11-20 10:00:00,123 INFO [agent] agent.conversation_loop: API call #1: model=gpt-5.5 provider=demo in=1000 out=400 total=1400 latency=4.0s

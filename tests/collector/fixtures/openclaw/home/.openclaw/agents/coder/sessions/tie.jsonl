@@ -1,0 +1,2 @@
+{"type":"session","id":"s-tie"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"usage":{"input":400,"output":120,"cacheRead":600,"cacheWrite":0,"reasoningTokens":0,"totalTokens":1120,"cost":{"total":0.0011}},"model":"claude-haiku-5.5","timestamp":1797055200000},"id":"tie1","timestamp":"2026-12-12T06:00:20.000Z"}

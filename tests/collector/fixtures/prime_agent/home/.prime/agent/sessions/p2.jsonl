@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"prime-2","timestamp":"2026-12-10T01:00:00.000Z","cwd":"/work/other"}
+{"type":"model_change","id":"mc2","provider":"anthropic","modelId":"claude-opus-5.5"}
+{"type":"message","id":"r1","parentId":null,"message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"api":"anthropic-messages","usage":{"input":1500,"output":300,"cacheRead":4000,"cacheWrite":200,"totalTokens":6000,"cost":{"total":0.03}},"stopReason":"stop","provider":"anthropic","model":"claude-opus-5.5"},"timestamp":"2026-12-10T01:05:00.000Z"}

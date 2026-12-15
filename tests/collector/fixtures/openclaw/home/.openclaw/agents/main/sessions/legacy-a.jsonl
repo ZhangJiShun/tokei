@@ -1,0 +1,3 @@
+{"type": "message", "usage": [
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"usage":{"input":500,"output":50,"cacheRead":0,"cacheWrite":0,"reasoningTokens":0,"totalTokens":550,"cost":{"total":0.001}},"model":"x-ai/grok-4.6"},"timestamp":"2026-10-01T01:00:00.000Z"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"usage":{"input":500,"output":50,"cacheRead":0,"cacheWrite":0,"reasoningTokens":0,"totalTokens":550},"model":"x-ai/grok-4.6","timestamp":1797123600000}}

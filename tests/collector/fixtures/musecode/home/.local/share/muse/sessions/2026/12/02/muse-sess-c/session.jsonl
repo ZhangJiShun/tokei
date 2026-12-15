@@ -1,0 +1,2 @@
+{"payload_type": "run.model.configured", "payload": {"record": {"run_stream": {"id": "run-c1"}, "model_id": "muse-spark"}}}
+{"payload_type": "runtime.session", "recorded_at": 1796191200.0, "payload": {"kind": "run", "run_id": "run-c1", "event": {"kind": "model_completed", "model": "same-as-main", "usage": {"input_tokens": 2500, "cached_tokens": 1000, "output_tokens": 300}}}, "source_run_record_id": "rec-c1"}

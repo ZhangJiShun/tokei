@@ -92,16 +92,68 @@ TOOL_CONFIG = {
                  "snapshot": (".kimi-code", ".kimi"), "extras": (), "rolling": _TOKENS},
     "qwencode": {"scan": ("scan_qwencode",), "ledger": "qwencode", "snapshot": (".qwen",),
                  "extras": (), "rolling": _TOKENS},
+    # 第 4 批
+    "hermes": {"scan": ("scan_hermes",), "ledger": "hermes", "snapshot": (".hermes",),
+               "extras": (), "rolling": _TOKENS},
+    "openclaw": {"scan": ("scan_openclaw",), "ledger": "openclaw", "snapshot": (".openclaw",),
+                 "extras": (), "rolling": _TOKENS},
+    "pi": {"scan": ("scan_pi",), "ledger": "pi", "snapshot": (os.path.join(".pi", "agent"),
+                                                             os.path.join(".omp", "agent", "sessions")),
+           "extras": (), "rolling": _TOKENS},
+    "prime_agent": {"scan": ("scan_prime_agent",), "ledger": "prime_agent",
+                    "snapshot": (os.path.join(".prime", "agent"),), "extras": (), "rolling": _TOKENS},
+    "workbuddy": {"scan": ("scan_workbuddy",), "ledger": "workbuddy",
+                  "snapshot": (os.path.join(".workbuddy", "projects"), os.path.join(".workbuddy", "logs")),
+                  "extras": (), "rolling": _TOKENS + ("credits",)},
+    "workbuddy_ai": {"scan": ("scan_workbuddy_ai",), "ledger": "workbuddy_ai",
+                     "snapshot": (os.path.join(".workbuddy-ai", "projects"), os.path.join(".workbuddy-ai", "logs")),
+                     "extras": (), "rolling": _TOKENS + ("credits",)},
+    "codebuddy": {"scan": ("scan_codebuddy",), "ledger": "codebuddy",
+                  "snapshot": (os.path.join(".codebuddy", "projects"), os.path.join(".codebuddy", "logs")),
+                  "extras": (), "rolling": _TOKENS + ("credits",)},
+    # Grok Bot 只有活动数（没有 token），旧脚本不进账本：只比七个范围，不比逐日
+    "grok_bot": {"scan": ("scan_grok_bot",), "ledger": None,
+                 "snapshot": (os.path.join("Library", "Application Support", "Grok Bot", "sand-client-persistence"),),
+                 "extras": (), "rolling": ()},
+    # 豆包 Work 只有会话数；整个输出（ranges、source、updated、quota）都比
+    "doubaowork": {"scan": ("scan_doubaowork",), "ledger": "doubaowork",
+                   "snapshot": (os.path.join("Library", "Application Support", "DoubaoWork"),),
+                   "extras": ("source", "updated", "quota"), "rolling": ()},
+    "deepseek_harness": {"scan": ("scan_deepseek_harness",), "ledger": "deepseek_harness",
+                         "snapshot": (os.path.join(".dsh", "sessions"), os.path.join(".tokei", "cache", "dsh-sessions")),
+                         "extras": (), "rolling": _TOKENS + ("cost_cny",)},
+    "zcode": {"scan": ("scan_zcode",), "ledger": "zcode", "snapshot": (os.path.join(".zcode", "cli", "db"),),
+              "extras": (), "rolling": _TOKENS},
+    "mimocode": {"scan": ("scan_mimocode",), "ledger": "mimocode",
+                 "snapshot": (os.path.join("Library", "Application Support", "mimocode"),
+                              os.path.join(".local", "share", "mimocode")),
+                 "extras": (), "rolling": _TOKENS},
+    "devin": {"scan": ("scan_devin",), "ledger": "devin",
+              "snapshot": (os.path.join(".local", "share", "devin"), os.path.join("Library", "Application Support", "devin")),
+              "extras": (), "rolling": _TOKENS},
+    "minimax": {"scan": ("scan_minimax",), "ledger": "minimax", "snapshot": (os.path.join(".minimax", "v2"),),
+                "extras": (), "rolling": _TOKENS},
+    "musecode": {"scan": ("scan_musecode",), "ledger": "musecode",
+                 "snapshot": (os.path.join(".local", "share", "muse"),), "extras": (), "rolling": _TOKENS},
+    "cmdcode": {"scan": ("scan_cmdcode",), "ledger": "cmdcode", "snapshot": (".commandcode",),
+                "extras": (), "rolling": _TOKENS},
 }
 SNAPSHOT_FILES = tuple(os.path.join(".tokei", name) for name in
-                       ("pricing.json", "pricing_overrides.json", "pricing_official.json", "config.json"))
+                       ("pricing.json", "pricing_overrides.json", "pricing_official.json", "config.json",
+                        "doubaowork_quota_cache.json"))
 # 这些环境变量会把工具的日志目录指到快照外面，对比时清掉
 _DIR_ENV = ("TOKEI_CODEX_DIR", "TOKEI_CODEX_ARCHIVED_DIR", "TOKEI_HOME", "TOKEI_GEMINI_DIR",
             "TOKEI_ANTIGRAVITY_DIR", "GROK_HOME", "TOKEI_QODER_DB", "TOKEI_QODER_IDE_DB",
             "TOKEI_QODERCLI_DIR", "TOKEI_QODERCLI_CN_DIR", "OPENCODE_DATA_DIR", "TOKEI_OPENCODE_DATA_DIR",
             "TOKEI_OPENCODE_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "TOKEI_COPILOT_DIR",
             "TOKEI_COPILOT_CLI_DIR", "COPILOT_HOME", "GITHUB_COPILOT_HOME", "TOKEI_COPILOT_HOME",
-            "TOKEI_KIMI_DIR", "KIMI_CODE_HOME", "KIMI_SHARE_DIR", "QWEN_HOME", "QWEN_RUNTIME_DIR")
+            "TOKEI_KIMI_DIR", "KIMI_CODE_HOME", "KIMI_SHARE_DIR", "QWEN_HOME", "QWEN_RUNTIME_DIR",
+            "TOKEI_CODEBUDDY_DIR", "TOKEI_GROK_BOT_DIR", "TOKEI_DOUBAOWORK_DIR", "TOKEI_DSH_DECOMPRESSED_DIR",
+            "TOKEI_DSH_DIR", "TOKEI_ZCODE_DB", "TOKEI_MIMOCODE_DB", "MIMOCODE_HOME", "OPENCLAW_STATE_DIR",
+            "TOKEI_OPENCLAW_DB", "TOKEI_DEVIN_SUPPORT", "TOKEI_DEVIN_CLI_DB", "TOKEI_MINIMAX_DB",
+            "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "OMP_CODING_AGENT_SESSION_DIR",
+            "PRIME_AGENT_CODING_AGENT_DIR", "PRIME_AGENT_SESSION_DIR", "PRIME_AGENT_CODING_AGENT_SESSION_DIR",
+            "TOKEI_PRIME_AGENT_SESSION_DIR", "TOKEI_MUSE_DIR", "TOKEI_CMDCODE_DIR", "XDG_STATE_HOME")
 
 
 # ---------------------------------------------------------------- 子进程：跑旧脚本
@@ -150,7 +202,9 @@ def run_old(out_path, work_dir, tools):
     payload = {"today": old.range_bounds()["today"].date().isoformat(), "errors": errors}
     for tool in tools:
         config = TOOL_CONFIG[tool]
-        part = {"ranges": result[tool]["ranges"], "days": captured.get(config["ledger"], {})}
+        part = {"ranges": result[tool]["ranges"]}
+        if config["ledger"]:
+            part["days"] = captured.get(config["ledger"], {})
         for field in config["extras"]:
             part[field] = result[tool].get(field)
         if tool == "codex":
@@ -287,13 +341,13 @@ def compare_tool(tool, old, new, today):
         if section in old:
             diff.compare(old[section], new.get(section), f"{tool}.{section}")
     for section in ("days", "reserve_days"):
-        if section in old:
+        if section in old:   # 不进账本的工具（ledger 为 None）没有逐日可比
             diff.compare(_clean_days(old[section]), _clean_days(new.get(section, {})), f"{tool}.{section}")
     for field in TOOL_CONFIG[tool]["extras"]:
         diff.compare(old.get(field), new.get(field), f"{tool}.{field}")
     fields = TOOL_CONFIG[tool]["rolling"]
     windows = {}
-    for span in (7, 30):
+    for span in ((7, 30) if fields and "days" in old else ()):
         a = rolling(old.get("days", {}), today, span, fields)
         b = rolling(new.get("days", {}), today, span, fields)
         diff.compare(a, b, f"{tool}.近{span}天")

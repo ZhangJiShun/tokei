@@ -1,0 +1,2 @@
+First meaningful token received: agent=craft, requestId=cbe00001, ttft=1200ms
+Stream completed: agent=craft, requestId=cbe00001, chunks=10, bytes=100, elapsed=9200ms

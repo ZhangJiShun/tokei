@@ -1,0 +1,36 @@
+{"type": "session", "id": "sess-a", "cwd": "/Users/demo/sample-project", "version": 4, "createdAt": 1797299400000, "origin": "cli", "agentPreset": "default", "delegationDepth": 0, "isSeeded": false, "parentSession": null}
+{"seq": 1, "time": 1797299700000, "type": "request/header", "data": {"reason": "turn", "header": {"config": {"model": "deepseek-v4-flash", "provider": "deepseek-official"}}}}
+{"seq": 2, "time": 1797299760000, "type": "user/message", "data": {"text": "示例问题"}}
+{"seq": 0, "time": 1797300000000, "type": "step/start", "data": {"turn": 1, "step": 1}}
+{"seq": 0, "time": 1797300000800, "type": "assistant/chunk", "data": {"turn": 1, "step": 1, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1797300005000, "type": "assistant/chunk", "data": {"turn": 1, "step": 1, "chunk": {"type": "usage", "usage": {"inputTokens": 1000, "outputTokens": 600, "cacheReadTokens": 5000, "reasoningTokens": 200, "totalTokens": 6600}}}}
+{"seq": 0, "time": 1797300005000, "type": "assistant/chunk", "data": {"turn": 1, "step": 1, "chunk": {"type": "finish"}}}
+{"seq": 0, "time": 1797300005100, "type": "assistant/message", "data": {"turn": 1, "step": 1, "usage": {"inputTokens": 1000, "outputTokens": 600, "cacheReadTokens": 5000, "reasoningTokens": 200, "totalTokens": 6600}, "stream": "main", "message": {"role": "assistant", "source": {"kind": "llm", "provider": "deepseek-official", "model": "deepseek-v4-flash"}, "content": [{"type": "text", "text": "示例回复"}]}}}
+{"seq": 0, "time": 1797300300000, "type": "step/start", "data": {"turn": 1, "step": 2}}
+{"seq": 0, "time": 1797300300500, "type": "assistant/chunk", "data": {"turn": 1, "step": 2, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1797300303000, "type": "assistant/chunk", "data": {"turn": 1, "step": 2, "chunk": {"type": "usage", "usage": {"inputTokens": 300, "outputTokens": 120, "cacheReadTokens": 2000, "reasoningTokens": 0, "totalTokens": 2420}}}}
+{"seq": 0, "time": 1797336000000, "type": "step/start", "data": {"turn": 2, "step": 1}}
+{"seq": 0, "time": 1797336000400, "type": "assistant/chunk", "data": {"turn": 2, "step": 1, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1797336010000, "type": "llm/retry-started", "data": {"turn": 2, "step": 1}}
+{"seq": 0, "time": 1797336011000, "type": "assistant/chunk", "data": {"turn": 2, "step": 1, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1797336016000, "type": "assistant/chunk", "data": {"turn": 2, "step": 1, "chunk": {"type": "finish"}}}
+{"seq": 0, "time": 1797336016100, "type": "assistant/message", "data": {"turn": 2, "step": 1, "usage": {"inputTokens": 800, "outputTokens": 400, "cacheReadTokens": 9000, "reasoningTokens": 100, "totalTokens": 10200}, "stream": "main", "message": {"role": "assistant", "source": {"kind": "llm", "provider": "deepseek-official", "model": "deepseek-v4-flash"}, "content": [{"type": "text", "text": "示例回复"}]}}}
+{"seq": 0, "time": 1797336600000, "type": "step/start", "data": {"turn": 2, "step": 2}}
+{"seq": 0, "time": 1797336600800, "type": "assistant/chunk", "data": {"turn": 2, "step": 2, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1797336605000, "type": "assistant/chunk", "data": {"turn": 2, "step": 2, "chunk": {"type": "usage", "usage": {"inputTokens": 500, "outputTokens": 300, "cacheReadTokens": 4000, "reasoningTokens": 50, "totalTokens": 4800, "cacheWriteTokens": 100}}}}
+{"seq": 0, "time": 1797336605000, "type": "assistant/chunk", "data": {"turn": 2, "step": 2, "chunk": {"type": "finish"}}}
+{"seq": 0, "time": 1797336605100, "type": "assistant/message", "data": {"turn": 2, "step": 2, "usage": {"inputTokens": 500, "outputTokens": 300, "cacheReadTokens": 4000, "reasoningTokens": 50, "totalTokens": 4800, "cacheWriteTokens": 100}, "stream": "main", "message": {"role": "assistant", "source": {"kind": "llm", "provider": "demo-gateway", "model": "group/demo-group", "replayState": {"blocks": [], "response": {"responseModel": "deepseek-v4-pro"}}}, "content": [{"type": "text", "text": "示例回复"}]}}}
+{"seq": 0, "time": 1797337200000, "type": "step/start", "data": {"turn": 3, "step": 1}}
+{"seq": 0, "time": 1797337200800, "type": "assistant/chunk", "data": {"turn": 3, "step": 1, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1797337205000, "type": "assistant/chunk", "data": {"turn": 3, "step": 1, "chunk": {"type": "usage", "usage": {"inputTokens": 200, "outputTokens": 90, "cacheReadTokens": 1000, "reasoningTokens": 10, "totalTokens": 1290}}}}
+{"seq": 0, "time": 1797337205000, "type": "assistant/chunk", "data": {"turn": 3, "step": 1, "chunk": {"type": "finish"}}}
+{"seq": 0, "time": 1797337205100, "type": "assistant/message", "data": {"turn": 3, "step": 1, "usage": {"inputTokens": 200, "outputTokens": 90, "cacheReadTokens": 1000, "reasoningTokens": 10, "totalTokens": 1290}, "stream": "main", "message": {"role": "assistant", "source": {"kind": "llm", "provider": "deepseek-account", "model": "deepseek-flash", "replayState": {"blocks": [], "response": {"responseModel": "auto"}}}, "content": [{"type": "text", "text": "示例回复"}]}}}
+{"seq": 0, "time": 1797337800000, "type": "step/start", "data": {"turn": 3, "step": 2}}
+{"seq": 0, "time": 1797337800800, "type": "assistant/chunk", "data": {"turn": 3, "step": 2, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1797337805000, "type": "assistant/chunk", "data": {"turn": 3, "step": 2, "chunk": {"type": "usage", "usage": {"inputTokens": 50, "outputTokens": 40, "cacheReadTokens": 0, "reasoningTokens": 0, "totalTokens": 90}}}}
+{"seq": 0, "time": 1797337805000, "type": "assistant/chunk", "data": {"turn": 3, "step": 2, "chunk": {"type": "finish"}}}
+{"seq": 0, "time": 1797337805100, "type": "assistant/message", "data": {"turn": 3, "step": 2, "usage": {"inputTokens": 50, "outputTokens": 40, "cacheReadTokens": 0, "reasoningTokens": 0, "totalTokens": 90}, "stream": "main", "message": {"role": "assistant", "source": {"kind": "llm", "provider": "custom-endpoint", "model": "mystery-model-x"}, "content": [{"type": "text", "text": "示例回复"}]}}}
+{"seq": 0, "time": 1797338400000, "type": "assistant/message", "data": {"turn": 4, "step": 1, "usage": {"inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0, "reasoningTokens": 0, "totalTokens": 0}, "stream": "main", "message": {"role": "assistant", "source": {"kind": "llm", "provider": "deepseek-official", "model": "deepseek-v4-flash"}, "content": [{"type": "text", "text": "示例回复"}]}}}
+{"seq": 9, "time": 1797338460000, "type": "assistant/message", "data": {"step": 1, "usage": {"inputTokens": 9999, "outputTokens": 9999, "cacheReadTokens": 0, "reasoningTokens": 0, "totalTokens": 19998}, "message": {"source": {"model": "deepseek-v4-flash"}}}}
+{"type": "assistant/message", "data": {"turn": 5, "step": 1, "usage": {"inputTokens": 77
+
