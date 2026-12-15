@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "2026-12-13T12:00:00+08:00", "uuid": "u-2026-12-13T12:00:00+08:00", "message": {"role": "user", "content": "你好"}}
+{"type": "assistant", "timestamp": "2026-12-13T12:00:08+08:00", "uuid": "a-2026-12-13T12:00:08+08:00", "message": {"id": "cn-1", "role": "assistant", "content": [{"type": "text", "text": "你好！"}], "model": "qwen3.8-plus", "usage": {"input_tokens": 3000, "output_tokens": 60, "credits": 0.2, "request_id": "cn-req-1"}}}

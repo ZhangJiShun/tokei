@@ -29,19 +29,28 @@ def bucket_bounds(bucket):
     return BUCKET_BASE * BUCKET_RATIO ** (bucket - 1), BUCKET_BASE * BUCKET_RATIO ** bucket
 
 
-def add_sample(perf, model, out_tokens, seconds, first_token=None):
-    """记一次请求；不可信的样本（太短、太慢、太快）丢掉，返回是否记上。"""
+def add_sample(perf, model, out_tokens, seconds, first_token=None, *, includes_wait=False,
+               samples=1, estimated=False):
+    """记一次请求；不可信的样本（太短、太慢、太快）丢掉，返回是否记上。
+
+    includes_wait：秒数从发出请求算起、含首字等待（记进 en）；
+    samples：这段时间里其实是几次请求（只拿得到合计时）；estimated：秒数是推算的（记进 estimated）。
+    """
     try:
         out = int(out_tokens or 0)
         gen = float(seconds or 0)
     except (TypeError, ValueError, OverflowError):
         return False
-    if out < MIN_OUTPUT or not 0.2 < gen <= MAX_SECONDS or out / gen > MAX_TOKENS_PER_SECOND:
+    if samples < 1 or out < MIN_OUTPUT or not 0.2 < gen <= MAX_SECONDS or out / gen > MAX_TOKENS_PER_SECOND:
         return False
     stats = perf.setdefault(model or "unknown", {"o": 0, "g": 0.0, "n": 0})
     stats["o"] += out
     stats["g"] = round(stats["g"] + gen, 3)
-    stats["n"] += 1
+    stats["n"] += samples
+    if includes_wait:
+        stats["en"] = stats.get("en", 0) + samples
+    if estimated:
+        stats["estimated"] = stats.get("estimated", 0) + samples
     try:
         first = float(first_token) if first_token is not None else None
     except (TypeError, ValueError):

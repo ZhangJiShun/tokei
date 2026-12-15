@@ -1,0 +1,6 @@
+{"type": "turn_started"}
+{"type": "tool_completed", "duration_ms": 1500, "outcome": "success"}
+{"type": "tool_completed", "duration_ms": 700, "outcome": "error"}
+{"type": "turn_started"}
+{"type": "turn_ended", "outcome": "cancelled"}
+{broken

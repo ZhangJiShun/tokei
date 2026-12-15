@@ -1,0 +1,2 @@
+{"type": "session.start", "timestamp": "2026-12-12T08:00:00Z", "data": {"sessionId": "cp-s3", "startTime": "2026-12-12T08:00:00Z"}}
+{"type": "session.shutdown", "timestamp": "2026-12-12T09:00:00Z", "data": {"totalPremiumRequests": 1.5, "modelMetrics": {}}}

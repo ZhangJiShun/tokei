@@ -1,0 +1,1 @@
+{"id": "msg_j1", "role": "assistant", "cost": 0, "modelID": "deepseek-v4-flash", "providerID": "deepseek", "sessionID": "ses_old", "tokens": {"input": 1000, "output": 200, "reasoning": 0, "cache": {"read": 3000, "write": 0}}, "time": {"created": 1796956200000}}

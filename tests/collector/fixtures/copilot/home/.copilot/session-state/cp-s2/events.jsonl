@@ -1,0 +1,7 @@
+{"type": "session.start", "timestamp": "2026-12-15T01:00:00Z", "data": {"sessionId": "cp-s2", "context": {"cwd": "/work/other"}}}
+{"type": "assistant.usage", "timestamp": "2026-12-15T01:00:10Z", "data": {"modelId": "gpt-5.5", "usage": {"prompt_tokens": 2000, "completion_tokens": 400, "reasoning_tokens": 100}}, "id": "u1"}
+{"type": "assistant.usage", "timestamp": "2026-12-15T01:00:30Z", "data": {"model": "gpt-5.5", "output_tokens": 250}}
+{"type": "assistant.usage", "timestamp": "2026-12-15T01:00:30Z", "data": {"model": "gpt-5.5", "output_tokens": 250}}
+{"type": "assistant.usage", "sessionId": "cp-s2", "createdAt": 1797303660, "usage": {"input": {"inputTokens": 10, "outputTokens": 70}}, "model": "gpt-5.5"}
+not json
+{"type": "assistant.usage", "timestamp": "bad-time", "data": {"model": "gpt-5.5", "output_tokens": 999}}

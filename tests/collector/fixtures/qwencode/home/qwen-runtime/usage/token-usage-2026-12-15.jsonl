@@ -1,0 +1,13 @@
+{"schemaVersion": 1, "id": "r1", "sessionId": "s-a", "model": "qwen3.8-max-preview", "timestamp": "2026-12-15T01:10:00Z", "inputTokens": 12000, "cachedTokens": 8000, "outputTokens": 900, "thoughtsTokens": 300, "apiDurationMs": 4200}
+{"schemaVersion": 1, "id": "r2", "sessionId": "s-a", "model": "qwen3.8-max-preview", "timestamp": "2026-12-15T01:40:00Z", "inputTokens": 5000, "cachedTokens": 0, "outputTokens": 400, "thoughtsTokens": 0}
+{"schemaVersion": 1, "id": "r2", "sessionId": "s-a", "model": "qwen3.8-max-preview", "timestamp": "2026-12-15T01:40:00Z", "inputTokens": 6000, "cachedTokens": 1000, "outputTokens": 500, "thoughtsTokens": 100}
+{"schemaVersion": 1, "id": "r3", "sessionId": "s-a", "model": "coder-model", "timestamp": "2026-12-15T02:05:00Z", "inputTokens": 0, "cachedTokens": 3000, "outputTokens": 200, "thoughtsTokens": 0}
+{"schemaVersion": 1, "id": "r4", "sessionId": "s-b", "model": "qwen3.8-max-preview", "timestamp": 1765700000000, "inputTokens": 2000, "cachedTokens": 500, "outputTokens": 100, "thoughtsTokens": 0, "localDate": "2026-12-14"}
+{"schemaVersion": 1, "id": "r5", "sessionId": "s-b", "model": "qwen3.8-max-preview", "timestamp": "2026-12-14T15:30:00Z", "inputTokens": 1500, "cachedTokens": 4000, "outputTokens": 50, "thoughtsTokens": 0}
+{"schemaVersion": 1, "id": "r6", "sessionId": "s-c", "model": "qwen3.7-max", "timestamp": "not-a-date", "inputTokens": 800, "cachedTokens": 0, "outputTokens": 60, "thoughtsTokens": 0, "localDate": "2026-12-13"}
+{"schemaVersion": 2, "id": "r7", "sessionId": "s-a", "model": "x", "inputTokens": 99999}
+{"schemaVersion": 1, "id": "", "sessionId": "s-a", "inputTokens": 99999}
+{"schemaVersion": 1, "id": "r8", "sessionId": "s-a", "timestamp": "bad", "inputTokens": 99999}
+{"schemaVersion": 1, "id": "r9", "sessionId": "s-d", "model": "qwen3.8-max-preview", "timestamp": "2026-12-12T08:00:00Z", "inputTokens": true, "cachedTokens": -5, "outputTokens": "300", "thoughtsTokens": 0}
+{broken
+[1, 2]
