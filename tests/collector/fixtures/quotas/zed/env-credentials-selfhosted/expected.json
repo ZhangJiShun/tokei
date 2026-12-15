@@ -1,0 +1,35 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": false,
+  "details": [],
+  "plan": null,
+  "source": "zed-cloud",
+  "stale": false,
+  "updated": 1765760400,
+  "windows": []
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "9 env-token"
+    ],
+    [
+     "User-agent",
+     "Tokei/1.0"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://zed.example.com/client/users/me"
+  }
+ ],
+ "state": {}
+}

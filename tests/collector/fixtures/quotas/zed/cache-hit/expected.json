@@ -1,0 +1,13 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "plan": "Zed Pro",
+  "source": "zed-cloud",
+  "stale": false,
+  "updated": 1765759200,
+  "windows": []
+ },
+ "requests": [],
+ "state": {}
+}

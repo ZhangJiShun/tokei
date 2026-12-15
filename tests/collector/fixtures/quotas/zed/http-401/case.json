@@ -1,0 +1,17 @@
+{
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cloud.zed.dev/client/users/me",
+   "status": 401,
+   "json": {
+    "error": "unauthorized"
+   }
+  }
+ ],
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zed_quota",
+  "new": "zed"
+ }
+}

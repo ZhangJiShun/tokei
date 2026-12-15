@@ -19,6 +19,13 @@
 - 新采集器用临时缓存目录冷启动，再用同一缓存热启动跑一遍，热启动结果也必须一致。
 浮点成本因相加顺序可能有 1e-12 量级的尾差，单列统计；超过 1e-9（相对）算不同。
 数值相等但一边是 0、一边是 0.0 的也单列（旧脚本账本合并时 `0.0 or 0` 会把 0.0 变成整数 0）。
+
+额度来源另走一条路（--quotas）：额度是联网实时数据，两次请求结果会变，所以不读线上，而是让新旧两边
+对 tests/collector/fixtures/quotas/ 下录好的样本各算一遍（时间冻结、请求和命令按样本应答），
+逐字段比较返回值、发出的请求、跑过的命令和写下的状态文件。做法见 tests/collector/quota_replay.py。
+    python3 scripts/collector_compare.py --quotas                 # 全部样本
+    python3 scripts/collector_compare.py --quotas zed             # 只比某个来源
+    python3 scripts/collector_compare.py --quotas --write-golden  # 同时把旧脚本结果写成 expected.json
 """
 
 import argparse
@@ -250,8 +257,44 @@ def make_snapshot(home):
             shutil.copy2(source, os.path.join(home, relative))
 
 
+def compare_quotas(source=None, write_golden=False):
+    sys.path.insert(0, os.path.join(REPO, "tests", "collector"))
+    sys.path.insert(0, REPO)
+    import quota_replay
+
+    dirs = quota_replay.case_dirs(source or None)
+    if not dirs:
+        print("没有找到额度样本")
+        return 1
+    failed = 0
+    for case_dir in dirs:
+        case = quota_replay.load_case(case_dir)
+        old = quota_replay.run_old(case)
+        new = quota_replay.run_new(case)
+        diffs = quota_replay.differences(old, new, case["_name"])
+        golden = quota_replay.load_expected(case_dir)
+        golden_diffs = [] if golden is None else quota_replay.differences(golden, old, "expected→旧")
+        mark = "✓" if not diffs else "✗"
+        note = "" if golden is None or not golden_diffs else f"（旧脚本结果与 expected.json 有 {len(golden_diffs)} 处不同）"
+        print(f"{mark} {case['_name']}：请求 {len(old['requests'])} 次、命令 {len(old['commands'])} 次、"
+              f"状态文件 {len(old['state'])} 个，不同 {len(diffs)} 处{note}")
+        for line in diffs[:40]:
+            print(f"    ✗ {line}")
+        failed += bool(diffs)
+        if write_golden:
+            with open(os.path.join(case_dir, "expected.json"), "w", encoding="utf-8") as handle:
+                json.dump(old, handle, ensure_ascii=False, indent=1, sort_keys=True)
+                handle.write("\n")
+    print(f"\n结论：{len(dirs)} 份样本，" + ("全部零差异 ✓" if not failed else f"{failed} 份有差异 ✗"))
+    return 0 if not failed else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--quotas", nargs="?", const="", metavar="来源",
+                        help="比额度来源（对录好的样本回放；可只给一个来源名）")
+    parser.add_argument("--write-golden", action="store_true",
+                        help="与 --quotas 一起用：把旧脚本结果写成各样本的 expected.json")
     parser.add_argument("--keep", help="把两边的原始输出留在这个目录")
     parser.add_argument("--pyz", help="用打好的 tokei-collector.pyz 跑新采集器（默认直接跑源码）")
     parser.add_argument("--live", action="store_true",
@@ -261,6 +304,8 @@ def main():
     if args.run_old:
         run_old(*args.run_old)
         return 0
+    if args.quotas is not None:
+        return compare_quotas(args.quotas, args.write_golden)
 
     work = tempfile.mkdtemp(prefix="tokei-compare-")
     try:

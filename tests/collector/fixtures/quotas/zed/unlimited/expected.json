@@ -1,0 +1,75 @@
+{
+ "commands": [],
+ "output": {
+  "account": "u",
+  "available": true,
+  "details": [],
+  "plan": "Student X",
+  "source": "zed-cloud",
+  "stale": false,
+  "updated": 1765760400,
+  "windows": [
+   {
+    "detail": "Unlimited",
+    "id": "zed-predictions",
+    "reset": null,
+    "title": "Edit Predictions",
+    "usage_known": true,
+    "used_pct": 0.0,
+    "window_minutes": null
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "12345 fake-zed-token"
+    ],
+    [
+     "User-agent",
+     "Tokei/1.0"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cloud.zed.dev/client/users/me"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "zed": {
+     "fetched_at": 1765760400,
+     "marker": "757967683666478adb7fde87eccb839080cbc77c76c3bee6665fa253a677612b",
+     "quota": {
+      "account": "u",
+      "available": true,
+      "details": [],
+      "plan": "Student X",
+      "source": "zed-cloud",
+      "stale": false,
+      "updated": 1765760400,
+      "windows": [
+       {
+        "detail": "Unlimited",
+        "id": "zed-predictions",
+        "reset": null,
+        "title": "Edit Predictions",
+        "usage_known": true,
+        "used_pct": 0.0,
+        "window_minutes": null
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

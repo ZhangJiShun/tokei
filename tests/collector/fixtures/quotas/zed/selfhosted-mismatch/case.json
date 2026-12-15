@@ -1,0 +1,12 @@
+{
+ "env": {
+  "TOKEI_ZED_QUOTA": "1",
+  "TOKEI_ZED_USER_ID": "9",
+  "TOKEI_ZED_ACCESS_TOKEN": "t"
+ },
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zed_quota",
+  "new": "zed"
+ }
+}
