@@ -13,6 +13,7 @@
 - 日常开发在 `glass-redesign`（备份到 `private`），`main` 不动；公开仓 `origin` 只走 `scripts/publish-public.sh`，不直接 `git push origin`。
 - 验证界面用上面的离屏截图，不为验证启动完整 App。
 - 已与上游 cclank/tokei 脱钩（停在 `efce938`），不再合并上游；上游有的新功能照行为自己实现，不复制上游代码。上游写的代码在逐步重写，残留只许减不许增：`python3 scripts/upstream_residue.py`（守门测试 `tests/test_upstream_independence.py`），残留减少后用 `--write-baseline` 更新基线。
+- 上游动态只看不合：每周一定时任务「Tokei 上游动态周报」跑 `scripts/upstream_watch.py`（上游拉到 `~/Library/Caches/tokei-upstream-watch/`），中文报告存 `~/.tokei/upstream-watch/`（`latest.md` + `reports/`）；要跟的功能照行为自己实现。
 - 运行时不连上游作者的任何服务器或仓库；更新、同步脚本、安装说明都指向自己的仓库（`Updater.updateRepo`、`SyncSetupService.publicRawBase`）。
 - 界面效果图（何时要做见全局规则）放 `~/Downloads/`。
 - `CLAUDE.md` 是指向 `AGENTS.md` 的软链接，只改 `AGENTS.md`。

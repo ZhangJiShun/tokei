@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_PATHS = ["Tokei/Sources", "Tokei/package.sh", "usage.30s.py", "install.sh",
                  "scripts", "skills", "doubaowork-quota.js"]
 UPSTREAM_MARKERS = ["lanshuagent.com", "cclank/tokei"]
+# 只在本机给 Jason 看上游动态的工具：只读上游、不进安装包，允许写上游地址。
+DEV_ONLY_UPSTREAM_READERS = ["scripts/upstream_residue.py", "scripts/upstream_watch.py"]
 
 
 class UpstreamIndependenceTests(unittest.TestCase):
@@ -22,7 +24,7 @@ class UpstreamIndependenceTests(unittest.TestCase):
         for marker in UPSTREAM_MARKERS:
             out = subprocess.run(
                 ["git", "-C", str(ROOT), "grep", "-n", "-I", "-F", marker, "--", *RUNTIME_PATHS,
-                 ":!scripts/upstream_residue.py"],
+                 *[f":!{p}" for p in DEV_ONLY_UPSTREAM_READERS]],
                 capture_output=True, text=True)
             hits += [line for line in out.stdout.splitlines() if line]
         self.assertEqual(hits, [], "运行时代码里还有上游的地址，改成自己仓库的（见 Updater.updateRepo、"
@@ -32,6 +34,11 @@ class UpstreamIndependenceTests(unittest.TestCase):
         out = subprocess.run([sys.executable, str(ROOT / "scripts" / "upstream_residue.py"), "--check"],
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_upstream_readers_never_ship_in_the_app(self):
+        package = (ROOT / "Tokei" / "package.sh").read_text(encoding="utf-8")
+        for path in DEV_ONLY_UPSTREAM_READERS:
+            self.assertNotIn(Path(path).name, package, f"{path} 只在本机用，不能打进安装包")
 
 
 if __name__ == "__main__":
