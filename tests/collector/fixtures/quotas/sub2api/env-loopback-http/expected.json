@@ -1,0 +1,51 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "Basic",
+  "source": "sub2api",
+  "stale": false,
+  "updated": 1765760400,
+  "windows": []
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-env-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "http://127.0.0.1:8080/v1/usage?days=30&timezone=Europe%2FBerlin"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "sub2api": {
+     "fetched_at": 1765760400,
+     "marker": "e827522c1078abce436590a1e92cd5006876764ba1dd1a6ab3f4850c20f2686f",
+     "quota": {
+      "account": null,
+      "available": true,
+      "details": [],
+      "plan": "Basic",
+      "source": "sub2api",
+      "stale": false,
+      "updated": 1765760400,
+      "windows": []
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

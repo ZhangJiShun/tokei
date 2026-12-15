@@ -1,0 +1,268 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "input": null
+  },
+  {
+   "argv": [
+    "/usr/sbin/lsof",
+    "-nP",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-a",
+    "-p",
+    "31337"
+   ],
+   "input": null
+  }
+ ],
+ "output": {
+  "account": "user@example.com",
+  "available": true,
+  "details": [],
+  "plan": "Google AI Ultra",
+  "source": "antigravity-local",
+  "stale": false,
+  "updated": 1797313816,
+  "windows": [
+   {
+    "cadence": "5h",
+    "detail": "周额度用完，暂不适用",
+    "group": "gemini",
+    "id": "antigravity-gemini-5h",
+    "reset": null,
+    "title": "Gemini 5h",
+    "updated": 1797313816,
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": null,
+    "group": "gemini",
+    "id": "antigravity-gemini-weekly",
+    "reset": 1797400216,
+    "title": "Gemini 周",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 100.0,
+    "window_minutes": 10080
+   },
+   {
+    "cadence": "5h",
+    "detail": null,
+    "group": "3p",
+    "id": "antigravity-3p-5h",
+    "reset": 1797317416,
+    "title": "Claude/GPT 5h",
+    "updated": 1797313216,
+    "usage_known": true,
+    "used_pct": 40.0,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": null,
+    "group": "3p",
+    "id": "antigravity-3p-weekly",
+    "reset": 1797486616,
+    "title": "Claude/GPT 周",
+    "updated": 1797313216,
+    "usage_known": true,
+    "used_pct": 10.0,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": {
+    "forceRefresh": true
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+  },
+  {
+   "body": {
+    "metadata": {
+     "extensionName": "antigravity",
+     "ideName": "antigravity",
+     "ideVersion": "unknown",
+     "locale": "en"
+    }
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/GetUserStatus"
+  }
+ ],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "last_scheme": "http",
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "account": "user@example.com",
+   "direct": {
+    "account": "user@example.com",
+    "at": 1797313816.0,
+    "plan": "Google AI Ultra",
+    "resets": {
+     "3p-5h": 1797317416,
+     "gemini-weekly": 1797400216
+    }
+   },
+   "last_reading_at": 1797313816.0,
+   "last_source": "antigravity-local",
+   "plan": "Google AI Ultra",
+   "version": 1,
+   "windows": {
+    "3p-5h": {
+     "observed_at": 1797313216,
+     "pending": null,
+     "remaining": 0.6,
+     "reset": 1797317416,
+     "source": "antigravity-local"
+    },
+    "3p-weekly": {
+     "observed_at": 1797313216,
+     "pending": null,
+     "remaining": 0.9,
+     "reset": 1797486616,
+     "source": "antigravity-local"
+    },
+    "gemini-5h": {
+     "disabled": true,
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": null,
+     "reset": null,
+     "source": "antigravity-local"
+    },
+    "gemini-argon-weekly": {
+     "disabled": true,
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": null,
+     "reset": null,
+     "source": "antigravity-local"
+    },
+    "gemini-weekly": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.0,
+     "reset": 1797400216,
+     "source": "antigravity-local"
+    }
+   }
+  },
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "antigravity": {
+     "fetched_at": 1797313816,
+     "marker": "026080f9525dd1638f310a290fb0f9c0a5ac739b0dbb089cc146e210164beaac",
+     "quota": {
+      "account": "user@example.com",
+      "available": true,
+      "details": [],
+      "plan": "Google AI Ultra",
+      "source": "antigravity-local",
+      "stale": false,
+      "updated": 1797313816,
+      "windows": [
+       {
+        "cadence": "5h",
+        "detail": "周额度用完，暂不适用",
+        "group": "gemini",
+        "id": "antigravity-gemini-5h",
+        "reset": null,
+        "title": "Gemini 5h",
+        "usage_known": false,
+        "used_pct": null,
+        "window_minutes": 300
+       },
+       {
+        "cadence": "week",
+        "detail": null,
+        "group": "gemini",
+        "id": "antigravity-gemini-weekly",
+        "reset": 1797400216,
+        "title": "Gemini 周",
+        "usage_known": true,
+        "used_pct": 100.0,
+        "window_minutes": 10080
+       },
+       {
+        "cadence": "5h",
+        "detail": "暂时无法读取",
+        "group": "3p",
+        "id": "antigravity-3p-5h",
+        "reset": 1797317416,
+        "title": "Claude/GPT 5h",
+        "usage_known": false,
+        "used_pct": null,
+        "window_minutes": 300
+       },
+       {
+        "cadence": "week",
+        "detail": "暂时无法读取",
+        "group": "3p",
+        "id": "antigravity-3p-weekly",
+        "reset": null,
+        "title": "Claude/GPT 周",
+        "usage_known": false,
+        "used_pct": null,
+        "window_minutes": 10080
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

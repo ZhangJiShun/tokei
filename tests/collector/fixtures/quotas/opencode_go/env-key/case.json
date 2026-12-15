@@ -1,0 +1,37 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_opencode_go_quota",
+  "new": "opencode_go"
+ },
+ "env": {
+  "OPENCODE_API_KEY": " env-go-key "
+ },
+ "commands": [
+  {
+   "argv": [
+    "/usr/bin/curl",
+    "-q",
+    "--silent",
+    "--proto",
+    "=https",
+    "--max-time",
+    "5",
+    "--max-filesize",
+    "65536",
+    "--limit-rate",
+    "65536",
+    "--header",
+    "@-",
+    "--header",
+    "Accept: application/json",
+    "--write-out",
+    "\\n%{http_code}",
+    "--url",
+    "https://opencode.ai/inference/go/v1/usage"
+   ],
+   "returncode": 0,
+   "stdout": "{\"usage\": {\"rolling\": {\"percent\": 42, \"resetsAt\": \"2025-12-15T02:00:00Z\"}, \"weekly\": {\"percent\": 7, \"resetsAt\": \"2025-12-20T00:00:00+08:00\"}, \"monthly\": {\"percent\": 101, \"resetsAt\": \"2025-12-24T01:00:00Z\"}, \"extra\": {\"percent\": 1}}}\n200"
+  }
+ ]
+}

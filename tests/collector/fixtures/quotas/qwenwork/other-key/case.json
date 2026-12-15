@@ -1,0 +1,92 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_qwenwork_quota",
+  "new": "qwenwork"
+ },
+ "hooks": "qwenwork",
+ "mtimes": {
+  ".qwenworkcn/mcp-adaptor.config": 1765700000,
+  ".qwenworkcn/.status.json": 1765600000
+ },
+ "http": [
+  {
+   "method": "POST",
+   "url": "http://127.0.0.1:43123/",
+   "status": 200,
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "json": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "structuredContent": {
+      "ok": true,
+      "key": "qwenwork.other",
+      "data": {
+       "available": true,
+       "segments": [
+        {
+         "id": "plan",
+         "kind": "plan_credits",
+         "total": 2000,
+         "used": 500,
+         "remaining": 1500,
+         "percentageUsed": 25,
+         "unit": "credits",
+         "renewsAt": 1766000000000,
+         "planExpiration": "2026-01-15T00:00:00Z"
+        },
+        {
+         "id": "add on!",
+         "kind": "addon credit",
+         "total": 0,
+         "used": "10",
+         "remaining": "90.5",
+         "percentage": 0,
+         "unit": "bad unit",
+         "expiresAt": "1767000000"
+        },
+        {
+         "id": "tokens",
+         "kind": "tokens",
+         "total": 100,
+         "remaining": 40,
+         "percentageUsed": 160,
+         "unit": "tokens"
+        },
+        {
+         "id": "empty",
+         "total": null,
+         "used": true,
+         "remaining": "abc"
+        },
+        "junk",
+        {
+         "id": "neg",
+         "kind": "credits_neg",
+         "total": -5,
+         "remaining": -3,
+         "renewsAt": 999999999999999
+        }
+       ],
+       "aggregateRemainingPercent": 75.5,
+       "isQuotaExceeded": false,
+       "isTeamPlan": true,
+       "expiresAt": "2026-01-15T00:00:00+08:00",
+       "planExpiration": 1768435200,
+       "sharedResourcePackage": {
+        "cap": 10000,
+        "used": 1200,
+        "percentage": 12,
+        "unit": "credits",
+        "expiresAt": "nan"
+       }
+      }
+     }
+    }
+   }
+  }
+ ]
+}

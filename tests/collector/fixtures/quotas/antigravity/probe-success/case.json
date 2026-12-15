@@ -1,0 +1,42 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "mtimes": {
+  ".local/bin/agy": 1797227416
+ },
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "returncode": 0,
+   "stdout": "12345 /Users/example/.local/bin/agy --model gemini\n"
+  },
+  {
+   "argv": [
+    "~/.local/bin/agy",
+    "--version"
+   ],
+   "returncode": 0,
+   "stdout": "agy version 1.2.3 (abc)\n"
+  },
+  {
+   "argv": [
+    "~/.local/bin/agy",
+    "-p",
+    "/usage",
+    "--output-format",
+    "json"
+   ],
+   "returncode": 0,
+   "stdout": "{\"status\": \"SUCCESS\", \"command\": {\"name\": \"usage\", \"data\": {\"groups\": [{\"name\": \"Gemini Models\", \"buckets\": [{\"id\": \"gemini-5h\", \"window\": \"5h\", \"name\": \"Limit\", \"remaining_fraction\": 0.7, \"reset_time\": \"2026-12-15T08:50:16Z\"}, {\"id\": \"gemini-weekly\", \"window\": \"weekly\", \"name\": \"Limit\", \"remaining_fraction\": 0.8, \"reset_time\": \"2026-12-18T05:50:16Z\"}, {\"id\": \"gemini-x\", \"window\": \"monthly\", \"name\": \"Limit\", \"remaining_fraction\": 0.5, \"reset_time\": \"2026-12-15T05:51:56Z\"}]}, {\"name\": \"Claude and GPT models\", \"buckets\": [{\"id\": \"3p-5h\", \"window\": \"5h\", \"name\": \"Limit\", \"remaining_fraction\": null, \"reset_time\": \"2026-12-15T06:50:16Z\"}, {\"id\": \"3p-weekly\", \"window\": \"weekly\", \"name\": \"Limit\", \"remaining_fraction\": 0.95, \"reset_time\": \"2026-12-18T06:00:16Z\"}]}, {\"name\": \"Other\", \"buckets\": [{\"id\": \"o-5h\", \"window\": \"5h\", \"name\": \"Limit\", \"remaining_fraction\": 0.1, \"reset_time\": \"2026-12-15T05:51:56Z\"}]}, \"junk\"]}}}"
+  }
+ ]
+}

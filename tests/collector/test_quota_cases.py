@@ -30,5 +30,24 @@ for _dir in quota_replay.case_dirs():
     setattr(QuotaCaseTest, f"test_case_{_name}", _make_test(_dir))
 
 
+
+class DeveloperEnvironmentTest(unittest.TestCase):
+    """守卫：开发机导出的密钥和目录变量不能影响样本结果，也不能进到请求里。"""
+
+    def test_real_environment_is_not_passed_through(self):
+        import os
+        from unittest import mock
+        planted = {"Z_AI_API_KEY": "planted-secret", "SUB2API_API_KEY": "planted-secret",
+                   "OPENCODE_API_KEY": "planted-secret", "GROK_HOME": "/nonexistent/grok",
+                   "XDG_DATA_HOME": "/nonexistent/xdg", "KIMI_CODE_HOME": "/nonexistent/kimi"}
+        for source in ("zai", "sub2api", "opencode_go", "grok"):
+            case_dir = quota_replay.case_dirs(source)[0]
+            case = quota_replay.load_case(case_dir)
+            with mock.patch.dict(os.environ, planted):
+                actual = quota_replay.run_new(case)
+            self.assertEqual(quota_replay.differences(quota_replay.load_expected(case_dir), actual), [])
+            self.assertNotIn("planted-secret", repr(actual))
+
+
 if __name__ == "__main__":
     unittest.main()

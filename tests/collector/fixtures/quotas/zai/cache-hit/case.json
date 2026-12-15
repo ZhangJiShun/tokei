@@ -1,0 +1,75 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zai_quota",
+  "new": "zai"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/quota/limit",
+   "status": 200,
+   "json": {
+    "success": true,
+    "code": 200,
+    "data": {
+     "planName": " GLM Coding Pro ",
+     "limits": [
+      {
+       "type": "TOKENS_LIMIT",
+       "unit": 3,
+       "number": 5,
+       "percentage": 40,
+       "usage": 1000,
+       "currentValue": 300,
+       "remaining": 650,
+       "nextResetTime": 1765767600000
+      },
+      {
+       "type": "TOKENS_LIMIT",
+       "unit": 6,
+       "number": 1,
+       "percentage": 10,
+       "nextResetTime": 1766192400
+      },
+      {
+       "type": "TIME_LIMIT",
+       "unit": 5,
+       "number": 1,
+       "percentage": "20",
+       "usage": 100,
+       "remaining": 80,
+       "usageDetails": [
+        {
+         "modelCode": "search-prime",
+         "usage": 12
+        },
+        {
+         "modelCode": "web-reader",
+         "usage": -1
+        },
+        {
+         "modelCode": 5,
+         "usage": 3
+        },
+        "bad"
+       ]
+      },
+      {
+       "type": "OTHER",
+       "unit": 1,
+       "number": 1,
+       "percentage": 1
+      },
+      {
+       "type": "TOKENS_LIMIT",
+       "unit": 1,
+       "number": 1,
+       "percentage": 33.5
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

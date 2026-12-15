@@ -1,0 +1,25 @@
+{
+ "commands": [],
+ "output": {
+  "account": "someone@example.com",
+  "available": true,
+  "details": [],
+  "plan": "Cursor Pro",
+  "source": "cursor-api",
+  "stale": false,
+  "updated": 1765759400,
+  "windows": [
+   {
+    "detail": null,
+    "id": "cursor-api",
+    "reset": 1765764000,
+    "title": "第三方模型",
+    "usage_known": true,
+    "used_pct": 100.0,
+    "window_minutes": 44640
+   }
+  ]
+ },
+ "requests": [],
+ "state": {}
+}

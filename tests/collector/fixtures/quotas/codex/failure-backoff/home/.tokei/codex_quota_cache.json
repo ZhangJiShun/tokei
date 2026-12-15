@@ -1,0 +1,39 @@
+{
+ "fetched_at": 1797310100.0,
+ "limits": {
+  "limit_id": "codex",
+  "limit_name": null,
+  "primary": {
+   "used_percent": 22.0,
+   "window_minutes": 300,
+   "resets_at": 1797331472
+  },
+  "secondary": {
+   "used_percent": 25.0,
+   "window_minutes": 10080,
+   "resets_at": 1797864006
+  },
+  "credits": {
+   "has_credits": false,
+   "unlimited": false,
+   "overage_limit_reached": false,
+   "balance": "0",
+   "approx_local_messages": [
+    0,
+    0
+   ],
+   "approx_cloud_messages": [
+    0,
+    0
+   ]
+  },
+  "plan_type": "plus",
+  "rate_limit_reached_type": null
+ },
+ "plan": "plus",
+ "account_key": "11e594f481958c10e3015d0bf0447a22f068a8a647f475df15ce2c7ab4b8f3f1",
+ "auth_key": "88ee6110c73bedf463d1420e30277ac0eee30220f176442fcd8fb6b4381d5561",
+ "source": "live",
+ "last_failure_at": 1797314000.0,
+ "auth_expired": true
+}

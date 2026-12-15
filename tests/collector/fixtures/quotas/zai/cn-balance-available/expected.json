@@ -1,0 +1,275 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [
+   {
+    "label": "Account balance",
+    "secondary": "granted ¥2.00",
+    "value": "¥5.00"
+   }
+  ],
+  "plan": null,
+  "source": "zai-api",
+  "stale": false,
+  "updated": 1765760400,
+  "usage": {
+   "days": {},
+   "ranges": {
+    "all": {
+     "cost": 0.0,
+     "coverage": "近30天",
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "last_week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "month": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "today": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "year": {
+     "cost": 0.0,
+     "coverage": "近30天",
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "yesterday": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    }
+   }
+  },
+  "windows": []
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://www.bigmodel.cn/api/biz/account/query-customer-account-report"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://open.bigmodel.cn/api/monitor/usage/model-usage?startTime=2025-11-15+00%3A00%3A00&endTime=2025-12-15+09%3A59%3A59"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "zai": {
+     "fetched_at": 1765760400,
+     "marker": "254fa6e48091dcadf34f535fb5f810ba27682d1136d4e3c3364fd34f8ebd6b18",
+     "quota": {
+      "account": null,
+      "available": true,
+      "details": [
+       {
+        "label": "Account balance",
+        "secondary": "granted ¥2.00",
+        "value": "¥5.00"
+       }
+      ],
+      "plan": null,
+      "source": "zai-api",
+      "stale": false,
+      "updated": 1765760400,
+      "usage": {
+       "days": {},
+       "ranges": {
+        "all": {
+         "cost": 0.0,
+         "coverage": "近30天",
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "last_week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "month": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "today": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "year": {
+         "cost": 0.0,
+         "coverage": "近30天",
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "yesterday": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        }
+       }
+      },
+      "windows": []
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

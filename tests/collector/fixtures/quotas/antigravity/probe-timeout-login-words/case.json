@@ -1,0 +1,46 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "mtimes": {
+  ".local/bin/agy": 1797227416
+ },
+ "spawn_flags": [
+  {
+   "argv": [
+    "~/.local/bin/agy",
+    "-p",
+    "/usage",
+    "--output-format",
+    "json"
+   ],
+   "timed_out": true
+  }
+ ],
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "returncode": 0,
+   "stdout": "12345 /Users/example/.local/bin/agy --model gemini\n"
+  },
+  {
+   "argv": [
+    "~/.local/bin/agy",
+    "-p",
+    "/usage",
+    "--output-format",
+    "json"
+   ],
+   "returncode": -9,
+   "stdout": "Waiting for browser login...\n"
+  }
+ ]
+}

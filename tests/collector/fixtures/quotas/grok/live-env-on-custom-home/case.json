@@ -1,0 +1,52 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_grok_quota",
+  "new": "grok"
+ },
+ "hooks": "grok",
+ "env": {
+  "TOKEI_GROK_LIVE_QUOTA": "1",
+  "GROK_HOME": "~/grok-alt"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+   "status": 200,
+   "json": {
+    "config": {
+     "creditUsagePercent": 37.5,
+     "currentPeriod": {
+      "type": "BILLING_PERIOD_TYPE_WEEKLY",
+      "start": "2025-12-12T00:00:00Z",
+      "end": "2025-12-19T00:00:00Z"
+     },
+     "productUsage": [
+      {
+       "product": "GROK_BUILD",
+       "usagePercent": 30.0
+      },
+      {
+       "name": "API",
+       "usagePercent": "120"
+      },
+      {
+       "product": "IMAGINE",
+       "usagePercent": "bad"
+      },
+      {
+       "product": "",
+       "usagePercent": 5
+      },
+      "skip",
+      {
+       "product": "VOICE"
+      }
+     ]
+    },
+    "subscriptionTier": "SuperGrok"
+   }
+  }
+ ]
+}

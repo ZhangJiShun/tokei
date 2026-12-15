@@ -1,0 +1,168 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "returncode": 0,
+   "stdout": "4100 /Users/example/.local/bin/agy acp --gemini-dir ~/.t3/userdata/providers/antigravity/abc --extension_server_port 61000 --extension_server_csrf_token=ext-token --csrf_token 'main-token'\n4101 /Users/example/.local/bin/agy -p /usage --output-format json\n"
+  },
+  {
+   "argv": [
+    "/usr/sbin/lsof",
+    "-nP",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-a",
+    "-p",
+    "4100"
+   ],
+   "returncode": 0,
+   "stdout": "COMMAND     PID  USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME\nagy     4100 example  4u  IPv4 0x0000000000000000      0t0  TCP 127.0.0.1:61001 (LISTEN)\n"
+  }
+ ],
+ "http": [
+  {
+   "method": "POST",
+   "url": "https://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+   "status": 200,
+   "error": {
+    "type": "URLError",
+    "message": "connection refused"
+   }
+  },
+  {
+   "method": "POST",
+   "url": "http://127.0.0.1:61000/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+   "status": 403,
+   "body": "forbidden"
+  },
+  {
+   "method": "POST",
+   "url": "http://127.0.0.1:61000/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+   "status": 200,
+   "json": {
+    "response": {
+     "groups": [
+      {
+       "displayName": "Gemini Models",
+       "buckets": [
+        {
+         "bucketId": "gemini-5h",
+         "displayName": "Five Hour",
+         "window": "5h",
+         "remainingFraction": 1,
+         "resetTime": "2026-12-15T08:20:16Z",
+         "disabled": true
+        },
+        {
+         "bucketId": "gemini-weekly",
+         "displayName": "Weekly",
+         "window": "weekly",
+         "remainingFraction": 0.0,
+         "resetTime": "2026-12-17T05:50:16Z"
+        },
+        {
+         "bucketId": "gemini-weekly",
+         "displayName": "Weekly dup",
+         "window": "weekly",
+         "remainingFraction": 0.9,
+         "resetTime": "2026-12-17T05:50:16Z"
+        }
+       ]
+      },
+      {
+       "displayName": "Gemini Pro Models",
+       "buckets": [
+        {
+         "bucketId": "gemini_weekly",
+         "displayName": "Weekly",
+         "window": "WEEKLY",
+         "remainingFraction": 0.5,
+         "resetTime": "2026-12-17T05:50:16Z"
+        },
+        {
+         "bucketId": "x",
+         "displayName": "Monthly",
+         "window": "monthly",
+         "remainingFraction": 0.5,
+         "resetTime": "2026-12-15T05:50:16Z"
+        }
+       ]
+      },
+      {
+       "displayName": "Gemini 4 Argon",
+       "buckets": [
+        {
+         "bucketId": "argon-weekly",
+         "displayName": "Argon week",
+         "window": "7d",
+         "remainingFraction": 0.25,
+         "resetTime": "2026-12-20T05:50:16Z"
+        },
+        {
+         "bucketId": "argon-5h",
+         "displayName": "Argon 5h",
+         "window": "5h",
+         "remainingFraction": 0.1,
+         "resetTime": "2026-12-15T08:20:16Z"
+        }
+       ]
+      },
+      {
+       "displayName": "Third-party models",
+       "buckets": [
+        {
+         "bucketId": "3p-5h",
+         "window": "session",
+         "remaining": {
+          "case": "remainingFraction",
+          "value": 0.42
+         },
+         "resetTime": "1797320816000"
+        },
+        {
+         "bucketId": "3p-weekly",
+         "displayName": "Five-Hour? no: week",
+         "window": "",
+         "remainingFraction": "1.5",
+         "resetTime": "2026-12-21T05:50:16Z"
+        }
+       ]
+      },
+      {
+       "displayName": "Image models",
+       "buckets": [
+        {
+         "bucketId": "img-5h",
+         "displayName": "Images",
+         "window": "5h",
+         "remainingFraction": 0.1,
+         "resetTime": "2026-12-15T05:51:56Z"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "method": "POST",
+   "url": "http://127.0.0.1:61000/exa.language_server_pb.LanguageServerService/GetUserStatus",
+   "status": 200,
+   "error": {
+    "type": "URLError",
+    "message": "reset by peer"
+   }
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+{
+ "call": {
+  "old": "tokei_grok_bot",
+  "new": "grok_bot"
+ },
+ "env": {
+  "TOKEI_GROK_BOT_QUOTA": "1"
+ },
+ "mtimes": {
+  ".tokei/grok_bot_keychain_authorized": 1763168400
+ },
+ "commands": [
+  {
+   "argv": [
+    "/Applications/Tokei.app/Contents/MacOS/Tokei",
+    "--grok-bot-helper-version"
+   ],
+   "returncode": 0,
+   "stdout": "5\n"
+  },
+  {
+   "argv": [
+    "/Applications/Tokei.app/Contents/MacOS/Tokei",
+    "--grok-bot-resolve-helper"
+   ],
+   "returncode": 0,
+   "stdout": "{\"blocked\": false, \"helper\": \"$HOME/helper/grok-helper\"}"
+  }
+ ],
+ "now": 1765760400,
+ "hooks": "grok_bot"
+}

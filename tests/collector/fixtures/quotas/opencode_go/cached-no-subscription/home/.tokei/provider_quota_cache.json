@@ -1,0 +1,13 @@
+{
+ "version": 1,
+ "providers": {
+  "opencode_go": {
+   "marker": "7dc2df2f92242f7b151142e3f64029a1d17bd942f299d1de56e2e014966729fb",
+   "fetched_at": 1765760300,
+   "quota": {
+    "available": false,
+    "status": "no_subscription"
+   }
+  }
+ }
+}

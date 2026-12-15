@@ -1,0 +1,21 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "source": "opencode_go",
+  "updated": 1765759400,
+  "windows": [
+   {
+    "detail": null,
+    "id": "opencode-go-5h",
+    "reset": 1765761000,
+    "title": "5 小时",
+    "usage_known": true,
+    "used_pct": 10.0,
+    "window_minutes": 300
+   }
+  ]
+ },
+ "requests": [],
+ "state": {}
+}

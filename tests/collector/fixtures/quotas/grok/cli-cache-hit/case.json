@@ -1,0 +1,11 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_grok_quota",
+  "new": "grok"
+ },
+ "hooks": "grok",
+ "mtimes": {
+  ".grok/auth.json": 1765700000
+ }
+}

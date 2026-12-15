@@ -1,0 +1,45 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_minimax_quota",
+  "new": "minimax"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+   "status": 200,
+   "json": {
+    "base_resp": {
+     "status_code": 0,
+     "status_msg": "success"
+    },
+    "model_remains": [
+     {
+      "model_name": "MiniMax-M2",
+      "current_interval_remaining_percent": 90
+     },
+     {
+      "model_name": "general",
+      "current_interval_remaining_percent": " 35% ",
+      "end_time": 1765764000000,
+      "current_weekly_used_percent": "60",
+      "current_weekly_total_percent": "120",
+      "weekly_remains_time": 172800000
+     },
+     {
+      "model_name": "video-01",
+      "current_interval_total_count": 0
+     },
+     {
+      "model_name": "Hailuo-Video",
+      "current_interval_total_count": 10,
+      "current_interval_usage_count": 4,
+      "remains_time": 600000
+     },
+     "bad"
+    ]
+   }
+  }
+ ]
+}

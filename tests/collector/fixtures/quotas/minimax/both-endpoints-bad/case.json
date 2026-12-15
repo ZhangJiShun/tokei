@@ -1,0 +1,23 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_minimax_quota",
+  "new": "minimax"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+   "status": 404,
+   "json": {
+    "x": 1
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://www.minimax.cn/v1/token_plan/remains",
+   "status": 200,
+   "body": "oops"
+  }
+ ]
+}

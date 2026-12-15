@@ -1,0 +1,16 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "Token Plan",
+  "region": "cn",
+  "source": "cache",
+  "stale": true,
+  "updated": 1765758900,
+  "windows": []
+ },
+ "requests": [],
+ "state": {}
+}

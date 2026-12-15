@@ -195,6 +195,28 @@ def exhausted_reset_at(quota, now):
     return min(resets) if resets else None
 
 
+def future_resets(pairs, now):
+    """[(已用百分比, 重置时刻)] → (用满窗口的重置时刻, 全部未来重置时刻)；有窗口已过重置时刻返回 None。
+
+    已过重置时刻说明这份读数已经不准，调用方应当去刷新，而不是当成“用满在等”。
+    没有重置时刻、或值不是数字的窗口跳过（值按 float() 换算）。
+    """
+    full, future = [], []
+    for used, reset in pairs:
+        try:
+            if reset is None:
+                continue
+            moment = float(reset)
+            if moment <= now:
+                return None
+            future.append(moment)
+            if used is not None and float(used) >= 100.0:
+                full.append(moment)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return full, future
+
+
 # ---------------------------------------------------------------- 供应商额度缓存（provider_quota_cache.json）
 
 _CACHE_LOCK = threading.Lock()
@@ -208,7 +230,8 @@ def _cache_root():
     return root if isinstance(root, dict) else {}
 
 
-def _cache_entry(provider):
+def cache_entry(provider):
+    """缓存文件里这个供应商的整条记录（含各来源自己加的字段）；没有返回 None。"""
     with _CACHE_LOCK:
         root = _cache_root()
     providers = root.get("providers")
@@ -236,7 +259,7 @@ def cached_quota(provider, marker_value, max_age, now, *, stale=False, match_mar
 
     max_age 为 None 表示不限年龄。stale=True 时给结果标上 stale 和 source = "cache"（联网失败时的兜底）。
     """
-    entry = _cache_entry(provider)
+    entry = cache_entry(provider)
     if entry is None or (match_marker and entry.get("marker") != marker_value):
         return None
     fetched_at = number(entry.get("fetched_at"))
@@ -287,7 +310,7 @@ def save_quota(provider, marker_value, quota, now, *, cache_unavailable=False, e
 
 def recent_attempt(provider, marker_value, max_age, now):
     """同一凭据在 max_age 秒内问过且没拿到结果 → "empty" 或 "failed"；否则 None。"""
-    entry = _cache_entry(provider)
+    entry = cache_entry(provider)
     if entry is None or entry.get("marker") != marker_value:
         return None
     attempted_at = number(entry.get("attempted_at"))

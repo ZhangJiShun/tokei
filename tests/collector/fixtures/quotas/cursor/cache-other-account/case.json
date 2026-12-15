@@ -1,0 +1,128 @@
+{
+ "call": {
+  "old": "tokei_cursor_bundle",
+  "new": "cursor:bundle"
+ },
+ "env": {
+  "TOKEI_CURSOR_QUOTA": "1"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary",
+   "status": 200,
+   "json": {
+    "billingCycleStart": "2025-12-01T00:00:00.000Z",
+    "billingCycleEnd": "2026-01-01T00:00:00.000Z",
+    "membershipType": "pro_plus",
+    "individualUsage": {
+     "plan": {
+      "used": 6000,
+      "limit": 6000,
+      "autoPercentUsed": 12.5,
+      "apiPercentUsed": 40,
+      "totalPercentUsed": 26.25
+     },
+     "onDemand": {
+      "used": 250,
+      "limit": 1000
+     }
+    },
+    "teamUsage": {}
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/auth/me",
+   "status": 200,
+   "json": {
+    "sub": "auth0|user_FAKE123",
+    "email": " Someone@Example.com "
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/usage?user=user_FAKE123",
+   "status": 200,
+   "json": {
+    "gpt-4": {
+     "numRequests": 3,
+     "maxRequestUsage": null
+    }
+   }
+  },
+  {
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-sand-usage-status",
+   "status": 200,
+   "json": {
+    "usagePercent": 37.5,
+    "hasNonZeroIncludedLimit": true,
+    "currentPeriodStart": "1765501200000",
+    "nextResetTimestampUtc": "1766106000000",
+    "grokPlanLabel": " SuperGrok "
+   }
+  },
+  {
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-filtered-usage-events",
+   "status": 200,
+   "json": {
+    "totalUsageEventsCount": 6,
+    "usageEventsDisplay": [
+     {
+      "timestamp": "1765756800000",
+      "model": "claude-4.5-sonnet-thinking",
+      "tokenUsage": {
+       "inputTokens": 1200,
+       "outputTokens": 300,
+       "cacheReadTokens": 5000,
+       "cacheWriteTokens": 800,
+       "totalCents": 12.5
+      }
+     },
+     {
+      "timestamp": 1765753200000,
+      "model": "gpt-5",
+      "tokenUsage": {
+       "inputTokens": 400,
+       "outputTokens": 100,
+       "cacheReadTokens": 0,
+       "cacheWriteTokens": 0,
+       "totalCents": 3
+      }
+     },
+     {
+      "timestamp": "1765587600000",
+      "model": " ",
+      "tokenUsage": {
+       "inputTokens": 10,
+       "outputTokens": 5,
+       "cacheReadTokens": 0,
+       "cacheWriteTokens": 0
+      }
+     },
+     {
+      "timestamp": "1765760395000",
+      "model": "auto",
+      "tokenUsage": {
+       "inputTokens": 0,
+       "outputTokens": 0,
+       "cacheReadTokens": 0,
+       "cacheWriteTokens": 0
+      }
+     },
+     {
+      "timestamp": "bad",
+      "tokenUsage": {
+       "inputTokens": 1
+      }
+     },
+     "bad"
+    ]
+   }
+  }
+ ],
+ "now": 1765760400,
+ "hooks": "cursor"
+}

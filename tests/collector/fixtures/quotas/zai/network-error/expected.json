@@ -1,0 +1,24 @@
+{
+ "commands": [],
+ "output": {
+  "raised": "URLError: <urlopen error timed out>"
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/quota/limit"
+  }
+ ],
+ "state": {}
+}

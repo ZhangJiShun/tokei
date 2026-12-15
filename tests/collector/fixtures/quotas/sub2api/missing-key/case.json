@@ -1,0 +1,7 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_sub2api_quota",
+  "new": "sub2api"
+ }
+}

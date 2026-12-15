@@ -1,0 +1,72 @@
+{
+ "call": {
+  "old": "tokei_cursor",
+  "new": "cursor"
+ },
+ "env": {
+  "TOKEI_CURSOR_QUOTA": "1"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary",
+   "status": 200,
+   "json": {
+    "membershipType": "team",
+    "individualUsage": {
+     "plan": {
+      "used": 10,
+      "limit": 0
+     },
+     "onDemand": {
+      "used": 1,
+      "limit": 0
+     }
+    },
+    "teamUsage": {
+     "pooled": {
+      "used": 900,
+      "limit": 1000
+     }
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/auth/me",
+   "status": 200,
+   "json": {
+    "sub": "auth0|user_FAKE123",
+    "email": "someone@example.com"
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/usage?user=user_FAKE123",
+   "status": 200,
+   "json": {}
+  },
+  {
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-sand-usage-status",
+   "status": 200,
+   "json": {
+    "usagePercent": 37.5,
+    "hasNonZeroIncludedLimit": true,
+    "currentPeriodStart": "1765501200000",
+    "nextResetTimestampUtc": "1766106000000",
+    "grokPlanLabel": " SuperGrok "
+   }
+  },
+  {
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-filtered-usage-events",
+   "status": 200,
+   "json": {
+    "usageEventsDisplay": []
+   }
+  }
+ ],
+ "now": 1765760400,
+ "hooks": "cursor"
+}

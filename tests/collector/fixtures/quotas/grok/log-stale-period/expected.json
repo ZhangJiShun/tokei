@@ -1,0 +1,20 @@
+{
+ "commands": [],
+ "output": {
+  "pct": 64.25,
+  "plan": null,
+  "products": [
+   {
+    "name": "GROK_BUILD",
+    "pct": 64.25
+   }
+  ],
+  "reset": 1763683200,
+  "source": "log",
+  "stale": true,
+  "updated": 1763596800,
+  "window": "week"
+ },
+ "requests": [],
+ "state": {}
+}

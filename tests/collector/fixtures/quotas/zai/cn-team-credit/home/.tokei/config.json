@@ -1,0 +1,7 @@
+{
+ "zai_quota_enabled": true,
+ "zai_region": "BigModel-CN",
+ "zai_usage_scope": "team",
+ "zai_organization": "org-fake",
+ "zai_project": "proj-fake"
+}

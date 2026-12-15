@@ -1,0 +1,8 @@
+{
+ "quotaFetched": true,
+ "usageFetched": false,
+ "sandUsage": {
+  "usagePercent": 10,
+  "hasNonZeroIncludedLimit": false
+ }
+}

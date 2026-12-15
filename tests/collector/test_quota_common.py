@@ -67,6 +67,18 @@ class RealRequestTest(unittest.TestCase):
             common.json_request(ctx, self.base + "/text")
 
 
+class RealRunTest(unittest.TestCase):
+    def test_max_output_caps_what_is_read(self):
+        done = Context().run(["/bin/sh", "-c", "head -c 100000 /dev/zero; echo oops >&2"], timeout=10,
+                             max_output=10)
+        self.assertEqual((done.returncode, len(done.stdout), done.stderr), (0, 11, b""))
+
+    def test_request_cannot_follow_redirects(self):
+        # 守卫：别再加“跟随跳转”的开关，跟随跳转会把 Authorization 带到别的主机
+        import inspect
+        self.assertNotIn("redirects", inspect.signature(Context.request).parameters)
+
+
 class NumbersTest(unittest.TestCase):
     def test_conversions(self):
         self.assertIsNone(common.number(True))

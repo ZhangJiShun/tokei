@@ -1,0 +1,56 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "env": {
+  "TOKEI_AGY_BIN": "/nonexistent/agy"
+ },
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "returncode": 0,
+   "stdout": "31337 /Users/example/.local/bin/agy acp\n"
+  },
+  {
+   "argv": [
+    "/usr/sbin/lsof",
+    "-nP",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-a",
+    "-p",
+    "31337"
+   ],
+   "returncode": 0,
+   "stdout": "COMMAND     PID  USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME\nagy     31337 example  4u  IPv4 0x0000000000000000      0t0  TCP 127.0.0.1:61001 (LISTEN)\n"
+  }
+ ],
+ "http": [
+  {
+   "method": "POST",
+   "url": "http://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+   "status": 200,
+   "error": {
+    "type": "URLError",
+    "message": "refused"
+   }
+  },
+  {
+   "method": "POST",
+   "url": "https://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+   "status": 200,
+   "error": {
+    "type": "TimeoutError",
+    "message": "timed out"
+   }
+  }
+ ]
+}

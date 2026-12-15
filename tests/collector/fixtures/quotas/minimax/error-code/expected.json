@@ -1,0 +1,35 @@
+{
+ "commands": [],
+ "output": {
+  "raised": "RuntimeError: MiniMax quota error 2013"
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer sk-cp-fake-minimax"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "minimax": {
+     "attempt_result": "failed",
+     "attempted_at": 1765760400,
+     "marker": "2c0e430a5dcad0be26f9a9be66028ccb68cfaaa57ba71edbdc972e0c83d73678"
+    }
+   },
+   "version": 1
+  }
+ }
+}

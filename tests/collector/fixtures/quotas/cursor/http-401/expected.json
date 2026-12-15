@@ -1,0 +1,24 @@
+{
+ "commands": [],
+ "output": {
+  "raised": "RuntimeError: HTTP 401"
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImVtYWlsIjogInNvbWVvbmVAZXhhbXBsZS5jb20iLCAiZXhwIjogMTc2NTg0NjgwMH0.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary"
+  }
+ ],
+ "state": {}
+}

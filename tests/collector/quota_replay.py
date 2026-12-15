@@ -87,9 +87,15 @@ def prepare_home(case, work):
     return home
 
 
+# 开发机的环境变量一律不带进来（只留这几个无害的）：否则本机导出的真实密钥、GROK_HOME、XDG_* 之类
+# 会改变样本走的路径，--write-golden 还可能把真实密钥随请求头写进 expected.json。
+_PASSTHROUGH_ENV = ("LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
+_SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
 def case_env(case, home):
-    env = {key: value for key, value in os.environ.items() if not key.startswith("TOKEI_")}
-    env.update({"HOME": home, "TZ": case.get("tz", DEFAULT_TZ)})
+    env = {key: os.environ[key] for key in _PASSTHROUGH_ENV if key in os.environ}
+    env.update({"HOME": home, "TZ": case.get("tz", DEFAULT_TZ), "PATH": _SAFE_PATH})
     env.update({key: str(value) for key, value in (case.get("env") or {}).items()})
     return env
 
@@ -113,8 +119,11 @@ def snapshot_state(home):
 
 
 def changed_state(before, after, ignore=()):
-    return {path: value for path, value in sorted(after.items())
-            if before.get(path) != value and path not in ignore}
+    """写下或改过的状态文件，以及被删掉的（记成 "<deleted>"）。"""
+    changed = {path: value for path, value in after.items()
+               if before.get(path) != value and path not in ignore}
+    changed.update({path: "<deleted>" for path in before if path not in after and path not in ignore})
+    return dict(sorted(changed.items()))
 
 
 # ---------------------------------------------------------------- 应答
@@ -209,12 +218,14 @@ def replay_context(case, recordings, env):
             return float(case["now"])
 
         def request(self, url, *, method="GET", headers=None, body=None, timeout=5, max_bytes=1 << 20,
-                    redirects=False, insecure_loopback_tls=False):
+                    insecure_loopback_tls=False):
             status, response_headers, data = recordings.answer_http(method, url, headers, body)
             return Response(status, response_headers, data[:max_bytes + 1])
 
-        def run(self, argv, *, timeout, input=None, env=None, cwd=None):
+        def run(self, argv, *, timeout, input=None, env=None, cwd=None, max_output=None):
             code, stdout, stderr = recordings.answer_command(argv, input)
+            if max_output is not None:
+                stdout, stderr = stdout[:max_output + 1], b""
             return Completed(code, stdout, stderr)
 
     return ReplayContext(env=env)

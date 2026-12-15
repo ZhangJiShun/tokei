@@ -1,0 +1,19 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_opencode_go_quota",
+  "new": "opencode_go"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://opencode.ai/inference/go/v1/usage",
+   "status": 401,
+   "json": {
+    "error": "x"
+   }
+  }
+ ],
+ "hooks": "opencode_go",
+ "no_curl": true
+}

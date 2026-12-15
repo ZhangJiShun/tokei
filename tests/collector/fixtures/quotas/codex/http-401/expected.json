@@ -1,0 +1,140 @@
+{
+ "commands": [],
+ "output": {
+  "account": {
+   "email": "user@example.com",
+   "subscription_until": 1796447488
+  },
+  "auth_expired": true,
+  "identity": null,
+  "p5": 23.0,
+  "p5_stale": true,
+  "plan": "plus",
+  "pw": 26.0,
+  "pw_stale": true,
+  "q_updated": 1797310500,
+  "r5": 1797331472,
+  "reserve_quota": null,
+  "reset_cards": null,
+  "rw": 1797864006
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8ZmFrZS1zdWJqZWN0IiwgInRhZyI6ICJhIiwgImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6IHsiY2hhdGdwdF9hY2NvdW50X2lkIjogIjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSJ9fQ.fake-signature"
+    ],
+    [
+     "Chatgpt-account-id",
+     "00000000-0000-4000-8000-000000000001"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/wham/usage"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8ZmFrZS1zdWJqZWN0IiwgInRhZyI6ICJhIiwgImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6IHsiY2hhdGdwdF9hY2NvdW50X2lkIjogIjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSJ9fQ.fake-signature"
+    ],
+    [
+     "Chatgpt-account-id",
+     "00000000-0000-4000-8000-000000000001"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer eyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8ZmFrZS1zdWJqZWN0IiwgInRhZyI6ICJhIiwgImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6IHsiY2hhdGdwdF9hY2NvdW50X2lkIjogIjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSJ9fQ.fake-signature"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27?timezone_offset_min=0"
+  }
+ ],
+ "state": {
+  ".tokei/codex_quota_cache.json": {
+   "account_key": "11e594f481958c10e3015d0bf0447a22f068a8a647f475df15ce2c7ab4b8f3f1",
+   "auth_expired": true,
+   "auth_key": "88ee6110c73bedf463d1420e30277ac0eee30220f176442fcd8fb6b4381d5561",
+   "fetched_at": 1797310100.0,
+   "last_failure_at": 1797314100.0,
+   "limits": {
+    "credits": {
+     "approx_cloud_messages": [
+      0,
+      0
+     ],
+     "approx_local_messages": [
+      0,
+      0
+     ],
+     "balance": "0",
+     "has_credits": false,
+     "overage_limit_reached": false,
+     "unlimited": false
+    },
+    "limit_id": "codex",
+    "limit_name": null,
+    "plan_type": "plus",
+    "primary": {
+     "resets_at": 1797331472,
+     "used_percent": 22.0,
+     "window_minutes": 300
+    },
+    "rate_limit_reached_type": null,
+    "secondary": {
+     "resets_at": 1797864006,
+     "used_percent": 25.0,
+     "window_minutes": 10080
+    }
+   },
+   "plan": "plus",
+   "source": "live"
+  },
+  ".tokei/codex_reset_cards_cache.json": {
+   "account_key": "11e594f481958c10e3015d0bf0447a22f068a8a647f475df15ce2c7ab4b8f3f1",
+   "auth_key": "88ee6110c73bedf463d1420e30277ac0eee30220f176442fcd8fb6b4381d5561",
+   "last_attempt_at": 1797314100,
+   "last_error": "auth",
+   "next_attempt_at": 1797335700
+  },
+  ".tokei/codex_subscription_cache.json": {
+   "account_key": "11e594f481958c10e3015d0bf0447a22f068a8a647f475df15ce2c7ab4b8f3f1",
+   "last_attempt_at": 1797314100.0
+  }
+ }
+}

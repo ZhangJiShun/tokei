@@ -1,0 +1,17 @@
+{
+ "version": 1,
+ "windows": {
+  "3p-5h": {
+   "remaining": null,
+   "reset": null,
+   "observed_at": 1797313716,
+   "source": "antigravity-local",
+   "pending": null,
+   "disabled": true
+  }
+ },
+ "account": "user@example.com",
+ "plan": "Google AI Ultra",
+ "last_source": "antigravity-local",
+ "last_reading_at": 1797308816
+}

@@ -1,0 +1,43 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-o",
+    "command=",
+    "-p",
+    "4242"
+   ],
+   "input": null
+  },
+  {
+   "argv": [
+    "<kill-group>",
+    "4242"
+   ],
+   "input": null
+  }
+ ],
+ "output": {},
+ "requests": [],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "probe": null,
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "version": 1,
+   "windows": {}
+  }
+ }
+}

@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+from datetime import datetime
 
 from ..core import paths, perf
 from ..core.cache import ToolCache
@@ -19,7 +20,7 @@ from ..core.pricing import RESERVE_MODEL, is_reserve_model
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 
 TOOL = "codex"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 2：解析状态里多记额度读数（limits）
 
 FOUR = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
 _MARKERS = (b'"token_count"', b'"token_usage_record"', b'"task_started"', b'"turn_context"',
@@ -159,12 +160,14 @@ class FileParser:
         self.prev_total = tuple(previous) if previous is not None else None
         self.trigger = state.get("trigger")
         self.first = state.get("first")
+        # 额度读数：{"codex" | "any" | "reserve": [时间, rate_limits]}，各留时间最新的一条
+        self.limits = dict(state.get("limits") or {})
 
     def state(self):
         return {"model": self.model, "rids": sorted(self.response_ids), "pending": self.pending,
                 "legacy": self.legacy,
                 "prev_total": list(self.prev_total) if self.prev_total is not None else None,
-                "trigger": self.trigger, "first": self.first}
+                "trigger": self.trigger, "first": self.first, "limits": self.limits}
 
     def feed(self, raw):
         """处理一行（bytes，可带结尾换行）。"""
@@ -199,6 +202,20 @@ class FileParser:
             model = payload.get("model")
             if isinstance(model, str) and model:
                 self.model = model
+
+    def _note_limits(self, stamp, limits):
+        """记下这条读数：任意一条（any）、主额度（limit_id == codex）、Reserve 各留最新的。
+
+        时间按 ISO 字符串比较（与旧脚本相同）。"""
+        slots = ["any"]
+        if limits.get("limit_id") == "codex":
+            slots.append("codex")
+        if _is_reserve_limits(limits):
+            slots.append("reserve")
+        for slot in slots:
+            kept = self.limits.get(slot)
+            if not kept or stamp > kept[0]:
+                self.limits[slot] = [stamp, limits]
 
     def _item(self, started_ms):
         if (self.trigger is None or started_ms >= self.trigger) and (
@@ -260,6 +277,8 @@ class FileParser:
                         if event[USAGE] == mirror:
                             event[RESERVED] = True
                             break
+        if isinstance(limits, dict) and limits:
+            self._note_limits(moment.isoformat(), limits)
         if not last or repeated:
             return
         li, lc, lo, lr = _four(last)
@@ -489,6 +508,12 @@ def file_days(events, book, seen=None):
                                           "cost": cost})
         if event[GEN]:
             perf.add_sample(day.setdefault("perf", {}), model, lo, event[GEN], event[TTFT])
+        # 按本地小时分布的 in + out（含缓存），额度用它算“重置之后又用了多少”；主账和 Reserve 分开
+        hours = day.setdefault("_hours", {False: [0] * 24, True: [0] * 24})
+        try:
+            hours[is_reserve_model(model)][datetime.fromisoformat(event[TS]).astimezone().hour] += li + lo
+        except (TypeError, ValueError):
+            pass
     return days
 
 
@@ -572,12 +597,16 @@ def summarize(entries, book, ranges):
         per_file[path] = file_days(kept[path]["events"][drop:], book, shared.get(path))
 
     accounts = {False: ({}, {}), True: ({}, {})}   # Reserve? → (按天, 按天会话)
+    hours = {False: {}, True: {}}
     for path, entry in kept.items():
         identity = str(entry["sid"] or path)
         for day_key, day in per_file[path].items():
             for reserve, part in zip((False, True), _split(day)):
                 if not _has_usage(part):
                     continue
+                bucket = hours[reserve].setdefault(day_key, [0] * 24)
+                for hour, amount in enumerate(day["_hours"][reserve]):
+                    bucket[hour] += amount
                 days, sessions = accounts[reserve]
                 if day_key in days:
                     _add_day(days[day_key], part)
@@ -595,7 +624,27 @@ def summarize(entries, book, ranges):
                 buckets[key]["sessions"].update(sessions.get(day_key, ()))
         result[name] = {key: format_range(bucket, book) for key, bucket in buckets.items()}
         result["reserve_days" if reserve else "days"] = days
+    result["_quota_inputs"] = quota_inputs(entries, accounts, hours)
     return result
+
+
+def quota_inputs(entries, accounts, hours):
+    """给额度查询（collector/quotas/codex.py）的中间数据，不进输出。
+
+    limits：全部文件（含非正本）里时间最新的读数，"codex"（主额度）、"any"（任意一条）、"reserve"；
+    days：主账 / Reserve 逐日的 in（含缓存）、out 和 24 小时分布。
+    """
+    latest = {}
+    for entry in entries.values():
+        for slot, kept in (entry["state"].get("limits") or {}).items():
+            if kept and (slot not in latest or kept[0] > latest[slot][0]):
+                latest[slot] = kept
+    days = {}
+    for reserve, name in ((False, "main"), (True, "reserve")):
+        days[name] = {day_key: {"in": day["in"], "out": day["out"],
+                                "hours": hours[reserve].get(day_key, [0] * 24)}
+                      for day_key, day in accounts[reserve][0].items()}
+    return {"limits": latest, "days": days}
 
 
 def format_range(bucket, book):

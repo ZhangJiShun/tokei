@@ -1,0 +1,15 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "Pro 月卡",
+  "source": "sub2api",
+  "stale": false,
+  "updated": 1765760300,
+  "windows": []
+ },
+ "requests": [],
+ "state": {}
+}

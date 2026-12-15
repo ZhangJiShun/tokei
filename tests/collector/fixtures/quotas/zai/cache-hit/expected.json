@@ -1,0 +1,15 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "GLM Coding Pro",
+  "source": "zai-api",
+  "stale": false,
+  "updated": 1765760340,
+  "windows": []
+ },
+ "requests": [],
+ "state": {}
+}

@@ -1,0 +1,23 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_qwenwork_quota",
+  "new": "qwenwork"
+ },
+ "hooks": "qwenwork",
+ "mtimes": {
+  ".qwenworkcn/mcp-adaptor.config": 1765700000,
+  ".qwenworkcn/.status.json": 1765600000
+ },
+ "http": [
+  {
+   "method": "POST",
+   "url": "http://127.0.0.1:43123/",
+   "status": 200,
+   "headers": {
+    "content-type": "text/event-stream"
+   },
+   "body": "event: message\ndata: \ndata: {\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"not json\"}, {\"type\": \"text\", \"text\": \"{\\\"ok\\\": true, \\\"key\\\": \\\"qwenwork.usage\\\", \\\"data\\\": {\\\"planCredits\\\": {\\\"total\\\": \\\"500\\\", \\\"remaining\\\": 100, \\\"percentageUsed\\\": 80, \\\"renews_at\\\": \\\"2025-12-31T00:00:00Z\\\"}, \\\"addOnCredits\\\": {\\\"remaining\\\": 25, \\\"kind\\\": \\\"extra\\\", \\\"unit\\\": \\\"credit\\\"}, \\\"sharedAddOnCredits\\\": {\\\"allowance\\\": 0, \\\"remaining\\\": 0, \\\"expires_at\\\": 1767225600}, \\\"isQuotaExceeded\\\": true}}\"}]}}\n\n"
+  }
+ ]
+}

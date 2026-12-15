@@ -1,0 +1,28 @@
+{
+ "version": 1,
+ "providers": {
+  "cursor": {
+   "marker": "f548a991b142f92ca16cfb49a58a20238b5d5ca1a00ac00f2450db87955f1342",
+   "fetched_at": 1765760000,
+   "quota": {
+    "available": true,
+    "plan": "Cursor Pro",
+    "account": "auth0|user_FAKE123",
+    "windows": [],
+    "details": [],
+    "source": "cursor-api",
+    "updated": 1765760000,
+    "stale": false,
+    "usage": {
+     "ranges": {
+      "all": {
+       "tokens": 0,
+       "requests": 3
+      }
+     },
+     "days": {}
+    }
+   }
+  }
+ }
+}

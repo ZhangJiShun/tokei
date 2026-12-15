@@ -1,0 +1,11 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_opencode_go_quota",
+  "new": "opencode_go"
+ },
+ "hooks": "opencode_go",
+ "chmod600": [
+  ".local/state/opencode/service.json"
+ ]
+}

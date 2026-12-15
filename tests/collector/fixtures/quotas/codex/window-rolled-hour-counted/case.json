@@ -1,0 +1,161 @@
+{
+ "now": 1797314100,
+ "call": {
+  "old": "_codex_quota_case",
+  "new": "codex"
+ },
+ "hooks": "codex",
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/wham/usage",
+   "error": {
+    "type": "URLError",
+    "message": "timed out"
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+   "status": 200,
+   "json": {
+    "credits": [],
+    "available_count": 0,
+    "total_earned_count": 3,
+    "immediate_reset_purchase_eligible": false,
+    "history_enabled": true
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27?timezone_offset_min=0",
+   "status": 200,
+   "json": {
+    "accounts": {
+     "00000000-0000-4000-8000-000000000001": {
+      "entitlement": {
+       "has_active_subscription": true,
+       "is_active_subscription_gratis": false,
+       "subscription_plan": "chatgptplusplan",
+       "expires_at": "2027-01-05T11:11:28+00:00",
+       "renews_at": "2027-01-05T05:11:28+00:00",
+       "cancels_at": null,
+       "billing_period": "monthly",
+       "billing_currency": "USD"
+      },
+      "account": {
+       "plan_type": "plus",
+       "structure": "personal"
+      }
+     },
+     "default": {
+      "entitlement": {
+       "has_active_subscription": true,
+       "is_active_subscription_gratis": false,
+       "subscription_plan": "chatgptplusplan",
+       "expires_at": "2027-01-05T11:11:28+00:00",
+       "renews_at": "2027-01-05T05:11:28+00:00",
+       "cancels_at": null,
+       "billing_period": "monthly",
+       "billing_currency": "USD"
+      },
+      "account": {
+       "plan_type": "plus",
+       "structure": "personal"
+      }
+     }
+    },
+    "account_ordering": [
+     "00000000-0000-4000-8000-000000000001"
+    ]
+   }
+  }
+ ],
+ "codex_logs": {
+  "limits": {
+   "codex": [
+    "2026-12-15T00:55:00+00:00",
+    {
+     "limit_id": "codex",
+     "limit_name": null,
+     "primary": {
+      "used_percent": 80.0,
+      "window_minutes": 300,
+      "resets_at": 1797301500
+     },
+     "secondary": {
+      "used_percent": 60.0,
+      "window_minutes": 10080,
+      "resets_at": 1797141300
+     },
+     "credits": {
+      "has_credits": false,
+      "unlimited": false,
+      "balance": "0"
+     },
+     "plan_type": "plus",
+     "rate_limit_reached_type": null
+    }
+   ],
+   "any": [
+    "2026-12-15T00:55:00+00:00",
+    {
+     "limit_id": "codex",
+     "limit_name": null,
+     "primary": {
+      "used_percent": 80.0,
+      "window_minutes": 300,
+      "resets_at": 1797301500
+     },
+     "secondary": {
+      "used_percent": 60.0,
+      "window_minutes": 10080,
+      "resets_at": 1797141300
+     },
+     "credits": {
+      "has_credits": false,
+      "unlimited": false,
+      "balance": "0"
+     },
+     "plan_type": "plus",
+     "rate_limit_reached_type": null
+    }
+   ]
+  },
+  "days": {
+   "main": {
+    "2026-12-15": {
+     "in": 5000,
+     "out": 300,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      7,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "reserve": {}
+  }
+ }
+}

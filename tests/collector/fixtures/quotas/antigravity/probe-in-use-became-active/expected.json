@@ -1,0 +1,137 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "~/.local/bin/agy",
+    "-p",
+    "/usage",
+    "--output-format",
+    "json"
+   ],
+   "input": null
+  }
+ ],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": null,
+  "source": "antigravity-cli-usage",
+  "stale": false,
+  "updated": 1797313816,
+  "windows": [
+   {
+    "cadence": "5h",
+    "detail": null,
+    "group": "gemini",
+    "id": "antigravity-gemini-5h",
+    "reset": 1797324616,
+    "title": "Gemini 5h",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 30.0,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": null,
+    "group": "gemini",
+    "id": "antigravity-gemini-weekly",
+    "reset": 1797573016,
+    "title": "Gemini 周",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 20.0,
+    "window_minutes": 10080
+   },
+   {
+    "cadence": "5h",
+    "detail": "暂时无法读取",
+    "group": "3p",
+    "id": "antigravity-3p-5h",
+    "reset": null,
+    "title": "Claude/GPT 5h",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": null,
+    "group": "3p",
+    "id": "antigravity-3p-weekly",
+    "reset": 1797573616,
+    "title": "Claude/GPT 周",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 5.0,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "failures": 0,
+   "last_attempt": 1797313816.0,
+   "last_growth_at": 1797313786,
+   "last_success": 1797313816.0,
+   "next_allowed": 0,
+   "probe": null,
+   "reason": null,
+   "version_cache": {
+    "key": [
+     "~/.local/bin/agy",
+     1797227416000000000,
+     17
+    ],
+    "version": [
+     1,
+     2,
+     0
+    ]
+   },
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": true
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "account": null,
+   "last_reading_at": 1797313816.0,
+   "last_source": "antigravity-cli-usage",
+   "plan": null,
+   "version": 1,
+   "windows": {
+    "3p-weekly": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.95,
+     "reset": 1797573616,
+     "source": "antigravity-cli-usage"
+    },
+    "gemini-5h": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.7,
+     "reset": 1797324616,
+     "source": "antigravity-cli-usage"
+    },
+    "gemini-weekly": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.8,
+     "reset": 1797573016,
+     "source": "antigravity-cli-usage"
+    }
+   }
+  }
+ }
+}

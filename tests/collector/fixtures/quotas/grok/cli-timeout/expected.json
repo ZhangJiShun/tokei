@@ -1,0 +1,105 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "~/.grok/bin/grok",
+    "usage",
+    "--json"
+   ],
+   "input": null
+  }
+ ],
+ "output": {
+  "_identity": "6b602776d1b653684d1ad98d6bff723a2f1c48960ad52a4c4d4dfff5db08b3f7",
+  "pct": 80.0,
+  "plan": "SuperGrok",
+  "products": [
+   {
+    "name": "GROK_BUILD",
+    "pct": 30.0
+   },
+   {
+    "name": "API",
+    "pct": 100.0
+   },
+   {
+    "name": "IMAGINE",
+    "pct": null
+   },
+   {
+    "name": "VOICE",
+    "pct": null
+   }
+  ],
+  "reset": 1766102400,
+  "source": "live",
+  "stale": false,
+  "updated": 1765760400,
+  "window": "week"
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-grok-access-token"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+  }
+ ],
+ "state": {
+  ".tokei/grok_quota_cache.json": {
+   "fetched_at": 1765760400.0,
+   "quota": {
+    "_identity": "6b602776d1b653684d1ad98d6bff723a2f1c48960ad52a4c4d4dfff5db08b3f7",
+    "pct": 80.0,
+    "plan": "SuperGrok",
+    "products": [
+     {
+      "name": "GROK_BUILD",
+      "pct": 30.0
+     },
+     {
+      "name": "API",
+      "pct": 100.0
+     },
+     {
+      "name": "IMAGINE",
+      "pct": null
+     },
+     {
+      "name": "VOICE",
+      "pct": null
+     }
+    ],
+    "reset": 1766102400,
+    "source": "live",
+    "stale": false,
+    "updated": 1765760400,
+    "window": "week"
+   },
+   "source": "live"
+  },
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "grok_cli": {
+     "attempt_result": "failed",
+     "attempted_at": 1765760400,
+     "marker": "8a16da0a2bea137020018b33e4e906a1e8d4425e0835fe76a28771b1e7ef1838"
+    }
+   },
+   "version": 1
+  }
+ }
+}

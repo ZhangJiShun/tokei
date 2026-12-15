@@ -1,0 +1,19 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "exceeded": false,
+  "expires_at": null,
+  "is_team": false,
+  "plan_expiration": null,
+  "remaining": 42.0,
+  "remaining_pct": 10.0,
+  "segments": [],
+  "shared": null,
+  "source": "mcp",
+  "stale": false,
+  "updated": 1765759200
+ },
+ "requests": [],
+ "state": {}
+}

@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "windows": {},
+ "account": "user@example.com",
+ "plan": "Google AI Ultra",
+ "last_source": "antigravity-local",
+ "last_reading_at": 1797309816,
+ "direct": {
+  "account": "user@example.com",
+  "plan": "Google AI Ultra",
+  "at": 1797309816,
+  "resets": {
+   "gemini-5h": 1797325616
+  }
+ }
+}

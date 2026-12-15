@@ -1,0 +1,24 @@
+{
+ "commands": [],
+ "output": {
+  "raised": "RuntimeError: HTTP 500"
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-sub2api-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://relay.example.com/v1/usage?days=30&timezone=Asia%2FShanghai"
+  }
+ ],
+ "state": {}
+}

@@ -1,0 +1,97 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [
+   {
+    "label": "累计请求",
+    "value": "0"
+   },
+   {
+    "label": "累计 Token",
+    "value": "1,000"
+   },
+   {
+    "label": "套餐到期",
+    "value": "1768352400"
+   }
+  ],
+  "plan": null,
+  "source": "sub2api",
+  "stale": false,
+  "updated": 1765760400,
+  "windows": [
+   {
+    "detail": "30.00 CNY / 100.00 CNY",
+    "id": "sub2api-quota",
+    "reset": null,
+    "title": "额度",
+    "usage_known": true,
+    "used_pct": 30.0,
+    "window_minutes": null
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-sub2api-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://relay.example.com/api/v1/usage?days=30&timezone=Asia%2FShanghai"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "sub2api": {
+     "fetched_at": 1765760400,
+     "marker": "51fbb6b41143ffbe4d08263dcc15d86391c9d8b3fa2c111a7d0fd7b996adfb46",
+     "quota": {
+      "account": null,
+      "available": true,
+      "details": [
+       {
+        "label": "累计请求",
+        "value": "0"
+       },
+       {
+        "label": "累计 Token",
+        "value": "1,000"
+       },
+       {
+        "label": "套餐到期",
+        "value": "1768352400"
+       }
+      ],
+      "plan": null,
+      "source": "sub2api",
+      "stale": false,
+      "updated": 1765760400,
+      "windows": [
+       {
+        "detail": "30.00 CNY / 100.00 CNY",
+        "id": "sub2api-quota",
+        "reset": null,
+        "title": "额度",
+        "usage_known": true,
+        "used_pct": 30.0,
+        "window_minutes": null
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

@@ -1,0 +1,48 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_opencode_go_quota",
+  "new": "opencode_go"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "http://127.0.0.1:4096/api/info",
+   "status": 200,
+   "json": {
+    "pid": 4242,
+    "version": "1.2.3"
+   }
+  },
+  {
+   "method": "GET",
+   "url": "http://127.0.0.1:4096/api/experimental/usage/limits",
+   "status": 200,
+   "json": {
+    "data": {
+     "workspace": {
+      "id": "wrk-fake"
+     },
+     "go": {
+      "rolling": {
+       "percent": 12.5,
+       "resetsAt": 1765764000000
+      },
+      "weekly": {
+       "percent": 30,
+       "resetsAt": 1765846800
+      },
+      "monthly": {
+       "percent": 60,
+       "resetsAt": 1767488400000
+      }
+     }
+    }
+   }
+  }
+ ],
+ "hooks": "opencode_go",
+ "chmod600": [
+  ".local/state/opencode/service.json"
+ ]
+}

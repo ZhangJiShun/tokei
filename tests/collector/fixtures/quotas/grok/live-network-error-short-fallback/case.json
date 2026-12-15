@@ -1,0 +1,19 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_grok_quota",
+  "new": "grok"
+ },
+ "hooks": "grok",
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+   "status": 200,
+   "error": {
+    "type": "TimeoutError",
+    "message": "timed out"
+   }
+  }
+ ]
+}

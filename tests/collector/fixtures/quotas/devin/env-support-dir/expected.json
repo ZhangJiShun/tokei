@@ -1,0 +1,30 @@
+{
+ "commands": [],
+ "output": {
+  "account": "user@example.com - Example Team",
+  "available": true,
+  "details": [
+   {
+    "label": "超额余额",
+    "value": "$12.50"
+   }
+  ],
+  "plan": "Devin Pro",
+  "source": "devin-app-cache",
+  "stale": true,
+  "updated": 1765759500,
+  "windows": [
+   {
+    "detail": null,
+    "id": "devin-daily",
+    "reset": 1765771200,
+    "title": "日额度",
+    "usage_known": true,
+    "used_pct": 30.0,
+    "window_minutes": 1440
+   }
+  ]
+ },
+ "requests": [],
+ "state": {}
+}

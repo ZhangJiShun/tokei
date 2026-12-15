@@ -1,0 +1,49 @@
+{
+ "call": {
+  "old": "tokei_cursor",
+  "new": "cursor"
+ },
+ "env": {
+  "TOKEI_CURSOR_QUOTA": "1"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary",
+   "status": 200,
+   "json": [
+    "x"
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/auth/me",
+   "status": 200,
+   "json": {
+    "sub": "auth0|user_FAKE123"
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/usage?user=user_FAKE123",
+   "status": 200,
+   "json": {}
+  },
+  {
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-sand-usage-status",
+   "status": 200,
+   "json": {}
+  },
+  {
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-filtered-usage-events",
+   "status": 200,
+   "json": {
+    "usageEventsDisplay": []
+   }
+  }
+ ],
+ "now": 1765760400,
+ "hooks": "cursor"
+}

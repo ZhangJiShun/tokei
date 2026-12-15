@@ -1,0 +1,28 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "tokei_kimi_quota",
+  "new": "kimi"
+ },
+ "hooks": "kimi",
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://api.kimi.com/coding/v1/usages",
+   "status": 200,
+   "json": {
+    "usages": {
+     "limit_5h": {
+      "used_ratio": true
+     },
+     "limit_month": {
+      "used_ratio": -1
+     },
+     "limit_7d": {
+      "used_ratio": 0.1
+     }
+    }
+   }
+  }
+ ]
+}

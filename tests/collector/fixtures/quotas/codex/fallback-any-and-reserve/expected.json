@@ -1,0 +1,26 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "identity": null,
+  "p5": 10.0,
+  "p5_stale": false,
+  "plan": "pro",
+  "pw": 20.0,
+  "pw_stale": false,
+  "q_updated": 1797314040,
+  "r5": 1797314700,
+  "reserve_quota": {
+   "plan": "pro",
+   "resets_at": null,
+   "stale": false,
+   "updated": 1797313980,
+   "used_percent": 0.0,
+   "window_minutes": 10080
+  },
+  "reset_cards": null,
+  "rw": 1797321300
+ },
+ "requests": [],
+ "state": {}
+}

@@ -1,0 +1,4 @@
+model_provider = "cc-switch"
+
+[model_providers.cc-switch]
+name = "x"

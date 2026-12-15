@@ -1,0 +1,12 @@
+{
+ "account_key": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+ "auth_key": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+ "next_attempt_at": 1797317100,
+ "cards": {
+  "count": 1,
+  "expires": [
+   1797314600
+  ],
+  "updated": 1797313500
+ }
+}

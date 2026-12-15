@@ -1,0 +1,45 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zai_quota",
+  "new": "zai"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
+   "status": 200,
+   "json": {
+    "success": true,
+    "code": 200,
+    "data": {
+     "limits": [
+      {
+       "type": "TIME_LIMIT",
+       "unit": 5,
+       "number": 2,
+       "percentage": 70
+      }
+     ]
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://www.bigmodel.cn/api/biz/account/query-customer-account-report",
+   "error": {
+    "type": "URLError",
+    "message": "refused"
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://open.bigmodel.cn/api/monitor/usage/model-usage?startTime=2025-11-15+00%3A00%3A00&endTime=2025-12-15+09%3A59%3A59",
+   "status": 200,
+   "json": {
+    "success": false,
+    "code": 401
+   }
+  }
+ ]
+}

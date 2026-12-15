@@ -16,6 +16,15 @@
 - 工具用量结果里下划线开头的键是给额度查询用的中间数据，组装完删掉，不输出。
 - 只支持 macOS：旧脚本里 Windows / Linux 的凭据位置和 Linux 宿主经标准输入传密钥的通道不搬。
 
+与旧脚本有意不同的地方（对比工具按这些口径比，样本里不算差异）：
+
+- 限时范围：旧脚本只有 `scan_provider_quotas` 里那批来源受 30 秒总限时，Claude 订阅额度、千问办公、
+  Kimi、Codex 额度在它外面各自串行跑；新的全部进同一个并发运行器、同一个 30 秒限时。
+- 错误键：旧脚本 Codex 额度出错记在 `errors.codex`（和用量扫描共用），新的记 `codex_quota`，
+  用量扫描的错误仍在 `codex`，两者不再互相覆盖。
+- Cursor 与 Grok Bot 共用一次查询（同一个本机辅助进程）：整体超时时两个错误键
+  `cursor_quota`、`grok_bot_quota` 都记；旧脚本只记 `cursor_quota`。
+
 ## 2. 开关
 
 每个供应商一个环境变量（`TOKEI_<供应商>_QUOTA`）：`0` 强制关、`1` 强制开；否则看 `~/.tokei/config.json`
@@ -44,7 +53,11 @@
 
 ## 5. JSON 请求
 
-- 不跟随跳转；目标是本机回环地址时不走系统代理，本机 https 可以不校验证书（本机服务的自签证书）。
+- 不跟随跳转（所有来源一律如此）：旧脚本 Codex（订阅、用量、重置卡三个请求）、Kimi、Grok 用 urllib 默认
+  打开方式，会先跟随跳转再核对最终地址；新的收紧为不跟随，跳转应答按非 2xx 处理（Grok 照旧记失败、回退缓存），
+  避免带着凭据的请求被引到别处。守门测试：`tests/collector/test_quota_common.py` 用本机测试服务返回 302，
+  断言拿到的就是 302；另查 `Context.request` 没有开启跳转的参数。
+- 目标是本机回环地址时不走系统代理，本机 https 可以不校验证书（本机服务的自签证书）。
 - 有请求体时按紧凑 JSON 发，默认 `Content-Type: application/json`；默认 `Accept: application/json`。
 - 非 2xx 抛 `RuntimeError("HTTP <码>")`（个别调用要状态码时照样解析响应体）；
   响应超过上限（默认 2 MiB）抛 `ValueError("provider response too large")`，
@@ -62,3 +75,7 @@
 额度是联网实时数据，不能直接比线上结果。`tests/collector/fixtures/quotas/<来源>/<样本>/` 是录好的样本
 （固定时刻、环境变量、HTTP 应答、命令输出、临时 HOME 里的文件），新旧两边各算一遍，
 比较返回值、发出的请求、跑过的命令和写下的状态文件：`python3 scripts/collector_compare.py --quotas`。
+
+Codex 额度的上半段（从本机日志里取最新额度读数、逐日逐小时用量）不靠样本，跟着用量对比一起在真实日志上比：
+`python3 scripts/collector_compare.py` 末尾的「codex 额度中间数据」一节，新 `codex.scan()["_quota_inputs"]`
+对旧 `_codex_core_scan_tracked` 的 `latest_limits` / `g_limits` / `reserve_limits` 和逐日用量。

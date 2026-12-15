@@ -1,0 +1,35 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_opencode_go_quota",
+  "new": "opencode_go"
+ },
+ "commands": [
+  {
+   "argv": [
+    "/usr/bin/curl",
+    "-q",
+    "--silent",
+    "--proto",
+    "=https",
+    "--max-time",
+    "5",
+    "--max-filesize",
+    "65536",
+    "--limit-rate",
+    "65536",
+    "--header",
+    "@-",
+    "--header",
+    "Accept: application/json",
+    "--write-out",
+    "\\n%{http_code}",
+    "--url",
+    "https://opencode.ai/inference/go/v1/usage"
+   ],
+   "returncode": 0,
+   "stdout": "not json\n200",
+   "stderr": ""
+  }
+ ]
+}

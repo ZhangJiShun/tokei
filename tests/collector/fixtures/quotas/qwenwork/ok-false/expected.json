@@ -1,0 +1,73 @@
+{
+ "commands": [],
+ "output": {},
+ "requests": [
+  {
+   "body": {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "method": "tools/call",
+    "params": {
+     "arguments": {
+      "key": "qwenwork.usage"
+     },
+     "name": "qw_query"
+    }
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json, text/event-stream"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ],
+    [
+     "X-api-key",
+     "abababababababababababababababababababababababababababababababab"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:43123/"
+  },
+  {
+   "body": {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "method": "tools/call",
+    "params": {
+     "arguments": {
+      "key": "qwenwork.usage"
+     },
+     "name": "qw_query"
+    }
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json, text/event-stream"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ],
+    [
+     "X-api-key",
+     "abababababababababababababababababababababababababababababababab"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:43123/"
+  }
+ ],
+ "state": {}
+}

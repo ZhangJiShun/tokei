@@ -1,0 +1,29 @@
+{
+ "version": 1,
+ "providers": {
+  "grok_bot": {
+   "marker": "0454b5b2d62ac4767241c361db40b7dcb4840428d1bce864ff132b6c1cd4aa8b",
+   "fetched_at": 1765760000,
+   "quota": {
+    "available": true,
+    "plan": "SuperGrok",
+    "account": null,
+    "windows": [
+     {
+      "id": "grok-bot-period",
+      "title": "本周期额度",
+      "used_pct": 37.5,
+      "reset": 1766106000,
+      "window_minutes": 10080,
+      "detail": null,
+      "usage_known": true
+     }
+    ],
+    "details": [],
+    "source": "grok-bot-api",
+    "updated": 1765760000,
+    "stale": false
+   }
+  }
+ }
+}

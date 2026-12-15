@@ -1,0 +1,28 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": false,
+  "details": [],
+  "plan": null,
+  "source": "cache",
+  "stale": true,
+  "updated": 1765587600,
+  "usage": {
+   "days": {
+    "2025-12-01": {
+     "tokens": 5000
+    }
+   },
+   "ranges": {
+    "all": {
+     "requests": 2,
+     "tokens": 5000
+    }
+   }
+  },
+  "windows": []
+ },
+ "requests": [],
+ "state": {}
+}

@@ -1,0 +1,76 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_sub2api_quota",
+  "new": "sub2api"
+ },
+ "env": {
+  "TOKEI_SUB2API_QUOTA": "0"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://relay.example.com/v1/usage?days=30&timezone=Asia%2FShanghai",
+   "status": 200,
+   "json": {
+    "planName": "Pro 月卡",
+    "balance": 12.5,
+    "unit": "USD",
+    "subscription": {
+     "daily_usage_usd": 3.2,
+     "daily_limit_usd": 10,
+     "weekly_usage_usd": "25",
+     "weekly_limit_usd": 50,
+     "monthly_usage_usd": 80,
+     "monthly_limit_usd": 0,
+     "expires_at": "2026-01-15T00:00:00Z"
+    },
+    "quota": {
+     "used": 1,
+     "limit": 2
+    },
+    "rate_limits": [
+     {
+      "window": "5h",
+      "used": 6,
+      "limit": 4,
+      "reset_at": 1765764000
+     },
+     {
+      "window": "7D",
+      "used": 1.5,
+      "limit": 20,
+      "reset_at": 1765846800000
+     },
+     {
+      "window": "2h",
+      "used": 0,
+      "limit": 5
+     },
+     {
+      "used": 1,
+      "limit": 3
+     },
+     "bad",
+     {
+      "window": "1d",
+      "used": null,
+      "limit": 5
+     }
+    ],
+    "usage": {
+     "today": {
+      "requests": 120,
+      "total_tokens": 4567890,
+      "actual_cost": 1.234
+     },
+     "total": {
+      "requests": 3400,
+      "total_tokens": 98765432,
+      "actual_cost": 0
+     }
+    }
+   }
+  }
+ ]
+}

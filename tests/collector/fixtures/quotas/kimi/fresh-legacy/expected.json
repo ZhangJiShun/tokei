@@ -1,0 +1,57 @@
+{
+ "commands": [],
+ "output": {
+  "_identity": "edd7b9fdff493c9860d967029e736bea76962200be2692d0de93297abe5d7171",
+  "p5": 60.0,
+  "p5_stale": false,
+  "plan": null,
+  "pw": 100.0,
+  "pw_stale": false,
+  "q_updated": 1765760400,
+  "r5": 1765765800,
+  "rw": 1766160000
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-kimi-access-token"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.kimi.com/coding/v1/usages"
+  }
+ ],
+ "state": {
+  ".tokei/kimi_quota_cache.json": {
+   "auth_key": "edd7b9fdff493c9860d967029e736bea76962200be2692d0de93297abe5d7171",
+   "fetched_at": 1765760400.0,
+   "limits": {
+    "five_hour": {
+     "resets_at": 1765765800,
+     "used_percent": 60.0
+    },
+    "limit_id": "kimicode",
+    "plan": null,
+    "subscription": {
+     "resets_at": 1766160000,
+     "used_percent": 100.0
+    },
+    "user_id": null
+   },
+   "plan": null,
+   "source": "live",
+   "user_id": null
+  }
+ }
+}

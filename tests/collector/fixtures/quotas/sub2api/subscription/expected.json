@@ -1,0 +1,213 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [
+   {
+    "label": "余额",
+    "value": "$12.50"
+   },
+   {
+    "label": "今日请求",
+    "value": "120"
+   },
+   {
+    "label": "今日 Token",
+    "secondary": "$1.23",
+    "value": "4,567,890"
+   },
+   {
+    "label": "累计请求",
+    "value": "3,400"
+   },
+   {
+    "label": "累计 Token",
+    "value": "98,765,432"
+   },
+   {
+    "label": "套餐到期",
+    "value": "1768435200"
+   }
+  ],
+  "plan": "Pro 月卡",
+  "source": "sub2api",
+  "stale": false,
+  "updated": 1765760400,
+  "windows": [
+   {
+    "detail": "$3.20 / $10.00",
+    "id": "sub2api-daily",
+    "reset": null,
+    "title": "日额度",
+    "usage_known": true,
+    "used_pct": 32.0,
+    "window_minutes": 1440
+   },
+   {
+    "detail": "$25.00 / $50.00",
+    "id": "sub2api-weekly",
+    "reset": null,
+    "title": "周额度",
+    "usage_known": true,
+    "used_pct": 50.0,
+    "window_minutes": 10080
+   },
+   {
+    "detail": "$6.00 / $4.00",
+    "id": "sub2api-5h",
+    "reset": 1765764000,
+    "title": "5h 额度",
+    "usage_known": true,
+    "used_pct": 100.0,
+    "window_minutes": 300
+   },
+   {
+    "detail": "$1.50 / $20.00",
+    "id": "sub2api-7D",
+    "reset": 1765846800,
+    "title": "周限额",
+    "usage_known": true,
+    "used_pct": 7.5,
+    "window_minutes": 10080
+   },
+   {
+    "detail": "$0.00 / $5.00",
+    "id": "sub2api-2h",
+    "reset": null,
+    "title": "2h 限额",
+    "usage_known": true,
+    "used_pct": 0.0,
+    "window_minutes": null
+   },
+   {
+    "detail": "$1.00 / $3.00",
+    "id": "sub2api-rate-3",
+    "reset": null,
+    "title": "rate-3 限额",
+    "usage_known": true,
+    "used_pct": 33.333333,
+    "window_minutes": null
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-sub2api-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://relay.example.com/v1/usage?days=30&timezone=Asia%2FShanghai"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "sub2api": {
+     "fetched_at": 1765760400,
+     "marker": "d19c8ab950d77d10a6581b95fca97251896464d24baf7c5e27bcfc7550977fbb",
+     "quota": {
+      "account": null,
+      "available": true,
+      "details": [
+       {
+        "label": "余额",
+        "value": "$12.50"
+       },
+       {
+        "label": "今日请求",
+        "value": "120"
+       },
+       {
+        "label": "今日 Token",
+        "secondary": "$1.23",
+        "value": "4,567,890"
+       },
+       {
+        "label": "累计请求",
+        "value": "3,400"
+       },
+       {
+        "label": "累计 Token",
+        "value": "98,765,432"
+       },
+       {
+        "label": "套餐到期",
+        "value": "1768435200"
+       }
+      ],
+      "plan": "Pro 月卡",
+      "source": "sub2api",
+      "stale": false,
+      "updated": 1765760400,
+      "windows": [
+       {
+        "detail": "$3.20 / $10.00",
+        "id": "sub2api-daily",
+        "reset": null,
+        "title": "日额度",
+        "usage_known": true,
+        "used_pct": 32.0,
+        "window_minutes": 1440
+       },
+       {
+        "detail": "$25.00 / $50.00",
+        "id": "sub2api-weekly",
+        "reset": null,
+        "title": "周额度",
+        "usage_known": true,
+        "used_pct": 50.0,
+        "window_minutes": 10080
+       },
+       {
+        "detail": "$6.00 / $4.00",
+        "id": "sub2api-5h",
+        "reset": 1765764000,
+        "title": "5h 额度",
+        "usage_known": true,
+        "used_pct": 100.0,
+        "window_minutes": 300
+       },
+       {
+        "detail": "$1.50 / $20.00",
+        "id": "sub2api-7D",
+        "reset": 1765846800,
+        "title": "周限额",
+        "usage_known": true,
+        "used_pct": 7.5,
+        "window_minutes": 10080
+       },
+       {
+        "detail": "$0.00 / $5.00",
+        "id": "sub2api-2h",
+        "reset": null,
+        "title": "2h 限额",
+        "usage_known": true,
+        "used_pct": 0.0,
+        "window_minutes": null
+       },
+       {
+        "detail": "$1.00 / $3.00",
+        "id": "sub2api-rate-3",
+        "reset": null,
+        "title": "rate-3 限额",
+        "usage_known": true,
+        "used_pct": 33.333333,
+        "window_minutes": null
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

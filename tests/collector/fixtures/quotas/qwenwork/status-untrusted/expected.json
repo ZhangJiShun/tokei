@@ -1,0 +1,176 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "exceeded": false,
+  "expires_at": 1768406400,
+  "is_team": true,
+  "plan_expiration": 1768435200,
+  "remaining": 1500.0,
+  "remaining_pct": 75.5,
+  "segments": [
+   {
+    "expires_at": 1768435200,
+    "id": "plan",
+    "kind": "plan_credits",
+    "percentage_used": 25.0,
+    "remaining": 1500.0,
+    "renews_at": 1766000000,
+    "total": 2000.0,
+    "unit": "credits",
+    "used": 500.0
+   },
+   {
+    "expires_at": 1767000000,
+    "id": "segment_2",
+    "kind": "segment_2",
+    "percentage_used": null,
+    "remaining": 90.5,
+    "renews_at": null,
+    "total": 0.0,
+    "unit": null,
+    "used": 10.0
+   },
+   {
+    "expires_at": null,
+    "id": "tokens",
+    "kind": "tokens",
+    "percentage_used": 100.0,
+    "remaining": 40.0,
+    "renews_at": null,
+    "total": 100.0,
+    "unit": "tokens",
+    "used": null
+   },
+   {
+    "expires_at": null,
+    "id": "neg",
+    "kind": "credits_neg",
+    "percentage_used": null,
+    "remaining": 0.0,
+    "renews_at": null,
+    "total": 0.0,
+    "unit": null,
+    "used": null
+   }
+  ],
+  "shared": {
+   "expires_at": null,
+   "percentage_used": 12.0,
+   "remaining": null,
+   "total": 10000.0,
+   "unit": "credits",
+   "used": 1200.0
+  },
+  "source": "mcp",
+  "stale": false,
+  "updated": 1765760400
+ },
+ "requests": [
+  {
+   "body": {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "method": "tools/call",
+    "params": {
+     "arguments": {
+      "key": "qwenwork.usage"
+     },
+     "name": "qw_query"
+    }
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json, text/event-stream"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ],
+    [
+     "X-api-key",
+     "abababababababababababababababababababababababababababababababab"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:43123/"
+  }
+ ],
+ "state": {
+  ".tokei/qwenwork_quota_cache.json": {
+   "config_marker": "1:1:1765700000000000000:43123:untrusted",
+   "fetched_at": 1765760400.0,
+   "quota": {
+    "available": true,
+    "exceeded": false,
+    "expires_at": 1768406400,
+    "is_team": true,
+    "plan_expiration": 1768435200,
+    "remaining": 1500.0,
+    "remaining_pct": 75.5,
+    "segments": [
+     {
+      "expires_at": 1768435200,
+      "id": "plan",
+      "kind": "plan_credits",
+      "percentage_used": 25.0,
+      "remaining": 1500.0,
+      "renews_at": 1766000000,
+      "total": 2000.0,
+      "unit": "credits",
+      "used": 500.0
+     },
+     {
+      "expires_at": 1767000000,
+      "id": "segment_2",
+      "kind": "segment_2",
+      "percentage_used": null,
+      "remaining": 90.5,
+      "renews_at": null,
+      "total": 0.0,
+      "unit": null,
+      "used": 10.0
+     },
+     {
+      "expires_at": null,
+      "id": "tokens",
+      "kind": "tokens",
+      "percentage_used": 100.0,
+      "remaining": 40.0,
+      "renews_at": null,
+      "total": 100.0,
+      "unit": "tokens",
+      "used": null
+     },
+     {
+      "expires_at": null,
+      "id": "neg",
+      "kind": "credits_neg",
+      "percentage_used": null,
+      "remaining": 0.0,
+      "renews_at": null,
+      "total": 0.0,
+      "unit": null,
+      "used": null
+     }
+    ],
+    "shared": {
+     "expires_at": null,
+     "percentage_used": 12.0,
+     "remaining": null,
+     "total": 10000.0,
+     "unit": "credits",
+     "used": 1200.0
+    },
+    "source": "mcp",
+    "stale": false,
+    "updated": 1765760400
+   }
+  }
+ }
+}

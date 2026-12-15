@@ -1,0 +1,1 @@
+{"version": 1, "providers": {"grok_cli": {"marker": "8a16da0a2bea137020018b33e4e906a1e8d4425e0835fe76a28771b1e7ef1838", "fetched_at": 1765760300, "quota": {"available": true, "pct": 20.0, "reset": 1765764000, "window": "month", "plan": null, "products": [], "source": "cli", "updated": 1765760300, "stale": false}}}}

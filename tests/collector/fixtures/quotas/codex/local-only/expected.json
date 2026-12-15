@@ -1,0 +1,22 @@
+{
+ "commands": [],
+ "output": {
+  "account": {
+   "email": "user@example.com",
+   "subscription_until": 1797227700
+  },
+  "identity": null,
+  "p5": 23.0,
+  "p5_stale": false,
+  "plan": "plus",
+  "pw": 26.0,
+  "pw_stale": false,
+  "q_updated": 1797314096,
+  "r5": 1797331472,
+  "reserve_quota": null,
+  "reset_cards": null,
+  "rw": 1797864006
+ },
+ "requests": [],
+ "state": {}
+}

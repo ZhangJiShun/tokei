@@ -1,0 +1,142 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "input": null
+  },
+  {
+   "argv": [
+    "/usr/sbin/lsof",
+    "-nP",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-a",
+    "-p",
+    "31337"
+   ],
+   "input": null
+  }
+ ],
+ "output": {
+  "account": "user@example.com",
+  "available": true,
+  "details": [],
+  "plan": "Google AI Ultra",
+  "source": "antigravity-local",
+  "stale": false,
+  "updated": 1797313766,
+  "windows": [
+   {
+    "cadence": "5h",
+    "detail": null,
+    "group": "gemini",
+    "id": "antigravity-gemini-5h",
+    "reset": 1797317416,
+    "title": "Gemini 5h",
+    "updated": 1797313766,
+    "usage_known": true,
+    "used_pct": 50.0,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": "暂时无法读取",
+    "group": "gemini",
+    "id": "antigravity-gemini-weekly",
+    "reset": null,
+    "title": "Gemini 周",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 10080
+   },
+   {
+    "cadence": "5h",
+    "detail": "暂时无法读取",
+    "group": "3p",
+    "id": "antigravity-3p-5h",
+    "reset": null,
+    "title": "Claude/GPT 5h",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": "暂时无法读取",
+    "group": "3p",
+    "id": "antigravity-3p-weekly",
+    "reset": null,
+    "title": "Claude/GPT 周",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": {
+    "forceRefresh": true
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+  },
+  {
+   "body": {
+    "forceRefresh": true
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ]
+   ],
+   "method": "POST",
+   "url": "https://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+  }
+ ],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "last_attempt": 1797313806,
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_scan_cache.json": "<deleted>"
+ }
+}

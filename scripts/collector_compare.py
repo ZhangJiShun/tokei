@@ -71,6 +71,15 @@ def run_old(out_path, work_dir):
         return live_days
 
     old.ledger_reconcile = capture_live_days
+    core_seen = {}
+    real_core = old._codex_core_scan_tracked
+
+    def capture_core(*args, **kwargs):
+        core = real_core(*args, **kwargs)
+        core_seen["core"] = core
+        return core
+
+    old._codex_core_scan_tracked = capture_core
     old._codex_account_info = lambda *args, **kwargs: None
     old._write_configured_sync_snapshot = lambda *args, **kwargs: None
 
@@ -93,8 +102,50 @@ def run_old(out_path, work_dir):
                   "reserve_ranges": result["codex"]["reserve_ranges"],
                   "days": captured.get("codex", {}), "reserve_days": captured.get("codex_reserve", {})},
     }
+    core = core_seen.get("core") or {}
+
+    def reading(limits_key, ts_key):
+        return [core.get(ts_key), core.get(limits_key)] if core.get(ts_key) else None
+
+    payload["codex_quota_inputs"] = {
+        "limits": {slot: value for slot, value in (
+            ("codex", reading("latest_limits", "latest_ts")), ("any", reading("g_limits", "g_ts")),
+            ("reserve", reading("reserve_limits", "reserve_ts"))) if value},
+        "days": {"main": core.get("days", {}), "reserve": core.get("reserve_days", {})},
+    }
     with open(out_path, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, default=sorted)
+
+
+def new_codex_quota_inputs(cache_dir):
+    """新采集器给 Codex 额度的中间数据（日志里最新的额度读数、逐日逐小时用量）；输出里不带，只能在进程内取。"""
+    sys.path.insert(0, REPO)
+    from collector.core.pricing import PriceBook
+    from collector.core.timeutil import Ranges
+    from collector.tools import codex
+
+    return codex.scan(PriceBook(), Ranges(), cache_dir=cache_dir).get("_quota_inputs") or {}
+
+
+def compare_codex_quota_inputs(old, new):
+    """旧脚本没有小时分布的日子（老账本条目）按整天算；新的一律有，所以只在旧的有 hours 时比 hours。"""
+    old_days = {name: {day: dict(values) for day, values in days.items()}
+                for name, days in (old.get("days") or {}).items()}
+    new_days = {name: {day: {k: v for k, v in values.items() if k != "hours" or "hours" in old_days.get(name, {}).get(day, {})}
+                       for day, values in days.items() if values.get("in") or values.get("out") or day in old_days.get(name, {})}
+                for name, days in (new.get("days") or {}).items()}
+    diff = Diff()
+    diff.compare(old.get("limits") or {}, new.get("limits") or {}, "codex额度读数")
+    diff.compare(old_days, new_days, "codex额度逐日")
+    print(f"\n== codex 额度中间数据（日志里的额度读数、逐日逐小时用量）==")
+    for slot in ("codex", "any", "reserve"):
+        a, b = (old.get("limits") or {}).get(slot), (new.get("limits") or {}).get(slot)
+        print(f"  {slot:<8} 旧 {a[0] if a else '无'} / 新 {b[0] if b else '无'}")
+    print(f"  逐日 主账 {len(old_days.get('main', {}))} 天、Reserve {len(old_days.get('reserve', {}))} 天；"
+          f"字段相同 {diff.exact}，不同 {len(diff.problems)}")
+    for line in diff.problems[:20]:
+        print(f"    ✗ {line}")
+    return not diff.problems
 
 
 # ---------------------------------------------------------------- 子进程：跑新采集器
@@ -325,6 +376,9 @@ def main():
         with open(old_out, "r", encoding="utf-8") as handle:
             old = json.load(handle)
         ok = report(old, new, warm)
+        ok = compare_codex_quota_inputs(old.get("codex_quota_inputs") or {},
+                                        new_codex_quota_inputs(os.path.join(work, "inputs-cache"))) and ok
+        print("\n总结论：" + ("零差异 ✓" if ok else "有差异 ✗"))
         if args.keep:
             os.makedirs(args.keep, exist_ok=True)
             for name in ("old.json", "new.json", "new-warm.json"):

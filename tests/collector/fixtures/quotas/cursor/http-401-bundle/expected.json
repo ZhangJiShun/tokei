@@ -1,0 +1,47 @@
+{
+ "commands": [],
+ "output": {
+  "cursor": {},
+  "errors": {
+   "cursor_quota": "RuntimeError: HTTP 401"
+  },
+  "grok_bot": {},
+  "state": {
+   "consistent": true,
+   "current_info": {
+    "account": "someone@example.com",
+    "acct_key": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "conflict": false,
+    "marker": "64ab8342b2723b8febefc7cb065299f8654effd515b0bec09cbaa9f83f7fc6d1",
+    "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "usage_ok": null
+   },
+   "request_info": {
+    "account": "someone@example.com",
+    "acct_key": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "conflict": false,
+    "marker": "64ab8342b2723b8febefc7cb065299f8654effd515b0bec09cbaa9f83f7fc6d1",
+    "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "usage_ok": null
+   }
+  }
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImVtYWlsIjogInNvbWVvbmVAZXhhbXBsZS5jb20iLCAiZXhwIjogMTc2NTg0NjgwMH0.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary"
+  }
+ ],
+ "state": {}
+}

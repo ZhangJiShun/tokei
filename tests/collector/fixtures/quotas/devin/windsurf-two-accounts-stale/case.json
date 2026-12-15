@@ -1,0 +1,11 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_devin_quota",
+  "new": "devin"
+ },
+ "mtimes": {
+  "Library/Application Support/Windsurf": 1765760300,
+  "Library/Application Support/Devin": 1765755400
+ }
+}

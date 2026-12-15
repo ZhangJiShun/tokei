@@ -1,0 +1,46 @@
+{
+ "call": {
+  "old": "tokei_cursor_bundle",
+  "new": "cursor:bundle"
+ },
+ "env": {
+  "TOKEI_CURSOR_QUOTA": "1"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary",
+   "status": 200,
+   "json": {
+    "billingCycleStart": "2025-12-01T00:00:00.000Z",
+    "billingCycleEnd": "2026-01-01T00:00:00.000Z",
+    "membershipType": "pro_plus",
+    "individualUsage": {
+     "plan": {
+      "used": 6000,
+      "limit": 6000,
+      "autoPercentUsed": 12.5,
+      "apiPercentUsed": 40,
+      "totalPercentUsed": 26.25
+     },
+     "onDemand": {
+      "used": 250,
+      "limit": 1000
+     }
+    },
+    "teamUsage": {}
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/auth/me",
+   "status": 200,
+   "json": {
+    "sub": "auth0|user_OTHER",
+    "email": "someone@example.com"
+   }
+  }
+ ],
+ "now": 1765760400,
+ "hooks": "cursor"
+}

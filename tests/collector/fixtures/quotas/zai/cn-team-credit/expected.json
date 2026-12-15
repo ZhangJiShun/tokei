@@ -1,0 +1,329 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [
+   {
+    "label": "Credit quota",
+    "secondary": "200 limit",
+    "value": "60% used"
+   },
+   {
+    "label": "Account balance",
+    "secondary": "recharged ¥100.00 · spent ¥11.54",
+    "value": "¥88.46"
+   }
+  ],
+  "plan": "lite",
+  "source": "zai-api",
+  "stale": false,
+  "updated": 1765760400,
+  "usage": {
+   "days": {},
+   "ranges": {
+    "all": {
+     "cost": 0.0,
+     "coverage": "近30天",
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "last_week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "month": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "today": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "year": {
+     "cost": 0.0,
+     "coverage": "近30天",
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "yesterday": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    }
+   }
+  },
+  "windows": [
+   {
+    "detail": "200 limit",
+    "id": "zai-primary",
+    "reset": null,
+    "title": "额度",
+    "usage_known": true,
+    "used_pct": 60.0,
+    "window_minutes": 1440
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-bigmodel-key"
+    ],
+    [
+     "Bigmodel-organization",
+     "org-fake"
+    ],
+    [
+     "Bigmodel-project",
+     "proj-fake"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://open.bigmodel.cn/api/monitor/usage/quota/limit?type=2"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-bigmodel-key"
+    ],
+    [
+     "Bigmodel-organization",
+     "org-fake"
+    ],
+    [
+     "Bigmodel-project",
+     "proj-fake"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://www.bigmodel.cn/api/biz/account/query-customer-account-report"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-bigmodel-key"
+    ],
+    [
+     "Bigmodel-organization",
+     "org-fake"
+    ],
+    [
+     "Bigmodel-project",
+     "proj-fake"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://open.bigmodel.cn/api/monitor/usage/model-usage?startTime=2025-11-15+00%3A00%3A00&endTime=2025-12-15+09%3A59%3A59&type=3"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "zai": {
+     "fetched_at": 1765760400,
+     "marker": "945b1037bf1765e7ce7cee992cc1cc1415af7680322f432c10f9740141621b4a",
+     "quota": {
+      "account": null,
+      "available": true,
+      "details": [
+       {
+        "label": "Credit quota",
+        "secondary": "200 limit",
+        "value": "60% used"
+       },
+       {
+        "label": "Account balance",
+        "secondary": "recharged ¥100.00 · spent ¥11.54",
+        "value": "¥88.46"
+       }
+      ],
+      "plan": "lite",
+      "source": "zai-api",
+      "stale": false,
+      "updated": 1765760400,
+      "usage": {
+       "days": {},
+       "ranges": {
+        "all": {
+         "cost": 0.0,
+         "coverage": "近30天",
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "last_week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "month": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "today": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "year": {
+         "cost": 0.0,
+         "coverage": "近30天",
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "yesterday": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        }
+       }
+      },
+      "windows": [
+       {
+        "detail": "200 limit",
+        "id": "zai-primary",
+        "reset": null,
+        "title": "额度",
+        "usage_known": true,
+        "used_pct": 60.0,
+        "window_minutes": 1440
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

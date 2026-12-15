@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "windows": {
+  "gemini-5h": {
+   "remaining": 0.5,
+   "reset": 1797317416,
+   "observed_at": 1797313116,
+   "source": "antigravity-local",
+   "pending": null
+  }
+ },
+ "account": "user@example.com",
+ "plan": "Google AI Ultra",
+ "last_source": "antigravity-local",
+ "last_reading_at": 1797313116
+}

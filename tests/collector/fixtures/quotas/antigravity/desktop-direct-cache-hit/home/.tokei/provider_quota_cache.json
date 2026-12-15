@@ -1,0 +1,19 @@
+{
+ "version": 1,
+ "providers": {
+  "antigravity": {
+   "marker": "026080f9525dd1638f310a290fb0f9c0a5ac739b0dbb089cc146e210164beaac",
+   "fetched_at": 1797313716,
+   "quota": {
+    "available": true,
+    "plan": "Google AI Ultra",
+    "account": "user@example.com",
+    "windows": [],
+    "details": [],
+    "source": "antigravity-local",
+    "updated": 1797313716,
+    "stale": false
+   }
+  }
+ }
+}
