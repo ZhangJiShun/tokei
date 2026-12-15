@@ -19,10 +19,17 @@ SCRIPT = Path(os.environ.get("TOKEI_SMOKE_COLLECTOR", ROOT / "usage.30s.py")).re
 PROJECT = "C:\\Users\\dev\\演示项目"
 
 
+def _ago(now, minutes):
+    """now 往前 minutes 分钟，但不早于今天零点：零点刚过时跑测试，记录也要落在「今天」。
+    钳到零点后按秒错开，保持原来的先后顺序。"""
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(now - timedelta(minutes=minutes), midnight + timedelta(seconds=30 - minutes))
+
+
 def _claude_records(now):
     records = []
     for i, (inp, out, cr, cw) in enumerate(((1200, 300, 40_000, 2_000), (800, 150, 42_000, 0))):
-        stamp = (now - timedelta(minutes=10 - i)).isoformat()
+        stamp = _ago(now, 10 - i).isoformat()
         records.append({
             "type": "user", "timestamp": stamp, "uuid": f"u{i}", "parentUuid": None,
             "cwd": PROJECT, "message": {"role": "user", "content": "帮我看看这个函数 ⚡"},
@@ -41,7 +48,7 @@ def _claude_records(now):
 
 def _codex_lines(now):
     def event(minutes, kind, payload):
-        return json.dumps({"timestamp": (now - timedelta(minutes=minutes)).isoformat(),
+        return json.dumps({"timestamp": _ago(now, minutes).isoformat(),
                            "type": kind, "payload": payload}, ensure_ascii=False)
 
     def usage(total):
