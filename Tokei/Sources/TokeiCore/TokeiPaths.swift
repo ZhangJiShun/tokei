@@ -14,6 +14,14 @@ public enum TokeiPaths {
         homeDirectory(env: env).appendingPathComponent(".tokei", isDirectory: true)
     }
 
+    /// 上游动态周报（scripts/upstream_watch.py 写）：latest.md、reports/、state.json。
+    public static func upstreamWatchDir(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let override = env["TOKEI_UPSTREAM_WATCH_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return tokeiDir(env: env).appendingPathComponent("upstream-watch", isDirectory: true)
+    }
+
     public static func cacheDir(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let override = env["TOKEI_CACHE_DIR"], !override.isEmpty {
             return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)

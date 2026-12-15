@@ -7,7 +7,7 @@
 
 用法：
   python3 scripts/upstream_watch.py collect            拉取上游，打印上次看过之后的新提交、改动文件和发布说明；
-                                                       没有新提交时只打印一行 NO_NEW_COMMITS
+                                                       没有新提交时只打印一行 NO_NEW_COMMITS，并记下今天查过
   python3 scripts/upstream_watch.py collect --since A --until B   看指定区间（试写样例用，不改记录）
   python3 scripts/upstream_watch.py cache-path         上游缓存仓库的位置（要看具体改动时 git -C <它> show <提交>）
   python3 scripts/upstream_watch.py finish --report 报告.md --tip <提交号>
@@ -45,11 +45,24 @@ def sync_cache():
     return git("rev-parse", "origin/HEAD").strip()
 
 
-def last_seen():
+def read_state():
     try:
-        return json.loads(STATE.read_text())["last_seen"]
-    except (OSError, ValueError, KeyError):
-        return FREEZE
+        state = json.loads(STATE.read_text())
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def last_seen():
+    return read_state().get("last_seen") or FREEZE
+
+
+def write_state(**updates):
+    """更新 state.json；checked_at 是最近一次检查的日期（设置里据此显示「无新提交」）。"""
+    WATCH_DIR.mkdir(parents=True, exist_ok=True)
+    state = read_state()
+    state.update(updates)
+    STATE.write_text(json.dumps(state, ensure_ascii=False) + "\n")
 
 
 def releases_between(since_date, until_date):
@@ -65,12 +78,14 @@ def releases_between(since_date, until_date):
     return sorted(result, key=lambda r: r.get("published_at") or "")
 
 
-def collect(since, until):
+def collect(since, until, record=False):
     tip = sync_cache()
     until_sha = git("rev-parse", until or tip).strip()
     since_sha = git("rev-parse", since).strip()
     shas = git("rev-list", "--reverse", f"{since_sha}..{until_sha}").split()
     if not shas:
+        if record:
+            write_state(last_seen=since_sha, checked_at=datetime.date.today().isoformat())
         print("NO_NEW_COMMITS")
         print(f"TIP {until_sha}")
         return 0
@@ -120,7 +135,7 @@ def finish(report, tip):
     dated = reports / f"{day}.md"
     shutil.copyfile(report, dated)
     shutil.copyfile(report, WATCH_DIR / "latest.md")
-    STATE.write_text(json.dumps({"last_seen": tip, "reported_at": day}, ensure_ascii=False) + "\n")
+    write_state(last_seen=tip, reported_at=day, checked_at=day)
     print(f"报告已存：{dated}；latest.md 已更新；下次从 {tip[:10]} 往后看")
     return 0
 
@@ -137,7 +152,8 @@ def main():
     f.add_argument("--tip", required=True)
     args = ap.parse_args()
     if args.cmd == "collect":
-        return collect(args.since or last_seen(), args.until)
+        # 只有按记录往后看（每周例行检查）才记下「今天查过」；指定区间试写样例时不改记录。
+        return collect(args.since or last_seen(), args.until, record=not (args.since or args.until))
     if args.cmd == "cache-path":
         print(CACHE)
         return 0

@@ -988,6 +988,7 @@ extension PanelView {
         case "menubar.rectangle": return .indigo
         case "paintpalette", "tablecells": return .pink
         case "antenna.radiowaves.left.and.right", "clock.arrow.circlepath": return .teal
+        case "arrow.triangle.branch": return .purple
         default: return Color(nsColor: .systemGray)
         }
     }
@@ -1368,6 +1369,7 @@ extension PanelView {
                 settingsDataProtectionSection.staggerIn(1)
                 settingsPricingSection.staggerIn(2)
                 settingsDiagnosticsSection.staggerIn(3)
+                if let report = UpstreamWatchReport.load() { settingsUpstreamSection(report).staggerIn(4) }
             })
         }
     }
@@ -1873,6 +1875,37 @@ extension PanelView {
     }
 
     /// 联网一览的一行：标题 + 连到哪 + 开 / 关 + 箭头（能跳时）。
+    /// 上游动态：一行，点了用默认程序打开最新的周报。只有本机有周报时才出现（见 UpstreamWatchReport）。
+    func settingsUpstreamSection(_ report: UpstreamWatchReport) -> some View {
+        let status = report.status
+        let tint: Color = status.highlighted ? .orange : Theme.tTertiary
+        return settingsSection("arrow.triangle.branch", L("上游动态")) {
+            Button { NSWorkspace.shared.open(report.latestURL) } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L("最新报告 · %@", UpstreamWatchReport.shortDate(report.reportDate)))
+                            .font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tPrimary)
+                        Text(L("每周一自动查看 · 共 %@ 份 · 只在这台电脑上", report.reportCount))
+                            .font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
+                    }
+                    Spacer(minLength: 6)
+                    Text(status.text)
+                        .font(.system(size: Theme.fontSize(9.5), weight: .medium))
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 7).padding(.vertical, 1.5)
+                        .background(Capsule().fill(tint.opacity(0.15)))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: Theme.fontSize(9), weight: .semibold))
+                        .foregroundStyle(Theme.tTertiary)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+                .overlay(alignment: .top) { settingsRowRule }
+            }
+            .buttonStyle(DisclosureHeaderStyle(bleed: 6, inset: 2))
+        }
+    }
+
     func privacyLinkRow(title: String, detail: String, on: Bool, onText: String? = nil, offText: String? = nil,
                         action: (() -> Void)?) -> some View {
         let label = HStack(spacing: 8) {
