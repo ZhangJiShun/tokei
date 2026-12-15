@@ -1,0 +1,3 @@
+{"type": "message", "timestamp": "2026-12-15T01:00:09.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "（示例回复）"}]}, "id": "m-1", "sessionId": "cc-sess-2", "usage": {"inputTokens": 3000, "outputTokens": 450, "cacheReadTokens": 18000, "cacheWriteTokens": 1200, "costUsd": 0.0213}}
+{"type": "model_change", "model": "claude-sonnet-5-5"}
+{"type": "message", "timestamp": "2026-12-09T03:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "（示例回复）"}]}, "id": "m-9", "sessionId": "cc-sess-2", "usage": {"inputTokens": 6000, "outputTokens": 700, "cacheReadTokens": 30000, "cacheWriteTokens": 0, "costUsd": 0.042}}

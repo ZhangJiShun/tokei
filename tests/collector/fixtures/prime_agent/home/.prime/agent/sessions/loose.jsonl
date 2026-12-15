@@ -1,0 +1,1 @@
+{"type":"message","id":"l1","parentId":null,"message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"api":"anthropic-messages","usage":{"input":600,"output":60,"cacheRead":0,"cacheWrite":0,"totalTokens":660,"cost":{"total":0.002}},"stopReason":"stop","provider":"google","model":"gemini-3.5-flash","responseModel":"default"},"timestamp":"2026-11-20T07:00:00.000Z"}

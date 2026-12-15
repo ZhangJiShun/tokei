@@ -1,0 +1,1 @@
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"usage":{"input":99999,"output":99999,"cacheRead":0,"cacheWrite":0,"reasoningTokens":0,"totalTokens":199998},"model":"gpt-5.5"},"id":"tr1","timestamp":"2026-12-15T01:00:00.000Z"}

@@ -1,0 +1,12 @@
+{"type": "session", "id": "sess-c", "cwd": "/Users/demo/sample-project", "version": 4, "createdAt": 1796173200000, "origin": "cli", "agentPreset": "default", "delegationDepth": 0, "isSeeded": false, "parentSession": null}
+{"seq": 1, "time": 1796173200000, "type": "request/header", "data": {"reason": "turn", "header": {"config": {"model": "deepseek-v4-flash", "provider": "deepseek-official"}}}}
+{"seq": 0, "time": 1796194800000, "type": "step/start", "data": {"turn": 1, "step": 1}}
+{"seq": 0, "time": 1796194800800, "type": "assistant/chunk", "data": {"turn": 1, "step": 1, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1796194805000, "type": "assistant/chunk", "data": {"turn": 1, "step": 1, "chunk": {"type": "usage", "usage": {"inputTokens": 1200, "outputTokens": 800, "cacheReadTokens": 15000, "reasoningTokens": 300, "totalTokens": 17000}}}}
+{"seq": 0, "time": 1796194805000, "type": "assistant/chunk", "data": {"turn": 1, "step": 1, "chunk": {"type": "finish"}}}
+{"seq": 0, "time": 1796194805100, "type": "assistant/message", "data": {"turn": 1, "step": 1, "usage": {"inputTokens": 1200, "outputTokens": 800, "cacheReadTokens": 15000, "reasoningTokens": 300, "totalTokens": 17000}, "stream": "main", "message": {"role": "assistant", "source": {"kind": "llm", "provider": "deepseek-official", "model": "deepseek-v4-flash"}, "content": [{"type": "text", "text": "示例回复"}]}}}
+{"seq": 0, "time": 1796828400000, "type": "step/start", "data": {"turn": 2, "step": 1}}
+{"seq": 0, "time": 1796828400800, "type": "assistant/chunk", "data": {"turn": 2, "step": 1, "chunk": {"type": "block-start"}}}
+{"seq": 0, "time": 1796828405000, "type": "assistant/chunk", "data": {"turn": 2, "step": 1, "chunk": {"type": "usage", "usage": {"inputTokens": 900, "outputTokens": 500, "cacheReadTokens": 12000, "reasoningTokens": 100, "totalTokens": 13400}}}}
+{"seq": 0, "time": 1796828405000, "type": "assistant/chunk", "data": {"turn": 2, "step": 1, "chunk": {"type": "finish"}}}
+{"seq": 0, "time": 1796828405100, "type": "assistant/message", "data": {"turn": 2, "step": 1, "usage": {"inputTokens": 900, "outputTokens": 500, "cacheReadTokens": 12000, "reasoningTokens": 100, "totalTokens": 13400}, "stream": "main", "message": {"role": "assistant", "source": {"kind": "llm", "provider": "deepseek-official", "model": "deepseek-v4-flash"}, "content": [{"type": "text", "text": "示例回复"}]}}}

@@ -1,0 +1,1 @@
+{"schemaVersion": 1, "value": {"rows": [{"id": "conv-alpha", "name": "示例会话甲", "lastMessageId": "a-09", "lastEntry": {"kind": "message", "text": "示例"}}, {"id": "conv-beta", "name": "示例会话乙", "lastEntry": {"id": "b-05", "requestId": "req-b-x"}}, {"id": "conv-unused", "lastMessageId": "nobody-has-this"}, "not-a-row", {"name": "没有 ID 的行"}]}}

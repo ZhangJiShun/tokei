@@ -170,6 +170,47 @@ def merge_day(target, day):
                   credits=row.get("credits", 0), cost_cny=row.get("cost_cny", 0))
 
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def valid_perf(stats_by_model):
+    """缓存里的速度累加值形状对不对：{模型: {"o": 整数, "g": 数, "n": 整数, 可选直方图 {桶: 整数}}}。"""
+    if not isinstance(stats_by_model, dict):
+        return False
+    for stats in stats_by_model.values():
+        if not isinstance(stats, dict) or not all(_is_number(stats.get(key, 0)) for key in ("o", "g", "n")):
+            return False
+        for key in ("en", "estimated"):
+            if key in stats and not _is_number(stats[key]):
+                return False
+        for key in ("th", "t"):
+            hist = stats.get(key, {})
+            if not isinstance(hist, dict) or not all(_is_number(count) for count in hist.values()):
+                return False
+    return True
+
+
+def valid_token_days(days):
+    """缓存里的逐日通用 token 账形状对不对：{日期: {数字字段…, "models": {模型: {数字字段…}}}}。
+    缓存文件被改坏或结构变了没升版本时，形状不对的条目丢掉重新解析，而不是每轮都在汇总时崩。"""
+    if not isinstance(days, dict):
+        return False
+    for day_key, day in days.items():
+        if not isinstance(day_key, str) or not isinstance(day, dict):
+            return False
+        if any(not _is_number(day[key]) for key in ("in", "out", "cr", "cw", "reason", "cost") if key in day):
+            return False
+        if "perf" in day and not valid_perf(day["perf"]):
+            return False
+        models = day.get("models", {})
+        if not isinstance(models, dict) or not all(
+                isinstance(row, dict) and all(_is_number(v) for k, v in row.items() if k in TOKEN_FIELDS)
+                for row in models.values()):
+            return False
+    return True
+
+
 def token_total(values):
     return sum(values.get(key, 0) for key in TOKEN_FIELDS)
 

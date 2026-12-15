@@ -1,0 +1,2 @@
+{"type": "message", "timestamp": "2026-11-25T08:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "（示例回复）"}]}, "id": "m-10", "usage": {"inputTokens": 1200, "outputTokens": 90, "cacheReadTokens": 0, "cacheWriteTokens": 0, "costUsd": 0.003}}
+{"type": "message", "timestamp": "2026-12-01T08:00:00+08:00", "message": {"role": "assistant", "content": [{"type": "text", "text": "（示例回复）"}], "usage": {"inputTokens": 800, "outputTokens": 70, "cacheReadTokens": 2000, "cacheWriteTokens": 0, "costUsd": 0.002}}, "id": "m-11"}

@@ -1,0 +1,5 @@
+2026-12-15 10:00:00,123 INFO [agent] agent.conversation_loop: API call #1: model=grok-4.5 provider=demo in=1000 out=600 total=1600 latency=6.0s
+2026-12-14 10:00:00,123 INFO [agent] agent.conversation_loop: API call #1: model=gpt-5.5 provider=demo in=1000 out=900 total=1900 latency=9.5s
+2026-12-14 10:00:01,000 INFO something else entirely
+garbage API call # line without fields
+2026-12-15 10:00:00,123 INFO [agent] agent.conversation_loop: API call #1: model=gpt-5.5 provider=demo in=1000 out=3 total=1003 latency=0.1s

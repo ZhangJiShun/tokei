@@ -1,0 +1,1 @@
+{"type":"message","id":"h1","parentId":null,"message":{"role":"assistant","content":[{"type":"text","text":"好的。"}],"api":"anthropic-messages","usage":{"input":99999,"output":9999,"cacheRead":0,"cacheWrite":0,"totalTokens":109998,"cost":{"total":9.9}},"stopReason":"stop","provider":"openai","model":"gpt-5.5"},"timestamp":"2026-12-15T01:00:00.000Z"}

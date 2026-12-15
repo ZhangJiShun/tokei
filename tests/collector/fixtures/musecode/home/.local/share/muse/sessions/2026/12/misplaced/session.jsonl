@@ -1,0 +1,1 @@
+{"payload_type": "runtime.session", "recorded_at": 1797307200.0, "payload": {"kind": "run", "run_id": "run-x", "event": {"kind": "model_completed", "model": "muse-spark", "usage": {"input_tokens": 99999, "output_tokens": 99999}}}, "stream": {"id": "muse-x"}, "source_run_record_id": "rec-x"}

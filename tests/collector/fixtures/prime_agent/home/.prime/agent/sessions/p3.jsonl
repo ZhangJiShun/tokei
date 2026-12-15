@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"prime-3","timestamp":"2026-11-20T01:00:00.000Z","cwd":"/work/demo"}
+{"type":"message","id":"u3","timestamp":"2026-11-20T01:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":"继续"}],"timestamp":1795136400000}}
