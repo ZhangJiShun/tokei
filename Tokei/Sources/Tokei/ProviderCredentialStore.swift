@@ -3,60 +3,48 @@ import Darwin
 import LocalAuthentication
 import Security
 
+/// 用户在设置里填的第三方额度查询密钥（存在钥匙串里，账户名就是这个原始值）。
 enum ProviderSecret: String {
     case sub2api
     case zai
     case minimax
 }
 
+/// 额度查询密钥的存取，以及交给采集器的环境变量。规格见 docs/app-spec/credentials.md。
+///
+/// 读写钥匙串一律不弹授权框：后台每 30 秒刷新一次，弹框会把用户烦死，也可能让进程卡住。
+/// 只有用户在设置里点「授权 Zed」（`--zed-authorize`）时才允许系统弹框。
 enum ProviderCredentialStore {
+    /// 「已清除」：清空密钥时写这个值而不删条目，读到它等于没有。
+    private static let clearedMarker = "__TOKEI_PROVIDER_CLEARED_V1__"
+    private static let openCodeGoProvider = "opencode_go"
+    /// 环境变量结果最多复用这么久；配置、Zed 设置、相关环境变量一变就立即重读。
+    private static let overridesCacheTTL: TimeInterval = 60
+
 #if TOKEI_PROVIDER_CREDENTIAL_STORE_TEST
-    // The test binary is compiled with a separate service so its round-trip
-    // checks can never touch a user's real provider credentials.
+    // 测试版用一次性的服务名和临时钥匙串文件，读写永远碰不到用户真实的密钥。
     private static let service = "com.tokei.app.provider-api-key.test." + UUID().uuidString
     private static let testKeychainURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("tokei-provider-" + UUID().uuidString + ".keychain-db")
     static let providerConfigURL = testKeychainURL.deletingPathExtension().appendingPathExtension("json")
     private static let testKeychain: SecKeychain = {
         let password = Data("tokei-provider-test".utf8)
-        var keychain: SecKeychain?
+        var created: SecKeychain?
         let status = testKeychainURL.path.withCString { path in
             password.withUnsafeBytes { bytes in
-                SecKeychainCreate(
-                    path,
-                    UInt32(password.count),
-                    bytes.baseAddress,
-                    false,
-                    nil,
-                    &keychain
-                )
+                SecKeychainCreate(path, UInt32(password.count), bytes.baseAddress, false, nil, &created)
             }
         }
-        guard status == errSecSuccess, let keychain else {
+        guard status == errSecSuccess, let created else {
             fatalError("Unable to create isolated provider test keychain: \(status)")
         }
-        return keychain
+        return created
     }()
-#else
-    // v2 avoids inaccessible items created by older ad-hoc builds whose ACL is
-    // tied to a one-off code hash. Do not probe the old service: macOS can block
-    // indefinitely while decrypting those items even when UI is disabled.
-    private static let service = "com.tokei.app.provider-api-key.v2"
-    private static var providerConfigURL: URL { TokeiPaths.configFile }
-#endif
-    private static let interactionLock = NSLock()
-    private static let cacheLock = NSLock()
-    private static var overridesCache: (configMtime: Date?, configSize: Int?, zedMtime: Date?, envKeyDigest: String, cachedAt: Date, values: [String: String])?
-    private static let overridesCacheTTL: TimeInterval = 60
-    private static let clearedMarker = "__TOKEI_PROVIDER_CLEARED_V1__"
-    private static let openCodeGoProvider = "opencode_go"
 
-#if TOKEI_PROVIDER_CREDENTIAL_STORE_TEST
     static func purgeTestItems() {
         for provider in [ProviderSecret.sub2api, .zai, .minimax] {
-            var query = baseQuery(for: provider, service: service)
-            applyNoUI(to: &query)
-            _ = withoutKeychainUI { SecItemDelete(query as CFDictionary) }
+            let query = Quiet.query(itemQuery(provider))
+            _ = Quiet.run { SecItemDelete(query as CFDictionary) }
         }
     }
 
@@ -65,134 +53,71 @@ enum ProviderCredentialStore {
         try? FileManager.default.removeItem(at: testKeychainURL)
         try? FileManager.default.removeItem(at: providerConfigURL)
     }
-
+#else
+    // v2：早期临时签名版本建的条目绑在一次性的代码签名上，读它们时系统可能一直卡住（就算禁了弹框），
+    // 所以换了新服务名，也不去碰旧的。
+    private static let service = "com.tokei.app.provider-api-key.v2"
+    private static var providerConfigURL: URL { TokeiPaths.configFile }
 #endif
 
+    // MARK: 命令行入口（设置里的 Zed 授权按钮会以子进程方式调用）
+
     static func runIfRequested() -> Bool {
-        if CommandLine.arguments.contains("--zed-authorize") {
-            let ok = zedCredentials(allowInteraction: true) != nil
-            print(ok ? "ok" : "unavailable")
-            exit(ok ? 0 : 2)
+        let arguments = CommandLine.arguments
+        let interactive: Bool
+        if arguments.contains("--zed-authorize") {
+            interactive = true
+        } else if arguments.contains("--zed-verify") {
+            interactive = false
+        } else {
+            return false
         }
-        if CommandLine.arguments.contains("--zed-verify") {
-            let ok = zedCredentials() != nil
-            print(ok ? "ok" : "unavailable")
-            exit(ok ? 0 : 2)
-        }
-        return false
+        let found = zedCredentials(allowInteraction: interactive) != nil
+        print(found ? "ok" : "unavailable")
+        exit(found ? 0 : 2)
     }
+
+    // MARK: 自己保存的密钥
 
     static func token(for provider: ProviderSecret) -> String? {
-        var query = baseQuery(for: provider, service: service)
+        var query = Quiet.query(itemQuery(provider))
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
-        applyNoUI(to: &query)
-        var result: AnyObject?
-        let status = withoutKeychainUI { SecItemCopyMatching(query as CFDictionary, &result) }
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let rawValue = String(data: data, encoding: .utf8),
-              rawValue != clearedMarker else { return nil }
-        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
+        var found: AnyObject?
+        guard Quiet.run({ SecItemCopyMatching(query as CFDictionary, &found) }) == errSecSuccess,
+              let data = found as? Data,
+              let stored = String(data: data, encoding: .utf8),
+              stored != clearedMarker else { return nil }
+        let token = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
     }
 
+    /// 保存密钥；传空白等于清除（写「已清除」标记）。返回是否写成功。
     @discardableResult
     static func setToken(_ token: String, for provider: ProviderSecret) -> Bool {
         defer { invalidateOverridesCache() }
-        let value = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.isEmpty {
-            let currentStatus = writeTokenData(
-                Data(clearedMarker.utf8),
-                for: provider, service: service, createIfMissing: true
-            )
-            return currentStatus == errSecSuccess
-        }
-        return writeTokenData(
-            Data(value.utf8), for: provider, service: service, createIfMissing: true
-        ) == errSecSuccess
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stored = trimmed.isEmpty ? clearedMarker : trimmed
+        return save(Data(stored.utf8), for: provider) == errSecSuccess
     }
 
-    static func invalidateOverridesCache() {
-        cacheLock.lock()
-        overridesCache = nil
-        cacheLock.unlock()
-    }
+    /// 先改已有条目，没有再新建；新建的条目只在本机、开机解锁后可读，不随钥匙串同步。
+    private static func save(_ data: Data, for provider: ProviderSecret) -> OSStatus {
+        let existing = Quiet.query(itemQuery(provider))
+        let updated = SecItemUpdate(existing as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard updated == errSecItemNotFound else { return updated }
 
-    private static func writeTokenData(
-        _ data: Data,
-        for provider: ProviderSecret,
-        service: String,
-        createIfMissing: Bool
-    ) -> OSStatus {
-        var query = baseQuery(for: provider, service: service)
-        applyNoUI(to: &query)
-        let update = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecSuccess || !createIfMissing { return status }
-        guard status == errSecItemNotFound else { return status }
-        var item = baseQuery(for: provider, service: service)
-        targetTestKeychainForAdd(&item)
+        var item = itemQuery(provider)
+#if TOKEI_PROVIDER_CREDENTIAL_STORE_TEST
+        item.removeValue(forKey: kSecMatchSearchList as String)
+        item[kSecUseKeychain as String] = testKeychain
+#endif
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        applyNoUI(to: &item)
-        return SecItemAdd(item as CFDictionary, nil)
+        return SecItemAdd(Quiet.query(item) as CFDictionary, nil)
     }
 
-    private static func fileStamp(_ url: URL) -> (mtime: Date?, size: Int?) {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        return (attrs?[.modificationDate] as? Date, (attrs?[.size] as? NSNumber)?.intValue)
-    }
-
-    static func environmentOverrides() -> [String: String] {
-        let cfgStamp = fileStamp(providerConfigURL)
-        let zedURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/zed/settings.json")
-        let zedStamp = fileStamp(zedURL)
-        let env = ProcessInfo.processInfo.environment
-        let envDigest = ["TOKEI_SUB2API_QUOTA", "TOKEI_ZAI_QUOTA", "TOKEI_MINIMAX_QUOTA", "TOKEI_ZED_QUOTA"]
-            .map { env[$0] ?? "" }
-            .joined(separator: "|")
-        let now = Date()
-        cacheLock.lock()
-        if let hit = overridesCache,
-           hit.configMtime == cfgStamp.mtime,
-           hit.configSize == cfgStamp.size,
-           hit.zedMtime == zedStamp.mtime,
-           hit.envKeyDigest == envDigest,
-           now.timeIntervalSince(hit.cachedAt) < overridesCacheTTL {
-            cacheLock.unlock()
-            return hit.values
-        }
-        cacheLock.unlock()
-
-        var result: [String: String] = [:]
-        if providerQuotaEnabled("sub2api"), let token = token(for: .sub2api) {
-            result["SUB2API_API_KEY"] = token
-        }
-        if providerQuotaEnabled("zai"), let token = token(for: .zai) {
-            result["Z_AI_API_KEY"] = token
-        }
-        if providerQuotaEnabled("minimax"), let token = token(for: .minimax) {
-            result["TOKEI_MINIMAX_API_KEY"] = token
-        }
-        if providerQuotaEnabled("zed"), let credentials = zedCredentials() {
-            result["TOKEI_ZED_USER_ID"] = credentials.userID
-            result["TOKEI_ZED_ACCESS_TOKEN"] = credentials.accessToken
-        }
-        cacheLock.lock()
-        overridesCache = (cfgStamp.mtime, cfgStamp.size, zedStamp.mtime, envDigest, Date(), result)
-        cacheLock.unlock()
-        return result
-    }
-
-    static var openCodeGoQuotaEnabled: Bool {
-        providerQuotaEnabled(openCodeGoProvider)
-    }
-
-    private static func baseQuery(
-        for provider: ProviderSecret,
-        service: String
-    ) -> [String: Any] {
+    private static func itemQuery(_ provider: ProviderSecret) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -204,32 +129,102 @@ enum ProviderCredentialStore {
         return query
     }
 
-    private static func targetTestKeychainForAdd(_ item: inout [String: Any]) {
-#if TOKEI_PROVIDER_CREDENTIAL_STORE_TEST
-        item.removeValue(forKey: kSecMatchSearchList as String)
-        item[kSecUseKeychain as String] = testKeychain
-#endif
+    // MARK: 交给采集器的环境变量
+
+    /// 一次计算的结果，以及判断它还能不能用的依据。
+    private struct OverridesSnapshot {
+        var config: FileStamp
+        var zedSettingsModified: Date?
+        var switches: String
+        var computedAt: Date
+        var values: [String: String]
     }
 
+    private struct FileStamp: Equatable {
+        var modified: Date?
+        var size: Int?
+
+        init(_ url: URL) {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+            modified = attributes?[.modificationDate] as? Date
+            size = (attributes?[.size] as? NSNumber)?.intValue
+        }
+    }
+
+    private static let cacheLock = NSLock()
+    private static var overridesCache: OverridesSnapshot?
+
+    static func invalidateOverridesCache() {
+        cacheLock.lock()
+        overridesCache = nil
+        cacheLock.unlock()
+    }
+
+    private static var zedSettingsURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/zed/settings.json")
+    }
+
+    /// 已开启查询的来源，把密钥按采集器认的变量名交出去；没开的来源连钥匙串都不读。
+    static func environmentOverrides() -> [String: String] {
+        let config = FileStamp(providerConfigURL)
+        let zedModified = FileStamp(zedSettingsURL).modified
+        let environment = ProcessInfo.processInfo.environment
+        let switches = ["TOKEI_SUB2API_QUOTA", "TOKEI_ZAI_QUOTA", "TOKEI_MINIMAX_QUOTA", "TOKEI_ZED_QUOTA"]
+            .map { environment[$0] ?? "" }
+            .joined(separator: "|")
+
+        cacheLock.lock()
+        let cached = overridesCache
+        cacheLock.unlock()
+        if let cached, cached.config == config, cached.zedSettingsModified == zedModified,
+           cached.switches == switches, Date().timeIntervalSince(cached.computedAt) < overridesCacheTTL {
+            return cached.values
+        }
+
+        var values: [String: String] = [:]
+        let savedKeys: [(ProviderSecret, String)] = [
+            (.sub2api, "SUB2API_API_KEY"), (.zai, "Z_AI_API_KEY"), (.minimax, "TOKEI_MINIMAX_API_KEY"),
+        ]
+        for (provider, variable) in savedKeys where providerQuotaEnabled(provider.rawValue) {
+            values[variable] = token(for: provider)
+        }
+        if providerQuotaEnabled("zed"), let zed = zedCredentials() {
+            values["TOKEI_ZED_USER_ID"] = zed.userID
+            values["TOKEI_ZED_ACCESS_TOKEN"] = zed.accessToken
+        }
+
+        cacheLock.lock()
+        overridesCache = OverridesSnapshot(config: config, zedSettingsModified: zedModified, switches: switches,
+                                           computedAt: Date(), values: values)
+        cacheLock.unlock()
+        return values
+    }
+
+    static var openCodeGoQuotaEnabled: Bool {
+        providerQuotaEnabled(openCodeGoProvider)
+    }
+
+    /// 某个来源的额度查询开没开。环境变量 `TOKEI_<来源>_QUOTA=1/0` 优先（OpenCode Go 不认），
+    /// 其次是 App 配置里的 `<来源>_quota_enabled`，都没有就是关。
     private static func providerQuotaEnabled(_ provider: String) -> Bool {
-        let openCodeGo = provider == openCodeGoProvider
-        if !openCodeGo {
-            let envKey = "TOKEI_\(provider.uppercased())_QUOTA"
-            if ProcessInfo.processInfo.environment[envKey] == "1" { return true }
-            if ProcessInfo.processInfo.environment[envKey] == "0" { return false }
+        let isOpenCodeGo = provider == openCodeGoProvider
+        if !isOpenCodeGo {
+            switch ProcessInfo.processInfo.environment["TOKEI_\(provider.uppercased())_QUOTA"] {
+            case "1": return true
+            case "0": return false
+            default: break
+            }
         }
         guard let data = try? Data(contentsOf: providerConfigURL),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return false }
-        let setting = object["\(provider)_quota_enabled"]
-        if openCodeGo {
-            // NSNumber also bridges 1 to Bool. Require the explicit JSON consent value.
-            guard let consent = setting as? NSNumber,
-                  CFGetTypeID(consent) == CFBooleanGetTypeID() else { return false }
-            return consent.boolValue
-        }
-        return setting as? Bool ?? false
+              let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        let setting = config["\(provider)_quota_enabled"]
+        guard isOpenCodeGo else { return setting as? Bool ?? false }
+        // OpenCode Go 要用户明确同意：只认 JSON 里真正的 true（数字 1 也能桥接成 Bool，不算）
+        guard let flag = setting as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return false }
+        return flag.boolValue
     }
+
+    // MARK: Zed 自己存在钥匙串里的登录凭据（只读）
 
     private struct ZedSettings: Decodable {
         var credentialsURL: String?
@@ -241,103 +236,90 @@ enum ProviderCredentialStore {
         }
     }
 
-    private static func zedCredentials(
-        allowInteraction: Bool = false
-    ) -> (userID: String, accessToken: String)? {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/zed/settings.json")
-        let settings = (try? Data(contentsOf: url))
+    /// Zed 用服务器地址当钥匙串条目名：设置里的 credentials_url、其次 server_url，默认 https://zed.dev。
+    /// 先找互联网密码，再找通用密码。
+    private static func zedCredentials(allowInteraction: Bool = false) -> (userID: String, accessToken: String)? {
+        let settings = (try? Data(contentsOf: zedSettingsURL))
             .flatMap { try? JSONDecoder().decode(ZedSettings.self, from: $0) }
-        let credentialsURL = settings?.credentialsURL?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let serverURL = settings?.serverURL?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let serviceURL = [credentialsURL, serverURL, "https://zed.dev"]
-            .compactMap { value -> String? in
-                guard let value, !value.isEmpty else { return nil }
-                return value
+        let server = [settings?.credentialsURL, settings?.serverURL]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? "https://zed.dev"
+        let lookups: [(itemClass: CFString, attribute: CFString)] = [
+            (kSecClassInternetPassword, kSecAttrServer),
+            (kSecClassGenericPassword, kSecAttrService),
+        ]
+        for lookup in lookups {
+            if let found = zedItem(lookup.itemClass, lookup.attribute, server, allowInteraction: allowInteraction) {
+                return found
             }
-            .first ?? "https://zed.dev"
-
-        if let credentials = queryZedCredentials(
-            itemClass: kSecClassInternetPassword,
-            attribute: kSecAttrServer,
-            value: serviceURL,
-            allowInteraction: allowInteraction
-        ) {
-            return credentials
         }
-        return queryZedCredentials(
-            itemClass: kSecClassGenericPassword,
-            attribute: kSecAttrService,
-            value: serviceURL,
-            allowInteraction: allowInteraction
-        )
+        return nil
     }
 
-    private static func queryZedCredentials(
-        itemClass: CFTypeRef,
-        attribute: CFString,
-        value: String,
-        allowInteraction: Bool
-    ) -> (userID: String, accessToken: String)? {
+    private static func zedItem(_ itemClass: CFString, _ attribute: CFString, _ server: String,
+                                allowInteraction: Bool) -> (userID: String, accessToken: String)? {
         var query: [String: Any] = [
             kSecClass as String: itemClass,
-            attribute as String: value,
+            attribute as String: server,
             kSecMatchLimit as String: kSecMatchLimitOne,
             kSecReturnAttributes as String: true,
             kSecReturnData as String: true,
         ]
-        if !allowInteraction {
-            applyNoUI(to: &query)
-        }
-        var result: AnyObject?
+        var found: AnyObject?
         let status: OSStatus
         if allowInteraction {
-            status = SecItemCopyMatching(query as CFDictionary, &result)
+            status = SecItemCopyMatching(query as CFDictionary, &found)
         } else {
-            status = withoutKeychainUI {
-                SecItemCopyMatching(query as CFDictionary, &result)
-            }
+            query = Quiet.query(query)
+            status = Quiet.run { SecItemCopyMatching(query as CFDictionary, &found) }
         }
         guard status == errSecSuccess,
-              let item = result as? [String: Any],
+              let item = found as? [String: Any],
               let userID = item[kSecAttrAccount as String] as? String,
+              !userID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let data = item[kSecValueData as String] as? Data,
               let accessToken = String(data: data, encoding: .utf8),
-              !userID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !accessToken.isEmpty else { return nil }
         return (userID, accessToken)
     }
 
-    private static func withoutKeychainUI(_ body: () -> OSStatus) -> OSStatus {
-        interactionLock.lock()
-        defer { interactionLock.unlock() }
-        var interactionAllowed: DarwinBoolean = false
-        guard SecKeychainGetUserInteractionAllowed(&interactionAllowed) == errSecSuccess,
-              SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
-            return errSecInteractionNotAllowed
-        }
-        defer {
-            _ = SecKeychainSetUserInteractionAllowed(interactionAllowed.boolValue)
-        }
-        return body()
-    }
+    // MARK: 不弹框的钥匙串访问
 
-    private static let uiFailPolicy: String = {
-        let path = "/System/Library/Frameworks/Security.framework/Security"
-        guard let handle = dlopen(path, RTLD_NOW) else { return "u_AuthUIF" }
-        defer { dlclose(handle) }
-        guard let symbol = dlsym(handle, "kSecUseAuthenticationUIFail") else {
-            return "u_AuthUIF"
-        }
-        return symbol.assumingMemoryBound(to: CFString?.self).pointee as String? ?? "u_AuthUIF"
-    }()
+    private enum Quiet {
+        /// 系统里「认证界面一律失败」的取值；新系统才有这个符号，取不到就用它的字面值。
+        private static let failUI: String = {
+            let fallback = "u_AuthUIF"
+            guard let security = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW) else {
+                return fallback
+            }
+            defer { dlclose(security) }
+            guard let symbol = dlsym(security, "kSecUseAuthenticationUIFail") else { return fallback }
+            return symbol.assumingMemoryBound(to: CFString?.self).pointee as String? ?? fallback
+        }()
 
-    private static func applyNoUI(to query: inout [String: Any]) {
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        query[kSecUseAuthenticationContext as String] = context
-        query[kSecUseAuthenticationUI as String] = uiFailPolicy as CFString
+        /// 给查询加上「不许交互」的认证上下文和「要认证就直接失败」。
+        static func query(_ base: [String: Any]) -> [String: Any] {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            var query = base
+            query[kSecUseAuthenticationContext as String] = context
+            query[kSecUseAuthenticationUI as String] = failUI as CFString
+            return query
+        }
+
+        /// 进程级的「钥匙串交互」开关是全局的：加锁关掉，执行完恢复原值。读不到或关不掉就不执行。
+        private static let lock = NSLock()
+
+        static func run(_ body: () -> OSStatus) -> OSStatus {
+            lock.lock()
+            defer { lock.unlock() }
+            var wasAllowed: DarwinBoolean = false
+            guard SecKeychainGetUserInteractionAllowed(&wasAllowed) == errSecSuccess,
+                  SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
+                return errSecInteractionNotAllowed
+            }
+            defer { _ = SecKeychainSetUserInteractionAllowed(wasAllowed.boolValue) }
+            return body()
+        }
     }
 }
