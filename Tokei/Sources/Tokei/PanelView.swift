@@ -231,7 +231,6 @@ struct PanelView: View {
     @AppStorage("codexSubscriptionLookupEnabled") var codexSubscriptionLookupEnabled = true
     @AppStorage("codexLiveQuotaEnabled") var codexLiveQuotaEnabled = true
     @AppStorage("autoPricingEnabled") var autoPricingEnabled = true
-    @AppStorage(ActivityReporter.enabledKey) var activityStatisticsEnabled = true
     /// 菜单栏额度来源（与显示卡片独立），每项是一个具体窗口。
     /// 只有历史上就默认开的 Claude 5h 与 Codex 周保持默认开，其余窗口默认关，避免抢占状态栏。
     @AppStorage(MenuBarQuotaSource.claude5h.defaultsKey) var menuBarQuotaClaude5h = true
@@ -923,11 +922,6 @@ struct PanelView: View {
         resetScrollTarget = SubscriptionCatalog.cardScrollID(tool: tool)
     }
 
-    /// 顶部箭头的去处：设置目录底部「系统」卡的版本那一行。本地版不在 App 里安装，决定都在那里做。
-    func openUpdateSection() {
-        go(to: .settings) { settingsPage = nil }
-    }
-
     func pageContent(for m: PanelMode) -> some View {
         VStack(alignment: .leading, spacing: Theme.cardSpacing + 2) {
             // 统计页的两半各在自己的滚动区里（看过的另一半在后面常驻，见 `pageScroll(for:)`），这里只画传进来的这一半。
@@ -1494,7 +1488,7 @@ struct PanelView: View {
             EmptyView()
         case .available(let tag, _, _):
             Button {
-                if Updater.installsInApp { updater.performUpdate() } else { openUpdateSection() }
+                updater.performUpdate()
             } label: {
                 ZStack {
                     // 静态圆环，不转：无限旋转会让整块面板每一帧都重算一遍，面板开着时多耗约 9% CPU
@@ -1506,7 +1500,7 @@ struct PanelView: View {
                 }
             }
             .buttonStyle(.plain)
-            .iconTip(Updater.installsInApp ? L("升级 %@", tag) : L("上游有新版本 %@", tag))
+            .iconTip(L("升级 %@", tag))
         case .downloading(let p):
             ZStack {
                 Circle()

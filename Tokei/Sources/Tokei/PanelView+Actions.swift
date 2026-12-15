@@ -489,7 +489,7 @@ extension PanelView {
     }
 
     static var skillPath: String {
-        return "https://raw.githubusercontent.com/cclank/tokei/main/skills/tokei-setup.md"
+        "\(SyncSetupService.publicRawBase)/skills/tokei-setup.md"
     }
 
     static func gitRemoteUrl(_ dir: String) -> String {

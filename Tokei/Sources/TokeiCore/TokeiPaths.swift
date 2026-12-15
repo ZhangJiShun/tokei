@@ -119,10 +119,6 @@ public enum TokeiPaths {
         autoWakeRoot(env: env).appendingPathComponent("wake.log")
     }
 
-    public static var telemetryStateFile: URL {
-        appSupportDir().appendingPathComponent("Telemetry/state.json")
-    }
-
     public static var grokBotHelperURL: URL {
         appSupportDir().appendingPathComponent("Helpers/TokeiGrokBotHelper")
     }

@@ -3,6 +3,9 @@ import TokeiUpdateSecurity
 
 /// Single Source of Truth for multi-device Linux setup script generation & git remote inspection.
 enum SyncSetupService {
+    /// 公开仓库里文件的直链前缀：Linux 同步脚本、安装说明都从这里取。
+    static let publicRawBase = "https://raw.githubusercontent.com/ZhangJiShun/tokei/glass-redesign"
+
     static func gitRemoteUrl(_ dir: String) -> String {
         let expanded = (dir as NSString).expandingTildeInPath
         let result = SubprocessRunner.run(
@@ -31,7 +34,7 @@ enum SyncSetupService {
             -c core.fsmonitor=false \
             clone \(quotedRemote) ~/.tokei/sync
         fi
-        curl -fsSL https://dl.lanshuagent.com/tokei/usage.30s.py -o ~/.tokei/usage.30s.py
+        curl -fsSL \(publicRawBase)/usage.30s.py -o ~/.tokei/usage.30s.py
         cat > ~/.tokei/config.json <<JSON
         {"sync_dir":"~/.tokei/sync","device_id":"$(hostname -s)","auto_sync":true,"sync_interval":30}
         JSON

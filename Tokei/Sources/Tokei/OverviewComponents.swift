@@ -531,7 +531,7 @@ struct PanelTab: Identifiable, Equatable {
 struct PanelTabBar: View {
     var tabs: [PanelTab]
     var selected: String
-    /// 需要提示圆点的标签 id（例如上游有新版本时的「设置」）。
+    /// 需要提示圆点的标签 id（例如有新版本时的「设置」）。
     var badged: Set<String> = []
     /// 这一格的页面是不是已经搭好留着（见 `PanelView.pageIsReady`）：是就镜片 / 高亮块按下当帧起步，不是就等新页搭好再滑。
     var ready: (String) -> Bool = { _ in false }

@@ -1,14 +1,14 @@
 #!/bin/bash
 # 把本地 glass-redesign 同步到公开仓库 origin（ZhangJiShun/tokei）；加 --release 时再打安装包、发一个带安装包的发布页版本，
-# 朋友的 App 每小时查这个发布页，查到更高的版本就在面板上提示（见 Updater.swift 的 updateRepo / forkRevision）。
+# 朋友的 App 每小时查这个发布页，查到更高的版本就在面板上提示（见 Updater.swift 的 updateRepo / releaseTag）。
 #
 # 用法：
 #   scripts/publish-public.sh              只同步源码（快进推送，不强推，不动 main）
-#   scripts/publish-public.sh --auto       需要发版时用这个（只在用户说「发版」时运行，改完不自动跑）：同步源码；这一批改动影响 App 的话，自动把 forkRevision 加 1、
+#   scripts/publish-public.sh --auto       需要发版时用这个（只在用户说「发版」时运行，改完不自动跑）：同步源码；这一批改动影响 App 的话，自动把 releaseTag 的末位加 1（v2.0.0 → v2.0.1）、
 #                                          提交、备份到私有仓库，再打包并发布（朋友的 App 会提示并一键升级）；
 #                                          只改了文档 / 测试 / 脚本就只同步源码，不发版
 #   scripts/publish-public.sh --auto --now 同上，但忽略「每天最多发一次」（今天已经发过也再发一次）
-#   scripts/publish-public.sh --release    同步源码 + 打包 + 发布页（标签 = 上游版本.forkRevision，如 v1.0.56.2）；不自动加序号
+#   scripts/publish-public.sh --release    同步源码 + 打包 + 发布页（标签 = Updater.swift 的 releaseTag，如 v2.0.1）；不自动加版本号
 #   scripts/publish-public.sh --dry-run    只检查、只打印要做什么，什么都不推
 #
 # 前提：当前在 glass-redesign；私有仓库 private 已经备份到同一个提交（先备份、再公开）。
@@ -46,9 +46,9 @@ UPDATER=Tokei/Sources/Tokei/Updater.swift
 APP_PATHS=(Tokei/Sources Tokei/Package.swift Tokei/package.sh Tokei/AppIcon.icns \
            usage.30s.py pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
 if [ "$AUTO" = 1 ]; then
-    BASE="$(sed -nE 's/.*static let releaseTag = "(v[^"]+)".*/\1/p' "$UPDATER" | head -n 1)"
-    CUR="$(sed -nE 's/.*static let forkRevision = ([0-9]+).*/\1/p' "$UPDATER" | head -n 1)"
-    [[ "$BASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$CUR" =~ ^[0-9]+$ ]] || die "读不到 Updater.swift 里的 releaseTag / forkRevision"
+    CUR_TAG="$(sed -nE 's/.*static let releaseTag = "(v[^"]+)".*/\1/p' "$UPDATER" | head -n 1)"
+    [[ "$CUR_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || die "读不到 Updater.swift 里的 releaseTag"
+    NEXT_TAG="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
     LAST_TAG="$(gh api "repos/$PUBLIC_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)"
     LAST_SHA=""
     [ -z "$LAST_TAG" ] || LAST_SHA="$(gh api "repos/$PUBLIC_REPO/commits/$LAST_TAG" --jq .sha 2>/dev/null || true)"
@@ -73,11 +73,11 @@ if [ "$AUTO" = 1 ]; then
         echo "今天已经发过版（${LAST_TAG}）：这批改动先攒着，只同步源码，下一次改完（隔天起）一起发版；急着发就加 --now"
     else
         RELEASE=1
-        if gh release view "$BASE.$CUR" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
-            [ "$DRY" = 1 ] && { echo "（--dry-run）会把 forkRevision 从 $CUR 加到 $((CUR + 1)) 并提交"; } || {
+        if gh release view "$CUR_TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
+            [ "$DRY" = 1 ] && { echo "（--dry-run）会把 releaseTag 从 $CUR_TAG 改成 $NEXT_TAG 并提交"; } || {
                 git diff --quiet -- "$UPDATER" || die "$UPDATER 有未提交的改动，先处理再发版"
-                sed -i '' "s/static let forkRevision = $CUR\$/static let forkRevision = $((CUR + 1))/" "$UPDATER"
-                git commit -q -m "发版 $BASE.$((CUR + 1))
+                sed -i '' "s/static let releaseTag = \"$CUR_TAG\"/static let releaseTag = \"$NEXT_TAG\"/" "$UPDATER"
+                git commit -q -m "发版 $NEXT_TAG
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" -- "$UPDATER"
                 git push -q private "$BRANCH"
@@ -94,8 +94,7 @@ PRIVATE_SHA="$(git ls-remote private "refs/heads/$BRANCH" | cut -f1)"
 
 # ---------- 2. 公开前的安全检查（只看这次新公开的提交 + 整棵树） ----------
 git fetch -q origin
-git fetch -q upstream
-NEW_COMMITS="$(git rev-list HEAD --not --remotes=origin --remotes=upstream)"
+NEW_COMMITS="$(git rev-list HEAD --not --remotes=origin)"
 NEW_COUNT="$(printf '%s' "$NEW_COMMITS" | grep -c . || true)"
 echo "这次会公开 $NEW_COUNT 个新提交"
 
@@ -129,14 +128,12 @@ PATH_HITS="$(git grep -c -I '/Users/jason' -- . ':!tests' | wc -l | tr -d ' ')"
 [ "$PATH_HITS" = "0" ] || echo "提示: $PATH_HITS 个文件里写着本机用户名路径 /Users/jason（只有用户名，没有邮箱，不拦）"
 
 # ---------- 3. 要发布的版本号（先算好，免得推完才发现标签已存在） ----------
-BASE_TAG="$(sed -nE 's/.*static let releaseTag = "(v[^"]+)".*/\1/p' Tokei/Sources/Tokei/Updater.swift | head -n 1)"
-REV="$(sed -nE 's/.*static let forkRevision = ([0-9]+).*/\1/p' Tokei/Sources/Tokei/Updater.swift | head -n 1)"
-[[ "$BASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$REV" =~ ^[0-9]+$ ]] || die "读不到 Updater.swift 里的 releaseTag / forkRevision"
-TAG="$BASE_TAG.$REV"
+TAG="$(sed -nE 's/.*static let releaseTag = "(v[^"]+)".*/\1/p' Tokei/Sources/Tokei/Updater.swift | head -n 1)"
+[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "读不到 Updater.swift 里的 releaseTag"
 if [ "$RELEASE" = 1 ]; then
-    # --auto 已经处理好序号（需要时加 1），这里只给手动 --release 防止标签重复
+    # --auto 已经处理好版本号（需要时加 1），这里只给手动 --release 防止标签重复
     if [ "$AUTO" != 1 ] && gh release view "$TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
-        die "发布页 $TAG 已经存在：先把 Updater.swift 里的 forkRevision 加 1、提交、备份，再发版"
+        die "发布页 $TAG 已经存在：先把 Updater.swift 里的 releaseTag 加 1、提交、备份，再发版"
     fi
     echo "将发布: ${TAG}（带 Apple 芯片安装包）"
 fi

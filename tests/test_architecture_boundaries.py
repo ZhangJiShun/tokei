@@ -279,7 +279,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             list((ROOT / "scripts").glob("*.sh"))
             + [
                 ROOT / "Tokei" / "package.sh",
-                ROOT / "Tokei" / "generate_update_metadata.sh",
                 ROOT / "Tokei" / "Tests" / "run-sync-integration-checks.sh",
             ]
         )
@@ -371,18 +370,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "禁止读取其他进程的环境变量（安全边界）：\n" + "\n".join(offenders),
         )
 
-    def test_local_scripts_never_invoke_upstream_release_sh(self):
-        offenders = []
-        for script in sorted((ROOT / "scripts").glob("*.sh")):
-            for idx, line in enumerate(script.read_text(encoding="utf-8").splitlines(), 1):
-                code = line.split("#", 1)[0]
-                if "release.sh" in code:
-                    offenders.append(f"{script.relative_to(ROOT)}:{idx}: {line.strip()}")
-        self.assertEqual(
-            offenders,
-            [],
-            "本地脚本禁止调用上游 release.sh：\n" + "\n".join(offenders),
-        )
+    def test_upstream_release_pipeline_is_gone(self):
+        # 上游的发版脚本会往上游作者的下载站和仓库发包；我们只经 scripts/publish-public.sh 发版。
+        self.assertFalse((ROOT / "release.sh").exists())
+        self.assertFalse((ROOT / "Tokei" / "generate_update_metadata.sh").exists())
 
     def test_panel_geometry_and_brightness_overlay_invariants(self):
         theme = _strip_comments((SRC / "Theme.swift").read_text(encoding="utf-8"))

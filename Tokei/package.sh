@@ -24,8 +24,7 @@ case "${TOKEI_LOCAL_BUILD:-0}" in
     *) echo "TOKEI_LOCAL_BUILD 必须是 0 或 1" >&2; exit 1 ;;
 esac
 
-# 本地验证版的更新提示查哪个 GitHub 仓库：发给别人的包默认查这个 fork 自己的发布页；
-# scripts/dev-install.sh 给自己装时传 cclank/tokei（上游），用来提醒「该同步上游了」。
+# 更新提示查哪个 GitHub 仓库的发布页（换仓库时用 TOKEI_UPDATE_REPO 覆盖）。
 UPDATE_REPO="${TOKEI_UPDATE_REPO:-ZhangJiShun/tokei}"
 if [[ ! "$UPDATE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
     echo "TOKEI_UPDATE_REPO 必须是 owner/repo 形式: $UPDATE_REPO" >&2
@@ -69,7 +68,7 @@ for arch in $ARCHS; do
     swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --jobs "$BUILD_JOBS"
 done
 
-# .app 放哪里：正式打包留在 Tokei/ 下（release.sh 依赖）；本地验证（TOKEI_LOCAL_BUILD=1）默认放缓存目录，
+# .app 放哪里：TOKEI_LOCAL_BUILD=0 留在 Tokei/ 下；TOKEI_LOCAL_BUILD=1 默认放缓存目录，
 # 否则项目里会多一份 Tokei.app，被 Spotlight/启动台收录成"第二个 Tokei"。可用 TOKEI_APP_DIR 覆盖。
 if [ -n "${TOKEI_APP_DIR:-}" ]; then
     APP_DIR="$TOKEI_APP_DIR"
@@ -102,7 +101,7 @@ chmod 755 "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
 
 if [ "$LOCAL_BUILD" = true ]; then
     # 仅本地开发装机瘦身：SwiftPM release 构建目录已有原始副本，这里只对合并后的两个二进制安全剥离调试与局部符号；
-    # 正式发布（TOKEI_LOCAL_BUILD=0）保持原产物与签名流程不变。
+    # TOKEI_LOCAL_BUILD=0 时保留符号。
     strip -S -x "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
 fi
 
@@ -135,7 +134,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>${VERSION}</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>TokeiBuildDate</key><string>${BUILD_DATE}</string>
-    <key>TokeiLocalBuild</key><${LOCAL_BUILD}/>
     <key>TokeiUpdateRepo</key><string>${UPDATE_REPO}</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>Tokei</string>
@@ -153,8 +151,7 @@ PLIST
 # A stable local signing identity keeps macOS Keychain ACLs valid across
 # rebuilds. Prefer Developer ID, then Apple Development; CI can force ad-hoc
 # signing with TOKEI_CODESIGN_IDENTITY=-.
-# 注意：自动探测只服务本地开发。release.sh 固定传 TOKEI_CODESIGN_IDENTITY=-,
-# 发布产物不会带上构建机上的个人证书。
+# 注意：自动探测只服务本地开发；要不带个人证书打包时传 TOKEI_CODESIGN_IDENTITY=-。
 CODESIGN_IDENTITY="${TOKEI_CODESIGN_IDENTITY:-auto}"
 if [ "$CODESIGN_IDENTITY" = "auto" ]; then
     CODESIGN_IDENTITY=""
@@ -225,7 +222,7 @@ Tokei 安装说明
 
 3. 重新打开 Tokei.app 即可
 
-更多信息: https://tokei.lanshuagent.com
+更多信息: https://github.com/ZhangJiShun/tokei
 INSTALL
 
     # 复制背景图到隐藏目录
@@ -306,6 +303,4 @@ APPLE
     trap - EXIT INT TERM
     echo "DMG: $(pwd)/$DMG"
 
-    /bin/bash generate_update_metadata.sh "$VERSION" "$DMG" latest.json
-    echo "Update metadata: $(pwd)/latest.json"
 fi

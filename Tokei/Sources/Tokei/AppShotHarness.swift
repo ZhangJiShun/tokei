@@ -526,7 +526,7 @@ enum Shot {
                 PanelView.initialNewsSection = section
             }
         }
-        // --update-tag <版本号> [--update-skipped]：渲染「上游有新版本」/「已跳过」，不联网。
+        // --update-tag <版本号> [--update-skipped]：渲染「有新版本」/「已跳过」，不联网。
         if let idx = CommandLine.arguments.firstIndex(of: "--update-tag"),
            CommandLine.arguments.count > idx + 1 {
             Updater.shared.usePreview(tag: CommandLine.arguments[idx + 1],

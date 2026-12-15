@@ -64,9 +64,6 @@ extension PanelView {
                 store.refresh()
             }
         }
-        .onChange(of: activityStatisticsEnabled) { _ in
-            ActivityReporter.shared.preferencesChanged()
-        }
         .onAppear {
             guard !RenderMode.offscreen else { return }
             loginItem.refresh()
@@ -271,7 +268,7 @@ extension PanelView {
         }
     }
 
-    /// 系统卡第一行：当前版本、检查更新的各个状态、上游新版本提示（原「版本与更新」子页，内容不变）。
+    /// 系统卡第一行：当前版本、检查更新的各个状态、新版本提示。
     var settingsUpdateSection: some View {
         Group {
             VStack(alignment: .leading, spacing: 8) {
@@ -324,7 +321,7 @@ extension PanelView {
                         }
                     }
                 }
-                if let tag = updater.upstreamUpdateTag {
+                if let tag = updater.availableUpdateTag {
                     if tag == updater.skippedTag {
                         Button { updater.restoreSkippedUpdate() } label: {
                             Text(L("已跳过 %@", tag))
@@ -335,31 +332,26 @@ extension PanelView {
                         .buttonStyle(.plain)
                         .iconTip(L("恢复提示"))
                     } else {
-                        // 只提示，不提供安装：同步要先合并、适配，直接安装会覆盖本地界面。
                         HStack(alignment: .top, spacing: 8) {
                             Circle().fill(Color.orange).frame(width: 7, height: 7).padding(.top, 4)
                             VStack(alignment: .leading, spacing: 6) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(Updater.tracksUpstream ? L("上游有新版本 %@", tag) : L("有新版本 %@", tag))
+                                    Text(L("有新版本 %@", tag))
                                         .font(.system(size: Theme.fontSize(10), weight: .semibold))
                                         .foregroundStyle(Theme.tPrimary)
-                                    Text(Updater.tracksUpstream
-                                         ? L("同步到本分支后界面不会被覆盖，需要时告诉我「同步上游」。")
-                                         : L("点升级会下载并安装新版，装完 Tokei 会自动重启一次。"))
+                                    Text(L("点升级会下载并安装新版，装完 Tokei 会自动重启一次。"))
                                         .font(.system(size: Theme.fontSize(9.5)))
                                         .foregroundStyle(Theme.tSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
-                                if Updater.installsInApp {
-                                    settingsActionButton(icon: "arrow.up.circle", title: L("升级 %@", tag)) {
-                                        updater.performUpdate()
-                                    }
-                                    settingsActionButton(icon: "arrow.up.forward.square", title: L("打开发布页")) {
-                                        NSWorkspace.shared.open(Updater.releasePageURL)
-                                    }
+                                settingsActionButton(icon: "arrow.up.circle", title: L("升级 %@", tag)) {
+                                    updater.performUpdate()
+                                }
+                                settingsActionButton(icon: "arrow.up.forward.square", title: L("打开发布页")) {
+                                    NSWorkspace.shared.open(Updater.releasePageURL)
                                 }
                                 settingsActionButton(icon: "bell.slash", title: L("跳过此版本")) {
-                                    updater.skipUpstreamUpdate()
+                                    updater.skipUpdate()
                                 }
                             }
                         }
@@ -968,12 +960,6 @@ extension PanelView {
                     .lineLimit(1)
             }
             Spacer()
-            if Updater.isLocalBuild && Updater.tracksUpstream {
-                Text(L("本地验证版"))
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .iconTip(L("此版本包含尚未发布的改动：只提示上游有没有新版本，不在 App 里安装"))
-            }
             Button {
                 NSWorkspace.shared.open(URL(string: "https://github.com/\(Updater.updateRepo)")!)
             } label: {
@@ -1852,26 +1838,16 @@ extension PanelView {
     var settingsPrivacyPage: some View {
         VStack(alignment: .leading, spacing: 14) {
             settingsSection("lock.shield", L("Tokei 自己")) {
-                // 应用活跃统计：原来在目录的「系统」卡里，同一个 activityStatisticsEnabled，同一个 onChange（挂在 settingsContent 上）。
-                settingsToggleRow(L("应用活跃统计"), isOn: $activityStatisticsEnabled)
-                Text(L("默认开启，可随时关闭。仅上报随机安装 ID、版本和系统版本，服务端保留最近一次来源 IP；不含账号、项目、会话、Token、费用或额度。")).tip(L("用于了解应用的活跃安装数量，默认开启，可随时关闭。每次启动仅尝试上报一次随机安装 ID、Tokei 版本及系统名称和主次版本。服务端记录首次和最近活跃时间，并保存最近一次来源 IP。不会上传账号、项目、会话、Token、费用或额度。关闭后停止发送，重新开启于下次启动生效；安装 ID 不参与多设备同步。"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 settingsToggleRow(L("模型价格自动核对"), isOn: $autoPricingEnabled)
                 settingsRowCaption(L("默认开启，可随时关闭。今天用到价格表里没有的模型时，从 OpenRouter 和 OpenAI 官网的公开价目核对价格，不发送用量或凭据；关闭后只用内置价格表。"))
                 settingsToggleRow(L("资讯（AIHOT 热点与日报）"), isOn: $aihotNewsEnabled)
                 settingsRowCaption(L("默认开启，可随时关闭。底栏「资讯」页从 aihot.news 读公开的热点榜和日报，只在打开这一页时联网，不带任何登录信息或用量；关闭后底栏不再显示「资讯」。"))
                 settingsValueRow(L("检查更新")) {
-                    Text(Updater.isLocalBuild ? L("每小时") : L("定时"))
+                    Text(L("每小时"))
                         .font(.system(size: Theme.fontSize(10.5)))
                         .foregroundStyle(Theme.tSecondary)
                 }
-                settingsRowCaption(!Updater.isLocalBuild
-                                   ? L("查 GitHub 和下载站有没有新版本。")
-                                   : (Updater.tracksUpstream
-                                      ? L("只查 GitHub 上有没有新版本，不下载。")
-                                      : L("查作者的 GitHub 发布页有没有新版本；点升级才会下载安装。")))
+                settingsRowCaption(L("查 GitHub 发布页有没有新版本；点升级才会下载安装。"))
             }
             .staggerIn(1)
             settingsSection("network", L("联网查询")) {

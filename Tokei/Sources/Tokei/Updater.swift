@@ -16,62 +16,45 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
     }
 
-    static let releaseTag = "v1.0.60"
-    static let isLocalBuild = Bundle.main.object(forInfoDictionaryKey: "TokeiLocalBuild") as? Bool ?? false
+    static let releaseTag = "v2.0.0"
+    static var currentVersion: String { releaseTag }
 
-    /// 本地验证版去哪个 GitHub 仓库查「有没有新版本」。由安装包里的 `TokeiUpdateRepo` 决定：
-    /// 默认是上游 cclank/tokei（Jason 自己装的版本用它来提醒「该同步上游了」）；
-    /// 发给别人的包写成 ZhangJiShun/tokei，提示的就是这个 fork 自己的发布页。
-    static let upstreamRepo = "cclank/tokei"
+    /// 去哪个 GitHub 仓库的发布页查新版本、下载安装包。安装包里的 `TokeiUpdateRepo` 可以覆盖（换仓库时用）。
+    static let defaultRepo = "ZhangJiShun/tokei"
     static let updateRepo: String = {
-        let raw = Bundle.main.object(forInfoDictionaryKey: "TokeiUpdateRepo") as? String ?? upstreamRepo
+        let raw = Bundle.main.object(forInfoDictionaryKey: "TokeiUpdateRepo") as? String ?? defaultRepo
         let ok = raw.range(of: #"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"#, options: .regularExpression) != nil
-        return ok ? raw : upstreamRepo
+        return ok ? raw : defaultRepo
     }()
-    static var tracksUpstream: Bool { updateRepo.lowercased() == upstreamRepo }
-    /// 这个 fork 自己的发布序号：每发一个 fork 发布页的新版本就加 1，发布页的标签写成「上游版本.序号」（如 v1.0.56.2）。
-    /// 只在查 fork 发布页时参与比较；查上游时只比上游版本号。
-    static let forkRevision = 10
-    static var currentVersion: String {
-        isLocalBuild && !tracksUpstream ? "\(releaseTag).\(forkRevision)" : releaseTag
-    }
-    /// 能不能在 App 里一键下载安装：正式版可以；本地版只有查 fork 自己的发布页时可以
-    /// （查上游时只提示——官方安装包会盖掉本地界面，要靠人工同步）。
-    static var installsInApp: Bool { !isLocalBuild || !tracksUpstream }
-    /// 查 fork 发布页时，安装包只认这个仓库发布页下面的下载地址，别的 GitHub 仓库不行。
-    static func isTrustedForkDownload(_ url: URL) -> Bool {
+    /// 安装包只认这个仓库发布页下面的下载地址，别的 GitHub 仓库不行。
+    static func isTrustedDownload(_ url: URL) -> Bool {
         url.scheme == "https" && url.host?.lowercased() == "github.com"
             && url.path.lowercased().hasPrefix("/\(updateRepo.lowercased())/releases/download/")
     }
     static var releasePageURL: URL { URL(string: "https://github.com/\(updateRepo)/releases/latest")! }
-    /// 本地版查到新版本时，点「打开发布页」去的地址：只认 https://github.com/<查的仓库>/ 下面的页面。
-    static func isTrustedReleasePage(_ url: URL) -> Bool {
-        url.scheme == "https" && url.host?.lowercased() == "github.com"
-            && url.path.lowercased().hasPrefix("/\(updateRepo.lowercased())/")
-    }
     static let automaticCheckInterval: TimeInterval = 3600
     @Published var state: State = .idle
     /// 上次检查完成的时间（设置页显示用）。
     @Published private(set) var lastCheckedAt: Date?
 
-    /// 用户选择跳过的上游版本；上游再出新版本时，版本号不同，提示自动恢复。
+    /// 用户选择跳过的版本；再出新版本时，版本号不同，提示自动恢复。
     @Published private(set) var skippedTag: String? = UserDefaults.standard.string(forKey: Updater.skippedTagKey)
-    private static let skippedTagKey = "updater.skippedUpstreamTag"
+    private static let skippedTagKey = "updater.skippedUpstreamTag"  // 键名沿用旧的，升级后已跳过的版本不丢
 
-    /// 上游有新版本时的版本号（不管跳没跳过）；设置页提示用它。
-    var upstreamUpdateTag: String? {
+    /// 有新版本时的版本号（不管跳没跳过）；设置页提示用它。
+    var availableUpdateTag: String? {
         if case .available(let tag, _, _) = state { return tag }
         return nil
     }
 
     /// 还需要提醒的版本号（已跳过的不算）；顶部箭头和底部标签圆点都用它。
     var pendingUpdateTag: String? {
-        guard let tag = upstreamUpdateTag, tag != skippedTag else { return nil }
+        guard let tag = availableUpdateTag, tag != skippedTag else { return nil }
         return tag
     }
 
-    func skipUpstreamUpdate() {
-        guard let tag = upstreamUpdateTag else { return }
+    func skipUpdate() {
+        guard let tag = availableUpdateTag else { return }
         skippedTag = tag
         if !RenderMode.isOfflineShot { UserDefaults.standard.set(tag, forKey: Self.skippedTagKey) }
     }
@@ -81,27 +64,19 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         if !RenderMode.isOfflineShot { UserDefaults.standard.removeObject(forKey: Self.skippedTagKey) }
     }
 
-    /// 离屏截图用：不联网，直接显示「上游有新版本」，可选已跳过。
+    /// 离屏截图用：不联网，直接显示「有新版本」，可选已跳过。
     func usePreview(tag: String, skipped: Bool) {
-        state = .available(tag, URL(string: "https://dl.lanshuagent.com/tokei/preview.dmg")!, "")
+        state = .available(tag, URL(string: "https://github.com/\(Updater.updateRepo)/releases/download/\(tag)/Tokei.dmg")!, "")
         skippedTag = skipped ? tag : nil
     }
 
-    /// 本地验证版只需要知道「有没有新版本」好提醒人工处理，不安装，
-    /// 所以只查 GitHub，不再每小时连上游作者自己的下载站（dl.lanshuagent.com）。查哪个仓库见 `updateRepo`。
-    private let apiURLs: [URL] = Updater.isLocalBuild
-        ? [URL(string: "https://api.github.com/repos/\(Updater.updateRepo)/releases/latest")!]
-        : [
-            URL(string: "https://dl.lanshuagent.com/tokei/latest.json")!,
-            URL(string: "https://api.github.com/repos/cclank/tokei/releases/latest")!,
-        ]
+    /// 只查自己仓库的 GitHub 发布页。查哪个仓库见 `updateRepo`。
+    private let apiURLs: [URL] = [URL(string: "https://api.github.com/repos/\(Updater.updateRepo)/releases/latest")!]
     private var downloadTask: URLSessionDownloadTask?
     private var expectedSHA256: String?
     private var checkedReleases: [UpdateRelease] = []
     private var sawValidMetadata = false
     private var sawNewerIncompleteRelease = false
-    /// 本地版查到的更新：只提示、不下载，所以只记版本号和发布页地址，不要求有安装包和校验值。
-    private var localNewest: (tag: String, page: URL)?
     private var lastCheckUserInitiated = false
     private var isCheckRunning = false
     /// 检查前已经查到的新版本：这次检查失败时退回它，不让提示消失。
@@ -114,10 +89,9 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     static let shared = Updater()
 
-    /// 检查上游新版本。本地验证版也自动检查：查到新版只显示提示，不提供安装按钮，
-    /// 同步要先由人工合并、适配，不能直接覆盖本地界面（见 performUpdate 的本地版限制）。
+    /// 检查新版本；查到后提示，点升级才下载安装。
     func checkForUpdate(userInitiated: Bool = false) {
-        let alreadyAvailable = upstreamUpdateTag != nil
+        let alreadyAvailable = availableUpdateTag != nil
         guard !isCheckRunning, alreadyAvailable || state == .idle || state == .upToDate || {
             if case .failed = state { return true }; return false
         }() else { return }
@@ -127,7 +101,6 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         // 已有提示时，后台复查不动界面，免得箭头每小时闪一下。
         if !alreadyAvailable || userInitiated { state = .checking }
         checkedReleases = []
-        localNewest = nil
         sawValidMetadata = false
         sawNewerIncompleteRelease = false
         tryCheck(index: 0)
@@ -141,10 +114,7 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
             case .downloading, .installing: return
             default: break
             }
-            if let found = localNewest {
-                stateBeforeCheck = nil
-                state = .available(found.tag, found.page, "")
-            } else if let release = UpdateSecurity.newestRelease(
+            if let release = UpdateSecurity.newestRelease(
                 in: checkedReleases,
                 newerThan: Self.currentVersion
             ) {
@@ -182,11 +152,8 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 }
                 self.sawValidMetadata = true
                 if UpdateSecurity.isNewerVersion(tag, than: Self.currentVersion) {
-                    if Self.isLocalBuild && Self.tracksUpstream {
-                        let page = (json["html_url"] as? String).flatMap(URL.init(string:))
-                        self.localNewest = (tag, page.flatMap { Self.isTrustedReleasePage($0) ? $0 : nil } ?? Self.releasePageURL)
-                    } else if let release = UpdateSecurity.validatedRelease(from: json),
-                              Self.tracksUpstream || Self.isTrustedForkDownload(release.downloadURL) {
+                    if let release = UpdateSecurity.validatedRelease(from: json),
+                       Self.isTrustedDownload(release.downloadURL) {
                         self.checkedReleases.append(release)
                     } else {
                         self.sawNewerIncompleteRelease = true
@@ -215,11 +182,9 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func performUpdate() {
-        // 查上游的本地版不在 App 里安装：官方安装包会覆盖本地界面，更新只走「同步上游」。
-        guard Self.installsInApp else { return }
         guard case .available(_, let url, let sha256) = state,
               UpdateSecurity.isAllowedDownloadSourceURL(url),
-              Self.tracksUpstream || Self.isTrustedForkDownload(url) else {
+              Self.isTrustedDownload(url) else {
             state = .failed(L("更新地址不受信任"))
             return
         }

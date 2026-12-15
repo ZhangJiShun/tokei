@@ -193,7 +193,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.refresh()
         store.sitReminder.updateRunning()
         Updater.shared.checkForUpdate()
-        ActivityReporter.shared.reportLaunchIfNeeded(appVersion: Updater.releaseTag)
         autoFetchPricing()
         WakeOrchestrator.shared.start()
         // 用单次按需调度 + tolerance 替代 2 秒空转，空闲期不再每天唤醒 43,200 次；

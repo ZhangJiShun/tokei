@@ -1,0 +1,38 @@
+"""去上游化的两道守门：
+
+1. App、采集脚本、打包和安装脚本运行时不能再连上游作者的服务器或仓库
+   （心跳、下载站、更新源、安装说明都已改到自己的 GitHub 仓库）。
+2. 上游写的代码行只许减不许增（基线见 scripts/upstream_residue_baseline.json）。
+   残留减少后运行 `python3 scripts/upstream_residue.py --write-baseline` 更新基线。
+"""
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNTIME_PATHS = ["Tokei/Sources", "Tokei/package.sh", "usage.30s.py", "install.sh",
+                 "scripts", "skills", "doubaowork-quota.js"]
+UPSTREAM_MARKERS = ["lanshuagent.com", "cclank/tokei"]
+
+
+class UpstreamIndependenceTests(unittest.TestCase):
+    def test_runtime_code_never_contacts_upstream(self):
+        hits = []
+        for marker in UPSTREAM_MARKERS:
+            out = subprocess.run(
+                ["git", "-C", str(ROOT), "grep", "-n", "-I", "-F", marker, "--", *RUNTIME_PATHS,
+                 ":!scripts/upstream_residue.py"],
+                capture_output=True, text=True)
+            hits += [line for line in out.stdout.splitlines() if line]
+        self.assertEqual(hits, [], "运行时代码里还有上游的地址，改成自己仓库的（见 Updater.updateRepo、"
+                                   "SyncSetupService.publicRawBase）：\n" + "\n".join(hits))
+
+    def test_upstream_residue_only_shrinks(self):
+        out = subprocess.run([sys.executable, str(ROOT / "scripts" / "upstream_residue.py"), "--check"],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

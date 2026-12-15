@@ -38,10 +38,6 @@ class LocalLeanPackagingTests(unittest.TestCase):
         self.assertNotIn(".unstripped", local_block)
         self.assertNotIn("$APP_DIR", local_block)
 
-    def test_release_script_still_uses_non_local_build(self):
-        release_sh = (ROOT / "release.sh").read_text(encoding="utf-8")
-        self.assertIn("TOKEI_LOCAL_BUILD=0", release_sh)
-
     @skip_unless_macos_swift()
     def test_strip_keeps_source_copy_untouched_and_signs_and_runs(self):
         with tempfile.TemporaryDirectory() as tmp:

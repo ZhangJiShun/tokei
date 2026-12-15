@@ -34,17 +34,16 @@ class UniversalBuildTests(unittest.TestCase):
         swift = (ROOT / "Tokei" / "Sources" / "Tokei" / "AccountSync.swift").read_text(encoding="utf-8")
         self.assertIn('res + "/sync-claude-sessions"', swift)
 
-    def test_update_repo_is_per_package(self):
-        """发给别人的包查 fork 自己的发布页；自己 dev-install 的包仍查上游（提醒同步上游）。"""
+    def test_update_repo_is_own_repo(self):
+        """所有包（自己装的、发给朋友的）都查自己仓库的发布页，不再查上游。"""
         self.assertIn('UPDATE_REPO="${TOKEI_UPDATE_REPO:-ZhangJiShun/tokei}"', self.script)
         self.assertIn("<key>TokeiUpdateRepo</key><string>${UPDATE_REPO}</string>", self.script)
         dev = (ROOT / "scripts" / "dev-install.sh").read_text(encoding="utf-8")
-        self.assertIn('TOKEI_UPDATE_REPO="${TOKEI_UPDATE_REPO:-cclank/tokei}"', dev)
+        self.assertNotIn("TOKEI_UPDATE_REPO=", dev)
         updater = (ROOT / "Tokei" / "Sources" / "Tokei" / "Updater.swift").read_text(encoding="utf-8")
         self.assertIn('"TokeiUpdateRepo"', updater)
-        self.assertIn("repos/\\(Updater.updateRepo)/releases/latest", updater)
-        # 本地版不能再写死上游仓库地址
-        self.assertNotIn("repos/cclank/tokei/releases/latest\")!]\n        : [", updater)
+        self.assertIn('static let defaultRepo = "ZhangJiShun/tokei"', updater)
+        self.assertIn('private let apiURLs: [URL] = [URL(string: "https://api.github.com/repos/\\(Updater.updateRepo)/releases/latest")!]', updater)
 
     def test_public_publish_script_keeps_its_guards(self):
         """公开仓库只能经 scripts/publish-public.sh 更新：每道闸都要在，且不能出现强推。"""
@@ -66,7 +65,7 @@ class UniversalBuildTests(unittest.TestCase):
             "今天已经发过版",
             "grep -v -E '^- 发版 '",             # 更新内容不列「发版」这类内部提交
             "\"${APP_PATHS[@]}\"",              # 只列影响 App 的提交
-            "static let forkRevision = $CUR",   # 自动加发布序号
+            'static let releaseTag = \\"$NEXT_TAG\\"',  # 自动把版本号末位加 1
             "git diff --quiet \"$LAST_SHA\" HEAD",  # 只改文档/测试就不发版
         ):
             self.assertIn(guard, text)
@@ -75,11 +74,10 @@ class UniversalBuildTests(unittest.TestCase):
         self.assertNotIn("+refs", text)
         # 版本号来源必须和 App 里比较用的一致
         updater = (ROOT / "Tokei" / "Sources" / "Tokei" / "Updater.swift").read_text(encoding="utf-8")
-        self.assertIn("static let forkRevision = ", updater)
-        # fork 版一键安装：安装包只认自己仓库发布页下面的下载地址
-        self.assertIn("isTrustedForkDownload", updater)
-        self.assertIn("installsInApp", updater)
-        self.assertIn("static let releaseTag = ", updater)
+        # 一键安装：安装包只认自己仓库发布页下面的下载地址
+        self.assertIn("Self.isTrustedDownload(url)", updater)
+        self.assertRegex(updater, r'static let releaseTag = "v\d+\.\d+\.\d+"')
+        self.assertNotIn("forkRevision", updater + text)
         # macOS bash 3.2 在 set -u 下会把 $VAR 后紧跟的中文字符吞进变量名，必须写成 ${VAR}
         bare_before_utf8 = re.findall(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]", text)
         self.assertEqual(bare_before_utf8, [], f"变量紧跟中文字符必须加花括号：{bare_before_utf8}")
