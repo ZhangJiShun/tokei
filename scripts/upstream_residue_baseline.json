@@ -129,7 +129,7 @@
  "tests/test_collector_script_installer.py": 10,
  "tests/test_copilot.py": 582,
  "tests/test_cost_recalculation.py": 128,
- "tests/test_cross_platform_smoke.py": 150,
+ "tests/test_cross_platform_smoke.py": 148,
  "tests/test_dashboard_cache.py": 52,
  "tests/test_deepseek_harness.py": 368,
  "tests/test_deepseek_time_pricing.py": 155,
