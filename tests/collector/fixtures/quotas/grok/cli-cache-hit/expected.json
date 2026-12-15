@@ -1,0 +1,16 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "pct": 20.0,
+  "plan": null,
+  "products": [],
+  "reset": 1765764000,
+  "source": "cli",
+  "stale": false,
+  "updated": 1765760300,
+  "window": "month"
+ },
+ "requests": [],
+ "state": {}
+}

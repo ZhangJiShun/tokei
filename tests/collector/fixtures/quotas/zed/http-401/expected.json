@@ -1,0 +1,28 @@
+{
+ "commands": [],
+ "output": {
+  "raised": "RuntimeError: HTTP 401"
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "12345 fake-zed-token"
+    ],
+    [
+     "User-agent",
+     "Tokei/1.0"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cloud.zed.dev/client/users/me"
+  }
+ ],
+ "state": {}
+}

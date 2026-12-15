@@ -1,0 +1,20 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "returncode": 0,
+   "stdout": "    1 /sbin/launchd\n  500 /bin/zsh -c agy -p hello\n  501 /usr/local/bin/node agy-wrapper.js\n"
+  }
+ ]
+}

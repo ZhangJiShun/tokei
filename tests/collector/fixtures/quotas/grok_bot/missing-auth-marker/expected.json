@@ -1,0 +1,25 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "SuperGrok",
+  "source": "cache",
+  "stale": true,
+  "updated": 1765759400,
+  "windows": [
+   {
+    "detail": null,
+    "id": "grok-bot-period",
+    "reset": 1766106000,
+    "title": "本周期额度",
+    "usage_known": true,
+    "used_pct": 37.5,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [],
+ "state": {}
+}

@@ -1,0 +1,5 @@
+{
+ "zai_quota_enabled": true,
+ "zai_api_key": "fake-zai-key",
+ "zai_region": "eu"
+}

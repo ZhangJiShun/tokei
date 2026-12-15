@@ -1,0 +1,106 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "Token Plan",
+  "region": "global",
+  "source": "minimax-api",
+  "stale": false,
+  "updated": 1765760400,
+  "windows": [
+   {
+    "detail": "0/1,500 次",
+    "id": "minimax-5h",
+    "reset": null,
+    "title": "5小时额度",
+    "usage_known": true,
+    "used_pct": 0.0,
+    "window_minutes": 300
+   },
+   {
+    "detail": "不限量",
+    "id": "minimax-weekly",
+    "reset": null,
+    "title": "周额度",
+    "usage_known": true,
+    "used_pct": 0.0,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer sk-cp-fake-minimax"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer sk-cp-fake-minimax"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "minimax": {
+     "fetched_at": 1765760400,
+     "marker": "2c0e430a5dcad0be26f9a9be66028ccb68cfaaa57ba71edbdc972e0c83d73678",
+     "quota": {
+      "account": null,
+      "available": true,
+      "details": [],
+      "plan": "Token Plan",
+      "region": "global",
+      "source": "minimax-api",
+      "stale": false,
+      "updated": 1765760400,
+      "windows": [
+       {
+        "detail": "0/1,500 次",
+        "id": "minimax-5h",
+        "reset": null,
+        "title": "5小时额度",
+        "usage_known": true,
+        "used_pct": 0.0,
+        "window_minutes": 300
+       },
+       {
+        "detail": "不限量",
+        "id": "minimax-weekly",
+        "reset": null,
+        "title": "周额度",
+        "usage_known": true,
+        "used_pct": 0.0,
+        "window_minutes": 10080
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

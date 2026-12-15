@@ -1,0 +1,397 @@
+{
+ "now": 1797314100,
+ "call": {
+  "old": "_codex_quota_case",
+  "new": "codex"
+ },
+ "hooks": "codex",
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+   "status": 200,
+   "json": {
+    "credits": [],
+    "available_count": 0,
+    "total_earned_count": 3,
+    "immediate_reset_purchase_eligible": false,
+    "history_enabled": true
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27?timezone_offset_min=0",
+   "status": 200,
+   "json": {
+    "accounts": {
+     "00000000-0000-4000-8000-000000000001": {
+      "entitlement": {
+       "has_active_subscription": true,
+       "is_active_subscription_gratis": false,
+       "subscription_plan": "chatgptplusplan",
+       "expires_at": "2027-01-05T11:11:28+00:00",
+       "renews_at": "2027-01-05T05:11:28+00:00",
+       "cancels_at": null,
+       "billing_period": "monthly",
+       "billing_currency": "USD"
+      },
+      "account": {
+       "plan_type": "plus",
+       "structure": "personal"
+      }
+     },
+     "default": {
+      "entitlement": {
+       "has_active_subscription": true,
+       "is_active_subscription_gratis": false,
+       "subscription_plan": "chatgptplusplan",
+       "expires_at": "2027-01-05T11:11:28+00:00",
+       "renews_at": "2027-01-05T05:11:28+00:00",
+       "cancels_at": null,
+       "billing_period": "monthly",
+       "billing_currency": "USD"
+      },
+      "account": {
+       "plan_type": "plus",
+       "structure": "personal"
+      }
+     }
+    },
+    "account_ordering": [
+     "00000000-0000-4000-8000-000000000001"
+    ]
+   }
+  }
+ ],
+ "codex_logs": {
+  "limits": {
+   "any": [
+    "2026-12-15T05:54:30+00:00",
+    {
+     "limit_id": "codex",
+     "limit_name": null,
+     "primary": {
+      "used_percent": 23.0,
+      "window_minutes": 300,
+      "resets_at": 1797331472
+     },
+     "secondary": {
+      "used_percent": 26.0,
+      "window_minutes": 10080,
+      "resets_at": 1797864006
+     },
+     "credits": {
+      "has_credits": false,
+      "unlimited": false,
+      "balance": "0"
+     },
+     "individual_limit": null,
+     "spend_control_reached": null,
+     "plan_type": "plus",
+     "rate_limit_reached_type": null
+    }
+   ],
+   "codex": [
+    "2026-12-15T05:54:30+00:00",
+    {
+     "limit_id": "codex",
+     "limit_name": null,
+     "primary": {
+      "used_percent": 23.0,
+      "window_minutes": 300,
+      "resets_at": 1797331472
+     },
+     "secondary": {
+      "used_percent": 26.0,
+      "window_minutes": 10080,
+      "resets_at": 1797864006
+     },
+     "credits": {
+      "has_credits": false,
+      "unlimited": false,
+      "balance": "0"
+     },
+     "individual_limit": null,
+     "spend_control_reached": null,
+     "plan_type": "plus",
+     "rate_limit_reached_type": null
+    }
+   ]
+  },
+  "days": {
+   "main": {
+    "2026-12-07": {
+     "in": 35229608,
+     "out": 131850,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      331998,
+      0,
+      0,
+      0,
+      4910845,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      16299228,
+      13819387
+     ]
+    },
+    "2026-12-08": {
+     "in": 40099625,
+     "out": 26054,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      6084472,
+      0,
+      0,
+      0,
+      0,
+      20394917,
+      13646290,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    },
+    "2026-12-09": {
+     "in": 16218658,
+     "out": 14543,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      342186,
+      0,
+      15891015,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    },
+    "2026-12-10": {
+     "in": 17203031,
+     "out": 57562,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      13863299,
+      3203997,
+      0,
+      0,
+      193297,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    },
+    "2026-12-11": {
+     "in": 43524747,
+     "out": 98289,
+     "hours": [
+      16582311,
+      11945920,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      440455,
+      0,
+      0,
+      14654350,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    },
+    "2026-12-12": {
+     "in": 463598,
+     "out": 236,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      463834,
+      0,
+      0
+     ]
+    },
+    "2026-12-13": {
+     "in": 64446997,
+     "out": 160431,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1735846,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3639066,
+      23645161,
+      799971,
+      22737871,
+      10863880,
+      1185633,
+      0
+     ]
+    },
+    "2026-12-15": {
+     "in": 38080526,
+     "out": 34888,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      477856,
+      0,
+      12541402,
+      25096156,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    },
+    "2026-12-14": {
+     "in": 149648420,
+     "out": 356458,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      10628041,
+      17659183,
+      730789,
+      0,
+      0,
+      0,
+      24736210,
+      10998677,
+      0,
+      7463205,
+      0,
+      2476794,
+      19373501,
+      1805149,
+      46494941,
+      7638388
+     ]
+    }
+   },
+   "reserve": {}
+  }
+ }
+}

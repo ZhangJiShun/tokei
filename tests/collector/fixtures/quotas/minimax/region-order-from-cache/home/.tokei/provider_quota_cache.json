@@ -1,0 +1,14 @@
+{
+ "version": 1,
+ "providers": {
+  "minimax": {
+   "marker": "599fc90d1ebee105bc98b1ec24597818015be311e5e9f17248c2a3e9b4d870a9",
+   "fetched_at": 1765501200,
+   "quota": {
+    "available": true,
+    "region": "global",
+    "windows": []
+   }
+  }
+ }
+}

@@ -1,0 +1,954 @@
+{
+ "commands": [],
+ "output": {
+  "usage": {
+   "days": {
+    "2025-12-01": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 0,
+     "models": {
+      "glm-4.6": {
+       "tokens": 500
+      }
+     },
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 500
+    },
+    "2025-12-13": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1010,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 0,
+     "models": {
+      "glm-4.6": {
+       "tokens": 1000
+      },
+      "unknown": {
+       "tokens": 10
+      }
+     },
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 1010
+    },
+    "2025-12-14": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2400
+     ],
+     "in": 0,
+     "models": {
+      "GLM-4.5-Air": {
+       "tokens": 400
+      },
+      "glm-4.6": {
+       "tokens": 2000
+      }
+     },
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 2400
+    },
+    "2025-12-15": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3020,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 0,
+     "models": {
+      "glm-4.6": {
+       "tokens": 3000
+      },
+      "unknown": {
+       "tokens": 20
+      }
+     },
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 3020
+    }
+   },
+   "ranges": {
+    "all": {
+     "cost": 0.0,
+     "coverage": "近30天",
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "Glm 4.6",
+       "out": 0,
+       "reason": 0,
+       "tokens": 6500
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "GLM 4.5 Air",
+       "out": 0,
+       "reason": 0,
+       "tokens": 400
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "未知",
+       "out": 0,
+       "reason": 0,
+       "tokens": 30
+      }
+     ],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 6930
+    },
+    "last_week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "Glm 4.6",
+       "out": 0,
+       "reason": 0,
+       "tokens": 3000
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "GLM 4.5 Air",
+       "out": 0,
+       "reason": 0,
+       "tokens": 400
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "未知",
+       "out": 0,
+       "reason": 0,
+       "tokens": 10
+      }
+     ],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 3410
+    },
+    "month": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "Glm 4.6",
+       "out": 0,
+       "reason": 0,
+       "tokens": 6500
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "GLM 4.5 Air",
+       "out": 0,
+       "reason": 0,
+       "tokens": 400
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "未知",
+       "out": 0,
+       "reason": 0,
+       "tokens": 30
+      }
+     ],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 6930
+    },
+    "today": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "Glm 4.6",
+       "out": 0,
+       "reason": 0,
+       "tokens": 3000
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "未知",
+       "out": 0,
+       "reason": 0,
+       "tokens": 20
+      }
+     ],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 3020
+    },
+    "week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "Glm 4.6",
+       "out": 0,
+       "reason": 0,
+       "tokens": 3000
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "未知",
+       "out": 0,
+       "reason": 0,
+       "tokens": 20
+      }
+     ],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 3020
+    },
+    "year": {
+     "cost": 0.0,
+     "coverage": "近30天",
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "Glm 4.6",
+       "out": 0,
+       "reason": 0,
+       "tokens": 6500
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "GLM 4.5 Air",
+       "out": 0,
+       "reason": 0,
+       "tokens": 400
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "未知",
+       "out": 0,
+       "reason": 0,
+       "tokens": 30
+      }
+     ],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 6930
+    },
+    "yesterday": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "Glm 4.6",
+       "out": 0,
+       "reason": 0,
+       "tokens": 2000
+      },
+      {
+       "cost": 0.0,
+       "cr": 0,
+       "cw": 0,
+       "in": 0,
+       "name": "GLM 4.5 Air",
+       "out": 0,
+       "reason": 0,
+       "tokens": 400
+      }
+     ],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 2400
+    }
+   }
+  }
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/quota/limit"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/model-usage?startTime=2025-11-15+00%3A00%3A00&endTime=2025-12-15+09%3A59%3A59"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "zai": {
+     "fetched_at": 1765760400,
+     "marker": "8ece3a1f16f29e0178adfca409930db2bf3e27bcfcb249850081c8c81b0f8d6b",
+     "quota": {
+      "usage": {
+       "days": {
+        "2025-12-01": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          500,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+         ],
+         "in": 0,
+         "models": {
+          "glm-4.6": {
+           "tokens": 500
+          }
+         },
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 500
+        },
+        "2025-12-13": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1010,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+         ],
+         "in": 0,
+         "models": {
+          "glm-4.6": {
+           "tokens": 1000
+          },
+          "unknown": {
+           "tokens": 10
+          }
+         },
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 1010
+        },
+        "2025-12-14": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2400
+         ],
+         "in": 0,
+         "models": {
+          "GLM-4.5-Air": {
+           "tokens": 400
+          },
+          "glm-4.6": {
+           "tokens": 2000
+          }
+         },
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 2400
+        },
+        "2025-12-15": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          3020,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+         ],
+         "in": 0,
+         "models": {
+          "glm-4.6": {
+           "tokens": 3000
+          },
+          "unknown": {
+           "tokens": 20
+          }
+         },
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 3020
+        }
+       },
+       "ranges": {
+        "all": {
+         "cost": 0.0,
+         "coverage": "近30天",
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "Glm 4.6",
+           "out": 0,
+           "reason": 0,
+           "tokens": 6500
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "GLM 4.5 Air",
+           "out": 0,
+           "reason": 0,
+           "tokens": 400
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "未知",
+           "out": 0,
+           "reason": 0,
+           "tokens": 30
+          }
+         ],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 6930
+        },
+        "last_week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "Glm 4.6",
+           "out": 0,
+           "reason": 0,
+           "tokens": 3000
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "GLM 4.5 Air",
+           "out": 0,
+           "reason": 0,
+           "tokens": 400
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "未知",
+           "out": 0,
+           "reason": 0,
+           "tokens": 10
+          }
+         ],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 3410
+        },
+        "month": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "Glm 4.6",
+           "out": 0,
+           "reason": 0,
+           "tokens": 6500
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "GLM 4.5 Air",
+           "out": 0,
+           "reason": 0,
+           "tokens": 400
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "未知",
+           "out": 0,
+           "reason": 0,
+           "tokens": 30
+          }
+         ],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 6930
+        },
+        "today": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "Glm 4.6",
+           "out": 0,
+           "reason": 0,
+           "tokens": 3000
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "未知",
+           "out": 0,
+           "reason": 0,
+           "tokens": 20
+          }
+         ],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 3020
+        },
+        "week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "Glm 4.6",
+           "out": 0,
+           "reason": 0,
+           "tokens": 3000
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "未知",
+           "out": 0,
+           "reason": 0,
+           "tokens": 20
+          }
+         ],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 3020
+        },
+        "year": {
+         "cost": 0.0,
+         "coverage": "近30天",
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "Glm 4.6",
+           "out": 0,
+           "reason": 0,
+           "tokens": 6500
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "GLM 4.5 Air",
+           "out": 0,
+           "reason": 0,
+           "tokens": 400
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "未知",
+           "out": 0,
+           "reason": 0,
+           "tokens": 30
+          }
+         ],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 6930
+        },
+        "yesterday": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "Glm 4.6",
+           "out": 0,
+           "reason": 0,
+           "tokens": 2000
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 0,
+           "name": "GLM 4.5 Air",
+           "out": 0,
+           "reason": 0,
+           "tokens": 400
+          }
+         ],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 2400
+        }
+       }
+      }
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "alive_pids": [],
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "returncode": 0,
+   "stdout": "    1 /sbin/launchd\n76395 /Applications/Antigravity.app/Contents/MacOS/Antigravity --remote-debugging-port=0\n76400 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper --type=gpu-process --user-data-dir=/Users/example/Library/Application Support/Antigravity\n76435 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --override_ide_name antigravity --subclient_type hub --override_ide_version 2.40.1 --override_user_agent_name antigravity --https_server_port 0 --http_server_port 0 --app_data_dir antigravity --api_server_url https://generativelanguage.googleapis.com --cloud_code_endpoint https://daily-cloudcode-pa.googleapis.com --enable_sidecars --host_bridge_url=http://127.0.0.1:52820 --read_host_bridge_token_from_stdin\n76452 /Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper --import=file:///Users/example/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js main.mjs\n76453 /Applications/Antigravity.app/Contents/Resources/bin/language_server multicall schedule CRON_TZ=Asia/Taipei 0 20 * * * --reuse-conversation agentapi new-conversation -- 定时任务提示词（已删）\n"
+  }
+ ],
+ "env": {
+  "TOKEI_AGY_BIN": "/nonexistent/agy"
+ }
+}

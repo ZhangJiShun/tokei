@@ -1,0 +1,11 @@
+{
+ "now": 1797313300,
+ "hooks": "claude",
+ "call": {
+  "old": "scan_claude_plan",
+  "new": "claude"
+ },
+ "mtimes": {
+  "Library/Application Support/Claude/Cache/Cache_Data/aaaa1111_0": 1797313270
+ }
+}

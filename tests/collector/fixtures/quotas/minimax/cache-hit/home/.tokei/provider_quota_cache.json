@@ -1,0 +1,20 @@
+{
+ "version": 1,
+ "providers": {
+  "minimax": {
+   "marker": "2c0e430a5dcad0be26f9a9be66028ccb68cfaaa57ba71edbdc972e0c83d73678",
+   "fetched_at": 1765760200,
+   "quota": {
+    "available": true,
+    "plan": "Token Plan",
+    "account": null,
+    "windows": [],
+    "details": [],
+    "source": "minimax-api",
+    "region": "cn",
+    "updated": 1765758900,
+    "stale": false
+   }
+  }
+ }
+}

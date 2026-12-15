@@ -1,0 +1,60 @@
+{
+ "commands": [],
+ "output": {
+  "pct": 64.25,
+  "plan": "SuperGrok Heavy",
+  "products": [
+   {
+    "name": "GROK_BUILD",
+    "pct": 64.25
+   }
+  ],
+  "reset": 1767225600,
+  "source": "log",
+  "stale": false,
+  "updated": 1765759800,
+  "window": "month"
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-grok-access-token"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+  }
+ ],
+ "state": {
+  ".tokei/grok_quota_cache.json": {
+   "fetched_at": 1765760400.0,
+   "quota": {
+    "pct": 64.25,
+    "plan": "SuperGrok Heavy",
+    "products": [
+     {
+      "name": "GROK_BUILD",
+      "pct": 64.25
+     }
+    ],
+    "reset": 1767225600,
+    "source": "log",
+    "stale": false,
+    "updated": 1765759800,
+    "window": "month"
+   },
+   "source": "log"
+  }
+ }
+}

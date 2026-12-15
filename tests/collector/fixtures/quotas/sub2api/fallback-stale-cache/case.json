@@ -1,0 +1,17 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_sub2api_quota",
+  "new": "sub2api"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://relay.example.com/v1/usage?days=30&timezone=Asia%2FShanghai",
+   "error": {
+    "type": "URLError",
+    "message": "timed out"
+   }
+  }
+ ]
+}

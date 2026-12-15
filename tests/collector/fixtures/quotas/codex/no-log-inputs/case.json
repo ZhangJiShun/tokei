@@ -1,0 +1,126 @@
+{
+ "now": 1797314100,
+ "call": {
+  "old": "_codex_quota_case",
+  "new": "codex"
+ },
+ "hooks": "codex",
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/wham/usage",
+   "status": 200,
+   "json": {
+    "user_id": "user-EXAMPLE00000000000000000",
+    "account_id": "00000000-0000-4000-8000-000000000001",
+    "email": "user@example.com",
+    "plan_type": "plus",
+    "rate_limit": {
+     "allowed": true,
+     "limit_reached": false,
+     "primary_window": {
+      "used_percent": 22,
+      "limit_window_seconds": 18000,
+      "reset_after_seconds": 17383,
+      "reset_at": 1797331472
+     },
+     "secondary_window": {
+      "used_percent": 25,
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 549917,
+      "reset_at": 1797864006
+     }
+    },
+    "code_review_rate_limit": null,
+    "additional_rate_limits": null,
+    "model_usage": {
+     "gpt-6-astra": {
+      "available": true,
+      "available_at": null,
+      "credits_would_enable": false
+     }
+    },
+    "credits": {
+     "has_credits": false,
+     "unlimited": false,
+     "overage_limit_reached": false,
+     "balance": "0",
+     "approx_local_messages": [
+      0,
+      0
+     ],
+     "approx_cloud_messages": [
+      0,
+      0
+     ]
+    },
+    "spend_control": {
+     "reached": false,
+     "individual_limit": null
+    },
+    "rate_limit_reached_type": null,
+    "promo": null,
+    "rate_limit_reset_credits": {
+     "available_count": 0,
+     "applicable_available_count": 0
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+   "status": 200,
+   "json": {
+    "credits": [],
+    "available_count": 0,
+    "total_earned_count": 3,
+    "immediate_reset_purchase_eligible": false,
+    "history_enabled": true
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27?timezone_offset_min=0",
+   "status": 200,
+   "json": {
+    "accounts": {
+     "00000000-0000-4000-8000-000000000001": {
+      "entitlement": {
+       "has_active_subscription": true,
+       "is_active_subscription_gratis": false,
+       "subscription_plan": "chatgptplusplan",
+       "expires_at": "2027-01-05T11:11:28+00:00",
+       "renews_at": "2027-01-05T05:11:28+00:00",
+       "cancels_at": null,
+       "billing_period": "monthly",
+       "billing_currency": "USD"
+      },
+      "account": {
+       "plan_type": "plus",
+       "structure": "personal"
+      }
+     },
+     "default": {
+      "entitlement": {
+       "has_active_subscription": true,
+       "is_active_subscription_gratis": false,
+       "subscription_plan": "chatgptplusplan",
+       "expires_at": "2027-01-05T11:11:28+00:00",
+       "renews_at": "2027-01-05T05:11:28+00:00",
+       "cancels_at": null,
+       "billing_period": "monthly",
+       "billing_currency": "USD"
+      },
+      "account": {
+       "plan_type": "plus",
+       "structure": "personal"
+      }
+     }
+    },
+    "account_ordering": [
+     "00000000-0000-4000-8000-000000000001"
+    ]
+   }
+  }
+ ]
+}

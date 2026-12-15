@@ -1,0 +1,49 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "input": null
+  },
+  {
+   "argv": [
+    "~/.local/bin/agy",
+    "--version"
+   ],
+   "input": null
+  }
+ ],
+ "output": {},
+ "requests": [],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "version_cache": {
+    "key": [
+     "~/.local/bin/agy",
+     1797227416000000000,
+     17
+    ],
+    "version": null
+   },
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "version": 1,
+   "windows": {}
+  }
+ }
+}

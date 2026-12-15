@@ -1,0 +1,92 @@
+{
+ "now": 1797314100,
+ "call": {
+  "old": "_codex_quota_case",
+  "new": "codex"
+ },
+ "hooks": "codex",
+ "http": [],
+ "codex_logs": {
+  "limits": {
+   "any": [
+    "2026-12-15T05:54:00+00:00",
+    {
+     "limit_id": "codex_other",
+     "limit_name": null,
+     "primary": {
+      "used_percent": 10.0,
+      "window_minutes": null,
+      "resets_at": 1797314700
+     },
+     "secondary": {
+      "used_percent": 20.0,
+      "window_minutes": null,
+      "resets_at": 1797321300
+     },
+     "credits": {
+      "has_credits": false,
+      "unlimited": false,
+      "balance": "0"
+     },
+     "plan_type": "pro",
+     "rate_limit_reached_type": null
+    }
+   ],
+   "reserve": [
+    "2026-12-15T05:53:00+00:00",
+    {
+     "limit_id": "base_model_inference",
+     "limit_name": null,
+     "primary": {
+      "used_percent": 70.0,
+      "window_minutes": 10080,
+      "resets_at": 1797310500
+     },
+     "secondary": null,
+     "credits": {
+      "has_credits": false,
+      "unlimited": false,
+      "balance": "0"
+     },
+     "plan_type": "pro",
+     "rate_limit_reached_type": null
+    }
+   ]
+  },
+  "days": {
+   "main": {},
+   "reserve": {
+    "2026-12-15": {
+     "in": 0,
+     "out": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   }
+  }
+ }
+}

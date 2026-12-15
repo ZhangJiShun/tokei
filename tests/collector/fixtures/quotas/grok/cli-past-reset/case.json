@@ -1,0 +1,33 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_grok_quota",
+  "new": "grok"
+ },
+ "hooks": "grok",
+ "commands": [
+  {
+   "argv": [
+    "~/.grok/bin/grok",
+    "usage",
+    "--json"
+   ],
+   "returncode": 0,
+   "stdout": "{\"status\": \"ok\", \"usedPercent\": 5, \"resetsAt\": \"2025-12-14T00:00:00Z\", \"period\": \"weekly\"}"
+  }
+ ],
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+   "status": 200,
+   "error": {
+    "type": "URLError",
+    "message": "offline"
+   }
+  }
+ ],
+ "mtimes": {
+  ".grok/auth.json": 1765700000
+ }
+}

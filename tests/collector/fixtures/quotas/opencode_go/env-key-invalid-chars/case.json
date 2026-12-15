@@ -1,0 +1,10 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_opencode_go_quota",
+  "new": "opencode_go"
+ },
+ "env": {
+  "OPENCODE_GO_API_KEY": "bad key"
+ }
+}

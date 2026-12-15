@@ -1,0 +1,23 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_sub2api_quota",
+  "new": "sub2api"
+ },
+ "env": {
+  "SUB2API_API_KEY": " fake-env-key ",
+  "SUB2API_BASE_URL": "http://127.0.0.1:8080/v1/usage",
+  "TZ": "Europe/Berlin"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "http://127.0.0.1:8080/v1/usage?days=30&timezone=Europe%2FBerlin",
+   "status": 200,
+   "json": {
+    "planName": "Basic"
+   }
+  }
+ ],
+ "tz": "Europe/Berlin"
+}

@@ -1,0 +1,45 @@
+{
+ "version": 1,
+ "windows": {
+  "gemini-5h": {
+   "remaining": 0.5,
+   "reset": 1797223816,
+   "observed_at": 1797213816,
+   "source": "antigravity-local",
+   "pending": null
+  },
+  "3p-5h": {
+   "remaining": 0.5,
+   "reset": null,
+   "observed_at": 1796622616,
+   "source": "antigravity-local",
+   "pending": null
+  },
+  "gemini-weekly": {
+   "remaining": 0.5,
+   "reset": 1797400216,
+   "observed_at": 1797313716,
+   "source": "antigravity-local",
+   "pending": null
+  },
+  "3p-weekly": {
+   "remaining": 0.7,
+   "reset": 1797486616,
+   "observed_at": 1797310816,
+   "source": "antigravity-local",
+   "pending": null
+  },
+  "foo-5h": {
+   "remaining": 0.1,
+   "reset": 1797313916,
+   "observed_at": 1797313716,
+   "source": "antigravity-local",
+   "pending": null
+  },
+  "bogus": "x"
+ },
+ "account": "user@example.com",
+ "plan": "Google AI Ultra",
+ "last_source": "antigravity-local",
+ "last_reading_at": 1797313716
+}

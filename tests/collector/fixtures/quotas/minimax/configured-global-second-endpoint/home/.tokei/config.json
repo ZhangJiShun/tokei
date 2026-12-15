@@ -1,0 +1,5 @@
+{
+ "minimax_quota_enabled": true,
+ "minimax_api_key": "sk-cp-fake-minimax",
+ "minimax_region": "cn"
+}

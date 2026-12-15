@@ -1,0 +1,16 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "Token Plan",
+  "region": "cn",
+  "source": "minimax-api",
+  "stale": false,
+  "updated": 1765758900,
+  "windows": []
+ },
+ "requests": [],
+ "state": {}
+}

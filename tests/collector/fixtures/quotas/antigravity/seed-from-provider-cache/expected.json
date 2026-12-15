@@ -1,0 +1,107 @@
+{
+ "commands": [],
+ "output": {
+  "account": "user@example.com",
+  "available": true,
+  "details": [],
+  "plan": "Pro",
+  "source": "cache",
+  "stale": true,
+  "updated": 1797309816,
+  "windows": [
+   {
+    "cadence": "5h",
+    "detail": null,
+    "group": "gemini",
+    "id": "antigravity-gemini-5h",
+    "reset": 1797317416,
+    "title": "Gemini 5h",
+    "updated": 1797309816,
+    "usage_known": true,
+    "used_pct": 25.0,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": "暂时无法读取",
+    "group": "gemini",
+    "id": "antigravity-gemini-weekly",
+    "reset": 1797400216,
+    "title": "Gemini 周",
+    "updated": 1797309816,
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 10080
+   },
+   {
+    "cadence": "5h",
+    "detail": null,
+    "group": "3p",
+    "id": "antigravity-3p-5h",
+    "reset": 1797321016,
+    "title": "Claude/GPT 5h",
+    "updated": 1797309816,
+    "usage_known": true,
+    "used_pct": 100.0,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": "暂时无法读取",
+    "group": "3p",
+    "id": "antigravity-3p-weekly",
+    "reset": null,
+    "title": "Claude/GPT 周",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "account": "user@example.com",
+   "last_reading_at": 1797309816.0,
+   "last_source": "antigravity-local",
+   "plan": "Pro",
+   "version": 1,
+   "windows": {
+    "3p-5h": {
+     "observed_at": 1797309816.0,
+     "pending": null,
+     "remaining": 0.0,
+     "reset": 1797321016,
+     "source": "antigravity-local"
+    },
+    "gemini-5h": {
+     "observed_at": 1797309816.0,
+     "pending": null,
+     "remaining": 0.75,
+     "reset": 1797317416,
+     "source": "antigravity-local"
+    },
+    "gemini-weekly": {
+     "observed_at": 1797309816.0,
+     "pending": null,
+     "remaining": null,
+     "reset": 1797400216,
+     "source": "antigravity-local"
+    }
+   }
+  }
+ }
+}

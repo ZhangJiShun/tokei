@@ -1,0 +1,12 @@
+{
+ "call": {
+  "old": "tokei_grok_bot",
+  "new": "grok_bot"
+ },
+ "env": {
+  "TOKEI_GROK_BOT_QUOTA": "1",
+  "TOKEI_GROK_BOT_HELPER_BLOCKED": "1"
+ },
+ "now": 1765760400,
+ "hooks": "grok_bot"
+}

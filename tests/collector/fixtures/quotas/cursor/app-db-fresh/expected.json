@@ -1,0 +1,915 @@
+{
+ "commands": [],
+ "output": {
+  "cursor": {
+   "account": " Someone@Example.com ",
+   "available": true,
+   "details": [
+    {
+     "label": "套餐用量",
+     "value": "$24.00 / $60.00"
+    },
+    {
+     "label": "按量预算",
+     "value": "$2.50 / $10.00"
+    }
+   ],
+   "plan": "Cursor Pro+",
+   "source": "cursor-api",
+   "stale": false,
+   "updated": 1765760400,
+   "usage": {
+    "days": {
+     "2025-12-13": {
+      "cost": 0.0,
+      "cr": 0,
+      "cw": 0,
+      "hours": [
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       15,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "in": 10,
+      "models": {
+       "unknown": {
+        "cost": 0.0,
+        "cr": 0,
+        "cw": 0,
+        "in": 10,
+        "out": 5,
+        "reason": 0,
+        "tokens": 15
+       }
+      },
+      "out": 5,
+      "reason": 0,
+      "requests": 1,
+      "tokens": 15
+     },
+     "2025-12-15": {
+      "cost": 0.155,
+      "cr": 5000,
+      "cw": 800,
+      "hours": [
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       500,
+       7300,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "in": 1600,
+      "models": {
+       "claude-4.5-sonnet-thinking": {
+        "cost": 0.125,
+        "cr": 5000,
+        "cw": 800,
+        "in": 1200,
+        "out": 300,
+        "reason": 0,
+        "tokens": 7300
+       },
+       "gpt-5": {
+        "cost": 0.03,
+        "cr": 0,
+        "cw": 0,
+        "in": 400,
+        "out": 100,
+        "reason": 0,
+        "tokens": 500
+       }
+      },
+      "out": 400,
+      "reason": 0,
+      "requests": 2,
+      "tokens": 7800
+     }
+    },
+    "ranges": {
+     "all": {
+      "cost": 0.155,
+      "cr": 5000,
+      "cw": 800,
+      "hit": 67.47638326585695,
+      "in": 1610,
+      "models": [
+       {
+        "cost": 0.125,
+        "cr": 5000,
+        "cw": 800,
+        "in": 1200,
+        "name": "Sonnet 4.5",
+        "out": 300,
+        "reason": 0,
+        "tokens": 7300
+       },
+       {
+        "cost": 0.03,
+        "cr": 0,
+        "cw": 0,
+        "in": 400,
+        "name": "GPT-5",
+        "out": 100,
+        "reason": 0,
+        "tokens": 500
+       },
+       {
+        "cost": 0.0,
+        "cr": 0,
+        "cw": 0,
+        "in": 10,
+        "name": "未知",
+        "out": 5,
+        "reason": 0,
+        "tokens": 15
+       }
+      ],
+      "out": 405,
+      "reason": 0,
+      "requests": 3,
+      "tokens": 7815
+     },
+     "last_week": {
+      "cost": 0.0,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 10,
+      "models": [
+       {
+        "cost": 0.0,
+        "cr": 0,
+        "cw": 0,
+        "in": 10,
+        "name": "未知",
+        "out": 5,
+        "reason": 0,
+        "tokens": 15
+       }
+      ],
+      "out": 5,
+      "reason": 0,
+      "requests": 1,
+      "tokens": 15
+     },
+     "month": {
+      "cost": 0.155,
+      "cr": 5000,
+      "cw": 800,
+      "hit": 67.47638326585695,
+      "in": 1610,
+      "models": [
+       {
+        "cost": 0.125,
+        "cr": 5000,
+        "cw": 800,
+        "in": 1200,
+        "name": "Sonnet 4.5",
+        "out": 300,
+        "reason": 0,
+        "tokens": 7300
+       },
+       {
+        "cost": 0.03,
+        "cr": 0,
+        "cw": 0,
+        "in": 400,
+        "name": "GPT-5",
+        "out": 100,
+        "reason": 0,
+        "tokens": 500
+       },
+       {
+        "cost": 0.0,
+        "cr": 0,
+        "cw": 0,
+        "in": 10,
+        "name": "未知",
+        "out": 5,
+        "reason": 0,
+        "tokens": 15
+       }
+      ],
+      "out": 405,
+      "reason": 0,
+      "requests": 3,
+      "tokens": 7815
+     },
+     "today": {
+      "cost": 0.155,
+      "cr": 5000,
+      "cw": 800,
+      "hit": 67.56756756756756,
+      "in": 1600,
+      "models": [
+       {
+        "cost": 0.125,
+        "cr": 5000,
+        "cw": 800,
+        "in": 1200,
+        "name": "Sonnet 4.5",
+        "out": 300,
+        "reason": 0,
+        "tokens": 7300
+       },
+       {
+        "cost": 0.03,
+        "cr": 0,
+        "cw": 0,
+        "in": 400,
+        "name": "GPT-5",
+        "out": 100,
+        "reason": 0,
+        "tokens": 500
+       }
+      ],
+      "out": 400,
+      "reason": 0,
+      "requests": 2,
+      "tokens": 7800
+     },
+     "week": {
+      "cost": 0.155,
+      "cr": 5000,
+      "cw": 800,
+      "hit": 67.56756756756756,
+      "in": 1600,
+      "models": [
+       {
+        "cost": 0.125,
+        "cr": 5000,
+        "cw": 800,
+        "in": 1200,
+        "name": "Sonnet 4.5",
+        "out": 300,
+        "reason": 0,
+        "tokens": 7300
+       },
+       {
+        "cost": 0.03,
+        "cr": 0,
+        "cw": 0,
+        "in": 400,
+        "name": "GPT-5",
+        "out": 100,
+        "reason": 0,
+        "tokens": 500
+       }
+      ],
+      "out": 400,
+      "reason": 0,
+      "requests": 2,
+      "tokens": 7800
+     },
+     "year": {
+      "cost": 0.155,
+      "cr": 5000,
+      "cw": 800,
+      "hit": 67.47638326585695,
+      "in": 1610,
+      "models": [
+       {
+        "cost": 0.125,
+        "cr": 5000,
+        "cw": 800,
+        "in": 1200,
+        "name": "Sonnet 4.5",
+        "out": 300,
+        "reason": 0,
+        "tokens": 7300
+       },
+       {
+        "cost": 0.03,
+        "cr": 0,
+        "cw": 0,
+        "in": 400,
+        "name": "GPT-5",
+        "out": 100,
+        "reason": 0,
+        "tokens": 500
+       },
+       {
+        "cost": 0.0,
+        "cr": 0,
+        "cw": 0,
+        "in": 10,
+        "name": "未知",
+        "out": 5,
+        "reason": 0,
+        "tokens": 15
+       }
+      ],
+      "out": 405,
+      "reason": 0,
+      "requests": 3,
+      "tokens": 7815
+     },
+     "yesterday": {
+      "cost": 0.0,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 0,
+      "models": [],
+      "out": 0,
+      "reason": 0,
+      "requests": 0,
+      "tokens": 0
+     }
+    }
+   },
+   "windows": [
+    {
+     "detail": null,
+     "id": "cursor-auto",
+     "reset": 1767225600,
+     "title": "Cursor 模型",
+     "usage_known": true,
+     "used_pct": 12.5,
+     "window_minutes": 44640
+    },
+    {
+     "detail": null,
+     "id": "cursor-api",
+     "reset": 1767225600,
+     "title": "第三方模型",
+     "usage_known": true,
+     "used_pct": 40.0,
+     "window_minutes": 44640
+    }
+   ]
+  },
+  "errors": {},
+  "grok_bot": {},
+  "state": {
+   "consistent": true,
+   "current_info": {
+    "account": "someone@example.com",
+    "acct_key": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "conflict": false,
+    "marker": "64ab8342b2723b8febefc7cb065299f8654effd515b0bec09cbaa9f83f7fc6d1",
+    "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "usage_ok": null
+   },
+   "request_info": {
+    "account": "someone@example.com",
+    "acct_key": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "conflict": false,
+    "marker": "64ab8342b2723b8febefc7cb065299f8654effd515b0bec09cbaa9f83f7fc6d1",
+    "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "usage_ok": true
+   }
+  }
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImVtYWlsIjogInNvbWVvbmVAZXhhbXBsZS5jb20iLCAiZXhwIjogMTc2NTg0NjgwMH0.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImVtYWlsIjogInNvbWVvbmVAZXhhbXBsZS5jb20iLCAiZXhwIjogMTc2NTg0NjgwMH0.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/auth/me"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImVtYWlsIjogInNvbWVvbmVAZXhhbXBsZS5jb20iLCAiZXhwIjogMTc2NTg0NjgwMH0.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/usage?user=user_FAKE123"
+  },
+  {
+   "body": {},
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImVtYWlsIjogInNvbWVvbmVAZXhhbXBsZS5jb20iLCAiZXhwIjogMTc2NTg0NjgwMH0.sig"
+    ],
+    [
+     "Origin",
+     "https://cursor.com"
+    ]
+   ],
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-sand-usage-status"
+  },
+  {
+   "body": {
+    "endDate": "1765760400000",
+    "page": 1,
+    "pageSize": 1000,
+    "startDate": "1735660800000"
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImVtYWlsIjogInNvbWVvbmVAZXhhbXBsZS5jb20iLCAiZXhwIjogMTc2NTg0NjgwMH0.sig"
+    ],
+    [
+     "Origin",
+     "https://cursor.com"
+    ]
+   ],
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-filtered-usage-events"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "cursor": {
+     "fetched_at": 1765760400,
+     "marker": "64ab8342b2723b8febefc7cb065299f8654effd515b0bec09cbaa9f83f7fc6d1",
+     "quota": {
+      "account": " Someone@Example.com ",
+      "available": true,
+      "details": [
+       {
+        "label": "套餐用量",
+        "value": "$24.00 / $60.00"
+       },
+       {
+        "label": "按量预算",
+        "value": "$2.50 / $10.00"
+       }
+      ],
+      "plan": "Cursor Pro+",
+      "source": "cursor-api",
+      "stale": false,
+      "updated": 1765760400,
+      "usage": {
+       "days": {
+        "2025-12-13": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          15,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+         ],
+         "in": 10,
+         "models": {
+          "unknown": {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 10,
+           "out": 5,
+           "reason": 0,
+           "tokens": 15
+          }
+         },
+         "out": 5,
+         "reason": 0,
+         "requests": 1,
+         "tokens": 15
+        },
+        "2025-12-15": {
+         "cost": 0.155,
+         "cr": 5000,
+         "cw": 800,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          500,
+          7300,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+         ],
+         "in": 1600,
+         "models": {
+          "claude-4.5-sonnet-thinking": {
+           "cost": 0.125,
+           "cr": 5000,
+           "cw": 800,
+           "in": 1200,
+           "out": 300,
+           "reason": 0,
+           "tokens": 7300
+          },
+          "gpt-5": {
+           "cost": 0.03,
+           "cr": 0,
+           "cw": 0,
+           "in": 400,
+           "out": 100,
+           "reason": 0,
+           "tokens": 500
+          }
+         },
+         "out": 400,
+         "reason": 0,
+         "requests": 2,
+         "tokens": 7800
+        }
+       },
+       "ranges": {
+        "all": {
+         "cost": 0.155,
+         "cr": 5000,
+         "cw": 800,
+         "hit": 67.47638326585695,
+         "in": 1610,
+         "models": [
+          {
+           "cost": 0.125,
+           "cr": 5000,
+           "cw": 800,
+           "in": 1200,
+           "name": "Sonnet 4.5",
+           "out": 300,
+           "reason": 0,
+           "tokens": 7300
+          },
+          {
+           "cost": 0.03,
+           "cr": 0,
+           "cw": 0,
+           "in": 400,
+           "name": "GPT-5",
+           "out": 100,
+           "reason": 0,
+           "tokens": 500
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 10,
+           "name": "未知",
+           "out": 5,
+           "reason": 0,
+           "tokens": 15
+          }
+         ],
+         "out": 405,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 7815
+        },
+        "last_week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 10,
+         "models": [
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 10,
+           "name": "未知",
+           "out": 5,
+           "reason": 0,
+           "tokens": 15
+          }
+         ],
+         "out": 5,
+         "reason": 0,
+         "requests": 1,
+         "tokens": 15
+        },
+        "month": {
+         "cost": 0.155,
+         "cr": 5000,
+         "cw": 800,
+         "hit": 67.47638326585695,
+         "in": 1610,
+         "models": [
+          {
+           "cost": 0.125,
+           "cr": 5000,
+           "cw": 800,
+           "in": 1200,
+           "name": "Sonnet 4.5",
+           "out": 300,
+           "reason": 0,
+           "tokens": 7300
+          },
+          {
+           "cost": 0.03,
+           "cr": 0,
+           "cw": 0,
+           "in": 400,
+           "name": "GPT-5",
+           "out": 100,
+           "reason": 0,
+           "tokens": 500
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 10,
+           "name": "未知",
+           "out": 5,
+           "reason": 0,
+           "tokens": 15
+          }
+         ],
+         "out": 405,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 7815
+        },
+        "today": {
+         "cost": 0.155,
+         "cr": 5000,
+         "cw": 800,
+         "hit": 67.56756756756756,
+         "in": 1600,
+         "models": [
+          {
+           "cost": 0.125,
+           "cr": 5000,
+           "cw": 800,
+           "in": 1200,
+           "name": "Sonnet 4.5",
+           "out": 300,
+           "reason": 0,
+           "tokens": 7300
+          },
+          {
+           "cost": 0.03,
+           "cr": 0,
+           "cw": 0,
+           "in": 400,
+           "name": "GPT-5",
+           "out": 100,
+           "reason": 0,
+           "tokens": 500
+          }
+         ],
+         "out": 400,
+         "reason": 0,
+         "requests": 2,
+         "tokens": 7800
+        },
+        "week": {
+         "cost": 0.155,
+         "cr": 5000,
+         "cw": 800,
+         "hit": 67.56756756756756,
+         "in": 1600,
+         "models": [
+          {
+           "cost": 0.125,
+           "cr": 5000,
+           "cw": 800,
+           "in": 1200,
+           "name": "Sonnet 4.5",
+           "out": 300,
+           "reason": 0,
+           "tokens": 7300
+          },
+          {
+           "cost": 0.03,
+           "cr": 0,
+           "cw": 0,
+           "in": 400,
+           "name": "GPT-5",
+           "out": 100,
+           "reason": 0,
+           "tokens": 500
+          }
+         ],
+         "out": 400,
+         "reason": 0,
+         "requests": 2,
+         "tokens": 7800
+        },
+        "year": {
+         "cost": 0.155,
+         "cr": 5000,
+         "cw": 800,
+         "hit": 67.47638326585695,
+         "in": 1610,
+         "models": [
+          {
+           "cost": 0.125,
+           "cr": 5000,
+           "cw": 800,
+           "in": 1200,
+           "name": "Sonnet 4.5",
+           "out": 300,
+           "reason": 0,
+           "tokens": 7300
+          },
+          {
+           "cost": 0.03,
+           "cr": 0,
+           "cw": 0,
+           "in": 400,
+           "name": "GPT-5",
+           "out": 100,
+           "reason": 0,
+           "tokens": 500
+          },
+          {
+           "cost": 0.0,
+           "cr": 0,
+           "cw": 0,
+           "in": 10,
+           "name": "未知",
+           "out": 5,
+           "reason": 0,
+           "tokens": 15
+          }
+         ],
+         "out": 405,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 7815
+        },
+        "yesterday": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        }
+       }
+      },
+      "windows": [
+       {
+        "detail": null,
+        "id": "cursor-auto",
+        "reset": 1767225600,
+        "title": "Cursor 模型",
+        "usage_known": true,
+        "used_pct": 12.5,
+        "window_minutes": 44640
+       },
+       {
+        "detail": null,
+        "id": "cursor-api",
+        "reset": 1767225600,
+        "title": "第三方模型",
+        "usage_known": true,
+        "used_pct": 40.0,
+        "window_minutes": 44640
+       }
+      ]
+     },
+     "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+     "usage_ok": true
+    },
+    "grok_bot": {
+     "fetched_at": 1765760400,
+     "marker": "64ab8342b2723b8febefc7cb065299f8654effd515b0bec09cbaa9f83f7fc6d1",
+     "quota": {
+      "account": null,
+      "available": true,
+      "details": [],
+      "plan": "SuperGrok",
+      "source": "cursor-sand-api",
+      "stale": false,
+      "updated": 1765760400,
+      "windows": [
+       {
+        "detail": null,
+        "id": "grok-bot-period",
+        "reset": 1766106000,
+        "title": "本周期额度",
+        "usage_known": true,
+        "used_pct": 37.5,
+        "window_minutes": 10080
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

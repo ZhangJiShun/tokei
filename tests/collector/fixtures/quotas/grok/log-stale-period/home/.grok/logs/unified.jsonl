@@ -1,0 +1,1 @@
+{"ts": "2025-11-20T00:00:00Z", "msg": "billing: fetched credits config", "ctx": {"config": {"creditUsagePercent": 64.25, "currentPeriod": {"type": "BILLING_PERIOD_TYPE_WEEKLY", "start": "2025-11-14T00:00:00Z", "end": "2025-11-21T00:00:00Z"}, "productUsage": [{"product": "GROK_BUILD", "usagePercent": 64.25}]}}}

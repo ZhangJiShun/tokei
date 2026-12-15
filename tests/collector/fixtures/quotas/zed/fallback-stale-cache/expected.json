@@ -1,0 +1,33 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "plan": "Zed Pro",
+  "source": "cache",
+  "stale": true,
+  "updated": 1765759200,
+  "windows": []
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "12345 fake-zed-token"
+    ],
+    [
+     "User-agent",
+     "Tokei/1.0"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cloud.zed.dev/client/users/me"
+  }
+ ],
+ "state": {}
+}

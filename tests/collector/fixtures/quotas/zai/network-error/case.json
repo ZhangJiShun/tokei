@@ -1,0 +1,17 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zai_quota",
+  "new": "zai"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/quota/limit",
+   "error": {
+    "type": "URLError",
+    "message": "timed out"
+   }
+  }
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "GLM Coding Pro",
+  "source": "cache",
+  "stale": true,
+  "updated": 1765760340,
+  "windows": []
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/quota/limit"
+  }
+ ],
+ "state": {}
+}

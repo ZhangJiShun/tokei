@@ -1,0 +1,626 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": false,
+  "details": [],
+  "plan": null,
+  "source": "grok-bot-api",
+  "stale": false,
+  "updated": 1765760370,
+  "usage": {
+   "days": {
+    "2025-12-12": {
+     "cost": 0.04,
+     "cr": 3000,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4200
+     ],
+     "in": 1000,
+     "models": {
+      "grok-code-fast": {
+       "cost": 0.04,
+       "cr": 3000,
+       "cw": 0,
+       "in": 1000,
+       "out": 200,
+       "reason": 0,
+       "tokens": 4200
+      }
+     },
+     "out": 200,
+     "reason": 0,
+     "requests": 1,
+     "tokens": 4200
+    },
+    "2025-12-13": {
+     "cost": 0.04,
+     "cr": 3000,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      4200,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 1000,
+     "models": {
+      "grok-code-fast": {
+       "cost": 0.04,
+       "cr": 3000,
+       "cw": 0,
+       "in": 1000,
+       "out": 200,
+       "reason": 0,
+       "tokens": 4200
+      }
+     },
+     "out": 200,
+     "reason": 0,
+     "requests": 1,
+     "tokens": 4200
+    },
+    "2025-12-14": {
+     "cost": 0.04,
+     "cr": 3000,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4200,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 1000,
+     "models": {
+      "grok-code-fast": {
+       "cost": 0.04,
+       "cr": 3000,
+       "cw": 0,
+       "in": 1000,
+       "out": 200,
+       "reason": 0,
+       "tokens": 4200
+      }
+     },
+     "out": 200,
+     "reason": 0,
+     "requests": 1,
+     "tokens": 4200
+    }
+   },
+   "ranges": {
+    "all": {
+     "cost": 0.12,
+     "coverage": "本年",
+     "cr": 9000,
+     "cw": 0,
+     "hit": 75.0,
+     "in": 3000,
+     "models": [
+      {
+       "cost": 0.12,
+       "cr": 9000,
+       "cw": 0,
+       "in": 3000,
+       "name": "Grok Code Fast",
+       "out": 600,
+       "reason": 0,
+       "tokens": 12600
+      }
+     ],
+     "out": 600,
+     "reason": 0,
+     "requests": 3,
+     "tokens": 12600
+    },
+    "last_week": {
+     "cost": 0.12,
+     "cr": 9000,
+     "cw": 0,
+     "hit": 75.0,
+     "in": 3000,
+     "models": [
+      {
+       "cost": 0.12,
+       "cr": 9000,
+       "cw": 0,
+       "in": 3000,
+       "name": "Grok Code Fast",
+       "out": 600,
+       "reason": 0,
+       "tokens": 12600
+      }
+     ],
+     "out": 600,
+     "reason": 0,
+     "requests": 3,
+     "tokens": 12600
+    },
+    "month": {
+     "cost": 0.12,
+     "cr": 9000,
+     "cw": 0,
+     "hit": 75.0,
+     "in": 3000,
+     "models": [
+      {
+       "cost": 0.12,
+       "cr": 9000,
+       "cw": 0,
+       "in": 3000,
+       "name": "Grok Code Fast",
+       "out": 600,
+       "reason": 0,
+       "tokens": 12600
+      }
+     ],
+     "out": 600,
+     "reason": 0,
+     "requests": 3,
+     "tokens": 12600
+    },
+    "today": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "year": {
+     "cost": 0.12,
+     "cr": 9000,
+     "cw": 0,
+     "hit": 75.0,
+     "in": 3000,
+     "models": [
+      {
+       "cost": 0.12,
+       "cr": 9000,
+       "cw": 0,
+       "in": 3000,
+       "name": "Grok Code Fast",
+       "out": 600,
+       "reason": 0,
+       "tokens": 12600
+      }
+     ],
+     "out": 600,
+     "reason": 0,
+     "requests": 3,
+     "tokens": 12600
+    },
+    "yesterday": {
+     "cost": 0.04,
+     "cr": 3000,
+     "cw": 0,
+     "hit": 75.0,
+     "in": 1000,
+     "models": [
+      {
+       "cost": 0.04,
+       "cr": 3000,
+       "cw": 0,
+       "in": 1000,
+       "name": "Grok Code Fast",
+       "out": 200,
+       "reason": 0,
+       "tokens": 4200
+      }
+     ],
+     "out": 200,
+     "reason": 0,
+     "requests": 1,
+     "tokens": 4200
+    }
+   }
+  },
+  "usage_fetch": {
+   "received_events": 5,
+   "reported_events": 9,
+   "status": "partial"
+  },
+  "windows": []
+ },
+ "requests": [],
+ "state": {
+  ".tokei/grok_bot_helper.json": "<deleted>",
+  ".tokei/grok_bot_helper.state.json": {
+   "done": true,
+   "marker": "0454b5b2d62ac4767241c361db40b7dcb4840428d1bce864ff132b6c1cd4aa8b",
+   "pid": 99999999,
+   "started": 1765760340
+  },
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "grok_bot": {
+     "fetched_at": 1765760400,
+     "marker": "0454b5b2d62ac4767241c361db40b7dcb4840428d1bce864ff132b6c1cd4aa8b",
+     "quota": {
+      "account": null,
+      "available": false,
+      "details": [],
+      "plan": null,
+      "source": "grok-bot-api",
+      "stale": false,
+      "updated": 1765760370,
+      "usage": {
+       "days": {
+        "2025-12-12": {
+         "cost": 0.04,
+         "cr": 3000,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          4200
+         ],
+         "in": 1000,
+         "models": {
+          "grok-code-fast": {
+           "cost": 0.04,
+           "cr": 3000,
+           "cw": 0,
+           "in": 1000,
+           "out": 200,
+           "reason": 0,
+           "tokens": 4200
+          }
+         },
+         "out": 200,
+         "reason": 0,
+         "requests": 1,
+         "tokens": 4200
+        },
+        "2025-12-13": {
+         "cost": 0.04,
+         "cr": 3000,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          4200,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+         ],
+         "in": 1000,
+         "models": {
+          "grok-code-fast": {
+           "cost": 0.04,
+           "cr": 3000,
+           "cw": 0,
+           "in": 1000,
+           "out": 200,
+           "reason": 0,
+           "tokens": 4200
+          }
+         },
+         "out": 200,
+         "reason": 0,
+         "requests": 1,
+         "tokens": 4200
+        },
+        "2025-12-14": {
+         "cost": 0.04,
+         "cr": 3000,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          4200,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+         ],
+         "in": 1000,
+         "models": {
+          "grok-code-fast": {
+           "cost": 0.04,
+           "cr": 3000,
+           "cw": 0,
+           "in": 1000,
+           "out": 200,
+           "reason": 0,
+           "tokens": 4200
+          }
+         },
+         "out": 200,
+         "reason": 0,
+         "requests": 1,
+         "tokens": 4200
+        }
+       },
+       "ranges": {
+        "all": {
+         "cost": 0.12,
+         "coverage": "本年",
+         "cr": 9000,
+         "cw": 0,
+         "hit": 75.0,
+         "in": 3000,
+         "models": [
+          {
+           "cost": 0.12,
+           "cr": 9000,
+           "cw": 0,
+           "in": 3000,
+           "name": "Grok Code Fast",
+           "out": 600,
+           "reason": 0,
+           "tokens": 12600
+          }
+         ],
+         "out": 600,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 12600
+        },
+        "last_week": {
+         "cost": 0.12,
+         "cr": 9000,
+         "cw": 0,
+         "hit": 75.0,
+         "in": 3000,
+         "models": [
+          {
+           "cost": 0.12,
+           "cr": 9000,
+           "cw": 0,
+           "in": 3000,
+           "name": "Grok Code Fast",
+           "out": 600,
+           "reason": 0,
+           "tokens": 12600
+          }
+         ],
+         "out": 600,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 12600
+        },
+        "month": {
+         "cost": 0.12,
+         "cr": 9000,
+         "cw": 0,
+         "hit": 75.0,
+         "in": 3000,
+         "models": [
+          {
+           "cost": 0.12,
+           "cr": 9000,
+           "cw": 0,
+           "in": 3000,
+           "name": "Grok Code Fast",
+           "out": 600,
+           "reason": 0,
+           "tokens": 12600
+          }
+         ],
+         "out": 600,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 12600
+        },
+        "today": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "year": {
+         "cost": 0.12,
+         "cr": 9000,
+         "cw": 0,
+         "hit": 75.0,
+         "in": 3000,
+         "models": [
+          {
+           "cost": 0.12,
+           "cr": 9000,
+           "cw": 0,
+           "in": 3000,
+           "name": "Grok Code Fast",
+           "out": 600,
+           "reason": 0,
+           "tokens": 12600
+          }
+         ],
+         "out": 600,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 12600
+        },
+        "yesterday": {
+         "cost": 0.04,
+         "cr": 3000,
+         "cw": 0,
+         "hit": 75.0,
+         "in": 1000,
+         "models": [
+          {
+           "cost": 0.04,
+           "cr": 3000,
+           "cw": 0,
+           "in": 1000,
+           "name": "Grok Code Fast",
+           "out": 200,
+           "reason": 0,
+           "tokens": 4200
+          }
+         ],
+         "out": 200,
+         "reason": 0,
+         "requests": 1,
+         "tokens": 4200
+        }
+       }
+      },
+      "usage_fetch": {
+       "received_events": 5,
+       "reported_events": 9,
+       "status": "partial"
+      },
+      "windows": []
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

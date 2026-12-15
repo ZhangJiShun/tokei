@@ -1,0 +1,15 @@
+{
+ "commands": [],
+ "output": {
+  "cursor": {},
+  "errors": {},
+  "grok_bot": {},
+  "state": {
+   "consistent": true,
+   "current_info": null,
+   "request_info": null
+  }
+ },
+ "requests": [],
+ "state": {}
+}

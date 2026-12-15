@@ -1,0 +1,607 @@
+{
+ "commands": [],
+ "output": {
+  "cursor": {
+   "account": "someone@example.com",
+   "available": true,
+   "details": [
+    {
+     "label": "套餐用量",
+     "value": "$24.00 / $60.00"
+    },
+    {
+     "label": "按量预算",
+     "value": "$2.50 / $10.00"
+    }
+   ],
+   "plan": "Cursor Pro+",
+   "source": "cursor-api",
+   "stale": false,
+   "updated": 1765760400,
+   "usage": {
+    "days": {
+     "2025-01-02": {
+      "in": 10,
+      "requests": 1,
+      "tokens": 10
+     },
+     "2025-12-14": {
+      "cost": 0.5,
+      "cr": 0,
+      "cw": 0,
+      "hours": [
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "in": 500,
+      "models": {
+       "gpt-5": {
+        "cost": 0.5,
+        "cr": 0,
+        "cw": 0,
+        "in": 500,
+        "out": 400,
+        "reason": 0,
+        "tokens": 900
+       }
+      },
+      "out": 400,
+      "reason": 0,
+      "requests": 2,
+      "tokens": 900
+     }
+    },
+    "ranges": {
+     "all": {
+      "cost": 0.5,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 510,
+      "models": [
+       {
+        "cost": 0.5,
+        "cr": 0,
+        "cw": 0,
+        "in": 500,
+        "name": "GPT-5",
+        "out": 400,
+        "reason": 0,
+        "tokens": 900
+       }
+      ],
+      "out": 400,
+      "reason": 0,
+      "requests": 3,
+      "tokens": 910
+     },
+     "last_week": {
+      "cost": 0.5,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 500,
+      "models": [
+       {
+        "cost": 0.5,
+        "cr": 0,
+        "cw": 0,
+        "in": 500,
+        "name": "GPT-5",
+        "out": 400,
+        "reason": 0,
+        "tokens": 900
+       }
+      ],
+      "out": 400,
+      "reason": 0,
+      "requests": 2,
+      "tokens": 900
+     },
+     "month": {
+      "cost": 0.5,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 500,
+      "models": [
+       {
+        "cost": 0.5,
+        "cr": 0,
+        "cw": 0,
+        "in": 500,
+        "name": "GPT-5",
+        "out": 400,
+        "reason": 0,
+        "tokens": 900
+       }
+      ],
+      "out": 400,
+      "reason": 0,
+      "requests": 2,
+      "tokens": 900
+     },
+     "today": {
+      "cost": 0.0,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 0,
+      "models": [],
+      "out": 0,
+      "reason": 0,
+      "requests": 0,
+      "tokens": 0
+     },
+     "week": {
+      "cost": 0.0,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 0,
+      "models": [],
+      "out": 0,
+      "reason": 0,
+      "requests": 0,
+      "tokens": 0
+     },
+     "year": {
+      "cost": 0.5,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 510,
+      "models": [
+       {
+        "cost": 0.5,
+        "cr": 0,
+        "cw": 0,
+        "in": 500,
+        "name": "GPT-5",
+        "out": 400,
+        "reason": 0,
+        "tokens": 900
+       }
+      ],
+      "out": 400,
+      "reason": 0,
+      "requests": 3,
+      "tokens": 910
+     },
+     "yesterday": {
+      "cost": 0.5,
+      "cr": 0,
+      "cw": 0,
+      "hit": 0.0,
+      "in": 500,
+      "models": [
+       {
+        "cost": 0.5,
+        "cr": 0,
+        "cw": 0,
+        "in": 500,
+        "name": "GPT-5",
+        "out": 400,
+        "reason": 0,
+        "tokens": 900
+       }
+      ],
+      "out": 400,
+      "reason": 0,
+      "requests": 2,
+      "tokens": 900
+     }
+    }
+   },
+   "windows": [
+    {
+     "detail": null,
+     "id": "cursor-auto",
+     "reset": 1767225600,
+     "title": "Cursor 模型",
+     "usage_known": true,
+     "used_pct": 12.5,
+     "window_minutes": 44640
+    },
+    {
+     "detail": null,
+     "id": "cursor-api",
+     "reset": 1767225600,
+     "title": "第三方模型",
+     "usage_known": true,
+     "used_pct": 40.0,
+     "window_minutes": 44640
+    }
+   ]
+  },
+  "errors": {},
+  "grok_bot": {},
+  "state": {
+   "consistent": true,
+   "current_info": {
+    "account": "auth0|user_fake123",
+    "acct_key": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "conflict": false,
+    "marker": "f548a991b142f92ca16cfb49a58a20238b5d5ca1a00ac00f2450db87955f1342",
+    "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "usage_ok": null
+   },
+   "request_info": {
+    "account": "someone@example.com",
+    "acct_key": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "conflict": false,
+    "marker": "f548a991b142f92ca16cfb49a58a20238b5d5ca1a00ac00f2450db87955f1342",
+    "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+    "usage_ok": false
+   }
+  }
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImV4cCI6IDE3NjU4NDY4MDB9.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImV4cCI6IDE3NjU4NDY4MDB9.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/auth/me"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImV4cCI6IDE3NjU4NDY4MDB9.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/usage?user=user_FAKE123"
+  },
+  {
+   "body": {},
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImV4cCI6IDE3NjU4NDY4MDB9.sig"
+    ],
+    [
+     "Origin",
+     "https://cursor.com"
+    ]
+   ],
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-sand-usage-status"
+  },
+  {
+   "body": {
+    "endDate": "1765760400000",
+    "page": 1,
+    "pageSize": 1000,
+    "startDate": "1735660800000"
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImV4cCI6IDE3NjU4NDY4MDB9.sig"
+    ],
+    [
+     "Origin",
+     "https://cursor.com"
+    ]
+   ],
+   "method": "POST",
+   "url": "https://cursor.com/api/dashboard/get-filtered-usage-events"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "cursor": {
+     "fetched_at": 1765760400,
+     "marker": "f548a991b142f92ca16cfb49a58a20238b5d5ca1a00ac00f2450db87955f1342",
+     "quota": {
+      "account": "someone@example.com",
+      "available": true,
+      "details": [
+       {
+        "label": "套餐用量",
+        "value": "$24.00 / $60.00"
+       },
+       {
+        "label": "按量预算",
+        "value": "$2.50 / $10.00"
+       }
+      ],
+      "plan": "Cursor Pro+",
+      "source": "cursor-api",
+      "stale": false,
+      "updated": 1765760400,
+      "usage": {
+       "days": {
+        "2025-01-02": {
+         "in": 10,
+         "requests": 1,
+         "tokens": 10
+        },
+        "2025-12-14": {
+         "cost": 0.5,
+         "cr": 0,
+         "cw": 0,
+         "hours": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+         ],
+         "in": 500,
+         "models": {
+          "gpt-5": {
+           "cost": 0.5,
+           "cr": 0,
+           "cw": 0,
+           "in": 500,
+           "out": 400,
+           "reason": 0,
+           "tokens": 900
+          }
+         },
+         "out": 400,
+         "reason": 0,
+         "requests": 2,
+         "tokens": 900
+        }
+       },
+       "ranges": {
+        "all": {
+         "cost": 0.5,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 510,
+         "models": [
+          {
+           "cost": 0.5,
+           "cr": 0,
+           "cw": 0,
+           "in": 500,
+           "name": "GPT-5",
+           "out": 400,
+           "reason": 0,
+           "tokens": 900
+          }
+         ],
+         "out": 400,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 910
+        },
+        "last_week": {
+         "cost": 0.5,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 500,
+         "models": [
+          {
+           "cost": 0.5,
+           "cr": 0,
+           "cw": 0,
+           "in": 500,
+           "name": "GPT-5",
+           "out": 400,
+           "reason": 0,
+           "tokens": 900
+          }
+         ],
+         "out": 400,
+         "reason": 0,
+         "requests": 2,
+         "tokens": 900
+        },
+        "month": {
+         "cost": 0.5,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 500,
+         "models": [
+          {
+           "cost": 0.5,
+           "cr": 0,
+           "cw": 0,
+           "in": 500,
+           "name": "GPT-5",
+           "out": 400,
+           "reason": 0,
+           "tokens": 900
+          }
+         ],
+         "out": 400,
+         "reason": 0,
+         "requests": 2,
+         "tokens": 900
+        },
+        "today": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "week": {
+         "cost": 0.0,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 0,
+         "models": [],
+         "out": 0,
+         "reason": 0,
+         "requests": 0,
+         "tokens": 0
+        },
+        "year": {
+         "cost": 0.5,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 510,
+         "models": [
+          {
+           "cost": 0.5,
+           "cr": 0,
+           "cw": 0,
+           "in": 500,
+           "name": "GPT-5",
+           "out": 400,
+           "reason": 0,
+           "tokens": 900
+          }
+         ],
+         "out": 400,
+         "reason": 0,
+         "requests": 3,
+         "tokens": 910
+        },
+        "yesterday": {
+         "cost": 0.5,
+         "cr": 0,
+         "cw": 0,
+         "hit": 0.0,
+         "in": 500,
+         "models": [
+          {
+           "cost": 0.5,
+           "cr": 0,
+           "cw": 0,
+           "in": 500,
+           "name": "GPT-5",
+           "out": 400,
+           "reason": 0,
+           "tokens": 900
+          }
+         ],
+         "out": 400,
+         "reason": 0,
+         "requests": 2,
+         "tokens": 900
+        }
+       }
+      },
+      "windows": [
+       {
+        "detail": null,
+        "id": "cursor-auto",
+        "reset": 1767225600,
+        "title": "Cursor 模型",
+        "usage_known": true,
+        "used_pct": 12.5,
+        "window_minutes": 44640
+       },
+       {
+        "detail": null,
+        "id": "cursor-api",
+        "reset": 1767225600,
+        "title": "第三方模型",
+        "usage_known": true,
+        "used_pct": 40.0,
+        "window_minutes": 44640
+       }
+      ]
+     },
+     "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+     "usage_ok": false
+    }
+   },
+   "version": 1
+  }
+ }
+}

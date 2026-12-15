@@ -1,0 +1,132 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "exceeded": true,
+  "expires_at": null,
+  "is_team": false,
+  "plan_expiration": null,
+  "remaining": 125.0,
+  "remaining_pct": null,
+  "segments": [
+   {
+    "expires_at": null,
+    "id": "plan",
+    "kind": "plan_credits",
+    "percentage_used": 80.0,
+    "remaining": 100.0,
+    "renews_at": 1767139200,
+    "total": 500.0,
+    "unit": null,
+    "used": null
+   },
+   {
+    "expires_at": null,
+    "id": "add_on",
+    "kind": "extra",
+    "percentage_used": null,
+    "remaining": 25.0,
+    "renews_at": null,
+    "total": null,
+    "unit": "credit",
+    "used": null
+   }
+  ],
+  "shared": {
+   "expires_at": 1767225600,
+   "percentage_used": null,
+   "remaining": 0.0,
+   "total": 0.0,
+   "unit": null,
+   "used": null
+  },
+  "source": "mcp",
+  "stale": false,
+  "updated": 1765760400
+ },
+ "requests": [
+  {
+   "body": {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "method": "tools/call",
+    "params": {
+     "arguments": {
+      "key": "qwenwork.usage"
+     },
+     "name": "qw_query"
+    }
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json, text/event-stream"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ],
+    [
+     "X-api-key",
+     "abababababababababababababababababababababababababababababababab"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:43123/"
+  }
+ ],
+ "state": {
+  ".tokei/qwenwork_quota_cache.json": {
+   "config_marker": "1:1:1765700000000000000:43123:1:1:1765600000000000000:23",
+   "fetched_at": 1765760400.0,
+   "quota": {
+    "available": true,
+    "exceeded": true,
+    "expires_at": null,
+    "is_team": false,
+    "plan_expiration": null,
+    "remaining": 125.0,
+    "remaining_pct": null,
+    "segments": [
+     {
+      "expires_at": null,
+      "id": "plan",
+      "kind": "plan_credits",
+      "percentage_used": 80.0,
+      "remaining": 100.0,
+      "renews_at": 1767139200,
+      "total": 500.0,
+      "unit": null,
+      "used": null
+     },
+     {
+      "expires_at": null,
+      "id": "add_on",
+      "kind": "extra",
+      "percentage_used": null,
+      "remaining": 25.0,
+      "renews_at": null,
+      "total": null,
+      "unit": "credit",
+      "used": null
+     }
+    ],
+    "shared": {
+     "expires_at": 1767225600,
+     "percentage_used": null,
+     "remaining": 0.0,
+     "total": 0.0,
+     "unit": null,
+     "used": null
+    },
+    "source": "mcp",
+    "stale": false,
+    "updated": 1765760400
+   }
+  }
+ }
+}

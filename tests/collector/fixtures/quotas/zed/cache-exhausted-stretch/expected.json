@@ -1,0 +1,19 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "plan": "Zed Pro",
+  "source": "zed-cloud",
+  "stale": false,
+  "updated": 1765759200,
+  "windows": [
+   {
+    "id": "zed-predictions",
+    "reset": 1765767600,
+    "used_pct": 100.0
+   }
+  ]
+ },
+ "requests": [],
+ "state": {}
+}

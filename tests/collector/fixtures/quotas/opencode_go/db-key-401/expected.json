@@ -1,0 +1,48 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/usr/bin/curl",
+    "-q",
+    "--silent",
+    "--proto",
+    "=https",
+    "--max-time",
+    "5",
+    "--max-filesize",
+    "65536",
+    "--limit-rate",
+    "65536",
+    "--header",
+    "@-",
+    "--header",
+    "Accept: application/json",
+    "--write-out",
+    "\\n%{http_code}",
+    "--url",
+    "https://opencode.ai/inference/go/v1/usage"
+   ],
+   "input": "Authorization: Bearer fake-db-go-key\n"
+  }
+ ],
+ "output": {
+  "available": false,
+  "status": "invalid_key"
+ },
+ "requests": [],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "opencode_go": {
+     "fetched_at": 1765760400,
+     "marker": "f77bb37a87408c10a544b27501d05b241568b92137a915384c9d7502c588a2b8",
+     "quota": {
+      "available": false,
+      "status": "invalid_key"
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

@@ -1,0 +1,16 @@
+{
+ "version_cache": {
+  "key": [
+   "~/.local/bin/agy",
+   1797227416000000000,
+   17
+  ],
+  "version": [
+   1,
+   2,
+   0
+  ]
+ },
+ "failures": 3,
+ "reason": "timeout"
+}

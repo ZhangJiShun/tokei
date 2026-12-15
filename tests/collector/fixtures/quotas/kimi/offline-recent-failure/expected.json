@@ -1,0 +1,16 @@
+{
+ "commands": [],
+ "output": {
+  "_identity": "edd7b9fdff493c9860d967029e736bea76962200be2692d0de93297abe5d7171",
+  "p5": 30.0,
+  "p5_stale": false,
+  "plan": "LEVEL_BASIC",
+  "pw": 55.5,
+  "pw_stale": false,
+  "q_updated": 1765759400,
+  "r5": 1765764000,
+  "rw": 1765846800
+ },
+ "requests": [],
+ "state": {}
+}

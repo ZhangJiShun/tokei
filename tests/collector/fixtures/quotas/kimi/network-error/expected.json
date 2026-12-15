@@ -1,0 +1,31 @@
+{
+ "commands": [],
+ "output": {},
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-kimi-access-token"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.kimi.com/coding/v1/usages"
+  }
+ ],
+ "state": {
+  ".tokei/kimi_quota_cache.json": {
+   "auth_key": "edd7b9fdff493c9860d967029e736bea76962200be2692d0de93297abe5d7171",
+   "last_failure_at": 1765760400.0
+  }
+ }
+}

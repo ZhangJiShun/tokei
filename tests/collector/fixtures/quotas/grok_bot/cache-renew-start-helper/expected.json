@@ -1,0 +1,40 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "umask 077; trap 'rm -f \"$1\" \"$4\"' EXIT; \"$0\" --grok-bot-data-json --since \"$3\" > \"$1\" && mv -f \"$1\" \"$2\"",
+    "~/helper/grok-helper",
+    "~/.tokei/grok_bot_helper.json.PID.tmp",
+    "~/.tokei/grok_bot_helper.json",
+    "1765555200000",
+    "~/.tokei/.grok-bot-consent-*"
+   ],
+   "input": null,
+   "popen": true
+  }
+ ],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "SuperGrok",
+  "source": "grok-bot-api",
+  "stale": false,
+  "updated": 1765760200,
+  "windows": [
+   {
+    "detail": null,
+    "id": "grok-bot-period",
+    "reset": 1766106000,
+    "title": "本周期额度",
+    "usage_known": true,
+    "used_pct": 37.5,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [],
+ "state": {}
+}

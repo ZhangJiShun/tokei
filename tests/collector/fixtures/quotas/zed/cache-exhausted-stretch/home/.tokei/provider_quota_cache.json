@@ -1,0 +1,1 @@
+{"version": 1, "providers": {"zed": {"marker": "757967683666478adb7fde87eccb839080cbc77c76c3bee6665fa253a677612b", "fetched_at": 1765758600, "quota": {"available": true, "plan": "Zed Pro", "windows": [{"id": "zed-predictions", "used_pct": 100.0, "reset": 1765767600}], "source": "zed-cloud", "updated": 1765759200, "stale": false}}}}

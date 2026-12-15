@@ -1,0 +1,30 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "mtimes": {
+  ".local/bin/agy": 1797227416
+ },
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "returncode": 0,
+   "stdout": "12345 /Users/example/.local/bin/agy --model gemini\n"
+  },
+  {
+   "argv": [
+    "~/.local/bin/agy",
+    "--version"
+   ],
+   "timeout": true
+  }
+ ]
+}

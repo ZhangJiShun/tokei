@@ -1,0 +1,14 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "env": {
+  "TOKEI_AGY_BIN": "/nonexistent/agy"
+ },
+ "mtimes": {
+  ".gemini/antigravity-cli/conversations/abc.db-wal": 1797313756
+ }
+}

@@ -1,0 +1,8 @@
+{
+ "call": {
+  "old": "tokei_cursor",
+  "new": "cursor"
+ },
+ "now": 1765760400,
+ "hooks": "cursor"
+}

@@ -1,0 +1,139 @@
+{
+ "commands": [],
+ "output": {
+  "account": "example-user",
+  "available": true,
+  "details": [
+   {
+    "label": "账号",
+    "value": "Example User"
+   },
+   {
+    "label": "Personal",
+    "value": "Zed Pro"
+   },
+   {
+    "label": "Team",
+    "secondary": "当前组织",
+    "value": "Custom Team Plan"
+   }
+  ],
+  "plan": "Zed Pro + Custom Team Plan",
+  "source": "zed-cloud",
+  "stale": false,
+  "updated": 1765760400,
+  "windows": [
+   {
+    "detail": "2000 / 2000 predictions",
+    "id": "zed-predictions",
+    "reset": null,
+    "title": "Edit Predictions",
+    "usage_known": true,
+    "used_pct": 100.0,
+    "window_minutes": null
+   },
+   {
+    "detail": null,
+    "id": "zed-cycle",
+    "reset": 1767225600,
+    "title": "订阅周期",
+    "usage_known": true,
+    "used_pct": 45.295699,
+    "window_minutes": 44640
+   },
+   {
+    "detail": "Overdue invoices",
+    "id": "zed-overdue",
+    "reset": null,
+    "title": "账单",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": null
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "12345 fake-zed-token"
+    ],
+    [
+     "User-agent",
+     "Tokei/1.0"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cloud.zed.dev/client/users/me"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "zed": {
+     "fetched_at": 1765760400,
+     "marker": "757967683666478adb7fde87eccb839080cbc77c76c3bee6665fa253a677612b",
+     "quota": {
+      "account": "example-user",
+      "available": true,
+      "details": [
+       {
+        "label": "账号",
+        "value": "Example User"
+       },
+       {
+        "label": "Personal",
+        "value": "Zed Pro"
+       },
+       {
+        "label": "Team",
+        "secondary": "当前组织",
+        "value": "Custom Team Plan"
+       }
+      ],
+      "plan": "Zed Pro + Custom Team Plan",
+      "source": "zed-cloud",
+      "stale": false,
+      "updated": 1765760400,
+      "windows": [
+       {
+        "detail": "2000 / 2000 predictions",
+        "id": "zed-predictions",
+        "reset": null,
+        "title": "Edit Predictions",
+        "usage_known": true,
+        "used_pct": 100.0,
+        "window_minutes": null
+       },
+       {
+        "detail": null,
+        "id": "zed-cycle",
+        "reset": 1767225600,
+        "title": "订阅周期",
+        "usage_known": true,
+        "used_pct": 45.295699,
+        "window_minutes": 44640
+       },
+       {
+        "detail": "Overdue invoices",
+        "id": "zed-overdue",
+        "reset": null,
+        "title": "账单",
+        "usage_known": false,
+        "used_pct": null,
+        "window_minutes": null
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "sub2api_quota_enabled": true,
+ "sub2api_base_url": "https://relay.example.com"
+}

@@ -1,0 +1,124 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "Token Plan",
+  "region": "global",
+  "source": "minimax-api",
+  "stale": false,
+  "updated": 1765760400,
+  "windows": [
+   {
+    "detail": null,
+    "id": "minimax-5h",
+    "reset": 1765764000,
+    "title": "5小时额度",
+    "usage_known": true,
+    "used_pct": 65.0,
+    "window_minutes": 300
+   },
+   {
+    "detail": null,
+    "id": "minimax-weekly",
+    "reset": 1765933200,
+    "title": "周额度",
+    "usage_known": true,
+    "used_pct": 50.0,
+    "window_minutes": 10080
+   },
+   {
+    "detail": "6/10 次",
+    "id": "minimax-video",
+    "reset": 1765761000,
+    "title": "视频额度",
+    "usage_known": true,
+    "used_pct": 60.0,
+    "window_minutes": null
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer sk-cp-fake-minimax"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer sk-cp-fake-minimax"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://www.minimax.io/v1/token_plan/remains"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "minimax": {
+     "fetched_at": 1765760400,
+     "marker": "2c0e430a5dcad0be26f9a9be66028ccb68cfaaa57ba71edbdc972e0c83d73678",
+     "quota": {
+      "account": null,
+      "available": true,
+      "details": [],
+      "plan": "Token Plan",
+      "region": "global",
+      "source": "minimax-api",
+      "stale": false,
+      "updated": 1765760400,
+      "windows": [
+       {
+        "detail": null,
+        "id": "minimax-5h",
+        "reset": 1765764000,
+        "title": "5小时额度",
+        "usage_known": true,
+        "used_pct": 65.0,
+        "window_minutes": 300
+       },
+       {
+        "detail": null,
+        "id": "minimax-weekly",
+        "reset": 1765933200,
+        "title": "周额度",
+        "usage_known": true,
+        "used_pct": 50.0,
+        "window_minutes": 10080
+       },
+       {
+        "detail": "6/10 次",
+        "id": "minimax-video",
+        "reset": 1765761000,
+        "title": "视频额度",
+        "usage_known": true,
+        "used_pct": 60.0,
+        "window_minutes": null
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

@@ -1,0 +1,91 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "input": null
+  },
+  {
+   "argv": [
+    "/usr/sbin/lsof",
+    "-nP",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-a",
+    "-p",
+    "31337"
+   ],
+   "input": null
+  }
+ ],
+ "output": {
+  "raised": "TimeoutError: timed out"
+ },
+ "requests": [
+  {
+   "body": {
+    "forceRefresh": true
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+  },
+  {
+   "body": {
+    "forceRefresh": true
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ]
+   ],
+   "method": "POST",
+   "url": "https://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+  }
+ ],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "version": 1,
+   "windows": {}
+  }
+ }
+}

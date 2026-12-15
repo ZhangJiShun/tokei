@@ -1,0 +1,19 @@
+{
+ "version": 1,
+ "providers": {
+  "zai": {
+   "marker": "8ece3a1f16f29e0178adfca409930db2bf3e27bcfcb249850081c8c81b0f8d6b",
+   "fetched_at": 1765759200,
+   "quota": {
+    "available": true,
+    "plan": "GLM Coding Pro",
+    "account": null,
+    "windows": [],
+    "details": [],
+    "source": "zai-api",
+    "updated": 1765760340,
+    "stale": false
+   }
+  }
+ }
+}

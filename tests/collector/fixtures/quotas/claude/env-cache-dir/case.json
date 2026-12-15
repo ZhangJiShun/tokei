@@ -1,0 +1,14 @@
+{
+ "env": {
+  "TOKEI_CLAUDE_CACHE_DIR": "~/other-cache"
+ },
+ "now": 1797313300,
+ "hooks": "claude",
+ "call": {
+  "old": "scan_claude_plan",
+  "new": "claude"
+ },
+ "mtimes": {
+  "other-cache/zz_0": 1797313250
+ }
+}

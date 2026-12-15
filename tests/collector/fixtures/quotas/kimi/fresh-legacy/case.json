@@ -1,0 +1,49 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "tokei_kimi_quota",
+  "new": "kimi"
+ },
+ "hooks": "kimi",
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://api.kimi.com/coding/v1/usages",
+   "status": 200,
+   "json": {
+    "limits": [
+     {
+      "window": {
+       "duration": 7,
+       "timeUnit": "TIME_UNIT_DAY"
+      },
+      "detail": {
+       "limit": 10,
+       "used": 1
+      }
+     },
+     "junk",
+     {
+      "window": {
+       "duration": "5",
+       "timeUnit": "TIME_UNIT_HOUR"
+      },
+      "detail": {
+       "limit": "100",
+       "remaining": "40",
+       "resetTime": "2025-12-15T02:30:00Z"
+      }
+     }
+    ],
+    "usage": {
+     "limit": 1000,
+     "used": 1200,
+     "reset_at": "2025-12-20T00:00:00+08:00"
+    },
+    "user": {
+     "membership": "x"
+    }
+   }
+  }
+ ]
+}

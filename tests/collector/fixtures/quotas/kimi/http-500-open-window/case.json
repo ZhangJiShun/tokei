@@ -1,0 +1,16 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "tokei_kimi_quota",
+  "new": "kimi"
+ },
+ "hooks": "kimi",
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://api.kimi.com/coding/v1/usages",
+   "status": 500,
+   "body": "busy"
+  }
+ ]
+}

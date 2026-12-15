@@ -1,0 +1,26 @@
+{
+ "version": 1,
+ "providers": {
+  "opencode_go": {
+   "marker": "4bff7920389155f789dc0a8769eca0fbdc9e5c6bf18b9b62b4acd9cc55998028",
+   "fetched_at": 1765759200,
+   "quota": {
+    "available": true,
+    "windows": [
+     {
+      "id": "opencode-go-5h",
+      "title": "5 小时",
+      "used_pct": 10.0,
+      "reset": 1765761000,
+      "window_minutes": 300,
+      "detail": null,
+      "usage_known": true
+     }
+    ],
+    "source": "opencode_go",
+    "updated": 1765759400
+   },
+   "attempted_at": 1765760390
+  }
+ }
+}

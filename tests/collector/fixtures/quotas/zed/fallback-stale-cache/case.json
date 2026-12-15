@@ -1,0 +1,15 @@
+{
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cloud.zed.dev/client/users/me",
+   "status": 503,
+   "body": "busy"
+  }
+ ],
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zed_quota",
+  "new": "zed"
+ }
+}

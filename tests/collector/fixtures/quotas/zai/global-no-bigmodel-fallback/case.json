@@ -1,0 +1,10 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zai_quota",
+  "new": "zai"
+ },
+ "env": {
+  "BIGMODEL_API_KEY": "fake-bigmodel-key"
+ }
+}

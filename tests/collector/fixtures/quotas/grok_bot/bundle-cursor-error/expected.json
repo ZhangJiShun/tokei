@@ -1,0 +1,41 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "SuperGrok",
+  "source": "grok-bot-api",
+  "stale": false,
+  "updated": 1765760300,
+  "windows": [
+   {
+    "detail": null,
+    "id": "grok-bot-period",
+    "reset": 1766106000,
+    "title": "本周期额度",
+    "usage_known": true,
+    "used_pct": 37.5,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Cookie",
+     "WorkosCursorSessionToken=user_FAKE123%3A%3AeyJhbGciOiAibm9uZSJ9.eyJzdWIiOiAiYXV0aDB8dXNlcl9GQUtFMTIzIiwgImVtYWlsIjogInNvbWVvbmVAZXhhbXBsZS5jb20iLCAiZXhwIjogMTc2NTg0NjgwMH0.sig"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary"
+  }
+ ],
+ "state": {}
+}

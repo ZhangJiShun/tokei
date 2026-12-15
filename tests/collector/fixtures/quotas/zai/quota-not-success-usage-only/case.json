@@ -1,0 +1,67 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zai_quota",
+  "new": "zai"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/quota/limit",
+   "status": 200,
+   "json": {
+    "success": false,
+    "code": 1001
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/model-usage?startTime=2025-11-15+00%3A00%3A00&endTime=2025-12-15+09%3A59%3A59",
+   "status": 200,
+   "json": {
+    "success": true,
+    "code": 200,
+    "data": {
+     "x_time": [
+      "2025-12-13 10:00",
+      "2025-12-14 23:00",
+      "2025-12-15 08:00",
+      "bad",
+      7,
+      "2025-12-01T03:00:00+00:00"
+     ],
+     "modelDataList": [
+      {
+       "modelName": "glm-4.6",
+       "tokensUsage": [
+        1000,
+        2000,
+        3000,
+        9,
+        9,
+        500
+       ]
+      },
+      {
+       "modelName": " ",
+       "tokensUsage": [
+        10,
+        -5,
+        "20",
+        1
+       ]
+      },
+      {
+       "modelName": "GLM-4.5-Air",
+       "tokensUsage": [
+        0,
+        400
+       ]
+      },
+      "bad"
+     ]
+    }
+   }
+  }
+ ]
+}

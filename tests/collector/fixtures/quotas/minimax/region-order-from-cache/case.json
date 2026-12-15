@@ -1,0 +1,38 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_minimax_quota",
+  "new": "minimax"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://api.minimax.io/v1/api/openplatform/coding_plan/remains",
+   "status": 200,
+   "json": {
+    "base_resp": {
+     "status_code": 1004
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+   "status": 200,
+   "json": {
+    "base_resp": {
+     "status_code": "0"
+    },
+    "model_remains": [
+     {
+      "model_name": "MiniMax-M2.5",
+      "current_interval_total_count": 1500,
+      "current_interval_usage_count": 1600,
+      "remains_time": -5,
+      "current_weekly_status": 3
+     }
+    ]
+   }
+  }
+ ]
+}

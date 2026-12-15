@@ -1,0 +1,31 @@
+{
+ "version": 1,
+ "providers": {
+  "cursor": {
+   "marker": "64ab8342b2723b8febefc7cb065299f8654effd515b0bec09cbaa9f83f7fc6d1",
+   "fetched_at": 1765759400,
+   "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+   "usage_ok": false,
+   "quota": {
+    "available": true,
+    "plan": "Cursor Pro",
+    "account": "someone@example.com",
+    "windows": [
+     {
+      "id": "cursor-api",
+      "title": "第三方模型",
+      "used_pct": 50.0,
+      "reset": 1765764000,
+      "window_minutes": 44640,
+      "detail": null,
+      "usage_known": true
+     }
+    ],
+    "details": [],
+    "source": "cursor-api",
+    "updated": 1765759400,
+    "stale": false
+   }
+  }
+ }
+}

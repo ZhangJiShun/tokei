@@ -1,0 +1,34 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "mtimes": {
+  ".local/bin/agy": 1797227416
+ },
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "returncode": 0,
+   "stdout": "12345 /Users/example/.local/bin/agy --model gemini\n"
+  },
+  {
+   "argv": [
+    "~/.local/bin/agy",
+    "-p",
+    "/usage",
+    "--output-format",
+    "json"
+   ],
+   "returncode": 0,
+   "stdout": "{\"status\": \"SUCCESS\", \"command\": {\"name\": \"usage\", \"data\": {\"groups\": [{\"name\": \"Gemini Models\", \"buckets\": [{\"id\": \"gemini-5h\", \"window\": \"5h\", \"name\": \"Limit\", \"remaining_fraction\": null, \"reset_time\": \"2026-12-15T06:50:16Z\"}]}]}}}"
+  }
+ ]
+}

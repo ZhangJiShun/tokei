@@ -1,0 +1,31 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [
+   {
+    "label": "本机账号",
+    "secondary": "取订阅期最长的一个",
+    "value": "2 个"
+   }
+  ],
+  "plan": "Devin Free",
+  "source": "devin-app-cache",
+  "stale": true,
+  "updated": 1765753200,
+  "windows": [
+   {
+    "detail": "剩余 10 / 25 条",
+    "id": "devin-messages",
+    "reset": null,
+    "title": "消息额度",
+    "usage_known": true,
+    "used_pct": 60.0,
+    "window_minutes": null
+   }
+  ]
+ },
+ "requests": [],
+ "state": {}
+}

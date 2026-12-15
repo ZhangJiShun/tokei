@@ -1,0 +1,78 @@
+{
+ "version": 1,
+ "providers": {
+  "cursor": {
+   "marker": "f548a991b142f92ca16cfb49a58a20238b5d5ca1a00ac00f2450db87955f1342",
+   "fetched_at": 1765760000,
+   "sub_marker": "6749e8a09f1091ba5eff9d4b5736a3b20b9008197b2a77ca750fdc6b55e2c879",
+   "usage_ok": true,
+   "quota": {
+    "available": true,
+    "plan": "Cursor Pro",
+    "account": "someone@example.com",
+    "windows": [],
+    "details": [],
+    "source": "cursor-api",
+    "updated": 1765760000,
+    "stale": false,
+    "usage": {
+     "ranges": {},
+     "days": {
+      "2025-12-14": {
+       "tokens": 900,
+       "in": 500,
+       "out": 400,
+       "cr": 0,
+       "cw": 0,
+       "reason": 0,
+       "cost": 0.5,
+       "requests": 2,
+       "models": {
+        "gpt-5": {
+         "tokens": 900,
+         "in": 500,
+         "out": 400,
+         "cr": 0,
+         "cw": 0,
+         "reason": 0,
+         "cost": 0.5
+        }
+       },
+       "hours": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+       ]
+      },
+      "2025-01-02": {
+       "tokens": 10,
+       "in": 10,
+       "requests": 1
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,45 @@
+{
+ "version": 1,
+ "providers": {
+  "antigravity": {
+   "marker": "x",
+   "fetched_at": 1797309816,
+   "quota": {
+    "available": true,
+    "plan": "Pro",
+    "account": "user@example.com",
+    "source": "antigravity-local",
+    "updated": 1797309816,
+    "stale": false,
+    "details": [],
+    "windows": [
+     {
+      "id": "antigravity-gemini-5h",
+      "used_pct": 25.0,
+      "reset": 1797317416
+     },
+     {
+      "id": "antigravity-gemini-weekly",
+      "used_pct": null,
+      "usage_known": false,
+      "reset": 1797400216
+     },
+     {
+      "id": "antigravity-3p-5h",
+      "used_pct": 130,
+      "reset": "1797321016"
+     },
+     {
+      "id": "antigravity-unknown",
+      "used_pct": 1
+     },
+     {
+      "id": "zed-predictions",
+      "used_pct": 1
+     },
+     "junk"
+    ]
+   }
+  }
+ }
+}

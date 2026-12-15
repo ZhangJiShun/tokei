@@ -1,0 +1,7 @@
+not json but billing: fetched credits config
+{"ts": "2025-12-15T00:10:00Z", "msg": "billing: fetched credits config", "ctx": {"subscriptionTier": "SuperGrok", "config": {"creditUsagePercent": 10, "currentPeriod": {"type": "BILLING_PERIOD_TYPE_MONTHLY", "start": "2025-12-01T00:00:00Z", "end": "2026-01-01T00:00:00Z"}, "productUsage": [{"product": "GROK_BUILD", "usagePercent": 64.25}]}}}
+{"ts": "2025-12-15T00:50:00Z", "msg": "billing: fetched credits config", "ctx": {"plan": "SuperGrok Heavy", "config": {"creditUsagePercent": 64.25, "currentPeriod": {"type": "BILLING_PERIOD_TYPE_MONTHLY", "start": "2025-12-01T00:00:00Z", "end": "2026-01-01T00:00:00Z"}, "productUsage": [{"product": "GROK_BUILD", "usagePercent": 64.25}]}}}
+{"ts": "2025-12-15T00:20:00Z", "msg": "billing: fetched credits config", "ctx": {"config": {"creditUsagePercent": 20, "currentPeriod": {"type": "BILLING_PERIOD_TYPE_MONTHLY", "start": "2025-12-01T00:00:00Z", "end": "2026-01-01T00:00:00Z"}, "productUsage": [{"product": "GROK_BUILD", "usagePercent": 64.25}]}}}
+{"ts": "2025-12-15T00:55:00Z", "msg": "billing: other", "ctx": {"config": {"creditUsagePercent": 64.25, "currentPeriod": {"type": "BILLING_PERIOD_TYPE_MONTHLY", "start": "2025-12-01T00:00:00Z", "end": "2026-01-01T00:00:00Z"}, "productUsage": [{"product": "GROK_BUILD", "usagePercent": 64.25}]}}}
+{"ts": "2025-12-15T00:58:00Z", "msg": "billing: fetched credits config", "ctx": "x"}
+{"msg": "unrelated"}

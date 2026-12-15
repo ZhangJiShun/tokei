@@ -1,0 +1,96 @@
+{
+ "commands": [],
+ "output": {
+  "available": true,
+  "source": "opencode_go",
+  "updated": 1765760400,
+  "windows": [
+   {
+    "detail": null,
+    "id": "opencode-go-5h",
+    "reset": 1765764000,
+    "title": "5 小时",
+    "usage_known": true,
+    "used_pct": 12.5,
+    "window_minutes": 300
+   },
+   {
+    "detail": null,
+    "id": "opencode-go-monthly",
+    "reset": 1767488400,
+    "title": "月",
+    "usage_known": true,
+    "used_pct": 60.0,
+    "window_minutes": null
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Basic b3BlbmNvZGU6ZmFrZS1zZXJ2aWNlLXBhc3N3b3Jk"
+    ]
+   ],
+   "method": "GET",
+   "url": "http://127.0.0.1:4096/api/info"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Basic b3BlbmNvZGU6ZmFrZS1zZXJ2aWNlLXBhc3N3b3Jk"
+    ]
+   ],
+   "method": "GET",
+   "url": "http://127.0.0.1:4096/api/experimental/usage/limits"
+  }
+ ],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "opencode_go": {
+     "fetched_at": 1765760400,
+     "marker": "4bff7920389155f789dc0a8769eca0fbdc9e5c6bf18b9b62b4acd9cc55998028",
+     "quota": {
+      "available": true,
+      "source": "opencode_go",
+      "updated": 1765760400,
+      "windows": [
+       {
+        "detail": null,
+        "id": "opencode-go-5h",
+        "reset": 1765764000,
+        "title": "5 小时",
+        "usage_known": true,
+        "used_pct": 12.5,
+        "window_minutes": 300
+       },
+       {
+        "detail": null,
+        "id": "opencode-go-monthly",
+        "reset": 1767488400,
+        "title": "月",
+        "usage_known": true,
+        "used_pct": 60.0,
+        "window_minutes": null
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

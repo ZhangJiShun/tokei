@@ -1,0 +1,32 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/Applications/Tokei.app/Contents/MacOS/Tokei",
+    "--grok-bot-helper-version"
+   ],
+   "input": null
+  },
+  {
+   "argv": [
+    "/Applications/Tokei.app/Contents/MacOS/Tokei",
+    "--grok-bot-resolve-helper"
+   ],
+   "input": null
+  }
+ ],
+ "output": {},
+ "requests": [],
+ "state": {
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "grok_bot": {
+     "attempt_result": "failed",
+     "attempted_at": 1765760400,
+     "marker": "0454b5b2d62ac4767241c361db40b7dcb4840428d1bce864ff132b6c1cd4aa8b"
+    }
+   },
+   "version": 1
+  }
+ }
+}

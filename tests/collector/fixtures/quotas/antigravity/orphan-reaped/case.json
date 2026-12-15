@@ -1,0 +1,27 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "alive_groups": [
+  4242
+ ],
+ "pgids": {
+  "4242": 4242
+ },
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-o",
+    "command=",
+    "-p",
+    "4242"
+   ],
+   "returncode": 0,
+   "stdout": "/Users/example/.local/bin/agy -p /usage --output-format json\n"
+  }
+ ]
+}

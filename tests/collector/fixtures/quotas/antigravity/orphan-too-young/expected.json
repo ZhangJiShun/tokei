@@ -1,0 +1,29 @@
+{
+ "commands": [],
+ "output": {},
+ "requests": [],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "probe": {
+    "pgid": 4242,
+    "pid": 4242,
+    "started": 1797313796
+   },
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "version": 1,
+   "windows": {}
+  }
+ }
+}

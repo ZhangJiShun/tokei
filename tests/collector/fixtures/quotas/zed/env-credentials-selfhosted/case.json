@@ -1,0 +1,22 @@
+{
+ "env": {
+  "TOKEI_ZED_QUOTA": "1",
+  "TOKEI_ZED_USER_ID": " 9 ",
+  "TOKEI_ZED_ACCESS_TOKEN": "env-token"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://zed.example.com/client/users/me",
+   "status": 200,
+   "json": {
+    "plan": {}
+   }
+  }
+ ],
+ "now": 1765760400,
+ "call": {
+  "old": "scan_zed_quota",
+  "new": "zed"
+ }
+}

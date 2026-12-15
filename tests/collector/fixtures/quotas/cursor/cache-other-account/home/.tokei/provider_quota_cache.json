@@ -1,0 +1,19 @@
+{
+ "version": 1,
+ "providers": {
+  "cursor": {
+   "marker": "64ab8342b2723b8febefc7cb065299f8654effd515b0bec09cbaa9f83f7fc6d1",
+   "fetched_at": 1765760300,
+   "quota": {
+    "available": true,
+    "plan": "Cursor Pro",
+    "account": "other@example.com",
+    "windows": [],
+    "details": [],
+    "source": "cursor-api",
+    "updated": 1765760300,
+    "stale": false
+   }
+  }
+ }
+}

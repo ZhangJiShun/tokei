@@ -20,6 +20,13 @@
 - 新采集器用临时缓存目录冷启动，再用同一缓存热启动跑一遍，热启动结果也必须一致。
 浮点成本因相加顺序可能有 1e-12 量级的尾差，单列统计；超过 1e-9（相对）算不同。
 数值相等但一边是 0、一边是 0.0 的也单列（旧脚本账本合并时 `0.0 or 0` 会把 0.0 变成整数 0）。
+
+额度来源另走一条路（--quotas）：额度是联网实时数据，两次请求结果会变，所以不读线上，而是让新旧两边
+对 tests/collector/fixtures/quotas/ 下录好的样本各算一遍（时间冻结、请求和命令按样本应答），
+逐字段比较返回值、发出的请求、跑过的命令和写下的状态文件。做法见 tests/collector/quota_replay.py。
+    python3 scripts/collector_compare.py --quotas                 # 全部样本
+    python3 scripts/collector_compare.py --quotas zed             # 只比某个来源
+    python3 scripts/collector_compare.py --quotas --write-golden  # 同时把旧脚本结果写成 expected.json
 """
 
 import argparse
@@ -116,6 +123,15 @@ def run_old(out_path, work_dir, tools):
         return live_days
 
     old.ledger_reconcile = capture_live_days
+    core_seen = {}
+    real_core = old._codex_core_scan_tracked
+
+    def capture_core(*args, **kwargs):
+        core = real_core(*args, **kwargs)
+        core_seen["core"] = core
+        return core
+
+    old._codex_core_scan_tracked = capture_core
     old._codex_account_info = lambda *args, **kwargs: None
     old._write_configured_sync_snapshot = lambda *args, **kwargs: None
 
@@ -141,8 +157,51 @@ def run_old(out_path, work_dir, tools):
             part["reserve_ranges"] = result["codex"]["reserve_ranges"]
             part["reserve_days"] = captured.get("codex_reserve", {})
         payload[tool] = part
+    if "codex" in tools:
+        core = core_seen.get("core") or {}
+
+        def reading(limits_key, ts_key):
+            return [core.get(ts_key), core.get(limits_key)] if core.get(ts_key) else None
+
+        payload["codex_quota_inputs"] = {
+            "limits": {slot: value for slot, value in (
+                ("codex", reading("latest_limits", "latest_ts")), ("any", reading("g_limits", "g_ts")),
+                ("reserve", reading("reserve_limits", "reserve_ts"))) if value},
+            "days": {"main": core.get("days", {}), "reserve": core.get("reserve_days", {})},
+        }
     with open(out_path, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, default=sorted)
+
+
+def new_codex_quota_inputs(cache_dir):
+    """新采集器给 Codex 额度的中间数据（日志里最新的额度读数、逐日逐小时用量）；输出里不带，只能在进程内取。"""
+    sys.path.insert(0, REPO)
+    from collector.core.pricing import PriceBook
+    from collector.core.timeutil import Ranges
+    from collector.tools import codex
+
+    return codex.scan(PriceBook(), Ranges(), cache_dir=cache_dir).get("_quota_inputs") or {}
+
+
+def compare_codex_quota_inputs(old, new):
+    """旧脚本没有小时分布的日子（老账本条目）按整天算；新的一律有，所以只在旧的有 hours 时比 hours。"""
+    old_days = {name: {day: dict(values) for day, values in days.items()}
+                for name, days in (old.get("days") or {}).items()}
+    new_days = {name: {day: {k: v for k, v in values.items() if k != "hours" or "hours" in old_days.get(name, {}).get(day, {})}
+                       for day, values in days.items() if values.get("in") or values.get("out") or day in old_days.get(name, {})}
+                for name, days in (new.get("days") or {}).items()}
+    diff = Diff()
+    diff.compare(old.get("limits") or {}, new.get("limits") or {}, "codex额度读数")
+    diff.compare(old_days, new_days, "codex额度逐日")
+    print(f"\n== codex 额度中间数据（日志里的额度读数、逐日逐小时用量）==")
+    for slot in ("codex", "any", "reserve"):
+        a, b = (old.get("limits") or {}).get(slot), (new.get("limits") or {}).get(slot)
+        print(f"  {slot:<8} 旧 {a[0] if a else '无'} / 新 {b[0] if b else '无'}")
+    print(f"  逐日 主账 {len(old_days.get('main', {}))} 天、Reserve {len(old_days.get('reserve', {}))} 天；"
+          f"字段相同 {diff.exact}，不同 {len(diff.problems)}")
+    for line in diff.problems[:20]:
+        print(f"    ✗ {line}")
+    return not diff.problems
 
 
 # ---------------------------------------------------------------- 子进程：跑新采集器
@@ -308,8 +367,44 @@ def make_snapshot(home, tools):
             shutil.copy2(source, os.path.join(home, relative))
 
 
+def compare_quotas(source=None, write_golden=False):
+    sys.path.insert(0, os.path.join(REPO, "tests", "collector"))
+    sys.path.insert(0, REPO)
+    import quota_replay
+
+    dirs = quota_replay.case_dirs(source or None)
+    if not dirs:
+        print("没有找到额度样本")
+        return 1
+    failed = 0
+    for case_dir in dirs:
+        case = quota_replay.load_case(case_dir)
+        old = quota_replay.run_old(case)
+        new = quota_replay.run_new(case)
+        diffs = quota_replay.differences(old, new, case["_name"])
+        golden = quota_replay.load_expected(case_dir)
+        golden_diffs = [] if golden is None else quota_replay.differences(golden, old, "expected→旧")
+        mark = "✓" if not diffs else "✗"
+        note = "" if golden is None or not golden_diffs else f"（旧脚本结果与 expected.json 有 {len(golden_diffs)} 处不同）"
+        print(f"{mark} {case['_name']}：请求 {len(old['requests'])} 次、命令 {len(old['commands'])} 次、"
+              f"状态文件 {len(old['state'])} 个，不同 {len(diffs)} 处{note}")
+        for line in diffs[:40]:
+            print(f"    ✗ {line}")
+        failed += bool(diffs)
+        if write_golden:
+            with open(os.path.join(case_dir, "expected.json"), "w", encoding="utf-8") as handle:
+                json.dump(old, handle, ensure_ascii=False, indent=1, sort_keys=True)
+                handle.write("\n")
+    print(f"\n结论：{len(dirs)} 份样本，" + ("全部零差异 ✓" if not failed else f"{failed} 份有差异 ✗"))
+    return 0 if not failed else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--quotas", nargs="?", const="", metavar="来源",
+                        help="比额度来源（对录好的样本回放；可只给一个来源名）")
+    parser.add_argument("--write-golden", action="store_true",
+                        help="与 --quotas 一起用：把旧脚本结果写成各样本的 expected.json")
     parser.add_argument("--keep", help="把两边的原始输出留在这个目录")
     parser.add_argument("--pyz", help="用打好的 tokei-collector.pyz 跑新采集器（默认直接跑源码）")
     parser.add_argument("--live", action="store_true",
@@ -326,6 +421,8 @@ def main():
     if args.run_old:
         run_old(*args.run_old, tools)
         return 0
+    if args.quotas is not None:
+        return compare_quotas(args.quotas, args.write_golden)
 
     work = tempfile.mkdtemp(prefix="tokei-compare-")
     try:
@@ -351,6 +448,10 @@ def main():
         with open(old_out, "r", encoding="utf-8") as handle:
             old = json.load(handle)
         ok = report(old, new, warm, tools)
+        if "codex" in tools:
+            ok = compare_codex_quota_inputs(old.get("codex_quota_inputs") or {},
+                                            new_codex_quota_inputs(os.path.join(work, "inputs-cache"))) and ok
+        print("\n总结论：" + ("零差异 ✓" if ok else "有差异 ✗"))
         if args.keep:
             os.makedirs(args.keep, exist_ok=True)
             for name in ("old.json", "new.json", "new-warm.json"):

@@ -1,0 +1,22 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_grok_quota",
+  "new": "grok"
+ },
+ "hooks": "grok",
+ "commands": [
+  {
+   "argv": [
+    "~/.grok/bin/grok",
+    "usage",
+    "--json"
+   ],
+   "returncode": 0,
+   "stdout": "{\"status\": \"ok\", \"usedPercent\": \"100\", \"resetsAt\": 1766000000000, \"period\": \"monthly\", \"plan\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+  }
+ ],
+ "mtimes": {
+  ".grok/auth.json": 1765700000
+ }
+}

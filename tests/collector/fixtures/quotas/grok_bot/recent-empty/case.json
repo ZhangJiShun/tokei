@@ -1,0 +1,14 @@
+{
+ "call": {
+  "old": "tokei_grok_bot",
+  "new": "grok_bot"
+ },
+ "env": {
+  "TOKEI_GROK_BOT_QUOTA": "1"
+ },
+ "mtimes": {
+  ".tokei/grok_bot_keychain_authorized": 1763168400
+ },
+ "now": 1765760400,
+ "hooks": "grok_bot"
+}

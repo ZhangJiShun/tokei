@@ -1,0 +1,25 @@
+{
+ "now": 1797313816,
+ "call": {
+  "old": "scan_antigravity_quota",
+  "new": "antigravity"
+ },
+ "hooks": "antigravity",
+ "alive_groups": [
+  4242
+ ],
+ "pgids": {},
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-o",
+    "command=",
+    "-p",
+    "4242"
+   ],
+   "returncode": 1,
+   "stdout": ""
+  }
+ ]
+}

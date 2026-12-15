@@ -1,0 +1,129 @@
+{
+ "commands": [],
+ "output": {
+  "usage": {
+   "days": {},
+   "ranges": {
+    "all": {
+     "cost": 0.0,
+     "coverage": "近30天",
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "last_week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "month": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "today": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "week": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "year": {
+     "cost": 0.0,
+     "coverage": "近30天",
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    },
+    "yesterday": {
+     "cost": 0.0,
+     "cr": 0,
+     "cw": 0,
+     "hit": 0.0,
+     "in": 0,
+     "models": [],
+     "out": 0,
+     "reason": 0,
+     "requests": 0,
+     "tokens": 0
+    }
+   }
+  }
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/quota/limit"
+  },
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-zai-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://api.z.ai/api/monitor/usage/model-usage?startTime=2025-11-15+00%3A00%3A00&endTime=2025-12-15+09%3A59%3A59"
+  }
+ ],
+ "state": {}
+}

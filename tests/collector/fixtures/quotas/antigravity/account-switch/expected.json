@@ -1,0 +1,234 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "input": null
+  },
+  {
+   "argv": [
+    "/usr/sbin/lsof",
+    "-nP",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-a",
+    "-p",
+    "31337"
+   ],
+   "input": null
+  }
+ ],
+ "output": {
+  "account": "second@example.com",
+  "available": true,
+  "details": [],
+  "plan": "Free",
+  "source": "antigravity-local",
+  "stale": false,
+  "updated": 1797313816,
+  "windows": [
+   {
+    "cadence": "5h",
+    "detail": null,
+    "group": "gemini",
+    "id": "antigravity-gemini-5h",
+    "reset": 1797317416,
+    "title": "Gemini 5h",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 10.0,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": "暂时无法读取",
+    "group": "gemini",
+    "id": "antigravity-gemini-weekly",
+    "reset": null,
+    "title": "Gemini 周",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 10080
+   },
+   {
+    "cadence": "5h",
+    "detail": "暂时无法读取",
+    "group": "3p",
+    "id": "antigravity-3p-5h",
+    "reset": null,
+    "title": "Claude/GPT 5h",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": "暂时无法读取",
+    "group": "3p",
+    "id": "antigravity-3p-weekly",
+    "reset": null,
+    "title": "Claude/GPT 周",
+    "usage_known": false,
+    "used_pct": null,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": {
+    "forceRefresh": true
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+  },
+  {
+   "body": {
+    "metadata": {
+     "extensionName": "antigravity",
+     "ideName": "antigravity",
+     "ideVersion": "unknown",
+     "locale": "en"
+    }
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:61001/exa.language_server_pb.LanguageServerService/GetUserStatus"
+  }
+ ],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "last_scheme": "http",
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "account": "second@example.com",
+   "direct": {
+    "account": "second@example.com",
+    "at": 1797313816.0,
+    "plan": "Free",
+    "resets": {
+     "gemini-5h": 1797317416
+    }
+   },
+   "last_reading_at": 1797313816.0,
+   "last_source": "antigravity-local",
+   "plan": "Free",
+   "version": 1,
+   "windows": {
+    "gemini-5h": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.9,
+     "reset": 1797317416,
+     "source": "antigravity-local"
+    }
+   }
+  },
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "antigravity": {
+     "fetched_at": 1797313816,
+     "marker": "dc864830421a15e364fa124540bb80a347021c7d3a7ecd1d8e0861acc52f6585",
+     "quota": {
+      "account": "second@example.com",
+      "available": true,
+      "details": [],
+      "plan": "Free",
+      "source": "antigravity-local",
+      "stale": false,
+      "updated": 1797313816,
+      "windows": [
+       {
+        "cadence": "5h",
+        "detail": null,
+        "group": "gemini",
+        "id": "antigravity-gemini-5h",
+        "reset": 1797317416,
+        "title": "Gemini 5h",
+        "usage_known": true,
+        "used_pct": 10.0,
+        "window_minutes": 300
+       },
+       {
+        "cadence": "week",
+        "detail": "暂时无法读取",
+        "group": "gemini",
+        "id": "antigravity-gemini-weekly",
+        "reset": null,
+        "title": "Gemini 周",
+        "usage_known": false,
+        "used_pct": null,
+        "window_minutes": 10080
+       },
+       {
+        "cadence": "5h",
+        "detail": "暂时无法读取",
+        "group": "3p",
+        "id": "antigravity-3p-5h",
+        "reset": null,
+        "title": "Claude/GPT 5h",
+        "usage_known": false,
+        "used_pct": null,
+        "window_minutes": 300
+       },
+       {
+        "cadence": "week",
+        "detail": "暂时无法读取",
+        "group": "3p",
+        "id": "antigravity-3p-weekly",
+        "reset": null,
+        "title": "Claude/GPT 周",
+        "usage_known": false,
+        "used_pct": null,
+        "window_minutes": 10080
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

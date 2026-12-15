@@ -1,0 +1,21 @@
+{
+ "call": {
+  "old": "tokei_cursor",
+  "new": "cursor"
+ },
+ "env": {
+  "TOKEI_CURSOR_QUOTA": "1"
+ },
+ "http": [
+  {
+   "method": "GET",
+   "url": "https://cursor.com/api/usage-summary",
+   "status": 401,
+   "json": {
+    "error": "no"
+   }
+  }
+ ],
+ "now": 1765760400,
+ "hooks": "cursor"
+}

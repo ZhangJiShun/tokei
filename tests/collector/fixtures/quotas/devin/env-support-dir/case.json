@@ -1,0 +1,10 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_devin_quota",
+  "new": "devin"
+ },
+ "env": {
+  "TOKEI_DEVIN_SUPPORT": "~/custom-devin"
+ }
+}

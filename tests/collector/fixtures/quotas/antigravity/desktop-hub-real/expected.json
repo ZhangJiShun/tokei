@@ -1,0 +1,294 @@
+{
+ "commands": [
+  {
+   "argv": [
+    "/bin/ps",
+    "-ax",
+    "-o",
+    "pid=,command="
+   ],
+   "input": null
+  },
+  {
+   "argv": [
+    "/usr/sbin/lsof",
+    "-nP",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-a",
+    "-p",
+    "76435"
+   ],
+   "input": null
+  }
+ ],
+ "output": {
+  "account": "user@example.com",
+  "available": true,
+  "details": [],
+  "plan": "Google AI Ultra",
+  "source": "antigravity-local",
+  "stale": false,
+  "updated": 1797313816,
+  "windows": [
+   {
+    "cadence": "5h",
+    "detail": null,
+    "group": "gemini",
+    "id": "antigravity-gemini-5h",
+    "reset": 1797331466,
+    "title": "Gemini 5h",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 0.029373,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": null,
+    "group": "gemini",
+    "id": "antigravity-gemini-weekly",
+    "reset": 1797735634,
+    "title": "Gemini 周",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 25.08995,
+    "window_minutes": 10080
+   },
+   {
+    "cadence": "5h",
+    "detail": null,
+    "group": "3p",
+    "id": "antigravity-3p-5h",
+    "reset": 1797331620,
+    "title": "Claude/GPT 5h",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 0.90703,
+    "window_minutes": 300
+   },
+   {
+    "cadence": "week",
+    "detail": null,
+    "group": "3p",
+    "id": "antigravity-3p-weekly",
+    "reset": 1797580351,
+    "title": "Claude/GPT 周",
+    "updated": 1797313816,
+    "usage_known": true,
+    "used_pct": 6.81932,
+    "window_minutes": 10080
+   }
+  ]
+ },
+ "requests": [
+  {
+   "body": {
+    "forceRefresh": true
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "X-codeium-csrf-token",
+     "00000000-0000-4000-8000-000000000000"
+    ]
+   ],
+   "method": "POST",
+   "url": "http://127.0.0.1:52821/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+  },
+  {
+   "body": {
+    "forceRefresh": true
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "X-codeium-csrf-token",
+     "00000000-0000-4000-8000-000000000000"
+    ]
+   ],
+   "method": "POST",
+   "url": "https://127.0.0.1:52821/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+  },
+  {
+   "body": {
+    "metadata": {
+     "extensionName": "antigravity",
+     "ideName": "antigravity",
+     "ideVersion": "unknown",
+     "locale": "en"
+    }
+   },
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Connect-protocol-version",
+     "1"
+    ],
+    [
+     "Content-type",
+     "application/json"
+    ],
+    [
+     "X-codeium-csrf-token",
+     "00000000-0000-4000-8000-000000000000"
+    ]
+   ],
+   "method": "POST",
+   "url": "https://127.0.0.1:52821/exa.language_server_pb.LanguageServerService/GetUserStatus"
+  }
+ ],
+ "state": {
+  ".tokei/agy_probe_state.json": {
+   "last_scheme": "https",
+   "wal_primed": true,
+   "wal_stamps": {},
+   "was_in_use": false
+  },
+  ".tokei/antigravity_dirs.json": {
+   "dirs": [
+    "<HOME>/.gemini/antigravity-cli/conversations",
+    "<HOME>/.gemini/antigravity/conversations",
+    "<HOME>/.gemini/antigravity-ide/conversations"
+   ],
+   "updated": 1797313816
+  },
+  ".tokei/antigravity_quota_table.json": {
+   "account": "user@example.com",
+   "direct": {
+    "account": "user@example.com",
+    "at": 1797313816.0,
+    "plan": "Google AI Ultra",
+    "resets": {
+     "3p-5h": 1797331620,
+     "3p-weekly": 1797580351,
+     "gemini-5h": 1797331466,
+     "gemini-weekly": 1797735634
+    }
+   },
+   "last_reading_at": 1797313816.0,
+   "last_source": "antigravity-local",
+   "plan": "Google AI Ultra",
+   "version": 1,
+   "windows": {
+    "3p-5h": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.9909297,
+     "reset": 1797331620,
+     "source": "antigravity-local"
+    },
+    "3p-weekly": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.9318068,
+     "reset": 1797580351,
+     "source": "antigravity-local"
+    },
+    "gemini-5h": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.99970627,
+     "reset": 1797331466,
+     "source": "antigravity-local"
+    },
+    "gemini-weekly": {
+     "observed_at": 1797313816.0,
+     "pending": null,
+     "remaining": 0.7491005,
+     "reset": 1797735634,
+     "source": "antigravity-local"
+    }
+   }
+  },
+  ".tokei/provider_quota_cache.json": {
+   "providers": {
+    "antigravity": {
+     "fetched_at": 1797313816,
+     "marker": "026080f9525dd1638f310a290fb0f9c0a5ac739b0dbb089cc146e210164beaac",
+     "quota": {
+      "account": "user@example.com",
+      "available": true,
+      "details": [],
+      "plan": "Google AI Ultra",
+      "source": "antigravity-local",
+      "stale": false,
+      "updated": 1797313816,
+      "windows": [
+       {
+        "cadence": "5h",
+        "detail": null,
+        "group": "gemini",
+        "id": "antigravity-gemini-5h",
+        "reset": 1797331466,
+        "title": "Gemini 5h",
+        "usage_known": true,
+        "used_pct": 0.029373,
+        "window_minutes": 300
+       },
+       {
+        "cadence": "week",
+        "detail": null,
+        "group": "gemini",
+        "id": "antigravity-gemini-weekly",
+        "reset": 1797735634,
+        "title": "Gemini 周",
+        "usage_known": true,
+        "used_pct": 25.08995,
+        "window_minutes": 10080
+       },
+       {
+        "cadence": "5h",
+        "detail": null,
+        "group": "3p",
+        "id": "antigravity-3p-5h",
+        "reset": 1797331620,
+        "title": "Claude/GPT 5h",
+        "usage_known": true,
+        "used_pct": 0.90703,
+        "window_minutes": 300
+       },
+       {
+        "cadence": "week",
+        "detail": null,
+        "group": "3p",
+        "id": "antigravity-3p-weekly",
+        "reset": 1797580351,
+        "title": "Claude/GPT 周",
+        "usage_known": true,
+        "used_pct": 6.81932,
+        "window_minutes": 10080
+       }
+      ]
+     }
+    }
+   },
+   "version": 1
+  }
+ }
+}

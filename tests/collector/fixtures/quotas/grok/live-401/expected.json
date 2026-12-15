@@ -1,0 +1,28 @@
+{
+ "commands": [],
+ "output": {
+  "auth_expired": true
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-grok-access-token"
+    ],
+    [
+     "User-agent",
+     "Tokei"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+  }
+ ],
+ "state": {}
+}

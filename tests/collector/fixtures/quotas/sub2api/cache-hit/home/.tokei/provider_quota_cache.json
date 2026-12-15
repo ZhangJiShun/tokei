@@ -1,0 +1,19 @@
+{
+ "version": 1,
+ "providers": {
+  "sub2api": {
+   "marker": "d19c8ab950d77d10a6581b95fca97251896464d24baf7c5e27bcfc7550977fbb",
+   "fetched_at": 1765760300,
+   "quota": {
+    "available": true,
+    "plan": "Pro 月卡",
+    "account": null,
+    "windows": [],
+    "details": [],
+    "source": "sub2api",
+    "updated": 1765760300,
+    "stale": false
+   }
+  }
+ }
+}

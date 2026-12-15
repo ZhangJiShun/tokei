@@ -1,0 +1,22 @@
+{
+ "now": 1765760400,
+ "call": {
+  "old": "scan_qwenwork_quota",
+  "new": "qwenwork"
+ },
+ "hooks": "qwenwork",
+ "mtimes": {
+  ".qwenworkcn/mcp-adaptor.config": 1765700000,
+  ".qwenworkcn/.status.json": 1765600000
+ },
+ "http": [
+  {
+   "method": "POST",
+   "url": "http://127.0.0.1:43123/",
+   "error": {
+    "type": "URLError",
+    "message": "refused"
+   }
+  }
+ ]
+}

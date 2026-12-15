@@ -1,0 +1,31 @@
+{
+ "commands": [],
+ "output": {
+  "account": null,
+  "available": true,
+  "details": [],
+  "plan": "Pro 月卡",
+  "source": "cache",
+  "stale": true,
+  "updated": 1765760300,
+  "windows": []
+ },
+ "requests": [
+  {
+   "body": null,
+   "headers": [
+    [
+     "Accept",
+     "application/json"
+    ],
+    [
+     "Authorization",
+     "Bearer fake-sub2api-key"
+    ]
+   ],
+   "method": "GET",
+   "url": "https://relay.example.com/v1/usage?days=30&timezone=Asia%2FShanghai"
+  }
+ ],
+ "state": {}
+}
