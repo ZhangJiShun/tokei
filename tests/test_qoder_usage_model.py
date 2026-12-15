@@ -51,17 +51,13 @@ class QoderUsageModelTests(unittest.TestCase):
 
     def test_qoder_cli_summary_and_sync_use_cli_exact_tokens(self):
         summary = (ROOT / "Tokei/Sources/Tokei/UsageSummaryBuilder.swift").read_text()
-        self.assertIn('appendQoderCli(&lines, id: "qodercli", name: "Qoder CLI",\n'
-                      '                           range: usage.qodercli.ranges.get(range))', summary)
-        self.assertIn('appendQoderCli(&lines, id: "qodercli_cn", name: "Qoder CN",\n'
-                      '                           range: usage.qodercliCN.ranges.get(range))', summary)
-        cli_start = summary.index("private static func appendQoderCli")
-        cli_end = summary.index("if !line.isEmpty", cli_start)
-        cli_line = summary[cli_start:cli_end]
-        self.assertIn("tokens: r.totalTokens", cli_line)
-        self.assertIn("input: r.in", cli_line)
-        self.assertIn("cacheRead: r.cr", cli_line)
-        self.assertIn("cacheWrite: r.cw", cli_line)
+        # 复制用量文字里 Qoder CLI / CN 各一行，按 CLI 给的精确 token（行为另见 tests/swift/UsageSummaryBuilderCheck.swift）。
+        self.assertIn('qoderCliLine(id: "qodercli", name: "Qoder CLI", u.qodercli.ranges.get(k))', summary)
+        self.assertIn('qoderCliLine(id: "qodercli_cn", name: "Qoder CN", u.qodercliCN.ranges.get(k))', summary)
+        cli_start = summary.index("private static func qoderCliLine")
+        cli_line = summary[cli_start:summary.index("\n    }\n", cli_start)]
+        for field in ("tokens: r.totalTokens", "input: r.in", "cacheRead: r.cr", "cacheWrite: r.cw"):
+            self.assertIn(field, cli_line)
 
         sync = sync_source_text()
         self.assertIn("add(\\.qodercli.ranges)", sync)

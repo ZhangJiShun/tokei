@@ -1,380 +1,288 @@
-import Foundation
 import AppKit
+import Foundation
 
-private enum TestFailure: Error {
-    case assertion(String)
-}
-
-private func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
-    if !condition() { throw TestFailure.assertion(message) }
-}
-
+/// 用量汇总（docs/app-spec/stats.md 第 1 节）：每个工具一行怎么取数、合计怎么算、复制文字长什么样。
+/// 顺带守着几处同一条复制路径会用到的小工具：金额写法、Reserve 额度解码、工具主题色、账号打码。
 @main
 struct UsageSummaryBuilderCheck {
+    private struct Failure: Error, CustomStringConvertible { let description: String }
+
+    private static func check(_ ok: @autoclosure () -> Bool, _ what: String) throws {
+        if !ok() { throw Failure(description: what) }
+    }
+
     static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
-        L10n.forcedLanguage = .zh
-        // ImageRenderer needs an AppKit app instance (same as --shot).
-        _ = NSApplication.shared
+        L10n.forcedLanguage = .zh          // 断言中文输出，不随测试机的系统语言变
+        _ = NSApplication.shared            // 取主题色要有 AppKit 实例
 
-        let usage = try decodeFixture(Self.fixtureJSON)
-        let allVisible = UsageToolVisibility.allVisible
-        let staleReserveQuota = try JSONDecoder().decode(
-            CodexReserveQuota.self,
-            from: Data(#"{"used_percent":42,"stale":true}"#.utf8)
-        )
-        try expect(staleReserveQuota.usedPercent == 42 && staleReserveQuota.stale == true,
-                   "reserve stale flag must decode")
-        let legacyReserveQuota = try JSONDecoder().decode(
-            CodexReserveQuota.self,
-            from: Data(#"{"used_percent":42}"#.utf8)
-        )
-        try expect(legacyReserveQuota.stale == nil,
-                   "reserve quota without stale must remain decoder-compatible")
-
-        let todayText = UsageSummaryBuilder.text(
-            usage: usage, range: .today, visibility: allVisible, updated: "12:34"
-        )
-        try expect(todayText.contains("Tokei 用量 · 今日"), "period label missing: \(todayText)")
-        try expect(todayText.contains("Claude Code"), "claude line missing: \(todayText)")
-        try expect(todayText.contains("$1.25"), "claude cost missing: \(todayText)")
-        try expect(todayText.contains("Codex"), "codex line missing: \(todayText)")
-        try expect(todayText.contains("$0.50"), "codex cost missing: \(todayText)")
-        try expect(todayText.contains("Luna Reserve"), "reserve line missing: \(todayText)")
-        try expect(todayText.contains("$0.25"), "reserve cost missing: \(todayText)")
-        try expect(todayText.contains("合计"), "total line missing: \(todayText)")
-        // Claude 1.25 + Codex 0.50 + Luna Reserve 0.25 + Gemini 0.10
-        try expect(todayText.contains("$2.10"), "total cost wrong: \(todayText)")
-        try expect(todayText.contains("更新于 12:34"), "updated missing: \(todayText)")
-        try expect(!todayText.contains("更新于 更新"), "must not double-prefix bare time: \(todayText)")
-        try expect(todayText.contains("Gemini"), "gemini should appear when visible: \(todayText)")
-        try expect(todayText.contains("$0.10") || todayText.contains("$0.1"),
-                   "gemini cost missing: \(todayText)")
-        try expect(todayText.contains("CodeBuddy"), "codebuddy line missing: \(todayText)")
-        try expect(todayText.contains("2.75 Credits"), "codebuddy credits missing: \(todayText)")
-
-        var mixed = usage
-        mixed.deepseekHarness.ranges.today.cost = 0.31
-        mixed.deepseekHarness.ranges.today.cost_cny = 5.02
-        mixed.deepseekHarness.ranges.today.in = 100
-        let nativeText = UsageSummaryBuilder.text(usage: mixed, range: .today,
-                                                 visibility: allVisible)
-        try expect(nativeText.contains("¥5.02"), "native CNY missing: \(nativeText)")
-        try expect(nativeMoney(0.31, 5.02) == "$0.31 + ¥5.02", "currencies must stay separate")
-        try expect(nativeMoney(0.0017) == "<$0.01", "a sub-cent cost must not read as $0.00")
-        try expect(nativeMoney(0) == "$0.00", "zero stays zero")
-        let nativeTotals = UsageSummaryBuilder.totals(for: UsageSummaryBuilder.toolLines(
-            usage: mixed, range: .today, visibility: allVisible))
-        try expect(nativeTotals.cost_cny == 5.02, "CNY total mismatch")
-        let decoded = try JSONDecoder().decode(TokenUsageRange.self, from:
-            Data(#"{"cost":0.31,"cost_cny":5.02}"#.utf8))
-        try expect(decoded.cost == 0.31 && decoded.cost_cny == 5.02, "currency decoding mismatch")
-
-        // Store path uses lastUpdated = "更新 HH:mm:ss" (main.swift); strip, don't nest.
-        let storeStampText = UsageSummaryBuilder.text(
-            usage: usage, range: .today, visibility: allVisible, updated: "更新 21:51:18"
-        )
-        try expect(storeStampText.contains("更新于 21:51:18"),
-                   "store stamp should normalize: \(storeStampText)")
-        try expect(!storeStampText.contains("更新于 更新"),
-                   "must not double-prefix store lastUpdated: \(storeStampText)")
-        try expect(UsageSummaryBuilder.formatUpdatedLine("更新 21:51:18") == "更新于 21:51:18",
-                   "formatUpdatedLine store stamp")
-        try expect(UsageSummaryBuilder.formatUpdatedLine("更新于 09:00") == "更新于 09:00",
-                   "formatUpdatedLine already-prefixed")
-        try expect(UsageSummaryBuilder.formatUpdatedLine("加载中…") == nil,
-                   "loading stamp omitted")
-
-        // Devin 卡片的复制按钮按 toolID "devin" 取这一行。
-        let devinLine = UsageSummaryBuilder.line(
-            forToolID: "devin", usage: usage, range: .today, visibility: allVisible
-        )
-        try expect(devinLine != nil, "devin line must resolve by toolID")
-        try expect(devinLine?.name == "Devin", "devin line name")
-        try expect(devinLine?.tokens == 59200, "devin line tokens")
-        try expect(devinLine?.sessions == 1, "devin line sessions")
-        try expect(todayText.contains("Devin"), "devin line missing: \(todayText)")
-
-        // MiniMax Code 同理，按 toolID "minimax" 取；额度不进复制文本。
-        let miniMaxLine = UsageSummaryBuilder.line(
-            forToolID: "minimax", usage: usage, range: .today, visibility: allVisible
-        )
-        try expect(miniMaxLine?.name == "MiniMax Code", "minimax line name")
-        try expect(miniMaxLine?.tokens == 145303, "minimax line tokens")
-        try expect(miniMaxLine?.sessions == 5, "minimax line sessions")
-        try expect(usage.minimax.quota.available, "minimax quota decodes alongside ranges")
-
-        var copilotUsage = usage
-        var copilotRanges = TokenUsageRanges.empty
-        copilotRanges.today = TokenUsageRange(in: 100, out: 13, cr: 50, cw: 10, reason: 7, cost: 0.5, credits: 2, sessions: 1, coverage: "output_only")
-        copilotUsage.copilot = TokenUsageStat(ranges: copilotRanges)
-        L10n.forcedLanguage = .zh
-        let copilotLine = UsageSummaryBuilder.line(
-            forToolID: "copilot", usage: copilotUsage, range: .today, visibility: allVisible
-        )
-        try expect(L("仅输出") == "仅输出" && copilotLine?.extra?.hasPrefix("仅输出") == true, "Copilot output-only Chinese label")
-        try expect(copilotLine?.tokens == 20, "copilot known output excludes ambiguous input/cache")
-        try expect(copilotLine?.output == 13 && copilotLine?.reason == 7, "copilot exclusive output and reasoning")
-        try expect(copilotLine?.input == nil && copilotLine?.cacheRead == nil && copilotLine?.cacheWrite == nil && copilotLine?.cost == nil, "copilot unknown cells omitted")
-        try expect(copilotLine?.extra?.contains(L("仅输出")) == true, "copilot coverage is visible in overview and share")
-        try expect(copilotLine?.extra?.contains("2 Premium Requests") == true, "copilot premium requests remain shareable")
-        var hideCopilot = allVisible
-        hideCopilot.copilot = false
-        try expect(UsageSummaryBuilder.line(
-            forToolID: "copilot", usage: copilotUsage, range: .today, visibility: hideCopilot
-        ) == nil, "hidden copilot cannot enter share overview")
-
-        // Cursor 卡片按 toolID "cursor" 取这一行。
-        var cursorUsage = usage
-        var cursorRanges = TokenUsageRanges.empty
-        cursorRanges.today = TokenUsageRange(tokens: 50000, hit: 25.0, in: 30000, out: 10000, cr: 10000, cw: 0, reason: 0, cost: 0.85, requests: 42)
-        cursorUsage.cursor.available = true
-        cursorUsage.cursor.usage = TokenUsageStat(ranges: cursorRanges)
-
-        let cursorLine = UsageSummaryBuilder.line(
-            forToolID: "cursor", usage: cursorUsage, range: .today, visibility: allVisible
-        )
-        try expect(cursorLine != nil, "cursor line must resolve by toolID")
-        try expect(cursorLine?.name == "Cursor", "cursor line name")
-        try expect(cursorLine?.tokens == 50000, "cursor line tokens")
-        try expect(cursorLine?.calls == 42, "cursor line requests")
-        try expect(cursorLine?.cost == 0.85, "cursor line cost")
-
-        // Provider account totals stay separately shareable and cannot inflate local totals.
-        var accountUsage = cursorUsage
-        accountUsage.zai.usage = TokenUsageStat(ranges: cursorRanges)
-        let localLines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: allVisible)
-        let accountLines = UsageSummaryBuilder.toolLines(usage: accountUsage, range: .today, visibility: allVisible)
-        try expect(accountLines.contains { $0.id == "cursor" }, "cursor must remain independently shareable")
-        try expect(accountLines.contains { $0.id == "zai" }, "z.ai must remain independently shareable")
-        try expect(UsageSummaryBuilder.totals(for: accountLines) == UsageSummaryBuilder.totals(for: localLines),
-                   "provider account lines must not change any local overview total")
-        var hideAccounts = allVisible
-        hideAccounts.cursor = false
-        hideAccounts.zai = false
-        let hiddenAccounts = UsageSummaryBuilder.toolLines(usage: accountUsage, range: .today, visibility: hideAccounts)
-        try expect(!hiddenAccounts.contains { $0.id == "cursor" || $0.id == "zai" },
-                   "hidden account usage must be omitted")
-
-        // Grok Bot 卡片按 toolID "grok-bot" 取这一行（支持回退显示的区间）。
-        var grokBotUsage = usage
-        var grokBotRanges = QoderRanges.empty
-        grokBotRanges.last_week = QoderRange(sessions: 0, calls: 38, turns: 38)
-        grokBotUsage.grokBot.ranges = grokBotRanges
-
-        let grokBotLine = UsageSummaryBuilder.line(
-            forToolID: "grok-bot", usage: grokBotUsage, range: .lastWeek, visibility: allVisible
-        )
-        try expect(grokBotLine != nil, "grok-bot line must resolve for displayed range")
-        try expect(grokBotLine?.name == "Grok Bot", "grok-bot line name")
-        try expect(grokBotLine?.calls == 38, "grok-bot line calls")
-        try expect(grokBotLine?.extra?.contains("38") == true, "grok-bot line extra messages")
-
-        var hideDevin = allVisible
-        hideDevin.devin = false
-        try expect(!UsageSummaryBuilder.text(
-            usage: usage, range: .today, visibility: hideDevin, updated: nil
-        ).contains("Devin"), "hidden devin must be omitted")
-
-        var hideGemini = allVisible
-        hideGemini.gemini = false
-        hideGemini.codebuddy = false
-        let hiddenText = UsageSummaryBuilder.text(
-            usage: usage, range: .today, visibility: hideGemini, updated: nil
-        )
-        try expect(!hiddenText.contains("Gemini"),
-                   "hidden gemini must be omitted: \(hiddenText)")
-        try expect(hiddenText.contains("Claude Code"), "claude still required: \(hiddenText)")
-        try expect(hiddenText.contains("Codex"), "codex still required: \(hiddenText)")
-        try expect(hiddenText.contains("Luna Reserve"), "reserve still required: \(hiddenText)")
-        try expect(hiddenText.contains("$2.00"),
-                   "total without gemini should be $2.00: \(hiddenText)")
-
-        // Empty tools (OpenCode with zeros) must not dump noise.
-        try expect(!todayText.contains("OpenCode"),
-                   "zero-usage tools should be omitted: \(todayText)")
-
-        // Week range uses week numbers from fixture.
-        let weekText = UsageSummaryBuilder.text(
-            usage: usage, range: .week, visibility: allVisible, updated: nil
-        )
-        try expect(weekText.contains("Tokei 用量 · 本周"), "week label: \(weekText)")
-        try expect(weekText.contains("$3.00"), "week claude cost: \(weekText)")
-
-        let lines = UsageSummaryBuilder.toolLines(
-            usage: usage, range: .today, visibility: hideGemini
-        )
-        try expect(lines.map(\.name) == ["Claude Code", "Codex", "Luna Reserve", "Devin",
-                                          "MiniMax Code"],
-                   "tool order/names: \(lines.map(\.name))")
-        try expect(lines.map(\.id) == ["claude", "codex", "codex_reserve", "devin", "minimax"],
-                   "tool ids: \(lines.map(\.id))")
-        try expect(lines[0].cost == 1.25, "claude cost value")
-        try expect(lines[0].tokens == 1350, "claude tokens 1000+200+100+50")
-        try expect(lines[0].input == 1000, "claude input detail")
-        try expect(lines[0].output == 200, "claude output detail")
-        try expect(lines[0].cacheRead == 100, "claude cache read")
-        try expect(lines[1].cost == 0.50, "codex cost value")
-        try expect(lines[1].tokens == 350, "codex tokens 100+50+200")
-        try expect(lines[2].cost == 0.25, "reserve cost value")
-        try expect(lines[2].tokens == 70, "reserve tokens 40+10+20")
-
-        try expect(usage.openclaw.ranges.today.reason == 0,
-                   "older OpenClaw snapshots without reason must decode as zero")
-        let openClawYear = UsageSummaryBuilder.toolLines(
-            usage: usage, range: .year, visibility: allVisible
-        ).first(where: { $0.id == "openclaw" })
-        try expect(openClawYear?.tokens == 7 && openClawYear?.reason == 7,
-                   "OpenClaw reasoning tokens must survive decode and summary aggregation")
-
-        let totals = UsageSummaryBuilder.totals(for: lines)
-        try expect(totals.tools == 5, "totals tools")
-        try expect(abs(totals.cost - 2.00) < 0.001, "totals cost")
-        try expect(totals.input == 1140 + 17370 + 111819, "totals input incl. Devin + MiniMax")
-        try expect(totals.output == 420 + 166 + 4630, "totals output incl. Devin + MiniMax")
-        try expect(hiddenText.contains("输入") || UsageSummaryBuilder.text(
-            usage: usage, range: .today, visibility: hideGemini
-        ).contains("输入"), "text totals include input detail")
-
-        // 工具主题色按展示名取；漏登记的工具会掉进默认灰（Muse/Kimi/Prime/DeepSeek 曾全灰）。
-        let gray = NSColor(Theme.tTertiary)
-        for name in ["Prime Agent", "DeepSeek Harness", "Kimi Code", "Muse Code", "GitHub Copilot", "Cursor", "Grok Bot", "z.ai"] {
-            let tint = NSColor(Theme.toolColor(for: name))
-            try expect(!tint.isEqual(gray), "\(name) tool tint must not be gray")
-        }
-
-        // 复制页面图时账号邮箱打码：邮箱留前 3 位和域名，非邮箱的账号名留前 2 个字符。
-        try expect(Privacy.mask("someone@example.com") == "som•••@example.com", "email mask")
-        try expect(Privacy.mask("ab@x.io") == "a•••@x.io", "short local part keeps one char")
-        try expect(Privacy.mask("grokhandle") == "gr•••", "non-email identity mask")
-
+        let sample = try Sample.usage()
+        try checkLines(sample)
+        try checkText(sample)
+        try checkUpdatedStamp(sample)
+        try checkAccountLevelTools(sample)
+        try checkSpecialTools(sample)
+        try checkHelpers()
         print("usage summary builder checks passed")
     }
 
-    private static func decodeFixture(_ json: String) throws -> Usage {
-        let data = Data(json.utf8)
-        do {
-            return try JSONDecoder().decode(Usage.self, from: data)
-        } catch {
-            throw TestFailure.assertion("fixture decode failed: \(error)")
-        }
+    // MARK: - 每个工具一行
+
+    private static func checkLines(_ usage: Usage) throws {
+        var quiet = UsageToolVisibility.allVisible
+        quiet.gemini = false
+        quiet.codebuddy = false
+        let lines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: quiet)
+        try check(lines.map(\.id) == ["claude", "codex", "codex_reserve", "devin", "minimax"],
+                  "顺序和 id 不对：\(lines.map(\.id))")
+        try check(lines.map(\.name) == ["Claude Code", "Codex", "Luna Reserve", "Devin", "MiniMax Code"],
+                  "名称不对：\(lines.map(\.name))")
+
+        let claude = lines[0]
+        try check(claude.tokens == 2_000 + 300 + 400 + 100, "Claude token = 输入+输出+缓存读+缓存写")
+        try check(claude.cost == 2.40 && claude.input == 2_000 && claude.output == 300
+                  && claude.cacheRead == 400 && claude.cacheWrite == 100, "Claude 明细")
+        try check(claude.hit == 35, "Claude 命中率")
+        try check(lines[1].tokens == 900 && lines[1].cacheRead == 250 && lines[1].reason == 20,
+                  "Codex 用采集器的 tokens，缓存读取 cached")
+        try check(lines[2].tokens == 120 && lines[2].cost == 0.15, "Luna Reserve 取 reserve 那份数据")
+
+        let devin = UsageSummaryBuilder.line(forToolID: "devin", usage: usage, range: .today, visibility: .allVisible)
+        try check(devin?.name == "Devin" && devin?.tokens == 12_000 + 300 + 20_000 && devin?.sessions == 2,
+                  "按 id 取 Devin 一行")
+        let miniMax = UsageSummaryBuilder.line(forToolID: "minimax", usage: usage, range: .today, visibility: .allVisible)
+        try check(miniMax?.name == "MiniMax Code" && miniMax?.tokens == 99_000 && miniMax?.sessions == 4,
+                  "按 id 取 MiniMax 一行")
+        try check(usage.minimax.quota.available, "MiniMax 的额度和用量能一起解码")
+
+        let gemini = UsageSummaryBuilder.line(forToolID: "gemini", usage: usage, range: .today, visibility: .allVisible)
+        try check(gemini?.tokens == 90 + 15 + 30 + 6 && gemini?.reason == 6, "Gemini 把 thoughts 当推理算进总数")
+
+        let all = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
+        try check(!all.contains { $0.id == "opencode" || $0.id == "grok" }, "全是 0 的工具不出现")
+        try check(!UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: quiet)
+            .contains { $0.id == "gemini" }, "关掉的工具不出现")
+
+        try check(usage.openclaw.ranges.today.reason == 0, "旧版 OpenClaw 数据没有 reason 时按 0 解码")
+        let openClaw = UsageSummaryBuilder.line(forToolID: "openclaw", usage: usage, range: .year, visibility: .allVisible)
+        try check(openClaw?.tokens == 9 && openClaw?.reason == 9, "OpenClaw 的推理 token 进总数")
+
+        let t = UsageSummaryBuilder.totals(for: lines)
+        try check(t.tools == 5, "合计工具数")
+        try check(abs(t.cost - 3.35) < 0.000_1, "合计成本 2.40+0.80+0.15")
+        try check(t.input == 2_000 + 500 + 60 + 12_000 + 80_000, "合计输入")
+        try check(t.output == 300 + 150 + 30 + 300 + 3_000, "合计输出")
     }
 
-    /// Minimal Usage JSON: today has Claude+Codex+Gemini; week has Claude only; rest empty.
-    private static let fixtureJSON = """
-    {
-      "claude": {
-        "ranges": {
-          "today": {"hit": 40, "in": 1000, "out": 200, "cr": 100, "cw": 50, "cost": 1.25, "sessions": 2, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 40, "in": 3000, "out": 600, "cr": 300, "cw": 100, "cost": 3.0, "sessions": 5, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []}
-        },
-        "session_name": "demo",
-        "session_total": 2
-      },
-      "codex": {
-        "ranges": {
-          "today": {"hit": 20, "in": 100, "cached": 50, "out": 200, "reason": 10, "cost": 0.5, "sessions": 1, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        },
-        "reserve_ranges": {
-          "today": {"hit": 20, "in": 40, "cached": 10, "out": 20, "reason": 5, "cost": 0.25, "sessions": 1, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
+    // MARK: - 复制出去的文字
+
+    private static func checkText(_ usage: Usage) throws {
+        let today = UsageSummaryBuilder.text(usage: usage, range: .today, visibility: .allVisible, updated: "09:15")
+        for piece in ["Tokei 用量 · 今日", "Claude Code", "$2.40", "Codex", "$0.80", "Luna Reserve", "$0.15",
+                      "Gemini", "$0.05", "CodeBuddy", "2.5 Credits", "Devin", "合计", "$3.40", "更新于 09:15"] {
+            try check(today.contains(piece), "今日文字缺「\(piece)」：\(today)")
         }
-      },
-      "gemini": {
-        "ranges": {
-          "today": {"hit": 10, "in": 80, "out": 20, "cached": 10, "thoughts": 5, "cost": 0.1, "sessions": 1, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []}
-        }
-      },
-      "grok": {
-        "ranges": {
-          "today": {"tokens": 0, "sessions": 0},
-          "yesterday": {"tokens": 0},
-          "week": {"tokens": 0},
-          "last_week": {"tokens": 0},
-          "month": {"tokens": 0},
-          "year": {"tokens": 0}
-        }
-      },
-      "hermes": {
-        "ranges": {
-          "today": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        }
-      },
-      "openclaw": {
-        "ranges": {
-          "today": {"tasks": 0, "completed": 0, "failed": 0, "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []},
-          "yesterday": {"tasks": 0, "completed": 0, "failed": 0, "models": []},
-          "week": {"tasks": 0, "completed": 0, "failed": 0, "models": []},
-          "last_week": {"tasks": 0, "completed": 0, "failed": 0, "models": []},
-          "month": {"tasks": 0, "completed": 0, "failed": 0, "models": []},
-          "year": {"tasks": 0, "completed": 0, "failed": 0, "reason": 7, "models": []}
-        }
-      },
-      "codebuddy": {
-        "ranges": {
-          "today": {"hit": 40, "in": 60, "out": 20, "cr": 40, "cw": 0, "reason": 0, "credits": 2.75, "sessions": 1, "models": [{"model_id": "fictional-codebuddy-model", "name": "Fictional CodeBuddy Model", "in": 60, "out": 20, "cr": 40, "cw": 0, "reason": 0, "cost": 0, "credits": 2.75}]},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "credits": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "credits": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "credits": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "credits": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "credits": 0, "sessions": 0, "models": []}
-        }
-      },
-      "devin": {
-        "ranges": {
-          "today": {"hit": 70.5, "in": 17370, "out": 166, "cr": 41664, "cw": 0, "reason": 0, "cost": 0, "sessions": 1, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        },
-        "quota": {"available": true, "plan": "Devin Free"}
-      },
-      "minimax": {
-        "ranges": {
-          "today": {"hit": 1.2, "in": 111819, "out": 4630, "cr": 1457, "cw": 27397, "reason": 0, "cost": 0, "sessions": 5, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        },
-        "quota": {"available": true, "plan": "Token Plan"}
-      },
-      "opencode": {
-        "ranges": {
-          "today": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        }
-      }
+        try check(!today.contains("OpenCode"), "全是 0 的工具不写进文字")
+
+        var quiet = UsageToolVisibility.allVisible
+        quiet.gemini = false
+        quiet.codebuddy = false
+        let quietText = UsageSummaryBuilder.text(usage: usage, range: .today, visibility: quiet)
+        try check(!quietText.contains("Gemini") && quietText.contains("Luna Reserve"), "关掉的工具不写：\(quietText)")
+        try check(quietText.contains("$3.35"), "合计跟着少掉关掉的工具：\(quietText)")
+        try check(quietText.contains("输入"), "明细行写输入：\(quietText)")
+        var noDevin = UsageToolVisibility.allVisible
+        noDevin.devin = false
+        try check(!UsageSummaryBuilder.text(usage: usage, range: .today, visibility: noDevin).contains("Devin"),
+                  "关掉 Devin 后文字里没有它")
+
+        let week = UsageSummaryBuilder.text(usage: usage, range: .week, visibility: .allVisible)
+        try check(week.contains("Tokei 用量 · 本周") && week.contains("$5.50"), "本周用本周的数：\(week)")
+
+        var mixed = usage
+        mixed.deepseekHarness.ranges.today.cost = 0.42
+        mixed.deepseekHarness.ranges.today.cost_cny = 3.10
+        mixed.deepseekHarness.ranges.today.in = 80
+        try check(UsageSummaryBuilder.text(usage: mixed, range: .today, visibility: .allVisible).contains("¥3.10"),
+                  "人民币成本照原币写出来")
+        let mixedTotals = UsageSummaryBuilder.totals(
+            for: UsageSummaryBuilder.toolLines(usage: mixed, range: .today, visibility: .allVisible))
+        try check(mixedTotals.cost_cny == 3.10, "人民币单独合计")
     }
-    """
+
+    private static func checkUpdatedStamp(_ usage: Usage) throws {
+        let stamped = UsageSummaryBuilder.text(usage: usage, range: .today, visibility: .allVisible,
+                                               updated: "更新 08:07:06")
+        try check(stamped.contains("更新于 08:07:06") && !stamped.contains("更新于 更新"), "店里的「更新 …」要换成「更新于 …」")
+        try check(UsageSummaryBuilder.formatUpdatedLine("更新 08:07:06") == "更新于 08:07:06", "去掉「更新」前缀")
+        try check(UsageSummaryBuilder.formatUpdatedLine("更新于 10:00") == "更新于 10:00", "已有「更新于」不重复加")
+        try check(UsageSummaryBuilder.formatUpdatedLine("10:00") == "更新于 10:00", "光秃秃的时间补上前缀")
+        try check(UsageSummaryBuilder.formatUpdatedLine("加载中…") == nil, "加载中不算时间")
+        try check(UsageSummaryBuilder.formatUpdatedLine("预览") == nil
+                  && UsageSummaryBuilder.formatUpdatedLine("加载失败") == nil
+                  && UsageSummaryBuilder.formatUpdatedLine("  ") == nil
+                  && UsageSummaryBuilder.formatUpdatedLine(nil) == nil, "状态字样和空白都不写")
+    }
+
+    // MARK: - 账号级工具不进合计
+
+    private static func checkAccountLevelTools(_ usage: Usage) throws {
+        var ranges = TokenUsageRanges.empty
+        ranges.today = TokenUsageRange(tokens: 64_000, hit: 20.0, in: 40_000, out: 12_000, cr: 12_000, cw: 0,
+                                       reason: 0, cost: 1.10, requests: 30)
+        var withAccounts = usage
+        withAccounts.cursor.available = true
+        withAccounts.cursor.usage = TokenUsageStat(ranges: ranges)
+        withAccounts.zai.usage = TokenUsageStat(ranges: ranges)
+
+        let cursor = UsageSummaryBuilder.line(forToolID: "cursor", usage: withAccounts, range: .today,
+                                              visibility: .allVisible)
+        try check(cursor?.name == "Cursor" && cursor?.tokens == 64_000 && cursor?.calls == 30 && cursor?.cost == 1.10,
+                  "Cursor 一行取账号用量")
+        let lines = UsageSummaryBuilder.toolLines(usage: withAccounts, range: .today, visibility: .allVisible)
+        try check(lines.contains { $0.id == "zai" }, "z.ai 也能单独复制")
+        let plain = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
+        try check(UsageSummaryBuilder.totals(for: lines) == UsageSummaryBuilder.totals(for: plain),
+                  "账号级的两行不改变任何合计")
+        var hidden = UsageToolVisibility.allVisible
+        hidden.cursor = false
+        hidden.zai = false
+        try check(!UsageSummaryBuilder.toolLines(usage: withAccounts, range: .today, visibility: hidden)
+            .contains { $0.id == "cursor" || $0.id == "zai" }, "关掉后账号级的行不出现")
+    }
+
+    // MARK: - Copilot、Grok Bot
+
+    private static func checkSpecialTools(_ usage: Usage) throws {
+        var ranges = TokenUsageRanges.empty
+        ranges.today = TokenUsageRange(in: 70, out: 18, cr: 40, cw: 5, reason: 4, cost: 0.9, credits: 3,
+                                       sessions: 2, coverage: "output_only")
+        var withCopilot = usage
+        withCopilot.copilot = TokenUsageStat(ranges: ranges)
+        let copilot = UsageSummaryBuilder.line(forToolID: "copilot", usage: withCopilot, range: .today,
+                                               visibility: .allVisible)
+        try check(copilot?.tokens == 18 + 4, "Copilot 只算输出和推理")
+        try check(copilot?.output == 18 && copilot?.reason == 4, "Copilot 的输出、推理照写")
+        try check(copilot?.input == nil && copilot?.cacheRead == nil && copilot?.cacheWrite == nil
+                  && copilot?.cost == nil && copilot?.hit == nil, "Copilot 说不准的格子都不写")
+        try check(copilot?.extra?.hasPrefix("仅输出") == true && copilot?.extra?.contains("3 Premium Requests") == true,
+                  "Copilot 标「仅输出」并带上 Premium Requests：\(copilot?.extra ?? "nil")")
+        var noCopilot = UsageToolVisibility.allVisible
+        noCopilot.copilot = false
+        try check(UsageSummaryBuilder.line(forToolID: "copilot", usage: withCopilot, range: .today,
+                                           visibility: noCopilot) == nil, "关掉的 Copilot 不进分享")
+        try check(UsageSummaryBuilder.line(forToolID: "copilot", usage: usage, range: .today,
+                                           visibility: .allVisible) == nil, "Copilot 全是 0 时整行不出现")
+
+        // Muse Code 的推理已经算在输出里，合计不能再加一遍；推理格照写。
+        var museRanges = TokenUsageRanges.empty
+        museRanges.today = TokenUsageRange(in: 50, out: 30, cr: 10, cw: 2, reason: 8, cost: 0.2, sessions: 1)
+        var withMuse = usage
+        withMuse.musecode = TokenUsageStat(ranges: museRanges)
+        let muse = UsageSummaryBuilder.line(forToolID: "musecode", usage: withMuse, range: .today,
+                                            visibility: .allVisible)
+        try check(muse?.tokens == 50 + 30 + 10 + 2, "Muse Code 合计不重复加推理：\(muse?.tokens ?? -1)")
+        try check(muse?.reason == 8 && muse?.cost == 0.2, "Muse Code 推理、成本照写")
+
+        // Qoder CLI / CN 用 CLI 给的精确 token（输入 + 输出 + 缓存读 + 缓存写），各格照写。
+        var cliRanges = QoderRanges.empty
+        cliRanges.today = QoderRange(in: 40, out: 12, cr: 300, cw: 6, sessions: 2)
+        var withCli = usage
+        withCli.qodercli.ranges = cliRanges
+        withCli.qodercliCN.ranges = cliRanges
+        for (id, name) in [("qodercli", "Qoder CLI"), ("qodercli_cn", "Qoder CN")] {
+            let cli = UsageSummaryBuilder.line(forToolID: id, usage: withCli, range: .today, visibility: .allVisible)
+            try check(cli?.name == name && cli?.tokens == 40 + 12 + 300 + 6, "\(name) 合计用精确 token")
+            try check(cli?.input == 40 && cli?.output == 12 && cli?.cacheRead == 300 && cli?.cacheWrite == 6,
+                      "\(name) 输入、输出、缓存读写照写")
+        }
+
+        var botRanges = QoderRanges.empty
+        botRanges.last_week = QoderRange(sessions: 0, calls: 27, turns: 27)
+        var withBot = usage
+        withBot.grokBot.ranges = botRanges
+        let bot = UsageSummaryBuilder.line(forToolID: "grok-bot", usage: withBot, range: .lastWeek,
+                                           visibility: .allVisible)
+        try check(bot?.name == "Grok Bot" && bot?.calls == 27, "Grok Bot 没有账号用量时用本机调用数")
+        try check(bot?.extra?.contains("27") == true, "Grok Bot 写上消息条数")
+    }
+
+    // MARK: - 同一条路径上的小工具
+
+    private static func checkHelpers() throws {
+        try check(nativeMoney(0.42, 3.10) == "$0.42 + ¥3.10", "美元、人民币分开写")
+        try check(nativeMoney(0.004) == "<$0.01", "不足一分不能写成 $0.00")
+        try check(nativeMoney(0) == "$0.00", "零就是零")
+        let money = try JSONDecoder().decode(TokenUsageRange.self, from: Data(#"{"cost":0.42,"cost_cny":3.1}"#.utf8))
+        try check(money.cost == 0.42 && money.cost_cny == 3.1, "两种币种都能解码")
+
+        let stale = try JSONDecoder().decode(CodexReserveQuota.self, from: Data(#"{"used_percent":61,"stale":true}"#.utf8))
+        try check(stale.usedPercent == 61 && stale.stale == true, "Reserve 额度的过期标记能解码")
+        let legacy = try JSONDecoder().decode(CodexReserveQuota.self, from: Data(#"{"used_percent":61}"#.utf8))
+        try check(legacy.stale == nil, "旧数据没有过期标记照样能解码")
+
+        // 主题色按展示名取；漏登记的工具会掉进默认灰。
+        let gray = NSColor(Theme.tTertiary)
+        for name in ["Prime Agent", "DeepSeek Harness", "Kimi Code", "Muse Code", "GitHub Copilot", "Cursor",
+                     "Grok Bot", "z.ai"] {
+            try check(!NSColor(Theme.toolColor(for: name)).isEqual(gray), "\(name) 不能是默认灰")
+        }
+
+        // 复制页面图时账号打码：邮箱留前 3 位和域名，其余账号名留前 2 个字符。
+        try check(Privacy.mask("reader@example.org") == "rea•••@example.org", "邮箱打码")
+        try check(Privacy.mask("cd@y.io") == "c•••@y.io", "很短的邮箱只留一个字符")
+        try check(Privacy.mask("tokeiuser") == "to•••", "非邮箱账号打码")
+    }
+
+    // MARK: - 样本数据
+
+    /// 今天：Claude、Codex（含 Reserve）、Gemini、CodeBuddy、Devin、MiniMax 有用量；本周只有 Claude；
+    /// 今年只有 OpenClaw 的推理 token；OpenCode、Grok 全是 0。
+    private enum Sample {
+        static func usage() throws -> Usage {
+            let json: [String: Any] = [
+                "claude": ["ranges": ranges(
+                    today: ["hit": 35, "in": 2_000, "out": 300, "cr": 400, "cw": 100, "cost": 2.40, "sessions": 3],
+                    week: ["hit": 30, "in": 5_000, "out": 900, "cr": 800, "cw": 200, "cost": 5.50, "sessions": 6]),
+                    "session_name": "sample", "session_total": 3],
+                "codex": [
+                    "ranges": ranges(today: ["hit": 33, "tokens": 900, "in": 500, "cached": 250, "out": 150,
+                                             "reason": 20, "cost": 0.80, "sessions": 2]),
+                    "reserve_ranges": ranges(today: ["hit": 25, "tokens": 120, "in": 60, "cached": 30, "out": 30,
+                                                     "reason": 4, "cost": 0.15, "sessions": 1]),
+                ],
+                "gemini": ["ranges": ranges(today: ["hit": 12, "in": 90, "out": 30, "cached": 15, "thoughts": 6,
+                                                    "cost": 0.05, "sessions": 1])],
+                "grok": ["ranges": ranges()],
+                "hermes": ["ranges": ranges()],
+                "openclaw": ["ranges": ranges(year: ["reason": 9], extra: ["tasks": 0, "completed": 0, "failed": 0])],
+                "codebuddy": ["ranges": ranges(today: ["hit": 30, "in": 70, "out": 25, "cr": 30, "credits": 2.5,
+                                                       "sessions": 1])],
+                "devin": ["ranges": ranges(today: ["hit": 62.5, "in": 12_000, "out": 300, "cr": 20_000, "sessions": 2]),
+                          "quota": ["available": true, "plan": "Sample Free"]],
+                "minimax": ["ranges": ranges(today: ["hit": 1.0, "in": 80_000, "out": 3_000, "cr": 1_000,
+                                                     "cw": 15_000, "sessions": 4]),
+                            "quota": ["available": true, "plan": "Sample Plan"]],
+                "opencode": ["ranges": ranges()],
+            ]
+            let data = try JSONSerialization.data(withJSONObject: json)
+            do { return try JSONDecoder().decode(Usage.self, from: data) } catch {
+                throw Failure(description: "样本解码失败：\(error)")
+            }
+        }
+
+        /// 六个时间范围；没给的范围全是 0。
+        private static func ranges(today: [String: Any] = [:], week: [String: Any] = [:], year: [String: Any] = [:],
+                                   extra: [String: Any] = [:]) -> [String: Any] {
+            func filled(_ values: [String: Any]) -> [String: Any] {
+                var range: [String: Any] = ["models": [Any]()]
+                for key in ["hit", "in", "out", "cr", "cw", "cached", "thoughts", "reason", "cost", "sessions",
+                            "tokens", "credits"] { range[key] = 0 }
+                range.merge(extra) { a, _ in a }
+                range.merge(values) { _, b in b }
+                return range
+            }
+            return ["today": filled(today), "yesterday": filled([:]), "week": filled(week),
+                    "last_week": filled([:]), "month": filled([:]), "year": filled(year)]
+        }
+    }
 }

@@ -293,8 +293,9 @@ class MuseCodeScanTests(unittest.TestCase):
         self.assertIn(
             "tokenUsageTotal(usage.musecode.ranges.get(range), "
             "reasonIncludedInOutput: true)", usage_metrics)
+        # 复制用量文字：Muse 的推理已在输出里（行为另见 tests/swift/UsageSummaryBuilderCheck.swift）。
         self.assertIn(
-            'range: usage.musecode.ranges.get(range), reasonIncludedInOutput: true',
+            'plain(\\.musecode, "musecode", "Muse Code", TokenPolicy(reasonInsideOutput: true))',
             summary)
 
 
