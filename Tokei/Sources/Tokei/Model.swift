@@ -1,13 +1,22 @@
 import Foundation
 
+// 采集器输出（last_usage.json、各设备同步快照）的解码模型，以及全 App 共用的数字、时间、金额写法。
+// 字段、默认值、坏数据怎么处理全按 docs/app-spec/model.md；改这里先改那一页。
+
+// MARK: - 时间范围
+
 enum RangeKey: String, CaseIterable, Identifiable {
     case yesterday, today, week, lastWeek = "last_week", month, year, all
-    var id: String { rawValue }
+
+    /// 界面上能选的范围（不含「全部」）。
     static let displayCases: [RangeKey] = [.today, .yesterday, .week, .lastWeek, .month, .year]
+
+    var id: String { rawValue }
+
     var label: String {
         switch self {
-        case .today: return L("今日")
         case .yesterday: return L("昨日")
+        case .today: return L("今日")
         case .week: return L("本周")
         case .lastWeek: return L("上周")
         case .month: return L("本月")
@@ -17,25 +26,123 @@ enum RangeKey: String, CaseIterable, Identifiable {
     }
 }
 
-struct ClaudeModelStat: Codable, Identifiable {
-    var name: String
-    var `in`: Int
-    var out: Int
-    var cr: Int
-    var cw: Int
-    var cost: Double
-    var pin: Double      // 输入单价 $/M
-    var pout: Double     // 输出单价 $/M
-    var pcr: Double?     // 缓存读单价 $/M；老数据没有
-    var web_searches: Int? = nil
-    var web_fetches: Int? = nil
-    var id: String { name }
-    var total: Int { `in` + out + cr + cw }
+/// 能给出「一个范围都没有数据」的区间值。
+protocol BlankPeriod {
+    static var blank: Self { get }
 }
 
-/// 平均输出速度（token/秒）与 TTFT 中位数（秒）。采集器按请求计时后汇总；没有样本时整个字段缺省。
-/// o/g/th 是算出它们的累加值（输出 token、生成秒数、TTFT 细分桶直方图），合并多台设备时据此重算。
-/// 用不可变的引用类型：Usage 里有一百多处 perf，做成值类型会把本来就很大的 Usage 再撑大。
+/// 区间表解码时宽容的区间：哪个范围缺了、坏了都当空的，不连累整个工具。
+protocol TolerantPeriod: BlankPeriod, Decodable {}
+
+/// 一个工具在各时间范围上的数据。六个常用范围必有；「全部」老数据可能没有，取的时候拿本年顶上。
+struct PeriodTable<Period: Codable>: Codable {
+    var today: Period
+    var yesterday: Period
+    var week: Period
+    var last_week: Period
+    var month: Period
+    var year: Period
+    var all: Period?
+
+    init(today: Period, yesterday: Period, week: Period, last_week: Period,
+         month: Period, year: Period, all: Period? = nil) {
+        self.today = today
+        self.yesterday = yesterday
+        self.week = week
+        self.last_week = last_week
+        self.month = month
+        self.year = year
+        self.all = all
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let tolerant = Period.self as? any TolerantPeriod.Type, let blank = tolerant.blank as? Period {
+            func slot(_ key: CodingKeys) -> Period { c.tolerant(forKey: key, or: blank) }
+            self.init(today: slot(.today), yesterday: slot(.yesterday), week: slot(.week),
+                      last_week: slot(.last_week), month: slot(.month), year: slot(.year),
+                      all: c.tolerant(forKey: .all))
+        } else {
+            func slot(_ key: CodingKeys) throws -> Period { try c.decode(Period.self, forKey: key) }
+            self.init(today: try slot(.today), yesterday: try slot(.yesterday), week: try slot(.week),
+                      last_week: try slot(.last_week), month: try slot(.month), year: try slot(.year),
+                      all: try c.decodeIfPresent(Period.self, forKey: .all))
+        }
+    }
+
+    private static func fixedSlot(_ key: RangeKey) -> WritableKeyPath<PeriodTable, Period>? {
+        switch key {
+        case .today: return \.today
+        case .yesterday: return \.yesterday
+        case .week: return \.week
+        case .lastWeek: return \.last_week
+        case .month: return \.month
+        case .year: return \.year
+        case .all: return nil
+        }
+    }
+
+    func get(_ key: RangeKey) -> Period {
+        guard let slot = Self.fixedSlot(key) else { return all ?? year }
+        return self[keyPath: slot]
+    }
+
+    mutating func set(_ key: RangeKey, _ value: Period) {
+        guard let slot = Self.fixedSlot(key) else { all = value; return }
+        self[keyPath: slot] = value
+    }
+}
+
+extension PeriodTable where Period: BlankPeriod {
+    /// 六个范围都是空的，没有「全部」。
+    init() {
+        let blank = Period.blank
+        self.init(today: blank, yesterday: blank, week: blank, last_week: blank, month: blank, year: blank)
+    }
+
+    static var empty: PeriodTable { PeriodTable() }
+}
+
+typealias ClaudeRanges = PeriodTable<ClaudeRange>
+typealias CodexRanges = PeriodTable<CodexRange>
+typealias GeminiRanges = PeriodTable<GeminiRange>
+typealias GrokRanges = PeriodTable<GrokRange>
+typealias QoderRanges = PeriodTable<QoderRange>
+typealias QoderIdeRanges = PeriodTable<QoderIdeRange>
+typealias HermesRanges = PeriodTable<HermesRange>
+typealias OpenClawRanges = PeriodTable<OpenClawRange>
+typealias TokenUsageRanges = PeriodTable<TokenUsageRange>
+typealias DoubaoWorkRanges = PeriodTable<DoubaoWorkRange>
+
+extension QoderRange: BlankPeriod { static var blank: QoderRange { QoderRange() } }
+extension QoderIdeRange: BlankPeriod { static var blank: QoderIdeRange { QoderIdeRange() } }
+extension TokenUsageRange: BlankPeriod { static var blank: TokenUsageRange { TokenUsageRange() } }
+extension DoubaoWorkRange: TolerantPeriod { static var blank: DoubaoWorkRange { DoubaoWorkRange() } }
+
+// MARK: - 解码小工具
+
+extension KeyedDecodingContainer {
+    /// 可以缺：缺了或为 null 用 `fallback`；写了但类型不对照样报错。
+    func field<T: Decodable>(forKey key: Key, or fallback: @autoclosure () -> T) throws -> T {
+        try decodeIfPresent(T.self, forKey: key) ?? fallback()
+    }
+
+    /// 能读就读：缺了、为 null、类型不对都当没有，不影响别的字段。
+    func tolerant<T: Decodable>(forKey key: Key) -> T? {
+        (try? decodeIfPresent(T.self, forKey: key)) ?? nil
+    }
+
+    /// 同上，读不出来时用 `fallback`。
+    func tolerant<T: Decodable>(forKey key: Key, or fallback: @autoclosure () -> T) -> T {
+        tolerant(forKey: key) ?? fallback()
+    }
+}
+
+// MARK: - 速度
+
+/// 平均输出速度（token/秒）与首字延迟中位数（秒）；没有计时样本时整个字段缺省。
+/// o / g / th 是算出它们的原料（输出 token、生成秒数、首字延迟直方图），多台设备合并时据此重算。
+/// 用不可变的引用类型：Usage 里有一百多处 perf，做成值类型会把本就很大的 Usage 再撑大。
 final class PerfStat: Codable, Equatable {
     let tps: Double
     let ttft: Double?
@@ -51,45 +158,54 @@ final class PerfStat: Codable, Equatable {
     init(tps: Double, ttft: Double?, n: Int, o: Int? = nil, g: Double? = nil, tn: Int? = nil,
          th: [String: Int]? = nil, models: [String: PerfModelStat]? = nil, en: Int? = nil,
          estimated: Int? = nil) {
-        self.tps = tps; self.ttft = ttft; self.n = n
-        self.o = o; self.g = g; self.tn = tn; self.th = th; self.models = models
+        self.tps = tps
+        self.ttft = ttft
+        self.n = n
+        self.o = o
+        self.g = g
+        self.tn = tn
+        self.th = th
+        self.models = models
         self.en = en
         self.estimated = estimated
     }
 
-    static func == (lhs: PerfStat, rhs: PerfStat) -> Bool {
-        lhs.overall == rhs.overall && lhs.models == rhs.models
-    }
-
+    /// 不分模型的总体读数。
     var overall: PerfModelStat {
-        .init(tps: tps, ttft: ttft, n: n, o: o, g: g, tn: tn, th: th, en: en, estimated: estimated)
+        PerfModelStat(tps: tps, ttft: ttft, n: n, o: o, g: g, tn: tn, th: th, en: en, estimated: estimated)
     }
 
-    /// 按模型行的显示名找这一行的速度。两边名字出自同一套归并规则，但同一模型的大小写、
-    /// 标点写法可能不完全一样（GLM-5.3 / glm 5.3），对不上时只比字母和数字。
+    static func == (lhs: PerfStat, rhs: PerfStat) -> Bool {
+        lhs.models == rhs.models && lhs.overall == rhs.overall
+    }
+
+    /// 按模型行的显示名找速度。两边名字出自同一套归并规则，但大小写、标点可能不同
+    /// （GLM-5.3 / glm 5.3），精确找不到时只比字母和数字。
     func model(named name: String) -> PerfModelStat? {
-        if let exact = models?[name] { return exact }
-        let key = Self.matchKey(name)
-        return models?.first { Self.matchKey($0.key) == key }?.value
+        guard let models else { return nil }
+        if let hit = models[name] { return hit }
+        let wanted = Self.matchKey(name)
+        return models.first { Self.matchKey($0.key) == wanted }?.value
     }
 
     static func matchKey(_ name: String) -> String {
-        String(String.UnicodeScalarView(
-            name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }))
+        var kept = String.UnicodeScalarView()
+        for scalar in name.lowercased().unicodeScalars where CharacterSet.alphanumerics.contains(scalar) {
+            kept.append(scalar)
+        }
+        return String(kept)
     }
 
-    /// 跨设备合并：速度 = 输出 token 合计 ÷ 生成秒数合计，TTFT 按合并后的直方图重新取中位数。
+    /// 两台设备的读数合并：总体和每个模型各自按 `PerfModelStat.merged` 重算，模型取并集。
     static func merged(_ lhs: PerfStat?, _ rhs: PerfStat?) -> PerfStat? {
-        guard let lhs else { return rhs }
-        guard let rhs else { return lhs }
-        let total = lhs.overall.merged(with: rhs.overall)
-        var models = lhs.models ?? [:]
-        for (name, stat) in rhs.models ?? [:] {
-            models[name] = models[name].map { $0.merged(with: stat) } ?? stat
+        guard let lhs, let rhs else { return lhs ?? rhs }
+        var byModel = lhs.models ?? [:]
+        for (name, theirs) in rhs.models ?? [:] {
+            byModel[name] = byModel[name]?.merged(with: theirs) ?? theirs
         }
-        return PerfStat(tps: total.tps, ttft: total.ttft, n: total.n, o: total.o, g: total.g,
-                        tn: total.tn, th: total.th, models: models.isEmpty ? nil : models,
-                        en: total.en, estimated: total.estimated)
+        let sum = lhs.overall.merged(with: rhs.overall)
+        return PerfStat(tps: sum.tps, ttft: sum.ttft, n: sum.n, o: sum.o, g: sum.g, tn: sum.tn, th: sum.th,
+                        models: byModel.isEmpty ? nil : byModel, en: sum.en, estimated: sum.estimated)
     }
 }
 
@@ -104,58 +220,94 @@ struct PerfModelStat: Codable, Equatable {
     var en: Int? = nil
     var estimated: Int? = nil
 
-    func merged(with other: PerfModelStat) -> PerfModelStat {
-        let n = n + other.n
-        var result = PerfModelStat(tps: 0, ttft: nil, n: n)
-        if en != nil || other.en != nil { result.en = (en ?? 0) + (other.en ?? 0) }
-        if estimated != nil || other.estimated != nil {
-            result.estimated = (estimated ?? 0) + (other.estimated ?? 0)
-        }
-        if let o, let g, let otherO = other.o, let otherG = other.g, g + otherG > 0 {
-            result.o = o + otherO
-            result.g = g + otherG
-            result.tps = (Double(o + otherO) / (g + otherG) * 10).rounded() / 10
-        } else if n > 0 {
-            // 没带累加值的旧数据只能按请求数加权
-            result.tps = ((tps * Double(self.n) + other.tps * Double(other.n)) / Double(n) * 10).rounded() / 10
-        }
-        if let th, let otherTh = other.th {
-            let hist = th.merging(otherTh, uniquingKeysWith: +)
-            result.th = hist
-            result.tn = hist.values.reduce(0, +)
-            result.ttft = PerfModelStat.median(hist)
-        } else {
-            // 没有直方图时只能按样本数加权两边的中位数
-            let left = tn ?? (ttft == nil ? 0 : self.n), right = other.tn ?? (other.ttft == nil ? 0 : other.n)
-            if left + right > 0 {
-                result.tn = left + right
-                let value = ((ttft ?? 0) * Double(left) + (other.ttft ?? 0) * Double(right)) / Double(left + right)
-                result.ttft = (value * 100).rounded() / 100
-            }
-        }
-        return result
+    /// 按 `places` 位小数四舍五入（scale = 10 / 100）。
+    private static func round(_ value: Double, scale: Double) -> Double {
+        (value * scale).rounded() / scale
     }
 
-    /// 和采集器同一套分桶：第 0 桶 [0, 0.05)，第 k 桶 [0.05×1.05^(k-1), 0.05×1.05^k)，桶内线性插值。
+    /// 两边都没有时保持没有；有一边就相加（缺的当 0）。
+    private static func addIfAny(_ a: Int?, _ b: Int?) -> Int? {
+        a == nil && b == nil ? nil : (a ?? 0) + (b ?? 0)
+    }
+
+    func merged(with other: PerfModelStat) -> PerfModelStat {
+        let requests = n + other.n
+        var sum = PerfModelStat(tps: 0, ttft: nil, n: requests)
+        sum.en = Self.addIfAny(en, other.en)
+        sum.estimated = Self.addIfAny(estimated, other.estimated)
+
+        // 速度：有原料就用「输出合计 ÷ 秒数合计」，旧数据只能按请求数加权
+        if let o, let g, let theirO = other.o, let theirG = other.g, g + theirG > 0 {
+            sum.o = o + theirO
+            sum.g = g + theirG
+            sum.tps = Self.round(Double(o + theirO) / (g + theirG), scale: 10)
+        } else if requests > 0 {
+            sum.tps = Self.round((tps * Double(n) + other.tps * Double(other.n)) / Double(requests), scale: 10)
+        }
+
+        // 首字延迟：两边都有直方图就合并后重取中位数，否则按样本数加权两边的中位数
+        if let th, let theirs = other.th {
+            let hist = th.merging(theirs, uniquingKeysWith: +)
+            sum.th = hist
+            sum.tn = hist.values.reduce(0, +)
+            sum.ttft = Self.median(hist)
+        } else {
+            let mine = tn ?? (ttft == nil ? 0 : n)
+            let peer = other.tn ?? (other.ttft == nil ? 0 : other.n)
+            if mine + peer > 0 {
+                sum.tn = mine + peer
+                let weighted = (ttft ?? 0) * Double(mine) + (other.ttft ?? 0) * Double(peer)
+                sum.ttft = Self.round(weighted / Double(mine + peer), scale: 100)
+            }
+        }
+        return sum
+    }
+
+    /// 直方图中位数，分桶与采集器相同：第 0 桶 [0, 0.05)，第 k 桶 [0.05×1.05^(k-1), 0.05×1.05^k)，桶内线性插值。
     static func median(_ hist: [String: Int]) -> Double? {
-        let buckets = hist.compactMap { key, count in Int(key).map { ($0, count) } }
-            .filter { $0.1 > 0 }.sorted { $0.0 < $1.0 }
-        let total = buckets.reduce(0) { $0 + $1.1 }
-        guard total > 0 else { return nil }
-        func atRank(_ rank: Int) -> Double {
-            var seen = 0
-            for (bucket, count) in buckets {
-                if seen + count >= rank {
-                    let low = bucket <= 0 ? 0 : 0.05 * pow(1.05, Double(bucket - 1))
-                    let high = 0.05 * pow(1.05, Double(max(bucket, 0)))
-                    return low + (high - low) * ((Double(rank - seen) - 0.5) / Double(count))
+        let buckets = hist
+            .compactMap { name, count -> (index: Int, count: Int)? in
+                guard let index = Int(name), count > 0 else { return nil }
+                return (index, count)
+            }
+            .sorted { $0.index < $1.index }
+        let samples = buckets.reduce(0) { $0 + $1.count }
+        guard samples > 0 else { return nil }
+
+        func sample(at rank: Int) -> Double {
+            var passed = 0
+            for bucket in buckets {
+                guard passed + bucket.count < rank else {
+                    let low = bucket.index <= 0 ? 0 : 0.05 * pow(1.05, Double(bucket.index - 1))
+                    let high = 0.05 * pow(1.05, Double(max(bucket.index, 0)))
+                    return low + (high - low) * ((Double(rank - passed) - 0.5) / Double(bucket.count))
                 }
-                seen += count
+                passed += bucket.count
             }
             return 0
         }
-        return ((atRank((total + 1) / 2) + atRank((total + 2) / 2)) / 2 * 100).rounded() / 100
+        return round((sample(at: (samples + 1) / 2) + sample(at: (samples + 2) / 2)) / 2, scale: 100)
     }
+}
+
+// MARK: - Claude
+
+struct ClaudeModelStat: Codable, Identifiable {
+    var name: String
+    var `in`: Int
+    var out: Int
+    var cr: Int
+    var cw: Int
+    var cost: Double
+    /// 单价，美元 / 百万 token：输入、输出、缓存读（老数据没有缓存读单价）。
+    var pin: Double
+    var pout: Double
+    var pcr: Double?
+    var web_searches: Int? = nil
+    var web_fetches: Int? = nil
+
+    var id: String { name }
+    var total: Int { `in` + out + cr + cw }
 }
 
 struct ClaudeRange: Codable {
@@ -172,36 +324,11 @@ struct ClaudeRange: Codable {
     var tokens: Int { `in` + out + cr + cw }
 }
 
-struct ClaudeRanges: Codable {
-    var today: ClaudeRange
-    var yesterday: ClaudeRange
-    var week: ClaudeRange
-    var last_week: ClaudeRange
-    var month: ClaudeRange
-    var year: ClaudeRange
-    var all: ClaudeRange?
-    func get(_ k: RangeKey) -> ClaudeRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: ClaudeRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
-    }
-}
-
 struct ClaudeStat: Codable {
     var ranges: ClaudeRanges
     var session_name: String
     var session_total: Int
+    // 额度：5 小时、7 天、Fable 周额度，各自的重置时刻和「读数过期」标记
     var q5: Double?
     var q5_reset: Int?
     var q7: Double?
@@ -212,25 +339,18 @@ struct ClaudeStat: Codable {
     var q5_stale: Bool?
     var q7_stale: Bool?
     var qf_stale: Bool?
-    /// 订阅有效期信息（网页信用卡订阅自动读自桌面缓存，Apple 内购由用户在账号管理里确认）。
+    /// 订阅到期与计费信息：网页信用卡订阅读自桌面缓存，Apple 内购由用户在账号管理里确认。
     var subscription_until: Int?
     var subscription_source: String?
     var billing_type: String?
     var billing_interval: String?
     var subscription_created_at: Int?
     var subscription_details_url: String?
-    /// 桌面版轮流登录了两个以上账号时，按账号拆开的额度；顶层 q5/q7… 仍是最新读到的那个账号。
+    /// 桌面版轮流登录过多个账号时按账号拆开的额度；上面的 q5/q7… 是最近读到的那个账号。
     var accounts: [ClaudeAccountStat]?
 }
 
-extension Array where Element == ClaudeAccountStat {
-    /// 当前登录的排最前，其余按编号；界面里账号的先后都按这个排，正在用的永远在最上面 / 最左边。
-    var liveFirst: [ClaudeAccountStat] {
-        sorted { ($0.live ? 0 : 1, $0.number) < ($1.live ? 0 : 1, $1.number) }
-    }
-}
-
-/// 一个 Claude 账号（组织）的额度。编号是界面上的角标数字（①②…）。
+/// 一个 Claude 账号（组织）的额度。`number` 是界面上的角标数字（①②…）。
 struct ClaudeAccountStat: Codable, Equatable, Identifiable {
     var org: String
     var number: Int
@@ -245,18 +365,30 @@ struct ClaudeAccountStat: Codable, Equatable, Identifiable {
     var q5_stale: Bool?
     var q7_stale: Bool?
     var qf_stale: Bool?
-    /// 设置里手填的账号名（邮箱）和套餐，日志里没有这两项。
+    /// 设置里手填的账号名（邮箱）和套餐，日志里没有。
     var email: String?
     var plan: String?
-    /// 订阅到期日（官方网页订阅自动读自缓存；Apple 内购可手填确认）与计费元数据。
     var subscription_until: Int?
     var subscription_source: String?
     var billing_type: String?
     var billing_interval: String?
     var subscription_created_at: Int?
     var subscription_details_url: String?
+
     var id: String { org }
 }
+
+extension Array where Element == ClaudeAccountStat {
+    /// 正在登录的排最前，其余按编号：界面上账号的先后都按这个来。
+    var liveFirst: [ClaudeAccountStat] {
+        sorted { a, b in
+            if a.live != b.live { return a.live }
+            return a.number < b.number
+        }
+    }
+}
+
+// MARK: - Codex
 
 struct CodexRange: Codable {
     var hit: Double
@@ -270,9 +402,8 @@ struct CodexRange: Codable {
     var perf: PerfStat? = nil
 
     var tokens: Int { `in` + cached + out }
-
-    // The ledger can retain tokens after the original sessions have been removed.
-    var hasUsage: Bool { sessions > 0 || `in` > 0 || cached > 0 || out > 0 || reason > 0 }
+    /// 账本在原始会话删掉后还会留着 token，所以会话为 0 也可能有用量。
+    var hasUsage: Bool { sessions > 0 || [`in`, cached, out, reason].contains { $0 > 0 } }
 
     init(hit: Double = 0, `in` input: Int = 0, cached: Int = 0, out: Int = 0,
          reason: Int = 0, cost: Double = 0, sessions: Int = 0, models: [TokenModelStat] = []) {
@@ -288,46 +419,17 @@ struct CodexRange: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        hit = try c.decodeIfPresent(Double.self, forKey: .hit) ?? 0
-        `in` = try c.decodeIfPresent(Int.self, forKey: .in) ?? 0
-        cached = try c.decodeIfPresent(Int.self, forKey: .cached) ?? 0
-        out = try c.decodeIfPresent(Int.self, forKey: .out) ?? 0
-        reason = try c.decodeIfPresent(Int.self, forKey: .reason) ?? 0
-        cost = try c.decodeIfPresent(Double.self, forKey: .cost) ?? 0
-        sessions = try c.decodeIfPresent(Int.self, forKey: .sessions) ?? 0
-        models = try c.decodeIfPresent([TokenModelStat].self, forKey: .models) ?? []
-        perf = try? c.decodeIfPresent(PerfStat.self, forKey: .perf)
-    }
-}
-
-struct CodexRanges: Codable {
-    var today: CodexRange
-    var yesterday: CodexRange
-    var week: CodexRange
-    var last_week: CodexRange
-    var month: CodexRange
-    var year: CodexRange
-    var all: CodexRange?
-    func get(_ k: RangeKey) -> CodexRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: CodexRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
+        self.init(hit: try c.field(forKey: .hit, or: 0), in: try c.field(forKey: .in, or: 0),
+                  cached: try c.field(forKey: .cached, or: 0), out: try c.field(forKey: .out, or: 0),
+                  reason: try c.field(forKey: .reason, or: 0), cost: try c.field(forKey: .cost, or: 0),
+                  sessions: try c.field(forKey: .sessions, or: 0), models: try c.field(forKey: .models, or: []))
+        perf = c.tolerant(forKey: .perf)
     }
 }
 
 struct CodexStat: Codable {
     var ranges: CodexRanges
+    /// Luna Reserve 的用量与额度（单独一行，不并进 Codex）。
     var reserveRanges: CodexRanges?
     var reserveQuota: CodexReserveQuota?
     var p5: Double?
@@ -341,18 +443,17 @@ struct CodexStat: Codable {
     /// 本机登录令牌里的邮箱和订阅到期时间，只给「账号」页显示。
     var account: CodexAccountInfo?
     var reset_cards: CodexResetCards?
-    /// 实时额度查询收到 HTTP 401/403（登录令牌失效）：提前提示重登，不必等到自动唤醒失败。
+    /// 实时额度查询被拒（HTTP 401/403，登录失效）：提前提示重登，不必等自动唤醒失败。
     var auth_expired: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case reserveRanges = "reserve_ranges"
+        case reserveQuota = "reserve_quota"
+        case ranges, p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, account, reset_cards, auth_expired
+    }
 
     var hasQuotaData: Bool {
         p5 != nil || pw != nil || reserveQuota != nil || (reset_cards?.count ?? 0) > 0
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case ranges
-        case reserveRanges = "reserve_ranges"
-        case reserveQuota = "reserve_quota"
-        case p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, account, reset_cards, auth_expired
     }
 }
 
@@ -376,12 +477,12 @@ struct CodexReserveQuota: Codable {
     var stale: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case usedPercent = "used_percent"
-        case resetsAt = "resets_at"
-        case windowMinutes = "window_minutes"
+        case usedPercent = "used_percent", resetsAt = "resets_at", windowMinutes = "window_minutes"
         case plan, updated, stale
     }
 }
+
+// MARK: - Gemini
 
 struct GeminiModelStat: Codable, Identifiable {
     var name: String
@@ -390,9 +491,11 @@ struct GeminiModelStat: Codable, Identifiable {
     var cached: Int
     var thoughts: Int
     var cost: Double
-    var pin: Double      // 输入单价 $/M
-    var pout: Double     // 输出单价 $/M
-    var pcr: Double?     // 缓存读单价 $/M；老数据没有
+    /// 单价，美元 / 百万 token：输入、输出、缓存读（老数据没有缓存读单价）。
+    var pin: Double
+    var pout: Double
+    var pcr: Double?
+
     var id: String { name }
 }
 
@@ -407,40 +510,15 @@ struct GeminiRange: Codable {
     var sessions: Int = 0
     var perf: PerfStat? = nil
 
-    var totalTokens: Int { self.in + out + cached + thoughts }
+    var totalTokens: Int { `in` + out + cached + thoughts }
     var hasUsage: Bool { sessions > 0 || totalTokens > 0 }
-}
-
-struct GeminiRanges: Codable {
-    var today: GeminiRange
-    var yesterday: GeminiRange
-    var week: GeminiRange
-    var last_week: GeminiRange
-    var month: GeminiRange
-    var year: GeminiRange
-    var all: GeminiRange?
-
-    func get(_ k: RangeKey) -> GeminiRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: GeminiRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
-    }
 }
 
 struct GeminiStat: Codable {
     var ranges: GeminiRanges
 }
+
+// MARK: - Grok
 
 struct GrokRange: Codable {
     var tokens: Int
@@ -452,10 +530,12 @@ struct GrokRange: Codable {
     var reason: Int = 0
     var cost: Double = 0
     var models: [TokenModelStat] = []
+    /// 日志里有逐项用量（输入 / 输出 / 缓存）时为真，否则只有 `tokens`。
     var usage_available: Bool = false
     var usage_calls: Int = 0
     var usage_sessions: Int = 0
     var sessions: Int = 0
+    // 会话细节，旧版日志没有
     var turns: Int?
     var tools: Int?
     var duration: Int?
@@ -470,20 +550,19 @@ struct GrokRange: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        tokens = try c.decodeIfPresent(Int.self, forKey: .tokens) ?? 0
-        hit = try c.decodeIfPresent(Double.self, forKey: .hit) ?? 0
-        `in` = try c.decodeIfPresent(Int.self, forKey: .in) ?? 0
-        out = try c.decodeIfPresent(Int.self, forKey: .out) ?? 0
-        cr = try c.decodeIfPresent(Int.self, forKey: .cr) ?? 0
-        cw = try c.decodeIfPresent(Int.self, forKey: .cw) ?? 0
-        reason = try c.decodeIfPresent(Int.self, forKey: .reason) ?? 0
-        cost = try c.decodeIfPresent(Double.self, forKey: .cost) ?? 0
-        models = try c.decodeIfPresent([TokenModelStat].self, forKey: .models) ?? []
-        perf = try? c.decodeIfPresent(PerfStat.self, forKey: .perf)
-        usage_available = try c.decodeIfPresent(Bool.self, forKey: .usage_available) ?? false
-        usage_calls = try c.decodeIfPresent(Int.self, forKey: .usage_calls) ?? 0
-        usage_sessions = try c.decodeIfPresent(Int.self, forKey: .usage_sessions) ?? 0
-        sessions = try c.decodeIfPresent(Int.self, forKey: .sessions) ?? 0
+        tokens = try c.field(forKey: .tokens, or: 0)
+        hit = try c.field(forKey: .hit, or: 0)
+        self.in = try c.field(forKey: .in, or: 0)
+        out = try c.field(forKey: .out, or: 0)
+        cr = try c.field(forKey: .cr, or: 0)
+        cw = try c.field(forKey: .cw, or: 0)
+        reason = try c.field(forKey: .reason, or: 0)
+        cost = try c.field(forKey: .cost, or: 0)
+        models = try c.field(forKey: .models, or: [])
+        usage_available = try c.field(forKey: .usage_available, or: false)
+        usage_calls = try c.field(forKey: .usage_calls, or: 0)
+        usage_sessions = try c.field(forKey: .usage_sessions, or: 0)
+        sessions = try c.field(forKey: .sessions, or: 0)
         turns = try c.decodeIfPresent(Int.self, forKey: .turns)
         tools = try c.decodeIfPresent(Int.self, forKey: .tools)
         duration = try c.decodeIfPresent(Int.self, forKey: .duration)
@@ -494,69 +573,45 @@ struct GrokRange: Codable {
         cancellations = try c.decodeIfPresent(Int.self, forKey: .cancellations)
         ttft = try c.decodeIfPresent(Int.self, forKey: .ttft)
         response = try c.decodeIfPresent(Int.self, forKey: .response)
-    }
-}
-
-struct GrokRanges: Codable {
-    var today: GrokRange
-    var yesterday: GrokRange
-    var week: GrokRange
-    var last_week: GrokRange
-    var month: GrokRange
-    var year: GrokRange
-    var all: GrokRange?
-    func get(_ k: RangeKey) -> GrokRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: GrokRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
+        perf = c.tolerant(forKey: .perf)
     }
 }
 
 struct GrokProductUsage: Codable, Identifiable {
     var name: String
     var pct: Double?
+
     var id: String { name }
 }
 
 struct GrokStat: Codable {
     var ranges: GrokRanges
     var model: String?
-    /// 本周期已用百分比（0–100）。
+    /// 本周期已用百分比（0–100）与周期重置时刻（epoch 秒）。
     var pct: Double?
-    /// 周期重置时间（unix epoch 秒）。
     var reset: Int?
     /// 套餐名，如 SuperGrok。
     var plan: String?
-    /// 分产品已用百分比（GrokBuild / Api 等）。
+    /// 分产品的已用百分比（GrokBuild / Api 等）。
     var products: [GrokProductUsage] = []
     /// week / month。
     var window: String?
-    /// log / live / cache。
+    /// 读数来自哪里：log / live / cache。
     var source: String?
     var q_updated: Int?
     var stale: Bool?
-    /// 实时开关开着，但 Grok 登录已过期：没有发请求，显示的是本地日志里的额度。
+    /// 实时查询开着但 Grok 登录已过期：没发请求，显示的是本地日志里的额度。
     var auth_expired: Bool?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        // 先后与旧版一致：几个字段同时坏时，报出来的是同一个错
         ranges = try c.decode(GrokRanges.self, forKey: .ranges)
         model = try c.decodeIfPresent(String.self, forKey: .model)
         pct = try c.decodeIfPresent(Double.self, forKey: .pct)
         reset = try c.decodeIfPresent(Int.self, forKey: .reset)
         plan = try c.decodeIfPresent(String.self, forKey: .plan)
-        products = try c.decodeIfPresent([GrokProductUsage].self, forKey: .products) ?? []
+        products = try c.field(forKey: .products, or: [])
         window = try c.decodeIfPresent(String.self, forKey: .window)
         source = try c.decodeIfPresent(String.self, forKey: .source)
         q_updated = try c.decodeIfPresent(Int.self, forKey: .q_updated)
@@ -564,6 +619,8 @@ struct GrokStat: Codable {
         auth_expired = try c.decodeIfPresent(Bool.self, forKey: .auth_expired)
     }
 }
+
+// MARK: - Qoder 系（CLI、QoderWork、国内版、Grok Bot 本机统计）
 
 struct QoderRange: Codable {
     var `in`: Int = 0
@@ -585,12 +642,7 @@ struct QoderRange: Codable {
     var est: Int = 0
     var perf: PerfStat? = nil
 
-    var totalTokens: Int { self.in + out + cr + cw }
-
-    enum CodingKeys: String, CodingKey {
-        case `in`, out, cr, cw, credits, usage_calls, usage_available, hit, models
-        case sessions, calls, sub_agents, turns, duration, ctx, tools, est, perf
-    }
+    var totalTokens: Int { `in` + out + cr + cw }
 
     init(`in` input: Int = 0, out: Int = 0, cr: Int = 0, cw: Int = 0,
          credits: Double = 0, usage_calls: Int = 0, usage_available: Bool = false,
@@ -598,75 +650,26 @@ struct QoderRange: Codable {
          sessions: Int = 0, calls: Int = 0, sub_agents: Int = 0,
          turns: Int = 0, duration: Int = 0, ctx: Double = 0,
          tools: Int = 0, est: Int = 0) {
-        self.in = input
-        self.out = out
-        self.cr = cr
-        self.cw = cw
-        self.credits = credits
-        self.usage_calls = usage_calls
-        self.usage_available = usage_available
-        self.hit = hit
+        (self.in, self.out, self.cr, self.cw) = (input, out, cr, cw)
+        (self.credits, self.usage_calls, self.usage_available, self.hit) = (credits, usage_calls, usage_available, hit)
         self.models = models
-        self.sessions = sessions
-        self.calls = calls
-        self.sub_agents = sub_agents
-        self.turns = turns
-        self.duration = duration
-        self.ctx = ctx
-        self.tools = tools
-        self.est = est
+        (self.sessions, self.calls, self.sub_agents, self.turns) = (sessions, calls, sub_agents, turns)
+        (self.duration, self.ctx, self.tools, self.est) = (duration, ctx, tools, est)
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.in = try c.decodeIfPresent(Int.self, forKey: .in) ?? 0
-        self.out = try c.decodeIfPresent(Int.self, forKey: .out) ?? 0
-        self.cr = try c.decodeIfPresent(Int.self, forKey: .cr) ?? 0
-        self.cw = try c.decodeIfPresent(Int.self, forKey: .cw) ?? 0
-        self.credits = try c.decodeIfPresent(Double.self, forKey: .credits) ?? 0
-        self.usage_calls = try c.decodeIfPresent(Int.self, forKey: .usage_calls) ?? 0
-        self.usage_available = try c.decodeIfPresent(Bool.self, forKey: .usage_available) ?? false
-        self.hit = try c.decodeIfPresent(Double.self, forKey: .hit) ?? 0
-        self.models = try c.decodeIfPresent([TokenModelStat].self, forKey: .models) ?? []
-        self.sessions = try c.decodeIfPresent(Int.self, forKey: .sessions) ?? 0
-        self.calls = try c.decodeIfPresent(Int.self, forKey: .calls) ?? 0
-        self.sub_agents = try c.decodeIfPresent(Int.self, forKey: .sub_agents) ?? 0
-        self.turns = try c.decodeIfPresent(Int.self, forKey: .turns) ?? 0
-        self.duration = try c.decodeIfPresent(Int.self, forKey: .duration) ?? 0
-        self.ctx = try c.decodeIfPresent(Double.self, forKey: .ctx) ?? 0
-        self.tools = try c.decodeIfPresent(Int.self, forKey: .tools) ?? 0
-        self.est = try c.decodeIfPresent(Int.self, forKey: .est) ?? 0
-        self.perf = try? c.decodeIfPresent(PerfStat.self, forKey: .perf)
-    }
-}
-
-struct QoderRanges: Codable {
-    var today: QoderRange
-    var yesterday: QoderRange
-    var week: QoderRange
-    var last_week: QoderRange
-    var month: QoderRange
-    var year: QoderRange
-    var all: QoderRange? = nil
-    static var empty: QoderRanges {
-        let r = QoderRange()
-        return QoderRanges(today: r, yesterday: r, week: r, last_week: r, month: r, year: r)
-    }
-    func get(_ k: RangeKey) -> QoderRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: QoderRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
+        self.init(in: try c.field(forKey: .in, or: 0), out: try c.field(forKey: .out, or: 0),
+                  cr: try c.field(forKey: .cr, or: 0), cw: try c.field(forKey: .cw, or: 0),
+                  credits: try c.field(forKey: .credits, or: 0),
+                  usage_calls: try c.field(forKey: .usage_calls, or: 0),
+                  usage_available: try c.field(forKey: .usage_available, or: false),
+                  hit: try c.field(forKey: .hit, or: 0), models: try c.field(forKey: .models, or: []),
+                  sessions: try c.field(forKey: .sessions, or: 0), calls: try c.field(forKey: .calls, or: 0),
+                  sub_agents: try c.field(forKey: .sub_agents, or: 0), turns: try c.field(forKey: .turns, or: 0),
+                  duration: try c.field(forKey: .duration, or: 0), ctx: try c.field(forKey: .ctx, or: 0),
+                  tools: try c.field(forKey: .tools, or: 0), est: try c.field(forKey: .est, or: 0))
+        perf = c.tolerant(forKey: .perf)
     }
 }
 
@@ -675,6 +678,7 @@ struct QoderStat: Codable {
     var model: String?
 }
 
+/// Qoder 桌面版：只有输入 / 输出 / 缓存与会话计数，没有成本和速度。
 struct QoderIdeRange: Codable {
     var `in`: Int
     var out: Int
@@ -686,65 +690,21 @@ struct QoderIdeRange: Codable {
     var ctx: Double = 0
     var duration: Int = 0
 
-    enum CodingKeys: String, CodingKey {
-        case `in`, out, cached, sessions, sub_agents, calls, messages, ctx, duration
-    }
-
     init(`in` input: Int = 0, out: Int = 0, cached: Int = 0, sessions: Int = 0,
          sub_agents: Int = 0, calls: Int = 0, messages: Int = 0,
          ctx: Double = 0, duration: Int = 0) {
-        self.in = input
-        self.out = out
-        self.cached = cached
-        self.sessions = sessions
-        self.sub_agents = sub_agents
-        self.calls = calls
-        self.messages = messages
-        self.ctx = ctx
-        self.duration = duration
+        (self.in, self.out, self.cached) = (input, out, cached)
+        (self.sessions, self.sub_agents, self.calls, self.messages) = (sessions, sub_agents, calls, messages)
+        (self.ctx, self.duration) = (ctx, duration)
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.`in` = try c.decodeIfPresent(Int.self, forKey: .in) ?? 0
-        self.out = try c.decodeIfPresent(Int.self, forKey: .out) ?? 0
-        self.cached = try c.decodeIfPresent(Int.self, forKey: .cached) ?? 0
-        self.sessions = try c.decodeIfPresent(Int.self, forKey: .sessions) ?? 0
-        self.sub_agents = try c.decodeIfPresent(Int.self, forKey: .sub_agents) ?? 0
-        self.calls = try c.decodeIfPresent(Int.self, forKey: .calls) ?? 0
-        self.messages = try c.decodeIfPresent(Int.self, forKey: .messages) ?? 0
-        self.ctx = try c.decodeIfPresent(Double.self, forKey: .ctx) ?? 0
-        self.duration = try c.decodeIfPresent(Int.self, forKey: .duration) ?? 0
-    }
-}
-
-struct QoderIdeRanges: Codable {
-    var today: QoderIdeRange
-    var yesterday: QoderIdeRange
-    var week: QoderIdeRange
-    var last_week: QoderIdeRange
-    var month: QoderIdeRange
-    var year: QoderIdeRange
-    var all: QoderIdeRange? = nil
-    static var empty: QoderIdeRanges {
-        let r = QoderIdeRange()
-        return QoderIdeRanges(today: r, yesterday: r, week: r, last_week: r, month: r, year: r)
-    }
-    func get(_ k: RangeKey) -> QoderIdeRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: QoderIdeRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
+        self.init(in: try c.field(forKey: .in, or: 0), out: try c.field(forKey: .out, or: 0),
+                  cached: try c.field(forKey: .cached, or: 0), sessions: try c.field(forKey: .sessions, or: 0),
+                  sub_agents: try c.field(forKey: .sub_agents, or: 0), calls: try c.field(forKey: .calls, or: 0),
+                  messages: try c.field(forKey: .messages, or: 0), ctx: try c.field(forKey: .ctx, or: 0),
+                  duration: try c.field(forKey: .duration, or: 0))
     }
 }
 
@@ -753,18 +713,9 @@ struct QoderIdeStat: Codable {
     var model: String?
 }
 
-struct HermesRange: Codable {
-    var hit: Double
-    var `in`: Int
-    var out: Int
-    var cr: Int
-    var cw: Int
-    var reason: Int
-    var cost: Double
-    var sessions: Int = 0
-    var models: [TokenModelStat] = []
-    var perf: PerfStat? = nil
-}
+// MARK: - 通用 token 类工具（Hermes、OpenClaw 及其余按模型记账的工具）
+
+/// 一个模型一行。身份是 `model_id`，老数据没有就用显示名。
 struct TokenModelStat: Codable, Identifiable {
     var modelId: String?
     var name: String
@@ -782,53 +733,47 @@ struct TokenModelStat: Codable, Identifiable {
     var pcr: Double = 0
     /// 这个模型没有公开价、按别的模型估算成本时，参照的那个模型名。
     var pref: String? = nil
+
     var id: String { modelId ?? name }
+
+    private enum CodingKeys: String, CodingKey {
+        case modelId = "model_id"
+        case name, tokens, `in`, out, cr, cw, reason, cost_cny, cost, credits, pin, pout, pcr, pref
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         modelId = try c.decodeIfPresent(String.self, forKey: .modelId)
         name = try c.decode(String.self, forKey: .name)
         tokens = try c.decodeIfPresent(Int.self, forKey: .tokens)
-        `in` = try c.decodeIfPresent(Int.self, forKey: .in) ?? 0
-        out = try c.decodeIfPresent(Int.self, forKey: .out) ?? 0
-        cr = try c.decodeIfPresent(Int.self, forKey: .cr) ?? 0
-        cw = try c.decodeIfPresent(Int.self, forKey: .cw) ?? 0
-        reason = try c.decodeIfPresent(Int.self, forKey: .reason) ?? 0
-        cost = try c.decodeIfPresent(Double.self, forKey: .cost) ?? 0
-        credits = try c.decodeIfPresent(Double.self, forKey: .credits) ?? 0
+        self.in = try c.field(forKey: .in, or: 0)
+        out = try c.field(forKey: .out, or: 0)
+        cr = try c.field(forKey: .cr, or: 0)
+        cw = try c.field(forKey: .cw, or: 0)
+        reason = try c.field(forKey: .reason, or: 0)
+        cost = try c.field(forKey: .cost, or: 0)
+        credits = try c.field(forKey: .credits, or: 0)
         cost_cny = try c.decodeIfPresent(Double.self, forKey: .cost_cny)
-        pin = try c.decodeIfPresent(Double.self, forKey: .pin) ?? 0
-        pout = try c.decodeIfPresent(Double.self, forKey: .pout) ?? 0
-        pcr = try c.decodeIfPresent(Double.self, forKey: .pcr) ?? 0
+        pin = try c.field(forKey: .pin, or: 0)
+        pout = try c.field(forKey: .pout, or: 0)
+        pcr = try c.field(forKey: .pcr, or: 0)
         pref = try c.decodeIfPresent(String.self, forKey: .pref)
     }
+}
 
-    private enum CodingKeys: String, CodingKey {
-        case modelId = "model_id"
-        case name, tokens, `in`, out, cr, cw, reason, cost, cost_cny, pin, pout, pcr, pref
-        case credits
-    }
+struct HermesRange: Codable {
+    var hit: Double
+    var `in`: Int
+    var out: Int
+    var cr: Int
+    var cw: Int
+    var reason: Int
+    var cost: Double
+    var sessions: Int = 0
+    var models: [TokenModelStat] = []
+    var perf: PerfStat? = nil
 }
-struct HermesRanges: Codable {
-    var today, yesterday, week, last_week, month, year: HermesRange
-    var all: HermesRange? = nil
-    func get(_ k: RangeKey) -> HermesRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: HermesRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
-    }
-}
+
 struct HermesStat: Codable { var ranges: HermesRanges }
 
 struct OpenClawRange: Codable {
@@ -848,41 +793,23 @@ struct OpenClawRange: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        // 任务三项是 OpenClaw 自己的计数，必须有；token 部分缺了按 0
         tasks = try c.decode(Int.self, forKey: .tasks)
         completed = try c.decode(Int.self, forKey: .completed)
         failed = try c.decode(Int.self, forKey: .failed)
-        hit = try c.decodeIfPresent(Double.self, forKey: .hit) ?? 0
-        `in` = try c.decodeIfPresent(Int.self, forKey: .in) ?? 0
-        out = try c.decodeIfPresent(Int.self, forKey: .out) ?? 0
-        cr = try c.decodeIfPresent(Int.self, forKey: .cr) ?? 0
-        cw = try c.decodeIfPresent(Int.self, forKey: .cw) ?? 0
-        reason = try c.decodeIfPresent(Int.self, forKey: .reason) ?? 0
-        cost = try c.decodeIfPresent(Double.self, forKey: .cost) ?? 0
-        sessions = try c.decodeIfPresent(Int.self, forKey: .sessions) ?? 0
-        models = try c.decodeIfPresent([TokenModelStat].self, forKey: .models) ?? []
-        perf = try? c.decodeIfPresent(PerfStat.self, forKey: .perf)
+        hit = try c.field(forKey: .hit, or: 0)
+        self.in = try c.field(forKey: .in, or: 0)
+        out = try c.field(forKey: .out, or: 0)
+        cr = try c.field(forKey: .cr, or: 0)
+        cw = try c.field(forKey: .cw, or: 0)
+        reason = try c.field(forKey: .reason, or: 0)
+        cost = try c.field(forKey: .cost, or: 0)
+        sessions = try c.field(forKey: .sessions, or: 0)
+        models = try c.field(forKey: .models, or: [])
+        perf = c.tolerant(forKey: .perf)
     }
 }
-struct OpenClawRanges: Codable {
-    var today, yesterday, week, last_week, month, year: OpenClawRange
-    var all: OpenClawRange? = nil
-    func get(_ k: RangeKey) -> OpenClawRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: OpenClawRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
-    }
-}
+
 struct OpenClawStat: Codable { var ranges: OpenClawRanges }
 
 struct TokenUsageRange: Codable {
@@ -902,80 +829,47 @@ struct TokenUsageRange: Codable {
     var coverage: String?
     var perf: PerfStat? = nil
 
-    var totalTokens: Int {
-        tokens > 0 ? tokens : `in` + out + cr + cw + reason
-    }
-
-    var hasComponents: Bool {
-        `in` + out + cr + cw + reason > 0
-    }
+    /// 五项明细之和。
+    private var componentSum: Int { `in` + out + cr + cw + reason }
+    /// 采集器给了总数就用总数，否则把明细加起来。
+    var totalTokens: Int { tokens > 0 ? tokens : componentSum }
+    var hasComponents: Bool { componentSum > 0 }
 
     init(tokens: Int = 0, hit: Double = 0, `in` input: Int = 0, out: Int = 0,
          cr: Int = 0, cw: Int = 0, reason: Int = 0, cost: Double = 0,
          credits: Double = 0, requests: Int = 0, sessions: Int = 0, models: [TokenModelStat] = [],
          coverage: String? = nil) {
-        self.tokens = tokens
-        self.hit = hit
-        self.in = input
-        self.out = out
-        self.cr = cr
-        self.cw = cw
-        self.reason = reason
-        self.cost = cost
-        self.credits = credits
-        self.requests = requests
-        self.sessions = sessions
+        (self.tokens, self.hit) = (tokens, hit)
+        (self.in, self.out, self.cr, self.cw, self.reason) = (input, out, cr, cw, reason)
+        (self.cost, self.credits, self.requests, self.sessions) = (cost, credits, requests, sessions)
         self.models = models
         self.coverage = coverage
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        tokens = try c.decodeIfPresent(Int.self, forKey: .tokens) ?? 0
-        hit = try c.decodeIfPresent(Double.self, forKey: .hit) ?? 0
-        `in` = try c.decodeIfPresent(Int.self, forKey: .in) ?? 0
-        out = try c.decodeIfPresent(Int.self, forKey: .out) ?? 0
-        cr = try c.decodeIfPresent(Int.self, forKey: .cr) ?? 0
-        cw = try c.decodeIfPresent(Int.self, forKey: .cw) ?? 0
-        reason = try c.decodeIfPresent(Int.self, forKey: .reason) ?? 0
-        cost = try c.decodeIfPresent(Double.self, forKey: .cost) ?? 0
-        credits = try c.decodeIfPresent(Double.self, forKey: .credits) ?? 0
+        tokens = try c.field(forKey: .tokens, or: 0)
+        hit = try c.field(forKey: .hit, or: 0)
+        self.in = try c.field(forKey: .in, or: 0)
+        out = try c.field(forKey: .out, or: 0)
+        cr = try c.field(forKey: .cr, or: 0)
+        cw = try c.field(forKey: .cw, or: 0)
+        reason = try c.field(forKey: .reason, or: 0)
+        cost = try c.field(forKey: .cost, or: 0)
+        credits = try c.field(forKey: .credits, or: 0)
         cost_cny = try c.decodeIfPresent(Double.self, forKey: .cost_cny)
-        requests = try c.decodeIfPresent(Int.self, forKey: .requests) ?? 0
-        sessions = try c.decodeIfPresent(Int.self, forKey: .sessions) ?? 0
-        models = try c.decodeIfPresent([TokenModelStat].self, forKey: .models) ?? []
+        requests = try c.field(forKey: .requests, or: 0)
+        sessions = try c.field(forKey: .sessions, or: 0)
+        models = try c.field(forKey: .models, or: [])
         coverage = try c.decodeIfPresent(String.self, forKey: .coverage)
-        perf = try? c.decodeIfPresent(PerfStat.self, forKey: .perf)
+        perf = c.tolerant(forKey: .perf)
     }
 }
-struct TokenUsageRanges: Codable {
-    var today, yesterday, week, last_week, month, year: TokenUsageRange
-    var all: TokenUsageRange? = nil
-    static var empty: TokenUsageRanges {
-        let r = TokenUsageRange()
-        return TokenUsageRanges(today: r, yesterday: r, week: r, last_week: r, month: r, year: r)
-    }
-    func get(_ k: RangeKey) -> TokenUsageRange {
-        switch k {
-        case .today: return today; case .yesterday: return yesterday
-        case .week: return week; case .lastWeek: return last_week
-        case .month: return month; case .year: return year
-        case .all: return all ?? year
-        }
-    }
-    mutating func set(_ k: RangeKey, _ v: TokenUsageRange) {
-        switch k {
-        case .today: today = v; case .yesterday: yesterday = v
-        case .week: week = v; case .lastWeek: last_week = v
-        case .month: month = v; case .year: year = v
-        case .all: all = v
-        }
-    }
-}
+
 struct TokenUsageStat: Codable { var ranges: TokenUsageRanges }
 
-/// Kimi Code 既有本地 token 统计,也有官方额度(5h 滚动窗口 + 订阅周期)。
-/// 订阅窗口的周期长度接口没有给,因此只透传它返回的重置时刻,不替它命名周期。
+/// Kimi Code：本地 token 统计 + 官方额度（5 小时滚动窗口 + 订阅周期）。
+/// 接口没给订阅周期的长度，所以只转述它给的重置时刻，不替它给周期起名。
 struct KimiCodeStat: Codable {
     var ranges: TokenUsageRanges
     var p5: Double? = nil
@@ -991,9 +885,9 @@ struct KimiCodeStat: Codable {
     var hasStaleQuota: Bool { p5_stale == true || pw_stale == true }
 }
 
-/// A single quota bucket reported by the QwenWork desktop app.
-/// `total == 0` does not imply that the bucket is empty: some plans expose
-/// only an absolute remaining-credit balance.
+// MARK: - QwenWork 额度
+
+/// QwenWork 桌面端报的一个额度分段。`total == 0` 不代表用完：有的套餐只给剩余点数。
 struct QwenWorkQuotaSegment: Codable, Identifiable {
     var id = ""
     var kind = ""
@@ -1007,20 +901,19 @@ struct QwenWorkQuotaSegment: Codable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
-        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
-        total = try? c.decodeIfPresent(Double.self, forKey: .total)
-        used = try? c.decodeIfPresent(Double.self, forKey: .used)
-        remaining = try? c.decodeIfPresent(Double.self, forKey: .remaining)
-        percentage_used = try? c.decodeIfPresent(Double.self, forKey: .percentage_used)
-        unit = try? c.decodeIfPresent(String.self, forKey: .unit)
-        renews_at = try? c.decodeIfPresent(Int.self, forKey: .renews_at)
-        expires_at = try? c.decodeIfPresent(Int.self, forKey: .expires_at)
+        id = try c.field(forKey: .id, or: "")
+        kind = try c.field(forKey: .kind, or: "")
+        total = c.tolerant(forKey: .total)
+        used = c.tolerant(forKey: .used)
+        remaining = c.tolerant(forKey: .remaining)
+        percentage_used = c.tolerant(forKey: .percentage_used)
+        unit = c.tolerant(forKey: .unit)
+        renews_at = c.tolerant(forKey: .renews_at)
+        expires_at = c.tolerant(forKey: .expires_at)
     }
 }
 
-/// A team/shared package is displayed separately and never added to the
-/// personal credit balance.
+/// 团队 / 共享包：单独显示，永远不加进个人余额。
 struct QwenWorkSharedQuota: Codable {
     var total: Double?
     var used: Double?
@@ -1031,12 +924,12 @@ struct QwenWorkSharedQuota: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        total = try? c.decodeIfPresent(Double.self, forKey: .total)
-        used = try? c.decodeIfPresent(Double.self, forKey: .used)
-        remaining = try? c.decodeIfPresent(Double.self, forKey: .remaining)
-        percentage_used = try? c.decodeIfPresent(Double.self, forKey: .percentage_used)
-        unit = try? c.decodeIfPresent(String.self, forKey: .unit)
-        expires_at = try? c.decodeIfPresent(Int.self, forKey: .expires_at)
+        total = c.tolerant(forKey: .total)
+        used = c.tolerant(forKey: .used)
+        remaining = c.tolerant(forKey: .remaining)
+        percentage_used = c.tolerant(forKey: .percentage_used)
+        unit = c.tolerant(forKey: .unit)
+        expires_at = c.tolerant(forKey: .expires_at)
     }
 }
 
@@ -1058,20 +951,22 @@ struct QwenWorkQuota: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        available = (try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? false
-        remaining = try? c.decodeIfPresent(Double.self, forKey: .remaining)
-        remaining_pct = try? c.decodeIfPresent(Double.self, forKey: .remaining_pct)
-        exceeded = (try? c.decodeIfPresent(Bool.self, forKey: .exceeded)) ?? false
-        is_team = (try? c.decodeIfPresent(Bool.self, forKey: .is_team)) ?? false
-        expires_at = try? c.decodeIfPresent(Int.self, forKey: .expires_at)
-        plan_expiration = try? c.decodeIfPresent(Int.self, forKey: .plan_expiration)
-        segments = (try? c.decodeIfPresent([QwenWorkQuotaSegment].self, forKey: .segments)) ?? []
-        shared = try? c.decodeIfPresent(QwenWorkSharedQuota.self, forKey: .shared)
-        source = try? c.decodeIfPresent(String.self, forKey: .source)
-        updated = try? c.decodeIfPresent(Int.self, forKey: .updated)
-        stale = (try? c.decodeIfPresent(Bool.self, forKey: .stale)) ?? false
+        available = c.tolerant(forKey: .available, or: false)
+        exceeded = c.tolerant(forKey: .exceeded, or: false)
+        is_team = c.tolerant(forKey: .is_team, or: false)
+        stale = c.tolerant(forKey: .stale, or: false)
+        segments = c.tolerant(forKey: .segments, or: [])
+        remaining = c.tolerant(forKey: .remaining)
+        remaining_pct = c.tolerant(forKey: .remaining_pct)
+        expires_at = c.tolerant(forKey: .expires_at)
+        plan_expiration = c.tolerant(forKey: .plan_expiration)
+        shared = c.tolerant(forKey: .shared)
+        source = c.tolerant(forKey: .source)
+        updated = c.tolerant(forKey: .updated)
     }
 }
+
+// MARK: - 通用额度（Antigravity、Cursor、Zed、sub2api、z.ai 以及各工具的 quota）
 
 struct ProviderQuotaWindow: Codable, Identifiable {
     var id = ""
@@ -1089,18 +984,18 @@ struct ProviderQuotaWindow: Codable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? id
-        used_pct = try? c.decodeIfPresent(Double.self, forKey: .used_pct)
-        reset = try? c.decodeIfPresent(Int.self, forKey: .reset)
-        window_minutes = try? c.decodeIfPresent(Int.self, forKey: .window_minutes)
-        detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        usage_known = (try? c.decodeIfPresent(Bool.self, forKey: .usage_known)) ?? true
-        cadence = try? c.decodeIfPresent(String.self, forKey: .cadence)
-        group = try? c.decodeIfPresent(String.self, forKey: .group)
-        scope = try? c.decodeIfPresent(String.self, forKey: .scope)
-        updated = try? c.decodeIfPresent(Double.self, forKey: .updated)
-        stale = try? c.decodeIfPresent(Bool.self, forKey: .stale)
+        id = try c.field(forKey: .id, or: "")
+        title = try c.field(forKey: .title, or: id)
+        usage_known = c.tolerant(forKey: .usage_known, or: true)
+        used_pct = c.tolerant(forKey: .used_pct)
+        reset = c.tolerant(forKey: .reset)
+        window_minutes = c.tolerant(forKey: .window_minutes)
+        detail = c.tolerant(forKey: .detail)
+        cadence = c.tolerant(forKey: .cadence)
+        group = c.tolerant(forKey: .group)
+        scope = c.tolerant(forKey: .scope)
+        updated = c.tolerant(forKey: .updated)
+        stale = c.tolerant(forKey: .stale)
     }
 }
 
@@ -1111,12 +1006,13 @@ struct ProviderQuotaDetail: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
-        value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
-        secondary = try? c.decodeIfPresent(String.self, forKey: .secondary)
+        label = try c.field(forKey: .label, or: "")
+        value = try c.field(forKey: .value, or: "")
+        secondary = c.tolerant(forKey: .secondary)
     }
 }
 
+/// Grok Bot 账号用量的拉取进度：收到多少事件、最新到哪天、从哪天起完整。
 struct GrokBotUsageFetch: Codable {
     let status: String
     let reported_events: Int?
@@ -1139,41 +1035,43 @@ struct ProviderQuotaStat: Codable {
     var updated: Int?
     var stale = false
 
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = c.tolerant(forKey: .available, or: false)
+        stale = c.tolerant(forKey: .stale, or: false)
+        windows = c.tolerant(forKey: .windows, or: [])
+        details = c.tolerant(forKey: .details, or: [])
+        status = c.tolerant(forKey: .status)
+        plan = c.tolerant(forKey: .plan)
+        account = c.tolerant(forKey: .account)
+        usage = c.tolerant(forKey: .usage)
+        usage_fetch = c.tolerant(forKey: .usage_fetch)
+        source = c.tolerant(forKey: .source)
+        updated = c.tolerant(forKey: .updated)
+    }
+
     func windowIsStale(_ window: ProviderQuotaWindow) -> Bool {
         stale || window.stale == true
     }
 
     func windowUpdated(_ window: ProviderQuotaWindow) -> Int? {
-        window.updated.map { Int($0) } ?? updated
+        if let own = window.updated { return Int(own) }
+        return updated
     }
 
-    /// Only current, known quota readings may become history points.
+    /// 能记进额度历史的读数（窗口 id → 剩余百分比）：只收当前有效、用量已知的。
     func remainingByWindow(at date: Date = Date()) -> [String: Double] {
         guard available, !stale else { return [:] }
         let now = Int(date.timeIntervalSince1970)
-        return windows.reduce(into: [:]) { result, window in
-            guard !window.id.isEmpty, window.usage_known, !windowIsStale(window),
-                  let used = window.used_pct, used.isFinite, (0...100).contains(used),
-                  window.reset.map({ $0 > now }) ?? true else { return }
-            result[window.id] = 100 - used
+        var remaining: [String: Double] = [:]
+        for window in windows where !window.id.isEmpty && window.usage_known && !windowIsStale(window) {
+            guard let used = window.used_pct, used.isFinite, used >= 0, used <= 100 else { continue }
+            if let reset = window.reset, reset <= now { continue }
+            remaining[window.id] = 100 - used
         }
-    }
-
-    init() {}
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        available = (try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? false
-        status = try? c.decodeIfPresent(String.self, forKey: .status)
-        plan = try? c.decodeIfPresent(String.self, forKey: .plan)
-        account = try? c.decodeIfPresent(String.self, forKey: .account)
-        windows = (try? c.decodeIfPresent([ProviderQuotaWindow].self, forKey: .windows)) ?? []
-        details = (try? c.decodeIfPresent([ProviderQuotaDetail].self, forKey: .details)) ?? []
-        usage = try? c.decodeIfPresent(TokenUsageStat.self, forKey: .usage)
-        usage_fetch = try? c.decodeIfPresent(GrokBotUsageFetch.self, forKey: .usage_fetch)
-        source = try? c.decodeIfPresent(String.self, forKey: .source)
-        updated = try? c.decodeIfPresent(Int.self, forKey: .updated)
-        stale = (try? c.decodeIfPresent(Bool.self, forKey: .stale)) ?? false
+        return remaining
     }
 }
 
@@ -1181,26 +1079,25 @@ struct OpenCodeStat: Codable {
     var ranges: TokenUsageRanges
     var quota: ProviderQuotaStat?
 
-    private enum QuotaKeys: String, CodingKey { case available, status }
+    /// 只用来看 quota 对象里有没有这两个键。
+    private enum QuotaProbe: String, CodingKey { case available, status }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ranges = try c.decode(TokenUsageRanges.self, forKey: .ranges)
-        // An empty quota represents a disabled query. An explicit failure still has a quota section.
-        if let keys = try? c.nestedContainer(keyedBy: QuotaKeys.self, forKey: .quota),
-           keys.contains(.available) || keys.contains(.status) {
-            quota = try c.decode(ProviderQuotaStat.self, forKey: .quota)
-        }
+        // 空的 quota 表示没开额度查询；查询失败也会写出 available / status，照常解
+        guard let probe = try? c.nestedContainer(keyedBy: QuotaProbe.self, forKey: .quota),
+              probe.contains(.available) || probe.contains(.status) else { return }
+        quota = try c.decode(ProviderQuotaStat.self, forKey: .quota)
     }
 }
 
+/// Grok Bot：本机统计（Qoder 同形的区间）+ 账号额度。
 struct GrokBotStat: Codable {
     var ranges: QoderRanges
     var quota: ProviderQuotaStat
 
-    static var empty: GrokBotStat {
-        GrokBotStat(ranges: .empty, quota: ProviderQuotaStat())
-    }
+    static var empty: GrokBotStat { GrokBotStat(ranges: .empty, quota: ProviderQuotaStat()) }
 
     init(ranges: QoderRanges, quota: ProviderQuotaStat) {
         self.ranges = ranges
@@ -1209,99 +1106,50 @@ struct GrokBotStat: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = (try? c.decodeIfPresent(QoderRanges.self, forKey: .ranges)) ?? .empty
-        quota = (try? c.decodeIfPresent(ProviderQuotaStat.self, forKey: .quota))
-            ?? ProviderQuotaStat()
+        self.init(ranges: c.tolerant(forKey: .ranges, or: .empty),
+                  quota: c.tolerant(forKey: .quota, or: ProviderQuotaStat()))
     }
 }
 
-/// Cached Agent conversations only. Token, model, cost and timing data are unavailable.
+// MARK: - Doubao Work
+
+/// 只有缓存下来的 Agent 会话数；没有 token、模型、成本和耗时。
 struct DoubaoWorkRange: Codable, Equatable {
     var sessions: Int = 0
-    /// nil preserves the uncertainty of older snapshots without conversation identities.
+    /// 会话 ID（64 位十六进制）。nil = 老快照没带 ID，不知道是哪些会话。
     var session_ids: [String]?
 
     init(sessions: Int = 0, session_ids: [String]? = nil) {
         self.sessions = max(0, sessions)
-        if let ids = session_ids, ids.allSatisfy({ id in
-            id.utf8.count == 64 && id.utf8.allSatisfy {
-                (48...57).contains($0) || (97...102).contains($0) || (65...70).contains($0)
-            }
-        }) {
-            self.session_ids = Array(Set(ids.map { $0.lowercased() })).sorted()
-        } else {
-            self.session_ids = nil
-        }
+        self.session_ids = session_ids.flatMap(Self.normalizedIDs)
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            sessions: (try? c.decodeIfPresent(Int.self, forKey: .sessions)) ?? 0,
-            session_ids: try? c.decodeIfPresent([String].self, forKey: .session_ids)
-        )
+        self.init(sessions: c.tolerant(forKey: .sessions, or: 0), session_ids: c.tolerant(forKey: .session_ids))
     }
 
-    private var completeIDs: Set<String>? {
-        if sessions == 0 && (session_ids?.isEmpty ?? true) { return [] }
+    /// 全部合格才保留（转小写、去重、排序）；有一个不是 64 位十六进制就整列作废。
+    private static func normalizedIDs(_ ids: [String]) -> [String]? {
+        let hexDigits = Set("0123456789abcdefABCDEF".utf8)
+        let valid = ids.allSatisfy { $0.utf8.count == 64 && $0.utf8.allSatisfy(hexDigits.contains) }
+        return valid ? Set(ids.map { $0.lowercased() }).sorted() : nil
+    }
+
+    /// ID 列表能完整代表这些会话时返回集合；对不上（个数不符、没有 ID）返回 nil。
+    private var knownIDs: Set<String>? {
+        if sessions == 0, session_ids?.isEmpty ?? true { return [] }
         guard let session_ids, session_ids.count == sessions else { return nil }
         return Set(session_ids)
     }
 
     func merged(with other: DoubaoWorkRange) -> DoubaoWorkRange {
-        guard let left = completeIDs, let right = other.completeIDs else {
-            // Cloud caches overlap; missing or inconsistent IDs cannot safely be added.
+        // 云端缓存会互相重叠：两边 ID 都完整才能取并集，否则只能取较大的那个数
+        guard let mine = knownIDs, let theirs = other.knownIDs else {
             return DoubaoWorkRange(sessions: max(sessions, other.sessions))
         }
-        let ids = left.union(right)
-        return DoubaoWorkRange(sessions: ids.count, session_ids: Array(ids))
-    }
-}
-
-struct DoubaoWorkRanges: Codable {
-    var today = DoubaoWorkRange()
-    var yesterday = DoubaoWorkRange()
-    var week = DoubaoWorkRange()
-    var last_week = DoubaoWorkRange()
-    var month = DoubaoWorkRange()
-    var year = DoubaoWorkRange()
-    var all: DoubaoWorkRange?
-
-    init() {}
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        today = (try? c.decodeIfPresent(DoubaoWorkRange.self, forKey: .today)) ?? .init()
-        yesterday = (try? c.decodeIfPresent(DoubaoWorkRange.self, forKey: .yesterday)) ?? .init()
-        week = (try? c.decodeIfPresent(DoubaoWorkRange.self, forKey: .week)) ?? .init()
-        last_week = (try? c.decodeIfPresent(DoubaoWorkRange.self, forKey: .last_week)) ?? .init()
-        month = (try? c.decodeIfPresent(DoubaoWorkRange.self, forKey: .month)) ?? .init()
-        year = (try? c.decodeIfPresent(DoubaoWorkRange.self, forKey: .year)) ?? .init()
-        all = try? c.decodeIfPresent(DoubaoWorkRange.self, forKey: .all)
-    }
-
-    func get(_ key: RangeKey) -> DoubaoWorkRange {
-        switch key {
-        case .today: return today
-        case .yesterday: return yesterday
-        case .week: return week
-        case .lastWeek: return last_week
-        case .month: return month
-        case .year: return year
-        case .all: return all ?? year
-        }
-    }
-
-    mutating func set(_ key: RangeKey, _ value: DoubaoWorkRange) {
-        switch key {
-        case .today: today = value
-        case .yesterday: yesterday = value
-        case .week: week = value
-        case .lastWeek: last_week = value
-        case .month: month = value
-        case .year: year = value
-        case .all: all = value
-        }
+        let union = mine.union(theirs)
+        return DoubaoWorkRange(sessions: union.count, session_ids: Array(union))
     }
 }
 
@@ -1312,18 +1160,25 @@ struct DoubaoWorkQuotaWindow: Codable, Equatable {
     let end_time_ms: Int64
     let less_than_one_percent: Bool
 
+    /// 公元 3000 年，比它还晚的时刻一定是坏数据。
+    static let latestMillis: Int64 = 32_503_680_000_000
+
     var isValid: Bool {
-        [1, 2].contains(window_type) && used_percent.isFinite && (0...100).contains(used_percent)
-            && start_time_ms >= 0 && end_time_ms >= 0 && end_time_ms <= 32_503_680_000_000
-            && (end_time_ms == 0 || end_time_ms >= start_time_ms)
+        guard window_type == 1 || window_type == 2 else { return false }
+        guard used_percent.isFinite, used_percent >= 0, used_percent <= 100 else { return false }
+        guard start_time_ms >= 0, end_time_ms >= 0, end_time_ms <= Self.latestMillis else { return false }
+        return end_time_ms == 0 || end_time_ms >= start_time_ms
     }
+
     var remaining: Double { 100 - used_percent }
-    /// 和 Claude、Codex 同一套叫法：当前时段 = 5h，另一个 = 周（`QuotaDialBuilder` 里的窗口 id 同此）。
+    /// 和 Claude、Codex 同一套叫法：当前时段 = 5h，另一个 = 周（`QuotaDialBuilder` 的窗口 id 同此）。
     var windowID: String { window_type == 1 ? "5h" : "week" }
     var label: String { window_type == 1 ? "5h" : L("周") }
     var reset: Int? { end_time_ms > 0 ? Int(end_time_ms / 1000) : nil }
+
     func hasReset(now: Date = Date()) -> Bool {
-        reset.map { $0 <= Int(now.timeIntervalSince1970) } ?? false
+        guard let reset else { return false }
+        return reset <= Int(now.timeIntervalSince1970)
     }
 }
 
@@ -1347,25 +1202,30 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
         let time_type: Int
 
         var isValid: Bool {
-            name.count <= 40 && end_time_ms >= 0 && end_time_ms <= 32_503_680_000_000
-                && [used, total].allSatisfy { $0.map { $0.isFinite && $0 >= 0 } ?? true }
-                && (used_percent.map { $0.isFinite && (0...100).contains($0) } ?? true)
+            func nonNegative(_ value: Double?) -> Bool { value.map { $0.isFinite && $0 >= 0 } ?? true }
+            let percentOK = used_percent.map { $0.isFinite && $0 >= 0 && $0 <= 100 } ?? true
+            return name.count <= 40 && end_time_ms >= 0 && end_time_ms <= DoubaoWorkQuotaWindow.latestMillis
+                && nonNegative(used) && nonNegative(total) && percentOK
         }
+
         var end: Int? { end_time_ms > 0 ? Int(end_time_ms / 1000) : nil }
-        /// 剩余点数：有「已用 / 总量」就直接减；只有百分比时按总量折算。
+
+        /// 剩余点数：有已用就「总量 − 已用」，只有百分比就按总量折算；没有总量算不出。
         var remaining: Double? {
             guard let total else { return nil }
             if let used { return max(0, total - used) }
-            return used_percent.map { total * (100 - $0) / 100 }
+            guard let used_percent else { return nil }
+            return total * (100 - used_percent) / 100
         }
+
         /// 剩余比例 0…100（画条用）。
         var remainingPercent: Double? {
             if let total, total > 0, let remaining { return min(100, max(0, remaining / total * 100)) }
             return used_percent.map { 100 - $0 }
         }
+
         var displayName: String {
-            if !name.isEmpty { return name }
-            return DoubaoWorkQuotaBalance.categoryName(category) ?? L("额度包")
+            name.isEmpty ? DoubaoWorkQuotaBalance.categoryName(category) ?? L("额度包") : name
         }
     }
 
@@ -1375,18 +1235,14 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
     let has_more: Bool
 
     var isValid: Bool {
-        (total.map { $0.isFinite && $0 >= 0 } ?? true) && summaries.count <= 8 && items.count <= 20
-            && items.allSatisfy(\.isValid) && summaries.allSatisfy { $0.remaining.isFinite && $0.remaining >= 0 }
-            && (total != nil || !items.isEmpty)
+        let totalOK = total.map { $0.isFinite && $0 >= 0 } ?? true
+        let summariesOK = summaries.count <= 8 && summaries.allSatisfy { $0.remaining.isFinite && $0.remaining >= 0 }
+        let itemsOK = items.count <= 20 && items.allSatisfy(\.isValid)
+        return totalOK && summariesOK && itemsOK && (total != nil || !items.isEmpty)
     }
 
     static func categoryName(_ category: Int) -> String? {
-        switch category {
-        case 1: return L("套餐")
-        case 2: return L("创作包")
-        case 3: return L("赠送")
-        default: return nil
-        }
+        [1: L("套餐"), 2: L("创作包"), 3: L("赠送")][category]
     }
 
     /// 可用点数合计：官网给了就用官网的，否则把各包剩余加起来。
@@ -1396,38 +1252,41 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
         return parts.isEmpty ? nil : parts.reduce(0, +)
     }
 
-    /// 剩余 / 已发放（0…100）：菜单栏细条的长度。已发放 = 可用 + 列出来的各包已用。
+    /// 剩余 / 已发放（0…100），菜单栏细条的长度。已发放 = 可用 + 各包已用。
     var remainingPercent: Double? {
         guard let available else { return nil }
-        let used = items.compactMap(\.used).reduce(0, +)
-        let granted = available + used
-        return granted > 0 ? min(100, max(0, available / granted * 100)) : nil
+        let granted = available + items.compactMap(\.used).reduce(0, +)
+        guard granted > 0 else { return nil }
+        return min(100, max(0, available / granted * 100))
     }
 
-    /// 先到期的排前面；没有到期时间的放最后。
+    /// 先到期的在前；没有到期时间的放最后；同一时刻保持原顺序。
     var itemsByExpiry: [Item] {
-        items.enumerated().sorted { a, b in
-            switch (a.element.end, b.element.end) {
-            case let (x?, y?): return x == y ? a.offset < b.offset : x < y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: return a.offset < b.offset
+        let order = items.indices.sorted { i, j in
+            switch (items[i].end, items[j].end) {
+            case let (a?, b?) where a != b: return a < b
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return i < j
             }
-        }.map(\.element)
+        }
+        return order.map { items[$0] }
     }
 
-    /// 只列前 `limit` 包时，剩下的合计点数（算不出来或没有剩下的为 nil）。
+    /// 只列前 `limit` 包时，剩下的合计点数；算不出来或没有剩下的为 nil。
     func restRemaining(after limit: Int) -> Double? {
         guard let available else { return nil }
-        let shown = itemsByExpiry.prefix(limit).compactMap(\.remaining).reduce(0, +)
-        let rest = available - shown
-        return (itemsByExpiry.count > limit || has_more) && rest >= 1 ? rest : nil
+        let sorted = itemsByExpiry
+        let rest = available - sorted.prefix(limit).compactMap(\.remaining).reduce(0, +)
+        let hasHidden = sorted.count > limit || has_more
+        return hasHidden && rest >= 1 ? rest : nil
     }
 
     /// 「套餐 7,200 · 赠送 7,243」。
     var summaryText: String? {
-        let parts = summaries.compactMap { s in
-            DoubaoWorkQuotaBalance.categoryName(s.category).map { "\($0) \(Fmt.grouped(Int(s.remaining.rounded())))" }
+        let parts = summaries.compactMap { line -> String? in
+            guard let name = Self.categoryName(line.category) else { return nil }
+            return "\(name) \(Fmt.grouped(Int(line.remaining.rounded())))"
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -1439,6 +1298,8 @@ struct DoubaoWorkQuota: Codable {
     var updated: Int?
     var windows: [DoubaoWorkQuotaWindow]
     var balance: DoubaoWorkQuotaBalance?
+
+    private static let knownStatuses: Set<String> = ["connected", "login_required", "unavailable"]
 
     init(status: String, updated: Int? = nil, windows: [DoubaoWorkQuotaWindow] = [],
          balance: DoubaoWorkQuotaBalance? = nil) {
@@ -1453,24 +1314,31 @@ struct DoubaoWorkQuota: Codable {
         version = try c.decode(Int.self, forKey: .version)
         status = try c.decode(String.self, forKey: .status)
         updated = try c.decodeIfPresent(Int.self, forKey: .updated)
-        windows = try c.decodeIfPresent([DoubaoWorkQuotaWindow].self, forKey: .windows) ?? []
+        windows = try c.field(forKey: .windows, or: [])
         balance = try c.decodeIfPresent(DoubaoWorkQuotaBalance.self, forKey: .balance)
-        guard version == 1, ["connected", "login_required", "unavailable"].contains(status),
-              windows.count <= 2, windows.allSatisfy(\.isValid),
-              Set(windows.map(\.window_type)).count == windows.count,
-              balance?.isValid ?? true,
-              status != "connected" || ((!windows.isEmpty || balance != nil) && (updated ?? 0) > 0) else {
+        guard isWellFormed else {
             throw DecodingError.dataCorruptedError(forKey: .windows, in: c,
-                debugDescription: "Invalid Doubao quota snapshot")
+                                                   debugDescription: "Invalid Doubao quota snapshot")
         }
+    }
+
+    private var isWellFormed: Bool {
+        guard version == 1, Self.knownStatuses.contains(status) else { return false }
+        guard windows.count <= 2, windows.allSatisfy(\.isValid),
+              Set(windows.map(\.window_type)).count == windows.count else { return false }
+        guard balance?.isValid ?? true else { return false }
+        // 已连接就必须真的读到了东西
+        return status != "connected" || ((!windows.isEmpty || balance != nil) && (updated ?? 0) > 0)
     }
 
     /// 只有额度包、没有窗口：界面按点数显示。
     var packageOnly: Bool { windows.isEmpty && balance?.available != nil }
 
+    /// 已连接，且读数在现在之前半小时到之后五分钟之间。
     func isFresh(now: Date = Date()) -> Bool {
         guard status == "connected", let updated else { return false }
-        return (-300...1800).contains(Int(now.timeIntervalSince1970) - updated)
+        let age = Int(now.timeIntervalSince1970) - updated
+        return age >= -300 && age <= 1800
     }
 
     var summary: String? {
@@ -1478,12 +1346,13 @@ struct DoubaoWorkQuota: Codable {
         if packageOnly, let available = balance?.available {
             return L("可用额度 %@", Fmt.grouped(Int(available.rounded())))
         }
-        let rows = windows.filter { !$0.hasReset() }.sorted { $0.window_type < $1.window_type }
-        guard !rows.isEmpty else { return nil }
-        return rows.map { window in
-            window.less_than_one_percent
-                ? "\(window.label) \(L("已用 <1%"))"
-                : "\(window.label) \(L("剩余")) \(String(format: "%g%%", window.remaining))"
+        let live = windows.filter { !$0.hasReset() }.sorted { $0.window_type < $1.window_type }
+        guard !live.isEmpty else { return nil }
+        return live.map { window -> String in
+            let reading = window.less_than_one_percent
+                ? L("已用 <1%")
+                : "\(L("剩余")) \(String(format: "%g%%", window.remaining))"
+            return "\(window.label) \(reading)"
         }.joined(separator: " · ")
     }
 }
@@ -1498,16 +1367,17 @@ struct DoubaoWorkStat: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = (try? c.decodeIfPresent(DoubaoWorkRanges.self, forKey: .ranges)) ?? .init()
-        source = try? c.decodeIfPresent(String.self, forKey: .source)
-        updated = try? c.decodeIfPresent(Int.self, forKey: .updated)
-        quota = try? c.decodeIfPresent(DoubaoWorkQuota.self, forKey: .quota)
+        ranges = c.tolerant(forKey: .ranges, or: DoubaoWorkRanges())
+        source = c.tolerant(forKey: .source)
+        updated = c.tolerant(forKey: .updated)
+        quota = c.tolerant(forKey: .quota)
     }
 
-    /// Detection uses the displayed snapshot; the selected period may legitimately be zero.
+    private var hasAccountQuota: Bool { quota?.windows.isEmpty == false || quota?.balance != nil }
+
+    /// 是否有活动按当前快照判断；选中的那个范围本来就可能是 0。
     var hasActivity: Bool {
-        RangeKey.allCases.contains { ranges.get($0).sessions > 0 } || !(quota?.windows.isEmpty ?? true)
-            || quota?.balance != nil
+        hasAccountQuota || RangeKey.allCases.contains { ranges.get($0).sessions > 0 }
     }
 
     static func activityLabel(for range: RangeKey) -> String {
@@ -1515,22 +1385,21 @@ struct DoubaoWorkStat: Codable {
     }
 
     static var sourceCaption: String { L("仅统计已缓存的 Agent 会话，未提供 Token 用量") }
+
     var displaySourceCaption: String {
-        (quota?.windows.isEmpty == false || quota?.balance != nil)
-            ? L("账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量")
-            : Self.sourceCaption
+        hasAccountQuota ? L("账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量") : Self.sourceCaption
     }
 }
 
-/// Devin 的两个来源互不相干：`ranges` 来自 CLI 自己的会话库，
-/// `quota` 来自桌面端启动时写下的那一行套餐缓存。
+// MARK: - Devin / MiniMax
+
+/// Devin 的两半互不相干：`ranges` 来自 CLI 自己的会话库，`quota` 来自桌面端启动时写的套餐缓存。
+/// 哪一半缺了就是空的，不拿另一半顶。
 struct DevinStat: Codable {
     var ranges: TokenUsageRanges
     var quota: ProviderQuotaStat
 
-    static var empty: DevinStat {
-        DevinStat(ranges: .empty, quota: ProviderQuotaStat())
-    }
+    static var empty: DevinStat { DevinStat(ranges: .empty, quota: ProviderQuotaStat()) }
 
     init(ranges: TokenUsageRanges, quota: ProviderQuotaStat) {
         self.ranges = ranges
@@ -1539,69 +1408,59 @@ struct DevinStat: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = (try? c.decodeIfPresent(TokenUsageRanges.self, forKey: .ranges)) ?? .empty
-        quota = (try? c.decodeIfPresent(ProviderQuotaStat.self, forKey: .quota))
-            ?? ProviderQuotaStat()
+        self.init(ranges: c.tolerant(forKey: .ranges, or: .empty),
+                  quota: c.tolerant(forKey: .quota, or: ProviderQuotaStat()))
     }
 }
 
-/// MiniMax Code 同样是两个互不相干的来源：`ranges` 来自桌面端的本地运行时库，
-/// `quota` 来自用户自愿填写 Token Plan Key 后的联网查询，形状与 Devin 相同。
+/// MiniMax Code 也是两个来源：桌面端本地运行时库的用量 + 用户自愿填 Token Plan Key 后联网查的额度。
 typealias MiniMaxStat = DevinStat
 
-/// 写时复制的堆上存储。Usage 有三十多个工具字段，全部内联时超过 30 KB：每复制一次、每多一个
-/// 临时值都要在栈上放一整份，编译器展开后的函数栈帧动辄上百 KB，后台线程 512 KB 的栈会被撑爆。
-/// 字段放到堆上后 Usage 只剩一排指针，改哪个字段才复制哪个，值语义不变。
+// MARK: - 整份用量
+
+/// 写时复制的堆存储。Usage 有三十多个工具字段，全部内联超过 30 KB：每复制一次、每多一个临时值
+/// 都要在栈上放一整份，后台线程 512 KB 的栈会被撑爆。放到堆上后 Usage 只剩一排引用，
+/// 改哪个字段才复制哪个，对外仍是值语义。
 @propertyWrapper
 struct Boxed<Value> {
-    private final class Storage {
+    private final class Cell {
         var value: Value
         init(_ value: Value) { self.value = value }
     }
-    private var storage: Storage
 
-    init(wrappedValue: Value) { storage = Storage(wrappedValue) }
+    private var cell: Cell
+
+    init(wrappedValue: Value) {
+        cell = Cell(wrappedValue)
+    }
 
     var wrappedValue: Value {
-        get { storage.value }
+        get { cell.value }
         set {
-            if isKnownUniquelyReferenced(&storage) { storage.value = newValue }
-            else { storage = Storage(newValue) }
+            guard isKnownUniquelyReferenced(&cell) else { cell = Cell(newValue); return }
+            cell.value = newValue
         }
         _modify {
-            if !isKnownUniquelyReferenced(&storage) { storage = Storage(storage.value) }
-            yield &storage.value
+            if !isKnownUniquelyReferenced(&cell) { cell = Cell(cell.value) }
+            yield &cell.value
         }
     }
 }
 
 extension Boxed: Decodable where Value: Decodable {
-    init(from decoder: Decoder) throws { storage = Storage(try Value(from: decoder)) }
+    init(from decoder: Decoder) throws {
+        cell = Cell(try Value(from: decoder))
+    }
 }
 
 extension Boxed: Encodable where Value: Encodable {
-    func encode(to encoder: Encoder) throws { try storage.value.encode(to: encoder) }
-}
-
-/// 解码时编译器会把三十多个工具的解码全部展开在一个函数里，栈帧仍有上百 KB；
-/// 所有解码统一走这里，放到 16 MB 栈的专用线程上做，不占调用方线程的栈。
-extension Usage {
-    static func decode(from data: Data) throws -> Usage {
-        final class Box: @unchecked Sendable { var result: Result<Usage, Error>? }
-        let box = Box()
-        let done = DispatchSemaphore(value: 0)
-        let thread = Thread {
-            box.result = Result { try JSONDecoder().decode(Usage.self, from: data) }
-            done.signal()
-        }
-        thread.stackSize = 16 << 20
-        thread.start()
-        done.wait()
-        return try box.result!.get()
+    func encode(to encoder: Encoder) throws {
+        try cell.value.encode(to: encoder)
     }
 }
 
 struct Usage: Codable {
+    /// 各额度来源的账户指纹（换号检测用）。
     var quotaIdentity: [String: String] = [:]
     @Boxed var claude: ClaudeStat
     @Boxed var codex: CodexStat
@@ -1612,7 +1471,7 @@ struct Usage: Codable {
     @Boxed var qoderwork: QoderStat
     @Boxed var qoder: QoderIdeStat
     @Boxed var qodercli: QoderStat
-    /// Qoder 国内版（~/.qoder-cn），与 Qoder CLI 同格式、单独统计。
+    /// Qoder 国内版（~/.qoder-cn），和 Qoder CLI 同格式、单独统计。
     @Boxed var qodercliCN: QoderStat
     @Boxed var hermes: HermesStat
     @Boxed var zcode: TokenUsageStat
@@ -1641,143 +1500,180 @@ struct Usage: Codable {
 
     enum CodingKeys: String, CodingKey {
         case quotaIdentity = "quota_identity"
-        case claude, codex, gemini, grok, grokBot = "grok_bot"
+        case grokBot = "grok_bot"
         case doubaoWork = "doubaowork"
-        case qoder, qoderwork, qodercli, qodercliCN = "qodercli_cn", hermes, zcode, mimocode
-        case openclaw, pi, workbuddy, workbuddyAI = "workbuddy_ai"
-        case codebuddy
-        case deepseekHarness = "deepseek_harness", opencode, qwencode
-        case qwenwork, kimicode, musecode, cmdcode, copilot, prime_agent, devin, minimax, antigravity, cursor, zed, sub2api, zai
+        case qodercliCN = "qodercli_cn"
+        case workbuddyAI = "workbuddy_ai"
+        case deepseekHarness = "deepseek_harness"
+        case claude, codex, gemini, grok, hermes, openclaw, opencode
+        case qoder, qoderwork, qodercli, zcode, mimocode, pi, prime_agent, workbuddy, codebuddy
+        case qwencode, qwenwork, kimicode, musecode, cmdcode, copilot, devin, minimax
+        case antigravity, cursor, zed, sub2api, zai
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        quotaIdentity = (try? c.decodeIfPresent([String: String].self, forKey: .quotaIdentity)) ?? [:]
+        quotaIdentity = c.tolerant(forKey: .quotaIdentity, or: [:])
+
+        // 会报错的字段按旧版先后解码：几个字段同时坏时，报出来的是同一个错。
+        // 主力工具缺了说明数据不完整，整份不收；后来加的工具旧快照里没有就是空的，写坏了照样报错。
+        func tokens(_ key: CodingKeys) throws -> TokenUsageStat {
+            try c.field(forKey: key, or: TokenUsageStat(ranges: .empty))
+        }
         claude = try c.decode(ClaudeStat.self, forKey: .claude)
         codex = try c.decode(CodexStat.self, forKey: .codex)
         gemini = try c.decode(GeminiStat.self, forKey: .gemini)
         grok = try c.decode(GrokStat.self, forKey: .grok)
-        grokBot = try c.decodeIfPresent(GrokBotStat.self, forKey: .grokBot) ?? .empty
-        doubaoWork = (try? c.decodeIfPresent(DoubaoWorkStat.self, forKey: .doubaoWork)) ?? .init()
-        qoderwork = (try? c.decodeIfPresent(QoderStat.self, forKey: .qoderwork))
-            ?? QoderStat(ranges: .empty, model: nil)
-        qoder = (try? c.decodeIfPresent(QoderIdeStat.self, forKey: .qoder))
-            ?? QoderIdeStat(ranges: .empty, model: nil)
-        qodercli = (try? c.decodeIfPresent(QoderStat.self, forKey: .qodercli))
-            ?? QoderStat(ranges: .empty, model: nil)
-        qodercliCN = (try? c.decodeIfPresent(QoderStat.self, forKey: .qodercliCN))
-            ?? QoderStat(ranges: .empty, model: nil)
+        grokBot = try c.field(forKey: .grokBot, or: .empty)
         hermes = try c.decode(HermesStat.self, forKey: .hermes)
-        zcode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .zcode) ?? TokenUsageStat(ranges: .empty)
-        mimocode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .mimocode) ?? TokenUsageStat(ranges: .empty)
+        zcode = try tokens(.zcode)
+        mimocode = try tokens(.mimocode)
         openclaw = try c.decode(OpenClawStat.self, forKey: .openclaw)
-        pi = try c.decodeIfPresent(TokenUsageStat.self, forKey: .pi) ?? TokenUsageStat(ranges: .empty)
-        prime_agent = try c.decodeIfPresent(TokenUsageStat.self, forKey: .prime_agent) ?? TokenUsageStat(ranges: .empty)
-        workbuddy = try c.decodeIfPresent(TokenUsageStat.self, forKey: .workbuddy) ?? TokenUsageStat(ranges: .empty)
-        workbuddyAI = try c.decodeIfPresent(TokenUsageStat.self, forKey: .workbuddyAI) ?? TokenUsageStat(ranges: .empty)
-        codebuddy = try c.decodeIfPresent(TokenUsageStat.self, forKey: .codebuddy) ?? TokenUsageStat(ranges: .empty)
-        deepseekHarness = try c.decodeIfPresent(TokenUsageStat.self, forKey: .deepseekHarness) ?? TokenUsageStat(ranges: .empty)
+        pi = try tokens(.pi)
+        prime_agent = try tokens(.prime_agent)
+        workbuddy = try tokens(.workbuddy)
+        workbuddyAI = try tokens(.workbuddyAI)
+        codebuddy = try tokens(.codebuddy)
+        deepseekHarness = try tokens(.deepseekHarness)
         opencode = try c.decode(OpenCodeStat.self, forKey: .opencode)
-        qwencode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .qwencode) ?? TokenUsageStat(ranges: .empty)
-        qwenwork = (try? c.decodeIfPresent(QwenWorkQuota.self, forKey: .qwenwork)) ?? QwenWorkQuota()
-        kimicode = try c.decodeIfPresent(KimiCodeStat.self, forKey: .kimicode) ?? KimiCodeStat(ranges: .empty)
-        musecode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .musecode) ?? TokenUsageStat(ranges: .empty)
-        cmdcode = try c.decodeIfPresent(TokenUsageStat.self, forKey: .cmdcode) ?? TokenUsageStat(ranges: .empty)
-        copilot = try c.decodeIfPresent(TokenUsageStat.self, forKey: .copilot) ?? TokenUsageStat(ranges: .empty)
-        devin = (try? c.decodeIfPresent(DevinStat.self, forKey: .devin)) ?? .empty
-        minimax = (try? c.decodeIfPresent(MiniMaxStat.self, forKey: .minimax)) ?? .empty
-        antigravity = try c.decodeIfPresent(ProviderQuotaStat.self, forKey: .antigravity) ?? ProviderQuotaStat()
-        cursor = try c.decodeIfPresent(ProviderQuotaStat.self, forKey: .cursor) ?? ProviderQuotaStat()
-        zed = try c.decodeIfPresent(ProviderQuotaStat.self, forKey: .zed) ?? ProviderQuotaStat()
-        sub2api = try c.decodeIfPresent(ProviderQuotaStat.self, forKey: .sub2api) ?? ProviderQuotaStat()
-        zai = try c.decodeIfPresent(ProviderQuotaStat.self, forKey: .zai) ?? ProviderQuotaStat()
+        qwencode = try tokens(.qwencode)
+        kimicode = try c.field(forKey: .kimicode, or: KimiCodeStat(ranges: .empty))
+        musecode = try tokens(.musecode)
+        cmdcode = try tokens(.cmdcode)
+        copilot = try tokens(.copilot)
+        antigravity = try c.field(forKey: .antigravity, or: ProviderQuotaStat())
+        cursor = try c.field(forKey: .cursor, or: ProviderQuotaStat())
+        zed = try c.field(forKey: .zed, or: ProviderQuotaStat())
+        sub2api = try c.field(forKey: .sub2api, or: ProviderQuotaStat())
+        zai = try c.field(forKey: .zai, or: ProviderQuotaStat())
+
+        // 这几项读不出来就当空的，不连累整份数据；QoderWork 只读自己的键，不拿 Qoder 兜底
+        let noQoder = QoderStat(ranges: .empty, model: nil)
+        doubaoWork = c.tolerant(forKey: .doubaoWork, or: DoubaoWorkStat())
+        qoderwork = c.tolerant(forKey: .qoderwork, or: noQoder)
+        qoder = c.tolerant(forKey: .qoder, or: QoderIdeStat(ranges: .empty, model: nil))
+        qodercli = c.tolerant(forKey: .qodercli, or: noQoder)
+        qodercliCN = c.tolerant(forKey: .qodercliCN, or: noQoder)
+        qwenwork = c.tolerant(forKey: .qwenwork, or: QwenWorkQuota())
+        devin = c.tolerant(forKey: .devin, or: .empty)
+        minimax = c.tolerant(forKey: .minimax, or: .empty)
     }
 }
 
+extension Usage {
+    /// 解码 Usage 的唯一入口。编译器会把三十多个工具的解码展开在一个函数里，栈帧有上百 KB，
+    /// 所以放到 16 MB 栈的专用线程上做，调用方只等结果。
+    static func decode(from data: Data) throws -> Usage {
+        final class Outcome: @unchecked Sendable { var value: Result<Usage, Error>? }
+        let outcome = Outcome()
+        let finished = DispatchSemaphore(value: 0)
+        let worker = Thread {
+            outcome.value = Result { try JSONDecoder().decode(Usage.self, from: data) }
+            finished.signal()
+        }
+        worker.stackSize = 16 << 20
+        worker.start()
+        finished.wait()
+        return try outcome.value!.get()
+    }
+}
+
+// MARK: - 共用写法
+
 enum Fmt {
+    /// 积分：整数写整数，否则最多两位小数、去掉多余的 0。
     static func credits(_ n: Double) -> String {
-        if abs(n.rounded() - n) < 0.000_001 {
-            return String(format: "%.0f", n)
-        }
-        return String(format: "%.2f", n)
-            .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
+        if abs(n.rounded() - n) < 0.000_001 { return String(format: "%.0f", n) }
+        var text = String(format: "%.2f", n)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
     }
 
-    /// 统一的 token / 计数写法：中文按「万 / 亿」（345.6万、2.3亿），其他语言 K / M / B。
-    /// 凑整后会进位的临界值（99,995,000 → 1.0亿、999,500 → 1.0M）直接用高一档，
-    /// 不再出现「10000.0万」「1000K」。
+    /// 大数的档位：达到 `from` 就除以 `unit`、按 `format` 写。从大到小排。
+    private typealias Tier = (from: Double, unit: Double, format: String)
+    private static let chineseTiers: [Tier] = [
+        (999_950_000_000, 1_000_000_000_000, "%.1f万亿"), // l10n-ignore
+        (99_995_000, 100_000_000, "%.1f亿"), // l10n-ignore
+        (9_995, 10_000, "%.1f万"), // l10n-ignore
+    ]
+    private static let westernTiers: [Tier] = [
+        (999_950_000_000, 1_000_000_000_000, "%.1fT"),
+        (999_950_000, 1_000_000_000, "%.1fB"),
+        (999_500, 1_000_000, "%.1fM"),
+        (1_000, 1_000, "%.0fK"),
+    ]
+
+    /// token / 计数的统一写法：中文按「万 / 亿」（345.6万、2.3亿），其他语言 K / M / B。
+    /// 档位起点取在四舍五入后会进位的临界值，不会出现「10000.0万」「1000K」。
     static func human(_ n: Int) -> String {
-        let v = Double(n)
-        if L10n.isChinese {
-            if v >= 999_950_000_000 { return String(format: "%.1f万亿", v / 1_000_000_000_000) } // l10n-ignore
-            if v >= 99_995_000 { return String(format: "%.1f亿", v / 100_000_000) } // l10n-ignore
-            if v >= 9_995 { return String(format: "%.1f万", v / 10_000) } // l10n-ignore
-            return String(format: "%.0f", v)
-        }
-        if v >= 999_950_000_000 { return String(format: "%.1fT", v / 1_000_000_000_000) }
-        if v >= 999_950_000 { return String(format: "%.1fB", v / 1_000_000_000) }
-        if v >= 999_500 { return String(format: "%.1fM", v / 1_000_000) }
-        if v >= 1_000 { return String(format: "%.0fK", v / 1_000) }
-        return String(format: "%.0f", v)
+        let value = Double(n)
+        let tiers = L10n.isChinese ? chineseTiers : westernTiers
+        guard let tier = tiers.first(where: { value >= $0.from }) else { return String(format: "%.0f", value) }
+        return String(format: tier.format, value / tier.unit)
     }
 
-    /// 千分位精确写法，如 234,567,890。分隔符固定为逗号，不随语言环境变化（复用格式器，避免高频分配）。
-    private static let groupedFormatter: NumberFormatter = {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.groupingSeparator = ","
-        f.usesGroupingSeparator = true
-        return f
+    /// 格式器缓存和千分位格式器共用一把锁（DateFormatter / NumberFormatter 建好后只读使用）。
+    private static let lock = NSLock()
+
+    /// 千分位精确写法（234,567,890），分隔符固定为逗号，不随语言环境变。
+    private static let thousands: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = true
+        formatter.groupingSeparator = ","
+        return formatter
     }()
 
     static func grouped(_ n: Int) -> String {
-        formatterLock.lock(); defer { formatterLock.unlock() }
-        return groupedFormatter.string(from: NSNumber(value: n)) ?? String(n)
+        lock.lock()
+        defer { lock.unlock() }
+        return thousands.string(from: NSNumber(value: n)) ?? String(n)
     }
 
-    /// 共享的日期格式器：同一格式 + 时区 + 语言环境只建一次。每次取用都按当前时区/语言环境查找，
-    /// 所以运行中切时区或语言照样跟着变（和以前每次新建一个等价）。取出后只读使用，DateFormatter 此时线程安全。
-    private static let formatterLock = NSLock()
-    private static var formatterCache: [String: DateFormatter] = [:]
-    private static func sharedFormatter(_ format: String) -> DateFormatter {
-        let zone = NSTimeZone.default   // DateFormatter() 新建时用的就是它
+    /// 同一格式 + 时区 + 语言环境只建一个格式器；每次按当前时区、语言环境查，运行中切换照样跟着变。
+    private static var dateFormatters: [String: DateFormatter] = [:]
+
+    private static func dateFormatter(_ pattern: String) -> DateFormatter {
+        let zone = NSTimeZone.default  // 新建 DateFormatter 默认用的就是它
         let locale = Locale.current
-        let key = "\(format)|\(zone.identifier)|\(locale.identifier)"
-        formatterLock.lock(); defer { formatterLock.unlock() }
-        if let cached = formatterCache[key] { return cached }
-        let f = DateFormatter()
-        f.dateFormat = format
-        f.timeZone = zone
-        f.locale = locale
-        formatterCache[key] = f
-        return f
+        let key = [pattern, zone.identifier, locale.identifier].joined(separator: "|")
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = dateFormatters[key] { return cached }
+        let formatter = DateFormatter()
+        formatter.dateFormat = pattern
+        formatter.timeZone = zone
+        formatter.locale = locale
+        dateFormatters[key] = formatter
+        return formatter
     }
-    static var ymdFormatter: DateFormatter { sharedFormatter("yyyy-MM-dd") }
-    static var hmFormatter: DateFormatter { sharedFormatter("HH:mm") }
-    static var hmsFormatter: DateFormatter { sharedFormatter("HH:mm:ss") }
-    static var mdFormatter: DateFormatter { sharedFormatter("MM-dd") }
-    static var mdhmFormatter: DateFormatter { sharedFormatter("MM-dd HH:mm") }
 
-    /// 今天的时刻只写 `HH:mm`，别的日子写 `MM-dd HH:mm`（唤醒卡片等共用）。
+    static var ymdFormatter: DateFormatter { dateFormatter("yyyy-MM-dd") }
+    static var hmFormatter: DateFormatter { dateFormatter("HH:mm") }
+    static var hmsFormatter: DateFormatter { dateFormatter("HH:mm:ss") }
+    static var mdFormatter: DateFormatter { dateFormatter("MM-dd") }
+    static var mdhmFormatter: DateFormatter { dateFormatter("MM-dd HH:mm") }
+
+    private static func date(_ epoch: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(epoch)) }
+
+    /// 重置时刻：`MM-dd HH:mm`，没有写「?」。
+    static func reset(_ epoch: Int?) -> String {
+        epoch.map { mdhmFormatter.string(from: date($0)) } ?? "?"
+    }
+
+    /// 今天的时刻只写 `HH:mm`，别的日子同 `reset`（唤醒卡片等共用）。
     static func resetOrTodayTime(_ epoch: Int?) -> String {
         guard let epoch else { return "?" }
-        let date = Date(timeIntervalSince1970: TimeInterval(epoch))
-        if Calendar.current.isDateInToday(date) { return hmFormatter.string(from: date) }
-        return reset(epoch)
-    }
-
-    static func reset(_ epoch: Int?) -> String {
-        guard let e = epoch else { return "?" }
-        return mdhmFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
+        guard Calendar.current.isDateInToday(date(epoch)) else { return reset(epoch) }
+        return hmFormatter.string(from: date(epoch))
     }
 
     static func day(_ epoch: Int?) -> String {
-        guard let e = epoch else { return "?" }
-        return mdFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
+        epoch.map { mdFormatter.string(from: date($0)) } ?? "?"
     }
 
-    /// 按系统时区显示时刻（Codex 重置卡到期时间等），和额度行的重置时间一致；与 `reset` 相同。
+    /// 按系统时区写时刻（Codex 重置卡到期时间等），和额度行的重置时间一致。
     static func localTime(_ epoch: Int) -> String { reset(epoch) }
 
     /// 重置卡到期列表上的时区说明，如「本地 · GMT+8」。
@@ -1790,92 +1686,100 @@ enum Fmt {
         return L("本地 · %@", name)
     }
 
-    /// 倒计时 / 预计时长的统一写法：≥1 天 `5d18h`（按小时四舍五入），≥1 小时 `2h05m`（分钟补零），其余 `32m`。
-    /// 所有「还有多久」「多久后用尽」都走这里，别处不要再自己拼。
+    /// 「还有多久 / 多久后用尽」的唯一写法：≥ 1 天 `5d18h`（按小时四舍五入，不会出现 1d24h），
+    /// ≥ 1 小时 `2h05m`，其余 `32m`。
     static func span(minutes: Double) -> String {
-        let m = max(0, Int(minutes.rounded()))
-        // 天级别按小时四舍五入（5d17h 而不是 5d16h59m），用整小时数换算才不会出现 "1d24h"。
-        if m >= 1440 {
-            let hours = Int((Double(m) / 60).rounded())
+        let total = max(0, Int(minutes.rounded()))
+        if total >= 24 * 60 {
+            let hours = Int((Double(total) / 60).rounded())
             return "\(hours / 24)d\(hours % 24)h"
         }
-        if m >= 60 { return "\(m / 60)h" + String(format: "%02d", m % 60) + "m" }
-        return "\(m)m"
+        if total >= 60 { return "\(total / 60)h\(String(format: "%02d", total % 60))m" }
+        return "\(total)m"
     }
 
-    /// 离到期还有多久（重置卡等）；已经过了就是「已到期」。
-    static func remaining(_ epoch: Int, now: Date = Date()) -> String {
+    /// 离 `epoch` 还有多久（至少 1 分钟）；已经过了返回 nil。
+    private static func spanUntil(_ epoch: Int, now: Date) -> String? {
         let seconds = TimeInterval(epoch) - now.timeIntervalSince1970
-        if seconds <= 0 { return L("已到期") }
-        return span(minutes: max(1, seconds / 60))
+        return seconds > 0 ? span(minutes: max(1, seconds / 60)) : nil
+    }
+
+    /// 离到期还有多久（重置卡等）；已经过了写「已到期」。
+    static func remaining(_ epoch: Int, now: Date = Date()) -> String {
+        spanUntil(epoch, now: now) ?? L("已到期")
     }
 
     /// 离重置还有多久；没有时间写「—」，已经过了写「即将重置」。
     static func countdown(_ epoch: Int?) -> String {
-        guard let e = epoch else { return "—" }
-        let seconds = TimeInterval(e) - Date().timeIntervalSince1970
-        if seconds <= 0 { return L("即将重置") }
-        return span(minutes: max(1, seconds / 60))
+        guard let epoch else { return "—" }
+        return spanUntil(epoch, now: Date()) ?? L("即将重置")
     }
 
-    /// 输出速度：两位数以上取整（98 tok/s），以下留一位小数（6.2 tok/s）。
+    /// 两位数以上取整，以下留一位小数。
+    private static func compact(_ value: Double, unit: String) -> String {
+        String(format: value >= 10 ? "%.0f" : "%.1f", value) + unit
+    }
+
+    /// 输出速度：98 tok/s、6.2 tok/s；估算值前面加「≈」。
     static func tps(_ value: Double, estimated: Bool = false) -> String {
-        let speed = value >= 10 ? String(format: "%.0f tok/s", value) : String(format: "%.1f tok/s", value)
-        return estimated ? "≈ \(speed)" : speed
+        let speed = compact(value, unit: " tok/s")
+        return estimated ? "≈ " + speed : speed
     }
 
     /// 首字延迟这类秒级时长：1.4s、12s。
-    static func seconds(_ value: Double) -> String {
-        value >= 10 ? String(format: "%.0fs", value) : String(format: "%.1fs", value)
-    }
+    static func seconds(_ value: Double) -> String { compact(value, unit: "s") }
 
+    /// 毫秒时长：1h5m、3m7s、12s。
     static func duration(_ ms: Int) -> String {
         let s = ms / 1000
-        if s >= 3600 { return String(format: "%dh%dm", s / 3600, (s % 3600) / 60) }
+        if s >= 3600 { return String(format: "%dh%dm", s / 3600, s % 3600 / 60) }
         if s >= 60 { return String(format: "%dm%ds", s / 60, s % 60) }
         return "\(s)s"
     }
 
     static func price(_ x: Double) -> String { String(format: "%g", x) }
 
-    /// 周一到周日的短标签。中文沿用「一…日」，其他语言用系统自带的缩写（Mon / lun. / 月 / 월）。
+    /// 周一到周日的短标签：中文「一…日」，其他语言用系统缩写（Mon / lun. / 月 / 월）。
     static var weekdayLabels: [String] {
         if L10n.isChinese { return ["一", "二", "三", "四", "五", "六", "日"] } // l10n-ignore
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: AppLanguage.current.rawValue)
-        let sundayFirst = formatter.shortStandaloneWeekdaySymbols ?? []
-        guard sundayFirst.count == 7 else { return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] }
-        return Array(sundayFirst[1...]) + [sundayFirst[0]]
+        guard let sundayFirst = formatter.shortStandaloneWeekdaySymbols, sundayFirst.count == 7 else {
+            return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        }
+        return Array(sundayFirst.dropFirst()) + [sundayFirst[0]]
     }
 
+    /// `yyyy-MM-dd` 写成离今天多远：今天 / 昨天 / N天前 / N周前 / N月前；解不开原样返回。
     static func relativeDate(_ iso: String) -> String {
-        guard let d = ymdFormatter.date(from: iso) else { return iso }
-        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: d),
-                                                    to: Calendar.current.startOfDay(for: Date())).day ?? 0
-        if days == 0 { return L("今天") }
-        if days == 1 { return L("昨天") }
-        if days <= 7 { return L("%@天前", days) }
-        if days <= 30 { return L("%@周前", days / 7) }
-        return L("%@月前", days / 30)
+        guard let day = ymdFormatter.date(from: iso) else { return iso }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: day),
+                                           to: calendar.startOfDay(for: Date())).day ?? 0
+        switch days {
+        case 0: return L("今天")
+        case 1: return L("昨天")
+        case ...7: return L("%@天前", days)
+        case ...30: return L("%@周前", days / 7)
+        default: return L("%@月前", days / 30)
+        }
     }
 }
 
-/// 金额拆成「主」「次」两段：有美元时 主=美元、次=「+ ¥x」；只有人民币时 主=人民币、次=nil。
+/// 金额拆成「主」「次」两段，各币种原样显示、不换汇不混加：
+/// 有美元（或两样都没有）时主 = 美元、次 = 「+ ¥x」；只有人民币时主 = 人民币、次 = nil。
 func nativeMoneyParts(_ usd: Double, _ cny: Double? = nil) -> (primary: String, secondary: String?) {
-    // 不到 1 分的写「<$0.01」：$0.00 看着像没算钱，其实是算了、只是很少
-    func amount(_ symbol: String, _ value: Double) -> String {
-        value > 0 && value < 0.005 ? "<\(symbol)0.01" : String(format: "\(symbol)%.2f", value)
+    // 不到 1 分写「<$0.01」：$0.00 看着像没算钱，其实是算了、只是很少
+    func written(_ symbol: String, _ value: Double) -> String {
+        value > 0 && value < 0.005 ? "<\(symbol)0.01" : symbol + String(format: "%.2f", value)
     }
-    let cnyValue = cny ?? 0
-    let showUSD = usd > 0 || cnyValue <= 0
-    if showUSD {
-        return (amount("$", usd), cnyValue > 0 ? "+ " + amount("¥", cnyValue) : nil)
-    }
-    return (amount("¥", cnyValue), nil)
+    let yuan = cny ?? 0
+    guard usd > 0 || yuan <= 0 else { return (written("¥", yuan), nil) }
+    return (written("$", usd), yuan > 0 ? "+ " + written("¥", yuan) : nil)
 }
 
-/// Cost fields retain native currencies; no exchange-rate conversion or mixed sum.
 func nativeMoney(_ usd: Double, _ cny: Double? = nil) -> String {
-    let p = nativeMoneyParts(usd, cny)
-    return p.primary + (p.secondary.map { " " + $0 } ?? "")
+    let parts = nativeMoneyParts(usd, cny)
+    guard let secondary = parts.secondary else { return parts.primary }
+    return parts.primary + " " + secondary
 }

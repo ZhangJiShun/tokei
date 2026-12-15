@@ -161,7 +161,7 @@ enum ModelNameList {
 
 // MARK: - 区间表与逐项相加
 
-/// 按 RangeKey 存取各区间的表（各工具的 XxxRanges）。
+/// 按 RangeKey 存取各区间的表（各工具的 XxxRanges，即 `PeriodTable`）。
 protocol SyncPeriodTable {
     associatedtype Period
     func get(_ k: RangeKey) -> Period
@@ -184,16 +184,7 @@ extension SyncPeriodTable where Period: SyncAbsorbing {
     }
 }
 
-extension ClaudeRanges: SyncPeriodTable {}
-extension CodexRanges: SyncPeriodTable {}
-extension GeminiRanges: SyncPeriodTable {}
-extension GrokRanges: SyncPeriodTable {}
-extension QoderRanges: SyncPeriodTable {}
-extension QoderIdeRanges: SyncPeriodTable {}
-extension HermesRanges: SyncPeriodTable {}
-extension OpenClawRanges: SyncPeriodTable {}
-extension TokenUsageRanges: SyncPeriodTable {}
-extension DoubaoWorkRanges: SyncPeriodTable {}
+extension PeriodTable: SyncPeriodTable {}
 
 extension CodexRanges {
     static var zeroed: CodexRanges {
