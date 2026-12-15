@@ -1,131 +1,12 @@
 import SwiftUI
 
-private struct HeatToolCell: View {
-    let name: String
-    let tint: Color
-    let tokens: Int
-    let cost: Double
-    var cny: Double? = nil
+// 统计 → 用量：回顾卡片、模型用量、账号 Provider 模型、项目排行、活跃热力（docs/app-spec/stats.md 第 5 节）。
+// 数据从 DashboardRepository 来（跑一次 --dashboard 采集），按「所有设备」开关换算见 DashboardScope。
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Circle().fill(tint).frame(width: 6, height: 6)
-                Text(name)
-                    .font(.system(size: Theme.fontSize(11), weight: .medium))
-                    .foregroundStyle(tint)
-            }
-            Text("\(Fmt.human(tokens)) tok")
-                .font(.num(Theme.fontSize(11)))
-                .foregroundStyle(Theme.tTertiary)
-            moneyText(cost, cny)
-                .font(.num(Theme.fontSize(12), .semibold))
-                .foregroundStyle(Theme.tSecondary)
-                .moneyTip(cost, cny)
-        }
-    }
-}
-
-
-struct HeatDetailCard: View {
-    let day: DailyCost
-    var onClose: () -> Void
-
-    private var waTokens: Int {
-        (day.wa_in ?? 0) + (day.wa_out ?? 0) + (day.wa_cr ?? 0) + (day.wa_cw ?? 0)
-    }
-    private var dTokens: Int {
-        (day.d_in ?? 0) + (day.d_out ?? 0) + (day.d_cr ?? 0) + (day.d_cw ?? 0) + (day.d_reason ?? 0)
-    }
-    private var gTokens: Int {
-        (day.g_in ?? 0) + (day.g_out ?? 0) + (day.g_cr ?? 0) + (day.g_cw ?? 0) + (day.g_reason ?? 0)
-    }
-    private var wTokens: Int {
-        (day.w_in ?? 0) + (day.w_out ?? 0) + (day.w_cr ?? 0) + (day.w_cw ?? 0)
-    }
-    private var qTokens: Int {
-        (day.q_in ?? 0) + (day.q_out ?? 0) + (day.q_cr ?? 0) + (day.q_reason ?? 0)
-    }
-    private var cbTokens: Int {
-        (day.cb_in ?? 0) + (day.cb_out ?? 0) + (day.cb_cr ?? 0) + (day.cb_cw ?? 0)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(day.date).font(.num(Theme.fontSize(13), .bold))
-                    .foregroundStyle(Theme.tPrimary)
-                Spacer()
-                moneyText(day.total, day.cost_cny)
-                    .font(.num(Theme.fontSize(15), .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: Theme.fontSize(12)))
-                        .foregroundStyle(Theme.tTertiary)
-                }
-                .buttonStyle(.plain)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)],
-                      alignment: .leading, spacing: 8) {
-                HeatToolCell(name: "Claude", tint: Theme.claude,
-                             tokens: day.c_in + day.c_out + day.c_cr + day.c_cw, cost: day.claude)
-                HeatToolCell(name: "Codex", tint: Theme.codex,
-                             tokens: day.x_in + day.x_out, cost: day.codex)
-                let reserveTokens = (day.xr_in ?? 0) + (day.xr_out ?? 0)
-                if reserveTokens > 0 || (day.codex_reserve ?? 0) > 0 {
-                    HeatToolCell(name: "Luna Reserve", tint: Theme.codex,
-                                 tokens: reserveTokens, cost: day.codex_reserve ?? 0)
-                }
-                HeatToolCell(name: "Pi", tint: Theme.pi,
-                             tokens: day.p_in + day.p_out + day.p_cr + day.p_cw + day.p_reason,
-                             cost: day.pi)
-                HeatToolCell(name: "Prime Agent", tint: Theme.primeAgent,
-                             tokens: day.pa_in + day.pa_out + day.pa_cr + day.pa_cw + day.pa_reason,
-                             cost: day.prime_agent ?? 0)
-                HeatToolCell(name: "WorkBuddy", tint: Theme.workbuddy,
-                             tokens: wTokens, cost: day.workbuddy ?? 0)
-                if waTokens > 0 {
-                    HeatToolCell(name: "WorkBuddy Intl.", tint: Theme.workbuddyAI,
-                                 tokens: waTokens, cost: day.workbuddy_ai ?? 0)
-                }
-                if dTokens > 0 {
-                    HeatToolCell(name: "DeepSeek Harness", tint: Theme.deepseekHarness,
-                                 tokens: dTokens, cost: day.deepseek_harness ?? 0,
-                                 cny: day.cny_by_tool?["deepseek_harness"])
-                }
-                if cbTokens > 0 || (day.cb_credits ?? 0) > 0 {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 4) {
-                            Circle().fill(Theme.codebuddy).frame(width: 6, height: 6)
-                            Text("CodeBuddy")
-                                .font(.system(size: Theme.fontSize(11), weight: .medium))
-                                .foregroundStyle(Theme.codebuddy)
-                        }
-                        Text("\(Fmt.human(cbTokens)) tok")
-                            .font(.num(Theme.fontSize(11)))
-                            .foregroundStyle(Theme.tTertiary)
-                        if (day.cb_credits ?? 0) > 0 {
-                            Text("\(Fmt.credits(day.cb_credits ?? 0)) Credits")
-                                .font(.num(Theme.fontSize(12), .semibold))
-                                .foregroundStyle(Theme.tSecondary)
-                        }
-                    }
-                }
-                HeatToolCell(name: "Qwen Code", tint: Theme.qwencode,
-                             tokens: qTokens, cost: day.qwencode ?? 0)
-                if gTokens > 0 {
-                    HeatToolCell(name: "Grok Build", tint: Theme.grok,
-                                 tokens: gTokens, cost: day.grok ?? 0)
-                }
-            }
-        }
-        .padding(12)
-        .background(CardChrome(radius: Theme.subCardRadius))
-    }
-}
-
+/// 用量页的选择（回顾的时间范围、热力图跨度），换页回来还在。
 final class DashboardSelectionState: ObservableObject {
     @Published var wrappedPeriod: WrappedPeriod = .all
+    /// 热力图：0 周、1 月、2 年。
     @Published var heatRange: Int = 2
 }
 
@@ -134,77 +15,39 @@ struct DashboardView: View, Equatable {
     /// 观察面板闸门而不是 Store：面板收起时不随后台刷新重算（见 StoreGate）。
     @ObservedObject private var gate: StoreGate
     @ObservedObject private var selection: DashboardSelectionState
+    @ObservedObject private var dashboardRepository = DashboardRepository.shared
 
     static func == (lhs: DashboardView, rhs: DashboardView) -> Bool {
         lhs.store === rhs.store && lhs.selection === rhs.selection
     }
 
+    /// 采集给的原始一份，和按设备范围换算后页面上画的一份。
+    @State private var base = DashboardScope.Base()
+    @State private var shown = DashboardScope.Shown()
+    @State private var loading = true
+    @State private var loadFailed = false
+    /// 数据在页面藏着时变了，换上来要重算一遍。
+    @State private var scopeStale = false
+    /// 用量页此刻是不是正在显示（统计页和「用量」这一半都在前面）。藏着的时候不跑 --dashboard 采集，
+    /// 只记下数据过期，换上来再补（见 `onPageShown`）。
+    @State private var pageShown = false
+    @AppStorage("hideProjects") private var hideProjects = false
+
     init(store: Store, selection: DashboardSelectionState = DashboardSelectionState()) {
         self.store = store
-        self._gate = ObservedObject(wrappedValue: store.gate)
-        self._selection = ObservedObject(wrappedValue: selection)
+        _gate = ObservedObject(wrappedValue: store.gate)
+        _selection = ObservedObject(wrappedValue: selection)
+        // 有缓存就第一帧直接画出来，不闪骨架。
         let period = selection.wrappedPeriod
         if let cached = DashboardRepository.shared.payload(for: period) {
-            let resolved = Self.resolveScope(
-                store: store,
-                period: period,
-                rangeKey: Self.rangeKey(for: period),
-                baseDaily: cached.daily,
-                baseModels: cached.models,
-                baseProviderModels: cached.provider_models ?? [],
-                baseWrapped: cached.wrapped
-            )
-            _baseDaily = State(initialValue: cached.daily)
-            _baseModels = State(initialValue: cached.models)
-            _baseProviderModels = State(initialValue: cached.provider_models ?? [])
-            _baseWrapped = State(initialValue: cached.wrapped)
-            _daily = State(initialValue: resolved.daily)
-            _models = State(initialValue: resolved.models)
-            _providerModels = State(initialValue: resolved.providerModels)
-            _wrapped = State(initialValue: resolved.wrapped)
+            let base = DashboardScope.Base(cached)
+            _base = State(initialValue: base)
+            _shown = State(initialValue: DashboardScope.resolve(store: store, period: period, base: base))
             _loading = State(initialValue: false)
         }
     }
-    @ObservedObject private var dashboardRepository = DashboardRepository.shared
-    @State private var scopeStale = false
-    /// 用量页此刻是不是正在显示（统计页和「用量」这一半都在前面）。2026-12-04 起统计页切走只是藏起来：
-    /// 藏着的时候不跑 --dashboard 采集，只记下数据过期，换上来再补（见 `onPageShown`）。
-    @State private var pageShown = false
-    @State private var daily: [DailyCost] = []
-    @State private var models: [ModelCost] = []
-    @State private var providerModels: [ModelCost] = []
-    @State private var wrapped: WrappedData? = nil
-    @State private var baseDaily: [DailyCost] = []
-    @State private var baseModels: [ModelCost] = []
-    @State private var baseProviderModels: [ModelCost] = []
-    @State private var baseWrapped: WrappedData? = nil
-    @State private var loading = true
-    @State private var loadFailed = false
-    @AppStorage("hideProjects") private var hideProjects = false
 
-    private var wrappedPeriod: WrappedPeriod {
-        get { selection.wrappedPeriod }
-        nonmutating set { selection.wrappedPeriod = newValue }
-    }
-
-    private var heatRange: Int {
-        get { selection.heatRange }
-        nonmutating set { selection.heatRange = newValue }
-    }
-
-    private static func rangeKey(for period: WrappedPeriod) -> RangeKey {
-        switch period {
-        case .day: return .today
-        case .week: return .week
-        case .month: return .month
-        case .year: return .year
-        case .all: return .all
-        }
-    }
-
-    private var providerRangeKey: RangeKey {
-        Self.rangeKey(for: wrappedPeriod)
-    }
+    private var wrappedPeriod: WrappedPeriod { selection.wrappedPeriod }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -213,36 +56,21 @@ struct DashboardView: View, Equatable {
                 VStack(spacing: 10) {
                     SkeletonBlock(height: 150, radius: Theme.cardRadius)
                     HStack(spacing: 8) {
-                        SkeletonBlock(height: 58); SkeletonBlock(height: 58); SkeletonBlock(height: 58)
+                        ForEach(0..<3, id: \.self) { _ in SkeletonBlock(height: 58) }
                     }
-                    SkeletonBlock(height: 40); SkeletonBlock(height: 40); SkeletonBlock(height: 40)
+                    ForEach(0..<3, id: \.self) { _ in SkeletonBlock(height: 40) }
                 }
                 .transition(.opacity)
-            } else if loading && loadFailed {
-                // 读取失败且没有旧数据：结束骨架屏，等待自动重试。
-                HStack { Spacer(); Text(L("加载失败")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
-                    .frame(height: 120)
+            } else if loading {
+                // 读取失败、又没有旧数据：结束骨架屏，等自动重试。
+                HStack {
+                    Spacer()
+                    Text(L("加载失败")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
+                    Spacer()
+                }
+                .frame(height: 120)
             } else {
-                if let w = wrapped, w.total_tokens > 0 {
-                    WrappedView(data: w, period: $selection.wrappedPeriod) { p in loadWrapped(p) }
-                        .staggerIn(0)
-                }
-                if !models.isEmpty {
-                    Rectangle().fill(Theme.separator).frame(height: 0.5).staggerIn(1)
-                    modelSection.staggerIn(1)
-                }
-                if !providerModels.isEmpty {
-                    Rectangle().fill(Theme.separator).frame(height: 0.5).staggerIn(2)
-                    providerModelSection.staggerIn(2)
-                }
-                if !daily.isEmpty {
-                    if let w = wrapped, !w.projects.isEmpty {
-                        Rectangle().fill(Theme.separator).frame(height: 0.5).staggerIn(3)
-                        projectsSection(w.projects).staggerIn(3)
-                    }
-                    Rectangle().fill(Theme.separator).frame(height: 0.5).staggerIn(4)
-                    heatmapSection.staggerIn(4)
-                }
+                content
             }
         }
         // 一出现先摆上缓存（没有就骨架）；真正去拉数据等这一页显示出来（还在后面排着、没人看时不跑采集）。
@@ -254,19 +82,14 @@ struct DashboardView: View, Equatable {
         }
         .onPageShown {
             dashboardRepository.setVisible(store.popoverVisible && pageShown)
-            if scopeStale {
-                scopeStale = false
-                applyCachedScope(animated: false)
-            }
+            catchUpIfStale()
             dashboardRepository.load(wrappedPeriod)
         }
         .onChange(of: store.showAllDevices) { _ in applyCachedScope(animated: true) }
         .onChange(of: store.syncEnabled) { _ in applyCachedScope(animated: true) }
         .onReceive(store.$usage) { _ in
-            // The popover view tree stays alive while closed: skip the scope recompute and the
-            // --dashboard collector unless the panel is actually visible; scopeStale makes the
-            // recompute happen when it becomes visible again.
-            // 2026-12-04：用量页藏在后面时同样不算，换上来时由 onPageShown 补。
+            // 面板收起或用量页藏在后面时视图树还在：不重算、不跑 --dashboard 采集，只记 scopeStale，
+            // 换上来时由 onPageShown / popoverVisible 补。
             if store.popoverVisible && pageShown {
                 applyCachedScope(animated: false)
                 dashboardRepository.load(wrappedPeriod, force: true)
@@ -275,8 +98,7 @@ struct DashboardView: View, Equatable {
             }
         }
         .onChange(of: store.popoverVisible) { visible in
-            // Reopening may skip onAppear. force: false lets the repository's
-            // 30s freshness window skip a just-closed reload.
+            // 重新打开面板不一定有 onAppear；force: false 让仓库的 30 秒新鲜期挡掉刚关又开的重拉。
             dashboardRepository.setVisible(visible && pageShown)
             if visible && pageShown {
                 if scopeStale {
@@ -287,12 +109,12 @@ struct DashboardView: View, Equatable {
             }
         }
         .onReceive(store.panelTrimModel.$token) { _ in
+            // 面板静置回收：收起时丢掉这一页的本地副本，下次打开从缓存重摆。
             guard !store.popoverVisible else { return }
             clearLocalCache()
         }
         .onReceive(dashboardRepository.$payloads) { payloads in
-            guard let payload = payloads[wrappedPeriod.rawValue] else { return }
-            apply(payload, animated: false)
+            if let payload = payloads[wrappedPeriod.rawValue] { apply(payload, animated: false) }
         }
         .onReceive(dashboardRepository.$failedPeriods) { failed in
             // 有旧数据就继续显示旧数据；没有才显示失败状态。
@@ -300,54 +122,40 @@ struct DashboardView: View, Equatable {
         }
     }
 
-    // MARK: - Summary
+    // MARK: - 内容
 
-    // MARK: - Model Chart
-
-    var modelSection: some View {
-        let sorted = models.sorted { ($0.tokens ?? 0) > ($1.tokens ?? 0) }
-        let top = Array(sorted.prefix(8))
-        let maxTokens = Double(top.first?.tokens ?? 1)
-        return VStack(alignment: .leading, spacing: 9) {
-            Text(L("模型用量")).font(.system(size: Theme.fontSize(13), weight: .bold))
-            ForEach(top) { m in
-                StatBar(name: L10n.data(m.name),
-                        tokens: m.tokens ?? ((m.in ?? 0) + (m.out ?? 0)),
-                        cost_cny: m.cost_cny, cost: m.cost, maxTokens: maxTokens,
-                        tint: modelTint(m.tool))
+    @ViewBuilder
+    private var content: some View {
+        if let wrapped = shown.wrapped, wrapped.total_tokens > 0 {
+            WrappedView(data: wrapped, period: $selection.wrappedPeriod) { loadWrapped($0) }
+                .staggerIn(0)
+        }
+        if !shown.models.isEmpty {
+            separator.staggerIn(1)
+            ModelRanking(title: L("模型用量"), note: nil, models: shown.models, showsCNY: true).staggerIn(1)
+        }
+        if !shown.providerModels.isEmpty {
+            separator.staggerIn(2)
+            ModelRanking(title: L("账号 Provider 模型"), note: L("账号级统计单独展示，不并入本地工具总计"),
+                         models: shown.providerModels, showsCNY: false).staggerIn(2)
+        }
+        if !shown.daily.isEmpty {
+            if let projects = shown.wrapped?.projects, !projects.isEmpty {
+                separator.staggerIn(3)
+                projectRanking(projects).staggerIn(3)
             }
+            separator.staggerIn(4)
+            ActivityHeatmap(daily: shown.daily, range: $selection.heatRange).staggerIn(4)
         }
     }
 
-    var providerModelSection: some View {
-        let sorted = providerModels.sorted { ($0.tokens ?? 0) > ($1.tokens ?? 0) }
-        let top = Array(sorted.prefix(8))
-        let maxTokens = Double(top.first?.tokens ?? 1)
-        return VStack(alignment: .leading, spacing: 9) {
-            Text(L("账号 Provider 模型")).font(.system(size: Theme.fontSize(13), weight: .bold))
-            Text(L("账号级统计单独展示，不并入本地工具总计"))
-                .font(.system(size: Theme.fontSize(9)))
-                .foregroundStyle(Theme.tTertiary)
-            ForEach(top) { model in
-                StatBar(
-                    name: L10n.data(model.name),
-                    tokens: model.tokens ?? ((model.in ?? 0) + (model.out ?? 0)),
-                    cost: model.cost,
-                    maxTokens: maxTokens,
-                    tint: modelTint(model.tool)
-                )
-            }
-        }
+    private var separator: some View {
+        Rectangle().fill(Theme.separator).frame(height: 0.5)
     }
 
-    func modelTint(_ tool: String) -> Color {
-        Theme.toolColor(for: tool, fallback: Theme.claude)
-    }
-
-    // MARK: - Projects
-    func projectsSection(_ projects: [WrappedProject]) -> some View {
-        let maxTok = Double(projects.first?.tokens ?? 1)
-        // 统一折叠组件：项目列表从标题下长开 / 收起，收起后留一行「已隐藏 N 个项目」。
+    /// 项目排行：标题行点一下收起 / 展开；收起后留一行「已隐藏 N 个项目」。
+    private func projectRanking(_ projects: [WrappedProject]) -> some View {
+        let longest = Double(projects.first?.tokens ?? 1)
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 Disclosure.set($hideProjects, !hideProjects)
@@ -370,9 +178,9 @@ struct DashboardView: View, Equatable {
             }
             DisclosureReveal(open: !hideProjects) {
                 VStack(alignment: .leading, spacing: 9) {
-                    ForEach(projects) { p in
-                        StatBar(name: p.name, tokens: p.tokens, cost_cny: p.cost_cny, cost: p.cost,
-                                maxTokens: maxTok, tint: Theme.claude)
+                    ForEach(projects) { project in
+                        StatBar(name: project.name, tokens: project.tokens, cost_cny: project.cost_cny,
+                                cost: project.cost, maxTokens: longest, tint: Theme.claude)
                     }
                 }
                 .padding(.top, 9)
@@ -380,89 +188,188 @@ struct DashboardView: View, Equatable {
         }
     }
 
-    // MARK: - Heatmap
+    // MARK: - 数据
 
-    @State private var selectedCell: String? = nil
+    /// `fetch` 为 false 时只摆上缓存（没有就显示骨架），不去拉新数据。
+    private func loadData(showLoading: Bool = false, fetch: Bool = true) {
+        if let cached = dashboardRepository.payload(for: wrappedPeriod) {
+            apply(cached, animated: false)
+        } else if showLoading || shown.isEmpty {
+            loading = true
+        }
+        if fetch { dashboardRepository.load(wrappedPeriod) }
+    }
+
+    /// 切回顾的时间范围：不包整页动画，排版直接到位，大数字逐位滚、其余值原地淡换（WrappedView 里各自处理）。
+    /// 包整页动画时成就卡会斜着飞、新旧列表行叠影。
+    private func loadWrapped(_ period: WrappedPeriod) {
+        if let cached = dashboardRepository.payload(for: period) { apply(cached, animated: false) }
+        dashboardRepository.load(period)
+    }
+
+    private func catchUpIfStale() {
+        guard scopeStale else { return }
+        scopeStale = false
+        applyCachedScope(animated: false)
+    }
+
+    /// 只丢本地副本，不动选择（时间范围、热力图跨度）。
+    private func clearLocalCache() {
+        base = DashboardScope.Base()
+        shown = DashboardScope.Shown()
+        scopeStale = false
+        loadFailed = false
+        loading = true
+    }
+
+    private func apply(_ payload: DashboardPayload, animated: Bool) {
+        base = DashboardScope.Base(payload)
+        loadFailed = false
+        applyCachedScope(animated: animated)
+        withAnimation(Motion.page) { loading = false }
+    }
+
+    private func applyCachedScope(animated: Bool) {
+        let update = {
+            let grokBot = grokBotModelsForCurrentScope(usage: DashboardScope.providerUsage(store))
+            shown = DashboardScope.resolve(store: store, period: wrappedPeriod, base: base, grokBot: grokBot)
+            if !shown.isEmpty { withAnimation(Motion.page) { loading = false } }
+        }
+        if animated { withAnimation(Motion.value, update) } else { update() }
+    }
+
+    /// Grok Bot 按账号算：用同步过来的额度明细，不用本机采集脚本的那份。
+    private func grokBotModelsForCurrentScope(usage: Usage?) -> [ModelCost] {
+        DashboardScope.grokBotModels(DashboardAggregator.rangeKey(for: wrappedPeriod), usage: usage, base: base.models)
+    }
+}
+
+/// 模型用量 / 账号 Provider 模型：按 token 排前 8，条长按第一名算。
+private struct ModelRanking: View {
+    let title: String
+    let note: String?
+    let models: [ModelCost]
+    /// 账号级的不写人民币。
+    let showsCNY: Bool
+
+    var body: some View {
+        let top = Array(models.sorted { ($0.tokens ?? 0) > ($1.tokens ?? 0) }.prefix(8))
+        let longest = Double(top.first?.tokens ?? 1)
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title).font(.system(size: Theme.fontSize(13), weight: .bold))
+            if let note {
+                Text(note)
+                    .font(.system(size: Theme.fontSize(9)))
+                    .foregroundStyle(Theme.tTertiary)
+            }
+            ForEach(top) { model in
+                StatBar(name: L10n.data(model.name),
+                        tokens: model.tokens ?? ((model.in ?? 0) + (model.out ?? 0)),
+                        cost_cny: showsCNY ? model.cost_cny : nil,
+                        cost: model.cost, maxTokens: longest,
+                        tint: tint(model.tool))
+            }
+        }
+    }
+
+    private func tint(_ tool: String) -> Color {
+        Theme.toolColor(for: tool, fallback: Theme.claude)
+    }
+}
+
+// MARK: - 活跃热力
+
+/// 每天用了多少 token 的热力格：周（最近 7 天一列）、月（5 周大格）、年（53 周小格）。点格子看当天各工具明细。
+private struct ActivityHeatmap: View {
+    let daily: [DailyCost]
+    @Binding var range: Int
+    @State private var selectedCell: String?
     /// 收起动画期间详情卡还要画着上一次选的那天。
-    @State private var lastCell: String? = nil
+    @State private var lastCell: String?
 
-    var heatmapSection: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L("活跃热力"))
                     .font(.system(size: Theme.fontSize(13), weight: .bold))
                 Spacer()
                 ChoiceSegmented(options: [(id: 0, label: L("周")), (id: 1, label: L("月")), (id: 2, label: L("年"))],
-                                selection: $selection.heatRange)
+                                selection: $range)
                     .frame(width: 130)
-                    .onChange(of: selection.heatRange) { _ in selectedCell = nil }
+                    .onChange(of: range) { _ in selectedCell = nil }
             }
-            // 统一折叠组件：点格子后详情卡从格子下面长开；换一天只换内容，不重新长。
+            // 点格子后详情卡从格子下面长开；换一天只换内容，不重新长。
             VStack(alignment: .leading, spacing: 0) {
-                if heatRange == 0 { weekStrip } else { heatmapGrid }
-                let day = (selectedCell ?? lastCell).flatMap { sel in daily.first(where: { $0.date == sel }) }
+                if range == 0 { weekStrip } else { heatmapGrid }
+                let day = (selectedCell ?? lastCell).flatMap { date in daily.first { $0.date == date } }
                 DisclosureReveal(open: selectedCell != nil && day != nil) {
-                    if let day { heatDetail(day).padding(.top, 8) }
+                    if let day {
+                        HeatDetailCard(day: day) {
+                            withAnimation(Motion.disclose(opening: false)) { selectedCell = nil }
+                        }
+                        .padding(.top, 8)
+                    }
                 }
             }
-            .onChange(of: selectedCell) { if let v = $0 { lastCell = v } }
-            heatmapLegend
+            .onChange(of: selectedCell) { if let date = $0 { lastCell = date } }
+            legend
         }
     }
 
-    func heatDetail(_ d: DailyCost) -> HeatDetailCard {
-        HeatDetailCard(day: d) { withAnimation(Motion.disclose(opening: false)) { selectedCell = nil } }
+    private var tokensByDate: [String: Double] {
+        Dictionary(daily.map { ($0.date, Double($0.tokens)) }, uniquingKeysWith: { _, last in last })
     }
 
-    var weekStrip: some View {
-        let cal = Calendar.current
-        let today = Date()
-        let fmt = Fmt.ymdFormatter
-        let dayLabels = Fmt.weekdayLabels
-        let activityMap = Dictionary(uniqueKeysWithValues: daily.map { ($0.date, Double($0.tokens)) })
-        let maxActivity = daily.map { Double($0.tokens) }.max() ?? 1
+    private var busiest: Double { daily.map { Double($0.tokens) }.max() ?? 1 }
 
+    private func toggle(_ date: String) {
+        let next = selectedCell == date ? nil : date
+        withAnimation(Motion.disclose(opening: next != nil)) { selectedCell = next }
+    }
+
+    /// 最近 7 天一列，每格旁边写日期和当天花费。
+    private var weekStrip: some View {
+        let today = Date()
+        let tokens = tokensByDate
+        let busiest = busiest
+        let days = (0..<7).map { offset in
+            Fmt.ymdFormatter.string(from: Calendar.current.date(byAdding: .day, value: offset - 6, to: today)!)
+        }
         return HStack(alignment: .top, spacing: 4) {
             VStack(spacing: 2) {
-                ForEach(0..<7, id: \.self) { r in
-                    Text(dayLabels[r])
+                ForEach(0..<7, id: \.self) { row in
+                    Text(Fmt.weekdayLabels[row])
                         .font(.system(size: Theme.fontSize(8), weight: .medium))
                         .foregroundStyle(Theme.tTertiary)
                         .frame(width: 14, height: 20)
                 }
             }
-            ForEach(0..<1, id: \.self) { _ in
-                VStack(spacing: 2) {
-                    ForEach(0..<7, id: \.self) { i in
-                        let realD = cal.date(byAdding: .day, value: -(6 - i), to: today)!
-                        let ds = fmt.string(from: realD)
-                        let activity = activityMap[ds] ?? 0
-                        let cost = daily.first { $0.date == ds }?.total ?? 0
-                        HStack(spacing: 6) {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(heatColor(activity: activity, max: maxActivity))
-                                .frame(width: 20, height: 20)
-                                .overlay(
+            VStack(spacing: 2) {
+                ForEach(days, id: \.self) { date in
+                    let record = daily.first { $0.date == date }
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Self.color(tokens[date] ?? 0, busiest: busiest))
+                            .frame(width: 20, height: 20)
+                            .overlay {
+                                if selectedCell == date {
                                     RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                        .strokeBorder(selectedCell == ds ? Theme.tPrimary : .clear, lineWidth: 1.5)
-                                )
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    let next = selectedCell == ds ? nil : ds
-                                    withAnimation(Motion.disclose(opening: next != nil)) { selectedCell = next }
+                                        .strokeBorder(Theme.tPrimary, lineWidth: 1.5)
                                 }
-                                .accessibilityElement()
-                                .accessibilityLabel(ds)
-                                .accessibilityAddTraits(.isButton)
-                            Text(String(ds.suffix(5)))
-                                .font(.num(Theme.fontSize(9)))
-                                .foregroundStyle(Theme.tTertiary)
-                                .frame(width: 38, alignment: .leading)
-                            if cost > 0 || (daily.first { $0.date == ds }?.cost_cny ?? 0) > 0 {
-                                moneyText(cost, daily.first { $0.date == ds }?.cost_cny)
-                                    .font(.num(Theme.fontSize(10), .semibold))
-                                    .foregroundStyle(Theme.tSecondary)
                             }
+                            .contentShape(Rectangle())
+                            .onTapGesture { toggle(date) }
+                            .accessibilityElement()
+                            .accessibilityLabel(date)
+                            .accessibilityAddTraits(.isButton)
+                        Text(String(date.suffix(5)))
+                            .font(.num(Theme.fontSize(9)))
+                            .foregroundStyle(Theme.tTertiary)
+                            .frame(width: 38, alignment: .leading)
+                        if let record, record.total > 0 || (record.cost_cny ?? 0) > 0 {
+                            moneyText(record.total, record.cost_cny)
+                                .font(.num(Theme.fontSize(10), .semibold))
+                                .foregroundStyle(Theme.tSecondary)
                         }
                     }
                 }
@@ -470,396 +377,212 @@ struct DashboardView: View, Equatable {
         }
     }
 
+    /// 月 / 年：一列一周（周一在上），整块用一张 Canvas 画，点击按坐标换算成哪一天；打开时滚到最右（今天）。
     var heatmapGrid: some View {
-        let cal = Calendar.current
-        let today = Date()
-        let totalDays: Int = heatRange == 1 ? 35 : 371
-        let startDate = cal.date(byAdding: .day, value: -(totalDays - 1), to: today)!
-        let activityMap = Dictionary(uniqueKeysWithValues: daily.map { ($0.date, Double($0.tokens)) })
-        let maxActivity = daily.map { Double($0.tokens) }.max() ?? 1
-
-        let fmt = Fmt.ymdFormatter
-        let dayLabels = Fmt.weekdayLabels
-
-        struct Cell: Identifiable {
-            var id: Int; var row: Int; var col: Int; var activity: Double; var dateStr: String
+        let month = range == 1
+        let dayCount = month ? 35 : 371
+        let calendar = Calendar.current
+        let first = calendar.date(byAdding: .day, value: 1 - dayCount, to: Date())!
+        // 第一天是星期几（周一 = 0），前面空出这么多格。
+        let lead = (calendar.component(.weekday, from: first) + 5) % 7
+        let cols = (lead + dayCount - 1) / 7 + 1
+        let tokens = tokensByDate
+        let busiest = busiest
+        // 按「列 × 行」一次排好，画格子、点格子时直接取，不在几百天里逐格查找。
+        var grid = Array(repeating: [String?](repeating: nil, count: 7), count: cols)
+        for index in 0..<dayCount {
+            guard let day = calendar.date(byAdding: .day, value: index, to: first) else { continue }
+            grid[(lead + index) / 7][(lead + index) % 7] = Fmt.ymdFormatter.string(from: day)
         }
-
-        var cells: [Cell] = []
-        let startWeekday = (cal.component(.weekday, from: startDate) + 5) % 7
-        for i in 0..<totalDays {
-            guard let d = cal.date(byAdding: .day, value: i, to: startDate) else { continue }
-            let ds = fmt.string(from: d)
-            let offset = startWeekday + i
-            let row = offset % 7
-            let col = offset / 7
-            cells.append(Cell(id: i, row: row, col: col, activity: activityMap[ds] ?? 0, dateStr: ds))
-        }
-        let cols = (cells.last?.col ?? 0) + 1
-        // 按「列 × 行」一次排好，画格子时直接取（2026-12-03 采样：原来每格都在 371 天里从头找一遍，
-        // 一次 body 约 7 万次比较，是看板换上来时最重的一块）。
-        var grid = Array(repeating: [Cell?](repeating: nil, count: 7), count: cols)
-        for cell in cells { grid[cell.col][cell.row] = cell }
         let palette = Self.heatColors
-        let cellSize: CGFloat = heatRange == 1 ? 20 : 12
-        let gap: CGFloat = heatRange == 1 ? 3 : 2
-        let radius: CGFloat = heatRange == 1 ? 4 : 2.5
+        let side: CGFloat = month ? 20 : 12
+        let gap: CGFloat = month ? 3 : 2
+        let radius: CGFloat = month ? 4 : 2.5
+        let step = side + gap
 
         return HStack(alignment: .top, spacing: 4) {
             VStack(spacing: gap) {
-                ForEach(0..<7, id: \.self) { r in
-                    Text(dayLabels[r])
-                        .font(.system(size: heatRange == 2 ? 8 : 10, weight: .medium))
+                ForEach(0..<7, id: \.self) { row in
+                    Text(Fmt.weekdayLabels[row])
+                        .font(.system(size: range == 2 ? 8 : 10, weight: .medium))
                         .foregroundStyle(Theme.tTertiary)
-                        .frame(width: 16, height: cellSize)
+                        .frame(width: 16, height: side)
                 }
             }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    let step = cellSize + gap
-                    let gridW = max(cellSize, CGFloat(cols) * step - gap)
-                    let gridH = 7 * step - gap
                     HStack(spacing: 0) {
                         Canvas { ctx, _ in
                             for c in 0..<cols {
                                 for r in 0..<7 {
                                     let cell = grid[c][r]
-                                    let ds = cell?.dateStr ?? ""
-                                    let activity = cell?.activity ?? 0
-                                    let rect = CGRect(x: CGFloat(c) * step, y: CGFloat(r) * step, width: cellSize, height: cellSize)
-                                    let path = Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
-                                    ctx.fill(path, with: .color(heatColor(activity: activity, max: maxActivity, palette: palette)))
-                                    // 只有选中的那一格画描边：原来 378 格每格都叠一层透明描边。
-                                    if !ds.isEmpty, selectedCell == ds {
-                                        let inset = rect.insetBy(dx: 1, dy: 1)
-                                        ctx.stroke(Path(roundedRect: inset, cornerRadius: max(0, radius - 1), style: .continuous),
+                                    let rect = CGRect(x: CGFloat(c) * step, y: CGFloat(r) * step, width: side, height: side)
+                                    ctx.fill(Path(roundedRect: rect, cornerRadius: radius, style: .continuous),
+                                             with: .color(Self.color(cell.flatMap { tokens[$0] } ?? 0, busiest: busiest, palette: palette)))
+                                    // 只给选中的那一格描边。
+                                    if let cell, cell == selectedCell {
+                                        ctx.stroke(Path(roundedRect: rect.insetBy(dx: 1, dy: 1),
+                                                        cornerRadius: max(0, radius - 1), style: .continuous),
                                                    with: .color(Theme.tPrimary), lineWidth: 2)
                                     }
                                 }
                             }
                         }
-                        .frame(width: gridW, height: gridH)
+                        .frame(width: max(side, CGFloat(cols) * step - gap), height: 7 * step - gap)
                         .contentShape(Rectangle())
-                        .gesture(
-                            SpatialTapGesture().onEnded { value in
-                                let c = Int(value.location.x / step)
-                                let r = Int(value.location.y / step)
-                                guard c >= 0, c < cols, r >= 0, r < 7 else { return }
-                                // 落在格间缝隙上不误触相邻格子。
-                                let localX = value.location.x - CGFloat(c) * step
-                                let localY = value.location.y - CGFloat(r) * step
-                                guard localX <= cellSize, localY <= cellSize else { return }
-                                let ds = grid[c][r]?.dateStr ?? ""
-                                guard !ds.isEmpty else { return }
-                                let next = selectedCell == ds ? nil : ds
-                                withAnimation(Motion.disclose(opening: next != nil)) { selectedCell = next }
-                            }
-                        )
+                        .gesture(SpatialTapGesture().onEnded { tap in
+                            let c = Int(tap.location.x / step), r = Int(tap.location.y / step)
+                            guard (0..<cols).contains(c), (0..<7).contains(r),
+                                  // 落在格间缝隙上不误触相邻格子。
+                                  tap.location.x - CGFloat(c) * step <= side,
+                                  tap.location.y - CGFloat(r) * step <= side,
+                                  let date = grid[c][r] else { return }
+                            toggle(date)
+                        })
                         .accessibilityElement()
                         .accessibilityLabel(L("活跃热力图"))
                         Color.clear.frame(width: 1, height: 1).id("heatEnd")
                     }
                 }
-                .onAppear {
-                    DispatchQueue.main.async {
-                        proxy.scrollTo("heatEnd", anchor: .trailing)
-                    }
-                }
-                .onChange(of: heatRange) { _ in
-                    DispatchQueue.main.async {
-                        proxy.scrollTo("heatEnd", anchor: .trailing)
-                    }
-                }
+                .onAppear { DispatchQueue.main.async { proxy.scrollTo("heatEnd", anchor: .trailing) } }
+                .onChange(of: range) { _ in DispatchQueue.main.async { proxy.scrollTo("heatEnd", anchor: .trailing) } }
             }
         }
     }
 
-    /// 热力图：单一色相（随当前皮肤强调色实时取值）的 5 级深浅，浅/深色外观下都清晰。
+    /// 单一色相（跟着当前皮肤的强调色）的 5 级深浅，浅 / 深色外观下都清楚。
     static var heatColors: [Color] {
-        [
-            Theme.controlFill,                 // L0: 无活动
-            Theme.accent.opacity(0.24),
-            Theme.accent.opacity(0.46),
-            Theme.accent.opacity(0.70),
-            Theme.accent,
-        ]
+        [Theme.controlFill, Theme.accent.opacity(0.24), Theme.accent.opacity(0.46), Theme.accent.opacity(0.70), Theme.accent]
     }
 
-    /// `palette` 传进来一次算好的 `heatColors`：它每次取都要新建 5 个颜色，几百个格子各取一遍不划算。
-    func heatColor(activity: Double, max: Double, palette: [Color] = Self.heatColors) -> Color {
-        if activity <= 0 || max <= 0 { return palette[0] }
-        let ratio = min(activity / max, 1.0)
-        if ratio < 0.15 { return palette[1] }
-        if ratio < 0.35 { return palette[2] }
-        if ratio < 0.60 { return palette[3] }
-        return palette[4]
+    /// 按当天 token 占区间最多那天的比例分 5 级；`palette` 传一次算好的 `heatColors`，几百格不必各新建一遍。
+    static func color(_ tokens: Double, busiest: Double, palette: [Color] = heatColors) -> Color {
+        guard tokens > 0, busiest > 0 else { return palette[0] }
+        switch min(tokens / busiest, 1) {
+        case ..<0.15: return palette[1]
+        case ..<0.35: return palette[2]
+        case ..<0.60: return palette[3]
+        default: return palette[4]
+        }
     }
 
-    var heatmapLegend: some View {
+    private var legend: some View {
         HStack(spacing: 5) {
             Spacer()
             Text(L("少")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-            ForEach(0..<5, id: \.self) { i in
+            ForEach(0..<5, id: \.self) { level in
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(Self.heatColors[i])
+                    .fill(Self.heatColors[level])
                     .frame(width: 12, height: 12)
             }
             Text(L("多")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
         }
     }
+}
 
-    /// `fetch` 为 false 时只摆上缓存（没有就显示骨架），不去拉新数据。
-    func loadData(showLoading: Bool = false, fetch: Bool = true) {
-        if let cached = dashboardRepository.payload(for: wrappedPeriod) {
-            apply(cached, animated: false)
-        } else if showLoading || (daily.isEmpty && models.isEmpty && providerModels.isEmpty && wrapped == nil) {
-            loading = true
+/// 点开某一天：当天总花费，和各工具的 token / 花费。
+private struct HeatDetailCard: View {
+    let day: DailyCost
+    var onClose: () -> Void
+
+    /// 一格工具。CodeBuddy 按积分计费，写积分不写钱。
+    private struct Tool {
+        enum Spend { case money(Double, cny: Double?), credits(Double) }
+        let name: String
+        let tint: Color
+        let tokens: Int
+        let spend: Spend
+    }
+
+    /// 常用的几个一直列着；其余这天用过才列。
+    private var tools: [Tool] {
+        let sum = { (parts: [Int?]) in parts.reduce(0) { $0 + ($1 ?? 0) } }
+        let reserve = sum([day.xr_in, day.xr_out])
+        let workbuddyIntl = sum([day.wa_in, day.wa_out, day.wa_cr, day.wa_cw])
+        let deepseek = sum([day.d_in, day.d_out, day.d_cr, day.d_cw, day.d_reason])
+        let codebuddy = sum([day.cb_in, day.cb_out, day.cb_cr, day.cb_cw])
+        let grok = sum([day.g_in, day.g_out, day.g_cr, day.g_cw, day.g_reason])
+        var list = [
+            Tool(name: "Claude", tint: Theme.claude, tokens: day.c_in + day.c_out + day.c_cr + day.c_cw, spend: .money(day.claude, cny: nil)),
+            Tool(name: "Codex", tint: Theme.codex, tokens: day.x_in + day.x_out, spend: .money(day.codex, cny: nil)),
+        ]
+        if reserve > 0 || (day.codex_reserve ?? 0) > 0 {
+            list.append(Tool(name: "Luna Reserve", tint: Theme.codex, tokens: reserve, spend: .money(day.codex_reserve ?? 0, cny: nil)))
         }
-        if fetch { dashboardRepository.load(wrappedPeriod) }
-    }
-
-    func loadWrapped(_ period: WrappedPeriod) {
-        // 切时间范围不包整页动画（2026-11-17 定稿「建议版」）：排版直接到位，
-        // 大数字逐位滚、其余值原地快速淡换（WrappedView 里各自的 numberTransition / swapTransition）。
-        // 包整页动画时成就卡会斜着飞、新旧列表行叠影（录屏复查）。
-        if let cached = dashboardRepository.payload(for: period) {
-            apply(cached, animated: false)
+        list += [
+            Tool(name: "Pi", tint: Theme.pi, tokens: day.p_in + day.p_out + day.p_cr + day.p_cw + day.p_reason, spend: .money(day.pi, cny: nil)),
+            Tool(name: "Prime Agent", tint: Theme.primeAgent, tokens: day.pa_in + day.pa_out + day.pa_cr + day.pa_cw + day.pa_reason,
+                 spend: .money(day.prime_agent ?? 0, cny: nil)),
+            Tool(name: "WorkBuddy", tint: Theme.workbuddy, tokens: sum([day.w_in, day.w_out, day.w_cr, day.w_cw]),
+                 spend: .money(day.workbuddy ?? 0, cny: nil)),
+        ]
+        if workbuddyIntl > 0 {
+            list.append(Tool(name: "WorkBuddy Intl.", tint: Theme.workbuddyAI, tokens: workbuddyIntl, spend: .money(day.workbuddy_ai ?? 0, cny: nil)))
         }
-        dashboardRepository.load(period)
+        if deepseek > 0 {
+            list.append(Tool(name: "DeepSeek Harness", tint: Theme.deepseekHarness, tokens: deepseek,
+                             spend: .money(day.deepseek_harness ?? 0, cny: day.cny_by_tool?["deepseek_harness"])))
+        }
+        if codebuddy > 0 || (day.cb_credits ?? 0) > 0 {
+            list.append(Tool(name: "CodeBuddy", tint: Theme.codebuddy, tokens: codebuddy, spend: .credits(day.cb_credits ?? 0)))
+        }
+        list.append(Tool(name: "Qwen Code", tint: Theme.qwencode, tokens: sum([day.q_in, day.q_out, day.q_cr, day.q_reason]),
+                         spend: .money(day.qwencode ?? 0, cny: nil)))
+        if grok > 0 {
+            list.append(Tool(name: "Grok Build", tint: Theme.grok, tokens: grok, spend: .money(day.grok ?? 0, cny: nil)))
+        }
+        return list
     }
 
-    private func clearLocalCache() {
-        baseDaily = []
-        baseModels = []
-        baseProviderModels = []
-        baseWrapped = nil
-        daily = []
-        models = []
-        providerModels = []
-        wrapped = nil
-        selectedCell = nil
-        lastCell = nil
-        scopeStale = false
-        loadFailed = false
-        loading = true
-    }
-
-    func apply(_ payload: DashboardPayload, animated: Bool) {
-        baseDaily = payload.daily
-        baseModels = payload.models
-        baseProviderModels = payload.provider_models ?? []
-        baseWrapped = payload.wrapped
-        loadFailed = false
-        applyCachedScope(animated: animated)
-        withAnimation(Motion.page) { loading = false }
-    }
-
-    func applyCachedScope(animated: Bool) {
-        let update = {
-            let scoped = Self.scopedUsage(for: store)
-            let providerUsage = scoped ?? store.localUsage ?? store.usage
-            let resolved = Self.resolveScope(
-                store: store,
-                period: wrappedPeriod,
-                rangeKey: providerRangeKey,
-                baseDaily: baseDaily,
-                baseModels: baseModels,
-                baseProviderModels: baseProviderModels,
-                baseWrapped: baseWrapped,
-                grokBotModels: grokBotModelsForCurrentScope(usage: providerUsage)
-            )
-            providerModels = resolved.providerModels
-            daily = resolved.daily
-            models = resolved.models
-            wrapped = resolved.wrapped
-            if !daily.isEmpty || !models.isEmpty || !providerModels.isEmpty
-                || wrapped != nil {
-                withAnimation(Motion.page) { loading = false }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(day.date).font(.num(Theme.fontSize(13), .bold))
+                    .foregroundStyle(Theme.tPrimary)
+                Spacer()
+                moneyText(day.total, day.cost_cny)
+                    .font(.num(Theme.fontSize(15), .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: Theme.fontSize(12)))
+                        .foregroundStyle(Theme.tTertiary)
+                }
+                .buttonStyle(.plain)
             }
-        }
-        if animated {
-            withAnimation(Motion.value, update)
-        } else {
-            update()
-        }
-    }
-
-    private struct ResolvedScope {
-        var daily: [DailyCost]
-        var models: [ModelCost]
-        var providerModels: [ModelCost]
-        var wrapped: WrappedData?
-    }
-
-    private static func resolveScope(
-        store: Store,
-        period: WrappedPeriod,
-        rangeKey: RangeKey,
-        baseDaily: [DailyCost],
-        baseModels: [ModelCost],
-        baseProviderModels: [ModelCost],
-        baseWrapped: WrappedData?,
-        grokBotModels overrideGrokBotModels: [ModelCost]? = nil
-    ) -> ResolvedScope {
-        let fallback = DashboardData(daily: baseDaily, models: baseModels)
-        let scoped = scopedUsage(for: store)
-        let providerUsage = scoped ?? store.localUsage ?? store.usage
-        let grokBotModels = overrideGrokBotModels ?? grokBotModels(for: rangeKey, usage: providerUsage, baseModels: baseModels)
-        let providerModels = baseProviderModels.filter { $0.tool != "grok_bot" }
-        if let scoped {
-            let scopedDaily = allDeviceDaily(baseDaily: baseDaily, peers: store.peers, period: period)
-            return ResolvedScope(
-                daily: scopedDaily,
-                models: dashboardData(from: scoped, period: period, fallback: fallback)
-                    .models.filter { $0.tool != "grok_bot" } + grokBotModels,
-                providerModels: providerModels,
-                wrapped: allDeviceWrapped(from: scoped, period: period, daily: scopedDaily, baseWrapped: baseWrapped, peers: store.peers)
-            )
-        }
-        return ResolvedScope(
-            daily: baseDaily,
-            models: baseModels.filter { $0.tool != "grok_bot" } + grokBotModels,
-            providerModels: providerModels,
-            wrapped: baseWrapped
-        )
-    }
-
-    private func grokBotModelsForCurrentScope(usage: Usage?) -> [ModelCost] {
-        Self.grokBotModels(for: providerRangeKey, usage: usage, baseModels: baseModels)
-    }
-
-    private static func grokBotModels(for rangeKey: RangeKey, usage: Usage?, baseModels: [ModelCost]) -> [ModelCost] {
-        guard let range = usage?.grokBot.quota.usage?.ranges.get(rangeKey) else {
-            return baseModels.filter { $0.tool == "grok_bot" }
-        }
-        return range.models.map { model in
-            let tokens = model.tokens ?? (model.in + model.out + model.cr + model.cw + model.reason)
-            let outputThousands = Double(model.out) / 1_000
-            return ModelCost(
-                name: model.name,
-                cost: model.cost,
-                tool: "grok_bot",
-                input: model.in,
-                out: model.out,
-                cr: model.cr,
-                cw: model.cw,
-                reason: model.reason,
-                tokens: tokens,
-                cost_per_k: outputThousands > 0 ? model.cost / outputThousands : 0,
-                out_ratio: tokens > 0 ? Double(model.out) / Double(tokens) * 100 : 0
-            )
-        }
-    }
-
-    private static func scopedUsage(for store: Store) -> Usage? {
-        guard store.syncEnabled, store.showAllDevices, !store.peers.isEmpty else { return nil }
-        return store.allDevicesUsage ?? store.usage
-    }
-
-    private static func allDeviceDaily(baseDaily: [DailyCost], peers: [PeerDevice], period: WrappedPeriod) -> [DailyCost] {
-        var byDate: [String: DailyCost] = [:]
-        for item in baseDaily {
-            if let existing = byDate[item.date] {
-                byDate[item.date] = DashboardAggregator.mergeDaily(existing, item)
-            } else {
-                byDate[item.date] = item
-            }
-        }
-        for snapshot in peers.compactMap(\.dashboard) {
-            for item in snapshot.daily where DashboardAggregator.includes(dateString: item.date, in: period) {
-                if let existing = byDate[item.date] {
-                    byDate[item.date] = DashboardAggregator.mergeDaily(existing, item)
-                } else {
-                    byDate[item.date] = item
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], alignment: .leading, spacing: 8) {
+                ForEach(tools, id: \.name) { tool in
+                    cell(tool)
                 }
             }
         }
-        return byDate.values.sorted { $0.date < $1.date }
+        .padding(12)
+        .background(CardChrome(radius: Theme.subCardRadius))
     }
 
-    private static func allDeviceWrapped(
-        from usage: Usage,
-        period: WrappedPeriod,
-        daily scopedDaily: [DailyCost],
-        baseWrapped: WrappedData?,
-        peers: [PeerDevice]
-    ) -> WrappedData {
-        let peerWrapped = peers.compactMap { peer -> WrappedData? in
-            guard let dashboard = peer.dashboard,
-                  Self.rangeBoundsMatch(peer.rangeBounds, period: period) else { return nil }
-            return dashboard.wrapped[period.rawValue]
-        }
-        var data = Self.wrappedData(from: usage, period: period, fallback: baseWrapped)
-
-        data.hours = DashboardAggregator.sumArrays(([baseWrapped?.hours ?? []] + peerWrapped.map(\.hours)), count: 24)
-        data.weekday = DashboardAggregator.sumArrays(([baseWrapped?.weekday ?? []] + peerWrapped.map(\.weekday)), count: 7)
-        data.projects = DashboardAggregator.mergeProjects(([baseWrapped?.projects ?? []] + peerWrapped.map(\.projects)).flatMap { $0 })
-        data.max_projs_day = ([baseWrapped?.max_projs_day ?? 0] + peerWrapped.map(\.max_projs_day)).max() ?? 0
-        data.night_share = DashboardAggregator.nightShare(from: data.hours)
-
-        let activeDays = scopedDaily.filter { $0.tokens > 0 || $0.total > 0 }.map(\.date).sorted()
-        data.active_days = activeDays.count
-        let streak = DashboardAggregator.streakInfo(activeDays)
-        data.streak_max = streak.max
-        data.streak_cur = streak.current
-        if let busiest = scopedDaily.max(by: { $0.tokens < $1.tokens }) {
-            data.busiest = WrappedBusiest(date: busiest.date, tokens: busiest.tokens)
-        }
-        // 巅峰日 Top 3 按设备维度从 scopedDaily 重算;项目名按日期从本机/peer 原始数据回填
-        var peakProjects: [String: [String]] = [:]
-        for payload in [baseWrapped] + peerWrapped.map({ Optional($0) }) {
-            for (date, projs) in payload?.day_projects ?? [:] where !projs.isEmpty {
-                peakProjects[date, default: []].append(contentsOf: projs)
+    private func cell(_ tool: Tool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Circle().fill(tool.tint).frame(width: 6, height: 6)
+                Text(tool.name)
+                    .font(.system(size: Theme.fontSize(11), weight: .medium))
+                    .foregroundStyle(tool.tint)
             }
-            for peak in payload?.peak_days ?? [] {
-                guard let projs = peak.projects, !projs.isEmpty else { continue }
-                peakProjects[peak.date, default: []].append(contentsOf: projs)
+            Text("\(Fmt.human(tool.tokens)) tok")
+                .font(.num(Theme.fontSize(11)))
+                .foregroundStyle(Theme.tTertiary)
+            switch tool.spend {
+            case let .money(usd, cny):
+                moneyText(usd, cny)
+                    .font(.num(Theme.fontSize(12), .semibold))
+                    .foregroundStyle(Theme.tSecondary)
+                    .moneyTip(usd, cny)
+            case let .credits(credits):
+                if credits > 0 {
+                    Text("\(Fmt.credits(credits)) Credits")
+                        .font(.num(Theme.fontSize(12), .semibold))
+                        .foregroundStyle(Theme.tSecondary)
+                }
             }
         }
-        data.peak_days = scopedDaily
-            .filter { $0.tokens > 0 }
-            .sorted { $0.tokens == $1.tokens ? $0.date < $1.date : $0.tokens > $1.tokens }
-            .prefix(3)
-            .map { day in
-                let projs = peakProjects[day.date].map { Array(Set($0)).sorted().prefix(3).map { $0 } }
-                return WrappedPeakDay(date: day.date, tokens: day.tokens, projects: projs)
-            }
-
-        let firstCandidates = ([baseWrapped?.first_day ?? ""] + peerWrapped.map(\.first_day) + activeDays)
-            .filter { !$0.isEmpty }
-        data.first_day = firstCandidates.min() ?? data.first_day
-        data.period = period.rawValue
-        return data
     }
-
-    static func rangeBoundsMatch(_ peerBounds: [String: RangeBoundary], period: WrappedPeriod) -> Bool {
-        if period == .all { return true }
-        let key = DashboardAggregator.rangeKey(for: period)
-        guard let peer = peerBounds[key.rawValue],
-              let local = SyncManager.currentRangeBounds()[key] else { return false }
-        return peer == local
-    }
-
-    static func dashboardData(from usage: Usage, period: WrappedPeriod, fallback: DashboardData?) -> DashboardData {
-        DashboardData(daily: fallback?.daily ?? [], models: DashboardAggregator.usageModels(from: usage, period: period))
-    }
-
-    static func wrappedData(from usage: Usage, period: WrappedPeriod, fallback: WrappedData?) -> WrappedData {
-        let key = DashboardAggregator.rangeKey(for: period)
-        let totalTokens = DashboardAggregator.usageTotalTokens(usage, key)
-        let totalCost = DashboardAggregator.usageTotalCost(usage, key)
-        let modelList = DashboardAggregator.usageModels(from: usage, period: period)
-        let top = modelList.max { ($0.tokens ?? 0) < ($1.tokens ?? 0) }
-        var data = fallback ?? WrappedData()
-        data.total_tokens = totalTokens
-        data.total_cost = totalCost
-        data.cost_cny = (usage.deepseekHarness.ranges.get(key).cost_cny ?? 0) + (usage.opencode.ranges.get(key).cost_cny ?? 0)
-        data.top_model = WrappedModel(name: top?.name ?? "-", tokens: top?.tokens ?? 0)
-        data.period = period.rawValue
-        if data.first_day.isEmpty {
-            data.first_day = DashboardAggregator.firstDay(for: period)
-        }
-        return data
-    }
-
 }

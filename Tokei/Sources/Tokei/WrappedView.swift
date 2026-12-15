@@ -1,23 +1,28 @@
 import SwiftUI
 
-// Tokei 回顾 —— 作息 / 项目 / 连续 / 成就(Claude 数据)。
+// 统计 → 用量最上面的回顾卡片：总 token、花费、连续天、峰值日、本命模型、巅峰日、成就、活跃时段
+// （docs/app-spec/stats.md 第 6 节）。切时间范围时卡片不动，里面的值原地换。
 struct WrappedView: View {
     let data: WrappedData
     @Binding var period: WrappedPeriod
     var onPeriodChange: (WrappedPeriod) -> Void = { _ in }
     @State private var achievementsExpanded = false
+    /// 花费换算彩蛋这次说哪一句（咖啡 / 火锅 / 码字），出现时随机挑。
     @State private var funSeed = 0
     @State private var showConfetti = false
-    @State private var loadingPeriod = false
+
+    /// 成就默认列几个，其余折起来。
+    private static let shownAchievements = 10
 
     var body: some View {
+        let d = data
         VStack(alignment: .leading, spacing: 12) {
-            hero(data)
-            statChips(data)
-            if let peaks = data.peak_days, !peaks.isEmpty { peakDaysSection(peaks) }
-            if !data.achievements.isEmpty { achievementsSection(data) }
+            hero(d)
+            statChips(d)
+            if let peaks = d.peak_days, !peaks.isEmpty { peakDays(peaks) }
+            if !d.achievements.isEmpty { achievements(d.achievements) }
             Rectangle().fill(Theme.separator).frame(height: 0.5)
-            rhythmSection(data)
+            RhythmChart(hours: d.hours)
         }
         .overlay(alignment: .top) {
             if showConfetti { ConfettiView().frame(height: 220).allowsHitTesting(false) }
@@ -29,30 +34,35 @@ struct WrappedView: View {
                 showConfetti = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { showConfetti = false }
             }
-            let titles = data.achievements.map { $0.title }
+            let titles = data.achievements.map(\.title)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { Self.markSeen(titles) }
         }
     }
 
-    // 成就"已见"集合 + token 里程碑档位(持久化,驱动金光/撒花)
+    // MARK: - 看过的成就、token 里程碑（存在本机，驱动金光和撒花）
+
+    private static let seenKey = "seenAchievements"
+    private static let milestoneKey = "lastTokenMilestone"
+
     static func seenSet() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: "seenAchievements") ?? [])
-    }
-    static func markSeen(_ titles: [String]) {
-        UserDefaults.standard.set(Array(seenSet().union(titles)), forKey: "seenAchievements")
-    }
-    static func checkMilestone(_ tokens: Int) -> Bool {
-        let cur = tokens / 1_000_000_000          // 每 10 亿一档
-        let last = UserDefaults.standard.integer(forKey: "lastTokenMilestone")
-        if cur > last {
-            UserDefaults.standard.set(cur, forKey: "lastTokenMilestone")
-            return true
-        }
-        return false
+        Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? [])
     }
 
-    // MARK: - Hero
-    func hero(_ d: WrappedData) -> some View {
+    static func markSeen(_ titles: [String]) {
+        UserDefaults.standard.set(Array(seenSet().union(titles)), forKey: seenKey)
+    }
+
+    /// 每 10 亿 token 一档；跨进新的一档返回 true（并记下），撒一次花。
+    static func checkMilestone(_ tokens: Int) -> Bool {
+        let level = tokens / 1_000_000_000
+        guard level > UserDefaults.standard.integer(forKey: milestoneKey) else { return false }
+        UserDefaults.standard.set(level, forKey: milestoneKey)
+        return true
+    }
+
+    // MARK: - 头部
+
+    private func hero(_ d: WrappedData) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: "sparkles").font(.system(size: Theme.fontSize(11), weight: .bold))
@@ -60,7 +70,7 @@ struct WrappedView: View {
                 Text(L("回顾")).font(.system(size: Theme.fontSize(11), weight: .bold)).tracking(1.5)
                     .foregroundStyle(Theme.tSecondary)
                 Spacer()
-                periodPicker
+                PeriodPicker(period: period, select: selectPeriod)
             }
             HStack(spacing: 4) {
                 if !d.first_day.isEmpty {
@@ -75,18 +85,20 @@ struct WrappedView: View {
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(Fmt.human(d.total_tokens))
+                let total = Fmt.human(d.total_tokens)
+                Text(total)
                     .font(.num(Theme.fontSize(38), .semibold))
                     .tracking(-1)
                     .foregroundStyle(Theme.tPrimary)
-                    .numberTransition(Fmt.human(d.total_tokens))
+                    .numberTransition(total)
                 Text("tokens").font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
             }
             if d.total_cost > 0 {
-                Text("💡 " + funFactText(d))
+                let fact = funFact(d)
+                Text("💡 " + fact)
                     .font(.system(size: Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary)
-                    .swapTransition(funFactText(d))
+                    .swapTransition(fact)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,37 +106,172 @@ struct WrappedView: View {
         .background(CardChrome(radius: Theme.cardRadius, gradientEdge: true))
     }
 
-    // MARK: - Stat chips
-    func statChips(_ d: WrappedData) -> some View {
-        let avg = d.active_days > 0 ? d.total_cost / Double(d.active_days) : 0
-        // 3 + 2 的网格：第二行的「本命模型」占两格（名字长），每格等宽等高，文字不再被挤成省略号。
+    private func selectPeriod(_ next: WrappedPeriod) {
+        guard next != period else { return }
+        period = next
+        onPeriodChange(next)
+    }
+
+    /// 花费换算成生活里的东西：一杯咖啡 4 美元、一顿火锅 40 美元；或者 token 折成字数（0.6 字 / token）。
+    private func funFact(_ d: WrappedData) -> String {
+        switch funSeed {
+        case 0: L("这些花费 ≈ %@ 杯咖啡 ☕", Int((d.total_cost / 4).rounded()).formatted())
+        case 1: L("这些花费 ≈ %@ 顿火锅 🍲", Int((d.total_cost / 40).rounded()).formatted())
+        default: L("这些 token ≈ 码了 %@ 字 ✍️", Fmt.human(Int(Double(d.total_tokens) * 0.6)))
+        }
+    }
+
+    // MARK: - 数字格
+
+    /// 3 + 2 的网格：第二行的「本命模型」占两格（名字长），每格等宽等高，文字不被挤成省略号。
+    private func statChips(_ d: WrappedData) -> some View {
+        let perDay = d.active_days > 0 ? d.total_cost / Double(d.active_days) : 0
+        let perDayCNY = (d.cost_cny ?? 0) / Double(max(d.active_days, 1))
         return Grid(horizontalSpacing: 7, verticalSpacing: 7) {
             GridRow {
-                moneyChip(L("总成本"), d.total_cost, d.cost_cny, Theme.claude)
+                StatChip(money: L("总成本"), d.total_cost, d.cost_cny, tint: Theme.claude)
                     .moneyTip(d.total_cost, d.cost_cny)
-                chip(L("当前连续"), L("%@ 天", d.streak_cur), Theme.hermes, icon: "flame.fill")
-                moneyChip(L("日均"), avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1)), Theme.gemini)
-                    .moneyTip(avg, (d.cost_cny ?? 0) / Double(max(d.active_days, 1)))
+                StatChip(label: L("当前连续"), value: L("%@ 天", d.streak_cur), tint: Theme.hermes, icon: "flame.fill")
+                StatChip(money: L("日均"), perDay, perDayCNY, tint: Theme.gemini)
+                    .moneyTip(perDay, perDayCNY)
             }
             GridRow {
-                chip(L("峰值日"), peakDate(d.busiest.date), Theme.warnRed)
-                chip(L("本命模型"), L10n.data(d.top_model.name), Theme.codex)
+                StatChip(label: L("峰值日"), value: peakDate(d.busiest.date), tint: Theme.warnRed)
+                StatChip(label: L("本命模型"), value: L10n.data(d.top_model.name), tint: Theme.codex)
                     .gridCellColumns(2)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// 金额（美元 + 灰色人民币）：拆成两段文字各自淡换。
-    /// 不能用拼接的 `Text + Text` 加内容过渡——系统会卡在旧值不更新（2026-11-17 录屏：切到「今日」仍显示全部的 $11695）。
-    func moneyChip(_ label: String, _ usd: Double, _ cny: Double?, _ tint: Color) -> some View {
-        let parts = nativeMoneyParts(usd, cny)
-        return chip(label, parts.primary, tint, secondary: parts.secondary)
+    // MARK: - 巅峰日
+
+    /// token 最多的 3 天（现存日志和持久账本合起来算），后面跟当天做过的项目。
+    private func peakDays(_ peaks: [WrappedPeakDay]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(L("巅峰日")).font(.system(size: Theme.fontSize(13), weight: .bold)).foregroundStyle(Theme.tPrimary)
+            VStack(spacing: 5) {
+                ForEach(Array(peaks.prefix(3).enumerated()), id: \.element.date) { rank, p in
+                    let first = rank == 0
+                    HStack(spacing: 8) {
+                        Text("\(rank + 1)")
+                            .font(.num(Theme.fontSize(10), .semibold))
+                            .foregroundStyle(first ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.tPrimary))
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(first ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.controlFillStrong)))
+                        Text(peakDate(p.date))
+                            .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
+                            .foregroundStyle(Theme.tPrimary)
+                            .lineLimit(1)
+                        Text(Fmt.human(p.tokens))
+                            .font(.num(Theme.fontSize(9.5)))
+                            .foregroundStyle(Theme.tSecondary)
+                        Spacer(minLength: 6)
+                        let projects = readableProjects(p.projects)
+                        if !projects.isEmpty {
+                            Text(projects.joined(separator: " · "))
+                                .font(.system(size: Theme.fontSize(9)))
+                                .foregroundStyle(Theme.tTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+                }
+            }
+        }
     }
 
-    /// 切时间范围时卡片本身不动，里面的值原地快速淡换。
-    func chip(_ label: String, _ value: String, _ tint: Color, icon: String? = nil,
-              secondary: String? = nil) -> some View {
+    /// 名字里夹着原始会话 ID（`2026-10-03` 这样的日期，或连续 10 位以上数字）的项目不展示：看不懂，还会被截断。
+    private func readableProjects(_ names: [String]?) -> [String] {
+        (names ?? []).filter { name in
+            [#"\d{4}-\d{2}-\d{2}"#, #"\d{10,}"#].allSatisfy { name.range(of: $0, options: .regularExpression) == nil }
+        }
+    }
+
+    /// "2026-07-21" → "7月21日"；不是这个格式的原样返回。
+    private func peakDate(_ date: String) -> String {
+        let parts = date.split(separator: "-").map { Int($0) }
+        guard parts.count == 3, let month = parts[1], let day = parts[2] else { return date }
+        return L("%@月%@日", month, day)
+    }
+
+    // MARK: - 成就
+
+    private func achievements(_ all: [WrappedAchievement]) -> some View {
+        let folds = all.count > Self.shownAchievements
+        let seen = Self.seenSet()
+        let columns = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
+        let badges = { (list: ArraySlice<WrappedAchievement>, stagger: Double) in
+            LazyVGrid(columns: columns, spacing: 7) {
+                ForEach(Array(list.enumerated()), id: \.element.id) { index, achievement in
+                    BadgeView(a: achievement, isNew: !seen.contains(achievement.title), delay: Double(index) * stagger)
+                }
+            }
+        }
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text(L("成就")).font(.system(size: Theme.fontSize(13), weight: .bold)).foregroundStyle(Theme.tPrimary)
+                Text("\(all.count)")
+                    .font(.system(size: Theme.fontSize(9.5), weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.claude)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(Theme.claude.opacity(0.14)))
+                Spacer()
+                if folds {
+                    Button {
+                        Disclosure.toggle($achievementsExpanded)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(achievementsExpanded ? L("收起") : L("展开全部"))
+                                .font(.system(size: Theme.fontSize(10), weight: .medium))
+                            DisclosureChevron(open: achievementsExpanded, size: 8, color: Theme.tTertiary)
+                        }
+                        .foregroundStyle(Theme.tTertiary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            // 前 10 个常驻，其余在下面长开 / 收起。
+            VStack(alignment: .leading, spacing: 0) {
+                badges(all.prefix(Self.shownAchievements), 0.07)
+                if folds {
+                    DisclosureReveal(open: achievementsExpanded) {
+                        badges(all.dropFirst(Self.shownAchievements), 0.04).padding(.top, 7)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 回顾里的一格：标题、值（可带图标），金额的人民币部分灰色跟在后面。
+/// 美元和人民币拆成两段文字各自淡换：拼成一个 `Text + Text` 加内容过渡时系统会卡在旧值。
+private struct StatChip: View {
+    let label: String
+    let value: String
+    let tint: Color
+    var icon: String?
+    var secondary: String?
+
+    init(label: String, value: String, tint: Color, icon: String? = nil) {
+        self.label = label
+        self.value = value
+        self.tint = tint
+        self.icon = icon
+    }
+
+    init(money label: String, _ usd: Double, _ cny: Double?, tint: Color) {
+        let parts = nativeMoneyParts(usd, cny)
+        self.label = label
+        value = parts.primary
+        secondary = parts.secondary
+        self.tint = tint
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.system(size: Theme.fontSize(9.5))).foregroundStyle(Theme.tSecondary)
             HStack(spacing: 3) {
@@ -144,222 +291,90 @@ struct WrappedView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .padding(.vertical, 7).padding(.horizontal, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Theme.controlFill)
-        )
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.controlFill))
     }
+}
 
-    // MARK: - Achievements
-    func achievementsSection(_ d: WrappedData) -> some View {
-        let limit = 10
-        let hasMore = d.achievements.count > limit
-        let first = Array(d.achievements.prefix(limit))
-        let rest = Array(d.achievements.dropFirst(limit))
-        let seen = Self.seenSet()
-        let columns = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
-                Text(L("成就")).font(.system(size: Theme.fontSize(13), weight: .bold)).foregroundStyle(Theme.tPrimary)
-                Text("\(d.achievements.count)")
-                    .font(.system(size: Theme.fontSize(9.5), weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.claude)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Capsule().fill(Theme.claude.opacity(0.14)))
-                Spacer()
-                if hasMore {
-                    Button {
-                        Disclosure.toggle($achievementsExpanded)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text(achievementsExpanded ? L("收起") : L("展开全部"))
-                                .font(.system(size: Theme.fontSize(10), weight: .medium))
-                            DisclosureChevron(open: achievementsExpanded, size: 8, color: Theme.tTertiary)
-                        }
-                        .foregroundStyle(Theme.tTertiary)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            // 前 10 个常驻，其余收在统一折叠组件里：从上面的成就下面长开并裁切。
-            VStack(alignment: .leading, spacing: 0) {
-                LazyVGrid(columns: columns, spacing: 7) {
-                    ForEach(Array(first.enumerated()), id: \.element.id) { i, a in
-                        BadgeView(a: a, isNew: !seen.contains(a.title), delay: Double(i) * 0.07)
-                    }
-                }
-                if hasMore {
-                    DisclosureReveal(open: achievementsExpanded) {
-                        LazyVGrid(columns: columns, spacing: 7) {
-                            ForEach(Array(rest.enumerated()), id: \.element.id) { i, a in
-                                BadgeView(a: a, isNew: !seen.contains(a.title), delay: Double(i) * 0.04)
-                            }
-                        }
-                        .padding(.top, 7)
-                    }
-                }
-            }
-        }
-    }
+/// 24 小时各时段用了多少，最高的那一小时实色。
+private struct RhythmChart: View {
+    let hours: [Int]
 
-
-    // MARK: - 巅峰日 Top 3(现存日志 + 持久账本合并的单日高峰)
-    func peakDaysSection(_ peaks: [WrappedPeakDay]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(L("巅峰日")).font(.system(size: Theme.fontSize(13), weight: .bold)).foregroundStyle(Theme.tPrimary)
-            VStack(spacing: 5) {
-                ForEach(Array(peaks.prefix(3).enumerated()), id: \.element.date) { i, p in
-                    HStack(spacing: 8) {
-                        Text("\(i + 1)")
-                            .font(.num(Theme.fontSize(10), .semibold))
-                            .foregroundStyle(i == 0 ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.tPrimary))
-                            .frame(width: 18, height: 18)
-                            .background(
-                                Circle().fill(i == 0 ? AnyShapeStyle(Theme.accent)
-                                                     : AnyShapeStyle(Theme.controlFillStrong))
-                            )
-                        Text(peakDate(p.date))
-                            .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                            .foregroundStyle(Theme.tPrimary)
-                            .lineLimit(1)
-                        Text(Fmt.human(p.tokens))
-                            .font(.num(Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tSecondary)
-                        Spacer(minLength: 6)
-                        let projs = readableProjects(p.projects)
-                        if !projs.isEmpty {
-                            Text(projs.joined(separator: " · "))
-                                .font(.system(size: Theme.fontSize(9)))
-                                .foregroundStyle(Theme.tTertiary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-                    .padding(.horizontal, 9).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.05)))
-                }
-            }
-        }
-    }
-
-    /// 项目名里带着原始会话 ID（含 `2026-10-03` 这样的日期、或连续 10 位以上数字）的不展示，看不懂又会被截断。
-    func readableProjects(_ names: [String]?) -> [String] {
-        (names ?? []).filter {
-            $0.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression) == nil
-                && $0.range(of: #"\d{10,}"#, options: .regularExpression) == nil
-        }
-    }
-
-    // "2026-07-21" → "7月21日";异常输入原样返回。
-    func peakDate(_ s: String) -> String {
-        let parts = s.split(separator: "-")
-        guard parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]) else { return s }
-        return L("%@月%@日", m, d)
-    }
-
-    // MARK: - 24h rhythm
-    func rhythmSection(_ d: WrappedData) -> some View {
-        let maxH = max(d.hours.max() ?? 1, 1)
-        let peak = d.hours.firstIndex(of: d.hours.max() ?? 0) ?? -1
-        return VStack(alignment: .leading, spacing: 8) {
+    var body: some View {
+        let top = max(hours.max() ?? 1, 1)
+        let peak = hours.firstIndex(of: hours.max() ?? 0)
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L("活跃时段")).font(.system(size: Theme.fontSize(13), weight: .bold))
                 Spacer()
-                if peak >= 0 {
+                if let peak {
                     Text(L("高峰 %@", String(format: "%02d:00", peak)))
                         .font(.num(Theme.fontSize(9.5))).foregroundStyle(Theme.tTertiary)
                 }
             }
             HStack(alignment: .bottom, spacing: 2) {
-                ForEach(0..<24, id: \.self) { h in
-                    let v = h < d.hours.count ? d.hours[h] : 0
-                    let ratio = CGFloat(v) / CGFloat(maxH)
+                ForEach(0..<24, id: \.self) { hour in
+                    let value = hour < hours.count ? hours[hour] : 0
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(h == peak ? AnyShapeStyle(Theme.accent)
-                                        : AnyShapeStyle(Theme.accent.opacity(0.38)))
+                        .fill(hour == peak ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.accent.opacity(0.38)))
                         .frame(maxWidth: .infinity)
-                        .frame(height: max(2, 48 * ratio))
+                        .frame(height: max(2, 48 * CGFloat(value) / CGFloat(top)))
                 }
             }
             .frame(height: 48, alignment: .bottom)
             HStack(spacing: 0) {
-                ForEach([0, 6, 12, 18, 23], id: \.self) { h in
-                    Text("\(h)").font(.num(Theme.fontSize(8)))
-                        .foregroundStyle(Theme.tTertiary)
-                    if h != 23 { Spacer() }
+                ForEach([0, 6, 12, 18, 23], id: \.self) { hour in
+                    Text("\(hour)").font(.num(Theme.fontSize(8))).foregroundStyle(Theme.tTertiary)
+                    if hour != 23 { Spacer() }
                 }
             }
-        }
-    }
-
-    // MARK: - Period picker
-    @ViewBuilder
-    var periodPicker: some View {
-        if Theme.liquid { liquidPeriodPicker } else { classicPeriodPicker }
-    }
-
-    private func selectPeriod(_ p: WrappedPeriod) {
-        guard p != period else { return }
-        period = p
-        loadingPeriod = true
-        onPeriodChange(p)
-    }
-
-    /// 液态玻璃：和其他分段控件同一套可点、可拖的镜片（`LiquidTrack`）。
-    private var liquidPeriodPicker: some View {
-        let all = WrappedPeriod.allCases
-        return LiquidTrack(count: all.count, selected: all.firstIndex(of: period) ?? 0, intensity: 0.5, cellUsesFX: false,
-                           onSelect: { i in selectPeriod(all[i]) },
-                           surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
-                           lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
-                           cell: { i, on, _ in
-                               Text(all[i].label)
-                                   .font(.system(size: Theme.fontSize(9), weight: on ? .bold : .medium))
-                                   .foregroundStyle(Theme.tPrimary)
-                                   .padding(.horizontal, 9).padding(.vertical, 3.5)
-                           })
-        .fixedSize()
-    }
-
-    private var classicPeriodPicker: some View {
-        HStack(spacing: 0) {
-            ForEach(WrappedPeriod.allCases, id: \.rawValue) { p in
-                Button {
-                    selectPeriod(p)
-                } label: {
-                    Text(p.label)
-                        .font(.system(size: Theme.fontSize(9), weight: p == period ? .bold : .medium))
-                        .foregroundStyle(Theme.tPrimary)
-                        .padding(.horizontal, 9).padding(.vertical, 3.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(p == period ? Theme.segmentThumb : Color.clear)
-                                .shadow(color: .black.opacity(p == period ? 0.12 : 0), radius: 1, y: 0.5)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.controlFill))
-    }
-
-    // MARK: - helpers
-    // 成本换算彩蛋(随机:咖啡 / 火锅)
-    func funFactText(_ d: WrappedData) -> String {
-        let coffee = Int((d.total_cost / 4).rounded())
-        let hotpot = Int((d.total_cost / 40).rounded())
-        switch funSeed {
-        case 0:  return L("这些花费 ≈ %@ 杯咖啡 ☕", coffee.formatted())
-        case 1:  return L("这些花费 ≈ %@ 顿火锅 🍲", hotpot.formatted())
-        default: return L("这些 token ≈ 码了 %@ 字 ✍️", Fmt.human(Int(Double(d.total_tokens) * 0.6)))
         }
     }
 }
 
-// 成就徽章:新解锁时金光扫过 + 轻弹入。
+/// 回顾的时间范围：液态玻璃皮肤用可拖的镜片（`LiquidTrack`），经典皮肤用小分段。
+private struct PeriodPicker: View {
+    let period: WrappedPeriod
+    let select: (WrappedPeriod) -> Void
+
+    private let all = WrappedPeriod.allCases
+
+    var body: some View {
+        if Theme.liquid {
+            LiquidTrack(count: all.count, selected: all.firstIndex(of: period) ?? 0, intensity: 0.5, cellUsesFX: false,
+                        onSelect: { select(all[$0]) },
+                        surface: { LiquidTrackSurface(shape: Capsule(style: .continuous)) },
+                        lens: { fx in LiquidSelectionLens(shape: Capsule(style: .continuous), fx: fx) },
+                        cell: { index, on, _ in label(all[index], on: on) })
+                .fixedSize()
+        } else {
+            HStack(spacing: 0) {
+                ForEach(all, id: \.rawValue) { option in
+                    let on = option == period
+                    Button { select(option) } label: {
+                        label(option, on: on)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(on ? Theme.segmentThumb : Color.clear)
+                                    .shadow(color: .black.opacity(on ? 0.12 : 0), radius: 1, y: 0.5)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.controlFill))
+        }
+    }
+
+    private func label(_ option: WrappedPeriod, on: Bool) -> some View {
+        Text(option.label)
+            .font(.system(size: Theme.fontSize(9), weight: on ? .bold : .medium))
+            .foregroundStyle(Theme.tPrimary)
+            .padding(.horizontal, 9).padding(.vertical, 3.5)
+    }
+}
+
+/// 成就徽章：新解锁的金光扫过一次、轻弹一下。
 struct BadgeView: View {
     let a: WrappedAchievement
     let isNew: Bool
@@ -375,27 +390,23 @@ struct BadgeView: View {
             Image(systemName: a.icon).font(.system(size: Theme.fontSize(12), weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 26, height: 26)
-                .background(
-                    Circle().fill(LinearGradient(colors: [Theme.claude, Theme.claude.opacity(0.6)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                )
+                .background(Circle().fill(LinearGradient(colors: [Theme.claude, Theme.claude.opacity(0.6)],
+                                                         startPoint: .topLeading, endPoint: .bottomTrailing)))
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
                 .shadow(color: Theme.claude.opacity(0.4), radius: 3, y: 1)
             VStack(alignment: .leading, spacing: 1) {
-                // 成就名与描述来自采集器（中文原文），「已见」记录也按原文存，只在这里翻译。
+                // 成就名来自采集器（中文原文），「看过」也按原文记，只在显示时翻译。
                 Text(L10n.data(a.title)).font(.system(size: Theme.fontSize(11.5), weight: .bold)).foregroundStyle(Theme.tPrimary)
                 Text(a.displayDesc).font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 9).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(Color.primary.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
         .overlay {
             if isNew && !Motion.reduced {
                 GeometryReader { geo in
-                    LinearGradient(colors: [.clear, .white.opacity(0.55), .clear],
-                                   startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [.clear, .white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
                         .frame(width: geo.size.width * 0.45)
                         .offset(x: shimmer * geo.size.width)
                         .blendMode(.plusLighter)
@@ -412,44 +423,38 @@ struct BadgeView: View {
     private func start(active: Bool) {
         guard active, !played, isNew, !Motion.reduced else { return }
         played = true
-        // 先缩到 0.7 不带动画（换页那一刻外面可能正带着淡入的动画），再弹回 1。
+        // 先不带动画缩到 0.7（换页那一刻外面可能正带着淡入动画），再弹回 1，金光随后扫过。
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) { bounce = 0.7 }
-        withAnimation(Motion.pop.delay(delay)) {
-            bounce = 1
-        }
-        withAnimation(Motion.shine.delay(delay + 0.1)) {
-            shimmer = 1.3
-        }
+        withAnimation(Motion.pop.delay(delay)) { bounce = 1 }
+        withAnimation(Motion.shine.delay(delay + 0.1)) { shimmer = 1.3 }
     }
 }
 
-// 撒花:跨 token 里程碑时从顶部落下的彩屑。
+/// 跨过 token 里程碑时从顶部落下的彩屑：30 片，位置、时长、起落时间按编号错开（不随机，每次一样）。
 struct ConfettiView: View {
     @State private var fall = false
     private let palette: [Color] = [Theme.claude, Theme.qoder, Theme.qoderwork, Theme.qodercli, Theme.hermes,
-                                    Theme.deepseekHarness,
-                                    Theme.codex, Theme.gemini, Theme.zcode, Theme.mimocode, Theme.codebuddy,
-                                    Theme.openclaw]
+                                    Theme.deepseekHarness, Theme.codex, Theme.gemini, Theme.zcode, Theme.mimocode,
+                                    Theme.codebuddy, Theme.openclaw]
+
     var body: some View {
         if Motion.reduced {
             Color.clear
         } else {
             GeometryReader { geo in
                 ZStack(alignment: .top) {
-                    ForEach(0..<30, id: \.self) { i in
-                        let frac = CGFloat((i * 37) % 100) / 100
-                        let dur = 1.5 + Double((i * 13) % 10) / 10
-                        let dly = Double((i * 7) % 8) / 10
+                    ForEach(0..<30, id: \.self) { piece in
                         RoundedRectangle(cornerRadius: 1.5)
-                            .fill(palette[i % palette.count])
+                            .fill(palette[piece % palette.count])
                             .frame(width: 6, height: 9)
-                            .rotationEffect(.degrees(Double(i * 47)))
-                            .offset(x: frac * geo.size.width,
+                            .rotationEffect(.degrees(Double(piece * 47)))
+                            .offset(x: CGFloat((piece * 37) % 100) / 100 * geo.size.width,
                                     y: fall ? geo.size.height + 40 : -40)
                             .opacity(fall ? 0 : 1)
-                            .animation(Motion.fall(duration: dur, delay: dly), value: fall)
+                            .animation(Motion.fall(duration: 1.5 + Double((piece * 13) % 10) / 10,
+                                                   delay: Double((piece * 7) % 8) / 10), value: fall)
                     }
                 }
             }

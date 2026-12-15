@@ -1,438 +1,346 @@
 import Foundation
 
-private enum TestFailure: Error {
-    case assertion(String)
-}
-
+/// 额度快照的存取（QuotaHistoryStore）和额度轨迹的计算（QuotaHistoryProjection，docs/app-spec/stats.md 第 2 节）。
 @main
 struct QuotaHistoryStoreCheck {
+    private struct Failure: Error, CustomStringConvertible { let description: String }
+
+    private static func check(_ ok: @autoclosure () -> Bool, _ what: String) throws {
+        if !ok() { throw Failure(description: what) }
+    }
+
+    /// 2027-01-15 08:00 UTC，整分钟。
+    private static let t0 = 1_800_000_000
+
     static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
         L10n.forcedLanguage = .zh
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tokei-quota-history-\(UUID().uuidString)")
-        let fileURL = directory.appendingPathComponent("quota_history.json")
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let base = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = QuotaHistoryStore(fileURL: fileURL)
-        store.record(
-            QuotaCapture(
-                claudeFiveHourRemaining: 82,
-                claudeWeekRemaining: 61,
-                claudeFableWeekRemaining: 17,
-                codexWeekRemaining: 49,
-                claudeModelTotals: ["claude-opus": 100],
-                codexModelTotals: ["gpt-5": 200]
-            ),
-            at: base
-        )
-        try expect(store.points.count == 1, "first capture should create one point")
-        try expect(store.points[0].claudeActivity.isEmpty, "first capture should establish a baseline")
-
-        store.record(
-            QuotaCapture(
-                claudeFiveHourRemaining: 80.5,
-                claudeWeekRemaining: 60.5,
-                claudeFableWeekRemaining: 16.5,
-                codexWeekRemaining: 48.5,
-                claudeModelTotals: ["claude-opus": 130],
-                codexModelTotals: ["gpt-5": 225]
-            ),
-            at: base.addingTimeInterval(30)
-        )
-        try expect(store.points.count == 1, "captures in one minute should merge")
-        try expect(store.points[0].claudeFiveHourRemaining == 80.5, "same-minute quota should use latest value")
-        try expect(store.points[0].claudeFableWeekRemaining == 16.5, "Fable quota should use latest value")
-        try expect(store.points[0].claudeActivity == [
-            QuotaModelActivity(model: "claude-opus", tokenDelta: 30),
-        ], "same-minute model delta should be recorded")
-
-        store.record(
-            QuotaCapture(
-                claudeFiveHourRemaining: 79,
-                claudeWeekRemaining: 60,
-                claudeFableWeekRemaining: 16,
-                codexWeekRemaining: 48,
-                claudeModelTotals: ["claude-opus": 150, "claude-sonnet": 10],
-                codexModelTotals: ["gpt-5": 240]
-            ),
-            at: base.addingTimeInterval(65)
-        )
-        try expect(store.points.count == 2, "next minute should append a point")
-        try expect(store.points[1].claudeActivity.map(\.model) == [
-            "claude-opus", "claude-sonnet",
-        ], "new and growing models should both be attributed")
-
-        store.record(
-            QuotaCapture(
-                claudeFiveHourRemaining: 78,
-                claudeWeekRemaining: 59,
-                codexWeekRemaining: 47
-            ),
-            at: base.addingTimeInterval(125)
-        )
-        store.record(
-            QuotaCapture(
-                claudeFiveHourRemaining: 77,
-                claudeWeekRemaining: 58,
-                codexWeekRemaining: 46,
-                claudeModelTotals: ["claude-opus": 170, "claude-sonnet": 10],
-                codexModelTotals: ["gpt-5": 260]
-            ),
-            at: base.addingTimeInterval(185)
-        )
-        try expect(store.points.last?.claudeActivity == [
-            QuotaModelActivity(model: "claude-opus", tokenDelta: 20),
-        ], "a transient empty scan should not reset the activity baseline")
-
-        store.flushNow()
-        let reloaded = QuotaHistoryStore(fileURL: fileURL)
-        try expect(reloaded.points == store.points, "history should survive a reload")
-        try expect(store.points.count >= 2, "in-memory points are visible immediately")
-
-        reloaded.record(
-            QuotaCapture(
-                claudeFiveHourRemaining: 100,
-                claudeWeekRemaining: 100,
-                claudeFableWeekRemaining: 100,
-                codexWeekRemaining: 100
-            ),
-            at: base.addingTimeInterval(8 * 24 * 60 * 60)
-        )
-        try expect(reloaded.points.count == 1, "points outside retention should be pruned")
-
-        try checkThrottledWrites()
-        try checkProjection()
-        try checkGrok()
-        try checkClaudeAccounts()
-        try checkRecovery()
-        try checkDailyConsumption()
-        try checkAntigravity(base: base, directory: directory)
+        try storeMergesMinutesAndTracksModelDeltas()
+        try storeThrottlesDiskWrites()
+        try projectionShapesTheChart()
+        try grokHasOneNeutralWindow()
+        try claudePointsRememberTheirAccount()
+        try recoveriesAreDetected()
+        try dailyConsumptionByCalendarDay()
+        try antigravityPoolsStaySeparate()
         print("quota history store checks passed")
     }
 
-    private static func checkThrottledWrites() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tokei-quota-throttle-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("quota_history.json")
-        let base = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = QuotaHistoryStore(fileURL: url, writeInterval: 3600)
-        for i in 0..<5 {
-            store.record(QuotaCapture(codexWeekRemaining: Double(90 - i)), at: base.addingTimeInterval(Double(i) * 60))
-            try expect(store.points.count == i + 1, "memory is updated immediately")
-        }
-        store.flushNow()
-        try expect(QuotaHistoryStore(fileURL: url).points.count == 5, "flushNow writes every pending point")
-        // 节流窗口内的新点：磁盘暂时看不到，刷新后才有
-        store.record(QuotaCapture(codexWeekRemaining: 50), at: base.addingTimeInterval(600))
-        try expect(QuotaHistoryStore(fileURL: url).points.count == 5, "writes inside the throttle window stay in memory")
-        store.flushNow()
-        try expect(QuotaHistoryStore(fileURL: url).points.count == 6, "the pending point is written on flush")
+    // MARK: - 存取
+
+    private static func scratchFile(_ tag: String) -> (dir: URL, file: URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-qh-\(tag)-\(UUID().uuidString)")
+        return (dir, dir.appendingPathComponent("quota_history.json"))
     }
 
-    private static func checkAntigravity(base: Date, directory: URL) throws {
-        let file = directory.appendingPathComponent("antigravity-history.json")
-        let legacy = """
+    private static func at(_ seconds: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(t0 + seconds)) }
+
+    /// 记一次读数并等后台写盘结束。第一次写盘不等节流、马上在后台开始；紧接着的下一次记录若正撞上
+    /// 后台写盘拿着文件锁，会被拒掉（QuotaHistoryStore.record 的已知窗口），不测节流的地方都先等它写完。
+    private static func record(_ store: QuotaHistoryStore, _ capture: QuotaCapture, at date: Date) {
+        store.record(capture, at: date)
+        store.flushNow()
+    }
+
+    private static func storeMergesMinutesAndTracksModelDeltas() throws {
+        let (dir, file) = scratchFile("merge")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = QuotaHistoryStore(fileURL: file)
+
+        record(store, QuotaCapture(claudeFiveHourRemaining: 75, claudeWeekRemaining: 55, claudeFableWeekRemaining: 12,
+                                  codexWeekRemaining: 40, claudeModelTotals: ["claude-opus": 1_000],
+                                  codexModelTotals: ["gpt-5": 50]), at: at(0))
+        try check(store.points.count == 1, "第一次读数就是一个点")
+        try check(store.points[0].claudeActivity.isEmpty, "第一次只当基线，不算活动")
+
+        record(store, QuotaCapture(claudeFiveHourRemaining: 74, claudeWeekRemaining: 54.5, claudeFableWeekRemaining: 11.5,
+                                  codexWeekRemaining: 39.5, claudeModelTotals: ["claude-opus": 1_040],
+                                  codexModelTotals: ["gpt-5": 70]), at: at(20))
+        try check(store.points.count == 1, "同一分钟合并成一个点")
+        try check(store.points[0].claudeFiveHourRemaining == 74 && store.points[0].claudeFableWeekRemaining == 11.5,
+                  "同一分钟取最后的读数")
+        try check(store.points[0].claudeActivity == [QuotaModelActivity(model: "claude-opus", tokenDelta: 40)],
+                  "同一分钟的模型增量也记下")
+
+        record(store, QuotaCapture(claudeFiveHourRemaining: 73, claudeWeekRemaining: 54, claudeFableWeekRemaining: 11,
+                                  codexWeekRemaining: 39,
+                                  claudeModelTotals: ["claude-opus": 1_100, "claude-sonnet": 8],
+                                  codexModelTotals: ["gpt-5": 90]), at: at(70))
+        try check(store.points.count == 2, "下一分钟新增一个点")
+        try check(store.points[1].claudeActivity.map(\.model) == ["claude-opus", "claude-sonnet"],
+                  "新出现的模型和继续增长的模型都算活动")
+
+        record(store, QuotaCapture(claudeFiveHourRemaining: 72, claudeWeekRemaining: 53, codexWeekRemaining: 38),
+                     at: at(130))
+        record(store, QuotaCapture(claudeFiveHourRemaining: 71, claudeWeekRemaining: 52, codexWeekRemaining: 37,
+                                  claudeModelTotals: ["claude-opus": 1_125, "claude-sonnet": 8],
+                                  codexModelTotals: ["gpt-5": 95]), at: at(190))
+        try check(store.points.last?.claudeActivity == [QuotaModelActivity(model: "claude-opus", tokenDelta: 25)],
+                  "一次扫描为空不能把基线清零")
+
+        store.flushNow()
+        let reloaded = QuotaHistoryStore(fileURL: file)
+        try check(reloaded.points == store.points && store.points.count >= 2, "重新读出来和内存里一样")
+
+        record(reloaded, QuotaCapture(claudeFiveHourRemaining: 100, claudeWeekRemaining: 100,
+                                     claudeFableWeekRemaining: 100, codexWeekRemaining: 100), at: at(8 * 86_400))
+        try check(reloaded.points.count == 1, "超过保留期（7 天）的点被清掉")
+    }
+
+    private static func storeThrottlesDiskWrites() throws {
+        let (dir, file) = scratchFile("throttle")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = QuotaHistoryStore(fileURL: file, writeInterval: 3_600)
+        store.record(QuotaCapture(codexWeekRemaining: 80), at: at(0))
+        store.flushNow()   // 第一次写盘不等节流；等它写完，之后的写盘都在一小时之后，不会和下面的记录抢锁
+        try check(QuotaHistoryStore(fileURL: file).points.count == 1, "第一个点马上落盘")
+        for minute in 1..<4 {
+            store.record(QuotaCapture(codexWeekRemaining: Double(80 - minute)), at: at(minute * 60))
+            try check(store.points.count == minute + 1, "内存马上更新")
+        }
+        try check(QuotaHistoryStore(fileURL: file).points.count == 1, "节流期内的新点先只在内存里")
+        store.flushNow()
+        try check(QuotaHistoryStore(fileURL: file).points.count == 4, "立即落盘写下所有待写的点")
+        store.record(QuotaCapture(codexWeekRemaining: 60), at: at(900))
+        try check(QuotaHistoryStore(fileURL: file).points.count == 4, "刚落过盘，新点照样等节流")
+        store.flushNow()
+        try check(QuotaHistoryStore(fileURL: file).points.count == 5, "落盘后才写进文件")
+    }
+
+    // MARK: - 轨迹
+
+    private static func claudePoint(_ offset: Int, _ fiveHour: Double, _ week: Double, _ fable: Double,
+                                    _ activity: [QuotaModelActivity] = []) -> QuotaHistoryPoint {
+        QuotaHistoryPoint(timestamp: t0 + offset, claudeFiveHourRemaining: fiveHour, claudeWeekRemaining: week,
+                          claudeFableWeekRemaining: fable, codexWeekRemaining: 45,
+                          claudeActivity: activity, codexActivity: [])
+    }
+
+    private static func projectionShapesTheChart() throws {
+        try check(QuotaHistoryTool.claude.rawValue == "Claude Code", "Claude 用完整产品名")
+        let opus = { QuotaModelActivity(model: "Claude Opus", tokenDelta: $0) }
+        let fable = { QuotaModelActivity(model: "Claude Fable", tokenDelta: $0) }
+        let points = [
+            claudePoint(0, 90, 70, 30), claudePoint(60, 90, 70, 30), claudePoint(120, 90, 70, 30),
+            claudePoint(180, 88, 69, 29.5, [opus(500), fable(50)]),
+            claudePoint(240, 88, 69, 29.5, [fable(120), opus(400)]),   // 同一批模型，只是顺序不同
+            claudePoint(300, 88, 69, 29.5),
+        ]
+        let p = QuotaHistoryProjection(points: points, tool: .claude)
+        try check(p.windowNames == ["5 小时", "周 · 全部", "周 · Fable"], "Claude 三个窗口")
+        try check(p.latestValues["5 小时"] == 88 && p.latestValues["周 · Fable"] == 29.5, "每个窗口的最新值")
+        try check(p.latestDatumIDs.count == 3, "每条线一个最新点")
+        // 每条线 6 个点：去掉两段平台中间的各一个，剩 4 个。
+        try check(p.lineData.count == 12, "平台压缩：\(p.lineData.count)")
+        try check(p.lineData.filter { $0.window == "5 小时" }.map(\.remaining) == [90, 90, 88, 88], "压缩后保留变值两侧")
+        // 最新点 3 个 + 每条线第一次出现活动的点 3 个；第二分钟模型没换，不再画。
+        try check(p.markerData.count == 6, "圆点数：\(p.markerData.count)")
+        try check(zip(p.markerData, p.markerData.dropFirst()).allSatisfy { $0.timestamp <= $1.timestamp }, "圆点按时间排")
+        try check(p.dropEvents.count == 3 && p.recoveryEvents.isEmpty, "三条线各下降一次")
+        try check(p.activityEvents.count == 2 && p.activityEvents[0].timestamp == t0 + 240, "活动事件新的在前")
+        try check(p.hoverSamples.count == 6, "每分钟都能悬停")
+
+        let near = p.nearestHoverSample(to: at(250))
+        try check(near?.timestamp == at(240), "悬停找最近的一分钟")
+        try check(near?.rows.map(\.window) == ["5 小时", "周 · 全部", "周 · Fable"], "悬停列出所有有读数的窗口")
+        try check(near?.activity.map(\.model) == ["Claude Fable", "Claude Opus"], "悬停带上这一分钟的活动")
+        try check(p.nearestHoverSample(to: at(270))?.timestamp == at(240), "两边一样近取早的")
+        try check(p.nearestHoverSample(to: at(-500))?.timestamp == at(0)
+                  && p.nearestHoverSample(to: at(9_999))?.timestamp == at(300), "超出两端取端点")
+        try check(QuotaHistoryProjection(points: [], tool: .claude).nearestHoverSample(to: at(0)) == nil, "没点就没悬停")
+
+        let fableMark = p.markerData.first { $0.window == "周 · Fable" && !$0.activity.isEmpty }
+        try check(fableMark?.activity.map(\.model) == ["Claude Fable"], "Fable 线只带 Fable 模型的活动")
+    }
+
+    /// Grok：能记、能画；没有 grokRemaining 字段的旧文件照常能读。
+    private static func grokHasOneNeutralWindow() throws {
+        let (dir, file) = scratchFile("grok")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = QuotaHistoryStore(fileURL: file)
+        record(store, QuotaCapture(grokRemaining: 64.5), at: at(0))
+        record(store, QuotaCapture(grokRemaining: 63), at: at(61))
+        try check(store.points.map(\.grokRemaining) == [64.5, 63], "只有 Grok 读数也按分钟记")
+
+        let p = QuotaHistoryProjection(points: store.points, tool: .grok)
+        try check(p.windowNames == ["额度"] && p.latestValues["额度"] == 63, "Grok 只有一个叫「额度」的窗口")
+        try check(p.dropEvents.map(\.drop) == [1.5], "Grok 的下降")
+        try check(p.activityEvents.isEmpty, "Grok 没有模型活动")
+        try check(QuotaHistoryTool.allCases.map(\.rawValue) == ["Claude Code", "Codex", "Grok", "Antigravity"],
+                  "轨迹的工具选项")
+
+        store.flushNow()   // 等后台写盘结束，免得盖掉下面写的旧版文件
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("""
+        {"version":1,"points":[{"timestamp":1800000000,"claudeFiveHourRemaining":66,"claudeActivity":[],"codexActivity":[]}],
+         "lastClaudeModelTotals":{},"lastCodexModelTotals":{},"hasClaudeBaseline":false,"hasCodexBaseline":false}
+        """.utf8).write(to: file)
+        let legacy = QuotaHistoryStore(fileURL: file)
+        try check(legacy.points.count == 1 && legacy.points[0].grokRemaining == nil, "支持 Grok 之前的历史文件照常能读")
+    }
+
+    /// 多个 Claude 账号：每个点记着读数属于谁；只看一个账号时，另一个账号的读数不混进来。
+    private static func claudePointsRememberTheirAccount() throws {
+        let (dir, file) = scratchFile("accounts")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = QuotaHistoryStore(fileURL: file)
+        for (offset, week, org) in [(0, 80.0, "org-x"), (61, 77.0, "org-x"), (122, 30.0, "org-y"), (183, 76.0, "org-x")] {
+            record(store, QuotaCapture(claudeWeekRemaining: week, claudeOrg: org), at: at(offset))
+        }
+        try check(store.points.map(\.claudeOrg) == ["org-x", "org-x", "org-y", "org-x"], "每个点记着账号")
+        store.flushNow()
+        let reloaded = QuotaHistoryStore(fileURL: file)
+        try check(reloaded.points.map(\.claudeOrg) == ["org-x", "org-x", "org-y", "org-x"], "账号标记能存能读")
+        let onlyX = reloaded.points.filter { $0.claudeOrg == "org-x" }
+        try check(QuotaHistoryProjection(points: onlyX, tool: .claude).dropEvents.map(\.drop).sorted() == [1, 3],
+                  "账号 X 的下降只算它自己的读数")
+    }
+
+    // MARK: - 回升
+
+    private static func codex(_ offset: Int, _ remaining: Double?) -> QuotaHistoryPoint {
+        QuotaHistoryPoint(timestamp: t0 + offset, codexWeekRemaining: remaining)
+    }
+
+    private static func recoveriesAreDetected() throws {
+        let points = [codex(0, 3), codex(60, nil), codex(120, 100), codex(180, 98),
+                      codex(3_600, 97), codex(26 * 3_600, 80)]
+        let p = QuotaHistoryProjection(points: points, tool: .codex)
+        try check(p.recoveryEvents.count == 1, "中间缺一次读数，3 → 100 仍是一次回升")
+        let reset = p.recoveryEvents[0]
+        try check(reset.previousRemaining == 3 && reset.remaining == 100 && reset.isFullRecovery, "回满")
+        try check(reset.durationMinutes == 2, "持续时间按两次读数相隔的分钟数")
+        try check(p.changeEvents.count == 4 && p.dropEvents.count == 3, "回升和之后的下降都列出来")
+        try check(p.markerData.contains { $0.id == reset.id && $0.activity.isEmpty }, "没有活动的回升也要画圆点")
+        try check(p.lineData.contains { $0.remaining == 100 }, "压缩平台不能吃掉回到 100 的点")
+
+        let now = at(26 * 3_600)
+        func since(_ hours: Int) -> [QuotaHistoryPoint] {
+            points.filter { TimeInterval($0.timestamp) >= now.timeIntervalSince1970 - TimeInterval(hours * 3_600) }
+        }
+        try check(QuotaHistoryProjection(points: since(24), tool: .codex).recoveryEvents.isEmpty, "昨天的重置不在 24h 图里")
+        try check(QuotaHistoryProjection.latestRecovery(from: points, tool: .codex)?.id == reset.id,
+                  "最近回升提示用全部快照")
+        try check(QuotaHistoryProjection(points: since(168), tool: .codex).recoveryEvents.first?.id == reset.id,
+                  "1 周的图能看到那次回升")
+
+        let partial = QuotaHistoryProjection(points: [codex(0, 30), codex(60, 31), codex(120, 52)], tool: .codex)
+        try check(partial.recoveryEvents.count == 1 && !partial.recoveryEvents[0].isFullRecovery,
+                  "升 1 个点不算；升 21 个点算回升但不叫回满")
+        try check(QuotaHistoryProjection.latestRecovery(from: partial.points, tool: .codex)?.remaining == 52,
+                  "提示和事件用同一套规则")
+        let topUp = QuotaHistoryProjection(points: [codex(0, 99.5), codex(60, 100)], tool: .codex)
+        try check(topUp.recoveryEvents.first?.isFullRecovery == true, "升到正好 100，哪怕只升一点也算回满")
+        let jitter = QuotaHistoryProjection(points: [codex(0, 50), codex(60, 49.97)], tool: .codex)
+        try check(jitter.changeEvents.isEmpty, "比 0.05 还小的下降不算变化")
+
+        let (dir, file) = scratchFile("reset")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = QuotaHistoryStore(fileURL: file)
+        record(store, QuotaCapture(codexWeekRemaining: 0), at: at(0))
+        record(store, QuotaCapture(codexWeekRemaining: 100), at: at(60))
+        store.flushNow()
+        try check(QuotaHistoryStore(fileURL: file).points.map(\.codexWeekRemaining) == [0, 100],
+                  "0 是真读数，存取后不能当成缺失")
+    }
+
+    // MARK: - 每天用了多少
+
+    private static func dailyConsumptionByCalendarDay() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let midnight = t0 - t0 % 86_400
+        let h = 3_600
+        func reading(_ offset: Int, _ remaining: Double) -> QuotaHistoryPoint {
+            QuotaHistoryPoint(timestamp: midnight + offset, codexWeekRemaining: remaining)
+        }
+        func daily(_ points: [QuotaHistoryPoint], tolerance: TimeInterval = 2 * 3_600) -> [QuotaDailyConsumption] {
+            QuotaHistoryProjection.dailyConsumption(from: points, tool: .codex, calendar: utc, edgeTolerance: tolerance)
+        }
+        let points = [
+            // 第 1 天 00:30 ~ 23:30：70 → 64，用掉 6
+            reading(h / 2, 70), reading(9 * h, 68), reading(23 * h + h / 2, 64),
+            // 第 2 天：-4，回满到 95（+35），-7，小回升 +1 不算也不抵扣，-3
+            reading(24 * h + h / 2, 64), reading(29 * h, 60), reading(30 * h, 95),
+            reading(38 * h, 88), reading(39 * h, 89), reading(47 * h + h / 2, 86),
+            // 第 3 天只在中午有读数：夜里到中午的 3 个点说不清掉在哪天
+            reading(60 * h, 83),
+        ]
+        let rows = daily(points.reversed())   // 乱序进来也按时间算
+        try check(rows.count == 3, "每个自然日一行")
+        try check(rows.map(\.dayStart) == [2, 1, 0].map { Date(timeIntervalSince1970: TimeInterval(midnight + $0 * 86_400)) },
+                  "新的日子在前")
+        try check(rows[2].consumed == 6 && rows[2].refills == 0 && rows[2].isComplete, "第 1 天")
+        try check(rows[1].consumed == 4 + 7 + 3 && rows[1].refills == 1 && rows[1].isComplete,
+                  "第 2 天：下降相加、回升不抵扣，只有升 35 那次算回满")
+        try check(rows[0].consumed == 3 && !rows[0].isComplete, "跨夜下降落在中午：标「约」")
+        try check(daily(points, tolerance: 400 * 86_400).allSatisfy(\.isComplete), "看账号时容差放宽，空档不标「约」")
+
+        let quiet = daily([reading(h / 2, 50), reading(17 * h, 46), reading(33 * h, 46), reading(41 * h, 41)])
+        try check(quiet.count == 2 && quiet.allSatisfy(\.isComplete), "夜里额度没动，空档不算说不准")
+        try check(quiet.map(\.consumed) == [5, 4], "每天记自己的下降")
+
+        let lateStart = daily([reading(11 * h, 50), reading(19 * h, 47)])
+        try check(lateStart.count == 1 && !lateStart[0].isComplete, "最早那天开头没采到，标「约」")
+
+        let lateEnd = daily([reading(h, 50), reading(18 * h, 49), reading(25 * h, 40)])
+        try check(!lateEnd[1].isComplete && lateEnd[0].isComplete,
+                  "跨夜下降从前一天傍晚开始：前一天标「约」，后一天早上就有读数不标")
+    }
+
+    // MARK: - Antigravity
+
+    private static func antigravityPoolsStaySeparate() throws {
+        let (dir, file) = scratchFile("antigravity")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("""
         {"version":1,"points":[{"timestamp":1800000000,"claudeWeekRemaining":74,"claudeActivity":[],"codexActivity":[],"antigravityRemaining":{"antigravity-gemini-5h":0}}],
          "lastClaudeModelTotals":{},"lastCodexModelTotals":{},"hasClaudeBaseline":false,"hasCodexBaseline":false}
-        """
-        try Data(legacy.utf8).write(to: file)
+        """.utf8).write(to: file)
         let store = QuotaHistoryStore(fileURL: file)
-        try expect(store.points.count == 1, "existing history with old quota windows must load")
-        let gemini = AntigravityHistoryWindow.geminiWeek.rawValue
-        let fiveHour = "antigravity-gemini-5h"
-        let thirdParty = AntigravityHistoryWindow.thirdPartyWeek.rawValue
-        let argon = AntigravityHistoryWindow.argonWeek.rawValue
-        store.record(QuotaCapture(antigravityRemaining: [gemini: 99, thirdParty: 100, argon: 99]), at: base)
-        store.record(QuotaCapture(antigravityRemaining: [gemini: 95, thirdParty: -1, "invalid": .nan]),
-                     at: base.addingTimeInterval(30))
-        try expect(store.points.count == 1, "Antigravity updates aggregate by minute")
-        try expect(store.points[0].claudeWeekRemaining == 74, "adding Antigravity preserves Claude history")
-        try expect(store.points[0].antigravityRemaining?[gemini] == 95, "latest same-minute reading wins")
-        try expect(store.points[0].antigravityRemaining?[thirdParty] == 100, "invalid partial reading cannot replace a valid value")
-        try expect(store.points[0].antigravityRemaining?[fiveHour] == 0, "previously stored history is retained")
-        try expect(AntigravityHistoryWindow.allCases.allSatisfy { $0.rawValue.hasSuffix("-weekly") },
-                   "Antigravity history only offers weekly quotas")
+        try check(store.points.count == 1, "带着旧模型组的历史文件能读")
 
-        store.record(QuotaCapture(antigravityRemaining: [gemini: 90, thirdParty: 99, argon: 80]),
-                     at: base.addingTimeInterval(60))
-        store.record(QuotaCapture(), at: base.addingTimeInterval(120))
-        try expect(store.points.count == 2, "missing quotas do not create fabricated samples")
-        try expect(store.points[1].antigravityRemaining?[fiveHour] == nil, "missing windows stay unknown")
-        let projection = QuotaHistoryProjection(points: store.points, tool: .antigravity,
-                                                 selectedWindows: [AntigravityHistoryWindow.geminiWeek.title])
-        try expect(projection.windowNames == [AntigravityHistoryWindow.geminiWeek.title], "one selected quota pool per curve")
-        try expect(projection.dropEvents.map(\.drop) == [5], "drops are calculated within the same pool")
-        try expect(projection.activityEvents.isEmpty, "do not attribute other tools' tokens to Antigravity")
-        let argonProjection = QuotaHistoryProjection(points: store.points, tool: .antigravity,
-                                                      selectedWindows: [AntigravityHistoryWindow.argonWeek.title])
-        try expect(argonProjection.dropEvents.map(\.drop) == [19], "Argon stays separate from shared Gemini quota")
+        let gemini = AntigravityHistoryWindow.geminiWeek, thirdParty = AntigravityHistoryWindow.thirdPartyWeek
+        let argon = AntigravityHistoryWindow.argonWeek, oldPool = "antigravity-gemini-5h"
+        record(store, QuotaCapture(antigravityRemaining: [gemini.rawValue: 98, thirdParty.rawValue: 100, argon.rawValue: 97]),
+                     at: at(0))
+        record(store, QuotaCapture(antigravityRemaining: [gemini.rawValue: 94, thirdParty.rawValue: -1, "junk": .nan]),
+                     at: at(30))
+        let merged = store.points[0]
+        try check(store.points.count == 1, "Antigravity 读数也按分钟合并")
+        try check(merged.claudeWeekRemaining == 74, "加上 Antigravity 不动 Claude 的历史")
+        try check(merged.antigravityRemaining?[gemini.rawValue] == 94, "同一分钟取最后的读数")
+        try check(merged.antigravityRemaining?[thirdParty.rawValue] == 100, "坏读数不能盖掉好读数")
+        try check(merged.antigravityRemaining?[oldPool] == 0, "以前存的模型组留着")
+        try check(AntigravityHistoryWindow.allCases.allSatisfy { $0.rawValue.hasSuffix("-weekly") }, "轨迹只有周额度")
+        try check(AntigravityHistoryWindow(title: gemini.title) == gemini && AntigravityHistoryWindow(title: "x") == nil,
+                  "按显示名找模型组")
 
-        store.record(QuotaCapture(antigravityRemaining: [gemini: 100, argon: 99]),
-                     at: base.addingTimeInterval(180))
-        let recovery = QuotaHistoryProjection.latestRecovery(from: store.points, tool: .antigravity,
-                                                             selectedWindows: [AntigravityHistoryWindow.geminiWeek.title])
-        try expect(recovery?.remaining == 100 && recovery?.previousRemaining == 90, "recovery belongs to selected pool")
-        let daily = QuotaHistoryProjection.dailyConsumption(from: store.points, tool: .antigravity)
-        try expect(daily.first { $0.window == AntigravityHistoryWindow.geminiWeek.title }?.consumed == 5,
-                   "refills do not subtract consumed quota")
-        store.flushNow()  // 本地写盘有节流，重新读取前先落盘
-        let reloaded = QuotaHistoryStore(fileURL: file)
-        try expect(reloaded.points == store.points, "Antigravity and legacy history survive reload together")
-        let encoded = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
-        try expect(encoded["version"] as? Int == 1, "compatible extension keeps history schema version")
-    }
+        record(store, QuotaCapture(antigravityRemaining: [gemini.rawValue: 90, thirdParty.rawValue: 99, argon.rawValue: 81]),
+                     at: at(60))
+        record(store, QuotaCapture(), at: at(120))
+        try check(store.points.count == 2, "没读数的分钟不凭空造点")
+        try check(store.points[1].antigravityRemaining?[oldPool] == nil, "缺的模型组保持未知")
 
-    private static func checkRecovery() throws {
-        let base = 1_800_000_000
-        func codex(_ offset: Int, _ remaining: Double?) -> QuotaHistoryPoint {
-            QuotaHistoryPoint(timestamp: base + offset, codexWeekRemaining: remaining)
-        }
-        let reset = codex(120, 100)
-        let points = [
-            codex(0, 0), codex(60, nil), reset, codex(180, 99),
-            codex(3600, 98), codex(26 * 3600, 77),
-        ]
-        let projection = QuotaHistoryProjection(points: points, tool: .codex)
-        try expect(projection.recoveryEvents.count == 1, "0 -> 100 must be a recovery across a missing reading")
-        let recovery = projection.recoveryEvents[0]
-        try expect(recovery.previousRemaining == 0 && recovery.remaining == 100 && recovery.isFullRecovery,
-                   "recovery must preserve zero and the full-quota reading")
-        try expect(projection.changeEvents.count == 4 && projection.dropEvents.count == 3,
-                   "recent changes must include the recovery and subsequent usage")
-        try expect(projection.markerData.contains { $0.id == recovery.id && $0.activity.isEmpty },
-                   "a recovery needs a chart marker even without token activity")
-        try expect(projection.lineData.contains { $0.remaining == 100 },
-                   "line compaction must retain the recovery to 100")
+        let geminiOnly = QuotaHistoryProjection(points: store.points, tool: .antigravity, selectedWindows: [gemini.title])
+        try check(geminiOnly.windowNames == [gemini.title], "一条曲线只画选中的模型组")
+        try check(geminiOnly.dropEvents.map(\.drop) == [4], "下降在同一模型组里算")
+        try check(geminiOnly.activityEvents.isEmpty, "别的工具的 token 不算到 Antigravity 头上")
+        let argonOnly = QuotaHistoryProjection(points: store.points, tool: .antigravity, selectedWindows: [argon.title])
+        try check(argonOnly.dropEvents.map(\.drop) == [16], "Argon 和共享的 Gemini 额度分开")
+        let nothing = QuotaHistoryProjection(points: [codex(0, 50)], tool: .antigravity)
+        try check(nothing.points.isEmpty && nothing.hoverSamples.isEmpty, "没有 Antigravity 读数的快照不算进来")
 
-        let now = Date(timeIntervalSince1970: TimeInterval(base + 26 * 3600))
-        let start = now.addingTimeInterval(-24 * 3600)
-        let visible = QuotaHistoryProjection(
-            points: points.filter { TimeInterval($0.timestamp) >= start.timeIntervalSince1970 }, tool: .codex)
-        try expect(visible.recoveryEvents.isEmpty, "yesterday's reset can fall outside the 24h chart")
-        try expect(QuotaHistoryProjection.latestRecovery(from: points, tool: .codex)?.id == recovery.id,
-                   "the latest-recovery notice must use the full retained history")
-        let weekStart = now.addingTimeInterval(-7 * 24 * 3600)
-        let week = QuotaHistoryProjection(
-            points: points.filter { TimeInterval($0.timestamp) >= weekStart.timeIntervalSince1970 }, tool: .codex)
-        try expect(week.recoveryEvents.first?.id == recovery.id, "the one-week chart must reveal that recovery")
+        record(store, QuotaCapture(antigravityRemaining: [gemini.rawValue: 100, argon.rawValue: 99]), at: at(180))
+        let back = QuotaHistoryProjection.latestRecovery(from: store.points, tool: .antigravity,
+                                                         selectedWindows: [gemini.title])
+        try check(back?.previousRemaining == 90 && back?.remaining == 100, "回升算在选中的模型组")
+        let perDay = QuotaHistoryProjection.dailyConsumption(from: store.points, tool: .antigravity)
+        try check(perDay.first { $0.window == gemini.title }?.consumed == 4, "回升不抵扣已用的额度")
 
-        let partial = QuotaHistoryProjection(
-            points: [codex(0, 40), codex(60, 41), codex(120, 65)], tool: .codex)
-        try expect(partial.recoveryEvents.count == 1 && !partial.recoveryEvents[0].isFullRecovery,
-                   "small rises stay quiet; a large partial rise must not be labelled full")
-        try expect(QuotaHistoryProjection.latestRecovery(from: partial.points, tool: .codex)?.remaining == 65,
-                   "the notice and visible events must use the same recovery rules")
-        let topUp = QuotaHistoryProjection(points: [codex(0, 99), codex(60, 100)], tool: .codex)
-        try expect(topUp.recoveryEvents.first?.isFullRecovery == true,
-                   "a rise to exactly 100 must remain visible even below the large-rise threshold")
-
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tokei-quota-reset-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("quota_history.json")
-        let store = QuotaHistoryStore(fileURL: url)
-        store.record(QuotaCapture(codexWeekRemaining: 0), at: Date(timeIntervalSince1970: TimeInterval(base)))
-        store.record(QuotaCapture(codexWeekRemaining: 100), at: Date(timeIntervalSince1970: TimeInterval(base + 60)))
-        store.flushNow()
-        let reloaded = QuotaHistoryStore(fileURL: url)
-        try expect(reloaded.points.map(\.codexWeekRemaining) == [0, 100],
-                   "a recorded reset must survive a store reload without treating zero as missing")
-    }
-
-    private static func checkProjection() throws {
-        try expect(
-            QuotaHistoryTool.claude.rawValue == "Claude Code",
-            "Claude quota history should use the full product name"
-        )
-        let base = 1_800_000_000
-        let points = [
-            historyPoint(base, 80, 60, 20, activity: []),
-            historyPoint(base + 60, 80, 60, 20, activity: []),
-            historyPoint(base + 120, 80, 60, 20, activity: []),
-            historyPoint(
-                base + 180,
-                79,
-                59.5,
-                19.5,
-                activity: [
-                    QuotaModelActivity(model: "Claude Opus", tokenDelta: 300),
-                    QuotaModelActivity(model: "Claude Fable", tokenDelta: 100),
-                ]
-            ),
-            historyPoint(
-                base + 240,
-                79,
-                59.5,
-                19.5,
-                activity: [
-                    QuotaModelActivity(model: "Claude Fable", tokenDelta: 200),
-                    QuotaModelActivity(model: "Claude Opus", tokenDelta: 600),
-                ]
-            ),
-            historyPoint(base + 300, 79, 59.5, 19.5, activity: []),
-        ]
-        let projection = QuotaHistoryProjection(points: points, tool: .claude)
-
-        try expect(projection.latestValues["5 小时"] == 79, "projection should keep the latest value")
-        try expect(projection.latestDatumIDs.count == 3, "each series should have one latest marker")
-        try expect(projection.lineData.count == 12, "flat plateaus should compact to transition edges")
-        try expect(projection.markerData.count == 6, "activity and latest markers should be preserved")
-        try expect(projection.dropEvents.count == 3, "drops should be detected for every Claude window")
-        try expect(projection.activityEvents.count == 2, "detailed model activity should remain visible")
-        try expect(projection.hoverSamples.count == 6, "every sampled minute should remain hoverable")
-        let nearest = projection.nearestHoverSample(
-            to: Date(timeIntervalSince1970: TimeInterval(base + 250))
-        )
-        try expect(nearest?.timestamp.timeIntervalSince1970 == TimeInterval(base + 240),
-                   "hover should find the nearest sampled minute")
-        try expect(nearest?.rows.map(\.window) == ["5 小时", "周 · 全部", "周 · Fable"],
-                   "hover should include every available quota window")
-        try expect(nearest?.activity.map(\.model) == ["Claude Fable", "Claude Opus"],
-                   "hover should retain activity for the selected minute")
-
-        let fableMarker = projection.markerData.first {
-            $0.window == "周 · Fable" && !$0.activity.isEmpty
-        }
-        try expect(
-            fableMarker?.activity.map(\.model) == ["Claude Fable"],
-            "Fable markers should only include Fable activity"
-        )
-    }
-
-    /// Grok 的额度轨迹：能记录、能画、旧版落盘的历史文件（没有 grokRemaining 字段）照常能读。
-    private static func checkGrok() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tokei-quota-history-grok-\(UUID().uuidString)")
-        let fileURL = directory.appendingPathComponent("quota_history.json")
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let base = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = QuotaHistoryStore(fileURL: fileURL)
-        store.record(QuotaCapture(grokRemaining: 71.5), at: base)
-        store.record(QuotaCapture(grokRemaining: 70), at: base.addingTimeInterval(61))
-        try expect(store.points.count == 2, "Grok-only captures should be recorded")
-        try expect(store.points.map(\.grokRemaining) == [71.5, 70], "Grok remaining should be stored per minute")
-
-        let projection = QuotaHistoryProjection(points: store.points, tool: .grok)
-        try expect(projection.windowNames == ["额度"], "Grok has a single, neutrally named window")
-        try expect(projection.latestValues["额度"] == 70, "projection should keep Grok's latest value")
-        try expect(projection.dropEvents.count == 1 && projection.dropEvents[0].drop == 1.5,
-                   "a Grok drop should be detected")
-        try expect(projection.activityEvents.isEmpty, "Grok has no per-model activity markers")
-        try expect(QuotaHistoryTool.allCases.map(\.rawValue) == ["Claude Code", "Codex", "Grok", "Antigravity"],
-                   "the trajectory picker offers every tool with history")
-
-        // 等待后台延迟写盘收尾，避免异步 flush 覆盖接下来的旧版历史文件夹具。
-        store.flushNow()
-        // 旧版文件：点里没有 grokRemaining，必须还能解码。
-        let legacy = Data("""
-        {"version":1,"points":[{"timestamp":1800000000,"claudeFiveHourRemaining":80,"claudeActivity":[],"codexActivity":[]}],
-         "lastClaudeModelTotals":{},"lastCodexModelTotals":{},"hasClaudeBaseline":false,"hasCodexBaseline":false}
-        """.utf8)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try legacy.write(to: fileURL)
-        let reloaded = QuotaHistoryStore(fileURL: fileURL)
-        try expect(reloaded.points.count == 1 && reloaded.points[0].grokRemaining == nil,
-                   "history files written before Grok support must still load")
-    }
-
-    /// Claude 多账号：每个点带着读数属于哪个账号，旧文件没有这个字段也能读；同一分钟里后写的账号标记覆盖前者。
-    private static func checkClaudeAccounts() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tokei-quota-history-accounts-\(UUID().uuidString)")
-        let fileURL = directory.appendingPathComponent("quota_history.json")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let base = Date(timeIntervalSince1970: 1_800_000_000)
-        let store = QuotaHistoryStore(fileURL: fileURL)
-        store.record(QuotaCapture(claudeWeekRemaining: 90, claudeOrg: "org-a"), at: base)
-        store.record(QuotaCapture(claudeWeekRemaining: 88, claudeOrg: "org-a"), at: base.addingTimeInterval(61))
-        store.record(QuotaCapture(claudeWeekRemaining: 40, claudeOrg: "org-b"), at: base.addingTimeInterval(122))
-        store.record(QuotaCapture(claudeWeekRemaining: 87, claudeOrg: "org-a"), at: base.addingTimeInterval(183))
-        try expect(store.points.map(\.claudeOrg) == ["org-a", "org-a", "org-b", "org-a"],
-                   "each Claude point should remember which account it belongs to")
-        store.flushNow()
-        let reloaded = QuotaHistoryStore(fileURL: fileURL)
-        try expect(reloaded.points.map(\.claudeOrg) == ["org-a", "org-a", "org-b", "org-a"],
-                   "account tags should survive a reload")
-        // 只看账号 A 的点：额度下降只算 A 自己的（90 → 88 → 87），B 的 40 不混进来。
-        let onlyA = reloaded.points.filter { $0.claudeOrg == "org-a" }
-        let drops = QuotaHistoryProjection(points: onlyA, tool: .claude).dropEvents.map(\.drop)
-        try expect(drops.sorted() == [1, 2], "account A's drops must not include the other account's readings")
-    }
-
-    /// 每天用了多少额度（issue #85）。
-    private static func checkDailyConsumption() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let day = 1_800_000_000 - 1_800_000_000 % 86_400
-        let hour = 3600
-        func codex(_ offset: Int, _ remaining: Double) -> QuotaHistoryPoint {
-            QuotaHistoryPoint(timestamp: day + offset, codexWeekRemaining: remaining)
-        }
-        let points = [
-            // 第一天：从 00:30 采到 23:30，82 → 75，用掉 7 个点
-            codex(hour / 2, 82), codex(10 * hour, 80), codex(23 * hour + hour / 2, 75),
-            // 第二天：75 → 72，回满到 97，再用到 90；中间 90 → 91 的小回升不算回满也不抵扣
-            codex(24 * hour + hour / 2, 75), codex(30 * hour, 72), codex(31 * hour, 97),
-            codex(40 * hour, 90), codex(41 * hour, 91), codex(47 * hour + hour / 2, 88),
-            // 第三天：只在下午有采样，前一晚到中午的下降都记在这天，标「约」
-            codex(62 * hour, 85),
-        ]
-        let rows = QuotaHistoryProjection.dailyConsumption(
-            from: points, tool: .codex, calendar: calendar)
-        try expect(rows.count == 3, "one row per calendar day: \(rows.count)")
-        try expect(rows[2].consumed == 7 && rows[2].refills == 0 && rows[2].isComplete,
-                   "day one uses 7 points and is fully sampled")
-        try expect(rows[1].consumed == 3 + 7 + 3, "day two: drops add up, rises never offset them")
-        try expect(rows[1].refills == 1, "only the jump to 97 is a refill, not 90 -> 91")
-        try expect(rows[1].isComplete, "day two is sampled at both ends")
-        try expect(rows[0].consumed == 3 && !rows[0].isComplete,
-                   "a drop across an overnight gap makes the receiving day approximate")
-
-        // 夜里没用、读数过期不留快照：空档里额度没动，两天都说得准
-        let quietNight = QuotaHistoryProjection.dailyConsumption(
-            from: [codex(hour / 2, 60), codex(18 * hour, 55), codex(34 * hour, 55),
-                   codex(40 * hour, 50)],
-            tool: .codex, calendar: calendar)
-        try expect(quietNight.count == 2 && quietNight.allSatisfy(\.isComplete),
-                   "an overnight gap without any drop is not approximate")
-        try expect(quietNight[0].consumed == 5 && quietNight[1].consumed == 5,
-                   "each day keeps its own drops")
-
-        // 最早那天之前没有记录，开头缺采样时说不准
-        let partialStart = QuotaHistoryProjection.dailyConsumption(
-            from: [codex(12 * hour, 60), codex(20 * hour, 55)], tool: .codex, calendar: calendar)
-        try expect(partialStart.count == 1 && !partialStart[0].isComplete,
-                   "the oldest day starting late is approximate")
-    }
-
-    private static func historyPoint(
-        _ timestamp: Int,
-        _ fiveHour: Double,
-        _ week: Double,
-        _ fable: Double,
-        activity: [QuotaModelActivity]
-    ) -> QuotaHistoryPoint {
-        QuotaHistoryPoint(
-            timestamp: timestamp,
-            claudeFiveHourRemaining: fiveHour,
-            claudeWeekRemaining: week,
-            claudeFableWeekRemaining: fable,
-            codexWeekRemaining: 50,
-            claudeActivity: activity,
-            codexActivity: []
-        )
-    }
-
-    private static func expect(
-        _ condition: @autoclosure () -> Bool,
-        _ message: String
-    ) throws {
-        if !condition() {
-            throw TestFailure.assertion(message)
-        }
+        store.flushNow()   // 写盘有节流，重新读之前先落盘
+        try check(QuotaHistoryStore(fileURL: file).points == store.points, "Antigravity 和旧历史一起存取")
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+        try check(saved?["version"] as? Int == 1, "兼容扩展，不改文件版本号")
     }
 }
