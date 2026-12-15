@@ -12,3 +12,6 @@ Tokei-feature/
 .qoder/
 # 菜单栏工具图标（LobeHub，MIT）：运行时用的 PNG 要入库
 !Tokei/Sources/Tokei/Resources/icons/*.png
+
+# 采集器打包产物（scripts/build-collector.sh）
+build/
