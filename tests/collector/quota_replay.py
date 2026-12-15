@@ -19,7 +19,8 @@ case.json 字段：
                同一请求录了多条就按顺序依次应答，用完后重复最后一条；没录的请求按网络不通处理
     commands   [{"argv": [...], "returncode", "stdout", "stderr"} 或 {"argv": [...], "timeout": true}]
                argv_prefix 代替 argv 时按前缀匹配；没录的命令按“找不到程序”处理
-    hooks      可选：tests/collector/quota_hooks/<名字>.py，提供 patch_old(old, case) / patch_new(ctx, case)
+    hooks      可选：tests/collector/quota_hooks/<名字>.py，提供 patch_old(old, case) / patch_new(ctx, case)；
+               patch_new 改了模块级的东西要返回一个还原函数（新采集器在测试进程里跑，不还原会串到别的测试）
     ignore_state 不比较的状态文件（相对 HOME）
 """
 
@@ -239,6 +240,7 @@ def run_new(case):
     import time
     work = tempfile.mkdtemp(prefix="tokei-quota-new-")
     saved = dict(os.environ)
+    cleanups = []
     try:
         home = prepare_home(case, work)
         env = case_env(case, home)
@@ -250,13 +252,18 @@ def run_new(case):
         ctx = replay_context(case, recordings, env)
         hooks = _hooks(case)
         if hooks is not None and hasattr(hooks, "patch_new"):
-            hooks.patch_new(ctx, case)
+            undo = hooks.patch_new(ctx, case)
+            if callable(undo):
+                cleanups.append(undo)
         output = _call(lambda: _resolve_new(case["call"]["new"])(ctx))
         after = snapshot_state(home)
-        return _plain({"output": output, "requests": recordings.request_log,
-                       "commands": recordings.command_log,
-                       "state": changed_state(before, after, case.get("ignore_state") or ())})
+        return _home_marked(_plain({"output": output, "requests": recordings.request_log,
+                                    "commands": recordings.command_log,
+                                    "state": changed_state(before, after, case.get("ignore_state") or ())}),
+                            home)
     finally:
+        for undo in reversed(cleanups):
+            undo()
         os.environ.clear()
         os.environ.update(saved)
         time.tzset()
@@ -269,6 +276,23 @@ def _call(function):
         return function()
     except Exception as error:
         return {"raised": f"{type(error).__name__}: {error}"}
+
+
+def _home_marked(value, home):
+    """临时 HOME 的路径每次都不同，换成 <HOME> 再比。"""
+    prefixes = sorted({os.path.realpath(home), os.path.abspath(home)}, key=len, reverse=True)
+
+    def walk(item):
+        if isinstance(item, str):
+            for prefix in prefixes:
+                item = item.replace(prefix, "<HOME>")
+            return item
+        if isinstance(item, list):
+            return [walk(x) for x in item]
+        if isinstance(item, dict):
+            return {walk(k): walk(v) for k, v in item.items()}
+        return item
+    return walk(value)
 
 
 def _plain(value):
@@ -414,9 +438,10 @@ def _old_main(case_dir, home, out):
         hooks.patch_old(old, case)
     output = _call(getattr(old, case["call"]["old"]))
     after = snapshot_state(home)
-    result = _plain({"output": output, "requests": recordings.request_log,
-                     "commands": recordings.command_log,
-                     "state": changed_state(before, after, case.get("ignore_state") or ())})
+    result = _home_marked(_plain({"output": output, "requests": recordings.request_log,
+                                  "commands": recordings.command_log,
+                                  "state": changed_state(before, after, case.get("ignore_state") or ())}),
+                          home)
     with open(out, "w", encoding="utf-8") as handle:
         json.dump(result, handle, ensure_ascii=False, indent=1, sort_keys=True)
 

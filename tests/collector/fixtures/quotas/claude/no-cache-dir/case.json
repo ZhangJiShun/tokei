@@ -1,0 +1,8 @@
+{
+ "now": 1797313300,
+ "hooks": "claude",
+ "call": {
+  "old": "scan_claude_plan",
+  "new": "claude"
+ }
+}

@@ -1,0 +1,17 @@
+{
+ "env": {
+  "TOKEI_CLAUDE_QUOTA_JSON": "{nope"
+ },
+ "now": 1797313300,
+ "hooks": "claude",
+ "call": {
+  "old": "scan_claude_plan",
+  "new": "claude"
+ },
+ "mtimes": {
+  "Library/Application Support/Claude/Cache/Cache_Data/aaaa1111_0": 1797313265,
+  "Library/Application Support/Claude/Cache/Cache_Data/bbbb2222_0": 1797313270,
+  "Library/Application Support/Claude/Cache/Cache_Data/cccc3333_0": 1797310000,
+  "Library/Application Support/Claude/Cache/Cache_Data/ffff6666_0": 1797316900
+ }
+}

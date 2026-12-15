@@ -1,0 +1,40 @@
+{
+ "commands": [],
+ "output": {
+  "q5": 5.0,
+  "q5_reset": 1797331199,
+  "q5_stale": false,
+  "q7": 32.0,
+  "q7_reset": 1797328799,
+  "q7_stale": false,
+  "q_updated": 1797313265,
+  "qf": null,
+  "qf_reset": null,
+  "qf_stale": false
+ },
+ "requests": [],
+ "state": {
+  ".tokei/claude_quota_cache.json": {
+   "candidate": {
+    "mtime_ns": 1797313265000000000,
+    "path": "<HOME>/Library/Application Support/Claude/Cache/Cache_Data/aaaa1111_0",
+    "size": 1399
+   },
+   "last_full_scan": 1797313300,
+   "scan_boundary": [
+    "<HOME>/Library/Application Support/Claude/Cache/Cache_Data/bbbb2222_0|1797313270000000000|125"
+   ],
+   "scan_mtime_ns": 1797313270000000000,
+   "snapshot": {
+    "q5": 5.0,
+    "q5_reset": 1797331199,
+    "q7": 32.0,
+    "q7_reset": 1797328799,
+    "q_updated": 1797313265,
+    "qf": null,
+    "qf_reset": null
+   },
+   "version": 3
+  }
+ }
+}

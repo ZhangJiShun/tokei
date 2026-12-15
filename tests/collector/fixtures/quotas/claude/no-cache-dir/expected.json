@@ -1,0 +1,13 @@
+{
+ "commands": [],
+ "output": {},
+ "requests": [],
+ "state": {
+  ".tokei/claude_quota_cache.json": {
+   "last_full_scan": 1797313300,
+   "scan_boundary": [],
+   "scan_mtime_ns": -1,
+   "version": 3
+  }
+ }
+}
