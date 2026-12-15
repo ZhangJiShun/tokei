@@ -1,7 +1,9 @@
 import Foundation
 
-func providerConfigTypesCompile() {
-    _ = SyncManager.setProviderQuotaEnabled("cursor", enabled: true)
-    _ = SyncManager.providerSetting("sub2api_base_url")
-    _ = SyncManager.setProviderSetting("https://api.example.com", forKey: "sub2api_base_url")
+// 只做类型检查：设置页调用的这几个配置写入口，签名不能变。
+private func settingsPageCallSites() {
+    let toggled: Bool = SyncManager.setProviderQuotaEnabled("zed", enabled: false)
+    let stored: String? = SyncManager.providerSetting("zai_region")
+    let written: Bool = SyncManager.setProviderSetting(nil, forKey: "zai_region")
+    _ = (toggled, stored, written)
 }

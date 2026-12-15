@@ -1,6 +1,6 @@
 import unittest
 
-from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, SYNC_SOURCES, run_swift_check, skip_unless_macos_swift
 
 
 class DoubaoWorkModelTests(unittest.TestCase):
@@ -9,8 +9,8 @@ class DoubaoWorkModelTests(unittest.TestCase):
         sources = [SRC / name for name in (
             "Model.swift", "DashboardModels.swift", "L10n.swift", "Design.swift", "Skin.swift", "SkinBackdrop.swift", "SkinLayerBackdrop.swift", "SkinScenes.swift", "SkinSceneKit.swift", "SkinSceneMonTue.swift", "SkinSceneWedThu.swift", "SkinSceneFriSatSun.swift", "AccountQuotaLogic.swift", "Motion.swift",
             "PanelTypography.swift",
-            "UsageSummaryBuilder.swift", "UsageCardOrdering.swift", "SyncManager.swift",
-        )]
+            "UsageSummaryBuilder.swift", "UsageCardOrdering.swift",
+        )] + SYNC_SOURCES
         sources.append(SWIFT_TESTS_DIR / "DoubaoWorkCheck.swift")
         result = run_swift_check(sources, extra_flags=("-j", "1"))
         self.assertIn("Doubao Work decoding, sync union and zero-period summary checks passed", result.stdout)

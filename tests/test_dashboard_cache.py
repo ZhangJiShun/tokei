@@ -7,8 +7,10 @@ from unittest import mock
 
 try:
     from .test_codex_limits import USAGE
+    from ._swift_harness import sync_source_text
 except ImportError:
     from test_codex_limits import USAGE
+    from _swift_harness import sync_source_text
 
 
 class DashboardCacheTests(unittest.TestCase):
@@ -261,18 +263,18 @@ class DashboardCacheTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         dashboard = (root / "Tokei/Sources/Tokei/DashboardView.swift").read_text()
         registry = (root / "Tokei/Sources/TokeiCore/ToolRegistry.swift").read_text()
-        sync = (root / "Tokei/Sources/Tokei/SyncManager.swift").read_text()
+        sync = sync_source_text()
 
         self.assertNotIn('(\"grok_bot\", \"Grok Bot\", usage.grokBot.quota', dashboard)
         self.assertIn("Theme.toolColor(for: tool, fallback: Theme.claude)", dashboard)
         self.assertIn('id: "grok-bot", aliases: ["grok_bot"', registry)
         self.assertIn('grokBotModelsForCurrentScope(usage:', dashboard)
-        self.assertIn('u.grokBot.quota = peer.usage.grokBot.quota', sync)
+        self.assertIn('total.grokBot.quota = theirs.grokBot.quota', sync)
 
     def test_swift_all_device_qoderwork_tokens_are_preserved(self):
         root = Path(__file__).resolve().parents[1]
         model = (root / "Tokei/Sources/Tokei/Model.swift").read_text()
-        sync = (root / "Tokei/Sources/Tokei/SyncManager.swift").read_text()
+        sync = sync_source_text()
         dashboard = (
             (root / "Tokei/Sources/Tokei/DashboardView.swift").read_text()
             + "\n"
@@ -281,7 +283,8 @@ class DashboardCacheTests(unittest.TestCase):
         usage_metrics = (root / "Tokei/Sources/Tokei/UsageMetrics.swift").read_text()
 
         self.assertIn("var `in`: Int = 0", model)
-        self.assertIn("d.in += s.in; d.out += s.out", sync)
+        self.assertIn("add(\\.qoderwork.ranges)", sync)
+        self.assertIn("self.in += o.in; out += o.out", sync)
         self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
         self.assertIn('case "qoderwork":', usage_metrics)
         self.assertIn("return r.in + r.out", usage_metrics)

@@ -6,7 +6,10 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from _swift_harness import ROOT, SRC, run_swift_check, skip_unless_macos_swift, swift_compile_env, swiftc_path
+from _swift_harness import (
+    ROOT, SRC, SYNC_SOURCES, run_swift_check, skip_unless_macos_swift, swift_compile_env, swiftc_path,
+    sync_source_text,
+)
 
 try:
     from .test_codex_limits import USAGE
@@ -17,7 +20,7 @@ except ImportError:
 class SyncReuseTests(unittest.TestCase):
     def setUp(self):
         self.app_store = (SRC / "AppStore.swift").read_text(encoding="utf-8")
-        self.sync_manager = (SRC / "SyncManager.swift").read_text(encoding="utf-8")
+        self.sync_manager = sync_source_text()
         self.data_loader = (SRC / "DataLoader.swift").read_text(encoding="utf-8")
 
     def test_do_sync_reuses_fresh_local_usage_instead_of_unconditional_refresh(self):
@@ -59,8 +62,9 @@ class SyncReuseTests(unittest.TestCase):
 
     def test_sync_protocol_and_ledger_backup_stay_intact(self):
         self.assertIn("module.write_sync_snapshot()", self.data_loader)
-        self.assertIn("\\(snapshot)", self.sync_manager)
-        self.assertIn('sync_git add -- "$device_pathspec"', self.sync_manager)
+        # 事务脚本里跑采集器写快照，然后只暂存本机快照
+        self.assertIn("\\#(snapshotLine) || die 24", self.sync_manager)
+        self.assertIn('g add -- "$own_file"', self.sync_manager)
 
         today = date.today().isoformat()
         with tempfile.TemporaryDirectory() as tmp:
@@ -146,7 +150,7 @@ enum PeerReloadCheck {{
                     SRC / "Model.swift",
                     SRC / "DashboardModels.swift",
                     SRC / "L10n.swift",
-                    SRC / "SyncManager.swift",
+                    *SYNC_SOURCES,
                     driver,
                 ],
                 module_name="PeerReloadCheck",

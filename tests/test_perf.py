@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift, sync_source_text
 from test_codex_limits import USAGE
 
 
@@ -439,15 +439,14 @@ class PerfStatMergeSwiftTests(unittest.TestCase):
         import re
         root = Path(__file__).resolve().parents[1]
         model = (root / "Tokei/Sources/Tokei/Model.swift").read_text(encoding="utf-8")
-        sync = (root / "Tokei/Sources/Tokei/SyncManager.swift").read_text(encoding="utf-8")
+        sync = sync_source_text()
         with_perf = {match.group(1) for match in re.finditer(
             r"struct (\w+)Range: Codable \{(?:(?!\nstruct ).)*?var perf: PerfStat\?", model, re.S)}
         self.assertTrue({"Claude", "Codex", "Hermes", "TokenUsage"} <= with_perf)
         for name in with_perf:
-            body = re.search(r"func mergeRanges\(_ dst: inout " + name + r"Ranges,.*?\n    \}\n",
-                             sync, re.S)
+            body = re.search(r"extension " + name + r"Range: SyncAbsorbing \{.*?\n\}\n", sync, re.S)
             self.assertIsNotNone(body, name)
-            self.assertIn("PerfStat.merged(d.perf, s.perf)", body.group(0), name)
+            self.assertIn("perf = PerfStat.merged(perf, o.perf)", body.group(0), name)
 
 
 class UsageDecodeStackTests(unittest.TestCase):

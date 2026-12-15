@@ -4,6 +4,7 @@ from _swift_harness import (
     ROOT,
     SRC,
     SWIFT_TESTS_DIR,
+    SYNC_SOURCES,
     run_swift_check,
     skip_unless_macos_swift,
     typecheck_swift,
@@ -64,7 +65,7 @@ class ProviderQuotaModelTests(unittest.TestCase):
                 SRC / "Model.swift",
                 SRC / "DashboardModels.swift",
                 SRC / "L10n.swift",
-                SRC / "SyncManager.swift",
+                *SYNC_SOURCES,
                 SWIFT_TESTS_DIR / "SyncManagerProviderConfigTypes.swift",
             ]
         )
