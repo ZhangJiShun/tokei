@@ -70,7 +70,7 @@ enum SyncSetupService {
 
         # fcntl 锁由父 Python 进程持有，覆盖预检、快照、提交、rebase 和 push。
         if [ "${1:-}" != "__tokei_locked__" ]; then
-          exec python3 - "$0" <<'PY'
+          exec python3 -I - "$0" <<'PY'
         import errno
         import fcntl
         import json
@@ -228,7 +228,7 @@ enum SyncSetupService {
         device_id="$5"
 
         # 拒绝绕过锁直接进入事务，并确认继承的描述符指向当前仓库锁文件。
-        python3 - "$lock_fd" "$lock_path" <<'PY' \
+        python3 -I - "$lock_fd" "$lock_path" <<'PY' \
           || fail 75 "无法确认同步锁"
         import fcntl
         import os

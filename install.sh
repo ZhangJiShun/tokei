@@ -46,7 +46,7 @@ mkdir -p "$TOKEI_DIR"
 # 2. 克隆同步仓库
 if [ -d "$SYNC_DIR/.git" ]; then
     echo "[✓] 同步仓库已存在"
-    cd "$SYNC_DIR" && git pull -q
+    git -C "$SYNC_DIR" pull -q   # 不 cd 进去：后面的 python3 不能在同步仓库里运行（会导入别的设备推上来的同名模块）
 else
     echo "[·] 克隆同步仓库..."
     git clone "$REPO" "$SYNC_DIR"
@@ -72,7 +72,10 @@ for fname in pricing.json pricing_overrides.json; do
 done
 
 # 4. 检测现有解码能力；安装器不修改系统 Python 或安装包。
+# 不用 -I：zstandard 可能装在用户目录里，-I 会看不到它；改为自己先把当前目录移出搜索路径
 if python3 - >/dev/null 2>&1 <<'PY'
+import sys
+sys.path[:] = [p for p in sys.path if p not in ("", ".")]
 try:
     from compression import zstd
 except ImportError:
@@ -89,7 +92,7 @@ else
 fi
 
 # 5. 写配置
-python3 - "$SYNC_DIR" "$NAME" "$INTERVAL" > "$TOKEI_DIR/config.json" <<'PY'
+python3 -I - "$SYNC_DIR" "$NAME" "$INTERVAL" > "$TOKEI_DIR/config.json" <<'PY'
 import json
 import sys
 
