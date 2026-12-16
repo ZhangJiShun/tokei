@@ -253,21 +253,15 @@ struct PanelView: View {
 
     var toolVisibility: UsageToolVisibility {
         UsageToolVisibility(
-            claude: showClaude, codex: showCodex, gemini: showGemini,
-            cursor: showCursor, zed: showZed, sub2api: showSub2API, zai: showZai,
-            grok: showGrok,
-            grokBot: showGrokBot,
-            doubaoWork: showDoubaoWork,
-            qoder: showQoder, qoderwork: showQoderWork, qodercli: showQoderCli,
-            qodercliCN: showQoderCliCN,
-            hermes: showHermes, zcode: showZcode, mimocode: showMimoCode,
-            openclaw: showOpenClaw, pi: showPi, primeAgent: showPrimeAgent,
-            workbuddy: showWorkBuddy, workbuddyAI: showWorkBuddyAI,
-            codebuddy: showCodeBuddy,
-            deepseekHarness: showDeepSeekHarness,
-            opencode: showOpenCode, qwencode: showQwenCode, kimicode: showKimiCode,
-            musecode: showMuseCode, cmdcode: showCmdCode, copilot: showCopilot,
-            devin: showDevin, minimax: showMiniMax
+            claude: showClaude, codex: showCodex, gemini: showGemini, cursor: showCursor,
+            zed: showZed, sub2api: showSub2API, zai: showZai, grok: showGrok, grokBot: showGrokBot,
+            doubaoWork: showDoubaoWork, qoder: showQoder, qoderwork: showQoderWork,
+            qodercli: showQoderCli, qodercliCN: showQoderCliCN, hermes: showHermes,
+            zcode: showZcode, mimocode: showMimoCode, openclaw: showOpenClaw, pi: showPi,
+            primeAgent: showPrimeAgent, workbuddy: showWorkBuddy, workbuddyAI: showWorkBuddyAI,
+            codebuddy: showCodeBuddy, deepseekHarness: showDeepSeekHarness, opencode: showOpenCode,
+            qwencode: showQwenCode, kimicode: showKimiCode, musecode: showMuseCode,
+            cmdcode: showCmdCode, copilot: showCopilot, devin: showDevin, minimax: showMiniMax
         )
     }
 
@@ -279,11 +273,9 @@ struct PanelView: View {
 
     var debugSummary: String {
         guard !debugOutput.isEmpty else { return "" }
-        let lines = debugOutput.components(separatedBy: .newlines)
-        let exit = lines.first(where: { $0.hasPrefix("exit:") }) ?? ""
-        let json = lines.first(where: { $0.hasPrefix("json:") }) ?? ""
-        let errors = lines.first(where: { $0.hasPrefix("errors:") }) ?? ""
-        return [exit, json, errors].filter { !$0.isEmpty }.joined(separator: " · ")
+        let rows = debugOutput.components(separatedBy: .newlines)
+        let picked = ["exit:", "json:", "errors:"].map { prefix in rows.first { $0.hasPrefix(prefix) } ?? "" }
+        return picked.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// 每一页要多宽：所有页面同宽。换页不再改变宽度，也就不会触发弹窗重新摆放（issue #105）。
@@ -953,22 +945,26 @@ struct PanelView: View {
             } else if let u = store.usage {
                 overviewContent(u)
             } else {
-                HStack(spacing: 8) {
-                    Spacer()
-                    if let error = store.loadError {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Color.orange)
-                        Text(error)
-                            .font(.system(size: Theme.fontSize(12), weight: .medium))
-                            .foregroundStyle(Theme.tSecondary)
-                    } else {
-                        ProgressView().controlSize(.small)
-                    }
-                    Spacer()
-                }
-                .frame(height: 90)
+                loadingPlaceholder
             }
         }
+    }
+
+    /// 还没有数据时中间那一条：读取出错显示橙色感叹号和原因，否则是一个小转圈。
+    private var loadingPlaceholder: some View {
+        HStack(spacing: 8) {
+            Spacer()
+            if let failure = store.loadError {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
+                Text(failure)
+                    .font(.system(size: Theme.fontSize(12), weight: .medium))
+                    .foregroundStyle(Theme.tSecondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            Spacer()
+        }
+        .frame(height: 90)
     }
 
     // MARK: - 品牌头部
@@ -1048,202 +1044,164 @@ struct PanelView: View {
             .iconTip(L("数据范围"))
     }
 
+    /// 把当前范围里 Grok Bot 的用量挑出来：所选范围没东西时，退到最近一个有东西的范围。
+    private func grokBotShown(_ u: Usage) -> (key: RangeKey, range: QoderRange, usage: TokenUsageRange) {
+        func slice(_ key: RangeKey) -> (key: RangeKey, range: QoderRange, usage: TokenUsageRange) {
+            (key, u.grokBot.ranges.get(key), u.grokBot.quota.usage?.ranges.get(key) ?? TokenUsageRange())
+        }
+        func hasAny(_ s: (key: RangeKey, range: QoderRange, usage: TokenUsageRange)) -> Bool {
+            let r = s.range
+            return r.sessions > 0 || r.calls > 0 || r.turns > 0 || s.usage.totalTokens > 0 || s.usage.requests > 0
+        }
+        let own = slice(sel)
+        if hasAny(own) { return own }
+        let fallbacks: [RangeKey] = [.today, .yesterday, .week, .lastWeek, .month, .year, .all]
+        return fallbacks.filter { $0 != sel }.map(slice).first(where: hasAny) ?? own
+    }
+
     func toolCards(for u: Usage) -> [ToolCardItem] {
-        let cr = u.claude.ranges.get(sel), xr = u.codex.ranges.get(sel)
-        let geminiRange = u.gemini.ranges.get(sel)
-        let kr = u.grok.ranges.get(sel)
-        let grokBotDisplay: (key: RangeKey, range: QoderRange, usage: TokenUsageRange) = {
-            let selected = u.grokBot.ranges.get(sel)
-            let selectedUsage = u.grokBot.quota.usage?.ranges.get(sel) ?? TokenUsageRange()
-            if selected.sessions > 0 || selected.calls > 0 || selected.turns > 0 ||
-                selectedUsage.totalTokens > 0 || selectedUsage.requests > 0 {
-                return (sel, selected, selectedUsage)
-            }
-            for key in [RangeKey.today, .yesterday, .week, .lastWeek, .month, .year, .all]
-                where key != sel {
-                let candidate = u.grokBot.ranges.get(key)
-                let candidateUsage = u.grokBot.quota.usage?.ranges.get(key) ?? TokenUsageRange()
-                if candidate.sessions > 0 || candidate.calls > 0 || candidate.turns > 0 ||
-                    candidateUsage.totalTokens > 0 || candidateUsage.requests > 0 {
-                    return (key, candidate, candidateUsage)
-                }
-            }
-            return (sel, selected, selectedUsage)
-        }()
-        let hasGrokBotRecentUsage = grokBotDisplay.key == .today
-            && grokBotDisplay.usage.totalTokens == 0 && grokBotDisplay.usage.requests == 0
-            && u.grokBot.quota.usage_fetch?.status != "complete"
-            && u.grokBot.quota.usage_fetch?.latest_day != nil
-            && (u.grokBot.quota.usage_fetch?.latest_usage?.totalTokens ?? 0) > 0
-        let qr = u.qoder.ranges.get(sel), qwr = u.qoderwork.ranges.get(sel)
-        let qclir = u.qodercli.ranges.get(sel), qclicnr = u.qodercliCN.ranges.get(sel)
-        let hr = u.hermes.ranges.get(sel)
-        let zr = u.zcode.ranges.get(sel), mr = u.mimocode.ranges.get(sel)
-        let lr = u.openclaw.ranges.get(sel), pr = u.pi.ranges.get(sel)
-        let par = u.prime_agent.ranges.get(sel)
-        let wr = u.workbuddy.ranges.get(sel), wair = u.workbuddyAI.ranges.get(sel)
-        let cbr = u.codebuddy.ranges.get(sel)
-        let openCodeRange = u.opencode.ranges.get(sel)
-        let openCodeGoQuota = (openCodeGoQuotaEnabled || RenderMode.isOfflineShot) ? u.opencode.quota : nil
-        let dshr = u.deepseekHarness.ranges.get(sel)
-        let cursorUsage = u.cursor.usage?.ranges.get(sel) ?? TokenUsageRange()
-        let zaiUsage = u.zai.usage?.ranges.get(sel) ?? TokenUsageRange()
-        let qcr = u.qwencode.ranges.get(sel), kcr = u.kimicode.ranges.get(sel)
-        let mcr = u.musecode.ranges.get(sel), ccr = u.cmdcode.ranges.get(sel)
-        let cpr = u.copilot.ranges.get(sel)
-        let dvr = u.devin.ranges.get(sel), mmr = u.minimax.ranges.get(sel)
+        let range = sel
+        func card(_ id: String, _ name: String, _ visible: Bool, active: Bool, tint: Color,
+                  compact: Bool = false, _ content: @autoclosure @escaping () -> AnyView) -> ToolCardItem {
+            ToolCardItem(id: id, name: name, visible: visible, active: active, tint: tint,
+                         presentation: compact ? .compactStatus : .standard, content: content())
+        }
+        // 只有「会话数 > 0 就算在用」的那一类工具，共用同一块详情。
+        func plain(_ id: String, _ name: String, _ visible: Bool, _ r: TokenUsageRange, tint: Color,
+                   title: String? = nil, showsCost: Bool = true, showsCredits: Bool = false,
+                   inclusiveIO: Bool = false, reasonInOutput: Bool = false,
+                   active: Bool? = nil) -> ToolCardItem {
+            card(id, name, visible, active: active ?? (r.sessions > 0), tint: tint,
+                 AnyView(tokenUsageBlock(title: title ?? name, r, tint: tint,
+                                         modelsOpen: modelListOpen(id), inclusiveIO: inclusiveIO,
+                                         showsCost: showsCost, showsCredits: showsCredits,
+                                         reasonIncludedInOutput: reasonInOutput, toolID: id)))
+        }
+        let claudeR = u.claude.ranges.get(range)
+        let codexR = u.codex.ranges.get(range)
+        let geminiR = u.gemini.ranges.get(range)
+        let grokR = u.grok.ranges.get(range)
+        let bot = grokBotShown(u)
+        let botFetch = u.grokBot.quota.usage_fetch
+        let botRecent = bot.key == .today && bot.usage.totalTokens == 0 && bot.usage.requests == 0
+            && botFetch?.status != "complete" && botFetch?.latest_day != nil
+            && (botFetch?.latest_usage?.totalTokens ?? 0) > 0
+        let botEmpty = bot.range.sessions == 0 && bot.range.calls == 0 && bot.range.turns == 0
+            && bot.usage.totalTokens == 0 && bot.usage.requests == 0
+        let qoderR = u.qoder.ranges.get(range)
+        let qoderWorkR = u.qoderwork.ranges.get(range)
+        let qoderCliR = u.qodercli.ranges.get(range)
+        let qoderCnR = u.qodercliCN.ranges.get(range)
+        let openCodeR = u.opencode.ranges.get(range)
+        let openCodeGo = (openCodeGoQuotaEnabled || RenderMode.isOfflineShot) ? u.opencode.quota : nil
+        let cursorUse = u.cursor.usage?.ranges.get(range) ?? TokenUsageRange()
+        let zaiUse = u.zai.usage?.ranges.get(range) ?? TokenUsageRange()
+        let clawR = u.openclaw.ranges.get(range)
+        let codeBuddyR = u.codebuddy.ranges.get(range)
+        let kimiR = u.kimicode.ranges.get(range)
+        let copilotR = u.copilot.ranges.get(range)
+        let devinR = u.devin.ranges.get(range)
+        let miniMaxR = u.minimax.ranges.get(range)
+        let qw = u.qwenwork
+
         return [
-            ToolCardItem(id: "claude", name: "Claude", visible: showClaude,
-                         active: cr.sessions > 0 || u.claude.q5 != nil ||
-                             u.claude.q7 != nil || u.claude.qf != nil,
-                         tint: Theme.claude,
-                         content: AnyView(claudeBlock(u.claude, cr))),
-            ToolCardItem(id: "codex", name: "Codex", visible: showCodex,
-                         active: xr.hasUsage || u.codex.reserveRanges?.get(sel).hasUsage == true ||
-                             u.codex.hasQuotaData,
-                         tint: Theme.codex, content: AnyView(codexBlock(u.codex, xr))),
-            ToolCardItem(id: "gemini", name: "Gemini", visible: showGemini,
-                         active: geminiRange.hasUsage,
-                         tint: Theme.gemini,
-                         content: AnyView(geminiBlock(geminiRange, quota: u.antigravity))),
-            ToolCardItem(id: "cursor", name: "Cursor", visible: showCursor,
-                         active: cursorUsage.totalTokens > 0 || cursorUsage.requests > 0,
-                         tint: Theme.cursor,
-                         presentation: cursorUsage.totalTokens > 0 ? .standard : .compactStatus,
-                         content: AnyView(providerQuotaBlock(
-                            "Cursor", quota: u.cursor, usage: cursorUsage,
-                            modelsOpen: modelListOpen("cursor"), tint: Theme.cursor,
-                            toolID: "cursor",
-                            setupHint: L("请确认 Cursor.app 已登录；Tokei 会复用其本地登录态读取额度。")))),
-            ToolCardItem(id: "zed", name: "Zed", visible: showZed, active: showZed,
-                         tint: Theme.zed, presentation: .compactStatus,
-                         content: AnyView(providerQuotaBlock(
-                            "Zed", quota: u.zed, tint: Theme.zed,
-                            setupHint: L("先在 Zed 里登录 GitHub，再授权 Tokei 读取它的登录信息。"),
-                            settingsRow: "ai-zed"))),
-            ToolCardItem(id: "sub2api", name: "Sub2API", visible: showSub2API, active: showSub2API,
-                         tint: Theme.sub2api, presentation: .compactStatus,
-                         content: AnyView(providerQuotaBlock(
-                            "Sub2API", quota: u.sub2api, tint: Theme.sub2api,
-                            setupHint: L("保存 Base URL 与 Group API Key 后显示额度。"),
-                            settingsRow: "ai-sub2api"))),
-            ToolCardItem(id: "zai", name: "z.ai / GLM", visible: showZai,
-                         active: u.zai.available || zaiUsage.totalTokens > 0,
-                         tint: Theme.zai,
-                         presentation: zaiUsage.totalTokens > 0 ? .standard : .compactStatus,
-                         content: AnyView(providerQuotaBlock(
-                            "z.ai / GLM", quota: u.zai, usage: zaiUsage,
-                            modelsOpen: modelListOpen("zai"), tint: Theme.zai,
-                            toolID: "zai",
-                            setupHint: L("选择区域并保存 API Key 后显示额度。"),
-                            settingsRow: "ai-zai"))),
-            ToolCardItem(id: "grok", name: "Grok", visible: showGrok,
-                         active: kr.sessions > 0 || kr.usage_calls > 0 || u.grok.pct != nil,
-                         tint: Theme.grok,
-                         content: AnyView(grokBlock(u.grok, kr))),
-            ToolCardItem(id: "grok-bot", name: "Grok Bot", visible: showGrokBot,
-                         active: grokBotDisplay.range.sessions > 0 ||
-                             grokBotDisplay.range.calls > 0 ||
-                             grokBotDisplay.usage.totalTokens > 0 ||
-                             grokBotDisplay.usage.requests > 0 ||
-                             hasGrokBotRecentUsage ||
-                             u.grokBot.quota.available,
-                         tint: Theme.grokBot,
-                         presentation: grokBotDisplay.range.sessions == 0 &&
-                             grokBotDisplay.range.calls == 0 &&
-                             grokBotDisplay.range.turns == 0 &&
-                             grokBotDisplay.usage.totalTokens == 0 &&
-                             grokBotDisplay.usage.requests == 0 &&
-                             !hasGrokBotRecentUsage &&
-                             u.grokBot.quota.available
-                             ? .compactStatus : .standard,
-                         content: AnyView(grokBotBlock(
-                            u.grokBot, grokBotDisplay.range, grokBotDisplay.usage,
-                            displayedRange: grokBotDisplay.key))),
-            ToolCardItem(id: "doubaowork", name: "Doubao Work", visible: showDoubaoWork,
-                         active: u.doubaoWork.hasActivity, tint: Theme.doubaoWork,
-                         content: AnyView(doubaoWorkBlock(u.doubaoWork.ranges.get(sel)))),
-            ToolCardItem(id: "qoder", name: "Qoder Desktop", visible: showQoder,
-                         active: qr.calls > 0 || qr.in + qr.cached + qr.out > 0,
-                         tint: Theme.qoder, content: AnyView(qoderIdeBlock(u.qoder, qr))),
-            ToolCardItem(id: "qoderwork", name: "QoderWork", visible: showQoderWork,
-                         active: qwr.calls > 0 || qwr.totalTokens > 0,
-                         tint: Theme.qoderwork, content: AnyView(qoderworkBlock(u.qoderwork, qwr))),
-            ToolCardItem(id: "qodercli", name: "Qoder CLI", visible: showQoderCli,
-                         active: qclir.calls > 0 || qclir.totalTokens > 0,
-                         tint: Theme.qodercli, content: AnyView(qodercliBlock(
-                            u.qodercli, qclir, name: "Qoder CLI", toolID: "qodercli",
-                            tint: Theme.qodercli, modelsOpen: modelListOpen("qodercli")))),
-            ToolCardItem(id: "qodercli_cn", name: "Qoder CN", visible: showQoderCliCN,
-                         active: qclicnr.calls > 0 || qclicnr.totalTokens > 0,
-                         tint: Theme.qodercliCN, content: AnyView(qodercliBlock(
-                            u.qodercliCN, qclicnr, name: "Qoder CN", toolID: "qodercli_cn",
-                            tint: Theme.qodercliCN, modelsOpen: modelListOpen("qodercli_cn")))),
-            ToolCardItem(id: "hermes", name: "Hermes", visible: showHermes, active: hr.sessions > 0,
-                         tint: Theme.hermes, content: AnyView(hermesBlock(hr, modelsOpen: modelListOpen("hermes")))),
-            ToolCardItem(id: "zcode", name: "ZCode", visible: showZcode, active: zr.sessions > 0,
-                         tint: Theme.zcode, content: AnyView(tokenUsageBlock(title: "ZCode", zr, tint: Theme.zcode, modelsOpen: modelListOpen("zcode"), toolID: "zcode"))),
-            ToolCardItem(id: "mimocode", name: "MiMoCode", visible: showMimoCode, active: mr.sessions > 0,
-                         tint: Theme.mimocode, content: AnyView(tokenUsageBlock(title: "MiMoCode", mr, tint: Theme.mimocode, modelsOpen: modelListOpen("mimocode"), toolID: "mimocode"))),
-            ToolCardItem(id: "openclaw", name: "OpenClaw", visible: showOpenClaw,
-                         active: lr.tasks > 0 || lr.in + lr.out + lr.cr + lr.cw + lr.reason > 0,
-                         tint: Theme.openclaw, content: AnyView(openclawBlock(lr, modelsOpen: modelListOpen("openclaw")))),
-            ToolCardItem(id: "pi", name: "Pi", visible: showPi, active: pr.sessions > 0,
-                         tint: Theme.pi, content: AnyView(tokenUsageBlock(title: "Pi Coding Agent", pr, tint: Theme.pi, modelsOpen: modelListOpen("pi"), toolID: "pi"))),
-            ToolCardItem(id: "prime_agent", name: "Prime Agent", visible: showPrimeAgent, active: par.sessions > 0,
-                         tint: Theme.primeAgent, content: AnyView(tokenUsageBlock(title: "Prime Agent", par, tint: Theme.primeAgent, modelsOpen: modelListOpen("prime_agent"), toolID: "prime_agent"))),
-            ToolCardItem(id: "workbuddy", name: "WorkBuddy", visible: showWorkBuddy, active: wr.sessions > 0,
-                         tint: Theme.workbuddy, content: AnyView(tokenUsageBlock(title: "WorkBuddy", wr, tint: Theme.workbuddy, modelsOpen: modelListOpen("workbuddy"), showsCredits: true, toolID: "workbuddy"))),
-            ToolCardItem(id: "workbuddy-ai", name: "WorkBuddy Intl.",
-                         visible: showWorkBuddyAI, active: wair.sessions > 0,
-                         tint: Theme.workbuddyAI,
-                         content: AnyView(tokenUsageBlock(
-                            title: "WorkBuddy Intl.", wair, tint: Theme.workbuddyAI,
-                            modelsOpen: modelListOpen("workbuddy-ai"), showsCredits: true,
-                            toolID: "workbuddy-ai"))),
-            ToolCardItem(id: "codebuddy", name: "CodeBuddy", visible: showCodeBuddy,
-                         active: cbr.sessions > 0 || cbr.totalTokens > 0 || cbr.credits > 0,
-                         tint: Theme.codebuddy,
-                         content: AnyView(tokenUsageBlock(
-                            title: "CodeBuddy", cbr, tint: Theme.codebuddy,
-                            modelsOpen: modelListOpen("codebuddy"), showsCost: false,
-                            showsCredits: true, toolID: "codebuddy"))),
-            ToolCardItem(id: "deepseek_harness", name: "DeepSeek Harness", visible: showDeepSeekHarness,
-                         active: dshr.sessions > 0, tint: Theme.deepseekHarness,
-                         content: AnyView(tokenUsageBlock(title: "DeepSeek Harness", dshr,
-                                                          tint: Theme.deepseekHarness,
-                                                          modelsOpen: modelListOpen("deepseek_harness"),
-                                                          inclusiveIO: true,
-                                                          toolID: "deepseek_harness"))),
-            ToolCardItem(id: "opencode", name: "OpenCode", visible: showOpenCode,
-                         active: openCodeRange.sessions > 0 || openCodeGoQuota != nil,
-                         tint: Theme.opencode, content: AnyView(openCodeBlock(openCodeRange, quota: openCodeGoQuota))),
-            ToolCardItem(id: "qwencode", name: "Qwen Code", visible: showQwenCode, active: qcr.sessions > 0,
-                         tint: Theme.qwencode, content: AnyView(tokenUsageBlock(title: "Qwen Code", qcr, tint: Theme.qwencode, modelsOpen: modelListOpen("qwencode"), toolID: "qwencode"))),
-            ToolCardItem(id: "qwenwork", name: L("千问办公"), visible: showQwenWork,
-                         active: qwenWorkQuotaEnabled || u.qwenwork.available ||
-                             u.qwenwork.remaining != nil || !u.qwenwork.segments.isEmpty ||
-                             u.qwenwork.shared != nil,
-                         tint: Theme.qwenwork, content: AnyView(qwenWorkBlock(u.qwenwork))),
-            ToolCardItem(id: "devin", name: "Devin", visible: showDevin,
-                         active: dvr.sessions > 0 || u.devin.quota.available,
-                         tint: Theme.devin,
-                         content: AnyView(devinBlock(dvr, quota: u.devin.quota))),
-            ToolCardItem(id: "minimax", name: "MiniMax Code", visible: showMiniMax,
-                         active: mmr.sessions > 0 || u.minimax.quota.available,
-                         tint: Theme.minimax,
-                         content: AnyView(miniMaxBlock(mmr, quota: u.minimax.quota))),
-            ToolCardItem(id: "kimicode", name: "Kimi Code", visible: showKimiCode,
-                         active: kcr.sessions > 0 || u.kimicode.hasQuota || u.kimicode.hasStaleQuota,
-                         tint: Theme.kimicode, content: AnyView(kimiCodeBlock(u.kimicode, kcr))),
-            ToolCardItem(id: "musecode", name: "Muse Code", visible: showMuseCode, active: mcr.sessions > 0,
-                         tint: Theme.musecode, content: AnyView(tokenUsageBlock(title: "Muse Code", mcr, tint: Theme.musecode, modelsOpen: modelListOpen("musecode"), reasonIncludedInOutput: true, toolID: "musecode"))),
-            ToolCardItem(id: "cmdcode", name: "Command Code", visible: showCmdCode, active: ccr.sessions > 0,
-                         tint: Theme.cmdcode, content: AnyView(tokenUsageBlock(title: "Command Code", ccr, tint: Theme.cmdcode, modelsOpen: modelListOpen("cmdcode"), toolID: "cmdcode"))),
-            ToolCardItem(id: "copilot", name: "GitHub Copilot", visible: showCopilot,
-                         active: cpr.sessions > 0 || cpr.credits > 0,
-                         tint: Theme.copilot,
-                         content: AnyView(copilotOutputBlock(cpr))),
+            card("claude", "Claude", showClaude,
+                 active: claudeR.sessions > 0 || u.claude.q5 != nil || u.claude.q7 != nil || u.claude.qf != nil,
+                 tint: Theme.claude, AnyView(claudeBlock(u.claude, claudeR))),
+            card("codex", "Codex", showCodex,
+                 active: codexR.hasUsage || u.codex.reserveRanges?.get(range).hasUsage == true || u.codex.hasQuotaData,
+                 tint: Theme.codex, AnyView(codexBlock(u.codex, codexR))),
+            card("gemini", "Gemini", showGemini, active: geminiR.hasUsage, tint: Theme.gemini,
+                 AnyView(geminiBlock(geminiR, quota: u.antigravity))),
+            card("cursor", "Cursor", showCursor,
+                 active: cursorUse.totalTokens > 0 || cursorUse.requests > 0, tint: Theme.cursor,
+                 compact: cursorUse.totalTokens == 0,
+                 AnyView(providerQuotaBlock(
+                    "Cursor", quota: u.cursor, usage: cursorUse,
+                    modelsOpen: modelListOpen("cursor"), tint: Theme.cursor, toolID: "cursor",
+                    setupHint: L("请确认 Cursor.app 已登录；Tokei 会复用其本地登录态读取额度。")))),
+            card("zed", "Zed", showZed, active: showZed, tint: Theme.zed, compact: true,
+                 AnyView(providerQuotaBlock(
+                    "Zed", quota: u.zed, tint: Theme.zed,
+                    setupHint: L("先在 Zed 里登录 GitHub，再授权 Tokei 读取它的登录信息。"),
+                    settingsRow: "ai-zed"))),
+            card("sub2api", "Sub2API", showSub2API, active: showSub2API, tint: Theme.sub2api, compact: true,
+                 AnyView(providerQuotaBlock(
+                    "Sub2API", quota: u.sub2api, tint: Theme.sub2api,
+                    setupHint: L("保存 Base URL 与 Group API Key 后显示额度。"),
+                    settingsRow: "ai-sub2api"))),
+            card("zai", "z.ai / GLM", showZai, active: u.zai.available || zaiUse.totalTokens > 0,
+                 tint: Theme.zai, compact: zaiUse.totalTokens == 0,
+                 AnyView(providerQuotaBlock(
+                    "z.ai / GLM", quota: u.zai, usage: zaiUse,
+                    modelsOpen: modelListOpen("zai"), tint: Theme.zai, toolID: "zai",
+                    setupHint: L("选择区域并保存 API Key 后显示额度。"),
+                    settingsRow: "ai-zai"))),
+            card("grok", "Grok", showGrok,
+                 active: grokR.sessions > 0 || grokR.usage_calls > 0 || u.grok.pct != nil,
+                 tint: Theme.grok, AnyView(grokBlock(u.grok, grokR))),
+            card("grok-bot", "Grok Bot", showGrokBot,
+                 active: bot.range.sessions > 0 || bot.range.calls > 0 || bot.usage.totalTokens > 0
+                    || bot.usage.requests > 0 || botRecent || u.grokBot.quota.available,
+                 tint: Theme.grokBot,
+                 compact: botEmpty && !botRecent && u.grokBot.quota.available,
+                 AnyView(grokBotBlock(u.grokBot, bot.range, bot.usage, displayedRange: bot.key))),
+            card("doubaowork", "Doubao Work", showDoubaoWork, active: u.doubaoWork.hasActivity,
+                 tint: Theme.doubaoWork, AnyView(doubaoWorkBlock(u.doubaoWork.ranges.get(range)))),
+            card("qoder", "Qoder Desktop", showQoder,
+                 active: qoderR.calls > 0 || qoderR.in + qoderR.cached + qoderR.out > 0,
+                 tint: Theme.qoder, AnyView(qoderIdeBlock(u.qoder, qoderR))),
+            card("qoderwork", "QoderWork", showQoderWork,
+                 active: qoderWorkR.calls > 0 || qoderWorkR.totalTokens > 0,
+                 tint: Theme.qoderwork, AnyView(qoderworkBlock(u.qoderwork, qoderWorkR))),
+            card("qodercli", "Qoder CLI", showQoderCli,
+                 active: qoderCliR.calls > 0 || qoderCliR.totalTokens > 0, tint: Theme.qodercli,
+                 AnyView(qodercliBlock(u.qodercli, qoderCliR, name: "Qoder CLI", toolID: "qodercli",
+                                       tint: Theme.qodercli, modelsOpen: modelListOpen("qodercli")))),
+            card("qodercli_cn", "Qoder CN", showQoderCliCN,
+                 active: qoderCnR.calls > 0 || qoderCnR.totalTokens > 0, tint: Theme.qodercliCN,
+                 AnyView(qodercliBlock(u.qodercliCN, qoderCnR, name: "Qoder CN", toolID: "qodercli_cn",
+                                       tint: Theme.qodercliCN, modelsOpen: modelListOpen("qodercli_cn")))),
+            card("hermes", "Hermes", showHermes, active: u.hermes.ranges.get(range).sessions > 0,
+                 tint: Theme.hermes,
+                 AnyView(hermesBlock(u.hermes.ranges.get(range), modelsOpen: modelListOpen("hermes")))),
+            plain("zcode", "ZCode", showZcode, u.zcode.ranges.get(range), tint: Theme.zcode),
+            plain("mimocode", "MiMoCode", showMimoCode, u.mimocode.ranges.get(range), tint: Theme.mimocode),
+            card("openclaw", "OpenClaw", showOpenClaw,
+                 active: clawR.tasks > 0 || clawR.in + clawR.out + clawR.cr + clawR.cw + clawR.reason > 0,
+                 tint: Theme.openclaw, AnyView(openclawBlock(clawR, modelsOpen: modelListOpen("openclaw")))),
+            plain("pi", "Pi", showPi, u.pi.ranges.get(range), tint: Theme.pi, title: "Pi Coding Agent"),
+            plain("prime_agent", "Prime Agent", showPrimeAgent, u.prime_agent.ranges.get(range),
+                  tint: Theme.primeAgent),
+            plain("workbuddy", "WorkBuddy", showWorkBuddy, u.workbuddy.ranges.get(range),
+                  tint: Theme.workbuddy, showsCredits: true),
+            plain("workbuddy-ai", "WorkBuddy Intl.", showWorkBuddyAI, u.workbuddyAI.ranges.get(range),
+                  tint: Theme.workbuddyAI, showsCredits: true),
+            plain("codebuddy", "CodeBuddy", showCodeBuddy, codeBuddyR, tint: Theme.codebuddy,
+                  showsCost: false, showsCredits: true,
+                  active: codeBuddyR.sessions > 0 || codeBuddyR.totalTokens > 0 || codeBuddyR.credits > 0),
+            plain("deepseek_harness", "DeepSeek Harness", showDeepSeekHarness,
+                  u.deepseekHarness.ranges.get(range), tint: Theme.deepseekHarness, inclusiveIO: true),
+            card("opencode", "OpenCode", showOpenCode, active: openCodeR.sessions > 0 || openCodeGo != nil,
+                 tint: Theme.opencode, AnyView(openCodeBlock(openCodeR, quota: openCodeGo))),
+            plain("qwencode", "Qwen Code", showQwenCode, u.qwencode.ranges.get(range), tint: Theme.qwencode),
+            card("qwenwork", L("千问办公"), showQwenWork,
+                 active: qwenWorkQuotaEnabled || qw.available || qw.remaining != nil
+                    || !qw.segments.isEmpty || qw.shared != nil,
+                 tint: Theme.qwenwork, AnyView(qwenWorkBlock(qw))),
+            card("devin", "Devin", showDevin, active: devinR.sessions > 0 || u.devin.quota.available,
+                 tint: Theme.devin, AnyView(devinBlock(devinR, quota: u.devin.quota))),
+            card("minimax", "MiniMax Code", showMiniMax,
+                 active: miniMaxR.sessions > 0 || u.minimax.quota.available,
+                 tint: Theme.minimax, AnyView(miniMaxBlock(miniMaxR, quota: u.minimax.quota))),
+            card("kimicode", "Kimi Code", showKimiCode,
+                 active: kimiR.sessions > 0 || u.kimicode.hasQuota || u.kimicode.hasStaleQuota,
+                 tint: Theme.kimicode, AnyView(kimiCodeBlock(u.kimicode, kimiR))),
+            plain("musecode", "Muse Code", showMuseCode, u.musecode.ranges.get(range),
+                  tint: Theme.musecode, reasonInOutput: true),
+            plain("cmdcode", "Command Code", showCmdCode, u.cmdcode.ranges.get(range), tint: Theme.cmdcode),
+            card("copilot", "GitHub Copilot", showCopilot, active: copilotR.sessions > 0 || copilotR.credits > 0,
+                 tint: Theme.copilot, AnyView(copilotOutputBlock(copilotR))),
         ]
     }
 
