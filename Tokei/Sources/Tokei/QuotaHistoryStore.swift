@@ -262,151 +262,111 @@ final class QuotaHistoryStore: ObservableObject {
         pendingLock.unlock()
     }
 
+    /// 把某个工具「上一次的模型累计」往前滚一步：返回这一分钟各模型新增的 token，以及新的基线。
+    /// 跨天就从零开始；某个扫描器偶尔返回空时，保留同一天里非空的基线，免得恢复后把一整天算在一分钟里。
+    private func rollBaseline(
+        current: [String: Int], last: [String: Int], seeded: Bool, since: Int?, today: Int
+    ) -> (activity: [QuotaModelActivity], totals: [String: Int], seeded: Bool, since: Int?, touched: Bool) {
+        let crossedDay = since != nil && since != today
+        let base = crossedDay ? [:] : last
+        let hasBase = crossedDay ? false : seeded
+        let delta = activity(current: current, previous: base, hasBaseline: hasBase)
+        let mustReplace = crossedDay || !hasBase || !current.isEmpty || base.isEmpty
+        guard mustReplace else { return (delta, base, hasBase, since, false) }
+        let touched = base != current || !hasBase || since != today
+        return (delta, current, true, today, touched)
+    }
+
     private func recordUnlocked(_ capture: QuotaCapture, at date: Date) {
         let minute = Int(date.timeIntervalSince1970 / 60) * 60
-        let day = Int(Calendar.current.startOfDay(for: date).timeIntervalSince1970)
-        let cutoff = minute - retentionSeconds
-        var changed = false
+        let today = Int(Calendar.current.startOfDay(for: date).timeIntervalSince1970)
+        var dirty = false
 
-        let retained = points.filter { $0.timestamp >= cutoff }
-        if retained != points {
-            points = retained
-            changed = true
+        let alive = points.filter { $0.timestamp >= minute - retentionSeconds }
+        if alive != points {
+            points = alive
+            dirty = true
         }
 
-        let claudeBaseline = prepareBaseline(
-            previous: state.lastClaudeModelTotals,
-            hasBaseline: state.hasClaudeBaseline,
-            baselineDay: state.claudeBaselineDay,
-            currentDay: day
-        )
-        let codexBaseline = prepareBaseline(
-            previous: state.lastCodexModelTotals,
-            hasBaseline: state.hasCodexBaseline,
-            baselineDay: state.codexBaselineDay,
-            currentDay: day
-        )
-        let claudeActivity = activity(
-            current: capture.claudeModelTotals,
-            previous: claudeBaseline.previous,
-            hasBaseline: claudeBaseline.hasBaseline
-        )
-        let codexActivity = activity(
-            current: capture.codexModelTotals,
-            previous: codexBaseline.previous,
-            hasBaseline: codexBaseline.hasBaseline
-        )
+        let claudeRoll = rollBaseline(current: capture.claudeModelTotals, last: state.lastClaudeModelTotals,
+                                      seeded: state.hasClaudeBaseline, since: state.claudeBaselineDay, today: today)
+        (state.lastClaudeModelTotals, state.hasClaudeBaseline, state.claudeBaselineDay) =
+            (claudeRoll.totals, claudeRoll.seeded, claudeRoll.since)
+        let codexRoll = rollBaseline(current: capture.codexModelTotals, last: state.lastCodexModelTotals,
+                                     seeded: state.hasCodexBaseline, since: state.codexBaselineDay, today: today)
+        (state.lastCodexModelTotals, state.hasCodexBaseline, state.codexBaselineDay) =
+            (codexRoll.totals, codexRoll.seeded, codexRoll.since)
 
-        let nextClaudeBaseline = updatedBaseline(
-            current: capture.claudeModelTotals,
-            prepared: claudeBaseline,
-            existingDay: state.claudeBaselineDay,
-            currentDay: day
-        )
-        state.lastClaudeModelTotals = nextClaudeBaseline.totals
-        state.hasClaudeBaseline = nextClaudeBaseline.hasBaseline
-        state.claudeBaselineDay = nextClaudeBaseline.day
-
-        let nextCodexBaseline = updatedBaseline(
-            current: capture.codexModelTotals,
-            prepared: codexBaseline,
-            existingDay: state.codexBaselineDay,
-            currentDay: day
-        )
-        state.lastCodexModelTotals = nextCodexBaseline.totals
-        state.hasCodexBaseline = nextCodexBaseline.hasBaseline
-        state.codexBaselineDay = nextCodexBaseline.day
-
-        let claude5h: Double?
-        let claudeWeek: Double?
-        let claudeFable: Double?
-        if let claudeUpdated = capture.claudeUpdated,
-           claudeUpdated == state.lastClaudeUpdated,
-           capture.claudeOrg == state.lastClaudeOrg {
-            claude5h = nil
-            claudeWeek = nil
-            claudeFable = nil
-        } else {
-            claude5h = normalized(capture.claudeFiveHourRemaining)
-            claudeWeek = normalized(capture.claudeWeekRemaining)
-            claudeFable = normalized(capture.claudeFableWeekRemaining)
-            if (claude5h != nil || claudeWeek != nil || claudeFable != nil),
-               let claudeUpdated = capture.claudeUpdated {
-                state.lastClaudeUpdated = claudeUpdated
+        // 额度读数的「更新时间」没变，说明还是上一次那份数据：这一分钟不记，免得画出一段假的平线。
+        var claudeNew: (five: Double?, week: Double?, fable: Double?) = (nil, nil, nil)
+        let claudeRepeated = capture.claudeUpdated != nil && capture.claudeUpdated == state.lastClaudeUpdated
+            && capture.claudeOrg == state.lastClaudeOrg
+        if !claudeRepeated {
+            claudeNew = (normalized(capture.claudeFiveHourRemaining), normalized(capture.claudeWeekRemaining),
+                         normalized(capture.claudeFableWeekRemaining))
+            if let stamp = capture.claudeUpdated, claudeNew.five != nil || claudeNew.week != nil || claudeNew.fable != nil {
+                state.lastClaudeUpdated = stamp
                 state.lastClaudeOrg = capture.claudeOrg
-                changed = true
+                dirty = true
             }
         }
 
-        let codexWeek: Double?
-        if let codexUpdated = capture.codexUpdated, codexUpdated == state.lastCodexUpdated {
-            codexWeek = nil
-        } else {
-            codexWeek = normalized(capture.codexWeekRemaining)
-            if codexWeek != nil, let codexUpdated = capture.codexUpdated {
-                state.lastCodexUpdated = codexUpdated
-                changed = true
+        var codexNew: Double?
+        if !(capture.codexUpdated != nil && capture.codexUpdated == state.lastCodexUpdated) {
+            codexNew = normalized(capture.codexWeekRemaining)
+            if codexNew != nil, let stamp = capture.codexUpdated {
+                state.lastCodexUpdated = stamp
+                dirty = true
             }
         }
 
-        let grokRem: Double?
-        if let grokUpdated = capture.grokUpdated, grokUpdated == state.lastGrokUpdated {
-            grokRem = nil
-        } else {
-            grokRem = normalized(capture.grokRemaining)
-            if grokRem != nil, let grokUpdated = capture.grokUpdated {
-                state.lastGrokUpdated = grokUpdated
-                changed = true
+        var grokNew: Double?
+        if !(capture.grokUpdated != nil && capture.grokUpdated == state.lastGrokUpdated) {
+            grokNew = normalized(capture.grokRemaining)
+            if grokNew != nil, let stamp = capture.grokUpdated {
+                state.lastGrokUpdated = stamp
+                dirty = true
             }
         }
 
-        let agyRemaining: [String: Double]?
-        if let agyUpdated = capture.antigravityUpdated, agyUpdated == state.lastAntigravityUpdated {
-            agyRemaining = nil
-        } else {
-            agyRemaining = normalizedWindows(capture.antigravityRemaining)
-            if agyRemaining != nil, let agyUpdated = capture.antigravityUpdated {
-                state.lastAntigravityUpdated = agyUpdated
-                changed = true
+        var agyNew: [String: Double]?
+        if !(capture.antigravityUpdated != nil && capture.antigravityUpdated == state.lastAntigravityUpdated) {
+            agyNew = normalizedWindows(capture.antigravityRemaining)
+            if agyNew != nil, let stamp = capture.antigravityUpdated {
+                state.lastAntigravityUpdated = stamp
+                dirty = true
             }
         }
 
-        let incoming = QuotaHistoryPoint(
+        let fresh = QuotaHistoryPoint(
             timestamp: minute,
-            claudeFiveHourRemaining: claude5h,
-            claudeWeekRemaining: claudeWeek,
-            claudeFableWeekRemaining: claudeFable,
-            codexWeekRemaining: codexWeek,
-            claudeActivity: claudeActivity,
-            codexActivity: codexActivity,
-            grokRemaining: grokRem,
+            claudeFiveHourRemaining: claudeNew.five,
+            claudeWeekRemaining: claudeNew.week,
+            claudeFableWeekRemaining: claudeNew.fable,
+            codexWeekRemaining: codexNew,
+            claudeActivity: claudeRoll.activity,
+            codexActivity: codexRoll.activity,
+            grokRemaining: grokNew,
             claudeOrg: capture.claudeOrg,
-            antigravityRemaining: agyRemaining
+            antigravityRemaining: agyNew
         )
+        let worthKeeping = [claudeNew.five, claudeNew.week, claudeNew.fable, codexNew, grokNew].contains { $0 != nil }
+            || agyNew != nil || !fresh.claudeActivity.isEmpty || !fresh.codexActivity.isEmpty
 
-        let hasUsefulData = incoming.claudeFiveHourRemaining != nil ||
-            incoming.claudeWeekRemaining != nil ||
-            incoming.claudeFableWeekRemaining != nil ||
-            incoming.codexWeekRemaining != nil ||
-            incoming.grokRemaining != nil ||
-            incoming.antigravityRemaining != nil ||
-            !incoming.claudeActivity.isEmpty ||
-            !incoming.codexActivity.isEmpty
-
-        if hasUsefulData {
-            if let lastIndex = points.indices.last, points[lastIndex].timestamp == minute {
-                let merged = merge(points[lastIndex], with: incoming)
-                if merged != points[lastIndex] {
-                    points[lastIndex] = merged
-                    changed = true
+        if worthKeeping {
+            if let last = points.indices.last, points[last].timestamp == minute {
+                let combined = merge(points[last], with: fresh)
+                if combined != points[last] {
+                    points[last] = combined
+                    dirty = true
                 }
             } else {
-                points.append(incoming)
-                changed = true
+                points.append(fresh)
+                dirty = true
             }
         }
 
-        if changed || nextClaudeBaseline.changed || nextCodexBaseline.changed {
+        if dirty || claudeRoll.touched || codexRoll.touched {
             state.points = points
             saveState()
         }
@@ -465,38 +425,6 @@ final class QuotaHistoryStore: ObservableObject {
             if $0.tokenDelta == $1.tokenDelta { return $0.model < $1.model }
             return $0.tokenDelta > $1.tokenDelta
         }
-    }
-
-    private func prepareBaseline(
-        previous: [String: Int],
-        hasBaseline: Bool,
-        baselineDay: Int?,
-        currentDay: Int
-    ) -> (previous: [String: Int], hasBaseline: Bool, dayChanged: Bool) {
-        let dayChanged = baselineDay != nil && baselineDay != currentDay
-        if dayChanged {
-            return ([:], false, true)
-        }
-        return (previous, hasBaseline, false)
-    }
-
-    private func updatedBaseline(
-        current: [String: Int],
-        prepared: (previous: [String: Int], hasBaseline: Bool, dayChanged: Bool),
-        existingDay: Int?,
-        currentDay: Int
-    ) -> (totals: [String: Int], hasBaseline: Bool, day: Int?, changed: Bool) {
-        // A successful top-level refresh can still contain an empty tool range when one
-        // scanner fails. Preserve a non-empty same-day baseline so recovery does not
-        // attribute the whole day to one minute.
-        let shouldReplace = prepared.dayChanged || !prepared.hasBaseline ||
-            !current.isEmpty || prepared.previous.isEmpty
-        guard shouldReplace else {
-            return (prepared.previous, prepared.hasBaseline, existingDay, false)
-        }
-        let changed = prepared.previous != current ||
-            !prepared.hasBaseline || existingDay != currentDay
-        return (current, true, currentDay, changed)
     }
 
     private func merge(
