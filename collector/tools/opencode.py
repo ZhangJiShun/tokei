@@ -89,6 +89,7 @@ def message_usage(message, book, session_id="", created_ms=0):
             price = book.price(price_id)
             cost = (usage["in"] / 1e6 * price["in"] + (usage["out"] + usage["reason"]) / 1e6 * price["out"]
                     + usage["cr"] / 1e6 * price["cache_read"] + usage["cw"] / 1e6 * price["cache_write"])
+            cost *= book.grok_long_prompt_factor(price_id, usage["in"] + usage["cr"] + usage["cw"])
     cost_cny = 0.0
     official = (deepseek_price.official_price(model, created, book)
                 if message.get("providerID") in ("deepseek", "deepseek-official") else None)

@@ -7,7 +7,7 @@ grok-4.7 / 4.6 / 4.5 / 4.3 与 grok-4.20 的三个 0309 变体都有「≥ 200k�
 import unittest
 
 from collector.core.pricing import PriceBook
-from collector.tools import grok
+from collector.tools import grok, openclaw, opencode, pi
 
 # 官方表里 < 200k 的价格（美元 / 百万 token）：输入、缓存读、输出
 OFFICIAL = {
@@ -54,6 +54,21 @@ class GrokLongContextTests(unittest.TestCase):
         self.assertEqual(grok.record_cost(ticks, "grok-4.7", book), 1.0)
         two_calls = {"in": 300_000, "out": 0, "calls": 2}
         self.assertAlmostEqual(grok.record_cost(two_calls, "grok-4.7", book), 0.6, places=8)
+
+    def test_other_per_request_tools_apply_the_same_rule(self):
+        book = official_book()
+        for prompt, factor in ((199_999, 1), (200_000, 2)):
+            base = ((prompt - 50_000) * 2.0 + 50_000 * 0.5 + 10_000 * 6.0) / 1e6 * factor
+            with self.subTest(prompt=prompt):
+                usage = {"input": prompt - 50_000, "output": 10_000, "cacheRead": 50_000}
+                self.assertAlmostEqual(pi.usage_cost(usage, "grok-4.7", book), base, places=8)
+                message = {"role": "assistant", "modelID": "grok-4.7", "time": {"created": 1_765_000_000_000},
+                           "tokens": {"input": prompt - 50_000, "output": 10_000, "cache": {"read": 50_000}}}
+                self.assertAlmostEqual(opencode.message_usage(message, book)["cost"], base, places=8)
+                event = {"timestamp": "2026-12-15T10:00:00Z", "message": {
+                    "role": "assistant", "model": "grok-4.7",
+                    "usage": {"input": prompt - 50_000, "output": 10_000, "cacheRead": 50_000}}}
+                self.assertAlmostEqual(openclaw.usage_record(event, book)["cost"], base, places=8)
 
 
 if __name__ == "__main__":

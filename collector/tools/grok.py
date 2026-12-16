@@ -13,7 +13,7 @@ import os
 from bisect import bisect_left, bisect_right
 from urllib.parse import unquote
 
-from ..core import ledger, paths, perf, price_data
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
@@ -423,9 +423,8 @@ def record_cost(record, model, book):
             + int(record.get("cw", 0) or 0) * price["cache_write"]
             + (int(record.get("out", 0) or 0) + int(record.get("reason", 0) or 0)) * price["out"]) / 1_000_000
     prompt = sum(int(record.get(key, 0) or 0) for key in ("in", "cr", "cw"))
-    tier = price_data.GROK_LONG_PROMPT_TIERS.get(price_id)
-    if tier and record.get("calls", 1) == 1 and prompt >= tier[0]:
-        cost *= tier[1]
+    if record.get("calls", 1) == 1:
+        cost *= book.grok_long_prompt_factor(price_id, prompt)
     return cost
 
 
