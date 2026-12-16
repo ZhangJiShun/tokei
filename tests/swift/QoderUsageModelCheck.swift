@@ -1,56 +1,43 @@
 import Foundation
 
-private enum TestFailure: Error {
-    case assertion(String)
+private struct Mismatch: Error, CustomStringConvertible {
+    let description: String
 }
 
-private func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
-    if !condition() { throw TestFailure.assertion(message) }
+private func require(_ ok: Bool, _ label: String) throws {
+    guard ok else { throw Mismatch(description: label) }
+}
+
+private func parse<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+    try JSONDecoder().decode(type, from: Data(json.utf8))
 }
 
 @main
 struct QoderUsageModelCheck {
     static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
         L10n.forcedLanguage = .zh
-        let cli = try JSONDecoder().decode(QoderRange.self, from: Data("""
-        {
-          "in": 115,
-          "out": 35,
-          "cr": 60,
-          "cw": 15,
-          "credits": 5.2,
-          "usage_calls": 3,
-          "usage_available": true,
-          "sessions": 1,
-          "calls": 4,
-          "sub_agents": 1,
-          "turns": 2,
-          "tools": 6,
-          "est": 99
-        }
-        """.utf8))
-        try expect(cli.in == 115, "Qoder CLI non-cache input")
-        try expect(cli.cr == 60, "Qoder CLI cache read")
-        try expect(cli.cw == 15, "Qoder CLI cache write")
-        try expect(cli.out == 35, "Qoder CLI output")
-        try expect(cli.totalTokens == 225, "Qoder CLI exact total")
-        try expect(cli.usage_available, "Qoder CLI exact usage flag")
-        try expect(cli.usage_calls == 3, "Qoder CLI exact usage calls")
-        try expect(abs(cli.credits - 5.2) < 0.000_001, "Qoder CLI credits")
 
-        let work = try JSONDecoder().decode(QoderRange.self, from: Data("""
-        {"in": 19, "out": 11, "sessions": 2, "calls": 3}
-        """.utf8))
-        try expect(work.totalTokens == 30, "QoderWork token total")
-        try expect(work.cr == 0 && work.cw == 0, "QoderWork must not inherit CLI cache tokens")
-        try expect(work.credits == 0, "QoderWork must not inherit CLI credits")
+        // 命令行版：四类 token 都有，est 字段不参与总数。
+        let cli = try parse(QoderRange.self, """
+        {"in":115,"out":35,"cr":60,"cw":15,"credits":5.2,"usage_calls":3,
+         "usage_available":true,"sessions":1,"calls":4,"sub_agents":1,
+         "turns":2,"tools":6,"est":99}
+        """)
+        try require(cli.in == 115 && cli.out == 35, "CLI 输入输出")
+        try require(cli.cr == 60 && cli.cw == 15, "CLI 缓存读写")
+        try require(cli.totalTokens == 115 + 35 + 60 + 15, "CLI 总数")
+        try require(cli.usage_available && cli.usage_calls == 3, "CLI 精确用量标记")
+        try require(abs(cli.credits - 5.2) < 1e-6, "CLI 积分")
 
-        let desktop = try JSONDecoder().decode(QoderIdeRange.self, from: Data("""
-        {"in": 90, "cached": 10, "out": 5, "calls": 1}
-        """.utf8))
-        try expect(desktop.in + desktop.cached + desktop.out == 105,
-                   "Qoder Desktop keeps its own token contract")
+        // QoderWork：只有输入输出，不继承命令行版的缓存与积分。
+        let work = try parse(QoderRange.self, #"{"in":19,"out":11,"sessions":2,"calls":3}"#)
+        try require(work.totalTokens == 30, "QoderWork 总数")
+        try require(work.cr == 0 && work.cw == 0, "QoderWork 无缓存")
+        try require(work.credits == 0, "QoderWork 无积分")
+
+        // 桌面端：自己的字段名（cached），三项相加。
+        let ide = try parse(QoderIdeRange.self, #"{"in":90,"cached":10,"out":5,"calls":1}"#)
+        try require([ide.in, ide.cached, ide.out].reduce(0, +) == 105, "桌面端合计")
 
         print("qoder usage model checks passed")
     }
