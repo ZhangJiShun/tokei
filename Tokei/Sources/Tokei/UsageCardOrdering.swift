@@ -1,15 +1,14 @@
 import Foundation
 
+/// 总览里工具卡片的先后：当前范围用得越多越靠前。
 enum UsageCardOrdering {
-    /// Equal totals retain the input order, including quota-only cards.
+    /// 按 token 从多到少排（负数当 0）；一样多的（包括只有额度、没有用量的卡）保持传进来的先后。
     static func sorted<T>(_ cards: [T], tokens: (T) -> Int) -> [T] {
-        let ranked: [(index: Int, card: T, total: Int)] = cards.enumerated().map { index, card in
-            (index, card, max(0, tokens(card)))
+        let totals = cards.map { Swift.max(0, tokens($0)) }
+        let order = totals.indices.sorted { a, b in
+            totals[a] != totals[b] ? totals[a] > totals[b] : a < b
         }
-        let ordered = ranked.sorted { lhs, rhs in
-            lhs.total == rhs.total ? lhs.index < rhs.index : lhs.total > rhs.total
-        }
-        return ordered.map { $0.card }
+        return order.map { cards[$0] }
     }
     /// 工具 id → 当前范围里这张卡片的 token 数。口径和各自的卡片一致；
     /// 额度百分比、credits、上下文窗口大小都不是用量，不算。
@@ -68,7 +67,9 @@ enum UsageCardOrdering {
         ]
     }()
 
-    static func tokens(for id: String, usage u: Usage, range: RangeKey) -> Int {
-        tokenCounters[id]?(u, range) ?? 0
+    /// 某张卡在这个范围里的 token；不认识的工具 id 算 0。
+    static func tokens(for id: String, usage: Usage, range: RangeKey) -> Int {
+        guard let count = tokenCounters[id] else { return 0 }
+        return count(usage, range)
     }
 }
