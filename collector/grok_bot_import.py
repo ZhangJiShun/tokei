@@ -32,6 +32,21 @@ def export_path(ctx):
     return os.path.join(paths.user_dir(), "grok_bot_exports", scope + ".json")
 
 
+def days_with_exports(ctx, days):
+    """逐日表并上账单导出：同一天导出的 token 合计更大才用导出的（导出只补缺口，不叠加）；不改传入的表。"""
+    merged = dict(days) if isinstance(days, dict) else {}
+    path = export_path(ctx)
+    exported = common.load_json(path, {}) if path else {}
+    for day, row in (exported.items() if isinstance(exported, dict) else ()):
+        if not isinstance(row, dict):
+            continue
+        current = merged.get(day)
+        kept = common.usage_int(current.get("tokens")) if isinstance(current, dict) else 0
+        if common.usage_int(row.get("tokens")) > kept:
+            merged[day] = row
+    return merged
+
+
 def _count(value):
     number = common.integer(value)
     return number if number is not None and number >= 0 else 0

@@ -116,4 +116,11 @@ def gather(scanners, tool_names, cache_dir=None, today=None):
     result = collect(scanners, tool_names, cache_dir=cache_dir, with_days=True)
     ledger = read_json(ledger_path(), {})
     provider = read_json(provider_days_path(), {})
+    if isinstance(provider, dict):
+        # 手动导入的 Grok Bot 账单补进逐日明细（只在读出时并入）
+        from .. import grok_bot_import
+        from ..quotas.context import Context
+        days = grok_bot_import.days_with_exports(Context(), provider.get("grok_bot"))
+        if days:
+            provider = dict(provider, grok_bot=days)
     return Inputs({name: result.get(name) for name in tool_names}, ledger, provider, today)
