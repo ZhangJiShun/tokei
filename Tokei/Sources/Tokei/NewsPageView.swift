@@ -97,11 +97,9 @@ struct NewsPageView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(L("AI 热点榜"))
-                    .font(.system(size: Theme.fontSize(15), weight: .bold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(15, Theme.tPrimary, weight: .bold)
                 Text(L("过去 48 小时讨论最多"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 hotStatus
@@ -127,12 +125,10 @@ struct NewsPageView: View {
                 if store.hot.count > 3 {
                     HStack(alignment: .firstTextBaseline) {
                         Text(L("继续看 No.04–%@", String(format: "%02d", store.hot.count)))
-                            .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(10.5, Theme.tSecondary, weight: .semibold)
                         Spacer()
                         Text(L("讨论账号"))
-                            .font(.system(size: Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .ink(9.5, Theme.tTertiary)
                     }
                     .padding(.horizontal, 4)
                     .padding(.top, 16)
@@ -182,8 +178,7 @@ struct NewsPageView: View {
                 expandHint(open: heroOpen, closed: L("展开"))
             }
             Text(topic.title)
-                .font(.system(size: Theme.fontSize(18), weight: .bold))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(18, Theme.tPrimary, weight: .bold)
                 .lineSpacing(1)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 7)
@@ -204,12 +199,10 @@ struct NewsPageView: View {
                     .tracking(-0.8)
                     .foregroundStyle(Theme.tPrimary)
                 Text(L("个账号在讨论"))
-                    .font(.system(size: Theme.fontSize(10.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10.5, Theme.tSecondary)
                 Spacer(minLength: 6)
                 Text(L("%@ 个来源 · %@", topic.sourceCount, NewsText.ago(topic.latestAt, now: now)))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
                     .lineLimit(1)
             }
             .padding(.top, 11)
@@ -249,8 +242,7 @@ struct NewsPageView: View {
                 if store.newIDs.contains(topic.id) { NewsNewTag() }
             }
             Text(topic.title)
-                .font(.system(size: Theme.fontSize(13), weight: .semibold))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(13, Theme.tPrimary, weight: .semibold)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
@@ -260,8 +252,7 @@ struct NewsPageView: View {
                     .font(Font.num(Theme.fontSize(18), .bold))
                     .foregroundStyle(Theme.tPrimary)
                 Text(L("个账号在讨论"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
                     .lineLimit(1)
             }
             NewsHeatBar(ratio: ratio(topic), height: 4).padding(.top, 7)
@@ -289,16 +280,14 @@ struct NewsPageView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if showFullTitle {
                     Text(topic.title)
-                        .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(12.5, Theme.tPrimary, weight: .semibold)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         rankLabel(topic.rank, size: 9)
                         if !agoText.isEmpty {
                             Text("· \(agoText)")
-                                .font(.system(size: Theme.fontSize(9.5)))
-                                .foregroundStyle(Theme.tTertiary)
+                                .ink(9.5, Theme.tTertiary)
                         }
                     }
                 }
@@ -412,8 +401,7 @@ struct NewsPageView: View {
 
     private func digestNote(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: Theme.fontSize(11)))
-            .foregroundStyle(Theme.tTertiary)
+            .ink(11, Theme.tTertiary)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -518,13 +506,11 @@ struct NewsPageView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     SwapIn(value: L("%@ · 日报", parts?.weekday ?? "")) { Text($0) }
-                        .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(12, Theme.tPrimary, weight: .semibold)
                     SwapIn(value: NewsText.relativeDay(date, now: now) ?? "") { rel in
                         if !rel.isEmpty {
                             Text(rel)
-                                .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                                .foregroundStyle(Theme.tSecondary)
+                                .ink(9, Theme.tSecondary, weight: .semibold)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
                                 .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.controlFill))
@@ -532,8 +518,7 @@ struct NewsPageView: View {
                     }
                 }
                 Text(L("08:00 发布"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
             }
             Spacer(minLength: 6)
             dayButton(0, "chevron.left", enabled: index + 1 < store.dates.count, tip: L("前一天")) {
@@ -572,8 +557,7 @@ struct NewsPageView: View {
             LiquidFXTimeline(trigger: dayPressCount[slot], enabled: Theme.liquid) { fx in
                 let pop = fx.scaled(0.5)
                 Image(systemName: icon)
-                    .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10, Theme.tSecondary, weight: .semibold)
                     .frame(width: 26, height: 26)
                     .background {
                         if Theme.liquid {
@@ -602,15 +586,12 @@ struct NewsPageView: View {
             // 当天没有大事：AIHOT 会写一句「今日安静，无大事发生」。
             VStack(spacing: 7) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: Theme.fontSize(18)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(18, Theme.tTertiary)
                 Text(report.lead?.title ?? L("这一天没有大事"))
-                    .font(.system(size: Theme.fontSize(13.5), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(13.5, Theme.tPrimary, weight: .semibold)
                 if let p = report.lead?.leadParagraph {
                     Text(p)
-                        .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(10.5, Theme.tTertiary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -661,8 +642,7 @@ struct NewsPageView: View {
                     .foregroundStyle(Theme.accent)
                 if report.isSingleLeadOnly, let category = matched?.category {
                     Text("· \(category.title)")
-                        .font(.system(size: Theme.fontSize(9.5), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9.5, Theme.tTertiary, weight: .medium)
                 }
                 Spacer(minLength: 6)
                 if canExpand {
@@ -670,8 +650,7 @@ struct NewsPageView: View {
                 }
             }
             Text(lead.title)
-                .font(.system(size: Theme.fontSize(16), weight: .bold))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(16, Theme.tPrimary, weight: .bold)
                 .lineSpacing(1)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 5)
@@ -710,14 +689,12 @@ struct NewsPageView: View {
         HStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(isToday ? L("今天共") : L("这期共"))
-                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10.5, Theme.tSecondary, weight: .semibold)
                 Text("\(report.entries.count)")
                     .font(Font.num(Theme.fontSize(15), .bold))
                     .foregroundStyle(Theme.tPrimary)
                 Text(L("条"))
-                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10.5, Theme.tSecondary, weight: .semibold)
             }
             .fixedSize()
             rule
@@ -817,8 +794,7 @@ struct NewsPageView: View {
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
-                    .font(.system(size: Theme.fontSize(12.5), weight: .medium))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(12.5, Theme.tPrimary, weight: .medium)
                     .lineLimit(open ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                 if isLead || isPick || !item.sourceName.isEmpty {
@@ -827,8 +803,7 @@ struct NewsPageView: View {
                         if isPick { NewsBadgeTag(title: L("精选"), tint: NewsTone.pick, fill: NewsTone.pickFill) }
                         if !item.sourceName.isEmpty {
                             Text(item.sourceName)
-                                .font(.system(size: Theme.fontSize(9.5)))
-                                .foregroundStyle(Theme.tTertiary)
+                                .ink(9.5, Theme.tTertiary)
                                 .lineLimit(1)
                         }
                     }
@@ -838,8 +813,7 @@ struct NewsPageView: View {
             switch trailing {
             case .externalLink:
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: Theme.fontSize(9), weight: .medium))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary, weight: .medium)
                     .padding(.top, 3)
             case .chevron(let isOpen):
                 DisclosureChevron(open: isOpen, size: 9).padding(.top, 3)
@@ -880,8 +854,7 @@ struct NewsPageView: View {
         return HStack(alignment: .lastTextBaseline, spacing: 8) {
             if let text {
                 Text(text)
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
                     .lineSpacing(2)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -937,8 +910,7 @@ struct NewsPageView: View {
                     .transition(.opacity)
             }
         }
-        .font(.system(size: Theme.fontSize(9)))
-        .foregroundStyle(Theme.tTertiary)
+        .ink(9, Theme.tTertiary)
         .frame(maxWidth: .infinity)
         .padding(.top, 14)
         .padding(.bottom, 12)
@@ -947,14 +919,11 @@ struct NewsPageView: View {
     private func failureCard(_ title: String, retry: @escaping () -> Void) -> some View {
         VStack(spacing: 8) {
             Image(systemName: store.isRateLimited ? "hourglass" : "wifi.slash")
-                .font(.system(size: Theme.fontSize(18)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(18, Theme.tTertiary)
             Text(title)
-                .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(12.5, Theme.tPrimary, weight: .semibold)
             Text(store.isRateLimited ? L("AIHOT 限制了访问次数，过一会儿会自动恢复") : L("检查一下网络，或稍后再试"))
-                .font(.system(size: Theme.fontSize(10)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(10, Theme.tTertiary)
             if !store.isRateLimited {
                 SettingsActionButton(icon: "arrow.clockwise", title: L("重试"), action: retry)
                     .padding(.top, 2)
@@ -982,8 +951,7 @@ private struct NewsOutline: View {
         let points = expanded ? outline.points : Array(outline.points.prefix(limit ?? 0))
         VStack(alignment: .leading, spacing: 0) {
             Text(Self.highlighted(outline.lead))
-                .font(.system(size: Theme.fontSize(11)))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(11, Theme.tSecondary)
                 .lineSpacing(3.5)
                 .lineLimit(leadLines)
                 .fixedSize(horizontal: false, vertical: true)
@@ -993,11 +961,9 @@ private struct NewsOutline: View {
                     ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("•")
-                                .font(.system(size: Theme.fontSize(11)))
-                                .foregroundStyle(Theme.tTertiary)
+                                .ink(11, Theme.tTertiary)
                             Text(Self.highlighted(point))
-                                .font(.system(size: Theme.fontSize(11)))
-                                .foregroundStyle(Theme.tSecondary)
+                                .ink(11, Theme.tSecondary)
                                 .lineSpacing(3.5)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)

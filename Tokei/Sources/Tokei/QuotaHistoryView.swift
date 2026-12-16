@@ -119,11 +119,9 @@ struct QuotaHistoryView: View, Equatable {
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(daily ? L("用量趋势") : L("额度轨迹"))
-                    .font(.system(size: Theme.fontSize(14), weight: .bold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(14, Theme.tPrimary, weight: .bold)
                 Text(daily ? L("按天聚合 · 真实 token 消耗") : L("按分钟聚合 · 剩余额度"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
             }
             // 380 宽放不下两组选项并排：工具一行、时间范围一行，各占满宽度。
             if !daily {
@@ -244,8 +242,7 @@ struct QuotaHistoryView: View, Equatable {
                 + (effectiveAccount == nil ? "" : " " + L("多账号时每个账号只有它登录期间的采样，没登录的时段曲线保持最后一次读数。"))
         }
         return Text(text)
-            .font(.system(size: Theme.fontSize(9.5)))
-            .foregroundStyle(Theme.tTertiary)
+            .ink(9.5, Theme.tTertiary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -283,8 +280,7 @@ struct QuotaCycleSection: View {
                     HStack {
                         Spacer()
                         Text(L("所有订阅的额度重置时间都拿不到，定位不了周期"))
-                            .font(.system(size: Theme.fontSize(11)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .ink(11, Theme.tTertiary)
                         Spacer()
                     }
                     .frame(height: 58)
@@ -300,8 +296,7 @@ struct QuotaCycleSection: View {
             if selection.cycleTool == nil {
                 ForEach(detail.payload?.missing ?? [], id: \.self) { tool in
                     Text(recoveryHint(for: tool))
-                        .font(.system(size: Theme.fontSize(9)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9, Theme.tTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -364,11 +359,9 @@ struct QuotaCycleSection: View {
         return VStack(alignment: .leading, spacing: 9) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("一个额度周期用了多少"))
-                    .font(.system(size: Theme.fontSize(14), weight: .bold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(14, Theme.tPrimary, weight: .bold)
                 Text(subtitle)
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
             }
             if keys.count > 1 {
                 ChoiceSegmented(options: [(id: String?.none, label: L("全部"))] + keys.map { (id: String?.some($0), label: name($0)) },
@@ -463,8 +456,7 @@ struct QuotaCycleSection: View {
                 let title = cycle.tool == "antigravity" ? "Antigravity · \(L10n.data(cycle.window_title ?? ""))"
                     : L(cycle.isMonthly ? "%@ 月额度" : "%@ 周额度", name(cycle.tool))
                 Text(title)
-                    .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(12, Theme.tPrimary, weight: .semibold)
                     .swapTransition(title)
                 if let number = accountNumber(key) {
                     AccountBadge(number: number, tint: tint(cycle.tool))
@@ -477,8 +469,7 @@ struct QuotaCycleSection: View {
                 Spacer()
                 let countdown = Fmt.countdown(cycle.end)
                 Text(L("%@ 后重置", countdown))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
                     .swapTransition(countdown)
             }
             HStack(alignment: .center, spacing: 16) {
@@ -517,8 +508,7 @@ struct QuotaCycleSection: View {
                 Text(cycle.tokensKnown
                      ? L("token 数按换号时间点分给账号（估算）；已用 % 来自官方额度读数，不受影响。")
                      : L("这个周期开始时还没有换号记录，token 分不到账号；已用 % 来自官方额度读数。"))
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             let devices = cycle.deviceBreakdown
@@ -531,8 +521,7 @@ struct QuotaCycleSection: View {
             }
             if cycle.usage_scope == "local" {
                 Text(L("Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。"))
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary)
             }
         }
     }
@@ -542,8 +531,7 @@ struct QuotaCycleSection: View {
         let tokens = cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—"
         return VStack(alignment: .leading, spacing: 2) {
             Text(L("这个周期已经用了"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9.5, Theme.tTertiary)
             Text(tokens)
                 .font(.num(Theme.fontSize(22), .medium))
                 .foregroundStyle(cycle.tokensKnown ? Theme.tPrimary : Theme.tTertiary)
@@ -564,8 +552,7 @@ struct QuotaCycleSection: View {
     private func fullQuotaColumn(_ projected: Int, cost: Double?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(L("用满额度约"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9.5, Theme.tTertiary)
             Text(Fmt.human(projected))
                 .font(.num(Theme.fontSize(22), .medium))
                 .foregroundStyle(Theme.tSecondary)
@@ -596,12 +583,10 @@ struct QuotaCycleSection: View {
         let folded = max(0, rows.count - Self.shownPastCycles)
         return VStack(alignment: .leading, spacing: 6) {
             Text(compactTitle ? L("过去几个周期") : L("%@ 过去几个周期", historyName))
-                .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(11, Theme.tSecondary, weight: .semibold)
             if rows.contains(where: { !$0.isMonthly && $0.durationDays < 6.5 }) {
                 Text(L("不足 7 天的是重置时间被提前重锚，额度提前重置，长度不一样不能直接比。"))
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             // 按行号认行：切工具时同一行原地换内容；更早的周期收在统一折叠组件里。
@@ -630,8 +615,7 @@ struct QuotaCycleSection: View {
             }
             if fragments > 0 {
                 Text(L("已隐藏 %@ 个不足 1 天的碎片周期", "\(fragments)"))
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary)
             }
         }
     }
@@ -711,8 +695,7 @@ private struct UsedRing: View {
                     .foregroundStyle(Theme.tPrimary)
                     .swapTransition(used)
                 Text("%")
-                    .font(.system(size: Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(8.5, Theme.tSecondary)
             }
         }
         .frame(width: 60, height: 60)
@@ -770,8 +753,7 @@ struct QuotaTrajectorySection: View {
                 let value = projection.latestValues[window]
                 VStack(alignment: .leading, spacing: 3) {
                     Text(window == "5 小时" ? L("5h 剩余") : L("%@ 剩余", L(window))) // l10n-ignore
-                        .font(.system(size: Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9.5, Theme.tTertiary)
                         .lineLimit(1)
                     Text(value.map { String(format: "%.1f%%", $0) } ?? "—")
                         .font(.system(size: Theme.fontSize(15), weight: .bold, design: .rounded))
@@ -780,8 +762,7 @@ struct QuotaTrajectorySection: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(L("采样点"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
                 Text("\(projection.points.count)")
                     .font(.system(size: Theme.fontSize(15), weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.tPrimary)
@@ -789,8 +770,7 @@ struct QuotaTrajectorySection: View {
             if let biggest = projection.dropEvents.max(by: { $0.drop < $1.drop }) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(L("最大区间下降"))
-                        .font(.system(size: Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9.5, Theme.tTertiary)
                     Text(String(format: "-%.1f%% / %dmin", biggest.drop, biggest.durationMinutes))
                         .font(.num(Theme.fontSize(12), .semibold))
                         .foregroundStyle(color(biggest.window))
@@ -806,8 +786,7 @@ struct QuotaTrajectorySection: View {
                 .foregroundStyle(color(event.window))
             VStack(alignment: .leading, spacing: 3) {
                 Text(event.isFullRecovery ? L("最近回满") : L("最近回升"))
-                    .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(10.5, Theme.tPrimary, weight: .semibold)
                 Text("\(Fmt.mdhmFormatter.string(from: event.timestamp)) · \(L(event.window)) · \(String(format: "%.0f%% → %.0f%%", event.previousRemaining, event.remaining))")
                     .font(.num(Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary)
@@ -830,13 +809,11 @@ struct QuotaTrajectorySection: View {
                 .font(.system(size: Theme.fontSize(24)))
                 .foregroundStyle(tool.tint.opacity(0.8))
             Text(L("正在开始记录额度轨迹"))
-                .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(12, Theme.tSecondary, weight: .semibold)
             Text(accountScoped
                  ? L("曲线只在这个账号登录时记录；换号之前的记录没有账号标记，画不进来。")
                  : L("Tokei 每 30 秒刷新，曲线按分钟聚合。保持应用运行后，这里会逐步出现数据。"))
-                .font(.system(size: Theme.fontSize(10)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(10, Theme.tTertiary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -862,8 +839,7 @@ struct QuotaTrajectorySection: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(L("每天用了多少额度"))
-                        .font(.system(size: Theme.fontSize(12), weight: .bold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(12, Theme.tPrimary, weight: .bold)
                     Text(L(window))
                         .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
                         .foregroundStyle(color(window))
@@ -887,8 +863,7 @@ struct QuotaTrajectorySection: View {
                             .frame(width: 64, alignment: .trailing)
                         if day.refills > 0 {
                             Text(L("回升 ×%@", day.refills))
-                                .font(.system(size: Theme.fontSize(9)))
-                                .foregroundStyle(Theme.tTertiary)
+                                .ink(9, Theme.tTertiary)
                                 .tip(L("当天额度回升的次数（滚动窗口里旧用量过期时会回升）"))
                         }
                         Spacer()
@@ -905,12 +880,10 @@ struct QuotaTrajectorySection: View {
         let withDate = span.axisShowsDate
         return VStack(alignment: .leading, spacing: 8) {
             Text(L("最近额度变化"))
-                .font(.system(size: Theme.fontSize(12), weight: .bold))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(12, Theme.tPrimary, weight: .bold)
             if events.isEmpty {
                 Text(L("当前时间范围内还没有检测到明显额度变化"))
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(10, Theme.tTertiary)
             } else {
                 ForEach(Array(events.prefix(8))) { event in
                     HStack(spacing: 8) {
@@ -933,8 +906,7 @@ struct QuotaTrajectorySection: View {
                             .foregroundStyle(event.isRecovery ? color(event.window) : Theme.tPrimary)
                             .frame(width: 62, alignment: .trailing)
                         Text(event.isRecovery ? (event.isFullRecovery ? L("回满") : L("回升")) : L("%@ 分钟", event.durationMinutes))
-                            .font(.system(size: Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .ink(9.5, Theme.tTertiary)
                         ModelActivityText(activity: event.activity)
                         Spacer()
                     }
@@ -947,12 +919,10 @@ struct QuotaTrajectorySection: View {
         let events = frame.projection.activityEvents
         return VStack(alignment: .leading, spacing: 8) {
             Text(L("模型活动标记"))
-                .font(.system(size: Theme.fontSize(12), weight: .bold))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(12, Theme.tPrimary, weight: .bold)
             if events.isEmpty {
                 Text(L("尚未检测到该工具的模型 token 增量"))
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(10, Theme.tTertiary)
             } else {
                 ForEach(Array(events.prefix(8))) { event in
                     HStack(spacing: 8) {
@@ -1117,8 +1087,7 @@ private struct QuotaHistoryChart: View, Equatable {
                     HStack(spacing: 4) {
                         Circle().fill(color(row.window)).frame(width: 5, height: 5)
                         Text(L(row.window))
-                            .font(.system(size: Theme.fontSize(9)))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(9, Theme.tSecondary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text(String(format: "%.1f%%", row.remaining))
@@ -1201,8 +1170,7 @@ struct QuotaUsageTrendCard: View {
                             .font(.system(size: Theme.fontSize(24)))
                             .foregroundStyle(Theme.codex.opacity(0.8))
                         Text(L("账本里还没有这个区间的用量"))
-                            .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(12, Theme.tSecondary, weight: .semibold)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 210)
@@ -1224,8 +1192,7 @@ private struct TrendStat: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9.5, Theme.tTertiary)
             Text(Fmt.human(tokens))
                 .font(.system(size: Theme.fontSize(19), weight: .bold, design: .rounded))
                 .foregroundStyle(tint)
@@ -1321,8 +1288,7 @@ private struct QuotaDailyChart: View {
                 HStack(spacing: 4) {
                     Circle().fill(tool.panelTint).frame(width: 5, height: 5)
                     Text(tool.displayName)
-                        .font(.system(size: Theme.fontSize(9)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(9, Theme.tSecondary)
                     Spacer(minLength: 4)
                     Text(Fmt.human(point.tokens(for: tool.id)) + (credits > 0 ? " · " + L("%@ 积分", Fmt.credits(credits)) : ""))
                         .font(.num(Theme.fontSize(9.5), .semibold))

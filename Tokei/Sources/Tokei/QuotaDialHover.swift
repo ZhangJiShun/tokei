@@ -114,8 +114,7 @@ struct QuotaDialOrbitOverlay: View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(title)
-                .font(.system(size: Theme.fontSize(11)))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(11, Theme.tSecondary)
             Text("\(remaining)%")
                 .font(.num(Theme.fontSize(11.5), .semibold))
                 .foregroundStyle(Theme.tPrimary)

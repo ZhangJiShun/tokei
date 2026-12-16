@@ -59,8 +59,7 @@ struct WakeIconActionButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(9, Theme.tSecondary, weight: .semibold)
                 .frame(width: 18, height: 18)
                 .background(Circle().fill(Theme.controlFill))
                 .opacity(busy ? 0.4 : 1)
@@ -102,8 +101,7 @@ struct WakeSummaryStrip: View {
                     }
                     if let title = item.summaryTitle {
                         Text(title)
-                            .font(.system(size: Theme.fontSize(11)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .ink(11, Theme.tTertiary)
                             .lineLimit(1)
                     }
                     Circle().fill(wakeToneColor(p.summaryTone)).frame(width: 6, height: 6)
@@ -258,8 +256,7 @@ struct WakeTargetRow: View {
                         orchestrator.verifyAuthNow(item.target.id)
                     } label: {
                         Text(isBusy ? L("验证中…") : L("已重登，验证"))
-                            .font(.system(size: Theme.fontSize(10.5), weight: .medium))
-                            .foregroundStyle(Theme.tPrimary)
+                            .ink(10.5, Theme.tPrimary, weight: .medium)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(Capsule().fill(Theme.controlFill))
                     }
@@ -399,8 +396,7 @@ struct WakeGroupBody: View {
                     Rectangle().fill(Theme.separator).frame(height: 0.5)
                     HStack(spacing: 8) {
                         Text(L("关唤醒时仍后台刷新额度"))
-                            .font(.system(size: Theme.fontSize(11)))
-                            .foregroundStyle(Theme.tPrimary)
+                            .ink(11, Theme.tPrimary)
                             .tip(L("开启后，即使关闭某个账号的自动唤醒，Tokei 仍会每隔约 30 分钟只读刷新未登录账号的额度（不发消息、不花 token、不开新 5h 窗口）。"))
                         Spacer(minLength: 6)
                         Toggle("", isOn: $bgRefresh)
@@ -538,8 +534,7 @@ struct QuotaAuthDiagnosticBanner: View {
             Spacer(minLength: 4)
             Button(action: action) {
                 Text(buttonTitle)
-                    .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(10, Theme.tPrimary, weight: .semibold)
                     .padding(.horizontal, 8).padding(.vertical, 3.5)
                     .background(Capsule().fill(Theme.controlFill))
             }

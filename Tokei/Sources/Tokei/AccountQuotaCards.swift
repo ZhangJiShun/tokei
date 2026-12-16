@@ -436,8 +436,7 @@ struct ClaudeAccountManageGroup: View {
                     Rectangle().fill(Theme.separator).frame(height: 0.5)
                     HStack {
                         Text(L("编号按第一次读到的先后排"))
-                            .font(.system(size: Theme.fontSize(10)))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(10, Theme.tSecondary)
                         Spacer(minLength: 8)
                         SettingsActionButton(icon: "arrow.left.arrow.right", title: L("对调编号")) {
                             let swapped = ClaudeAccounts.mutate { registry in
@@ -451,8 +450,7 @@ struct ClaudeAccountManageGroup: View {
                 Rectangle().fill(Theme.separator).frame(height: 0.5)
                 HStack {
                     Text(L("总览里隐藏未登录的账号"))
-                        .font(.system(size: Theme.fontSize(11)))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(11, Theme.tPrimary)
                     Spacer(minLength: 8)
                     Toggle("", isOn: $hideSignedOut)
                         .toggleStyle(PanelSwitchStyle(compact: true))
@@ -536,8 +534,7 @@ struct GrokAccountCard: View {
     private var openSettingsButton: some View {
         Button(action: onOpenSettings) {
             Text(L("去设置开启"))
-                .font(.system(size: Theme.fontSize(11), weight: .medium))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(11, Theme.tPrimary, weight: .medium)
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Capsule().fill(Theme.controlFill))
         }
@@ -651,8 +648,7 @@ struct AntigravityAccountCard: View {
                 } else {
                     ForEach(groups) { group in
                         Text(group.title)
-                            .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(11.5, Theme.tSecondary, weight: .semibold)
                         AccountWindowsView(windows: group.windows, tint: Theme.gemini)
                         AccountPaceLine(windows: group.windows.map { w in
                             var named = w

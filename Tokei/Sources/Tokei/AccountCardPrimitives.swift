@@ -98,8 +98,7 @@ struct AccountIdentityLine: View {
                 }
             }
         }
-        .font(.system(size: Theme.fontSize(11.5)))
-        .foregroundStyle(Theme.tSecondary)
+        .ink(11.5, Theme.tSecondary)
     }
 }
 

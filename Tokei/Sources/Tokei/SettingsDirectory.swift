@@ -78,8 +78,7 @@ struct SettingsDirectoryRow: View {
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(page.tint))
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(page.title)
-                        .font(.system(size: Theme.fontSize(12.5), weight: .semibold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(12.5, Theme.tPrimary, weight: .semibold)
                     (Text(summary).foregroundColor(Theme.tTertiary)
                         + Text(warning.map { " · " + $0 } ?? "").foregroundColor(Theme.warnOrange))
                         .font(.system(size: Theme.fontSize(10)))
@@ -87,8 +86,7 @@ struct SettingsDirectoryRow: View {
                 }
                 Spacer(minLength: 6)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary, weight: .semibold)
             }
             .padding(.vertical, 8)
             .padding(.horizontal, 2)
@@ -120,8 +118,7 @@ struct SettingsBackHeader: View {
             }
             .buttonStyle(DisclosureHeaderStyle(bleed: 6))
             Text(title)
-                .font(.system(size: Theme.fontSize(20), weight: .bold))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(20, Theme.tPrimary, weight: .bold)
                 .lineLimit(1)
         }
         .padding(.horizontal, 4)
@@ -174,8 +171,7 @@ struct SkinPicker: View {
                 bigCard(id: PanelSkin.liquid.rawValue, title: PanelSkin.liquid.name, note: L("macOS 26 起"), preview: liquidPreview)
             }
             Text(L("固定用某一天的"))
-                .font(.system(size: Theme.fontSize(10.5), weight: .medium))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(10.5, Theme.tSecondary, weight: .medium)
             HStack(spacing: 5) {
                 ForEach(PanelSkin.week) { skin in daySwatch(skin) }
             }
@@ -214,12 +210,10 @@ struct SkinPicker: View {
                     .frame(height: 34)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 Text(title)
-                    .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(11.5, Theme.tPrimary, weight: .semibold)
                     .lineLimit(1)
                 Text(note)
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary)
                     .lineLimit(1)
             }
             .padding(7)
@@ -251,8 +245,7 @@ struct SkinPicker: View {
                     .foregroundStyle(on ? Theme.tPrimary : Theme.tSecondary)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Text(skin.weekdayName)
-                    .font(.system(size: Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(8.5, Theme.tTertiary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -268,19 +261,16 @@ struct SkinPicker: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(L("今天 · %1$@%2$@", today.weekdayName, today.name))
-                        .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(11.5, Theme.tPrimary, weight: .semibold)
                     Text(L("每天 0 点自动换下一套"))
-                        .font(.system(size: Theme.fontSize(10)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(10, Theme.tTertiary)
                 }
                 Spacer(minLength: 8)
                 SkinWeekStrip(today: today)
             }
         } else if let fixed = PanelSkin(rawValue: current), fixed != .glass {
             Text(L("固定使用这一套，不再每天轮换。"))
-                .font(.system(size: Theme.fontSize(10.5)))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(10.5, Theme.tSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

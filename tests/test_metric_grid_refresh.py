@@ -28,6 +28,8 @@ class MetricGridRefreshTests(unittest.TestCase):
         reveal = source_block(design, "struct RevealGrow: Equatable")
         reveal += "\n" + source_block(design, "private struct RevealGrowKey: EnvironmentKey")
         reveal += "\n" + source_block(design, "extension EnvironmentValues {\n    var revealGrow")
+        theme = (SRC / "Theme.swift").read_text(encoding="utf-8")
+        source = source.replace("/* PRODUCTION_INK */", source_block(theme, "extension View {\n    /// 一句话定字号"))
         source = source.replace("/* PRODUCTION_REVEAL */", reveal)
         identity_marker = "private enum MetricGridCell: Identifiable"
         identity = source_block(panel, identity_marker) if identity_marker in panel else ""

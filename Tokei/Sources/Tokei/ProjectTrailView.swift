@@ -132,34 +132,7 @@ struct ProjectTrailView: View {
     var body: some View {
         // 切页会重建此视图；按需构建和布局项目行，减少首屏工作。
         LazyVStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Text(L("项目"))
-                    .font(.system(size: Theme.fontSize(15), weight: .bold))
-                    .foregroundStyle(Theme.tPrimary)
-                Spacer()
-                Button {
-                    withAnimation(Motion.expand) { hideProjects.toggle() }
-                } label: {
-                    Image(systemName: hideProjects ? "eye.slash.fill" : "eye")
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.primary.opacity(0.06)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .tip(hideProjects ? L("显示项目名") : L("隐藏项目名"))
-                Button { loadData() } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.primary.opacity(0.06)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .tip(L("刷新"))
-            }
+            titleBar
             searchBar
             HStack(spacing: 8) {
                 ChoiceSegmented(options: [(id: false, label: L("最近")), (id: true, label: L("用量最多"))],
@@ -168,12 +141,10 @@ struct ProjectTrailView: View {
                 Spacer()
             }
             if hideProjects {
-                Text(L("已隐藏 %@ 个项目", projects.count))
-                    .font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
+                Text(L("已隐藏 %@ 个项目", projects.count)).ink(10, Theme.tTertiary)
             } else if cached == nil && loadFailed && !loading {
                 // 读取失败且没有旧数据：不要一直转骨架屏，也不要说「没有项目」。
-                HStack { Spacer(); Text(L("加载失败")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
-                    .frame(height: 80)
+                centeredNote(L("加载失败"))
             } else if loading || cached == nil {
                 VStack(spacing: 8) {
                     SkeletonBlock(height: 84); SkeletonBlock(height: 84); SkeletonBlock(height: 84); SkeletonBlock(height: 84)
@@ -184,8 +155,7 @@ struct ProjectTrailView: View {
                 let pins = pinned
                 let list = filtered(pinned: pins)
                 if list.isEmpty {
-                    HStack { Spacer(); Text(L("无匹配项目")).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary); Spacer() }
-                        .frame(height: 80)
+                    centeredNote(L("无匹配项目"))
                 } else {
                     let cal = Calendar.current
                     let today = cal.startOfDay(for: Date())
@@ -248,11 +218,41 @@ struct ProjectTrailView: View {
         }
     }
 
+    /// 页标题一行：标题 + 「隐藏项目名」「刷新」两个圆形小按钮。
+    private var titleBar: some View {
+        HStack(spacing: 7) {
+            Text(L("项目")).ink(15, Theme.tPrimary, weight: .bold)
+            Spacer()
+            roundButton(hideProjects ? "eye.slash.fill" : "eye",
+                        tip: hideProjects ? L("显示项目名") : L("隐藏项目名")) {
+                withAnimation(Motion.expand) { hideProjects.toggle() }
+            }
+            roundButton("arrow.clockwise", tip: L("刷新")) { loadData() }
+        }
+    }
+
+    private func roundButton(_ symbol: String, tip text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .ink(10, Theme.tTertiary, weight: .medium)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.primary.opacity(0.06)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .tip(text)
+    }
+
+    /// 列表位置上居中的一句灰字（加载失败、没有匹配项）。
+    private func centeredNote(_ text: String) -> some View {
+        HStack { Spacer(); Text(text).ink(11, Theme.tTertiary); Spacer() }
+            .frame(height: 80)
+    }
+
     var searchBar: some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: Theme.fontSize(10), weight: .medium))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(10, Theme.tTertiary, weight: .medium)
             TextField(L("搜索项目…"), text: $selection.query)
                 .font(.system(size: Theme.fontSize(11)))
                 .textFieldStyle(.plain)
@@ -304,68 +304,82 @@ struct ProjectTrailView: View {
         return main + Text(" · " + parent).foregroundColor(Theme.tTertiary).fontWeight(.regular)
     }
 
+    /// 一行里的小字（相对时间、会话数）：9 号三级灰。
+    private func faint(_ text: String) -> some View { Text(text).ink(9, Theme.tTertiary) }
+
+    /// 项目名一行：文件夹图标、名字（重名时带上级目录）、用过的工具色点。
+    private func titleLine(_ p: TrailProject, duplicated: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: Theme.fontSize(10), weight: .medium))
+                .foregroundStyle(Theme.accent.opacity(0.9))
+            nameLabel(p, duplicated: duplicated)
+                .font(.system(size: Theme.fontSize(12), weight: .semibold))
+                .lineLimit(1)
+            ForEach(p.tools, id: \.self) { tool in
+                Circle().fill(toolColor(tool)).frame(width: 5, height: 5)
+            }
+        }
+    }
+
+    /// 最近活跃 · 会话数 · 花费 · 最常用模型。
+    private func statsLine(_ p: TrailProject) -> some View {
+        HStack(spacing: 6) {
+            faint(Fmt.relativeDate(p.last_active))
+            Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
+            Text(L("%@ 个会话", "\(p.sessions)")).ink(9, Theme.tTertiary)
+            Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
+            moneyText(p.cost, p.cost_cny)
+                .font(.system(size: Theme.fontSize(9), weight: .medium))
+                .foregroundStyle(Theme.tSecondary)
+                .moneyTip(p.cost, p.cost_cny)
+            if !p.top_model.isEmpty {
+                Text(L10n.data(p.top_model))
+                    .font(.num(Theme.fontSize(8)))
+                    .foregroundStyle(Theme.tTertiary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    /// 项目里正在监听的本地端口：点一下用浏览器打开。
+    private func portChips(_ ports: [Int]) -> some View {
+        ScrollView(.horizontal, showsIndicators: ports.count > 4) {
+            HStack(spacing: 5) {
+                ForEach(ports, id: \.self) { port in
+                    Button {
+                        guard let url = URL(string: "http://localhost:\(port)") else { return }
+                        NSWorkspace.shared.open(url)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Circle().fill(.green).frame(width: 5, height: 5)
+                            Text("localhost:\(port)")
+                                .font(.num(Theme.fontSize(9), .medium))
+                                .foregroundStyle(Theme.hermes)
+                                .lineLimit(1)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Theme.hermes.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(height: 22)
+    }
+
     func projectRow(_ p: TrailProject, isPinned: Bool, dupNames: Set<String>) -> some View {
         HStack(spacing: 9) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Image(systemName: "folder.fill")
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.accent.opacity(0.9))
-                    nameLabel(p, duplicated: dupNames.contains(p.name))
-                        .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                        .lineLimit(1)
-                    ForEach(p.tools, id: \.self) { t in
-                        Circle().fill(toolColor(t)).frame(width: 5, height: 5)
-                    }
-                }
+                titleLine(p, duplicated: dupNames.contains(p.name))
                 Text(abbreviatePath(p.path))
                     .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: 6) {
-                    Text(Fmt.relativeDate(p.last_active))
-                        .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-                    Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
-                    Text(L("%@ 个会话", "\(p.sessions)"))
-                        .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-                    Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
-                    moneyText(p.cost, p.cost_cny)
-                        .font(.system(size: Theme.fontSize(9), weight: .medium)).foregroundStyle(Theme.tSecondary)
-                        .moneyTip(p.cost, p.cost_cny)
-                    if !p.top_model.isEmpty {
-                        Text(L10n.data(p.top_model))
-                            .font(.num(Theme.fontSize(8)))
-                            .foregroundStyle(Theme.tTertiary)
-                            .lineLimit(1)
-                    }
-                }
-                if let ports = p.ports, !ports.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: ports.count > 4) {
-                        HStack(spacing: 5) {
-                            ForEach(ports, id: \.self) { port in
-                                Button {
-                                    if let url = URL(string: "http://localhost:\(port)") {
-                                        NSWorkspace.shared.open(url)
-                                    }
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Circle().fill(.green).frame(width: 5, height: 5)
-                                        Text("localhost:\(port)")
-                                            .font(.num(Theme.fontSize(9), .medium))
-                                            .foregroundStyle(Theme.hermes)
-                                            .lineLimit(1)
-                                    }
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Capsule().fill(Theme.hermes.opacity(0.12)))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .frame(height: 22)
-                }
+                statsLine(p)
+                if let ports = p.ports, !ports.isEmpty { portChips(ports) }
             }
             Spacer(minLength: 4)
             Button { togglePin(p.path) } label: {
@@ -412,8 +426,7 @@ struct ProjectTrailView: View {
                          : L("显示 %@ 个临时目录项目", "\(n)"))
                     DisclosureChevron(open: showTemporary, size: 8, color: Theme.tSecondary)
                 }
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10, Theme.tSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 2)
                     .contentShape(Rectangle())

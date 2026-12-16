@@ -121,8 +121,7 @@ struct ReminderPopover: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(L("提醒"))
-                    .font(.system(size: Theme.fontSize(12.5), weight: .bold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(12.5, Theme.tPrimary, weight: .bold)
                 Spacer(minLength: 0)
                 ChoiceSegmented(options: [(id: Tab.todo, label: due.isEmpty ? L("待处理") : L("待处理 %@", "\(due.count)")),
                                           (id: Tab.all, label: L("订阅到期日"))],
@@ -151,8 +150,7 @@ struct ReminderPopover: View {
                     .font(.system(size: Theme.fontSize(20)))
                     .foregroundStyle(Theme.okGreen)
                 Text(L("暂无需要处理的事"))
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
@@ -184,11 +182,9 @@ struct ReminderPopover: View {
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(color.opacity(0.16)))
             VStack(alignment: .leading, spacing: 3) {
                 Text(SubscriptionReminderText.title(e, now: now))
-                    .font(.system(size: Theme.fontSize(12), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(12, Theme.tPrimary, weight: .semibold)
                 Text(SubscriptionReminderText.detail(e))
-                    .font(.system(size: Theme.fontSize(10.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10.5, Theme.tSecondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
@@ -217,8 +213,7 @@ struct ReminderPopover: View {
     private func allPage(_ entries: [SubscriptionEntry], now: Int) -> some View {
         if entries.isEmpty {
             Text(L("还没识别到账号"))
-                .font(.system(size: Theme.fontSize(11)))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(11, Theme.tSecondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
         } else {
@@ -236,8 +231,7 @@ struct ReminderPopover: View {
             }
         }
         Text(L("新登录的账号会自动出现在这张表里。能读到官方到期日的自动填好；读不到的在这里或卡片上手填一次。"))
-            .font(.system(size: Theme.fontSize(9.5)))
-            .foregroundStyle(Theme.tTertiary)
+            .ink(9.5, Theme.tTertiary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 4)
     }
@@ -247,13 +241,11 @@ struct ReminderPopover: View {
             Circle().fill(Self.toolColor(e.tool)).frame(width: 7, height: 7)
             VStack(alignment: .leading, spacing: 1) {
                 Text(e.toolName)
-                    .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(11.5, Theme.tPrimary, weight: .semibold)
                 let who = [e.account, e.plan].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 if !who.isEmpty {
                     Text(who)
-                        .font(.system(size: Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(9.5, Theme.tSecondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
             }
@@ -268,8 +260,7 @@ struct ReminderPopover: View {
                         .foregroundStyle(Theme.tTertiary)
                 } else {
                     Text(L("未填写"))
-                        .font(.system(size: Theme.fontSize(11)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(11, Theme.tTertiary)
                 }
             }
             .lineLimit(1)
@@ -346,8 +337,7 @@ private struct ReminderActionButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: Theme.fontSize(10.5), weight: .semibold))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(10.5, Theme.tPrimary, weight: .semibold)
                 .padding(.horizontal, 9).padding(.vertical, 4)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(hover ? Theme.controlFillStrong : Theme.controlFill))

@@ -266,8 +266,7 @@ extension PanelView {
                     .font(.system(size: Theme.fontSize(10)))
                     .foregroundStyle(Theme.codex)
                 Text(L("重置卡"))
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary)
                 Text(L("%@ 张", activeCount))
                     .font(.num(Theme.fontSize(10), .semibold))
                     .foregroundStyle(Theme.tPrimary)
@@ -289,8 +288,7 @@ extension PanelView {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text(L("到期时间"))
-                        .font(.system(size: Theme.fontSize(9.5), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9.5, Theme.tTertiary, weight: .medium)
                     Spacer()
                     Text(Fmt.localTimeZoneCaption())
                         .font(.num(Theme.fontSize(9)))
@@ -304,8 +302,7 @@ extension PanelView {
                             .frame(width: 16, height: 16)
                             .background(Circle().fill(Theme.codex.opacity(0.14)))
                         Text(L("完整重置"))
-                            .font(.system(size: Theme.fontSize(10.5), weight: .medium))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(10.5, Theme.tSecondary, weight: .medium)
                         Spacer()
                         Text(resetCardExpiryText(expiry, now: now))
                             .font(.num(Theme.fontSize(9.5)))
@@ -553,8 +550,7 @@ extension PanelView {
                 tint: tint
             )
             Text(L("账号级用量 · 单列统计，避免与本地工具日志重复计算"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(8.5, Theme.tTertiary)
             if !top.isEmpty || !details.isEmpty {
                 metricGrid(top, hit: r.hit, extra: details, tint: tint)
             }
@@ -608,8 +604,7 @@ extension PanelView {
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(L10n.data(window.title))
-                        .font(.system(size: Theme.fontSize(11)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(11, Theme.tSecondary)
                     Spacer(minLength: 6)
                     Text(window.detail.map { L10n.data($0) } ?? L("额度比例未知"))
                         .font(.num(Theme.fontSize(9.5)))
@@ -626,8 +621,7 @@ extension PanelView {
                     let detail = item.element
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(L10n.data(detail.label))
-                            .font(.system(size: Theme.fontSize(10)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .ink(10, Theme.tTertiary)
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(providerQuotaDetailValue(detail))
@@ -690,8 +684,7 @@ extension PanelView {
                 doubaoLoginNotice(updated: login.updated).cardShareExcluded()
                 doubaoSessionsRow(r)
                 Text(L("Tokei 里单独保存的豆包官网登录已失效，和豆包 App 本身的登录无关。"))
-                    .font(.system(size: Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(8.5, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .cardShareExcluded()
             } else if let package = stat?.quota, package.packageOnly, let balance = package.balance {
@@ -700,13 +693,11 @@ extension PanelView {
                 Group {
                 if package.isFresh() {
                     Text(L("读自豆包官网「订阅与额度管理」 · 更新于 %@", Fmt.localTime(package.updated ?? 0)))
-                        .font(.system(size: Theme.fontSize(8.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(8.5, Theme.tTertiary)
                 } else {
                     HStack {
                         Text(L("上次读取的额度，等待刷新"))
-                            .font(.system(size: Theme.fontSize(8.5)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .ink(8.5, Theme.tTertiary)
                         Spacer()
                         doubaoConnectButton(L("重新连接"))
                     }
@@ -743,8 +734,7 @@ extension PanelView {
                 if !fresh {
                     HStack {
                         Text(L("上次读取的额度，等待刷新"))
-                            .font(.system(size: Theme.fontSize(8.5)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .ink(8.5, Theme.tTertiary)
                         Spacer()
                         doubaoConnectButton(L("重新连接"))
                     }
@@ -754,8 +744,7 @@ extension PanelView {
                 CostHeadline(value: Fmt.human(r.sessions),
                              caption: DoubaoWorkStat.activityLabel(for: sel), tint: Theme.doubaoWork)
                 Text(stat?.displaySourceCaption ?? DoubaoWorkStat.sourceCaption)
-                    .font(.system(size: Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(8.5, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let status = stat?.quota?.status, status != "connected" {
                     Text(MenuBarDynamic.doubaoQuotaNote(stat?.quota))
@@ -777,8 +766,7 @@ extension PanelView {
             Spacer()
             Text(Fmt.human(r.sessions)).font(.num(Theme.fontSize(10.5)))
         }
-        .font(.system(size: Theme.fontSize(10)))
-        .foregroundStyle(Theme.tSecondary)
+        .ink(10, Theme.tSecondary)
     }
 
     /// 登录过期：橙色提示条 + 重新登录。保留「额度停在哪天」，不冒充当前额度。
@@ -789,8 +777,7 @@ extension PanelView {
                 .foregroundStyle(Theme.staleAmber)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("豆包登录已过期"))
-                    .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(11.5, Theme.tPrimary, weight: .semibold)
                 if let updated {
                     Text(L("额度停在 %@ 的读数", Fmt.reset(updated)))
                         .font(.num(Theme.fontSize(9.5)))
@@ -816,8 +803,7 @@ extension PanelView {
                     .foregroundStyle(fresh ? Theme.tPrimary : Theme.tSecondary)
                     .numberTransition(balance.available.map { Fmt.grouped(Int($0.rounded())) } ?? "—")
                 Text(L("可用额度"))
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10, Theme.tSecondary)
                 Spacer(minLength: 6)
                 if let summary = balance.summaryText {
                     Text(summary)
@@ -832,8 +818,7 @@ extension PanelView {
                 let tint = Theme.quotaBarColor(remaining: pct, base: Theme.doubaoWork, tier: tier, stale: !fresh)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(item.displayName)
-                        .font(.system(size: Theme.fontSize(11.5)))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(11.5, Theme.tPrimary)
                         .lineLimit(1)
                     Spacer(minLength: 6)
                     if let remaining = item.remaining {
@@ -862,8 +847,7 @@ extension PanelView {
             if let rest = balance.restRemaining(after: shown.count) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(L("其余额度"))
-                        .font(.system(size: Theme.fontSize(11.5)))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(11.5, Theme.tPrimary)
                     Spacer()
                     Text(L("剩 %@", Fmt.grouped(Int(rest.rounded()))))
                         .font(.num(Theme.fontSize(10), .semibold))
@@ -927,8 +911,7 @@ extension PanelView {
             if hasUsage {
                 if displayedRange != sel {
                     Text(L("%@暂无活动，显示%@最近记录", sel.label, displayedRange.label))
-                        .font(.system(size: Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9.5, Theme.tTertiary)
                 }
                 providerTokenUsageContent(
                     recentUsage ?? usage,
@@ -938,29 +921,24 @@ extension PanelView {
                 )
                 if recentUsage != nil {
                     Text(L("今日 Token 明细待更新"))
-                        .font(.system(size: Theme.fontSize(8.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(8.5, Theme.tTertiary)
                 } else if usageStatus == "unavailable" {
                     Text(L("官方用量暂未更新 · 显示已保存的记录"))
-                        .font(.system(size: Theme.fontSize(8.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(8.5, Theme.tTertiary)
                 } else if !stat.quota.stale && usageStatus == "partial" {
                     Text(L("本次官方用量明细可能不全"))
-                        .font(.system(size: Theme.fontSize(8.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(8.5, Theme.tTertiary)
                 }
                 if hasActivity {
                     Text(recentUsage == nil
                          ? L("本地记录 · %@ 条消息 · %@ 次响应", r.turns, r.calls)
                          : L("今日本地记录 · %@ 条消息 · %@ 次响应", r.turns, r.calls))
-                        .font(.system(size: Theme.fontSize(8.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(8.5, Theme.tTertiary)
                 }
             } else if hasActivity {
                 if displayedRange != sel {
                     Text(L("%@暂无活动，显示%@最近记录", sel.label, displayedRange.label))
-                        .font(.system(size: Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9.5, Theme.tTertiary)
                 }
                 CostHeadline(
                     value: Fmt.human(r.calls > 0 ? r.calls : r.turns),
@@ -985,8 +963,7 @@ extension PanelView {
             }
             if !hasUsage && (hasActivity || quotaUpdated) {
                 Text(grokBotActivityCaption(stat.quota))
-                    .font(.system(size: Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(8.5, Theme.tTertiary)
             }
             Group {
             if stat.quota.available {
@@ -996,8 +973,7 @@ extension PanelView {
                 Text(GrokBotHelperManager.isBackgroundAccessBlocked
                      ? L("为避免系统授权弹窗，已暂停后台查询；历史统计保留")
                      : L("官方数据暂时不可用，Tokei 将自动重试"))
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary)
             }
             resetAnnouncements(.grokBot)
             }
@@ -1091,8 +1067,7 @@ extension PanelView {
                         ? L("来自 Grok Build 本地推理日志；成本按 API 价估算，订阅实付不按此。")
                         : L("来自 Grok Build 本地推理日志；当前模型未匹配到公开价格。"))
                      : L("旧版日志未保存真实用量，当前仅展示上下文与执行指标。"))
-                    .font(.system(size: Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(8.5, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if quotaState != .unavailable {
                 usageEmptyHint(recent: recentUsageHint { key in
@@ -1217,8 +1192,7 @@ extension PanelView {
         VStack(spacing: 4) {
             HStack {
                 Text(name)
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                 Spacer(minLength: 6)
@@ -1277,8 +1251,7 @@ extension PanelView {
                 if !quota.segments.isEmpty {
                     thinDivider
                     Text(L("个人积分明细"))
-                        .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(10, Theme.tSecondary, weight: .semibold)
                     ForEach(Array(quota.segments.enumerated()), id: \.offset) { item in
                         qwenWorkSegmentRow(item.element)
                     }
@@ -1292,8 +1265,7 @@ extension PanelView {
                 qwenWorkQuotaStatus(quota)
             } else if qwenWorkQuotaEnabled {
                 Text(L("未读取到额度。请确认千问办公已登录并保持运行。"))
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(10, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 settingsLinkHint(L("开启千问办公的额度查询后显示。"), row: "ai-qwenwork")
@@ -1308,8 +1280,7 @@ extension PanelView {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(Self.qwenWorkSegmentLabel(segment))
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if let remaining = segment.remaining {
@@ -1351,8 +1322,7 @@ extension PanelView {
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(L("团队共享资源包"))
-                    .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10, Theme.tSecondary, weight: .semibold)
                 Spacer(minLength: 6)
                 if let remaining = shared.remaining {
                     Text(L("剩余 %@ %@", Fmt.credits(remaining), Self.qwenWorkUnitLabel(shared.unit)))
@@ -1361,8 +1331,7 @@ extension PanelView {
                 }
             }
             Text(L("共享包独立展示，不计入上方个人积分"))
-                .font(.system(size: Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(8.5, Theme.tTertiary)
             if let total = shared.total, total > 0 {
                 let used = shared.used.map(Fmt.credits) ?? "?"
                 Text(L("已用 %@ / 总量 %@", used, Fmt.credits(total)))
@@ -1656,8 +1625,7 @@ extension PanelView {
                 ], tint: Theme.copilot)
                 ForEach(r.models) { model in
                     Text("\(L10n.data(model.name)) · \(L("仅输出")): \(Fmt.human(model.out + model.reason)) (\(L("输出")) \(Fmt.human(model.out)) · \(L("推理")) \(Fmt.human(model.reason)))")
-                        .font(.system(size: Theme.fontSize(10)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(10, Theme.tSecondary)
                 }
             } else { emptyHint }
         }
@@ -1717,8 +1685,7 @@ extension PanelView {
         if !unpriced.isEmpty {
             Text(L("≈成本未计入没有公开价的模型：%@",
                    unpriced.map { L10n.data($0.name) }.joined(separator: " · ")))
-                .font(.system(size: Theme.fontSize(9)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9, Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1749,8 +1716,7 @@ extension PanelView {
     func settingsLinkHint(_ text: String, row: String?) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(text)
-                .font(.system(size: Theme.fontSize(10)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(10, Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
             if let row {
                 Button { openSettings(.aiTools, row: row) } label: {
@@ -1769,8 +1735,7 @@ extension PanelView {
 
     var emptyHint: some View {
         Text(L("暂无数据"))
-            .font(.system(size: Theme.fontSize(10)))
-            .foregroundStyle(Theme.tTertiary)
+            .ink(10, Theme.tTertiary)
     }
 
     /// 空态措辞见 `UsageEmptyState`：刷新中 / 真的没有，两者必须能分辨。
@@ -1785,8 +1750,7 @@ extension PanelView {
                 }
             }
         }
-        .font(.system(size: Theme.fontSize(10)))
-        .foregroundStyle(Theme.tTertiary)
+        .ink(10, Theme.tTertiary)
     }
 
     func recentUsageHint(_ tokens: (RangeKey) -> Int) -> String? {
@@ -1817,8 +1781,7 @@ extension PanelView {
             .foregroundStyle(statusTint)
 
             Text(detail)
-                .font(.system(size: Theme.fontSize(10.5)))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(10.5, Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 5) {
@@ -1987,8 +1950,7 @@ extension PanelView {
                 Image(systemName: "chart.pie.fill")
                     .font(.system(size: Theme.fontSize(9))).foregroundStyle(tint)
                 Text(L("按模型 (%@)", models.count))
-                    .font(.system(size: Theme.fontSize(11), weight: .medium))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary, weight: .medium)
                 DisclosureChevron(open: open.wrappedValue || Self.expandModelsForShot, size: 8)
                 Spacer()
             }
@@ -1998,8 +1960,7 @@ extension PanelView {
         DisclosureReveal(open: open.wrappedValue || Self.expandModelsForShot) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("按模型 · %@", periodLabel ?? sel.label))
-                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary, weight: .semibold)
                 ForEach(models) { m in
                     let total = tokenModelTotal(m, reasonIncludedInOutput: reasonIncludedInOutput)
                     let hit = tokenModelHit(m)
@@ -2091,8 +2052,7 @@ extension PanelView {
                 Image(systemName: "chart.pie.fill")
                     .font(.system(size: Theme.fontSize(9))).foregroundStyle(tint)
                 Text(L("按模型 (%@)", models.count))
-                    .font(.system(size: Theme.fontSize(11), weight: .medium))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary, weight: .medium)
                 DisclosureChevron(open: open.wrappedValue || Self.expandModelsForShot, size: 8)
                 Spacer()
             }
@@ -2102,8 +2062,7 @@ extension PanelView {
         DisclosureReveal(open: open.wrappedValue || Self.expandModelsForShot) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("按模型 · %@", periodLabel ?? sel.label))
-                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary, weight: .semibold)
                 ForEach(models) { m in
                     let isExpanded = expandedModels.contains(m.id) || Self.expandModelsForShot
                     let hasWebTools = m.webSearches > 0 || m.webFetches > 0
@@ -2120,8 +2079,7 @@ extension PanelView {
                                     .padding(.top, hasWebTools ? 0 : 5)
                                 HStack(spacing: 4) {
                                     Text(name)
-                                        .font(.system(size: Theme.fontSize(11.5)))
-                                        .foregroundStyle(Theme.tPrimary)
+                                        .ink(11.5, Theme.tPrimary)
                                         .lineLimit(hasWebTools ? 1 : 2)
                                         .fixedSize(horizontal: false, vertical: true)
                                         .help(hasWebTools ? name : "")
@@ -2302,8 +2260,7 @@ extension PanelView {
                 Spacer()
                 if resetSinceReading {
                     Text(L("已重置"))
-                        .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(11, Theme.tTertiary, weight: .semibold)
                 } else {
                     Text(SubscriptionQuotaPresentation.remainingLabel(pct))
                         .font(.num(Theme.fontSize(12), .semibold))
@@ -2334,8 +2291,7 @@ extension PanelView {
         let shown = accounts.liveFirst.filter { !claudeHideSignedOut || $0.live }
         VStack(alignment: .leading, spacing: 12) {
             Text(L("额度 · 按账号"))
-                .font(.system(size: Theme.fontSize(10.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(10.5, Theme.tTertiary)
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, a in
                 if index > 0 { thinDivider }
                 VStack(alignment: .leading, spacing: 9) {
