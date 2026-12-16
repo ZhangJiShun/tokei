@@ -545,6 +545,7 @@ class Ledger:
         - 账本独有的天（日志已整体消失）原样兜底。
         纯内存操作，落盘由 flush() 统一做。"""
         data = self._loaded()
+        self.touch(tool)      # 暂无数据的工具也在账本里留个空占位，表示扫描器已接入
         stored = data["tools"].setdefault(tool, {})
         changed = set()
         merged = {}

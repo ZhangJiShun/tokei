@@ -296,3 +296,19 @@ def file_sources(entries, identity_field=None, accounting_version=1):
             target[day_key] = ledger.combine(target.get(day_key, {}), day)
             target[day_key]["_accounting_version"] = accounting_version
     return sources
+
+
+def add_record_source(sources, identity, day_key, record, hour=None):
+    """一条用量记录记进账本来源快照（按会话/来源 identity 分开）：token、成本、模型行、速度样本、小时分布。"""
+    days = sources.setdefault(str(identity), {})
+    contribution = {field: record.get(field, 0) for field in (*TOKEN_FIELDS, "cost", "cost_cny", "credits")}
+    if record.get("models"):
+        contribution["models"] = record["models"]
+    elif record.get("model"):
+        contribution["models"] = {record["model"]: dict(contribution)}
+    if record.get("perf"):
+        contribution["perf"] = record["perf"]
+    if isinstance(hour, int) and 0 <= hour < 24:
+        contribution["hours"] = [0] * 24
+        contribution["hours"][hour] = token_total(record)
+    days[day_key] = ledger.combine(days.get(day_key, {}), contribution)

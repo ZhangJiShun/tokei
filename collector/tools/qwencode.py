@@ -9,7 +9,7 @@ import json
 import os
 from datetime import date, datetime
 
-from ..core import paths
+from ..core import ledger, paths
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
@@ -222,16 +222,21 @@ def scan(book, ranges, cache_dir=None):
         cache.keep_only(set())
     cache.save()
 
-    days = {}
+    ledger.active() and ledger.active().prepare_unpriced(TOOL, book)
+    days, snapshots = {}, {}
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
     for entry in found:
         keys = ranges.keys_for(entry["date"])
         if not keys:
             continue
-        _shared.merge_day(days.setdefault(entry["date"], _shared.new_day()), entry)
+        _shared.add_record_source(snapshots, entry["session"] or "unknown", entry["date"], entry, entry.get("hour"))
+        day = days.setdefault(entry["date"], _shared.new_day())
+        _shared.merge_day(day, entry)
+        if isinstance(entry.get("hour"), int) and 0 <= entry["hour"] < 24:
+            day["hours"][entry["hour"]] += _shared.token_total(entry)
         for key in keys:
             buckets[key]["sessions"].add(entry["session"])
-    for day_key, day in days.items():
+    for day_key, day in ledger.reconcile(TOOL, days, snapshots).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
     return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
