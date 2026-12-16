@@ -1,5 +1,9 @@
 import Foundation
 
+// 额度周期明细的检查：解码兼容（旧缓存没有窗口/成本）、成本的显示与外推、Antigravity 的外推口径、
+// 重置时间的匹配容差、只读仓库不采集也不写盘。参数 1 是假缓存文件路径，参数 2 为 no-fixture 时只跑离屏隔离。
+
+/// 假的采集入口：数一数有没有人去调它。
 enum DataLoader {
     static var calls = 0
     static func runScriptRaw(args: [String], timeout: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
@@ -8,123 +12,157 @@ enum DataLoader {
     }
 }
 
+private func need(_ ok: @autoclosure () -> Bool, _ label: String) {
+    precondition(ok(), label)
+}
+
+/// 基础周期 JSON（Claude、周额度、已用 25%、100 个 token），去掉末尾的 } 方便追加字段。
+private let cycleOpen = #"{"tool":"claude","start":900,"end":1100,"used_pct":25,"tokens":100,"devices":{"synthetic":100},"approx":true,"current":true"#
+
+private func cycle(adding extra: String = "") throws -> QuotaCycle {
+    try JSONDecoder().decode(QuotaCycle.self, from: Data((cycleOpen + extra + "}").utf8))
+}
+
 @main
 struct QuotaDetailCheck {
     static func main() throws {
-        func expect(_ value: @autoclosure () -> Bool, _ label: String) {
-            precondition(value(), label)
+        try decodingCompatibility()
+        try costDisplayAndProjection()
+        try antigravityProjection()
+        try resetMatching()
+        try repositories()
+    }
+
+    // MARK: 解码兼容
+
+    private static func decodingCompatibility() throws {
+        let legacy = try cycle()
+        need(legacy.window == nil && !legacy.isMonthly, "旧缓存的周期没有 window 字段，按周额度处理")
+        need(legacy.cost == nil && legacy.costLabel == nil && legacy.projectedCost == nil, "旧缓存没有成本")
+
+        let monthly = try cycle(adding: #","window":"month","cost":12.5"#)
+        need(monthly.isMonthly && monthly.costLabel == "$12.50", "月窗口应保留成本")
+        let again = try JSONDecoder().decode(QuotaCycle.self, from: JSONEncoder().encode(monthly))
+        need(again.window == "month", "月窗口经缓存编码再解码后仍在")
+
+        need(try cycle(adding: #","cost":null"#).cost == nil, "成本为 null 时兼容")
+        for bad in ["true", #""12.5""#, "1e400", "NaN", "Infinity"] {
+            let data = Data((cycleOpen + #","cost":"# + bad + "}").utf8)
+            need((try? JSONDecoder().decode(QuotaCycle.self, from: data)) == nil, "应拒绝非法成本 \(bad)")
         }
-        let json = #"{"tool":"claude","start":900,"end":1100,"used_pct":25,"tokens":100,"devices":{"synthetic":100},"approx":true,"current":true}"#
-        let legacy = try JSONDecoder().decode(QuotaCycle.self, from: Data(json.utf8))
-        expect(legacy.window == nil && !legacy.isMonthly, "legacy weekly cycle without window")
-        let monthly = try JSONDecoder().decode(QuotaCycle.self, from: Data(String(json.dropLast()).appending(#","window":"month","cost":12.5}"#).utf8))
-        expect(monthly.isMonthly && monthly.costLabel == "$12.50", "monthly window preserves cost")
-        let monthlyRoundTrip = try JSONDecoder().decode(QuotaCycle.self, from: JSONEncoder().encode(monthly))
-        expect(monthlyRoundTrip.window == "month", "monthly window survives cache round trip")
-        expect(legacy.cost == nil && legacy.costLabel == nil && legacy.projectedCost == nil, "legacy missing cost")
-        let null = try JSONDecoder().decode(QuotaCycle.self, from: Data(String(json.dropLast()).appending(#","cost":null}"#).utf8))
-        expect(null.cost == nil, "null cost compatibility")
-        var numeric = try JSONDecoder().decode(QuotaCycle.self, from: Data(String(json.dropLast()).appending(#","cost":12.5}"#).utf8))
-        expect(numeric.costLabel == "$12.50" && numeric.projectedCost == 50, "scalar cost and projection")
-        for invalid in ["true", #""12.5""#, "1e400", "NaN", "Infinity"] {
-            let data = Data(String(json.dropLast()).appending(#","cost":"# + invalid + "}").utf8)
-            expect((try? JSONDecoder().decode(QuotaCycle.self, from: data)) == nil, "reject invalid cost \(invalid)")
+    }
+
+    // MARK: 成本显示与外推
+
+    private static func costDisplayAndProjection() throws {
+        var priced = try cycle(adding: #","cost":12.5"#)
+        need(priced.costLabel == "$12.50" && priced.projectedCost == 50, "数值成本与按 25% 外推")
+        priced.cost = 0
+        need(priced.costLabel == "$0.00" && priced.projectedCost == nil, "成本为 0 照常显示，但不外推")
+        for bad in [-1.0, Double.nan, Double.infinity] {
+            priced.cost = bad
+            need(priced.costLabel == nil && priced.projectedCost == nil, "非法成本不显示")
         }
-        numeric.cost = 0
-        expect(numeric.costLabel == "$0.00" && numeric.projectedCost == nil, "zero remains visible without projection")
-        for invalid in [-1.0, Double.nan, Double.infinity] {
-            numeric.cost = invalid
-            expect(numeric.costLabel == nil && numeric.projectedCost == nil, "no invalid cost display")
+        priced.cost = Double.greatestFiniteMagnitude
+        priced.used_pct = 3
+        need(priced.projectedCost == nil, "外推溢出时不显示")
+
+        var other = try cycle()
+        other.used_pct = 2.99
+        other.cost = 12.5
+        need(other.projectedTotal == nil && other.projectedCost == nil, "其他工具原有的 3% 门槛不变")
+    }
+
+    // MARK: Antigravity 外推
+
+    private static func antigravityProjection() throws {
+        var agy = try cycle()
+        agy.tool = "antigravity"
+        agy.window = "week"
+        agy.window_id = "antigravity-gemini-weekly"
+        agy.window_title = "Gemini 周"
+        agy.usage_scope = "local"
+        agy.cost = 12.5
+        agy.projection_available = true
+        need(agy.window == "week" && agy.projectedTotal == 400, "Antigravity 与其他工具用同一套周外推")
+        need(agy.projectedCost == 50, "Antigravity 的价格外推用同一个额度分母")
+
+        var remembered = agy
+        remembered.cached_reading_at = 980
+        let loaded = try JSONDecoder().decode(QuotaCycle.self, from: JSONEncoder().encode(remembered))
+        need(loaded.cached_reading_at == 980 && loaded.used_pct == 25 && loaded.projectedTotal == nil
+             && loaded.projectedCost == nil, "上次确认的额度保留时间戳，但不能驱动实时预测")
+        need(loaded.window_id == agy.window_id && loaded.usage_scope == "local", "额度池身份和来源范围经缓存重载后仍在")
+
+        agy.projection_available = false
+        need(agy.projectedTotal == nil && agy.projectedCost == nil, "过期或不完整的读数不能产生预测")
+        agy.projection_available = true
+        agy.used_pct = 2.99
+        need(agy.projectedTotal == 3344, "Antigravity 在不足 3% 时也立即外推")
+        need(abs((agy.projectedCost ?? 0) - 418.0602) < 0.001, "早期成本用同一个观测比例")
+        agy.used_pct = 0.5
+        need(agy.projectedTotal == 20000 && agy.projectedCost == 2500, "很小的正读数直接给出 token 和成本估算")
+        for bad in [0.0, -1.0, 101.0, Double.nan, Double.infinity] {
+            agy.used_pct = bad
+            need(agy.projectedTotal == nil && agy.projectedCost == nil, "零或非法读数不能产生无限大的估算")
         }
-        numeric.cost = Double.greatestFiniteMagnitude
-        numeric.used_pct = 3
-        expect(numeric.projectedCost == nil, "overflowing projection hidden")
-        var antigravity = legacy
-        antigravity.tool = "antigravity"
-        antigravity.window = "week"
-        antigravity.window_id = "antigravity-gemini-weekly"
-        antigravity.window_title = "Gemini 周"
-        antigravity.usage_scope = "local"
-        antigravity.cost = 12.5
-        antigravity.projection_available = true
-        expect(antigravity.window == "week" && antigravity.projectedTotal == 400,
-               "Antigravity uses the same weekly projection as the other tools")
-        expect(antigravity.projectedCost == 50, "Antigravity price projection uses the same quota denominator")
-        var cached = antigravity
-        cached.cached_reading_at = 980
-        let agRoundTrip = try JSONDecoder().decode(QuotaCycle.self, from: JSONEncoder().encode(cached))
-        expect(agRoundTrip.cached_reading_at == 980 && agRoundTrip.used_pct == 25 &&
-               agRoundTrip.projectedTotal == nil && agRoundTrip.projectedCost == nil,
-               "last confirmed quota retains its timestamp and cannot drive a live forecast")
-        expect(agRoundTrip.window_id == antigravity.window_id && agRoundTrip.usage_scope == "local",
-               "pool identity and source scope survive cache reload")
-        antigravity.projection_available = false
-        expect(antigravity.projectedTotal == nil && antigravity.projectedCost == nil,
-               "stale or incomplete readings cannot produce a forecast")
-        antigravity.projection_available = true
-        antigravity.used_pct = 2.99
-        expect(antigravity.projectedTotal == 3344, "Antigravity projects immediately below three percent")
-        expect(abs((antigravity.projectedCost ?? 0) - 418.0602) < 0.001, "early cost uses the same observed ratio")
-        antigravity.used_pct = 0.5
-        expect(antigravity.projectedTotal == 20000 && antigravity.projectedCost == 2500,
-               "small positive readings produce direct token and cost estimates")
-        for invalid in [0.0, -1.0, 101.0, Double.nan, Double.infinity] {
-            antigravity.used_pct = invalid
-            expect(antigravity.projectedTotal == nil && antigravity.projectedCost == nil,
-                   "zero and invalid quota readings never produce nonfinite estimates")
+        agy.used_pct = 3
+        agy.tokens = Int.max
+        need(agy.projectedTotal == nil, "token 极大时外推不能崩溃")
+    }
+
+    // MARK: 重置时间匹配
+
+    private static func resetMatching() throws {
+        let payload = QuotaDetailPayload(daily: [], cycles: [try cycle()], devices: [], missing: [], now: 1000)
+        func hit(_ tool: String = "claude", end: Int?, at now: Int) -> Bool {
+            payload.currentCycle(for: tool, endingAt: end, at: now) != nil
         }
-        var otherTool = legacy
-        otherTool.used_pct = 2.99
-        otherTool.cost = 12.5
-        expect(otherTool.projectedTotal == nil && otherTool.projectedCost == nil,
-               "existing thresholds for the other tools remain intact")
-        antigravity.used_pct = 3
-        antigravity.tokens = Int.max
-        expect(antigravity.projectedTotal == nil, "large token projection never traps")
-        let p = QuotaDetailPayload(daily: [], cycles: [legacy], devices: [], missing: [], now: 1000)
-        expect(p.currentCycle(for: "claude", endingAt: 1100, at: 1000) != nil, "matching reset")
-        expect(p.currentCycle(for: "claude", endingAt: 1160, at: 1000) != nil, "tolerate positive 60-second drift")
-        expect(p.currentCycle(for: "claude", endingAt: 1040, at: 1000) != nil, "tolerate negative 60-second drift")
-        expect(p.currentCycle(for: "claude", endingAt: 1220, at: 1000) != nil, "tolerate 120-second boundary")
-        expect(p.currentCycle(for: "claude", endingAt: 1221, at: 1000) == nil, "reject more than 120-second drift")
-        expect(p.currentCycle(for: "claude", endingAt: 1300, at: 1000) == nil, "reject different reset")
-        expect(p.currentCycle(for: "claude", endingAt: 1160, at: 1120) == nil, "expired cycle cannot match a live reset within tolerance")
-        expect(p.currentCycle(for: "claude", endingAt: nil, at: 1000) == nil, "missing reset")
-        expect(p.currentCycle(for: "claude", endingAt: 1100, at: 1100) == nil, "expired reset")
-        expect(p.currentCycle(for: "claude", endingAt: 1100, at: 899) == nil, "future cycle")
-        expect(p.currentCycle(for: "codex", endingAt: 1100, at: 1000) == nil, "other tool")
-        let url = URL(fileURLWithPath: CommandLine.arguments[1])
-        let before = try Data(contentsOf: url)
-        let restored = QuotaDetailRepository(fileURL: url)
-        restored.rehydrateIfNeeded()
-        expect(restored.payload?.cycles.first?.used_pct == nil,
-               "a legacy cached peak is not shown as a current reading")
-        expect(restored.payload?.cycles.first?.tokens == 100,
-               "restoring the cache keeps recorded usage")
+        need(hit(end: 1100, at: 1000), "重置时间吻合")
+        need(hit(end: 1160, at: 1000), "容忍正向 60 秒漂移")
+        need(hit(end: 1040, at: 1000), "容忍负向 60 秒漂移")
+        need(hit(end: 1220, at: 1000), "容忍到 120 秒边界")
+        need(!hit(end: 1221, at: 1000), "超过 120 秒漂移要拒绝")
+        need(!hit(end: 1300, at: 1000), "重置时间不同要拒绝")
+        need(!hit(end: 1160, at: 1120), "已过期的周期不能靠容差配上新读数")
+        need(!hit(end: nil, at: 1000), "没有重置时间")
+        need(!hit(end: 1100, at: 1100), "重置时间已到")
+        need(!hit(end: 1100, at: 899), "周期还没开始")
+        need(!hit("codex", end: 1100, at: 1000), "别的工具")
+    }
+
+    // MARK: 仓库
+
+    private static func repositories() throws {
+        let file = URL(fileURLWithPath: CommandLine.arguments[1])
+        let untouched = try Data(contentsOf: file)
+
+        let reopened = QuotaDetailRepository(fileURL: file)
+        reopened.rehydrateIfNeeded()
+        need(reopened.payload?.cycles.first?.used_pct == nil, "缓存里旧的历史峰值不能当作当前读数展示")
+        need(reopened.payload?.cycles.first?.tokens == 100, "恢复缓存要保留已记录的用量")
+
         QuotaDetailRepository.fixtureMode = true
         if CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "no-fixture" {
             QuotaDetailRepository.fixtureURL = nil
-            let repository = QuotaDetailRepository.shared
-            repository.load()
-            repository.load(force: true)
-            expect(repository.payload == nil && DataLoader.calls == 0 && !repository.refreshing,
-                   "offline shared repository cannot read a synthetic live home cache or collect")
-            let after = try Data(contentsOf: url)
-            expect(after == before, "no-fixture path never writes")
+            let shared = QuotaDetailRepository.shared
+            shared.load()
+            shared.load(force: true)
+            need(shared.payload == nil && DataLoader.calls == 0 && !shared.refreshing, "离屏时共享仓库不能读本机缓存，也不能采集")
+            need(try Data(contentsOf: file) == untouched, "没有假数据时绝不写盘")
             print("quota detail checks passed: no-fixture offline isolation")
             return
         }
-        QuotaDetailRepository.fixtureURL = url
-        let repository = QuotaDetailRepository.shared
-        expect(repository.payload != nil, "shared fixture loads")
-        repository.load()
-        repository.load(force: true)
-        expect(DataLoader.calls == 0 && !repository.refreshing, "read-only fixture cannot collect")
-        let after = try Data(contentsOf: url)
-        expect(after == before, "fixture never overwritten")
-        let absent = QuotaDetailRepository(fileURL: url.appendingPathComponent("missing"), readOnly: true)
-        absent.load(force: true)
-        expect(absent.payload == nil && DataLoader.calls == 0, "absent fixture does not fall back")
+        QuotaDetailRepository.fixtureURL = file
+        let shared = QuotaDetailRepository.shared
+        need(shared.payload != nil, "共享仓库应载入假数据")
+        shared.load()
+        shared.load(force: true)
+        need(DataLoader.calls == 0 && !shared.refreshing, "只读的假数据不能触发采集")
+        need(try Data(contentsOf: file) == untouched, "假数据文件不能被覆盖")
+        let missing = QuotaDetailRepository(fileURL: file.appendingPathComponent("missing"), readOnly: true)
+        missing.load(force: true)
+        need(missing.payload == nil && DataLoader.calls == 0, "没有假数据时不回退到真实路径")
         print("quota detail checks passed: optional scalar compatibility, malformed costs, finite display, 120-second live reset matching, read-only repository")
     }
 }
