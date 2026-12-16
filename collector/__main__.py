@@ -40,7 +40,7 @@ def main(argv=None):
     quotas = known if args.quotas.strip() == "all" else _names(args.quotas, known, parser, "额度来源")
     ledger = None if args.no_ledger else Ledger(args.ledger_file)
     result = collect(SCANNERS, tools, cache_dir=args.cache_dir, with_days=args.with_days, quotas=quotas,
-                     ledger=ledger)
+                     ledger=ledger, provider_days=ledger is not None)
     json.dump(result, sys.stdout, ensure_ascii=False, default=_default)
     sys.stdout.write("\n")
     return 0

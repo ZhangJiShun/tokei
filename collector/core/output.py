@@ -4,13 +4,15 @@ import time
 
 from .. import VERSION
 from . import ledger as ledger_module
+from . import provider_days as provider_days_module
 from .pricing import PriceBook
 from .timeutil import Ranges
 
 
 def collect(scanners, tools, cache_dir=None, with_days=False, now=None, quotas=(), quota_context=None,
-            ledger=None):
-    """ledger：历史账本（core.ledger.Ledger）。给了就把各工具的逐日数据与账本对账，扫完统一落盘；不给就只看现存日志。"""
+            ledger=None, provider_days=False):
+    """provider_days：额度查完后顺手更新账号逐日用量表（Cursor、z.ai、Grok Bot，只有命令行正式运行时才开）。
+    ledger：历史账本（core.ledger.Ledger）。给了就把各工具的逐日数据与账本对账，扫完统一落盘；不给就只看现存日志。"""
     book = PriceBook()
     ranges = Ranges(now)
     result = {"_meta": {"collector": VERSION, "generated_at": int(time.time()),
@@ -29,7 +31,11 @@ def collect(scanners, tools, cache_dir=None, with_days=False, now=None, quotas=(
     finally:
         ledger_module.deactivate()
     if quotas:
-        _add_quotas(result, tools, quotas, quota_context)
+        ctx = _add_quotas(result, tools, quotas, quota_context)
+        if provider_days:
+            problem = provider_days_module.update(result, ctx, quotas, ranges)
+            if problem:
+                result["errors"]["provider_days"] = problem
     for name in tools:   # 下划线开头的是给额度查询用的中间数据，不输出
         if isinstance(result.get(name), dict):
             result[name] = {key: value for key, value in result[name].items() if not key.startswith("_")}
@@ -59,3 +65,4 @@ def _add_quotas(result, tools, quotas, ctx):
     for name in quotas:
         quota_sources.place(result, name, values[name])
     result["errors"].update(errors)
+    return ctx
