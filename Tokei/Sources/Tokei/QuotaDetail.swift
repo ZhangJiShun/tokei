@@ -167,19 +167,16 @@ final class QuotaDetailRepository: ObservableObject {
         loadedCyclesMtime = nil
     }
 
+    /// 读磁盘上的缓存。非只读模式下，旧缓存里「当前周期」的已用百分比是历史峰值、不可信，读出来就清掉。
     private func readCachedPayload() -> QuotaDetailPayload? {
-        (try? Data(contentsOf: fileURL))
-            .flatMap { try? JSONDecoder().decode(QuotaDetailPayload.self, from: $0) }
-            .map { cached in
-                guard !readOnly else { return cached }
-                var sanitized = cached
-                // Older detail caches use a historical peak for the current cycle.
-                for index in sanitized.cycles.indices
-                    where sanitized.cycles[index].current && sanitized.cycles[index].projection_available == nil {
-                    sanitized.cycles[index].used_pct = nil
-                }
-                return sanitized
+        guard let bytes = try? Data(contentsOf: fileURL),
+              var cached = try? JSONDecoder().decode(QuotaDetailPayload.self, from: bytes) else { return nil }
+        if !readOnly {
+            for i in cached.cycles.indices where cached.cycles[i].current && cached.cycles[i].projection_available == nil {
+                cached.cycles[i].used_pct = nil
             }
+        }
+        return cached
     }
 
     func rehydrateIfNeeded() {
@@ -206,58 +203,57 @@ final class QuotaDetailRepository: ObservableObject {
         }
     }
 
+    /// 内存里的数据还新（一分钟内、周期文件没变、确实有数据）就不必再取。
+    private func isStillFresh(cyclesMtime: Date?) -> Bool {
+        guard let loadedAt, payload != nil else { return false }
+        return Date().timeIntervalSince(loadedAt) < freshness && loadedCyclesMtime == cyclesMtime
+    }
+
     func load(force: Bool = false) {
-        if payload == nil {
-            payload = readCachedPayload()
-        }
+        if payload == nil { payload = readCachedPayload() }
         if readOnly { return }
-        let currentMtime = Self.quotaCyclesMtime()
-        if !force, let loadedAt, Date().timeIntervalSince(loadedAt) < freshness,
-           loadedCyclesMtime == currentMtime, payload != nil {
-            return
-        }
+        let mtime = Self.quotaCyclesMtime()
+        if !force && isStillFresh(cyclesMtime: mtime) { return }
         if refreshing {
+            // 正在取：记下「取完再来一次」。如果这次取数是清缓存之前开始的，结果会被丢掉，也要补一次。
             forcedReloadPending = forcedReloadPending || force
-            if inFlightGeneration != memoryGeneration {
-                reloadAfterTrimPending = true
-            }
+            if inFlightGeneration != memoryGeneration { reloadAfterTrimPending = true }
             return
         }
         refreshing = true
         let generation = memoryGeneration
         inFlightGeneration = generation
+        DispatchQueue.global(qos: .utility).async { self.fetch(generation: generation) }
+    }
 
-        DispatchQueue.global(qos: .utility).async {
-            let result = DataLoader.runScriptRaw(args: ["--quota-detail"], timeout: 30)
-            let data = Data(result.stdout.utf8)
-            let decoded = result.exitCode == 0 && !result.timedOut
-                ? try? JSONDecoder().decode(QuotaDetailPayload.self, from: data)
-                : nil
-            if decoded != nil {
-                try? data.write(to: self.fileURL, options: .atomic)
+    /// 后台跑采集脚本取周期明细；取到合法结果才写回磁盘缓存。
+    private func fetch(generation: Int) {
+        let run = DataLoader.runScriptRaw(args: ["--quota-detail"], timeout: 30)
+        let bytes = Data(run.stdout.utf8)
+        let fresh = (run.exitCode == 0 && !run.timedOut)
+            ? try? JSONDecoder().decode(QuotaDetailPayload.self, from: bytes) : nil
+        if fresh != nil { try? bytes.write(to: fileURL, options: .atomic) }
+        let mtimeAfter = Self.quotaCyclesMtime()
+        DispatchQueue.main.async {
+            self.refreshing = false
+            self.inFlightGeneration = nil
+            // 取数期间缓存被清过（代数变了）就不采用这份结果。
+            if self.memoryGeneration == generation {
+                if let fresh {
+                    self.loadedAt = Date()
+                    self.loadedCyclesMtime = mtimeAfter
+                    self.payload = fresh
+                } else {
+                    fputs("Tokei quota detail failed: exit=\(run.exitCode) timeout=\(run.timedOut)\n", stderr)
+                }
             }
-            let fetchedCyclesMtime = Self.quotaCyclesMtime()
-            DispatchQueue.main.async {
-                self.refreshing = false
-                self.inFlightGeneration = nil
-                if self.memoryGeneration == generation {
-                    if let decoded {
-                        self.loadedAt = Date()
-                        self.loadedCyclesMtime = fetchedCyclesMtime
-                        self.payload = decoded
-                    } else {
-                        fputs("Tokei quota detail failed: exit=\(result.exitCode) "
-                              + "timeout=\(result.timedOut)\n", stderr)
-                    }
-                }
-                if self.forcedReloadPending {
-                    self.forcedReloadPending = false
-                    self.reloadAfterTrimPending = false
-                    self.load(force: true)
-                } else if self.reloadAfterTrimPending {
-                    self.reloadAfterTrimPending = false
-                    self.load(force: false)
-                }
+            if self.forcedReloadPending {
+                self.forcedReloadPending = false
+                self.reloadAfterTrimPending = false
+                self.load(force: true)
+            } else if self.reloadAfterTrimPending {
+                self.reloadAfterTrimPending = false
+                self.load(force: false)
             }
         }
     }
