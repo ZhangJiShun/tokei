@@ -16,13 +16,14 @@ import json
 import os
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared, pi
 
 TOOL = "openclaw"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日记录带小时分布
+LEDGER_VERSION = 2  # 账本按它判断新记录能否替换旧记录
 
 _COMPLETED = {"completed", "succeeded", "success"}
 _FAILED = {"failed", "error"}
@@ -239,7 +240,7 @@ def usage_record(event, book, created_at=None, session_model=None):
         price = book.price(model)
         cost = (tokens["in"] * price["in"] + tokens["out"] * price["out"] + tokens["cr"] * price["cache_read"]
                 + tokens["cw"] * price["cache_write"]) / 1e6
-    record = dict(tokens, date=when.date().isoformat(), cost=cost, model=model)
+    record = dict(tokens, date=when.date().isoformat(), hour=when.hour, cost=cost, model=model)
     seconds = pi.stream_seconds(event.get("timestamp"), message.get("timestamp"))
     if seconds:
         record["gen"] = round(seconds, 3)
@@ -250,6 +251,7 @@ def _add_record(days, record):
     day = days.setdefault(record["date"], _shared.new_day())
     _shared.add_usage(day, record["in"], record["out"], record["cr"], record["cw"], record["reason"],
                       record["cost"], record["model"])
+    day["hours"][record["hour"]] += record["in"] + record["out"] + record["cr"] + record["cw"]   # 推理已含在输出里
     if record.get("gen"):
         perf.add_sample(day.setdefault("perf", {}), record["model"], record["out"], record["gen"])
 
@@ -450,14 +452,18 @@ def scan(book, ranges, cache_dir=None):
             for field in ("tasks", "completed", "failed"):
                 buckets[key][field] += counts[field]
     for day_key, day in days.items():
+        day["_ledger_version"] = LEDGER_VERSION
+        for key in ranges.keys_for(day_key):
+            buckets[key]["sessions"].update(day_sessions[day_key])
+    sources = _shared.file_sources({sid: copy for sid, (_score, copy) in chosen.items()})
+    for day_key, day in ledger.reconcile("openclaw", days, sources).items():
         for key in ranges.keys_for(day_key):
             bucket = buckets[key]
-            bucket["sessions"].update(day_sessions[day_key])
             for field in _ROW_FIELDS:
-                bucket[field] += day[field]
+                bucket[field] += day.get(field, 0)
             if day.get("perf"):
                 perf.merge(bucket.setdefault("perf", {}), day["perf"])
-            for model, usage in day["models"].items():
+            for model, usage in (day.get("models") or {}).items():
                 row = bucket["models"].setdefault(model, {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0,
                                                           "cost": 0.0})
                 for field in _ROW_FIELDS:
