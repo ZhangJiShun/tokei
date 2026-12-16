@@ -10,13 +10,13 @@ import math
 import os
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "musecode"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日带小时、会话带工作目录
 SESSION_PATTERNS = (("sessions", "*", "*", "*", "*", "session.jsonl"), ("sessions", "*", "session.jsonl"))
 _MARKERS = ('"model_completed"', '"run.model.configured"', '"runtime.session.metadata"')
 _SAME_AS_MAIN = "same-as-main"
@@ -87,7 +87,7 @@ def _configured_model(record):
 
 def read_session(path, book):
     """一个 session.jsonl → (逐日用量, 会话 ID)。同一 source_run_record_id 的用量事件只算一次。"""
-    days, seen, run_models, sid = {}, set(), {}, None
+    days, seen, run_models, sid, project = {}, set(), {}, None, None
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as handle:
             for line in handle:
@@ -103,7 +103,13 @@ def read_session(path, book):
                 if sid is None and isinstance(stream, dict) and isinstance(stream.get("id"), str) and stream["id"]:
                     sid = stream["id"]
                 kind, payload = record.get("payload_type"), record.get("payload")
-                if not isinstance(payload, dict) or kind == "runtime.session.metadata":
+                if not isinstance(payload, dict):
+                    continue
+                if kind == "runtime.session.metadata":
+                    meta = payload.get("record")
+                    if isinstance(meta, dict) and isinstance(meta.get("workspace_root"), str) \
+                            and meta["workspace_root"]:
+                        project = meta["workspace_root"]
                     continue
                 if kind == "run.model.configured":
                     configured = _configured_model(record)
@@ -144,14 +150,15 @@ def read_session(path, book):
                 duration = _tokens(event.get("duration_ms"))
                 if duration > 0:
                     perf.add_sample(day.setdefault("perf", {}), shown, out + reason, duration / 1000)
+                day["hours"][when.hour] += inp + out + cr + cw
     except OSError:
-        return None, sid   # 读不了：调用方本轮记空、不写缓存
-    return days, sid
+        return None, sid, project   # 读不了：调用方本轮记空、不写缓存
+    return days, sid, project
 
 
 def valid_entry(entry):
     return isinstance(entry.get("sig"), str) and _shared.valid_token_days(entry.get("days")) \
-        and isinstance(entry.get("sid"), str)
+        and isinstance(entry.get("sid"), str) and isinstance(entry.get("proj"), (str, type(None)))
 
 
 def scan(book, ranges, cache_dir=None):
@@ -166,26 +173,28 @@ def scan(book, ranges, cache_dir=None):
         signature = f"{st.st_mtime_ns}:{st.st_size}|{prices}"
         entry = cache.files.get(path)
         if not entry or entry["sig"] != signature:
-            days, sid = read_session(path, book)
+            days, sid, project = read_session(path, book)
             if days is None:   # 读不了的文件：本轮记空，不写缓存，下轮重读
-                entries[path] = {"sig": "", "days": {}, "sid": sid or path}
+                entries[path] = {"sig": "", "days": {}, "sid": sid or path, "proj": project}
                 continue
-            entry = {"sig": signature, "days": days, "sid": sid or path}
+            entry = {"sig": signature, "days": days, "sid": sid or path, "proj": project}
             cache.put(path, entry)
         entries[path] = entry
     cache.keep_only(entries)
     cache.save()
 
-    days, sessions = {}, {}
+    days, sessions, projects = {}, {}, {}
     for path, entry in entries.items():
         for day_key, day in entry["days"].items():
-            if not ranges.keys_for(day_key):
-                continue
             _shared.merge_day(days.setdefault(day_key, _shared.new_day()), day)
             sessions.setdefault(day_key, set()).add(entry["sid"])
+            if isinstance(entry.get("proj"), str) and entry["proj"]:
+                projects.setdefault(day_key, set()).add(entry["proj"])
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
     for day_key, day in days.items():
         day["sessions"] = sorted(sessions[day_key])
+        day["projects"] = sorted(projects.get(day_key, ()))
+    for day_key, day in ledger.reconcile(TOOL, days).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day["sessions"])
