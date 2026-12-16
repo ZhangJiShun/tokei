@@ -12,17 +12,19 @@ import bisect
 import json
 import math
 import os
+import sqlite3
 import time
 from collections import Counter, defaultdict
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
 
 TOOL = "minimax"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日带小时、项目、成本口径版本
+LEDGER_VERSION = 2  # 账本里成本口径的版本
 NO_MODEL = "minimax"
 LOG_MARKER = b"llm_response_identifiers"
 PENDING_TTL = 2 * 24 * 3600
@@ -281,23 +283,57 @@ def _epoch_seconds(value):
     return int(parsed.timestamp()) if parsed else None
 
 
+def project_path(workdir, is_default):
+    """会话的工作目录才算项目；应用自己管的目录（每个会话的临时 workspace、~/.minimax… 这类默认根）不算。"""
+    if is_default or not isinstance(workdir, str) or not os.path.isabs(workdir):
+        return None
+    try:
+        relative = os.path.relpath(workdir, paths.home())
+    except ValueError:
+        return workdir
+    if relative.split(os.sep)[0].startswith(".minimax"):
+        return None
+    return workdir
+
+
+def _session_projects(connection, tables):
+    found = {}
+    if "local_runtime_sessions" not in tables:
+        return found
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(local_runtime_sessions)")}
+    workdir = next((name for name in ("project_workspace_dir", "workspace_dir") if name in columns), None)
+    if not workdir:
+        return found
+    default = "is_default_workspace" if "is_default_workspace" in columns else "0"
+    try:
+        for session_id, directory, is_default in connection.execute(
+                f"SELECT session_id, {workdir}, {default} FROM local_runtime_sessions"):
+            project = project_path(directory, is_default)
+            if project:
+                found[session_id] = project
+    except sqlite3.Error:
+        pass
+    return found
+
+
 def read_rows(path):
-    """→ (用量行, 行号 → 计时)。用量行：(id, 会话, 轮次, 模型, 时刻, 输入, 输出, 推理, 缓存读, 缓存写, raw)。"""
+    """→ (用量行, 行号 → 计时, 会话 → 项目目录)。用量行：(id, 会话, 轮次, 模型, 时刻, 输入, 输出, 推理, 缓存读, 缓存写, raw)。"""
     connection = _shared.open_sqlite(path)
     try:
         connection.execute("PRAGMA query_only=ON")
         connection.execute("BEGIN")   # 客户端还在写：用量和消息读同一份快照
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "local_runtime_token_usage" not in tables:
-            return [], {}
+            return [], {}, {}
         columns = {row[1] for row in connection.execute("PRAGMA table_info(local_runtime_token_usage)")}
         if not {"id", "session_id", "ts", "input_tokens", "output_tokens"} <= columns:
-            return [], {}
+            return [], {}, {}
+        projects = _session_projects(connection, tables)
         pick = [name if name in columns else "NULL" for name in (
             "id", "session_id", "turn_id", "model", "ts", "input_tokens", "output_tokens", "reasoning_tokens",
             "cache_read_tokens", "cache_write_tokens", "raw")]
         rows = connection.execute(f"SELECT {', '.join(pick)} FROM local_runtime_token_usage ORDER BY id").fetchall()
-        return rows, request_timings(connection, tables, rows)
+        return rows, request_timings(connection, tables, rows), projects
     finally:
         connection.close()
 
@@ -314,7 +350,7 @@ def _reasoning(row, inp, out, cr, cw):
     return reason if total == inp + out + cr + cw + reason else 0
 
 
-def build_days(rows, timings, models, book):
+def build_days(rows, timings, models, projects, book):
     """用量行 + 每行的模型证据 → 逐日用量。没有证据的行借同一会话里出现最多的模型（只用于展示和计价）。"""
     session_models = {}
     for row, model in zip(rows, models):
@@ -346,7 +382,19 @@ def build_days(rows, timings, models, book):
                     + cr / 1e6 * price["cache_read"] + cw / 1e6 * price["cache_write"])
         day_key = when.date().isoformat()
         day = days.setdefault(day_key, _shared.new_day())
+        day["_cost_version"] = LEDGER_VERSION
         _shared.add_usage(day, inp, out, cr, cw, reason, cost, shown)
+        total = inp + out + cr + cw + reason
+        day["hours"][when.hour] += total
+        directory = projects.get(row[1])
+        if directory:
+            bucket = day.setdefault("projects", {}).setdefault(
+                directory, {"tokens": 0, "cost": 0.0, "models": {}, "sessions": []})
+            bucket["tokens"] += total
+            bucket["cost"] += cost
+            bucket["models"][shown] = bucket["models"].get(shown, 0) + total
+            if row[1] not in bucket["sessions"]:
+                bucket["sessions"].append(str(row[1]))
         timing = timings.get(row[0])
         duration = request_duration(timing, row[4]) if timing else None
         if duration:
@@ -361,7 +409,7 @@ def build_days(rows, timings, models, book):
 
 def read_database(path, state, book):
     """读库算逐日用量，顺带更新证据（runs/through）并把对上号的挂起轮次删掉。"""
-    rows, timings = read_rows(path)
+    rows, timings, projects = read_rows(path)
     runs, through = state["runs"], state["through"]
     if rows and rows[-1][0] < through:   # 库被重建过，行号从头再来，旧证据作废
         runs, through = [], 0
@@ -380,7 +428,7 @@ def read_database(path, state, book):
                  if turn in matched or not isinstance(value, list) or len(value) != 2
                  or not isinstance(value[1], int) or value[1] < horizon]:
         del pending[turn]
-    return build_days(rows, timings, models, book)
+    return build_days(rows, timings, models, projects, book)
 
 
 # ---------------------------------------------------------------- 扫描
@@ -414,12 +462,12 @@ def scan(book, ranges, cache_dir=None):
         elif (dict(entry["logs"]), len(entry["pending"])) != before:
             cache.put(path, entry)
         live[path] = entry
-        days = {key: day for key, day in entry["days"].items() if ranges.keys_for(key)}
+        days = entry["days"]
     cache.keep_only(live)
     cache.save()
 
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
-    for day_key, day in days.items():
+    for day_key, day in ledger.reconcile(TOOL, days).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day.get("sessions", []))
