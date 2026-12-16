@@ -20,7 +20,7 @@ from . import _shared
 
 TOOL = "kimicode"
 COST_VERSION = 6   # 账本按它判断新记录能否替换旧记录
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日记录带小时分布
 
 
 def roots():
