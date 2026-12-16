@@ -1,16 +1,26 @@
+"""ZCode 与 MiMoCode 采集（新采集器 collector.tools.zcode / mimocode）：数据库拆缓存、缓存复用、统计页与回顾页。"""
+
 import json
 import os
 import sqlite3
-import tempfile
+import sys
 import unittest
-from datetime import datetime
-from pathlib import Path
+from datetime import date, datetime
 from unittest import mock
 
-from test_codex_limits import USAGE
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from collector.commands import daily, wrapped  # noqa: E402
+from collector.commands.inputs import Inputs  # noqa: E402
+from collector.core.pricing import PriceBook  # noqa: E402
+from collector.tools import mimocode, zcode  # noqa: E402
+from rewrite_support import CollectorTestCase  # noqa: E402
 
 
-class ZCodeMiMoCodeTests(unittest.TestCase):
+class ZCodeMiMoCodeTests(CollectorTestCase):
     def create_zcode_db(self, path, created):
         connection = sqlite3.connect(path)
         connection.execute("""
@@ -48,78 +58,52 @@ class ZCodeMiMoCodeTests(unittest.TestCase):
         connection.close()
 
     def test_sqlite_sources_split_tokens_cache_and_feed_dashboard(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            created = int(datetime.now().astimezone().replace(minute=0, second=0, microsecond=0).timestamp() * 1000)
-            zcode_db = root / "zcode.sqlite"
-            mimo_data = root / "mimo-home" / "data"
-            mimo_data.mkdir(parents=True)
-            mimo_db = mimo_data / "mimocode-nightly.db"
-            self.create_zcode_db(zcode_db, created)
-            self.create_mimo_db(mimo_db, created)
+        created = int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp() * 1000)
+        zcode_db = self.path("zcode.sqlite")
+        mimo_data = self.path("mimo-home", "data")
+        os.makedirs(mimo_data)
+        mimo_db = os.path.join(mimo_data, "mimocode-nightly.db")
+        self.create_zcode_db(zcode_db, created)
+        self.create_mimo_db(mimo_db, created)
+        os.environ["TOKEI_ZCODE_DB"] = zcode_db
+        os.environ["MIMOCODE_HOME"] = self.path("mimo-home")
 
-            old_zcode = USAGE.ZCODE_DB
-            old_mimo = USAGE.MIMOCODE_DB
-            old_home = os.environ.get("MIMOCODE_HOME")
-            USAGE.ZCODE_DB = str(zcode_db)
-            USAGE.MIMOCODE_DB = ""
-            os.environ["MIMOCODE_HOME"] = str(root / "mimo-home")
-            cache = {"v": USAGE._SCAN_CACHE_VERSION}
-            try:
-                zcode = USAGE.scan_zcode(USAGE.range_bounds(), cache)
-                mimocode = USAGE.scan_mimocode(USAGE.range_bounds(), cache)
-                self.assertEqual(USAGE._mimocode_db_paths(), [str(mimo_db.resolve())])
-                with mock.patch.object(USAGE, "_scan_zcode_database",
-                                       side_effect=AssertionError("ZCode database was rescanned")), \
-                     mock.patch.object(USAGE, "_scan_opencode_database",
-                                       side_effect=AssertionError("MiMoCode database was rescanned")):
-                    USAGE.scan_zcode(USAGE.range_bounds(), cache)
-                    USAGE.scan_mimocode(USAGE.range_bounds(), cache)
-            finally:
-                USAGE.ZCODE_DB = old_zcode
-                USAGE.MIMOCODE_DB = old_mimo
-                if old_home is None:
-                    os.environ.pop("MIMOCODE_HOME", None)
-                else:
-                    os.environ["MIMOCODE_HOME"] = old_home
+        zscan = zcode.scan(self.book, self.ranges, cache_dir=self.cache)
+        # MiMo 没有内置价；库里成本记 0 时按价格表估算——这里给一份目录价，验证估算走通
+        priced = PriceBook(catalog={"models": {"xiaomi/mimo-v2.5-pro": {
+            "in": 1.0, "out": 3.0, "cache_read": 0.1, "cache_write": 1.25}}}, overrides={}, official={})
+        mscan = mimocode.scan(priced, self.ranges, cache_dir=self.cache)
+        self.assertEqual(mimocode.database(), os.path.realpath(mimo_db))
+        with mock.patch.object(zcode, "read_database", side_effect=AssertionError("ZCode database was rescanned")), \
+             mock.patch.object(mimocode, "read_database", side_effect=AssertionError("MiMoCode database was rescanned"),
+                               create=True):
+            self.assertEqual(zcode.scan(self.book, self.ranges, cache_dir=self.cache), zscan)
+            self.assertEqual(mimocode.scan(priced, self.ranges, cache_dir=self.cache), mscan)
 
-            cache_path = root / "scan-cache.json"
-            cache_path.write_text(json.dumps({
-                "v": USAGE._SCAN_CACHE_VERSION,
-                "zcode": cache["zcode"],
-                "mimocode": cache["mimocode"],
-            }), encoding="utf-8")
-            old_cache = USAGE._SCAN_CACHE_FILE
-            USAGE._SCAN_CACHE_FILE = str(cache_path)
-            try:
-                daily = USAGE.build_daily_costs("30d", refresh=False)
-                wrapped = USAGE.build_wrapped("30d", refresh=False)
-            finally:
-                USAGE._SCAN_CACHE_FILE = old_cache
-
-        zrange = zcode["ranges"]["all"]
-        self.assertEqual(zrange["in"], 60)
-        self.assertEqual(zrange["out"], 15)
-        self.assertEqual(zrange["reason"], 5)
-        self.assertEqual(zrange["cr"], 30)
-        self.assertEqual(zrange["cw"], 10)
-        self.assertEqual(USAGE.token_total(zrange), 120)
-        self.assertEqual(zrange["sessions"], {"z-session"})
-        glm_price = USAGE._raw_price(USAGE._pricing_id("GLM-5.2"))
+        zrange = zscan["ranges"]["all"]
+        self.assertEqual((zrange["in"], zrange["out"], zrange["reason"], zrange["cr"], zrange["cw"]),
+                         (60, 15, 5, 30, 10))
+        self.assertEqual(zrange["in"] + zrange["out"] + zrange["reason"] + zrange["cr"] + zrange["cw"], 120)
+        self.assertEqual(zscan["days"]["2026-12-15"]["sessions"], ["z-session"])
+        glm_price = self.book.price(self.book.pricing_id("GLM-5.2"))
         expected_zcode_cost = (60 * glm_price["in"] + 20 * glm_price["out"]
                                + 30 * glm_price["cache_read"] + 10 * glm_price["cache_write"]) / 1_000_000
         self.assertAlmostEqual(zrange["cost"], expected_zcode_cost, places=12)
 
-        mrange = mimocode["ranges"]["all"]
-        self.assertEqual(USAGE.token_total(mrange), 65)
-        self.assertEqual(mrange["sessions"], {"m-session"})
-        self.assertGreater(mrange["cost"], 0)
-        self.assertEqual(daily["daily"][0]["tokens"], 185)
-        self.assertIn("zcode", daily["daily"][0])
-        self.assertIn("mimocode", daily["daily"][0])
-        self.assertEqual({model["tool"] for model in daily["models"]}, {"zcode", "mimocode"})
-        self.assertEqual(wrapped["total_tokens"], 185)
-        self.assertEqual(sum(wrapped["hours"]), 185)
+        mrange = mscan["ranges"]["all"]
+        self.assertEqual(mrange["in"] + mrange["out"] + mrange["reason"] + mrange["cr"] + mrange["cw"], 65)
+        self.assertEqual(mscan["days"]["2026-12-15"]["sessions"], ["m-session"])
+        self.assertAlmostEqual(mrange["cost"], (40 * 1.0 + 10 * 3.0 + 10 * 0.1 + 5 * 1.25) / 1e6, places=6)
+
+        inputs = Inputs({"zcode": zscan, "mimocode": mscan}, {}, {}, date(2026, 12, 15))
+        report = daily.build_daily_costs(inputs, "30d")
+        self.assertEqual(report["daily"][0]["tokens"], 185)
+        self.assertIn("zcode", report["daily"][0])
+        self.assertIn("mimocode", report["daily"][0])
+        self.assertEqual({model["tool"] for model in report["models"]}, {"zcode", "mimocode"})
+        review = wrapped.build_wrapped(inputs, "30d")
+        self.assertEqual(review["total_tokens"], 185)
+        self.assertEqual(sum(review["hours"]), 185)
 
 
 if __name__ == "__main__":
