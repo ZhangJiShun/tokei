@@ -1,15 +1,404 @@
+"""Codex 额度：读数换算、实时额度缓存与退避、重置之后的用量、第三方 provider。
+
+照新采集器 collector/quotas/codex.py 的行为写；联网用 codex_support.FakeCtx（固定时间、按网址应答）。
+文件末尾的 USAGE 加载器是旧脚本的，别组的老测试还在 import，等旧脚本删除时一起删。
+"""
+
 import builtins
 import atexit
+import http.server
 import importlib.util
 import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+import codex_support as cs
+from codex_support import CodexTestCase, FakeCtx, TOKEN_AUTH
+from collector.core import paths
+from collector.quotas import codex as quota
+from collector.quotas import common
+from collector.quotas.context import Context
+
+
+class QuotaTestCase(CodexTestCase):
+    """临时 HOME 下的 ~/.codex 与 ~/.tokei。"""
+
+    def codex_file(self, name, payload=None, text=None):
+        path = os.path.join(self.home, ".codex", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text if text is not None else json.dumps(payload))
+        return path
+
+    def state(self, name):
+        return os.path.join(paths.user_dir(), name)
+
+    def write_state(self, name, payload):
+        os.makedirs(paths.user_dir(), exist_ok=True)
+        cs.write_json(self.state(name), payload)
+
+    def read_state(self, name):
+        return cs.read_json(self.state(name))
+
+    def cred(self, account_id="test-account"):
+        return quota.credentials({"tokens": {"access_token": "test-token", "account_id": account_id}})
+
+
+class QuotaValuesTests(unittest.TestCase):
+    def test_legacy_primary_5h_secondary_week(self):
+        limits = {"primary": {"used_percent": 25.0, "window_minutes": 300, "resets_at": 200},
+                  "secondary": {"used_percent": 40.0, "window_minutes": 10080, "resets_at": 300}}
+        self.assertEqual(quota.windows(limits, 100),
+                         {"p5": 25.0, "pw": 40.0, "r5": 200, "rw": 300, "p5_stale": False, "pw_stale": False})
+
+    def test_week_only_primary(self):
+        limits = {"primary": {"used_percent": 1.0, "window_minutes": 10080, "resets_at": 300}, "secondary": None}
+        self.assertEqual(quota.windows(limits, 100),
+                         {"p5": None, "pw": 1.0, "r5": None, "rw": 300, "p5_stale": False, "pw_stale": False})
+
+    def test_expired_window_without_usage_is_reset(self):
+        limits = {"primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99}}
+        self.assertEqual(quota.windows(limits, 100, consumed={"pw": 0}),
+                         {"p5": None, "pw": 0.0, "r5": None, "rw": None, "p5_stale": False, "pw_stale": False})
+
+    def test_expired_window_with_usage_is_stale(self):
+        limits = {"primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99}}
+        self.assertEqual(quota.windows(limits, 100, consumed={"pw": 12345}),
+                         {"p5": None, "pw": 90.0, "r5": None, "rw": 99, "p5_stale": False, "pw_stale": True})
+
+    def test_expired_window_without_consumption_data_is_stale(self):
+        limits = {"primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99}}
+        self.assertEqual(quota.windows(limits, 100, consumed=None),
+                         {"p5": None, "pw": 90.0, "r5": None, "rw": 99, "p5_stale": False, "pw_stale": True})
+
+
+class LiveQuotaTests(QuotaTestCase):
+    PAYLOAD = {"rate_limit": {"primary_window": {"used_percent": 25, "limit_window_seconds": 604800, "reset_at": 200}}}
+
+    def test_live_quota_rejects_cross_origin_redirect(self):
+        """服务器把请求转去别的主机：Context.request 不跟随跳转，凭据不会被带过去。"""
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                self.send_response(302)
+                self.send_header("Location", "http://example.invalid/usage")
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        response = Context({}).request(f"http://127.0.0.1:{server.server_port}/usage",
+                                       headers={"Authorization": "Bearer test-token"})
+        self.assertEqual(response.status, 302)
+        self.assertEqual(seen, [("/usage", "Bearer test-token")], "只发了第一次请求")
+        ctx = FakeCtx()
+        ctx.route("wham/usage", {}, status=302)
+        self.assertIsNone(quota.fetch_live(ctx, self.cred(), ctx.now_value))
+
+    def test_live_quota_sends_credentials_with_the_request(self):
+        ctx = FakeCtx(now=1_000.0)
+        ctx.route("wham/usage", self.PAYLOAD)
+        limits, _plan, fetched = quota.fetch_live(ctx, self.cred(), 1_000.0)
+        self.assertEqual(len(ctx.calls), 1)
+        headers = ctx.calls[0][1]
+        self.assertEqual(headers["Authorization"], "Bearer test-token")
+        self.assertEqual(headers["ChatGPT-Account-Id"], "test-account")
+        self.assertEqual(limits["primary"]["used_percent"], 25.0)
+        self.assertEqual(fetched, 1_000.0)
+
+    def seed(self, now, limits, **extra):
+        cred = self.cred()
+        self.write_state(quota.LIVE_CACHE, {"fetched_at": now - 3600, "limits": limits, "plan": "pro",
+                                            "account_key": cred["account"], **extra})
+        return cred
+
+    def test_recent_failure_uses_active_official_cache(self):
+        now = 1_785_000_000.0
+        limits = {"primary": {"used_percent": 69.0, "window_minutes": 10080, "resets_at": int(now + 3 * 86400)}}
+        cred = self.seed(now, limits, last_failure_at=now)
+        ctx = FakeCtx(now=now)
+        cached, plan, fetched = quota.fetch_live(ctx, cred, now)
+        self.assertEqual(ctx.calls, [])
+        self.assertEqual((cached["primary"]["used_percent"], plan, fetched), (69.0, "pro", now - 3600))
+
+    def test_recent_failure_rejects_cache_after_window_reset(self):
+        now = 1_785_000_000.0
+        limits = {"primary": {"used_percent": 69.0, "window_minutes": 10080, "resets_at": int(now - 1)}}
+        cred = self.seed(now, limits, last_failure_at=now)
+        self.assertIsNone(quota.fetch_live(FakeCtx(now=now), cred, now))
+
+    def test_official_cache_is_scoped_to_codex_account(self):
+        now = 1_785_000_000.0
+        limits = {"primary": {"used_percent": 69.0, "window_minutes": 10080, "resets_at": int(now + 3600)}}
+        self.seed(now, limits, last_failure_at=now)
+        other = self.cred(account_id="current-account")   # 缓存属于 test-account
+        self.assertIsNone(quota.fetch_live(FakeCtx(now=now), other, now))
+
+    def test_newer_local_snapshot_wins_over_stale_official_cache(self):
+        now = 1_785_000_000.0
+        official = {"limit_id": "codex", "plan_type": "pro",
+                    "primary": {"used_percent": 10.0, "window_minutes": 300, "resets_at": int(now + 3600)}}
+        self.codex_file("auth.json", TOKEN_AUTH)
+        self.seed(now, official, fetched_at=now - 1000, auth_key=self.cred()["auth"])
+        local = {"limit_id": "codex", "plan_type": "pro",
+                 "primary": {"used_percent": 77.0, "window_minutes": 300, "resets_at": int(now + 3600)}}
+        iso = lambda t: datetime.fromtimestamp(t).astimezone().isoformat()
+        for log_time, expect in ((now - 1001, 10.0), (now - 999, 77.0)):
+            ctx = FakeCtx(now=now)
+            ctx.tools = {"codex": {"_quota_inputs": {"limits": {"codex": [iso(log_time), local]}, "days": {}}}}
+            self.assertEqual(quota.fetch(ctx)["p5"], expect, log_time)
+
+    def exhausted_cache(self, now, **limits_extra):
+        limits = {"primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": int(now + 1800)},
+                  "secondary": {"used_percent": 45.0, "window_minutes": 10080, "resets_at": int(now + 86400)},
+                  **limits_extra}
+        cred = self.cred()
+        self.write_state(quota.LIVE_CACHE, {"fetched_at": now - 600, "limits": limits, "plan": "plus",
+                                            "account_key": cred["account"], "auth_key": cred["auth"]})
+        return cred
+
+    def test_exhausted_limits_sleeps_until_reset(self):
+        """额度用尽且离重置仍有时长：缓存超过 5 分钟也不发网络请求。"""
+        now = 1_785_000_000.0
+        cred = self.exhausted_cache(now)
+        ctx = FakeCtx(now=now)
+        limits, plan, fetched = quota.fetch_live(ctx, cred, now)
+        self.assertEqual(ctx.calls, [])
+        self.assertEqual((limits["primary"]["used_percent"], plan, fetched), (100.0, "plus", now - 600))
+
+    def test_exhausted_limits_recheck_hourly(self):
+        """耗尽时放慢到每小时复查，不是一直睡到重置：提前重置、升级套餐要能看到。"""
+        now = 1_785_000_000.0
+        limits = {"primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": int(now + 86400)}}
+        self.write_state(quota.LIVE_CACHE, {"fetched_at": now, "limits": limits})
+        path = self.state(quota.LIVE_CACHE)
+        recheck = quota.EXHAUSTED_RECHECK
+        self.assertIsNotNone(quota._cached_live(path, quota.LIVE_TTL, now + recheck - 60, None))
+        self.assertIsNone(quota._cached_live(path, quota.LIVE_TTL, now + recheck + 60, None))
+
+    def test_exhausted_limits_do_not_hide_another_windows_reset(self):
+        """周额度耗尽时，5h 窗口过了重置时刻照样要刷新。"""
+        now = 1_785_000_000.0
+        limits = {"primary": {"used_percent": 60.0, "resets_at": int(now - 1)},
+                  "secondary": {"used_percent": 100.0, "resets_at": int(now + 86400)}}
+        self.assertIsNone(quota.exhausted_until(limits, now))
+        limits["primary"]["resets_at"] = int(now + 60)
+        self.assertEqual(quota.exhausted_until(limits, now), int(now + 86400))
+
+    def test_exhausted_limits_refreshes_once_reset_reached(self):
+        now = 1_785_000_000.0
+        cred = self.cred()
+        old = {"primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": int(now - 1)}}
+        self.write_state(quota.LIVE_CACHE, {"fetched_at": now - 900, "limits": old, "plan": "plus",
+                                            "account_key": cred["account"], "auth_key": cred["auth"]})
+        ctx = FakeCtx(now=now)
+        ctx.route("wham/usage", {"rate_limit": {"primary_window": {
+            "used_percent": 0.0, "limit_window_seconds": 18000, "reset_at": int(now + 18000)}},
+            "plan_type": "plus"})
+        limits, _plan, _fetched = quota.fetch_live(ctx, cred, now)
+        self.assertEqual(len(ctx.calls), 1)
+        self.assertEqual(limits["primary"]["used_percent"], 0.0)
+
+    def test_exhausted_limits_with_positive_credits_does_not_sleep(self):
+        """有正余额 Credits 可供调用，不视为彻底耗尽：照常 5 分钟刷新。"""
+        now = 1_785_000_000.0
+        cred = self.cred()
+        cached = {"primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": int(now + 1800)},
+                  "credits": {"has_credits": True, "balance": "25.0"}}
+        self.write_state(quota.LIVE_CACHE, {"fetched_at": now - 900, "limits": cached, "plan": "plus",
+                                            "account_key": cred["account"], "auth_key": cred["auth"]})
+        ctx = FakeCtx(now=now)
+        ctx.route("wham/usage", {"rate_limit": {"primary_window": {
+            "used_percent": 100.0, "limit_window_seconds": 18000, "reset_at": int(now + 1500)}},
+            "credits": {"has_credits": True, "balance": "24.0"}, "plan_type": "plus"})
+        quota.fetch_live(ctx, cred, now)
+        self.assertEqual(len(ctx.calls), 1)
+
+
+def _epoch(year, month, day, hour=0, minute=0):
+    return int(datetime(year, month, day, hour, minute).timestamp())
+
+
+class UsedSinceTests(unittest.TestCase):
+    def days(self):
+        boundary, later = [0] * 24, [0] * 24
+        boundary[3], boundary[9], later[1] = 40, 80, 230
+        return {"2026-08-09": {"in": 500, "out": 50, "hours": [0] * 24},
+                "2026-08-10": {"in": 100, "out": 20, "hours": boundary},
+                "2026-08-11": {"in": 200, "out": 30, "hours": later}}
+
+    def test_boundary_day_is_sliced_from_the_reset_hour(self):
+        self.assertEqual(quota.used_since(self.days(), _epoch(2026, 8, 10, 6)), 310)
+
+    def test_reset_at_midnight_keeps_the_whole_boundary_day(self):
+        self.assertEqual(quota.used_since(self.days(), _epoch(2026, 8, 10)), 350)
+
+    def test_reset_in_the_future_reports_no_usage(self):
+        self.assertEqual(quota.used_since(self.days(), _epoch(2026, 8, 12)), 0)
+
+    def test_boundary_day_without_hours_counts_the_whole_day(self):
+        days = self.days()
+        days["2026-08-10"].pop("hours")
+        self.assertEqual(quota.used_since(days, _epoch(2026, 8, 10, 6)), 350)
+
+    def test_missing_reset_time_is_unknown_not_zero(self):
+        self.assertIsNone(quota.used_since(self.days(), None))
+
+
+class ScanFreshnessTests(QuotaTestCase):
+    RESET_HOUR = (2024, 1, 8, 2)
+
+    def setUp(self):
+        super().setUp()
+        self.reset = _epoch(*self.RESET_HOUR)
+        limits = {"limit_id": "codex", "plan_type": "pro",
+                  "primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": self.reset},
+                  "secondary": None}
+
+        def stamp(hour, minute):
+            return datetime(2024, 1, 8, hour, minute).astimezone().isoformat()
+
+        self.put("rollout-freshness.jsonl", cs.session_meta("freshness"),
+                 cs.token_count(stamp(0, 30), (100, 80, 10, 4), (100, 80, 10, 4), rate_limits=limits),
+                 cs.token_count(stamp(5, 0), (150, 120, 15, 6), (50, 40, 5, 2)))
+        self.inputs = self.scan()
+
+    def quota_at(self, now):
+        ctx = FakeCtx(now=now, local_only=True)
+        ctx.tools = {"codex": self.inputs}
+        return quota.fetch(ctx)
+
+    def test_scan_reports_reading_time_and_usage_since_reset(self):
+        value = self.quota_at(self.reset - 60)
+        self.assertEqual(value["q_updated"], _epoch(2024, 1, 8, 0, 30))
+        days = self.inputs["_quota_inputs"]["days"]["main"]
+        # 重置点在 02:00，只有 05:00 那笔（50 输入 + 5 输出）算在窗口翻篇之后
+        self.assertEqual(quota.used_since(days, self.reset), 55)
+
+    def test_expired_reading_with_usage_is_reported_stale(self):
+        value = self.quota_at(self.reset + 3600)
+        self.assertTrue(value["pw_stale"])
+        self.assertEqual(value["pw"], 90.0)
+        self.assertEqual(value["rw"], self.reset)
+
+    def test_updated_at_staleness_respects_normal_and_exhausted_ttls(self):
+        now = 1_800_000_000
+        limits = {"primary": {"used_percent": 50.0, "window_minutes": 300, "resets_at": now + 10_000},
+                  "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": now + 100_000}}
+        fresh = quota.windows(limits, now, updated=now - 1800)
+        self.assertEqual((fresh["p5_stale"], fresh["pw_stale"]), (False, False))
+        partial = quota.windows(limits, now, updated=now - 1801)
+        self.assertEqual((partial["p5_stale"], partial["pw_stale"]), (True, False))
+        both = quota.windows(limits, now, updated=now - 3601)
+        self.assertEqual((both["p5_stale"], both["pw_stale"]), (True, True))
+
+
+class CustomProviderTests(QuotaTestCase):
+    def setUp(self):
+        super().setUp()
+        self.codex_file("auth.json", TOKEN_AUTH)
+
+    def config(self, text):
+        self.codex_file("config.toml", text=text)
+
+    def test_is_custom_provider_with_explicit_custom(self):
+        self.config('model_provider = "custom"\nmodel = "deepseek-v4-flash"\n')
+        self.assertTrue(quota.uses_third_party_provider())
+
+    def test_is_not_custom_provider_with_openai(self):
+        self.config('model_provider = "openai"\nmodel = "gpt-5.5"\n')
+        self.assertFalse(quota.uses_third_party_provider())
+
+    def test_is_not_custom_provider_without_config(self):
+        self.assertFalse(quota.uses_third_party_provider())
+
+    def test_declared_but_unused_provider_block_stays_official(self):
+        # 只准备了 provider 段、没把 model_provider 指过去的人还在用官方额度，误判会把额度卡整块藏掉
+        self.config('[model_providers.packycode]\nbase_url = "https://x"\n')
+        self.assertFalse(quota.uses_third_party_provider())
+
+    def test_custom_provider_detected_without_tomllib(self):
+        # macOS 自带 Python 3.9 没有 tomllib：惰性导入失败时只认顶层 model_provider 一行
+        self.config('model_provider = "packycode"\n[model_providers.packycode]\nbase_url = "https://x"\n')
+        real_import = builtins.__import__
+
+        def no_tomllib(name, *args, **kwargs):
+            if name == "tomllib":
+                raise ImportError("no tomllib on 3.9")
+            return real_import(name, *args, **kwargs)
+
+        with mock.patch.object(builtins, "__import__", side_effect=no_tomllib):
+            self.assertTrue(quota.uses_third_party_provider())
+
+    def test_live_quota_skipped_for_custom_provider(self):
+        self.config('model_provider = "custom"\n')
+        self.write_state(quota.LIVE_CACHE, {"fetched_at": 1_785_000_000,
+                                            "limits": {"primary": {"used_percent": 80.0}}, "plan": "pro"})
+        ctx = FakeCtx()
+        value = quota.fetch(ctx)
+        self.assertEqual([url for url, _ in ctx.calls if "wham/usage" in url], [], "第三方 provider 不问官方额度接口")
+        self.assertIsNone(value["p5"])
+        self.assertFalse(os.path.exists(self.state(quota.LIVE_CACHE)), "旧的官方读数要清掉")
+
+    def test_reset_cards_survive_for_custom_provider(self):
+        # 重置卡挂在 OpenAI 账号上，临时切到第三方中转不会让卡消失
+        self.config('model_provider = "custom"\n')
+        now = 1_785_000_000
+        cred = self.cred()
+        self.write_state(quota.CARDS_CACHE, {"account_key": cred["account"], "auth_key": cred["auth"],
+                                             "next_attempt_at": now + 3600,
+                                             "cards": {"count": 1, "expires": [now + 86400], "updated": now - 60}})
+        ctx = FakeCtx(now=now)
+        cards = quota.fetch_reset_cards(ctx, cred, now)
+        self.assertEqual(ctx.calls, [])
+        self.assertEqual((cards["count"], cards["expires"]), (1, [now + 86400]))
+        self.assertTrue(os.path.exists(self.state(quota.CARDS_CACHE)))
+        self.assertEqual(quota.fetch(FakeCtx(now=now))["reset_cards"]["count"], 1)
+
+    def test_parser_reads_token_count_with_ordinal_field(self):
+        """自定义 provider 的日志在 timestamp 和 type 之间多一个 ordinal 字段。"""
+        from collector.tools import codex
+        parser = codex.FileParser("s")
+        parser.feed(cs.line({"timestamp": "2026-08-07T08:00:01.000Z", "ordinal": 0, "type": "session_meta",
+                             "payload": {"model": "deepseek-v4-flash"}}))
+        parser.feed(cs.line({"timestamp": "2026-08-07T08:00:04.000Z", "ordinal": 18, "type": "event_msg",
+                             "payload": {"type": "token_count", "info": {"last_token_usage": {
+                                 "input_tokens": 1000, "cached_input_tokens": 800,
+                                 "output_tokens": 200, "reasoning_output_tokens": 50}}}}))
+        self.assertEqual(parser.model, "deepseek-v4-flash")
+        self.assertEqual(len(parser.events), 1)
+        self.assertEqual((parser.events[0][codex.MODEL], parser.events[0][codex.USAGE]),
+                         ("deepseek-v4-flash", [1000, 800, 200, 50]))
+
+    def test_parser_reads_usage_record_and_task_started_with_type_before_timestamp(self):
+        from collector.tools import codex
+        usage_record = json.dumps({"type": "token_usage_record", "payload": {"total_tokens": 42},
+                                   "timestamp": "2026-08-07T08:00:04.000Z"}, separators=(",", ":")).encode()
+        task_started = json.dumps({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"},
+                                   "timestamp": "2026-08-07T08:00:05.000Z"}, separators=(",", ":")).encode()
+        parser = codex.FileParser("s")
+        parser.feed(usage_record + b"\n")
+        self.assertEqual(parser.pending, [[0, 0, 0, 0]], "新式记录先记进待配对队列")
+        parser.feed(task_started + b"\n")
+        self.assertEqual(parser.pending, [], "新一轮开始，待配对队列清空")
+        self.assertIsNotNone(parser.trigger)
+        self.assertEqual(parser.events, [])
+
+
+# ---------------------------------------------------------------- 旧脚本加载器（等旧脚本删除时一起删）
 
 SCRIPT = Path(__file__).resolve().parents[1] / "usage.30s.py"
 
@@ -59,692 +448,23 @@ class _Response:
         return self.payload[:limit]
 
 
-class CodexQuotaValuesTests(unittest.TestCase):
-    def setUp(self):
-        self.patchers = [
-            mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False),
-        ]
-        for patcher in self.patchers:
-            patcher.start()
-            self.addCleanup(patcher.stop)
 
-    def test_legacy_primary_5h_secondary_week(self):
-        limits = {
-            "primary": {"used_percent": 25.0, "window_minutes": 300, "resets_at": 200},
-            "secondary": {"used_percent": 40.0, "window_minutes": 10080, "resets_at": 300},
-        }
+class _Response:
+    def __init__(self, payload, url=None):
+        self.payload = json.dumps(payload).encode()
+        self.url = url or USAGE._CODEX_USAGE_URL
 
-        self.assertEqual(
-            USAGE._codex_quota_values(limits, now_epoch=100),
-            {"p5": 25.0, "pw": 40.0, "r5": 200, "rw": 300,
-             "p5_stale": False, "pw_stale": False},
-        )
+    def __enter__(self):
+        return self
 
-    def test_week_only_primary(self):
-        limits = {
-            "primary": {"used_percent": 1.0, "window_minutes": 10080, "resets_at": 300},
-            "secondary": None,
-        }
+    def __exit__(self, *_):
+        return False
 
-        self.assertEqual(
-            USAGE._codex_quota_values(limits, now_epoch=100),
-            {"p5": None, "pw": 1.0, "r5": None, "rw": 300,
-             "p5_stale": False, "pw_stale": False},
-        )
+    def geturl(self):
+        return self.url
 
-    def test_expired_window_without_usage_is_reset(self):
-        limits = {
-            "primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99},
-        }
-
-        self.assertEqual(
-            USAGE._codex_quota_values(limits, now_epoch=100, consumed={"pw": 0}),
-            {"p5": None, "pw": 0.0, "r5": None, "rw": None,
-             "p5_stale": False, "pw_stale": False},
-        )
-
-    def test_expired_window_with_usage_is_stale(self):
-        limits = {
-            "primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99},
-        }
-
-        self.assertEqual(
-            USAGE._codex_quota_values(limits, now_epoch=100, consumed={"pw": 12345}),
-            {"p5": None, "pw": 90.0, "r5": None, "rw": 99,
-             "p5_stale": False, "pw_stale": True},
-        )
-
-    def test_expired_window_without_consumption_data_is_stale(self):
-        limits = {
-            "primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99},
-        }
-
-        self.assertEqual(
-            USAGE._codex_quota_values(limits, now_epoch=100, consumed=None),
-            {"p5": None, "pw": 90.0, "r5": None, "rw": 99,
-             "p5_stale": False, "pw_stale": True},
-        )
-
-    def test_live_quota_rejects_cross_origin_redirect(self):
-        payload = {
-            "rate_limit": {
-                "primary_window": {
-                    "used_percent": 25,
-                    "limit_window_seconds": 604800,
-                    "reset_at": 200,
-                },
-            },
-        }
-        with tempfile.TemporaryDirectory() as temp_dir:
-            auth_path = Path(temp_dir) / "auth.json"
-            cache_path = Path(temp_dir) / "cache.json"
-            auth_path.write_text(json.dumps({
-                "tokens": {
-                    "access_token": "test-token",
-                    "account_id": "test-account",
-                },
-            }))
-            response = _Response(payload, url="https://example.com/usage")
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_path)), \
-                    mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)), \
-                    mock.patch("urllib.request.urlopen", return_value=response):
-                self.assertIsNone(USAGE.fetch_codex_live_limits())
-
-    def test_live_quota_uses_initial_request_only_credentials(self):
-        payload = {
-            "rate_limit": {
-                "primary_window": {
-                    "used_percent": 25,
-                    "limit_window_seconds": 604800,
-                    "reset_at": 200,
-                },
-            },
-        }
-        with tempfile.TemporaryDirectory() as temp_dir:
-            auth_path = Path(temp_dir) / "auth.json"
-            cache_path = Path(temp_dir) / "cache.json"
-            auth_path.write_text(json.dumps({
-                "tokens": {
-                    "access_token": "test-token",
-                    "account_id": "test-account",
-                },
-            }))
-            opener = mock.Mock(return_value=_Response(payload))
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_path)), \
-                    mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)), \
-                    mock.patch("urllib.request.urlopen", opener):
-                limits, _, _ = USAGE.fetch_codex_live_limits()
-
-        request = opener.call_args.args[0]
-        self.assertNotIn("Authorization", request.headers)
-        self.assertEqual(
-            request.unredirected_hdrs["Authorization"],
-            "Bearer test-token",
-        )
-        self.assertEqual(limits["primary"]["used_percent"], 25.0)
-
-    def test_recent_failure_uses_active_official_cache(self):
-        now = USAGE.datetime.now().timestamp()
-        auth = {
-            "tokens": {
-                "access_token": "test-token",
-                "account_id": "test-account",
-            },
-        }
-        account_key = USAGE._codex_auth_context(auth)["account_key"]
-        limits = {
-            "primary": {
-                "used_percent": 69.0,
-                "window_minutes": 10080,
-                "resets_at": int(now + 3 * 24 * 3600),
-            },
-        }
-        with tempfile.TemporaryDirectory() as temp_dir:
-            cache_path = Path(temp_dir) / "cache.json"
-            auth_path = Path(temp_dir) / "auth.json"
-            auth_path.write_text(json.dumps(auth))
-            cache_path.write_text(json.dumps({
-                "fetched_at": now - 3600,
-                "last_failure_at": now,
-                "limits": limits,
-                "plan": "pro",
-                "account_key": account_key,
-            }))
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_path)), \
-                    mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)), \
-                    mock.patch("urllib.request.urlopen") as opener:
-                cached_limits, plan, fetched_at = USAGE.fetch_codex_live_limits()
-
-        opener.assert_not_called()
-        self.assertEqual(cached_limits["primary"]["used_percent"], 69.0)
-        self.assertEqual(plan, "pro")
-        self.assertEqual(fetched_at, now - 3600)
-
-    def test_recent_failure_rejects_cache_after_window_reset(self):
-        now = USAGE.datetime.now().timestamp()
-        auth = {
-            "tokens": {
-                "access_token": "test-token",
-                "account_id": "test-account",
-            },
-        }
-        account_key = USAGE._codex_auth_context(auth)["account_key"]
-        with tempfile.TemporaryDirectory() as temp_dir:
-            cache_path = Path(temp_dir) / "cache.json"
-            auth_path = Path(temp_dir) / "auth.json"
-            auth_path.write_text(json.dumps(auth))
-            cache_path.write_text(json.dumps({
-                "fetched_at": now - 3600,
-                "last_failure_at": now,
-                "limits": {
-                    "primary": {
-                        "used_percent": 69.0,
-                        "window_minutes": 10080,
-                        "resets_at": int(now - 1),
-                    },
-                },
-                "plan": "pro",
-                "account_key": account_key,
-            }))
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_path)), \
-                    mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)):
-                self.assertIsNone(USAGE.fetch_codex_live_limits())
-
-    def test_official_cache_is_scoped_to_codex_account(self):
-        now = USAGE.datetime.now().timestamp()
-        auth = {
-            "tokens": {
-                "access_token": "test-token",
-                "account_id": "current-account",
-            },
-        }
-        with tempfile.TemporaryDirectory() as temp_dir:
-            cache_path = Path(temp_dir) / "cache.json"
-            auth_path = Path(temp_dir) / "auth.json"
-            auth_path.write_text(json.dumps(auth))
-            cache_path.write_text(json.dumps({
-                "fetched_at": now - 3600,
-                "last_failure_at": now,
-                "limits": {
-                    "primary": {
-                        "used_percent": 69.0,
-                        "window_minutes": 10080,
-                        "resets_at": int(now + 3600),
-                    },
-                },
-                "account_key": "different-account",
-            }))
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_path)), \
-                    mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)), \
-                    mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
-                self.assertIsNone(USAGE.fetch_codex_live_limits())
-
-    def test_newer_local_snapshot_wins_over_stale_official_cache(self):
-        self.assertFalse(USAGE._codex_live_snapshot_is_current(
-            1_700_000_000, "2023-11-14T22:13:21+00:00"))
-        self.assertTrue(USAGE._codex_live_snapshot_is_current(
-            1_700_000_002, "2023-11-14T22:13:21+00:00"))
-
-    def test_exhausted_limits_sleeps_until_reset(self):
-        """额度用尽 (used_percent >= 100) 且离重置仍有时长时，在重置前不发网络请求。"""
-        now = USAGE.datetime.now().timestamp()
-        auth = {
-            "tokens": {
-                "access_token": "test-token",
-                "account_id": "current-account",
-            },
-        }
-        account_key = USAGE._codex_auth_context(auth)["account_key"]
-        auth_key = USAGE._codex_auth_context(auth)["auth_key"]
-        limits = {
-            "primary": {
-                "used_percent": 100.0,
-                "window_minutes": 300,
-                "resets_at": int(now + 1800),
-            },
-            "secondary": {
-                "used_percent": 45.0,
-                "window_minutes": 10080,
-                "resets_at": int(now + 86400),
-            },
-        }
-        with tempfile.TemporaryDirectory() as temp_dir:
-            cache_path = Path(temp_dir) / "cache.json"
-            auth_path = Path(temp_dir) / "auth.json"
-            auth_path.write_text(json.dumps(auth))
-            cache_path.write_text(json.dumps({
-                "fetched_at": now - 600,  # 10 分钟前获取，已超过 300s TTL
-                "limits": limits,
-                "plan": "plus",
-                "account_key": account_key,
-                "auth_key": auth_key,
-            }))
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_path)), \
-                    mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)), \
-                    mock.patch("urllib.request.urlopen") as opener:
-                cached_limits, plan, fetched_at = USAGE.fetch_codex_live_limits()
-
-        opener.assert_not_called()
-        self.assertEqual(cached_limits["primary"]["used_percent"], 100.0)
-        self.assertEqual(plan, "plus")
-        self.assertEqual(fetched_at, now - 600)
-
-    def test_exhausted_limits_recheck_hourly(self):
-        """耗尽时放慢到每小时复查，不是一直睡到重置：提前重置、升级套餐要能看到。"""
-        now = USAGE.datetime.now().timestamp()
-        limits = {
-            "primary": {"used_percent": 100.0, "window_minutes": 300,
-                        "resets_at": int(now + 86400)},
-        }
-        with tempfile.TemporaryDirectory() as temp_dir:
-            cache_path = Path(temp_dir) / "cache.json"
-            cache_path.write_text(json.dumps({
-                "fetched_at": now,
-                "limits": limits,
-            }))
-            recheck = USAGE._QUOTA_EXHAUSTED_RECHECK_TTL
-            with mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)):
-                self.assertIsNotNone(USAGE._cached_codex_live_limits(
-                    USAGE._CODEX_QUOTA_TTL, now_epoch=now + recheck - 60))
-                self.assertIsNone(USAGE._cached_codex_live_limits(
-                    USAGE._CODEX_QUOTA_TTL, now_epoch=now + recheck + 60))
-
-    def test_exhausted_limits_do_not_hide_another_windows_reset(self):
-        """周额度耗尽时，5h 窗口过了重置时刻照样要刷新。"""
-        now = USAGE.datetime.now().timestamp()
-        limits = {
-            "primary": {"used_percent": 60.0, "resets_at": int(now - 1)},
-            "secondary": {"used_percent": 100.0, "resets_at": int(now + 86400)},
-        }
-        self.assertIsNone(USAGE._codex_limits_exhausted_reset_at(limits, now_epoch=now))
-        limits["primary"]["resets_at"] = int(now + 60)
-        self.assertEqual(
-            USAGE._codex_limits_exhausted_reset_at(limits, now_epoch=now),
-            int(now + 86400))
-
-    def test_exhausted_limits_refreshes_once_reset_reached(self):
-        """重置时间一到，缓存视为过期，立即发起联网请求更新额度。"""
-        now = USAGE.datetime.now().timestamp()
-        auth = {
-            "tokens": {
-                "access_token": "test-token",
-                "account_id": "current-account",
-            },
-        }
-        account_key = USAGE._codex_auth_context(auth)["account_key"]
-        auth_key = USAGE._codex_auth_context(auth)["auth_key"]
-        cached_limits = {
-            "primary": {
-                "used_percent": 100.0,
-                "window_minutes": 300,
-                "resets_at": int(now - 1),  # 已到达重置时间
-            },
-        }
-        fresh_payload = {
-            "rate_limit": {
-                "primary_window": {
-                    "used_percent": 0.0,
-                    "limit_window_seconds": 18000,
-                    "reset_at": int(now + 18000),
-                },
-            },
-            "plan_type": "plus",
-        }
-        with tempfile.TemporaryDirectory() as temp_dir:
-            cache_path = Path(temp_dir) / "cache.json"
-            auth_path = Path(temp_dir) / "auth.json"
-            auth_path.write_text(json.dumps(auth))
-            cache_path.write_text(json.dumps({
-                "fetched_at": now - 900,
-                "limits": cached_limits,
-                "plan": "plus",
-                "account_key": account_key,
-                "auth_key": auth_key,
-            }))
-            opener = mock.Mock(return_value=_Response(fresh_payload))
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_path)), \
-                    mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)), \
-                    mock.patch("urllib.request.urlopen", opener):
-                limits, plan, fetched_at = USAGE.fetch_codex_live_limits()
-
-        opener.assert_called_once()
-        self.assertEqual(limits["primary"]["used_percent"], 0.0)
-
-    def test_exhausted_limits_with_positive_credits_does_not_sleep(self):
-        """如果有正余额 Credits 可供调用，不视为彻底耗尽。"""
-        now = USAGE.datetime.now().timestamp()
-        auth = {
-            "tokens": {
-                "access_token": "test-token",
-                "account_id": "current-account",
-            },
-        }
-        account_key = USAGE._codex_auth_context(auth)["account_key"]
-        auth_key = USAGE._codex_auth_context(auth)["auth_key"]
-        cached_limits = {
-            "primary": {
-                "used_percent": 100.0,
-                "window_minutes": 300,
-                "resets_at": int(now + 1800),
-            },
-            "credits": {
-                "has_credits": True,
-                "balance": "25.0",
-            },
-        }
-        fresh_payload = {
-            "rate_limit": {
-                "primary_window": {
-                    "used_percent": 100.0,
-                    "limit_window_seconds": 18000,
-                    "reset_at": int(now + 1500),
-                },
-            },
-            "credits": {"has_credits": True, "balance": "24.0"},
-            "plan_type": "plus",
-        }
-        with tempfile.TemporaryDirectory() as temp_dir:
-            cache_path = Path(temp_dir) / "cache.json"
-            auth_path = Path(temp_dir) / "auth.json"
-            auth_path.write_text(json.dumps(auth))
-            cache_path.write_text(json.dumps({
-                "fetched_at": now - 900,
-                "limits": cached_limits,
-                "plan": "plus",
-                "account_key": account_key,
-                "auth_key": auth_key,
-            }))
-            opener = mock.Mock(return_value=_Response(fresh_payload))
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_path)), \
-                    mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_path)), \
-                    mock.patch("urllib.request.urlopen", opener):
-                limits, plan, fetched_at = USAGE.fetch_codex_live_limits()
-
-        opener.assert_called_once()
-
-
-def _epoch(year, month, day, hour=0, minute=0):
-    return int(datetime(year, month, day, hour, minute).timestamp())
-
-
-class CodexUsedSinceTests(unittest.TestCase):
-    def days(self):
-        boundary = [0] * 24
-        boundary[3] = 40
-        boundary[9] = 80
-        later = [0] * 24
-        later[1] = 230
-        return {
-            "2026-08-09": {"in": 500, "out": 50, "hours": [0] * 24},
-            "2026-08-10": {"in": 100, "out": 20, "hours": boundary},
-            "2026-08-11": {"in": 200, "out": 30, "hours": later},
-        }
-
-    def test_boundary_day_is_sliced_from_the_reset_hour(self):
-        self.assertEqual(
-            USAGE._codex_used_since(self.days(), _epoch(2026, 8, 10, 6)), 310)
-
-    def test_reset_at_midnight_keeps_the_whole_boundary_day(self):
-        self.assertEqual(
-            USAGE._codex_used_since(self.days(), _epoch(2026, 8, 10)), 350)
-
-    def test_reset_in_the_future_reports_no_usage(self):
-        self.assertEqual(
-            USAGE._codex_used_since(self.days(), _epoch(2026, 8, 12)), 0)
-
-    def test_boundary_day_without_hours_counts_the_whole_day(self):
-        days = self.days()
-        days["2026-08-10"].pop("hours")
-
-        self.assertEqual(
-            USAGE._codex_used_since(days, _epoch(2026, 8, 10, 6)), 350)
-
-    def test_missing_reset_time_is_unknown_not_zero(self):
-        self.assertIsNone(USAGE._codex_used_since(self.days(), None))
-
-
-class CodexScanFreshnessTests(unittest.TestCase):
-    RESET = _epoch(2024, 1, 8, 2)
-
-    def token_count(self, hour, minute, total, last, rate_limits=None):
-        payload = {
-            "type": "token_count",
-            "info": {
-                "total_token_usage": {
-                    "input_tokens": total[0],
-                    "cached_input_tokens": total[1],
-                    "output_tokens": total[2],
-                    "reasoning_output_tokens": total[3],
-                },
-                "last_token_usage": {
-                    "input_tokens": last[0],
-                    "cached_input_tokens": last[1],
-                    "output_tokens": last[2],
-                    "reasoning_output_tokens": last[3],
-                },
-            },
-        }
-        if rate_limits:
-            payload["rate_limits"] = rate_limits
-        return json.dumps({
-            "timestamp": datetime(2024, 1, 8, hour, minute).astimezone().isoformat(),
-            "type": "event_msg",
-            "payload": payload,
-        })
-
-    def bounds(self):
-        day = datetime(2024, 1, 8, tzinfo=timezone.utc)
-        return {
-            "today": day,
-            "yesterday": day - timedelta(days=1),
-            "week": day,
-            "last_week": day - timedelta(days=7),
-            "last_week_end": day,
-            "month": day.replace(day=1),
-            "year": day.replace(month=1, day=1),
-        }
-
-    def scan(self, tmp):
-        limits = {
-            "limit_id": "codex",
-            "plan_type": "pro",
-            "primary": {"used_percent": 90.0, "window_minutes": 10080,
-                        "resets_at": self.RESET},
-            "secondary": None,
-        }
-        path = Path(tmp) / "rollout-freshness.jsonl"
-        path.write_text("\n".join([
-            json.dumps({
-                "timestamp": "2024-01-08T00:00:00Z",
-                "type": "session_meta",
-                "payload": {"id": "freshness", "cwd": "/tmp/project"},
-            }),
-            self.token_count(0, 30, (100, 80, 10, 4), (100, 80, 10, 4),
-                             rate_limits=limits),
-            self.token_count(5, 0, (150, 120, 15, 6), (50, 40, 5, 2)),
-        ]) + "\n", encoding="utf-8")
-
-        with mock.patch.object(USAGE, "CODEX_DIR", tmp), \
-                mock.patch.object(USAGE, "CODEX_ARCHIVED_DIR",
-                                  str(Path(tmp) / "archived_sessions")), \
-                mock.patch.object(USAGE, "fetch_codex_live_limits", return_value=None):
-            return USAGE.scan_codex(self.bounds(), {"v": USAGE._SCAN_CACHE_VERSION})
-
-    def test_scan_reports_reading_time_and_usage_since_reset(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result = self.scan(tmp)
-
-        self.assertEqual(result["limits_updated"], _epoch(2024, 1, 8, 0, 30))
-        # 重置点在 02:00,只有 05:00 那笔(50 输入 + 5 输出)算在窗口翻篇之后
-        self.assertEqual(result["limits_consumed"], {"p5": None, "pw": 55})
-
-    def test_expired_reading_with_usage_is_reported_stale(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result = self.scan(tmp)
-
-        values = USAGE._codex_quota_values(
-            result["limits"], now_epoch=self.RESET + 3600,
-            consumed=result["limits_consumed"])
-
-        self.assertTrue(values["pw_stale"])
-        self.assertEqual(values["pw"], 90.0)
-        self.assertEqual(values["rw"], self.RESET)
-
-    def test_updated_at_staleness_respects_normal_and_exhausted_ttls(self):
-        now = 1_800_000_000
-        limits = {
-            "primary": {"used_percent": 50.0, "window_minutes": 300, "resets_at": now + 10_000},
-            "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": now + 100_000},
-        }
-        fresh = USAGE._codex_quota_values(limits, now_epoch=now, updated_at=now - 1800)
-        self.assertFalse(fresh["p5_stale"])
-        self.assertFalse(fresh["pw_stale"])
-
-        partial_stale = USAGE._codex_quota_values(limits, now_epoch=now, updated_at=now - 1801)
-        self.assertTrue(partial_stale["p5_stale"])
-        self.assertFalse(partial_stale["pw_stale"])
-
-        both_stale = USAGE._codex_quota_values(limits, now_epoch=now, updated_at=now - 3601)
-        self.assertTrue(both_stale["p5_stale"])
-        self.assertTrue(both_stale["pw_stale"])
-
-
-class CodexCustomProviderTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.config_path = Path(self.tmp.name) / "config.toml"
-        self.quota_cache_path = Path(self.tmp.name) / "quota_cache.json"
-        self.reset_cards_cache_path = Path(self.tmp.name) / "reset_cards_cache.json"
-        self.auth_path = Path(self.tmp.name) / "auth.json"
-        self.auth_path.write_text(json.dumps({
-            "tokens": {"access_token": "test-token", "account_id": "test-account"}
-        }))
-        self.patchers = [
-            mock.patch.object(USAGE, "CODEX_CONFIG", str(self.config_path)),
-            mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(self.quota_cache_path)),
-            mock.patch.object(USAGE, "CODEX_RESET_CARDS_CACHE", str(self.reset_cards_cache_path)),
-            mock.patch.object(USAGE, "CODEX_AUTH", str(self.auth_path)),
-        ]
-        for patcher in self.patchers:
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def _write_config(self, text):
-        self.config_path.write_text(text)
-
-    def test_is_custom_provider_with_explicit_custom(self):
-        self._write_config('model_provider = "custom"\nmodel = "deepseek-v4-flash"\n')
-        self.assertTrue(USAGE._codex_is_custom_provider())
-
-    def test_is_not_custom_provider_with_openai(self):
-        self._write_config('model_provider = "openai"\nmodel = "gpt-5.5"\n')
-        self.assertFalse(USAGE._codex_is_custom_provider())
-
-    def test_is_not_custom_provider_without_config(self):
-        self.assertFalse(USAGE._codex_is_custom_provider())
-
-    def test_declared_but_unused_provider_block_stays_official(self):
-        # 只准备了 provider 段、没把 model_provider 指过去的人还在用官方额度，
-        # 误判成第三方会把他们的额度卡整块藏掉。
-        self._write_config('[model_providers.packycode]\nbase_url = "https://x"\n')
-        self.assertFalse(USAGE._codex_is_custom_provider())
-
-    def test_custom_provider_detected_without_tomllib(self):
-        # macOS 自带的 /usr/bin/python3 是 3.9，没有 tomllib；模块级 import 会让
-        # 整个脚本崩掉，所以走惰性导入 + 回退解析，这里锁住回退路径。
-        self._write_config('model_provider = "packycode"\n'
-                           '[model_providers.packycode]\nbase_url = "https://x"\n')
-        real_import = builtins.__import__
-
-        def no_tomllib(name, *args, **kwargs):
-            if name == "tomllib":
-                raise ImportError("no tomllib on 3.9")
-            return real_import(name, *args, **kwargs)
-
-        with mock.patch.object(builtins, "__import__", side_effect=no_tomllib):
-            self.assertEqual(USAGE._codex_config()["model_provider"], "packycode")
-            self.assertTrue(USAGE._codex_is_custom_provider())
-
-    def test_live_quota_skipped_for_custom_provider(self):
-        self._write_config('model_provider = "custom"\n')
-        # Pre-populate a stale official cache to prove it gets cleared.
-        self.quota_cache_path.write_text(json.dumps({
-            "fetched_at": 1_785_000_000,
-            "limits": {"primary": {"used_percent": 80.0}},
-            "plan": "pro",
-        }))
-        opener = mock.Mock(side_effect=AssertionError("should not call API"))
-        with mock.patch("urllib.request.urlopen", opener):
-            self.assertIsNone(USAGE.fetch_codex_live_limits())
-        self.assertFalse(self.quota_cache_path.exists())
-
-    def test_reset_cards_survive_for_custom_provider(self):
-        # 重置卡挂在 OpenAI 账号上，临时切到第三方中转不会让卡消失；
-        # 按 provider 屏蔽会既藏掉卡、又删掉本地缓存。
-        self._write_config('model_provider = "custom"\n')
-        now = 1_785_000_000
-        auth_context = USAGE._codex_auth_context(json.loads(self.auth_path.read_text()))
-        self.reset_cards_cache_path.write_text(json.dumps({
-            "account_key": auth_context["account_key"],
-            "auth_key": auth_context["auth_key"],
-            "next_attempt_at": now + 3600,
-            "cards": {"count": 1, "expires": [now + 86400], "updated": now - 60},
-        }))
-        opener = mock.Mock(side_effect=AssertionError("should not call API"))
-        with mock.patch("urllib.request.urlopen", opener):
-            cards = USAGE.fetch_codex_reset_cards(now_epoch=now)
-        self.assertEqual(cards["count"], 1)
-        self.assertEqual(cards["expires"], [now + 86400])
-        self.assertTrue(self.reset_cards_cache_path.exists())
-
-    def test_iter_records_parses_token_count_with_ordinal_field(self):
-        """Custom-provider Codex logs insert an 'ordinal' field between timestamp and type."""
-        session_path = Path(self.tmp.name) / "rollout-ordinal.jsonl"
-        session_path.write_text(json.dumps({
-            "timestamp": "2026-08-07T08:00:01.000Z",
-            "ordinal": 0,
-            "type": "session_meta",
-            "payload": {"model": "deepseek-v4-flash"}
-        }) + "\n" + json.dumps({
-            "timestamp": "2026-08-07T08:00:04.000Z",
-            "ordinal": 18,
-            "type": "event_msg",
-            "payload": {
-                "type": "token_count",
-                "info": {
-                    "last_token_usage": {
-                        "input_tokens": 1000,
-                        "cached_input_tokens": 800,
-                        "output_tokens": 200,
-                        "reasoning_output_tokens": 50,
-                    }
-                }
-            }
-        }) + "\n")
-        records = list(USAGE._iter_codex_usage_records(str(session_path)))
-        self.assertEqual(len(records), 2)
-        self.assertEqual(records[0], ("model", "deepseek-v4-flash"))
-        self.assertEqual(records[1][0], "token")
-
-    def test_iter_records_parses_token_usage_record_and_task_started_when_type_before_timestamp(self):
-        session_path = Path(self.tmp.name) / "rollout-type-first.jsonl"
-        usage_record = json.dumps({
-            "type": "token_usage_record",
-            "payload": {"total_tokens": 42},
-            "timestamp": "2026-08-07T08:00:04.000Z",
-        }, separators=(",", ":"))
-        task_started = json.dumps({
-            "type": "event_msg",
-            "payload": {"type": "task_started", "turn_id": "t1"},
-            "timestamp": "2026-08-07T08:00:05.000Z",
-        }, separators=(",", ":"))
-        session_path.write_text(usage_record + "\n" + task_started + "\n")
-        records = list(USAGE._iter_codex_usage_records(str(session_path), chunk_size=19))
-        self.assertEqual(
-            records,
-            [("token", usage_record.encode()), ("token", task_started.encode())],
-        )
+    def read(self, limit):
+        return self.payload[:limit]
 
 
 if __name__ == "__main__":

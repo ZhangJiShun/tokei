@@ -102,3 +102,33 @@ class CodexTestCase(CollectorTestCase):
     @staticmethod
     def rows(bucket):
         return {row["model_id"]: row for row in bucket["models"]}
+
+
+class FakeCtx:
+    """额度模块碰外界的替身：固定时间，按网址片段应答，记下所有请求。"""
+
+    def __init__(self, now=1_785_000_000.0, env=None, local_only=False):
+        from collector.quotas.context import Response
+        self._response = Response
+        self.env = dict(env or {})
+        self.tools = {}
+        self.local_only = local_only
+        self.now_value = now
+        self.routes = []     # [(网址片段, 状态码, JSON 或 None)]
+        self.calls = []      # [(网址, headers)]
+
+    def now(self):
+        return self.now_value
+
+    def route(self, fragment, payload=None, status=200):
+        self.routes.append((fragment, status, payload))
+
+    def request(self, url, *, method="GET", headers=None, body=None, timeout=5, max_bytes=1 << 20, **_):
+        self.calls.append((url, dict(headers or {})))
+        for fragment, status, payload in self.routes:
+            if fragment in url:
+                return self._response(status, {}, json.dumps(payload).encode() if payload is not None else b"")
+        raise OSError("offline")
+
+
+TOKEN_AUTH = {"tokens": {"access_token": "test-token", "account_id": "test-account"}}
