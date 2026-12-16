@@ -1,23 +1,23 @@
-# Tokei 多设备数据同步 — 配置指南
+# Tokei 多设备同步：一步步配置
 
-交互式引导用户完成 Tokei 多设备同步的全部配置。
+引导用户把多台设备的 Tokei 用量汇到同一处。
 
-## 触发
+## 什么时候用
 
-用户说 "setup tokei"、"配置 tokei 同步"、"tokei sync setup"、"设置用量同步" 时触发。
+用户说「setup tokei」「配置 tokei 同步」「tokei sync setup」「设置用量同步」之类的话时使用。
 
-## 架构说明
+## 先了解一下结构
 
-- 每台设备独立运行 `tokei-collector.pyz` 采集本机 AI 用量，生成 `<device_id>.json`
-- 所有设备通过一个 **私有 Git 仓库** (`~/.tokei/sync/`) 同步数据
-- Mac 端 Tokei.app 聚合所有设备数据展示；Linux 端通过 crontab 自动采集+推送
-- 采集器从发布页附件 `https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz` 下载
+- 每台设备各自运行 `tokei-collector.pyz`，把本机 AI 用量写成 `<device_id>.json`。
+- 所有设备共用一个**私有 Git 仓库**，本机路径固定是 `~/.tokei/sync/`，各设备的 json 都放在里面。
+- Mac 上由 Tokei.app 汇总并展示所有设备的数据；Linux 或远程服务器靠 crontab 定时采集并推送。
+- 采集器是发布页附件，地址 `https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz`。
 
-## 执行流程
+## 操作步骤
 
-按以下步骤逐一检查和执行，已完成的步骤跳过：
+逐步检查，已经完成的直接跳过。
 
-### 步骤 1: 检查环境
+### 1. 看看环境齐不齐
 
 ```bash
 which git >/dev/null 2>&1 && echo "✅ git" || echo "❌ git"
@@ -28,9 +28,9 @@ which gh >/dev/null 2>&1 && echo "✅ gh CLI" || echo "⚠️ gh CLI 未安装(�
 crontab -l 2>/dev/null | grep -q tokei && echo "✅ crontab 已配置" || echo "⏳ crontab 未配置"
 ```
 
-如果缺少 git 或 python3，提示安装后继续。
+缺 git 或 python3 就先请用户装好，再继续。
 
-### 步骤 2: 安装采集脚本
+### 2. 下载采集器
 
 ```bash
 mkdir -p ~/.tokei
@@ -38,37 +38,37 @@ curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-c
   && echo "✅ 采集脚本已安装" || echo "❌ 下载采集脚本失败，检查网络后重试，不要继续后面的步骤"
 ```
 
-### 步骤 3: 配置同步仓库
+### 3. 准备同步仓库
 
-判断当前场景：
+先判断是哪种情况。
 
-**场景 A — 首台设备（需要创建仓库）：**
+**情况 A：这是第一台设备，仓库还没有。**
 
 ```bash
-# 有 gh CLI
+# 装了 gh 的话
 gh repo create tokei-sync --private
 git clone $(gh repo view tokei-sync --json sshUrl -q .sshUrl) ~/.tokei/sync
 
-# 没有 gh CLI — 提示用户手动在 GitHub 创建私有仓库 tokei-sync，然后：
+# 没装 gh：请用户先在 GitHub 上手动建一个私有仓库 tokei-sync，然后
 git clone git@github.com:<用户名>/tokei-sync.git ~/.tokei/sync
 ```
 
-初始化并推送：
+然后做第一次提交并推送：
 
 ```bash
 cd ~/.tokei/sync
 git add -A && git commit -m "init" && git push -u origin main
 ```
 
-**场景 B — 加入已有仓库（其他设备已配好）：**
+**情况 B：别的设备已经建好了仓库，这台来加入。**
 
-询问用户仓库地址，然后：
+问用户要仓库地址，然后克隆：
 
 ```bash
 git clone <仓库地址> ~/.tokei/sync
 ```
 
-### 步骤 4: 写入本机配置
+### 4. 写本机配置
 
 ```bash
 DEVICE_NAME=$(hostname -s)
@@ -83,26 +83,26 @@ EOF
 echo "✅ 本机配置完成: $DEVICE_NAME"
 ```
 
-### 步骤 5: 配置定时采集（Linux/远程服务器）
+### 5. 设置定时采集（仅 Linux / 远程服务器）
 
-Mac 端由 Tokei.app 负责采集，跳过此步。仅 Linux/远程服务器需要：
+Mac 由 Tokei.app 负责采集，这一步直接跳过。
 
 ```bash
 (crontab -l 2>/dev/null; echo '*/30 * * * * cd ~/.tokei/sync && python3 ~/.tokei/tokei-collector.pyz --json >/dev/null && git pull -q && git add -A && git diff --cached --quiet || git commit -qm sync && git push -q') | crontab -
 echo "✅ crontab 已配置，每 30 分钟自动采集并同步"
 ```
 
-### 步骤 6: 验证
+### 6. 跑一遍验证
 
 ```bash
-# 立即采集一次
+# 先采集一次
 cd ~/.tokei/sync && python3 ~/.tokei/tokei-collector.pyz --json >/dev/null 2>&1
 
-# 检查生成的数据文件
+# 确认本机的数据文件生成了
 DEVICE_NAME=$(cat ~/.tokei/config.json | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["device_id"])')
 [ -f ~/.tokei/sync/${DEVICE_NAME}.json ] && echo "✅ 数据文件已生成" || echo "❌ 数据文件未找到"
 
-# 推送
+# 提交并推送
 cd ~/.tokei/sync && git add -A && git diff --cached --quiet || git commit -m "sync $DEVICE_NAME" && git push
 echo ""
 echo "═══ 完成 ═══"
@@ -113,19 +113,16 @@ ls ~/.tokei/sync/*.json 2>/dev/null | while read f; do
 done
 ```
 
-### 步骤 7: 提示后续
+### 7. 告诉用户接下来怎么做
 
-- **Mac 用户**：Tokei 菜单栏 → 设置 → 多设备同步 → 开启即可
-- **其他设备**：在新设备上重复步骤 1-6，clone 同一个仓库即可加入
+- **Mac**：Tokei 菜单栏 → 设置 → 多设备同步 → 打开开关。
+- **其他设备**：重复第 1–6 步，克隆同一个仓库就加入了。
 
-## 交互策略
+## 对话方式
 
-- 每一步执行前先告诉用户要做什么，得到确认后再执行
-- 已完成的步骤直接跳过并显示 ✅
-- 首先判断场景：首台设备 vs 加入已有仓库
-- 判断平台：Mac(跳过 crontab) vs Linux(需要 crontab)
-- 出错时给出具体的修复建议
-
-## 回答风格
-
-简洁直接，每步一行结果。不要长段解释。像 CLI 安装向导一样。
+- 每步动手前，先说一句要做什么，用户同意再执行。
+- 已完成的步骤不重复做，只标 ✅。
+- 先问清是第一台设备，还是加入已有仓库。
+- 先问清平台：Mac 跳过 crontab，Linux 需要。
+- 出错时直接给出具体的修复办法。
+- 说话简短，每步一行结果，像命令行安装向导，不写长段解释。

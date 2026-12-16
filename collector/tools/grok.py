@@ -13,7 +13,7 @@ import os
 from bisect import bisect_left, bisect_right
 from urllib.parse import unquote
 
-from ..core import ledger, paths, perf
+from ..core import ledger, paths, perf, price_data
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
@@ -29,7 +29,6 @@ _SAVED_KEYS = ("inputTokens", "outputTokens", "cachedReadTokens", "cacheCreation
 _GENERATING = {"thinking", "responding"}
 _CLOCK_TOLERANCE = 0.2      # 阶段时长与相邻时间戳之差的容忍（秒）
 _TURN_MATCH_SECONDS = 2     # 一轮结束时刻与计时记录完成时刻的容忍（秒）
-_LONG_PROMPT = 200_000      # Grok 4.6 单次请求提示达到 20 万 token 时整次按双倍计价
 _TICKS_PER_USD = 10_000_000_000
 _METRICS = ("turns", "tools", "duration", "ctx_used", "ctx_window", "errors", "cancellations",
             "ttft_sum", "response_sum", "latency_count")
@@ -424,8 +423,9 @@ def record_cost(record, model, book):
             + int(record.get("cw", 0) or 0) * price["cache_write"]
             + (int(record.get("out", 0) or 0) + int(record.get("reason", 0) or 0)) * price["out"]) / 1_000_000
     prompt = sum(int(record.get(key, 0) or 0) for key in ("in", "cr", "cw"))
-    if price_id == "x-ai/grok-4.6" and record.get("calls", 1) == 1 and prompt >= _LONG_PROMPT:
-        cost *= 2
+    tier = price_data.GROK_LONG_PROMPT_TIERS.get(price_id)
+    if tier and record.get("calls", 1) == 1 and prompt >= tier[0]:
+        cost *= tier[1]
     return cost
 
 

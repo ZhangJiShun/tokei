@@ -112,6 +112,11 @@ GEMINI_FLASH_FALLBACK = "google/gemini-3.5-flash"
 
 # 按单次请求提示长度分档：(提示 token 门槛, 超过后整次请求的倍数)；提示 = 输入 + 缓存读 + 缓存写
 CLAUDE_LONG_PROMPT_TIERS = {'anthropic/claude-haiku-5.5': (100000, 5.0)}
+# xAI 官方价格页（docs.grok.com/developers/pricing）：提示达到 20 万 token 的请求，
+# 整次请求的输入、缓存读、输出都按 2 倍计；表里没有这个档位的型号不加。
+GROK_LONG_PROMPT_TIERS = {f'x-ai/{name}': (200000, 2.0) for name in (
+    'grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3',
+    'grok-4.20-0309-reasoning', 'grok-4.20-0309-non-reasoning', 'grok-4.20-multi-agent-0309')}
 # Anthropic Fast 模式的价格倍数
 CLAUDE_FAST_MULTIPLIERS = {'anthropic/claude-fable-5.2': 2.0}
 # Claude Code 网页搜索：$10 / 1000 次

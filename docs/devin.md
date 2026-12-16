@@ -1,79 +1,54 @@
-# Devin
+# Devin 采集说明
 
-| 卡片 | 额度来源 | Token 来源 | 默认 |
-|---|---|---|---|
-| Devin | 桌面端保存的套餐（本地 SQLite） | Devin CLI 会话库（本地 SQLite） | 开 |
+Devin 卡片有两个互不依赖的数据源，哪个有数据就显示哪个：
 
-两个来源互不相干：一个是账号额度，一个是 CLI 自己的对话记录，彼此不知道对方的存在。
-任何一半有数据就画那一半。全程不联网、不需要凭据、不碰 Keychain，也不需要完全磁盘访问权限。
+| 内容 | 来源 | 位置 |
+|---|---|---|
+| 额度 | 桌面端缓存的套餐信息 | 应用支持目录里的本地 SQLite |
+| Token 用量 | Devin 命令行的会话库 | `~/.local/share/devin/cli/sessions.db` |
 
-开关：设置里的 **Devin** 一项，同时控制卡片可见性与额度读取（`devin_quota_enabled`）。
-环境变量 `TOKEI_DEVIN_QUOTA=0` 强制关闭、`=1` 强制开启。
+全程只读本机文件：不联网、不要凭据、不碰钥匙串，也不需要「完全磁盘访问」。卡片默认开启；设置里的 Devin 开关同时管卡片显示和额度读取（`devin_quota_enabled`），环境变量 `TOKEI_DEVIN_QUOTA=0` / `=1` 可强制关 / 开。
 
-## 额度：桌面端保存的套餐
+## 额度
 
-Devin 的 Mac 端是**改名后的 Windsurf 编辑器**——`/Applications/Devin.app` 的 bundle id
-仍然是 `com.exafunction.windsurf`，它写出的每一个键也仍然叫 `windsurf.*`。这层继承就是
-整条路线：它是一个 VS Code fork，所以 globalStorage 就是一个普通 SQLite 文件，账号最近
-一次读到的套餐是其中一行。
+Devin 的 Mac 版由 Windsurf 编辑器改名而来：bundle id 仍是 `com.exafunction.windsurf`，存储键也还叫 `windsurf.*`。它基于 VS Code，所以全局存储就是一个普通 SQLite 文件，最近一次拿到的套餐记在 `ItemTable` 里：
 
 ```sql
 SELECT key, value FROM ItemTable
  WHERE key LIKE 'windsurf.reactSettings.cachedPlanInfoData%'
 ```
 
-键上带着账号 id：`windsurf.reactSettings.cachedPlanInfoData:user-<32 hex>`。
-旧键名 `windsurf.settings.cachedPlanInfo` 仅作兜底再查一次。
+键名末尾带账号 id（`…cachedPlanInfoData:user-<32 位十六进制>`）；老键 `windsurf.settings.cachedPlanInfo` 只在新键查不到时兜底。支持目录同时找 `Application Support/Devin` 和 `Application Support/Windsurf`（改名前装过的机器留着后者），取修改时间最新的。
 
-**支持目录按两个名字找，取最新的一个**：Electron 应用的支持目录跟随产品名，所以改名前
-装过 Windsurf 的机器留下 `Application Support/Windsurf`，新装的是 `Application Support/Devin`。
+字段与展示的对应：
 
-### 画出来的东西
-
-| 字段 | 落到哪 | 说明 |
+| 字段 | 展示 | 备注 |
 |---|---|---|
-| `dailyRemainingPercent` | 日额度，1440 分钟 | `hideDailyQuota` 为真时整个丢掉 |
-| `weeklyRemainingPercent` | 周额度，10080 分钟 | `hideWeeklyQuota` 为真时整个丢掉 |
-| `remainingMessages` / `totalMessages` | 消息额度 | 免费套餐的消息池，没有周期也没有重置 |
-| `overageBalanceMicros` | 「超额余额」明细 | micros，10,000,000 即十美元 |
-| `planName` | 套餐名（`Devin Pro`） | |
+| `dailyRemainingPercent` | 日额度（窗口 1440 分钟） | `hideDailyQuota` 为真则不显示 |
+| `weeklyRemainingPercent` | 周额度（窗口 10080 分钟） | `hideWeeklyQuota` 为真则不显示 |
+| `remainingMessages` / `totalMessages` | 消息额度 | 免费套餐的消息池，无周期无重置 |
+| `overageBalanceMicros` | 超额余额 | 单位 micros，10,000,000 = 10 美元 |
+| `planName` | 套餐名 | 如 `Devin Pro` |
 | `accountIdentityText` | 账号行 | 形如 `someone@example.com - My Team` |
 
-**没有一处是推算出来的。** Devin 自己同时给出两个百分比和两个重置时刻，所以
-`已用 = 100 − 剩余`，窗口长度也用它真的给了的那个。
+百分比和重置时间都是 Devin 自己给的，已用量直接用 `100 − 剩余`，不做推算。付费套餐会把消息数写成 `-1`，意思是「不适用」，任何一端为负都当作没有这一项；布尔字段也不当数字读，否则 `hideDailyQuota` 会被读成 1%。
 
-付费套餐把消息计数写成 `-1`，那是「不适用」的写法而不是计数——按计数读会画出
-「负一分之负一」，所以任一端为负都按没有这项处理。布尔值同理不当数字：
-`hideDailyQuota` 若走进取数分支会变成 1%。
+### 读数只是启动那一刻的快照
 
-### 局限：这是一张「启动时」的快照
+这一行只在应用启动时写入，运行中不更新，所以读数的时间要按「启动时刻」算。启动时刻取自 `logs/` 下每次运行建立的目录名（形如 `20260920T214706`，本机时区），不用目录修改时间——会话进行一段时间后新增的日志文件会把修改时间往后推，读数就被误判成更新。
 
-**那一行是应用启动时写入的，不是运行中持续刷新的。** 所以读数的落款是那次启动，不是现在。
+- 10 分钟内算当前读数，更久标为过期，卡片上写「额度更新于 …」。
+- 已过重置时刻的窗口直接丢弃，因为那个数字属于已不存在的窗口；另一个窗口和没有重置的余额照常保留。
+- 超过 24 小时没重启过就不再显示，重新打开一次 Devin 即可刷新。
+- 拿不到可信启动时间的快照也不显示。数据库文件自己的修改时间会被其他键不断刷新，用它落款会把早上的读数显示成「刚刚」。
 
-时间取自 `logs/`，每次运行建一个目录，**目录名**就是启动时刻（`20260920T214706`，本机时区）。
-用目录名而不是目录的修改时间：修改时间会往后跑——在已有文件里追加不动它，但会话进行
-一小时后新建的日志文件会把它顶上去，顶上去多少分钟，卡片就把这份自启动起就没变过的
-读数少算多少分钟。
+### 一台机器两个账号
 
-由此：
+两个账号都登录过时会有两行，文件里没有标出哪个是当前账号。取 `endTimestamp` 最晚的一行（仍在订阅期的优先于已过期的），并在明细里写明「本机账号 N 个（取订阅期最长的一个）」。
 
-- 10 分钟内算当前读数；超过就标记为过期，卡片上写「额度更新于 …」。
-- **重置时刻已过的窗口直接丢掉，而不是继续挂着**：那个数字属于一个已经不存在的窗口。
-  另一个窗口和余额（本来就没有重置）照常保留。
-- 超过 24 小时没重启过，这行数据不再展示。解法就是打开一次 Devin，那会写入新的一行。
-- **落款不可信的快照同样不展示**，而不是拿抓取时刻替它落款：数据库自身的修改时间被
-  文件里其它每一个键刷新着，早餐时读到的数会显示成一秒前的。没落款不等于新鲜。
+## Token 用量
 
-### 一台机器上的两个账号
-
-登录过两个账号就会有两行，而文件里没有任何字段说明哪个是当前的。取 `endTimestamp`
-最远的一行——还在订阅期内的套餐优先于已过期的——并在明细里写明「本机账号 N 个
-（取订阅期最长的一个）」，不把这个选择藏起来。
-
-## Token：Devin CLI 的会话库
-
-`~/.local/share/devin/cli/sessions.db`。`message_nodes.chat_message` 是整条消息的 JSON，
-assistant 那条在 `metadata.metrics` 里带着自己的用量：
+会话库里 `message_nodes.chat_message` 存整条消息的 JSON，助手消息的 `metadata.metrics` 带着该次回复的用量：
 
 ```json
 { "role": "assistant", "metadata": {
@@ -83,17 +58,12 @@ assistant 那条在 `metadata.metrics` 里带着自己的用量：
                  "cache_read_tokens": 29504, "cache_creation_tokens": null } } }
 ```
 
-`input_tokens` 与两个缓存桶**并列**（Anthropic 的口径），不做相减——实测中见过
-`input_tokens` 21 而 `cache_read_tokens` 29504，相减会把它压成 0。
+- 输入与两个缓存桶是并列关系（Anthropic 口径），不能相减。实测见过输入 21、缓存读 29504，相减会变成 0。
+- 时间优先用消息自带的 `created_at`（微秒精度）；行上的 `created_at` 只到秒，作后备。没有时间戳的消息跳过，不用文件时间代替。模型名缺失时取 `sessions.model`。
 
-时刻优先取消息自己的 `created_at`（ISO 字符串，微秒精度，是这次回复真正的时间）；
-行上的 `created_at` 只精确到秒，作兜底。缺时间戳的消息跳过，不拿文件修改时间顶替。
-模型名缺失时用 `sessions.model` 兜底。
+### 兄弟节点重复
 
-### 兄弟节点会把用量翻一倍
-
-`message_nodes` 是一片**森林**（`node_id` / `parent_node_id`）。实测中，同一次回复会被
-写进共用一个 parent 的两个兄弟节点，`metrics` 与 `metadata.created_at` 完全一致：
+`message_nodes` 是一片森林（`node_id` / `parent_node_id`）。同一次回复可能被写成共用父节点的两个兄弟节点，用量和时间戳完全相同：
 
 ```
 session       node_id  parent  meta_created_at                input_tokens
@@ -101,21 +71,12 @@ near-ravioli  26       25      2026-09-20T13:49:51.721142Z    17349
 near-ravioli  27       25      2026-09-20T13:49:51.721142Z    17349
 ```
 
-照单全收会把用量整整翻一倍（实测 34,740 对 17,370）。所以同一会话里
-「同一微秒时刻 + 同一组 metrics + 同一模型」只计一次。两次不同的调用不会既同时刻
-又同用量；而没有微秒落款可比时退回按节点计，宁可不合并也不丢数。
+全部相加会让用量翻倍（实测 34,740，实际 17,370）。因此同一会话内「相同微秒时刻 + 相同用量 + 相同模型」只算一次；没有微秒时刻可比时按节点计，宁可多算也不漏。
 
-### 计量口径版本
+### 口径版本
 
-`_DEVIN_COST_VERSION` 同时用作扫描缓存的版本与账本天的 `_cost_version`。改动解析口径时
-把它 +1：账本按 `_cost_version` 取新不取大，否则被高水位规则记下的旧数（例如上面那版
-翻倍的）会一直压住修正后的值。
+`_DEVIN_COST_VERSION` 同时是扫描缓存版本和账本每天记录的 `_cost_version`。解析口径一变就加 1：账本合并时认新版本而不是取较大值，否则旧版本（例如翻倍那版）留下的高值会一直压住修正后的数字。
 
-## 没有实现的：实时接口
+## 未实现
 
-Devin 另有一个 `GET https://app.devin.ai/api/<org>/billing/quota/usage` 的实时额度接口，
-它的 Bearer token 要从 Chromium 浏览器的 localStorage（LevelDB）里读。Tokei 目前没有
-任何浏览器存储读取器，这条路线未实现。上面两条本地路线都不需要它。
-
-注意该接口报的是**已用**（`daily_percentage`），而本地那行报的是**剩余**
-（`dailyRemainingPercent`）——两者反向，若将来实现不要反转两次。
+Devin 还有 `GET https://app.devin.ai/api/<org>/billing/quota/usage` 这个实时额度接口，但需要从 Chromium 系浏览器的 localStorage（LevelDB）里取 Bearer token，而 Tokei 没有浏览器存储读取能力，所以没做。若以后实现要注意：它返回的是已用百分比（`daily_percentage`），本地缓存里是剩余百分比（`dailyRemainingPercent`），方向相反，别转换两次。
