@@ -142,3 +142,91 @@ class FakeCtx:
 
 
 TOKEN_AUTH = {"tokens": {"access_token": "test-token", "account_id": "test-account"}}
+
+
+# ---------------------------------------------------------------- Claude 日志构造
+
+from datetime import date, datetime, timedelta  # noqa: E402
+
+from collector.core import ledger as ledger_module  # noqa: E402
+from collector.tools import claude  # noqa: E402
+
+
+def compact(record):
+    return json.dumps(record, separators=(",", ":"))
+
+
+def at(moment):
+    return moment.isoformat()
+
+
+def claude_user(uuid, when, text="hi"):
+    """键序和紧凑格式与真实日志一致，采集器才会把它认作续读的切点。"""
+    return compact({"parentUuid": None, "isSidechain": False, "type": "user",
+                    "message": {"role": "user", "content": text}, "uuid": uuid, "timestamp": at(when)})
+
+
+def claude_assistant(message_id, when, model="claude-opus-5-5", inp=0, out=0, cr=0, cw=0, searches=0, cw5=None,
+                     cw1=None, fetches=0, request_id="auto", event_id=None, sidechain=False):
+    usage = {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cr,
+             "cache_creation_input_tokens": cw}
+    if searches or fetches:
+        usage["server_tool_use"] = {"web_search_requests": searches, "web_fetch_requests": fetches}
+    if cw5 is not None or cw1 is not None:
+        usage["cache_creation"] = {"ephemeral_5m_input_tokens": cw5, "ephemeral_1h_input_tokens": cw1}
+    return compact({"parentUuid": None, "isSidechain": sidechain, "type": "assistant", "timestamp": at(when),
+                    "uuid": event_id, "requestId": ("req-" + str(message_id)) if request_id == "auto" else request_id,
+                    "cwd": "/tmp/claude-project",
+                    "message": {"id": message_id, "model": model, "usage": usage}})
+
+
+def cost_state(session_id, models, start_time=0):
+    usage = {}
+    for model, u in models.items():
+        usage[model] = {"inputTokens": u.get("in", 0), "outputTokens": u.get("out", 0),
+                        "cacheReadInputTokens": u.get("cr", 0), "cacheCreationInputTokens": u.get("cw", 0),
+                        "webSearchRequests": u.get("ws", 0), "costUSD": u.get("cost_usd", 0)}
+        if "cw1" in u:
+            usage[model]["cacheCreationEphemeral5mInputTokens"] = u.get("cw5", 0)
+            usage[model]["cacheCreationEphemeral1hInputTokens"] = u["cw1"]
+    return compact({"type": "cost-state", "sessionId": session_id, "totalCostUSD": 0, "totalAPIDuration": 0,
+                    "totalAPIDurationWithoutRetries": 0, "totalToolDuration": 0, "totalLinesAdded": 0,
+                    "totalLinesRemoved": 0, "totalDuration": 0, "startTime": start_time, "modelUsage": usage,
+                    "hasUnknownModelCost": False})
+
+
+class ClaudeTestCase(CollectorTestCase):
+    """~/.claude/projects 下写日志，用 claude.scan 扫；"今天"是固定的 2026-12-15。"""
+
+    def setUp(self):
+        super().setUp()
+        self.now = datetime(2026, 12, 15, 10, 0).astimezone()
+        self.ledger_path = os.path.join(self.work, "ledger.json")
+        self.ledger = None
+
+    def write(self, name, lines, append=False):
+        path = os.path.join(self.claude_root(), name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a" if append else "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        return path
+
+    def scan_all(self):
+        return claude.scan(self.book, self.ranges, cache_dir=self.cache, root=self.claude_root())
+
+    def scan(self, key="all"):
+        return self.scan_all()["ranges"][key]
+
+    @staticmethod
+    def models(bucket):
+        return {row["name"]: row for row in bucket["models"]}
+
+    def cache_entry(self, path):
+        return read_json(os.path.join(self.cache, "claude.json"))["files"][path]
+
+    def use_ledger(self, reload=False):
+        self.ledger = ledger_module.Ledger(self.ledger_path, today=date(2026, 12, 15)).open()
+        ledger_module.activate(self.ledger)
+        if not reload:
+            self.addCleanup(ledger_module.deactivate)
+        return self.ledger
