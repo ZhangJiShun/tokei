@@ -1,143 +1,84 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-macOS_13+-black?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+">
-  <img src="https://img.shields.io/badge/platform-Windows_x64-0078D6?style=flat-square" alt="Windows x64">
-  <img src="https://img.shields.io/badge/swift-5.9+-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 5.9+">
-  <img src="https://img.shields.io/badge/python-3.8+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.8+">
-  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License">
-  <a href="https://github.com/cclank/tokei/stargazers"><img src="https://img.shields.io/github/stars/cclank/tokei?style=flat-square&color=yellow" alt="Stars"></a>
-  <a href="https://github.com/cclank/tokei/releases"><img src="https://img.shields.io/github/v/release/cclank/tokei?style=flat-square&color=blue" alt="Release"></a>
+  <img src="https://img.shields.io/badge/macOS-13+-black?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Swift-5.9+-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 5.9+">
+  <img src="https://img.shields.io/badge/Python-3.9+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
+  <a href="https://github.com/ZhangJiShun/tokei/releases"><img src="https://img.shields.io/github/v/release/ZhangJiShun/tokei?style=flat-square&color=blue" alt="最新版本"></a>
 </p>
 
-<h1 align="center">⏱ Tokei 知度</h1>
+<h1 align="center">Tokei 知度</h1>
 
 <p align="center">
-  <strong>macOS / Windows AI 编程用量监控</strong><br>
-  <sub>了然于心，掌控全局。</sub><br><br>
-  <a href="https://tokei.lanshuagent.com">🌐 官网</a> · <a href="https://github.com/cclank/tokei/releases/latest">⬇️ 下载</a> · <a href="#english">English</a>
+  <strong>住在 Mac 菜单栏里的 AI 编程用量表</strong><br>
+  <sub>用了多少、花了多少、额度还剩多少，抬眼就知道。</sub><br><br>
+  <a href="https://github.com/ZhangJiShun/tokei/releases/latest">下载最新版</a> · <a href="#english">English</a>
 </p>
 
 ---
 
-## 什么是 Tokei？
+## 这是什么
 
-Tokei 是一款 **macOS 菜单栏应用**，实时追踪 20+ 款 AI 编程工具的用量、成本和额度。Token 统计以本地日志为主，额度查询使用对应工具已有的本机登录态或用户明确保存的 API Key。
+如果你同时用好几个 AI 编程工具（Claude Code、Codex、Gemini……），很难说清每天到底用了多少、按官方价折算值多少钱、订阅额度还剩几成。Tokei 把这些数放进 Mac 菜单栏：
 
-**Windows 版**提供主窗口和托盘快捷面板，安装包内置 Python。两种平台的安装包均可从 [GitHub Releases](https://github.com/cclank/tokei/releases/latest) 下载；Windows 的使用与构建说明见 [windows/README.md](windows/README.md)。
+- **用量**：每个工具今天、本周、本月……各用了多少 token（AI 计费的基本单位，大约一个汉字或半个英文单词算一个）。
+- **成本**：按各家公开的接口价格折算成美元。这是“如果按量付费要花多少”，不是你实际付的订阅费。
+- **额度**：订阅套餐的 5 小时、每周额度用了百分之几，什么时候重置。
 
-### 支持的工具
+用量和成本都是从你电脑上各工具自己留下的记录里算出来的，不需要登录，也不会上传。额度要问各家的服务器：Codex、Kimi 的实时额度和 Antigravity、Devin（只读本机信息）默认就查，其余的要你打开对应开关后才查。
 
-| 工具 | 追踪指标 |
-|------|----------|
-| **Claude Code** | Token（输入/输出/缓存）、成本、配额、模型 |
-| **Codex CLI** | Token、成本、配额、会话 |
-| **Gemini / Antigravity CLI** | Token、思考量、成本、模型 |
-| **Cursor** | 账号 Token、请求、API 价成本、按模型统计、套餐额度 |
-| **Zed** | Edit Predictions、订阅周期、账号与套餐 |
-| **Sub2API** | 日/周/月额度、限流窗口、余额、请求与 Token 摘要 |
-| **z.ai / GLM** | 近 30 天账号 Token、按模型统计、会话/周期/MCP 额度、BigModel CN 余额 |
-| **Grok Build** | Token（输入/输出/缓存/推理）、会话、上下文、延迟、配额（本地日志；可选实时） |
-| **Grok Bot** | 本地会话活动；授权后显示官方 Token、缓存、模型、成本与账号额度 |
-| **豆包工作（Doubao Work）** | 已缓存的 Agent 新建会话数、历史保留；连接豆包账号后可查询当前时段和 7 天额度、重置时间；尚无精确 Token 和速率 |
-| **Qoder Desktop** | Token、缓存、会话、调用次数、模型 |
-| **QoderWork** | Token、调用次数、子 Agent、时长、上下文 |
-| **Qoder CLI** | 会话、调用、工具、活跃时长、估算 Token |
-| **Qoder CN** | 国内版单独统计：会话、调用、活跃时长、Credits；有精确 usage 时显示 Token |
-| **Hermes** | Token、成本、缓存命中率、模型 |
-| **ZCode** | Token（输入/输出/缓存/推理）、成本、模型 |
-| **MiMoCode** | Token（输入/输出/缓存/推理）、成本、模型 |
-| **OpenClaw** | Token、成本、任务、模型 |
-| **Pi Coding Agent CLI** | Token、成本、缓存命中率、模型、项目 |
-| **Prime Agent** | Token、成本、缓存命中率、模型、项目（含 RLM 子代理） |
-| **WorkBuddy** | Token、成本、缓存命中率、模型、项目 |
-| **WorkBuddy Intl.** | Token、成本、缓存命中率、模型、项目 |
-| **CodeBuddy Code** | Token、缓存命中率、原生 Credit、模型、项目；不读取账户余额 |
-| **DeepSeek Harness** | Token（输入/输出/缓存/推理）、成本、模型、项目 |
-| **OpenCode** | Token、成本、缓存命中率、模型 |
-| **Qwen Code** | Token、思考量、成本、模型 |
-| **千问办公（QwenWork）** | 套餐与加购积分余额、团队共享资源包 |
-| **Qoder** | Token、调用次数、配额 |
-| **QoderWork** | Token、调用次数、配额 |
-| **Kimi Code** | Token（输入/输出/缓存）、会话、模型、项目、配额（5h / 订阅周期） |
-| **Muse Code** | Token（输入/输出/缓存/推理）、成本、模型、项目 |
-| **Command Code** | Token（输入/输出/缓存）、成本、模型、项目 |
-| **GitHub Copilot** | 已核实输出（含推理，Output only）、Premium Requests、会话、模型、项目（本地日志） |
-| **Devin** | Token（输入/输出/缓存）、成本、模型、会话；日/周/消息额度、套餐与账号、超额余额 |
-| **MiniMax Code** | Token（输入/输出/缓存）、成本、模型、会话、项目；可选 Token Plan 5 小时 / 周额度（填入 Key 后联网查询） |
+## 主要功能
 
-## 功能一览
+- **菜单栏一眼看**：正在用的工具显示剩余额度的圆环，快用完时变橙、变红；可以只留一个图标，也可以同时显示两个额度。
+- **工具卡片**：每个工具一张卡，有 token、成本、缓存命中率（重复内容被缓存后会便宜很多，命中率越高越省钱）、常用模型和单价。
+- **统计页**：每日成本曲线、按周的热力图、各工具和各模型的占比。
+- **时间范围**：今天、昨天、本周、上周、本月、今年、全部，随时切换。
+- **项目足迹**：按项目文件夹看每个项目花了多少。
+- **额度轨迹**：记录额度随时间的变化，估算“按现在的用法，一整个周期大约能用多少”。
+- **多账号**：Claude 有多个账号时分开记账、一键切换。
+- **多设备同步**：通过你自己的私有 Git 仓库，把几台电脑（包括 Linux 服务器）的用量合在一起看。
+- **年度回顾**：一年的总用量、最忙的一天、最常用的工具和模型。
+- **资讯页**：AI 圈的热点榜和日报。
+- **贴心小功能**：久坐提醒、防止电脑休眠。
 
-### 实时监控
-- 30 秒自动刷新，菜单栏直接显示配额/用量
-- 菜单栏：正在用某个工具时显示它的图标环和剩余 %，空闲时显示同一套环的灰色版（≤30% 变橙、≤15% 变红）
-- 双额度、单额度、仅图标 3 档信息量，最窄只占一个状态栏槽位
-- 按工具展示卡片，一眼掌握所有 AI 工具状态
+## 支持哪些工具
 
-### 成本估算
-- 基于 API 实际定价估算成本（非订阅费用）
-- CodeBuddy 优先展示产品原生 Credit；没有精确价格的模型不会冒充美元成本
-- 后台每天更新 OpenRouter 模型目录，并核对 OpenAI 官网 Standard 价格；发现缺价模型时提前检查，Mac / Windows 共用
-- DeepSeek Harness 官方路由按请求时间使用工作日北京时间潮汐价格；OpenRouter 等其他路由仍按价格表计算
-- 核对结果保留来源与时间；价格变化后重算缓存费用，不清除 Token 历史，失败时继续使用上次有效价格
-- 本地价格覆盖（`pricing_overrides.json`），自定义值仍优先；安装时复制的内置默认值会跟随官方核价更新
-- 未知模型沿用同档位上一版或已有兜底价，Codex 模型明细会标明估算参照；详见[自动价格核对](docs/automatic-pricing.md)
+| 工具 | 能看到什么 |
+|---|---|
+| Claude Code | token、成本、模型、项目；订阅额度（5 小时 / 每周） |
+| Codex（命令行和桌面版） | token、成本、模型、项目；订阅额度、重置卡、备用额度（Reserve） |
+| Gemini CLI / Antigravity | token、思考量、成本、模型；Antigravity 额度 |
+| Grok Build | token、成本、模型、项目、响应速度；额度（可选） |
+| Grok Bot | 会话活动；授权后显示官方给出的 token、模型、成本和额度 |
+| Kimi Code | token、模型、项目；额度（5 小时 / 订阅周期） |
+| Qwen Code | token、思考量、成本、模型 |
+| OpenCode | token、成本、模型；OpenCode Go 额度（可选） |
+| GitHub Copilot | 输出 token（含推理）、高级请求次数、模型、项目（只统计能核实的输出，详见下文） |
+| Devin | token、成本、模型；每日 / 每周额度和套餐 |
+| MiniMax Code | token、成本、模型、项目；填入 Key 后可查额度 |
+| DeepSeek Harness | token、成本（官方直连按人民币分时段计价）、模型、项目 |
+| WorkBuddy / WorkBuddy 国际版 | token、成本、缓存命中率、模型、项目 |
+| CodeBuddy Code | token、产品自己的点数、模型、项目 |
+| Hermes、Pi、Prime Agent、OpenClaw | token、成本、模型（OpenClaw 另有任务数） |
+| ZCode、MiMoCode、Muse Code、Command Code | token、成本、模型 |
+| Qoder（桌面版、QoderWork、命令行、国内版） | 调用次数、会话、时长；有记录的显示 token 和点数 |
+| 豆包工作（Doubao Work） | 新建的 Agent 会话数；连接账号后可查额度（暂时没有 token 和成本） |
+| Cursor、Zed、Sub2API、z.ai / GLM、千问办公 | 只看额度和账号信息（默认关闭，打开后才查） |
 
-### 数据面板
-- 每日成本折线图
-- 每周热力图
-- 工具用量占比分析
+## 安装
 
-### 时间维度
-- 今天 / 昨天 / 本周 / 上周 / 本月 / 今年
-- 随时切换，对比不同时段用量趋势
+1. 到 [发布页](https://github.com/ZhangJiShun/tokei/releases/latest) 下载最新的 `Tokei.dmg`。
+2. 打开后把 Tokei 拖进“应用程序”文件夹。
+3. 第一次打开如果被 macOS 拦下（安装包没有经过苹果公证），在“终端”里运行下面这行再打开：
 
-### 项目追踪
-- 按项目维度查看 Claude Code / Pi / WorkBuddy / WorkBuddy Intl. / CodeBuddy / Grok Build 用量
-- 了解每个项目消耗了多少 Token 和成本
+   ```bash
+   sudo xattr -rd com.apple.quarantine /Applications/Tokei.app
+   ```
 
-### 多设备同步
-- 基于 Git 的跨设备同步（Mac + Linux 服务器）
-- Mac 端设置里一键开启
-- 远程 Linux 服务器支持 crontab 自动采集和同步
-- 也可以让 Claude Code 帮你自动完成全部配置
-
-### 年度回顾（Wrapped）
-- 回顾你一整年的 AI 编程旅程
-- 总用量、总成本、高峰日、工具偏好等统计
-
-### 久坐提醒
-- 感知空闲状态，智能提醒休息
-- 可自定义间隔时间
-
-### 隐私优先
-- 核心 Token、成本和项目统计均在本机完成，不向 Tokei 服务上传这些用量数据；Cursor 与 z.ai 还可读取对应 Provider 返回的账号级 Token/模型摘要
-- Tokei 不收集、不上报任何使用统计。
-- Codex 额度使用本机 Codex 登录态读取官方接口；重置卡每天最多自动查询一次
-- Kimi Code 额度使用 Kimi Code CLI 已有的本机登录态读取官方接口。Tokei 只读 `access_token`，从不使用同目录的 `refresh_token` 代为刷新（避免顶掉 CLI 自己的登录态）；登录态过期时直接跳过查询，卡片改为标注读数已过期而不是继续显示旧百分比。可用 `TOKEI_KIMI_LIVE_QUOTA=0` 关闭
-- Grok 实时额度默认关闭，可选择只读本地日志
-- Grok Bot 本地活动直接读取会话快照，快照不含 Token、模型和成本，Tokei 不按文本量估算。官方用量查询默认关闭；用户明确授权后，Tokei 临时解密 Grok Bot 当前登录态，只查询 `sand` 客户端的官方 Token、模型、成本和额度。登录 Token 只在内存中使用
-- Doubao Work 会话统计默认只读 IndexedDB。按 Agent 会话的创建时间统计“新建会话”，普通聊天不计入；仅覆盖客户端已缓存的会话。Tokei 缓存及账本仅保留哈希会话标识和时间信息，清理源缓存后已采集的统计仍保留；多设备同步按标识去重。可选的“豆包工作额度查询”默认关闭：主动连接并登录豆包官网后，Tokei 在自己的持久网站会话中每 5 分钟静默刷新当前账号额度，不导入其他应用的 Cookie 或登录凭据，失效时不自动打开登录窗口。额度只保存百分比和时间，不参与多设备相加；当前没有可核对的 Token、成本和生成耗时
-- 千问办公额度默认关闭；开启后仅调用官方桌面端的 `127.0.0.1` MCP，由已运行并登录的千问办公查询官方额度
-- Tokei 不读取或解密千问办公的 `auth-v2.dat`、浏览器 Cookie 或 `.status.json` 账号资料；仅用 `.status.json` 文件元数据使切换账号后的额度缓存失效，也不会自动启动千问办公
-- Cursor、Zed、Sub2API、z.ai 卡片默认关闭；开启后才查询额度。Sub2API 与 z.ai API Key 保存于 macOS Keychain，不写入 `config.json` 或额度缓存
-- MiniMax Code 的 Token 统计只读本机运行时库与日志，不联网；额度查询默认关闭，只有在「设置 → Provider 额度」填入 Token Plan Key 后才调用 MiniMax 官方 remains 接口（Key 存 macOS Keychain）。Tokei 不读取、不复用 MiniMax Code 的登录态
-- Cursor 只读取 Cursor.app 的本地登录态数据库；Zed 以禁止交互的方式读取现有 Keychain 登录态，不会弹出授权框
-- Cursor 与 z.ai 的账号级统计在 Dashboard 中单独展示；Grok Bot 本地快照没有 Token 字段，因此官方模型用量直接并入“模型用量”，额度仅在 Grok Bot 主卡片展示
-- 开启多设备同步后，Grok Bot 的官方 Token、模型、费用和额度汇总会进入同步快照；界面采用时间最新的一份账号数据，不会按设备重复相加
-- Grok Bot 额度按实时状态过期；已采集的 Token、模型和费用按日期长期保留，后续成功查询只更新对应日期，不会因授权或网络暂时失效而清空
-- Antigravity 额度只连接已运行客户端的 `127.0.0.1` language server，不会自动启动客户端；CSRF 凭据取自进程环境或 IDE 的 `daemon/ls_*.json`，端口已失效的旧凭据会被丢弃；接口提供 Gemini 4 Argon 独立周额度时单独展示，与原有 Gemini 共享额度分开
-- 这 5 个 Provider 的额度与账号标签只保存在本机缓存，不写入多设备 Git 同步快照
-- 其他联网操作：检查/下载更新（本地验证版只向 GitHub 查询版本号，不下载）；模型价格自动核对（今天用到价格表里没有的模型时，查询 OpenRouter 与 OpenAI 公开价目，设置「隐私与网络」可关）；Codex 实时额度（chatgpt.com，设置「隐私与网络」可关）；Kimi 实时额度（仅能用环境变量 `TOKEI_KIMI_LIVE_QUOTA=0` 关闭）
-- CodeBuddy 只读取本地 `~/.codebuddy/projects` 会话 JSONL；不读取 auth、local storage、trace、日志或会话正文，也不会发起账户额度请求
-
-## 快速开始
-
-1. 从 [GitHub Releases](https://github.com/cclank/tokei/releases/latest) 下载最新 DMG
-2. 打开 DMG，将 Tokei.app 拖入 Applications 文件夹
-3. 首次打开如被 macOS 拦截，在终端运行：`sudo xattr -rd com.apple.quarantine /Applications/Tokei.app`
-4. 打开 Tokei 即可
+Tokei 每小时看一次发布页有没有新版本，有的话在面板顶部提示，你点了才会下载安装。
 
 <details>
-<summary>从源码构建</summary>
+<summary>从源码自己构建</summary>
+
+需要 macOS 13 以上和 Swift 5.9 以上（装命令行工具即可，不需要完整的 Xcode）。
 
 ```bash
 git clone https://github.com/ZhangJiShun/tokei.git
@@ -146,21 +87,15 @@ TOKEI_LOCAL_BUILD=1 bash package.sh
 open Tokei.app
 ```
 
-App 每小时查 GitHub 发布页有没有新版本，点升级才下载安装。发版只走 `scripts/publish-public.sh`。
-
-`package.sh` 会优先使用本机可用的 Developer ID / Apple Development
-证书，让 Keychain 中的 Provider 密钥在重复构建后仍可访问；没有证书时会回退到
-ad-hoc 签名。可用 `TOKEI_CODESIGN_IDENTITY=- bash package.sh` 强制 ad-hoc，或用
-`TOKEI_CODESIGN_IDENTITY="证书名称" bash package.sh` 指定签名身份。
-这套自动探测只作用于本地源码构建；官方发布的 DMG 一律是 ad-hoc 签名。
+本机有开发者证书时会自动用它签名，这样存在钥匙串里的密钥在重新构建后还能读到；没有证书就用临时签名。想指定签名方式：`TOKEI_CODESIGN_IDENTITY=-` 强制临时签名，`TOKEI_CODESIGN_IDENTITY="证书名称"` 指定证书。发布页上的安装包一律是临时签名。
 
 </details>
 
-## 多设备同步配置
+## 多设备同步
 
-Tokei 支持通过私有 Git 仓库在多台机器间同步用量数据。
+几台电脑共用一个**你自己的私有 Git 仓库**，每台机器只往里写自己那一份用量快照，Tokei 读的时候再合起来。仓库里只有用量数字，没有对话内容和账号凭据。
 
-**Mac 端：** 打开设置 → 多设备同步 → 开启，选择一个 Git 仓库目录。
+**Mac：** 设置 → 多设备同步 → 打开，选一个 Git 仓库所在的文件夹。
 
 **远程 Linux 服务器：**
 
@@ -216,205 +151,64 @@ else
 fi
 ```
 
-## 数据来源
+## 隐私和联网
 
-核心 Token、成本和项目统计来自 **本地日志文件**。额度查询使用对应工具已有的本机登录态或 Keychain API Key；需联网的额度功能会在下表标明。
+- **本机算**：token、成本、项目统计全部在你电脑上完成，Tokei 不收集、不上报任何使用数据，也没有自己的服务器。
+- **只读记录**：Tokei 只读各工具的用量记录，不读对话正文；需要缓存的地方只存数字和打乱过的编号。
+- **联网都有开关**：每一处要联网的地方（查额度、核对模型价格、资讯页、检查更新、多设备同步）都列在 **设置 → 隐私与网络** 里，写明连哪里、用什么身份，大多可以随时关掉。目前只有 Kimi 的实时额度还不能在界面里关，可以用环境变量 `TOKEI_KIMI_LIVE_QUOTA=0` 关掉。
+- **额度查询默认能不查就不查**：Cursor、Zed、Sub2API、z.ai、千问办公、MiniMax、OpenCode Go、豆包工作的额度默认关闭；需要密钥的（Sub2API、z.ai、MiniMax）存在 macOS 钥匙串里，不写进配置文件。复用别的工具登录状态的（Cursor、Zed、Codex、Kimi），Tokei 只读不改，不会替它们刷新登录。
+- **额度不进同步**：各家额度和账号信息只留在本机，不写进多设备同步的仓库。
 
-| 工具 | 日志路径 |
-|------|----------|
-| Claude Code | `~/.claude/projects/<proj>/<session>.jsonl` |
-| Codex CLI | `~/.codex/sessions/YYYY/MM/DD/*.jsonl` |
-| Gemini / Antigravity CLI | `~/.gemini/antigravity-cli/conversations/*.db` + `~/.gemini/gemini-cli/conversations/*.json` |
-| Cursor | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` 登录态 + Cursor usage summary / usage-events API（卡片默认关闭） |
-| Zed | `~/.config/zed/settings.json` + Zed Keychain 登录态 + Cloud API（卡片默认关闭） |
-| Sub2API | macOS Keychain API Key + 自定义 Base URL 的 `/v1/usage`（卡片默认关闭） |
-| z.ai / GLM | macOS Keychain API Key + Global/BigModel CN quota / model-usage API（卡片默认关闭） |
-| Grok Build | `${GROK_HOME:-~/.grok}/logs/unified.jsonl`（含真实 token + billing 额度）+ `sessions/*/*/{summary,signals}.json`；可选实时账单接口（设置里默认关闭） |
-| Grok Bot | `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob`（本地活动）；可选 Sand 官方 usage-events / 额度接口（首次需授权 Grok Bot 钥匙串，设置里默认关闭） |
-| Doubao Work | macOS：`~/Library/Application Support/DoubaoWork/Default/IndexedDB/chrome_doubaowork-{chat,launcher}_0.indexeddb.leveldb`；Windows：自动发现 `%APPDATA%/DoubaoWork`、`%LOCALAPPDATA%/DoubaoWork` 及其 `User Data` / `Default` / `Profile *` 目录；可用 `TOKEI_DOUBAOWORK_DIR` 指定数据根目录、profile 或单个 LevelDB 目录 |
-| Hermes | `~/.hermes/state.db` + `~/.hermes/profiles/*/state.db` |
-| OpenClaw | `~/.openclaw/state/openclaw.sqlite` 动态发现 agent SQLite；`transcript_events` 正文兼容 `event_json` 与 `event_zstd`（Python 3.14+ 标准库或已安装的 zstandard 解码）两种存储；兼容旧版 `agents/*/sessions/*.jsonl` |
-| Pi Coding Agent CLI | `~/.pi/agent/sessions/<project>/*.jsonl` |
-| Prime Agent | `~/.prime/agent/sessions/*.jsonl` + `session-artifacts/**/**/*.jsonl` |
-| WorkBuddy | `~/.workbuddy/projects/<project>/*.jsonl` |
-| WorkBuddy Intl. | `~/.workbuddy-ai/projects/<project>/*.jsonl` |
-| CodeBuddy Code | `~/.codebuddy/projects/**/*.jsonl`（含 `subagents`） |
-| DeepSeek Harness | `~/.dsh/sessions/**/session.jsonl.zstd`（优先 App 解压缓存；无缓存平台由采集器直接流式解压） |
-| OpenCode | `~/.local/share/opencode/opencode.db`，旧版回退 `storage/message/` |
-| Qwen Code | `~/.qwen/usage/token-usage-*.jsonl` + `~/.qwen/usage_record.jsonl` |
-| 千问办公（QwenWork） | `~/.qwenworkcn/mcp-adaptor.config` + `.status.json` 文件元数据 + 官方桌面端 `127.0.0.1` MCP（默认关闭；需客户端运行且已登录） |
-| Qoder | `~/.qodo-ai/sessions/*.jsonl` |
-| QoderWork | `~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db` |
-| Kimi Code | `${KIMI_CODE_HOME:-~/.kimi-code}/sessions/*/*/agents/*/wire.jsonl`；兼容旧版 `${KIMI_SHARE_DIR:-~/.kimi}/sessions/*/*/wire.jsonl`；额度用本机登录态查 `api.kimi.com/coding/v1/usages` |
-| Muse Code | `${TOKEI_MUSE_DIR:-~/.local/share/muse}/sessions/*/*/*/session.jsonl` |
-| Command Code | `${TOKEI_CMDCODE_DIR:-~/.commandcode}/projects/*/*.jsonl` |
-| Qoder Desktop | `~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db` |
-| QoderWork | `~/Library/Application Support/QoderWork/data/agents.db` |
-| Qoder CLI | `~/.qoder/projects/**/*.jsonl` |
-| Qoder CN | `~/.qoder-cn/projects/**/*.jsonl`（可用 `TOKEI_QODERCLI_CN_DIR` 覆盖） |
+## 数据从哪来
+
+想核对某个数是怎么来的，可以对照这张表找到原始记录。路径里的 `~` 指你的用户主目录。
+
+| 工具 | Tokei 读的位置 |
+|---|---|
+| Claude Code | `~/.claude/projects/` 下的会话记录（含子代理） |
+| Codex | `~/.codex/sessions/` 和归档目录 `~/.codex/archived_sessions/` |
+| Gemini CLI / Antigravity | `~/.gemini/` 下各客户端的 `conversations/` 会话库 |
+| Grok Build | `~/.grok/logs/unified.jsonl` 和 `~/.grok/sessions/` |
+| Grok Bot | `~/Library/Application Support/Grok Bot/sand-client-persistence/` |
+| Kimi Code | `~/.kimi-code/`（旧版 `~/.kimi/`）下的会话记录 |
+| Qwen Code | `~/.qwen/` 下的用量记录 |
+| OpenCode | `~/.local/share/opencode/` 的数据库（旧版的 `storage/message/`） |
+| GitHub Copilot | `~/.copilot/` 下的会话记录和数据库 |
+| Devin | `~/.local/share/devin/cli/sessions.db`；额度读桌面端缓存的套餐信息 |
+| MiniMax Code | `~/.minimax/v2/sqlite/runtime-state.sqlite` 和同目录的运行日志 |
+| DeepSeek Harness | `~/.dsh/sessions/` 下的压缩会话 |
+| WorkBuddy / 国际版 / CodeBuddy | `~/.workbuddy/projects/`、`~/.workbuddy-ai/projects/`、`~/.codebuddy/projects/` |
+| Hermes | `~/.hermes/state.db` 和各 profile 下的 `state.db` |
+| Pi / Prime Agent | `~/.pi/agent/sessions/`（含 oh-my-pi 的 `~/.omp/`）、`~/.prime/agent/` |
+| OpenClaw | `~/.openclaw/state/openclaw.sqlite` 和任务库 |
 | ZCode | `~/.zcode/cli/db/db.sqlite` |
-| MiMoCode | `~/Library/Application Support/mimocode/mimocode*.db` 或 `~/.local/share/mimocode/mimocode*.db` |
-| Devin | Token：`~/.local/share/devin/cli/sessions.db`；额度：`~/Library/Application Support/{Devin,Windsurf}/User/globalStorage/state.vscdb`（桌面端启动时写入的套餐缓存，落款取自 `logs/` 目录名） |
-| MiniMax Code | Token：`~/.minimax/v2/sqlite/runtime-state.sqlite`（`local_runtime_token_usage`）；模型：同级 `observability/logs/runtime-*.log`；额度：macOS Keychain Token Plan Key + 官方 `coding_plan/remains` 接口（填 Key 后才查询） |
+| MiMoCode | `~/.local/share/mimocode/` 或 `~/Library/Application Support/mimocode/` 的数据库 |
+| Muse Code | `~/.local/share/muse/sessions/` |
+| Command Code | `~/.commandcode/projects/` |
+| Qoder 系列 | QoderWork：`~/Library/Application Support/QoderWork/data/agents.db`；桌面版：`~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db`（默认不读）；命令行：`~/.qoder/projects/`，国内版 `~/.qoder-cn/projects/` |
+| 豆包工作 | `~/Library/Application Support/DoubaoWork/` 下的本地缓存 |
 
-## 对比 CodexBar
+大多数位置都能用 `TOKEI_` 开头的环境变量改到别处，逐个工具的细节见 [docs/collector-spec/](docs/collector-spec/)。
 
-| 功能 | Tokei | [CodexBar](https://github.com/steipete/CodexBar) |
-|------|:-----:|:---------:|
-| 支持工具 | 20+ | 40+ |
-| Token 级用量分析 | ✅ | — |
-| 成本估算（317 模型） | ✅ | 部分 |
-| 数据面板（图表 + 热力图） | ✅ | — |
-| 多时间维度 | 6 个 | — |
-| 项目级追踪 | ✅ | — |
-| 多设备同步 | ✅ | — |
-| 年度回顾 | ✅ | — |
-| 防休眠 / 久坐提醒 | ✅ | — |
-| 需要联网 | 仅额度查询、更新等功能 | 是 |
-| 需要登录 | 核心统计否；外部额度卡复用已有登录态/API Key | 是 |
-| 数据来源 | 本地日志为主；可选额度 API | 远程 API |
+## 成本是怎么算的
 
-> CodexBar 在提供商覆盖和配额可见性上表现出色。Tokei 更深入——核心 Token 分析、成本趋势、项目维度拆分与跨设备同步仍以本地日志为主；外部额度卡按需复用现有登录态。
-> Cursor、Zed、Sub2API、z.ai 与 Antigravity 额度协议的实现参考了 CodexBar 对应 provider，并按 Tokei 的本地优先、显式开关和统一缓存模型重新实现。
+简单说：**token 数 × 各家公开的单价**。输入、输出、缓存读、缓存写各有各的价，缓存读通常只有输入价的一成左右，有的更低。
 
-## 更新日志
+- 工具自己记了花费的（比如 Hermes、Pi、OpenCode 部分记录），直接用它记的数。
+- 安装包里附带一份起始价格表，由 `scripts/build_pricing.py` 从 OpenAI、Anthropic、Google、xAI、DeepSeek、MiniMax 的官方价格页生成，官方页上没有的模型沿用公开的模型价格目录（OpenRouter），每个模型都标着价格出处。
+- App 运行后每天在后台核对一次价格（设置里可以关）：你电脑上那份价格表会按 OpenRouter 目录整份刷新，目录里有的模型改用目录价；OpenAI 的模型另外按 OpenAI 官网核对，以官网为准。已经装过 Tokei 的电脑一直用自己那份，不会被新安装包替换。
+- 价格表里找不到的新模型，先找同一系列的上一版，再按名字里的系列粗估；估算的模型会注明“参照了哪个模型”。
+- 想用自己的价格：在 `~/.tokei/pricing_overrides.json` 里写上，它的优先级最高。
 
-### Unreleased
+完整规则（各工具怎么数 token、缓存命中率怎么算、额度周期怎么对）见 [CALCULATION.md](CALCULATION.md)，用到的名词见 [CONTEXT.md](CONTEXT.md)。
 
-- feat: Doubao Work 已缓存 Agent 会话统计，以及默认关闭的账号额度连接试验功能；支持 Mac / Windows 卡片、设置、分享和历史保留。Token、成本和速率继续保持缺失
+### 关于 GitHub Copilot 的数字
 
-- feat(provider): 新增 Cursor、Zed、Sub2API、z.ai / GLM 额度卡
-- feat(provider-usage): Cursor 与 z.ai 新增账号 Token、按模型统计及 Dashboard 独立账号模型区
-- fix(antigravity): 兼容新版会话库把生成时间迁移到 `steps.metadata` 后的 Token 解析
-- feat(antigravity): 在现有 Gemini / Antigravity 卡片中读取本机 language server 额度
-- privacy: 外部 Provider 默认关闭，API Key 存入 macOS Keychain，账号额度不进入 Git 同步快照
-- feat(sync): 多设备同步时采用其他设备的 Claude 额度（本机读不到时用 peer 的，两边都有取更新的一份，按当前时间重算过期标记）
+Copilot 的本地记录里，只有“输出 token（含推理）”和“高级请求次数”能确定口径，输入和缓存到底怎么算官方还没说清（见 [SDK issue #2834](https://github.com/github/copilot-sdk/issues/2834)）。所以 Copilot 卡片标着 **Output only**，只显示输出和高级请求次数，不估成本，也不猜剩余额度。
 
-### v1.0.19
+## 版本记录
 
-- feat: Codex 卡片显示可用重置卡数量、最近到期时间及完整北京时间列表
-- feat: Grok Build 显示周额度、重置时间和分产品用量，菜单栏可选择 Grok 作为额度来源
-- feat: 新增最近 7 天额度历史轨迹，每分钟记录一次本地快照
-- fix: 补齐 Hermes 0.19 迁移后的历史与辅助用量
-- fix: Codex 额度活动基线跨扫描间隙保持稳定，事件缓存拆分后刷新性能更平稳
-- privacy: 重置卡仅缓存数量和到期时间；按天或最近一张到期后更新，未登录及接口失败静默降级
-
-#### 社区贡献
-
-- [**CherryLover**](https://github.com/CherryLover)：贡献 [Grok 周额度、重置时间与菜单栏额度来源 #34](https://github.com/cclank/tokei/pull/34)
-- [**刘巍峰**](https://github.com/liuweifeng)：修复 [Hermes 0.19 历史与辅助用量 #36](https://github.com/cclank/tokei/pull/36)
-- [**AMortalsOdyssey**](https://github.com/AMortalsOdyssey)：贡献 [额度历史轨迹 #37](https://github.com/cclank/tokei/pull/37)
-
-### v1.0.16
-- chore: 自动检查更新频率从 24 小时缩短为 6 小时
-
-### v1.0.15
-
-本版本吸收了 **12 个社区 PR** 的贡献，并完成了一轮安全、同步与性能加固。
-
-- feat: 新增 Qwen Code、ZCode、MiMoCode、Oh My Pi 和 Grok Build 真实 Token 数据采集
-- feat: Codex 支持按真实模型统计，兼容新版 Gemini CLI、OpenCode SQLite、OpenClaw 任务数据库和 Windows 日志路径
-- fix: 修正 Codex 分叉会话重复累计、Claude Code 用量少算和 OpenClaw 任务状态识别异常
-- fix: 自动同步调整为每 30 分钟，增强多设备同时提交时的 Git 同步可靠性
-- security: 更新包增加域名白名单、SHA-256 校验、随机临时目录和安装失败回滚
-- perf: 优化刷新缓存、SQLite 数据读取、数据面板预热及菜单栏紧凑布局
-
-#### 社区贡献
-
-- [**易良**](https://github.com/yiliang114)：贡献 [Qwen Code 支持 #25](https://github.com/cclank/tokei/pull/25)
-- [**Orime**](https://github.com/orime)：修复 [Codex 分叉会话重复统计 #24](https://github.com/cclank/tokei/pull/24)
-- [**Vuri**](https://github.com/vurihuang)：补充 [Oh My Pi 数据采集 #21](https://github.com/cclank/tokei/pull/21)
-- [**刘巍峰**](https://github.com/liuweifeng)：贡献 [Codex 模型明细及 ZCode、MiMoCode #17](https://github.com/cclank/tokei/pull/17)、[Claude Code 去重修复 #18](https://github.com/cclank/tokei/pull/18)、[OpenCode SQLite 支持 #20](https://github.com/cclank/tokei/pull/20)、[多设备同步可靠性优化 #28](https://github.com/cclank/tokei/pull/28)、[Grok Build 真实 Token 采集 #29](https://github.com/cclank/tokei/pull/29)、[设置页与菜单栏布局优化 #30](https://github.com/cclank/tokei/pull/30)、[OpenClaw 统计及面板修复 #31](https://github.com/cclank/tokei/pull/31)
-- [**yanglinzhen**](https://github.com/yanglinzhen1022)：修复 [新版 Gemini CLI 统计 #14](https://github.com/cclank/tokei/pull/14)
-- [**阿**](https://github.com/proffitteoy)：贡献 [Windows 日志路径发现 #11](https://github.com/cclank/tokei/pull/11)
-
-### v1.0.13
-- feat: WorkBuddy 本地 JSONL 用量采集（Token、缓存、模型、成本、项目）
-- feat: WorkBuddy 数据接入卡片、Dashboard、回顾、项目足迹和多设备同步
-- feat: 各工具 token 按小时追踪（hours/day_hours），扩展作息分析维度
-- feat: 菜单栏新增 6 种可即时切换并持久保存的图标样式（含自绘星轨）
-- feat: 菜单栏新增双额度、单额度和仅图标模式，兼顾信息量与占用宽度
-- feat: 自绘 Tokei 菜单栏标记和额度刻度环，移除重复时钟与通用符号
-- fix: WorkBuddy 推理 Token 保持包含在输出中，避免总量重复累计
-- fix: 恢复合并中误删的 _recalc_costs（本地价格表重算，防 GLM 等价格回退）
-
-### v1.0.12
-- feat: 开机自启动（设置页「登录时启动」开关）
-- fix: Codex token 快照去重，避免重复累计
-- fix: 同步配置只更新同步字段，保留 qoder_ide_enabled 等其他配置
-- fix: 启动时落盘 Qoder IDE 开关状态
-
-### v1.0.11
-- fix: Codex 跨 rollout 去重，避免子代理和分叉任务重复累计父任务 Token
-
-### v1.0.10
-- fix: Codex 实时配额抓取（plan / 周配额 / 重置时间）
-- fix: Codex 按时长检测配额窗口，跳过重复 token 快照
-- fix: 多设备同步稳定性
-
-### v1.0.9
-- fix: 多设备同步按日期边界对齐，修正跨设备采集时差导致的 range 串台
-
-### v1.0.8
-- feat: 点击模型行展开详情（输入/输出/缓存读写/命中率/单价）
-- feat: 回顾新增「Loop Engineering !!」「Loop滴神」成就（连续 24/7 活跃）
-- fix: GLM 5.2 价格映射修复（不再按 Opus 价计算）
-- fix: 同步数据成本自动修正（本地价格表重算对端模型成本）
-
-### v1.0.7
-- feat: Qoder 拆分为 CLI 和 IDE 两张独立卡片
-- feat: Qoder IDE 数据采集（支持 VS Code / JetBrains 插件用量）
-- fix: Qoder 分拆后数据模型和同步适配
-
-### v1.0.6
-- perf: 脚本性能优化 10 倍（6.5s→0.6s），CPU 占用从 ~22% 降至 ~1%
-- fix: 首次加载失败自动重试 3 次，不再直接显示错误
-- fix: Python 路径探测，解决 GUI 应用 PATH 缺失问题
-
-### v1.0.5
-- fix: 彻底消除外部 zstd 二进制依赖，根治 Gatekeeper 拦截问题
-- fix: Swift 内置 CZstd 解压修复（帧边界精确定位）
-- feat: 设置关闭工具卡片后菜单栏同步隐藏对应额度
-- feat: 设置页手动检查更新按钮
-- fix: 移除过时的 zstd 安装提示
-
-### v1.0.4
-- feat: 回顾支持时间周期筛选（今日/本周/本月/今年/全部），模型用量联动
-- feat: 新增「永动机」成就（24h 全时段活跃）
-- fix: 成就命名优化（俱乐部→先生）
-- fix: Claude 额度条缺失时显示 zstd 安装提示
-
-### v1.0.3
-- feat: 主页顶部动态升级按钮，有新版本自动显示，一键升级
-- feat: 24 小时自动检查更新
-- feat: 品牌升级「時計」→「知度」(Token + Insight = Tokei)
-- fix: Claude Desktop 配额条不显示（zstd 路径发现 + 二进制打包）
-- fix: 下载超时保护（5 分钟）+ 失败自动恢复
-
-### v1.0.2
-- feat: 久坐提醒语音播报
-- feat: 按模型显示 token 总量 + 缓存命中率
-- feat: Hermes 多 profile 支持（`~/.hermes/profiles/*/state.db`）
-- feat: 设置页 GitHub 链接按钮
-- fix: 菜单栏无配额时兜底显示今日总 token 或品牌图标
-- fix: 3 处文件句柄泄漏（Claude/Gemini/Pi 扫描）
-- fix: Hermes「上周」数据缺失
-- fix: OpenCode 成本纳入每日汇总
-
-### v1.0.1
-- fix: Claude Code 按 message ID 去重，修复重复计数问题
-- fix: Claude Code 扫描 subagent/workflow 日志（之前遗漏）
-- fix: Codex 额度过期后自动归零，解决刷新不及时问题
-- feat: 设置页增加「检查更新」按钮 + "已是最新"反馈
-- fix: 应用内自动更新支持
-
-## Star History
-
-<p align="center">
-  <a href="https://star-history.com/#cclank/tokei&Date">
-    <img src="https://api.star-history.com/svg?repos=cclank/tokei&type=Date" width="600" alt="Star History Chart">
-  </a>
-</p>
+每个版本改了什么，见 [发布页](https://github.com/ZhangJiShun/tokei/releases) 和 [docs/releases/](docs/releases/)。
 
 ---
 
@@ -422,25 +216,14 @@ fi
 
 ## English
 
-Tokei is a **macOS menu bar app** that tracks usage, cost, and quotas across **20+ AI coding tools** in real-time. Usage analytics are local-first; optional quota cards reuse an existing local sign-in or an API key explicitly stored in macOS Keychain.
+Tokei is a macOS menu bar app that shows how much you use your AI coding tools — Claude Code, Codex, Gemini / Antigravity, Grok, Kimi Code, OpenCode, Copilot and about twenty more.
 
-**Features:** Real-time monitoring (30s refresh, seven menu bar styles, three density modes) · Cost estimation (317 models, OpenRouter pricing) · Dashboard (daily chart, weekly heatmap) · Time ranges (today/week/month/year) · Project-level tracking · Multi-device sync (Git-based, Mac + Linux) · Annual Wrapped · Keep awake · Sit reminder · Privacy-first (local usage logs, explicit quota controls) · [Compare with CodexBar](https://tokei.lanshuagent.com#compare)
+- **Usage and cost** are computed on your Mac from each tool's local usage records, priced at the vendors' public API rates. Nothing is uploaded.
+- **Subscription quotas** (5-hour / weekly windows, reset times) are queried only for the tools you turn on, reusing their existing local sign-in or a key you store in the macOS Keychain.
+- **Also included:** daily cost charts, per-project breakdowns, quota history, multi-device sync through your own private Git repository, a yearly recap, sit reminders and keep-awake.
 
-**Supported tools:** Claude Code, Codex CLI, Gemini CLI / Antigravity, Cursor, Zed, Sub2API, z.ai / GLM, Grok Build, Grok Bot, Doubao Work (cached Agent conversations and optional account quota), Qoder Desktop, QoderWork, Qoder CLI, Qoder CN, Hermes, ZCode, MiMoCode, OpenClaw, Pi Coding Agent CLI, Prime Agent, WorkBuddy, WorkBuddy Intl., CodeBuddy Code, DeepSeek Harness, OpenCode, Qwen Code, Kimi Code, Muse Code, Command Code, QwenWork, Devin, MiniMax Code
+Download the latest build from [Releases](https://github.com/ZhangJiShun/tokei/releases/latest). Every network call is listed, with its switch, under Settings → Privacy & Network.
 
-For full documentation, visit [tokei.lanshuagent.com](https://tokei.lanshuagent.com).
+## 致谢
 
-## License
-
-MIT
-
-### GitHub Copilot 计量覆盖
-
-Copilot 目前只统计可核实的输出（含推理），卡片、概览和分享标注 **Output only**。
-推理是原始输出的子集，规范化为非推理输出 `out = rawOutput - min(rawOutput, rawReason)`，推理独立存储，已知总量 `out + reason` 只计算一次。
-Premium Requests 独立展示，不推测剩余额度。输入、缓存读/写及完整 API 成本暂缓展示或计入总量；原始数字只作为本地缓存元数据保留。
-输入/缓存包含关系仍待 runtime owner 确认，见 [SDK issue #2834](https://github.com/github/copilot-sdk/issues/2834) 和 [SDK PR #2837](https://github.com/github/copilot-sdk/pull/2837)。
-reasoning 子集定义见 [官方 assistant.usage 文档](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/streaming-events#assistantusage)。模型、项目和账本也采用相同已知输出口径。
-
-Copilot 同时发现 SQLite 与 JSONL 时，数据库有效用量行的全部会话 ID 优先；JSONL 只补充数据库未覆盖的会话。
-物理路径会解析符号链接去重；不按时间或 token 相等推测来源重叠。数据库已覆盖的会话不会另外叠加 JSONL 用量或 Premium Requests。
+Tokei 最初基于 [cclank/tokei](https://github.com/cclank/tokei)。Cursor、Zed、Sub2API、z.ai 和 Antigravity 的额度查询参考了 [CodexBar](https://github.com/steipete/CodexBar) 的做法，按 Tokei 自己的方式重新实现。

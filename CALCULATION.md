@@ -1,650 +1,199 @@
-# Tokei 计算逻辑
+# Tokei 的数是怎么算出来的
 
-Tokei 主要读取本地 AI 工具日志，统计 token 用量与成本。额度查询按工具使用本地日志或已有的本机登录态；需要联网的查询会明确标注；大多数在设置「隐私与网络」或各 Provider 设置里有开关，Kimi 实时额度目前只能用环境变量 `TOKEI_KIMI_LIVE_QUOTA=0` 关闭。
+这份文档讲 Tokei 卡片、统计页和菜单栏上每个数字的来历，写给想核对数字的人。计算都由采集器（仓库里的 `collector/`）完成；每个工具更细的规则在 [docs/collector-spec/](docs/collector-spec/)，本文末尾有索引。
 
----
-
-## 1. 数据源
-
-| 工具 | 日志路径 | 格式 |
-|------|---------|------|
-| Claude Code | `~/.claude/*/*.jsonl` | JSONL, `type=assistant` 行含 `message.usage` |
-| Gemini / Antigravity CLI | `~/.gemini/antigravity-cli/conversations/*.db`、`~/.gemini/*/chats/session-*.json`、`${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/antigravity-acp/conversations/*.db` | SQLite (`gen_metadata` protobuf) / JSON (`messages[].tokens`) |
-| Grok Build | `${GROK_HOME:-~/.grok}/logs/unified.jsonl`、`sessions/*/*/{summary,signals,usage}.json`、`agent-host*/sessions/*/usage.json` | 逐调用事件、会话指标和逐轮用量 |
-| Grok Bot | `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob` | JSON 快照；会话、消息、响应、工具调用、时间 |
-| Qoder Desktop | `~/Library/Application Support/Qoder/SharedClientCache/cache/db/local.db` | SQLite, `chat_message.token_info` / `model_info` |
-| QoderWork | `~/Library/Application Support/QoderWork/data/agents.db` | SQLite, `messages.metadata` |
-| Qoder CLI | `~/.qoder/projects/**/*.jsonl` | JSONL, 会话/调用/工具/时长；文本量估算 Token |
-| Qoder CN | `~/.qoder-cn/projects/**/*.jsonl` | 与 Qoder CLI 同格式同口径，单独成键 `qodercli_cn`；内置路由不落 token 时只记 Credits |
-| Hermes | `~/.hermes/state.db` + `~/.hermes/profiles/*/state.db` | SQLite, `session_model_usage*` 用量表，回退 `sessions` 表 |
-| OpenClaw | `~/.openclaw/state/openclaw.sqlite` + agent SQLite；兼容旧 JSONL | SQLite/JSONL 用量 + SQLite 任务 |
-| Pi Coding Agent CLI | `~/.pi/agent/sessions/<project>/*.jsonl` | JSONL, `message.usage` |
-| Prime Agent | `~/.prime/agent/sessions/*.jsonl` + `session-artifacts/**/**/*.jsonl` | JSONL, assistant `message.usage` |
-| WorkBuddy | `~/.workbuddy/projects/<project>/*.jsonl` | JSONL, `message.usage` / `providerData.usage` |
-| WorkBuddy Intl. | `~/.workbuddy-ai/projects/<project>/*.jsonl` | JSONL, `message.usage` / `providerData.usage` |
-| CodeBuddy Code | `~/.codebuddy/projects/**/*.jsonl`（含主会话与 `subagents`） | JSONL, `message.usage` / `providerData.rawUsage` / `providerData.messageId` |
-| DeepSeek Harness | `~/.dsh/sessions/**/session.jsonl.zstd` | 多帧 zstd JSONL，最终 `assistant/message.data.usage` |
-| OpenCode | `~/.local/share/opencode/opencode.db`，旧版回退 `~/.local/share/opencode/storage/message/ses_*/msg_*.json` | SQLite/JSON, `tokens` + `cost` |
-| Qwen Code | `${QWEN_RUNTIME_DIR:-~/.qwen}/usage/token-usage-*.jsonl` + `~/.qwen/usage_record.jsonl` | JSONL,逐请求记录 + 会话汇总 |
-| 千问办公（QwenWork） | `~/.qwenworkcn/mcp-adaptor.config` + `.status.json` 文件元数据 + 官方桌面端 `127.0.0.1` MCP | JSON-RPC，`qw_query` / `qwenwork.usage`（默认关闭） |
-| Kimi Code | `${KIMI_CODE_HOME:-~/.kimi-code}/sessions/*/*/agents/*/wire.jsonl`；兼容旧版 `${KIMI_SHARE_DIR:-~/.kimi}/sessions/*/*/wire.jsonl` | JSONL, protocol 1.5 `usage.record` / protocol 1 `StatusUpdate.token_usage` |
-| Muse Code | `${TOKEI_MUSE_DIR:-~/.local/share/muse}/sessions/*/*/*/session.jsonl` | JSONL, `model_completed` 事件 `usage` + `model` |
-| Command Code | `${TOKEI_CMDCODE_DIR:-~/.commandcode}/projects/*/*.jsonl` | JSONL, assistant message 顶层 `usage` + `costUsd` |
-| GitHub Copilot | `${TOKEI_COPILOT_DIR:-~/.copilot}/session-state/*/events.jsonl`（兼容 SQLite `assistant_usage_events`） | JSONL, `session.shutdown` 的 `modelMetrics` + `totalPremiumRequests` |
-| Kimi Code(额度) | `${KIMI_CODE_HOME:-~/.kimi-code}/credentials/kimi-code.json` → `api.kimi.com/coding/v1/usages` | 本机登录态只读查询，见 §5 |
-| ZCode | `~/.zcode/cli/db/db.sqlite` | SQLite, `model_usage` Token 明细 |
-| MiMoCode | `$XDG_DATA_HOME/mimocode/mimocode*.db`，macOS 使用 `~/Library/Application Support/mimocode/` | SQLite, OpenCode-compatible `message` 数据 |
-| MiniMax Code | `~/.minimax/v2/sqlite/runtime-state.sqlite` + `~/.minimax/v2/observability/logs/runtime-*.log` | SQLite `local_runtime_token_usage` 四桶并列（input / output / cacheRead / cacheWrite）；库里无模型名，按 `turn_id` 关联日志 `llm_response_identifiers` 的 `model`，对上的结果按行号区间存进扫描缓存，日志轮转后不丢 |
+一句话版本：**读各工具留在本机的用量记录 → 去掉重复的 → 按天加起来 → 用价格表折算成美元 → 存进历史账本 → 按你选的时间范围展示。**
 
 ---
 
-## 2. Token 字段含义
+## 1. 读什么
 
-不同工具的 API 返回口径不同,Tokei 统一为以下展示口径:
+每个 AI 编程工具在本机都会留下用量记录：有的是一行一条的日志文件，有的是数据库。Tokei 只读其中“这次调用用了多少 token、用的什么模型、什么时间”这些字段，不读对话正文。各工具读的位置见 [README 的“数据从哪来”](README.md#数据从哪来)。
 
-| 字段 | 含义 |
-|------|------|
-| `输入` | 非缓存输入 token(不含 cache_read) |
-| `输出` | 输出 token |
-| `缓存读` | 命中缓存的输入 token |
-| `缓存写` | 写入缓存的输入 token |
-| `推理` | 推理/思考 token(Codex reasoning, Gemini thoughts) |
+为了快，采集器会记住每个文件读到了哪里：文件没变就直接用上次的结果，文件变长了就从上次的位置接着读。接着读和从头读的结果必须完全一样，这是采集器的硬性要求。
 
-### 各工具原始字段映射
+时间一律换算成**本机时区**再分到哪一天、哪个小时。
 
-**Claude Code** — `input_tokens` 仅包含非缓存输入:
-- 输入 = `input_tokens`
-- 输出 = `output_tokens`
-- 缓存读 = `cache_read_input_tokens`
-- 缓存写 = `cache_creation_input_tokens`
+## 2. token 分几类
 
-**Codex** — `input_tokens` 已包含缓存,`output_tokens` 已包含推理:
-- 输入 = `input_tokens - cached_input_tokens`
-- 输出 = `output_tokens`（含 `reasoning_output_tokens`）
-- 缓存 = `cached_input_tokens`（`input_tokens` 的子集）
-- 推理 = `reasoning_output_tokens`（`output_tokens` 的子集）
-- 总量 = `input_tokens + output_tokens`（即 `total_tokens`）
+| 类别 | 意思 |
+|---|---|
+| 输入 | 发给模型的内容（你的提问、代码、工具结果） |
+| 输出 | 模型生成的内容 |
+| 缓存读 | 之前发过、被服务商缓存起来的输入，再次使用时按低价计 |
+| 缓存写 | 第一次把内容写进缓存，有的服务商要多收一点 |
+| 推理（思考） | 模型在回答前的思考，各家都按输出价计费 |
 
-新版日志读取 `token_usage_record.payload.usage`，按 `response_id` 去重；旧版
-`event_msg/token_count` 仍兼容。双写时抵扣对应的旧快照，跨增量扫描保存待抵扣状态。
-压缩上下文调用也计入；压缩后的上下文大小不当作一次调用用量。主卡片、Dashboard、
-回顾及额度历史的 token 总量都不重复加缓存或推理字段。
+麻烦在于各工具的记法不统一：
 
-Codex 的子代理和分叉 rollout 可能重放父任务历史。Tokei 使用 `session_meta.id`
-识别当前会话,再从 `forked_from_id` 或
-`source.subagent.thread_spawn.parent_thread_id` 找到父会话,并用
-`total_token_usage + last_token_usage` 组成快照键扣除子会话开头复制的父会话前缀。
-缺少父会话元数据时,只对较长的相同前缀做保守去重,避免把两个独立会话里偶然相同的
-token 快照误删。
+- **输入里已经包含缓存**：Codex、Gemini / Antigravity、Grok Build、Qoder 桌面版、Muse Code 等。Tokei 显示的“输入”是减掉缓存后的部分。
+- **输入不含缓存**：Claude Code、OpenCode、Hermes、Pi 等，各类分开记。
+- **推理是否已经算在输出里**：Codex 的输出已含推理，不再重复加；Gemini、Qwen Code、ZCode 等的推理单独记，计价时并入输出。
+- WorkBuddy 系列会自己判断：记录里的总数等于“输入 + 输出”时，说明输入含缓存。
 
-**Gemini CLI** — `tokens.input` 已包含缓存:
-- 输入 = `tokens.input - tokens.cached`
-- 输出 = `tokens.output`
-- 缓存 = `tokens.cached`
-- 思考 = `tokens.thoughts`
+每个工具到底怎么记，见它的规格文件第 2 节。
 
-**Hermes** — 字段独立,与 Claude 一致:
-- 输入 = `input_tokens`
-- 输出 = `output_tokens`
-- 缓存读 = `cache_read_tokens`
-- 缓存写 = `cache_write_tokens`
-- 推理 = `reasoning_tokens`
+## 3. 去掉重复
 
-优先合并 `session_model_usage` 与升级中断时保留的 `session_model_usage_v21`，按会话、模型、
-计费端点和任务维度去重；主循环明细不存在时才回退 `sessions` 汇总。这样既包含 0.19 新增的
-审批、标题生成等辅助调用，也保留已删除会话留下的历史用量；会话数仍以 `sessions` 中
-可见的会话为准，避免把内部清理记录重复算作对话。
+同一次调用常常被写好几遍，不去重就会多算。几个典型情况：
 
-**OpenCode** — 字段独立:
-- 输入 = `tokens.input`
-- 输出 = `tokens.output`
-- 缓存读 = `tokens.cache.read`
-- 缓存写 = `tokens.cache.write`
-- 推理 = `tokens.reasoning`
+- **Claude Code**：流式输出会分段写、子代理会复制主会话的记录、续接会话会把旧内容带过来。按“消息编号 + 请求编号”认同一次调用；同一次调用有多份时，优先保留主线上的那份，再保留数字大的那份。
+- **Codex**：同一个会话可能同时出现在活跃目录和归档目录、被拆成好几页、恢复或分叉时复制了父会话的开头。Tokei 按会话编号和每次回复的编号挑出“正本”，剔除复制来的开头，同一回复只算一次。
+- **其他工具**：大多按记录自带的编号去重，没有编号的按“时间 + 数字完全相同”判断。
 
-**Pi Coding Agent CLI** — 字段独立,与 OpenCode 展示口径一致:
-- 输入 = `usage.input`
-- 输出 = `usage.output`
-- 缓存读 = `usage.cacheRead`
-- 缓存写 = `usage.cacheWrite`
-- 推理 = `usage.reasoning`(如果存在)
-- 成本 = `usage.cost.total`(优先使用)
+Claude Code 还有一类**侧调用**：帮主模型搜索网页、压缩上下文的小模型调用，它们不写成单独的消息，只出现在会话结束时的累计数里。Tokei 用累计数减去已经按消息记过的部分，把剩下的补记为侧调用，避免少算。
 
-**DeepSeek Harness** — 底层字段互斥保存，卡片主口径与 Harness 自身一致:
-- 输入 = `inputTokens + cacheReadTokens + cacheWriteTokens`
-- 输出 = `outputTokens`（已包含 `reasoningTokens`）
-- 缓存读、缓存写、推理作为输入/输出的组成明细展示
-- 总量 = 输入 + 输出
-- `deepseek-official` 路由固定采用 DeepSeek 官方直连价，不受 OpenRouter 价格更新影响
-- 官方直连使用人民币原价，按下文历史切点和峰谷时段计费；第三方保留渠道价格
+## 4. 缓存命中率
 
-**Kimi Code** — 官方 wire 日志字段独立:
-- protocol 1.5 输入 = `usage.inputOther`
-- protocol 1.5 输出 = `usage.output`
-- protocol 1.5 缓存读 = `usage.inputCacheRead`
-- protocol 1.5 缓存写 = `usage.inputCacheCreation`
-- protocol 1 使用对应的 `token_usage.input_other`、`output`、`input_cache_read`、`input_cache_creation`
+命中率 = 缓存读 ÷ 全部输入 × 100%，“全部输入”包括缓存读本身：
 
-protocol 1.5 为每个 Agent 单独保存 `agents/<agent>/wire.jsonl`。Tokei 扫描全部 Agent wire，
-但使用 `state.json.id` 将它们归并为同一会话，并从 `state.json.cwd` 获取项目。旧 protocol 1
-仍递归展开主 wire 中的 `SubagentEvent`，且不扫描旧 `session/subagents`，避免重复。
-新格式提供权威 `model`，可展示模型明细；两种格式都不持久化实际成本，因此 Kimi Code
-卡片不展示推测的 API 成本。
+- 输入不含缓存的工具（Claude Code 等）：缓存读 ÷（输入 + 缓存读 + 缓存写）
+- 输入已含缓存的工具（Codex、Gemini 等）：缓存读 ÷ 输入
 
-**Muse Code** — `model_completed` 事件字段独立，与 Codex 同口径:
-- 输入 = `usage.input_tokens - usage.cached_tokens`（`input_tokens` 已包含缓存）
-- 输出 = `usage.output_tokens`
-- 缓存读 = `usage.cached_tokens`（与 `cache_read_tokens` 一致）
-- 缓存写 = `usage.cache_write_tokens`
-- 推理 = `usage.reasoning_tokens`（视为输出子集展示）
-- 模型 = 事件自带 `model`（如 `muse-spark-1.3-contributor`），`same-as-main` 时回退到
-  同 run 的 `run.model.configured`；`muse-*` 按 `meta/muse-*` 查价格表估算成本
+命中率越高，同样的活花的钱越少。
 
-只读取 `model_completed` 用量事件，按 `source_run_record_id` 去重；`goal_usage_attribution`
-是归因账本，不重复计入。项目取自 `runtime.session.metadata` 的 `workspace_root`，
-时刻取自记录的 `recorded_at`（微秒）。
+## 5. 成本
 
-**Command Code** — 各 token 字段是独立桶:
-- 输入 = `usage.inputTokens`
-- 输出 = `usage.outputTokens`
-- 缓存读 = `usage.cacheReadTokens`
-- 缓存写 = `usage.cacheWriteTokens`
-- 成本 = `usage.costUsd`（仅接受有限非负值，直接采用不估算）
+### 5.1 原则
 
-只读取真实会话转录中的 assistant `usage`，跳过 checkpoints、prompts 与 hooks audit
-sidecar，并按消息身份与时刻跨文件去重。兼容顶层和嵌套消息结构，项目取自 session
-记录的 `cwd`，时刻取自 `timestamp`（ISO 8601，兼容 `Z` 后缀）。
+Tokei 显示的成本是**按各家公开的接口单价折算的美元**，回答的是“如果按量付费要花多少”，不是你实际交的订阅费。单价都是每百万 token 的美元价。
 
-**GitHub Copilot** — 先按物理路径解析 SQLite/JSONL 来源，合并符号链接别名，避免同一文件被重复扫描。
-SQLite 中解析成功且时间有效的用量行所包含的全部非空会话 ID（跨所有日期的 `day.sessions`）为权威覆盖集合；
-该集合中的会话只采用数据库用量，JSONL 仅补充集合外的会话。无效时间的数据库行不遮蔽 JSONL；
-不按时间接近或 token 数值推测是否重叠，也不只取数据库第一条会话。
-这项优先级适用于整个 JSONL 会话，数据库已覆盖的会话不会额外叠加 JSONL 的 Premium Requests。
+成本从哪来，按这个顺序：
 
-对仍需 JSONL 补充的会话，优先读取 `session.shutdown` 的 `modelMetrics`（会话级汇总）。
-同一会话已有可用模型汇总时，忽略所有文件中的 generic 请求明细，避免汇总和明细重复计算；
-缺少可用汇总时，兼容顶层或 `data.usage`、顶层 token 字段以及旧版嵌套 `usage.input`。
+1. **工具自己记了花费**（Hermes、Pi、Prime Agent、OpenClaw、OpenCode、Command Code、Grok Build 的部分记录）：直接用它记的数。
+2. **按价格表折算**：token 数 × 单价。
+3. **不估成本**：Kimi Code、Qoder 系列、GitHub Copilot、Grok Bot（本地记录）、豆包工作——要么记录里没有能核实的 token，要么口径不明，宁可不显示也不瞎估。CodeBuddy 显示产品自己的点数。
 
-根据 [GitHub 官方 Streaming session events 的 assistant.usage 定义](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/streaming-events#assistantusage)，
-`reasoningTokens` 已确认是 `outputTokens` 的子集，`outputTokens` 包含全部输出：
-- 推理 = `min(max(rawReason, 0), max(rawOutput, 0))`。
-- 非推理输出 `out` = `max(rawOutput, 0) - reason`，已知 token 总量及本地输出吞吐 = `out + reason`。
-- `coverage = "output_only"`：卡片、概览、分享均标注 Output only，仅展示输出、推理、会话、模型和 Premium Requests。
-- Premium Requests = `totalPremiumRequests`，单列展示，不推算剩余额度。
-- 输入、缓存读/写和完整 API 成本暂缓展示、统计；规范化 `in/cr/cw/cost` 使用结构兼容的 0 占位，UI 省略这些未知单元格。
-- 原始输入/缓存数只保存在缓存 `_reported_in/_reported_cr/_reported_cw` 数字元数据，不进入公开 canonical token、成本、模型或项目总量。
-- shutdown、generic、SQLite、账本、模型与项目采用同一已知输出口径；不按模型价格推算完整 API 费用。
+### 5.2 价格表
 
-输入与缓存读/写的包含关系仍待 runtime owner 确认，见
-[SDK issue #2834](https://github.com/github/copilot-sdk/issues/2834) 和
-[SDK PR #2837](https://github.com/github/copilot-sdk/pull/2837)。不从输入扣减缓存，也不相加呈现未经核实的完整 token 总量。
-`reasoningTokens` 属于输出的关系已有上述官方文档确认。例如原始 input100/output20/reason7，规范化 out13/reason7，
-已知总量20，Premium Requests 独立；该输出指标不声称覆盖输入或精确账单。
+单价来自几层，后面的覆盖前面的：
 
-汇总按 `session.start.startTime`（或 shutdown 的 `sessionStartTime`）归日；fallback 按每条记录自身
-的 timestamp/startTime/createdAt/created_at 归日。会话和项目保留各条记录的 ID、cwd/workspace/gitRoot，
-缺失时回退到会话元数据。只缓存用量与身份/时间元数据，不缓存对话正文。
+1. **内置价**：采集器自带的一小份常用模型价格，价格文件都丢了也能离线算。
+2. **价格表 `pricing.json`**：随安装包附带，由 `scripts/build_pricing.py` 生成——OpenAI、Anthropic、Google、xAI、DeepSeek、MiniMax 的模型取各家官方价格页，其余模型沿用公开的模型价格目录（OpenRouter）。每个模型都有 `source` 字段写明价格出处。DeepSeek 分高峰、低谷两档价，这里取低谷价（一周大部分时间是低谷）；官方页写明了日后调价的（比如 Gemini 3.6 / 3.8 Flash 2027-01-01 起涨一倍），按生成当天的价格取，到时要重新生成。
+   这份只是起点：第一次运行时复制到 `~/.tokei/pricing.json`（已经有就不复制），之后后台每天用 OpenRouter 目录整份刷新它，目录里有的模型改用目录价、`source` 也随之去掉，目录里没有的模型保留原值。
+3. **内置修正**：采集器里写死的几条官方价，用来纠正目录里已知不准的模型。
+4. **OpenAI 官方核价**：后台每天读一次 OpenAI 官方价格页，结果存在 `~/.tokei/pricing_official.json`，只收 OpenAI 的模型，校验通过才用。
+5. **你自己的价格** `~/.tokei/pricing_overrides.json`：优先级最高。
 
-镜像优先按会话内稳定事件/请求 ID 合并。缺 ID 但有事件时刻时，按时刻、项目和规范化用量匹配镜像，
-同一文件内的重复出现次数保留；不同时间的分段会合并。仅无 ID 且无事件时刻的记录使用同会话
-最完整文件作为兜底，此类无身份的分段仍无法可靠区分。SQLite 缓存同时检查 WAL，并保留项目/会话归属。
-计量版本递增后，仍有原日志的日期通过既有账本版本迁移规则重算；原日志已清理的历史日期保留输出记录并迁移到相同已知输出口径，移除模糊输入/缓存及成本贡献。数据库与 JSONL 去重升级会重算仍有源日志的日期；日志已清理的存档无法重新辨认过往跨来源重复。
+关掉自动核价：设置 → 隐私与网络 → 模型价格自动核对。详见 [docs/automatic-pricing.md](docs/automatic-pricing.md)。
 
-**Prime Agent** — Usage 字段与 Pi Coding Agent 一致:
-- 输入 = `usage.input`
-- 输出 = `usage.output`
-- 缓存读 = `usage.cacheRead`
-- 缓存写 = `usage.cacheWrite`
-- 推理 = `usage.reasoning`（通常没有，按 0 处理）
-- 成本 = `usage.cost.total`，缺失时按价格表估算
+### 5.3 模型名怎么对上价格
 
-只读取 assistant message 的逐次 usage；`child_usage_attributed` 是父会话聚合 bookkeeping，不重复计入。RLM 子代理日志按独立 session 参与统计。
+日志里的模型名五花八门（`claude-opus-5-5[1m]`、`gpt-6.1-sol`、`gemini-pro-orchestrator`……），先统一成“厂商/型号”的写法再查表：
 
-**Qwen Code** — `inputTokens` 已包含缓存,`thoughtsTokens` 独立:
-- 输入 = `inputTokens - cachedTokens`
-- 输出 = `outputTokens`
-- 缓存读 = `cachedTokens`
-- 思考 = `thoughtsTokens`
-- 总量 = `inputTokens + outputTokens + thoughtsTokens`
+1. **别名**：Antigravity 的角色名（如 `gemini-pro-orchestrator`）、带推理档后缀的写法（如 `gemini-4-neon-high`）等，直接对到实际模型。
+2. **整理写法**：转小写，去掉上下文长度后缀和日期后缀，按名字开头补上厂商（`claude` → Anthropic，`gpt` → OpenAI，`gemini` → Google，`grok` → xAI……）。
+3. **同一系列的上一版**：表里还没有这个新型号时，用同系列、版本不高于它的最近一版的价格。
+4. **按系列粗估**：名字里含 opus、sonnet、gpt-5、deepseek 之类的关键词，用该系列的代表价格。
+5. **都认不出**：按 Opus 4.8 的价格估（宁可估高）。
 
-Tokei 优先读取逐请求日志以获得进行中会话和小时分布。旧版 `usage_record.jsonl`
-按 `sessionId` 取最后一份快照,用于补齐逐请求日志出现前的历史。同一会话同时存在两种来源时,
-保留逐请求记录，并按模型补入汇总中尚未覆盖的余额，避免部分逐请求日志遮蔽完整历史。
-余额归于汇总日期，不伪造缺失请求的小时；缓存明细不完整时仍保持输入总量不重复。
+第 3～5 步算出来的是估算价，卡片的模型明细里会注明“参照了哪个模型”。模型名是空的或 `<synthetic>`（工具自己合成的占位消息）时成本记 0。
 
-### 持久账本与日志清理
+### 5.4 各工具的计价公式
 
-Codex、Claude、OpenClaw、Pi、Prime Agent、WorkBuddy、DeepSeek Harness、Qwen Code、
-Kimi Code 按可识别来源保存日快照。同日旧会话日志消失后，保留旧来源，再累计新来源；
-同一来源的重复扫描不重复加总。Codex 无现存日志时仍从账本提供历史，Dashboard 和回顾
-同时使用保留的模型及小时明细。来源标识以散列保存，并发保存合并来源，解析口径升级
-可替换对应来源的旧快照。
+以下“价”都是每百万 token 的单价，结果除以一百万。
 
-旧版仅有日汇总的账本保留无法归属的余额，不把旧日总量与当前日志直接相加。
-旧模型明细与余额不一致时归入 `unknown`；旧小时明细超过余额时不继续使用该小时分布，
-保留有可靠时间戳的新记录。因此旧历史的小时合计可能小于总量，而不会伪造归属。
-升级前已删除且未留存的调用无法重建；同一来源内部被截断、以及仅有数据库日汇总的
-扫描器，仍无法凭日总量推断所有缺失事件。账本保护不是供应商逐请求账单的完整核销。
+**Claude Code**
 
-**Grok Build** — `unified.jsonl` 中每条带 token 字段的 `shell.turn.inference_done` 代表一次模型调用：
-- 输入 = `prompt_tokens - cached_prompt_tokens`
-- 缓存读 = `cached_prompt_tokens`
-- 输出 = `completion_tokens - reasoning_tokens`
-- 推理 = `reasoning_tokens`
-- 总量 = 输入 + 缓存读 + 输出 + 推理
+```
+成本 = 输入 × 输入价 + 输出 × 输出价 + 缓存读 × 缓存读价 + 缓存写成本
+缓存写成本 = 5 分钟缓存 × 5 分钟写价 + 1 小时缓存 × 1 小时写价
+```
 
-记录按自身 `ts` 归入日期和小时，并通过 `sid` 关联 `summary.json` 中的模型与项目路径。
-新版会话的 `usage.json` 按轮保存输入、输出、缓存读写、推理和模型。缓存读写从输入中扣除，
-推理从输出中扣除，各项合计为总量；完整的逐调用日志与逐轮汇总只取一份。
-旧版 `inference_done` 没有 token 字段，只在卡片中降级展示上下文快照；上下文快照不会计入
-Dashboard、Wrapped 或项目 token 总量。
+- 记录里没分 5 分钟和 1 小时的，整笔按 5 分钟写价。1 小时写价没写明时按输入价的 2 倍。
+- **长提示加价**：Haiku 5.5 一次请求的提示（输入 + 缓存读 + 缓存写）超过 10 万 token，整次请求按 5 倍计。侧调用不加价。
+- **Fast 模式**：Fable 5.2 按 2 倍计。
+- **网页搜索**：每次加 $0.01。
 
-**Grok Bot** — 同一 `requestId` 下可能连续写入多条流式 `send-message` 事件，响应次数按
-`requestId` 去重；用户消息按稳定 entry id 去重。多个持久化键保存同一份 transcript 时，
-再按首尾 entry 边界去重。当前快照没有 Token、模型或成本字段，这三项保持未知，文本长度
-不会参与 Token 估算。
+**Codex**
 
-**Qoder** — `inputTokens` / `outputTokens` 目前全为 0,仅 `durationMs` 和 `contextUsageRatio` 有值。
+```
+成本 = （输入 − 缓存）× 输入价 + 缓存 × 缓存读价 + 输出 × 输出价
+```
 
-**OpenClaw** — 新版从 `state/openclaw.sqlite` 的 `agent_databases` 动态发现每个 agent 的
-`openclaw-agent.sqlite`，只读取 `transcript_events.event_json` 中 role 为 assistant 且带
-`message.usage` 的原始事件。输入、输出、缓存读写、推理和成本分别使用
-`input` / `output` / `cacheRead` / `cacheWrite` / `reasoningTokens` / `cost`；日期以事件时间为准，
-模型依次使用 `message.responseModel`、`message.model` 和 `session_windows.model`。未知模型保留原名且
-不套用其他模型价格。
+- 输出已含推理，不另算。
+- **备用额度（Reserve）**的用量按 GPT-5.6 Luna 的价格计。
+- 价格表里没有的模型按 GPT-5.5 估。
+- **长上下文**：OpenAI 官方核价给出了长上下文档位的，输入超过门槛整次按长上下文价；否则输入超过 27.2 万 token 时，输入价、缓存读价 ×2，输出价 ×1.5。
 
-旧版 `agents/*/sessions/*.jsonl` 继续兼容；SQLite 与 JSONL 中相同 session 只保留记录更完整的一份，
-`.trajectory.jsonl`、全文索引和非 usage 事件不参与统计。`state/openclaw.sqlite` 的 `task_runs`
-仍提供任务状态，旧版 `~/.openclaw/tasks/runs.sqlite` 作为任务统计回退。
+**Gemini / Antigravity、Qwen Code、ZCode、MiMoCode、MiniMax Code 等**
 
-**CodeBuddy Code** — `message.usage.input_tokens` 与 `providerData.rawUsage.prompt_tokens` 包含缓存输入:
-- 输入 = prompt 总量 - `cache_read_input_tokens` - `prompt_cache_write_tokens`
-- 输出 = `output_tokens` / `completion_tokens`（`completion_thinking_tokens` 已包含在输出中）
-- 缓存读 = `cache_read_input_tokens` / `prompt_cache_hit_tokens`
-- 缓存写 = `cache_creation_input_tokens` / `prompt_cache_write_tokens`
-- Credit = `providerData.rawUsage.credit`，按模型调用累计，不换算成美元
-- 去重优先使用 `sessionId + providerData.messageId`，回退 entry `id`；`conversationRequestId` 只作轮次关联，不能作为去重键
-- 主会话和 `subagents` 都参与统计；`traces`、`logs`、auth 和 transcript 正文不作为数据源
+```
+成本 = 新输入 × 输入价 + （输出 + 推理）× 输出价 + 缓存读 × 缓存读价 + 缓存写 × 缓存写价
+```
+
+这些工具的成本在汇总时按当前价格表重算，所以价格更新后历史成本会跟着变。
+
+**DeepSeek 官方直连**（DeepSeek Harness、OpenCode 走 DeepSeek 官方接口的调用）
+
+按人民币计，并按调用时刻分段：
+
+- 2026-08-16 之前是旧价，不分时段；
+- 之后分高峰和低谷：工作日北京时间 9–12 点、14–18 点是高峰价，其余时间（含周末）是低谷价，低谷价是高峰价的一半；
+- V4 Flash 在 2026-09-10 再次降价。
+
+人民币和美元分开显示，不相加。走其他渠道（比如 OpenRouter）的 DeepSeek 调用仍按价格表的美元价计，不分时段。
+
+**Grok Build**：记录里带官方计费数（ticks）时直接换算成美元，否则按价格表计。
+
+## 6. 时间范围
+
+每个工具的用量都按天存，展示时按下面几个范围加起来（本机时区）：
+
+| 范围 | 含义 |
+|---|---|
+| 今天 | 今天 0 点起 |
+| 昨天 | 昨天一整天 |
+| 本周 | 本周一起 |
+| 上周 | 上周一到上周日 |
+| 本月 | 本月 1 日起 |
+| 今年 | 1 月 1 日起 |
+| 全部 | 有记录以来 |
+
+同一天的用量会同时算进“今天、本周、本月、今年、全部”。会话数是范围内有用量的会话个数，同一个会话跨好几天只算一次。
+
+统计页按今日、本周、本月、今年、全部筛选，划分方式和上表相同（本周从周一起、本月从 1 日起、今年从 1 月 1 日起）。
+
+## 7. 历史账本：日志删了，数还在
+
+很多工具会定期清理旧日志。为了不丢历史，Tokei 每次算完都把每个工具每天的合计存进 `~/.tokei/ledger.json`（历史账本）：
+
+- 日志还在的日子，用日志重新算出的数；日志已经没了的日子，保留账本里的数。
+- 能分清“这一天的数来自哪些会话”的工具，按会话分别记，新旧合并时不会重复算，也不会因为删了部分日志而变少。
+- 账本旁边保留最近三份备份；账本读不出来时，本轮只看日志、不写账本，原文件留给你恢复。
+- 换电脑时，如果开了多设备同步，会从同步仓库里本机那份快照接回历史。
+
+## 8. 额度
+
+额度是订阅套餐的使用比例（比如“5 小时窗口用了 40%”“每周额度下周一重置”），必须问各家的服务器才知道。
+
+- **默认不乱查**：每个来源都有开关（设置 → 隐私与网络，或“AI 工具”页对应那一行），也可以用 `TOKEI_<来源>_QUOTA=0/1` 强制关或开。默认开的有：Codex 和 Kimi 的实时额度（复用它们在本机的登录状态；Kimi 目前只能用 `TOKEI_KIMI_LIVE_QUOTA=0` 关），以及 Antigravity、Devin（只读本机已有的信息）。其余默认关。
+- **用谁的身份**：复用对应工具在本机已有的登录状态（Claude、Codex、Kimi、Cursor、Zed 等），或你自己存进钥匙串的密钥（Sub2API、z.ai、MiniMax）。Tokei 只读，不替它们刷新登录。
+- **限时和失败**：所有来源同时查，最多等 30 秒；某个来源失败只影响它自己；读数失败或过期时卡片会标出来，不把旧数字当成最新的。
+- **周期估算**：已用百分比和本机记录的 token 对得上时，估算“一整个周期大约能用多少”：本机已记录的 token ÷ 已用百分比 × 100%。额度是账号级的，你在别的设备上用的不在本机记录里，所以只是参考。
+- **额度轨迹**：每分钟记一次读数，画出额度随时间的变化；历史周期按观测到的最高值展示。
+
+各来源的细节（接口、缓存多久、什么时候算过期）见 `docs/collector-spec/quota-*.md`。
+
+## 9. 菜单栏上的数
+
+菜单栏可以显示额度百分比，也可以显示 token 用量：
+
+- **今日用量**：和卡片上“今天”的数一致。
+- **本周期用量**：用额度的实际重置时刻来划周期，不用自然周代替。周期对不上或读数过期时显示“—”，确认是 0 时显示 `0`，部分数据缺失的估算前面带 `≈`。
+- 多设备同步打开时，可以选只看本机，或看全部设备的合计。
 
 ---
 
-## 3. 缓存命中率
-
-两种公式,取决于 `input` 是否包含缓存:
-
-### Claude / Grok Build / Hermes / Pi / WorkBuddy / WorkBuddy Intl. / CodeBuddy / OpenCode / Qwen Code(input 不含缓存)
-
-```
-hit% = cache_read / (cache_read + cache_write + input) × 100
-```
-
-分母是全部输入 token(缓存读 + 缓存写 + 非缓存输入)。
-
-### Codex / Gemini(input 已含缓存)
-
-```
-hit% = cached / input × 100
-```
-
-`input` 本身已包含 `cached`,所以直接用 `cached / input`。
-
----
-
-## 4. 成本估算
-
-### 定价来源(三级查找)
-
-```
-优先级: pricing_overrides.json > pricing.json > _DEFAULT_PRICES(内置兜底)
-```
-
-- `pricing.json` — 从 OpenRouter API 同步(`--update-prices`),每 1M token 美元单价
-- `pricing_overrides.json` — 本地修正(write1h 价格、别名、缺漏),更新不覆盖
-- `_DEFAULT_PRICES` — 内置硬编码,离线兜底
-
-### DeepSeek 官方 API 人民币潮汐价格
-
-DeepSeek Harness 的 `provider=deepseek-official`，以及 OpenCode 明确记录的 `providerID=deepseek` / `deepseek-official`，按请求时间使用官方人民币价格。未知渠道不凭模型名推断为官方；OpenRouter 等第三方继续使用其渠道价格。
-
-下表单位均为 **人民币 / 百万 token**，每格按缓存命中输入 / 缓存未命中输入 / 输出排列：
-
-| 生效时间（北京时间） | Flash 非高峰 | Flash 高峰 | Pro 非高峰 | Pro 高峰 |
-|---|---|---|---|---|
-| 2026-08-17 00:00 之前 | 0.02 / 1 / 2 | 同左 | 0.025 / 3 / 6 | 同左 |
-| 2026-08-17 00:00 起 | 0.05 / 1.5 / 4.5 | 0.10 / 3 / 9 | 0.15 / 4.5 / 13.5 | 0.30 / 9 / 27 |
-| 2026-09-10 12:00 起 | 0.02 / 1 / 4 | 0.04 / 2 / 8 | 不变 | 不变 |
-
-- 高峰为北京时间周一至周五 09:00–12:00、14:00–18:00，其余时段为非高峰。
-- Flash 兼容 `deepseek-flash`、`deepseek-v4.1-flash`、旧 V4 Flash 和 vision-exp 名称；Pro 不在 9 月 14 日切换为 Flash。
-- 价格来自[官方人民币表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，新切点依据[9 月 10 日公告](https://www.deepseek.com/en/news/deepseek-v4-1-flash/)。历史表独立保留，不用新价反算旧调用。
-- `cost` 始终表示美元，`cost_cny` 表示人民币。官方人民币费用不再重复计入美元字段；汇总、明细、分享图和同步按币种分别累计，没有汇率换算。
-- Harness 与 OpenCode 的计费缓存版本升级，仍有原始日志的记录重新核算。仅剩旧账本且无法确认渠道和请求时间的历史费用保留原美元记录，不猜测兑换或重新定价。
-- 聚合行可能包含同模型的官方与第三方调用，保留两币种金额，不以聚合 token 重算。此类行不展示可能误导的渠道单价。
-- 其他工具仍保留各自日志/渠道计价路径；缺乏官方渠道身份的记录不会强制改为人民币。
-
-### 模型名归一化
-
-本地模型名 → OpenRouter canonical ID:
-- `claude-opus-4-8` → `anthropic/claude-opus-4.8`
-- `gpt-5.5` → `openai/gpt-5.5`
-- `gemini-3.5-flash` → `google/gemini-3.5-flash`
-- `:free` / `-free` 后缀去除,按基础价计算
-- 未知模型按 `anthropic/claude-opus-4.8` 兜底(偏保守)
-
-### Claude Code 成本公式
-
-```
-cost = input/1M × price_in
-     + output/1M × price_out
-     + cache_read/1M × price_cache_read
-     + write_cost
-
-write_cost:
-  如果 API 返回 cache_creation.ephemeral_5m/1h 分档:
-    = ephemeral_5m/1M × write5m_price + ephemeral_1h/1M × write1h_price
-  否则:
-    = cache_write/1M × write5m_price
-```
-
-### Claude Code 侧调用（cost-state）
-
-Claude Code 的部分辅助调用没有单独的 `type=assistant` 用量行，例如 Haiku 处理网页搜索和读取、主模型压缩上下文。
-
-会话结束时，Claude Code 将这些用量写入 `cost-state` 的 `modelUsage`，按模型保存整个会话的 Token、缓存档位、搜索次数和估算费用。续聊时从上次记录恢复后继续累加。
-
-Tokei 将每行 `cost-state` 换算成一段用量。
-
-```
-本段增量 = 这一行 − 上一行            （任一数值回落 → 视为重新计数，整行即本段）
-本段已记 = 本段内 assistant 消息用量  （主会话文件按行号；同会话 subagents/*.jsonl 按时间）
-侧调用   = max(0, 本段增量 − 本段已记)，逐个模型、逐个字段
-成本     = 按价格表计 Token + 搜索次数 × $0.01（消息和侧调用分别计入）
-```
-
-- 每段按模型生成事件，以本段最后一条带时间戳的记录归日。缓存写先扣除消息已记录的 5 分钟和 1 小时用量，再对剩余部分计价。
-- 长提示费率取决于单次请求。对有长提示费率的模型，侧调用优先用 Claude Code 的有效 `costUSD` 增量扣除消息费用，缺少有效差值时按基础费率估算。
-- 账本沿用主会话文件的来源标识，重复结算行的增量为 0。
-- 「按模型」的搜索次数来自 `cost-state` 和消息里的 `web_search_requests`，按上述规则去重。网页读取次数只来自模型消息的 `web_fetch_requests`。仅记录工具调用和结果的 WebFetch 日志无法归属到处理网页的模型。
-- 会话还没结束（没有 cost-state）时看不到侧调用，结束后下一轮扫描补上。
-- 实测：`claude-haiku-5-5` 输入 14,092 / 输出 680 / 搜索 1 次，按此口径算得 $0.0117492，与 Claude Code 记录的 `costUSD` 完全一致。
-
-缓存写入价格两档:
-- `write5m` = OpenRouter 的 `cache_write` 价(5 分钟 TTL)
-- `write1h` = Anthropic 为 `2 × input_price`(1 小时 TTL)
-
-### Codex 成本公式
-
-```
-cost = (input - cached)/1M × price_in
-     + cached/1M × price_cache_read
-     + output/1M × price_out
-```
-
-高上下文加价(input > 272K tokens):
-- 输入价 × 2
-- 缓存价 × 2
-- 输出价 × 1.5
-
-### Gemini CLI 成本公式
-
-```
-cost = non_cached_input/1M × price_in
-     + cached/1M × price_cache_read
-     + (output + thoughts)/1M × price_out
-```
-
-思考 token 按输出价计费。
-
-Antigravity Orchestrator 的内部名称需要映射到实际模型：
-
-| 日志模型 | API 价格参照 | 输入 / 输出 / 缓存读（美元 / 百万 token） |
-| --- | --- | --- |
-| `gemini-pro-orchestrator-g1-pro` / `gemini-pro-orchestrator-argon` | Gemini 4 Argon | 4 / 20 / 0.20 |
-| `gemini-pro-orchestrator` | Gemini 4 Carbon | 4 / 20 / 0.20 |
-| `gemini-pro-orchestrator-neon` | Gemini 4 Neon | 3 / 15 / 0.15 |
-| `gemini-flash-worker-agy` | Gemini 4 Hydrogen | 1.5 / 7.5 / 0.075 |
-
-直接使用这些 Gemini 模型时，思考档位归入各自的基础模型。Claude Opus 5.5 和 Sonnet 5.5 也按基础模型汇总，输入、输出和缓存读分别为 4 / 20 / 0.20 和 2 / 10 / 0.10 美元每百万 Token。
-
-旧账本会按当前 API 等价价格更新上述模型的成本，同时保留 Token、计时与其他模型记录。订阅额度及实际扣款以服务方为准。以上价格于 2026-12-07 核对。[Antigravity 模型说明](https://antigravity.google/docs/models/#orchestrator) · [Google 价目表](https://aistudio.google.com/docs/pricing) · [Claude 价目表](https://platform.claude.com/docs/en/about-claude/pricing)
-
-### Qwen Code 成本公式
-
-```
-cost = non_cached_input/1M × price_in
-     + cached/1M × price_cache_read
-     + (output + thoughts)/1M × price_out
-```
-
-采集后 `input` 已转换为非缓存输入,成本重算时直接按拆分后的输入、缓存和思考字段计算。
-
-### Hermes 成本
-
-优先使用数据库中的 `actual_cost_usd`,回退到 `estimated_cost_usd`；两者都为 0 时按统一
-价格表估算，避免 Hermes 自定义供应商未写入账单金额时把成本显示为 0。
-
-### Pi Coding Agent CLI / OpenCode 成本
-
-Pi 优先使用会话 JSONL 中的 `usage.cost.total`；OpenCode 优先读取 SQLite `message.data` 中的 `cost` 字段，旧版 JSON 文件同口径。若 Pi 成本字段缺失，或 OpenCode 成本为 0 且模型能匹配价格表，则按统一价格表用 input/output/cache_read/cache_write 回退估算。
-
-### Grok Build 成本
-
-新版会话优先使用 `costUsdTicks`，每美元为 100 亿 ticks。缺失该字段时按已识别模型的 API
-价格估算。订阅实际扣费以账单为准。
-
-### Qoder / OpenClaw
-
-仅汇总 Token，费用不参与聚合和排行。
-
-### CodeBuddy Code 成本
-
-CodeBuddy 的 `Credit` 是产品原生消耗单位，不等同于美元。Tokei 保留并展示 Credit；只有模型命中明确价格表时才计算美元估算，未知模型的美元成本保持为未知/零估算，不解释为免费。
-
----
-
-## 5. 额度/配额
-
-### Claude(套餐用量)
-
-从 Claude Desktop 的 Chromium HTTP 缓存读取 `/usage` 响应(zstd 压缩):
-- `q5` — 5 小时窗口已用百分比
-- `q7` — 日窗口已用百分比
-- `q5_reset` / `q7_reset` — 重置时间
-
-### Codex(rate_limits)
-
-从 rollout JSONL 中 `rate_limits` 字段读取:
-- 根据 `window_minutes` 识别窗口,不依赖 primary / secondary 的固定含义
-- `p5` — 5 小时窗口已用百分比(`window_minutes=300`)
-- `pw` — 周窗口已用百分比(`window_minutes=10080`)
-- `r5` / `rw` — 重置时间
-- `plan_type` — 套餐类型
-
-兼容 Codex 新旧返回结构:旧结构通常是 primary=5h、secondary=周;新结构可能只有 primary=周。
-
-### Codex Luna Reserve(第二缸油)
-
-OpenAI 给 Codex 的 fallback 额度:常规高级模型额度见底后,会话切到 `gpt-reserve`,
-单独计量、单独重置,不占用主额度。日志特征:
-
-- 用量:`turn_context`/`session_meta` 的 `payload.model` 为 `gpt-reserve`;
-  同一文件可先走主额度后切 Reserve,因此事件级以 `token_count` 的
-  `rate_limits` 为准(`limit_name=gpt-reserve` 或 `limit_id=base_model_inference`,
-  主额度是 `limit_id=codex`)
-- 额度:`limit_name=gpt-reserve` 的 `primary`(周窗口)的已用百分比与重置时间,
-  与主额度独立展示
-- 成本:Reserve 按 Luna 级别计价(`openai/gpt-5.6-luna` $0.20/$1.20),
-  不吃 `gpt-5.5` 兜底;展示名为 `Luna Reserve` 而非裸 `GPT`
-- 主用量/Daily/回顾/项目足迹均扣除 Reserve 部分,互不重叠
-
-重置卡使用当前 Codex 登录态只读查询
-`/backend-api/wham/rate-limit-reset-credits`。本地仅缓存可用数量和到期时间，不保存卡片
-ID、邀请信息或个人资料；每天最多自动查询一次，最近一张卡到期后立即更新，失败后
-6 小时再试。未登录或仅使用 API Key 时不请求；401/403 静默隐藏或沿用未过期缓存，
-Codex 刷新登录 Token 后立即重试。
-
-### Kimi Code(usages)
-
-使用 Kimi Code CLI 已有的本机登录态只读查询 `https://api.kimi.com/coding/v1/usages`:
-- `p5` — 5 小时滚动窗口已用百分比,取 `limits[]` 中 `window` 折算为 300 分钟的那条
-  (`TIME_UNIT_MINUTE`/`TIME_UNIT_HOUR` 均按同一口径折算,不假设接口固定用哪种单位)
-- `pw` — 订阅周期额度已用百分比,取顶层 `usage`
-- `r5` / `rw` — 各自的 `resetTime`
-- `plan` — `user.membership.level`
-
-接口把额度数字写成字符串(`"limit": "100"`),解析时统一转数值;`used` 缺失时按
-`limit - remaining` 推算。顶层 `usage` 不带 `window` 字段,接口没有说明该额度是周还是月,
-因此界面只显示"订阅额度剩余"和它给出的重置时刻,不替接口命名周期。
-
-**凭据只读、绝不代刷。** access_token 由 CLI 写在
-`${KIMI_CODE_HOME:-~/.kimi-code}/credentials/kimi-code.json`,有效期很短(实测约 30 分钟)。
-Tokei 只读 `access_token`,从不使用同一文件中的 `refresh_token`:OAuth 刷新令牌通常带
-rotation,由 Tokei 抢先刷新会顶掉 Kimi Code 自己的登录态。因此凭据过期时直接跳过这次
-请求(发出去也必然 401),转为使用缓存并标记读数已过期。
-
-额度过期的判定有两条,命中任一即标 `p5_stale` / `pw_stale`,卡片改为显示"额度读数已过期"
-并附上读数时间:
-- 窗口的 `resetTime` 已经过去 —— 这份读数不再代表当前窗口
-- 读数本身超过 30 分钟未更新 —— 通常是 CLI 长时间未使用,登录态已过期
-
-Codex 在窗口翻篇后若本机零消耗会判定"确实回满",Kimi 不套用这条:Kimi 额度按调用次数
-计量,本机 token 日志无法反推它的真实消耗,谎报满额比承认不知道危险得多。
-
-成功查询缓存 5 分钟;网络失败后 5 分钟内不再重试,避免每轮 30 秒刷新都白等超时。
-可用 `TOKEI_KIMI_LIVE_QUOTA=0` 完全关闭该查询,关闭后 token 用量统计不受影响。
-
-### Grok Build(credits)
-
-默认**只读本地日志**，不访问网络：
-
-- 来源：`${GROK_HOME:-~/.grok}/logs/unified.jsonl` 中
-  `billing: fetched credits config`
-- `pct` — 当前周期已用百分比（`creditUsagePercent`）
-- `reset` — 周期结束/重置时间
-- `plan` — 套餐名（日志里的 `subscriptionTier`，如 SuperGrok）
-- `window` — `week` / `month`（由 `currentPeriod.type` 推断）
-- `source` 取 `log`、`cli`、`live` 或 `cache`
-
-可选实时接口（**默认关闭**，需用户显式开启）：
-
-- 配置：`~/.tokei/config.json` 中 `grok_live_quota_enabled: true`
-- 或环境变量：`TOKEI_GROK_LIVE_QUOTA=1`（`0` 强制关闭）
-- 优先执行官方 Grok CLI 的 `grok usage --json`，由 CLI 选择已有登录。查询和失败重试间隔为 5 分钟，换登录或上个窗口结束后重新确认。
-- 旧版 CLI 可继续通过既有的 Grok 账单接口查询。该接口使用 xAI OAuth 登录，能返回 `products[]` 中各产品的占用比例。
-- 查询失败时使用本地日志或短缓存。到达重置时间后显示「已重置」，保留实际历史百分比。
-
-### Grok Bot
-
-本地活动采集不访问网络。官方用量查询默认关闭；开启并明确授权后，Tokei 优先通过
-macOS Keychain 读取 Grok Bot 的 Electron Safe Storage 密钥，在内存中解密当前账号的
-短期 access token，再请求固定的官方 Sand usage status 与 usage-events 地址。用量请求固定
-`clientType=sand`，只统计 Grok Bot 产生的 Token、缓存、模型和成本，避免混入同账号的 Cursor
-调用；账号标识、邮箱、会话内容和登录 Token 都不会写入 Tokei 输出。常规刷新使用禁止弹窗的
-Keychain 查询，授权失效时静默降级。成功结果缓存 5 分钟，失败时最多沿用 1 小时缓存。首次授权
-会由新进程再次验证长期权限，只有系统弹窗选择“始终允许”后才显示授权成功。没有授权时仍可
-回退到可复用的 Cursor 登录态，本地会话活动始终正常显示。
-
-开启多设备同步时，官方 Token、模型、费用和额度汇总随快照同步。优先使用带当前额度的快照，
-同等条件下选更新时间最新的一份。本地会话活动按设备累加。
-额度过期不会删除已采集的用量。Token、模型和费用按日期持久化。只有本次查询的总数与收到的有效事件数一致，才覆盖查询范围内的完整日期；明细有缺口时只补入已收到的事件，保留历史。额度和明细的状态分别显示，`usage_fetch` 记录本次查询状态、事件数量及已保存明细的最新日期。
-额度接口暂时失败而明细成功时，保留同一授权的最近额度和原读取时间。
-官方接口漏报时可离线导入已登录账号的 Grok Dashboard 用量 CSV。导入按账单记录 ID 去重，
-仅保存当前授权账号的日期、模型和用量汇总。同一天的导出和接口数据采用 Token 较完整的一份，
-相同总量优先采用接口数据。订阅内用量未列明费用时，卡片仅展示用量。
-
-### 千问办公（QwenWork）
-
-千问办公与 Qwen Code 是两个独立产品。本功能只读取额度，不参与 Qwen Code 的 token、成本或模型统计。
-
-查询默认**关闭**，可通过设置开启，也可使用环境变量：
-
-- `~/.tokei/config.json` 中 `qwenwork_quota_enabled: true`
-- `TOKEI_QWENWORK_QUOTA=1` 开启；`TOKEI_QWENWORK_QUOTA=0` 强制关闭
-
-开启后，Tokei 读取 `~/.qwenworkcn/mcp-adaptor.config`，并向其中限定为
-`http://127.0.0.1:<port>` 的地址发送 JSON-RPC `POST`：工具固定为 `qw_query`，参数固定为
-`{"key":"qwenwork.usage"}`。千问办公必须正在运行且已登录；本机 MCP 会由千问办公自行请求
-官方额度。Tokei 不读取或解密 `auth-v2.dat`，不读取浏览器 Cookie，也不自动启动客户端。
-为防止退出或切换账号后显示旧额度，Tokei 仅把 `.status.json` 的文件 generation 元数据纳入
-缓存标识，不读取其中的姓名、邮箱等账号资料；接口明确返回不可用时会删除旧额度缓存。
-
-额度口径：
-
-- `segments` 是套餐积分和加购积分的 canonical 明细；`planCredits`、`addOnCredits` alias
-  仅用于个人积分兼容，不能与 `segments` 重复相加；`sharedAddOnCredits` 只作为共享资源包 fallback
-- `aggregateRemainingPercent` 表示**剩余百分比**，允许为 `null`；缺失时展示绝对积分，不反推已用百分比
-- `total=0` 且 `remaining>0` 是合法的未知总额状态，例如 `total=0, remaining=2100` 应显示
-  `2,100` 剩余积分
-- `sharedResourcePackage` 单独展示，不并入个人套餐/加购积分余额
-- 结果使用短缓存降低查询频率；实时查询失败时可显示标记为缓存来源的最近结果
-
-千问办公首版只有绝对积分时不加入以百分比为口径的菜单栏额度源，额度在独立卡片展示。
-
-### Qoder(credit)
-
-从 QoderWork 日志 `main.log` 中提取 `userQuota`:
-- `totalCredits` / `usedCredits` / `isQuotaExceeded`
-
----
-
-## 6. 时间区间
-
-所有工具按相同的 6 个区间聚合:
-
-| 区间 | 含义 |
-|------|------|
-| `today` | 今天(本地时区) |
-| `yesterday` | 昨天 |
-| `week` | 本周(周一起) |
-| `last_week` | 上周 |
-| `month` | 本月 |
-| `year` | 本年 |
-
-同一条记录可能同时属于多个区间(如今天的数据同时计入 today / week / month / year)。
-
----
-
-## 7. 总 Token 数
-
-菜单栏显示的"总 token"是当前会话(最近修改的 JSONL 文件)的全部 token 总和:
-
-```
-session_total = input + output + cache_read + cache_write
-```
-
-卡片内各区间的总 token 同理,按区间累加各字段后求和。
-
-### Codex 续跑日志分段
-
-同一 thread ID 可对应多个运行时日志分段，不能按记录数只选最大的文件。对含 response ID 的分段保留未覆盖响应，再在同任务分段间按 response ID 去重；冷扫描、增量追加和归档副本使用一致口径。旧日志无响应身份时保留既有副本选择策略。采集器 revision 5 / Codex parser 5 触发旧缓存重建。
-
-### 续跑与历史账本边界修复
-
-- Codex 分段覆盖关系变化（包括多个分段变为单个完整分段）时重建去重结果；旧格式通知先于响应记录时，已计入的事件补齐 response ID。增量扫描与重新扫描使用相同的响应身份。
-- DeepSeek Harness 从无来源明细的旧账本迁移时，已完整重建 token 的零余额不再保留旧币种费用；仍有无法重建的历史 token 时保留旧费用，不猜测历史汇率或渠道。
-- OpenCode 仅有按日汇总的历史账本且日志不完整时，保留原日快照，避免新计价版本覆盖更大的历史总量。此时费用保持旧口径，直到现存日志恢复完整；无法据此精确分离被删除记录和后续新增调用。
-- 项目排行显示人民币费用；活动热图颜色按每日 token 量计算，费用标签仍按美元、人民币分别显示，币种之间不相加。
-
-### 额度轨迹的当前读数
-
-- 当前周期用匹配重置时刻和窗口的额度读数，优先取本机，其次取同步设备的最新匹配读数。读数缺失时显示已记录用量。
-- 历史周期按已观测的峰值展示。按分钟补齐峰值时，从该窗口首次被观测到之后取样，防止重锚前的读数进入新窗口。
-- 「用满额度约」按已记录 Token 或 API 成本除以已用额度比例计算，估算随模型组合和设备覆盖变化。
-
-### Antigravity 额度周期和容量估算
-
-- 当前周优先匹配 Antigravity 返回的重置时刻。同一个有消耗的窗口在一次短暂的零用量读数前后都被观测到时，历史统计仍把这段用量计入同一周。
-- 临时刷新失败时，同一窗口最近一小时的缓存可以带「上次读到」时间展示额度条。有效的新读数到达后恢复容量估算。
-- 周期统计、预测和额度轨迹与现有周额度口径保持一致，仅记录 Gemini、Claude/GPT 的周额度；官方单列 Argon 周额度时，Argon 用量从共享 Gemini 池中分离。
-- 周期 Token 与 API 成本仅统计本机 Antigravity conversation DB 的生成事件，排除 Gemini CLI JSON/JSONL。按会话与事件身份去重，以秒级时间戳精确截取 `[周期开始, min(周期结束, 当前秒 + 1))`。
-- 输入计数已含缓存读取，Token 总数为 `input + output + thoughts`，缓存不再重复相加。费用沿用各事件模型的当前价格。
-- `antigravity_quota_usage.json` 仅保留事件身份哈希、时间、模型与 Token 元数据，独立于合并 Gemini 账本，避免重复计入全局统计；源数据清理后仍可重算最近约一年的周期，价格更新也可重新计价。
-- 整周期容量估算为 `本机已记录 Token / 已用额度百分比 × 100`，API 成本同理。这是按已记录模型组合折算的满额度容量，额度读数为账号级，本机用量不代表账号在其他设备上的完整用量。
-- Antigravity 有非零有效额度读数和已记录用量就直接估算，不设 3% 起算门槛；读数过期、用量为零或结果超出数值范围时不显示估算。无法归属的非零用量仅使已记录用量标注为近似，不关闭整个额度池的预测；零 Token 记录不影响完整性。不同周额度池的百分比互不合并。
-
-### 菜单栏与托盘 Token 用量
-
-- 显示内容可选额度百分比或 Token，用量来源独立保存，默认 Claude、Codex；已有额度设置保持原值。今日与卡片使用同一设备范围和计数规则，Codex 包含单列的重置卡用量，`reason` 已包含在输出中，不再相加。
-- 本周期沿用额度轨迹的当前周期，以实际重置时间匹配（容差 120 秒），不能用自然周汇总代替。Claude、Codex 使用周周期，Grok 使用账号的周/月周期。本机模式只取周期设备明细中的本机部分，全部设备模式取周期合计；未知设备归属不冒充本机用量。
-- Gemini / Antigravity 的今日用量沿用合并卡片；本周期只合计本机 Antigravity 各个当前周额度池，不含 5 小时窗口及 Gemini CLI。缺少任何已知周额度池的周期记录时显示「—」，不把部分合计作为完整用量。
-- 缺失、过期或不匹配的周期显示「—」，已确认的零用量显示 `0`，近似周期保留 `≈` 标记。Mac 双用量按来源顺序取前两项，单用量取最大的工具，悬停显示精确数值；Windows 在托盘悬停提示中显示，过长时使用紧凑数值以适应系统长度限制。
+## 更细的规则在哪
+
+| 内容 | 文件 |
+|---|---|
+| Claude Code（去重、侧调用、计价、计时） | [docs/collector-spec/claude-code.md](docs/collector-spec/claude-code.md) |
+| Codex，以及所有工具共用的模型名对价规则（第 6 节） | [docs/collector-spec/codex.md](docs/collector-spec/codex.md) |
+| 其他每个工具 | `docs/collector-spec/<工具>.md` |
+| 历史账本 | [docs/collector-spec/ledger.md](docs/collector-spec/ledger.md) |
+| 额度公共规则 / 各来源 | [docs/collector-spec/quota-common.md](docs/collector-spec/quota-common.md)、`quota-<来源>.md` |
+| 统计页、回顾、项目足迹的计算 | [docs/collector-spec/commands.md](docs/collector-spec/commands.md) |
+| 价格更新、同步快照、命令行外壳 | [docs/collector-spec/shell-sync-pricing.md](docs/collector-spec/shell-sync-pricing.md) |
+| 价格自动核对 | [docs/automatic-pricing.md](docs/automatic-pricing.md) |

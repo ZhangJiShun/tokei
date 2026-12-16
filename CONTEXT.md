@@ -1,10 +1,45 @@
-# Domain Glossary
+# 名词表
 
-## Tool Usage
+Tokei 的文档、代码和界面里反复出现的词，统一在这里说清楚。写新文档、起新名字前先查这里，已有的词就照用，不另起一个。怎么计算见 [CALCULATION.md](CALCULATION.md)。
 
-- **Tool**: An AI coding application whose locally persisted model activity is reported separately by Tokei. Prime Agent and Pi Coding Agent are distinct tools even though they share a session format.
-- **Session**: One persisted session JSONL file. A Prime Agent root session and each RLM child session are separate sessions.
-- **Usage Event**: The usage attached to one persisted assistant message. It represents one provider response and is the unit Tokei adds to token and cost totals.
-- **Attributed Child Usage**: A Prime Agent parent-session bookkeeping event that summarizes usage produced by a child session. It is not a usage event and is excluded when the child session's own usage events are available.
-- **Project**: The working directory recorded by a session header. Usage from root and child sessions is assigned to that recorded directory.
-- **Actual Cost**: Cost persisted with a usage event by the tool. Tokei uses the model price table only when actual cost is absent.
+## 用量
+
+- **工具**：一个会在本机留下用量记录、被 Tokei 单独统计的 AI 编程应用，比如 Claude Code、Codex。格式相同但产品不同的分开算：Pi 和 Prime Agent 是两个工具，WorkBuddy、WorkBuddy 国际版和 CodeBuddy 是三个工具。
+- **会话**：工具里的一次对话。大多数工具一个会话就是一个记录文件；子代理的记录归到它的主会话，不单算一个会话。
+- **子代理**：主会话临时派出去干活的小助手，它的用量算进主会话。
+- **用量事件**：一次模型调用留下的一条用量记录，是 Tokei 累加 token 和成本的最小单位。同一次调用被写了好几遍时，去重后只留一条。
+- **侧调用**：Claude Code 替主模型做搜索、压缩上下文等的小模型调用。它们不单独写成消息，只出现在会话的累计数里，Tokei 把差额补记为侧调用。
+- **项目**：会话记录里写明的工作文件夹。按项目统计时，子代理的用量算进主会话所在的项目。
+- **token**：AI 计费的基本单位，分输入、输出、缓存读、缓存写、推理几类，含义见 CALCULATION.md 第 2 节。
+- **缓存命中率**：输入里有多少是从缓存读的。命中率高，同样的活更便宜。
+
+## 成本和价格
+
+- **成本**：按各家公开接口单价折算的美元，是“按量付费要花多少”，不是订阅费。
+- **实际成本**：工具自己记在用量记录里的花费。有它就用它，没有才按价格表算。
+- **人民币成本**：DeepSeek 官方直连的调用按人民币分时段计价，和美元分开显示，不相加。
+- **点数（Credits）**：CodeBuddy、Qoder 等产品自己的计量单位，原样显示，不换算成美元。
+- **价格表**：模型 → 单价的对照表（`pricing.json`），单价是每百万 token 的美元价。每个模型带 `source` 写明价格出处。
+- **价格表 ID**：价格表里模型的统一写法“厂商/型号”，比如 `anthropic/claude-opus-5.5`。日志里的各种写法都先换成它再查价。
+- **参照模型**：价格表里没有某个模型时，借用来估价的那个模型。估出来的价会在模型明细里注明参照了谁。
+- **价格覆盖**：你在 `~/.tokei/pricing_overrides.json` 里写的自定义单价，优先级最高。
+- **官方核价**：后台定期读 OpenAI 官方价格页，校验后存进 `~/.tokei/pricing_official.json` 的价格。
+
+## 历史和同步
+
+- **逐日表**：每个工具每天的用量合计，所有时间范围都从它加出来。
+- **时间范围**：今天、昨天、本周（周一起）、上周、本月、今年、全部，都按本机时区算。
+- **历史账本**：`~/.tokei/ledger.json`，保存每个工具每天的合计。日志被清理后，历史靠它保留。
+- **来源快照**：账本里按会话（或文件、事件）分别记下的当天贡献，用来保证新旧数据合并时不重复、不丢失。
+- **多设备同步**：几台电脑通过你自己的私有 Git 仓库交换用量快照，合起来看。
+- **同步快照**：每台设备写进同步仓库的那一份用量文件，只有数字，没有对话和凭据。
+
+## 额度
+
+- **额度**：订阅套餐在某个时间窗口里的使用比例，比如 5 小时窗口、每周额度。
+- **额度来源**：一个能查到额度的服务（Claude、Codex、Antigravity、Cursor……），每个都有自己的开关。
+- **周期**：额度从一次重置到下一次重置之间的时间。Tokei 按实际的重置时刻划分周期，不用自然周代替。
+- **额度轨迹**：额度读数随时间变化的记录。
+- **容量估算**：按本机已记录的用量和已用百分比，推算一整个周期大约能用多少。额度是账号级的，别的设备上的用量不在本机记录里，所以只作参考。
+- **重置卡**：Codex 提供的提前重置额度的机会，Tokei 显示还剩几张、什么时候过期。
+- **备用额度（Reserve）**：Codex 的第二份额度，用量单独统计，按 GPT-5.6 Luna 的价格计。
