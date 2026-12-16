@@ -1,201 +1,231 @@
 import Foundation
 import AppKit
 
-private enum Failure: Error { case assertion(String) }
-private func expect(_ value: @autoclosure () -> Bool, _ message: String) throws {
-    if !value() { throw Failure.assertion(message) }
+// 豆包工作的检查：解码容错、会话编号的并集合并、额度读数与额度包、多设备同步去重、分享文字。
+
+private struct Broken: Error { let why: String }
+private func ensure(_ ok: @autoclosure () throws -> Bool, _ why: String) throws {
+    if !(try ok()) { throw Broken(why: why) }
+}
+
+/// 三个互不相同的会话编号（真实数据里是 64 位十六进制摘要）。
+private let idA = String(repeating: "a", count: 64)
+private let idB = String(repeating: "b", count: 64)
+private let idC = String(repeating: "c", count: 64)
+
+/// 造一份 Usage：所有工具全是零，只有 doubaowork 按传入内容放（不传就是旧版没有这一项的快照）。
+private func usage(doubao: Any? = nil) throws -> Usage {
+    let zeros: [String: Any] = [
+        "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0, "reason": 0, "thoughts": 0,
+        "tokens": 0, "cost": 0, "models": [], "sessions": 0, "tasks": 0, "completed": 0, "failed": 0,
+    ]
+    let everyRange = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, zeros) })
+    var root: [String: Any] = [:]
+    for name in ["claude", "codex", "gemini", "grok", "hermes", "openclaw", "opencode"] {
+        root[name] = ["ranges": everyRange]
+    }
+    root["claude"] = ["ranges": everyRange, "session_name": "", "session_total": 0]
+    if let doubao { root["doubaowork"] = doubao }
+    return try Usage.decode(from: JSONSerialization.data(withJSONObject: root))
+}
+
+/// 豆包本地缓存的统计：今天（可选）、今年、累计都是同一批会话。
+private func activity(_ ids: [String], includeToday: Bool = true) -> [String: Any] {
+    let range: [String: Any] = ["sessions": ids.count, "session_ids": ids]
+    let empty: [String: Any] = ["sessions": 0, "session_ids": []]
+    return ["ranges": ["today": includeToday ? range : empty, "year": range, "all": range],
+            "source": "doubaowork-local-cache", "updated": 100]
+}
+
+private func quotaReading(at epoch: Int) -> [String: Any] {
+    ["version": 1, "status": "connected", "updated": epoch,
+     "windows": [["window_type": 2, "used_percent": 20, "start_time_ms": (epoch - 1000) * 1000,
+                  "end_time_ms": (epoch + 604_800) * 1000, "less_than_one_percent": false]]]
+}
+
+private func asPeer(_ u: Usage, at now: Date, named id: String = "peer") -> PeerDevice {
+    let bounds = Dictionary(uniqueKeysWithValues: SyncManager.currentRangeBounds(now: now).map { ($0.key.rawValue, $0.value) })
+    return PeerDevice(deviceId: id, lastSync: now, usage: u, rangeBounds: bounds)
 }
 
 @main
 struct DoubaoWorkCheck {
-    static let a = String(repeating: "a", count: 64)
-    static let b = String(repeating: "b", count: 64)
-    static let c = String(repeating: "c", count: 64)
-
-    static func fixture(_ stat: Any? = nil) throws -> Usage {
-        let zero: [String: Any] = [
-            "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0,
-            "reason": 0, "thoughts": 0, "tokens": 0, "cost": 0, "models": [],
-            "sessions": 0, "tasks": 0, "completed": 0, "failed": 0,
-        ]
-        let ranges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, zero) })
-        var json: [String: Any] = [:]
-        for tool in ["claude", "codex", "gemini", "grok", "hermes", "openclaw", "opencode"] {
-            json[tool] = ["ranges": ranges]
-        }
-        json["claude"] = ["ranges": ranges, "session_name": "", "session_total": 0]
-        if let stat { json["doubaowork"] = stat }
-        return try Usage.decode(from: JSONSerialization.data(withJSONObject: json))
-    }
-
-    static func stat(_ ids: [String], today: Bool = true) -> [String: Any] {
-        let range: [String: Any] = ["sessions": ids.count, "session_ids": ids]
-        return ["ranges": ["today": today ? range : ["sessions": 0, "session_ids": []],
-                           "year": range, "all": range],
-                "source": "doubaowork-local-cache", "updated": 100]
-    }
-
-    static func quotaSnapshot(at epoch: Int) -> [String: Any] {
-        ["version": 1, "status": "connected", "updated": epoch,
-         "windows": [["window_type": 2, "used_percent": 20, "start_time_ms": (epoch - 1000) * 1000,
-                      "end_time_ms": (epoch + 604800) * 1000, "less_than_one_percent": false]]]
-    }
-
-    static func peer(_ usage: Usage, now: Date, id: String = "peer") -> PeerDevice {
-        let bounds = Dictionary(uniqueKeysWithValues: SyncManager.currentRangeBounds(now: now)
-            .map { ($0.key.rawValue, $0.value) })
-        return PeerDevice(deviceId: id, lastSync: now, usage: usage, rangeBounds: bounds)
-    }
-
     @MainActor
     static func main() throws {
         L10n.forcedLanguage = .zh
-        let old = try fixture()
-        try expect(!old.doubaoWork.hasActivity, "old snapshots must default to empty")
-        for raw: Any in [NSNull(), "malformed", ["ranges": NSNull()]] {
-            let usage = try fixture(raw)
-            try expect(!usage.doubaoWork.hasActivity, "optional malformed data must not break Usage decoding")
+        let empty = try usage()
+        try decoding(empty: empty)
+        let union = try sessionUnion()
+        let (local, remote, now) = (try usage(doubao: activity([idA, idB])), try usage(doubao: activity([idB, idC])),
+                                    ISO8601DateFormatter().date(from: "2026-10-29T12:00:00Z")!)
+        try quotaReadings(local: local, remote: remote, now: now)
+        let merged = try deviceSync(empty: empty, local: local, remote: remote, now: now, union: union)
+        try shareText(empty: empty, merged: merged)
+        try packages()
+        print("Doubao Work decoding, sync union and zero-period summary checks passed")
+    }
+
+    // MARK: 解码
+
+    private static func decoding(empty: Usage) throws {
+        try ensure(!empty.doubaoWork.hasActivity, "旧快照没有这一项时应是空的")
+        for junk: Any in [NSNull(), "malformed", ["ranges": NSNull()]] {
+            try ensure(!(try usage(doubao: junk)).doubaoWork.hasActivity, "可选数据损坏不能连累整个 Usage 解码")
         }
-        let partial = try fixture(["ranges": ["today": "bad", "year": ["sessions": 2]],
-                                   "source": NSNull(), "updated": "bad"])
-        try expect(partial.doubaoWork.hasActivity, "missing IDs must retain an older count")
-        try expect(partial.doubaoWork.ranges.today.sessions == 0, "malformed range defaults independently")
-        try expect(partial.doubaoWork.ranges.get(.all).sessions == 2, "legacy all falls back to year")
-        try expect(partial.doubaoWork.updated == nil, "invalid timestamp is unknown")
+        let partial = try usage(doubao: ["ranges": ["today": "bad", "year": ["sessions": 2]],
+                                         "source": NSNull(), "updated": "bad"])
+        try ensure(partial.doubaoWork.hasActivity, "缺会话编号时仍要保留较早的计数")
+        try ensure(partial.doubaoWork.ranges.today.sessions == 0, "损坏的区间各自回落到默认值")
+        try ensure(partial.doubaoWork.ranges.get(.all).sessions == 2, "旧数据的「累计」回落到「今年」")
+        try ensure(partial.doubaoWork.updated == nil, "无效时间戳按未知处理")
+    }
 
-        let left = DoubaoWorkRange(sessions: 2, session_ids: [b, a, a])
-        let right = DoubaoWorkRange(sessions: 2, session_ids: [b, c])
-        let union = left.merged(with: right)
-        try expect(union.sessions == 3 && union.session_ids == [a, b, c], "overlapping IDs must union")
-        try expect(union.merged(with: left) == union, "repeat merge must be idempotent")
-        try expect(left.merged(with: right) == right.merged(with: left), "union must be order independent")
-        try expect(DoubaoWorkRange().merged(with: left) == left, "empty legacy range must be an identity")
-        let legacy = DoubaoWorkRange(sessions: 8)
-        try expect(legacy.merged(with: left).sessions == 8, "missing IDs use max, never sum")
-        try expect(legacy.merged(with: left).session_ids == nil, "fallback must retain uncertainty")
-        let mismatch = DoubaoWorkRange(sessions: 4, session_ids: [a])
-        try expect(mismatch.merged(with: right).sessions == 4, "incomplete IDs use max")
-        let malformed = try JSONDecoder().decode(DoubaoWorkRange.self, from:
-            Data(#"{"sessions":6,"session_ids":[42]}"#.utf8))
-        try expect(malformed.merged(with: left).sessions == 6, "malformed ID types preserve count fallback")
-        let invalid = DoubaoWorkRange(sessions: 5, session_ids: ["raw-conversation-id"])
-        try expect(invalid.session_ids == nil && invalid.merged(with: right).sessions == 5,
-                   "non-hash IDs cannot be treated as complete")
+    // MARK: 会话编号并集
 
-        let local = try fixture(stat([a, b]))
-        let remote = try fixture(stat([b, c]))
-        let now = ISO8601DateFormatter().date(from: "2026-10-29T12:00:00Z")!
+    private static func sessionUnion() throws -> DoubaoWorkRange {
+        let left = DoubaoWorkRange(sessions: 2, session_ids: [idB, idA, idA])
+        let right = DoubaoWorkRange(sessions: 2, session_ids: [idB, idC])
+        let both = left.merged(with: right)
+        try ensure(both.sessions == 3 && both.session_ids == [idA, idB, idC], "编号有重叠时应取并集")
+        try ensure(both.merged(with: left) == both, "重复合并结果不变")
+        try ensure(left.merged(with: right) == right.merged(with: left), "合并与顺序无关")
+        try ensure(DoubaoWorkRange().merged(with: left) == left, "空的旧区间是单位元")
+
+        let countOnly = DoubaoWorkRange(sessions: 8)
+        try ensure(countOnly.merged(with: left).sessions == 8, "缺编号时取较大值，绝不相加")
+        try ensure(countOnly.merged(with: left).session_ids == nil, "退回计数时要保留「不确定」")
+        try ensure(DoubaoWorkRange(sessions: 4, session_ids: [idA]).merged(with: right).sessions == 4, "编号不全时取较大值")
+        let wrongType = try JSONDecoder().decode(DoubaoWorkRange.self, from: Data(#"{"sessions":6,"session_ids":[42]}"#.utf8))
+        try ensure(wrongType.merged(with: left).sessions == 6, "编号类型不对时退回计数")
+        let raw = DoubaoWorkRange(sessions: 5, session_ids: ["raw-conversation-id"])
+        try ensure(raw.session_ids == nil && raw.merged(with: right).sessions == 5, "不是摘要的编号不能当作完整")
+        return both
+    }
+
+    // MARK: 额度读数
+
+    private static func quotaReadings(local: Usage, remote: Usage, now: Date) throws {
         let epoch = Int(now.timeIntervalSince1970)
-        let quotaJSON = quotaSnapshot(at: epoch)
-        var withQuotaJSON = stat([a, b])
-        withQuotaJSON["quota"] = quotaJSON
-        let withQuota = try fixture(withQuotaJSON)
+        let reading = quotaReading(at: epoch)
+        var stat = activity([idA, idB])
+        stat["quota"] = reading
+        let withQuota = try usage(doubao: stat)
         let quota = withQuota.doubaoWork.quota!
-        try expect(quota.isFresh(now: now), "live quota timestamp must be retained")
-        try expect(quota.windows[0].remaining == 80 && quota.windows[0].reset == epoch + 604800,
-                   "quota is a percentage, with reset milliseconds normalized once")
-        try expect(!quota.isFresh(now: now.addingTimeInterval(1801)), "old readings must be stale")
-        try expect(quota.windows[0].hasReset(now: now.addingTimeInterval(604801)), "expired windows must reset")
-        let quotaOnly = try fixture(["quota": quotaJSON])
-        try expect(quotaOnly.doubaoWork.hasActivity, "connected quota must display even without cached conversations")
-        let withoutLocalQuota = SyncManager.merge(local: local, peers: [peer(withQuota, now: now)], now: now)
-        try expect(withoutLocalQuota.doubaoWork.quota == nil, "another device's account quota must not replace this account")
-        let quotaMerged = SyncManager.merge(local: withQuota, peers: [peer(remote, now: now)], now: now)
-        try expect(quotaMerged.doubaoWork.quota?.windows.first?.remaining == 80,
-                   "device merging must retain local quota without adding percentages")
-        var badQuota = quotaJSON
-        badQuota["windows"] = [["window_type": 2, "used_percent": 101, "start_time_ms": 0,
-                               "end_time_ms": 0, "less_than_one_percent": false]]
-        var badStat = stat([a])
-        badStat["quota"] = badQuota
-        let badUsage = try fixture(badStat)
-        try expect(badUsage.doubaoWork.quota == nil,
-                   "invalid quota must not break conversation history or invent remaining usage")
-        let peers = [peer(remote, now: now)]
+        try ensure(quota.isFresh(now: now), "新鲜的额度时间戳要保留")
+        try ensure(quota.windows[0].remaining == 80 && quota.windows[0].reset == epoch + 604_800,
+                   "额度是百分比，重置时间的毫秒只换算一次")
+        try ensure(!quota.isFresh(now: now.addingTimeInterval(1801)), "过久的读数应算过期")
+        try ensure(quota.windows[0].hasReset(now: now.addingTimeInterval(604_801)), "过了结束时间的窗口应算已重置")
+        try ensure(try usage(doubao: ["quota": reading]).doubaoWork.hasActivity, "已连接的额度即使没有会话缓存也要显示")
+
+        let foreign = SyncManager.merge(local: local, peers: [asPeer(withQuota, at: now)], now: now)
+        try ensure(foreign.doubaoWork.quota == nil, "别的设备的账号额度不能顶替本机账号")
+        let kept = SyncManager.merge(local: withQuota, peers: [asPeer(remote, at: now)], now: now)
+        try ensure(kept.doubaoWork.quota?.windows.first?.remaining == 80, "多设备合并要保留本机额度，且不能把百分比相加")
+
+        var invalid = reading
+        invalid["windows"] = [["window_type": 2, "used_percent": 101, "start_time_ms": 0, "end_time_ms": 0,
+                               "less_than_one_percent": false]]
+        var badStat = activity([idA])
+        badStat["quota"] = invalid
+        try ensure(try usage(doubao: badStat).doubaoWork.quota == nil, "无效额度不能连累会话历史，也不能编出剩余量")
+    }
+
+    // MARK: 多设备同步
+
+    private static func deviceSync(empty: Usage, local: Usage, remote: Usage, now: Date,
+                                   union: DoubaoWorkRange) throws -> Usage {
+        let peers = [asPeer(remote, at: now)]
         let merged = SyncManager.merge(local: local, peers: peers, now: now)
         for key in [RangeKey.today, .year, .all] {
-            try expect(merged.doubaoWork.ranges.get(key).sessions == 3, "sync must deduplicate \(key)")
+            try ensure(merged.doubaoWork.ranges.get(key).sessions == 3, "同步后 \(key) 应去重")
         }
-        try expect(local.doubaoWork.ranges.today.sessions == 2, "all-device merge must preserve local snapshot")
-        let repeated = SyncManager.merge(local: merged, peers: peers, now: now)
-        try expect(repeated.doubaoWork.ranges.today == merged.doubaoWork.ranges.today,
-                   "repeat peer input must not inflate counts")
-        let fromEmpty = SyncManager.merge(local: old, peers: [peer(local, now: now), peer(remote, now: now, id: "second")], now: now)
-        try expect(fromEmpty.doubaoWork.ranges.today.sessions == 3, "two peer caches must union from an empty local cache")
-        let reversed = SyncManager.merge(local: old, peers: [peer(remote, now: now), peer(local, now: now, id: "second")], now: now)
-        try expect(reversed.doubaoWork.ranges.today == fromEmpty.doubaoWork.ranges.today, "peer order must not change union")
-        let older = Calendar.current.date(byAdding: .day, value: -1, to: now)!
-        let rollover = SyncManager.merge(local: old, peers: [peer(remote, now: older)], now: now)
-        try expect(rollover.doubaoWork.ranges.today.sessions == 0 && rollover.doubaoWork.ranges.yesterday.sessions == 2,
-                   "peer day ranges must follow existing date boundaries")
-        let oldPeer = try fixture(["ranges": ["today": ["sessions": 8]]])
-        let conservative = SyncManager.merge(local: local, peers: [peer(oldPeer, now: now)], now: now)
-        try expect(conservative.doubaoWork.ranges.today.sessions == 8, "sync legacy data must use max")
+        try ensure(local.doubaoWork.ranges.today.sessions == 2, "合并全部设备不能改动本机快照")
+        let again = SyncManager.merge(local: merged, peers: peers, now: now)
+        try ensure(again.doubaoWork.ranges.today == merged.doubaoWork.ranges.today, "重复喂同一份对端数据不能让计数虚高")
 
-        let roundTrip = try Usage.decode(from: JSONEncoder().encode(merged))
-        try expect(roundTrip.doubaoWork.ranges.today == union, "Codable must retain the union IDs")
-        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(merged.doubaoWork)) as! [String: Any]
-        try expect(Set(encoded.keys) == ["ranges", "source", "updated"], "activity stat must not encode fake usage fields")
+        let first = SyncManager.merge(local: empty, peers: [asPeer(local, at: now), asPeer(remote, at: now, named: "second")], now: now)
+        try ensure(first.doubaoWork.ranges.today.sessions == 3, "本机为空时，两台对端的缓存应取并集")
+        let swapped = SyncManager.merge(local: empty, peers: [asPeer(remote, at: now), asPeer(local, at: now, named: "second")], now: now)
+        try ensure(swapped.doubaoWork.ranges.today == first.doubaoWork.ranges.today, "对端顺序不能影响并集")
 
-        let zeroToday = try fixture(stat([a, b], today: false))
-        try expect(zeroToday.doubaoWork.hasActivity && zeroToday.doubaoWork.ranges.today.sessions == 0,
-                   "known conversations must keep a zero-today card active")
-        let line = UsageSummaryBuilder.line(forToolID: "doubaowork", usage: zeroToday, range: .today,
-                                            visibility: .allVisible)!
-        try expect(line.sessions == 0 && line.activityLabel == "今日 新建会话", "share must retain selected zero period")
-        try expect(line.tokens == nil && line.cost == nil && line.cost_cny == nil && line.calls == nil &&
-                   line.input == nil && line.output == nil && line.reason == nil && line.hit == nil,
-                   "activity share must not invent token/cost/call metrics")
-        try expect(line.sourceCaption == DoubaoWorkStat.sourceCaption, "share must explain the metric limitation")
-        let allLine = UsageSummaryBuilder.line(forToolID: "doubaowork", usage: zeroToday, range: .all,
-                                               visibility: .allVisible)!
-        try expect(allLine.sessions == 2 && allLine.activityLabel == "累计会话", "all uses cumulative conversations")
-        var liveQuotaStat = stat([a, b])
-        liveQuotaStat["quota"] = quotaSnapshot(at: Int(Date().timeIntervalSince1970))
-        let liveQuotaUsage = try fixture(liveQuotaStat)
-        let quotaLine = UsageSummaryBuilder.line(forToolID: "doubaowork", usage: liveQuotaUsage,
-            range: .today, visibility: .allVisible)!
-        try expect(quotaLine.extra?.contains("80%") == true && quotaLine.tokens == nil,
-                   "share must include real percentage quota without inventing tokens")
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now)!
+        let rolled = SyncManager.merge(local: empty, peers: [asPeer(remote, at: yesterday)], now: now)
+        try ensure(rolled.doubaoWork.ranges.today.sessions == 0 && rolled.doubaoWork.ranges.yesterday.sessions == 2,
+                   "对端的日区间要按现有日期边界归位")
+        let legacyPeer = try usage(doubao: ["ranges": ["today": ["sessions": 8]]])
+        try ensure(SyncManager.merge(local: local, peers: [asPeer(legacyPeer, at: now)], now: now)
+                    .doubaoWork.ranges.today.sessions == 8, "对端是旧数据时按较大值合并")
+
+        let again2 = try Usage.decode(from: JSONEncoder().encode(merged))
+        try ensure(again2.doubaoWork.ranges.today == union, "编码再解码要保留并集后的编号")
+        let keys = try (JSONSerialization.jsonObject(with: JSONEncoder().encode(merged.doubaoWork)) as! [String: Any]).keys
+        try ensure(Set(keys) == ["ranges", "source", "updated"], "活动统计不能编码出虚构的用量字段")
+        return merged
+    }
+
+    // MARK: 分享文字
+
+    private static func shareText(empty: Usage, merged: Usage) throws {
+        let zeroToday = try usage(doubao: activity([idA, idB], includeToday: false))
+        try ensure(zeroToday.doubaoWork.hasActivity && zeroToday.doubaoWork.ranges.today.sessions == 0,
+                   "已有会话时，今天为零的卡片也要保持活跃")
+        func line(_ u: Usage, _ r: RangeKey, _ vis: UsageToolVisibility = .allVisible) -> UsageSummaryBuilder.Line? {
+            UsageSummaryBuilder.line(forToolID: "doubaowork", usage: u, range: r, visibility: vis)
+        }
+        let today = line(zeroToday, .today)!
+        try ensure(today.sessions == 0 && today.activityLabel == "今日 新建会话", "分享要保留所选的零值区间")
+        let noMetrics = today.tokens == nil && today.cost == nil && today.cost_cny == nil && today.calls == nil
+            && today.input == nil && today.output == nil && today.reason == nil && today.hit == nil
+        try ensure(noMetrics, "活动类分享不能编出 token、成本、调用次数")
+        try ensure(today.sourceCaption == DoubaoWorkStat.sourceCaption, "分享要说明指标的局限")
+        let cumulative = line(zeroToday, .all)!
+        try ensure(cumulative.sessions == 2 && cumulative.activityLabel == "累计会话", "「全部」用累计会话")
+
+        var live = activity([idA, idB])
+        live["quota"] = quotaReading(at: Int(Date().timeIntervalSince1970))
+        let withQuota = line(try usage(doubao: live), .today)!
+        try ensure(withQuota.extra?.contains("80%") == true && withQuota.tokens == nil, "分享要带真实的额度百分比，且不编 token")
+
         let text = UsageSummaryBuilder.text(usage: zeroToday, range: .today, visibility: .allVisible)
-        try expect(text.contains("Doubao Work  0 今日 新建会话"), "plain text must share the actual displayed metric")
-        try expect(!text.contains("0 tok") && !text.contains("成本") && !text.contains("调用"), "plain text must not invent usage")
+        try ensure(text.contains("Doubao Work  0 今日 新建会话"), "纯文本要写出实际展示的指标")
+        try ensure(!text.contains("0 tok") && !text.contains("成本") && !text.contains("调用"), "纯文本不能编出用量")
         var hidden = UsageToolVisibility.allVisible
         hidden.doubaoWork = false
-        try expect(UsageSummaryBuilder.line(forToolID: "doubaowork", usage: zeroToday, range: .today, visibility: hidden) == nil,
-                   "hidden cards must be absent from shares")
-        try expect(UsageSummaryBuilder.line(forToolID: "doubaowork", usage: old, range: .today, visibility: .allVisible) == nil,
-                   "old empty snapshots must not create a share card")
-        try expect(UsageCardOrdering.tokens(for: "doubaowork", usage: merged, range: .today) == 0,
-                   "unknown token total is zero for ordering only")
-        let totals = UsageSummaryBuilder.totals(for: [allLine])
-        try expect(totals.sessions == 2 && totals.calls == 0 && totals.tokens == 0 && totals.cost == 0,
-                   "activity must not inflate token/cost totals")
+        try ensure(line(zeroToday, .today, hidden) == nil, "隐藏的卡片不能出现在分享里")
+        try ensure(line(empty, .today) == nil, "旧的空快照不能生成分享卡片")
+        try ensure(UsageCardOrdering.tokens(for: "doubaowork", usage: merged, range: .today) == 0, "总量未知，排序时按 0")
+        let totals = UsageSummaryBuilder.totals(for: [cumulative])
+        try ensure(totals.sessions == 2 && totals.calls == 0 && totals.tokens == 0 && totals.cost == 0, "活动不能抬高 token 和成本合计")
+    }
 
-        // 额度包（免费体验 / 赠送）：没有窗口也算已连接，可用点数、剩余比例、其余合计都算得出。
-        var packageStat = stat([a])
-        packageStat["quota"] = ["version": 1, "status": "connected", "updated": 1800000000, "windows": [], "balance": [
-            "total": 14443, "summaries": [["category": 1, "remaining": 7200], ["category": 3, "remaining": 7243]],
+    // MARK: 额度包（免费体验 / 赠送）
+
+    private static func packages() throws {
+        let granted: [String: Any] = [
+            "total": 14443,
+            "summaries": [["category": 1, "remaining": 7200], ["category": 3, "remaining": 7243]],
             "items": [["name": "活动赠送额度", "category": 3, "used": 57, "total": 200, "used_percent": 28.5,
-                       "end_time_ms": 1796874780000, "time_type": 2],
+                       "end_time_ms": 1_796_874_780_000, "time_type": 2],
                       ["name": "小豆体验套餐", "category": 1, "used": 0, "total": 7200, "used_percent": 0,
-                       "end_time_ms": 1798256400000, "time_type": 2]],
-            "has_more": true]]
-        let packages = try fixture(packageStat)
-        guard let balance = packages.doubaoWork.quota?.balance else { throw Failure.assertion("balance must decode") }
-        try expect(packages.doubaoWork.quota?.packageOnly == true, "package-only snapshot")
-        try expect(balance.available == 14443, "official total is used")
-        try expect(balance.itemsByExpiry.first?.name == "活动赠送额度", "earliest expiry first")
-        try expect(balance.itemsByExpiry.first?.remaining == 143, "remaining = total - used")
-        try expect(balance.restRemaining(after: 2) == 7100, "rest = total - shown")
-        try expect(abs((balance.remainingPercent ?? 0) - 14443.0 / 14500.0 * 100) < 0.01, "bar = available / granted")
-        try expect(balance.summaryText == "套餐 7,200 · 赠送 7,243", "summary wording")
-        var badPackage = stat([a])
-        badPackage["quota"] = ["version": 1, "status": "connected", "updated": 1800000000, "windows": [],
-                               "balance": ["total": -1, "summaries": [], "items": [], "has_more": false]]
-        let rejected = try fixture(badPackage)
-        try expect(rejected.doubaoWork.quota == nil, "invalid balance rejects the snapshot")
+                       "end_time_ms": 1_798_256_400_000, "time_type": 2]],
+            "has_more": true,
+        ]
+        var stat = activity([idA])
+        stat["quota"] = ["version": 1, "status": "connected", "updated": 1_800_000_000, "windows": [], "balance": granted]
+        let parsed = try usage(doubao: stat)
+        guard let balance = parsed.doubaoWork.quota?.balance else { throw Broken(why: "额度包应能解码") }
+        try ensure(parsed.doubaoWork.quota?.packageOnly == true, "只有额度包、没有窗口的快照")
+        try ensure(balance.available == 14443, "可用点数取官方给的总数")
+        try ensure(balance.itemsByExpiry.first?.name == "活动赠送额度", "按到期先后排序")
+        try ensure(balance.itemsByExpiry.first?.remaining == 143, "剩余 = 总量 − 已用")
+        try ensure(balance.restRemaining(after: 2) == 7100, "其余合计 = 总量 − 已列出的")
+        try ensure(abs((balance.remainingPercent ?? 0) - 14443.0 / 14500.0 * 100) < 0.01, "进度条 = 可用 / 已发放")
+        try ensure(balance.summaryText == "套餐 7,200 · 赠送 7,243", "汇总文字")
 
-        print("Doubao Work decoding, sync union and zero-period summary checks passed")
+        var bad = activity([idA])
+        bad["quota"] = ["version": 1, "status": "connected", "updated": 1_800_000_000, "windows": [],
+                        "balance": ["total": -1, "summaries": [], "items": [], "has_more": false]]
+        try ensure(try usage(doubao: bad).doubaoWork.quota == nil, "额度包数据无效时整份快照作废")
     }
 }
