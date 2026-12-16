@@ -1,14 +1,31 @@
+"""Kimi Code 采集（新采集器 collector.tools.kimicode）：协议 1 与 1.5 的 wire、子代理、根 wire 镜像、账本、目录覆盖和回顾页。"""
+
 import hashlib
 import json
 import os
 import shutil
-import tempfile
+import sys
 import unittest
-from datetime import datetime
-from pathlib import Path
+from datetime import date, datetime
 from unittest import mock
 
-from test_codex_limits import USAGE
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from collector.commands import daily, wrapped  # noqa: E402
+from collector.commands.inputs import Inputs  # noqa: E402
+from collector.core import ledger  # noqa: E402
+from collector.core.cache import ToolCache  # noqa: E402
+from collector.tools import kimicode  # noqa: E402
+from rewrite_support import CollectorTestCase  # noqa: E402
+
+NOW = datetime(2026, 12, 15, 9, 0).astimezone()
+
+
+def total(usage):
+    return usage["in"] + usage["out"] + usage["cr"] + usage["cw"] + usage.get("reason", 0)
 
 
 def status(timestamp, message_id, usage):
@@ -34,283 +51,214 @@ def subagent(timestamp, agent_id, message_id, usage):
     }
 
 
-class KimiCodeScanTests(unittest.TestCase):
-    def create_session(self, root):
+class KimiCodeScanTests(CollectorTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.path("kimi-root")
+        os.environ["TOKEI_KIMI_DIR"] = self.root
+
+    def create_session(self):
         project = "/tmp/kimi-project"
         project_hash = hashlib.md5(project.encode("utf-8")).hexdigest()
-        session_dir = Path(root) / "sessions" / project_hash / "session-1"
-        session_dir.mkdir(parents=True)
-        now = datetime.now().astimezone().replace(minute=0, second=0, microsecond=0)
-        timestamp = now.timestamp()
+        session_dir = os.path.join(self.root, "sessions", project_hash, "session-1")
+        os.makedirs(session_dir)
+        timestamp = NOW.timestamp()
         records = [
             {"type": "metadata", "protocol_version": "1"},
-            status(timestamp, "message-1", {
-                "input_other": 100,
-                "output": 20,
-                "input_cache_read": 30,
-                "input_cache_creation": 5,
-            }),
-            # Same Agent scope and message ID is a duplicate replay.
+            status(timestamp, "message-1", {"input_other": 100, "output": 20, "input_cache_read": 30,
+                                            "input_cache_creation": 5}),
+            # 同一个 Agent 范围里相同的消息 ID 是重放
             status(timestamp, "message-1", {"input_other": 999, "output": 999}),
-            # A subagent may legitimately receive the same provider message ID.
-            subagent(timestamp, "agent-1", "message-1", {
-                "input_other": 40,
-                "output": 8,
-                "input_cache_read": 10,
-                "input_cache_creation": 2,
-            }),
+            # 子代理可以合法地拿到同一个供应商消息 ID
+            subagent(timestamp, "agent-1", "message-1", {"input_other": 40, "output": 8, "input_cache_read": 10,
+                                                         "input_cache_creation": 2}),
             {"timestamp": timestamp, "message": {"type": "StatusUpdate", "payload": {
-                "token_usage": {"input_other": 10, "output": 5},
-            }}},
+                "token_usage": {"input_other": 10, "output": 5}}}},
         ]
-        wire = session_dir / "wire.jsonl"
-        wire.write_text(
-            "\n".join(json.dumps(record) for record in records) + "\n{broken\n",
-            encoding="utf-8",
-        )
-        (Path(root) / "kimi.json").write_text(json.dumps({
-            "work_dirs": [{"path": project, "kaos": "local"}],
-        }), encoding="utf-8")
-        return wire, now, project
+        wire = os.path.join(session_dir, "wire.jsonl")
+        with open(wire, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(json.dumps(record) for record in records) + "\n{broken\n")
+        with open(os.path.join(self.root, "kimi.json"), "w", encoding="utf-8") as handle:
+            json.dump({"work_dirs": [{"path": project, "kaos": "local"}]}, handle)
+        return wire, project
 
-    def create_modern_session(self, root):
+    def create_modern_session(self):
         project = "/tmp/kimi-modern-project"
-        session_dir = Path(root) / "sessions" / "wd_kimi-modern_deadbeef" / "session-modern"
-        now = datetime.now().astimezone().replace(minute=0, second=0, microsecond=0)
-        timestamp_ms = int(now.timestamp() * 1000)
-        (session_dir / "state.json").parent.mkdir(parents=True)
-        (session_dir / "state.json").write_text(json.dumps({
-            "id": "session-modern",
-            "version": 2,
-            "cwd": project,
-            "agents": {
-                "main": {"type": "main"},
-                "agent-1": {"type": "sub", "parentAgentId": "main"},
-            },
-        }), encoding="utf-8")
+        session_dir = os.path.join(self.root, "sessions", "wd_kimi-modern_deadbeef", "session-modern")
+        timestamp_ms = int(NOW.timestamp() * 1000)
+        os.makedirs(session_dir)
+        with open(os.path.join(session_dir, "state.json"), "w", encoding="utf-8") as handle:
+            json.dump({"id": "session-modern", "version": 2, "cwd": project,
+                       "agents": {"main": {"type": "main"}, "agent-1": {"type": "sub", "parentAgentId": "main"}}},
+                      handle)
 
         def usage(time_offset, inp, out, cr=0, cw=0, scope="turn"):
-            return {
-                "type": "usage.record",
-                "time": timestamp_ms + time_offset,
-                "usageScope": scope,
-                "model": "moonshot/kimi-k3",
-                "usage": {
-                    "inputOther": inp,
-                    "output": out,
-                    "inputCacheRead": cr,
-                    "inputCacheCreation": cw,
-                },
-            }
+            return {"type": "usage.record", "time": timestamp_ms + time_offset, "usageScope": scope,
+                    "model": "moonshot/kimi-k3",
+                    "usage": {"inputOther": inp, "output": out, "inputCacheRead": cr, "inputCacheCreation": cw}}
 
-        main_wire = session_dir / "agents" / "main" / "wire.jsonl"
-        main_wire.parent.mkdir(parents=True)
-        main_wire.write_text("\n".join(json.dumps(record) for record in [
-            {"type": "metadata", "protocol_version": "1.5", "created_at": timestamp_ms},
-            usage(1, 100, 20, 30, 5),
-            usage(2, 10, 5, scope="session"),
-        ]) + "\n", encoding="utf-8")
+        wires = []
+        for agent, records in (("main", [usage(1, 100, 20, 30, 5), usage(2, 10, 5, scope="session")]),
+                               ("agent-1", [usage(3, 40, 8, 10, 2)])):
+            wire = os.path.join(session_dir, "agents", agent, "wire.jsonl")
+            os.makedirs(os.path.dirname(wire))
+            with open(wire, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(json.dumps(record) for record in [
+                    {"type": "metadata", "protocol_version": "1.5", "created_at": timestamp_ms}, *records]) + "\n")
+            wires.append(wire)
+        return tuple(wires), project
 
-        sub_wire = session_dir / "agents" / "agent-1" / "wire.jsonl"
-        sub_wire.parent.mkdir(parents=True)
-        sub_wire.write_text("\n".join(json.dumps(record) for record in [
-            {"type": "metadata", "protocol_version": "1.5", "created_at": timestamp_ms},
-            usage(3, 40, 8, 10, 2),
-        ]) + "\n", encoding="utf-8")
-        return (main_wire, sub_wire), now, project
+    def scan(self):
+        return kimicode.scan(self.book, self.ranges, cache_dir=self.cache)
 
-    def scan(self, root, cache=None):
-        old_root = USAGE.KIMI_CODE_DIR
-        USAGE.KIMI_CODE_DIR = str(root)
-        scan_cache = cache if cache is not None else {"v": USAGE._SCAN_CACHE_VERSION}
-        try:
-            result = USAGE.scan_kimicode(USAGE.range_bounds(), scan_cache)
-        finally:
-            USAGE.KIMI_CODE_DIR = old_root
-        return result, scan_cache
+    def cached(self):
+        return ToolCache(kimicode.TOOL, kimicode.RULES_VERSION, self.cache, valid_entry=kimicode.valid_entry).load()
 
     def test_wire_usage_includes_scoped_subagents_and_splits_cache(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wire, now, project = self.create_session(tmp)
-            result, cache = self.scan(tmp)
-
-            with mock.patch.object(
-                USAGE, "_scan_kimi_wire", side_effect=AssertionError("unchanged wire was rescanned")
-            ):
-                self.scan(tmp, cache=cache)
-
+        _, project = self.create_session()
+        result = self.scan()
+        with mock.patch.object(kimicode, "read_wire", side_effect=AssertionError("unchanged wire was rescanned")):
+            self.assertEqual(self.scan(), result)
         usage = result["ranges"]["all"]
-        self.assertEqual(usage["in"], 150)
-        self.assertEqual(usage["out"], 33)
-        self.assertEqual(usage["cr"], 40)
-        self.assertEqual(usage["cw"], 7)
-        self.assertEqual(USAGE.token_total(usage), 230)
-        self.assertEqual(usage["sessions"], {"session-1"})
-        self.assertEqual(usage["models"], {})
+        self.assertEqual((usage["in"], usage["out"], usage["cr"], usage["cw"]), (150, 33, 40, 7))
+        self.assertEqual(total(usage), 230)
+        self.assertEqual(result["days"]["2026-12-15"]["sessions"], ["session-1"])
+        self.assertEqual(usage["models"], [])
         self.assertEqual(usage["cost"], 0)
-        entry = cache["kimicode"][str(wire)]
-        self.assertEqual(entry["proj"], project)
-        self.assertEqual(entry["days"][now.date().isoformat()]["hours"][now.hour], 230)
+        self.assertEqual(result["days"]["2026-12-15"]["projects"], [project])
+        self.assertEqual(result["days"]["2026-12-15"]["hours"][9], 230)
 
     def test_missing_source_clears_stale_cache(self):
-        stale = {
-            "v": USAGE._SCAN_CACHE_VERSION,
-            "kimicode": {"/old/wire.jsonl": {"sig": "old", "days": {}}},
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            result, cache = self.scan(tmp, cache=stale)
-
-        self.assertEqual(result["ranges"]["all"]["in"], 0)
-        self.assertEqual(cache["kimicode"], {})
-        self.assertTrue(cache["_dirty"])
+        self.create_session()
+        self.scan()
+        shutil.rmtree(self.root)
+        self.assertEqual(self.scan()["ranges"]["all"]["in"], 0)
+        self.assertEqual(self.cached().files, {})
 
     def test_protocol_1_5_scans_all_agents_and_counts_shared_session_once(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wires, now, project = self.create_modern_session(tmp)
-            result, cache = self.scan(tmp)
-
+        wires, project = self.create_modern_session()
+        result = self.scan()
         usage = result["ranges"]["all"]
-        self.assertEqual(usage["in"], 150)
-        self.assertEqual(usage["out"], 33)
-        self.assertEqual(usage["cr"], 40)
-        self.assertEqual(usage["cw"], 7)
-        self.assertEqual(USAGE.token_total(usage), 230)
-        self.assertEqual(usage["sessions"], {"session-modern"})
-        self.assertEqual(usage["models"]["moonshot/kimi-k3"]["in"], 150)
-        self.assertEqual(usage["models"]["moonshot/kimi-k3"]["out"], 33)
-        self.assertEqual(usage["models"]["moonshot/kimi-k3"]["cr"], 40)
-        self.assertEqual(usage["models"]["moonshot/kimi-k3"]["cw"], 7)
-        self.assertEqual(len(cache["kimicode"]), 2)
+        self.assertEqual((usage["in"], usage["out"], usage["cr"], usage["cw"]), (150, 33, 40, 7))
+        self.assertEqual(total(usage), 230)
+        self.assertEqual(result["days"]["2026-12-15"]["sessions"], ["session-modern"])
+        self.assertEqual(usage["sessions"], 1)
+        row = {item["model_id"]: item for item in usage["models"]}["moonshot/kimi-k3"]
+        self.assertEqual((row["in"], row["out"], row["cr"], row["cw"]), (150, 33, 40, 7))
+        files = self.cached().files
+        self.assertEqual(len(files), 2)
         for wire in wires:
-            entry = cache["kimicode"][str(wire)]
-            self.assertEqual(entry["sid"], "session-modern")
-            self.assertEqual(entry["proj"], project)
-            self.assertEqual(entry["parser_version"], USAGE._KIMI_PARSER_VERSION)
-            self.assertEqual(entry["days"][now.date().isoformat()]["hours"][now.hour],
-                             USAGE.token_total(entry["days"][now.date().isoformat()]))
+            self.assertEqual(files[wire]["sid"], "session-modern")
+        self.assertEqual(result["days"]["2026-12-15"]["projects"], [project])
+        self.assertEqual(result["days"]["2026-12-15"]["hours"][9], 230)
 
     def _write_root_wire(self, session_dir, records):
-        (session_dir / "wire.jsonl").write_text("\n".join(json.dumps(record) for record in [
-            {"type": "metadata", "protocol_version": "1.5"}, *records
-        ]) + "\n", encoding="utf-8")
+        with open(os.path.join(session_dir, "wire.jsonl"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(json.dumps(record) for record in [
+                {"type": "metadata", "protocol_version": "1.5"}, *records]) + "\n")
 
     def _agent_records(self, wires):
         records = []
         for wire in wires:
-            for line in wire.read_text(encoding="utf-8").splitlines():
-                record = json.loads(line)
-                if record.get("type") == "usage.record":
-                    records.append(record)
+            with open(wire, encoding="utf-8") as handle:
+                for line in handle.read().splitlines():
+                    record = json.loads(line)
+                    if record.get("type") == "usage.record":
+                        records.append(record)
         return records
 
-    def test_root_wire_mirroring_agent_records_is_counted_once(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wires, _, _ = self.create_modern_session(tmp)
-            session_dir = wires[0].parents[2]
-            self._write_root_wire(session_dir, self._agent_records(wires))
-            result, cache = self.scan(tmp)
+    def session_dir(self, wires):
+        return os.path.dirname(os.path.dirname(os.path.dirname(wires[0])))
 
-        # 根 wire 进了缓存,但每条记录都被 agent wire 抵扣掉,总量不变。
-        self.assertIn(str(session_dir / "wire.jsonl"), cache["kimicode"])
-        self.assertEqual(USAGE.token_total(result["ranges"]["all"]), 230)
+    def test_root_wire_mirroring_agent_records_is_counted_once(self):
+        wires, _ = self.create_modern_session()
+        session_dir = self.session_dir(wires)
+        self._write_root_wire(session_dir, self._agent_records(wires))
+        result = self.scan()
+        # 根 wire 进了缓存，但每条记录都被 agent wire 抵扣掉，总量不变
+        self.assertIn(os.path.join(session_dir, "wire.jsonl"), self.cached().files)
+        self.assertEqual(total(result["ranges"]["all"]), 230)
 
     def test_root_wire_with_own_records_is_not_discarded(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wires, _, _ = self.create_modern_session(tmp)
-            session_dir = wires[0].parents[2]
-            mirrored = self._agent_records(wires)
-            unique = dict(mirrored[0], usage={"inputOther": 700, "output": 77})
-            self._write_root_wire(session_dir, [*mirrored, unique])
-            result, _ = self.scan(tmp)
-
-        # 镜像那几条抵扣掉,根 wire 独有的 777 仍要计入。
-        self.assertEqual(USAGE.token_total(result["ranges"]["all"]), 230 + 777)
+        wires, _ = self.create_modern_session()
+        mirrored = self._agent_records(wires)
+        unique = dict(mirrored[0], usage={"inputOther": 700, "output": 77})
+        self._write_root_wire(self.session_dir(wires), [*mirrored, unique])
+        # 镜像那几条抵扣掉，根 wire 独有的 777 仍要计入
+        self.assertEqual(total(self.scan()["ranges"]["all"]), 230 + 777)
 
     def test_root_wire_rescanned_when_agent_wires_change(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wires, _, _ = self.create_modern_session(tmp)
-            session_dir = wires[0].parents[2]
-            mirrored = self._agent_records(wires)
-            self._write_root_wire(session_dir, mirrored)
-            first, cache = self.scan(tmp)
-            self.assertEqual(USAGE.token_total(first["ranges"]["all"]), 230)
-
-            # agent wire 被清空后,根 wire 的镜像记录就是唯一来源,必须重算。
-            wires[0].write_text(json.dumps(
-                {"type": "metadata", "protocol_version": "1.5"}) + "\n", encoding="utf-8")
-            second, _ = self.scan(tmp, cache=cache)
-
-        self.assertEqual(USAGE.token_total(second["ranges"]["all"]), 230)
+        wires, _ = self.create_modern_session()
+        self._write_root_wire(self.session_dir(wires), self._agent_records(wires))
+        self.assertEqual(total(self.scan()["ranges"]["all"]), 230)
+        # agent wire 被清空后，根 wire 的镜像记录就是唯一来源，必须重算
+        with open(wires[0], "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "metadata", "protocol_version": "1.5"}) + "\n")
+        self.assertEqual(total(self.scan()["ranges"]["all"]), 230)
 
     def test_ledger_preserves_usage_sessions_and_projects_after_wire_cleanup(self):
-        ledger = {"v": USAGE._LEDGER_VERSION, "tools": {}}
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(USAGE, "_load_ledger_from_disk", return_value=ledger):
-            _, _, project = self.create_modern_session(tmp)
-            first, cache = self.scan(tmp)
-            first_usage = first["ranges"]["all"]
+        _, project = self.create_modern_session()
+        self.addCleanup(ledger.deactivate)
+        ledger_path = os.path.join(self.work, "ledger.json")
 
-            stored = USAGE._load_ledger()["tools"]["kimicode"]
-            self.assertEqual(len(stored), 1)
-            stored_day = next(iter(stored.values()))
-            self.assertEqual(stored_day["sessions"], ["session-modern"])
-            self.assertEqual(stored_day["projects"], [project])
+        def run():
+            book = ledger.Ledger(ledger_path, today=date(2026, 12, 15)).open()
+            ledger.activate(book)
+            try:
+                return self.scan()["ranges"]["all"]
+            finally:
+                ledger.deactivate()
+                with mock.patch.object(ledger, "TODAY_FLUSH_INTERVAL", 0):
+                    self.assertIsNone(book.flush())
 
-            shutil.rmtree(Path(tmp) / "sessions")
-            second, cache = self.scan(tmp, cache=cache)
+        first = run()
+        with open(ledger_path, encoding="utf-8") as handle:
+            stored = json.load(handle)["tools"]["kimicode"]
+        self.assertEqual(len(stored), 1)
+        stored_day = next(iter(stored.values()))
+        self.assertEqual(stored_day["sessions"], ["session-modern"])
+        self.assertEqual(stored_day["projects"], [project])
 
-        second_usage = second["ranges"]["all"]
-        self.assertEqual(USAGE.token_total(second_usage), USAGE.token_total(first_usage))
-        self.assertEqual(second_usage["sessions"], {"session-modern"})
-        self.assertEqual(cache["kimicode"], {})
-        self.assertIn("kimicode", ledger["tools"])
+        shutil.rmtree(os.path.join(self.root, "sessions"))
+        second = run()
+        self.assertEqual(total(second), total(first))
+        self.assertEqual(second["sessions"], 1)
+        self.assertEqual(self.cached().files, {})
 
     def test_parser_upgrade_rescans_unchanged_modern_wires(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wires, _, _ = self.create_modern_session(tmp)
-            _, cache = self.scan(tmp)
-            for entry in cache["kimicode"].values():
-                entry.pop("parser_version")
-            with mock.patch.object(USAGE, "_scan_kimi_wire", wraps=USAGE._scan_kimi_wire) as parser:
-                self.scan(tmp, cache=cache)
+        wires, _ = self.create_modern_session()
+        # 上一版口径写下的缓存（版本号不同）整份作废，未变的 wire 也要重读
+        old = ToolCache(kimicode.TOOL, kimicode.RULES_VERSION - 1, self.cache, valid_entry=kimicode.valid_entry).load()
+        for wire in wires:
+            old.put(wire, {"sig": kimicode._signature(wire), "days": {}, "sid": "session-modern"})
+        old.save()
+        with mock.patch.object(kimicode, "read_wire", wraps=kimicode.read_wire) as parser:
+            result = self.scan()
         self.assertEqual(parser.call_count, len(wires))
+        self.assertEqual(total(result["ranges"]["all"]), 230)
 
     def test_tokei_override_precedes_current_and_legacy_homes(self):
-        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
-            wires, _, _ = self.create_modern_session(tmp)
-            with mock.patch.dict(os.environ, {
-                "TOKEI_KIMI_DIR": tmp,
-                "KIMI_CODE_HOME": other,
-                "KIMI_SHARE_DIR": other,
-            }):
-                self.assertEqual(USAGE._kimi_roots(), [os.path.abspath(tmp)])
-                self.assertEqual(USAGE._kimi_wire_files(), sorted(str(wire) for wire in wires))
+        wires, _ = self.create_modern_session()
+        other = self.path("other")
+        os.environ["KIMI_CODE_HOME"] = other
+        os.environ["KIMI_SHARE_DIR"] = other
+        self.assertEqual(kimicode.roots(), [os.path.abspath(self.root)])
+        found = sorted(path for agents, main in kimicode.wire_groups() for path in agents + ([main] if main else []))
+        self.assertEqual(found, sorted(wires))
 
     def test_daily_and_wrapped_include_kimi_tokens_hours_and_project(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, now, _ = self.create_session(tmp)
-            result, cache = self.scan(tmp)
-            self.assertEqual(USAGE.token_total(result["ranges"]["all"]), 230)
-
-            cache_path = Path(tmp) / "scan-cache.json"
-            cache_path.write_text(json.dumps({
-                "v": USAGE._SCAN_CACHE_VERSION,
-                "kimicode": cache["kimicode"],
-            }), encoding="utf-8")
-            old_cache = USAGE._SCAN_CACHE_FILE
-            USAGE._SCAN_CACHE_FILE = str(cache_path)
-            try:
-                daily = USAGE.build_daily_costs("30d", refresh=False)
-                wrapped = USAGE.build_wrapped("30d", refresh=False)
-            finally:
-                USAGE._SCAN_CACHE_FILE = old_cache
-
-        self.assertEqual(daily["daily"][0]["tokens"], 230)
-        self.assertEqual(daily["daily"][0]["kimicode"], 0)
-        self.assertEqual(wrapped["total_tokens"], 230)
-        self.assertEqual(wrapped["hours"][now.hour], 230)
-        self.assertEqual(wrapped["projects"][0]["name"], "kimi-project")
-        self.assertEqual(wrapped["projects"][0]["tokens"], 230)
+        self.create_session()
+        result = self.scan()
+        self.assertEqual(total(result["ranges"]["all"]), 230)
+        inputs = Inputs({"kimicode": result}, {}, {}, date(2026, 12, 15))
+        report = daily.build_daily_costs(inputs, "30d")
+        review = wrapped.build_wrapped(inputs, "30d")
+        self.assertEqual(report["daily"][0]["tokens"], 230)
+        self.assertEqual(report["daily"][0]["kimicode"], 0)
+        self.assertEqual(review["total_tokens"], 230)
+        self.assertEqual(review["hours"][NOW.hour], 230)
+        self.assertEqual(review["projects"][0]["name"], "kimi-project")
+        self.assertEqual(review["projects"][0]["tokens"], 230)
 
 
 if __name__ == "__main__":
