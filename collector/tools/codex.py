@@ -568,8 +568,8 @@ def _has_usage(day):
 
 def _add_day(target, day):
     for key in ("in", "cached", "out", "reason", "cost"):
-        target[key] += day[key]
-    for model, usage in day["models"].items():
+        target[key] += day.get(key, 0)   # 账本里读回的天不一定带全部字段（零值会被省掉）
+    for model, usage in (day.get("models") or {}).items():
         _add_model(target["models"], model, usage)
     if day.get("perf"):
         perf.merge(target.setdefault("perf", {}), day["perf"])
@@ -743,7 +743,12 @@ def _migrate_mixed_ledger(main_sources, reserve_sources):
 
 
 def _has_usage_loose(day):
-    return bool(day.get("models")) or any(day.get(key, 0) for key in ("in", "cached", "out", "reason", "cost"))
+    """有没有用量。余量里只剩全零的模型行不算：留着会让主账里冒出一个 0 用量的 Reserve 模型。"""
+    models = day.get("models") or {}
+    if any(isinstance(row, dict) and any(isinstance(v, (int, float)) and v for v in row.values())
+           for row in models.values()):
+        return True
+    return any(day.get(key, 0) for key in ("in", "cached", "out", "reason", "cost"))
 
 
 def quota_inputs(entries, merged):
