@@ -36,79 +36,96 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         TokeiPaths.doubaoWorkQuotaCacheFile
     }
 
-    func setPanelVisible(_ visible: Bool) {
-        isPanelVisible = visible
-        if visible {
-            pauseReasons.removeAll()
-        }
-        guard visible, enabled, !isSystemAsleep, snapshot?.status != "login_required" else { return }
-        if timer?.fireDate.timeIntervalSinceNow ?? .infinity > Self.activeInterval {
-            scheduleTimer(after: Self.activeInterval)
-        }
-        if let updated = snapshot?.updated,
-           Int(Date().timeIntervalSince1970) - updated >= Int(Self.activeInterval) {
-            refresh()
-        }
+    /// 已开启、没在休眠/锁屏，且登录没失效：此时才该排定时刷新。
+    private var canPoll: Bool {
+        enabled && !isSystemAsleep && snapshot?.status != "login_required"
     }
 
-    func noteActivity() {
-        lastActivityAt = Date()
-        guard enabled, !isSystemAsleep, snapshot?.status != "login_required" else { return }
+    /// 「连接」窗口正开着（可见或最小化）：登录要用页面，别卸。
+    private var connectWindowOpen: Bool {
+        window?.isVisible == true || window?.isMiniaturized == true
+    }
+
+    /// 定时器离触发还远于一个活跃周期时，拉近到一个活跃周期。
+    private func pullTimerIn() {
         if (timer?.fireDate.timeIntervalSinceNow ?? .infinity) > Self.activeInterval {
             scheduleTimer(after: Self.activeInterval)
         }
     }
 
+    /// 读数距今的秒数；没有读数返回 nil。
+    private var snapshotAge: Int? {
+        snapshot?.updated.map { Int(Date().timeIntervalSince1970) - $0 }
+    }
+
+    func setPanelVisible(_ visible: Bool) {
+        isPanelVisible = visible
+        if visible { pauseReasons.removeAll() }
+        guard visible, canPoll else { return }
+        pullTimerIn()
+        if let age = snapshotAge, age >= Int(Self.activeInterval) { refresh() }
+    }
+
+    func noteActivity() {
+        lastActivityAt = Date()
+        guard canPoll else { return }
+        pullTimerIn()
+    }
+
+    /// 休眠、息屏、锁屏、屏保：开始时暂停一切刷新并尽量卸掉页面，结束后等 5 秒再恢复。
     private func installPowerObserversIfNeeded() {
         guard powerObservers.isEmpty else { return }
-        let wc = NSWorkspace.shared.notificationCenter
-        let dc = DistributedNotificationCenter.default()
-        let pairs: [(NotificationCenter, Notification.Name, Notification.Name, String)] = [
-            (wc, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, "sleep"),
-            (wc, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, "screens"),
-            (dc, Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"), "locked"),
-            (dc, Notification.Name("com.apple.screensaver.didstart"), Notification.Name("com.apple.screensaver.didstop"), "screensaver"),
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let triggers: [(center: NotificationCenter, begin: Notification.Name, end: Notification.Name, reason: String)] = [
+            (workspace, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, "sleep"),
+            (workspace, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, "screens"),
+            (distributed, Notification.Name("com.apple.screenIsLocked"),
+             Notification.Name("com.apple.screenIsUnlocked"), "locked"),
+            (distributed, Notification.Name("com.apple.screensaver.didstart"),
+             Notification.Name("com.apple.screensaver.didstop"), "screensaver"),
         ]
-        for (center, pause, resume, reason) in pairs {
-            powerObservers.append((center, center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.pauseReasons.insert(reason)
-                    self.wakeResumeWork?.cancel()
-                    self.wakeResumeWork = nil
-                    self.timeout?.cancel()
-                    self.timer?.invalidate()
-                    self.timer = nil
-                    if self.window?.isVisible != true && self.window?.isMiniaturized != true {
-                        self.unloadWebView()
-                    }
-                }
-            }))
-            powerObservers.append((center, center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.pauseReasons.remove(reason)
-                    guard self.enabled, !self.isSystemAsleep,
-                          self.snapshot?.status != "login_required" else { return }
-                    self.wakeResumeWork?.cancel()
-                    let work = DispatchWorkItem { [weak self] in
-                        MainActor.assumeIsolated {
-                            guard let self, self.enabled, !self.isSystemAsleep,
-                                  self.snapshot?.status != "login_required" else { return }
-                            let age = self.snapshot?.updated.map { Int(Date().timeIntervalSince1970) - $0 }
-                            let interval = self.refreshInterval
-                            if let age, age >= 0, Double(age) < interval {
-                                self.scheduleTimer(after: max(15, interval - Double(age)))
-                            } else {
-                                self.scheduleTimer(after: interval)
-                                self.refresh()
-                            }
-                        }
-                    }
-                    self.wakeResumeWork = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
-                }
-            }))
+        for trigger in triggers {
+            let began = trigger.center.addObserver(forName: trigger.begin, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pause(for: trigger.reason) }
+            }
+            let ended = trigger.center.addObserver(forName: trigger.end, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resume(from: trigger.reason) }
+            }
+            powerObservers += [(trigger.center, began), (trigger.center, ended)]
+        }
+    }
+
+    private func pause(for reason: String) {
+        pauseReasons.insert(reason)
+        wakeResumeWork?.cancel()
+        wakeResumeWork = nil
+        timeout?.cancel()
+        timer?.invalidate()
+        timer = nil
+        if !connectWindowOpen { unloadWebView() }
+    }
+
+    private func resume(from reason: String) {
+        pauseReasons.remove(reason)
+        guard canPoll else { return }
+        wakeResumeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.rearmAfterWake() }
+        }
+        wakeResumeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    /// 醒来后读数还新就等到它过期再刷，否则立刻刷一次。
+    private func rearmAfterWake() {
+        guard canPoll else { return }
+        let interval = refreshInterval
+        if let age = snapshotAge, age >= 0, Double(age) < interval {
+            scheduleTimer(after: max(15, interval - Double(age)))
+        } else {
+            scheduleTimer(after: interval)
+            refresh()
         }
     }
 
@@ -168,50 +185,57 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         UserDefaults.standard.set(true, forKey: Self.defaultsKey)
         guard SyncManager.setDoubaoWorkQuotaEnabled(true), makeWebView() else { return }
         if !enabled { configure(enabled: true) }
-        if window == nil, let webView {
-            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 760),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered, defer: false)
-            panel.title = L("连接豆包工作额度")
-            panel.minSize = NSSize(width: 600, height: 560)
-            panel.isReleasedWhenClosed = false
-            panel.delegate = self
-            let content = NSView()
-            let note = NSTextField(wrappingLabelWithString: L("额度连接为试验功能，登录兼容性仍在验证。") + "\n" + L("请在豆包官网完成登录。登录状态在 Tokei 中保留，后续静默刷新；不会读取其他应用的登录凭据。"))
-            note.font = .systemFont(ofSize: 12)
-            note.textColor = .secondaryLabelColor
-            let status = NSTextField(labelWithString: L("登录后点击“读取额度”"))
-            status.font = .systemFont(ofSize: 11)
-            status.textColor = .secondaryLabelColor
-            statusLabel = status
-            let button = NSButton(title: L("读取额度"), target: self, action: #selector(manualRefresh))
-            let row = NSStackView(views: [status, button])
-            row.orientation = .horizontal
-            row.distribution = .fill
-            let header = NSStackView(views: [note, row])
-            header.orientation = .vertical
-            header.alignment = .leading
-            header.spacing = 8
-            for view in [header, webView] {
-                view.translatesAutoresizingMaskIntoConstraints = false
-                content.addSubview(view)
-            }
-            NSLayoutConstraint.activate([
-                header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-                header.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-                header.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
-                webView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
-                webView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-                webView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-                webView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            ])
-            panel.contentView = content
-            panel.center()
-            window = panel
-        }
+        if window == nil, let webView { window = makeConnectWindow(hosting: webView) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if webView?.url == nil { loadQuotaPage() }
+    }
+
+    /// 「连接豆包工作额度」窗口：顶部说明 + 状态 + 「读取额度」按钮，下面整块是登录页。
+    private func makeConnectWindow(hosting page: WKWebView) -> NSWindow {
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 760),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                             backing: .buffered, defer: false)
+        panel.title = L("连接豆包工作额度")
+        panel.minSize = NSSize(width: 600, height: 560)
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+
+        let intro = NSTextField(wrappingLabelWithString:
+            L("额度连接为试验功能，登录兼容性仍在验证。") + "\n"
+            + L("请在豆包官网完成登录。登录状态在 Tokei 中保留，后续静默刷新；不会读取其他应用的登录凭据。"))
+        intro.font = .systemFont(ofSize: 12)
+        intro.textColor = .secondaryLabelColor
+        let status = NSTextField(labelWithString: L("登录后点击“读取额度”"))
+        status.font = .systemFont(ofSize: 11)
+        status.textColor = .secondaryLabelColor
+        statusLabel = status
+        let readButton = NSButton(title: L("读取额度"), target: self, action: #selector(manualRefresh))
+        let statusRow = NSStackView(views: [status, readButton])
+        statusRow.orientation = .horizontal
+        statusRow.distribution = .fill
+        let top = NSStackView(views: [intro, statusRow])
+        top.orientation = .vertical
+        top.alignment = .leading
+        top.spacing = 8
+
+        let root = NSView()
+        [top, page].forEach { piece in
+            piece.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(piece)
+        }
+        NSLayoutConstraint.activate([
+            top.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            top.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            top.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            page.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 12),
+            page.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            page.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        panel.contentView = root
+        panel.center()
+        return panel
     }
 
     @objc private func manualRefresh() { loadQuotaPage() }
@@ -219,11 +243,10 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     /// 后台静默刷新：先看 Tokei 自己保存的豆包登录项还在不在。不在就直接标「登录已过期」并停掉定时器，
     /// 不再每 5 分钟打开一次页面空等 45 秒（2026-11 的实际情况：登录 11-06 过期，界面却一直写「等下一次读数」）。
     private func refresh() {
-        guard enabled, !isSystemAsleep, window?.isVisible != true, window?.isMiniaturized != true else { return }
+        guard enabled, !isSystemAsleep, !connectWindowOpen else { return }
         WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
             MainActor.assumeIsolated {
-                guard let self, self.enabled, !self.isSystemAsleep,
-                      self.window?.isVisible != true, self.window?.isMiniaturized != true else { return }
+                guard let self, self.enabled, !self.isSystemAsleep, !self.connectWindowOpen else { return }
                 guard Self.hasLoginCookie(cookies) else {
                     self.markLoginRequired()
                     return
@@ -264,7 +287,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     private func unloadWebView(force: Bool = false) {
         timeout?.cancel()
         guard let view = webView else { return }
-        if !force, (window?.isVisible == true || window?.isMiniaturized == true) { return }
+        if !force, connectWindowOpen { return }
         view.stopLoading()
         view.navigationDelegate = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: "tokeiDoubaoQuota")
@@ -272,7 +295,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         view.loadHTMLString("", baseURL: nil)
         view.removeFromSuperview()
         webView = nil
-        if window?.isVisible != true && window?.isMiniaturized != true {
+        if !connectWindowOpen {
             window?.delegate = nil
             window?.contentView = nil
             window = nil
@@ -283,7 +306,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     func windowWillClose(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.window?.isVisible != true, self.window?.isMiniaturized != true else { return }
+                guard let self, !self.connectWindowOpen else { return }
                 self.unloadWebView(force: true)
             }
         }

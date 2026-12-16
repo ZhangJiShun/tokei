@@ -2,231 +2,190 @@ import Darwin
 import Foundation
 import CryptoKit
 
+/// Grok Bot 的钥匙串读取放在一个独立的小程序里（TokeiGrokBotHelper），这里负责找到它、确认它可信、必要时装上。
 enum GrokBotHelperManager {
-    /// 5：所有 macOS 的后台读取均禁止进程交互，保留历史授权。
+    /// 当前协议版本。5：所有 macOS 的后台读取都禁止进程交互，已有的授权照旧有效。
     static let requiredProtocolVersion = 5
-    /// 已安装的辅助程序不低于这个版本就照常用来采集。换新版会让钥匙串重新弹授权框，
-    /// 不能因为 App 升级就把用户授权过的旧版停掉——只在用户主动（重新）授权时换。
+    /// 已装的辅助程序不低于这个版本就继续用来采集。换新版会让钥匙串重新弹授权框，
+    /// 所以不能因为 App 升级就停掉用户授权过的旧版，只在用户主动（重新）授权时换。
     static let minimumProtocolVersion = 1
-    private static let helperName = "TokeiGrokBotHelper"
-    /// 解析时顺手记下已安装辅助程序的版本，界面据此提示重新授权，不在主线程起进程。
-    private static var installedVersion: Int?
-    private static let resolutionLock = NSLock()
-    private static var cachedHelperURL: URL?
-    private static var resolvedOnce = false
-    private static var backgroundAccessBlocked = false
-    // v1.0.48 官方 Universal 助手缺少旧系统的进程级交互保护。
-    // 精确识别问题产物，保留其他已授权助手的文件与钥匙串 ACL。
+    /// 1.0.48 官方通用版缺少老系统上的进程级交互保护，按整文件摘要精确认出，其他已授权的助手不受牵连。
     static let unsafeLegacyHelperDigests: Set<String> = [
         "1525a5c064142306f108097b68fa2b785d7215f127e8c6c44fdb55994fc3cc9e",
     ]
+
+    private static let helperName = "TokeiGrokBotHelper"
+
+    /// 解析结果的缓存。进程内只解析一次（临时失败除外），所有读写都在 `guardLock` 里。
+    private struct Cache {
+        var url: URL?
+        var settled = false
+        var blocked = false
+        /// 已装辅助程序的协议版本；界面据此提示重新授权，主线程上不会为此起进程。
+        var installedVersion: Int?
+    }
+    private static let guardLock = NSLock()
+    private static var cache = Cache()
+
+    private static func withCache<T>(_ body: (inout Cache) -> T) -> T {
+        guardLock.lock()
+        defer { guardLock.unlock() }
+        return body(&cache)
+    }
+
+    // MARK: - 解析
 
     static func resolvedHelperURL(
         macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
         blockedHelperDigests: Set<String> = unsafeLegacyHelperDigests
     ) -> URL? {
-        resolutionLock.lock()
-        let resolved: URL?
-        if resolvedOnce {
-            resolved = cachedHelperURL
-        } else {
-            let installed = installedHelperURL
-            let probe = probeVersion(installed, requireCurrentUserOwner: true)
-            installedVersion = probe.version
-            if !probe.transientFailure {
-                resolvedOnce = true
+        withCache { state in
+            if state.settled { return state.url }
+            let candidate = installedHelperURL
+            let probe = probeVersion(candidate, requireCurrentUserOwner: true)
+            state.installedVersion = probe.version
+            state.settled = !probe.transientFailure
+            guard let version = probe.version, version >= minimumProtocolVersion else {
+                // 随 App 打包的那份钥匙串身份不同：只有用户明确授权才装，启动时不去探测。
+                state.url = nil
+                return nil
             }
-            if let version = probe.version, version >= minimumProtocolVersion {
-                let unsafe: Bool
-                if version < 3 {
-                    unsafe = (try? Data(contentsOf: installed)).map {
-                        blockedHelperDigests.contains(SHA256.hash(data: $0).map {
-                            String(format: "%02x", $0)
-                        }.joined()) || !$0.containsLegacyKeychainSuppression
-                    } ?? true
-                } else {
-                    // Protocols 3/4 suppressed interaction only before macOS 26.
-                    unsafe = macOSMajorVersion >= 26 && version < 5
-                }
-                backgroundAccessBlocked = unsafe
-                cachedHelperURL = unsafe ? nil : installed
-            } else {
-                // A bundled executable has a different Keychain identity. Only
-                // explicit authorization may install it; do not probe it on launch.
-                cachedHelperURL = nil
-            }
-            resolved = cachedHelperURL
+            let unsafe = isUnsafe(candidate, version: version, macOSMajorVersion: macOSMajorVersion,
+                                  blockedDigests: blockedHelperDigests)
+            state.blocked = unsafe
+            state.url = unsafe ? nil : candidate
+            return state.url
         }
-        resolutionLock.unlock()
-        return resolved
     }
 
+    /// 旧协议（<3）看整文件摘要和是否带了抑制交互的符号；3、4 只在 macOS 26 之前抑制交互；5 起一律安全。
+    private static func isUnsafe(_ url: URL, version: Int, macOSMajorVersion: Int,
+                                 blockedDigests: Set<String>) -> Bool {
+        if version >= 3 { return macOSMajorVersion >= 26 && version < 5 }
+        guard let bytes = try? Data(contentsOf: url) else { return true }
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return blockedDigests.contains(digest) || !bytes.containsLegacyKeychainSuppression
+    }
+
+    /// 命令行 `--grok-bot-resolve-helper`：把解析结果以 JSON 打到标准输出，给外部脚本用。
     static func runIfRequested() -> Bool {
         guard CommandLine.arguments.contains("--grok-bot-resolve-helper") else { return false }
         let path = resolvedHelperURL()?.path
-        let result: [String: Any] = [
+        let report: [String: Any] = [
             "helper": path as Any? ?? NSNull(),
             "blocked": path == nil || isBackgroundAccessBlocked,
         ]
-        if let data = try? JSONSerialization.data(withJSONObject: result) {
-            FileHandle.standardOutput.write(data)
+        if let json = try? JSONSerialization.data(withJSONObject: report) {
+            FileHandle.standardOutput.write(json)
         }
         return true
     }
 
-    static var isBackgroundAccessBlocked: Bool {
-        resolutionLock.lock()
-        defer { resolutionLock.unlock() }
-        return backgroundAccessBlocked
+    static var isBackgroundAccessBlocked: Bool { withCache { $0.blocked } }
+
+    /// 已装的辅助程序能用但不是最新：提示用户重新授权一次换成新版。
+    static var needsReauthorization: Bool {
+        withCache { $0.blocked || ($0.installedVersion.map { $0 < 2 } ?? false) }
     }
 
-    /// 已安装的是能用、但不是最新的辅助程序：提示用户重新授权一次换上新版。
-    static var needsReauthorization: Bool {
-        resolutionLock.lock()
-        defer { resolutionLock.unlock() }
-        return backgroundAccessBlocked || (installedVersion.map { $0 < 2 } ?? false)
-    }
+    // MARK: - 安装
 
     static func installIfNeeded() -> URL? {
         let destination = installedHelperURL
-        if isUsableHelper(destination, requireCurrentUserOwner: true) {
-            cache(destination)
-            resolutionLock.lock()
-            installedVersion = requiredProtocolVersion
-            resolutionLock.unlock()
+        if isCurrentVersion(destination, requireCurrentUserOwner: true) {
+            remember(destination)
             return destination
         }
         guard let source = bundledHelperURLs.first(where: {
-            isUsableHelper($0, requireCurrentUserOwner: false)
+            isCurrentVersion($0, requireCurrentUserOwner: false)
         }) else { return nil }
-
-        let directory = destination.deletingLastPathComponent()
-        let temporary = directory.appendingPathComponent(
-            ".\(helperName).\(UUID().uuidString)"
-        )
-        do {
-            try FileManager.default.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: directory.path
-            )
-            try FileManager.default.copyItem(at: source, to: temporary)
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: temporary.path
-            )
-            guard atomicReplace(temporary, destination) else {
-                try? FileManager.default.removeItem(at: temporary)
-                return nil
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: temporary)
-            return nil
-        }
-        guard isUsableHelper(destination, requireCurrentUserOwner: true) else { return nil }
-        cache(destination)
-        resolutionLock.lock()
-        installedVersion = requiredProtocolVersion
-        resolutionLock.unlock()
+        guard copyAtomically(from: source, to: destination),
+              isCurrentVersion(destination, requireCurrentUserOwner: true) else { return nil }
+        remember(destination)
         return destination
     }
 
-    private static var installedHelperURL: URL {
-        if let configured = ProcessInfo.processInfo.environment[
-            "TOKEI_GROK_BOT_PERSISTENT_HELPER"
-        ], !configured.isEmpty {
-            return URL(fileURLWithPath: NSString(string: configured).expandingTildeInPath)
+    /// 先复制成同目录的临时文件（只有自己能读写执行），再用 rename 一步换上，不会留下半个文件。
+    private static func copyAtomically(from source: URL, to destination: URL) -> Bool {
+        let fm = FileManager.default
+        let folder = destination.deletingLastPathComponent()
+        let scratch = folder.appendingPathComponent(".\(helperName).\(UUID().uuidString)")
+        let ownerOnly: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: ownerOnly)
+            try fm.setAttributes(ownerOnly, ofItemAtPath: folder.path)
+            try fm.copyItem(at: source, to: scratch)
+            try fm.setAttributes(ownerOnly, ofItemAtPath: scratch.path)
+        } catch {
+            try? fm.removeItem(at: scratch)
+            return false
         }
-        return TokeiPaths.grokBotHelperURL
+        if rename(scratch.path, destination.path) == 0 { return true }
+        try? fm.removeItem(at: scratch)
+        return false
+    }
+
+    /// 装好（或确认已是新版）后：缓存成可用，并记下版本。
+    private static func remember(_ url: URL) {
+        withCache { state in
+            state.url = url
+            state.settled = true
+            state.blocked = false
+            state.installedVersion = requiredProtocolVersion
+        }
+    }
+
+    // MARK: - 位置
+
+    private static func overridePath(_ variable: String) -> URL? {
+        guard let raw = ProcessInfo.processInfo.environment[variable], !raw.isEmpty else { return nil }
+        return URL(fileURLWithPath: NSString(string: raw).expandingTildeInPath)
+    }
+
+    private static var installedHelperURL: URL {
+        overridePath("TOKEI_GROK_BOT_PERSISTENT_HELPER") ?? TokeiPaths.grokBotHelperURL
     }
 
     private static var bundledHelperURLs: [URL] {
-        if let configured = ProcessInfo.processInfo.environment[
-            "TOKEI_GROK_BOT_BUNDLED_HELPER"
-        ], !configured.isEmpty {
-            return [URL(fileURLWithPath: NSString(string: configured).expandingTildeInPath)]
+        if let forced = overridePath("TOKEI_GROK_BOT_BUNDLED_HELPER") { return [forced] }
+        var found = [Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(helperName)")]
+        if let binary = Bundle.main.executableURL {
+            found.append(binary.deletingLastPathComponent().appendingPathComponent(helperName))
         }
-        var candidates = [
-            Bundle.main.bundleURL
-                .appendingPathComponent("Contents/Helpers")
-                .appendingPathComponent(helperName),
-        ]
-        if let executable = Bundle.main.executableURL {
-            candidates.append(
-                executable.deletingLastPathComponent().appendingPathComponent(helperName)
-            )
-        }
-        return candidates
+        return found
     }
 
-    private static func isUsableHelper(
-        _ url: URL,
-        requireCurrentUserOwner: Bool
-    ) -> Bool {
-        usableVersion(url, requireCurrentUserOwner: requireCurrentUserOwner) == requiredProtocolVersion
+    // MARK: - 探测
+
+    private static func isCurrentVersion(_ url: URL, requireCurrentUserOwner: Bool) -> Bool {
+        probeVersion(url, requireCurrentUserOwner: requireCurrentUserOwner).version == requiredProtocolVersion
     }
 
-    /// 文件本身可信（普通文件、属主对、别人写不了、可执行）时它报告的协议版本。
-    private static func usableVersion(_ url: URL, requireCurrentUserOwner: Bool) -> Int? {
-        probeVersion(url, requireCurrentUserOwner: requireCurrentUserOwner).version
+    /// 文件本身可信（普通文件、别人写不了、属主对、能执行）才去问它的协议版本。
+    private static func probeVersion(_ url: URL, requireCurrentUserOwner: Bool)
+        -> (version: Int?, transientFailure: Bool) {
+        var meta = stat()
+        let trusted = lstat(url.path, &meta) == 0
+            && (meta.st_mode & S_IFMT) == S_IFREG
+            && (meta.st_mode & (S_IWGRP | S_IWOTH)) == 0
+            && (!requireCurrentUserOwner || meta.st_uid == geteuid())
+            && access(url.path, X_OK) == 0
+        return trusted ? askProtocolVersion(of: url) : (nil, false)
     }
 
-    private static func probeVersion(
-        _ url: URL,
-        requireCurrentUserOwner: Bool
-    ) -> (version: Int?, transientFailure: Bool) {
-        var info = stat()
-        guard lstat(url.path, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFREG,
-              (info.st_mode & (S_IWGRP | S_IWOTH)) == 0,
-              (!requireCurrentUserOwner || info.st_uid == geteuid()),
-              access(url.path, X_OK) == 0 else { return (nil, false) }
-        return protocolVersion(at: url)
-    }
-
-    private static func protocolVersion(at url: URL) -> (version: Int?, transientFailure: Bool) {
-        let result = SubprocessRunner.run(
-            executableURL: url,
-            arguments: ["--grok-bot-helper-version"],
-            timeout: 5
-        )
-        if result.launchError != nil || result.timedOut {
-            return (nil, true)
-        }
-        guard result.exitCode == 0,
-              result.stdout.count <= 32,
-              let value = String(data: result.stdout, encoding: .utf8)?.trimmingCharacters(
-                in: .whitespacesAndNewlines
-              ) else { return (nil, false) }
-        return (Int(value), false)
-    }
-
-    private static func atomicReplace(_ source: URL, _ destination: URL) -> Bool {
-        source.path.withCString { sourcePath in
-            destination.path.withCString { destinationPath in
-                rename(sourcePath, destinationPath) == 0
-            }
-        }
-    }
-
-    private static func cache(_ url: URL) {
-        resolutionLock.lock()
-        cachedHelperURL = url
-        resolvedOnce = true
-        backgroundAccessBlocked = false
-        resolutionLock.unlock()
+    private static func askProtocolVersion(of url: URL) -> (version: Int?, transientFailure: Bool) {
+        let run = SubprocessRunner.run(executableURL: url, arguments: ["--grok-bot-helper-version"], timeout: 5)
+        if run.launchError != nil || run.timedOut { return (nil, true) }
+        guard run.exitCode == 0, run.stdout.count <= 32,
+              let text = String(data: run.stdout, encoding: .utf8) else { return (nil, false) }
+        return (Int(text.trimmingCharacters(in: .whitespacesAndNewlines)), false)
     }
 }
 
 private extension Data {
-    /// Protocols 1/2 predate capability reporting. Their dedicated bridge had
-    /// one Keychain read path. A build without this import cannot suppress the
-    /// legacy ACL prompt. This also detects re-signed and single-arch v1.0.48
-    /// helpers whose whole-file digest differs from the official Universal DMG.
+    /// 协议 1、2 还不会自报能力，它们的专用桥只有一条钥匙串读取路径：
+    /// 没引入这个符号的构建没法压住旧版授权弹窗。重新签名的、或单架构的 1.0.48 助手
+    /// 整文件摘要和官方通用版不同，靠这一条也能认出来。
     var containsLegacyKeychainSuppression: Bool {
         range(of: Data("_SecKeychainSetUserInteractionAllowed\0".utf8)) != nil
     }
