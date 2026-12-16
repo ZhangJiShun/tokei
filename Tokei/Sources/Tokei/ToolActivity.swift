@@ -343,7 +343,7 @@ struct WALWriteFilter {
 // MARK: - 会话日志位置
 
 /// 各工具把会话写在哪里，以及哪些文件的写入代表「用户正在用」。
-/// 路径与 usage.30s.py 的采集器一致（含它认的环境变量）。
+/// 路径与采集器（collector/tools/）一致（含它认的环境变量）。
 enum ActivityLogLocations {
     struct Root: Equatable {
         var path: String

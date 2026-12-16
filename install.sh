@@ -52,9 +52,11 @@ else
     git clone "$REPO" "$SYNC_DIR"
 fi
 
-# 3. 下载采集脚本和价格文件
-SCRIPT="$TOKEI_DIR/usage.30s.py"
-for fname in usage.30s.py pricing.json pricing_overrides.json; do
+# 3. 下载采集器（发布页附件，单文件），价格文件有就带上（没有时采集器用内置价）
+echo "[·] 下载采集器..."
+curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o "$TOKEI_DIR/tokei-collector.pyz"
+echo "[✓] tokei-collector.pyz"
+for fname in pricing.json pricing_overrides.json; do
     dst="$TOKEI_DIR/$fname"
     if [ -f "$dst" ]; then
         echo "[✓] $fname 已存在"
@@ -126,7 +128,7 @@ stop_if_other_changes() {
     fi
 }
 stop_if_other_changes
-PYTHONPATH="$TOKEI" python3 "$TOKEI/usage.30s.py" --json >/dev/null
+python3 "$TOKEI/tokei-collector.pyz" --json >/dev/null
 [ -f "$device_file" ] || { echo "Tokei sync: 没有生成本机快照 $device_file" >&2; exit 1; }
 stop_if_other_changes
 git add -- ":(literal)$device_file"

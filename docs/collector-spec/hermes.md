@@ -38,3 +38,7 @@ agent.log 里每行 `API call #N: model=… out=… latency=…s` 是一个端�
 ## 6. 对比结果（2026-12-15）
 
 本机没有 Hermes 数据。脱敏样本 `tests/collector/fixtures/hermes/home`（旧布局只有会话表且缺列、profile 里新旧两张明细表并存的去重两个方向、子任务明细、毫秒开始时间、实际成本 0 优先、会话成本挂到明细、没有开始时间用 first_seen、孤立明细、无价模型、没有模型名、没有 sessions 表的库、不是 SQLite 的坏库、两份 agent.log 含被丢弃的样本）：6 天，完全相同 680，差异 0；热缓存重跑一致。样本内容是虚构的。
+
+## 按项目的用量（project_usage_days）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`（形状与用法见 `commands.md` 第 2 节），以 `days` 结尾，不进账本。项目是会话表的 `cwd`（只认绝对路径，没有的不进这张表），一天的用量按会话开始那天计；token 含推理，模型行是归一后的模型名（认不出记 `unknown`），成本取库里记的（实际成本优先）。缓存里每天的项目是新增的（缓存规则版本升到 3）。`days[日期]["hours"]` 本来就有。

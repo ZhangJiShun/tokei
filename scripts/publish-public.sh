@@ -44,7 +44,7 @@ esac
 # ---------- 1.5 --auto：这一批改动影响 App 吗？影响就自动加发布序号并备份 ----------
 UPDATER=Tokei/Sources/Tokei/Updater.swift
 APP_PATHS=(Tokei/Sources Tokei/Package.swift Tokei/package.sh Tokei/AppIcon.icns \
-           usage.30s.py pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
+           collector scripts/build-collector.sh pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
 if [ "$AUTO" = 1 ]; then
     CUR_TAG="$(sed -nE 's/.*static let releaseTag = "(v[^"]+)".*/\1/p' "$UPDATER" | head -n 1)"
     [[ "$CUR_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || die "读不到 Updater.swift 里的 releaseTag"
@@ -195,7 +195,10 @@ fi
     echo "下载下面的 .dmg，把 Tokei 拖进「应用程序」。第一次打开如果被拦，到「系统设置 → 隐私与安全性」点「仍要打开」。只支持 Apple 芯片的 Mac。"
 } > "$WORK/notes.md"
 
-gh release create "$TAG" "$DMG" --repo "$PUBLIC_REPO" --target "$BRANCH" \
+# 单文件采集器随发布页一起放：其他设备开同步时从 releases/latest/download/ 下载它
+COLLECTOR_PYZ="$WORK/app/Tokei.app/Contents/Resources/tokei-collector.pyz"
+[ -f "$COLLECTOR_PYZ" ] || die "安装包里没有 tokei-collector.pyz"
+gh release create "$TAG" "$DMG" "$COLLECTOR_PYZ" --repo "$PUBLIC_REPO" --target "$BRANCH" \
     --title "$TAG" --notes-file "$WORK/notes.md" --latest
 LATEST="$(gh api "repos/$PUBLIC_REPO/releases/latest" --jq .tag_name)"
 [ "$LATEST" = "$TAG" ] || die "发布后最新版本是 ${LATEST}，不是 ${TAG}"

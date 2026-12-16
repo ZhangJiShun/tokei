@@ -318,9 +318,64 @@ def new_quota_detail(work, template, new_cache, now):
                                            common.tokei_config(), now)
 
 
+def _round_project(usage):
+    return {"tokens": int(usage.get("tokens", 0)), "cost": round(float(usage.get("cost", 0) or 0), 6),
+            "cost_cny": round(float(usage.get("cost_cny", 0) or 0), 6),
+            "models": {k: int(v) for k, v in (usage.get("models") or {}).items()},
+            "sessions": sorted(str(x) for x in (usage.get("sessions") or []))}
+
+
+def diagnose_extras(extras, result):
+    """每个工具：小时分布和按项目用量，新采集器自己给的和旧缓存算出的逐天比。"""
+    problems = 0
+    for tool in sorted(extras):
+        name = {"codex_reserve": "codex"}.get(tool, tool)
+        key = "reserve_days" if tool == "codex_reserve" else "days"
+        data = result.get(name) if isinstance(result.get(name), dict) else {}
+        table = data.get(key) if isinstance(data.get(key), dict) else {}
+        extra_projects = data.get("project_days") if isinstance(data.get("project_days"), dict) else {}
+        stats = {"hours_ok": 0, "hours_bad": 0, "hours_missing": 0, "proj_ok": 0, "proj_bad": 0,
+                 "proj_missing": 0, "proj_shape": 0}
+        sample = []
+        for day_key, want in extras[tool].items():
+            day = table.get(day_key) or extra_projects.get(day_key) or {}
+            if "hours" in want:
+                got = day.get("hours")
+                if not isinstance(got, list):
+                    stats["hours_missing"] += 1
+                elif [int(x or 0) for x in got] == want["hours"]:
+                    stats["hours_ok"] += 1
+                else:
+                    stats["hours_bad"] += 1
+                    sample.append(f"{day_key} hours")
+            if "projects" in want:
+                usage = data.get("project_usage_days") if tool != "codex_reserve" else None
+                got = (usage or {}).get(day_key) if isinstance(usage, dict) and day_key in usage \
+                    else day.get("projects")
+                if got is None:
+                    stats["proj_missing"] += 1
+                elif not isinstance(got, dict):
+                    stats["proj_shape"] += 1
+                elif {k: _round_project(v) for k, v in got.items()} == \
+                        {k: _round_project(v) for k, v in want["projects"].items()}:
+                    stats["proj_ok"] += 1
+                else:
+                    stats["proj_bad"] += 1
+                    sample.append(f"{day_key} projects")
+        bad = sum(v for k, v in stats.items() if not k.endswith("_ok"))
+        problems += bad
+        line = " ".join(f"{k}={v}" for k, v in stats.items() if v)
+        print(f"{'✓' if not bad else '✗'} {tool:18} {line}" + (f"  例：{sample[:2]}" if sample else ""))
+    return 1 if problems else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--keep", help="把两边的原始输出留在这个目录")
+    parser.add_argument("--diagnose-extras", action="store_true",
+                        help="逐个工具对照：新采集器逐日表自带的 hours / projects 和旧缓存算出的是否一致")
+    parser.add_argument("--no-inject", action="store_true",
+                        help="不从旧缓存注入小时和项目，直接用新采集器自己输出的逐日表（验证逐日明细是否到位）")
     parser.add_argument("--run-old", nargs=2, metavar=("OUT", "WORK"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.run_old:
@@ -350,7 +405,9 @@ def main():
         base.run_new(new_json, os.path.join(work, "new-cache"), ["-m", "collector"], list(ALL_TOOLS))
         old = json.load(open(old_out, encoding="utf-8"))
         today = date.fromisoformat(old["today"])
-        new = new_outputs(work, new_json, old["extras"], today)
+        if args.diagnose_extras:
+            return diagnose_extras(old["extras"], json.load(open(new_json, encoding="utf-8")))
+        new = new_outputs(work, new_json, {} if args.no_inject else old["extras"], today)
         ok = True
         for section in ("daily", "wrapped", "dashboard"):
             for period in PERIODS:

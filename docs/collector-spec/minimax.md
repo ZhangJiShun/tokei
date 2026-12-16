@@ -41,3 +41,7 @@
 ## 7. 对比结果（2026-12-15）
 
 本机没有 MiniMax Code 数据。脱敏样本 `tests/collector/fixtures/minimax/home`（由同目录 `make_fixture.py` 生成）：模型来自两份日志、来自 `model` 列、同会话兜底、无模型；推理对得上 / 对不上；全 0、时间缺失；计时四种配对；日志里的坏 JSON、空模型、半行、库里没有的轮次、非 `.log` 文件。4 天，完全相同 552，差异 0；热缓存重跑一致。日志轮转后证据保留、挂起轮次后到、半行补全、库重建在单元测试里覆盖。
+
+## 按项目的用量（project_usage_days）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`（形状与用法见 `commands.md` 第 2 节），以 `days` 结尾，不进账本。项目是会话的工作目录（没有的不进这张表）；token 含推理（只在 raw 的总数对得上时计入），模型行是展示用的模型名；成本是估算的。`days[日期]["hours"]` 本来就有。

@@ -31,3 +31,7 @@
 ## 5. 对比结果（2026-12-15）
 
 本机没有 Muse Code 数据。脱敏样本 `tests/collector/fixtures/musecode/home`（由同目录 `make_fixture.py` 生成）：两种层级与一个层级不对的文件、记录 ID 重复、运行配置模型 / 事件自带模型 / 无模型、两种缓存读写法与截断、秒 / 毫秒 / 微秒 / ISO 时间、坏 JSON、全 0、非 model_completed 事件、无 stream.id。5 天，完全相同 450，差异 0；热缓存重跑一致。
+
+## 按项目用量与小时分布（统计类命令用）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`，没有项目路径的用量记在 `""` 下（形状与用法见 `commands.md` 第 2 节）。它以 `days` 结尾，不进账本；逐日表里的 `projects`（项目名列表）保持原样。一个会话文件一个项目（`workspace_root`），会话标识是会话 ID（没有就用文件路径）；token 不含推理（已含在输出里）。`days[日期]["hours"]` 本来就有。

@@ -141,7 +141,7 @@ ensure_contains_mainline
 # ---------- 防盖掉：同一仓库的其他工作目录有没提交的改动 ----------
 # 例：Antigravity 在主目录改了还没提交，另一个讨论串在自己的 worktree 装机，App 就被换成不含那些改动的版本。
 # 只看会打进 App 的文件；当前目录的未提交改动本来就会被编进去，不用拦。
-APP_PATHSPECS=(Tokei usage.30s.py pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
+APP_PATHSPECS=(Tokei collector scripts/build-collector.sh pricing.json pricing_overrides.json doubaowork-quota.js scripts/sync-claude-sessions)
 ensure_no_dirty_worktrees() {
     [ "${TOKEI_ALLOW_DIRTY_OTHERS:-0}" = "1" ] && return 0
     git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || return 0
@@ -180,10 +180,11 @@ mkdir -p "$BUILD_DIR"
 rsync -a --delete \
     --exclude .build --exclude Tokei.app --exclude Tokei.dmg --exclude latest.json --exclude dmg_background.png \
     "$REPO/Tokei/" "$BUILD_DIR/Tokei/"
-cp "$REPO/pricing.json" "$REPO/pricing_overrides.json" "$REPO/usage.30s.py" "$REPO/doubaowork-quota.js" "$BUILD_DIR/"
-# package.sh 会把会话同步脚本打进安装包（Contents/Resources），这里要一起带过去。
+cp "$REPO/pricing.json" "$REPO/pricing_overrides.json" "$REPO/doubaowork-quota.js" "$BUILD_DIR/"
+rsync -a --delete --exclude __pycache__ "$REPO/collector/" "$BUILD_DIR/collector/"
+# package.sh 会把会话同步脚本和采集器打进安装包（Contents/Resources），这里要一起带过去。
 mkdir -p "$BUILD_DIR/scripts"
-cp "$REPO/scripts/sync-claude-sessions" "$BUILD_DIR/scripts/"
+cp "$REPO/scripts/sync-claude-sessions" "$REPO/scripts/build-collector.sh" "$BUILD_DIR/scripts/"
 
 # 签名：有稳定的本地证书就用它——这样每次重编译签名不变，钥匙串里存的 Provider 密钥不用重新保存；
 # 没有就退回 ad-hoc（每次编译签名都会变，可能要重新保存密钥）。

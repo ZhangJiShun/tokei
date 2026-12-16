@@ -166,7 +166,7 @@ Tokei 支持通过私有 Git 仓库在多台机器间同步用量数据。
 
 ```bash
 git clone <你的私有仓库> ~/.tokei/sync
-curl -fsSL https://dl.lanshuagent.com/tokei/usage.30s.py -o ~/.tokei/usage.30s.py
+curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz
 echo '{"sync_dir":"~/.tokei/sync","device_id":"'$(hostname -s)'","auto_sync":true,"sync_interval":30}' > ~/.tokei/config.json
 cat > ~/.tokei/tokei-sync.sh <<'SH'
 #!/usr/bin/env bash
@@ -191,7 +191,7 @@ stop_if_other_changes() {
     fi
 }
 stop_if_other_changes
-PYTHONPATH="$TOKEI" python3 "$TOKEI/usage.30s.py" --json >/dev/null
+python3 "$TOKEI/tokei-collector.pyz" --json >/dev/null
 [ -f "$device_file" ] || { echo "Tokei sync: 没有生成本机快照 $device_file" >&2; exit 1; }
 stop_if_other_changes
 git add -- ":(literal)$device_file"

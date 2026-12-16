@@ -47,7 +47,7 @@ public enum AntigravityWake {
     public static let toolId = "antigravity"
 
     /// 唤醒命令的工作目录名。agy 会把工作目录写进会话库，采集器按这个名字认出唤醒会话、不计入用量统计；
-    /// 采集器 `usage.30s.py` 里的 `_ANTIGRAVITY_WAKE_DIR_NAME` 必须相同（`tests/test_antigravity_wake.py` 守着）。
+    /// 采集器 `collector/tools/gemini.py` 里的 `WAKE_DIR_NAME` 必须相同（`tests/test_antigravity_wake.py` 守着）。
     public static let workDirectoryName = "tokei-agy-wake"
 
     public static let prompt = "Reply with the single word: ok"

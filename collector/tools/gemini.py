@@ -10,7 +10,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from ..core import ledger, paths, perf
+from ..core import ledger, memo, paths, perf
 from ..core.cache import ToolCache
 from ..core.models import display_name
 from ..core.pricing import _effort_aliases
@@ -445,9 +445,18 @@ def valid_entry(entry):
 
 
 def scan(book, ranges, cache_dir=None, dirs=None):
+    files = session_files(dirs)
+    # 会话库的新数据可能全在 -wal 里，签名把它算上
+    signatures = [(path, _shared.sqlite_signature(path)) if path.endswith(".db") else path for path in files]
+    parts = {"dirs": dirs, "files": memo.files_digest([p for p in signatures if isinstance(p, str)]),
+             "databases": [p for p in signatures if not isinstance(p, str)], "rules": RULES_VERSION}
+    return memo.run(TOOL, parts, lambda: _scan(book, ranges, cache_dir, files), book, ranges, cache_dir)
+
+
+def _scan(book, ranges, cache_dir, files):
     cache = ToolCache(TOOL, RULES_VERSION, cache_dir, valid_entry=valid_entry).load()
     entries = {}
-    for path in session_files(dirs):
+    for path in files:
         try:
             st = os.stat(path)
         except OSError:

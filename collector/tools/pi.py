@@ -15,7 +15,7 @@ from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
 
 TOOL = "pi"
-RULES_VERSION = 2   # 逐日记录带小时分布
+RULES_VERSION = 3   # 逐日记录带小时分布、会话带工作目录
 PARSER_VERSION = 7  # 账本来源快照的口径版本
 
 # 厂商把真实作答的模型报成这些名字时，说不出是哪个模型
@@ -201,11 +201,12 @@ _MARKERS = ('"usage"', '"type":"session"', '"type": "session"')
 
 
 def read_session(path, book):
-    """会话文件 → (会话 ID, 逐日用量)。每条带用量的助手消息都算（同一文件内不去重）。"""
-    sid, days = os.path.basename(path), {}
+    """会话文件 → (会话 ID, 逐日用量, 工作目录)。每条带用量的助手消息都算（同一文件内不去重）。"""
+    sid, days, project = os.path.basename(path), {}, None
     for _number, record in json_lines(path, _MARKERS):
         if record.get("type") == "session":
             sid = str(record.get("id") or sid)   # 对象、列表当 ID 时也能放进会话集合
+            project = record.get("cwd") or project
             continue
         found = assistant_usage(record)
         if found is None:
@@ -224,10 +225,23 @@ def read_session(path, book):
             seconds, first, includes_wait = timing
             perf.add_sample(day.setdefault("perf", {}), model, tokens[1], seconds, first,
                             includes_wait=includes_wait)
-    return sid, days
+    return sid, days, project
 
 
 # ---------------------------------------------------------------- 汇总
+
+def project_usage(entries, session, total=_shared.token_total, cost=True):
+    """{日期: {项目路径: 用量}}（形状见 commands/inputs.py）：一个缓存条目一个项目；session(路径, 条目) 给出会话标识，
+    total 是这个工具的 token 口径，cost=False 的工具成本记 0。Pi 系和 Kimi、Muse、Command Code 共用。"""
+    usage = {}
+    for path, entry in entries.items():
+        project = entry.get("proj") if isinstance(entry.get("proj"), str) else ""
+        for day_key, day in entry["days"].items():
+            _shared.add_project_usage(
+                usage, day_key, project, total(day), day.get("cost", 0) if cost else 0.0,
+                {model: total(row) for model, row in (day.get("models") or {}).items()}, [session(path, entry)])
+    return usage
+
 
 def valid_entry(entry):
     return isinstance(entry.get("sig"), str) and _shared.valid_token_days(entry.get("days")) \
@@ -248,10 +262,10 @@ def scan(book, ranges, cache_dir=None):
         entry = cache.files.get(path)
         if not entry or entry["sig"] != signature:
             try:
-                sid, days = read_session(path, book)
+                sid, days, project = read_session(path, book)
             except OSError:
                 continue
-            entry = {"sig": signature, "sid": sid, "days": days}
+            entry = {"sig": signature, "sid": sid, "days": days, "proj": project}
             cache.put(path, entry)
         entries[path] = entry
     cache.keep_only(entries)
@@ -274,4 +288,5 @@ def scan(book, ranges, cache_dir=None):
     for day_key, day in ledger.reconcile(TOOL, days, sources).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
-    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days,
+            "project_usage_days": project_usage(entries, lambda path, entry: path)}

@@ -19,7 +19,7 @@ from . import _shared
 
 TOOL = "copilot"
 LEDGER_VERSION = 7   # 逐日记录的口径版本，账本据此替换旧版本算错的天
-RULES_VERSION = 2   # 2：逐日记录带项目
+RULES_VERSION = 3   # 3：逐日记录的项目带用量；2：带项目
 _DB_SUFFIXES = (".db", ".sqlite")
 _ALIASES = (("inputTokens", "input_tokens", "prompt_tokens", "input"),
             ("outputTokens", "output_tokens", "completion_tokens", "output"),
@@ -155,7 +155,19 @@ def add_record(days, day_key, event):
     if event["session"] not in day.setdefault("sessions", []):
         day["sessions"].append(event["session"])
     if event.get("project"):
-        day.setdefault("projects", {}).setdefault(event["project"], {})
+        _add_footprint(day, event["project"], _shared.token_total(event["usage"]), event["usage"]["models"],
+                       event["session"])
+
+
+def _add_footprint(day, project, tokens, models, session):
+    """当天在这个项目里的用量：token（只有输出和推理）、模型、会话。"""
+    bucket = day.setdefault("projects", {}).setdefault(
+        project, {"tokens": 0, "cost": 0.0, "models": {}, "sessions": []})
+    bucket["tokens"] += tokens
+    for model, usage in models.items():
+        bucket["models"][model] = bucket["models"].get(model, 0) + _shared.token_total(usage)
+    if session and session not in bucket["sessions"]:
+        bucket["sessions"].append(session)
 
 
 # ---------------------------------------------------------------- 一个文件
@@ -178,7 +190,8 @@ def read_database(path):
             _report(day, inp, cr, cw)
             _shared.add_usage(day, out=visible, reason=thinking, model=model)
             if isinstance(cwd, str) and cwd:
-                day.setdefault("projects", {}).setdefault(cwd, {})
+                _add_footprint(day, cwd, visible + thinking, {model: {"out": visible, "reason": thinking}} if model else {},
+                               session if isinstance(session, str) else None)
             if isinstance(session, str) and session:
                 if session not in day.setdefault("sessions", []):
                     day["sessions"].append(session)
@@ -369,11 +382,14 @@ def scan(book, ranges, cache_dir=None):
     cache.keep_only(entries)
     cache.save()
 
-    days, day_sessions, day_projects = {}, {}, {}
+    days, day_sessions, day_projects, project_usage = {}, {}, {}, {}
     for path, by_day in canonical_days(entries).items():
         for day_key, day in by_day.items():
             if not ranges.keys_for(day_key):
                 continue
+            for project, bucket in (day.get("projects") or {}).items():
+                _shared.add_project_usage(project_usage, day_key, project, bucket.get("tokens", 0),
+                                          bucket.get("cost", 0), bucket.get("models"), bucket.get("sessions") or ())
             _shared.merge_day(days.setdefault(day_key, _shared.new_day()), day)
             day_sessions.setdefault(day_key, set()).update(day.get("sessions") or [entries[path]["sid"]])
             day_projects.setdefault(day_key, set()).update(day.get("projects") or {})
@@ -388,7 +404,8 @@ def scan(book, ranges, cache_dir=None):
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day.get("sessions") or day_sessions.get(day_key, set()))
-    return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+    return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()}, "days": days,
+            "project_usage_days": project_usage}
 
 
 def _upgrade_archived_days(live):

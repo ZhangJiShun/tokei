@@ -519,6 +519,10 @@ class Ledger:
         self.mark_dirty()
 
     def prepare_unpriced(self, tool, book):
+        """无单价成本迁移（只对 UNPRICED_COST_TOOLS）。其他工具（如成本是精确值的 CodeBuddy）不迁移：
+        迁移标记只为这几个工具落盘，别的工具每轮都会重新“迁移”一次并把账本标脏、白写一遍。"""
+        if tool not in UNPRICED_COST_TOOLS:
+            return
         key = f"{tool}_unpriced_schema"
         data = self._loaded()
         if data.get(key) == UNPRICED_COST_SCHEMA:

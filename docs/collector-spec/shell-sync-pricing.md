@@ -17,7 +17,10 @@
 - `--json --no-sync-snapshot`（主刷新）、`--json --no-sync-snapshot --local-only`（首屏）：读标准输出；
   `DataLoader.runScript` 把所有 `_` 开头的键删掉后解码，`_errors` 只用来写日志。
 - `--update-prices`（AppDelegate、设置页）、`--update-unknown`（设置页）：设置页读标准输出的最后几行显示结果。
-- 同步层（`Sync/`）用 `--write-sync` 生成本机快照。
+- 同步层（`Sync/`）用 `--write-sync --device-id 设备名 --sync-dir 目录` 生成本机快照：这两个参数盖过 config.json 里的
+  同名设置（`sync.override_config`），App 读到的 Claude 额度经环境变量 `TOKEI_CLAUDE_QUOTA_JSON` 交给采集器。
+  App 以 `python3 -c <启动代码> <包内 collector 目录> 参数…` 运行（`DataLoader.scriptLauncherPython`，字节码缓存在
+  `~/.tokei/cache/pycache`，不写进 App 包）；Linux 设备下载发布页附件 `tokei-collector.pyz` 后 `python3 tokei-collector.pyz …`。
 - **SwiftBar 文本输出（不带参数的 `main()`）：App、安装脚本、文档都不再用，不实现。**
   不带参数、也不带任何已知命令时，新采集器照原来的参数解析走（只输出采集 JSON）。
 
@@ -88,10 +91,9 @@
 - `_range_bounds`：`today / yesterday / week / last_week / month / year` 各 `{start, end}`（ISO 日期，end 为开区间），
   `all` 为 `{start: null, end: null}`。`week` 的 end 是周一 + 7 天，`month`、`year` 的 end 是下个月/下一年的 1 号。
   `yesterday.end` = 今天，`last_week.end` = 本周一。
-- `_dashboard`：`{"daily": [...], "wrapped": {"all", "1d", "7d", "30d", "365d"}}`。**数据来自并行会话 B 的
-  统计命令（`--daily-costs` 和 `--wrapped` 的同一份计算）**。本模块只定义取数接口：
-  `sync.Sources.dashboard() -> dict | None`，默认实现去找 `collector.dashboard.sync_dashboard()`，模块还不存在就返回 `None`，
-  此时快照不带 `_dashboard`（对端数据页退化，设备照样计入——`sync.md` 第 3 节已规定）。
+- `_dashboard`：`{"daily": [...], "wrapped": {"all", "1d", "7d", "30d", "365d"}}`，由 `collector/dashboard.py` 的
+  `sync_dashboard()` 现算（统计命令 `--daily-costs` 和 `--wrapped` 的同一份计算）。取数接口 `sync.Sources.dashboard()`，
+  返回空时快照不带 `_dashboard`（对端数据页退化，设备照样计入——`sync.md` 第 3 节已规定）。
 - `_ledger`（仅 `--write-sync`）：账本全文，`ledger["tools"]` 非空才附。**数据来自会话 A**：接口
   `sync.Sources.ledger() -> dict`，默认读 `~/.tokei/ledger.json`（只读，不做备份恢复，读不出来抛 `LedgerUnreadable`）；
   A 的账本模块落地后把默认实现换成它。账本读不出来时 `--write-sync` 退出码 1、不写快照（旧脚本 `readonly` 行为）；

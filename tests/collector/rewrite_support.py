@@ -72,7 +72,9 @@ class CollectorTestCase(unittest.TestCase):
         self.cache = os.path.join(self.work, "cache")
         os.makedirs(self.home)
         patched = {"HOME": self.home, "TOKEI_CODEX_DIR": None, "TOKEI_CODEX_ARCHIVED_DIR": None,
-                   "TOKEI_HOME": None, "TOKEI_COLLECTOR_CACHE_DIR": None, **dict.fromkeys(TOOL_DIR_ENV)}
+                   "TOKEI_HOME": None, "TOKEI_COLLECTOR_CACHE_DIR": None, **dict.fromkeys(TOOL_DIR_ENV),
+                   # 工具测试检验真实扫描和增量缓存；整工具结果复用单独测（test_memo.py）
+                   "TOKEI_NO_SCAN_MEMO": "1"}
         for key, value in patched.items():
             previous = os.environ.get(key)
             self.addCleanup(self._restore_env, key, previous)

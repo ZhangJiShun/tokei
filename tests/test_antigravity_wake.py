@@ -34,6 +34,10 @@ class AntigravityWakeCollectorTests(unittest.TestCase):
         m = re.search(r'static let workDirectoryName = "([^"]+)"', swift)
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), USAGE._ANTIGRAVITY_WAKE_DIR_NAME)
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from collector.tools import gemini
+        self.assertEqual(m.group(1), gemini.WAKE_DIR_NAME, "App 跑的新采集器也要认得唤醒会话")
 
     def test_wake_conversation_is_skipped_and_others_are_not(self):
         with tempfile.TemporaryDirectory() as tmp:

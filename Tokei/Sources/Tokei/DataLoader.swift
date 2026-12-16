@@ -13,18 +13,19 @@ final class DataLoader {
         var timedOut: Bool
     }
 
+    /// 采集器：App 包里的 `collector` 包目录；没有安装包时（开发直接运行）用用户目录的 tokei-collector.pyz。
     static var scriptPath: String = {
-        let userScript = TokeiPaths.collectorScriptFile.path
+        let userCollector = TokeiPaths.collectorScriptFile.path
         if let bundled = Bundle.main.resourcePath {
-            let bundledScript = (bundled as NSString).appendingPathComponent("usage.30s.py")
-            if FileManager.default.fileExists(atPath: bundledScript) {
+            let bundledCollector = (bundled as NSString).appendingPathComponent("collector")
+            if FileManager.default.fileExists(atPath: (bundledCollector as NSString).appendingPathComponent("__main__.py")) {
                 syncToUserDir(from: bundled)
-                // App 与采集逻辑随同一个安装包运行。用户目录的脚本供独立 CLI 使用，
+                // App 与采集逻辑随同一个安装包运行。用户目录的 .pyz 供独立命令行和其他设备使用，
                 // 可能由其他版本安装包写入，不能用它替换当前 App 的采集逻辑。
-                return bundledScript
+                return bundledCollector
             }
         }
-        return userScript
+        return userCollector
     }()
 
     private static let lastUsageURL = TokeiPaths.lastUsageFile
@@ -680,8 +681,14 @@ final class DataLoader {
             try? data.write(to: manifestURL, options: .atomic)
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifestURL.path)
         }
+        if lastDeepSeekSweep.map({ now.timeIntervalSince($0) >= 24 * 3600 }) ?? true {
+            lastDeepSeekSweep = now
+            DeepSeekCacheSweep.run(root: outputRoot, keep: Set(manifest.keys.map { String($0.dropLast(".zstd".count)) }), now: now)
+        }
         return outputRoot
     }
+
+    private static var lastDeepSeekSweep: Date?
 
     private static func isoToEpoch(_ s: String?) -> Int? {
         guard let s = s else { return nil }
@@ -864,79 +871,55 @@ final class DataLoader {
         return "/usr/bin/env"
     }()
 
-    /// 以 __main__ 身份导入采集器，字节码缓存放到 ~/.tokei/cache/pycache。直接运行
-    /// `python3 usage.30s.py` 时 Python 不缓存主脚本，每轮刷新都要把七十多万字节的脚本重新编译一遍。
-    /// 缓存目录在 App 包外面，不会写进 Contents/Resources 破坏签名，所以环境里即使设了
-    /// PYTHONDONTWRITEBYTECODE 也照样写；不支持 pycache_prefix 的老 Python（3.8 以前）干脆不写缓存。
-    private static let scriptLauncherPython = """
-    import importlib.util
+    /// 以 `python3 -m collector` 的方式运行采集器（包目录或 .pyz 都行），字节码缓存放到
+    /// ~/.tokei/cache/pycache：缓存目录在 App 包外面，不会把 __pycache__ 写进 Contents/Resources
+    /// 破坏签名（codesign: a sealed resource is missing or invalid），所以环境里即使设了
+    /// PYTHONDONTWRITEBYTECODE 也照样写，每轮刷新不必重新编译。不支持 pycache_prefix 的老 Python 不写缓存。
+    /// 第一个参数是采集器路径，其余原样交给采集器。
+    static let scriptLauncherPython = """
     import os
+    import runpy
     import sys
 
-    script_path = sys.argv[1]
-    sys.argv = sys.argv[1:]
+    target = sys.argv[1]
+    root = target if target.endswith(".pyz") else os.path.dirname(target)
+    sys.argv = ["tokei-collector"] + sys.argv[2:]
     if sys.version_info >= (3, 8):
         sys.pycache_prefix = os.path.join(os.path.expanduser("~"), ".tokei", "cache", "pycache")
         sys.dont_write_bytecode = False
     else:
         sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location("__main__", script_path)
-    if spec is None or spec.loader is None:
-        raise SystemExit(1)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["__main__"] = module
-    spec.loader.exec_module(module)
+    sys.path.insert(0, root)
+    runpy.run_module("collector", run_name="__main__", alter_sys=True)
     """
 
-    /// 这段脚本以模块方式导入 App 包里的采集器。不关掉字节码缓存的话，Python 会把
-    /// __pycache__ 写进 Contents/Resources，App 签名随即失效
-    /// （codesign: a sealed resource is missing or invalid）。
-    private static let syncSnapshotPython = """
-    import importlib.util
+    /// 同步快照：采集器的 `--write-sync`，设备名和同步目录由 App 直接给（盖过 config.json）。
+    /// App 读到的 Claude 额度作为第二个参数传进来，由这段前置代码放进环境变量 TOKEI_CLAUDE_QUOTA_JSON
+    /// （同步层运行命令时会清理环境，不能靠继承）。
+    static let syncSnapshotPython = """
     import os
     import sys
 
-    sys.dont_write_bytecode = True
-    script_path, device_id, sync_dir, claude_quota = sys.argv[1:5]
+    claude_quota = sys.argv.pop(2)
     if claude_quota:
         os.environ["TOKEI_CLAUDE_QUOTA_JSON"] = claude_quota
-    spec = importlib.util.spec_from_file_location("tokei_usage_sync", script_path)
-    if spec is None or spec.loader is None:
-        raise SystemExit(1)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    orig_load = module._load_tokei_config
-    def _patched_config():
-        cfg = orig_load()
-        if not isinstance(cfg, dict):
-            cfg = {}
-        cfg["device_id"] = device_id
-        cfg["sync_dir"] = sync_dir
-        return cfg
-    module._load_tokei_config = _patched_config
-    raise SystemExit(module.write_sync_snapshot())
-    """
+    """ + "\n" + scriptLauncherPython
 
     static func syncSnapshotCommand(deviceID: String, syncDir: String) -> SyncCommand {
         let claudeQuota = nativeClaudeQuotaJSON() ?? ""
+        let collectorArgs = ["-c", syncSnapshotPython, scriptPath, claudeQuota,
+                             "--write-sync", "--device-id", deviceID, "--sync-dir", syncDir]
         if pythonPath == "/usr/bin/env" {
             return SyncCommand(
                 executable: "/usr/bin/env",
-                arguments: [
-                    "python3", "-c", syncSnapshotPython,
-                    scriptPath, deviceID, syncDir, claudeQuota,
-                ],
+                arguments: ["python3"] + collectorArgs,
                 supervisorExecutable: "/usr/bin/env",
                 supervisorArguments: ["python3"]
             )
         }
         return SyncCommand(
             executable: pythonPath,
-            arguments: [
-                "-c", syncSnapshotPython,
-                scriptPath, deviceID, syncDir, claudeQuota,
-            ],
+            arguments: collectorArgs,
             supervisorExecutable: pythonPath
         )
     }

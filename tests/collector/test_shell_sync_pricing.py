@@ -285,10 +285,21 @@ class SyncTests(Isolated):
         self.assertEqual(snapshot["_dashboard"]["daily"], [{"date": "2026-12-15"}])
         self.assertNotIn("quota_identity", snapshot)
 
-    def test_snapshot_without_dashboard_provider_just_omits_it(self):
+    def test_snapshot_without_dashboard_data_just_omits_it(self):
         sync_dir = self.write_snapshot_config()
-        self.assertTrue(sync.write_configured({"claude": {}}, sync.Sources()))
+
+        class Sources(sync.Sources):
+            def dashboard(self):
+                return None
+
+        self.assertTrue(sync.write_configured({"claude": {}}, Sources()))
         self.assertNotIn("_dashboard", json.load(open(os.path.join(sync_dir, "dev.json"))))
+
+    def test_default_dashboard_source_is_the_collector_dashboard(self):
+        from collector import dashboard
+        with mock.patch.object(dashboard, "sync_dashboard", return_value={"daily": [], "wrapped": {}}) as made:
+            self.assertEqual(sync.Sources().dashboard(), {"daily": [], "wrapped": {}})
+        made.assert_called_once_with()
 
     def test_missing_or_bad_config_writes_nothing(self):
         self.assertFalse(sync.write_configured({}))

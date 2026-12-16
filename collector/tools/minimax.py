@@ -21,6 +21,7 @@ from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
+from .opencode import project_usage_of
 
 TOOL = "minimax"
 RULES_VERSION = 2   # 逐日带小时、项目、成本口径版本
@@ -475,4 +476,4 @@ def scan(book, ranges, cache_dir=None):
                               + row["cr"] / 1e6 * p["cache_read"] + row["cw"] / 1e6 * p["cache_write"])
     return {"ranges": {key: _shared.reprice_rows(_shared.token_range(bucket, book), book, formula)
                        for key, bucket in buckets.items()},
-            "days": days}
+            "days": days, "project_usage_days": project_usage_of(days)}

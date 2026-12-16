@@ -14,6 +14,7 @@ from ..core.cache import ToolCache
 from ..core.models import display_name, token_model_rows
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
+from .opencode import project_usage_of
 
 TOOL = "devin"
 RULES_VERSION = 2   # 逐日带小时、项目、成本口径版本
@@ -292,4 +293,4 @@ def scan(book, ranges, cache_dir=None):
         result[key] = _shared.token_range(bucket, book)
         result[key]["models"] = model_rows(bucket["models"], book)
         reprice(result[key], book)
-    return {"ranges": result, "days": days}
+    return {"ranges": result, "days": days, "project_usage_days": project_usage_of(days)}

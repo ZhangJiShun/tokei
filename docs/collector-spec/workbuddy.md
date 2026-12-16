@@ -59,3 +59,7 @@
 
 - 本机真实数据：workbuddy（`~/.workbuddy/projects` 159 个会话文件，含运行日志）38 天，完全相同 1841，差异 0；workbuddy_ai、codebuddy 本机没有数据（空结果各 91 相同）。三者热缓存重跑与冷启动完全一致。
 - 脱敏样本 `tests/collector/fixtures/workbuddy/home`（一个 HOME 里同时放三个工具）：workbuddy 5 天，完全相同 604；workbuddy_ai 2 天，完全相同 317；codebuddy 2 天，完全相同 328；差异均为 0，热缓存一致。覆盖：输入含缓存（OpenAI 写法 + 归一化写法）与不含缓存（Anthropic 写法）、只有点数的记录、坏行、没时间、全 0、秒级与 ISO 时间、无任何 ID 的记录、会话分叉的重复（相同 / 更大）、运行日志耗时（两行齐全 / 只有首字）、端到端回退、无公开价模型、CodeBuddy 跨会话同一请求 ID、型号 ID 优先、非精确价记 0。样本按真实格式构造，内容、路径、ID 是虚构的。
+
+## 按项目的用量（project_usage_days）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`（形状与用法见 `commands.md` 第 2 节），以 `days` 结尾，不进账本。没有工作目录的记录记在 `""` 下；一个会话文件一个项目（记录里的 `cwd`），会话标识是记录里的会话 ID（没有就用文件的会话）；token 不含点数，成本是按价格表估的（CodeBuddy 只认精确型号），模型行是记录里的原模型名。workbuddy、workbuddy_ai、codebuddy 同一个扫描、各出各的。每天的 `hours`（逐记录按小时累加 token）只补在对外输出的逐日表里，账本拿到的逐日记录不变（小时分布本来就在各会话的来源快照里）。

@@ -16,7 +16,7 @@ from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "opencode"
-RULES_VERSION = 2   # 2：逐日记录带小时分布
+RULES_VERSION = 3   # 3：逐日记录带按项目的足迹（project_usage_days 用）；2：带小时分布
 COST_VERSION = 6    # 账本按它判断新记录能否替换旧记录
 
 
@@ -267,6 +267,7 @@ def valid_entry(entry):
 def scan(book, ranges, cache_dir=None):
     cache = ToolCache(TOOL, RULES_VERSION, cache_dir, valid_entry=valid_entry).load()
     live, days, sessions, seen = {}, {}, {}, set()
+    footprints = {}
     prices = _shared.price_fingerprint(book)   # 缓存里存的是估算后的成本
 
     path = database()
@@ -275,7 +276,7 @@ def scan(book, ranges, cache_dir=None):
         entry = cache.files.get(path)
         if not entry or entry.get("sig") != signature or "ids" not in entry:
             try:
-                db_days, ids = read_database(path, book)
+                db_days, ids = read_database(path, book, with_projects=True)
                 entry = {"sig": signature, "days": db_days, "ids": ids}
                 cache.put(path, entry)
             except Exception:
@@ -286,6 +287,7 @@ def scan(book, ranges, cache_dir=None):
             for day_key, day in entry["days"].items():
                 if ranges.keys_for(day_key):
                     _shared.merge_day(days.setdefault(day_key, _shared.new_day()), day)
+                    footprints[day_key] = day
                     sessions.setdefault(day_key, set()).update(day.get("sessions", []))
 
     # 老版本每条消息一个 JSON 文件；数据库里已有的消息不再算
@@ -329,4 +331,17 @@ def scan(book, ranges, cache_dir=None):
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day.get("sessions", []))
-    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days,
+            "project_usage_days": project_usage_of(footprints)}
+
+
+def project_usage_of(days):
+    """逐日表里带的按项目足迹（{项目路径: {tokens, cost, models, sessions}}）→ project_usage_days。
+    只认有项目路径的；没挂项目的用量不在这里。"""
+    usage = {}
+    for day_key, day in days.items():
+        for project, bucket in (day.get("projects") or {}).items():
+            if project and isinstance(bucket, dict):
+                _shared.add_project_usage(usage, day_key, project, bucket.get("tokens", 0), bucket.get("cost", 0),
+                                          bucket.get("models"), bucket.get("sessions") or ())
+    return usage

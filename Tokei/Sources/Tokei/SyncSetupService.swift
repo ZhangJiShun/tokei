@@ -5,6 +5,8 @@ import TokeiUpdateSecurity
 enum SyncSetupService {
     /// 公开仓库里文件的直链前缀：Linux 同步脚本、安装说明都从这里取。
     static let publicRawBase = "https://raw.githubusercontent.com/ZhangJiShun/tokei/glass-redesign"
+    /// 单文件采集器：每次发版作为发布页附件上传，Linux 设备从这里下载。
+    static let collectorDownloadURL = "https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz"
 
     static func gitRemoteUrl(_ dir: String) -> String {
         let expanded = (dir as NSString).expandingTildeInPath
@@ -34,7 +36,7 @@ enum SyncSetupService {
             -c core.fsmonitor=false \
             clone \(quotedRemote) ~/.tokei/sync
         fi
-        curl -fsSL \(publicRawBase)/usage.30s.py -o ~/.tokei/usage.30s.py
+        curl -fsSL \(collectorDownloadURL) -o ~/.tokei/tokei-collector.pyz
         cat > ~/.tokei/config.json <<JSON
         {"sync_dir":"~/.tokei/sync","device_id":"$(hostname -s)","auto_sync":true,"sync_interval":30}
         JSON
@@ -392,27 +394,9 @@ enum SyncSetupService {
           || fail 23 "无法复核快照前本地提交"
         [ "$verified_pre_snapshot_head" = "$pre_snapshot_head" ] \
           || fail 23 "快照前历史审计期间 HEAD 已被其他进程修改"
-        python3 - "$HOME/.tokei/usage.30s.py" "$repo" "$device_id" <<'PY' \
+        python3 "$HOME/.tokei/tokei-collector.pyz" --write-sync \
+          --device-id "$device_id" --sync-dir "$repo" \
           || fail 24 "生成本机数据快照失败"
-        import importlib.util
-        import sys
-
-        script_path, sync_dir, device_id = sys.argv[1:]
-        spec = importlib.util.spec_from_file_location("tokei_usage_sync", script_path)
-        if spec is None or spec.loader is None:
-            raise RuntimeError("无法加载 usage 脚本")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        module._load_tokei_config = lambda: {
-            "sync_dir": sync_dir,
-            "device_id": device_id,
-        }
-        writer = getattr(module, "write_sync_snapshot", None)
-        if not callable(writer):
-            raise RuntimeError("usage 脚本缺少 write_sync_snapshot")
-        raise SystemExit(writer())
-        PY
 
         matches=$(sync_git ls-files --cached --others --exclude-standard \
           -- "$device_pathspec") \

@@ -117,18 +117,26 @@ def to_legacy(result, scanners=None):
     return result
 
 
-def build(scanners, local_only=False, cache_dir=None, env=None):
-    """`--json` 要输出的完整数据。local_only 时不联网：只有 Codex 额度读本机已有的读数，其余给空形状。"""
+def build(scanners, local_only=False, cache_dir=None, env=None, ledger=None):
+    """`--json` 要输出的完整数据。local_only 时不联网：只有 Codex 额度读本机已有的读数，其余给空形状。
+
+    和旧脚本一样每次都与历史账本对账（ledger 不给就用默认的 ~/.tokei/ledger.json）；联网那一轮顺手更新
+    账号逐日用量表。扫完再记额度周期读数和 Antigravity 逐次用量（见 commands/refresh.py）。"""
+    from .commands import refresh
+    from .core.ledger import Ledger
+
     ctx = Context(env)
     ctx.local_only = local_only
     known = quota_sources.available()
     asked = [name for name in known if name == "codex"] if local_only else known
-    result = collect(scanners, list(scanners), cache_dir=cache_dir, quotas=asked, quota_context=ctx)
+    result = collect(scanners, list(scanners), cache_dir=cache_dir, quotas=asked, quota_context=ctx,
+                     ledger=ledger if ledger is not None else Ledger(), provider_days=not local_only)
     if local_only:
         result.setdefault("quota_identity", {})
         for name in known:
             if name not in asked:
                 quota_sources.place(result, name, {})
+    refresh.after_refresh(result, cache_dir)
     return to_legacy(result, scanners)
 
 
@@ -175,6 +183,15 @@ def run_write_sync(scanners, env=None, sources=None, cache_dir=None):
 
 # ---------------------------------------------------------------- 分发
 
+def _option(args, name):
+    """`--name 值`；没给或后面没有值返回 None。"""
+    if name in args:
+        index = args.index(name)
+        if index + 1 < len(args):
+            return args[index + 1]
+    return None
+
+
 def dispatch(argv=None, scanners=None, stdin=None, out=None):
     """认得的命令返回退出码；不认得返回 None。"""
     args = list(sys.argv[1:] if argv is None else argv)
@@ -193,6 +210,7 @@ def dispatch(argv=None, scanners=None, stdin=None, out=None):
         ctx = Context({**env, **keys})
         return grok_bot_import.run(args[index + 1:index + 3], ctx=ctx)
     if "--write-sync" in args or "--json" in args:
+        sync.override_config(_option(args, "--device-id"), _option(args, "--sync-dir"))
         env.update(read_provider_keys(stdin))
         env.pop("TOKEI_PROVIDER_KEYS_STDIN", None)
         if "--write-sync" in args:

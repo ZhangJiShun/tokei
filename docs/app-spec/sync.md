@@ -5,7 +5,7 @@
 升级以后，不需要任何操作就继续正常同步。
 
 同步分两头：
-- **快照写入**由 Python 采集器负责（`usage.30s.py` 的 `write_sync_snapshot`），不在本层。
+- **快照写入**由 Python 采集器负责（`collector` 的 `--write-sync`，见 `docs/collector-spec/shell-sync-pricing.md`），不在本层。
 - **App 同步层**负责：读写同步配置、读其他设备的快照、把多台设备的用量合成「全部设备」、
   在同步仓库里跑一次「生成快照 → 提交 → 拉取 → 变基 → 推送」的 Git 事务。
 
@@ -58,7 +58,7 @@
 同步仓库是一个普通 Git 仓库（工作树根目录下有 `.git` 目录），分支 `main`，远端 `origin`。
 仓库根目录下每台设备一个 `<设备名>.json`。
 
-快照是一个 JSON 对象，顶层既有用量字段（和 `usage.30s.py --json` 的输出同构，`claude`、`codex`……），
+快照是一个 JSON 对象，顶层既有用量字段（和采集器 `--json` 的输出同构，`claude`、`codex`……），
 也有以下划线开头的元数据：
 
 | 键 | 必需 | 含义 |

@@ -41,3 +41,7 @@
 本机没有 Prime Agent 数据：空结果完全相同 89，差异 0，热缓存一致。
 
 脱敏样本 `tests/collector/fixtures/prime_agent/home`：sessions 与 session-artifacts 两处副本（残缺副本被舍弃、更全的副本在 artifacts 里）、`model_change` 补模型、`model_change` 之前没有模型、外层 id / message.id 重复去重、无 id 按行号各算一次、按价估成本、全 0、坏行、只有用户消息的会话、没有 session 行的文件、占位 responseModel。5 天，完全相同 420，差异 0；热缓存重跑一致。
+
+## 按项目用量与小时分布（统计类命令用）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`，没有项目路径的用量记在 `""` 下（形状与用法见 `commands.md` 第 2 节）。它以 `days` 结尾，不进账本；逐日表里的 `projects`（项目名列表）保持原样。一个会话文件一个项目，会话标识是选中的那份副本的文件路径；和天表一样按记录 ID 去重（同一文件里重复写的记录只算一次）。`days[日期]["hours"]` 本来就有。与旧脚本缓存的不同：旧脚本算 `hours` 和按项目用量的缓存没去重，重复记录会算两遍，而旧脚本主刷新的逐日表是去重的；这里统一去重，与主刷新零差异优先。

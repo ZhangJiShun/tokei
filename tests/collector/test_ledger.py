@@ -14,6 +14,7 @@ from datetime import date, timedelta
 
 from collector.core import ledger as ledger_module
 from collector.core.ledger import Ledger, LedgerReadError, validate
+from collector.core.pricing import PriceBook
 
 CASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "ledger", "cases.json")
 TODAY = date.today()
@@ -200,3 +201,25 @@ class OpenAndFlush(LedgerTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnpricedMigrationRunsOnce(LedgerTestCase):
+    """无单价成本迁移只对名单里的工具做，做完的标记落盘，下一轮不再标脏（否则每次刷新都重写账本）。"""
+
+    def test_tool_outside_the_list_is_not_migrated(self):
+        self.write({"v": 1, "tools": {}})
+        book = Ledger(self.path).open()
+        book.prepare_unpriced("codebuddy", PriceBook())
+        self.assertFalse(book.dirty)
+        self.assertNotIn("codebuddy_unpriced_schema", book.data)
+
+    def test_listed_tool_migrates_once(self):
+        self.write({"v": 1, "tools": {"workbuddy": {}}})
+        book = Ledger(self.path).open()
+        book.prepare_unpriced("workbuddy", PriceBook())
+        self.assertTrue(book.dirty)
+        self.assertIsNone(book.flush())
+        self.assertEqual(self.read()["workbuddy_unpriced_schema"], ledger_module.UNPRICED_COST_SCHEMA)
+        again = Ledger(self.path).open()
+        again.prepare_unpriced("workbuddy", PriceBook())
+        self.assertFalse(again.dirty)

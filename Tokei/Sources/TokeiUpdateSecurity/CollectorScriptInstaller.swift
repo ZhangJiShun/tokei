@@ -1,76 +1,42 @@
 import Foundation
 
+/// 把 App 包里的单文件采集器和价格表装到 ~/.tokei，供命令行和其他设备的同步脚本使用。
+/// App 自己运行包内的 collector 目录，不读这里的副本。
 public enum CollectorScriptInstaller {
-    private static let revisionPrefix = "# TOKEI_COLLECTOR_REVISION="
-
-    private static func collectorRevision(at path: String) -> Int? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { handle.closeFile() }
-        let data = handle.readData(ofLength: 4096)
-        // Decode lines independently: the read limit may split a UTF-8
-        // character in a later comment without invalidating the ASCII revision.
-        for line in data.split(separator: 0x0A) {
-            guard let header = String(data: line, encoding: .utf8),
-                  header.hasPrefix(revisionPrefix) else { continue }
-            return Int(header.dropFirst(revisionPrefix.count)
-                .trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
-    }
-
-    private static func shouldPreserveInstalledScript(
-        installedPath: String,
-        bundledPath: String,
-        recordedRelease: String,
-        bundledRelease: String
-    ) -> Bool {
-        if let bundledRevision = collectorRevision(at: bundledPath) {
-            guard let installedRevision = collectorRevision(at: installedPath) else {
-                // Legacy custom builds can carry a larger app version while still
-                // lacking collector fixes shipped by the current bundle.
-                return false
-            }
-            if installedRevision != bundledRevision {
-                return installedRevision > bundledRevision
-            }
-        }
-        return UpdateSecurity.isNewerVersion(recordedRelease, than: bundledRelease)
-    }
+    public static let collectorName = "tokei-collector.pyz"
+    static let markerName = "collector.version"
 
     public static func sync(resourceDir: String, userDir: URL, bundledRelease: String) {
         let fileManager = FileManager.default
         try? fileManager.createDirectory(at: userDir, withIntermediateDirectories: true)
-        let markerPath = userDir.appendingPathComponent("script.version").path
-
-        for name in ["usage.30s.py", "pricing.json", "pricing_overrides.json"] {
+        installCollector(resourceDir: resourceDir, userDir: userDir, bundledRelease: bundledRelease)
+        // 价格表只在没有时放一份：用户目录里的可能被核价更新过，不能被安装包里的旧表盖掉
+        for name in ["pricing.json", "pricing_overrides.json"] {
             let source = (resourceDir as NSString).appendingPathComponent(name)
             let destination = userDir.appendingPathComponent(name).path
-            guard fileManager.fileExists(atPath: source) else { continue }
-
-            if name == "usage.30s.py" {
-                // 只升不降:旧版 app 启动不得用旧脚本覆盖新版脚本
-                if fileManager.fileExists(atPath: destination),
-                   let recorded = try? String(contentsOfFile: markerPath, encoding: .utf8)
-                       .trimmingCharacters(in: .whitespacesAndNewlines),
-                   !recorded.isEmpty,
-                   shouldPreserveInstalledScript(
-                       installedPath: destination,
-                       bundledPath: source,
-                       recordedRelease: recorded,
-                       bundledRelease: bundledRelease
-                   ) {
-                    continue
-                }
-                try? fileManager.removeItem(atPath: destination)
-                try? fileManager.copyItem(atPath: source, toPath: destination)
-                try? bundledRelease.write(
-                    toFile: markerPath,
-                    atomically: true,
-                    encoding: .utf8
-                )
-            } else if !fileManager.fileExists(atPath: destination) {
+            if fileManager.fileExists(atPath: source), !fileManager.fileExists(atPath: destination) {
                 try? fileManager.copyItem(atPath: source, toPath: destination)
             }
         }
+    }
+
+    /// 只升不降：已装的采集器来自更新版本的 App（collector.version 记的版本严格更高）时不覆盖，
+    /// 免得同时装着新旧两版 App、旧版启动时把采集器降级。同版本照样覆盖（开发装机版本号不变、代码会变）。
+    static func installCollector(resourceDir: String, userDir: URL, bundledRelease: String) {
+        let fileManager = FileManager.default
+        let source = (resourceDir as NSString).appendingPathComponent(collectorName)
+        let destination = userDir.appendingPathComponent(collectorName).path
+        let markerPath = userDir.appendingPathComponent(markerName).path
+        guard fileManager.fileExists(atPath: source) else { return }
+        if fileManager.fileExists(atPath: destination),
+           let recorded = try? String(contentsOfFile: markerPath, encoding: .utf8)
+               .trimmingCharacters(in: .whitespacesAndNewlines),
+           !recorded.isEmpty,
+           UpdateSecurity.isNewerVersion(recorded, than: bundledRelease) {
+            return
+        }
+        try? fileManager.removeItem(atPath: destination)
+        guard (try? fileManager.copyItem(atPath: source, toPath: destination)) != nil else { return }
+        try? bundledRelease.write(toFile: markerPath, atomically: true, encoding: .utf8)
     }
 }

@@ -16,7 +16,7 @@ from datetime import datetime
 from ..core import ledger, paths
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
-from . import _shared
+from . import _shared, pi
 
 TOOL = "kimicode"
 COST_VERSION = 6   # 账本按它判断新记录能否替换旧记录
@@ -266,4 +266,5 @@ def scan(book, ranges, cache_dir=None):
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day.get("sessions", []))
-    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days,
+            "project_usage_days": pi.project_usage(entries, lambda path, entry: entry["sid"] or path, cost=False)}

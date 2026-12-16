@@ -42,3 +42,7 @@
 
 - 本机真实数据：26 天，完全相同 826，差异 0。
 - 脱敏样本 `tests/collector/fixtures/grok/home`（覆盖估算计时、长提示翻倍、多模型拆分、unknown 行、agent-host 会话）：3 天，完全相同 622，差异 0。热缓存重跑与冷启动一致。
+
+## 按项目的用量（project_usage_days）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`（形状与用法见 `commands.md` 第 2 节），以 `days` 结尾，不进账本。用量记录按所属项目分桶（记录自带的项目，没有就用会话的项目；没有项目的不进这张表）；有项目的会话在摘要所在那天也留一笔空记录（token 0、只有会话标识），当天没用量的会话照样算在项目里；会话标识输出成列表。`days[日期]["hours"]` 本来就有。

@@ -35,3 +35,7 @@ CLI 自己的会话库 `sessions.db`，候选（按顺序，按真实路径去�
 ## 6. 对比结果（2026-12-15）
 
 本机没有 Devin CLI 数据。脱敏样本 `tests/collector/fixtures/devin/home`（由同目录 `make_fixture.py` 生成）：兄弟节点重复、没带时刻按节点区分、档位后缀（claude-opus-5-5-high、会话表里的 gpt-5.5-high）、无模型、认不得价格的模型、字符串数字、BLOB 消息体、坏 JSON / 非对象 / 无 metrics / 全 0 / 时间坏、第二个候选位置上不该读的库。4 天，完全相同 741，差异 0；热缓存重跑一致。另把样本的会话索引删掉（走整表一次读的路径）对比：同样完全相同 741、差异 0。坏库（不是 SQLite）两边都报错，只在单元测试里覆盖。
+
+## 按项目的用量（project_usage_days）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`（形状与用法见 `commands.md` 第 2 节），以 `days` 结尾，不进账本。项目是会话库里的 `working_directory`（只认绝对路径，没有的不进这张表）；token 含输入、输出、缓存读写，模型行是记账用的模型名（可能带档位）；成本是估算的。`days[日期]["hours"]` 本来就有。

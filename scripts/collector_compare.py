@@ -339,8 +339,15 @@ def _short(value):
     return text if len(text) <= 160 else text[:157] + "..."
 
 
-def _clean_days(days):
-    return {day: {k: v for k, v in values.items() if k not in OLD_ONLY_DAY_FIELDS}
+# 有意不同：旧脚本逐日表里这些字段没有（Claude 的 hours）或是占位（WorkBuddy 系列的 hours 全为 0），
+# 真实小时分布只在旧扫描缓存或账本来源快照里；新采集器直接填真值（统计页作息图用），不比
+NEW_FILLS_DAY_FIELDS = {"claude": {"hours"}, "workbuddy": {"hours"}, "workbuddy_ai": {"hours"},
+                        "codebuddy": {"hours"}}
+
+
+def _clean_days(days, tool=None):
+    skip = OLD_ONLY_DAY_FIELDS | NEW_FILLS_DAY_FIELDS.get(tool, set())
+    return {day: {k: v for k, v in values.items() if k not in skip}
             for day, values in days.items()}
 
 
@@ -361,7 +368,8 @@ def compare_tool(tool, old, new, today):
             diff.compare(old[section], new.get(section), f"{tool}.{section}")
     for section in ("days", "reserve_days"):
         if section in old:   # 不进账本的工具（ledger 为 None）没有逐日可比
-            diff.compare(_clean_days(old[section]), _clean_days(new.get(section, {})), f"{tool}.{section}")
+            diff.compare(_clean_days(old[section], tool), _clean_days(new.get(section, {}), tool),
+                         f"{tool}.{section}")
     for field in TOOL_CONFIG[tool]["extras"]:
         diff.compare(old.get(field), new.get(field), f"{tool}.{field}")
     fields = TOOL_CONFIG[tool]["rolling"]

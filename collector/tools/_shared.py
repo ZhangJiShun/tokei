@@ -180,6 +180,21 @@ def public_days(days):
             for key, day in days.items()}
 
 
+def add_project_usage(usage, day_key, project, tokens, cost=0.0, models=None, sessions=(), cost_cny=0.0):
+    """往 {日期: {项目路径: {tokens, cost, cost_cny, models, sessions}}} 里加一笔（统计类命令用，见
+    commands/inputs.py）。没有项目路径记在空字符串下；会话标识去重、保持先后。"""
+    item = usage.setdefault(day_key, {}).setdefault(
+        project or "", {"tokens": 0, "cost": 0.0, "cost_cny": 0.0, "models": {}, "sessions": []})
+    item["tokens"] += int(tokens or 0)
+    item["cost"] += float(cost or 0.0)
+    item["cost_cny"] += float(cost_cny or 0.0)
+    for name, amount in (models or {}).items():
+        item["models"][name] = item["models"].get(name, 0) + int(amount or 0)
+    for sid in sessions:
+        if sid and sid not in item["sessions"]:
+            item["sessions"].append(sid)
+
+
 def merge_day(target, day):
     """把一天（或一条记录）的合计、模型行、速度样本加进 target。"""
     add_usage(target, day.get("in", 0), day.get("out", 0), day.get("cr", 0), day.get("cw", 0),

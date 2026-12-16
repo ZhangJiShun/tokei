@@ -32,3 +32,7 @@
 ## 6. 对比结果（2026-12-15）
 
 本机没有 Command Code 数据。脱敏样本 `tests/collector/fixtures/cmdcode/home`（由同目录 `make_fixture.py` 生成）：两个项目、会话记录 / model_change / 消息自带模型、usage 在顶层或 message 里、文件内与跨文件重复、无 ID 去重、只有成本、不带时区、坏 JSON / 用户消息 / 全 0 / 时间坏 / 坏成本 / 带类型的非消息记录、副本与钩子审计文件、会话 ID 回落到文件路径。5 天，完全相同 390，差异 0；热缓存重跑一致。
+
+## 按项目用量与小时分布（统计类命令用）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`，没有项目路径的用量记在 `""` 下（形状与用法见 `commands.md` 第 2 节）。它以 `days` 结尾，不进账本；逐日表里的 `projects`（项目名列表）保持原样。一个转录文件一个项目（`cwd`），会话标识是会话 ID；事件跨文件按身份去重后再按文件、按天加总。`days[日期]["hours"]` 本来就有。

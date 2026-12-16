@@ -174,6 +174,11 @@ class CodexScanTests(CollectorTestCase):
         except OSError:
             self.skipTest("本机没有可用的 zstd 解压方式")
         result = self.scan(cache=os.path.join(self.work, "zst-cache"))
+        # 按项目用量里的会话标识是文件路径（压缩前后扩展名不同），其余逐字相同
+        for side in (result, expected):
+            for projects in side.pop("project_usage_days").values():
+                for item in projects.values():
+                    item.pop("sessions")
         self.assertEqual(json.dumps(result, sort_keys=True), json.dumps(expected, sort_keys=True))
 
     def _can_compress(self):

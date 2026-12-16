@@ -35,3 +35,7 @@
 
 - 脱敏样本 `tests/collector/fixtures/copilot/home`（汇总与逐次记录、备份镜像、数据库优先、坏库）：4 天，完全相同 339，差异 0。
 - 本机没有 Copilot 会话：空结果 83 相同，差异 0。
+
+## 按项目的用量（project_usage_days）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`（形状与用法见 `commands.md` 第 2 节），以 `days` 结尾，不进账本。只有输出和推理 token 计入（与其他统计口径一致）；项目来自日志里的 `cwd` / `project` / `workspace` / `gitRoot` 或数据库会话表的 `cwd`，没有项目的用量不进这张表；成本一律 0，模型行是原模型名。缓存里每天的项目现在带用量（缓存规则版本升到 3）。没有逐小时数据，不出 `hours`。

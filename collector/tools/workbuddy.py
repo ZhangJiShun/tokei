@@ -16,7 +16,7 @@ import os
 import re
 from datetime import datetime
 
-from ..core import ledger, paths, perf
+from ..core import ledger, memo, paths, perf
 from ..core.cache import ToolCache
 from ..core.models import display_name
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
@@ -355,9 +355,17 @@ def _load(cache, paths_, kind, reader):
 
 def _scan(tool, book, ranges, cache_dir):
     root = project_root(tool)
+    session_paths = _files(root, "*.jsonl")
+    log_paths = _files(os.path.join(os.path.dirname(root), "logs"), "*.log")
+    parts = {"root": root, "files": memo.files_digest(session_paths + log_paths), "rules": RULES_VERSION}
+    return memo.run(tool, parts, lambda: _scan_files(tool, book, ranges, cache_dir, root, session_paths, log_paths),
+                    book, ranges, cache_dir)
+
+
+def _scan_files(tool, book, ranges, cache_dir, root, session_paths, log_paths):
     cache = ToolCache(tool, RULES_VERSION, cache_dir, valid_entry=valid_entry).load()
-    sessions = _load(cache, _files(root, "*.jsonl"), "session", lambda p: read_session(p, tool))
-    logs = _load(cache, _files(os.path.join(os.path.dirname(root), "logs"), "*.log"), "log", read_log)
+    sessions = _load(cache, session_paths, "session", lambda p: read_session(p, tool))
+    logs = _load(cache, log_paths, "log", read_log)
     cache.keep_only(set(sessions) | set(logs))
     cache.save()
 
@@ -367,7 +375,7 @@ def _scan(tool, book, ranges, cache_dir):
     exact = tool == "codebuddy"
     if ledger.active():
         ledger.active().prepare_unpriced(tool, book)
-    days, day_sessions, snapshots, day_projects = {}, {}, {}, {}
+    days, day_sessions, snapshots, day_projects, project_usage, day_hours = {}, {}, {}, {}, {}, {}
     for path, record in unique_records({p: entry["records"] for p, entry in sessions.items()}):
         model = record["model"]
         price_id = price_id_for(book, model, exact)
@@ -375,6 +383,8 @@ def _scan(tool, book, ranges, cache_dir):
         day = days.setdefault(record["date"], _shared.new_day())
         _shared.add_usage(day, record["in"], record["out"], record["cr"], record["cw"], 0, cost, model,
                           credits=record.get("credits", 0))
+        amount = _shared.token_total(record)
+        day_hours.setdefault(record["date"], [0] * 24)[record["hour"]] += amount
         identity = record.get("session") or sessions[path].get("sid") or path
         _shared.add_record_source(snapshots, identity, record["date"],
                                   dict(record, cost=cost, model=model), record["hour"])
@@ -386,7 +396,10 @@ def _scan(tool, book, ranges, cache_dir):
             for target in (day, snapshots[str(identity)][record["date"]]):
                 perf.add_sample(target.setdefault("perf", {}), model, record["out"], *sample)
         day_sessions.setdefault(record["date"], set()).add(record["session"] or "unknown")
-        name = os.path.basename((sessions[path].get("proj") or "").rstrip("/"))
+        project = sessions[path].get("proj") or ""
+        _shared.add_project_usage(project_usage, record["date"], project, amount, cost, {model: amount},
+                                  [record["session"] or sessions[path].get("sid") or path])
+        name = os.path.basename(project.rstrip("/"))
         if name:
             day_projects.setdefault(record["date"], set()).add(name)
     for day_key, names in day_projects.items():
@@ -403,7 +416,9 @@ def _scan(tool, book, ranges, cache_dir):
     for key, bucket in buckets.items():
         formatted = _shared.token_range(bucket, book)
         result[key] = reprice_exact(formatted, book) if exact else _shared.reprice_rows(formatted, book, _cost)
-    return {"ranges": result, "days": days}
+    # 小时分布只放进对外输出的副本：账本拿到的逐日记录保持原样（小时分布在各会话来源快照里）
+    shown = {day_key: dict(day, hours=day_hours.get(day_key, day["hours"])) for day_key, day in days.items()}
+    return {"ranges": result, "days": shown, "project_usage_days": project_usage}
 
 
 def scan(book, ranges, cache_dir=None):

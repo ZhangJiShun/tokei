@@ -561,7 +561,22 @@ def scan(book, ranges, cache_dir=None, home=None):
             _shared.merge_day(bucket, day)
             bucket["usage_calls"] += int(day.get("calls", 0) or 0)
     return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()},
-            "model": latest_model, "days": days}
+            "model": latest_model, "days": days,
+            "project_usage_days": _project_usage(days, [summary for _, summary in summaries])}
+
+
+def _project_usage(days, summaries):
+    """{日期: {项目路径: 用量}}（形状见 commands/inputs.py）：用量记录按项目分桶；
+    有项目的会话在摘要那天也留一笔空记录（会话标识），当天没有用量的会话照样算在项目里。"""
+    usage = {}
+    for day_key, day in days.items():
+        for project, bucket in day["projects"].items():
+            _shared.add_project_usage(usage, day_key, project, bucket["tokens"], bucket["cost"],
+                                      bucket["models"], sorted(bucket["sessions"]))
+    for summary in summaries:
+        if summary.get("project") and summary.get("day"):
+            _shared.add_project_usage(usage, summary["day"], summary["project"], 0, 0.0, {}, [summary["sid"]])
+    return usage
 
 
 def _row_cost(row, price):

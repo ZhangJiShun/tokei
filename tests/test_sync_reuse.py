@@ -61,7 +61,8 @@ class SyncReuseTests(unittest.TestCase):
         self.assertIn("refresh()", after_body)
 
     def test_sync_protocol_and_ledger_backup_stay_intact(self):
-        self.assertIn("module.write_sync_snapshot()", self.data_loader)
+        # App 让采集器自己写快照，设备名和同步目录直接给
+        self.assertIn('"--write-sync", "--device-id", deviceID, "--sync-dir", syncDir', self.data_loader)
         # 事务脚本里跑采集器写快照，然后只暂存本机快照
         self.assertIn("\\#(snapshotLine) || die 24", self.sync_manager)
         self.assertIn('g add -- "$own_file"', self.sync_manager)

@@ -1,6 +1,6 @@
 # Tokei（知度）
 
-个人 macOS 菜单栏 AI 用量工具（Python `usage.30s.py` + SwiftPM `Tokei/`，最低 macOS 13，无 Xcode）。
+个人 macOS 菜单栏 AI 用量工具（Python 采集器 `collector/` + SwiftPM `Tokei/`，最低 macOS 13，无 Xcode）。
 
 ## 命令
 - 快速回归：`scripts/test-fast.sh`（Swift：`scripts/test-fast.sh --swift`）

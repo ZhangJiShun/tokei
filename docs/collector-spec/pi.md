@@ -46,3 +46,7 @@
 本机没有 Pi 会话（`~/.pi/agent` 下没有 sessions）：空结果完全相同 89，差异 0，热缓存一致。
 
 脱敏样本 `tests/collector/fixtures/pi/home`：`~/.pi` 与 `~/.omp` 两个会话目录、子目录、被忽略的 `.` 目录、没有 session 行的文件、日志成本 / 分项成本 / 显式 0 / 按价估 / 没有价、网关路由组的 responseModel、占位 responseModel、duration+ttft / 只有 duration / 时间戳差三种计时、重复行、全 0、坏行、没有时间、`cacheRead` 与 `cache_read` 并存。5 天，完全相同 791，浮点尾差 4（最大 2e-19），差异 0；热缓存重跑一致。
+
+## 按项目用量与小时分布（统计类命令用）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`，没有项目路径的用量记在 `""` 下（形状与用法见 `commands.md` 第 2 节）。它以 `days` 结尾，不进账本；逐日表里的 `projects`（项目名列表）保持原样。一个会话文件一个项目（会话行的 `cwd`，缓存条目 `proj`），会话标识是文件路径，token 含推理，成本取逐日里的成本。`days[日期]["hours"]` 本来就有。

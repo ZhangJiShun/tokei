@@ -4,7 +4,6 @@
 账本、统计页数据、周期锚点由别的模块提供，这里只定义取数接口 Sources。
 """
 
-import importlib
 import json
 import os
 import tempfile
@@ -28,7 +27,7 @@ class LedgerUnreadable(Exception):
 
 
 class Sources:
-    """快照里要附带的数据来源。默认实现读本机文件；账本和统计页的完整实现在别的模块，落地后换掉默认值。"""
+    """快照里要附带的数据来源：账本、周期锚点读本机文件，统计页数据现算。测试里换成假的。"""
 
     def ledger(self):
         """账本全文 {"tools": {...}, ...}；没有账本返回 {}；读不出来抛 LedgerUnreadable。"""
@@ -56,13 +55,9 @@ class Sources:
         return anchors if isinstance(anchors, dict) and anchors else None
 
     def dashboard(self):
-        """统计页数据 {"daily": [...], "wrapped": {"all","1d","7d","30d","365d"}}；还没有提供者就返回 None。"""
-        try:
-            module = importlib.import_module("collector.dashboard")
-        except ImportError:
-            return None
-        provider = getattr(module, "sync_dashboard", None)
-        return provider() if callable(provider) else None
+        """统计页数据 {"daily": [...], "wrapped": {"all","1d","7d","30d","365d"}}（见 collector/dashboard.py）。"""
+        from .dashboard import sync_dashboard
+        return sync_dashboard()
 
 
 # ---------------------------------------------------------------- 去账号信息
@@ -102,13 +97,27 @@ def safe_payload(payload):
 
 # ---------------------------------------------------------------- 配置、文件
 
+_CONFIG_OVERRIDE = {}
+
+
+def override_config(device_id=None, sync_dir=None):
+    """App 生成快照时直接给设备名和同步目录（`--device-id`、`--sync-dir`），盖过 config.json 里的。"""
+    _CONFIG_OVERRIDE.clear()
+    if device_id is not None:
+        _CONFIG_OVERRIDE["device_id"] = device_id
+    if sync_dir is not None:
+        _CONFIG_OVERRIDE["sync_dir"] = sync_dir
+
+
 def load_config():
     try:
         with open(os.path.join(paths.user_dir(), "config.json"), encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) and data else None
+        data = None
+    data = data if isinstance(data, dict) else {}
+    data = {**data, **_CONFIG_OVERRIDE}
+    return data or None
 
 
 def snapshot_filename(device_id):

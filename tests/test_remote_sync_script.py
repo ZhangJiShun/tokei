@@ -59,7 +59,7 @@ class RemoteSyncScriptTests(unittest.TestCase):
         git(["add", "peer.json"], self.sync, self.env)
         git(["commit", "-m", "seed"], self.sync, self.env)
         git(["push", "origin", "HEAD:main"], self.sync, self.env)
-        (self.tokei / "usage.30s.py").write_text(FAKE_COLLECTOR)
+        (self.tokei / "tokei-collector.pyz").write_text(FAKE_COLLECTOR)
         (self.tokei / "config.json").write_text(json.dumps(
             {"sync_dir": str(self.sync), "device_id": "办公室 Mac"}))
 

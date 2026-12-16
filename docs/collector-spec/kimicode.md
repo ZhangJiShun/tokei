@@ -31,3 +31,7 @@
 ## 6. 对比结果（2026-12-15）
 
 本机没有 Kimi 数据（空结果 89 相同）。脱敏样本 `tests/collector/fixtures/kimicode/home`（协议 1 含子代理与重复消息、协议 1.5 毫秒时间戳与 state.json、两种并存的镜像去重、旧目录 `~/.kimi`、被忽略的 server/events）：7 天，完全相同 289，差异 0；热缓存重跑一致。样本按真实格式构造，内容是虚构的。
+
+## 按项目用量与小时分布（统计类命令用）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`，没有项目路径的用量记在 `""` 下（形状与用法见 `commands.md` 第 2 节）。它以 `days` 结尾，不进账本；逐日表里的 `projects`（项目名列表）保持原样。一个 wire 文件一个项目（协议 1.5 取会话目录 `state.json` 的 `cwd`，协议 1 用目录名反查 `kimi.json`），会话标识是会话 ID；成本一律记 0（日志不带成本）。`days[日期]["hours"]` 本来就有。

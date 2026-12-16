@@ -99,19 +99,23 @@ def scan(book, ranges, cache_dir=None):
     cache.save()
 
     # 同一会话的多份副本只取记录最多的（一样多取路径排在前面的）
-    chosen = {}
+    chosen, chosen_path = {}, {}
     for path, entry in entries.items():
         sid = entry["sid"] or path
         if sid not in chosen or len(entry["events"]) > len(chosen[sid]["events"]):
-            chosen[sid] = entry
+            chosen[sid], chosen_path[sid] = entry, path
 
-    days, day_sessions, day_projects, used, sources = {}, {}, {}, set(), {}
+    days, day_sessions, day_projects, used, sources, project_usage = {}, {}, {}, set(), {}, {}
     for sid, entry in chosen.items():
         name = os.path.basename((entry.get("proj") or "").rstrip("/"))
         for event in entry["events"]:
             if event["key"] in used:
                 continue
             used.add(event["key"])
+            # 按项目用量：会话标识是文件路径；和天表一样按记录 ID 去重
+            tokens = _shared.token_total(event)
+            _shared.add_project_usage(project_usage, event["date"], entry.get("proj"), tokens, event["cost"],
+                                      {event["model"]: tokens} if event.get("model") else None, [chosen_path[sid]])
             if not ranges.keys_for(event["date"]):
                 continue
             _shared.add_record_source(sources, sid, event["date"], event, event.get("hour"))
@@ -135,4 +139,5 @@ def scan(book, ranges, cache_dir=None):
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day.get("sessions", []))
-    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days,
+            "project_usage_days": project_usage}

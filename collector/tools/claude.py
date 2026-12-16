@@ -13,7 +13,7 @@ import os
 import re
 from datetime import datetime, timezone
 
-from ..core import ledger, paths, perf
+from ..core import ledger, memo, paths, perf
 from ..core.cache import ToolCache
 from ..core.models import display_name
 from ..core.pricing import strip_context_suffix
@@ -573,6 +573,11 @@ def valid_entry(entry):
 def scan(book, ranges, cache_dir=None, root=None):
     root = root or log_root()
     manifest = paths.walk_files([root], lambda name: name.endswith(".jsonl")) if os.path.isdir(root) else []
+    parts = {"root": root, "files": memo.files_digest(manifest), "rules": RULES_VERSION}
+    return memo.run(TOOL, parts, lambda: _scan(book, ranges, cache_dir, manifest), book, ranges, cache_dir)
+
+
+def _scan(book, ranges, cache_dir, manifest):
     cache = ToolCache(TOOL, RULES_VERSION, cache_dir, valid_entry=valid_entry).load()
     files = {}
     for path, st in manifest:
@@ -657,12 +662,40 @@ def summarize(files, manifest, book, ranges):
             if session_of(path) == session:
                 session_total += sum(day[key] for day in file_days.values() for key in TOKEN_KEYS)
 
+    public = _shared.public_days(days)
+    for day_key, hours in _day_hours(per_file_hours).items():
+        if day_key in public and not isinstance(public[day_key].get("hours"), list):
+            public[day_key]["hours"] = hours
     return {
         "ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()},
-        "days": _shared.public_days(days),
+        "days": public,
+        "project_usage_days": _project_usage(files, per_file),
         "session_name": os.path.basename(session)[:8] if session else "-",
         "session_total": session_total,
     }
+
+
+def _day_hours(per_file_hours):
+    """{日期: 24 个整数}：各会话文件当天每小时的 token 相加。"""
+    total = {}
+    for file_hours in per_file_hours.values():
+        for day_key, hours in file_hours.items():
+            row = total.setdefault(day_key, [0] * 24)
+            for hour, amount in enumerate(hours):
+                row[hour] += amount
+    return total
+
+
+def _project_usage(files, per_file):
+    """{日期: {项目路径: 用量}}（形状见 commands/inputs.py）：一个会话文件一个项目，会话标识是文件路径。"""
+    usage = {}
+    for path, file_days in per_file.items():
+        project = files[path].get("proj") or ""
+        for day_key, day in file_days.items():
+            _shared.add_project_usage(usage, day_key, project, sum(day[key] for key in TOKEN_KEYS),
+                                      day["cost"], {model: sum(row.get(key, 0) for key in TOKEN_KEYS)
+                                                    for model, row in day["models"].items()}, [path])
+    return usage
 
 
 def _ledger_sources(files, per_file, per_file_hours):

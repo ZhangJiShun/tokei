@@ -37,3 +37,7 @@
 
 - 本机真实数据：2 天，完全相同 658，差异 0（含步骤计时）。
 - 脱敏样本 `tests/collector/fixtures/opencode/home`（新旧两张表、JSON 文件、DeepSeek 官方价、坏 JSON 行）：3 天，完全相同 596，差异 0。样本里的坏 JSON 行让新旧两边的步骤计时都返回空，步骤计时由真实数据覆盖。
+
+## 按项目的用量（project_usage_days）
+
+`--with-days` 的输出里多一个顶层键 `project_usage_days`：`{日期: {项目路径: {tokens, cost, cost_cny, models: {模型原名: token}, sessions: [会话标识]}}}`（形状与用法见 `commands.md` 第 2 节），以 `days` 结尾，不进账本。项目是会话的工作目录（`session` / `session_v2` 表的 `directory`，只认绝对路径；老版 JSON 文件的消息没有项目）；token 含推理；成本只记美元（DeepSeek 官方直连的人民币不分项目）。缓存里每天的项目是新增的（缓存规则版本升到 3）。`days[日期]["hours"]` 本来就有。

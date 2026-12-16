@@ -12,7 +12,7 @@ import os
 import re
 from datetime import datetime
 
-from ..core import ledger, paths, perf
+from ..core import ledger, memo, paths, perf
 from ..core.cache import ToolCache
 from ..core.compressed import open_log
 from ..core.models import representatives, display_name, token_model_rows
@@ -126,6 +126,34 @@ def session_meta(path):
     except OSError:
         pass
     return None, None, None
+
+
+_WINDOWS_ABS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def session_cwd(path, max_lines=8, max_line_bytes=128 * 1024):
+    """会话的工作目录：文件开头 session_meta 记录里的 cwd（只认绝对路径）；读不到是空串。"""
+    try:
+        with open_log(path) as handle:
+            for _ in range(max_lines):
+                line = handle.readline(max_line_bytes)
+                if not line:
+                    break
+                if b'"session_meta"' not in line:
+                    continue
+                try:
+                    record = json.loads(line.decode("utf-8", errors="ignore"))
+                except Exception:
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                payload = record.get("payload")
+                cwd = payload.get("cwd") if isinstance(payload, dict) else record.get("cwd")
+                if isinstance(cwd, str) and (cwd.startswith("/") or _WINDOWS_ABS_PATH.match(cwd)):
+                    return cwd
+    except OSError:
+        pass
+    return ""
 
 
 def _is_reserve_limits(limits):
@@ -559,6 +587,11 @@ def valid_entry(entry):
 
 def scan(book, ranges, cache_dir=None, dirs=None):
     files = manifest(dirs)
+    parts = {"dirs": dirs, "files": memo.files_digest(files), "rules": RULES_VERSION}
+    return memo.run(TOOL, parts, lambda: _scan(book, ranges, cache_dir, files), book, ranges, cache_dir)
+
+
+def _scan(book, ranges, cache_dir, files):
     cache = ToolCache(TOOL, RULES_VERSION, cache_dir, valid_entry=valid_entry).load()
     entries = {}
     for path, st in files:
@@ -570,6 +603,9 @@ def scan(book, ranges, cache_dir=None, dirs=None):
             except OSError:
                 continue
             entry["sig"] = signature
+            cache.put(path, entry)
+        if not isinstance(entry.get("proj"), str):   # 工作目录不随日志变，补一次记进缓存
+            entry["proj"] = session_cwd(path)
             cache.put(path, entry)
         entries[path] = entry
     cache.keep_only(entries)
@@ -600,9 +636,16 @@ def summarize(entries, book, ranges):
     accounts = {False: ({}, {}), True: ({}, {})}   # Reserve? → (按天, 按天会话)
     hours = {False: {}, True: {}}
     sources = {False: {}, True: {}}   # Reserve? → {会话: {日期: 这个会话当天的贡献}}
+    project_usage = {}
     for path, entry in kept.items():
         identity = str(entry["sid"] or path)
         for day_key, day in per_file[path].items():
+            # 按项目用量：主账和 Reserve 合在一起，一个会话文件一个项目，会话标识是文件路径；
+            # token 按旧口径（输入含缓存，所以不再加缓存读）加推理，模型行是 输入+输出+缓存读+缓存写+推理
+            _shared.add_project_usage(
+                project_usage, day_key, entry.get("proj"), day["in"] + day["out"] + day["reason"], day["cost"],
+                {model: sum(row[key] for key in _shared.TOKEN_FIELDS) for model, row in day["models"].items()},
+                [path])
             for reserve, part in zip((False, True), _split(day)):
                 if not _has_usage(part):
                     continue
@@ -636,6 +679,7 @@ def summarize(entries, book, ranges):
                 buckets[key]["sessions"].update(sessions.get(day_key, ()))
         result[name] = {key: format_range(bucket, book) for key, bucket in buckets.items()}
         result["reserve_days" if reserve else "days"] = _shared.public_days(days)
+    result["project_usage_days"] = project_usage
     result["_quota_inputs"] = quota_inputs(entries, merged)
     return result
 

@@ -30,3 +30,7 @@
 
 - 本机真实数据 `~/.local/share/mimocode/mimocode.db`：69 天，完全相同 3913，差异 0；热缓存重跑一致。
 - 脱敏样本 `tests/collector/fixtures/mimocode/home`（Application Support 与 `~/.local/share` 两份库只读前者、新旧两张表重复消息、流式计时、自带成本的无价模型、成本为 0 按价估、DeepSeek 官方价、user 消息、坏 JSON 行）：3 天，完全相同 452，差异 0；热缓存重跑一致。坏 JSON 行让新旧两边的步骤计时都作废（同 OpenCode），步骤计时由真实数据覆盖。渠道库取最新、环境变量换目录由单元测试覆盖。
+
+## 按项目的用量与小时分布
+
+MiMoCode 的逐日表里本来就带字典形状的 `projects`（沿用 OpenCode 的会话工作目录读法，命令输入层没有 `project_usage_days` 时照用），所以不另出 `project_usage_days`。`days[日期]["hours"]` 本来就有。

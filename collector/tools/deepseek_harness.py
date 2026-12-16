@@ -295,7 +295,7 @@ def scan(book, ranges, cache_dir=None):
     cache.keep_only(entries)
     cache.save()
 
-    days, sessions, snapshots, day_projects = {}, {}, {}, {}
+    days, sessions, snapshots, day_projects, project_usage = {}, {}, {}, {}, {}
     for path, entry, call in unique_calls(entries):
         session = entry["sid"]
         identity = str(session or path)
@@ -303,7 +303,10 @@ def scan(book, ranges, cache_dir=None):
         day = days.setdefault(call["date"], _shared.new_day())
         _shared.add_usage(day, call["in"], call["out"], call["cr"], call["cw"], call["reason"], call["cost"],
                           model=call["model"], cost_cny=call["cost_cny"])
-        day["hours"][call["hour"]] += _shared.token_total(call)
+        amount = _shared.token_total(call)
+        day["hours"][call["hour"]] += amount
+        _shared.add_project_usage(project_usage, call["date"], entry.get("proj") or "", amount, call["cost"],
+                                  {call["model"]: amount}, [session or path], cost_cny=call["cost_cny"])
         if call.get("gen"):
             for target in (day, snapshots[identity][call["date"]]):
                 perf.add_sample(target.setdefault("perf", {}), call["model"], call["out"] + call["reason"],
@@ -328,4 +331,4 @@ def scan(book, ranges, cache_dir=None):
             _shared.merge_day(buckets[key], day)
     return {"ranges": {key: finish_range(_shared.token_range(bucket, book), book)
                        for key, bucket in buckets.items()},
-            "days": days}
+            "days": days, "project_usage_days": project_usage}

@@ -8,10 +8,10 @@
 
 ## 架构说明
 
-- 每台设备独立运行 `usage.30s.py` 采集本机 AI 用量，生成 `<device_id>.json`
+- 每台设备独立运行 `tokei-collector.pyz` 采集本机 AI 用量，生成 `<device_id>.json`
 - 所有设备通过一个 **私有 Git 仓库** (`~/.tokei/sync/`) 同步数据
 - Mac 端 Tokei.app 聚合所有设备数据展示；Linux 端通过 crontab 自动采集+推送
-- 采集脚本从 `https://raw.githubusercontent.com/ZhangJiShun/tokei/glass-redesign/usage.30s.py` 下载
+- 采集器从发布页附件 `https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz` 下载
 
 ## 执行流程
 
@@ -34,8 +34,7 @@ crontab -l 2>/dev/null | grep -q tokei && echo "✅ crontab 已配置" || echo "
 
 ```bash
 mkdir -p ~/.tokei
-curl -fsSL https://raw.githubusercontent.com/ZhangJiShun/tokei/glass-redesign/usage.30s.py -o ~/.tokei/usage.30s.py
-chmod +x ~/.tokei/usage.30s.py
+curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz
 echo "✅ 采集脚本已安装"
 ```
 
@@ -89,7 +88,7 @@ echo "✅ 本机配置完成: $DEVICE_NAME"
 Mac 端由 Tokei.app 负责采集，跳过此步。仅 Linux/远程服务器需要：
 
 ```bash
-(crontab -l 2>/dev/null; echo '*/30 * * * * cd ~/.tokei/sync && python3 ~/.tokei/usage.30s.py --json >/dev/null && git pull -q && git add -A && git diff --cached --quiet || git commit -qm sync && git push -q') | crontab -
+(crontab -l 2>/dev/null; echo '*/30 * * * * cd ~/.tokei/sync && python3 ~/.tokei/tokei-collector.pyz --json >/dev/null && git pull -q && git add -A && git diff --cached --quiet || git commit -qm sync && git push -q') | crontab -
 echo "✅ crontab 已配置，每 30 分钟自动采集并同步"
 ```
 
@@ -97,7 +96,7 @@ echo "✅ crontab 已配置，每 30 分钟自动采集并同步"
 
 ```bash
 # 立即采集一次
-cd ~/.tokei/sync && python3 ~/.tokei/usage.30s.py --json >/dev/null 2>&1
+cd ~/.tokei/sync && python3 ~/.tokei/tokei-collector.pyz --json >/dev/null 2>&1
 
 # 检查生成的数据文件
 DEVICE_NAME=$(cat ~/.tokei/config.json | python3 -c 'import sys,json;print(json.load(sys.stdin)["device_id"])')

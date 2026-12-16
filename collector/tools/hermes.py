@@ -16,13 +16,13 @@ from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "hermes"
-RULES_VERSION = 2   # 逐日记录带小时分布
+RULES_VERSION = 3   # 逐日记录带小时分布、按项目的足迹
 
 # 2026-06-04 18:03:59,497 INFO [...] API call #1: model=grok-4.3 provider=... in=17277 out=326 ... latency=5.9s
 _API_CALL = re.compile(
     r"^(\d{4}-\d{2}-\d{2}) [\d:,]+ .*?API call #\d+: model=(\S+) .*?\bout=(\d+) .*?\blatency=([\d.]+)s")
 _TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
-_SESSION_FIELDS = (("started_at", "0"), ("model", "''"), ("input_tokens", "0"), ("output_tokens", "0"),
+_SESSION_FIELDS = (("started_at", "0"), ("model", "''"), ("cwd", "''"), ("input_tokens", "0"), ("output_tokens", "0"),
                    ("cache_read_tokens", "0"), ("cache_write_tokens", "0"), ("reasoning_tokens", "0"),
                    ("estimated_cost_usd", "0"), ("actual_cost_usd", "NULL"))
 _USAGE_FIELDS = (("model", "''"), ("billing_provider", "''"), ("billing_base_url", "''"), ("billing_mode", "''"),
@@ -164,6 +164,16 @@ def read_database(path, book):
                                                               "cache_write_tokens", "reasoning_tokens")]
                 _shared.add_usage(day, *amounts, _cost(row), book.identity(row.get("model")))
                 day["hours"][datetime.fromtimestamp(starts[session_id]).astimezone().hour] += sum(amounts)
+                directory = (sessions.get(session_id) or {}).get("cwd")
+                if _shared.is_absolute_project(directory):
+                    bucket = day.setdefault("projects", {}).setdefault(
+                        directory, {"tokens": 0, "cost": 0.0, "models": {}, "sessions": []})
+                    bucket["tokens"] += sum(amounts)
+                    bucket["cost"] += _cost(row)
+                    model = book.identity(row.get("model")) or "unknown"
+                    bucket["models"][model] = bucket["models"].get(model, 0) + sum(amounts)
+                    if session_id not in bucket["sessions"]:
+                        bucket["sessions"].append(str(session_id))
                 if session_id in sessions:
                     counted.setdefault(day_key, set()).add(session_id)
             for day_key, ids in counted.items():
@@ -251,11 +261,12 @@ def scan(book, ranges, cache_dir=None):
     cache.keep_only(live)
     cache.save()
 
-    days = {}
+    days, footprints = {}, []
     for db_days in per_db:
         for day_key, day in db_days.items():
             if ranges.keys_for(day_key):
                 _merge_day(days.setdefault(day_key, _hermes_day()), day, _DAY_MODEL_FIELDS)
+                footprints.append((day_key, day))
     buckets = {key: dict(_hermes_day(), perf={}) for key in RANGE_KEYS}
     for day_key, day in ledger.reconcile("hermes", days).items():
         for key in ranges.keys_for(day_key):
@@ -264,7 +275,13 @@ def scan(book, ranges, cache_dir=None):
         for day_key, samples in log_days.items():
             for key in ranges.keys_for(day_key):
                 perf.merge(buckets[key]["perf"], samples)
-    return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+    project_usage = {}
+    for day_key, day in footprints:
+        for project, bucket in (day.get("projects") or {}).items():
+            _shared.add_project_usage(project_usage, day_key, project, bucket["tokens"], bucket["cost"],
+                                      bucket["models"], bucket["sessions"])
+    return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()}, "days": days,
+            "project_usage_days": project_usage}
 
 
 # ---------------------------------------------------------------- 一个范围

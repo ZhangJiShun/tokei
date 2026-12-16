@@ -184,7 +184,7 @@ def scan(book, ranges, cache_dir=None):
     cache.save()
 
     # 先按文件记账再并进逐日（与逐文件合计的相加顺序一致，成本没有浮点尾差）
-    days, sessions, projects, snapshots, counted = {}, {}, {}, {}, set()
+    days, sessions, projects, snapshots, counted, project_usage = {}, {}, {}, {}, set(), {}
     for path in sorted(entries):
         entry, own = entries[path], {}
         for event in entry["events"]:
@@ -204,6 +204,8 @@ def scan(book, ranges, cache_dir=None):
             sessions.setdefault(day_key, set()).add(entry["sid"])
             if isinstance(entry.get("proj"), str) and entry["proj"]:
                 projects.setdefault(day_key, set()).add(entry["proj"])
+            _shared.add_project_usage(project_usage, day_key, entry.get("proj"), _shared.token_total(day), day["cost"],
+                                      {model: _shared.token_total(row) for model, row in day["models"].items()}, [entry["sid"]])
     for day_key, day in days.items():
         day["sessions"] = sorted(sessions[day_key])
         day["projects"] = sorted(projects.get(day_key, ()))
@@ -214,4 +216,5 @@ def scan(book, ranges, cache_dir=None):
     for day_key in days:
         for key in ranges.keys_for(day_key):
             buckets[key]["sessions"].update(sessions[day_key])
-    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days,
+            "project_usage_days": project_usage}

@@ -105,8 +105,14 @@ if [ "$LOCAL_BUILD" = true ]; then
     strip -S -x "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
 fi
 
-# 打包 Python 脚本和配置到 Resources
-cp "$PROJ_DIR/usage.30s.py" "$APP/Contents/Resources/"
+# 打包采集器和配置到 Resources：App 直接跑 collector 包目录（字节码缓存在 ~/.tokei，不进包）；
+# tokei-collector.pyz 是同一份代码的单文件版，App 启动时装到 ~/.tokei 供命令行和其他设备用。
+rm -rf "$APP/Contents/Resources/collector"
+(cd "$PROJ_DIR" && find collector -name '*.py' | sort | while IFS= read -r f; do
+    mkdir -p "$APP/Contents/Resources/$(dirname "$f")"
+    cp "$f" "$APP/Contents/Resources/$f"
+done)
+"$PROJ_DIR/scripts/build-collector.sh" "$APP/Contents/Resources/tokei-collector.pyz" >/dev/null
 cp "$PROJ_DIR/doubaowork-quota.js" "$APP/Contents/Resources/"
 # 「账号」页的会话同步脚本：必须随包带上，否则别人的电脑上这一块会显示「不可用」
 cp "$PROJ_DIR/scripts/sync-claude-sessions" "$APP/Contents/Resources/"

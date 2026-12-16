@@ -13,7 +13,7 @@ from datetime import datetime
 from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
-from . import _shared
+from . import _shared, pi
 
 TOOL = "musecode"
 RULES_VERSION = 2   # 逐日带小时、会话带工作目录
@@ -156,6 +156,11 @@ def read_session(path, book):
     return days, sid, project
 
 
+def _token_total(values):
+    """Muse Code 的 token 口径：推理已含在输出里，不再加。"""
+    return sum(values.get(key, 0) for key in ("in", "out", "cr", "cw"))
+
+
 def valid_entry(entry):
     return isinstance(entry.get("sig"), str) and _shared.valid_token_days(entry.get("days")) \
         and isinstance(entry.get("sid"), str) and isinstance(entry.get("proj"), (str, type(None)))
@@ -198,4 +203,5 @@ def scan(book, ranges, cache_dir=None):
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day["sessions"])
-    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+    return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days,
+            "project_usage_days": pi.project_usage(entries, lambda path, entry: entry["sid"], _token_total)}
