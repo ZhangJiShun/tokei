@@ -102,7 +102,8 @@ class ReviewAccountingTests(unittest.TestCase):
     def test_codebuddy_unknown_successor_is_not_repriced_as_another_model(self):
         for old_estimate in (0, 3):
             with self.subTest(old_estimate=old_estimate):
-                model = {"name": "gpt-6.2-sol", "model_id": "openai/gpt-6.2-sol",
+                # 用价格表里还没有的后续型号（gpt-6.2-sol 已有官方价，不能再当“未知”）
+                model = {"name": "gpt-6.4-sol", "model_id": "openai/gpt-6.4-sol",
                          "in": 1_000_000, "out": 100_000, "cost": old_estimate}
                 result = {"codebuddy": {"ranges": {"today": {"models": [model]}}}}
                 USAGE._recalc_costs(result)

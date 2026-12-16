@@ -7,6 +7,8 @@ Mac 和 Windows 在完整用量采集后启动独立的后台核价进程，通�
 - OpenRouter 公开模型目录覆盖各厂商模型。
 - OpenAI 官方公开价格页：<https://developers.openai.com/api/docs/pricing>。读取 Standard 表，区分输入、输出、缓存读、30 分钟缓存写以及长上下文档位，排除 Batch、Fast 和 Ultrafast 表。
 
+安装包附带的 `pricing.json` 是起点，由 `scripts/build_pricing.py` 生成：OpenAI、Anthropic、Google、xAI、DeepSeek、MiniMax 的模型取各家官方价格页，其余模型沿用 OpenRouter 目录，每个模型的 `source` 写明出处。发版前重新跑一遍即可更新（默认只打印差异，加 `--write` 才写回）。它只在用户目录还没有 `pricing.json` 时被复制过去；之后后台核价按 OpenRouter 目录整份刷新用户目录里的那份，目录里有的模型改用目录价，所以随包的官方价只在第一次核价前有效。后台核价不改安装包里的那份。
+
 OpenAI 的核实结果优先于目录价格与内置兜底价。其他厂商目前按公开目录更新，尚未逐一接入各自官网。没有精确价格时继续使用已有估算；Codex 模型明细会标明参照模型。
 
 `~/.tokei/pricing_official.json` 保存核实的价格、来源与核实时间；`pricing_update_state.json` 保存检查时间、排队状态和失败来源。Windows 使用应用现有状态目录。更新只对固定公开地址发送 GET 请求，不附带用户的模型名、Token 记录、对话或凭据。缺价标记仅以摘要保存在本机。
