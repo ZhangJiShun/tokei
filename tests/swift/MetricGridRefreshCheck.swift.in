@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 
+// 最小替身：只提供生产代码片段用到的主题、动效、本地化接口。
 enum Theme {
     static func fontSize(_ points: CGFloat) -> CGFloat { points * 1.6 }
     static let tPrimary = Color.white
@@ -21,95 +22,126 @@ extension Font {
 }
 extension View { func numberTransition<T>(_ value: T) -> some View { self } }
 
+// 下面几段由测试从生产源码里原样截取后填入，这里不维护副本。
 /* PRODUCTION_INK */
 
 /* PRODUCTION_REVEAL */
 /* PRODUCTION_CELLS */
 
-final class Fixture: ObservableObject {
+final class Clock: ObservableObject {
     @Published var step = 0
 }
 
+/// 用一个步数驱动出 40 种指标组合：有无速度、首字时间、推理，以及四种整体形态。
 struct Probe: View {
-    @ObservedObject var fixture: Fixture
+    @ObservedObject var clock: Clock
     /* PRODUCTION_METRIC */
     /* PRODUCTION_IDENTITY */
     /* PRODUCTION_GRID */
 
     var body: some View {
-        let phase = fixture.step % 5
+        let n = clock.step
+        let phase = n % 5
         let speed = ["52 tok/s", "45 tok/s", "27 tok/s", "", "73 tok/s"][phase]
         let ttft = ["12s", "2.3s", "", "", "6s"][phase]
+
         var metrics: [Metric] = [
-            .init("arrow.down", "Input", "\(1000 + fixture.step)"),
-            .init("bolt.fill", "Cached", "\(2000 + fixture.step)"),
-            .init("arrow.up", "Output", "\(3000 + fixture.step)")
+            .init("arrow.down", "Input", "\(1000 + n)"),
+            .init("bolt.fill", "Cached", "\(2000 + n)"),
+            .init("arrow.up", "Output", "\(3000 + n)"),
         ]
-        if phase == 1 || phase == 3 || phase == 4 {
-            metrics.append(.init("brain", "Reason", "404"))
+        if [1, 3, 4].contains(phase) { metrics.append(.init("brain", "Reason", "404")) }
+        if !speed.isEmpty {
+            metrics.append(.init("gauge.medium", phase == 4 ? "Speed (incl. wait)" : "Speed", speed))
         }
-        if !speed.isEmpty { metrics.append(.init("gauge.medium", phase == 4 ? "Speed (incl. wait)" : "Speed", speed)) }
         if !ttft.isEmpty { metrics.append(.init("timer", "TTFT", ttft)) }
-        switch (fixture.step / 5) % 4 {
+
+        switch (n / 5) % 4 {
         case 1:
             metrics.removeAll { ["Cached", "Input"].contains($0.label) }
         case 2:
-            metrics = [.init("bubble.left", "Messages", "\(fixture.step)"),
-                       .init("sparkles", "Responses", "\(fixture.step + 1)")]
+            metrics = [.init("bubble.left", "Messages", "\(n)"), .init("sparkles", "Responses", "\(n + 1)")]
             if phase % 2 == 0 { metrics.append(.init("clock", "Active", "30s")) }
         case 3:
-            metrics.insert(.init("circle.hexagongrid.fill", "Credits", "\(fixture.step)"), at: 0)
-        default: break
+            metrics.insert(.init("circle.hexagongrid.fill", "Credits", "\(n)"), at: 0)
+        default:
+            break
         }
-        return metricGrid(phase == 4 ? [] : [.init("dollarsign.circle", "Cost", "$171.34")],
-                          hit: phase == 2 ? 0 : 96, extra: metrics, tint: .blue)
-            .padding(24).frame(width: 640, height: 360, alignment: .topLeading)
-            .background(Color.black).environment(\.colorScheme, .dark)
+
+        let headline: [Metric] = phase == 4 ? [] : [.init("dollarsign.circle", "Cost", "$171.34")]
+        return metricGrid(headline, hit: phase == 2 ? 0 : 96, extra: metrics, tint: .blue)
+            .padding(24)
+            .frame(width: 640, height: 360, alignment: .topLeading)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
     }
+}
+
+// MARK: - 渲染与比对
+
+let canvas = NSRect(x: 0, y: 0, width: 640, height: 360)
+
+/// 在一个无边框窗口里挂上界面并让它排版完，返回宿主视图（窗口由返回值之外的引用持有）。
+func mount(_ clock: Clock) -> (NSHostingView<Probe>, NSWindow) {
+    let view = NSHostingView(rootView: Probe(clock: clock))
+    let window = NSWindow(contentRect: canvas, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = view
+    view.frame = canvas
+    return (view, window)
+}
+
+func snapshot(_ view: NSView) -> NSBitmapImageRep {
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    view.layoutSubtreeIfNeeded()
+    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { fatalError("建不出渲染目标") }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    return rep
+}
+
+/// 逐字节比对；尺寸不同记为 -1。
+func differingBytes(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Int {
+    guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
+          let left = a.bitmapData, let right = b.bitmapData else { return -1 }
+    var count = 0
+    for i in 0..<(a.bytesPerRow * a.pixelsHigh) where left[i] != right[i] { count += 1 }
+    return count
 }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
-let fixture = Fixture()
-let host = NSHostingView(rootView: Probe(fixture: fixture))
-let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
-                      styleMask: [.borderless], backing: .buffered, defer: false)
-window.contentView = host
-host.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
-let out = URL(fileURLWithPath: CommandLine.arguments[1])
-try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-var failures = 0
-for step in 0..<40 {
-    fixture.step = step
-    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-    host.layoutSubtreeIfNeeded()
-    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { fatalError("No render target") }
-    host.cacheDisplay(in: host.bounds, to: rep)
-    guard let png = rep.representation(using: .png, properties: [:]), rep.cgImage != nil else { fatalError("No pixels") }
-    try png.write(to: out.appendingPathComponent("step-\(step).png"))
-    let freshFixture = Fixture()
-    freshFixture.step = step
-    let freshHost = NSHostingView(rootView: Probe(fixture: freshFixture))
-    let freshWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
-                               styleMask: [.borderless], backing: .buffered, defer: false)
-    freshWindow.contentView = freshHost
-    freshHost.frame = host.frame
-    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-    freshHost.layoutSubtreeIfNeeded()
-    guard let expected = freshHost.bitmapImageRepForCachingDisplay(in: freshHost.bounds) else { fatalError("No expected render target") }
-    freshHost.cacheDisplay(in: freshHost.bounds, to: expected)
-    let sameSize = rep.pixelsWide == expected.pixelsWide && rep.pixelsHigh == expected.pixelsHigh && rep.bytesPerRow == expected.bytesPerRow
-    var differences = 0
-    if sameSize, let a = rep.bitmapData, let b = expected.bitmapData {
-        for i in 0..<(rep.bytesPerRow * rep.pixelsHigh) where a[i] != b[i] { differences += 1 }
-    } else { differences = -1 }
-    if differences != 0 {
-        failures += 1
-        print("FAIL step=\(step) differentBytes=\(differences)")
-        if let expectedPNG = expected.representation(using: .png, properties: [:]) {
-            try expectedPNG.write(to: out.appendingPathComponent("expected-\(step).png"))
+
+let outputDir = URL(fileURLWithPath: CommandLine.arguments[1])
+try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+let liveClock = Clock()
+let (liveView, liveWindow) = mount(liveClock)
+_ = liveWindow
+let totalSteps = 40
+var mismatches = 0
+
+for step in 0..<totalSteps {
+    // 同一个视图连续刷新到第 step 步，应与直接从第 step 步新建的视图画得一模一样
+    liveClock.step = step
+    let refreshed = snapshot(liveView)
+    guard let refreshedPNG = refreshed.representation(using: .png, properties: [:]), refreshed.cgImage != nil else {
+        fatalError("没有像素")
+    }
+    try refreshedPNG.write(to: outputDir.appendingPathComponent("step-\(step).png"))
+
+    let freshClock = Clock()
+    freshClock.step = step
+    let (freshView, freshWindow) = mount(freshClock)
+    _ = freshWindow
+    let reference = snapshot(freshView)
+
+    let diff = differingBytes(refreshed, reference)
+    if diff != 0 {
+        mismatches += 1
+        print("FAIL step=\(step) differentBytes=\(diff)")
+        if let png = reference.representation(using: .png, properties: [:]) {
+            try png.write(to: outputDir.appendingPathComponent("expected-\(step).png"))
         }
     }
 }
-print("native rendered updates: 40, failures: \(failures)")
-exit(failures == 0 ? 0 : 1)
+print("native rendered updates: \(totalSteps), failures: \(mismatches)")
+exit(mismatches == 0 ? 0 : 1)

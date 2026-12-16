@@ -1,50 +1,75 @@
 import Foundation
 
-private enum TestFailure: Error {
-    case assertion(String)
+/// 失败时直接写到标准错误并以非零状态退出，让调用它的 Python 测试读到失败。
+private func verify(_ ok: @autoclosure () -> Bool, _ why: String, line: UInt = #line) {
+    guard ok() else {
+        FileHandle.standardError.write(Data("FmtTimeCheck 第 \(line) 行失败：\(why)\n".utf8))
+        exit(1)
+    }
 }
 
-private func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
-    if !condition() { throw TestFailure.assertion(message) }
+private func shifted(_ reference: Date, by seconds: Int) -> Date {
+    reference.addingTimeInterval(TimeInterval(seconds))
 }
 
 @main
 struct FmtTimeCheck {
-    static func main() throws {
+    static func main() {
         L10n.forcedLanguage = .zh
-        // 2026-10-23 04:53 UTC
+        checkLocalTime()
+        checkRemaining()
+        checkSpan()
+        checkNativeMoney()
+        print("fmt time checks passed")
+    }
+
+    /// 到期时间要跟着系统时区走，不再固定写北京时间。基准：2026-10-23 04:53 UTC。
+    private static func checkLocalTime() {
         let expiry = 1_792_731_180
         NSTimeZone.default = TimeZone(identifier: "America/Los_Angeles")!
-        try expect(Fmt.localTime(expiry) == "10-22 21:53", "到期时间按系统时区显示，不再固定北京时间")
+        verify(Fmt.localTime(expiry) == "10-22 21:53", "洛杉矶应是 10-22 21:53")
         NSTimeZone.default = TimeZone(identifier: "Asia/Shanghai")!
-        try expect(Fmt.localTime(expiry) == "10-23 12:53", "换个时区跟着变")
-        try expect(Fmt.localTimeZoneCaption().hasPrefix("本地 · "), "列表上注明是本地时区")
+        verify(Fmt.localTime(expiry) == "10-23 12:53", "换成上海要跟着变")
+        verify(Fmt.localTimeZoneCaption().hasPrefix("本地 · "), "列表上要注明用的是本地时区")
+    }
 
-        let now = Date(timeIntervalSince1970: TimeInterval(expiry))
-        try expect(Fmt.remaining(expiry, now: now.addingTimeInterval(-(16 * 86400 + 6 * 3600 + 120))) == "16d6h",
-                   "十几天后到期按天显示")
-        try expect(Fmt.remaining(expiry, now: now.addingTimeInterval(-(26 * 3600 + 5 * 60))) == "1d2h",
-                   "一天以上统一按天写，和表盘、配速行同一个阈值")
-        try expect(Fmt.remaining(expiry, now: now.addingTimeInterval(-(2 * 3600 + 5 * 60))) == "2h05m",
-                   "一天以内：小时 + 补零的分钟")
-        try expect(Fmt.remaining(expiry, now: now.addingTimeInterval(-30)) == "1m", "不足一分钟也不显示 0m")
-        try expect(Fmt.remaining(expiry, now: now.addingTimeInterval(60)) == "已到期", "过了就是已到期")
-        // 统一的时长写法：所有倒计时、预计用尽都走 Fmt.span。
-        try expect(Fmt.span(minutes: 32) == "32m", "分钟")
-        try expect(Fmt.span(minutes: 125) == "2h05m", "小时 + 补零分钟")
-        try expect(Fmt.span(minutes: 8280) == "5d18h", "天 + 小时")
-        try expect(Fmt.span(minutes: 10080) == "7d0h", "整周：7d0h，而不是 168h0m")
-        try expect(Fmt.span(minutes: 1440 + 29) == "1d0h", "一天零几分钟按小时四舍五入")
-        try expect(Fmt.span(minutes: -3) == "0m", "负数不崩")
-        try expect(Fmt.countdown(nil) == "—", "没有重置时间写破折号，不写问号")
-        let both = nativeMoneyParts(126.24, 0.21)
-        try expect(both.primary == "$126.24" && both.secondary == "+ ¥0.21", "双币种：主=美元，次=+ 人民币")
-        let cnyOnly = nativeMoneyParts(0, 2.28)
-        try expect(cnyOnly.primary == "¥2.28" && cnyOnly.secondary == nil, "只有人民币：主=人民币，无次段")
-        let usdOnly = nativeMoneyParts(5)
-        try expect(usdOnly.primary == "$5.00" && usdOnly.secondary == nil, "只有美元：主=美元，无次段")
-        try expect(nativeMoney(126.24, 0.21) == "$126.24 + ¥0.21", "nativeMoney 双币种输出不变")
-        try expect(nativeMoney(0.001) == "<$0.01", "nativeMoney 不到一分的写法不变")
-        print("fmt time checks passed")
+    private static func checkRemaining() {
+        let expiry = 1_792_731_180
+        let at = Date(timeIntervalSince1970: TimeInterval(expiry))
+        let cases: [(secondsBefore: Int, expected: String, why: String)] = [
+            (16 * 86400 + 6 * 3600 + 120, "16d6h", "十几天后到期按天显示"),
+            (26 * 3600 + 5 * 60, "1d2h", "超过一天统一按天写，和表盘、配速行同一个阈值"),
+            (2 * 3600 + 5 * 60, "2h05m", "一天以内：小时加补零的分钟"),
+            (30, "1m", "不足一分钟也不能写 0m"),
+            (-60, "已到期", "过了时间就是已到期"),
+        ]
+        for c in cases {
+            verify(Fmt.remaining(expiry, now: shifted(at, by: -c.secondsBefore)) == c.expected, c.why)
+        }
+    }
+
+    /// 所有倒计时、预计用尽都走同一个时长写法。
+    private static func checkSpan() {
+        let cases: [(minutes: Double, expected: String, why: String)] = [
+            (32, "32m", "只有分钟"),
+            (125, "2h05m", "小时加补零分钟"),
+            (8280, "5d18h", "天加小时"),
+            (10080, "7d0h", "整周写 7d0h，不写 168h0m"),
+            (1440 + 29.0, "1d0h", "一天零几分钟按小时四舍五入"),
+            (-3, "0m", "负数不能崩"),
+        ]
+        for c in cases { verify(Fmt.span(minutes: c.minutes) == c.expected, c.why) }
+        verify(Fmt.countdown(nil) == "—", "没有重置时间写破折号，不写问号")
+    }
+
+    private static func checkNativeMoney() {
+        let mixed = nativeMoneyParts(126.24, 0.21)
+        verify(mixed.primary == "$126.24" && mixed.secondary == "+ ¥0.21", "双币种：主段美元，次段加人民币")
+        let yuanOnly = nativeMoneyParts(0, 2.28)
+        verify(yuanOnly.primary == "¥2.28" && yuanOnly.secondary == nil, "只有人民币：主段人民币，没有次段")
+        let dollarOnly = nativeMoneyParts(5)
+        verify(dollarOnly.primary == "$5.00" && dollarOnly.secondary == nil, "只有美元：主段美元，没有次段")
+        verify(nativeMoney(126.24, 0.21) == "$126.24 + ¥0.21", "nativeMoney 双币种输出不能变")
+        verify(nativeMoney(0.001) == "<$0.01", "不到一分钱的写法不能变")
     }
 }

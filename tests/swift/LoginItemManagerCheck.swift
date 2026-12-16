@@ -1,27 +1,29 @@
 import Foundation
 import ServiceManagement
 
-private enum TestFailure: Error {
-    case assertion(String)
+private func expect(_ ok: @autoclosure () -> Bool, _ why: String, line: UInt = #line) {
+    guard ok() else {
+        FileHandle.standardError.write(Data("LoginItemManagerCheck 第 \(line) 行失败：\(why)\n".utf8))
+        exit(1)
+    }
 }
 
-private final class FakeLoginItemService: LoginItemServicing {
-    let diagnosticName = "fake"
+/// 只记次数、不碰系统登录项的替身。
+private final class StubLoginService: LoginItemServicing {
+    let diagnosticName = "stub"
     var status: SMAppService.Status
-    var registerCount = 0
-    var unregisterCount = 0
+    private(set) var registrations = 0
+    private(set) var removals = 0
 
-    init(status: SMAppService.Status) {
-        self.status = status
-    }
+    init(_ initial: SMAppService.Status) { status = initial }
 
     func register() throws {
-        registerCount += 1
+        registrations += 1
         status = .enabled
     }
 
     func unregister() throws {
-        unregisterCount += 1
+        removals += 1
         status = .notRegistered
     }
 }
@@ -30,82 +32,80 @@ private final class FakeLoginItemService: LoginItemServicing {
 struct LoginItemManagerCheck {
     @MainActor
     static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
-        L10n.forcedLanguage = .zh
-        // 偏好设置域用临时目录里的绝对路径：写在这里而不是 ~/Library/Preferences，
-        // 那边即使 removePersistentDomain 也会被系统留下一个空 .plist（每跑一次测试多一个）。
-        let suiteNameDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: suiteNameDir, withIntermediateDirectories: true)
-        let suiteName = suiteNameDir.appendingPathComponent("defaults").path
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
-            throw TestFailure.assertion("could not create isolated defaults")
-        }
-        defer { defaults.removePersistentDomain(forName: suiteName); try? FileManager.default.removeItem(at: suiteNameDir) }
-
-        let service = FakeLoginItemService(status: .notRegistered)
-        let manager = LoginItemManager(service: service, defaults: defaults)
-        manager.setEnabled(true)
-        try expect(service.registerCount == 1, "enable should register once")
-        try expect(manager.enabled, "registered service should be enabled")
-        try expect(defaults.bool(forKey: LoginItemManager.requestedDefaultsKey),
-                   "enable intent should persist")
-
-        manager.setEnabled(false)
-        try expect(service.unregisterCount == 1, "disable should unregister once")
-        try expect(!manager.enabled, "unregistered service should be disabled")
-        try expect(!defaults.bool(forKey: LoginItemManager.requestedDefaultsKey),
-                   "disable intent should persist")
-
-        defaults.set(true, forKey: LoginItemManager.requestedDefaultsKey)
-        let staleService = FakeLoginItemService(status: .notRegistered)
-        let repaired = LoginItemManager(service: staleService, defaults: defaults)
-        try expect(staleService.registerCount == 1,
-                   "saved intent should repair a missing registration")
-        try expect(repaired.enabled, "repaired registration should be enabled")
-
-        let appURL = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("Tokei-\(UUID().uuidString).app")
-        let plistURL = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("LaunchAgents-\(UUID().uuidString)/\(LaunchAgentLoginItemService.label).plist")
-        try FileManager.default.createDirectory(at: appURL, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: appURL)
-            try? FileManager.default.removeItem(at: plistURL.deletingLastPathComponent())
-        }
-        var loaded = false
-        let launchAgent = LaunchAgentLoginItemService(
-            applicationURL: appURL,
-            plistURL: plistURL,
-            commandRunner: { arguments in
-                switch arguments.first {
-                case "print": return (loaded ? 0 : 1, "")
-                case "bootstrap": loaded = true; return (0, "")
-                case "bootout": loaded = false; return (0, "")
-                default: return (0, "")
-                }
-            }
-        )
-        try expect(launchAgent.status == .notRegistered, "missing plist should be unregistered")
-        try launchAgent.register()
-        try expect(launchAgent.status == .enabled, "loaded launch agent should be enabled")
-        let plistData = try Data(contentsOf: plistURL)
-        let plist = try PropertyListSerialization.propertyList(
-            from: plistData, options: [], format: nil
-        ) as? [String: Any]
-        let arguments = plist?["ProgramArguments"] as? [String]
-        try expect(arguments == ["/usr/bin/open", appURL.path],
-                   "launch agent should open the exact app path")
-        try launchAgent.unregister()
-        try expect(!FileManager.default.fileExists(atPath: plistURL.path),
-                   "unregister should remove the plist")
-
+        L10n.forcedLanguage = .zh   // 断言写的是中文，不能随测试机的系统语言变
+        try checkManagerIntent()
+        try checkLaunchAgent()
         print("login item manager checks passed")
     }
 
-    private static func expect(_ condition: @autoclosure () -> Bool,
-                               _ message: String) throws {
-        if !condition() {
-            throw TestFailure.assertion(message)
+    /// 开关意图要落盘，而且上次想开着、系统里却没注册时，启动要自动补注册。
+    @MainActor
+    private static func checkManagerIntent() throws {
+        // 偏好域放在临时目录里的绝对路径：写进 ~/Library/Preferences 的话，
+        // 清理后系统仍会留下空 plist，每跑一次多一个。
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let suite = folder.appendingPathComponent("defaults").path
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            expect(false, "建不出隔离的偏好域")
+            return
         }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let key = LoginItemManager.requestedDefaultsKey
+
+        let service = StubLoginService(.notRegistered)
+        let manager = LoginItemManager(service: service, defaults: defaults)
+        manager.setEnabled(true)
+        expect(service.registrations == 1, "打开开关只注册一次")
+        expect(manager.enabled, "注册后应显示为已开启")
+        expect(defaults.bool(forKey: key), "开启的意图要保存")
+
+        manager.setEnabled(false)
+        expect(service.removals == 1, "关闭开关只注销一次")
+        expect(!manager.enabled, "注销后应显示为已关闭")
+        expect(!defaults.bool(forKey: key), "关闭的意图要保存")
+
+        defaults.set(true, forKey: key)
+        let lost = StubLoginService(.notRegistered)
+        let healed = LoginItemManager(service: lost, defaults: defaults)
+        expect(lost.registrations == 1, "保存的意图是开着，系统里却没有，应补注册")
+        expect(healed.enabled, "补注册之后应显示为已开启")
+    }
+
+    /// 备用方案：自己写一份启动代理（LaunchAgent）plist，并通过命令行加载。
+    private static func checkLaunchAgent() throws {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+        let app = tmp.appendingPathComponent("Tokei-\(UUID().uuidString).app")
+        let agentsDir = tmp.appendingPathComponent("LaunchAgents-\(UUID().uuidString)")
+        let plist = agentsDir.appendingPathComponent("\(LaunchAgentLoginItemService.label).plist")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: app)
+            try? FileManager.default.removeItem(at: agentsDir)
+        }
+
+        var isLoaded = false
+        let agent = LaunchAgentLoginItemService(applicationURL: app, plistURL: plist, commandRunner: { args in
+            switch args.first {
+            case "print": return (isLoaded ? 0 : 1, "")
+            case "bootstrap": isLoaded = true; return (0, "")
+            case "bootout": isLoaded = false; return (0, "")
+            default: return (0, "")
+            }
+        })
+
+        expect(agent.status == .notRegistered, "plist 还不存在时应是未注册")
+        try agent.register()
+        expect(agent.status == .enabled, "已加载的启动代理应是已开启")
+
+        let parsed = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), options: [], format: nil)
+        let program = (parsed as? [String: Any])?["ProgramArguments"] as? [String]
+        expect(program == ["/usr/bin/open", app.path], "启动代理要用 open 打开这份 App 的确切路径")
+
+        try agent.unregister()
+        expect(!FileManager.default.fileExists(atPath: plist.path), "注销后 plist 要删掉")
     }
 }
