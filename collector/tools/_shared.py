@@ -12,7 +12,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from ..core import perf, price_data
+from ..core import ledger, perf, price_data
 from ..core.models import display_name, merge_spellings, representatives, token_model_rows
 
 TOKEN_FIELDS = ("in", "out", "cr", "cw", "reason")
@@ -281,3 +281,18 @@ def reprice_rows(result, book, formula, keep_logged=False):
         total += cost
     result["cost"] = round(total, 6)
     return result
+
+
+def file_sources(entries, identity_field=None, accounting_version=1):
+    """账本的来源快照：每个日志文件按去重后的贡献记一份，同一会话（identity_field 指的字段）的文件合成一个来源。"""
+    sources = {}
+    for path, entry in entries.items():
+        if not isinstance(entry, dict) or not entry.get("days"):
+            continue
+        identity = (identity_field(path, entry) if callable(identity_field)
+                    else entry.get(identity_field) if identity_field else None)
+        target = sources.setdefault(str(identity or path), {})
+        for day_key, day in entry["days"].items():
+            target[day_key] = ledger.combine(target.get(day_key, {}), day)
+            target[day_key]["_accounting_version"] = accounting_version
+    return sources
