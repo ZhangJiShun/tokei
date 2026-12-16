@@ -7,13 +7,13 @@
 
 import os
 
-from ..core import paths
+from ..core import ledger, paths
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared, pi
 
 TOOL = "prime_agent"
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 _MARKERS = ('"type"', '"usage"')
 _EVENT_FIELDS = ("in", "out", "cr", "cw", "reason")
@@ -36,11 +36,12 @@ def read_session(path, book):
     记录键是“当时的会话 ID:记录 ID”（记录 ID 依次取外层 id、message.id、responseId），都没有用行号。
     作答模型说不出来（unknown）时用最近一次 model_change 切换到的模型。
     """
-    sid, current, events = os.path.basename(path), "", []
+    sid, current, events, project = os.path.basename(path), "", [], None
     for number, record in pi.json_lines(path, _MARKERS):
         kind = record.get("type")
         if kind == "session":
             sid = str(record.get("id") or sid)
+            project = record.get("cwd") or project
             continue
         if kind == "model_change":
             current = pi.requested_model({"provider": record.get("provider"), "model": record.get("modelId")})
@@ -58,8 +59,8 @@ def read_session(path, book):
             continue
         ident = record.get("id") or message.get("id") or message.get("responseId")
         events.append(dict(zip(_EVENT_FIELDS, tokens), key=f"{sid}:{ident if ident else number}",
-                           date=when.date().isoformat(), cost=cost, model=model))
-    return sid, events
+                           date=when.date().isoformat(), hour=when.astimezone().hour, cost=cost, model=model))
+    return sid, events, project
 
 
 def _valid_event(event):
@@ -87,11 +88,11 @@ def scan(book, ranges, cache_dir=None):
         entry = cache.files.get(path)
         if not entry or entry["sig"] != signature:
             try:
-                sid, events = read_session(path, book)
+                sid, events, project = read_session(path, book)
             except OSError:   # 读不了的文件：本轮会话记成路径、没有用量；不写缓存，下轮重读
-                entries[path] = {"sig": "", "sid": path, "events": []}
+                entries[path] = {"sig": "", "sid": path, "events": [], "proj": None}
                 continue
-            entry = {"sig": signature, "sid": sid, "events": events}
+            entry = {"sig": signature, "sid": sid, "events": events, "proj": project}
             cache.put(path, entry)
         entries[path] = entry
     cache.keep_only(entries)
@@ -104,25 +105,34 @@ def scan(book, ranges, cache_dir=None):
         if sid not in chosen or len(entry["events"]) > len(chosen[sid]["events"]):
             chosen[sid] = entry
 
-    days, day_sessions, used = {}, {}, set()
+    days, day_sessions, day_projects, used, sources = {}, {}, {}, set(), {}
     for sid, entry in chosen.items():
+        name = os.path.basename((entry.get("proj") or "").rstrip("/"))
         for event in entry["events"]:
             if event["key"] in used:
                 continue
             used.add(event["key"])
             if not ranges.keys_for(event["date"]):
                 continue
+            _shared.add_record_source(sources, sid, event["date"], event, event.get("hour"))
             day = days.setdefault(event["date"], _shared.new_day())
             _shared.add_usage(day, *(event[field] for field in _EVENT_FIELDS), cost=event["cost"],
                               model=event["model"])
+            if isinstance(event.get("hour"), int) and 0 <= event["hour"] < 24:
+                day["hours"][event["hour"]] += _shared.token_total(event)
             day_sessions.setdefault(event["date"], set()).add(sid)
+            if name:
+                day_projects.setdefault(event["date"], set()).add(name)
 
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
     # 没有用量的会话也算进“全部”的会话数（与旧脚本一致）
     buckets["all"]["sessions"].update(chosen)
+    # 会话与项目名随天入账本：日志被清理后，那天的会话数和“在干什么”仍答得出
     for day_key, day in days.items():
         day["sessions"] = sorted(day_sessions[day_key])
+        day["projects"] = sorted(day_projects.get(day_key, set()))[:3]
+    for day_key, day in ledger.reconcile(TOOL, days, sources).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
-            buckets[key]["sessions"].update(day["sessions"])
+            buckets[key]["sessions"].update(day.get("sessions", []))
     return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
