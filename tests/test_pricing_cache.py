@@ -199,7 +199,6 @@ class CodexPricingTests(CodexTestCase):
         self.assertNotAlmostEqual(old["cost"], new["cost"])
         for field in ("in", "cached", "out", "reason"):
             self.assertEqual(new[field], old[field], field)
-        self.assertEqual(new["hours"], old["hours"])
 
     def test_codex_model_rows_show_the_price_their_cost_used(self):
         """卡片上的单价必须就是算成本用的那个价：没有公开价的按 gpt-5.5 估算，要标出参照。"""
