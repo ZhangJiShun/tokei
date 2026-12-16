@@ -43,6 +43,10 @@ Grok Bot 的活动数）和 `_recalc_costs`（按价格表重算成本、单价�
 
 ## 3. 还没有着落的（第 5 批切换前要处理）
 
+> 第 5 批 C 已处理的：输出外壳、`--json` 后的同步快照、`--write-sync`、价格维护、`--import-grok-bot-usage`，
+> 规格见 [shell-sync-pricing.md](shell-sync-pricing.md)；SwiftBar 文本输出确认 App 不再用，不实现。
+> 下面保留原清单作对照。
+
 输出外壳：
 - 错误字段：旧脚本是 `_errors`，新采集器是 `errors`；旧脚本 qoder 的错误键叫 `qoder_ide`。
 - 新采集器多 `_meta`；旧脚本 `--json` 多 `_pricing`（`_pricing_metadata()`：价目表更新时间、条数、官方核价来源）。

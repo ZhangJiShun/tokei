@@ -1,0 +1,47 @@
+{
+ "data": [
+  {
+   "id": "anthropic/claude-sonnet-5.5",
+   "name": "Claude Sonnet 5.5",
+   "canonical_slug": "anthropic/claude-sonnet-5.5",
+   "pricing": {
+    "prompt": "0.000002",
+    "completion": "0.00001",
+    "input_cache_read": "0.0000001",
+    "input_cache_write": "0.0000025"
+   }
+  },
+  {
+   "id": "vendor/fixture-max",
+   "name": "Fixture Max",
+   "owned_by": "vendor",
+   "pricing": {
+    "prompt": "0.000003",
+    "completion": "0.000012"
+   }
+  },
+  {
+   "id": "vendor/free-router",
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   }
+  },
+  {
+   "id": "vendor/bad-price",
+   "pricing": {
+    "prompt": "abc",
+    "completion": "-1"
+   }
+  },
+  {
+   "id": "vendor/no-pricing"
+  },
+  {
+   "id": 7,
+   "pricing": {
+    "prompt": "1"
+   }
+  }
+ ]
+}

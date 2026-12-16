@@ -24,6 +24,10 @@ def _names(text, known, parser, what):
 
 
 def main(argv=None):
+    from . import shell
+    code = shell.dispatch(argv)   # --json、--write-sync、价格维护、Grok Bot 导入
+    if code is not None:
+        return code
     parser = argparse.ArgumentParser(prog="tokei-collector", description="采集本机 AI 编程工具用量")
     parser.add_argument("--tools", default=",".join(SCANNERS),
                         help="要采集的工具，逗号分隔（默认全部：%(default)s）")
