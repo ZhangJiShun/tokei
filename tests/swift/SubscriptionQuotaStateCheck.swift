@@ -1,68 +1,54 @@
 import Foundation
 
+private struct Mismatch: Error, CustomStringConvertible {
+    let description: String
+}
+
+private func require(_ ok: Bool, _ label: String) throws {
+    guard ok else { throw Mismatch(description: label) }
+}
+
+private typealias Reading = (value: Double?, stale: Bool?)
+
 @main
 struct SubscriptionQuotaStateCheck {
     static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
         L10n.forcedLanguage = .zh
-        try expect(
-            SubscriptionQuotaState.resolve([
-                (value: nil, stale: nil),
-                (value: nil, stale: true),
-            ]) == .unavailable,
-            "missing quota windows should be unavailable"
-        )
-        try expect(
-            SubscriptionQuotaState.resolve([
-                (value: 42, stale: false),
-                (value: 73, stale: nil),
-            ]) == .available,
-            "fresh quota windows should be available"
-        )
-        try expect(
-            SubscriptionQuotaState.resolve([
-                (value: 42, stale: false),
-                (value: 73, stale: true),
-            ]) == .partiallyStale,
-            "mixed freshness should be partially stale"
-        )
-
-        let expired = SubscriptionQuotaState.resolve([
-            (value: 100, stale: true),
-            (value: 73, stale: true),
-        ])
-        try expect(expired == .expired, "all stale quota windows should be expired")
-
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        try expect(SubscriptionQuotaPresentation.hasResetSinceReading(
-                       stale: true, reset: 1_800_000_000 - 60, now: now),
-                   "a stale reading whose window already reset belongs to the previous window")
-        try expect(!SubscriptionQuotaPresentation.hasResetSinceReading(
-                       stale: true, reset: 1_800_000_000 + 60, now: now),
-                   "a stale reading inside its window is still shown as the last known value")
-        try expect(!SubscriptionQuotaPresentation.hasResetSinceReading(
-                       stale: false, reset: 1_800_000_000 - 60, now: now),
-                   "fresh readings are left alone")
-        try expect(!SubscriptionQuotaPresentation.hasResetSinceReading(
-                       stale: true, reset: nil, now: now),
-                   "without a reset time there is nothing to compare")
-
-        try expect(SubscriptionQuotaPresentation.remainingLabel(0) == "已用尽",
-                   "zero remaining should use an explicit exhausted label")
-        try expect(SubscriptionQuotaPresentation.remainingLabel(-4) == "已用尽",
-                   "negative remaining should be clamped")
-        try expect(SubscriptionQuotaPresentation.remainingLabel(42.4) == "42%",
-                   "positive remaining should stay numeric")
-        try expect(SubscriptionQuotaPresentation.remainingLabel(120) == "100%",
-                   "remaining percentage should not exceed 100 percent")
-
+        try stateResolution()
+        try resetDetection()
+        try remainingText()
         print("subscription quota state checks passed")
     }
 
-    private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
-        guard condition() else {
-            throw NSError(domain: "SubscriptionQuotaStateCheck", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: message])
+    private static func stateResolution() throws {
+        let cases: [(readings: [Reading], expected: SubscriptionQuotaState, why: String)] = [
+            ([(nil, nil), (nil, true)], .unavailable, "没有数值就是不可用"),
+            ([(42, false), (73, nil)], .available, "没有过期标记就是可用"),
+            ([(42, false), (73, true)], .partiallyStale, "新旧混合"),
+            ([(100, true), (73, true)], .expired, "全部过期"),
+        ]
+        for item in cases {
+            try require(SubscriptionQuotaState.resolve(item.readings) == item.expected, item.why)
+        }
+    }
+
+    private static func resetDetection() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let t = 1_800_000_000
+        func crossed(stale: Bool, reset: Int?) -> Bool {
+            SubscriptionQuotaPresentation.hasResetSinceReading(stale: stale, reset: reset, now: now)
+        }
+        try require(crossed(stale: true, reset: t - 60), "过期读数且窗口已重置 → 属于上一个窗口")
+        try require(!crossed(stale: true, reset: t + 60), "过期读数仍在窗口内 → 照常显示")
+        try require(!crossed(stale: false, reset: t - 60), "新鲜读数不处理")
+        try require(!crossed(stale: true, reset: nil), "没有重置时刻无从比较")
+    }
+
+    private static func remainingText() throws {
+        let cases: [(Double, String)] = [(0, "已用尽"), (-4, "已用尽"), (42.4, "42%"), (120, "100%")]
+        for (input, expected) in cases {
+            try require(SubscriptionQuotaPresentation.remainingLabel(input) == expected,
+                        "剩余 \(input) 应显示 \(expected)")
         }
     }
 }

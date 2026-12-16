@@ -1,65 +1,86 @@
 import Foundation
 
-private enum TestFailure: Error {
-    case assertion(String)
+private struct Mismatch: Error, CustomStringConvertible {
+    let description: String
 }
 
-private func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
-    if !condition() { throw TestFailure.assertion(message) }
+private func require(_ ok: Bool, _ label: String) throws {
+    guard ok else { throw Mismatch(description: label) }
+}
+
+private func stat(_ json: String) throws -> PerfStat {
+    try JSONDecoder().decode(PerfStat.self, from: Data(json.utf8))
 }
 
 @main
 struct PerfStatMergeCheck {
     static func main() throws {
-        // 本机 2 个 TTFT 样本落在第 40 桶，对方 1 个落在第 70 桶：合并后中位数仍在第 40 桶
-        let local = try JSONDecoder().decode(PerfStat.self, from: Data("""
-        {"tps": 100.0, "ttft": 0.33, "n": 4, "o": 1000, "g": 10.0, "tn": 2, "th": {"40": 2},
-         "models": {"Opus 5.5": {"tps": 100.0, "ttft": 0.33, "n": 4, "o": 1000, "g": 10.0, "tn": 2, "th": {"40": 2}}}}
-        """.utf8))
-        let peer = try JSONDecoder().decode(PerfStat.self, from: Data("""
-        {"tps": 25.0, "ttft": 1.4, "n": 1, "o": 1000, "g": 40.0, "tn": 1, "th": {"70": 1}, "en": 1,
-         "models": {"GPT-6.1 Sol": {"tps": 25.0, "ttft": 1.4, "n": 1, "o": 1000, "g": 40.0, "tn": 1, "th": {"70": 1}, "en": 1}}}
-        """.utf8))
-        guard let merged = PerfStat.merged(local, peer) else {
-            throw TestFailure.assertion("两台设备都有数据，合并结果不该为空")
-        }
-        try expect(merged.tps == 40.0, "速度按 2000 token / 50 秒重算，不是两个平均值再平均")
-        try expect(merged.th == ["40": 2, "70": 1], "直方图逐桶相加")
-        let low = 0.05 * pow(1.05, 39.0), high = 0.05 * pow(1.05, 40.0)
-        try expect(merged.ttft == ((low + (high - low) * 0.75) * 100).rounded() / 100,
-                   "中位数按合并后的直方图重算，和采集器同一套分桶")
-        try expect(merged.n == 5 && merged.tn == 3, "请求数和 TTFT 样本数相加")
-        try expect(merged.models?.count == 2, "两边的模型都保留")
-        try expect(merged.en == 1 && merged.models?["GPT-6.1 Sol"]?.en == 1,
-                   "跨设备合并后保留含首字等待的请求数")
-        try expect(PerfStat.merged(nil, peer) == peer, "本机没有数据时用对方的")
-        try expect(PerfStat.merged(local, nil) == local, "对方没有数据时保留本机的")
+        let local = try stat("""
+        {"tps":100.0,"ttft":0.33,"n":4,"o":1000,"g":10.0,"tn":2,"th":{"40":2},
+         "models":{"Opus 5.5":{"tps":100.0,"ttft":0.33,"n":4,"o":1000,"g":10.0,"tn":2,"th":{"40":2}}}}
+        """)
+        let peer = try stat("""
+        {"tps":25.0,"ttft":1.4,"n":1,"o":1000,"g":40.0,"tn":1,"th":{"70":1},"en":1,
+         "models":{"GPT-6.1 Sol":{"tps":25.0,"ttft":1.4,"n":1,"o":1000,"g":40.0,"tn":1,"th":{"70":1},"en":1}}}
+        """)
 
-        let inferred = PerfStat(tps: 100, ttft: nil, n: 2, o: 300, g: 3,
-                                models: ["Grok 4.7": PerfModelStat(tps: 100, ttft: nil, n: 2, estimated: 2)],
-                                estimated: 2)
-        let inferredMerged = PerfStat.merged(inferred, peer)
-        try expect(inferredMerged?.estimated == 2 && inferredMerged?.model(named: "Grok 4.7")?.estimated == 2,
-                   "估算样本的标记随整体及模型速率同步")
-        try expect(Fmt.tps(inferred.tps, estimated: true) == "≈ 100 tok/s", "估算速度显示近似符号")
-
-        let first = PerfStat(tps: 100, ttft: 1, n: 1, o: 100, g: 1, tn: 1, th: ["62": 1])
-        let second = PerfStat(tps: 100, ttft: 9, n: 1, o: 100, g: 1, tn: 1, th: ["107": 1])
-        let even = PerfStat.merged(first, second)
-        try expect(abs((even?.ttft ?? 0) - 5) < 0.15,
-                   "偶数样本跨设备合并时，两项中间观测值都要参与中位数，1 秒与 9 秒应接近 5 秒")
-        try expect(even?.tps == 100, "TTFT 修正不改变输出速度")
-
-        let old = PerfModelStat(tps: 50, ttft: nil, n: 1)
-        let mixed = old.merged(with: PerfModelStat(tps: 100, ttft: 2, n: 3))
-        try expect(mixed.tps == 87.5, "没带累加值时按请求数加权")
-        try expect(mixed.ttft == 2 && mixed.tn == 3, "只有一边有 TTFT 时就用那一边的")
-        let named = PerfStat(tps: 1, ttft: nil, n: 1, models: [
-            "GLM 5.3 Flash": PerfModelStat(tps: 50, ttft: nil, n: 1),
-            "GPT-5.6 Sol": PerfModelStat(tps: 30, ttft: nil, n: 1)])
-        try expect(named.model(named: "Glm 5.3 Flash")?.tps == 50, "大小写、标点不同的同一模型也要对上")
-        try expect(named.model(named: "GPT-5.6 Luna") == nil, "不同的模型不能误配")
-
+        try twoDevices(local: local, peer: peer)
+        try oneSideMissing(local: local, peer: peer)
+        try estimatedFlag(peer: peer)
+        try evenSampleMedian()
+        try modelLevel()
         print("perf stat merge checks passed")
+    }
+
+    private static func twoDevices(local: PerfStat, peer: PerfStat) throws {
+        guard let m = PerfStat.merged(local, peer) else { throw Mismatch(description: "合并结果为空") }
+        // 速度 = 总 token / 总耗时：2000 / 50 = 40，不是两个平均值再平均。
+        try require(m.tps == 40.0, "速度重算")
+        try require(m.th == ["40": 2, "70": 1], "直方图逐桶相加")
+        // 中位数在第 40 桶：桶下沿 0.05 * 1.05^39，上沿 1.05^40，取 3/4 处。
+        let lo = 0.05 * pow(1.05, 39), hi = 0.05 * pow(1.05, 40)
+        let expected = ((lo + (hi - lo) * 0.75) * 100).rounded() / 100
+        try require(m.ttft == expected, "中位数按合并后的直方图重算")
+        try require(m.n == 5 && m.tn == 3, "请求数与样本数相加")
+        try require(m.models?.count == 2, "两边的模型都保留")
+        try require(m.en == 1 && m.models?["GPT-6.1 Sol"]?.en == 1, "含首字等待的请求数保留")
+    }
+
+    private static func oneSideMissing(local: PerfStat, peer: PerfStat) throws {
+        try require(PerfStat.merged(nil, peer) == peer, "本机无数据用对方的")
+        try require(PerfStat.merged(local, nil) == local, "对方无数据用本机的")
+    }
+
+    private static func estimatedFlag(peer: PerfStat) throws {
+        let guessed = PerfStat(tps: 100, ttft: nil, n: 2, o: 300, g: 3,
+                               models: ["Grok 4.7": PerfModelStat(tps: 100, ttft: nil, n: 2, estimated: 2)],
+                               estimated: 2)
+        let m = PerfStat.merged(guessed, peer)
+        try require(m?.estimated == 2, "整体估算标记")
+        try require(m?.model(named: "Grok 4.7")?.estimated == 2, "模型估算标记")
+        try require(Fmt.tps(guessed.tps, estimated: true) == "≈ 100 tok/s", "估算速度带近似号")
+    }
+
+    private static func evenSampleMedian() throws {
+        let a = PerfStat(tps: 100, ttft: 1, n: 1, o: 100, g: 1, tn: 1, th: ["62": 1])
+        let b = PerfStat(tps: 100, ttft: 9, n: 1, o: 100, g: 1, tn: 1, th: ["107": 1])
+        let m = PerfStat.merged(a, b)
+        // 两个样本时中位数取中间两项的中点，1 秒与 9 秒应接近 5 秒。
+        try require(abs((m?.ttft ?? 0) - 5) < 0.15, "偶数样本中位数")
+        try require(m?.tps == 100, "输出速度不受影响")
+    }
+
+    private static func modelLevel() throws {
+        let noTotals = PerfModelStat(tps: 50, ttft: nil, n: 1)
+            .merged(with: PerfModelStat(tps: 100, ttft: 2, n: 3))
+        try require(noTotals.tps == 87.5, "无累加值时按请求数加权")
+        try require(noTotals.ttft == 2 && noTotals.tn == 3, "只有一边有 TTFT 时用那一边")
+
+        let list = PerfStat(tps: 1, ttft: nil, n: 1, models: [
+            "GLM 5.3 Flash": PerfModelStat(tps: 50, ttft: nil, n: 1),
+            "GPT-5.6 Sol": PerfModelStat(tps: 30, ttft: nil, n: 1),
+        ])
+        try require(list.model(named: "Glm 5.3 Flash")?.tps == 50, "大小写不同也能对上")
+        try require(list.model(named: "GPT-5.6 Luna") == nil, "不同模型不误配")
     }
 }
