@@ -5,6 +5,7 @@ import json
 import sys
 
 from . import quotas as quota_sources
+from .core.ledger import Ledger
 from .core.output import collect
 from .tools import SCANNERS
 
@@ -31,11 +32,15 @@ def main(argv=None):
                         help="要联网查询的额度来源，逗号分隔，all 表示全部（默认不查）")
     parser.add_argument("--with-days", action="store_true", help="附上逐日明细")
     parser.add_argument("--cache-dir", help="增量缓存目录（默认 ~/.tokei/collector-cache）")
+    parser.add_argument("--ledger-file", help="历史账本文件（默认 ~/.tokei/ledger.json）")
+    parser.add_argument("--no-ledger", action="store_true", help="不读写历史账本，只看现存日志")
     args = parser.parse_args(argv)
     tools = _names(args.tools, list(SCANNERS), parser, "工具")
     known = quota_sources.available()
     quotas = known if args.quotas.strip() == "all" else _names(args.quotas, known, parser, "额度来源")
-    result = collect(SCANNERS, tools, cache_dir=args.cache_dir, with_days=args.with_days, quotas=quotas)
+    ledger = None if args.no_ledger else Ledger(args.ledger_file)
+    result = collect(SCANNERS, tools, cache_dir=args.cache_dir, with_days=args.with_days, quotas=quotas,
+                     ledger=ledger)
     json.dump(result, sys.stdout, ensure_ascii=False, default=_default)
     sys.stdout.write("\n")
     return 0
