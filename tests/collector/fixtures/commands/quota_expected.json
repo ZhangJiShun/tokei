@@ -1,0 +1,674 @@
+{
+ "anchors_after": {
+  "anchors": {
+   "claude": [
+    {
+     "confirmed_reset": true,
+     "first_seen": 1797307200,
+     "last_seen": 1797307200,
+     "max_used": 31.0,
+     "reset": 1797399000,
+     "window": "week"
+    }
+   ],
+   "claude@aaaaaaaa-0000-4000-8000-000000000001": [
+    {
+     "confirmed_reset": true,
+     "first_seen": 1796794200,
+     "last_seen": 1797398970,
+     "max_used": 75.0,
+     "reset": 1797399000,
+     "window": "week"
+    },
+    {
+     "confirmed_reset": true,
+     "first_seen": 1796189400,
+     "last_seen": 1796794170,
+     "max_used": 70.0,
+     "reset": 1796794200,
+     "window": "week"
+    },
+    {
+     "confirmed_reset": true,
+     "first_seen": 1795584600,
+     "last_seen": 1796189370,
+     "max_used": 2.5,
+     "reset": 1796189400,
+     "window": "week"
+    }
+   ],
+   "claude@bbbbbbbb-0000-4000-8000-000000000002": [
+    {
+     "confirmed_reset": true,
+     "first_seen": 1796794200,
+     "last_seen": 1797398970,
+     "max_used": 11.0,
+     "reset": 1797402600,
+     "window": "week"
+    },
+    {
+     "confirmed_reset": true,
+     "first_seen": 1796189400,
+     "last_seen": 1796794170,
+     "max_used": 3.0,
+     "reset": 1796797800,
+     "window": "week"
+    }
+   ],
+   "codex": [
+    {
+     "confirmed_reset": true,
+     "first_seen": 1796886000,
+     "last_seen": 1797490740,
+     "max_used": 62.5,
+     "reset": 1797490800,
+     "window": "week"
+    },
+    {
+     "confirmed_reset": true,
+     "first_seen": 1796281200,
+     "last_seen": 1796885940,
+     "max_used": 88.0,
+     "reset": 1796886000,
+     "window": "week"
+    },
+    {
+     "confirmed_reset": true,
+     "first_seen": 1795676400,
+     "last_seen": 1796281140,
+     "max_used": 5.0,
+     "reset": 1796281200,
+     "window": "week"
+    },
+    {
+     "confirmed_reset": true,
+     "first_seen": 1795071600,
+     "last_seen": 1795676340,
+     "max_used": 61.0,
+     "reset": 1795676400,
+     "window": "week"
+    }
+   ],
+   "grok": [
+    {
+     "confirmed_reset": true,
+     "first_seen": 1796875200,
+     "last_seen": 1797307200,
+     "max_used": 14.0,
+     "reset": 1799035200,
+     "window": "month"
+    }
+   ]
+  }
+ },
+ "detail": {
+  "cycles": [
+   {
+    "approx": true,
+    "cost": 98.3195,
+    "current": true,
+    "devices": {
+     "Air": 67650,
+     "本机": 162183
+    },
+    "end": 1797490800,
+    "projection_available": true,
+    "start": 1796886000,
+    "tokens": 229833,
+    "tool": "codex",
+    "used_pct": 62.5,
+    "window": "week"
+   },
+   {
+    "approx": true,
+    "cost": 71.0167,
+    "current": false,
+    "devices": {
+     "Air": 48606,
+     "本机": 117352
+    },
+    "end": 1796886000,
+    "projection_available": false,
+    "start": 1796281200,
+    "tokens": 165958,
+    "tool": "codex",
+    "used_pct": 88.0,
+    "window": "week"
+   },
+   {
+    "approx": true,
+    "cost": 40.8273,
+    "current": false,
+    "devices": {
+     "Air": 21655,
+     "本机": 72496
+    },
+    "end": 1796281200,
+    "projection_available": false,
+    "start": 1795676400,
+    "tokens": 94151,
+    "tool": "codex",
+    "used_pct": 5.0,
+    "window": "week"
+   },
+   {
+    "approx": true,
+    "cost": 12.1066,
+    "current": false,
+    "devices": {
+     "Air": 1237,
+     "本机": 27640
+    },
+    "end": 1795676400,
+    "projection_available": false,
+    "start": 1795071600,
+    "tokens": 28877,
+    "tool": "codex",
+    "used_pct": 61.0,
+    "window": "week"
+   },
+   {
+    "approx": false,
+    "cost": 0.0,
+    "current": false,
+    "devices": {
+     "Air": 0,
+     "本机": 7228
+    },
+    "end": 1794466800,
+    "projection_available": false,
+    "start": 1793862000,
+    "tokens": 7228,
+    "tool": "codex",
+    "used_pct": 33.0,
+    "window": "week"
+   },
+   {
+    "approx": true,
+    "cost": 0.625,
+    "current": true,
+    "devices": {
+     "Air": 0,
+     "本机": 7500
+    },
+    "end": 1799035200,
+    "projection_available": true,
+    "start": 1796356800,
+    "tokens": 7500,
+    "tool": "grok",
+    "used_pct": 13.0,
+    "window": "month"
+   },
+   {
+    "account": "aaaaaaaa-0000-4000-8000-000000000001",
+    "approx": false,
+    "attribution": {
+     "conflict": 2464,
+     "inherit": 0,
+     "tag": 0,
+     "timeline": 5928
+    },
+    "cost": 1.2600000000000007,
+    "current": true,
+    "devices": {
+     "本机": 3952
+    },
+    "end": 1797399000,
+    "start": 1796794200,
+    "tokens": 3952,
+    "tokens_known": true,
+    "tool": "claude",
+    "unattributed": 0,
+    "used_pct": 75.0,
+    "window": "week"
+   },
+   {
+    "account": "aaaaaaaa-0000-4000-8000-000000000001",
+    "approx": false,
+    "attribution": {
+     "conflict": 2616,
+     "inherit": 1152,
+     "tag": 2286,
+     "timeline": 5232
+    },
+    "cost": 1.4600000000000009,
+    "current": false,
+    "devices": {
+     "本机": 6372
+    },
+    "end": 1796794200,
+    "start": 1796189400,
+    "tokens": 6372,
+    "tokens_known": true,
+    "tool": "claude",
+    "unattributed": 1158,
+    "used_pct": 70.0,
+    "window": "week"
+   },
+   {
+    "account": "aaaaaaaa-0000-4000-8000-000000000001",
+    "approx": false,
+    "attribution": {
+     "conflict": 0,
+     "inherit": 3248,
+     "tag": 6454,
+     "timeline": 0
+    },
+    "cost": 0.56,
+    "current": false,
+    "devices": {
+     "本机": 3220
+    },
+    "end": 1796189400,
+    "start": 1795584600,
+    "tokens": 3220,
+    "tokens_known": true,
+    "tool": "claude",
+    "unattributed": 3262,
+    "used_pct": 2.5,
+    "window": "week"
+   },
+   {
+    "account": "bbbbbbbb-0000-4000-8000-000000000002",
+    "approx": false,
+    "attribution": {
+     "conflict": 2464,
+     "inherit": 0,
+     "tag": 0,
+     "timeline": 5928
+    },
+    "cost": 0.6300000000000001,
+    "current": true,
+    "devices": {
+     "本机": 1976
+    },
+    "end": 1797402600,
+    "start": 1796797800,
+    "tokens": 1976,
+    "tokens_known": true,
+    "tool": "claude",
+    "unattributed": 0,
+    "used_pct": 11.0,
+    "window": "week"
+   },
+   {
+    "account": "bbbbbbbb-0000-4000-8000-000000000002",
+    "approx": false,
+    "attribution": {
+     "conflict": 2616,
+     "inherit": 1152,
+     "tag": 2286,
+     "timeline": 5232
+    },
+    "cost": 0.53,
+    "current": false,
+    "devices": {
+     "本机": 2298
+    },
+    "end": 1796797800,
+    "start": 1796193000,
+    "tokens": 2298,
+    "tokens_known": true,
+    "tool": "claude",
+    "unattributed": 1158,
+    "used_pct": 3.0,
+    "window": "week"
+   }
+  ],
+  "daily": [
+   {
+    "c": 740,
+    "d": "2026-11-20",
+    "g": 0,
+    "t": {
+     "claude": 740,
+     "codex": 1100
+    },
+    "x": 1100
+   },
+   {
+    "c": 1480,
+    "d": "2026-11-21",
+    "g": 0,
+    "t": {
+     "claude": 1480,
+     "codex": 2200
+    },
+    "x": 2200
+   },
+   {
+    "c": 2220,
+    "d": "2026-11-22",
+    "g": 0,
+    "t": {
+     "claude": 2220,
+     "codex": 3300
+    },
+    "x": 3300
+   },
+   {
+    "c": 2960,
+    "d": "2026-11-23",
+    "g": 0,
+    "t": {
+     "claude": 2960,
+     "codex": 4400
+    },
+    "x": 4400
+   },
+   {
+    "c": 3700,
+    "d": "2026-11-24",
+    "g": 0,
+    "t": {
+     "claude": 3700,
+     "codex": 5500
+    },
+    "x": 5500
+   },
+   {
+    "c": 4440,
+    "d": "2026-11-25",
+    "g": 0,
+    "t": {
+     "claude": 4440,
+     "codex": 7150
+    },
+    "x": 7150
+   },
+   {
+    "c": 5180,
+    "d": "2026-11-26",
+    "g": 0,
+    "t": {
+     "claude": 5180,
+     "codex": 8800
+    },
+    "x": 8800
+   },
+   {
+    "c": 5920,
+    "d": "2026-11-27",
+    "g": 0,
+    "t": {
+     "claude": 5920,
+     "codex": 10450
+    },
+    "x": 10450
+   },
+   {
+    "c": 6660,
+    "d": "2026-11-28",
+    "g": 0,
+    "t": {
+     "claude": 6660,
+     "codex": 12100
+    },
+    "x": 12100
+   },
+   {
+    "c": 7400,
+    "d": "2026-11-29",
+    "g": 0,
+    "t": {
+     "claude": 7400,
+     "codex": 13750
+    },
+    "x": 13750
+   },
+   {
+    "c": 8140,
+    "d": "2026-11-30",
+    "g": 600,
+    "t": {
+     "claude": 8140,
+     "codex": 15400,
+     "grok": 600
+    },
+    "x": 15400
+   },
+   {
+    "c": 8880,
+    "d": "2026-12-01",
+    "g": 600,
+    "t": {
+     "claude": 8880,
+     "codex": 17050,
+     "grok": 600
+    },
+    "x": 17050
+   },
+   {
+    "c": 9620,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-02",
+    "g": 600,
+    "t": {
+     "claude": 9620,
+     "codex": 18700,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 18700
+   },
+   {
+    "c": 10360,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-03",
+    "g": 600,
+    "t": {
+     "claude": 10360,
+     "codex": 20350,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 20350
+   },
+   {
+    "c": 11100,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-04",
+    "g": 600,
+    "t": {
+     "claude": 11100,
+     "codex": 22000,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 22000
+   },
+   {
+    "c": 11840,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-05",
+    "g": 600,
+    "t": {
+     "claude": 11840,
+     "codex": 23650,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 23650
+   },
+   {
+    "c": 12580,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-06",
+    "g": 600,
+    "t": {
+     "claude": 12580,
+     "codex": 25300,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 25300
+   },
+   {
+    "c": 13320,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-07",
+    "g": 600,
+    "t": {
+     "claude": 13320,
+     "codex": 26950,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 26950
+   },
+   {
+    "c": 14060,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-08",
+    "g": 600,
+    "t": {
+     "claude": 14060,
+     "codex": 28600,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 28600
+   },
+   {
+    "c": 14800,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-09",
+    "g": 600,
+    "t": {
+     "claude": 14800,
+     "codex": 30250,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 30250
+   },
+   {
+    "c": 15540,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-10",
+    "g": 600,
+    "t": {
+     "claude": 15540,
+     "codex": 31900,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 31900
+   },
+   {
+    "c": 16280,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-11",
+    "g": 600,
+    "t": {
+     "claude": 16280,
+     "codex": 33550,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 33550
+   },
+   {
+    "c": 17020,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-12",
+    "g": 600,
+    "t": {
+     "claude": 17020,
+     "codex": 35200,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 35200
+   },
+   {
+    "c": 17760,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-13",
+    "g": 600,
+    "t": {
+     "claude": 17760,
+     "codex": 36850,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 36850
+   },
+   {
+    "c": 18500,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-14",
+    "g": 600,
+    "t": {
+     "claude": 18500,
+     "codex": 38500,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 38500
+   },
+   {
+    "c": 19240,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-15",
+    "g": 600,
+    "t": {
+     "claude": 19240,
+     "codex": 40150,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 40150
+   },
+   {
+    "c": 19980,
+    "cr": {
+     "workbuddy": 1.25
+    },
+    "d": "2026-12-16",
+    "g": 600,
+    "t": {
+     "claude": 19980,
+     "codex": 41800,
+     "grok": 600,
+     "workbuddy": 150
+    },
+    "x": 41800
+   }
+  ],
+  "devices": [
+   "本机",
+   "Air"
+  ],
+  "missing": [],
+  "now": 1797307200
+ }
+}

@@ -31,7 +31,15 @@ def main(argv=None):
                         help="要联网查询的额度来源，逗号分隔，all 表示全部（默认不查）")
     parser.add_argument("--with-days", action="store_true", help="附上逐日明细")
     parser.add_argument("--cache-dir", help="增量缓存目录（默认 ~/.tokei/collector-cache）")
+    # App 在主刷新之外调用的查询命令（规格见 docs/collector-spec/commands.md）
+    for flag in ("dashboard", "daily-costs", "wrapped", "projects", "quota-detail"):
+        parser.add_argument(f"--{flag}", action="store_true", help=f"输出 {flag} 的 JSON")
+    parser.add_argument("--period", default="all", help="统计范围：all、1d、7d、30d、365d（用于 --dashboard 等）")
     args = parser.parse_args(argv)
+    from .commands import cli
+    for command in cli.FLAGS:
+        if getattr(args, command):
+            return cli.run(command, args.period, args.cache_dir)
     tools = _names(args.tools, list(SCANNERS), parser, "工具")
     known = quota_sources.available()
     quotas = known if args.quotas.strip() == "all" else _names(args.quotas, known, parser, "额度来源")

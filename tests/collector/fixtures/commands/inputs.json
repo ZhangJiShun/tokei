@@ -1,0 +1,1618 @@
+{
+ "ledger": {
+  "tools": {
+   "claude": {
+    "2026-11-20": {
+     "cost": 2.0,
+     "cr": 30,
+     "cw": 40,
+     "in": 10,
+     "out": 20,
+     "projects": [
+      "Old Project",
+      "Another One"
+     ]
+    },
+    "2026-12-15": {
+     "cost": 0.01,
+     "cr": 1,
+     "cw": 1,
+     "in": 1,
+     "out": 1
+    }
+   },
+   "codebuddy": {
+    "2026-12-03": {
+     "cost": 0.0,
+     "credits": 3.5,
+     "in": 70,
+     "out": 80
+    }
+   },
+   "codex": {
+    "2026-11-20": {
+     "cached": 800000,
+     "cost": 4.5,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 900000,
+     "models": {
+      "gpt-6.1-terra": {
+       "cost": 4.5,
+       "cr": 800000,
+       "cw": 0,
+       "in": 100000,
+       "out": 20000,
+       "reason": 100
+      }
+     },
+     "out": 20000,
+     "reason": 100
+    }
+   },
+   "copilot": {
+    "2026-12-05": {
+     "cost": 0.4,
+     "out": 777,
+     "reason": 3
+    }
+   },
+   "deepseek_harness": {
+    "2026-10-20": {
+     "cost": 0.3,
+     "cost_cny": 2.16,
+     "cr": 100,
+     "in": 10,
+     "models": {
+      "deepseek-flash": {
+       "cost": 0.3,
+       "cost_cny": 2.16,
+       "cr": 100,
+       "in": 10,
+       "out": 5
+      }
+     },
+     "out": 5
+    }
+   },
+   "qoder_ide": {
+    "2026-11-29": {
+     "in": 900,
+     "out": 150
+    }
+   },
+   "qodercli": {
+    "2026-11-27": {
+     "cr": 5,
+     "cw": 5,
+     "in": 5,
+     "out": 5
+    }
+   }
+  },
+  "v": 1
+ },
+ "provider_days": {
+  "cursor": {
+   "2026-12-13": {
+    "cost": 0.0,
+    "models": {
+     "cursor-auto": {
+      "cost": 0.0,
+      "in": 600,
+      "out": 400,
+      "tokens": 1000
+     }
+    },
+    "tokens": 1000
+   }
+  },
+  "grok_bot": {
+   "2026-12-13": {
+    "cost": 0.0,
+    "models": {
+     "grok-bot-m": {
+      "cost": 0.0,
+      "in": 200,
+      "out": 100,
+      "tokens": 300
+     }
+    },
+    "tokens": 300
+   }
+  },
+  "zai": {
+   "2026-12-12": {
+    "cost": 0.0,
+    "models": {
+     "glm-5.1": {
+      "cost": 0.0,
+      "in": 300,
+      "out": 200
+     }
+    },
+    "tokens": 500
+   }
+  }
+ },
+ "today": "2026-12-15",
+ "tools": {
+  "claude": {
+   "days": {
+    "2026-12-14": {
+     "cost": 1.25,
+     "cr": 5000,
+     "cw": 200,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      6200,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 100,
+     "models": {
+      "claude-opus-5-5": {
+       "cost": 1.25,
+       "cr": 5000,
+       "cw": 200,
+       "in": 100,
+       "out": 900
+      }
+     },
+     "out": 900,
+     "projects": {
+      "/work/alpha": {
+       "cost": 1.25,
+       "cost_cny": 0.0,
+       "models": {
+        "claude-opus-5-5": 6200
+       },
+       "sessions": [
+        "/logs/claude/a.jsonl"
+       ],
+       "tokens": 6200
+      }
+     }
+    },
+    "2026-12-15": {
+     "cost": 0.6,
+     "cr": 2000,
+     "cw": 50,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2390,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      60
+     ],
+     "in": 50,
+     "models": {
+      "claude-haiku-5-5": {
+       "cost": 0.1,
+       "cr": 0,
+       "cw": 0,
+       "in": 10,
+       "out": 50
+      },
+      "claude-sonnet-5-5": {
+       "cost": 0.5,
+       "cr": 2000,
+       "cw": 50,
+       "in": 40,
+       "out": 300
+      }
+     },
+     "out": 350,
+     "projects": {
+      "": {
+       "cost": 0.1,
+       "cost_cny": 0.0,
+       "models": {
+        "claude-haiku-5-5": 60
+       },
+       "sessions": [
+        "/logs/claude/b.jsonl"
+       ],
+       "tokens": 60
+      },
+      "/work/alpha": {
+       "cost": 0.5,
+       "cost_cny": 0.0,
+       "models": {
+        "claude-sonnet-5-5": 2390
+       },
+       "sessions": [
+        "/logs/claude/a.jsonl"
+       ],
+       "tokens": 2390
+      }
+     }
+    }
+   }
+  },
+  "cmdcode": {
+   "days": {
+    "2026-12-10": {
+     "cost": 0.2,
+     "cr": 7,
+     "cw": 8,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 5,
+     "models": {
+      "cmd-x": {
+       "cost": 0.2,
+       "cr": 7,
+       "cw": 8,
+       "in": 5,
+       "out": 6,
+       "reason": 9
+      }
+     },
+     "out": 6,
+     "projects": {
+      "/work/delta": {
+       "cost": 0.2,
+       "cost_cny": 0.0,
+       "models": {
+        "cmd-x": 35
+       },
+       "sessions": [
+        "cmd-1"
+       ],
+       "tokens": 35
+      }
+     },
+     "reason": 9
+    }
+   }
+  },
+  "codebuddy": {
+   "days": {
+    "2026-12-03": {
+     "cost": 0.0,
+     "cost_cny": 0,
+     "cr": 0,
+     "credits": 3.25,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      150,
+      0,
+      0
+     ],
+     "in": 70,
+     "models": {
+      "glm-5.1": {
+       "cost": 0.0,
+       "cost_cny": 0,
+       "cr": 0,
+       "credits": 3.25,
+       "cw": 0,
+       "in": 70,
+       "out": 80,
+       "reason": 0
+      }
+     },
+     "out": 80,
+     "projects": {
+      "/work/theta": {
+       "cost": 0.0,
+       "cost_cny": 0.0,
+       "models": {
+        "glm-5.1": 150
+       },
+       "sessions": [
+        "cb-s1"
+       ],
+       "tokens": 150
+      }
+     },
+     "reason": 0
+    }
+   }
+  },
+  "codex": {
+   "days": {},
+   "reserve_days": {}
+  },
+  "copilot": {
+   "days": {},
+   "project_days": {
+    "2026-12-05": {
+     "projects": {
+      "/work/zeta": {
+       "cost": 0.4,
+       "cost_cny": 0.0,
+       "models": {
+        "gpt-5.5": 99
+       },
+       "sessions": [
+        "cp-1"
+       ],
+       "tokens": 99
+      }
+     }
+    }
+   }
+  },
+  "deepseek_harness": {
+   "days": {
+    "2026-12-02": {
+     "cost": 0.75,
+     "cost_cny": 5.4,
+     "cr": 5000,
+     "credits": 0,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      6120,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 1000,
+     "models": {
+      "deepseek-flash": {
+       "cost": 0.75,
+       "cost_cny": 5.4,
+       "cr": 5000,
+       "credits": 0,
+       "cw": 0,
+       "in": 1000,
+       "out": 100,
+       "reason": 20
+      }
+     },
+     "out": 100,
+     "projects": {
+      "/work/theta": {
+       "cost": 0.75,
+       "cost_cny": 5.4,
+       "models": {
+        "deepseek-flash": 6120
+       },
+       "sessions": [
+        "dsh-1"
+       ],
+       "tokens": 6120
+      }
+     },
+     "reason": 20
+    }
+   }
+  },
+  "devin": {
+   "days": {
+    "2026-12-06": {
+     "cost": 0.03,
+     "cr": 10,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 8,
+     "models": {
+      "devin-m": {
+       "cost": 0.03,
+       "cr": 10,
+       "cw": 0,
+       "in": 8,
+       "out": 9,
+       "reason": 0
+      }
+     },
+     "out": 9,
+     "projects": {
+      "/work/zeta": {
+       "cost": 0.03,
+       "cost_cny": 0.0,
+       "models": {
+        "devin-m": 27
+       },
+       "sessions": [
+        "dv-1",
+        "dv-2"
+       ],
+       "tokens": 27
+      }
+     },
+     "reason": 0
+    }
+   }
+  },
+  "gemini": {
+   "days": {
+    "2026-12-14": {
+     "cached": 3000,
+     "cost": 0.8,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 5000,
+     "models": {
+      "gemini-4-hydrogen-tiered-high": {
+       "cached": 3000,
+       "cost": 0.8,
+       "in": 5000,
+       "out": 400,
+       "thoughts": 100
+      }
+     },
+     "out": 400,
+     "thoughts": 100
+    }
+   }
+  },
+  "grok": {
+   "days": {
+    "2026-12-14": {
+     "cost": 0.6,
+     "cr": 7000,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 700,
+     "models": {
+      "grok-4.7-build": {
+       "cost": 0.6,
+       "cr": 7000,
+       "cw": 0,
+       "in": 700,
+       "out": 70,
+       "reason": 7
+      }
+     },
+     "out": 70,
+     "projects": {
+      "/work/iota": {
+       "cost": 0.6,
+       "cost_cny": 0.0,
+       "models": {
+        "grok-4.7-build": 7777
+       },
+       "sessions": [
+        "gk-1"
+       ],
+       "tokens": 7777
+      }
+     },
+     "reason": 7
+    }
+   },
+   "project_days": {
+    "2026-12-01": {
+     "projects": {
+      "/work/kappa": {
+       "cost": 0.0,
+       "cost_cny": 0.0,
+       "models": {},
+       "sessions": [
+        "gk-2"
+       ],
+       "tokens": 0
+      }
+     }
+    }
+   }
+  },
+  "hermes": {
+   "days": {
+    "2026-12-09": {
+     "cost": 0.05,
+     "cr": 13,
+     "cw": 14,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 11,
+     "models": {
+      "hermes-4": {
+       "cost": 0.05,
+       "cr": 13,
+       "cw": 14,
+       "in": 11,
+       "out": 12,
+       "reason": 15
+      }
+     },
+     "out": 12,
+     "projects": {
+      "/work/alpha": {
+       "cost": 0.05,
+       "cost_cny": 0.0,
+       "models": {
+        "hermes-4": 65
+       },
+       "sessions": [
+        "hs-1",
+        "hs-2"
+       ],
+       "tokens": 65
+      }
+     },
+     "reason": 15
+    }
+   }
+  },
+  "kimicode": {
+   "days": {
+    "2026-12-12": {
+     "cost": 0.0,
+     "cr": 11,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 220,
+     "models": {
+      "kimi-k3": {
+       "cost": 0.0,
+       "cr": 11,
+       "cw": 0,
+       "in": 220,
+       "out": 88,
+       "reason": 7
+      }
+     },
+     "out": 88,
+     "projects": {
+      "": {
+       "cost": 0.0,
+       "cost_cny": 0.0,
+       "models": {
+        "kimi-k3": 29
+       },
+       "sessions": [
+        "kimi-2"
+       ],
+       "tokens": 29
+      },
+      "/work/gamma": {
+       "cost": 0.0,
+       "cost_cny": 0.0,
+       "models": {
+        "kimi-k3": 297
+       },
+       "sessions": [
+        "kimi-1"
+       ],
+       "tokens": 297
+      }
+     },
+     "reason": 7
+    }
+   }
+  },
+  "mimocode": {
+   "days": {
+    "2026-12-07": {
+     "cost": 0.02,
+     "cr": 6,
+     "cw": 7,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 4,
+     "models": {
+      "claude-opus-5-5": {
+       "cost": 0.02,
+       "cr": 6,
+       "cw": 7,
+       "in": 4,
+       "out": 5,
+       "reason": 0
+      }
+     },
+     "out": 5,
+     "projects": {
+      "/work/epsilon": {
+       "cost": 0.02,
+       "cost_cny": 0.0,
+       "models": {
+        "claude-opus-5-5": 22
+       },
+       "sessions": [
+        "mm-1"
+       ],
+       "tokens": 22
+      }
+     },
+     "reason": 0
+    }
+   }
+  },
+  "minimax": {
+   "days": {
+    "2026-12-06": {
+     "cost": 0.001,
+     "cr": 2,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 2,
+     "models": {
+      "minimax-m3": {
+       "cost": 0.001,
+       "cr": 2,
+       "cw": 0,
+       "in": 2,
+       "out": 2,
+       "reason": 0
+      }
+     },
+     "out": 2,
+     "reason": 0
+    }
+   }
+  },
+  "musecode": {
+   "days": {
+    "2026-12-11": {
+     "cost": 0.7,
+     "cr": 5,
+     "cw": 6,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 30,
+     "models": {
+      "muse-1": {
+       "cost": 0.7,
+       "cr": 5,
+       "cw": 6,
+       "in": 30,
+       "out": 60,
+       "reason": 99
+      }
+     },
+     "out": 60,
+     "projects": {
+      "/work/gamma": {
+       "cost": 0.7,
+       "cost_cny": 0.0,
+       "models": {
+        "muse-1": 101
+       },
+       "sessions": [
+        "muse-1"
+       ],
+       "tokens": 101
+      }
+     },
+     "reason": 99
+    }
+   }
+  },
+  "openclaw": {
+   "days": {
+    "2026-11-30": {
+     "cost": 0.09,
+     "cr": 7,
+     "cw": 6,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 9,
+     "models": {
+      "claw-m": {
+       "cost": 0.09,
+       "cr": 7,
+       "cw": 6,
+       "in": 9,
+       "out": 8,
+       "reason": 5
+      }
+     },
+     "out": 8,
+     "reason": 5
+    }
+   }
+  },
+  "opencode": {
+   "days": {
+    "2026-12-08": {
+     "cost": 0.9,
+     "cost_cny": 3.5,
+     "cr": 300,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 100,
+     "models": {
+      "mimo-v2.5-pro": {
+       "cost": 0.9,
+       "cost_cny": 3.5,
+       "cr": 300,
+       "cw": 0,
+       "in": 100,
+       "out": 200,
+       "reason": 10
+      }
+     },
+     "out": 200,
+     "projects": {
+      "/work/epsilon": {
+       "cost": 0.9,
+       "cost_cny": 0.0,
+       "models": {
+        "mimo-v2.5-pro": 610
+       },
+       "sessions": [
+        "oc-1"
+       ],
+       "tokens": 610
+      }
+     },
+     "reason": 10
+    }
+   }
+  },
+  "pi": {
+   "days": {
+    "2026-12-13": {
+     "cost": 0.3,
+     "cr": 30,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 10,
+     "models": {
+      "pi-model": {
+       "cost": 0.3,
+       "cr": 30,
+       "cw": 0,
+       "in": 10,
+       "out": 20,
+       "reason": 5
+      }
+     },
+     "out": 20,
+     "projects": {
+      "/work/beta": {
+       "cost": 0.3,
+       "cost_cny": 0.0,
+       "models": {
+        "pi-model": 65
+       },
+       "sessions": [
+        "/logs/pi/1.jsonl"
+       ],
+       "tokens": 65
+      }
+     },
+     "reason": 5
+    }
+   }
+  },
+  "prime_agent": {
+   "days": {
+    "2026-12-13": {
+     "cost": 0.04,
+     "cr": 3,
+     "cw": 4,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 1,
+     "models": {
+      "prime-m": {
+       "cost": 0.04,
+       "cr": 3,
+       "cw": 4,
+       "in": 1,
+       "out": 2,
+       "reason": 5
+      }
+     },
+     "out": 2,
+     "projects": {
+      "/work/beta": {
+       "cost": 0.04,
+       "cost_cny": 0.0,
+       "models": {
+        "prime-m": 15
+       },
+       "sessions": [
+        "/logs/prime/1.jsonl"
+       ],
+       "tokens": 15
+      }
+     },
+     "reason": 5
+    }
+   }
+  },
+  "qoder": {
+   "days": {
+    "2026-11-29": {
+     "cached": 300,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 800,
+     "out": 120
+    }
+   },
+   "model": "qoder-ide-m"
+  },
+  "qodercli": {
+   "days": {
+    "2026-11-28": {
+     "cr": 20,
+     "cw": 10,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 60,
+     "models": {
+      "qcli-m": {
+       "cr": 20,
+       "cw": 10,
+       "in": 60,
+       "out": 30
+      }
+     },
+     "out": 30
+    }
+   }
+  },
+  "qodercli_cn": {
+   "days": {
+    "2026-11-28": {
+     "cr": 2,
+     "cw": 1,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 6,
+     "models": {
+      "qcn-m": {
+       "cr": 2,
+       "cw": 1,
+       "in": 6,
+       "out": 3
+      }
+     },
+     "out": 3
+    }
+   }
+  },
+  "qoderwork": {
+   "days": {
+    "2026-11-29": {
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 500,
+     "out": 100
+    }
+   },
+   "model": "qoder-work-m"
+  },
+  "qwencode": {
+   "days": {
+    "2026-12-01": {
+     "cost": 0.132,
+     "cr": 22,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      365,
+      36,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 330,
+     "models": {
+      "qwen3-coder": {
+       "cost": 0.132,
+       "cr": 22,
+       "cw": 0,
+       "in": 330,
+       "out": 44,
+       "reason": 5
+      }
+     },
+     "out": 44,
+     "reason": 5
+    }
+   }
+  },
+  "workbuddy": {
+   "days": {
+    "2026-12-04": {
+     "cost": 0.55,
+     "cost_cny": 0,
+     "cr": 10,
+     "credits": 1.75,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      160,
+      15,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 110,
+     "models": {
+      "DeepSeek-V4.1-Flash": {
+       "cost": 0.55,
+       "cost_cny": 0,
+       "cr": 10,
+       "credits": 1.75,
+       "cw": 0,
+       "in": 110,
+       "out": 55,
+       "reason": 0
+      }
+     },
+     "out": 55,
+     "projects": {
+      "/work/eta": {
+       "cost": 0.55,
+       "cost_cny": 0.0,
+       "models": {
+        "DeepSeek-V4.1-Flash": 175
+       },
+       "sessions": [
+        "wb-s1",
+        "wb-s2"
+       ],
+       "tokens": 175
+      }
+     },
+     "reason": 0
+    }
+   }
+  },
+  "workbuddy_ai": {
+   "days": {
+    "2026-12-04": {
+     "cost": 0.07,
+     "cost_cny": 0,
+     "cr": 0,
+     "credits": 0.0,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      0,
+      15,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 7,
+     "models": {
+      "gpt-5.5": {
+       "cost": 0.07,
+       "cost_cny": 0,
+       "cr": 0,
+       "credits": 0.0,
+       "cw": 0,
+       "in": 7,
+       "out": 8,
+       "reason": 0
+      }
+     },
+     "out": 8,
+     "projects": {
+      "": {
+       "cost": 0.07,
+       "cost_cny": 0.0,
+       "models": {
+        "gpt-5.5": 15
+       },
+       "sessions": [
+        "wa-s1"
+       ],
+       "tokens": 15
+      }
+     },
+     "reason": 0
+    }
+   }
+  },
+  "zcode": {
+   "days": {
+    "2026-12-07": {
+     "cost": 0.01,
+     "cr": 3,
+     "cw": 0,
+     "hours": [
+      0,
+      0,
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      4000,
+      0,
+      0,
+      0,
+      0,
+      3000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "in": 1,
+     "models": {
+      "glm-5.3": {
+       "cost": 0.01,
+       "cr": 3,
+       "cw": 0,
+       "in": 1,
+       "out": 2,
+       "reason": 0
+      }
+     },
+     "out": 2,
+     "reason": 0
+    }
+   }
+  }
+ }
+}

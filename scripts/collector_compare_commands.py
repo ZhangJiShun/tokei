@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import date
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -108,8 +109,8 @@ def derive_extras(old, cache):
             for day_key, day in (entry.get("days") or {}).items():
                 if not isinstance(day, dict):
                     continue
-                if tool != "claude":
-                    hours(tool, day_key, day.get("hours")) if tool != "codex" else None
+                if tool not in ("claude", "codex"):
+                    hours(tool, day_key, day.get("hours"))
                 models = {name: counter(usage) for name, usage in (day.get("models") or {}).items()}
                 _merge_project(row(tool, day_key), path, counter(day),
                                0.0 if tool == "kimicode" else day.get("cost", 0), models, [session])
@@ -157,13 +158,6 @@ def derive_extras(old, cache):
                 else ((k, d) for e in (cache.get({"qoderwork": "qoder", "qoder_ide": "qoder_ide"}[tool]) or {}).values()
                       if isinstance(e, dict) for k, d in (e.get("days") or {}).items()):
             hours({"qoder_ide": "qoder"}.get(tool, tool), day_key, day.get("hours"))
-    for tool in ("pi_", ):
-        pass
-    for tool in ("pi", "prime_agent", "musecode", "cmdcode", "kimicode"):
-        for entry in (cache.get(tool) or {}).values():
-            if isinstance(entry, dict):
-                for day_key, day in (entry.get("days") or {}).items():
-                    hours(tool, day_key, day.get("hours"))
     for day_key, day in (cache.get("openclaw") or {}).get("_selected_days", {}).items():
         hours("openclaw", day_key, day.get("hours"))
     for key, tool in ((old._GEMINI_DAYS_CACHE_KEY, "gemini"), (old._GROK_DAYS_CACHE_KEY, "grok")):
@@ -198,11 +192,62 @@ def derive_extras(old, cache):
     return extras
 
 
+QUOTA_STATE_FILES = ("quota_cycles.json", "quota_history.json", "antigravity_quota_usage.json",
+                     "claude_accounts.json", "claude_session_orgs.json", "config.json")
+FROZEN_NOW = [0]
+
+
+def prepare_quota_state(work):
+    """额度详情读写 ~/.tokei 里的几份状态文件；先收一份模板，新旧两边各用各的副本，起点一样。"""
+    real = os.path.join(os.path.expanduser("~"), ".tokei")
+    template = os.path.join(work, "quota-state")
+    os.makedirs(template, exist_ok=True)
+    for name in QUOTA_STATE_FILES:
+        if os.path.isfile(os.path.join(real, name)):
+            shutil.copy2(os.path.join(real, name), os.path.join(template, name))
+    settings = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
+    if os.path.isfile(settings):
+        shutil.copy2(settings, os.path.join(template, "claude-settings.json"))
+    payload = os.path.join(real, "last_usage.json")
+    if os.path.isfile(payload):
+        shutil.copy2(payload, os.path.join(template, "payload.json"))
+    return template
+
+
+def install_state(template, directory):
+    os.makedirs(directory, exist_ok=True)
+    for name in QUOTA_STATE_FILES:
+        if os.path.isfile(os.path.join(template, name)):
+            shutil.copy2(os.path.join(template, name), os.path.join(directory, name))
+
+
+def old_quota_detail(old, work, template, now):
+    """旧脚本的额度详情：额度读数用录好的一份，时间冻结，状态文件用模板副本。"""
+    state = os.path.join(os.environ["HOME"], ".tokei")
+    install_state(template, state)
+    payload = json.load(open(os.path.join(template, "payload.json"), encoding="utf-8"))
+
+    class Frozen(old.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            moment = old.datetime.fromtimestamp(now)
+            return moment.astimezone(tz) if tz else moment
+
+    old.datetime = Frozen
+    old.compute = lambda *args, **kwargs: payload
+    old._recent_quota_detail_payload = lambda: None
+    return old.build_quota_detail()
+
+
 def old_outputs(work, out_path):
     old = load_old(work)
     old.compute(local_only=True)
     cache = old._load_dashboard_cache()
     payload = {"today": date.today().isoformat(), "daily": {}, "wrapped": {}, "dashboard": {}}
+    template = os.path.join(work, "quota-state")
+    if os.path.isdir(template):
+        now = int(open(os.path.join(work, "now.txt")).read())
+        payload["quota_detail"] = old_quota_detail(old, work, template, now)
     for period in PERIODS:
         payload["daily"][period] = old.build_daily_costs(period, refresh=False, _cache=cache)
         payload["wrapped"][period] = old.build_wrapped(period, refresh=False, _cache=cache)
@@ -252,6 +297,27 @@ def new_outputs(work, new_json, extras, today):
     }
 
 
+def new_quota_detail(work, template, new_cache, now):
+    from collector.commands import quota_detail, quota_events
+    from collector.commands.inputs import read_json
+    from collector.core.pricing import PriceBook
+    from collector.quotas import common
+
+    state = os.path.join(work, "new-state")
+    install_state(template, state)
+    os.environ["TOKEI_HOME"] = state
+    payload = json.load(open(os.path.join(template, "payload.json"), encoding="utf-8"))
+    if not quota_detail.claude_accounts(payload):
+        accounts = quota_detail.claude_accounts_from_file()
+        if accounts and isinstance(payload.get("claude"), dict):
+            payload["claude"]["accounts"] = accounts
+    ledger = read_json(os.path.join(work, "ledger.json"), {})
+    book = PriceBook()
+    events = quota_events.EventSource(book, new_cache)
+    return quota_detail.build_quota_detail(payload, (ledger or {}).get("tools") or {}, events, book,
+                                           common.tokei_config(), now)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--keep", help="把两边的原始输出留在这个目录")
@@ -264,6 +330,13 @@ def main():
     try:
         home = os.path.join(work, "home")
         base.make_snapshot(home, ALL_TOOLS)
+        template = prepare_quota_state(work)
+        now = int(time.time())
+        open(os.path.join(work, "now.txt"), "w").write(str(now))
+        settings = os.path.join(template, "claude-settings.json")
+        if os.path.isfile(settings):
+            os.makedirs(os.path.join(home, ".claude"), exist_ok=True)
+            shutil.copy2(settings, os.path.join(home, ".claude", "settings.json"))
         real_ledger = os.path.join(os.path.expanduser("~"), ".tokei", "ledger.json")
         if os.path.isfile(real_ledger):
             shutil.copy2(real_ledger, os.path.join(work, "ledger.json"))
@@ -289,6 +362,25 @@ def main():
                 for line in diff.problems[:15]:
                     print(f"    ✗ {line}")
                 ok = ok and not diff.problems
+        if "quota_detail" in old:
+            os.environ.pop("TOKEI_HOME", None)
+            detail = json.loads(json.dumps(new_quota_detail(work, template, os.path.join(work, "new-cache"), now)))
+            expected = old["quota_detail"]
+            # 已知差异：Codex 周期的 cost。旧脚本缓存里每次请求的成本是解析当时按当时价格估的，和账本里留的历史高水位成本一致，
+            # 半天窗口用它；新采集器按当前价格重算每次请求，和账本对不上时改按当天成本的 token 占比折算。价格变过的模型会有差。
+            masked = [(i, a["cost"], b["cost"]) for i, (a, b) in enumerate(zip(expected["cycles"], detail["cycles"]))
+                      if a["tool"] == "codex" and a["cost"] != b["cost"]]
+            for a, b in zip(expected["cycles"], detail["cycles"]):
+                if a["tool"] == "codex":
+                    a["cost"] = b["cost"] = None
+            diff = base.Diff()
+            diff.compare(expected, detail, "quota_detail")
+            print(f"quota     {len(expected['cycles'])} 个周期、{len(expected['daily'])} 天，"
+                  f"完全相同 {diff.exact}，浮点尾差 {diff.float_tail}，不同 {len(diff.problems)}；"
+                  f"另有 {len(masked)} 个 Codex 周期的成本有已知差异（token、百分比、边界全部一致）")
+            for line in diff.problems[:30]:
+                print(f"    ✗ {line}")
+            ok = ok and not diff.problems
         diff = base.Diff()
         # 旧脚本同一天活跃的项目按日志读取顺序排，新的按路径排；这里把旧的也按路径排再比
         old_projects = sorted(old["projects"], key=lambda item: (item["last_active"], item["path"]), reverse=True)
@@ -304,7 +396,10 @@ def main():
             json.dump(new, open(os.path.join(args.keep, "new.json"), "w"), ensure_ascii=False, default=sorted)
         return 0 if ok else 1
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if os.environ.get("TOKEI_COMPARE_KEEP_WORK"):
+            print("工作目录保留在", work)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":
