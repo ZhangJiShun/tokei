@@ -1,18 +1,39 @@
 import AppKit
 import Foundation
 
-private enum TestFailure: Error {
-    case assertion(String)
+// 菜单栏额度来源的检查：来源顺序与存盘键、默认开关、读数换算、过期与重置、疏密档位、同族配色、空闲时画什么。
+
+private struct Mismatch: Error { let text: String }
+
+private func require(_ ok: @autoclosure () -> Bool, _ text: String) throws {
+    if !ok() { throw Mismatch(text: text) }
 }
 
-private func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
-    if !condition() { throw TestFailure.assertion(message) }
-}
-
+/// 假的采集入口：模型检查绝不能真去跑采集脚本。
 enum DataLoader {
     static func runScriptRaw(args: [String], timeout: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
         fatalError("Menu bar model checks must never invoke the collector")
     }
+}
+
+/// 全部来源对应的存盘键；测试里临时改开关后要还原。
+private var allSourceKeys: [String] { MenuBarQuotaSource.allCases.map(\.defaultsKey) }
+
+private func withCleanSwitches(setAll: Bool? = nil, _ body: () throws -> Void) rethrows {
+    let store = UserDefaults.standard
+    allSourceKeys.forEach { store.removeObject(forKey: $0) }
+    defer { allSourceKeys.forEach { store.removeObject(forKey: $0) } }
+    if let setAll { allSourceKeys.forEach { store.set(setAll, forKey: $0) } }
+    try body()
+}
+
+private func fixtureUsage() throws -> Usage {
+    do { return try JSONDecoder().decode(Usage.self, from: Data(fixtureJSON.utf8)) }
+    catch { throw Mismatch(text: "fixture decode failed: \(error)") }
+}
+
+private func metric(_ source: MenuBarQuotaSource, _ remaining: Double) -> MenuBarMetric {
+    MenuBarMetric(kind: .quota(source), value: String(Int(remaining)), remaining: remaining)
 }
 
 @main
@@ -22,414 +43,272 @@ struct MenuBarQuotaSourceCheck {
         L10n.forcedLanguage = .zh
         _ = NSApplication.shared
 
-        try checkSourceIdentity()
-        try checkDefaults()
-        try checkDefaultMetricsUnchanged()
-        try checkReading()
-        try checkRenderable()
-        try checkDensity()
-        try checkFamilyColors()
-        try checkIdlePlan()
-        try checkPercentClamp()
-
+        let suites: [(String, () throws -> Void)] = [
+            ("来源顺序与标签", identity),
+            ("默认开关", defaults),
+            ("没改过设置时与改动前一致", unchangedForDefaultUsers),
+            ("读数与剩余换算", readings),
+            ("能否画出", renderability),
+            ("疏密档位", density),
+            ("同族配色", colors),
+            ("空闲时的绘制计划", idlePlan),
+            ("百分比取整", percentRounding),
+        ]
+        for (name, body) in suites {
+            do { try body() } catch { throw Mismatch(text: "[\(name)] \(error)") }
+        }
         print("menu bar quota source checks passed")
     }
 
-    private static func checkPercentClamp() throws {
-        try expect(MenuBarPercent.text(100 - 100.4) == "0", "used 100.4 should show 0, got \(MenuBarPercent.text(100 - 100.4))")
-        try expect(MenuBarPercent.text(100 - 103) == "0", "used 103 should show 0")
-        try expect(MenuBarPercent.text(100 - (-3)) == "100", "negative used should cap at 100")
-        // 49.5 已用 → 剩 50.5 → 51；两条路径（数据层文字 / 菜单栏文字）必须一致。
-        try expect(MenuBarPercent.text(100 - 49.5) == "\(MenuBarPercent.int(100 - 49.5))",
-                   "text and int paths disagree")
-        try expect(MenuBarPercent.text(100 - 49.5) == "51", "50.5 should round to 51")
+    private static func percentRounding() throws {
+        func shown(_ used: Double) -> String { MenuBarPercent.text(100 - used) }
+        try require(shown(100.4) == "0", "已用 100.4 应显示 0，实际 \(shown(100.4))")
+        try require(shown(103) == "0", "已用 103 应显示 0")
+        try require(shown(-3) == "100", "已用为负数应封顶 100")
+        // 49.5 已用 → 剩 50.5 → 51；数据层文字与菜单栏文字两条路必须一致。
+        try require(shown(49.5) == "\(MenuBarPercent.int(100 - 49.5))", "文字路径与整数路径不一致")
+        try require(shown(49.5) == "51", "50.5 应四舍五入成 51")
     }
 
-    private static func checkSourceIdentity() throws {
-        let order = MenuBarQuotaSource.allCases.map(\.rawValue)
-        try expect(order == ["claude5h", "claudeWeek", "claudeFable",
-                             "codex5h", "codexWeek", "kimi5h", "kimiSubscription", "grok",
-                             "antigravityGemini5h", "antigravityGeminiWeek", "antigravityClaudeGPT5h",
-                             "antigravityClaudeGPTWeek", "antigravityArgonWeek"],
-                   "quota source order changed: \(order)")
+    private static func identity() throws {
+        let all = MenuBarQuotaSource.allCases
+        let order = all.map(\.rawValue)
+        try require(order == ["claude5h", "claudeWeek", "claudeFable", "codex5h", "codexWeek", "kimi5h",
+                              "kimiSubscription", "grok", "antigravityGemini5h", "antigravityGeminiWeek",
+                              "antigravityClaudeGPT5h", "antigravityClaudeGPTWeek", "antigravityArgonWeek"],
+                    "来源顺序变了：\(order)")
 
-        // 这两个 key 已经发布过，存的本来就是这两个窗口的开关。
-        // 改名等于把老用户的选择抹掉，所以在这里钉死。
-        try expect(MenuBarQuotaSource.claude5h.defaultsKey == "menuBarQuotaClaude",
-                   "claude5h must keep the published key: \(MenuBarQuotaSource.claude5h.defaultsKey)")
-        try expect(MenuBarQuotaSource.codexWeek.defaultsKey == "menuBarQuotaCodex",
-                   "codexWeek must keep the published key: \(MenuBarQuotaSource.codexWeek.defaultsKey)")
-        try expect(MenuBarQuotaSource.codex5h.defaultsKey == "menuBarQuotaCodex5h",
-                   "codex5h key wrong: \(MenuBarQuotaSource.codex5h.defaultsKey)")
+        // 这两个键早已发布，存的就是这两个窗口的开关；改名会抹掉老用户的选择，所以钉死。
+        try require(MenuBarQuotaSource.claude5h.defaultsKey == "menuBarQuotaClaude", "claude5h 必须沿用已发布的键")
+        try require(MenuBarQuotaSource.codexWeek.defaultsKey == "menuBarQuotaCodex", "codexWeek 必须沿用已发布的键")
+        try require(MenuBarQuotaSource.codex5h.defaultsKey == "menuBarQuotaCodex5h", "codex5h 的键不对")
+        try require(Set(allSourceKeys).count == all.count, "存盘键有重复")
 
-        let keys = Set(MenuBarQuotaSource.allCases.map(\.defaultsKey))
-        try expect(keys.count == MenuBarQuotaSource.allCases.count, "duplicate defaults key")
-
-        // 标签必须写清是哪个窗口，这是用户能分辨谁是谁的前提。
-        let labels = MenuBarQuotaSource.allCases.map(\.label)
-        try expect(labels == ["Claude 5h", "Claude 周", "Claude Fable",
-                              "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok",
-                              "Antigravity 5h", "Antigravity 周", "Antigravity Claude/GPT 5h",
-                              "Antigravity Claude/GPT 周", "Antigravity Gemini 4 Argon 周"],
-                   "window labels changed: \(labels)")
-
-        let antigravityWindowLabels = MenuBarQuotaSource.allCases
-            .filter { $0.tool == .antigravity }
-            .map(\.windowLabel)
-        try expect(antigravityWindowLabels == ["Gemini 5h", "Gemini 周", "Claude/GPT 5h",
-                                                "Claude/GPT 周", "Gemini 4 Argon 周"],
-                   "grouped window labels must identify every model and quota window")
-
-        let defaultOn = MenuBarQuotaSource.allCases.filter(\.defaultEnabled).map(\.rawValue)
-        try expect(defaultOn == ["claude5h", "codexWeek"],
-                   "only the two historically-on windows may default on: \(defaultOn)")
-
-        // 同一个工具有两个窗口同时显示时，环旁边用这个小字区分
-        let tags = MenuBarQuotaSource.allCases.map(\.windowTag)
-        try expect(tags == ["5h", "周", "Fable", "5h", "周", "5h", "订阅", nil, "5h", "周", "C/G 5h", "C/G 周", "Argon"], "window tags changed: \(tags)")
+        // 标签要写清是哪个窗口，用户才分得清谁是谁。
+        try require(all.map(\.label) == ["Claude 5h", "Claude 周", "Claude Fable", "Codex 5h", "Codex 周",
+                                         "Kimi 5h", "Kimi 订阅", "Grok", "Antigravity 5h", "Antigravity 周",
+                                         "Antigravity Claude/GPT 5h", "Antigravity Claude/GPT 周",
+                                         "Antigravity Gemini 4 Argon 周"], "窗口标签变了")
+        try require(all.filter { $0.tool == .antigravity }.map(\.windowLabel)
+                    == ["Gemini 5h", "Gemini 周", "Claude/GPT 5h", "Claude/GPT 周", "Gemini 4 Argon 周"],
+                    "分组窗口标签必须标清每个模型和额度窗口")
+        try require(all.filter(\.defaultEnabled).map(\.rawValue) == ["claude5h", "codexWeek"],
+                    "只有历史上就默认开的两个窗口可以默认开")
+        // 同一工具两个窗口同时显示时，环旁的小字用来区分。
+        try require(all.map(\.windowTag) == ["5h", "周", "Fable", "5h", "周", "5h", "订阅", nil, "5h", "周",
+                                             "C/G 5h", "C/G 周", "Argon"], "窗口小字变了")
     }
 
-    private static func checkDefaults() throws {
-        let ud = UserDefaults.standard
-        let keys = MenuBarQuotaSource.allCases.map(\.defaultsKey)
-        defer { keys.forEach { ud.removeObject(forKey: $0) } }
-
-        keys.forEach { ud.removeObject(forKey: $0) }
-        for source in MenuBarQuotaSource.allCases {
-            try expect(source.isEnabled == source.defaultEnabled,
-                       "unset key must fall back to default: \(source.rawValue)")
+    private static func defaults() throws {
+        try withCleanSwitches {
+            for source in MenuBarQuotaSource.allCases {
+                try require(source.isEnabled == source.defaultEnabled, "没设置过就该用默认值：\(source.rawValue)")
+            }
+            let store = UserDefaults.standard
+            store.set(true, forKey: MenuBarQuotaSource.claudeWeek.defaultsKey)
+            try require(MenuBarQuotaSource.claudeWeek.isEnabled, "claudeWeek 手动打开没生效")
+            try require(MenuBarQuotaSource.claude5h.isEnabled, "打开周窗口不能影响 Claude 5h")
+            store.set(false, forKey: MenuBarQuotaSource.codexWeek.defaultsKey)
+            try require(!MenuBarQuotaSource.codexWeek.isEnabled, "codexWeek 手动关闭没生效")
+            try require(!MenuBarQuotaSource.codex5h.isEnabled, "codex5h 用自己的键，应保持关闭")
         }
-
-        ud.set(true, forKey: MenuBarQuotaSource.claudeWeek.defaultsKey)
-        try expect(MenuBarQuotaSource.claudeWeek.isEnabled, "claudeWeek opt-in ignored")
-        try expect(MenuBarQuotaSource.claude5h.isEnabled,
-                   "opting into the weekly window must not affect Claude 5h")
-
-        ud.set(false, forKey: MenuBarQuotaSource.codexWeek.defaultsKey)
-        try expect(!MenuBarQuotaSource.codexWeek.isEnabled, "codexWeek opt-out ignored")
-        try expect(!MenuBarQuotaSource.codex5h.isEnabled,
-                   "codex5h must stay off on its own key")
     }
 
     /// 没碰过设置的用户，状态栏必须和改动前一模一样。
-    private static func checkDefaultMetricsUnchanged() throws {
-        let ud = UserDefaults.standard
-        let keys = MenuBarQuotaSource.allCases.map(\.defaultsKey)
-        defer { keys.forEach { ud.removeObject(forKey: $0) } }
-        keys.forEach { ud.removeObject(forKey: $0) }
-
-        let usage = try decodeFixture(fixtureJSON)
-        let metrics = MenuBarQuotaSource.metrics(in: usage)
-        try expect(metrics.map(\.kind.displayName) == ["Claude 5h", "Codex 周"],
-                   "default pair changed: \(metrics.map(\.kind.displayName))")
-        try expect(metrics.map(\.value) == ["80", "65"],
-                   "default values changed: \(metrics.map(\.value))")
-
-        let full = MenuBarMetricSelection.forDisplay(metrics, density: .full)
-        try expect(full.map(\.value) == ["80", "65"], "default full layout changed")
-        try expect(full.map(\.kind.nsColor) == [MenuBarPalette.claudeColor, MenuBarPalette.codexColor],
-                   "default colors changed")
-    }
-
-    private static func checkReading() throws {
-        let ud = UserDefaults.standard
-        let keys = MenuBarQuotaSource.allCases.map(\.defaultsKey)
-        defer { keys.forEach { ud.removeObject(forKey: $0) } }
-        keys.forEach { ud.set(true, forKey: $0) }
-
-        let usage = try decodeFixture(fixtureJSON)
-        let used = MenuBarQuotaSource.allCases.map { $0.reading(in: usage).value }
-        try expect(used == [20, 40, 10, 88, 35, 15, 55, 25, 28, 9, 29, 23, 31], "reading mapped to the wrong field: \(used)")
-
-        // 模型里存已用百分比，状态栏显示剩余，别把 100-x 丢了。
-        let metrics = MenuBarQuotaSource.metrics(in: usage)
-        try expect(metrics.map(\.value) == ["80", "60", "90", "12", "65", "85", "45", "75", "72", "91", "71", "77", "69"],
-                   "remaining conversion or order wrong: \(metrics.map(\.value))")
-
-        // 账号没有这个窗口 → 整项不出现。
-        var missingFable = usage
-        missingFable.claude.qf = nil
-        try expect(MenuBarQuotaSource.metrics(in: missingFable).map(\.kind.displayName)
-                    == ["Claude 5h", "Claude 周", "Codex 5h", "Codex 周",
-                        "Kimi 5h", "Kimi 订阅", "Grok", "Antigravity 5h", "Antigravity 周",
-                        "Antigravity Claude/GPT 5h", "Antigravity Claude/GPT 周", "Antigravity Gemini 4 Argon 周"],
-                   "a nil window must drop out entirely")
-
-        // 数据过期 → 照常显示上次读到的数（标记 stale，状态栏变淡），不再整项消失。
-        var staleCodex5h = usage
-        staleCodex5h.codex.p5_stale = true
-        let stale = MenuBarQuotaSource.metrics(in: staleCodex5h)
-            .first { $0.kind.displayName == "Codex 5h" }
-        try expect(stale?.value == "12" && stale?.stale == true && stale?.remaining == 12,
-                   "a stale window keeps its last reading, marked stale")
-
-        // 窗口已经重置：上一个窗口的数不能冒充，写「—」
-        staleCodex5h.codex.r5 = Int(Date().timeIntervalSince1970) - 60
-        let reset = MenuBarQuotaSource.metrics(in: staleCodex5h)
-            .first { $0.kind.displayName == "Codex 5h" }
-        try expect(reset?.value == "—" && reset?.remaining == nil && reset?.stale == true,
-                   "a window that reset since the reading shows a dash")
-
-        // Antigravity 单窗口过期只影响该窗口在菜单栏的 stale 状态
-        var agyPerWindowStale = usage
-        agyPerWindowStale.antigravity.windows[1].stale = true
-        let agyMetrics = MenuBarQuotaSource.metrics(in: agyPerWindowStale)
-        let agy5h = agyMetrics.first { $0.kind == .quota(.antigravityGemini5h) }
-        let agyWeek = agyMetrics.first { $0.kind == .quota(.antigravityGeminiWeek) }
-        try expect(agy5h?.stale == false && agyWeek?.stale == true,
-                   "per-window stale on antigravity must propagate only to that window")
-
-        var argonSettingsUsage = usage
-        try expect(MenuBarQuotaSource.settingsSources(in: argonSettingsUsage).contains(.antigravityArgonWeek),
-                   "keep the standalone Argon setting while the account has that window")
-        argonSettingsUsage.antigravity.windows.removeAll { $0.id == MenuBarQuotaSource.antigravityArgonWeek.windowID }
-        try expect(!MenuBarQuotaSource.settingsSources(in: argonSettingsUsage).contains(.antigravityArgonWeek),
-                   "current shared pools should not show an absent standalone Argon setting")
-    }
-
-    private static func checkRenderable() throws {
-        let ud = UserDefaults.standard
-        let keys = MenuBarQuotaSource.allCases.map(\.defaultsKey)
-        defer { keys.forEach { ud.removeObject(forKey: $0) } }
-        keys.forEach { ud.set(true, forKey: $0) }
-
-        let usage = try decodeFixture(fixtureJSON)
-
-        // 过期的窗口照常占位。设置页的提示语和预览走这个谓词，
-        // 必须和 metrics(in:) 完全一致，否则又会宣布状态栏没画的组合。
-        var staleFable = usage
-        staleFable.claude.qf_stale = true
-        try expect(MenuBarQuotaSource.claudeFable.isRenderable(in: staleFable),
-                   "a stale window keeps its place in the menu bar")
-        for source in MenuBarQuotaSource.allCases {
-            let rendered = MenuBarQuotaSource.metrics(in: staleFable)
-                .contains { $0.kind == .quota(source) }
-            try expect(rendered == source.isRenderable(in: staleFable),
-                       "isRenderable disagrees with metrics for \(source.rawValue)")
+    private static func unchangedForDefaultUsers() throws {
+        try withCleanSwitches {
+            let metrics = MenuBarQuotaSource.metrics(in: try fixtureUsage())
+            try require(metrics.map(\.kind.displayName) == ["Claude 5h", "Codex 周"],
+                        "默认的一对窗口变了：\(metrics.map(\.kind.displayName))")
+            try require(metrics.map(\.value) == ["80", "65"], "默认数值变了：\(metrics.map(\.value))")
+            let shown = MenuBarMetricSelection.forDisplay(metrics, density: .full)
+            try require(shown.map(\.value) == ["80", "65"], "默认的完整布局变了")
+            try require(shown.map(\.kind.nsColor) == [MenuBarPalette.claudeColor, MenuBarPalette.codexColor],
+                        "默认配色变了")
         }
-
-        // 用户的真实 Pro 账号：服务端只下发 7 天窗口，5h 那项压根不存在，
-        // 但设置页照样列出开关，只是状态栏跳过它。
-        var weeklyOnlyCodex = usage
-        weeklyOnlyCodex.codex.p5 = nil
-        try expect(!MenuBarQuotaSource.codex5h.isRenderable(in: weeklyOnlyCodex),
-                   "codex5h cannot render when the server sends no 5h window")
-        try expect(MenuBarQuotaSource.codexWeek.isRenderable(in: weeklyOnlyCodex),
-                   "the weekly window must survive a missing 5h window")
     }
 
-    private static func checkDensity() throws {
-        let metrics = [
-            MenuBarMetric(kind: .quota(.claude5h), value: "80", remaining: 80),
-            MenuBarMetric(kind: .quota(.claudeWeek), value: "60", remaining: 60),
-            MenuBarMetric(kind: .quota(.codex5h), value: "12", remaining: 12),
-            MenuBarMetric(kind: .quota(.grok), value: "90", remaining: 90),
+    private static func readings() throws {
+        try withCleanSwitches(setAll: true) {
+            let usage = try fixtureUsage()
+            let used = MenuBarQuotaSource.allCases.map { $0.reading(in: usage).value }
+            try require(used == [20, 40, 10, 88, 35, 15, 55, 25, 28, 9, 29, 23, 31], "读数对应到了错的字段：\(used)")
+
+            // 模型里存的是已用百分比，状态栏显示剩余，别丢了 100 - x。
+            let metrics = MenuBarQuotaSource.metrics(in: usage)
+            try require(metrics.map(\.value) == ["80", "60", "90", "12", "65", "85", "45", "75", "72", "91", "71", "77", "69"],
+                        "剩余换算或顺序不对：\(metrics.map(\.value))")
+
+            // 账号没有这个窗口 → 整项不出现。
+            var noFable = usage
+            noFable.claude.qf = nil
+            try require(MenuBarQuotaSource.metrics(in: noFable).map(\.kind.displayName)
+                        == ["Claude 5h", "Claude 周", "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok",
+                            "Antigravity 5h", "Antigravity 周", "Antigravity Claude/GPT 5h",
+                            "Antigravity Claude/GPT 周", "Antigravity Gemini 4 Argon 周"],
+                        "缺失的窗口必须整项消失")
+
+            // 数据过期：照常显示上次读到的数（标记过期，状态栏变淡），不再整项消失。
+            var expired = usage
+            expired.codex.p5_stale = true
+            func codex5h(_ u: Usage) -> MenuBarMetric? {
+                MenuBarQuotaSource.metrics(in: u).first { $0.kind.displayName == "Codex 5h" }
+            }
+            let kept = codex5h(expired)
+            try require(kept?.value == "12" && kept?.stale == true && kept?.remaining == 12, "过期窗口应保留上次读数并标记过期")
+
+            // 窗口已重置：上一个窗口的数不能冒充，写「—」。
+            expired.codex.r5 = Int(Date().timeIntervalSince1970) - 60
+            let afterReset = codex5h(expired)
+            try require(afterReset?.value == "—" && afterReset?.remaining == nil && afterReset?.stale == true,
+                        "读数之后已重置的窗口应显示破折号")
+
+            // Antigravity 单个窗口过期，只影响该窗口自己的过期标记。
+            var oneStale = usage
+            oneStale.antigravity.windows[1].stale = true
+            let agy = MenuBarQuotaSource.metrics(in: oneStale)
+            func flag(_ s: MenuBarQuotaSource) -> Bool? { agy.first { $0.kind == .quota(s) }?.stale }
+            try require(flag(.antigravityGemini5h) == false && flag(.antigravityGeminiWeek) == true,
+                        "Antigravity 单窗口过期只能传给该窗口")
+
+            var argon = usage
+            try require(MenuBarQuotaSource.settingsSources(in: argon).contains(.antigravityArgonWeek),
+                        "账号还有 Argon 窗口时，设置里要保留它的独立开关")
+            argon.antigravity.windows.removeAll { $0.id == MenuBarQuotaSource.antigravityArgonWeek.windowID }
+            try require(!MenuBarQuotaSource.settingsSources(in: argon).contains(.antigravityArgonWeek),
+                        "账号没有 Argon 窗口时，不应显示它的独立开关")
+        }
+    }
+
+    private static func renderability() throws {
+        try withCleanSwitches(setAll: true) {
+            let usage = try fixtureUsage()
+
+            // 过期的窗口照常占位。设置页的提示和预览走这个谓词，必须和 metrics(in:) 完全一致，
+            // 否则又会宣布状态栏没画出来的组合。
+            var staleFable = usage
+            staleFable.claude.qf_stale = true
+            try require(MenuBarQuotaSource.claudeFable.isRenderable(in: staleFable), "过期窗口应继续占位")
+            let drawn = MenuBarQuotaSource.metrics(in: staleFable)
+            for source in MenuBarQuotaSource.allCases {
+                try require(drawn.contains { $0.kind == .quota(source) } == source.isRenderable(in: staleFable),
+                            "isRenderable 与 metrics 在 \(source.rawValue) 上不一致")
+            }
+
+            // 真实的 Pro 账号：服务端只下发 7 天窗口，没有 5h；设置页照样列出开关，状态栏跳过它。
+            var weeklyOnly = usage
+            weeklyOnly.codex.p5 = nil
+            try require(!MenuBarQuotaSource.codex5h.isRenderable(in: weeklyOnly), "服务端没发 5h 窗口时不能画 codex5h")
+            try require(MenuBarQuotaSource.codexWeek.isRenderable(in: weeklyOnly), "缺 5h 窗口不能连累周窗口")
+        }
+    }
+
+    private static func density() throws {
+        var metrics = [metric(.claude5h, 80), metric(.claudeWeek, 60), metric(.codex5h, 12), metric(.grok, 90)]
+        func values(_ d: MenuBarDensity) -> [String] { MenuBarMetricSelection.forDisplay(metrics, density: d).map(\.value) }
+        try require(values(.full) == ["80", "60"], "完整档最多取前两个：\(values(.full))")
+        try require(values(.lowest) == ["12"], "最低档应选剩余最少的")
+        try require(values(.icon) == ["12"], "仅图标档要跟着最低的一项")
+        // 单额度先在新鲜读数里挑：过期的旧数字再低也不抢位置。
+        metrics[2].stale = true
+        try require(values(.lowest) == ["60"], "最低档应优先新鲜读数：\(values(.lowest))")
+    }
+
+    /// 同家族的窗口同色；Fable 和 Claude 周同为周窗口，只能靠颜色分开。
+    private static func colors() throws {
+        try require(MenuBarQuotaSource.claude5h.nsColor == MenuBarQuotaSource.claudeWeek.nsColor, "Claude 的窗口应共用家族色")
+        try require(MenuBarQuotaSource.codex5h.nsColor == MenuBarPalette.codexColor, "codex5h 要用 Codex 的颜色")
+        try require(MenuBarQuotaSource.claudeFable.nsColor != MenuBarQuotaSource.claudeWeek.nsColor,
+                    "Fable 需要自己的颜色，光靠环分不出它和周窗口")
+        // 每个窗口属于哪个工具（环里画哪个工具的图标）。
+        let owner: [(MenuBarQuotaSource, ActivityTool)] = [
+            (.claudeFable, .claude), (.kimiSubscription, .kimicode), (.codexWeek, .codex), (.grok, .grok),
         ]
-
-        let full = MenuBarMetricSelection.forDisplay(metrics, density: .full)
-        try expect(full.map(\.value) == ["80", "60"],
-                   "full density must stay capped at the first two: \(full.map(\.value))")
-
-        let lowest = MenuBarMetricSelection.forDisplay(metrics, density: .lowest)
-        try expect(lowest.map(\.value) == ["12"], "lowest must pick the smallest remaining")
-
-        let icon = MenuBarMetricSelection.forDisplay(metrics, density: .icon)
-        try expect(icon.map(\.value) == ["12"], "icon density must track the lowest metric")
-
-        // 单额度先在新鲜读数里挑：过期的旧数字再低也不抢位置
-        var withStale = metrics
-        withStale[2].stale = true
-        let freshFirst = MenuBarMetricSelection.forDisplay(withStale, density: .lowest)
-        try expect(freshFirst.map(\.value) == ["60"],
-                   "lowest prefers fresh readings over a stale one: \(freshFirst.map(\.value))")
+        try require(owner.allSatisfy { $0.0.tool == $0.1 }, "来源与工具的对应关系变了")
     }
 
-    /// 同家族的两个窗口同色；Fable 和 Claude 周同为周窗口，只能靠颜色分开。
-    private static func checkFamilyColors() throws {
-        try expect(MenuBarQuotaSource.claude5h.nsColor == MenuBarQuotaSource.claudeWeek.nsColor,
-                   "claude windows are expected to share one family color")
-        try expect(MenuBarQuotaSource.codex5h.nsColor == MenuBarPalette.codexColor,
-                   "codex5h must use the Codex color")
-        try expect(MenuBarQuotaSource.claudeFable.nsColor != MenuBarQuotaSource.claudeWeek.nsColor,
-                   "Fable needs its own color, the ring alone cannot separate it from the weekly window")
-        // 每个窗口属于哪个工具（环里画哪个工具的图标）
-        try expect(MenuBarQuotaSource.claudeFable.tool == .claude && MenuBarQuotaSource.kimiSubscription.tool == .kimicode
-                   && MenuBarQuotaSource.codexWeek.tool == .codex && MenuBarQuotaSource.grok.tool == .grok,
-                   "source → tool mapping changed")
-    }
-
-    /// 空闲时菜单栏要画什么（纯数据）：几个环、有没有小字、标上的点。
-    private static func checkIdlePlan() throws {
-        func quota(_ source: MenuBarQuotaSource, _ remaining: Double) -> MenuBarMetric {
-            MenuBarMetric(kind: .quota(source), value: String(Int(remaining)), remaining: remaining)
+    /// 空闲时菜单栏画什么（纯数据）：几个环、有没有小字、标上的点。
+    private static func idlePlan() throws {
+        func plan(_ metrics: [MenuBarMetric], _ d: MenuBarDensity, awake: Bool = false, hasUsage: Bool = true) -> MenuBarIdlePlan {
+            MenuBarIdlePlan.make(metrics: metrics, density: d, keepAwake: awake, hasUsage: hasUsage)
         }
-        let normal = [quota(.claude5h, 80), quota(.codexWeek, 65)]
+        func rings(_ p: MenuBarIdlePlan, _ why: String) throws -> [MenuBarIdlePlan.Ring] {
+            guard case .rings(let list) = p.content else { throw Mismatch(text: why) }
+            return list
+        }
+        let pair = [metric(.claude5h, 80), metric(.codexWeek, 65)]
 
-        // 双额度：两个环，不同工具不加小字
-        let full = MenuBarIdlePlan.make(metrics: normal, density: .full, keepAwake: false, hasUsage: true)
-        guard case .rings(let rings) = full.content else { throw TestFailure.assertion("full must draw rings") }
-        try expect(rings.map(\.value) == ["80", "65"] && rings.allSatisfy { $0.tag == nil },
-                   "two different tools need no window tags: \(rings)")
+        let two = try rings(plan(pair, .full), "完整档应画环")
+        try require(two.map(\.value) == ["80", "65"] && two.allSatisfy { $0.tag == nil }, "不同工具不需要窗口小字：\(two)")
+        let one = try rings(plan(pair, .lowest), "最低档应画一个环")
+        try require(one.map(\.value) == ["65"], "最低档应留剩余最少的窗口：\(one.map(\.value))")
+        let tagged = try rings(plan([metric(.claude5h, 80), metric(.claudeWeek, 60)], .full), "同工具应画环")
+        try require(tagged.map(\.tag) == ["5h", "周"], "同一工具要用小字区分窗口：\(tagged.map(\.tag))")
 
-        // 单额度：只画剩得最少的那个
-        let lowest = MenuBarIdlePlan.make(metrics: normal, density: .lowest, keepAwake: false, hasUsage: true)
-        guard case .rings(let one) = lowest.content else { throw TestFailure.assertion("lowest must draw a ring") }
-        try expect(one.map(\.value) == ["65"], "lowest must keep the tightest window: \(one.map(\.value))")
+        // 仅图标：只有标；保持唤醒是绿点。菜单栏一律单色，额度告急不再变色。
+        let bare = plan(pair, .icon)
+        try require(bare.content == .mark(text: nil) && bare.dot == .none, "仅图标档只画标")
+        try require(plan(pair, .icon, awake: true).dot == .awake, "保持唤醒时标上要有绿点")
+        try require(plan([metric(.claude5h, 28)], .icon, awake: true).dot == .awake, "额度偏低不改变菜单栏，仍是保持唤醒的点")
+        try require(plan([metric(.claude5h, 12)], .icon).dot == .none, "仅额度告急不能加彩色点")
 
-        // 同一个工具的两个窗口：要靠小字区分 5h / 周
-        let same = MenuBarIdlePlan.make(metrics: [quota(.claude5h, 80), quota(.claudeWeek, 60)],
-                                        density: .full, keepAwake: false, hasUsage: true)
-        guard case .rings(let tagged) = same.content else { throw TestFailure.assertion("same-tool must draw rings") }
-        try expect(tagged.map(\.tag) == ["5h", "周"], "same tool needs window tags: \(tagged.map(\.tag))")
+        // 保持唤醒且画的是环：用 awake 标志表达，标上不画点。
+        let ringsAwake = plan(pair, .full, awake: true)
+        try require(ringsAwake.awake && ringsAwake.dot == .none, "环上带 awake 标志，标上不画点")
 
-        // 仅图标：只有标；保持唤醒是绿点。菜单栏一律单色，额度告急不再变色
-        let icon = MenuBarIdlePlan.make(metrics: normal, density: .icon, keepAwake: false, hasUsage: true)
-        try expect(icon.content == .mark(text: nil) && icon.dot == .none, "icon density is the bare mark")
-        let awake = MenuBarIdlePlan.make(metrics: normal, density: .icon, keepAwake: true, hasUsage: true)
-        try expect(awake.dot == .awake, "keep-awake shows a green dot on the mark")
-        let warn = MenuBarIdlePlan.make(metrics: [quota(.claude5h, 28)], density: .icon, keepAwake: true, hasUsage: true)
-        try expect(warn.dot == .awake, "a low quota no longer changes the menu bar: still the keep-awake dot")
-        let critical = MenuBarIdlePlan.make(metrics: [quota(.claude5h, 12)], density: .icon, keepAwake: false, hasUsage: true)
-        try expect(critical.dot == .none, "a low quota alone must not add a coloured dot")
-
-        // 保持唤醒开着、画的是环：环上的点由 awake 标志表达，标不画点
-        let ringAwake = MenuBarIdlePlan.make(metrics: normal, density: .full, keepAwake: true, hasUsage: true)
-        try expect(ringAwake.awake && ringAwake.dot == .none, "rings carry the awake flag, not a mark dot")
-
-        // 过期读数照常占位（环和数字变淡），窗口已重置写「—」；它们不参与告急判断
-        let staleRing = MenuBarMetric(kind: .quota(.codexWeek), value: "12", remaining: 12, stale: true)
+        // 过期读数照常占位（环和数字变淡）、已重置写「—」；它们不参与告急判断。
+        let oldRing = MenuBarMetric(kind: .quota(.codexWeek), value: "12", remaining: 12, stale: true)
         let resetRing = MenuBarMetric(kind: .quota(.claude5h), value: "—", remaining: nil, stale: true)
-        let stalePlan = MenuBarIdlePlan.make(metrics: [resetRing, staleRing], density: .full, keepAwake: false, hasUsage: true)
-        guard case .rings(let dim) = stalePlan.content else { throw TestFailure.assertion("stale readings still draw rings") }
-        try expect(dim.map(\.stale) == [true, true] && dim[0].remaining == nil && dim[0].value == "—",
-                   "stale / reset readings keep their place: \(dim)")
-        let staleIcon = MenuBarIdlePlan.make(metrics: [staleRing], density: .icon, keepAwake: false, hasUsage: true)
-        try expect(staleIcon.dot == .none, "a stale low reading must not raise the alarm dot")
+        let dim = try rings(plan([resetRing, oldRing], .full), "过期读数仍应画环")
+        try require(dim.map(\.stale) == [true, true] && dim[0].remaining == nil && dim[0].value == "—", "过期或重置的读数要保留位置：\(dim)")
+        try require(plan([oldRing], .icon).dot == .none, "过期的低读数不能触发告急点")
 
-        // 没有额度可显示：有今日总量就写它，否则只留标；数据还没读到时标 + 省略号
-        let total = MenuBarIdlePlan.make(metrics: [MenuBarMetric(kind: .total, value: "5.9亿")],
-                                         density: .full, keepAwake: false, hasUsage: true)
-        try expect(total.content == .mark(text: "5.9亿"), "falls back to the daily total")
-        let empty = MenuBarIdlePlan.make(metrics: [], density: .full, keepAwake: false, hasUsage: true)
-        try expect(empty.content == .mark(text: nil), "no metrics → bare mark")
-        let loading = MenuBarIdlePlan.make(metrics: [], density: .full, keepAwake: false, hasUsage: false)
-        try expect(loading.content == .mark(text: "…"), "no data yet → mark with an ellipsis")
+        // 没有额度可显示：有今日总量就写它，否则只留标；数据还没读到时标加省略号。
+        try require(plan([MenuBarMetric(kind: .total, value: "5.9亿")], .full).content == .mark(text: "5.9亿"), "应退回显示今日总量")
+        try require(plan([], .full).content == .mark(text: nil), "没有读数时只画标")
+        try require(plan([], .full, hasUsage: false).content == .mark(text: "…"), "数据还没到时标加省略号")
     }
-
-    private static func decodeFixture(_ json: String) throws -> Usage {
-        do {
-            return try JSONDecoder().decode(Usage.self, from: Data(json.utf8))
-        } catch {
-            throw TestFailure.assertion("fixture decode failed: \(error)")
-        }
-    }
-
-    /// 一个把六个窗口都发全了的账号：Claude q5/q7/qf、Codex p5/pw、Grok pct，用量互不相同便于定位串线。
-    private static let fixtureJSON = """
-    {
-      "claude": {
-        "ranges": {
-          "today": {"hit": 40, "in": 1000, "out": 200, "cr": 100, "cw": 50, "cost": 1.25, "sessions": 2, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 40, "in": 3000, "out": 600, "cr": 300, "cw": 100, "cost": 3.0, "sessions": 5, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []}
-        },
-        "session_name": "demo",
-        "session_total": 2,
-        "q5": 20,
-        "q7": 40,
-        "qf": 10
-      },
-      "codex": {
-        "ranges": {
-          "today": {"hit": 20, "in": 100, "cached": 50, "out": 200, "reason": 10, "cost": 0.5, "sessions": 1, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        },
-        "p5": 88,
-        "pw": 35
-      },
-      "gemini": {
-        "ranges": {
-          "today": {"hit": 10, "in": 80, "out": 20, "cached": 10, "thoughts": 5, "cost": 0.1, "sessions": 1, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []}
-        }
-      },
-      "grok": {
-        "ranges": {
-          "today": {"tokens": 0, "sessions": 0},
-          "yesterday": {"tokens": 0},
-          "week": {"tokens": 0},
-          "last_week": {"tokens": 0},
-          "month": {"tokens": 0},
-          "year": {"tokens": 0}
-        },
-        "pct": 25,
-        "window": "week"
-      },
-      "hermes": {
-        "ranges": {
-          "today": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        }
-      },
-      "openclaw": {
-        "ranges": {
-          "today": {"tasks": 0, "completed": 0, "failed": 0, "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []},
-          "yesterday": {"tasks": 0, "completed": 0, "failed": 0, "models": []},
-          "week": {"tasks": 0, "completed": 0, "failed": 0, "models": []},
-          "last_week": {"tasks": 0, "completed": 0, "failed": 0, "models": []},
-          "month": {"tasks": 0, "completed": 0, "failed": 0, "models": []},
-          "year": {"tasks": 0, "completed": 0, "failed": 0, "models": []}
-        }
-      },
-      "opencode": {
-        "ranges": {
-          "today": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        }
-      },
-      "kimicode": {
-        "ranges": {
-          "today": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "yesterday": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "last_week": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "month": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []},
-          "year": {"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}
-        },
-        "p5": 15,
-        "pw": 55,
-        "plan": "LEVEL_INTERMEDIATE"
-      },
-      "antigravity": {
-        "available": true,
-        "stale": false,
-        "windows": [
-          {"id": "antigravity-gemini-5h", "title": "Gemini 5h", "used_pct": 28, "usage_known": true, "window_minutes": 300},
-          {"id": "antigravity-gemini-weekly", "title": "Gemini 周", "used_pct": 9, "usage_known": true, "window_minutes": 10080},
-          {"id": "antigravity-3p-5h", "title": "Claude/GPT 5h", "used_pct": 29, "usage_known": true, "window_minutes": 300},
-          {"id": "antigravity-3p-weekly", "title": "Claude/GPT 周", "used_pct": 23, "usage_known": true, "window_minutes": 10080},
-          {"id": "antigravity-gemini-argon-weekly", "title": "Gemini 4 Argon 周", "used_pct": 31, "usage_known": true, "window_minutes": 10080}
-        ]
-      }
-    }
-    """
 }
+
+// MARK: - 测试数据
+
+/// 六个统计区间的名字；每个区间给一段 JSON，没特别指定的用 blank。
+private func ranges(today: String, week: String? = nil, blank: String, yesterday: String? = nil) -> String {
+    let rows: [(String, String)] = [
+        ("today", today), ("yesterday", yesterday ?? blank), ("week", week ?? blank),
+        ("last_week", blank), ("month", blank), ("year", blank),
+    ]
+    return "{" + rows.map { "\"\($0.0)\": \($0.1)" }.joined(separator: ", ") + "}"
+}
+
+/// 一个把六个窗口都发全了的账号：Claude q5/q7/qf、Codex p5/pw、Grok pct 等，数值互不相同，串线时一眼能看出。
+private let fixtureJSON: String = {
+    let tokenless = #"{"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}"#
+    let claudeShape = #"{"hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []}"#
+    let codexShape = #"{"hit": 0, "in": 0, "cached": 0, "out": 0, "reason": 0, "cost": 0, "sessions": 0, "models": []}"#
+    let geminiShape = #"{"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "sessions": 0, "models": []}"#
+    let taskShape = #"{"tasks": 0, "completed": 0, "failed": 0, "models": []}"#
+    let agy: [(String, String, Int, Int)] = [
+        ("antigravity-gemini-5h", "Gemini 5h", 28, 300),
+        ("antigravity-gemini-weekly", "Gemini 周", 9, 10080),
+        ("antigravity-3p-5h", "Claude/GPT 5h", 29, 300),
+        ("antigravity-3p-weekly", "Claude/GPT 周", 23, 10080),
+        ("antigravity-gemini-argon-weekly", "Gemini 4 Argon 周", 31, 10080),
+    ]
+    let windows = agy.map {
+        #"{"id": "\#($0.0)", "title": "\#($0.1)", "used_pct": \#($0.2), "usage_known": true, "window_minutes": \#($0.3)}"#
+    }.joined(separator: ",\n      ")
+
+    let blocks = [
+        #""claude": {"ranges": \#(ranges(today: #"{"hit": 40, "in": 1000, "out": 200, "cr": 100, "cw": 50, "cost": 1.25, "sessions": 2, "models": []}"#, week: #"{"hit": 40, "in": 3000, "out": 600, "cr": 300, "cw": 100, "cost": 3.0, "sessions": 5, "models": []}"#, blank: claudeShape)), "session_name": "demo", "session_total": 2, "q5": 20, "q7": 40, "qf": 10}"#,
+        #""codex": {"ranges": \#(ranges(today: #"{"hit": 20, "in": 100, "cached": 50, "out": 200, "reason": 10, "cost": 0.5, "sessions": 1, "models": []}"#, blank: codexShape)), "p5": 88, "pw": 35}"#,
+        #""gemini": {"ranges": \#(ranges(today: #"{"hit": 10, "in": 80, "out": 20, "cached": 10, "thoughts": 5, "cost": 0.1, "sessions": 1, "models": []}"#, blank: geminiShape))}"#,
+        #""grok": {"ranges": \#(ranges(today: #"{"tokens": 0, "sessions": 0}"#, blank: #"{"tokens": 0}"#)), "pct": 25, "window": "week"}"#,
+        #""hermes": {"ranges": \#(ranges(today: tokenless, blank: tokenless))}"#,
+        #""openclaw": {"ranges": \#(ranges(today: #"{"tasks": 0, "completed": 0, "failed": 0, "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cost": 0, "sessions": 0, "models": []}"#, blank: taskShape))}"#,
+        #""opencode": {"ranges": \#(ranges(today: tokenless, blank: tokenless))}"#,
+        #""kimicode": {"ranges": \#(ranges(today: tokenless, blank: tokenless)), "p5": 15, "pw": 55, "plan": "LEVEL_INTERMEDIATE"}"#,
+        #""antigravity": {"available": true, "stale": false, "windows": [\#(windows)]}"#,
+    ]
+    return "{" + blocks.joined(separator: ",\n") + "}"
+}()
