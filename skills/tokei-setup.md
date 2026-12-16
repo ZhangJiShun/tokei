@@ -99,7 +99,7 @@ echo "✅ crontab 已配置，每 30 分钟自动采集并同步"
 cd ~/.tokei/sync && python3 ~/.tokei/tokei-collector.pyz --json >/dev/null 2>&1
 
 # 检查生成的数据文件
-DEVICE_NAME=$(cat ~/.tokei/config.json | python3 -c 'import sys,json;print(json.load(sys.stdin)["device_id"])')
+DEVICE_NAME=$(cat ~/.tokei/config.json | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["device_id"])')
 [ -f ~/.tokei/sync/${DEVICE_NAME}.json ] && echo "✅ 数据文件已生成" || echo "❌ 数据文件未找到"
 
 # 推送

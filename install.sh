@@ -115,7 +115,7 @@ if command -v flock >/dev/null 2>&1; then
     exec 9>"$TOKEI/sync.lock"
     flock -n 9 || exit 0
 fi
-device_id=$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.tokei/config.json"))).get("device_id",""))')
+device_id=$(python3 -I -c 'import json,os;print(json.load(open(os.path.expanduser("~/.tokei/config.json"))).get("device_id",""))')
 [ -n "$device_id" ] || { echo "Tokei sync: config.json 缺少 device_id" >&2; exit 1; }
 device_file="$device_id.json"
 stop_if_other_changes() {

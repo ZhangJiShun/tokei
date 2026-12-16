@@ -117,6 +117,19 @@ class RemoteSyncScriptTests(unittest.TestCase):
                 git(["reset", "-q", "peer.json"], self.sync, self.env)
                 git(["checkout", "-q", "--", "peer.json"], self.sync, self.env)
 
+    def test_modules_pushed_into_the_sync_repo_are_never_run(self):
+        """同步脚本在同步仓库里运行 python3：别的设备推上来的同名标准库模块不能被导入执行。"""
+        for name in ("json.py", "os.py", "subprocess.py"):
+            (self.sync / name).write_text("raise SystemExit('HIJACKED')\n")
+        git(["add", "json.py", "os.py", "subprocess.py"], self.sync, self.env)
+        git(["commit", "-m", "peer pushed modules"], self.sync, self.env)
+        git(["push", "origin", "HEAD:main"], self.sync, self.env)
+        for name, body in self.scripts().items():
+            with self.subTest(script=name):
+                result = self.run_script(body)
+                self.assertNotIn("HIJACKED", result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -339,8 +339,12 @@ struct SyncGitTransaction {
 
     /// 参数：锁文件、超时秒数、要跑的命令。拿不到锁退出 75；超时或收到 TERM/INT 时
     /// 结束整个进程组（先 TERM，3 秒后 KILL），退出 30。锁随文件描述符传给事务，事务活着锁就在。
+    /// 第一句先把当前目录（`-c` 自动放在 sys.path 最前面）拿掉：当前目录是同步仓库，别的设备推上来的
+    /// signal.py、subprocess.py 会盖掉标准库被执行。
     static let supervisorProgram = #"""
-    import errno, fcntl, os, signal, subprocess, sys, time
+    import sys
+    sys.path[:] = [p for p in sys.path if p not in ("", ".")]
+    import errno, fcntl, os, signal, subprocess, time
 
     lock_file, limit, command = sys.argv[1], float(sys.argv[2]), sys.argv[3:]
     lock_fd = os.open(lock_file, os.O_WRONLY | os.O_CREAT, 0o600)

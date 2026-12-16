@@ -94,9 +94,10 @@ def drop_volatile(value):
 
 
 def without_codex_projects(old, new):
-    """有意差异（commands.md 第 7 节第 4 条）：新采集器能读出 Codex 早期会话的工作目录，旧脚本记在 "" 下，
-    所以有 Codex 参与的项目数字、排名都会变。项目页按路径对齐，去掉任一边有 Codex 的项目，其余项目逐项比；
-    回顾页每天的项目名单只有名字、分不出来自哪个工具，不比（项目归属由项目页的比较把关）。"""
+    """有意差异（commands.md 第 7 节第 4 条）：新采集器能读出 Codex 早期会话的工作目录，旧脚本把它们记在 "" 下、
+    项目页直接跳过。所以新采集器在同一个项目上只会多、不会少。项目页按路径对齐：没有 Codex 的项目逐项严格比；
+    有 Codex 的项目单独核对“只多不少”（见 codex_project_problems）。回顾页每天的项目名单只取前几名、
+    分不出来自哪个工具，排名一变名单就变，不比（项目归属由项目页的比较把关）。"""
     if isinstance(old, list) and isinstance(new, list) and all(isinstance(p, dict) and "path" in p for p in old + new):
         codex = {p["path"] for p in old + new if "codex" in (p.get("tools") or [])}
         keep = lambda rows: {p["path"]: p for p in rows if p["path"] not in codex}
@@ -106,6 +107,32 @@ def without_codex_projects(old, new):
         old["wrapped"].pop("day_projects", None)
         new.get("wrapped", {}).pop("day_projects", None)
     return old, new
+
+
+def codex_project_problems(old, new):
+    """有 Codex 参与的项目：新的 token、会话数不少于旧的，旧的工具新的都有；只在新这边的项目只能来自 Codex；
+    旧这边有、新这边没有的项目一律算错。"""
+    if not (isinstance(old, list) and isinstance(new, list)):
+        return []
+    old_rows, new_rows = {p["path"]: p for p in old}, {p["path"]: p for p in new}
+    codex = {p["path"] for p in old + new if "codex" in (p.get("tools") or [])}
+    problems = []
+    for path in sorted(codex):
+        a, b = old_rows.get(path), new_rows.get(path)
+        if b is None:
+            problems.append(f"--projects {path}: 新采集器少了这个项目")
+            continue
+        if a is None:
+            if set(b.get("tools") or []) - {"codex"}:
+                problems.append(f"--projects {path}: 只在新采集器出现，却有 Codex 以外的工具 {b.get('tools')}")
+            continue
+        for field in ("tokens", "sessions"):
+            if (b.get(field) or 0) < (a.get(field) or 0):
+                problems.append(f"--projects {path}.{field}: 新 {b.get(field)} 比旧 {a.get(field)} 少")
+        missing = set(a.get("tools") or []) - set(b.get("tools") or [])
+        if missing:
+            problems.append(f"--projects {path}.tools: 新采集器少了 {sorted(missing)}")
+    return problems
 
 
 def load(path):
@@ -141,7 +168,8 @@ def main():
             a, b = load(os.path.join(old_home, ".tokei", name)), load(os.path.join(new_home, ".tokei", name))
             # 新旧各用一份副本，文件签名里带着各自副本的路径，换成同一个占位再比
             a = json.loads(json.dumps(a).replace(old_home, "<HOME>"))
-            b = json.loads(json.dumps(b).replace(new_home, "<HOME>"))
+            # new 副本是从 old 副本复制来的，里面可能还留着 old 副本的路径
+            b = json.loads(json.dumps(b).replace(new_home, "<HOME>").replace(old_home, "<HOME>"))
             file_diff = cc.Diff()
             file_diff.compare(a, b, name)
             print(f"== 写回 {name}：字段相同 {file_diff.exact}，不同 {len(file_diff.problems)}")
@@ -155,9 +183,11 @@ def main():
             slug = label.replace(" ", "").replace("-", "")
             a = run([sys.executable, os.path.join(REPO, "usage.30s.py")] + extra, old_home, os.path.join(work, f"old-{slug}.json"))
             b = run([sys.executable, "-m", "collector"] + extra, new_home, os.path.join(work, f"new-{slug}.json"))
+            codex_problems = codex_project_problems(a, b)
             a, b = without_codex_projects(a, b)
             extra_diff = cc.Diff()
             extra_diff.compare(tie_order(drop_volatile(a)), tie_order(drop_volatile(b)), label)
+            extra_diff.problems.extend(codex_problems)
             print(f"== {label}：字段相同 {extra_diff.exact}，浮点尾差 {extra_diff.float_tail}，不同 {len(extra_diff.problems)}")
             for line in extra_diff.problems[:20]:
                 print(f"    ✗ {line}")

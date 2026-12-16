@@ -251,14 +251,19 @@ def _iso(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# 读到了但没有可记的用量（自动唤醒建的库、空会话、内容不是会话快照）。和 None（这一刻读不了）分开：
+# 前者是这份文件的长期状态，不影响结果复用；后者下一轮要重读
+NOTHING = "nothing"
+
+
 def load_database(path):
-    """Antigravity 会话库 → 会话条目；读不了、是自动唤醒、没有用量返回 None。"""
+    """Antigravity 会话库 → 会话条目；是自动唤醒、没有用量返回 NOTHING，读不了（库被锁等）返回 None。"""
     connection = None
     try:
         connection = _shared.open_sqlite(path)
         connection.execute("BEGIN")   # 两张表读同一个快照
         if _is_wake(connection):
-            return None
+            return NOTHING
         rows = connection.execute("SELECT idx, data FROM gen_metadata ORDER BY idx ASC").fetchall()
         try:
             step_rows = connection.execute("SELECT idx, metadata FROM steps").fetchall()
@@ -308,7 +313,7 @@ def load_database(path):
                            "timing": list(timing) if timing else None})
             index += 1
     if not events:
-        return None
+        return NOTHING
     return {"sid": name[:-3] if name.endswith(".db") else name, "updated": newest, "rank": 3,
             "events": events}
 
@@ -371,7 +376,8 @@ def _int(value):
 
 
 def load_session_file(path):
-    """session-*.json（整份快照）或 *.jsonl（变更日志）→ 会话条目；读不了返回 None。"""
+    """session-*.json（整份快照）或 *.jsonl（变更日志）→ 会话条目；打不开返回 None，内容不是会话快照返回 NOTHING
+    （写到一半的快照写完后修改时间和大小会变，下一轮自然重读）。"""
     metadata, messages = {}, {}
     snapshot = not path.endswith(".jsonl")
     try:
@@ -380,9 +386,9 @@ def load_session_file(path):
                 try:
                     record = json.loads(handle.read())
                 except ValueError:
-                    return None
+                    return NOTHING
                 if not isinstance(record, dict):
-                    return None
+                    return NOTHING
                 metadata.update(record)
                 _apply(messages, record.get("messages"))
             else:
@@ -466,9 +472,11 @@ def _scan(book, ranges, cache_dir, files):
         entry = cache.files.get(path)
         if not entry or entry.get("sig") != signature:
             parsed = load_database(path) if database else load_session_file(path)
-            if parsed is None:
-                # 这一刻读不了（库被锁、文件写到一半）：沿用上次的结果，没有就跳过；本轮结果不留作复用
-                memo.mark_incomplete()
+            if parsed is None or parsed is NOTHING:
+                # 这一刻读不了（库被锁、打不开）：本轮结果不留作复用，下一轮重读。
+                # 两种情况都沿用上次的结果，没有就跳过
+                if parsed is None:
+                    memo.mark_incomplete()
                 if entry:
                     entries[path] = entry
                 continue

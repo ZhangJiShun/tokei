@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 import tempfile
 from datetime import timedelta
 from unittest import mock
@@ -10,7 +11,7 @@ from collector.core import ledger as ledger_module
 from collector.core import memo
 from collector.core.ledger import Ledger
 from collector.core.pricing import PriceBook
-from collector.tools import claude
+from collector.tools import claude, gemini
 from rewrite_support import CollectorTestCase, fixed_ranges
 
 
@@ -154,5 +155,42 @@ class ClaudeUsesMemo(MemoTestCase):
         with open(log, "a", encoding="utf-8") as handle:
             handle.write("\n")
         with mock.patch.object(claude, "_scan", wraps=claude._scan) as rescan:
+            self.scan()
+        rescan.assert_called_once()
+
+
+class GeminiUsesMemo(MemoTestCase):
+    """Antigravity：没有用量的库（自动唤醒建的、空会话）是长期状态，不能挡住复用；库被锁这种临时失败才要重读。"""
+
+    def setUp(self):
+        super().setUp()
+        from test_rewrite_gemini import epoch, field, generation, make_database
+        folder = self.path(".gemini", "antigravity", "conversations")
+        stamp = epoch("2026-12-14T10:00:00+08:00")
+        make_database(os.path.join(folder, "conv-1.db"),
+                      [field(1, generation("gemini-3.1-pro", 8000, 900, 2000, 300, epoch=stamp))])
+        make_database(os.path.join(folder, "wake.db"),
+                      [field(1, generation("gemini-3.1-pro", 5000, 5000, 0, 0, epoch=stamp))], wake=True)
+        make_database(os.path.join(folder, "empty.db"), [])
+
+    def scan(self):
+        return gemini.scan(self.book, self.ranges, cache_dir=self.cache)
+
+    def test_databases_without_usage_do_not_block_reuse(self):
+        first = self.scan()
+        with mock.patch.object(gemini, "_scan", side_effect=AssertionError("不该重扫")):
+            self.assertEqual(json.dumps(self.scan(), sort_keys=True), json.dumps(first, sort_keys=True))
+
+    def test_locked_database_is_read_again_next_time(self):
+        real_open = gemini._shared.open_sqlite
+
+        def locked(path, *args, **kwargs):
+            if path.endswith("conv-1.db"):
+                raise sqlite3.OperationalError("database is locked")
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch.object(gemini._shared, "open_sqlite", side_effect=locked):
+            self.scan()
+        with mock.patch.object(gemini, "_scan", wraps=gemini._scan) as rescan:
             self.scan()
         rescan.assert_called_once()

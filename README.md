@@ -166,8 +166,8 @@ Tokei 支持通过私有 Git 仓库在多台机器间同步用量数据。
 
 ```bash
 git clone <你的私有仓库> ~/.tokei/sync
-curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz \
-  || { echo "下载采集器失败，检查网络后重试" >&2; exit 1; }
+# 下载失败就停在这里，不写配置、不装定时任务
+if curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz; then
 echo '{"sync_dir":"~/.tokei/sync","device_id":"'$(hostname -s)'","auto_sync":true,"sync_interval":30}' > ~/.tokei/config.json
 cat > ~/.tokei/tokei-sync.sh <<'SH'
 #!/usr/bin/env bash
@@ -179,7 +179,7 @@ if command -v flock >/dev/null 2>&1; then
     exec 9>"$TOKEI/sync.lock"
     flock -n 9 || exit 0
 fi
-device_id=$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.tokei/config.json"))).get("device_id",""))')
+device_id=$(python3 -I -c 'import json,os;print(json.load(open(os.path.expanduser("~/.tokei/config.json"))).get("device_id",""))')
 [ -n "$device_id" ] || { echo "Tokei sync: config.json 缺少 device_id" >&2; exit 1; }
 device_file="$device_id.json"
 stop_if_other_changes() {
@@ -211,6 +211,9 @@ SH
 chmod +x ~/.tokei/tokei-sync.sh
 # 每 30 分钟自动采集并同步，日志写入 ~/.tokei/sync.log
 (crontab -l 2>/dev/null | grep -v 'tokei-sync.sh'; echo '*/30 * * * * ~/.tokei/tokei-sync.sh >> ~/.tokei/sync.log 2>&1') | crontab -
+else
+  echo "下载采集器失败，检查网络后重新运行这段命令" >&2
+fi
 ```
 
 ## 数据来源

@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -92,6 +93,21 @@ class CollectorLauncherTests(unittest.TestCase):
                                     capture_output=True, text=True, env=self.env, cwd=str(repo))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn("HIJACKED", result.stdout + result.stderr)
+
+    def test_sync_supervisor_ignores_modules_in_the_sync_repo(self):
+        """同步事务的监督进程也在同步仓库里运行 python3 -c：同名的 signal.py 之类不能被导入。"""
+        source = (ROOT / "Tokei" / "Sources" / "Tokei" / "SyncGitTransaction.swift").read_text(encoding="utf-8")
+        body = re.search(r'static let supervisorProgram = #"""\n(.*?)\n\s*"""#', source, re.S).group(1)
+        program = textwrap.dedent(body)
+        repo = self.home / "sync-repo"
+        repo.mkdir()
+        for name in ("signal", "subprocess", "fcntl", "errno", "time", "json"):
+            (repo / f"{name}.py").write_text("raise SystemExit('HIJACKED')\n", encoding="utf-8")
+        result = subprocess.run([sys.executable, "-c", program, str(self.home / "sync.lock"), "10",
+                                 "/bin/sh", "-c", "echo SUPERVISED"],
+                                capture_output=True, text=True, cwd=str(repo), timeout=60)
+        self.assertNotIn("HIJACKED", result.stdout + result.stderr)
+        self.assertIn("SUPERVISED", result.stdout, result.stderr)
 
     def test_swift_side_builds_the_sync_helper_from_both_blocks(self):
         self.assertIn('""" + "\\n" + scriptLauncherPython', SOURCE)
