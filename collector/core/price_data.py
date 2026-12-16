@@ -58,6 +58,14 @@ PREVIOUS_PRICE_FIXES = {
     "openai/gpt-5.6-sol": ({"in": 4.0, "out": 20.0, "cache_read": 0.4, "cache_write": 5.0},),
 }
 
+# 官方已公布、到日子才生效的调价：{价格表 ID: ((生效日 YYYY-MM-DD, 价格字段), ...)}。
+# 到了生效日（本地日期）起按新价算，在价格表之上、用户自定义之下；不用等发版，后台刷新价格表也盖不掉。
+# 和其他价格变化一样，各工具的周、月等范围按「当前价」整段重算。来源：ai.google.dev/gemini-api/docs/pricing
+SCHEDULED_PRICE_CHANGES = {
+    "google/gemini-3.8-flash": (("2027-01-01", {"in": 1.5, "out": 7.5, "cache_read": 0.15}),),
+    "google/gemini-3.6-flash": (("2027-01-01", {"in": 1.5, "out": 7.5, "cache_read": 0.15}),),
+}
+
 # Antigravity 编排角色名 → 实际模型（antigravity.google/docs/models）
 ANTIGRAVITY_ROLE_MODELS = {'gemini-pro-orchestrator-g1-pro': 'google/gemini-4-argon',
  'gemini-pro-orchestrator-argon': 'google/gemini-4-argon',

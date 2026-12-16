@@ -321,6 +321,19 @@ def diff(old, new, official):
     return added, changed, same
 
 
+def scheduled_report(changes):
+    """官方页公布的调价逐条对照采集器的 SCHEDULED_PRICE_CHANGES，没写进去的标出来。"""
+    from collector.core.price_data import SCHEDULED_PRICE_CHANGES
+    lines = []
+    for model, key, when, value in changes:
+        price_id = f"google/{model}"
+        known = any(start == when and price.get(key) == value
+                    for start, price in SCHEDULED_PRICE_CHANGES.get(price_id, ()))
+        mark = "已写进采集器" if known else "⚠ 采集器里还没有，补到 collector/core/price_data.py 的 SCHEDULED_PRICE_CHANGES"
+        lines.append(f"  {price_id}：{key} 自 {when} 起为 {fmt(value)}（{mark}）")
+    return lines
+
+
 def report(old, new, official, failures, out=sys.stdout):
     added, changed, same = diff(old, new, official)
     print(f"官方页读到 {len(official)} 个模型：新增 {len(added)}，价格有变化 {len(changed)}，和原值一致 {len(same)}",
@@ -338,9 +351,9 @@ def report(old, new, official, failures, out=sys.stdout):
             parts = "，".join(f"{key} {fmt(price.get(key))}" for key in PRICE_FIELDS if key in price)
             print(f"  {model}：{parts}", file=out)
     if SCHEDULED_CHANGES:
-        print("\n官方页写明了日后调价（到时重新生成即可）：", file=out)
-        for model, key, when, value in SCHEDULED_CHANGES:
-            print(f"  google/{model}：{key} 自 {when} 起为 {fmt(value)}", file=out)
+        print("\n官方页写明了日后调价（采集器到日子自动切换）：", file=out)
+        for line in scheduled_report(SCHEDULED_CHANGES):
+            print(line, file=out)
     kept = new["_meta"]["count"] - len(official)
     print(f"\n其余 {kept} 个模型官方页没有，保留原值，来源标为价格目录快照。", file=out)
 

@@ -69,9 +69,10 @@ Tokei 显示的成本是**按各家公开的接口单价折算的美元**，回�
 单价来自几层，后面的覆盖前面的：
 
 1. **内置价**：采集器自带的一小份常用模型价格，价格文件都丢了也能离线算。
-2. **价格表 `pricing.json`**：随安装包附带，由 `scripts/build_pricing.py` 生成——OpenAI、Anthropic、Google、xAI、DeepSeek、MiniMax 的模型取各家官方价格页，其余模型沿用公开的模型价格目录（OpenRouter）。每个模型都有 `source` 字段写明价格出处。DeepSeek 分高峰、低谷两档价，这里取低谷价（一周大部分时间是低谷）；官方页写明了日后调价的（比如 Gemini 3.6 / 3.8 Flash 2027-01-01 起涨一倍），按生成当天的价格取，到时要重新生成。
+2. **价格表 `pricing.json`**：随安装包附带，由 `scripts/build_pricing.py` 生成——OpenAI、Anthropic、Google、xAI、DeepSeek、MiniMax 的模型取各家官方价格页，其余模型沿用公开的模型价格目录（OpenRouter）。每个模型都有 `source` 字段写明价格出处。DeepSeek 分高峰、低谷两档价，这里取低谷价（一周大部分时间是低谷）；官方页写明了日后调价的（比如 Gemini 3.6 / 3.8 Flash 2027-01-01 起涨一倍），价格表按生成当天的价格取，新价写在采集器的「预定调价」里，到日子自动切换。
    这份只是起点：第一次运行时复制到 `~/.tokei/pricing.json`（已经有就不复制），之后后台每天用 OpenRouter 目录整份刷新它，目录里有的模型改用目录价、`source` 也随之去掉，目录里没有的模型保留原值。
 3. **内置修正**：采集器里写死的几条官方价，用来纠正目录里已知不准的模型。
+   **预定调价**：官方已公布、某天起生效的新价（`collector/core/price_data.py` 的 `SCHEDULED_PRICE_CHANGES`），从生效日（本地日期）起盖过价格表；和其他价格变化一样，各范围的历史用量按当前价重算。重新生成价格表时，脚本会核对官方页公布的调价有没有写进去。
 4. **OpenAI 官方核价**：后台每天读一次 OpenAI 官方价格页，结果存在 `~/.tokei/pricing_official.json`，只收 OpenAI 的模型，校验通过才用。
 5. **你自己的价格** `~/.tokei/pricing_overrides.json`：优先级最高。这个文件第一次安装时会带上安装包里的默认值，和默认值（含以前版本的）一模一样的条目不算你自己的价格。
 

@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+from datetime import datetime
 
 from . import paths
 from . import price_data as data
@@ -87,7 +88,7 @@ def _shipped_default(model, price):
 class PriceBook:
     """一次采集用的价格表快照。解析结果在实例内记忆，价格文件改了要新建实例。"""
 
-    def __init__(self, catalog=None, overrides=None, official=None):
+    def __init__(self, catalog=None, overrides=None, official=None, today=None):
         if catalog is None:
             catalog = _load_json(paths.price_file("pricing.json"), {})
         if overrides is None:
@@ -98,6 +99,7 @@ class PriceBook:
         self.catalog = catalog.get("models") if isinstance(catalog.get("models"), dict) else {}
         meta = catalog.get("_meta")
         self.catalog_updated = str((meta.get("updated_at") if isinstance(meta, dict) else None) or "")
+        self.today = today or datetime.now().astimezone().date().isoformat()
         self.user_overrides = overrides if isinstance(overrides, dict) else {}
         self.official = self._valid_official(official)
         self.overrides, self.aliases = self._merge_overrides()
@@ -131,6 +133,10 @@ class PriceBook:
         antigravity_models = set(data.ANTIGRAVITY_ROLE_MODELS.values()) | set(effort.values())
         if self.catalog_updated[:10] < data.ANTIGRAVITY_PRICES_VERIFIED_ON:
             models.update({model: dict(data.BASE_PRICES[model]) for model in antigravity_models})
+        for model, changes in data.SCHEDULED_PRICE_CHANGES.items():
+            for start, price in changes:   # 按生效日先后排列，后生效的盖前面的
+                if start <= self.today:
+                    models[model] = {**models.get(model, {}), **price}
         for model, price in self.official.items():
             models[model] = {**models.get(model, {}),
                              **{key: price[key] for key in PRICE_FIELDS if key in price}}
