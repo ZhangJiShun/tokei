@@ -46,6 +46,7 @@ public enum UpdateInstaller {
 
     /// 换包脚本。参数顺序见 `UpdateWorkspace.scriptArguments`。
     /// 挂载（只读）→ 核对新包 → 旧版挪去备份 → 拷入新包 → 再核对 → 卸载 → 打开新版 → 删备份、删工作目录。
+    /// 打开新版之前任何一步失败都回滚；打开之后不再回滚（删备份失败也不动新版）。
     /// 「核对」= 不是替身链接，包名 com.tokei.app、可执行文件 Tokei 存在且可执行，签名完整（--deep --strict）。
     public static let script = #"""
     #!/bin/bash
@@ -84,8 +85,11 @@ public enum UpdateInstaller {
 
     # 失败收场：旧版已挪走就放回原处，卸载、删工作目录，再把旧版打开。
     give_up() {
-        if [ "$swapped" = yes ]; then
-            /bin/rm -rf "$app"
+        # 半装的新版先挪进工作目录（随后一起删），挪不动才直接删；旧版挪回原处失败时备份原样留着，不丢。
+        if [ "$swapped" = yes ] && [ -d "$backup" ]; then
+            if [ -e "$app" ] || [ -L "$app" ]; then
+                /bin/mv "$app" "$work/half-installed.app" >/dev/null 2>&1 || /bin/rm -rf "$app"
+            fi
             /bin/mv "$backup" "$app" >/dev/null 2>&1 || true
             swapped=no
         fi
@@ -113,8 +117,9 @@ public enum UpdateInstaller {
     detach_image || give_up
 
     /usr/bin/open -n "$app" >/dev/null 2>&1 || give_up
-    /bin/rm -rf "$backup" || give_up
+    # 新版已经跑起来了：从这里起不再回滚。备份删不干净只是留点垃圾，不能为此删掉新版、换回半截旧版。
     swapped=no
+    /bin/rm -rf "$backup" >/dev/null 2>&1 || true
     /bin/rm -rf "$work"
     exit 0
     """#

@@ -130,6 +130,8 @@ private enum UpdaterSecurityCheck {
         try expect(UpdateSecurity.isReleaseAsset(good, repo: repo), "本仓库发布页下的 dmg 放行")
         try expect(UpdateSecurity.isReleaseAsset(good, repo: repo, tag: "v2.0.5"), "标签对得上放行")
         try expect(UpdateSecurity.isReleaseAsset(good, repo: "zhangjishun/TOKEI"), "仓库名不分大小写")
+        try expect(UpdateSecurity.isReleaseAsset(try url("https://github.com:443/ZhangJiShun/tokei/releases/download/v2.0.5/Tokei.dmg"),
+                                                 repo: repo), "写明默认端口 443 照样放行")
         for (address, reason) in [
             ("https://github.com/someone-else/tokei/releases/download/v2.0.5/Tokei.dmg", "别人的仓库"),
             ("https://github.com/cclank/tokei/releases/download/v2.0.5/Tokei.dmg", "上游仓库"),
@@ -139,6 +141,10 @@ private enum UpdaterSecurityCheck {
             ("https://github.com/ZhangJiShun/tokei/releases/download/v2.0.5/Tokei.dmg?x=1", "带查询串"),
             ("https://github.com/ZhangJiShun/tokei/releases/download/../../evil/Tokei.dmg", "路径里有 .."),
             ("http://github.com/ZhangJiShun/tokei/releases/download/v2.0.5/Tokei.dmg", "明文 HTTP"),
+            ("https://github.com/ZhangJiShun/tokei/releases/download/v2.0.5/a%2F..%2Fb.dmg", "百分号编码藏斜杠"),
+            ("https://github.com/ZhangJiShun/tokei/releases/download/v2.0.5/Tokei%2Edmg", "百分号编码的文件名"),
+            ("https://github.com/ZhangJiShun/tokei/releases/download/v2.0.5/Tokei.dmg?", "空查询串"),
+            ("https://github.com./ZhangJiShun/tokei/releases/download/v2.0.5/Tokei.dmg", "主机名结尾带点"),
         ] {
             try expect(!UpdateSecurity.isReleaseAsset(try url(address), repo: repo), "安装包地址应拒绝：\(reason)")
         }
@@ -165,6 +171,7 @@ private enum UpdaterSecurityCheck {
             (latest(asset: ["browser_download_url": "https://github.com/someone-else/tokei/releases/download/v2.0.5/Tokei.dmg"]), "别人仓库的安装包"),
             (latest(asset: ["browser_download_url": "\(releases)/v1.0.0/Tokei.dmg"]), "安装包挂在别的标签下"),
             (latest(asset: ["state": "starter"]), "还没上传完的资源"),
+            (latest(asset: ["state": nil]), "没写上传状态的资源"),
             (latest(extra: ["draft": true]), "草稿"),
             (latest(extra: ["prerelease": true]), "预发布"),
             (latest(extra: ["assets": [] as [[String: Any]]]), "没有安装包"),
@@ -223,9 +230,11 @@ private enum UpdaterSecurityCheck {
             "",
             "''''",
         ]
+        // 唤醒、同步几处用 sh -c，项目页用 zsh：三种 shell 都要原样回显、不执行。
+        for shellPath in ["/bin/zsh", "/bin/sh", "/bin/bash"] {
         for value in samples {
             let shell = Process()
-            shell.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            shell.executableURL = URL(fileURLWithPath: shellPath)
             shell.arguments = ["-c", "printf '%s' \(ShellEscaping.singleQuoted(value))"]
             let pipe = Pipe()
             shell.standardOutput = pipe
@@ -235,7 +244,8 @@ private enum UpdaterSecurityCheck {
             shell.waitUntilExit()
             try expect(shell.terminationStatus == 0, "转义后能被 shell 解析：\(value.debugDescription)")
             try expect(echoed == Data(value.utf8), "转义后原样回显：\(value.debugDescription)")
-            try expect(!FileManager.default.fileExists(atPath: marker.path), "值里的命令不被执行：\(value.debugDescription)")
+            try expect(!FileManager.default.fileExists(atPath: marker.path), "值里的命令不被执行：\(shellPath) \(value.debugDescription)")
+        }
         }
     }
 
@@ -297,6 +307,25 @@ private enum UpdaterSecurityCheck {
         let link = try? fm.destinationOfSymbolicLink(atPath: installed.path)
         try expect(link == nil && fm.fileExists(atPath: installed.path, isDirectory: &isFolder) && isFolder.boolValue,
                    "已装的仍是真目录，不是链接")
+
+        try lockedBackup(root: root)
+    }
+
+    /// 新版已经打开、只剩删备份时删不掉（备份里有锁定的文件）：新版必须留着，不能因此回滚成删了一半的旧版。
+    private static func lockedBackup(root: URL) throws {
+        let fm = FileManager.default
+        let installed = root.appendingPathComponent("Locked Tokei.app", isDirectory: true)
+        try fm.createDirectory(at: installed, withIntermediateDirectories: true)
+        let pinned = installed.appendingPathComponent("pinned.txt")
+        try Data("old".utf8).write(to: pinned)
+        try expect(try run("/usr/bin/chflags", ["uchg", pinned.path]) == 0, "测试用锁定文件能设上")
+        let space = try UpdateInstaller.createWorkspace(in: root)
+        defer { _ = try? run("/usr/bin/chflags", ["-R", "nouchg", root.path]) }
+        try makeImage(volume: "TokeiLockTest", under: root.appendingPathComponent("dmg-lock"), to: space.dmgURL) { folder in
+            try buildSignedApp(at: folder.appendingPathComponent("Tokei.app"), version: "fresh")
+        }
+        try expect(try runScript(in: space, replacing: installed) == 0, "删不掉备份不算安装失败")
+        try expect(try version(of: installed) == "fresh", "删不掉备份时新版仍在原处")
     }
 
     private static func version(of app: URL) throws -> String {

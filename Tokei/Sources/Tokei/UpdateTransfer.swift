@@ -68,6 +68,11 @@ final class UpdateTransfer: NSObject, URLSessionDownloadDelegate {
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        // 404、500 之类的页面也会被「下载完成」，不拿去算哈希，直接按出错报。
+        if let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 200 {
+            conclude(downloadTask, .failed(HTTPURLResponse.localizedString(forStatusCode: http.statusCode)))
+            return
+        }
         conclude(downloadTask, .saved(location, downloadTask.response?.url))
     }
 

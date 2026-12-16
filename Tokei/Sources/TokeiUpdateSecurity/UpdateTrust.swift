@@ -71,9 +71,12 @@ extension UpdateSecurity {
     }
 
     /// 是不是 `https://github.com/<repo>/releases/download/<标签>/<文件>.dmg`；给了 `tag` 时标签那一段也要对上。
-    /// 仓库名按 GitHub 的规矩不分大小写，其余逐字比对；不许带查询串。
+    /// 仓库名按 GitHub 的规矩不分大小写，其余逐字比对；不许带查询串和百分号编码。
     public static func isReleaseAsset(_ url: URL, repo: String, tag: String? = nil) -> Bool {
-        guard isAllowedDownloadSourceURL(url), url.query == nil else { return false }
+        // 路径里不许有百分号编码：解码后才比对的话，`a%2F..%2Fb.dmg` 这类写法能藏住斜杠和 `..`。
+        guard isAllowedDownloadSourceURL(url), url.query == nil,
+              let encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+              !encodedPath.contains("%") else { return false }
         let segments = url.pathComponents
         let owner = repo.split(separator: "/").map { $0.lowercased() }
         guard segments.count == 7, segments[0] == "/", owner.count == 2,
@@ -108,7 +111,7 @@ extension UpdateSecurity {
               let assets = json["assets"] as? [[String: Any]] else { return nil }
         let images = assets.filter { ($0["name"] as? String)?.lowercased().hasSuffix(".dmg") == true }
         guard images.count == 1, let image = images.first,
-              (image["state"] as? String ?? "uploaded") == "uploaded",
+              image["state"] as? String == "uploaded",
               let link = image["browser_download_url"] as? String, let url = URL(string: link),
               isReleaseAsset(url, repo: repo, tag: tag),
               let digest = assetDigest(image["digest"] as? String) else { return nil }
