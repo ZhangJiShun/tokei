@@ -14,7 +14,7 @@ import json
 import os
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.compressed import open_zstd
 from ..core.deepseek_price import official_price
@@ -23,7 +23,8 @@ from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "deepseek_harness"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 调用带小时、会话带项目名
+COST_VERSION = 7    # 账本里成本口径的版本
 DEFAULT_MODEL = "deepseek-v4-pro"
 DEFAULT_PROVIDER = "deepseek-official"
 OFFICIAL_PROVIDER = "deepseek-official"
@@ -143,7 +144,7 @@ def _call(event, model, provider, book):
     reason = min(_tokens(usage, "reasoningTokens"), raw_out)   # 推理含在输出里，拆出来
     model, provider = str(model or DEFAULT_MODEL), str(provider or "")
     cost, cost_cny = _call_cost(model, provider, when, inp, raw_out, cr, cw, book)
-    return {"date": when.date().isoformat(), "ts": ts, "turn": turn, "step": step, "priority": priority,
+    return {"date": when.date().isoformat(), "hour": when.hour, "ts": ts, "turn": turn, "step": step, "priority": priority,
             "model": model, "in": inp, "out": raw_out - reason, "cr": cr, "cw": cw, "reason": reason,
             "cost": cost, "cost_cny": cost_cny}
 
@@ -188,7 +189,7 @@ def read_session(path, book):
         name = name[:-len(".zstd")]
     session = os.path.splitext(name)[0]
     model, provider = DEFAULT_MODEL, DEFAULT_PROVIDER
-    calls, timing = {}, {}
+    calls, timing, project = {}, {}, ""
     try:
         for line in _text_lines(path):
             if '"type"' not in line or not any(word in line for word in _WANTED):
@@ -204,6 +205,7 @@ def read_session(path, book):
                 _note_timing(timing, event)
             if kind == "session":
                 session = str(event.get("id") or session)
+                project = event.get("cwd") or project
             elif kind == "request/header":
                 data = event.get("data") or {}
                 header = (data.get("header") or {}) if isinstance(data, dict) else {}
@@ -224,7 +226,7 @@ def read_session(path, book):
         speed = _speed(call, timing.get(key) or {})
         if speed:
             call["gen"], call["ttft"] = speed
-    return session, sorted(calls.values(), key=lambda call: call["ts"])
+    return session, sorted(calls.values(), key=lambda call: call["ts"]), str(project)
 
 
 def _valid_call(call):
@@ -237,20 +239,21 @@ def _valid_call(call):
 def valid_entry(entry):
     """形状不对的缓存条目丢掉重新解析（去重和汇总时会直接取这些字段）。"""
     return isinstance(entry.get("sig"), str) and isinstance(entry.get("sid"), str) \
+        and isinstance(entry.get("proj"), str) \
         and isinstance(entry.get("calls"), list) and all(_valid_call(call) for call in entry["calls"])
 
 
 def unique_calls(entries):
-    """跨文件去重：同一会话同一步只认最早的一条（同一时刻按文件路径先后）。→ (会话 ID, 调用)"""
-    ordered = sorted(((call["ts"], path, entry["sid"], call)
+    """跨文件去重：同一会话同一步只认最早的一条（同一时刻按文件路径先后）。→ (文件, 缓存条目, 调用)"""
+    ordered = sorted(((call["ts"], path, entry, call)
                       for path, entry in entries.items() for call in entry["calls"]),
                      key=lambda item: (item[0], item[1]))
     seen = set()
-    for _, path, session, call in ordered:
-        key = (session or path, call["turn"], call["step"])
+    for _, path, entry, call in ordered:
+        key = (entry["sid"] or path, call["turn"], call["step"])
         if key not in seen:
             seen.add(key)
-            yield session, call
+            yield path, entry, call
 
 
 def finish_range(result, book):
@@ -286,26 +289,43 @@ def scan(book, ranges, cache_dir=None):
                 if entry:
                     entries[path] = entry
                 continue
-            entry = {"sig": signature, "sid": parsed[0], "calls": parsed[1]}
+            entry = {"sig": signature, "sid": parsed[0], "calls": parsed[1], "proj": parsed[2]}
             cache.put(path, entry)
         entries[path] = entry
     cache.keep_only(entries)
     cache.save()
 
-    days, sessions = {}, {}
-    for session, call in unique_calls(entries):
+    days, sessions, snapshots, day_projects = {}, {}, {}, {}
+    for path, entry, call in unique_calls(entries):
+        session = entry["sid"]
+        identity = str(session or path)
+        _shared.add_record_source(snapshots, identity, call["date"], call, call["hour"])
         day = days.setdefault(call["date"], _shared.new_day())
         _shared.add_usage(day, call["in"], call["out"], call["cr"], call["cw"], call["reason"], call["cost"],
                           model=call["model"], cost_cny=call["cost_cny"])
+        day["hours"][call["hour"]] += _shared.token_total(call)
         if call.get("gen"):
-            perf.add_sample(day.setdefault("perf", {}), call["model"], call["out"] + call["reason"],
-                            call["gen"], call.get("ttft"))
-        sessions.setdefault(call["date"], set()).add(session or "unknown")
+            for target in (day, snapshots[identity][call["date"]]):
+                perf.add_sample(target.setdefault("perf", {}), call["model"], call["out"] + call["reason"],
+                                call["gen"], call.get("ttft"))
+        sessions.setdefault(call["date"], set()).add(str(session or "unknown"))
+        name = os.path.basename((entry.get("proj") or "").rstrip("/"))
+        if name:
+            day_projects.setdefault(call["date"], set()).add(name)
+    for day_key, names in day_projects.items():
+        days[day_key]["projects"] = sorted(names)[:3]
+    for day in days.values():
+        day["_cost_version"] = COST_VERSION
+    for snap in snapshots.values():
+        for day in snap.values():
+            day["_cost_version"] = COST_VERSION
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
-    for day_key, day in days.items():
+    for day_key in days:
+        for key in ranges.keys_for(day_key):
+            buckets[key]["sessions"].update(sessions[day_key])
+    for day_key, day in ledger.reconcile(TOOL, days, snapshots).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
-            buckets[key]["sessions"].update(sessions[day_key])
     return {"ranges": {key: finish_range(_shared.token_range(bucket, book), book)
                        for key, bucket in buckets.items()},
             "days": days}
