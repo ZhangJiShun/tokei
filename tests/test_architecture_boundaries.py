@@ -400,7 +400,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ("AccountsPageView.swift", "grokLiveQuotaEnabled"),
             ("AppStore.swift", "showAllDevices"),
             ("AppStore.swift", "syncEnabled"),
-            ("DashboardView.swift", "hideProjects"),
             ("PanelView.swift", "autoPricingEnabled"),
             ("PanelView.swift", "autoSync"),
             ("PanelView.swift", "claudeHideSignedOut"),

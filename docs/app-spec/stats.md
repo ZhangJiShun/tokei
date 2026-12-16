@@ -7,9 +7,12 @@
 | `UsageSummaryBuilder.swift` | 每个工具一行的用量汇总、合计、复制出去的纯文字 |
 | `QuotaHistoryProjection.swift` | 额度轨迹的取点、事件、每日消耗（纯计算，不碰界面） |
 | `QuotaHistoryView.swift` | 统计 → 额度：周期卡、额度轨迹（曲线、每天用了多少额度、最近变化、模型活动）、长跨度用量趋势 |
-| `DashboardView.swift` | 统计 → 用量：回顾、模型、项目、热力图 |
+| `DashboardView.swift` | 统计 → 用量：加载、刷新时机，各块的排列（回顾、模型、项目、热力图） |
+| `DashboardRankings.swift` | 用量页的模型用量、账号 Provider 模型、项目排行 |
+| `ActivityHeatmapView.swift` | 用量页的活跃热力（周 / 月 / 年）和点开某天的明细卡 |
 | `DashboardScope.swift` | 用量页的数据换算：只看本机 / 合并所有设备 |
 | `WrappedView.swift` | 回顾卡片：大数字、指标格、巅峰日、成就、活跃时段 |
+| `WrappedPieces.swift` | 回顾卡片的小零件：数字格、巅峰日一行、成就徽章、活跃时段柱图、时间范围切换、撒花 |
 
 数字的原料（每天 token、周期、成就、项目……）来自采集器的 `--dashboard`、`--quota-detail` 输出和本机额度快照文件 `~/.tokei/quota_history.json`；这里只规定 App 拿到原料以后怎么算、怎么取舍。改这些文件时数字必须和本规格一致；规格要变，先改本页。
 

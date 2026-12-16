@@ -230,8 +230,7 @@ class SwitchWeightTests(unittest.TestCase):
     """减重（2026-12-03 在用户 Mac 上采样切换时的界面线程，按占用挑出来的几处）。"""
 
     def test_heatmap_cells_are_looked_up_not_searched(self):
-        dash = read("DashboardView.swift")
-        grid = body(dash, "var heatmapGrid: some View", "static var heatColors")
+        grid = body(read("ActivityHeatmapView.swift"), "var heatmapGrid: some View", "static var heatColors")
         self.assertNotIn("cells.first {", grid, "每格都在 371 天里从头找一遍，一次 body 约 7 万次比较")
         self.assertIn("let cell = grid[c][r]", grid)
         self.assertIn("palette: palette", grid, "颜色表一次算好，不每格新建")
@@ -304,7 +303,7 @@ class SwitchWeightTests(unittest.TestCase):
                       "隐藏页压成 0 高度前必须保留纵向自然排版，避免切走/切回按 0 高度重排")
 
     def test_heatmap_uses_canvas_instead_of_per_cell_views(self):
-        grid = body(read("DashboardView.swift"), "var heatmapGrid: some View", "static var heatColors")
+        grid = body(read("ActivityHeatmapView.swift"), "var heatmapGrid: some View", "static var heatColors")
         self.assertIn("Canvas {", grid)
         self.assertIn("SpatialTapGesture()", grid)
         self.assertNotIn("ForEach(0..<cols", grid, "热力图应整块用 Canvas 画，不再建几百个独立格子视图和焦点节点")
@@ -429,8 +428,7 @@ class PlanFourTests(unittest.TestCase):
                       "复制页面图先认正在显示的那一页，不按视图树找第一个（会截到藏着的常驻页）")
         self.assertIn("guard active, window != nil, let scroll = enclosingScrollView", body(share, "struct PageScrollMarker", "\n}\n"))
         self.assertEqual(panel().count(".background(PageScrollMarker())"), 2, "两种页面滚动区都要报")
-        wrapped = read("WrappedView.swift")
-        badge = body(wrapped, "struct BadgeView", "struct ConfettiView")
+        badge = body(read("WrappedPieces.swift"), "struct BadgeView", "struct ConfettiView")
         self.assertIn(".onChange(of: pageActive) { start(active: $0) }", badge, "新成就的金光、轻弹等真正显示出来再播")
         self.assertIn("guard active, !played, isNew, !Motion.reduced else { return }", badge)
         news = read("NewsPageView.swift")

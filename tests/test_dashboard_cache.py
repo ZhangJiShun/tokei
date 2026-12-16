@@ -315,9 +315,9 @@ class SwiftSourceRuleTests(unittest.TestCase):
 
     def test_grok_bot_models_come_from_synced_account_quota(self):
         # Grok Bot 按账号记：用同步过来的额度明细，不在本机工具表里再算一遍。
-        dashboard = _source("Tokei/DashboardView.swift")
+        dashboard = _source("Tokei/DashboardView.swift", "Tokei/DashboardRankings.swift")
         self.assertNotIn('("grok_bot", "Grok Bot", usage.grokBot.quota', dashboard)
-        self.assertAllIn(["Theme.toolColor(for: tool, fallback: Theme.claude)",
+        self.assertAllIn(["Theme.toolColor(for: model.tool, fallback: Theme.claude)",
                           "grokBotModelsForCurrentScope(usage:"], dashboard)
         self.assertIn('id: "grok-bot", aliases: ["grok_bot"', _source("TokeiCore/ToolRegistry.swift"))
         self.assertIn("total.grokBot.quota = theirs.grokBot.quota", sync_source_text())

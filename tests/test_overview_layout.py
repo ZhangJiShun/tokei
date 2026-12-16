@@ -98,7 +98,7 @@ class OverviewLayoutTests(unittest.TestCase):
         self.assertIn("parentFolderName", project)
         self.assertIn("duplicateNames", project)
         self.assertIn("moneyText(", read("Design.swift"))
-        self.assertIn("moneyText(", read("DashboardView.swift"))
+        self.assertIn("moneyText(", read("ActivityHeatmapView.swift"))
         self.assertIn("moneyText(", project)
         self.assertIn("美元与人民币各自计价，不折算", read("Design.swift"),
                       "双币种说明文案应在 Design.swift 中定义")

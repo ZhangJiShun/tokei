@@ -199,11 +199,12 @@ final class Updater: ObservableObject {
         case .refused:
             state = .failed(L("更新地址不受信任"))
         case .failed(let message):
-            // 已经因为别的原因报过错的，不再覆盖。
-            if case .failed = state { return }
-            state = .failed(message)
+            // 网络错误提示 5 秒后收起，回到可以重新检查的空闲状态。
+            let shown = State.failed(message)
+            state = shown
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-                if case .failed = self?.state { self?.state = .idle }
+                guard let self, self.state == shown else { return }
+                self.state = .idle
             }
         case .saved(let file, let finalURL):
             guard let finalURL, UpdateSecurity.isAllowedDownloadResponseURL(finalURL) else {
@@ -228,26 +229,23 @@ final class Updater: ObservableObject {
             state = .failed(L("创建更新目录失败"))
             return
         }
-        do {
-            try FileManager.default.moveItem(at: file, to: workspace.dmgURL)
-        } catch {
-            try? FileManager.default.removeItem(at: workspace.rootURL)
-            state = .failed(L("准备更新文件失败"))
+        guard (try? FileManager.default.moveItem(at: file, to: workspace.dmgURL)) != nil else {
+            abandon(workspace, L("准备更新文件失败"))
             return
         }
         install(from: workspace)
     }
 
+    /// 换包没能开始：删掉这次的私有目录，报错。
+    private func abandon(_ workspace: UpdateWorkspace, _ message: String) {
+        _ = try? FileManager.default.removeItem(at: workspace.rootURL)
+        state = .failed(message)
+    }
+
     private func install(from workspace: UpdateWorkspace) {
         state = .installing
-        let abandon = { (message: String) in
-            try? FileManager.default.removeItem(at: workspace.rootURL)
-            self.state = .failed(message)
-        }
-        do {
-            try UpdateInstaller.writeScript(into: workspace)
-        } catch {
-            abandon(L("准备安装脚本失败"))
+        guard (try? UpdateInstaller.writeScript(into: workspace)) != nil else {
+            abandon(workspace, L("准备安装脚本失败"))
             return
         }
         let installer = Process()
@@ -255,10 +253,8 @@ final class Updater: ObservableObject {
         installer.arguments = workspace.scriptArguments(replacing: Bundle.main.bundleURL)
         installer.standardOutput = FileHandle.nullDevice
         installer.standardError = FileHandle.nullDevice
-        do {
-            try installer.run()
-        } catch {
-            abandon(L("启动安装程序失败"))
+        guard (try? installer.run()) != nil else {
+            abandon(workspace, L("启动安装程序失败"))
             return
         }
         // 脚本会先等一秒再动手；这里稍等让它起来，然后退出把位置让出来。

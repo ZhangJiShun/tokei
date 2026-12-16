@@ -73,6 +73,8 @@ class QoderUsageModelTests(unittest.TestCase):
         dashboard = (
             (ROOT / "Tokei/Sources/Tokei/DashboardView.swift").read_text()
             + "\n"
+            + (ROOT / "Tokei/Sources/Tokei/DashboardRankings.swift").read_text()
+            + "\n"
             + (ROOT / "Tokei/Sources/Tokei/DashboardAggregator.swift").read_text()
         )
         usage_metrics = (ROOT / "Tokei/Sources/Tokei/UsageMetrics.swift").read_text()
@@ -82,7 +84,7 @@ class QoderUsageModelTests(unittest.TestCase):
         self.assertIn("usage.qodercliCN.ranges.get(range).totalTokens", usage_metrics)
         self.assertIn('("qodercli", "Qoder CLI", usage.qodercli)', dashboard)
         self.assertIn('("qodercli_cn", "Qoder CN", usage.qodercliCN)', dashboard)
-        self.assertIn("Theme.toolColor(for: tool, fallback: Theme.claude)", dashboard)
+        self.assertIn("Theme.toolColor(for: model.tool, fallback: Theme.claude)", dashboard)
         self.assertIn('id: "qodercli_cn"', registry)
 
         main = (ROOT / "Tokei/Sources/Tokei/AppDelegate.swift").read_text()
