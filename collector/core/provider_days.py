@@ -133,7 +133,7 @@ def _cursor_days(data, quota, errors, state, enabled):
         set_account(account)
 
 
-def _grok_bot_days(data, result, ranges):
+def _grok_bot_days(data, result, ranges, ctx):
     """Grok Bot：把这次拿到的逐日并进历史（不删旧的），再用合并后的天重算输出里的用量。"""
     holder = result.get("grok_bot")
     quota = dict((holder or {}).get("quota") or {}) if isinstance(holder, dict) else {}
@@ -148,10 +148,13 @@ def _grok_bot_days(data, result, ranges):
         merged = dict(saved) if isinstance(saved, dict) else {}
         merged.update(incoming)
         data["grok_bot"] = merged
-    days = data.get("grok_bot")
-    if not isinstance(days, dict) or not days:
-        return
+    from .. import grok_bot_import
     from ..quotas import common
+
+    # 手动导入的账单只在读出时并进来，不写进逐日表（日志拉到更多时以日志为准）
+    days = grok_bot_import.days_with_exports(ctx, data.get("grok_bot"))
+    if not days:
+        return
 
     if not quota:
         quota = {"available": False, "plan": None, "account": None, "windows": [], "details": [],
@@ -188,7 +191,7 @@ def update(result, ctx, names, ranges=None):
     if "zai" in names:
         data["zai"] = ((result.get("zai") or {}).get("usage") or {}).get("days", {}) or {}
     if "grok_bot" in names:
-        _grok_bot_days(data, result, ranges)
+        _grok_bot_days(data, result, ranges, ctx)
     if existed and json.dumps(data, sort_keys=True) == before:
         return None
     try:

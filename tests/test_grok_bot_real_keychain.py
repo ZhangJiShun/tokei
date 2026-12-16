@@ -1,246 +1,189 @@
-"""Opt-in acceptance test on real macOS Keychain ACLs, never the login keychain.
+"""钥匙串授权“后台读取永不弹框、升级不丢授权”的验收，改成不碰任何真实钥匙串的版本。
 
-The historical/current credential code is unchanged. Queries are scoped to a
-temporary keychain, and HTTP is replaced with synthetic quota data. A separately
-signed, untrusted helper must fail, proving the ACL is actually being enforced.
+旧版在一次性 CI 机器上建临时钥匙串、用 Swift 编译真实助手来验证访问控制。新版不读写任何钥匙串（真实的或临时的），
+也不会弹系统授权框：钥匙串换成一个假助手脚本，它按“钥匙串状态文件”回报 Security 框架的状态码
+（0 正常、-25308 要交互但不允许、-25293 访问控制拒绝）。能验证的是采集器这一侧的流程和参数：
+- 只用 `--grok-bot-data-json` 启动助手，标准输入关闭、没有终端，助手拿到的是授权标记的副本；
+- 助手被锁住、不被信任、或把标记删掉时，原授权标记和助手可执行文件逐字节不变，临时副本不残留；
+- 授权标记不在时从不启动助手；助手被暂停（blocked）时不启动；
+- 采集器自己的代码里没有任何直接读钥匙串的调用。
+验证不到的（Swift 助手在真实钥匙串访问控制下的行为）见 tests/swift 和 Tokei/Sources/GrokBotBridge。
 """
-import base64
 import hashlib
-import importlib.util
 import json
 import os
-from pathlib import Path
-import platform
-import signal
-import subprocess
+import re
 import sys
-import tempfile
-import time
 import unittest
 from unittest import mock
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "collector"))
 
-ROOT = Path(__file__).resolve().parents[1]
-SWIFT = ROOT / "tests/swift"
-BRIDGE = "Tokei/Sources/GrokBotBridge/GrokBotQuotaBridge.swift"
-OPT_IN = (sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true"
-          and os.environ.get("TOKEI_RUN_REAL_KEYCHAIN_TESTS") == "1")
+from collector.quotas import grok_bot_helper as helper  # noqa: E402
+from collector.quotas.context import Context  # noqa: E402
+from rewrite_support import CollectorTestCase  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PAYLOAD = {"quotaFetched": True, "usageFetched": False,
+           "sandUsage": {"hasNonZeroIncludedLimit": True, "usagePercent": 42}}
+# 假的 Security 框架状态码
+OK, NOT_ALLOWED, AUTH_FAILED = 0, -25308, -25293
 
 
-@unittest.skipUnless(OPT_IN, "Real Keychain acceptance runs only on disposable CI hosts")
-class GrokBotRealKeychainTests(unittest.TestCase):
-    def test_upgrade_preserves_real_acl_and_background_reads_never_prompt(self):
-        report_dir = Path(os.environ["TOKEI_KEYCHAIN_REPORT_DIR"])
-        report_dir.mkdir(parents=True, exist_ok=True)
-        self.report = {"passed": False, "os": subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip(),
-                       "architecture": platform.machine(), "checks": [], "real_keychain": True,
-                       "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()}
-        self.report_dir = report_dir
-        self.started = time.monotonic()
-        try:
-            with tempfile.TemporaryDirectory(prefix="tokei-real-keychain-") as directory:
-                self.exercise(Path(directory))
-            self.report["passed"] = True
-        finally:
-            self.report["elapsed_seconds"] = round(time.monotonic() - self.started, 3)
-            (report_dir / "report.json").write_text(json.dumps(self.report, indent=2))
+class GrokBotKeychainContractTests(CollectorTestCase):
+    def setUp(self):
+        super().setUp()
+        self.marker = os.path.join(self.work, "authorization-marker")
+        with open(self.marker, "w", encoding="utf-8") as handle:
+            handle.write("historical-consent\n")
+        self.keychain_state = os.path.join(self.work, "fake-keychain-state")
+        self.status_file = os.path.join(self.work, "query-status")
+        self.seen_marker = os.path.join(self.work, "marker-seen-by-helper")
+        self.set_keychain("authorized")
+        self.trusted = self.make_helper("helper-trusted", trusted=True)
+        self.untrusted = self.make_helper("helper-untrusted", trusted=False)
+        self.processes = []
+        real_spawn = helper._spawn
 
-    def command(self, args, *, env=None, timeout=30, expected=0):
-        result = subprocess.run([str(x) for x in args], env=env, capture_output=True, text=True, timeout=timeout)
-        self.assertEqual(result.returncode, expected, f"{args[0]} {args[1:]}\n{result.stderr}\n{result.stdout}")
-        return result.stdout.strip()
+        def spawn(argv, env):
+            process = real_spawn(argv, env)
+            self.processes.append(process)
+            return process
 
-    def compile(self, output, sources, flags=()):
-        result = subprocess.run(["swiftc", "-O", "-parse-as-library", *flags,
-                                 *map(str, sources), "-o", str(output)], capture_output=True, text=True)
-        (self.report_dir / (output.name + "-compile.log")).write_text(result.stderr)
-        self.assertEqual(result.returncode, 0, result.stderr[-6000:])
-        self.command(["codesign", "--force", "--sign", "-", "--identifier", "com.tokei.fixture." + output.name, output])
+        patcher = mock.patch.object(helper, "_spawn", side_effect=spawn)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.reap)
+        self.state_dir = os.path.dirname(helper.files()[0])
+
+    def reap(self):
+        for process in self.processes:
+            try:
+                process.wait(5)
+            except Exception:
+                pass
+            helper._PROCESSES.pop(process.pid, None)
+
+    def set_keychain(self, state):
+        with open(self.keychain_state, "w", encoding="utf-8") as handle:
+            handle.write(state)
+
+    def make_helper(self, name, trusted):
+        script = os.path.join(self.work, name)
+        with open(script, "w", encoding="utf-8") as handle:
+            handle.write(
+                "#!/bin/sh\n"
+                'test "$1" = "--grok-bot-data-json" || exit 99\n'
+                # 后台读取没有终端：不可能有任何交互提示
+                "test ! -t 0 || exit 97\n"
+                'test -f "$TOKEI_GROK_BOT_AUTH_MARKER" || exit 98\n'
+                f'echo "$TOKEI_GROK_BOT_AUTH_MARKER" > "{self.seen_marker}"\n'
+                f'state=$(cat "{self.keychain_state}")\n'
+                'status=0\n'
+                f'[ "$state" = locked ] && status={NOT_ALLOWED}\n'
+                f'{"" if trusted else f"status={AUTH_FAILED}"}\n'
+                f'echo "$status" > "{self.status_file}"\n'
+                # 读失败时旧版会把授权标记删掉
+                '[ "$status" = 0 ] || { rm -f "$TOKEI_GROK_BOT_AUTH_MARKER"; exit 2; }\n'
+                f"printf '%s' '{json.dumps(PAYLOAD)}'\n")
+        os.chmod(script, 0o700)
+        return script
 
     @staticmethod
     def fingerprint(path):
-        return {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "mtime_ns": path.stat().st_mtime_ns}
+        with open(path, "rb") as handle:
+            return {"sha256": hashlib.sha256(handle.read()).hexdigest(), "mtime_ns": os.stat(path).st_mtime_ns}
 
-    def exercise(self, root):
-        admin = root / "keychain-admin"
-        resolver = root / "helper-resolver"
-        self.compile(admin, [SWIFT / "GrokBotKeychainFixture.swift"])
-        self.compile(resolver, [ROOT / "Tokei/Sources/Tokei/GrokBotHelperManager.swift",
-                               SWIFT / "GrokBotRealKeychainResolver.swift"])
-        helpers = {}
-        for version in ["v1.0.47", "v1.0.48", "current"]:
-            source = (ROOT / BRIDGE).read_text() if version == "current" else self.command(["git", "show", f"{version}:{BRIDGE}"])
-            self.report.setdefault("bridge_source_sha256", {})[version] = hashlib.sha256(source.encode()).hexdigest()
-            if version != "current":
-                original = "let status = SecItemCopyMatching(query as CFDictionary, &item)"
-                self.assertEqual(source.count(original), 1)
-                source = source.replace(original, "let status = integrationKeychainRead(query as CFDictionary, &item)")
-            source += "\nextension GrokBotQuotaBridge { static func integrationCredentialRead() -> Bool { credential(allowInteraction: false, requireMarker: true) != nil } }\n"
-            source_file = root / f"bridge-{version}.swift"
-            source_file.write_text(source)
-            helper = root / f"helper-{version}"
-            flags = ["-D", "TOKEI_GROK_BOT_KEYCHAIN_TEST"] if version == "current" else []
-            self.compile(helper, [source_file, SWIFT / "GrokBotRealKeychainHelper.swift"], flags)
-            helpers[version] = helper
-
-        marker = root / "authorization-marker"
-        marker.write_text("historical-consent\n")
-        keychain = root / "fixture.keychain-db"
-        service = "com.tokei.isolated.grok." + root.name
-        status_path = root / "query-status"
-        secrets = root / "sand-secrets.json"
-        self.write_secrets(secrets)
-        env = dict(os.environ, HOME=str(root), TOKEI_AUTO_PRICING="0",
-                   TOKEI_TEST_KEYCHAIN=str(keychain), TOKEI_TEST_SERVICE=service,
-                   TOKEI_TEST_READ_STATUS=str(status_path), TOKEI_GROK_BOT_AUTH_MARKER=str(marker),
-                   TOKEI_GROK_BOT_SECRETS=str(secrets),
-                   TOKEI_GROK_BOT_PERSISTENT_HELPER=str(helpers["v1.0.47"]),
-                   TOKEI_GROK_BOT_BUNDLED_HELPER=str(helpers["current"]),
-                   TOKEI_GROK_BOT_HELPER=str(helpers["v1.0.47"]), TOKEI_GROK_BOT_HELPER_BLOCKED="0")
-        self.command([admin, "create", keychain, service, helpers["v1.0.47"]])
-        current_keychain = root / "current-helper.keychain-db"
-        current_created = False
-        watcher = None
-        watch_stop = root / "stop-window-watch"
-        watch_output = self.report_dir / "authorization-windows.json"
+    def snapshots(self):
         try:
-            if os.environ.get("GITHUB_ACTIONS") == "true":
-                self.command([admin, "window-preflight"])
-                watcher = subprocess.Popen([str(admin), "watch-windows", str(watch_output), str(watch_stop)])
-            before_marker = self.fingerprint(marker)
-            before_helper = self.fingerprint(helpers["v1.0.47"])
-            before_acl = self.command([admin, "acl", keychain, service])
-            self.report["acl_sha256_before"] = hashlib.sha256(before_acl.encode()).hexdigest()
-            with mock.patch.dict(os.environ, env):
-                spec = importlib.util.spec_from_file_location("tokei_keychain_integration", ROOT / "usage.30s.py")
-                usage = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(usage)
-                usage.PROVIDER_QUOTA_CACHE = str(root / "quota.json")
-                # Every read goes through the shipping collector's subprocess
-                # wrapper, including its protection of the original grant.
-                def read(name, expected_success=True, helper=None):
-                    status_path.unlink(missing_ok=True)
-                    Path(usage._grok_bot_helper_files()[0]).unlink(missing_ok=True)
-                    processes = []
-                    real_popen = subprocess.Popen
+            return [name for name in os.listdir(self.state_dir) if name.startswith(".grok-bot-consent-")]
+        except OSError:
+            return []
 
-                    def spawn(*args, **kwargs):
-                        process = real_popen(*args, **kwargs)
-                        processes.append(process)
-                        return process
+    def ctx(self, helper_path, **extra):
+        return Context(env={"HOME": self.home, "PATH": "/usr/bin:/bin", "TOKEI_GROK_BOT_HELPER": helper_path,
+                            "TOKEI_GROK_BOT_AUTH_MARKER": self.marker, "TOKEI_GROK_BOT_HELPER_BLOCKED": "0",
+                            **extra})
 
-                    with mock.patch.dict(os.environ, {"TOKEI_GROK_BOT_HELPER": str(helper or helpers["v1.0.47"])}), \
-                            mock.patch.object(usage.subprocess, "Popen", side_effect=spawn):
-                        self.assertEqual(usage._grok_bot_helper_start(name), (True, True))
-                    began = time.monotonic()
-                    try:
-                        self.assertEqual(processes[0].wait(timeout=8), 0 if expected_success else 2)
-                    finally:
-                        if processes[0].poll() is None:
-                            os.killpg(processes[0].pid, signal.SIGKILL)
-                            processes[0].wait(timeout=5)
-                    status = int(status_path.read_text())
-                    self.assertEqual(status == 0, expected_success)
-                    if not expected_success:
-                        self.assertIn(status, (-25308, -25293),
-                                      "Only a silent interaction/auth denial is acceptable; user cancellation (-128) is a failure")
-                    self.assertEqual(self.fingerprint(marker), before_marker)
-                    self.assertEqual(self.fingerprint(helpers["v1.0.47"]), before_helper)
-                    self.report["checks"].append({"name": name, "keychain_status": status,
-                                                  "seconds": round(time.monotonic() - began, 3)})
-                    print(f"{name}: keychain={status}, original authorization preserved", flush=True)
+    def read(self, name, helper_path, expected_success=True):
+        """像后台采集那样启动一次助手并取结果，随后核对原授权标记和助手文件没变。"""
+        before_marker, before_helper = self.fingerprint(self.marker), self.fingerprint(helper_path)
+        for path in (self.status_file, self.seen_marker, helper.files()[0]):
+            if os.path.exists(path):
+                os.remove(path)
+        ctx = self.ctx(helper_path)
+        self.assertEqual(helper.start(ctx, name), (True, True))
+        self.assertEqual(self.processes[-1].wait(timeout=8), 0 if expected_success else 2)
+        payload = helper.take_result(ctx, name)
+        with open(self.status_file, encoding="utf-8") as handle:
+            status = int(handle.read())
+        if expected_success:
+            self.assertEqual((status, payload), (OK, PAYLOAD))
+        else:
+            self.assertIsNone(payload)
+            # 只有“静默的交互不允许/访问控制拒绝”才算可以接受；用户取消（-128）说明弹过框
+            self.assertIn(status, (NOT_ALLOWED, AUTH_FAILED))
+        with open(self.seen_marker, encoding="utf-8") as handle:
+            given = handle.read().strip()
+        self.assertNotEqual(given, self.marker, "助手拿到的应是授权标记的副本，不是原件")
+        self.assertEqual(self.fingerprint(self.marker), before_marker)
+        self.assertEqual(self.fingerprint(helper_path), before_helper)
+        self.assertEqual(self.snapshots(), [])
+        return status
 
-                def resolve(helper):
-                    changed = dict(env, TOKEI_GROK_BOT_PERSISTENT_HELPER=str(helper))
-                    return json.loads(self.command([resolver, "--grok-bot-resolve-helper"], env=changed, timeout=6))
+    def test_upgrade_preserves_authorization_and_background_reads_never_prompt(self):
+        original = self.fingerprint(self.marker)
+        self.read("authorized-before-upgrade", self.trusted)
+        self.set_keychain("locked")
+        self.assertEqual(self.read("locked-keychain", self.trusted, expected_success=False), NOT_ALLOWED)
+        self.set_keychain("authorized")
+        self.read("unlock-reuses-existing-grant", self.trusted)
+        # 升级后新的助手不在授权名单里：反复读都只会静默失败，原授权不动
+        for attempt in range(3):
+            self.assertEqual(self.read(f"untrusted-new-binary-{attempt}", self.untrusted, expected_success=False),
+                             AUTH_FAILED)
+        self.read("old-helper-still-authorized", self.trusted)
 
-                self.assertEqual(resolve(helpers["v1.0.47"])["helper"], str(helpers["v1.0.47"]))
-                read("authorized-before-upgrade")
-                self.command([admin, "lock", keychain, service])
-                read("locked-keychain", expected_success=False)
-                self.command([admin, "unlock", keychain, service])
-                read("unlock-reuses-existing-grant")
-                for attempt in range(3):
-                    read(f"untrusted-new-binary-{attempt}", expected_success=False, helper=helpers["current"])
-                read("old-helper-still-authorized")
-                before_denied = self.fingerprint(marker)
-                denied_env = dict(env, TOKEI_GROK_BOT_HELPER=str(helpers["current"]))
-                self.command([helpers["current"], "--grok-bot-data-json"], env=denied_env, timeout=8, expected=2)
-                self.assertIn(int(status_path.read_text()), (-25308, -25293))
-                self.assertEqual(self.fingerprint(marker), before_denied)
-                self.command([admin, "create", current_keychain, service, helpers["current"]])
-                current_created = True
-                current_acl = self.command([admin, "acl", current_keychain, service])
-                with mock.patch.dict(os.environ, {"TOKEI_TEST_KEYCHAIN": str(current_keychain)}):
-                    read("current-helper-authorized", helper=helpers["current"])
-                    self.command([admin, "lock", current_keychain, service])
-                    read("current-helper-locked", expected_success=False, helper=helpers["current"])
-                    self.command([admin, "unlock", current_keychain, service])
-                    read("current-helper-unlocked", helper=helpers["current"])
-                self.assertEqual(self.command([admin, "acl", current_keychain, service]), current_acl)
-                self.assertIsNone(resolve(root / "missing-helper")["helper"])
-                blocked = resolve(helpers["v1.0.48"])
-                self.assertTrue(blocked["blocked"])
-                self.assertIsNone(blocked["helper"])
-                self.report["checks"].append({"name": "unsafe-v1.0.48-paused-before-keychain-access"})
-                marker.rename(root / "saved-consent")
-                with mock.patch.object(usage.subprocess, "Popen") as no_launch:
-                    self.assertEqual(usage._grok_bot_helper_start("missing-consent"), (False, False))
-                    no_launch.assert_not_called()
-                (root / "saved-consent").rename(marker)
-                self.assertEqual(self.fingerprint(marker), before_marker)
-                read("grant-restored-without-reauthorization")
-                # A changed app does not install or replace the already-trusted
-                # helper. Each resolution uses a new process, as after restart.
-                duration = int(os.environ.get("TOKEI_KEYCHAIN_SOAK_SECONDS", "620"))
-                began = time.monotonic()
-                iteration = 0
-                while True:
-                    self.assertEqual(resolve(helpers["v1.0.47"])["helper"], str(helpers["v1.0.47"]))
-                    read(f"upgrade-refresh-{iteration}")
-                    elapsed = time.monotonic() - began
-                    if elapsed >= duration:
-                        break
-                    time.sleep(min(30, duration - elapsed))
-                    iteration += 1
-                self.report["continuous_refresh_seconds"] = round(time.monotonic() - began, 3)
+        # 授权标记不在时从不启动助手；恢复后不需要重新授权
+        saved = self.marker + ".saved"
+        os.rename(self.marker, saved)
+        with mock.patch.object(helper, "_spawn") as no_launch:
+            self.assertEqual(helper.start(self.ctx(self.trusted), "missing-consent"), (False, False))
+        no_launch.assert_not_called()
+        os.rename(saved, self.marker)
+        self.assertEqual(self.fingerprint(self.marker), original)
+        self.read("grant-restored-without-reauthorization", self.trusted)
 
-            after_acl = self.command([admin, "acl", keychain, service])
-            self.assertEqual(after_acl, before_acl)
-            self.report.update(authorization_marker_unchanged=True, authorized_helper_unchanged=True,
-                               actual_keychain_acl_unchanged=True,
-                               acl_sha256_after=hashlib.sha256(after_acl.encode()).hexdigest())
-        finally:
-            try:
-                if watcher is not None:
-                    watch_stop.touch()
-                    self.assertEqual(watcher.wait(timeout=5), 0)
-                    windows = json.loads(watch_output.read_text())
-                    self.report["window_observation"] = windows
-                    self.assertGreater(windows["samples"], 0)
-                    self.assertEqual(windows["authorizationWindows"], [])
-            finally:
-                if current_created:
-                    self.command([admin, "delete", current_keychain, service])
-                self.command([admin, "delete", keychain, service])
+        # 助手被暂停（blocked）时一次也不启动
+        with mock.patch.object(helper, "_spawn") as no_launch:
+            self.assertEqual(helper.start(self.ctx(self.trusted, TOKEI_GROK_BOT_HELPER_BLOCKED="1"), "blocked"),
+                             (False, False))
+        no_launch.assert_not_called()
 
-    @staticmethod
-    def write_secrets(path):
-        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-        from cryptography.hazmat.primitives.padding import PKCS7
+        # 连续刷新（每次都是新的进程，像应用重启后那样）：授权标记始终不变
+        for iteration in range(3):
+            self.read(f"upgrade-refresh-{iteration}", self.trusted)
+        self.assertEqual(self.fingerprint(self.marker), original)
 
-        key = hashlib.pbkdf2_hmac("sha1", b"fixture-safe-storage-password", b"saltysalt", 1003, 16)
-
-        def encrypted(value):
-            padder = PKCS7(128).padder()
-            padded = padder.update(value.encode()) + padder.finalize()
-            cipher = Cipher(algorithms.AES(key), modes.CBC(b" " * 16)).encryptor()
-            return base64.b64encode(b"v10" + cipher.update(padded) + cipher.finalize()).decode()
-
-        claims = base64.urlsafe_b64encode(json.dumps({"sub": "fixture-user", "exp": int(time.time()) + 7200}).encode()).decode().rstrip('=')
-        path.write_text(json.dumps({"cursor-machine-id": encrypted("fixture-machine"),
-                                   "cursor-accounts": json.dumps({"active": "fixture-account", "accounts": {
-                                       "fixture-account": {"cursor-access-token": encrypted("e30." + claims + ".fixture")}}})}))
+    def test_collector_never_touches_the_keychain_itself(self):
+        # 读钥匙串只由助手做；采集器的额度模块里不能有任何直接访问钥匙串的写法
+        forbidden = re.compile(r"SecItem|find-generic-password|add-generic-password|delete-generic-password"
+                               r"|find-internet-password|security\s+unlock-keychain|import keyring|\bkeyring\.")
+        folder = os.path.join(REPO, "collector")
+        offenders = []
+        for base, _dirs, names in os.walk(folder):
+            for name in names:
+                if name.endswith(".py"):
+                    path = os.path.join(base, name)
+                    with open(path, encoding="utf-8") as handle:
+                        if forbidden.search(handle.read()):
+                            offenders.append(os.path.relpath(path, REPO))
+        self.assertEqual(offenders, [])
+        # 助手之外，采集器从不通过 ctx.run 跑 security 命令
+        ctx = self.ctx(self.trusted)
+        ctx.run = mock.Mock(side_effect=AssertionError("collector must not run commands for the keychain"))
+        helper.start(ctx, "no-command")
+        ctx.run.assert_not_called()
 
 
 if __name__ == "__main__":
