@@ -38,63 +38,60 @@ final class KeepAwake: ObservableObject {
 
     func toggle() { active ? stop() : start(minutes: nil) }
 
+    /// minutes 为空或不大于 0 表示一直保持，直到手动停止。
     func start(minutes: Int?) {
-        let end = (minutes ?? 0) > 0 ? Date().addingTimeInterval(Double(minutes!) * 60) : nil
-        start(endsAt: end)
+        guard let minutes, minutes > 0 else { return start(endsAt: nil) }
+        start(endsAt: Date().addingTimeInterval(TimeInterval(minutes) * 60))
     }
 
-    // 按结束时刻启动:切换模式时保留原来的 endsAt,不被取整改掉。
+    /// 向系统要一个电源断言；失败记一条日志并返回 nil。名字在 `pmset -g assertions` 里看得到，不是界面文案。
+    private func takeAssertion(_ kind: String, label: String) -> IOPMAssertionID? {
+        var handle: IOPMAssertionID = 0
+        let result = IOPMAssertionCreateWithName(
+            kind as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            "Tokei 防休眠" as CFString, &handle) // l10n-ignore
+        guard result == kIOReturnSuccess else {
+            TokeiLog.error("keep-awake", "\(label) sleep assertion failed (status=\(result))")
+            return nil
+        }
+        return handle
+    }
+
+    /// 按结束时刻启动：切换模式时沿用原来的 endsAt，不会被取整改掉。
+    /// 保持亮屏 = 防关屏 + 防系统睡眠；允许关屏 = 只防系统睡眠。
     private func start(endsAt end: Date?) {
         clear()
-        // 系统电源断言的名字（pmset -g assertions 里看得到），不是界面文案。
-        let name = "Tokei 防休眠" as CFString // l10n-ignore
-        let level = IOPMAssertionLevel(kIOPMAssertionLevelOn)
-        // 保持亮屏 = 防关屏 + 防系统睡眠;允许关屏 = 仅防系统睡眠
-        var displayOK = true
+        var displayHeld = true
         if !allowDisplaySleep {
-            var newDisplayID: IOPMAssertionID = 0
-            let status = IOPMAssertionCreateWithName(
-                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                level, name, &newDisplayID
-            )
-            if status == kIOReturnSuccess {
-                displayID = newDisplayID
+            if let id = takeAssertion(kIOPMAssertionTypePreventUserIdleDisplaySleep, label: "display") {
+                displayID = id
             } else {
-                displayOK = false
-                TokeiLog.error("keep-awake", "display sleep assertion failed (status=\(status))")
+                displayHeld = false
             }
         }
-        var newSystemID: IOPMAssertionID = 0
-        let sysStatus = IOPMAssertionCreateWithName(
-            kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-            level, name, &newSystemID
-        )
-        let systemOK = sysStatus == kIOReturnSuccess
-        if systemOK {
-            systemID = newSystemID
-        } else {
-            TokeiLog.error("keep-awake", "system sleep assertion failed (status=\(sysStatus))")
+        var systemHeld = false
+        if let id = takeAssertion(kIOPMAssertionTypePreventUserIdleSystemSleep, label: "system") {
+            systemID = id
+            systemHeld = true
         }
-        guard systemOK || (!allowDisplaySleep && displayOK) else {
-            clear()
-            active = false
-            endsAt = nil
-            notifyMenu()
+        // 系统断言没拿到时，只有「保持亮屏」且亮屏断言拿到了才算成功。
+        guard systemHeld || (!allowDisplaySleep && displayHeld) else {
+            stop()
             return
         }
         active = true
         endsAt = end
-        if let end = end {
-            let interval = max(1, end.timeIntervalSinceNow)
-            let t = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
-                self?.stop()
-            }
-            t.tolerance = min(max(0.5, interval * 0.05), 10)
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-        }
+        if let end { scheduleAutoStop(at: end) }
         syncBatteryTimer()
         notifyMenu()
+    }
+
+    private func scheduleAutoStop(at end: Date) {
+        let wait = max(1, end.timeIntervalSinceNow)
+        let stopper = Timer(timeInterval: wait, repeats: false) { [weak self] _ in self?.stop() }
+        stopper.tolerance = min(max(0.5, wait * 0.05), 10)
+        RunLoop.main.add(stopper, forMode: .common)
+        timer = stopper
     }
 
     func stop() {
@@ -104,24 +101,26 @@ final class KeepAwake: ObservableObject {
         notifyMenu()
     }
 
-    // 切换模式:运行中则用新选项重建断言,保留剩余时长。
+    /// 切换模式：运行中就按新选项重建断言，剩余时长不变。
     func setMode(allowDisplaySleep: Bool) {
         self.allowDisplaySleep = allowDisplaySleep
-        if active {
-            start(endsAt: endsAt)
-        }
+        if active { start(endsAt: endsAt) }
     }
 
     private func clear() {
-        if displayID != 0 { IOPMAssertionRelease(displayID); displayID = 0 }
-        if systemID != 0 { IOPMAssertionRelease(systemID); systemID = 0 }
+        for held in [\KeepAwake.displayID, \KeepAwake.systemID] {
+            guard self[keyPath: held] != 0 else { continue }
+            IOPMAssertionRelease(self[keyPath: held])
+            self[keyPath: held] = 0
+        }
         timer?.invalidate(); timer = nil
         batteryTimer?.invalidate(); batteryTimer = nil
     }
 
+    /// 没插电且电量 ≤ 20% 时自动停止（开了「低电量保护」才查）。
     private func checkBattery() {
-        guard lowBatteryGuard, let st = Self.batteryState() else { return }
-        if !st.charging && st.pct <= 20 { stop() }
+        guard lowBatteryGuard, let battery = Self.batteryState() else { return }
+        if !battery.charging && battery.pct <= 20 { stop() }
     }
 
     var onStateChange: (() -> Void)?
@@ -134,16 +133,17 @@ final class KeepAwake: ObservableObject {
         onStateChange?()
     }
 
+    /// 第一块电源的电量百分比和是否在充电（接着交流电）；台式机没有电池时为 nil。
     static func batteryState() -> (pct: Int, charging: Bool)? {
-        guard let snap = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let list = IOPSCopyPowerSourcesList(snap)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
-        for ps in list {
-            guard let d = IOPSGetPowerSourceDescription(snap, ps)?.takeUnretainedValue() as? [String: Any]
-            else { continue }
-            let cur = d[kIOPSCurrentCapacityKey] as? Int ?? 0
-            let mx = d[kIOPSMaxCapacityKey] as? Int ?? 100
-            let state = d[kIOPSPowerSourceStateKey] as? String ?? ""
-            return (mx > 0 ? cur * 100 / mx : cur, state == kIOPSACPowerValue)
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        for source in sources {
+            guard let detail = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()
+                    as? [String: Any] else { continue }
+            let current = detail[kIOPSCurrentCapacityKey] as? Int ?? 0
+            let capacity = detail[kIOPSMaxCapacityKey] as? Int ?? 100
+            let plugged = (detail[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
+            return (capacity > 0 ? current * 100 / capacity : current, plugged)
         }
         return nil
     }

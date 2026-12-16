@@ -29,37 +29,45 @@ final class SitReminder: ObservableObject {
         timer = scheduled
     }
 
+    /// 从现在起重新计「连续用机」。
+    private func restartClock() {
+        let now = Date()
+        workStart = now
+        lastTick = now
+    }
+
     func start() {
         stop()
-        workStart = Date()
-        lastTick = Date()
+        restartClock()
         pauseReasons.removeAll()
         scheduleTimer()
         // 系统睡眠、息屏或锁屏期间彻底停掉定时器，恢复时才重连，不空转查 IOHIDSystem。
-        let nc = NSWorkspace.shared.notificationCenter
-        let dc = DistributedNotificationCenter.default()
-        let pairs: [(NotificationCenter, Notification.Name, Notification.Name, String)] = [
-            (nc, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, "sleep"),
-            (nc, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, "screens"),
-            (dc, Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"), "locked"),
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let triggers: [(center: NotificationCenter, begin: Notification.Name, end: Notification.Name, reason: String)] = [
+            (workspace, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, "sleep"),
+            (workspace, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, "screens"),
+            (distributed, Notification.Name("com.apple.screenIsLocked"),
+             Notification.Name("com.apple.screenIsUnlocked"), "locked"),
         ]
-        for (center, pause, resume, reason) in pairs {
-            sleepObservers.append((center, center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
+        for trigger in triggers {
+            let began = trigger.center.addObserver(forName: trigger.begin, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                self.pauseReasons.insert(reason)
+                self.pauseReasons.insert(trigger.reason)
                 self.workStart = nil
                 self.lastTick = nil
                 self.timer?.invalidate()
                 self.timer = nil
-            }))
-            sleepObservers.append((center, center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
+            }
+            let ended = trigger.center.addObserver(forName: trigger.end, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                self.pauseReasons.remove(reason)
+                self.pauseReasons.remove(trigger.reason)
+                // 所有暂停原因都解除、开关还开着、且定时器确实停着，才重新开始计时。
                 guard self.pauseReasons.isEmpty, self.enabled, self.timer == nil else { return }
-                self.workStart = Date()
-                self.lastTick = Date()
+                self.restartClock()
                 self.scheduleTimer()
-            }))
+            }
+            sleepObservers += [(trigger.center, began), (trigger.center, ended)]
         }
     }
 
@@ -68,25 +76,27 @@ final class SitReminder: ObservableObject {
         workStart = nil
         lastTick = nil
         pauseReasons.removeAll()
-        sleepObservers.forEach { $0.0.removeObserver($0.1) }
+        for (center, token) in sleepObservers { center.removeObserver(token) }
         sleepObservers.removeAll()
     }
 
+    /// 每 30 秒一次：离开太久（空闲 ≥ 5 分钟，或两次检查间隔远超 30 秒说明中间睡过）就清零，
+    /// 否则连续用机满设定时长就提醒一次并重新计时。
     private func tick() {
         let now = Date()
-        // 两次 tick 间隔远大于 30 秒 = 中间睡眠过,按离开处理,不用睡前的起点算。
-        if let last = lastTick, now.timeIntervalSince(last) > 90 { workStart = nil }
+        if let previous = lastTick, now.timeIntervalSince(previous) > 90 { workStart = nil }
         lastTick = now
-        let idle = Self.idleSeconds()
-        if idle >= idleAwayThreshold {           // 离开了 → 清零
+        if Self.idleSeconds() >= idleAwayThreshold {
             workStart = nil
-        } else {
-            if workStart == nil {
-                workStart = Date()
-            } else if let ws = workStart, Date().timeIntervalSince(ws) >= Double(intervalMin) * 60 {
-                ping(L("已连续用机 %@ 分钟，起来活动一下 🧍", intervalMin))
-                workStart = Date()
-            }
+            return
+        }
+        guard let started = workStart else {
+            workStart = Date()
+            return
+        }
+        if Date().timeIntervalSince(started) >= Double(intervalMin) * 60 {
+            ping(L("已连续用机 %@ 分钟，起来活动一下 🧍", intervalMin))
+            workStart = Date()
         }
     }
 
