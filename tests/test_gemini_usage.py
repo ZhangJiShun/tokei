@@ -194,7 +194,7 @@ class GeminiUsageTests(GeminiBase):
         ledger.deactivate()
         self.assertIsNone(book.flush())
         total = result["ranges"]["all"]
-        self.assertEqual((total["in"] + total["cached"] if False else total["cached"], total["out"]), (2_538_442, 17_810))
+        self.assertEqual((total["cached"], total["out"]), (2_538_442, 17_810))
         with open(path, encoding="utf-8") as handle:
             saved = json.load(handle)["tools"]["gemini"][old_day]
         for key in ("in", "out", "cached", "thoughts", "hours"):

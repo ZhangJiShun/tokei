@@ -6,7 +6,7 @@ import sqlite3
 import sys
 import unittest
 from contextlib import closing
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
