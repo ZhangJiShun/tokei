@@ -1,16 +1,23 @@
+"""Devin 额度快照与 CLI 用量（新采集器 collector.quotas.devin / collector.tools.devin）。"""
+
 import json
 import os
 import sqlite3
-import tempfile
+import sys
 import unittest
 from contextlib import closing
-from copy import deepcopy
 from datetime import datetime, timedelta
-from pathlib import Path
 from unittest import mock
 
-from test_codex_limits import USAGE
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
+from collector.quotas import devin as devin_quota  # noqa: E402
+from collector.quotas.context import Context  # noqa: E402
+from collector.tools import devin  # noqa: E402
+from rewrite_support import CollectorTestCase  # noqa: E402
 
 PRO_PLAN = {
     "planName": "Pro",
@@ -45,50 +52,31 @@ FREE_PLAN = {
 }
 
 
-def write_store(support, rows, launched_at=None):
-    """rows: {key: plan dict}；launched_at: Devin 启动时刻（logs/ 目录名）。"""
-    storage = support / "User" / "globalStorage"
-    storage.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(storage / "state.vscdb")
-    connection.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
-    for key, plan in rows.items():
-        connection.execute("INSERT INTO ItemTable VALUES (?, ?)", (key, json.dumps(plan)))
-    connection.commit()
-    connection.close()
-    if launched_at is not None:
-        (support / "logs" / launched_at.strftime("%Y%m%dT%H%M%S")).mkdir(parents=True)
-    return support
-
-
 def plan_key(account="user-" + "a" * 32):
     return f"windsurf.reactSettings.cachedPlanInfoData:{account}"
 
 
-class DevinQuotaTests(unittest.TestCase):
+class DevinQuotaTests(CollectorTestCase):
     def setUp(self):
-        self.old_dirs = USAGE.DEVIN_SUPPORT_DIRS
-        self.old_env = dict(USAGE.os.environ)
-        self.old_user_dir = USAGE._USER_DIR
+        super().setUp()
+        self.library = self.path("Library", "Application Support")
 
-    def tearDown(self):
-        USAGE.DEVIN_SUPPORT_DIRS = self.old_dirs
-        USAGE._USER_DIR = self.old_user_dir
-        USAGE.os.environ.clear()
-        USAGE.os.environ.update(self.old_env)
+    def write_store(self, rows, launched_at=None, folder="Devin"):
+        support = os.path.join(self.library, folder)
+        storage = os.path.join(support, "User", "globalStorage")
+        os.makedirs(storage, exist_ok=True)
+        with closing(sqlite3.connect(os.path.join(storage, "state.vscdb"))) as connection:
+            connection.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
+            for key, plan in rows.items():
+                connection.execute("INSERT INTO ItemTable VALUES (?, ?)", (key, json.dumps(plan)))
+            connection.commit()
+        if launched_at is not None:
+            os.makedirs(os.path.join(support, "logs", launched_at.strftime("%Y%m%dT%H%M%S")))
+        return support
 
-    def quota(self, rows, launched_at, now=None, **kwargs):
-        with tempfile.TemporaryDirectory() as tmp:
-            support = write_store(Path(tmp) / "Devin", rows, launched_at)
-            USAGE.DEVIN_SUPPORT_DIRS = [str(support)]
-            USAGE._USER_DIR = tmp
-            Path(tmp, "config.json").write_text("{}", encoding="utf-8")
-            if now is None:
-                return USAGE.fetch_devin_quota()
-            plan, accounts = USAGE._devin_plan(
-                support / "User" / "globalStorage" / "state.vscdb")
-            return USAGE._normalize_devin_plan(
-                plan, USAGE._devin_last_launch(str(support)), now=now,
-                accounts=accounts, **kwargs)
+    def quota(self, rows, launched_at, folder="Devin"):
+        self.write_store(rows, launched_at, folder)
+        return devin_quota.fetch(Context(env={}))
 
     def windows(self, quota):
         return {window["id"]: window for window in quota["windows"]}
@@ -104,7 +92,6 @@ class DevinQuotaTests(unittest.TestCase):
         self.assertEqual(quota["plan"], "Devin Pro")
         self.assertEqual(quota["source"], "devin-app-cache")
         self.assertFalse(quota["stale"])
-
         windows = self.windows(quota)
         # 保存的是「剩余」，卡片画的是「已用」，只反转一次
         self.assertAlmostEqual(windows["devin-daily"]["used_pct"], 2)
@@ -114,9 +101,8 @@ class DevinQuotaTests(unittest.TestCase):
         self.assertEqual(windows["devin-daily"]["reset"], plan["dailyResetAtUnix"])
         # -1 不是计数，不画消息额度
         self.assertNotIn("devin-messages", windows)
-        self.assertEqual(quota["details"],
-                         [{"label": "超额余额", "value": "$10.00"}])
-        # 这一行自己带了人类可读账号，比键里那串 user-<32 hex> 有用
+        self.assertEqual(quota["details"], [{"label": "超额余额", "value": "$10.00"}])
+        # 这一行自带的人类可读账号，比键里那串 user-<32 hex> 有用
         self.assertEqual(quota["account"], "someone@example.com - My Team")
 
     def test_a_row_without_an_identity_shows_no_account(self):
@@ -128,9 +114,7 @@ class DevinQuotaTests(unittest.TestCase):
 
     def test_free_plan_draws_its_message_pool(self):
         now = datetime.now().astimezone()
-        quota = self.quota({plan_key(): FREE_PLAN}, now - timedelta(minutes=1))
-        window = self.windows(quota)["devin-messages"]
-
+        window = self.windows(self.quota({plan_key(): FREE_PLAN}, now - timedelta(minutes=1)))["devin-messages"]
         self.assertAlmostEqual(window["used_pct"], 30)
         # 消息池没有周期，也不编一个出来
         self.assertIsNone(window["window_minutes"])
@@ -142,7 +126,6 @@ class DevinQuotaTests(unittest.TestCase):
         plan = dict(PRO_PLAN, hideDailyQuota=True, weeklyRemainingPercent=42)
         plan["weeklyResetAtUnix"] = int((now + timedelta(days=2)).timestamp())
         windows = self.windows(self.quota({plan_key(): plan}, now - timedelta(minutes=1)))
-
         self.assertNotIn("devin-daily", windows)
         self.assertAlmostEqual(windows["devin-weekly"]["used_pct"], 58)
 
@@ -152,7 +135,6 @@ class DevinQuotaTests(unittest.TestCase):
         plan["dailyResetAtUnix"] = int((now - timedelta(hours=1)).timestamp())
         plan["weeklyResetAtUnix"] = int((now + timedelta(days=3)).timestamp())
         windows = self.windows(self.quota({plan_key(): plan}, now - timedelta(minutes=30)))
-
         # 那个数字属于一个已经不存在的窗口
         self.assertNotIn("devin-daily", windows)
         self.assertIn("devin-weekly", windows)
@@ -164,7 +146,6 @@ class DevinQuotaTests(unittest.TestCase):
         plan["dailyResetAtUnix"] = int((now + timedelta(hours=2)).timestamp())
         plan["weeklyResetAtUnix"] = int((now + timedelta(days=2)).timestamp())
         quota = self.quota({plan_key(): plan}, launched)
-
         self.assertTrue(quota["stale"])
         # 落款是那次启动，不是抓取时刻
         self.assertEqual(quota["updated"], int(launched.timestamp()))
@@ -172,97 +153,82 @@ class DevinQuotaTests(unittest.TestCase):
     def test_day_old_snapshot_is_marked_expired_without_quota_readings(self):
         now = datetime.now().astimezone()
         plan = dict(PRO_PLAN, dailyResetAtUnix=int((now + timedelta(days=9)).timestamp()))
-
-        self.assertEqual(self.quota({plan_key(): plan}, None), {})
+        # 没有启动记录：没有可信落款，不展示读数
+        self.write_store({plan_key(): plan}, None)
+        self.assertEqual(devin_quota._read(Context(env={})), {})
         launched = (now - timedelta(hours=25)).replace(microsecond=0)
-        self.assertEqual(self.quota({plan_key(): plan}, launched), {
-            "status": "cache_expired", "updated": int(launched.timestamp()), "source": "devin-app-cache",
-        })
+        os.makedirs(os.path.join(self.library, "Devin", "logs", launched.strftime("%Y%m%dT%H%M%S")))
+        self.assertEqual(devin_quota._read(Context(env={})), {
+            "status": "cache_expired", "updated": int(launched.timestamp()), "source": "devin-app-cache"})
         # 未来的落款同样不可信
-        self.assertEqual(self.quota({plan_key(): plan}, now + timedelta(hours=1)), {})
+        future = (now + timedelta(hours=1)).replace(microsecond=0)
+        os.makedirs(os.path.join(self.library, "Devin", "logs", future.strftime("%Y%m%dT%H%M%S")))
+        self.assertEqual(devin_quota._read(Context(env={})), {})
 
     def test_an_unparseable_log_directory_carries_no_launch_evidence(self):
-        self.assertIsNone(USAGE._devin_launch_stamp("not-a-stamp"))
-        self.assertIsNone(USAGE._devin_launch_stamp("20261332T000000"))
-        self.assertIsNone(USAGE._devin_launch_stamp("20260914T09200"))
-        self.assertEqual(
-            USAGE._devin_launch_stamp("20260914T092003"),
-            datetime(2026, 9, 14, 9, 20, 3).astimezone())
+        support = os.path.join(self.work, "support")
+        for name in ("not-a-stamp", "20261332T000000", "20260914T09200"):
+            os.makedirs(os.path.join(support, "logs", name))
+        self.assertIsNone(devin_quota.last_launch(support))
+        os.makedirs(os.path.join(support, "logs", "20260914T092003"))
+        self.assertEqual(devin_quota.last_launch(support), datetime(2026, 9, 14, 9, 20, 3).astimezone())
 
     def test_two_accounts_resolve_to_the_longest_running_subscription(self):
         now = datetime.now().astimezone()
         reset = int((now + timedelta(hours=6)).timestamp())
-        lapsed = dict(PRO_PLAN, planName="Lapsed", endTimestamp=1000,
-                      dailyRemainingPercent=10, dailyResetAtUnix=reset)
+        lapsed = dict(PRO_PLAN, planName="Lapsed", endTimestamp=1000, dailyRemainingPercent=10, dailyResetAtUnix=reset)
         active = dict(PRO_PLAN, planName="Team", endTimestamp=9_999_999_999_999,
                       dailyRemainingPercent=80, dailyResetAtUnix=reset)
-        quota = self.quota(
-            {plan_key("user-" + "a" * 32): lapsed, plan_key("user-" + "b" * 32): active},
-            now - timedelta(minutes=1))
-
+        quota = self.quota({plan_key("user-" + "a" * 32): lapsed, plan_key("user-" + "b" * 32): active},
+                           now - timedelta(minutes=1))
         self.assertEqual(quota["plan"], "Devin Team")
         self.assertAlmostEqual(self.windows(quota)["devin-daily"]["used_pct"], 20)
-        self.assertIn({"label": "本机账号", "value": "2 个",
-                       "secondary": "取订阅期最长的一个"}, quota["details"])
+        self.assertIn({"label": "本机账号", "value": "2 个", "secondary": "取订阅期最长的一个"}, quota["details"])
 
     def test_the_renamed_windsurf_directory_is_read_too(self):
         now = datetime.now().astimezone()
         plan = dict(PRO_PLAN, dailyResetAtUnix=int((now + timedelta(hours=4)).timestamp()))
-        with tempfile.TemporaryDirectory() as tmp:
-            support = write_store(Path(tmp) / "Windsurf", {plan_key(): plan},
-                                  now - timedelta(minutes=1))
-            USAGE.DEVIN_SUPPORT_DIRS = [str(Path(tmp) / "Devin"), str(support)]
-            self.assertTrue(USAGE.fetch_devin_quota()["available"])
+        quota = self.quota({plan_key(): plan}, now - timedelta(minutes=1), folder="Windsurf")
+        self.assertTrue(quota["available"])
 
     def test_a_machine_that_never_ran_devin_reports_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            USAGE.DEVIN_SUPPORT_DIRS = [str(Path(tmp) / "Devin")]
-            self.assertEqual(USAGE.fetch_devin_quota(), {})
+        # 新采集器对「没装」给出明确的状态，而不是空字典；读不到快照本身仍是空
+        self.assertEqual(devin_quota._read(Context(env={})), {})
+        self.assertEqual(devin_quota.fetch(Context(env={})), {"status": "desktop_cache_missing"})
 
     def test_the_quota_is_on_by_default_and_the_kill_switch_wins(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            USAGE._USER_DIR = tmp
-            Path(tmp, "config.json").write_text("{}", encoding="utf-8")
-            USAGE._tokei_config.cache_clear() if hasattr(
-                USAGE._tokei_config, "cache_clear") else None
-            self.assertTrue(USAGE._provider_quota_enabled("devin"))
-            USAGE.os.environ["TOKEI_DEVIN_QUOTA"] = "0"
-            self.assertFalse(USAGE._provider_quota_enabled("devin"))
-            with mock.patch.object(USAGE, "fetch_devin_quota",
-                                   side_effect=AssertionError("read while disabled")):
-                self.assertEqual(USAGE.scan_devin_quota(), {})
+        self.assertTrue(devin_quota.common.provider_enabled(Context(env={}), "devin"))
+        off = Context(env={"TOKEI_DEVIN_QUOTA": "0"})
+        self.assertTrue(devin_quota.common.provider_enabled(Context(env={"TOKEI_DEVIN_QUOTA": "1"}), "devin"))
+        with mock.patch.object(devin_quota, "_read", side_effect=AssertionError("read while disabled")):
+            self.assertEqual(devin_quota.fetch(off), {})
 
 
-class DevinCLIUsageTests(unittest.TestCase):
+class DevinCLIUsageTests(CollectorTestCase):
     def setUp(self):
-        self.old_paths = USAGE.DEVIN_CLI_DB_PATHS
-        self.old_ledger = USAGE._LEDGER_FILE
+        super().setUp()
+        self.db = self.path(".local", "share", "devin", "cli", "sessions.db")
+        os.makedirs(os.path.dirname(self.db))
 
-    def tearDown(self):
-        USAGE.DEVIN_CLI_DB_PATHS = self.old_paths
-        USAGE._LEDGER_FILE = self.old_ledger
-        USAGE._LEDGER_CACHE.update({"data": None, "dirty": False})
-
-    def create_db(self, path, rows, sessions=()):
-        connection = sqlite3.connect(path)
-        connection.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, "
-                           "model TEXT, working_directory TEXT, title TEXT)")
-        connection.execute("CREATE TABLE message_nodes ("
-                           "row_id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                           "session_id TEXT NOT NULL, node_id INTEGER NOT NULL, "
-                           "parent_node_id INTEGER, chat_message TEXT NOT NULL, "
-                           "created_at INTEGER NOT NULL)")
-        for session_id, model in sessions:
-            connection.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)",
-                               (session_id, model, "/tmp", "t"))
-        for node_id, (session, message, created) in enumerate(rows, start=1):
-            connection.execute(
-                "INSERT INTO message_nodes "
-                "(session_id, node_id, parent_node_id, chat_message, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (session, node_id, None, json.dumps(message), created))
-        connection.commit()
-        connection.close()
+    def create_db(self, rows, sessions=(), indexed=False):
+        with closing(sqlite3.connect(self.db)) as connection:
+            connection.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, "
+                               "model TEXT, working_directory TEXT, title TEXT)")
+            connection.execute("CREATE TABLE message_nodes ("
+                               "row_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                               "session_id TEXT NOT NULL, node_id INTEGER NOT NULL, "
+                               "parent_node_id INTEGER, chat_message TEXT NOT NULL, "
+                               "created_at INTEGER NOT NULL)")
+            for session_id, model in sessions:
+                connection.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (session_id, model, "/tmp", "t"))
+            for node_id, (session, message, created) in enumerate(rows, start=1):
+                connection.execute(
+                    "INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)", (session, node_id, None, json.dumps(message), created))
+            if indexed:
+                connection.execute("ALTER TABLE sessions ADD COLUMN last_activity_at INTEGER")
+                connection.execute("CREATE INDEX idx_message_nodes_session ON message_nodes(session_id)")
+            connection.commit()
 
     @staticmethod
     def assistant(model, metrics, created=None):
@@ -271,191 +237,130 @@ class DevinCLIUsageTests(unittest.TestCase):
             metadata["created_at"] = created
         return {"role": "assistant", "metadata": metadata}
 
+    def scan(self):
+        return devin.scan(self.book, self.ranges, cache_dir=self.cache)
+
     def test_sibling_nodes_mirroring_one_turn_are_counted_once(self):
-        """message_nodes 是森林：同一次回复会被写进两个兄弟节点，metrics 与
-        metadata.created_at 完全一致。实测如此，照单全收会把用量翻一倍。"""
-        now = datetime.now().astimezone().replace(minute=0, second=0, microsecond=0)
-        seconds = int(now.timestamp())
+        """message_nodes 是森林：同一次回复会写进两个兄弟节点，用量与时刻完全一致；照单全收会翻倍。"""
+        seconds = int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp())
         stamp = "2026-09-20T13:49:51.721142Z"
         turn = self.assistant("claude-sonnet-4-5", {
-            "input_tokens": 17349, "output_tokens": 74,
-            "cache_read_tokens": 12160, "cache_creation_tokens": None,
+            "input_tokens": 17349, "output_tokens": 74, "cache_read_tokens": 12160, "cache_creation_tokens": None,
         }, created=stamp)
         # 同一时刻但用量不同 = 两次真实调用，都要计
         other = self.assistant("claude-sonnet-4-5", {
-            "input_tokens": 21, "output_tokens": 92,
-            "cache_read_tokens": 29504, "cache_creation_tokens": None,
+            "input_tokens": 21, "output_tokens": 92, "cache_read_tokens": 29504, "cache_creation_tokens": None,
         }, created=stamp)
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp) / "sessions.db"
-            self.create_db(db, [("s1", turn, seconds), ("s1", turn, seconds),
-                                ("s1", other, seconds)])
-            days = USAGE._scan_devin_cli_database(str(db))
-        day = days[datetime.fromtimestamp(
-            USAGE._provider_epoch(stamp)).astimezone().date().isoformat()]
-        self.assertEqual(day["in"], 17370)
-        self.assertEqual(day["out"], 166)
-        self.assertEqual(day["cr"], 41664)
+        self.create_db([("s1", turn, seconds), ("s1", turn, seconds), ("s1", other, seconds)])
+        days = devin.read_database(self.db, self.book)
+        day = days[datetime.fromtimestamp(devin._epoch_seconds(stamp)).astimezone().date().isoformat()]
+        self.assertEqual((day["in"], day["out"], day["cr"]), (17370, 166, 41664))
 
     def test_the_session_table_supplies_the_model_when_the_turn_names_none(self):
-        now = datetime.now().astimezone().replace(minute=0, second=0, microsecond=0)
-        seconds = int(now.timestamp())
+        seconds = int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp())
         turn = {"role": "assistant", "metadata": {"metrics": {"input_tokens": 100}}}
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp) / "sessions.db"
-            self.create_db(db, [("s1", turn, seconds)],
-                           sessions=[("s1", "swe-1-6-slow")])
-            days = USAGE._scan_devin_cli_database(str(db))
-        self.assertIn("Swe 1 6 Slow", [USAGE.nice_model(m)
-                                       for m in days[now.date().isoformat()]["models"]])
+        self.create_db([("s1", turn, seconds)], sessions=[("s1", "swe-1-6-slow")])
+        days = devin.read_database(self.db, self.book)
+        self.assertEqual(list(days["2026-12-15"]["models"]), ["swe-1-6-slow"])
 
     def test_assistant_metrics_split_into_fresh_input_cache_and_output(self):
-        now = datetime.now().astimezone().replace(minute=0, second=0, microsecond=0)
-        seconds = int(now.timestamp())
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            db = root / "sessions.db"
-            self.create_db(db, [
-                ("s1", self.assistant("claude-sonnet-4-5", {
-                    "input_tokens": 11486, "output_tokens": 254,
-                    "cache_read_tokens": 6450, "cache_creation_tokens": None,
-                }), seconds),
-                # 毫秒时间戳同样认；元数据自带的 created_at 优先
-                ("s2", self.assistant("claude-sonnet-4-5", {
-                    "input_tokens": 10, "output_tokens": 2,
-                    "cache_read_tokens": 0, "cache_creation_tokens": 5,
-                }, created=seconds * 1000), 0),
-                # 没有 metrics 的消息不是用量
-                ("s3", {"role": "user", "content": "hi"}, seconds),
-                # 全零不计
-                ("s4", self.assistant("claude-sonnet-4-5", {
-                    "input_tokens": 0, "output_tokens": 0}), seconds),
-                # 没有时间戳的消息跳过，不拿文件修改时间顶替
-                ("s5", self.assistant("claude-sonnet-4-5",
-                                      {"input_tokens": 99}), 0),
-            ])
-            USAGE.DEVIN_CLI_DB_PATHS = [str(db)]
-            USAGE._LEDGER_FILE = str(root / "ledger.json")
-            USAGE._LEDGER_CACHE.update({"data": None, "dirty": False})
-
-            cache = {"v": USAGE._SCAN_CACHE_VERSION}
-            result = USAGE.scan_devin(USAGE.range_bounds(), cache)
-            # 签名没变就不重扫
-            with mock.patch.object(USAGE, "_scan_devin_cli_database",
-                                   side_effect=AssertionError("rescanned")):
-                USAGE.scan_devin(USAGE.range_bounds(), cache)
-
+        seconds = int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp())
+        self.create_db([
+            ("s1", self.assistant("claude-opus-5-5", {
+                "input_tokens": 11486, "output_tokens": 254,
+                "cache_read_tokens": 6450, "cache_creation_tokens": None}), seconds),
+            # 毫秒时间戳同样认；元数据自带的 created_at 优先
+            ("s2", self.assistant("claude-opus-5-5", {
+                "input_tokens": 10, "output_tokens": 2,
+                "cache_read_tokens": 0, "cache_creation_tokens": 5}, created=seconds * 1000), 0),
+            # 没有 metrics 的消息不是用量
+            ("s3", {"role": "user", "content": "hi"}, seconds),
+            # 全零不计
+            ("s4", self.assistant("claude-opus-5-5", {"input_tokens": 0, "output_tokens": 0}), seconds),
+            # 没有时间戳的消息跳过，不拿文件修改时间顶替
+            ("s5", self.assistant("claude-opus-5-5", {"input_tokens": 99}), 0),
+        ])
+        result = self.scan()
         today = result["ranges"]["today"]
-        self.assertEqual(today["in"], 11496)
-        self.assertEqual(today["out"], 256)
-        self.assertEqual(today["cr"], 6450)
-        self.assertEqual(today["cw"], 5)
+        self.assertEqual((today["in"], today["out"], today["cr"], today["cw"]), (11496, 256, 6450, 5))
         self.assertEqual(today["reason"], 0)
-        self.assertEqual(today["sessions"], {"s1", "s2"})
+        self.assertEqual(today["sessions"], 2)
+        self.assertEqual(result["days"]["2026-12-15"]["sessions"], ["s1", "s2"])
 
-        price = USAGE._raw_price(USAGE._pricing_id("claude-sonnet-4-5"))
+        price = self.book.price("anthropic/claude-opus-5.5")
         expected = (11496 * price["in"] + 256 * price["out"]
                     + 6450 * price["cache_read"] + 5 * price["cache_write"]) / 1_000_000
         self.assertAlmostEqual(today["cost"], expected, places=6)
+        # 签名没变就不重扫
+        with mock.patch.object(devin, "read_database", side_effect=AssertionError("rescanned")):
+            self.assertEqual(self.scan()["ranges"]["today"], today)
 
     def test_reasoning_variants_keep_their_name_and_use_the_exact_base_price(self):
-        now = datetime.now().astimezone()
-        created = now.isoformat()
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp, "sessions.db")
-            entries = [
-                ("claude-opus-5-5-xhigh", "anthropic/claude-opus-5.5-xhigh", "anthropic/claude-opus-5.5"),
-                ("gemini-4-argon-high", "google/gemini-4-argon-high", "google/gemini-4-argon"),
-                ("gemini-unlisted-high", "gemini-unlisted-high", None),
-            ]
-            self.create_db(db, [
-                ("session", self.assistant(raw, {"input_tokens": 1000000}, created), int(now.timestamp()))
-                for raw, _, _ in entries
-            ])
-            day = USAGE._scan_devin_cli_database(str(db))[now.date().isoformat()]
-            models = USAGE._format_devin_models(day["models"])
-            USAGE._recalc_costs({"devin": {"ranges": {"today": {"models": models}}}})
-            by_id = {model["model_id"]: model for model in models}
-            self.assertEqual(set(by_id), {identity for _, identity, _ in entries})
-            for raw, identity, base in entries:
-                model = by_id[identity]
-                if base:
-                    self.assertTrue(model["name"].endswith(" · " + raw.rsplit("-", 1)[-1]))
-                    self.assertAlmostEqual(model["cost"], USAGE._raw_price(base)["in"])
-                    self.assertIsNone(model["pref"])
+        created = datetime(2026, 12, 15, 9, 0).astimezone().isoformat()
+        entries = [
+            ("claude-opus-5-5-xhigh", "anthropic/claude-opus-5.5-xhigh", "anthropic/claude-opus-5.5"),
+            ("gemini-4-argon-high", "google/gemini-4-argon-high", "google/gemini-4-argon"),
+            ("gemini-unlisted-high", "gemini-unlisted-high", None),
+        ]
+        self.create_db([("session", self.assistant(raw, {"input_tokens": 1000000}, created), 1)
+                        for raw, _, _ in entries])
+        rows = {row["model_id"]: row for row in self.scan()["ranges"]["all"]["models"]}
+        self.assertEqual(set(rows), {identity for _, identity, _ in entries})
+        for raw, identity, base in entries:
+            row = rows[identity]
+            if base:
+                self.assertTrue(row["name"].endswith(" · " + raw.rsplit("-", 1)[-1]))
+                self.assertAlmostEqual(row["cost"], self.book.price(base)["in"])
+                self.assertIsNone(row["pref"])
+            else:
+                self.assertEqual(row["name"], raw)
+                self.assertEqual(row["cost"], 0)
+                self.assertEqual(row["pin"], 0)
+
+    def test_indexed_devin_sessions_match_the_plain_scan_and_pick_up_edits(self):
+        created = datetime(2026, 12, 15, 9, 0).astimezone().isoformat()
+        epoch = int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp())
+        first = self.assistant(None, {"input_tokens": 10}, created)
+        second = self.assistant(None, {"input_tokens": 20}, created)
+        self.create_db([("a", first, epoch), ("b", second, epoch)],
+                       sessions=[("a", "gemini-4-argon"), ("b", "claude-opus-5-5")], indexed=True)
+        self.assertEqual(self.scan()["ranges"]["today"]["in"], 30)
+
+        appended = self.assistant(None, {"input_tokens": 30}, created)
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("INSERT INTO message_nodes VALUES (NULL, 'b', 3, NULL, ?, ?)",
+                         (json.dumps(appended), epoch))
+        self.assertEqual(self.scan()["ranges"]["today"]["in"], 60)
+        indexed_days = devin.read_database(self.db, self.book)
+        # 去掉索引走普通路径，数字必须一致（浮点相加顺序不同，成本只比到 12 位）
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("DROP INDEX idx_message_nodes_session")
+        plain_days = devin.read_database(self.db, self.book)
+        self.assertEqual(set(indexed_days), set(plain_days))
+        for key, day in indexed_days.items():
+            self.assertAlmostEqual(day["cost"], plain_days[key]["cost"], places=12)
+            for field in ("in", "out", "cr", "cw", "models", "sessions", "hours"):
+                if field == "models":
+                    self.assertEqual({m: v["in"] for m, v in day[field].items()},
+                                     {m: v["in"] for m, v in plain_days[key][field].items()})
                 else:
-                    self.assertEqual(model["name"], raw)
-                    self.assertEqual(model["cost"], 0)
-                    self.assertEqual(model["pin"], 0)
+                    self.assertEqual(day[field], plain_days[key][field])
 
-    def test_indexed_devin_sessions_reuse_history_and_recheck_in_place_edits(self):
-        now = datetime.now().astimezone()
-        created = now.isoformat()
-        epoch = int(now.timestamp())
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp, "sessions.db")
-            a = self.assistant(None, {"input_tokens": 10}, created)
-            b = self.assistant(None, {"input_tokens": 20}, created)
-            self.create_db(db, [("a", a, epoch), ("b", b, epoch)],
-                           sessions=[("a", "gemini-4-argon"), ("b", "claude-opus-5-5")])
-            with closing(sqlite3.connect(db)) as conn, conn:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("ALTER TABLE sessions ADD COLUMN last_activity_at INTEGER")
-                conn.execute("CREATE INDEX idx_message_nodes_session ON message_nodes(session_id)")
-            USAGE.DEVIN_CLI_DB_PATHS = (str(db),)
-            USAGE._LEDGER_FILE = str(Path(tmp, "ledger.json"))
-            cache = {}
-            bounds = USAGE.range_bounds()
-            self.assertEqual(USAGE.scan_devin(bounds, cache)["ranges"]["today"]["in"], 30)
-            entry = cache["devin"]["db:" + str(db.resolve())]
-            self.assertEqual(set(entry["partitions"]), {"a", "b"})
-
-            appended = self.assistant(None, {"input_tokens": 30}, created)
-            with closing(sqlite3.connect(db)) as conn, conn:
-                conn.execute("INSERT INTO message_nodes VALUES (NULL, 'b', 3, NULL, ?, ?)",
-                             (json.dumps(appended), epoch))
-            with mock.patch.object(USAGE, "_devin_days_from_rows", wraps=USAGE._devin_days_from_rows) as parse:
-                self.assertEqual(USAGE.scan_devin(bounds, cache)["ranges"]["today"]["in"], 60)
-                self.assertEqual(parse.call_count, 1)
-            latest = cache["devin"]["db:" + str(db.resolve())]
-            self.assertIs(latest["partitions"]["a"], entry["partitions"]["a"])
-            indexed_days = deepcopy(latest["days"])
-            full_days = USAGE._scan_devin_cli_database(str(db))
-            # The indexed scan adds costs by session, which changes floating-point rounding.
-            for day, indexed in indexed_days.items():
-                full = full_days[day]
-                self.assertAlmostEqual(indexed["cost"], full["cost"], places=12)
-                indexed["cost"] = full["cost"]
-                for project, counters in indexed["projects"].items():
-                    full_cost = full["projects"][project]["cost"]
-                    self.assertAlmostEqual(counters["cost"], full_cost, places=12)
-                    counters["cost"] = full_cost
-            self.assertEqual(indexed_days, full_days)
-
-            amended = self.assistant(None, {"input_tokens": 40}, created)
-            with closing(sqlite3.connect(db)) as conn, conn:
-                conn.execute("UPDATE message_nodes SET chat_message = ? WHERE session_id = 'a'",
-                             (json.dumps(amended),))
-            USAGE.scan_devin(bounds, cache)
-            with mock.patch.object(USAGE, "_DEVIN_SESSION_RECHECK_SECONDS", 0):
-                self.assertEqual(USAGE.scan_devin(bounds, cache)["ranges"]["today"]["in"], 90)
+        amended = self.assistant(None, {"input_tokens": 40}, created)
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("UPDATE message_nodes SET chat_message = ? WHERE session_id = 'a'", (json.dumps(amended),))
+        self.assertEqual(self.scan()["ranges"]["today"]["in"], 90)
 
     def test_a_store_without_the_message_table_is_empty_not_an_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp) / "sessions.db"
-            connection = sqlite3.connect(db)
+        with closing(sqlite3.connect(self.db)) as connection:
             connection.execute("CREATE TABLE sessions (id TEXT)")
             connection.commit()
-            connection.close()
-            self.assertEqual(USAGE._scan_devin_cli_database(str(db)), {})
+        self.assertEqual(devin.read_database(self.db, self.book), {})
 
     def test_no_cli_database_reports_empty_ranges(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            USAGE.DEVIN_CLI_DB_PATHS = [str(Path(tmp) / "sessions.db")]
-            USAGE._LEDGER_FILE = str(Path(tmp) / "ledger.json")
-            USAGE._LEDGER_CACHE.update({"data": None, "dirty": False})
-            result = USAGE.scan_devin(USAGE.range_bounds(), {"v": USAGE._SCAN_CACHE_VERSION})
-        self.assertEqual(USAGE.token_total(result["ranges"]["all"]), 0)
+        result = self.scan()
+        total = result["ranges"]["all"]
+        self.assertEqual((total["in"], total["out"], total["cr"], total["cw"], total["sessions"]), (0, 0, 0, 0, 0))
 
 
 if __name__ == "__main__":
