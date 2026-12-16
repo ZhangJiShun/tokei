@@ -11,13 +11,14 @@ import math
 import os
 from datetime import datetime, timezone
 
-from ..core import paths
+from ..core import ledger, paths
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "cmdcode"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 事件带小时、会话带工作目录、账本来源口径
+PARSER_VERSION = 3  # 账本来源快照的口径版本
 _MARKERS = ('"assistant"', '"session"', '"model_change"')
 
 
@@ -76,19 +77,20 @@ def _moment(value):
 
 
 def _identity(record, nested, timestamp, usage, model):
-    """消息身份：有消息 ID 用（ID, 时刻）；没有就用（时刻, 原样的 usage, 模型）。"""
+    """消息身份：有消息 ID 用（ID, 时刻）；没有就用（时刻, 原样的 usage, 模型）。
+    账本里的来源编号由它算出，写法必须保持不变，否则已存的历史会被当成另一批来源重复计入。"""
     message_id = record.get("id") or record.get("messageId") or nested.get("id")
     if isinstance(message_id, str) and message_id:
-        text = json.dumps(["id", message_id, timestamp], ensure_ascii=False)
+        text = f"{message_id}\0{timestamp}"
     else:
-        text = json.dumps(["usage", timestamp, usage, model], sort_keys=True, separators=(",", ":"),
-                          ensure_ascii=False)
+        text = json.dumps({"timestamp": timestamp, "usage": usage, "model": model},
+                          sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def read_session(path, book):
     """一个转录 → (用量事件列表, 会话 ID)。文件内同一身份只留第一条。"""
-    events, seen, sid, active_model = [], set(), None, None
+    events, seen, sid, active_model, project = [], set(), None, None, None
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as handle:
             for line in handle:
@@ -102,9 +104,13 @@ def read_session(path, book):
                     continue
                 kind = record.get("type")
                 if kind in ("session", "model_change"):
-                    if kind == "session" and sid is None:
+                    if kind == "session":
                         found = record.get("id") or record.get("sessionId")
-                        sid = found if isinstance(found, str) and found else None
+                        if sid is None and isinstance(found, str) and found:
+                            sid = found
+                        workspace = record.get("cwd")
+                        if isinstance(workspace, str) and workspace and project is None:
+                            project = workspace
                     model = record.get("model")
                     if isinstance(model, str) and model:
                         active_model = model
@@ -135,15 +141,16 @@ def read_session(path, book):
                     continue
                 seen.add(identity)
                 shown = book.known_or_raw(model) if isinstance(model, str) and model else None
-                events.append({"id": identity, "day": when.date().isoformat(), "in": values[0],
+                events.append({"id": identity, "day": when.date().isoformat(), "hour": when.hour, "in": values[0],
                                "out": values[1], "cr": values[2], "cw": values[3], "cost": cost, "model": shown})
     except OSError:
-        return None, sid   # 读不了：调用方本轮记空、不写缓存
-    return events, sid
+        return None, sid, project   # 读不了：调用方本轮记空、不写缓存
+    return events, sid, project
 
 
 def valid_entry(entry):
     return (isinstance(entry.get("sig"), str) and isinstance(entry.get("sid"), str)
+            and isinstance(entry.get("proj"), (str, type(None)))
             and isinstance(entry.get("events"), list) and all(_valid_event(e) for e in entry["events"]))
 
 
@@ -166,33 +173,45 @@ def scan(book, ranges, cache_dir=None):
         signature = f"{st.st_mtime_ns}:{st.st_size}|{prices}"
         entry = cache.files.get(path)
         if not entry or entry["sig"] != signature:
-            events, sid = read_session(path, book)
+            events, sid, project = read_session(path, book)
             if events is None:   # 读不了的文件：本轮记空，不写缓存，下轮重读
-                entries[path] = {"sig": "", "events": [], "sid": sid or path}
+                entries[path] = {"sig": "", "events": [], "sid": sid or path, "proj": project}
                 continue
-            entry = {"sig": signature, "events": events, "sid": sid or path}
+            entry = {"sig": signature, "events": events, "sid": sid or path, "proj": project}
             cache.put(path, entry)
         entries[path] = entry
     cache.keep_only(entries)
     cache.save()
 
     # 先按文件记账再并进逐日（与逐文件合计的相加顺序一致，成本没有浮点尾差）
-    days, sessions, counted = {}, {}, set()
+    days, sessions, projects, snapshots, counted = {}, {}, {}, {}, set()
     for path in sorted(entries):
         entry, own = entries[path], {}
         for event in entry["events"]:
-            if event["id"] in counted or not ranges.keys_for(event["day"]):
+            if event["id"] in counted:
                 continue
             counted.add(event["id"])
-            _shared.add_usage(own.setdefault(event["day"], _shared.new_day()), event["in"], event["out"],
-                              event["cr"], event["cw"], 0, event["cost"], event["model"])
+            day = own.setdefault(event["day"], _shared.new_day())
+            _shared.add_usage(day, event["in"], event["out"], event["cr"], event["cw"], 0,
+                              event["cost"], event["model"])
+            hour = event.get("hour")
+            if isinstance(hour, int) and 0 <= hour < 24:
+                day["hours"][hour] += _shared.token_total(event)
+            _shared.add_record_source(snapshots, event["id"], event["day"], event, hour)
+            snapshots[event["id"]][event["day"]]["_accounting_version"] = PARSER_VERSION
         for day_key, day in own.items():
             _shared.merge_day(days.setdefault(day_key, _shared.new_day()), day)
             sessions.setdefault(day_key, set()).add(entry["sid"])
-    buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
+            if isinstance(entry.get("proj"), str) and entry["proj"]:
+                projects.setdefault(day_key, set()).add(entry["proj"])
     for day_key, day in days.items():
         day["sessions"] = sorted(sessions[day_key])
+        day["projects"] = sorted(projects.get(day_key, ()))
+    buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
+    for day_key, day in ledger.reconcile(TOOL, days, snapshots).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
-            buckets[key]["sessions"].update(day["sessions"])
+    for day_key in days:
+        for key in ranges.keys_for(day_key):
+            buckets[key]["sessions"].update(sessions[day_key])
     return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
