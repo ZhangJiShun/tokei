@@ -368,10 +368,10 @@ class SyncTests(Isolated):
 
     def test_default_anchor_source(self):
         self.assertIsNone(sync.Sources().anchors())
-        with open(os.path.join(self.tokei_home, "quota_anchors.json"), "w") as handle:
+        with open(os.path.join(self.tokei_home, "quota_cycles.json"), "w") as handle:
             json.dump({"anchors": {"codex": [1]}}, handle)
         self.assertEqual(sync.Sources().anchors(), {"codex": [1]})
-        open(os.path.join(self.tokei_home, "quota_anchors.json"), "w").write("{bad")
+        open(os.path.join(self.tokei_home, "quota_cycles.json"), "w").write("{bad")
         self.assertIsNone(sync.Sources().anchors())
 
 
