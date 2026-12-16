@@ -38,7 +38,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import date, timedelta
+import time
+from datetime import date, datetime, timedelta
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OLD_SCRIPT = os.path.join(REPO, "usage.30s.py")
@@ -166,7 +167,8 @@ def run_old(out_path, work_dir, tools):
     old = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(old)
 
-    old._LEDGER_FILE = os.path.join(work_dir, "ledger.json")
+    scenario = os.environ.get("TOKEI_COMPARE_LEDGER") == "1"
+    old._LEDGER_FILE = os.path.join(work_dir, "old-ledger.json" if scenario else "ledger.json")
     old._LEDGER_CACHE.update(data=None, dirty=False, urgent=False, readonly=False)
     captured = {}
 
@@ -174,7 +176,8 @@ def run_old(out_path, work_dir, tools):
         captured[tool] = copy.deepcopy(live_days)
         return live_days
 
-    old.ledger_reconcile = capture_live_days
+    if not scenario:
+        old.ledger_reconcile = capture_live_days
     core_seen = {}
     real_core = old._codex_core_scan_tracked
 
@@ -203,6 +206,11 @@ def run_old(out_path, work_dir, tools):
     for tool in tools:
         config = TOOL_CONFIG[tool]
         part = {"ranges": result[tool]["ranges"]}
+        if scenario:
+            if tool == "codex":
+                part["reserve_ranges"] = result["codex"]["reserve_ranges"]
+            payload[tool] = part
+            continue
         if config["ledger"]:
             part["days"] = captured.get(config["ledger"], {})
         for field in config["extras"]:
@@ -260,9 +268,10 @@ def compare_codex_quota_inputs(old, new):
 
 # ---------------------------------------------------------------- 子进程：跑新采集器
 
-def run_new(out_path, cache_dir, entry, tools):
+def run_new(out_path, cache_dir, entry, tools, ledger_file=None):
     command = [sys.executable] + entry + ["--tools", ",".join(tools), "--with-days",
                                           "--cache-dir", cache_dir]
+    command += ["--ledger-file", ledger_file] if ledger_file else ["--no-ledger"]
     with open(out_path, "w", encoding="utf-8") as handle:
         subprocess.run(command, check=True, stdout=handle, cwd=REPO)
     with open(out_path, "r", encoding="utf-8") as handle:
@@ -320,8 +329,7 @@ def _short(value):
 
 
 def _clean_days(days):
-    return {day: {k: v for k, v in values.items()
-                  if k not in OLD_ONLY_DAY_FIELDS and not k.startswith("_")}
+    return {day: {k: v for k, v in values.items() if k not in OLD_ONLY_DAY_FIELDS}
             for day, values in days.items()}
 
 
@@ -356,7 +364,8 @@ def compare_tool(tool, old, new, today):
 
 
 def _tokens(totals):
-    return sum(v for k, v in totals.items() if k not in ("cost", "cost_cny", "credits", "calls"))
+    return sum(v for k, v in totals.items()
+               if k in ("in", "out", "cr", "cw", "cached", "reason", "thoughts"))
 
 
 def report(old_all, new_all, warm_all, tools):
@@ -421,6 +430,97 @@ def make_snapshot(home, tools):
             shutil.copy2(source, os.path.join(home, relative))
 
 
+def drop_old_logs(home, cutoff):
+    """模拟工具清理旧日志：把修改时间早于 cutoff（YYYY-MM-DD）的日志文件删掉（数据库不动）。"""
+    limit = datetime.strptime(cutoff, "%Y-%m-%d").timestamp()
+    dropped = 0
+    for root, _dirs, names in os.walk(home):
+        for name in names:
+            if name.endswith((".jsonl", ".json", ".log")) and "/.tokei" not in root:
+                path = os.path.join(root, name)
+                if os.path.getmtime(path) < limit:
+                    os.unlink(path)
+                    dropped += 1
+    return dropped
+
+
+def ledger_part(ledger, tools):
+    names = {TOOL_CONFIG[t]["ledger"] for t in tools if TOOL_CONFIG[t]["ledger"]}
+    if "codex" in tools:
+        names.add("codex_reserve")
+    result = {"tools": {n: ledger.get("tools", {}).get(n) for n in names}}
+    for key, value in ledger.items():
+        if key.endswith("_schema") and any(key.startswith(n) for n in names):
+            result[key] = value
+    return result
+
+
+def run_scenario(args, tools, work):
+    """账本场景：拿同一份账本当起点，（可选）删掉部分旧日志，新旧各跑一次，比较各范围的结果和写回的账本。"""
+    seed = os.path.abspath(args.ledger_seed)
+    old_ledger, new_ledger = os.path.join(work, "old-ledger.json"), os.path.join(work, "new-ledger.json")
+    for target in (old_ledger, new_ledger):
+        shutil.copyfile(seed, target)
+        # 账本文件够旧：只有今天变了时也立刻写盘（旧脚本 10 分钟内不重写）
+        os.utime(target, (time.time() - 86400, time.time() - 86400))
+    if args.drop_before:
+        print(f"模拟清理：删掉 {args.drop_before} 之前的日志 {drop_old_logs(os.environ['HOME'], args.drop_before)} 个")
+    old_out = os.path.join(work, "old.json")
+    env = dict(os.environ, TOKEI_COMPARE_LEDGER="1")
+    subprocess.run([sys.executable, os.path.abspath(__file__), "--run-old", old_out, work,
+                    "--tools", ",".join(tools)], check=True, cwd=REPO, env=env)
+    entry = [os.path.abspath(args.pyz)] if args.pyz else ["-m", "collector"]
+    cache = os.path.join(work, "new-cache")
+    new = run_new(os.path.join(work, "new.json"), cache, entry, tools, ledger_file=new_ledger)
+    with open(new_ledger, "rb") as handle:
+        first_bytes = handle.read()
+    warm = run_new(os.path.join(work, "new-warm.json"), cache, entry, tools, ledger_file=new_ledger)
+    with open(old_out, "r", encoding="utf-8") as handle:
+        old = json.load(handle)
+    with open(old_ledger, "r", encoding="utf-8") as handle:
+        old_ledger_data = json.load(handle)
+    with open(new_ledger, "r", encoding="utf-8") as handle:
+        new_ledger_data = json.load(handle)
+    with open(seed, "r", encoding="utf-8") as handle:
+        seed_data = json.load(handle)
+    ok = True
+    print(f"对比日期：{old['today']}；起点账本 {seed}")
+    for tool in tools:
+        diff = Diff()
+        for section in ("ranges", "reserve_ranges"):
+            if section in old[tool]:
+                diff.compare(old[tool][section], new[tool].get(section), f"{tool}.{section}")
+        warm_diff = Diff()
+        warm_diff.compare(new[tool].get("ranges"), warm[tool].get("ranges"), f"{tool}(热缓存)")
+        a = old[tool]["ranges"]["all"]
+        b = new[tool]["ranges"]["all"]
+        print(f"  {tool:<18} 全部 token 旧 {_tokens(a):>15,} 新 {_tokens(b):>15,}  成本 旧 ${a.get('cost', 0):>10,.2f} "
+              f"新 ${b.get('cost', 0):>10,.2f}  范围字段不同 {len(diff.problems)}，热缓存不同 {len(warm_diff.problems)}")
+        for line in (diff.problems + warm_diff.problems)[:15]:
+            print(f"      ✗ {line}")
+        ok = ok and not diff.problems and not warm_diff.problems
+    ledger_diff = Diff()
+    ledger_diff.compare(ledger_part(old_ledger_data, tools), ledger_part(new_ledger_data, tools), "账本")
+    shrunk = Diff()
+    seed_part, after = ledger_part(seed_data, tools), ledger_part(new_ledger_data, tools)
+    changed_days = sum(1 for n, days in after["tools"].items() for d, v in (days or {}).items()
+                       if (seed_part["tools"].get(n) or {}).get(d) != v)
+    print(f"写回的账本：字段相同 {ledger_diff.exact}（0/0.0 写法 {ledger_diff.type_only}，浮点尾差 {ledger_diff.float_tail}），"
+          f"不同 {len(ledger_diff.problems)}；相对起点有变化的天数 {changed_days}")
+    for line in ledger_diff.problems[:40]:
+        print(f"      ✗ {line}")
+    ok = ok and not ledger_diff.problems
+    with open(new_ledger, "rb") as handle:
+        stable = handle.read() == first_bytes
+    print("再跑一遍（热缓存）账本文件：" + ("没有变化" if stable else "又被改写了（两次之间有差异）"))
+    print("\n账本场景结论：" + ("零差异 ✓" if ok else "有差异 ✗"))
+    if args.keep:
+        os.makedirs(args.keep, exist_ok=True)
+        for name in ("old.json", "new.json", "old-ledger.json", "new-ledger.json"):
+            shutil.copy2(os.path.join(work, name), os.path.join(args.keep, name))
+    return 0 if ok else 1
+
+
 def compare_quotas(source=None, write_golden=False):
     sys.path.insert(0, os.path.join(REPO, "tests", "collector"))
     sys.path.insert(0, REPO)
@@ -466,6 +566,10 @@ def main():
     parser.add_argument("--home", help="把这个目录当 HOME（本机没有数据的工具用样本目录对比），先克隆一份再跑")
     parser.add_argument("--tools", default=",".join(DEFAULT_TOOLS),
                         help=f"要比的工具，逗号分隔（默认 %(default)s；可选 {','.join(TOOL_CONFIG)}）")
+    parser.add_argument("--ledger-seed", metavar="账本文件",
+                        help="账本场景：以这份账本为起点，新旧各跑一次，比较结果和写回的账本")
+    parser.add_argument("--drop-before", metavar="YYYY-MM-DD",
+                        help="与 --ledger-seed 一起用：先把修改时间早于这天的日志文件删掉（模拟工具清理旧日志）")
     parser.add_argument("--run-old", nargs=2, metavar=("OUT", "WORK"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     tools = [t.strip() for t in args.tools.split(",") if t.strip()]
@@ -492,6 +596,8 @@ def main():
             os.environ["HOME"] = home
             for name in _DIR_ENV:
                 os.environ.pop(name, None)
+        if args.ledger_seed:
+            return run_scenario(args, tools, work)
         old_out = os.path.join(work, "old.json")
         subprocess.run([sys.executable, os.path.abspath(__file__), "--run-old", old_out, work,
                         "--tools", ",".join(tools)], check=True, cwd=REPO)
