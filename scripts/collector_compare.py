@@ -187,6 +187,14 @@ def run_old(out_path, work_dir, tools):
         return core
 
     old._codex_core_scan_tracked = capture_core
+    dashboard_days = {}
+    real_dashboard = old._cache_dashboard_days
+
+    def capture_dashboard(cache, key, days):
+        dashboard_days[key] = copy.deepcopy(days)
+        return real_dashboard(cache, key, days)
+
+    old._cache_dashboard_days = capture_dashboard
     old._codex_account_info = lambda *args, **kwargs: None
     old._write_configured_sync_snapshot = lambda *args, **kwargs: None
 
@@ -213,6 +221,9 @@ def run_old(out_path, work_dir, tools):
             continue
         if config["ledger"]:
             part["days"] = captured.get(config["ledger"], {})
+            if tool == "grok" and dashboard_days.get(old._GROK_DAYS_CACHE_KEY):
+                # Grok 逐日里带项目分桶（统计页用），账本入口那份去掉了：比统计页缓存收到的完整版
+                part["days"] = dashboard_days[old._GROK_DAYS_CACHE_KEY]
         for field in config["extras"]:
             part[field] = result[tool].get(field)
         if tool == "codex":
