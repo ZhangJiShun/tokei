@@ -89,5 +89,20 @@ class ProviderDaysTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.home, "provider-days.json")))
 
 
+
+class UnreadableFileTests(unittest.TestCase):
+    setUp = ProviderDaysTests.setUp
+    legacy = ProviderDaysTests.legacy
+    def test_unreadable_file_is_left_alone(self):
+        path = os.path.join(self.home, "provider-days.json")
+        with open(path, "w") as handle:
+            handle.write("{broken")
+        self.legacy(_zai_provider_days={"2026-12-01": {"tokens": 1}})
+        message = provider_days.update({"errors": {}, "zai": {"usage": {"days": {}}}}, Context(), ["zai"])
+        self.assertTrue(message)
+        with open(path) as handle:
+            self.assertEqual(handle.read(), "{broken")
+
+
 if __name__ == "__main__":
     unittest.main()

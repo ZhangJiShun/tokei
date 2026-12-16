@@ -83,3 +83,11 @@ Gemini、Grok 的逐日表旧脚本也塞进缓存（`_gemini_dashboard_days`、
   是账本场景：以旧脚本写出的账本为起点，删掉一部分日志，新旧各跑一次，比范围结果和写回的账本，再热跑一次确认文件不再变。
 - `tests/collector/test_ledger.py`：账本核心的单元测试，期望值来自旧脚本在同一输入上的结果
   （夹具 `tests/collector/fixtures/ledger/`）。永久测试不依赖旧脚本（旧脚本将被删除）。
+
+## 9. 审查后补充
+
+- `--with-days` 输出的逐日表去掉了账本内部的 `_sources`（Claude、Codex 主账与 Reserve）。
+- `provider-days.json` 文件在但读不出来时，本轮不更新、不用旧缓存覆盖，报 `errors.provider_days`；Cursor 认不出账号（异常）时保留上次的逐日表。
+- Gemini 里旧脚本的 `_reprice_antigravity_ledger`（价格或角色口径再升版本时，对账本里已归档的 Antigravity 天重算成本）本批没做；
+  当前账本已是最新口径，没有影响，下次升口径前要补。
+- `--ledger-file` 取绝对路径。

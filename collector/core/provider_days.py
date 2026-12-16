@@ -31,6 +31,10 @@ def _read_json(path):
         return None
 
 
+class Unreadable(Exception):
+    """文件在但读不出来：不能当成"还没有"，更不能用旧缓存覆盖。"""
+
+
 def _legacy():
     """旧扫描缓存里的三份逐日表（和 Cursor 的账号标识）；读不到的就是空。"""
     folder = os.path.join(paths.user_dir(), "cache", "scan_cache.d")
@@ -57,10 +61,13 @@ def _legacy():
 
 def load():
     """→ (表, 文件里原来就有吗)。文件不存在就用旧缓存里的历史起头。"""
-    data = _read_json(file_path())
-    if isinstance(data, dict):
-        return data, True
-    return _legacy(), False
+    path = file_path()
+    if not os.path.exists(path):
+        return _legacy(), False
+    data = _read_json(path)
+    if not isinstance(data, dict):
+        raise Unreadable()
+    return data, True
 
 
 def _save(data):
@@ -164,17 +171,20 @@ def update(result, ctx, names, ranges=None):
     if not any(name in names for name in DAY_SOURCES):
         return None
     ranges = ranges or Ranges()
-    data, existed = load()
+    try:
+        data, existed = load()
+    except Unreadable:
+        return "逐日用量表读不出来，本轮没有更新（原文件未动）"
     before = json.dumps(data, sort_keys=True)
     if "cursor" in names:
         from ..quotas import common, cursor
-        state = {}
         try:
             state = cursor.bundle(ctx).get("state") or {}
         except Exception:
-            state = {}
-        _cursor_days(data, result.get("cursor"), result.get("errors"), state,
-                     common.provider_enabled(ctx, "cursor"))
+            state = None     # 这次认不出账号：保留上次的，不清空
+        if state is not None:
+            _cursor_days(data, result.get("cursor"), result.get("errors"), state,
+                         common.provider_enabled(ctx, "cursor"))
     if "zai" in names:
         data["zai"] = ((result.get("zai") or {}).get("usage") or {}).get("days", {}) or {}
     if "grok_bot" in names:

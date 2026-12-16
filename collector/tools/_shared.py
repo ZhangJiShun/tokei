@@ -174,6 +174,12 @@ def is_absolute_project(path):
     return isinstance(path, str) and (path.startswith("/") or bool(_WINDOWS_ABS.match(path)))
 
 
+def public_days(days):
+    """输出给外面的逐日表：去掉账本内部的来源明细（_sources，体积大且只对账本有用）。"""
+    return {key: {k: v for k, v in day.items() if k != "_sources"} if isinstance(day, dict) else day
+            for key, day in days.items()}
+
+
 def merge_day(target, day):
     """把一天（或一条记录）的合计、模型行、速度样本加进 target。"""
     add_usage(target, day.get("in", 0), day.get("out", 0), day.get("cr", 0), day.get("cw", 0),

@@ -421,7 +421,7 @@ def reprice_unpriced(day, tool, book):
 
 class Ledger:
     def __init__(self, path=None, today=None, now=None):
-        self.path = path or os.path.join(paths.user_dir(), "ledger.json")
+        self.path = os.path.abspath(path or os.path.join(paths.user_dir(), "ledger.json"))
         self._today = today
         self._now = now or time.time
         self.data = None

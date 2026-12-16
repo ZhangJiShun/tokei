@@ -18,6 +18,7 @@ from ..core.cache import ToolCache
 from ..core.models import display_name
 from ..core.pricing import strip_context_suffix
 from ..core.timeutil import RANGE_KEYS, local_day, parse_timestamp
+from . import _shared
 
 TOOL = "claude"
 # 解析规则一改，缓存整份作废
@@ -658,7 +659,7 @@ def summarize(files, manifest, book, ranges):
 
     return {
         "ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()},
-        "days": days,
+        "days": _shared.public_days(days),
         "session_name": os.path.basename(session)[:8] if session else "-",
         "session_total": session_total,
     }

@@ -18,6 +18,7 @@ from ..core.compressed import open_log
 from ..core.models import representatives, display_name, token_model_rows
 from ..core.pricing import RESERVE_MODEL, is_reserve_model
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
+from . import _shared
 
 TOOL = "codex"
 RULES_VERSION = 2   # 2：解析状态里多记额度读数（limits）
@@ -634,7 +635,7 @@ def summarize(entries, book, ranges):
                 _add_day(buckets[key], day)
                 buckets[key]["sessions"].update(sessions.get(day_key, ()))
         result[name] = {key: format_range(bucket, book) for key, bucket in buckets.items()}
-        result["reserve_days" if reserve else "days"] = days
+        result["reserve_days" if reserve else "days"] = _shared.public_days(days)
     result["_quota_inputs"] = quota_inputs(entries, merged)
     return result
 
