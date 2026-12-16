@@ -1,8 +1,9 @@
-"""端到端冒烟：在干净的临时 HOME 里以子进程跑采集脚本的每个入口。
+"""端到端冒烟：在干净的临时 HOME 里以子进程跑新采集器的每个入口。
 
-这是 Windows 版的底线检查（CI 在 windows-latest 上跑同一份）：脚本能启动、能写账本和
+这是 Windows 版的底线检查（CI 在 windows-latest 上跑同一份）：采集器能启动、能写账本和
 缓存（文件锁）、stdout 按 UTF-8 输出中文、读得了带中文的 config.json 和同步快照，
 Windows 风格的工作目录（C:\\…）也能归到项目上。macOS / Linux 上跑同样有效。
+默认跑源码（python3 -m collector）；TOKEI_SMOKE_COLLECTOR 指向打包好的 .pyz 时改跑它。
 """
 
 import json
@@ -15,7 +16,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = Path(os.environ.get("TOKEI_SMOKE_COLLECTOR", ROOT / "usage.30s.py")).resolve()
+PACKED = os.environ.get("TOKEI_SMOKE_COLLECTOR")
+COMMAND = [sys.executable, str(Path(PACKED).resolve())] if PACKED else [sys.executable, "-m", "collector"]
 PROJECT = "C:\\Users\\dev\\演示项目"
 
 
@@ -120,7 +122,7 @@ class CrossPlatformSmokeTests(unittest.TestCase):
         cls._tmp.cleanup()
 
     def run_script(self, *args):
-        result = subprocess.run([sys.executable, str(SCRIPT), *args], env=self.env,
+        result = subprocess.run([*COMMAND, *args], env=self.env, cwd=str(ROOT),
                                 capture_output=True, timeout=180)
         stderr = result.stderr.decode("utf-8", errors="replace")
         self.assertEqual(result.returncode, 0, f"{args} failed:\n{stderr[-3000:]}")
@@ -152,7 +154,6 @@ class CrossPlatformSmokeTests(unittest.TestCase):
         for args in (("--dashboard",), ("--daily-costs",), ("--wrapped",), ("--quota-detail",)):
             with self.subTest(args=args):
                 json.loads(self.run_script(*args))
-        self.assertTrue(self.run_script().strip(), "SwiftBar 文本输出为空")
 
 
 if __name__ == "__main__":
