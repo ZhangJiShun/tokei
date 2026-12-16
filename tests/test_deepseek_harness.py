@@ -194,14 +194,8 @@ class DeepSeekHarnessTests(HarnessBase):
 
     def test_slug_spellings_of_one_model_merge_into_one_row(self):
         # 网关修好之前记的是裸名、之后记的是 provider/model，两者是同一个模型
-        book = PriceBook(catalog={"models": {"zcode/glm-5.3-flash": {"in": 0.1, "out": 0.2, "cache_read": 0,
-                                                                     "cache_write": 0,
-                                                                     "canonical_slug": "zcode/glm-5.3-flash"}}},
-                         overrides={}, official={})
-        self.book = book
         rows = self.rows_of([("glm-5.3-flash", 10), ("zcode/GLM-5.3-Flash", 20)])
-        self.assertEqual(sum(rows.values()), 30)
-        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows, {"zcode/GLM-5.3-Flash": 30})
 
     def test_a_release_date_is_not_absorbed_by_the_merge(self):
         # 带日期的版本与基础版是两个模型，不能被归并成一行

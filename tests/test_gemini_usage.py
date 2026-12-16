@@ -173,7 +173,7 @@ class GeminiUsageTests(GeminiBase):
         rows = {row["model_id"]: row for row in updated["models"]}
         for model, (inp, cached, _, _, cost) in models.items():
             row = next(r for r in updated["models"] if r["name"] == display_name(model) or r.get("model_id") == self.book.resolve(model))
-            self.assertAlmostEqual(row["cost"], cost, places=4)
+            self.assertEqual(row["cost"], round(cost, 6))   # 输出成本保留 6 位
         self.assertEqual(again, updated)
         self.assertEqual(len(rows), 2)
 

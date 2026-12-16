@@ -16,7 +16,7 @@ for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
 from collector.commands import daily, wrapped  # noqa: E402
 from collector.commands.inputs import Inputs  # noqa: E402
 from collector.core.pricing import PriceBook  # noqa: E402
-from collector.tools import mimocode, zcode  # noqa: E402
+from collector.tools import mimocode, opencode, zcode  # noqa: E402
 from rewrite_support import CollectorTestCase  # noqa: E402
 
 
@@ -75,8 +75,7 @@ class ZCodeMiMoCodeTests(CollectorTestCase):
         mscan = mimocode.scan(priced, self.ranges, cache_dir=self.cache)
         self.assertEqual(mimocode.database(), os.path.realpath(mimo_db))
         with mock.patch.object(zcode, "read_database", side_effect=AssertionError("ZCode database was rescanned")), \
-             mock.patch.object(mimocode, "read_database", side_effect=AssertionError("MiMoCode database was rescanned"),
-                               create=True):
+             mock.patch.object(opencode, "read_database", side_effect=AssertionError("MiMoCode database was rescanned")):
             self.assertEqual(zcode.scan(self.book, self.ranges, cache_dir=self.cache), zscan)
             self.assertEqual(mimocode.scan(priced, self.ranges, cache_dir=self.cache), mscan)
 
