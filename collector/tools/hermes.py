@@ -9,14 +9,14 @@ import os
 import re
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.models import display_name
 from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "hermes"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日记录带小时分布
 
 # 2026-06-04 18:03:59,497 INFO [...] API call #1: model=grok-4.3 provider=... in=17277 out=326 ... latency=5.9s
 _API_CALL = re.compile(
@@ -128,7 +128,8 @@ def _session_starts(records, sessions):
 
 
 def _hermes_day():
-    return {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0, "sessions": 0, "models": {}}
+    return {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0, "sessions": 0, "models": {},
+            "hours": [0] * 24}
 
 
 def read_database(path, book):
@@ -159,9 +160,10 @@ def read_database(path, book):
                     continue
                 day_key = datetime.fromtimestamp(starts[session_id]).astimezone().date().isoformat()
                 day = days.setdefault(day_key, _hermes_day())
-                _shared.add_usage(day, int(row.get("input_tokens") or 0), int(row.get("output_tokens") or 0),
-                                  int(row.get("cache_read_tokens") or 0), int(row.get("cache_write_tokens") or 0),
-                                  int(row.get("reasoning_tokens") or 0), _cost(row), book.identity(row.get("model")))
+                amounts = [int(row.get(key) or 0) for key in ("input_tokens", "output_tokens", "cache_read_tokens",
+                                                              "cache_write_tokens", "reasoning_tokens")]
+                _shared.add_usage(day, *amounts, _cost(row), book.identity(row.get("model")))
+                day["hours"][datetime.fromtimestamp(starts[session_id]).astimezone().hour] += sum(amounts)
                 if session_id in sessions:
                     counted.setdefault(day_key, set()).add(session_id)
             for day_key, ids in counted.items():
@@ -207,6 +209,7 @@ def _merge_day(target, day, fields):
         target[key] += day.get(key, 0)
     target["cost"] += day.get("cost", 0)
     target["sessions"] += day.get("sessions", 0)
+    _shared.add_hours(target, day.get("hours") or [])
     for model, usage in (day.get("models") or {}).items():
         row = target["models"].setdefault(model, dict.fromkeys(fields, 0))
         for key in fields:
@@ -254,7 +257,7 @@ def scan(book, ranges, cache_dir=None):
             if ranges.keys_for(day_key):
                 _merge_day(days.setdefault(day_key, _hermes_day()), day, _DAY_MODEL_FIELDS)
     buckets = {key: dict(_hermes_day(), perf={}) for key in RANGE_KEYS}
-    for day_key, day in days.items():
+    for day_key, day in ledger.reconcile("hermes", days).items():
         for key in ranges.keys_for(day_key):
             _merge_day(buckets[key], day, _RANGE_MODEL_FIELDS)
     for log_days in per_log:

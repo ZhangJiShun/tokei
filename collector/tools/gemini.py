@@ -10,7 +10,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.models import display_name
 from ..core.pricing import _effort_aliases
@@ -33,6 +33,9 @@ _ROLE_MODELS = price_data.ANTIGRAVITY_ROLE_MODELS
 # 价格按 Antigravity 角色核实过的模型；这些模型的不同写法合成一行
 _ANTIGRAVITY_MODELS = frozenset((*_ROLE_MODELS.values(), *_EFFORT.values()))
 _FIELDS = ("in", "out", "cached", "thoughts")
+# 逐日记录里的口径版本：账本按它判断新记录能否替换旧记录（改了解析口径就升版本）
+LEDGER_VERSION = 3
+ROLE_PRICING_VERSION = 2
 
 
 # ---------------------------------------------------------------- 找文件
@@ -486,24 +489,30 @@ def summarize(entries, book, ranges):
             model = event.get("model") or "unknown"
             values = {key: event[key] for key in _FIELDS}
             values["cost"] = event_cost(book, model, *(values[k] for k in _FIELDS))
-            day = days.setdefault(located[0], dict(_new_day(), sessions=set()))
+            day = days.setdefault(located[0], dict(
+                _new_day(), sessions=set(), hours=[0] * 24,
+                _ledger_version=LEDGER_VERSION, _role_pricing_version=ROLE_PRICING_VERSION))
             if event.get("timing"):
                 ttft, stream = event["timing"]
                 perf.add_sample(day.setdefault("perf", {}), model, values["out"], stream, ttft)
             _add(day, values)
             day["sessions"].add(sid)
+            day["hours"][located[1]] += values["in"] + values["out"] + values["thoughts"]
             _add(day["models"].setdefault(model, _new_row()), values)
 
     buckets = {key: dict(_new_day(), sessions=set()) for key in RANGE_KEYS}
-    for day_key, day in days.items():
+    for day_key, day in days.items():   # 会话数只能来自现存日志（被清掉的日志无从归属）
+        for key in ranges.keys_for(day_key):
+            buckets[key]["sessions"].update(day["sessions"])
+    for day_key, day in ledger.reconcile("gemini", days).items():
         for key in ranges.keys_for(day_key):
             bucket = buckets[key]
-            bucket["sessions"].update(day["sessions"])
-            _add(bucket, day)
+            _add(bucket, {field: day.get(field, 0) for field in (*_FIELDS, "cost")})
             if day.get("perf"):
                 perf.merge(bucket.setdefault("perf", {}), day["perf"])
-            for model, usage in day["models"].items():
-                _add(bucket["models"].setdefault(model, _new_row()), usage)
+            for model, usage in (day.get("models") or {}).items():
+                _add(bucket["models"].setdefault(model, _new_row()),
+                     {field: usage.get(field, 0) for field in (*_FIELDS, "cost")})
     for day in days.values():
         day["sessions"] = sorted(day["sessions"])
     return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()}, "days": days}

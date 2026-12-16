@@ -5,6 +5,7 @@ import json
 import sys
 
 from . import quotas as quota_sources
+from .core.ledger import Ledger
 from .core.output import collect
 from .tools import SCANNERS
 
@@ -39,6 +40,8 @@ def main(argv=None):
     for flag in ("dashboard", "daily-costs", "wrapped", "projects", "quota-detail"):
         parser.add_argument(f"--{flag}", action="store_true", help=f"输出 {flag} 的 JSON")
     parser.add_argument("--period", default="all", help="统计范围：all、1d、7d、30d、365d（用于 --dashboard 等）")
+    parser.add_argument("--ledger-file", help="历史账本文件（默认 ~/.tokei/ledger.json）")
+    parser.add_argument("--no-ledger", action="store_true", help="不读写历史账本，只看现存日志")
     args = parser.parse_args(argv)
     from .commands import cli
     for command in cli.FLAGS:
@@ -47,7 +50,9 @@ def main(argv=None):
     tools = _names(args.tools, list(SCANNERS), parser, "工具")
     known = quota_sources.available()
     quotas = known if args.quotas.strip() == "all" else _names(args.quotas, known, parser, "额度来源")
-    result = collect(SCANNERS, tools, cache_dir=args.cache_dir, with_days=args.with_days, quotas=quotas)
+    ledger = None if args.no_ledger else Ledger(args.ledger_file)
+    result = collect(SCANNERS, tools, cache_dir=args.cache_dir, with_days=args.with_days, quotas=quotas,
+                     ledger=ledger, provider_days=ledger is not None)
     json.dump(result, sys.stdout, ensure_ascii=False, default=_default)
     sys.stdout.write("\n")
     return 0

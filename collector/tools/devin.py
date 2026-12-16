@@ -9,14 +9,15 @@ import os
 import re
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.models import display_name, token_model_rows
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
 
 TOOL = "devin"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日带小时、项目、成本口径版本
+COST_VERSION = 7    # 账本里成本口径的版本
 NO_MODEL = "devin"          # 消息和会话都没写模型时记在这一行
 _EFFORT = re.compile(r"-(?:minimal|low|medium|high|xhigh|max)$", re.IGNORECASE)
 
@@ -130,7 +131,7 @@ def _message(raw):
     return message if isinstance(message, dict) else None
 
 
-def read_days(rows, session_models, book):
+def read_days(rows, session_models, session_projects, book):
     """消息行（会话, 节点, 消息 JSON, 行时间）→ 逐日用量。
 
     同一次回复会写进两个兄弟节点（时刻和用量完全一样）：同一会话里「消息自带的时刻 + 模型 + 四个数」
@@ -176,7 +177,18 @@ def read_days(rows, session_models, book):
                     + cr / 1e6 * price["cache_read"] + cw / 1e6 * price["cache_write"])
         day_key = when.date().isoformat()
         day = days.setdefault(day_key, _shared.new_day())
+        day["_cost_version"] = COST_VERSION
         _shared.add_usage(day, inp, out, cr, cw, 0, cost, shown)
+        day["hours"][when.hour] += inp + out + cr + cw
+        directory = session_projects.get(session_id)
+        if directory:
+            bucket = day.setdefault("projects", {}).setdefault(
+                directory, {"tokens": 0, "cost": 0.0, "models": {}, "sessions": []})
+            bucket["tokens"] += inp + out + cr + cw
+            bucket["cost"] += cost
+            bucket["models"][shown] = bucket["models"].get(shown, 0) + inp + out + cr + cw
+            if session_id not in bucket["sessions"]:
+                bucket["sessions"].append(str(session_id))
         # Devin 自己记了首字延迟和总耗时
         ttft_ms, total_ms = metrics.get("ttft_ms"), metrics.get("total_time_ms")
         if isinstance(ttft_ms, (int, float)) and isinstance(total_ms, (int, float)):
@@ -196,30 +208,43 @@ def read_database(path, book):
         if not {"session_id", "chat_message", "created_at"} <= columns.keys():
             return {}
         session_columns = {row[1] for row in connection.execute("PRAGMA table_info(sessions)")}
-        session_models, sessions_read = {}, False
+        session_models, session_projects, sessions_read = {}, {}, False
         if "id" in session_columns:
             model = "model" if "model" in session_columns else "NULL"
+            directory = "working_directory" if "working_directory" in session_columns else "NULL"
             try:
-                for session_id, name in connection.execute(f"SELECT id, {model} FROM sessions"):
+                for session_id, name, workdir in connection.execute(
+                        f"SELECT id, {model}, {directory} FROM sessions"):
                     sessions_read = True
                     if isinstance(name, str) and name.strip():
                         session_models[session_id] = name.strip()
+                    if _shared.is_absolute_project(workdir):
+                        session_projects[session_id] = workdir
             except Exception:
                 sessions_read = False
         node = "node_id" if "node_id" in columns else "rowid"
         query = (f"SELECT session_id, {node}, chat_message, created_at FROM message_nodes {{}} "
                  f"ORDER BY created_at ASC, {node} ASC")
         if not (sessions_read and "last_activity_at" in session_columns and _indexed_by_session(connection, columns)):
-            return read_days(connection.execute(query.format("")), session_models, book)
+            return read_days(connection.execute(query.format("")), session_models, session_projects, book)
         # 新版库：逐会话算、按会话 ID 顺序并进逐日（同成本模型行的先后、成本相加顺序都以此为准）
         days = {}
         for (session_id,) in connection.execute("SELECT session_id FROM message_nodes GROUP BY session_id").fetchall():
             part = read_days(connection.execute(query.format("WHERE session_id = ?"), (session_id,)),
-                             session_models, book)
+                             session_models, session_projects, book)
             for day_key, day in part.items():
                 merged = days.setdefault(day_key, dict(_shared.new_day(), sessions=[]))
                 _shared.merge_day(merged, day)
+                merged["_cost_version"] = COST_VERSION
                 merged["sessions"].extend(day["sessions"])
+                for directory, data in day.get("projects", {}).items():
+                    stats = merged.setdefault("projects", {}).setdefault(
+                        directory, {"tokens": 0, "cost": 0.0, "models": {}, "sessions": []})
+                    stats["tokens"] += data["tokens"]
+                    stats["cost"] += data["cost"]
+                    stats["sessions"].extend(data["sessions"])
+                    for name, tokens in data["models"].items():
+                        stats["models"][name] = stats["models"].get(name, 0) + tokens
         return days
     finally:
         connection.close()
@@ -253,12 +278,12 @@ def scan(book, ranges, cache_dir=None):
             entry = {"sig": signature, "days": read_database(path, book)}
             cache.put(path, entry)
         live[path] = entry
-        days = {key: day for key, day in entry["days"].items() if ranges.keys_for(key)}
+        days = entry["days"]
     cache.keep_only(live)
     cache.save()
 
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
-    for day_key, day in days.items():
+    for day_key, day in ledger.reconcile(TOOL, days).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day.get("sessions", []))

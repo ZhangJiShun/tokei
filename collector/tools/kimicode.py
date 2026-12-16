@@ -7,18 +7,20 @@
 """
 
 import glob
+import hashlib
 import json
 import math
 import os
 from datetime import datetime
 
-from ..core import paths
+from ..core import ledger, paths
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
 
 TOOL = "kimicode"
-RULES_VERSION = 1
+COST_VERSION = 6   # 账本按它判断新记录能否替换旧记录
+RULES_VERSION = 2   # 逐日记录带小时分布
 
 
 def roots():
@@ -60,6 +62,33 @@ def session_of(path):
         state = state if isinstance(state, dict) else {}
         return str(state.get("id") or os.path.basename(session_dir))
     return os.path.basename(agent_dir)
+
+
+def project_map():
+    """老协议的会话目录名是工作目录路径的 md5（可带运行环境前缀）：从各数据根的 kimi.json 反查路径。"""
+    result = {}
+    for root in roots():
+        metadata = _shared.read_json(os.path.join(root, "kimi.json"), {})
+        for item in metadata.get("work_dirs", []) if isinstance(metadata, dict) else []:
+            project = item.get("path") if isinstance(item, dict) else None
+            if not isinstance(project, str) or not project:
+                continue
+            digest = hashlib.md5(project.encode("utf-8")).hexdigest()
+            result[digest] = project
+            kaos = item.get("kaos")
+            if isinstance(kaos, str) and kaos:
+                result[f"{kaos}_{digest}"] = project
+    return result
+
+
+def project_of(path, legacy):
+    """wire 所属会话的工作目录：协议 1.5 取会话目录 state.json 的 cwd，协议 1 用目录名反查。"""
+    agent_dir = os.path.dirname(path)
+    if os.path.basename(os.path.dirname(agent_dir)) == "agents":
+        state = _shared.read_json(os.path.join(os.path.dirname(os.path.dirname(agent_dir)), "state.json"), {})
+        project = state.get("cwd") if isinstance(state, dict) else None
+        return project if isinstance(project, str) and project else None
+    return legacy.get(os.path.basename(os.path.dirname(agent_dir)))
 
 
 def _token(value):
@@ -117,6 +146,7 @@ def read_wire(path, exclude=None, seen=None):
     def add(when, inp, out, cr, cw, model=None):
         day = days.setdefault(when.date().isoformat(), _shared.new_day())
         _shared.add_usage(day, inp, out, cr, cw, model=model)
+        day["hours"][when.hour] += inp + out + cr + cw
 
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as handle:
@@ -190,6 +220,7 @@ def scan(book, ranges, cache_dir=None):
     mirrors = {main: tuple(agents) for agents, main in groups if main and agents}
     files = sorted({p for agents, main in groups for p in agents + ([main] if main else [])})
     cache = ToolCache(TOOL, RULES_VERSION, cache_dir, valid_entry=valid_entry).load()
+    legacy_projects = project_map()
     entries = {}
     for path in files:
         signature = _signature(path)
@@ -208,24 +239,31 @@ def scan(book, ranges, cache_dir=None):
                     read_wire(agent, seen=exclude)
             entry = {"sig": signature, "days": read_wire(path, exclude=exclude), "sid": sid}
             cache.put(path, entry)
-        elif entry.get("sid") != sid:
+        if entry.get("sid") != sid:
             entry = dict(entry, sid=sid)
             cache.put(path, entry)
+        # 工作目录可能在日志不变时改变（kimi.json、state.json），不进缓存签名，每轮重新取
+        entry = dict(entry, proj=project_of(path, legacy_projects))
         entries[path] = entry
     cache.keep_only(entries)
     cache.save()
 
-    days, sessions = {}, {}
+    days, sessions, projects = {}, {}, {}
     for path, entry in entries.items():
         for day_key, day in entry["days"].items():
             if not ranges.keys_for(day_key):
                 continue
             _shared.merge_day(days.setdefault(day_key, _shared.new_day()), day)
             sessions.setdefault(day_key, set()).add(entry["sid"] or path)
+            if entry.get("proj"):
+                projects.setdefault(day_key, set()).add(entry["proj"])
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
     for day_key, day in days.items():
         day["sessions"] = sorted(sessions.get(day_key, set()))
+        day["_cost_version"] = COST_VERSION
+        day["projects"] = sorted(projects.get(day_key, set()))
+    for day_key, day in ledger.reconcile("kimicode", days, _shared.file_sources(entries, "sid")).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
-            buckets[key]["sessions"].update(day["sessions"])
+            buckets[key]["sessions"].update(day.get("sessions", []))
     return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}

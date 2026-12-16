@@ -12,13 +12,14 @@ import math
 import os
 from datetime import datetime, timezone
 
-from ..core import paths
+from ..core import ledger, paths
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "copilot"
-RULES_VERSION = 1
+LEDGER_VERSION = 7   # 逐日记录的口径版本，账本据此替换旧版本算错的天
+RULES_VERSION = 2   # 2：逐日记录带项目
 _DB_SUFFIXES = (".db", ".sqlite")
 _ALIASES = (("inputTokens", "input_tokens", "prompt_tokens", "input"),
             ("outputTokens", "output_tokens", "completion_tokens", "output"),
@@ -153,6 +154,8 @@ def add_record(days, day_key, event):
     _merge(day, event["usage"])
     if event["session"] not in day.setdefault("sessions", []):
         day["sessions"].append(event["session"])
+    if event.get("project"):
+        day.setdefault("projects", {}).setdefault(event["project"], {})
 
 
 # ---------------------------------------------------------------- 一个文件
@@ -166,7 +169,7 @@ def read_database(path):
             "SELECT e.session_id, e.model, e.input_tokens, e.output_tokens, e.cache_read_tokens, "
             "e.cache_write_tokens, e.reasoning_tokens, e.created_at, s.cwd FROM assistant_usage_events e "
             "LEFT JOIN sessions s ON s.id = e.session_id").fetchall()
-        for session, model, inp, out, cr, cw, reason, created, _cwd in rows:
+        for session, model, inp, out, cr, cw, reason, created, cwd in rows:
             local = moment(created)
             if local is None:
                 continue
@@ -174,6 +177,8 @@ def read_database(path):
             visible, thinking = split_output(out, reason)
             _report(day, inp, cr, cw)
             _shared.add_usage(day, out=visible, reason=thinking, model=model)
+            if isinstance(cwd, str) and cwd:
+                day.setdefault("projects", {}).setdefault(cwd, {})
             if isinstance(session, str) and session:
                 if session not in day.setdefault("sessions", []):
                     day["sessions"].append(session)
@@ -364,20 +369,44 @@ def scan(book, ranges, cache_dir=None):
     cache.keep_only(entries)
     cache.save()
 
-    days, day_sessions = {}, {}
+    days, day_sessions, day_projects = {}, {}, {}
     for path, by_day in canonical_days(entries).items():
         for day_key, day in by_day.items():
             if not ranges.keys_for(day_key):
                 continue
             _shared.merge_day(days.setdefault(day_key, _shared.new_day()), day)
             day_sessions.setdefault(day_key, set()).update(day.get("sessions") or [entries[path]["sid"]])
-    buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
+            day_projects.setdefault(day_key, set()).update(day.get("projects") or {})
     for day_key, day in days.items():
+        # 口径升级：账本按版本号换掉之前重复计算的天
+        day["_ledger_version"] = LEDGER_VERSION
         day["sessions"] = sorted(day_sessions.get(day_key, set()))
+        day["projects"] = sorted(day_projects.get(day_key, set()))
+    _upgrade_archived_days(days)
+    buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
+    for day_key, day in ledger.reconcile("copilot", days).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
-            buckets[key]["sessions"].update(day["sessions"])
+            buckets[key]["sessions"].update(day.get("sessions") or day_sessions.get(day_key, set()))
     return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
+
+
+def _upgrade_archived_days(live):
+    """账本里已经没有日志可对的老天：输入、缓存、成本不可信，一律清零（版本 5 以前连输出也按含推理的口径重拆）。"""
+    active = ledger.active()
+    if active is None:
+        return
+    for day_key, day in active.stored_days("copilot").items():
+        if day_key in live or not isinstance(day, dict) or day.get("_ledger_version", 0) >= LEDGER_VERSION:
+            continue
+        legacy = day.get("_ledger_version", 0) < 5
+        for value in [day, *day.get("models", {}).values()]:
+            if legacy:
+                value["out"], value["reason"] = split_output(value.get("out"), value.get("reason"))
+            for key in ("in", "cr", "cw", "cost", "cost_cny"):
+                value[key] = 0
+        day["_ledger_version"] = LEDGER_VERSION
+        active.mark_dirty([day_key])
 
 
 def format_range(bucket, book):

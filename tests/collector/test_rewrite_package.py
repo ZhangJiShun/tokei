@@ -29,7 +29,10 @@ class PackageTests(CollectorTestCase):
     def run_collector(self, command, cache):
         env = dict(os.environ, TOKEI_HOME=self.tokei_home, PYTHONDONTWRITEBYTECODE="1")
         env.pop("PYTHONPATH", None)
-        output = subprocess.run(command + ["--with-days", "--cache-dir", cache], cwd=self.work, env=env,
+        # 每次运行用自己的账本：两次运行共用一份的话，第二次会读到第一次留下的历史
+        output = subprocess.run(command + ["--with-days", "--cache-dir", cache,
+                                           "--ledger-file", os.path.join(cache + "-ledger", "ledger.json")],
+                                cwd=self.work, env=env,
                                 check=True, stdout=subprocess.PIPE).stdout
         result = json.loads(output)
         result["_meta"].pop("generated_at")

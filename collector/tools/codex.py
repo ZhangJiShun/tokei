@@ -12,12 +12,13 @@ import os
 import re
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.compressed import open_log
 from ..core.models import representatives, display_name, token_model_rows
 from ..core.pricing import RESERVE_MODEL, is_reserve_model
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
+from . import _shared
 
 TOOL = "codex"
 RULES_VERSION = 2   # 2：解析状态里多记额度读数（limits）
@@ -598,6 +599,7 @@ def summarize(entries, book, ranges):
 
     accounts = {False: ({}, {}), True: ({}, {})}   # Reserve? → (按天, 按天会话)
     hours = {False: {}, True: {}}
+    sources = {False: {}, True: {}}   # Reserve? → {会话: {日期: 这个会话当天的贡献}}
     for path, entry in kept.items():
         identity = str(entry["sid"] or path)
         for day_key, day in per_file[path].items():
@@ -607,32 +609,102 @@ def summarize(entries, book, ranges):
                 bucket = hours[reserve].setdefault(day_key, [0] * 24)
                 for hour, amount in enumerate(day["_hours"][reserve]):
                     bucket[hour] += amount
+                snapshot = sources[reserve].setdefault(identity, {})
+                snapshot[day_key] = _source_day(snapshot.get(day_key), part, day["_hours"][reserve])
                 days, sessions = accounts[reserve]
                 if day_key in days:
                     _add_day(days[day_key], part)
                 else:
                     days[day_key] = part
                 sessions.setdefault(day_key, set()).add(identity)
+    for reserve in (False, True):
+        for day_key, day in accounts[reserve][0].items():
+            day["hours"] = hours[reserve][day_key]
+            day["model_hours"] = {}
+
+    _migrate_mixed_ledger(sources[False], sources[True])
+    merged = {False: ledger.reconcile("codex", accounts[False][0], sources[False]),
+              True: ledger.reconcile("codex_reserve", accounts[True][0], sources[True])}
 
     result = {}
     for reserve, name in ((False, "ranges"), (True, "reserve_ranges")):
-        days, sessions = accounts[reserve]
+        days, sessions = merged[reserve], accounts[reserve][1]
         buckets = {key: dict(_new_day(), sessions=set()) for key in RANGE_KEYS}
         for day_key, day in days.items():
             for key in ranges.keys_for(day_key):
                 _add_day(buckets[key], day)
                 buckets[key]["sessions"].update(sessions.get(day_key, ()))
         result[name] = {key: format_range(bucket, book) for key, bucket in buckets.items()}
-        result["reserve_days" if reserve else "days"] = days
-    result["_quota_inputs"] = quota_inputs(entries, accounts, hours)
+        result["reserve_days" if reserve else "days"] = _shared.public_days(days)
+    result["_quota_inputs"] = quota_inputs(entries, merged)
     return result
 
 
-def quota_inputs(entries, accounts, hours):
+def _source_day(previous, part, hours):
+    """一个会话当天的贡献（带小时分布和口径版本），同一会话的多个文件合并成一份。"""
+    day = ledger.combine(previous or {}, dict(part, hours=list(hours), model_hours={}))
+    day["_accounting_version"] = ledger.CODEX_ACCOUNTING_VERSION
+    day["_ledger_version"] = ledger.CODEX_ACCOUNTING_VERSION
+    return day
+
+
+def _migrate_mixed_ledger(main_sources, reserve_sources):
+    """旧账本里的 Codex 天把主账和 Reserve 混在一起记：按现在拆开后的来源快照重建这些天。
+    某天现存日志里出现了 Reserve 用量，就把这天里这些来源的快照整体换成拆分后的版本；
+    没有来源明细的老记录，余量留在 legacy（合计减去现存日志里能看到的）。"""
+    active = ledger.active()
+    if active is None:
+        return
+    stored = active.data.setdefault("tools", {}).setdefault("codex", {})
+    by_day = {False: {}, True: {}}
+    for reserve, sources in ((False, main_sources), (True, reserve_sources)):
+        for identity, days in sources.items():
+            for day_key, day in days.items():
+                by_day[reserve].setdefault(day_key, {})[ledger.source_id(identity)] = day
+    version = ledger.CODEX_ACCOUNTING_VERSION
+    changed = False
+    for day_key, reserve_current in by_day[True].items():
+        kept = stored.get(day_key)
+        if not isinstance(kept, dict):
+            continue
+        main_current = by_day[False].get(day_key, {})
+        if "_sources" not in kept:
+            actual = {}
+            for source in [*main_current, *(s for s in reserve_current if s not in main_current)]:
+                actual = ledger.combine(actual, main_current.get(source, {}))
+                actual = ledger.combine(actual, reserve_current.get(source, {}))
+            legacy = ledger.codex_legacy_day(ledger.combine(kept, actual, subtract=True))
+            legacy["_accounting_version"] = version
+            legacy["_ledger_version"] = version
+            snapshots = {"legacy": legacy} if _has_usage_loose(legacy) else {}
+        else:
+            snapshots = dict(kept.get("_sources") or {})
+        for source in reserve_current:
+            # 现在的事件缓存是这个来源的准绳：同一口径版本也要换，这样补记的 Reserve 才会从主账里挪走
+            replacement = main_current.get(source) or {"_accounting_version": version, "_ledger_version": version}
+            if snapshots.get(source) != replacement:
+                snapshots[source] = replacement
+        total = {}
+        for snapshot in snapshots.values():
+            total = ledger.combine(total, snapshot)
+        total["_sources"] = snapshots
+        total["_ledger_version"] = version
+        if kept != total:
+            stored[day_key] = total
+            changed = True
+    if changed:
+        active.mark_dirty()
+
+
+def _has_usage_loose(day):
+    return bool(day.get("models")) or any(day.get(key, 0) for key in ("in", "cached", "out", "reason", "cost"))
+
+
+def quota_inputs(entries, merged):
     """给额度查询（collector/quotas/codex.py）的中间数据，不进输出。
 
     limits：全部文件（含非正本）里时间最新的读数，"codex"（主额度）、"any"（任意一条）、"reserve"；
-    days：主账 / Reserve 逐日的 in（含缓存）、out 和 24 小时分布。
+    days：主账 / Reserve 与账本合并后逐日的 in（含缓存）、out 和 24 小时分布（日志被清理的天靠账本）。
     """
     latest = {}
     for entry in entries.values():
@@ -641,9 +713,8 @@ def quota_inputs(entries, accounts, hours):
                 latest[slot] = kept
     days = {}
     for reserve, name in ((False, "main"), (True, "reserve")):
-        days[name] = {day_key: {"in": day["in"], "out": day["out"],
-                                "hours": hours[reserve].get(day_key, [0] * 24)}
-                      for day_key, day in accounts[reserve][0].items()}
+        days[name] = {day_key: {key: day[key] for key in ("in", "out", "hours") if key in day}
+                      for day_key, day in merged[reserve].items() if isinstance(day, dict)}
     return {"limits": latest, "days": days}
 
 
