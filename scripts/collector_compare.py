@@ -45,7 +45,7 @@ OLD_SCRIPT = os.path.join(REPO, "usage.30s.py")
 DEFAULT_TOOLS = ("claude", "codex")
 RANGES = ("today", "yesterday", "week", "last_week", "month", "year", "all")
 # 只在旧脚本账本里有用、新采集器不输出的逐日字段（另外 "_" 开头的是旧脚本账本的口径版本号，也不比）
-OLD_ONLY_DAY_FIELDS = {"projects", "hours", "model_hours"}
+OLD_ONLY_DAY_FIELDS = set()
 REL_TOL = 1e-9
 _TOKENS = ("in", "out", "cr", "cw", "reason", "cost")
 # 每个工具：旧脚本里的扫描函数、账本里的名字、要克隆进快照的目录和文件（相对 HOME）、
