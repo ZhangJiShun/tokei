@@ -1,16 +1,16 @@
-# Tokei Collector Skill
+# Tokei 采集器（给远程 Agent 用）
 
-采集本机 AI 工具用量数据,同步到共享 Git 仓库,供 Tokei 面板聚合展示。
+在一台设备上读取本机各 AI 工具的用量，写进共享的 Git 仓库，让 Tokei 面板把多台设备汇总起来看。
 
-## 安装
+## 怎么装
 
-告诉远程 Agent:
+对远程机器上的 Agent 说：
 
 ```
 安装 tokei-collector skill,同步仓库: <your-repo-url>,设备名: <server-name>
 ```
 
-Agent 执行以下命令即可:
+Agent 只需运行下面这条命令：
 
 ```bash
 curl -sL https://raw.githubusercontent.com/<user>/tokei-sync/main/install.sh | bash -s -- \
@@ -18,23 +18,23 @@ curl -sL https://raw.githubusercontent.com/<user>/tokei-sync/main/install.sh | b
   --name <server-name>
 ```
 
-## 工作原理
+## 装完之后发生什么
 
-1. 克隆同步 Git 仓库到 `~/.tokei/sync/`
-2. 每 30 分钟执行 `tokei-collector.pyz --json` 采集本机所有 AI 工具用量
-3. 写入 `~/.tokei/sync/<device-name>.json`
-4. 仅提交本机 JSON，再通过 `git fetch + rebase + push` 重试同步，避免多设备并发分叉
-5. 本地 Tokei 从同一仓库读取,自动聚合所有设备数据
+1. 同步仓库被克隆到 `~/.tokei/sync/`。
+2. 定时任务默认每 30 分钟运行一次 `tokei-collector.pyz --json`，采集本机所有受支持工具的用量。
+3. 结果写成 `~/.tokei/sync/<设备名>.json`。
+4. 只提交这一份本机文件，再用 `git fetch` + `rebase` + `push` 推送，失败会重试，这样多台设备同时推送也不会分叉。
+5. 本机的 Tokei 从同一个仓库读取，自动汇总所有设备。
 
-## 支持的工具
+## 会读哪些工具的本地记录
 
-自动采集以下工具的本地日志(有就采,没有跳过):
+装了就读，没装就跳过：
 
 - Claude Code (`~/.claude/`)
 - Codex (`~/.codex/`)
 - Gemini CLI (`~/.gemini/`)
 - Grok Build (`~/.grok/`)
-- Qoder Desktop (`~/Library/Application Support/Qoder/`)
+- Qoder 桌面版 (`~/Library/Application Support/Qoder/`)
 - QoderWork (`~/Library/Application Support/QoderWork/`)
 - Qoder CLI (`~/.qoder/projects/`)
 - Qoder CN (`~/.qoder-cn/projects/`)
@@ -57,6 +57,6 @@ curl -sL https://raw.githubusercontent.com/<user>/tokei-sync/main/install.sh | b
 ## 卸载
 
 ```bash
-crontab -l | grep -v "tokei-sync.sh" | crontab -
+crontab -l | grep -v "tokei/sync.sh" | crontab -
 rm -rf ~/.tokei/
 ```

@@ -130,8 +130,9 @@ def usage_cost(usage, model, book):
         return 0.0
     price = book.price(price_id)
     inp, out, cr, cw, _reason = usage_tokens(usage)
-    return (inp * price["in"] + out * price["out"] + cr * price["cache_read"]
+    cost = (inp * price["in"] + out * price["out"] + cr * price["cache_read"]
             + cw * price["cache_write"]) / 1e6
+    return cost * book.grok_long_prompt_factor(price_id, inp + cr + cw)
 
 
 def stream_seconds(persisted, started):

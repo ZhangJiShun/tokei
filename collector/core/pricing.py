@@ -379,6 +379,11 @@ class PriceBook:
             cost *= data.CLAUDE_FAST_MULTIPLIERS.get(self.identity(model), 1.0)
         return cost + int(web_searches or 0) * data.CLAUDE_WEB_SEARCH_USD
 
+    def grok_long_prompt_factor(self, model, prompt_tokens):
+        """xAI 单次请求提示达到门槛时整次的价格倍数；没有这一档的型号、没达到门槛都是 1。"""
+        tier = data.GROK_LONG_PROMPT_TIERS.get(self.pricing_id(model))
+        return tier[1] if tier and prompt_tokens >= tier[0] else 1.0
+
     def has_long_prompt_tier(self, model):
         return self.resolve(model) in data.CLAUDE_LONG_PROMPT_TIERS
 
