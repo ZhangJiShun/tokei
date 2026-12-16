@@ -277,7 +277,9 @@ private enum UpdaterSecurityCheck {
         try makeImage(volume: "TokeiTest", under: root.appendingPathComponent("dmg-good"), to: first.dmgURL) { folder in
             try buildSignedApp(at: folder.appendingPathComponent("Tokei.app"), version: "new")
         }
-        try expect(try runScript(in: first, replacing: installed) == 0, "合法的新版安装成功")
+        let good = try runScript(in: first, replacing: installed)
+        try expect(good.status == 0, "合法的新版安装成功")
+        try expect(good.opened == [installed.path], "装完打开的是装好的新版，只打开一次")
         try expect(try version(of: installed) == "new", "新版拷了进去")
         try expect(!fm.fileExists(atPath: first.rootURL.path), "装完清掉工作目录")
         try expect(!fm.fileExists(atPath: first.backupURL(for: installed).path), "成功后删掉备份")
@@ -289,7 +291,9 @@ private enum UpdaterSecurityCheck {
             try buildSignedApp(at: app, version: "tampered")
             try Data("modified after signing".utf8).write(to: app.appendingPathComponent("Contents/Resources/version.txt"))
         }
-        try expect(try runScript(in: tampered, replacing: installed) != 0, "被篡改的包必须拒绝")
+        let refused = try runScript(in: tampered, replacing: installed)
+        try expect(refused.status != 0, "被篡改的包必须拒绝")
+        try expect(refused.opened == [installed.path], "拒绝后把原来那个版本重新打开")
         try expect(try version(of: installed) == "new", "拒绝后已装版本不变")
         try expect(!fm.fileExists(atPath: tampered.rootURL.path), "拒绝后也清掉工作目录")
 
@@ -301,7 +305,7 @@ private enum UpdaterSecurityCheck {
         try makeImage(volume: "TokeiLinkTest", under: root.appendingPathComponent("dmg-link"), to: disguised.dmgURL) { folder in
             try fm.createSymbolicLink(atPath: folder.appendingPathComponent("Tokei.app").path, withDestinationPath: elsewhere.path)
         }
-        try expect(try runScript(in: disguised, replacing: installed) != 0, "替身链接冒充的包必须拒绝")
+        try expect(try runScript(in: disguised, replacing: installed).status != 0, "替身链接冒充的包必须拒绝")
         try expect(try version(of: installed) == "new", "拒绝后已装版本不变")
         var isFolder: ObjCBool = false
         let link = try? fm.destinationOfSymbolicLink(atPath: installed.path)
@@ -324,7 +328,9 @@ private enum UpdaterSecurityCheck {
         try makeImage(volume: "TokeiLockTest", under: root.appendingPathComponent("dmg-lock"), to: space.dmgURL) { folder in
             try buildSignedApp(at: folder.appendingPathComponent("Tokei.app"), version: "fresh")
         }
-        try expect(try runScript(in: space, replacing: installed) == 0, "删不掉备份不算安装失败")
+        let locked = try runScript(in: space, replacing: installed)
+        try expect(locked.status == 0, "删不掉备份不算安装失败")
+        try expect(locked.opened == [installed.path], "删不掉备份时只打开一次新版，不再回头打开旧版")
         try expect(try version(of: installed) == "fresh", "删不掉备份时新版仍在原处")
     }
 
@@ -332,11 +338,41 @@ private enum UpdaterSecurityCheck {
         try String(contentsOf: app.appendingPathComponent("Contents/Resources/version.txt"), encoding: .utf8)
     }
 
-    private static func runScript(in workspace: UpdateWorkspace, replacing app: URL) throws -> Int32 {
+    /// 测试用假 App 的包名。不能用正式的 com.tokei.app：系统会按包名把「打开」解析到 /Applications 里的正式版。
+    private static let testBundleID = "com.tokei.app.updater-test"
+
+    /// 跑换包脚本的测试副本：包名换成测试专用的，「打开 App」换成只记一笔的替身，测试绝不拉起任何 App。
+    /// 返回退出码和脚本想打开的 App 路径（按顺序）。
+    private static func runScript(in workspace: UpdateWorkspace, replacing app: URL) throws -> (status: Int32, opened: [String]) {
+        let fm = FileManager.default
         try UpdateInstaller.writeScript(into: workspace)
-        let mode = (try FileManager.default.attributesOfItem(atPath: workspace.scriptURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        let mode = (try fm.attributesOfItem(atPath: workspace.scriptURL.path)[.posixPermissions] as? NSNumber)?.intValue
         try expect(mode.map { $0 & 0o777 } == 0o700, "换包脚本只有当前用户能读写执行")
-        return try run("/bin/bash", workspace.scriptArguments(replacing: app))
+
+        let helpers = workspace.rootURL.deletingLastPathComponent()
+            .appendingPathComponent("open-stub-\(workspace.identifier)", isDirectory: true)
+        try fm.createDirectory(at: helpers, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: helpers) }
+        let log = helpers.appendingPathComponent("opened.log")
+        let stub = helpers.appendingPathComponent("open")
+        try Data("#!/bin/bash\n[ \"$1\" = -n ] || exit 9\nprintf '%s\\n' \"$2\" >> \(ShellEscaping.singleQuoted(log.path))\n".utf8)
+            .write(to: stub)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stub.path)
+
+        let original = UpdateInstaller.script
+        try expect(original.components(separatedBy: "/usr/bin/open -n ").count - 1 == 2, "换包脚本里打开 App 的地方是两处")
+        try expect(original.components(separatedBy: "\"com.tokei.app\"").count - 1 == 1, "换包脚本只在一处核对包名")
+        let testCopy = original
+            .replacingOccurrences(of: "/usr/bin/open -n ", with: ShellEscaping.singleQuoted(stub.path) + " -n ")
+            .replacingOccurrences(of: "\"com.tokei.app\"", with: "\"\(testBundleID)\"")
+        try expect(!testCopy.contains("/usr/bin/open"), "测试副本里不再有真的打开命令")
+        try fm.removeItem(at: workspace.scriptURL)
+        try Data(testCopy.utf8).write(to: workspace.scriptURL)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: workspace.scriptURL.path)
+
+        let status = try run("/bin/bash", workspace.scriptArguments(replacing: app))
+        let opened = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+        return (status, opened)
     }
 
     /// 在 folder 里摆好内容，打成只读压缩磁盘映像。
@@ -364,7 +400,7 @@ private enum UpdaterSecurityCheck {
         try Data(version.utf8).write(to: resources.appendingPathComponent("version.txt"))
 
         let info: [String: Any] = [
-            "CFBundleName": "Tokei", "CFBundleIdentifier": "com.tokei.app", "CFBundleExecutable": "Tokei",
+            "CFBundleName": "Tokei", "CFBundleIdentifier": testBundleID, "CFBundleExecutable": "Tokei",
             "CFBundlePackageType": "APPL", "CFBundleVersion": "1.0.0", "CFBundleShortVersionString": "1.0.0",
             "LSUIElement": true,
         ]
