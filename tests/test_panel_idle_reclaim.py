@@ -238,7 +238,7 @@ class PanelIdleReclaimSourceTests(unittest.TestCase):
         clear_fn = _extract_block(qd, "func clearMemoryCache()")
         self.assertIn("memoryGeneration &+= 1", clear_fn)
         self.assertIn("forcedReloadPending = false", clear_fn)
-        load_fn = _extract_block(qd, "func load(force: Bool = false)")
+        load_fn = _extract_block(qd, "private func fetch(generation: Int)")
         self.assertIn("self.memoryGeneration == generation", load_fn)
         self.assertNotIn(
             "guard self.memoryGeneration == generation else { return }",
