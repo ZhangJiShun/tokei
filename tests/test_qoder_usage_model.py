@@ -31,11 +31,11 @@ class QoderUsageModelTests(unittest.TestCase):
         cards_end = source.index("private func dialTools(for u: Usage", cards_start)
         cards = source[cards_start:cards_end]
 
-        self.assertIn("active: qr.calls > 0 || qr.in + qr.cached + qr.out > 0", cards)
-        self.assertIn("active: qwr.calls > 0 || qwr.totalTokens > 0", cards)
-        self.assertIn("active: qclir.calls > 0 || qclir.totalTokens > 0", cards)
-        self.assertIn("active: qclicnr.calls > 0 || qclicnr.totalTokens > 0", cards)
-        self.assertIn("u.qodercliCN, qclicnr", cards, "国内版卡片只读自己的范围")
+        self.assertIn("active: qoderR.calls > 0 || qoderR.in + qoderR.cached + qoderR.out > 0", cards)
+        self.assertIn("active: qoderWorkR.calls > 0 || qoderWorkR.totalTokens > 0", cards)
+        self.assertIn("active: qoderCliR.calls > 0 || qoderCliR.totalTokens > 0", cards)
+        self.assertIn("active: qoderCnR.calls > 0 || qoderCnR.totalTokens > 0", cards)
+        self.assertIn("u.qodercliCN, qoderCnR", cards, "国内版卡片只读自己的范围")
 
         work_start = source.index("func qoderworkBlock")
         cli_start = source.index("func qodercliBlock", work_start)

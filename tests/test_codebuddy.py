@@ -223,11 +223,11 @@ class CodeBuddyUsageTests(unittest.TestCase):
     def test_card_remains_active_for_ledger_only_tokens(self):
         source = (Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei"
                   / "PanelView.swift").read_text()
-        start = source.index('ToolCardItem(id: "codebuddy"')
-        end = source.index('ToolCardItem(id: "deepseek_harness"', start)
+        start = source.index('plain("codebuddy"')
+        end = source.index('plain("deepseek_harness"', start)
         card = source[start:end]
 
-        self.assertIn("cbr.totalTokens > 0", card)
+        self.assertIn("codeBuddyR.totalTokens > 0", card)
 
 
 if __name__ == "__main__":

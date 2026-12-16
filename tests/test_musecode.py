@@ -286,9 +286,9 @@ class MuseCodeScanTests(unittest.TestCase):
         dashboard = (sources / "DashboardView.swift").read_text() + "\n" + (sources / "DashboardAggregator.swift").read_text()
         usage_metrics = (sources / "UsageMetrics.swift").read_text()
         summary = (sources / "UsageSummaryBuilder.swift").read_text()
-        muse_call = next(line for line in panel.splitlines()
-                         if 'toolID: "musecode"' in line)
-        self.assertIn("reasonIncludedInOutput: true", muse_call)
+        muse_start = panel.index('plain("musecode"')
+        muse_call = panel[muse_start:panel.index('plain("cmdcode"', muse_start)]
+        self.assertIn("reasonInOutput: true", muse_call)
         self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
         self.assertIn(
             "tokenUsageTotal(usage.musecode.ranges.get(range), "

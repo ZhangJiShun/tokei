@@ -41,21 +41,21 @@ class ProviderQuotaModelTests(unittest.TestCase):
 
     def test_gemini_card_requires_selected_range_usage(self):
         source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
-        start = source.index('ToolCardItem(id: "gemini"')
-        end = source.index('ToolCardItem(id: "cursor"', start)
+        start = source.index('card("gemini"')
+        end = source.index('card("cursor"', start)
         gemini_card = source[start:end]
 
-        self.assertIn("active: geminiRange.hasUsage", gemini_card)
+        self.assertIn("active: geminiR.hasUsage", gemini_card)
         self.assertNotIn("antigravity.available", gemini_card)
         self.assertNotIn("displayRange", source)
 
     def test_cursor_card_requires_selected_range_usage(self):
         source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
-        start = source.index('ToolCardItem(id: "cursor"')
-        end = source.index('ToolCardItem(id: "zed"', start)
+        start = source.index('card("cursor"')
+        end = source.index('card("zed"', start)
         cursor_card = source[start:end]
 
-        self.assertIn("active: cursorUsage.totalTokens > 0 || cursorUsage.requests > 0", cursor_card)
+        self.assertIn("active: cursorUse.totalTokens > 0 || cursorUse.requests > 0", cursor_card)
         self.assertNotIn("u.cursor.available", cursor_card)
 
     @skip_unless_macos_swift()
