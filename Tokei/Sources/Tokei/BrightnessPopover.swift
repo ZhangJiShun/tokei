@@ -114,8 +114,7 @@ struct QuickPopover: View {
         VStack(spacing: 6) {
             HStack(alignment: .center, spacing: 6) {
                 Text(L("快捷"))
-                    .font(.system(size: Theme.fontSize(12.5), weight: .bold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(12.5, Theme.tPrimary, weight: .bold)
                 Spacer(minLength: 0)
                 // 2026-11-18 效果图 E：4 个动作收成标题行右侧的小圆钮，底部不再占一整行。
                 HStack(spacing: 4) {
@@ -140,12 +139,10 @@ struct QuickPopover: View {
             if brightnessEnabled && !showBrightness {
                 HStack(spacing: 7) {
                     Image(systemName: "display.trianglebadge.exclamationmark")
-                        .font(.system(size: Theme.fontSize(12), weight: .regular))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(12, Theme.tTertiary, weight: .regular)
                         .frame(width: 20)
                     Text(L("没检测到可调亮度的外接显示器"))
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(10, Theme.tSecondary, weight: .medium)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
@@ -486,8 +483,7 @@ struct BrightnessVolumeRow: View {
         let volume = model.volume ?? 0
         HStack(spacing: 9) {
             Image(systemName: "speaker.wave.3.fill", variableValue: Double(volume) / 100)
-                .font(.system(size: Theme.fontSize(12), weight: .medium))
-                .foregroundStyle(Theme.tPrimary)
+                .ink(12, Theme.tPrimary, weight: .medium)
                 .frame(width: 18)
             GeometryReader { geo in
                 let fraction = Double(volume) / 100

@@ -957,8 +957,7 @@ struct PanelView: View {
             if let failure = store.loadError {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
                 Text(failure)
-                    .font(.system(size: Theme.fontSize(12), weight: .medium))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(12, Theme.tSecondary, weight: .medium)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -1327,13 +1326,11 @@ struct PanelView: View {
             Rectangle().fill(Theme.separator).frame(height: 0.5)
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary, weight: .semibold)
                 Spacer(minLength: 8)
                 if let trailing {
                     Text(trailing)
-                        .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(10.5, Theme.tTertiary)
                 }
             }
             .padding(.horizontal, 14)
@@ -1453,8 +1450,7 @@ struct PanelView: View {
                     // （2026-11-04 实测；用户要求改成不转）。渐变色的圆环本身已经够醒目。
                     updateRing
                     Image(systemName: "arrow.up")
-                        .font(.system(size: Theme.fontSize(10), weight: .bold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(10, Theme.tPrimary, weight: .bold)
                 }
             }
             .buttonStyle(.plain)
@@ -1539,8 +1535,7 @@ struct CycleSpendRow: View {
            let cost = cycle.costLabel {
             HStack(spacing: 5) {
                 Text(L("本周期已花"))
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary)
                     .lineLimit(1)
                     .fixedSize()
                 Text(L("自 %@", Fmt.day(cycle.start)))

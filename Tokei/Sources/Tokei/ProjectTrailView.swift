@@ -134,15 +134,13 @@ struct ProjectTrailView: View {
         LazyVStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Text(L("项目"))
-                    .font(.system(size: Theme.fontSize(15), weight: .bold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(15, Theme.tPrimary, weight: .bold)
                 Spacer()
                 Button {
                     withAnimation(Motion.expand) { hideProjects.toggle() }
                 } label: {
                     Image(systemName: hideProjects ? "eye.slash.fill" : "eye")
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(10, Theme.tTertiary, weight: .medium)
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.primary.opacity(0.06)))
                         .contentShape(Circle())
@@ -151,8 +149,7 @@ struct ProjectTrailView: View {
                 .tip(hideProjects ? L("显示项目名") : L("隐藏项目名"))
                 Button { loadData() } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: Theme.fontSize(10), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(10, Theme.tTertiary, weight: .medium)
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.primary.opacity(0.06)))
                         .contentShape(Circle())
@@ -251,8 +248,7 @@ struct ProjectTrailView: View {
     var searchBar: some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: Theme.fontSize(10), weight: .medium))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(10, Theme.tTertiary, weight: .medium)
             TextField(L("搜索项目…"), text: $selection.query)
                 .font(.system(size: Theme.fontSize(11)))
                 .textFieldStyle(.plain)
@@ -412,8 +408,7 @@ struct ProjectTrailView: View {
                          : L("显示 %@ 个临时目录项目", "\(n)"))
                     DisclosureChevron(open: showTemporary, size: 8, color: Theme.tSecondary)
                 }
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10, Theme.tSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 2)
                     .contentShape(Rectangle())

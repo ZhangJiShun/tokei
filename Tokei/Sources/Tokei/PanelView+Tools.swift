@@ -8,11 +8,9 @@ extension PanelView {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(L("小工具"))
-                    .font(.system(size: Theme.fontSize(15), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(15, Theme.tPrimary, weight: .semibold)
                 Text(L("不常用的小功能收在这里"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
             }
             .staggerIn(0)
             // 关掉「快捷里显示亮度」后卡片也要留着（开关在里面），所以不再按亮度开关隐藏。
@@ -68,8 +66,7 @@ extension PanelView {
             }
             settingsToggleRow(L("同时屏蔽触控板点击"), isOn: $keyboardLockBlockMouse)
             Text(L("电源键和 Touch ID 键拦不住，清洁时别压它们。首次使用需要在系统设置里给「辅助功能」权限。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(9.5, Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -110,8 +107,7 @@ private struct ToolsDockSectionView: View {
                 PanelView.settingsActionButton(icon: "dock.rectangle", title: L("重启")) { restart() }
             }
             Text(L("放大窗口后底部钻到程序坞下面时，点一下"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9.5, Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             switch outcome {
@@ -178,8 +174,7 @@ private struct ToolsMonitorSectionView: View {
                 if !brightness.displayName.isEmpty && !mainDisplay.available {
                     PanelView.settingsValueRow(L("当前显示器")) {
                         Text(brightness.displayName)
-                            .font(.system(size: Theme.fontSize(10.5), weight: .medium))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(10.5, Theme.tSecondary, weight: .medium)
                     }
                 }
                 VStack(spacing: 6) {
@@ -191,8 +186,7 @@ private struct ToolsMonitorSectionView: View {
                 PanelView.settingsToggleRow(L("键盘控制外接屏"), isOn: $monitorKeyEnabled)
                     .onChange(of: monitorKeyEnabled) { _ in keyControl.apply(prompt: true) }
                 Text(L("鼠标在外接屏上时，键盘上的亮度键、音量键调这块屏；在内置屏上照常。"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(9.5, Theme.tSecondary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -213,8 +207,7 @@ private struct ToolsMonitorSectionView: View {
                 }
             } else if brightnessEnabled {
                 Text(L("没检测到可调节的外接显示器（需要用线连接、并支持 DDC 的显示器）。"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(9.5, Theme.tSecondary)
                     .padding(.vertical, 6)
             }
             PanelView.settingsToggleRow(L("快捷里显示亮度"), isOn: $brightnessEnabled)

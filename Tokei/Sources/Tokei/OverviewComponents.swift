@@ -155,8 +155,7 @@ struct OverviewHero: View {
                         .minimumScaleFactor(0.6)
                         .numberTransition(total)
                     Text("tokens")
-                        .font(.system(size: Theme.fontSize(11), weight: .medium))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(11, Theme.tSecondary, weight: .medium)
                 }
                 Spacer(minLength: 0)
                 if let cost {
@@ -165,8 +164,7 @@ struct OverviewHero: View {
                     let parts = cost.components(separatedBy: " + ")
                     VStack(alignment: .trailing, spacing: 0) {
                         Text(L("≈成本"))
-                            .font(.system(size: Theme.fontSize(11)))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(11, Theme.tSecondary)
                         Text(parts[0])
                             .font(.num(Theme.fontSize(19), .semibold))
                             .foregroundStyle(Theme.tPrimary)
@@ -389,8 +387,7 @@ private struct ToolListRow: View {
                             .background(Circle().fill(item.tint.opacity(0.22)).frame(width: 13, height: 13))
                             .frame(width: 13, height: 13)
                         Text(item.name)
-                            .font(.system(size: Theme.fontSize(13), weight: .semibold))
-                            .foregroundStyle(Theme.tPrimary)
+                            .ink(13, Theme.tPrimary, weight: .semibold)
                             .lineLimit(1)
                             .layoutPriority(1)
                         if item.sessions > 0 {
@@ -434,8 +431,7 @@ private struct ToolListRow: View {
                             }
                         } else if let note = item.note {
                             Text(note)
-                                .font(.system(size: Theme.fontSize(11)))
-                                .foregroundStyle(Theme.tSecondary)
+                                .ink(11, Theme.tSecondary)
                         }
                         DisclosureChevron(open: open, size: 9)
                     }

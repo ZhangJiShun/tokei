@@ -259,8 +259,7 @@ private struct ModelRanking: View {
             Text(title).font(.system(size: Theme.fontSize(13), weight: .bold))
             if let note {
                 Text(note)
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary)
             }
             ForEach(top) { model in
                 StatBar(name: L10n.data(model.name),
@@ -339,8 +338,7 @@ private struct ActivityHeatmap: View {
             VStack(spacing: 2) {
                 ForEach(0..<7, id: \.self) { row in
                     Text(Fmt.weekdayLabels[row])
-                        .font(.system(size: Theme.fontSize(8), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(8, Theme.tTertiary, weight: .medium)
                         .frame(width: 14, height: 20)
                 }
             }

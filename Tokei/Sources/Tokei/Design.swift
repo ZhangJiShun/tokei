@@ -108,12 +108,10 @@ struct PanelBrandLabel: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text("Tokei")
-                    .font(.system(size: Theme.fontSize(14), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(14, Theme.tPrimary, weight: .semibold)
                     .lineLimit(1)
                 Text(L("知度 · AI 用量"))
-                    .font(.system(size: Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10, Theme.tSecondary)
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -126,8 +124,7 @@ struct SharePill: View {
     var text: String
     var body: some View {
         Text(text)
-            .font(.system(size: Theme.fontSize(11), weight: .semibold))
-            .foregroundStyle(Theme.tSecondary)
+            .ink(11, Theme.tSecondary, weight: .semibold)
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(Capsule().fill(Theme.tSecondary.opacity(0.14)))
     }
@@ -446,8 +443,7 @@ struct MetricCell: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: Theme.fontSize(10.5)))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(10.5, Theme.tSecondary)
                 .lineLimit(1)
             Text(value)
                 .font(.num(Theme.fontSize(14), .semibold))
@@ -516,8 +512,7 @@ struct RingMetricCell: View {
             Arc(target: value, shown: grow?.shown ?? true, delay: grow?.delay ?? 0, tint: tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(label)
-                    .font(.system(size: Theme.fontSize(10.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(10.5, Theme.tSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text("\(Int(value.rounded()))%")
@@ -548,8 +543,7 @@ struct CostHeadline: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(caption)
-                    .font(.system(size: Theme.fontSize(11)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary)
                     .lineLimit(1)
                     .layoutPriority(-1)
             }
@@ -557,8 +551,7 @@ struct CostHeadline: View {
             if let cost {
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(costLabel)
-                        .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(10.5, Theme.tSecondary)
                         .lineLimit(1)
                     Text(cost)
                         .font(.num(Theme.fontSize(17), .semibold))

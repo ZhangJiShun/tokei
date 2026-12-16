@@ -96,8 +96,7 @@ struct WrappedView: View {
             if d.total_cost > 0 {
                 let fact = funFact(d)
                 Text("💡 " + fact)
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(9.5, Theme.tSecondary)
                     .swapTransition(fact)
             }
         }
@@ -160,8 +159,7 @@ struct WrappedView: View {
                             .frame(width: 18, height: 18)
                             .background(Circle().fill(first ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.controlFillStrong)))
                         Text(peakDate(p.date))
-                            .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                            .foregroundStyle(Theme.tPrimary)
+                            .ink(11.5, Theme.tPrimary, weight: .semibold)
                             .lineLimit(1)
                         Text(Fmt.human(p.tokens))
                             .font(.num(Theme.fontSize(9.5)))
@@ -170,8 +168,7 @@ struct WrappedView: View {
                         let projects = readableProjects(p.projects)
                         if !projects.isEmpty {
                             Text(projects.joined(separator: " · "))
-                                .font(.system(size: Theme.fontSize(9)))
-                                .foregroundStyle(Theme.tTertiary)
+                                .ink(9, Theme.tTertiary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }

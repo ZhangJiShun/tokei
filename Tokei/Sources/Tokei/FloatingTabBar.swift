@@ -699,8 +699,7 @@ struct FloatingTabBar: View {
                 }
                 .opacity(contentShown || inMore ? 1 : 0)
             }
-            .font(.system(size: Theme.fontSize(15), weight: .medium))
-            .foregroundStyle(Theme.tPrimary)
+            .ink(15, Theme.tPrimary, weight: .medium)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 if moreBadged && !menuOpen {

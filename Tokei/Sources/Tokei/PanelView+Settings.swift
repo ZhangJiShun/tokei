@@ -206,8 +206,7 @@ extension PanelView {
         settingsSection("menubar.rectangle", L("用某个工具时")) {
             settingsToggleRow(L("动态显示"), isOn: $menuBarDynamic)
             Text(L("用某个 AI 工具时，菜单栏换成它的图标和剩余用量；停手一会儿后恢复成下面的显示。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9.5, Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if menuBarDynamic {
@@ -242,13 +241,11 @@ extension PanelView {
             }
 
             Text(menuBarQuotaHint)
-                .font(.system(size: Theme.fontSize(9), weight: .medium))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(9, Theme.tSecondary, weight: .medium)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(L("只影响菜单栏，和「AI 工具」里的「显示在总览」无关。双额度取前两项，单额度只显示剩得最少的一项。")).tip(L("只影响菜单栏剩余额度，和「AI 工具」里的「显示在总览」无关。每项都是一个具体窗口：5h 是滚动的 5 小时窗口，周是本周额度。双额度按上面的顺序取前两项，单额度只显示剩得最少的那项；同一个工具显示两个窗口时，环旁边会标出 5h / 周，鼠标放到菜单栏上能看到窗口全名。勾了但你的账号没有这个窗口，菜单栏会跳过它；读数过期时照常显示上次的数字（变淡），窗口已重置、还没读到新数时显示「—」。"))
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tSecondary)
+                .ink(9.5, Theme.tSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
@@ -275,11 +272,9 @@ extension PanelView {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("当前版本 %@", Updater.currentVersion))
-                            .font(.system(size: Theme.fontSize(10), weight: .medium))
-                            .foregroundStyle(Theme.tPrimary)
+                            .ink(10, Theme.tPrimary, weight: .medium)
                         Text(updateSubtitle)
-                            .font(.system(size: Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tSecondary)
+                            .ink(9.5, Theme.tSecondary)
                     }
                     Spacer()
                     switch updater.state {
@@ -292,8 +287,7 @@ extension PanelView {
                             ProgressView().controlSize(.small)
                             Text(L("正在检查"))
                         }
-                        .font(.system(size: Theme.fontSize(9), weight: .medium))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9, Theme.tTertiary, weight: .medium)
                     case .upToDate:
                         Label(L("已是最新版本"), systemImage: "checkmark.circle.fill")
                             .font(.system(size: Theme.fontSize(9), weight: .medium))
@@ -307,8 +301,7 @@ extension PanelView {
                             ProgressView().controlSize(.small)
                             Text(L("正在安装"))
                         }
-                        .font(.system(size: Theme.fontSize(9), weight: .medium))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(9, Theme.tSecondary, weight: .medium)
                     case .failed(let message):
                         VStack(alignment: .trailing, spacing: 3) {
                             settingsActionButton(icon: "arrow.clockwise", title: L("重试")) {
@@ -325,8 +318,7 @@ extension PanelView {
                     if tag == updater.skippedTag {
                         Button { updater.restoreSkippedUpdate() } label: {
                             Text(L("已跳过 %@", tag))
-                                .font(.system(size: Theme.fontSize(9.5)))
-                                .foregroundStyle(Theme.tTertiary)
+                                .ink(9.5, Theme.tTertiary)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -337,11 +329,9 @@ extension PanelView {
                             VStack(alignment: .leading, spacing: 6) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(L("有新版本 %@", tag))
-                                        .font(.system(size: Theme.fontSize(10), weight: .semibold))
-                                        .foregroundStyle(Theme.tPrimary)
+                                        .ink(10, Theme.tPrimary, weight: .semibold)
                                     Text(L("点升级会下载并安装新版，装完 Tokei 会自动重启一次。"))
-                                        .font(.system(size: Theme.fontSize(9.5)))
-                                        .foregroundStyle(Theme.tSecondary)
+                                        .ink(9.5, Theme.tSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 settingsActionButton(icon: "arrow.up.circle", title: L("升级 %@", tag)) {
@@ -387,8 +377,7 @@ extension PanelView {
             if loginItem.requiresApproval {
                 HStack(spacing: 7) {
                     Text(L("需要在系统设置中允许"))
-                        .font(.system(size: Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(9.5, Theme.tSecondary)
                     Spacer()
                     settingsActionButton(icon: "gear", title: L("打开设置")) {
                         loginItem.openSystemSettings()
@@ -500,8 +489,7 @@ extension PanelView {
     ) -> some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9.5, Theme.tTertiary)
                 .frame(width: 52, alignment: .leading)
             Group {
                 if secure {
@@ -579,8 +567,7 @@ extension PanelView {
 
             if !priceResult.isEmpty && !priceUpdating {
                 Text(priceResult)
-                    .font(.system(size: Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary)
                     .lineLimit(2)
                     .onTapGesture { priceResult = "" }
                     .onAppear {
@@ -615,8 +602,7 @@ extension PanelView {
                         NSPasteboard.general.setString(debugOutput, forType: .string)
                     } label: {
                         Image(systemName: "doc.on.doc")
-                            .font(.system(size: Theme.fontSize(10)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .ink(10, Theme.tTertiary)
                             .frame(width: 22, height: 22)
                             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.controlFill))
                     }
@@ -748,8 +734,7 @@ extension PanelView {
                 }
 
                 Text(L("基于系统空闲判断连续用机时长，看视频或开会不操作会被当作离开。"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(9.5, Theme.tSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -821,8 +806,7 @@ extension PanelView {
 
                     Spacer(minLength: 6)
                     Text(L("自动"))
-                        .font(.system(size: Theme.fontSize(10)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(10, Theme.tTertiary)
                         .fixedSize(horizontal: true, vertical: false)
                     Toggle("", isOn: $autoSync)
                         .toggleStyle(PanelSwitchStyle(compact: true)).labelsHidden()
@@ -905,8 +889,7 @@ extension PanelView {
     var settingsRemoteHintSection: some View {
         settingsSection("antenna.radiowaves.left.and.right", L("添加设备")) {
             Text(L("多台 Mac 或远程服务器的数据可通过私有 Git 仓库同步，每台设备独立采集、自动加和。"))
-                .font(.system(size: Theme.fontSize(9)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9, Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
             copyBlock(L("读取 %@ 帮我配置 Tokei 多设备同步", Self.skillPath))
         }
@@ -952,8 +935,7 @@ extension PanelView {
         HStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(L("设置"))
-                    .font(.system(size: Theme.fontSize(15), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(15, Theme.tPrimary, weight: .semibold)
                 Text("\(Updater.releaseTag) · \(Self.buildVersion)")
                     .font(.num(Theme.fontSize(8)))
                     .foregroundStyle(Theme.tTertiary.opacity(0.6))
@@ -1065,8 +1047,7 @@ extension PanelView {
     /// 开关行下面的一行灰色说明（只是文字，不带分隔线）。
     func settingsRowCaption(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: Theme.fontSize(9.5)))
-            .foregroundStyle(Theme.tTertiary)
+            .ink(9.5, Theme.tTertiary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 2)
@@ -1145,8 +1126,7 @@ extension PanelView {
                 if let tint { toolDot(tint) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: Theme.fontSize(12)))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(12, Theme.tPrimary)
                     if let summary {
                         Text(summary)
                             .font(.system(size: Theme.fontSize(9.5), weight: summaryWarn ? .medium : .regular))
@@ -1289,8 +1269,7 @@ extension PanelView {
     /// 目录里每组上面的小组名（系统设置的写法）。
     func settingsGroupLabel(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: Theme.fontSize(10), weight: .semibold))
-            .foregroundStyle(Theme.tTertiary)
+            .ink(10, Theme.tTertiary, weight: .semibold)
             .padding(.horizontal, 6)
             .padding(.top, 6)
     }
@@ -1433,8 +1412,7 @@ extension PanelView {
 
     func windowTableHead(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: Theme.fontSize(9), weight: .medium))
-            .foregroundStyle(Theme.tSecondary)
+            .ink(9, Theme.tSecondary, weight: .medium)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(width: 58)
@@ -1456,8 +1434,7 @@ extension PanelView {
         settingsSection("tablecells", L("哪些窗口参与")) {
             HStack(spacing: 0) {
                 Text(L("工具 / 窗口"))
-                    .font(.system(size: Theme.fontSize(9), weight: .medium))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(9, Theme.tSecondary, weight: .medium)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 windowTableHead(L("换图标"))
                 windowTableHead(L("空闲显示"))
@@ -1470,8 +1447,7 @@ extension PanelView {
                         HStack(spacing: 6) {
                             Circle().fill(tint).frame(width: 7, height: 7)
                             Text(group.tool.shortName)
-                                .font(.system(size: Theme.fontSize(11.5), weight: .medium))
-                                .foregroundStyle(Theme.tPrimary)
+                                .ink(11.5, Theme.tPrimary, weight: .medium)
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1486,8 +1462,7 @@ extension PanelView {
                             HStack(spacing: 6) {
                                 Circle().fill(shade).frame(width: 5, height: 5)
                                 Text(source.windowLabel)
-                                    .font(.system(size: Theme.fontSize(10.5)))
-                                    .foregroundStyle(Theme.tSecondary)
+                                    .ink(10.5, Theme.tSecondary)
                                     .lineLimit(1)
                             }
                             .padding(.leading, 14)
@@ -1583,8 +1558,7 @@ extension PanelView {
             HStack {
                 Text(L("在用")); Spacer(); Text(L("显示在总览"))
             }
-            .font(.system(size: Theme.fontSize(9.5)))
-            .foregroundStyle(Theme.tTertiary)
+            .ink(9.5, Theme.tTertiary)
             .padding(.horizontal, 6)
             .staggerIn(1)
             settingsCardContainer {
@@ -1593,8 +1567,7 @@ extension PanelView {
             .staggerIn(1)
             if !groups.needsSetup.isEmpty {
                 Text(L("要授权或配置才有数据"))
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9.5, Theme.tTertiary)
                     .padding(.horizontal, 6)
                     .padding(.top, 6)
                     .staggerIn(2)
@@ -1726,8 +1699,7 @@ extension PanelView {
             return AnyView(VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(L("区域"))
-                        .font(.system(size: Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9.5, Theme.tTertiary)
                         .frame(width: 52, alignment: .leading)
                     ChoiceSegmented(
                         options: [(id: "global", label: "Global"), (id: "bigmodel-cn", label: "BigModel CN")],
@@ -1846,8 +1818,7 @@ extension PanelView {
                 settingsRowCaption(L("默认开启，可随时关闭。底栏「资讯」页从 aihot.news 读公开的热点榜和日报，只在打开这一页时联网，不带任何登录信息或用量；关闭后底栏不再显示「资讯」。"))
                 settingsValueRow(L("检查更新")) {
                     Text(L("每小时"))
-                        .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(10.5, Theme.tSecondary)
                 }
                 settingsRowCaption(L("查 GitHub 发布页有没有新版本；点升级才会下载安装。"))
             }
@@ -1895,8 +1866,7 @@ extension PanelView {
                         .padding(.horizontal, 7).padding(.vertical, 1.5)
                         .background(Capsule().fill(tint.opacity(0.15)))
                     Image(systemName: "chevron.right")
-                        .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9, Theme.tTertiary, weight: .semibold)
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -1922,8 +1892,7 @@ extension PanelView {
                 .background(Capsule().fill((on ? Theme.okGreen : Theme.tTertiary).opacity(0.15)))
             if action != nil {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                    .foregroundStyle(Theme.tTertiary)
+                    .ink(9, Theme.tTertiary, weight: .semibold)
             } else {
                 Color.clear.frame(width: Self.childChevronWidth - 4, height: 1)
             }

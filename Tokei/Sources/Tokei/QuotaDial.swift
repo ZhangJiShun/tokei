@@ -269,8 +269,7 @@ struct QuotaDialSection: View {
                 // 基线对齐会让圆形角标、带圆点的状态、图标各自偏上或偏下；右边的时间戳仍按这一组的基线对齐。
                 HStack(alignment: .center, spacing: 8) {
                     Text(tool.name)
-                        .font(.system(size: Theme.fontSize(17), weight: .semibold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(17, Theme.tPrimary, weight: .semibold)
                         .lineLimit(1)
                     if let number = tool.accountNumber {
                         AccountBadge(number: number, tint: tool.tint)
@@ -278,8 +277,7 @@ struct QuotaDialSection: View {
                     }
                     // 表盘图例放在这里：悬停才出，不再整块表盘都挂着提示。
                     Image(systemName: "info.circle")
-                        .font(.system(size: Theme.fontSize(11)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(11, Theme.tTertiary)
                         .iconTip(L("表盘：\n外圈刻度 = 窗口已过去的时间\n环 = 剩余额度\n竖线 = 匀速消耗时应有的位置"))
                 }
                 Spacer(minLength: 4)
@@ -354,8 +352,7 @@ struct QuotaDialSection: View {
                         .opacity(w.tint == nil && dialTone(w.remaining) == .ok && !w.stale ? WindowTier.opacity(i) : 1)
                         .frame(width: 8, height: 8)
                     Text(w.title)
-                        .font(.system(size: Theme.fontSize(11)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(11, Theme.tSecondary)
                         .lineLimit(1)
                     Spacer(minLength: 6)
                     windowStatus(w, now: now)
@@ -373,8 +370,7 @@ struct QuotaDialSection: View {
         } else if SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now)
                     || w.resetPassed(now: now) {
             Text(L("已重置"))
-                .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(11.5, Theme.tTertiary, weight: .semibold)
         } else {
             let tone = dialTone(w.remaining)
             Text(L("剩余 %@", "\(Int(w.remaining.rounded()))%"))

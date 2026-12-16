@@ -252,8 +252,7 @@ struct ResetOverviewPopover: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text(L("额外重置"))
-                        .font(.system(size: Theme.fontSize(12.5), weight: .bold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .ink(12.5, Theme.tPrimary, weight: .bold)
                     Spacer(minLength: 4)
                     if let source = sources.first {
                         Link(destination: source.pageURL) {
@@ -310,8 +309,7 @@ struct ResetOverviewPopover: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(source.panelName)
-                            .font(.system(size: Theme.fontSize(11.5), weight: .semibold))
-                            .foregroundStyle(Theme.tPrimary)
+                            .ink(11.5, Theme.tPrimary, weight: .semibold)
                         Spacer(minLength: 4)
                         HStack(spacing: 3) {
                             if d.kind == .landed && !stale { ResetDoneCheck(size: 10) }
@@ -472,8 +470,7 @@ struct ResetAnnouncementView: View {
         } label: {
             HStack(spacing: 6) {
                 Label(L("额外重置"), systemImage: "clock.arrow.circlepath")
-                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(11, Theme.tSecondary, weight: .semibold)
                 if d.isNew { ResetNewTag(tint: tint) }
                 Spacer(minLength: 4)
                 ResetStatusChip(text: d.chip, color: color, calm: d.calmChip, pulses: d.pulses && animates)
@@ -515,8 +512,7 @@ struct ResetAnnouncementView: View {
                     HStack(spacing: 4) {
                         if let title = d.title {
                             Text(title)
-                                .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                                .foregroundStyle(Theme.tPrimary)
+                                .ink(11, Theme.tPrimary, weight: .semibold)
                         }
                         if let audience = d.audience {
                             Text("· " + audience).foregroundStyle(Theme.tSecondary).lineLimit(1)
@@ -535,8 +531,7 @@ struct ResetAnnouncementView: View {
                         .foregroundStyle(ink(d, color: color))
                         .lineLimit(1)
                     Text(d.small)
-                        .font(.system(size: Theme.fontSize(10.5)))
-                        .foregroundStyle(Theme.tSecondary)
+                        .ink(10.5, Theme.tSecondary)
                         .lineLimit(1)
                 }
                 .padding(.top, 2)
@@ -563,18 +558,15 @@ struct ResetAnnouncementView: View {
     private func reasonView(_ reason: ResetDisplay.Reason) -> some View {
         HStack(alignment: .top, spacing: 5) {
             Image(systemName: "info.circle")
-                .font(.system(size: Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .ink(9.5, Theme.tTertiary)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 1) {
                 Text(reason.quote)
-                    .font(.system(size: Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .ink(9.5, Theme.tSecondary)
                     .lineLimit(1).truncationMode(.tail)
                 if let conclusion = reason.conclusion {
                     Text(conclusion)
-                        .font(.system(size: Theme.fontSize(9)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .ink(9, Theme.tTertiary)
                         .lineLimit(1).truncationMode(.tail)
                 }
             }
@@ -588,8 +580,7 @@ struct ResetAnnouncementView: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Text(next.title)
-                    .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .ink(11, Theme.tPrimary, weight: .semibold)
                     .lineLimit(1)
                 if next.isNew { ResetNewTag(tint: tint) }
                 Spacer(minLength: 4)
