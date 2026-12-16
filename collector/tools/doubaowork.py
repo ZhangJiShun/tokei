@@ -23,7 +23,7 @@ import sys
 import time
 from datetime import datetime
 
-from ..core import paths
+from ..core import ledger, paths
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared
@@ -867,18 +867,24 @@ def scan(book, ranges, cache_dir=None):
     cache.keep_only(live_roots)
     cache.save()
 
-    days, updated = {}, 0
+    days, snapshots = {}, {}
     for item in rows.values():
         day_key = datetime.fromtimestamp(item["created"]).date().isoformat()
-        days.setdefault(day_key, set()).add(item["id"])
-        updated = max(updated, item.get("updated", 0))
+        day = {"sessions": [item["id"]], "_updated": item.get("updated", 0), "_accounting_version": 1}
+        snapshots[item["id"]] = {day_key: day}
+        days[day_key] = ledger.combine(days.get(day_key, {}), day)
+    merged = ledger.reconcile(TOOL, days, snapshots)
+    updated = 0
     buckets = {key: set() for key in RANGE_KEYS}
-    for day_key, ids in days.items():
+    for day_key, day in merged.items():
+        if not isinstance(day_key, str) or len(day_key) != 10:
+            continue
+        updated = max(updated, day.get("_updated", 0))
         for key in ranges.keys_for(day_key):
-            buckets[key].update(ids)
+            buckets[key].update(day.get("sessions") or [])
     result = {"ranges": {key: {"sessions": len(ids), "session_ids": sorted(ids)} for key, ids in buckets.items()},
               "source": SOURCE,
-              "days": {day_key: {"sessions": sorted(ids)} for day_key, ids in sorted(days.items())}}
+              "days": days}
     if updated:
         result["updated"] = updated
     projected = quota()

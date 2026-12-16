@@ -13,7 +13,7 @@ import os
 from bisect import bisect_left, bisect_right
 from urllib.parse import unquote
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
@@ -436,21 +436,34 @@ def usage_days(records, sessions, latest_model, book):
         if stamp is None:
             continue
         day_key = stamp.astimezone().date().isoformat()
-        day = days.setdefault(day_key, dict(_shared.new_day(), tokens=0, calls=0, turns=0))
+        day = days.setdefault(day_key, dict(_shared.new_day(), tokens=0, calls=0, turns=0,
+                                            hours=[0] * 24, projects={}, sessions=set()))
         sid = record.get("sid") or ""
         model = record.get("model") or (sessions.get(sid) or {}).get("model") or latest_model or "grok"
+        cost = record_cost(record, model, book)
         _shared.add_usage(day, record.get("in", 0), record.get("out", 0), record.get("cr", 0),
-                          record.get("cw", 0), record.get("reason", 0), record_cost(record, model, book), model)
+                          record.get("cw", 0), record.get("reason", 0), cost, model)
         if record.get("gen"):
             estimated = bool(record.get("gen_estimated"))
             perf.add_sample(day.setdefault("perf", {}), model,
                             int(record.get("out", 0) or 0) + int(record.get("reason", 0) or 0), record["gen"],
                             includes_wait=not estimated, samples=record.get("calls", 1), estimated=estimated)
-        day["tokens"] += _shared.token_total(record)
+        amount = _shared.token_total(record)
+        day["tokens"] += amount
         day["calls"] += record.get("calls", 1)
         day["turns"] += record.get("turns", 0)
+        day["hours"][stamp.astimezone().hour] += amount
         if sid:
             day_sessions.setdefault(day_key, set()).add(sid)
+            day["sessions"].add(sid)
+        project = record.get("project") or (sessions.get(sid) or {}).get("project") or ""
+        if project:
+            bucket = day["projects"].setdefault(project, {"tokens": 0, "cost": 0.0, "sessions": set(), "models": {}})
+            bucket["tokens"] += amount
+            bucket["cost"] += cost
+            if sid:
+                bucket["sessions"].add(sid)
+            bucket["models"][model] = bucket["models"].get(model, 0) + amount
     return days, day_sessions
 
 
@@ -533,14 +546,20 @@ def scan(book, ranges, cache_dir=None, home=None):
     records = merge_saved(list((log or {}).get("records") or []), {sid: e for sid, (_, e) in saved.items()},
                           (log or {}).get("timings") or [], session_map)
     days, day_sessions = usage_days(records, session_map, latest_model, book)
-    for day_key, day in days.items():
+    for day_key, day in days.items():   # 会话数只能来自现存日志（被清掉的日志无从归属）
         for key in ranges.keys_for(day_key):
             bucket = buckets[key]
             bucket["usage_sessions"].update(day_sessions.get(day_key, ()))
             bucket["sessions"].update(day_sessions.get(day_key, ()))
             bucket["turns"] += day["turns"]
+    # 会话和项目分桶里有集合，不进账本
+    live = {day_key: {k: v for k, v in day.items() if k not in ("sessions", "projects")}
+            for day_key, day in days.items()}
+    for day_key, day in ledger.reconcile("grok", live).items():
+        for key in ranges.keys_for(day_key):
+            bucket = buckets[key]
             _shared.merge_day(bucket, day)
-            bucket["usage_calls"] += day["calls"]
+            bucket["usage_calls"] += int(day.get("calls", 0) or 0)
     return {"ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()},
             "model": latest_model, "days": days}
 

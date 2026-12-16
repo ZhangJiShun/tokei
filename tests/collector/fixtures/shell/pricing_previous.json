@@ -1,0 +1,14 @@
+{
+ "_meta": {
+  "updated_at": "2026-12-01 00:00:00+0800",
+  "count": 1
+ },
+ "models": {
+  "vendor/retired-one": {
+   "in": 1.0,
+   "out": 2.0,
+   "cache_read": 0.0,
+   "cache_write": 0.0
+  }
+ }
+}

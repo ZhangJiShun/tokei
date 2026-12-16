@@ -44,7 +44,7 @@ class DoubaoWorkTests(CollectorTestCase):
         self.assertEqual(result["source"], "doubaowork-local-cache")
         self.assertEqual(result["updated"], 1797300000)   # launcher 里 s1 的更新时间 2026-12-15 10:00
         self.assertEqual(result["ranges"]["today"]["session_ids"], [sid(UID_A, "s3")])
-        self.assertEqual(result["days"]["2026-12-12"], {"sessions": [sid(UID_B, "s9")]})
+        self.assertEqual(result["days"]["2026-12-12"], {"sessions": [sid(UID_B, "s9")], "_updated": 0, "_accounting_version": 1})
         self.assertEqual(sorted(result["days"]), ["2026-11-20", "2026-12-01", "2026-12-03", "2026-12-08",
                                                   "2026-12-10", "2026-12-12", "2026-12-14", "2026-12-15"])
 

@@ -7,13 +7,13 @@
 import os
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "zcode"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日带小时分布
 
 _CALLS = """
     SELECT id, session_id, model_id, input_tokens, output_tokens, reasoning_tokens,
@@ -67,6 +67,7 @@ def read_database(path, book):
                               call_cost(book, model, fresh, output, cr, cw), name)
             if completed > started > 0:   # 起止时刻：端到端速度，含首字等待
                 perf.add_sample(day.setdefault("perf", {}), name, output, (completed - started) / 1000)
+            day["hours"][when.hour] += fresh + output + cr + cw
             sessions.setdefault(day_key, set()).add(str(session_id or row_id or "unknown"))
     finally:
         connection.close()
@@ -99,13 +100,13 @@ def scan(book, ranges, cache_dir=None):
             entry = {"sig": signature, "days": read_database(path, book)}
             cache.put(key, entry)
         cache.keep_only({key})
-        days = {day_key: day for day_key, day in entry["days"].items() if ranges.keys_for(day_key)}
+        days = entry["days"]
     else:
         cache.keep_only(set())
     cache.save()
 
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
-    for day_key, day in days.items():
+    for day_key, day in ledger.reconcile(TOOL, days).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day.get("sessions", []))

@@ -13,15 +13,16 @@ import os
 import re
 from datetime import datetime, timezone
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.models import display_name
 from ..core.pricing import strip_context_suffix
 from ..core.timeutil import RANGE_KEYS, local_day, parse_timestamp
+from . import _shared
 
 TOOL = "claude"
 # 解析规则一改，缓存整份作废
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 # 顶层 uuid 后紧跟 timestamp（正文里的引号都转义过，只会命中顶层字段）
 _LINE_TIME = re.compile(r'"uuid"\s*:\s*"([0-9a-f-]{36})"\s*,\s*"timestamp"\s*:\s*"([^"]+)"')
@@ -97,6 +98,7 @@ def _assistant_usage(line):
         "_at": moment.timestamp(),
         "_parent": record.get("parentUuid"),
         "_think": record.get("thinkingDurationMs"),
+        "_cwd": record.get("cwd"),
     }
     if type(fetches) is int and fetches > 0:
         event["wf"] = fetches
@@ -268,17 +270,22 @@ def parse_file(path, size, previous, book):
                 events, costs, new_cut, end = _parse(handle, cut[0], cut[1] - 1, cut[3])
                 kept = [e for e in previous.get("events", []) if e.get("line", 0) < cut[1]]
                 kept_costs = [s for s in previous.get("costs", []) if s.get("line", 0) < cut[1]]
-                return _entry(kept + events, kept_costs + costs, new_cut or cut, end, book)
+                entry = _entry(kept + events, kept_costs + costs, new_cut or cut, end, book)
+                entry["proj"] = previous.get("proj") or entry["proj"]
+                return entry
             handle.seek(0)
         events, costs, cut, end = _parse(handle, 0, 0, None)
         return _entry(events, costs, cut, end, book)
 
 
 def _entry(events, costs, cut, end, book):
+    """proj：这个文件里最先出现的工作目录（项目名从它来）。"""
+    proj = next((event["_cwd"] for event in events if event.get("_cwd")), None)
     for event in events:
+        event.pop("_cwd", None)
         price_event(event, book)
     deduped = [event for _, event in dedupe((None, event) for event in events)]
-    return {"events": deduped, "costs": costs, "cut": cut, "end": end}
+    return {"events": deduped, "costs": costs, "cut": cut, "end": end, "proj": proj}
 
 
 # ---------------------------------------------------------------- 成本与去重
@@ -602,6 +609,7 @@ def summarize(files, manifest, book, ranges):
             path, entry, subagent_events.get(path, ()), book, base, base_at, covered))
 
     per_file = {path: {} for path in files}
+    per_file_hours = {path: {} for path in files}
     for path, event in dedupe(items):
         day_key = local_day(event.get("ts", ""))
         if day_key is None:
@@ -615,14 +623,25 @@ def summarize(files, manifest, book, ranges):
         if timing:
             perf.add_sample(day.setdefault("perf", {}), model, event["out"], timing[0],
                             timing[1] if len(timing) > 1 else None)
+        hours = per_file_hours[path].setdefault(day_key, [0] * 24)
+        hours[parse_timestamp(event["ts"]).astimezone().hour] += _token_total(event)
 
-    days = {}
-    buckets = {key: dict(_new_day(), sessions=set()) for key in RANGE_KEYS}
+    live_days, projects = {}, {}
+    sessions = {key: set() for key in RANGE_KEYS}
     for path, file_days in per_file.items():
+        name = os.path.basename((files[path].get("proj") or "").rstrip("/"))
         for day_key, day in file_days.items():
-            _add_day(days.setdefault(day_key, _new_day()), day)
+            _add_day(live_days.setdefault(day_key, _new_day()), day)
+            if name:
+                projects.setdefault(day_key, set()).add(name)
             for key in ranges.keys_for(day_key):
-                buckets[key]["sessions"].add(session_of(path))
+                sessions[key].add(session_of(path))
+    # 项目名随天入账本：日志被清理后回顾页仍能回答“那天在干什么”
+    for day_key, names in projects.items():
+        live_days[day_key]["projects"] = sorted(names)[:3]
+
+    days = ledger.reconcile("claude", live_days, _ledger_sources(files, per_file, per_file_hours))
+    buckets = {key: dict(_new_day(), sessions=sessions[key]) for key in RANGE_KEYS}
     for day_key, day in days.items():
         for key in ranges.keys_for(day_key):
             _add_day(buckets[key], day)
@@ -640,10 +659,40 @@ def summarize(files, manifest, book, ranges):
 
     return {
         "ranges": {key: format_range(bucket, book) for key, bucket in buckets.items()},
-        "days": days,
+        "days": _shared.public_days(days),
         "session_name": os.path.basename(session)[:8] if session else "-",
         "session_total": session_total,
     }
+
+
+def _ledger_sources(files, per_file, per_file_hours):
+    """账本的来源快照：每个会话文件（按文件名认）当天的贡献，带小时分布。
+    还在盘上的会话如果某天不再产生事件（去重改归到别的文件），用同来源的空记录替换账本里的旧快照；
+    已经被删掉的日志不动，它的历史留在账本里。"""
+    sources = {}
+    for path, file_days in per_file.items():
+        for day_key, day in file_days.items():
+            target = sources.setdefault(os.path.basename(path), {})
+            merged = ledger.combine(target.get(day_key, {}), day)
+            merged["hours"] = list(per_file_hours[path][day_key])
+            merged["_accounting_version"] = ledger.CLAUDE_ACCOUNTING_VERSION
+            target[day_key] = merged
+    active = ledger.active()
+    stored = active.stored_days("claude") if active else {}
+    if stored:
+        live_identities = {}
+        for path in files:
+            live_identities.setdefault(os.path.basename(path), set()).update(per_file[path])
+        for identity, live_keys in live_identities.items():
+            source = ledger.source_id(identity)
+            for day_key, kept in stored.items():
+                if day_key in live_keys or not isinstance(kept, dict):
+                    continue
+                previous = (kept.get("_sources") or {}).get(source)
+                if isinstance(previous, dict) and ledger.token_sum(previous, "claude"):
+                    sources.setdefault(identity, {})[day_key] = {
+                        "_accounting_version": ledger.CLAUDE_ACCOUNTING_VERSION}
+    return sources
 
 
 def format_range(bucket, book):

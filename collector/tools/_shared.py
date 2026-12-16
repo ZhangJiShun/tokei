@@ -9,10 +9,11 @@ import hashlib
 import json
 import math
 import os
+import re
 import sqlite3
 from pathlib import Path
 
-from ..core import perf, price_data
+from ..core import ledger, perf, price_data
 from ..core.models import display_name, merge_spellings, representatives, token_model_rows
 
 TOKEN_FIELDS = ("in", "out", "cr", "cw", "reason")
@@ -122,7 +123,8 @@ def file_signature(paths):
 
 def new_day():
     """cost_cny 第一次记账时才出现：没有数据的范围输出整数 0（与旧脚本一致）。"""
-    return {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0, "credits": 0.0, "models": {}}
+    return {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0, "credits": 0.0, "models": {},
+            "hours": [0] * 24}
 
 
 def new_bucket():
@@ -157,6 +159,27 @@ def add_usage(target, inp=0, out=0, cr=0, cw=0, reason=0, cost=0.0, model=None, 
     add_model(target["models"], model, inp, out, cr, cw, reason, cost, credits, cost_cny)
 
 
+def add_hours(target, hours):
+    """24 小时 token 分布逐小时加进 target["hours"]。"""
+    mine = target.setdefault("hours", [0] * 24)
+    for hour, amount in enumerate(hours[:24]):
+        mine[hour] += amount
+
+
+_WINDOWS_ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def is_absolute_project(path):
+    """会话记下的工作目录是不是绝对路径：POSIX 的 /…，Windows 的 C:\\… 和 \\\\server\\share。"""
+    return isinstance(path, str) and (path.startswith("/") or bool(_WINDOWS_ABS.match(path)))
+
+
+def public_days(days):
+    """输出给外面的逐日表：去掉账本内部的来源明细（_sources，体积大且只对账本有用）。"""
+    return {key: {k: v for k, v in day.items() if k != "_sources"} if isinstance(day, dict) else day
+            for key, day in days.items()}
+
+
 def merge_day(target, day):
     """把一天（或一条记录）的合计、模型行、速度样本加进 target。"""
     add_usage(target, day.get("in", 0), day.get("out", 0), day.get("cr", 0), day.get("cw", 0),
@@ -164,6 +187,8 @@ def merge_day(target, day):
               cost_cny=day.get("cost_cny", 0))
     if day.get("perf"):
         perf.merge(target.setdefault("perf", {}), day["perf"])
+    if isinstance(day.get("hours"), list):
+        add_hours(target, day["hours"])
     for model, row in (day.get("models") or {}).items():
         add_model(target["models"], model, row.get("in", 0), row.get("out", 0), row.get("cr", 0),
                   row.get("cw", 0), row.get("reason", 0), row.get("cost", 0),
@@ -271,3 +296,34 @@ def reprice_rows(result, book, formula, keep_logged=False):
         total += cost
     result["cost"] = round(total, 6)
     return result
+
+
+def file_sources(entries, identity_field=None, accounting_version=1):
+    """账本的来源快照：每个日志文件按去重后的贡献记一份，同一会话（identity_field 指的字段）的文件合成一个来源。"""
+    sources = {}
+    for path, entry in entries.items():
+        if not isinstance(entry, dict) or not entry.get("days"):
+            continue
+        identity = (identity_field(path, entry) if callable(identity_field)
+                    else entry.get(identity_field) if identity_field else None)
+        target = sources.setdefault(str(identity or path), {})
+        for day_key, day in entry["days"].items():
+            target[day_key] = ledger.combine(target.get(day_key, {}), day)
+            target[day_key]["_accounting_version"] = accounting_version
+    return sources
+
+
+def add_record_source(sources, identity, day_key, record, hour=None):
+    """一条用量记录记进账本来源快照（按会话/来源 identity 分开）：token、成本、模型行、速度样本、小时分布。"""
+    days = sources.setdefault(str(identity), {})
+    contribution = {field: record.get(field, 0) for field in (*TOKEN_FIELDS, "cost", "cost_cny", "credits")}
+    if record.get("models"):
+        contribution["models"] = record["models"]
+    elif record.get("model"):
+        contribution["models"] = {record["model"]: dict(contribution)}
+    if record.get("perf"):
+        contribution["perf"] = record["perf"]
+    if isinstance(hour, int) and 0 <= hour < 24:
+        contribution["hours"] = [0] * 24
+        contribution["hours"][hour] = token_total(record)
+    days[day_key] = ledger.combine(days.get(day_key, {}), contribution)

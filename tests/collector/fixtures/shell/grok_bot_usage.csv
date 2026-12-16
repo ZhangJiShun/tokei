@@ -1,0 +1,7 @@
+Billing Item ID,Event Time,Product,Charge Category,Principal ID,Usage,Model,User Email
+bill-1,2026-12-10T10:00:00+08:00,grok-bot,usage,fixture-principal,"{""prompt-text-tokens"": ""18"", ""cached-prompt-text-tokens"": ""70"", ""completion-text-tokens"": ""9"", ""cache-write-text-tokens"": ""3""}",grok-bot-default,fixture@example.invalid
+bill-1,2026-12-10T10:00:00+08:00,grok-bot,usage,fixture-principal,"{""prompt-text-tokens"": ""18"", ""cached-prompt-text-tokens"": ""70"", ""completion-text-tokens"": ""9"", ""cache-write-text-tokens"": ""3""}",grok-bot-default,fixture@example.invalid
+bill-2,2026-12-11T09:30:00+08:00,grok-bot,usage,fixture-principal,"{""prompt-text-tokens"": 5, ""completion-text-tokens"": 1}",,fixture@example.invalid
+bill-3,2026-12-11T09:31:00+08:00,grok-build,usage,fixture-principal,"{""prompt-text-tokens"": 500}",grok-build,fixture@example.invalid
+bill-4,2026-12-12T00:00:00+08:00,grok-bot,usage,fixture-principal,"{""prompt-text-tokens"": 0}",grok-bot-default,fixture@example.invalid
+bill-5,2026-11-01T00:00:00+08:00,grok-bot,usage,fixture-principal,"{""prompt-text-tokens"": 99}",grok-bot-default,fixture@example.invalid

@@ -7,15 +7,17 @@
 import glob
 import json
 import os
+import sqlite3
 from datetime import datetime
 
-from ..core import deepseek_price, paths, perf
+from ..core import deepseek_price, ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "opencode"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 2：逐日记录带小时分布
+COST_VERSION = 6    # 账本按它判断新记录能否替换旧记录
 
 
 # ---------------------------------------------------------------- 位置
@@ -98,6 +100,7 @@ def message_usage(message, book, session_id="", created_ms=0):
                   session=message.get("sessionID") or session_id)
     _shared.add_usage(record, usage["in"], usage["out"], usage["cr"], usage["cw"], usage["reason"], cost,
                       model, cost_cny=cost_cny)
+    record["hours"][created.hour] = _shared.token_total(record)
     return record
 
 
@@ -190,13 +193,32 @@ def _loads(raw):
         return None
 
 
-def read_database(path, book):
-    """→ (逐日用量, 消息 ID 列表)。"""
+def _session_directories(connection, tables):
+    """会话自带的工作目录（绝对路径才算）：{会话 ID: 目录}，先出现的为准。"""
+    found = {}
+    for table in ("session", "session_v2"):
+        if table not in tables:
+            continue
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        if not {"id", "directory"} <= columns:
+            continue
+        try:
+            for session_id, directory in connection.execute(f"SELECT id, directory FROM {table}"):
+                if isinstance(directory, str) and _shared.is_absolute_project(directory):
+                    found.setdefault(session_id, directory)
+        except sqlite3.Error:
+            pass
+    return found
+
+
+def read_database(path, book, with_projects=False):
+    """→ (逐日用量, 消息 ID 列表)。with_projects：每天再按会话工作目录记项目足迹（MiMoCode 用）。"""
     days, ids, sessions = {}, set(), {}
     connection = _shared.open_sqlite(path)
     try:
         connection.execute("PRAGMA query_only=ON")
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        directories = _session_directories(connection, tables) if with_projects else {}
         steps = step_timing(connection, tables)
         for message_id, session_id, created_ms, message in _db_messages(connection, tables):
             if message_id and str(message_id) in ids:
@@ -214,6 +236,17 @@ def read_database(path, book):
             _shared.merge_day(day, record)
             if record["session"]:
                 sessions.setdefault(day_key, set()).add(record["session"])
+            directory = directories.get(session_id)
+            if directory:
+                bucket = day.setdefault("projects", {}).setdefault(
+                    directory, {"tokens": 0, "cost": 0.0, "models": {}, "sessions": []})
+                bucket["tokens"] += _shared.token_total(record)
+                bucket["cost"] += record["cost"]
+                for model, usage in record["models"].items():
+                    bucket["models"][model] = bucket["models"].get(model, 0) + _shared.token_total(usage)
+                marker = record["session"] or session_id
+                if marker and marker not in bucket["sessions"]:
+                    bucket["sessions"].append(str(marker))
     finally:
         connection.close()
     for day_key, ids_of_day in sessions.items():
@@ -291,7 +324,9 @@ def scan(book, ranges, cache_dir=None):
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
     for day_key, day in days.items():
         day["sessions"] = sorted(sessions.get(day_key, set()))
+        day["_cost_version"] = COST_VERSION
+    for day_key, day in ledger.reconcile("opencode", days).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
-            buckets[key]["sessions"].update(day["sessions"])
+            buckets[key]["sessions"].update(day.get("sessions", []))
     return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}

@@ -12,12 +12,12 @@ import json
 import os
 from datetime import date
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
 
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日带小时分布
 
 
 def _first_file(candidates):
@@ -49,6 +49,13 @@ _WORK_DAYS = """
            COALESCE(SUM(json_extract(metadata,'$.durationMs')),0),
            COALESCE(SUM(json_extract(metadata,'$.numTurns')),0)
     FROM messages WHERE metadata!='{}' AND role='assistant' GROUP BY day"""
+_WORK_HOURS = """
+    SELECT date(created_at,'unixepoch','localtime') AS day,
+           CAST(strftime('%H',created_at,'unixepoch','localtime') AS INTEGER),
+           COALESCE(SUM(json_extract(metadata,'$.inputTokens')),0) +
+           COALESCE(SUM(json_extract(metadata,'$.outputTokens')),0)
+    FROM messages WHERE metadata!='{}' AND role='assistant'
+    GROUP BY day, strftime('%H',created_at,'unixepoch','localtime')"""
 _WORK_CONTEXT = """
     SELECT date(created_at,'unixepoch','localtime') AS day,
            AVG(CASE WHEN json_extract(ext,'$.contextUsageSnapshot.percentage')>0
@@ -70,7 +77,11 @@ def read_work_db(path):
         for day, calls, sessions, inp, out, duration, turns in connection.execute(_WORK_DAYS):
             if day:
                 days[day] = {"calls": calls, "sessions": sessions, "in": int(inp or 0), "out": int(out or 0),
-                             "duration": int(duration or 0), "turns": int(turns or 0), "ctx_ratio": 0.0}
+                             "duration": int(duration or 0), "turns": int(turns or 0), "ctx_ratio": 0.0,
+                             "hours": [0] * 24}
+        for day, hour, tokens in connection.execute(_WORK_HOURS):
+            if day in days and hour is not None:
+                days[day]["hours"][int(hour)] += int(tokens or 0)
         for day, ratio in connection.execute(_WORK_CONTEXT):
             if day and ratio and day in days:
                 days[day]["ctx_ratio"] = float(ratio)
@@ -111,7 +122,7 @@ def scan_work(book, ranges, cache_dir=None):
     fields = ("in", "out", "sessions", "calls", "sub_agents", "duration", "turns")
     buckets = {key: dict(dict.fromkeys(fields, 0), ctx_sum=0.0, ctx_count=0) for key in RANGE_KEYS}
     days = data.get("days") or {}
-    for day_key, day in days.items():
+    for day_key, day in ledger.reconcile("qoderwork", days).items():
         for key in ranges.keys_for(day_key):
             bucket = buckets[key]
             for field in fields:
@@ -147,6 +158,13 @@ _IDE_DAYS = f"""
            COALESCE(SUM(json_extract(token_info, '$.cached_tokens')), 0),
            COUNT(DISTINCT request_id), COUNT(*)
     FROM chat_message WHERE {_IDE_WHERE} GROUP BY day"""
+_IDE_HOURS = f"""
+    SELECT date(gmt_create/1000, 'unixepoch', 'localtime') AS day,
+           CAST(strftime('%H', gmt_create/1000, 'unixepoch', 'localtime') AS INTEGER),
+           COALESCE(SUM(json_extract(token_info, '$.prompt_tokens')), 0) +
+           COALESCE(SUM(json_extract(token_info, '$.completion_tokens')), 0)
+    FROM chat_message WHERE {_IDE_WHERE}
+    GROUP BY day, strftime('%H', gmt_create/1000, 'unixepoch', 'localtime')"""
 _IDE_SESSIONS = f"""
     SELECT date(gmt_create/1000, 'unixepoch', 'localtime') AS day, session_id
     FROM chat_message WHERE {_IDE_WHERE} GROUP BY day, session_id"""
@@ -170,7 +188,11 @@ def read_ide_db(path):
         for day, inp, out, cached, calls, messages in connection.execute(_IDE_DAYS):
             if day:
                 days[day] = {"in": int(inp), "out": int(out), "cached": int(cached), "session_ids": [],
-                             "sub_agent_ids": [], "calls": int(calls), "messages": int(messages), "duration": 0}
+                             "sub_agent_ids": [], "calls": int(calls), "messages": int(messages), "duration": 0,
+                             "hours": [0] * 24}
+        for day, hour, tokens in connection.execute(_IDE_HOURS):
+            if day in days and hour is not None:
+                days[day]["hours"][int(hour)] += int(tokens or 0)
         sub_agents = set()
         try:
             for (sid,) in connection.execute(
@@ -199,7 +221,8 @@ def scan_ide(book, ranges, cache_dir=None):
     fields = ("in", "out", "cached", "calls", "messages", "duration")
     data = {"days": {}, "model": None}
     cache = ToolCache("qoder", RULES_VERSION, cache_dir).load()
-    path = ide_db() if ide_enabled() else None
+    enabled = ide_enabled()
+    path = ide_db() if enabled else None
     signature = _shared.sqlite_signature(path) if path else None
     if signature:
         key = os.path.realpath(path)
@@ -216,7 +239,8 @@ def scan_ide(book, ranges, cache_dir=None):
 
     buckets = {key: dict(dict.fromkeys(fields, 0), sessions=set(), sub_agents=set()) for key in RANGE_KEYS}
     days = data.get("days") or {}
-    for day_key, day in days.items():
+    merged = ledger.reconcile("qoder_ide", days) if enabled else days   # 没开启时绝不碰账本
+    for day_key, day in merged.items():
         for key in ranges.keys_for(day_key):
             bucket = buckets[key]
             for field in fields:
@@ -240,6 +264,7 @@ def scan_ide(book, ranges, cache_dir=None):
 
 CLI_DIRS = {"qodercli": (".qoder", "TOKEI_QODERCLI_DIR"), "qodercli_cn": (".qoder-cn", "TOKEI_QODERCLI_CN_DIR")}
 _TOKENS = ("in", "out", "cr", "cw")
+CLI_LEDGER_VERSION = 1   # 账本里 Qoder CLI 口径的版本
 _IDLE_GAP = 300    # 相邻两条消息间隔超过 5 分钟不算活跃时长
 
 
@@ -421,7 +446,7 @@ def parse_cli_file(path):
 
 def _new_cli_day():
     return {"in": 0, "out": 0, "cr": 0, "cw": 0, "credits": 0.0, "usage_calls": 0, "calls": 0, "tools": 0,
-            "est": 0, "duration": 0, "models": {}}
+            "est": 0, "duration": 0, "models": {}, "hours": [0] * 24, "_cost_version": CLI_LEDGER_VERSION}
 
 
 def cli_days(responses):
@@ -442,6 +467,9 @@ def cli_days(responses):
             total += value
         if event.get("usage_available") and total > 0:
             day["usage_calls"] += 1
+        hour = event.get("hour")
+        if isinstance(hour, int) and 0 <= hour < 24:
+            day["hours"][hour] += total
         start, end = event.get("start"), event.get("end")
         if start and end and end > start:
             # 端到端：从触发它的消息算到最后一行
@@ -464,6 +492,8 @@ def valid_cli_entry(entry):
 
 def scan_cli(book, ranges, cache_dir=None, tool="qodercli"):
     root = cli_dir(tool)
+    if ledger.active():
+        ledger.active().prepare_qodercli(tool)
     cache = ToolCache(tool, RULES_VERSION, cache_dir, valid_entry=valid_cli_entry).load()
     entries = {}
     for path in cli_files(root):
@@ -511,10 +541,11 @@ def scan_cli(book, ranges, cache_dir=None, tool="qodercli"):
                     turns[key] += day.get("turns", 0)
 
     counters = ("in", "out", "cr", "cw", "calls", "tools", "usage_calls", "est", "duration")
+    merged_days = ledger.reconcile(tool, days)
     result = {}
     for key in RANGE_KEYS:
         bucket = dict(dict.fromkeys(counters, 0), credits=0.0, models={})
-        for day_key, day in days.items():
+        for day_key, day in merged_days.items():
             if key not in ranges.keys_for(day_key):
                 continue
             for field in counters:

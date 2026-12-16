@@ -16,13 +16,13 @@ import os
 import re
 from datetime import datetime
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.models import display_name
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
 
-RULES_VERSION = 1
+RULES_VERSION = 2   # 记录带小时、会话带项目名
 
 # 记录里只有含这些字样的行才可能带用量（或工作目录）；其余行只看是不是“用户消息 / 工具结果”
 _INTERESTING = ('"usage"', '"rawUsage"', '"cwd"')
@@ -171,7 +171,7 @@ def usage_of(item, model_id_first=False):
     first, second = ("requestModelId", "requestModelName") if model_id_first else ("requestModelName", "requestModelId")
     model = (provider.get(first) or provider.get(second) or provider.get("model") or message.get("model")
              or item.get("model") or "unknown")
-    return {"ts": when.timestamp(), "date": when.date().isoformat(), "stamp": str(stamp),
+    return {"ts": when.timestamp(), "date": when.date().isoformat(), "hour": when.hour, "stamp": str(stamp),
             "in": fresh, "out": output, "cr": cache_read, "cw": cache_write, "credits": credits,
             "model": str(model), "mid": str(provider.get("messageId") or ""),
             "item": str(item.get("id") or provider.get("messageId") or "")}
@@ -180,6 +180,7 @@ def usage_of(item, model_id_first=False):
 def read_session(path, tool):
     """一个会话文件 → 调用记录列表（含去重键、会话 ID、可推算时的端到端耗时）。"""
     records = []
+    project = None
     session = os.path.splitext(os.path.basename(path))[0]
     trigger = None   # 最近一个用户消息 / 工具结果的时刻：下一次生成从这里开始
     with open(path, "r", encoding="utf-8", errors="ignore") as handle:
@@ -197,6 +198,7 @@ def read_session(path, tool):
                 continue
             if not isinstance(item, dict):
                 continue
+            project = item.get("cwd") or project
             session = item.get("sessionId") or session
             if item.get("type") == "function_call_result" or (
                     item.get("type") == "message" and item.get("role") == "user"):
@@ -210,7 +212,7 @@ def read_session(path, tool):
             record["session"] = str(item.get("sessionId") or session)
             record["dedup"] = dedup_key(record, tool, path, line_no)
             records.append(record)
-    return records
+    return {"records": records, "proj": project, "sid": str(session)}
 
 
 def dedup_key(record, tool, path, line_no):
@@ -325,6 +327,7 @@ def valid_entry(entry):
             isinstance(value, list) and len(value) == 2 and all(isinstance(v, int) for v in value)
             for value in timing.values())
     return entry.get("kind") == "session" and isinstance(entry.get("records"), list) \
+        and isinstance(entry.get("sid"), str) and isinstance(entry.get("proj"), (str, type(None))) \
         and all(_valid_record(r) for r in entry["records"])
 
 
@@ -343,7 +346,8 @@ def _load(cache, paths_, kind, reader):
                 if entry and entry.get("kind") == kind:
                     entries[path] = entry
                 continue
-            entry = {"sig": signature, "kind": kind, ("timing" if kind == "log" else "records"): value}
+            entry = {"sig": signature, "kind": kind}
+            entry.update(value if kind == "session" else {"timing": value})
             cache.put(path, entry)
         entries[path] = entry
     return entries
@@ -361,27 +365,39 @@ def _scan(tool, book, ranges, cache_dir):
     for path in sorted(logs):
         timing.update(logs[path]["timing"])
     exact = tool == "codebuddy"
-    days, day_sessions = {}, {}
-    for _, record in unique_records({path: entry["records"] for path, entry in sessions.items()}):
+    if ledger.active():
+        ledger.active().prepare_unpriced(tool, book)
+    days, day_sessions, snapshots, day_projects = {}, {}, {}, {}
+    for path, record in unique_records({p: entry["records"] for p, entry in sessions.items()}):
         model = record["model"]
         price_id = price_id_for(book, model, exact)
         cost = _cost(record, book.price(price_id)) if price_id else 0.0
         day = days.setdefault(record["date"], _shared.new_day())
         _shared.add_usage(day, record["in"], record["out"], record["cr"], record["cw"], 0, cost, model,
                           credits=record.get("credits", 0))
+        identity = record.get("session") or sessions[path].get("sid") or path
+        _shared.add_record_source(snapshots, identity, record["date"],
+                                  dict(record, cost=cost, model=model), record["hour"])
         # 运行日志里有精确的首字和总耗时就用它，日志被清掉了才退回会话记录推算的端到端耗时
         logged = timing.get(record["mid"])
-        if logged:
-            perf.add_sample(day.setdefault("perf", {}), model, record["out"],
-                            (logged[1] - logged[0]) / 1000, logged[0] / 1000)
-        elif record.get("e2e"):
-            perf.add_sample(day.setdefault("perf", {}), model, record["out"], record["e2e"])
+        sample = ((logged[1] - logged[0]) / 1000, logged[0] / 1000) if logged \
+            else ((record["e2e"], None) if record.get("e2e") else None)
+        if sample:
+            for target in (day, snapshots[str(identity)][record["date"]]):
+                perf.add_sample(target.setdefault("perf", {}), model, record["out"], *sample)
         day_sessions.setdefault(record["date"], set()).add(record["session"] or "unknown")
+        name = os.path.basename((sessions[path].get("proj") or "").rstrip("/"))
+        if name:
+            day_projects.setdefault(record["date"], set()).add(name)
+    for day_key, names in day_projects.items():
+        days[day_key]["projects"] = sorted(names)[:3]
 
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
     for day_key, day in days.items():
         for key in ranges.keys_for(day_key):
             buckets[key]["sessions"].update(day_sessions.get(day_key, ()))
+    for day_key, day in ledger.reconcile(tool, days, snapshots).items():
+        for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
     result = {}
     for key, bucket in buckets.items():

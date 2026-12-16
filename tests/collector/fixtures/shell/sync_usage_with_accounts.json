@@ -1,0 +1,113 @@
+{
+ "quota_identity": {
+  "claude": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ },
+ "claude": {
+  "ranges": {
+   "today": {
+    "in": 1
+   }
+  },
+  "q5": 10.0,
+  "accounts": [
+   {
+    "org": "org-uuid-1",
+    "email": "fixture@example.invalid"
+   }
+  ],
+  "email": "fixture@example.invalid",
+  "org": "org-uuid-1",
+  "account": {
+   "id": 1
+  }
+ },
+ "codex": {
+  "ranges": {},
+  "p5": 1.0,
+  "account": {
+   "email": "fixture@example.invalid",
+   "expires": 1
+  }
+ },
+ "kimicode": {
+  "ranges": {},
+  "p5": 1,
+  "pw": 2,
+  "r5": 3,
+  "rw": 4,
+  "q_updated": 5,
+  "p5_stale": false,
+  "pw_stale": false,
+  "plan": "x"
+ },
+ "devin": {
+  "ranges": {},
+  "quota": {
+   "rows": [
+    {
+     "label": "fixture@example.invalid"
+    }
+   ]
+  }
+ },
+ "minimax": {
+  "ranges": {},
+  "quota": {
+   "a": 1
+  }
+ },
+ "opencode": {
+  "ranges": {},
+  "quota": {
+   "b": 2
+  }
+ },
+ "cursor": {
+  "email": "fixture@example.invalid"
+ },
+ "zed": {
+  "a": 1
+ },
+ "sub2api": {
+  "a": 1
+ },
+ "zai": {
+  "a": 1
+ },
+ "antigravity": {
+  "a": 1
+ },
+ "grok_bot": {
+  "ranges": {},
+  "quota": {
+   "pct": 3
+  }
+ },
+ "gemini": {
+  "ranges": {}
+ },
+ "_errors": {
+  "antigravity_quota": "connect 127.0.0.1:9999",
+  "opencode_go_quota": "header x",
+  "claude": "unreadable log"
+ },
+ "_quota_anchors": {
+  "codex": [
+   {
+    "reset": 1700000000,
+    "max_used": 40.0
+   }
+  ],
+  "claude@org-uuid-1": [
+   {
+    "reset": 1,
+    "max_used": 2
+   }
+  ],
+  "weird@x": []
+ },
+ "_pricing": {
+  "updated_at": "",
+  "count": 0
+ }
+}

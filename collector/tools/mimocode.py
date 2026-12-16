@@ -8,13 +8,13 @@ import glob
 import os
 import sys
 
-from ..core import paths
+from ..core import ledger, paths
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared, opencode
 
 TOOL = "mimocode"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日带小时分布与项目
 
 
 def data_dirs():
@@ -71,17 +71,17 @@ def scan(book, ranges, cache_dir=None):
         signature = f"{_shared.sqlite_signature(path)}|{_shared.price_fingerprint(book)}"
         entry = cache.files.get(path)
         if not entry or entry.get("sig") != signature:
-            db_days, _ids = opencode.read_database(path, book)
+            db_days, _ids = opencode.read_database(path, book, with_projects=True)
             entry = {"sig": signature, "days": db_days}
             cache.put(path, entry)
         cache.keep_only({path})
-        days = {day_key: day for day_key, day in entry["days"].items() if ranges.keys_for(day_key)}
+        days = entry["days"]
     else:
         cache.keep_only(set())
     cache.save()
 
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
-    for day_key, day in days.items():
+    for day_key, day in ledger.reconcile(TOOL, days).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
             buckets[key]["sessions"].update(day.get("sessions", []))
