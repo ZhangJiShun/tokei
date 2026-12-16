@@ -9,13 +9,14 @@ import json
 import math
 import os
 
-from ..core import paths, perf
+from ..core import ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS, parse_timestamp
 from . import _shared
 
 TOOL = "pi"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 逐日记录带小时分布
+PARSER_VERSION = 7  # 账本来源快照的口径版本
 
 # 厂商把真实作答的模型报成这些名字时，说不出是哪个模型
 _PLACEHOLDER_MODELS = {"auto", "default", "unknown", "none"}
@@ -217,6 +218,7 @@ def read_session(path, book):
             continue
         day = days.setdefault(when.date().isoformat(), _shared.new_day())
         _shared.add_usage(day, *tokens, cost=cost, model=model)
+        day["hours"][when.astimezone().hour] += sum(tokens)
         timing = request_timing(record, message)
         if timing:
             seconds, first, includes_wait = timing
@@ -255,6 +257,8 @@ def scan(book, ranges, cache_dir=None):
     cache.keep_only(entries)
     cache.save()
 
+    if ledger.active():
+        ledger.active().prepare_unpriced(TOOL, book)
     days = {}
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
     for path, entry in entries.items():
@@ -266,7 +270,8 @@ def scan(book, ranges, cache_dir=None):
             _shared.merge_day(days.setdefault(day_key, _shared.new_day()), day)
             for key in keys:
                 buckets[key]["sessions"].add(session)
-    for day_key, day in days.items():
+    sources = _shared.file_sources(entries, "sid", accounting_version=PARSER_VERSION)
+    for day_key, day in ledger.reconcile(TOOL, days, sources).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
     return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}
