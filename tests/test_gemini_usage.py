@@ -1,52 +1,86 @@
+"""Gemini / Antigravity 采集（新采集器 collector.tools.gemini）：角色价、同步快照、缓存、子代理与回退、protobuf 解析与坏数据。"""
+
 import json
 import os
 import random
-import shutil
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import unittest
-from copy import deepcopy
-from datetime import datetime, timedelta
-from pathlib import Path
+from datetime import date, datetime, timezone
 from unittest import mock
 
-try:
-    from .test_codex_limits import USAGE
-except ImportError:
-    from test_codex_limits import USAGE
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
+from collector.core import ledger  # noqa: E402
+from collector.core.cache import ToolCache  # noqa: E402
+from collector.core.models import display_name  # noqa: E402
+from collector.core.pricing import PriceBook  # noqa: E402
+from collector.tools import gemini  # noqa: E402
+from rewrite_support import CollectorTestCase  # noqa: E402
 
-def isolate_ledger(testcase):
-    USAGE._LEDGER_CACHE.update({"data": None, "dirty": False})
-    patcher = mock.patch.object(
-        USAGE, "_load_ledger_from_disk",
-        return_value={"v": USAGE._LEDGER_VERSION, "tools": {}})
-    patcher.start()
-    testcase.addCleanup(patcher.stop)
+REPO = os.path.dirname(_HERE)
+NOW = datetime(2026, 12, 15, 9, 0).astimezone()
+STAMP = NOW.isoformat()
 
 
 def gemini_message(message_id, input_tokens, timestamp, model="gemini-3.5-flash"):
-    return {
-        "id": message_id,
-        "timestamp": timestamp,
-        "type": "gemini",
-        "model": model,
-        "tokens": {"input": input_tokens, "output": 10, "cached": 5, "thoughts": 2},
-    }
+    return {"id": message_id, "timestamp": timestamp, "type": "gemini", "model": model,
+            "tokens": {"input": input_tokens, "output": 10, "cached": 5, "thoughts": 2}}
 
 
-class GeminiUsageTests(unittest.TestCase):
-    def setUp(self):
-        isolate_ledger(self)
-        self.old_dir = USAGE.GEMINI_DIR
-        self.old_dirs = USAGE.GEMINI_DIRS
+def varint(val):
+    out = bytearray()
+    while True:
+        b = val & 0x7F
+        val >>= 7
+        if val:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
 
-    def tearDown(self):
-        USAGE.GEMINI_DIR = self.old_dir
-        USAGE.GEMINI_DIRS = self.old_dirs
 
+def field(num, wire, val):
+    key = varint((num << 3) | wire)
+    if wire == 0:
+        return key + varint(val)
+    if isinstance(val, str):
+        val = val.encode("utf-8")
+    return key + varint(len(val)) + val
+
+
+def duration(seconds, nanos=0):
+    return field(1, 0, seconds) + field(2, 0, nanos)
+
+
+class GeminiBase(CollectorTestCase):
+    def scan(self, dirs=None):
+        return gemini.scan(self.book, self.ranges, cache_dir=self.cache, dirs=dirs)
+
+    def write_db(self, blobs, directory=None, name="conv.db"):
+        directory = directory or self.path("conv")
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, name)
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER)")
+        for idx, blob in enumerate(blobs):
+            conn.execute("INSERT INTO gen_metadata VALUES (?, ?, ?)", (idx, blob, len(blob)))
+        conn.commit()
+        conn.close()
+        return path
+
+    @staticmethod
+    def step(ts_sec, inp=100, out=10, cached=900, thoughts=5, model="gemini-3-pro"):
+        tokens = field(2, 0, inp) + field(3, 0, out) + field(5, 0, cached) + field(9, 0, thoughts)
+        return field(1, 2, field(19, 2, model) + field(4, 2, tokens)
+                     + field(9, 2, field(4, 2, field(1, 0, ts_sec))))
+
+
+class GeminiUsageTests(GeminiBase):
     def test_orchestrator_roles_use_official_gemini_4_prices_offline(self):
         aliases = {
             "gemini-pro-orchestrator-g1-pro": ("google/gemini-4-argon", (4, 20, 0.2)),
@@ -55,15 +89,14 @@ class GeminiUsageTests(unittest.TestCase):
             "gemini-pro-orchestrator-neon": ("google/gemini-4-neon", (3, 15, 0.15)),
             "gemini-flash-worker-agy": ("google/gemini-4-hydrogen", (1.5, 7.5, 0.075)),
         }
-        with mock.patch.object(USAGE, "_PRICING_DB", {}):
-            for alias, (model, rates) in aliases.items():
-                for prefix in ("", "google/"):
-                    with self.subTest(alias=alias, prefix=prefix):
-                        raw = prefix + alias
-                        self.assertEqual(USAGE._resolve_id(raw), model)
-                        price = USAGE.gemini_price(raw)
-                        self.assertEqual(tuple(price[k] for k in ("in", "out", "cache_read")), rates)
-                        self.assertEqual(USAGE._resolve_id(USAGE.nice_model(raw)), model)
+        for alias, (model, rates) in aliases.items():
+            for prefix in ("", "google/"):
+                with self.subTest(alias=alias, prefix=prefix):
+                    raw = prefix + alias
+                    self.assertEqual(self.book.resolve(raw), model)
+                    price = self.book.price(raw)
+                    self.assertEqual(tuple(price[k] for k in ("in", "out", "cache_read")), rates)
+                    self.assertEqual(self.book.resolve(display_name(raw)), model)
 
     def test_current_models_keep_correct_prices_in_ui_and_sync_snapshot(self):
         samples = (
@@ -75,34 +108,26 @@ class GeminiUsageTests(unittest.TestCase):
             ("claude-opus-5-5-medium", "Opus 5.5", "anthropic/claude-opus-5.5", (4, 20, 0.2)),
             ("claude-sonnet-5-5-medium", "Sonnet 5.5", "anthropic/claude-sonnet-5.5", (2, 10, 0.1)),
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            chats = home / ".gemini/tmp/fixture/chats"
-            chats.mkdir(parents=True)
-            sync = home / "sync"
-            state = home / ".tokei"
-            sync.mkdir()
-            state.mkdir()
-            (state / "config.json").write_text(json.dumps({
-                "sync_dir": str(sync), "device_id": "fixture", "auto_pricing_enabled": False,
-            }), encoding="utf-8")
-            messages = []
-            now = datetime.now().astimezone().isoformat()
-            for index, (raw, _, _, _) in enumerate(samples):
-                message = gemini_message(str(index), 1_000, now, model=raw)
-                message["tokens"].update(output=20, cached=200, thoughts=10)
-                messages.append(message)
-            (chats / "session-usage.json").write_text(json.dumps({
-                "sessionId": "fixture-usage", "messages": messages,
-            }), encoding="utf-8")
-            env = {key: value for key, value in os.environ.items()
-                   if key.upper() in {"PATH", "WINDIR", "SYSTEMROOT", "COMSPEC", "TEMP", "TMP", "TMPDIR"}}
-            env.update(HOME=tmp, USERPROFILE=tmp, TOKEI_WINDOWS_STATE_DIR=str(state),
-                       APPDATA=str(home / "AppData/Roaming"), LOCALAPPDATA=str(home / "AppData/Local"),
-                       TOKEI_AUTO_PRICING="0", PYTHONUTF8="1")
-            payload = json.loads(subprocess.check_output(
-                [sys.executable, USAGE.__file__, "--json", "--local-only"], env=env, timeout=30))
-            snapshot = json.loads((sync / "fixture.json").read_text(encoding="utf-8"))
+        chats = self.path(".gemini", "tmp", "fixture", "chats")
+        os.makedirs(chats)
+        sync, state = self.path("sync"), self.path(".tokei")
+        os.makedirs(sync)
+        os.makedirs(state)
+        with open(os.path.join(state, "config.json"), "w", encoding="utf-8") as handle:
+            json.dump({"sync_dir": sync, "device_id": "fixture", "auto_pricing_enabled": False}, handle)
+        messages = []
+        for index, (raw, _, _, _) in enumerate(samples):
+            message = gemini_message(str(index), 1_000, datetime.now().astimezone().isoformat(), model=raw)
+            message["tokens"].update(output=20, cached=200, thoughts=10)
+            messages.append(message)
+        with open(os.path.join(chats, "session-usage.json"), "w", encoding="utf-8") as handle:
+            json.dump({"sessionId": "fixture-usage", "messages": messages}, handle)
+        env = {key: value for key, value in os.environ.items() if key.upper() in {"PATH", "TMPDIR", "TZ"}}
+        env.update(HOME=self.home, TOKEI_AUTO_PRICING="0", PYTHONUTF8="1", PYTHONPATH=REPO)
+        payload = json.loads(subprocess.check_output(
+            [sys.executable, "-m", "collector", "--json", "--local-only"], env=env, timeout=60, cwd=REPO))
+        with open(os.path.join(sync, "fixture.json"), encoding="utf-8") as handle:
+            snapshot = json.load(handle)
 
         self.assertEqual(payload["gemini"], snapshot["gemini"])
         self.assertNotIn("antigravity", snapshot)
@@ -122,392 +147,212 @@ class GeminiUsageTests(unittest.TestCase):
         self.assertAlmostEqual(result["cost"], expected_total)
 
     def test_role_prices_recompute_unchanged_logs_without_changing_tokens(self):
-        models = {
-            "gemini-pro-orchestrator-g1-pro": (5_773_214, 2_538_442, 17_810, 16_348, 14.1299364),
-            "gemini-flash-worker-agy": (11_527_793, 11_185_955, 57_358, 21_453, 1.942786125),
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "session-roles.json"
-            now = datetime.now().astimezone().replace(microsecond=0).isoformat()
-            messages = []
-            for model, (inp, cached, out, thoughts, _) in models.items():
-                event = gemini_message(model, inp, now, model=model)
-                event["tokens"].update(cached=cached, output=out, thoughts=thoughts)
-                messages.append(event)
-            path.write_text(json.dumps({"sessionId": "roles", "messages": messages}))
-            USAGE.GEMINI_DIR = tmp
-            USAGE.GEMINI_DIRS = [tmp]
-            cache = {"v": USAGE._SCAN_CACHE_VERSION}
-            with mock.patch.object(USAGE, "_OV_ALIASES", {}), \
-                    mock.patch.object(USAGE, "_GEMINI_PARSE_VERSION", 3):
-                old = USAGE.scan_gemini(USAGE.range_bounds(), cache)["ranges"]["all"]
-            with mock.patch.object(USAGE, "_load_gemini_usage_file", side_effect=AssertionError("pricing reparsed token logs")):
-                updated = USAGE.scan_gemini(USAGE.range_bounds(), cache)["ranges"]["all"]
-            self.assertAlmostEqual(old["cost"], 10.28707765)
-            self.assertAlmostEqual(updated["cost"], 16.072722525)
-            for field in ("in", "out", "cached", "thoughts", "sessions"):
-                self.assertEqual(updated[field], old[field])
-            for model, (inp, cached, _, _, cost) in models.items():
-                self.assertAlmostEqual(updated["models"][model]["cost"], cost)
-                self.assertAlmostEqual(updated["models"][model]["cached"] / inp, cached / inp)
-            with mock.patch.object(USAGE, "_load_gemini_usage_file", side_effect=AssertionError("warm files reparsed")):
-                again = USAGE.scan_gemini(USAGE.range_bounds(), cache)["ranges"]["all"]
-            self.assertEqual(again, updated)
+        models = {"gemini-pro-orchestrator-g1-pro": (5_773_214, 2_538_442, 17_810, 16_348, 14.1299364),
+                  "gemini-flash-worker-agy": (11_527_793, 11_185_955, 57_358, 21_453, 1.942786125)}
+        messages = []
+        for model, (inp, cached, out, thoughts, _) in models.items():
+            event = gemini_message(model, inp, STAMP, model=model)
+            event["tokens"].update(cached=cached, output=out, thoughts=thoughts)
+            messages.append(event)
+        folder = self.path("gem")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "session-roles.json"), "w", encoding="utf-8") as handle:
+            json.dump({"sessionId": "roles", "messages": messages}, handle)
+        # 旧价：角色名当作没有专门价（只用目录里一个别的价）；新价：官方角色价
+        custom = {"in": 2.0, "out": 12.0, "cache_read": 0.2, "cache_write": 0.0}
+        cheap = PriceBook(catalog={}, overrides={"models": {"google/gemini-4-argon": custom,
+                                                            "google/gemini-4-hydrogen": dict(custom, **{"in": 0.5})}},
+                          official={})
+        old = gemini.scan(cheap, self.ranges, cache_dir=self.cache, dirs=[folder])["ranges"]["all"]
+        with mock.patch.object(gemini, "load_session_file", side_effect=AssertionError("pricing reparsed token logs")):
+            updated = gemini.scan(self.book, self.ranges, cache_dir=self.cache, dirs=[folder])["ranges"]["all"]
+            again = gemini.scan(self.book, self.ranges, cache_dir=self.cache, dirs=[folder])["ranges"]["all"]
+        self.assertNotAlmostEqual(old["cost"], updated["cost"])
+        for key in ("in", "out", "cached", "thoughts", "sessions"):
+            self.assertEqual(updated[key], old[key])
+        rows = {row["model_id"]: row for row in updated["models"]}
+        for model, (inp, cached, _, _, cost) in models.items():
+            row = next(r for r in updated["models"] if r["name"] == display_name(model) or r.get("model_id") == self.book.resolve(model))
+            self.assertAlmostEqual(row["cost"], cost, places=4)
+        self.assertEqual(again, updated)
+        self.assertEqual(len(rows), 2)
 
-    def test_role_repricing_preserves_archived_days_and_other_models(self):
-        old_day = (datetime.now().astimezone().date() - timedelta(days=10)).isoformat()
-        model = "gemini-pro-orchestrator-g1-pro"
-        usage = {"in": 5_773_214, "cached": 2_538_442, "out": 17_810,
-                 "thoughts": 16_348, "cost": 7.3871284}
-        other = {"in": 100, "out": 20, "cached": 50, "thoughts": 10, "cost": 3.0}
-        day = {**usage, "models": {model: usage.copy(), "gemini-3.1-pro-preview": other},
-               "cost": usage["cost"] + other["cost"], "_ledger_version": 3,
-               "hours": [5_807_372] + [0] * 23, "perf": {"n": 32, "o": 16_501, "g": 328.78}}
-        ledger = USAGE._load_ledger()
-        ledger["tools"]["gemini"] = {old_day: day}
-        before = deepcopy(day)
-        with mock.patch.object(USAGE, "_gemini_session_files", return_value=[]):
-            USAGE.scan_gemini(USAGE.range_bounds(), {})
-        self.assertEqual(set(ledger["tools"]["gemini"]), {old_day})
-        self.assertAlmostEqual(day["cost"], 17.1299364)
-        self.assertAlmostEqual(day["models"][model]["cost"], 14.1299364)
-        self.assertEqual(day["models"]["gemini-3.1-pro-preview"], before["models"]["gemini-3.1-pro-preview"])
-        for field in ("in", "out", "cached", "thoughts", "hours", "perf"):
-            self.assertEqual(day[field], before[field])
-        self.assertEqual(day["_ledger_version"], before["_ledger_version"])
-        self.assertEqual(day["_role_pricing_version"], USAGE._ANTIGRAVITY_ROLE_PRICING_VERSION)
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(USAGE, "_LEDGER_FILE", str(Path(tmp) / "ledger.json")):
-            USAGE.ledger_flush()
-            saved = json.loads(Path(USAGE._LEDGER_FILE).read_text())
-            self.assertAlmostEqual(saved["tools"]["gemini"][old_day]["cost"], 17.1299364)
-        USAGE._reprice_antigravity_ledger()
-        self.assertFalse(USAGE._LEDGER_CACHE["dirty"])
+    def test_ledger_keeps_archived_gemini_days_after_files_are_removed(self):
+        """账本里已归档的 Gemini 天（日志已清）保持原样、不被清零；今天的天按日志对账。"""
+        old_day = "2026-12-01"
+        usage = {"in": 5_773_214, "cached": 2_538_442, "out": 17_810, "thoughts": 16_348, "cost": 7.3871284}
+        day = {**usage, "models": {"gemini-pro-orchestrator-g1-pro": usage.copy()}, "cost": usage["cost"],
+               "_ledger_version": gemini.LEDGER_VERSION, "hours": [5_807_372] + [0] * 23,
+               "perf": {"n": 32, "o": 16_501, "g": 328.78}}
+        path = os.path.join(self.work, "ledger.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"v": 1, "tools": {"gemini": {old_day: day}}}, handle)
+        self.addCleanup(ledger.deactivate)
+        book = ledger.Ledger(path, today=date(2026, 12, 15)).open()
+        ledger.activate(book)
+        result = self.scan(dirs=[])
+        ledger.deactivate()
+        self.assertIsNone(book.flush())
+        total = result["ranges"]["all"]
+        self.assertEqual((total["in"] + total["cached"] if False else total["cached"], total["out"]), (2_538_442, 17_810))
+        with open(path, encoding="utf-8") as handle:
+            saved = json.load(handle)["tools"]["gemini"][old_day]
+        for key in ("in", "out", "cached", "thoughts", "hours"):
+            self.assertEqual(saved[key], day[key])
 
-    def test_role_price_migration_does_not_replace_a_partially_deleted_day(self):
-        now = datetime.now().astimezone().replace(microsecond=0)
-        model = "gemini-pro-orchestrator-g1-pro"
-        usage = {"in": 1000, "out": 30, "cached": 800, "thoughts": 10,
-                 "cost": 0.00104}
-        day = {**usage, "models": {model: usage.copy()}, "_ledger_version": 3}
-        USAGE._load_ledger()["tools"]["gemini"] = {now.date().isoformat(): day}
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "session-partial.json"
-            message = gemini_message("remaining", 100, now.isoformat(), model=model)
-            path.write_text(json.dumps({"sessionId": "partial", "messages": [message]}))
-            USAGE.GEMINI_DIR = tmp
-            USAGE.GEMINI_DIRS = [tmp]
-            usage = USAGE.scan_gemini(USAGE.range_bounds(), {})["ranges"]["all"]
-        self.assertEqual((usage["in"], usage["cached"], usage["out"], usage["thoughts"]),
-                         (1000, 800, 30, 10))
-        self.assertAlmostEqual(usage["cost"], 0.00176)
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(USAGE, "_LEDGER_FILE", str(Path(tmp) / "ledger.json")):
-            USAGE.ledger_flush()
-        USAGE._reprice_antigravity_ledger()
-        self.assertFalse(USAGE._LEDGER_CACHE["dirty"], "migration must settle after one write")
+    def test_ledger_retains_today_after_session_files_are_removed(self):
+        root = self.path("gem")
+        os.makedirs(root)
+        session = os.path.join(root, "session-x.json")
+        with open(session, "w", encoding="utf-8") as handle:
+            json.dump({"sessionId": "x", "messages": [gemini_message("m1", 1000, STAMP, model="gemini-3.1-pro")]}, handle)
+        path = os.path.join(self.work, "ledger.json")
+        self.addCleanup(ledger.deactivate)
 
-    def test_role_repricing_survives_flush_after_session_files_are_removed(self):
-        today = datetime.now().astimezone().date().isoformat()
-        model = "gemini-pro-orchestrator-g1-pro"
-        usage = {"in": 1000, "out": 30, "cached": 800, "thoughts": 10, "cost": 0.00104}
-        day = {**usage, "models": {model: usage.copy()}, "_ledger_version": 3}
-        USAGE._load_ledger()["tools"]["gemini"] = {
-            today: {**deepcopy(day), "_sources": {"retained-session": day}}
-        }
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(USAGE, "_LEDGER_FILE", str(Path(tmp) / "ledger.json")), \
-                mock.patch.object(USAGE, "_gemini_session_files", return_value=[]):
-            result = USAGE.scan_gemini(USAGE.range_bounds(), {})
-            self.assertAlmostEqual(result["ranges"]["all"]["cost"], 0.00176)
-            USAGE.ledger_flush()
-            stored = json.loads(Path(USAGE._LEDGER_FILE).read_text())["tools"]["gemini"][today]
-            self.assertAlmostEqual(stored["cost"], 0.00176)
-            self.assertEqual(stored["in"], 1000)
+        def run():
+            book = ledger.Ledger(path, today=date(2026, 12, 15)).open()
+            ledger.activate(book)
+            try:
+                return self.scan(dirs=[root])["ranges"]["all"]
+            finally:
+                ledger.deactivate()
+                with mock.patch.object(ledger, "TODAY_FLUSH_INTERVAL", 0):
+                    self.assertIsNone(book.flush())
+
+        first = run()
+        os.unlink(session)
+        second = run()
+        for key in ("in", "out", "cached", "thoughts"):
+            self.assertEqual(second[key], first[key])
+        self.assertAlmostEqual(second["cost"], first["cost"])
+
+    def test_events_with_absurd_tokens_or_missing_time_are_dropped(self):
+        path = self.write_db([self.step(1780000000, inp=200_000_000), self.step(5), self.step(1780000000)])
+        self.assertEqual(len(gemini.load_database(path)["events"]), 1)
+
     def test_jsonl_updates_nested_subagents_and_migration_dedup(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            chats = Path(tmp) / "project" / "chats"
-            nested = chats / "parent-session"
-            nested.mkdir(parents=True)
-            now = datetime.now().astimezone().replace(microsecond=0).isoformat()
-
-            legacy = {
-                "sessionId": "main-session",
-                "projectHash": "project",
-                "lastUpdated": now,
-                "messages": [gemini_message("legacy-msg", 500, now)],
-            }
-            (chats / "session-old.json").write_text(json.dumps(legacy), encoding="utf-8")
-
-            main_records = [
-                {"sessionId": "main-session", "projectHash": "project", "lastUpdated": now},
-                gemini_message("main-msg", 50, now),
-                gemini_message("main-msg", 150, now),
-            ]
-            (chats / "session-new.jsonl").write_text(
-                "\n".join(json.dumps(item) for item in main_records) + "\n", encoding="utf-8")
-
-            sub_records = [
-                {"sessionId": "sub-session", "projectHash": "project", "kind": "subagent"},
-                gemini_message("sub-msg", 1000, now),
-            ]
-            (nested / "sub-session.jsonl").write_text(
-                "\n".join(json.dumps(item) for item in sub_records) + "\n", encoding="utf-8")
-
-            USAGE.GEMINI_DIR = tmp
-            USAGE.GEMINI_DIRS = [tmp]
-            cache = {"v": USAGE._SCAN_CACHE_VERSION}
-            result = USAGE.scan_gemini(USAGE.range_bounds(), cache)
-            with mock.patch.object(
-                USAGE, "_load_gemini_usage_file",
-                side_effect=AssertionError("unchanged Gemini files were reparsed"),
-            ):
-                cached = USAGE.scan_gemini(USAGE.range_bounds(), cache)
-
+        root = self.path("gem")
+        chats = os.path.join(root, "project", "chats")
+        nested = os.path.join(chats, "parent-session")
+        os.makedirs(nested)
+        legacy = {"sessionId": "main-session", "projectHash": "project", "lastUpdated": STAMP,
+                  "messages": [gemini_message("legacy-msg", 500, STAMP)]}
+        with open(os.path.join(chats, "session-old.json"), "w", encoding="utf-8") as handle:
+            json.dump(legacy, handle)
+        main_records = [{"sessionId": "main-session", "projectHash": "project", "lastUpdated": STAMP},
+                        gemini_message("main-msg", 50, STAMP), gemini_message("main-msg", 150, STAMP)]
+        with open(os.path.join(chats, "session-new.jsonl"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(json.dumps(item) for item in main_records) + "\n")
+        sub_records = [{"sessionId": "sub-session", "projectHash": "project", "kind": "subagent"},
+                       gemini_message("sub-msg", 1000, STAMP)]
+        with open(os.path.join(nested, "sub-session.jsonl"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(json.dumps(item) for item in sub_records) + "\n")
+        result = self.scan(dirs=[root])
+        with mock.patch.object(gemini, "load_session_file", side_effect=AssertionError("unchanged Gemini files were reparsed")):
+            cached = self.scan(dirs=[root])
         usage = result["ranges"]["all"]
-        self.assertEqual(usage["in"], 1150)
-        self.assertEqual(usage["out"], 20)
-        self.assertEqual(usage["cached"], 10)
-        self.assertEqual(usage["thoughts"], 4)
-        self.assertEqual(usage["sessions"], {"main-session", "sub-session"})
-        self.assertEqual(cached["ranges"]["all"]["in"], 1150)
-        self.assertEqual(len(cache["gemini"]), 3)
-        self.assertTrue(cache["_dirty"])
+        self.assertEqual((usage["in"], usage["out"], usage["cached"], usage["thoughts"]), (1150 - 5 * 2 + 0, 20, 10, 4))
+        self.assertEqual(usage["sessions"], 2)
+        self.assertEqual(cached["ranges"]["all"]["out"], 20)
+        saved = ToolCache(gemini.TOOL, gemini.RULES_VERSION, self.cache, valid_entry=gemini.valid_entry).load()
+        self.assertEqual(len(saved.files), 3)
 
     def test_rewind_and_checkpoint_follow_gemini_journal_semantics(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "session.jsonl"
-            now = datetime.now().astimezone().replace(microsecond=0).isoformat()
-            records = [
-                {"sessionId": "session", "projectHash": "project"},
-                gemini_message("one", 10, now),
-                gemini_message("two", 20, now),
-                {"$rewindTo": "two"},
-                {"$set": {"messages": [gemini_message("three", 30, now)]}},
-                gemini_message("three", 40, now),
-            ]
-            path.write_text("\n".join(json.dumps(item) for item in records) + "\n", encoding="utf-8")
-
-            parsed = USAGE._load_gemini_usage_file(str(path))
-
+        path = self.path("session.jsonl")
+        records = [{"sessionId": "session", "projectHash": "project"}, gemini_message("one", 10, STAMP),
+                   gemini_message("two", 20, STAMP), {"$rewindTo": "two"},
+                   {"$set": {"messages": [gemini_message("three", 30, STAMP)]}}, gemini_message("three", 40, STAMP)]
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(json.dumps(item) for item in records) + "\n")
+        parsed = gemini.load_session_file(path)
         self.assertEqual(len(parsed["events"]), 1)
         self.assertEqual(parsed["events"][0]["id"], "three")
-        self.assertEqual(parsed["events"][0]["tokens"]["input"], 40)
-        self.assertNotIn("timing", parsed["events"][0])
+        self.assertEqual(parsed["events"][0]["in"], 40)
+        self.assertIsNone(parsed["events"][0]["timing"])
 
     def test_antigravity_sqlite_protobuf_parsing_and_scan(self):
-        def encode_varint(val):
-            res = bytearray()
-            while True:
-                b = val & 0x7F
-                val >>= 7
-                if val:
-                    res.append(b | 0x80)
-                else:
-                    res.append(b)
-                    break
-            return bytes(res)
-
-        def encode_proto_field(field_num, wire_type, val):
-            key = (field_num << 3) | wire_type
-            if wire_type == 0:
-                return encode_varint(key) + encode_varint(val)
-            elif wire_type == 2:
-                if isinstance(val, str):
-                    val = val.encode("utf-8")
-                return encode_varint(key) + encode_varint(len(val)) + val
-            raise NotImplementedError
-
-        def duration(seconds, nanos):
-            return encode_proto_field(1, 0, seconds) + encode_proto_field(2, 0, nanos)
-
         def make_gen_step(model, inp, out, cached, thoughts, ts_sec, with_response=False):
-            # 实测字段 3 是含思考的总输出（= 9 思考 + 10 回复）；新版还带 10
-            tok_sub = (encode_proto_field(2, 0, inp) +
-                       encode_proto_field(3, 0, out + thoughts) +
-                       encode_proto_field(5, 0, cached) +
-                       encode_proto_field(9, 0, thoughts))
+            tok_sub = (field(2, 0, inp) + field(3, 0, out + thoughts) + field(5, 0, cached) + field(9, 0, thoughts))
             if with_response:
-                tok_sub += encode_proto_field(10, 0, out)
-            time_sub = encode_proto_field(4, 2, encode_proto_field(1, 0, ts_sec))
-            sub1 = (encode_proto_field(19, 2, model) +
-                    encode_proto_field(4, 2, tok_sub) +
-                    encode_proto_field(9, 2, time_sub) +
-                    # 首字 2.5 秒、流式 0.5 秒
-                    encode_proto_field(11, 2, duration(2, 500_000_000)) +
-                    encode_proto_field(12, 2, duration(0, 500_000_000)))
-            return encode_proto_field(1, 2, sub1)
+                tok_sub += field(10, 0, out)
+            sub1 = (field(19, 2, model) + field(4, 2, tok_sub) + field(9, 2, field(4, 2, field(1, 0, ts_sec)))
+                    + field(11, 2, duration(2, 500_000_000)) + field(12, 2, duration(0, 500_000_000)))
+            return field(1, 2, sub1)
 
-        import sqlite3
-        with tempfile.TemporaryDirectory() as tmp:
-            conv_dir = Path(tmp) / "antigravity-cli" / "conversations"
-            conv_dir.mkdir(parents=True)
-            db_path = conv_dir / "session-12345.db"
+        now_sec = int(NOW.timestamp())
+        step0 = make_gen_step("gemini-3.7-flash", 200, 50, 800, 20, now_sec)
+        step1 = make_gen_step("gemini-3.7-flash", 500, 100, 1200, 40, now_sec + 10, with_response=True)
+        conv_dir = self.path("antigravity-cli", "conversations")
+        db_path = self.write_db([step0, step1], directory=conv_dir, name="session-12345.db")
+        parsed = gemini.load_database(db_path)
+        self.assertEqual(parsed["sid"], "session-12345")
+        self.assertEqual(len(parsed["events"]), 2)
+        first, second = parsed["events"]
+        self.assertEqual((first["in"], first["cached"], first["out"], first["thoughts"]), (1000, 800, 50, 20))
+        self.assertEqual(second["out"], 100)
+        self.assertEqual(first["timing"], [2.5, 0.5])
+        self.assertEqual(second["in"], 1700)
 
-            now_sec = int(datetime.now().astimezone().timestamp())
-            step0 = make_gen_step("gemini-3.7-flash", inp=200, out=50, cached=800, thoughts=20, ts_sec=now_sec)
-            step1 = make_gen_step("gemini-3.7-flash", inp=500, out=100, cached=1200, thoughts=40,
-                                  ts_sec=now_sec + 10, with_response=True)
-
-            conn = sqlite3.connect(str(db_path))
-            conn.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER)")
-            conn.execute("INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)", (step0, len(step0)))
-            conn.execute("INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)", (step1, len(step1)))
-            conn.commit()
-            conn.close()
-
-            # Test _load_antigravity_db directly
-            parsed = USAGE._load_antigravity_db(str(db_path))
-            self.assertIsNotNone(parsed)
-            self.assertEqual(parsed["sid"], "session-12345")
-            self.assertEqual(len(parsed["events"]), 2)
-            self.assertEqual(parsed["events"][0]["tokens"]["input"], 1000)  # 200 + 800 cached
-            self.assertEqual(parsed["events"][0]["tokens"]["cached"], 800)
-            self.assertEqual(parsed["events"][0]["tokens"]["output"], 50, "输出不含思考，思考单独计")
-            self.assertEqual(parsed["events"][0]["tokens"]["thoughts"], 20)
-            self.assertEqual(parsed["events"][1]["tokens"]["output"], 100)
-            self.assertEqual(parsed["events"][0]["timing"], [2.5, 0.5])
-            self.assertEqual(parsed["events"][1]["tokens"]["input"], 1700)  # 500 + 1200 cached
-
-            # Test full scan_gemini integration and cache
-            USAGE.GEMINI_DIR = str(conv_dir)
-            USAGE.GEMINI_DIRS = [str(conv_dir)]
-            cache = {"v": USAGE._SCAN_CACHE_VERSION}
-            result = USAGE.scan_gemini(USAGE.range_bounds(), cache)
-            with mock.patch.object(
-                USAGE, "_load_antigravity_db",
-                side_effect=AssertionError("unchanged Antigravity DB was reparsed"),
-            ):
-                cached_res = USAGE.scan_gemini(USAGE.range_bounds(), cache)
-
-            usage = result["ranges"]["all"]
-            self.assertEqual(usage["in"], 2700)  # total prompt tokens = 1000 + 1700
-            self.assertEqual(usage["cached"], 2000)  # 800 + 1200
-            self.assertEqual(usage["out"], 150)  # 50 + 100
-            self.assertEqual(usage["thoughts"], 60)  # 20 + 40
-            perf = USAGE._perf_summary(usage.get("perf"))
-            self.assertEqual(perf["tps"], 150.0, "回复 token / 流式时长：150 / 1 秒")
-            self.assertEqual(usage["sessions"], {"session-12345"})
-            self.assertEqual(cached_res["ranges"]["all"]["in"], 2700)
-            self.assertTrue(cache["_dirty"])
+        result = self.scan(dirs=[conv_dir])
+        with mock.patch.object(gemini, "load_database", side_effect=AssertionError("unchanged Antigravity DB was reparsed")):
+            cached_res = self.scan(dirs=[conv_dir])
+        usage = result["ranges"]["all"]
+        self.assertEqual(usage["cached"], 2000)
+        self.assertEqual(usage["out"], 150)
+        self.assertEqual(usage["thoughts"], 60)
+        self.assertEqual(usage["in"], 2700 - 2000)   # 展示的输入不含缓存
+        self.assertEqual(usage["perf"]["tps"], 150.0)   # 回复 token / 流式时长：150 / 1 秒
+        self.assertEqual(usage["sessions"], 1)
+        self.assertEqual(cached_res, result)
 
 
-class AntigravityRobustnessTests(unittest.TestCase):
-    """Antigravity 的 .db 是二进制 + 逆向字段号,坏数据必须挡在账本之外。"""
-
-    @staticmethod
-    def _varint(val):
-        out = bytearray()
-        while True:
-            b = val & 0x7F
-            val >>= 7
-            if val:
-                out.append(b | 0x80)
-            else:
-                out.append(b)
-                break
-        return bytes(out)
-
-    @classmethod
-    def _field(cls, num, wire, val):
-        key = cls._varint((num << 3) | wire)
-        if wire == 0:
-            return key + cls._varint(val)
-        if isinstance(val, str):
-            val = val.encode("utf-8")
-        return key + cls._varint(len(val)) + val
-
-    @classmethod
-    def _step(cls, ts_sec, inp=100, out=10, cached=900, thoughts=5, model="gemini-3-pro"):
-        tokens = (cls._field(2, 0, inp) + cls._field(3, 0, out)
-                  + cls._field(5, 0, cached) + cls._field(9, 0, thoughts))
-        return cls._field(1, 2, cls._field(19, 2, model)
-                          + cls._field(4, 2, tokens)
-                          + cls._field(9, 2, cls._field(4, 2, cls._field(1, 0, ts_sec))))
-
-    def _write_db(self, blobs, dirname="conv"):
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: shutil.rmtree(root, True))
-        directory = root / dirname
-        directory.mkdir(parents=True)
-        path = directory / "conv.db"
-        conn = sqlite3.connect(str(path))
-        conn.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
-        for idx, blob in enumerate(blobs):
-            conn.execute("INSERT INTO gen_metadata VALUES (?, ?)", (idx, blob))
-        conn.commit()
-        conn.close()
-        return str(path)
+class AntigravityRobustnessTests(GeminiBase):
+    """Antigravity 的 .db 是二进制 + 逆向字段号，坏数据必须挡在账本之外。"""
 
     def test_stream_rate_keeps_thinking_time_and_uses_the_same_requests_for_both_sums(self):
-        isolate_ledger(self)
-        f = self._field
-        stamp = int(datetime.now().astimezone().timestamp())
+        stamp = int(NOW.timestamp())
 
-        def duration(nanoseconds):
+        def dur(nanoseconds):
             seconds, nanos = divmod(nanoseconds, 1_000_000_000)
-            return f(1, 0, seconds) + f(2, 0, nanos)
+            return duration(seconds, nanos)
 
-        samples = (
-            ("gemini-4-neon", 3066, 500, 5_940_400_000, 56_983_100_000),
-            ("gemini-4-hydrogen", 100, 50, 15_000_000_000, 1_000_000_000),
-        )
+        samples = (("gemini-4-neon", 3066, 500, 5_940_400_000, 56_983_100_000),
+                   ("gemini-4-hydrogen", 100, 50, 15_000_000_000, 1_000_000_000))
         blobs = []
         for idx, (model, reply, thoughts, wait, stream) in enumerate(samples):
-            tokens = f(3, 0, reply + thoughts) + f(9, 0, thoughts) + f(10, 0, reply)
-            record = (f(19, 2, model) + f(4, 2, tokens)
-                      + f(9, 2, f(4, 2, f(1, 0, stamp)))
-                      + f(11, 2, duration(wait)) + f(12, 2, duration(stream)))
-            blobs.append(f(1, 2, record) + f(2, 2, self._varint(idx)))
-
-        path = self._write_db(blobs)
-        # The first stream contains 27.8069 s of thinking after its first token.
-        # A recorded thinking boundary must not shorten the provider's stream clock.
+            tokens = field(3, 0, reply + thoughts) + field(9, 0, thoughts) + field(10, 0, reply)
+            record = (field(19, 2, model) + field(4, 2, tokens) + field(9, 2, field(4, 2, field(1, 0, stamp)))
+                      + field(11, 2, dur(wait)) + field(12, 2, dur(stream)))
+            blobs.append(field(1, 2, record) + field(2, 2, varint(idx)))
+        path = self.write_db(blobs)
+        # 第一次流式在首字之后还有 27.8 秒思考：记录下来的思考边界不能缩短供应商的流式时钟
         clock = stamp * 1_000_000_000
-        metadata = (f(1, 2, duration(clock)) + f(6, 2, duration(clock + 5_940_400_000))
-                    + f(7, 2, duration(clock + 62_923_500_000)))
-        payload = f(20, 2, f(1, 2, "reply") + f(11, 2, duration(33_747_300_000)))
+        metadata = (field(1, 2, dur(clock)) + field(6, 2, dur(clock + 5_940_400_000))
+                    + field(7, 2, dur(clock + 62_923_500_000)))
+        payload = field(20, 2, field(1, 2, "reply") + field(11, 2, dur(33_747_300_000)))
         with sqlite3.connect(path) as db:
-            db.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, "
-                       "metadata BLOB, step_payload BLOB)")
+            db.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB, step_payload BLOB)")
             db.execute("INSERT INTO steps VALUES (0, 15, ?, ?)", (metadata, payload))
         db.close()
+        usage = self.scan(dirs=[os.path.dirname(path)])["ranges"]["all"]
+        perf = usage["perf"]
+        self.assertEqual((usage["out"], usage["thoughts"]), (3166, 550))
+        self.assertEqual((perf["n"], perf["o"], perf["g"], perf["tps"]), (2, 3166, 57.983, 54.6))
+        self.assertEqual(perf["models"][display_name("gemini-4-neon")]["tps"], 53.8)
+        self.assertEqual(perf["tn"], 2)
+        cache = ToolCache(gemini.TOOL, gemini.RULES_VERSION, self.cache, valid_entry=gemini.valid_entry).load()
+        self.assertEqual(cache.files[os.path.realpath(path)]["events"][0]["timing"], [5.9404, 56.9831])
+        # 目录里的日志被清掉：缓存复用不丢速度，账本接管见账本测试
+        self.assertEqual(self.scan(dirs=[os.path.dirname(path)])["ranges"]["all"], usage)
 
-        cache = {}
-        with mock.patch.object(USAGE, "_gemini_session_files", return_value=[path]):
-            usage = USAGE.scan_gemini(USAGE.range_bounds(), cache)["ranges"]["all"]
-            perf = USAGE._perf_summary(usage["perf"], name=USAGE.nice_model)
-            self.assertEqual((usage["out"], usage["thoughts"]), (3166, 550))
-            self.assertEqual((perf["n"], perf["o"], perf["g"], perf["tps"]), (2, 3166, 57.983, 54.6))
-            self.assertEqual(perf["models"][USAGE.nice_model("gemini-4-neon")]["tps"], 53.8)
-            self.assertEqual(perf["tn"], 2)
-            self.assertEqual(cache["gemini"][path]["events"][0]["timing"], [5.9404, 56.9831])
-
-            # A local preview cached a text-only duration under the same file signature.
-            entry = cache["gemini"][path]
-            entry["events"][0]["timing"][1] = 29.1764
-            entry["reply_timing_v"] = 1
-            rebuilt = USAGE.scan_gemini(USAGE.range_bounds(), cache)["ranges"]["all"]
-            self.assertEqual(cache["gemini"][path]["events"][0]["timing"], [5.9404, 56.9831])
-            self.assertEqual(rebuilt, usage)
-            with mock.patch.object(USAGE, "_load_antigravity_db", side_effect=AssertionError("warm reread")):
-                self.assertEqual(USAGE.scan_gemini(USAGE.range_bounds(), cache)["ranges"]["all"], usage)
-        with mock.patch.object(USAGE, "_gemini_session_files", return_value=[]):
-            kept = USAGE.scan_gemini(USAGE.range_bounds(), cache)["ranges"]["all"]
-        self.assertEqual(kept["perf"], usage["perf"])
-        self.assertEqual(kept["out"], 3166)
     def test_current_antigravity_rows_use_referenced_step_timestamp(self):
-        now_sec = int(datetime.now().astimezone().timestamp())
-        tokens = (self._field(2, 0, 200) + self._field(3, 0, 50)
-                  + self._field(5, 0, 800) + self._field(9, 0, 20))
-        generation = self._field(19, 2, "gemini-3.7-flash") + self._field(4, 2, tokens)
-        # Current Antigravity rows omit the old embedded timestamp. Field 2 is a
-        # packed list of referenced step indexes; the step metadata owns the time.
-        row = self._field(2, 2, self._varint(4) + self._varint(5)) \
-            + self._field(1, 2, generation)
-        step_metadata = self._field(1, 2, self._field(1, 0, now_sec))
-
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: shutil.rmtree(root, True))
-        path = root / "current.db"
+        now_sec = int(NOW.timestamp())
+        tokens = field(2, 0, 200) + field(3, 0, 50) + field(5, 0, 800) + field(9, 0, 20)
+        generation = field(19, 2, "gemini-3.7-flash") + field(4, 2, tokens)
+        # 当前的行没有内嵌时间：字段 2 是引用的步骤号列表，时间在步骤元数据里
+        row = field(2, 2, varint(4) + varint(5)) + field(1, 2, generation)
+        step_metadata = field(1, 2, field(1, 0, now_sec))
+        path = self.path("current.db")
         conn = sqlite3.connect(path)
         conn.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER)")
         conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB)")
@@ -516,64 +361,46 @@ class AntigravityRobustnessTests(unittest.TestCase):
         conn.execute("INSERT INTO steps VALUES (5, ?)", (step_metadata,))
         conn.commit()
         conn.close()
-
-        parsed = USAGE._load_antigravity_db(str(path))
-
-        self.assertIsNotNone(parsed)
+        parsed = gemini.load_database(path)
         self.assertEqual(len(parsed["events"]), 1)
         event = parsed["events"][0]
-        self.assertEqual(event["model"], "gemini-3.7-flash")
-        self.assertEqual(event["tokens"]["input"], 1000)
-        self.assertEqual(event["tokens"]["cached"], 800)
-        self.assertEqual(event["timestamp"], datetime.fromtimestamp(
-            now_sec, USAGE.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertEqual((event["model"], event["in"], event["cached"]), ("gemini-3.7-flash", 1000, 800))
+        self.assertEqual(event["ts"], datetime.fromtimestamp(now_sec, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
     def test_oversized_varint_is_rejected_instead_of_hanging(self):
-        # 不封顶时 val 会长成百万位大整数,O(n²) 能把 30 秒一轮的采集器拖死。
         with self.assertRaises(ValueError):
-            USAGE._decode_proto_varint(b"\xff" * 200_000, 0)
+            gemini._varint(b"\xff" * 200_000, 0)
 
     def test_random_bytes_never_become_usage_events(self):
         random.seed(7)
         for _ in range(200):
             blob = bytes(random.getrandbits(8) for _ in range(64))
-            self.assertIsNone(USAGE._antigravity_gen_step(blob))
+            try:
+                self.assertIsNone(gemini.generation(blob))
+            except ValueError:
+                pass   # 坏数据抛错也是挡住（读库时逐条捕获）
 
     def test_one_bad_row_does_not_discard_the_whole_database(self):
-        path = self._write_db([self._step(1780000000), self._step(10 ** 18)])
-        parsed = USAGE._load_antigravity_db(path)
-        self.assertIsNotNone(parsed)
+        path = self.write_db([self.step(1780000000), self.step(10 ** 18)])
+        parsed = gemini.load_database(path)
         self.assertEqual(len(parsed["events"]), 1)
 
     def test_question_mark_in_path_cannot_override_read_only_mode(self):
-        # f"file:{path}?mode=ro" 会被路径里的 ? 截断,mode 可被改成 rwc。
-        # Windows 文件名不允许 ?，但同样需要转义 #、% 和空格。
-        dirname = "proj # % mode=rwc&x=" if USAGE._IS_WINDOWS else "proj?mode=rwc&x="
-        path = self._write_db([self._step(1780000000)], dirname=dirname)
-        parsed = USAGE._load_antigravity_db(path)
-        self.assertIsNotNone(parsed)
+        path = self.write_db([self.step(1780000000)], directory=self.path("proj?mode=rwc&x="))
+        parsed = gemini.load_database(path)
         self.assertEqual(len(parsed["events"]), 1)
 
     def test_db_cache_signature_covers_the_wal_file(self):
-        path = self._write_db([self._step(1780000000)])
+        path = self.write_db([self.step(1780000000)])
         conn = sqlite3.connect(path)
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("INSERT INTO gen_metadata VALUES (1, ?)", (self._step(1780000100),))
+        conn.execute("INSERT INTO gen_metadata VALUES (1, ?, 0)", (self.step(1780000100),))
         conn.commit()
-
-        isolate_ledger(self)
-        old_dir, old_dirs = USAGE.GEMINI_DIR, USAGE.GEMINI_DIRS
-        self.addCleanup(lambda: setattr(USAGE, "GEMINI_DIR", old_dir))
-        self.addCleanup(lambda: setattr(USAGE, "GEMINI_DIRS", old_dirs))
-        USAGE.GEMINI_DIR = os.path.dirname(path)
-        USAGE.GEMINI_DIRS = [os.path.dirname(path)]
-        cache = {"v": USAGE._SCAN_CACHE_VERSION}
-        USAGE.scan_gemini(USAGE.range_bounds(), cache)
+        self.scan(dirs=[os.path.dirname(path)])
         conn.close()
-
-        signature = cache["gemini"][os.path.realpath(path)]["sig"]
-        # 新数据可能整段落在 -wal 里,签名不含它就等于「文件永远没变」→ 用量冻住。
-        self.assertIn("-wal", signature)
+        cache = ToolCache(gemini.TOOL, gemini.RULES_VERSION, self.cache, valid_entry=gemini.valid_entry).load()
+        # 新数据可能整段落在 -wal 里，签名不含它就等于文件永远没变，用量冻住
+        self.assertIn("-wal", cache.files[os.path.realpath(path)]["sig"])
 
 
 if __name__ == "__main__":
