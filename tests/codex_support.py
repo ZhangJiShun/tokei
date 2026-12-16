@@ -123,9 +123,19 @@ class FakeCtx:
     def route(self, fragment, payload=None, status=200):
         self.routes.append((fragment, status, payload))
 
+    def script(self, fragment, *steps):
+        """按顺序应答：每步是 JSON 内容、(状态码, 内容) 或一个异常；用完后重复最后一步。"""
+        self.routes.append((fragment, "script", list(steps)))
+
     def request(self, url, *, method="GET", headers=None, body=None, timeout=5, max_bytes=1 << 20, **_):
         self.calls.append((url, dict(headers or {})))
         for fragment, status, payload in self.routes:
+            if fragment in url and status == "script":
+                step = payload.pop(0) if len(payload) > 1 else payload[0]
+                if isinstance(step, Exception):
+                    raise step
+                code, content = step if isinstance(step, tuple) else (200, step)
+                return self._response(code, {}, json.dumps(content).encode())
             if fragment in url:
                 return self._response(status, {}, json.dumps(payload).encode() if payload is not None else b"")
         raise OSError("offline")
