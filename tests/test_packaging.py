@@ -43,7 +43,10 @@ class UniversalBuildTests(unittest.TestCase):
         updater = (ROOT / "Tokei" / "Sources" / "Tokei" / "Updater.swift").read_text(encoding="utf-8")
         self.assertIn('"TokeiUpdateRepo"', updater)
         self.assertIn('static let defaultRepo = "ZhangJiShun/tokei"', updater)
-        self.assertIn('private let apiURLs: [URL] = [URL(string: "https://api.github.com/repos/\\(Updater.updateRepo)/releases/latest")!]', updater)
+        self.assertIn("UpdateSecurity.latestReleaseAPI(repo: Self.updateRepo)", updater)
+        trust = (ROOT / "Tokei" / "Sources" / "TokeiUpdateSecurity" / "UpdateTrust.swift").read_text(encoding="utf-8")
+        self.assertIn('"https://\\(metadataHost)/repos/\\(repo)/releases/latest"', trust)
+        self.assertIn('private static let metadataHost = "api.github.com"', trust)
 
     def test_public_publish_script_keeps_its_guards(self):
         """公开仓库只能经 scripts/publish-public.sh 更新：每道闸都要在，且不能出现强推。"""

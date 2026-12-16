@@ -1,57 +1,88 @@
-import Foundation
 import AppKit
+import Foundation
 import TokeiUpdateSecurity
 
-final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
+/// App 自更新：定时（和设置页手动）查自己仓库 GitHub 的「最新发布」，有新版本就提示；
+/// 用户点升级才下载，核对校验和后交给换包脚本（见 TokeiUpdateSecurity 的 UpdateHandoff）。
+/// 网络往来在 `UpdateTransfer`，这里只管状态。
+final class Updater: ObservableObject {
     enum State: Equatable {
-        case idle, checking, upToDate, available(String, URL, String), downloading(Double), installing, failed(String)
-        static func == (lhs: State, rhs: State) -> Bool {
-            switch (lhs, rhs) {
-            case (.idle, .idle), (.checking, .checking), (.upToDate, .upToDate), (.installing, .installing): return true
-            case (.available(let a, _, _), .available(let b, _, _)): return a == b
-            case (.downloading(let a), .downloading(let b)): return a == b
-            case (.failed(let a), .failed(let b)): return a == b
-            default: return false
+        case idle
+        case checking
+        case upToDate
+        /// 版本号、安装包地址、安装包的 SHA-256。
+        case available(String, URL, String)
+        case downloading(Double)
+        case installing
+        case failed(String)
+
+        /// 「有新版本」只按版本号算相等：后台复查到同一个版本，界面不算变了。
+        static func == (lhs: State, rhs: State) -> Bool { lhs.identity == rhs.identity }
+
+        private var identity: String {
+            switch self {
+            case .idle: return "idle"
+            case .checking: return "checking"
+            case .upToDate: return "upToDate"
+            case .available(let tag, _, _): return "available " + tag
+            case .downloading(let fraction): return "downloading \(fraction)"
+            case .installing: return "installing"
+            case .failed(let message): return "failed " + message
             }
         }
     }
 
+    // MARK: 版本与仓库
+
+    /// 本机版本。打包脚本和发布脚本从这一行读版本号，改格式要一起改。
     static let releaseTag = "v2.0.0"
     static var currentVersion: String { releaseTag }
 
-    /// 去哪个 GitHub 仓库的发布页查新版本、下载安装包。安装包里的 `TokeiUpdateRepo` 可以覆盖（换仓库时用）。
+    /// 去哪个 GitHub 仓库查新版本、下载安装包。安装包 Info.plist 里的 `TokeiUpdateRepo` 可以换掉它（不合格式就不认）。
     static let defaultRepo = "ZhangJiShun/tokei"
-    static let updateRepo: String = {
-        let raw = Bundle.main.object(forInfoDictionaryKey: "TokeiUpdateRepo") as? String ?? defaultRepo
-        let ok = raw.range(of: #"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"#, options: .regularExpression) != nil
-        return ok ? raw : defaultRepo
-    }()
-    /// 安装包只认这个仓库发布页下面的下载地址，别的 GitHub 仓库不行。
+    static let updateRepo = UpdateSecurity.repository(
+        Bundle.main.object(forInfoDictionaryKey: "TokeiUpdateRepo") as? String, fallback: defaultRepo)
+
+    /// 安装包只认 `updateRepo` 发布页下面的 .dmg，别的仓库、别的路径都不行。
     static func isTrustedDownload(_ url: URL) -> Bool {
-        url.scheme == "https" && url.host?.lowercased() == "github.com"
-            && url.path.lowercased().hasPrefix("/\(updateRepo.lowercased())/releases/download/")
+        UpdateSecurity.isReleaseAsset(url, repo: updateRepo)
     }
+
     static var releasePageURL: URL { URL(string: "https://github.com/\(updateRepo)/releases/latest")! }
     static let automaticCheckInterval: TimeInterval = 3600
+
+    static let shared = Updater()
+
+    // MARK: 状态
+
     @Published var state: State = .idle
-    /// 上次检查完成的时间（设置页显示用）。
+    /// 上次查完的时间（设置页显示，自动检查按它排期）。
     @Published private(set) var lastCheckedAt: Date?
-
-    /// 用户选择跳过的版本；再出新版本时，版本号不同，提示自动恢复。
+    /// 用户跳过的版本。再出更新的版本时版本号不同，提示自然回来。
     @Published private(set) var skippedTag: String? = UserDefaults.standard.string(forKey: Updater.skippedTagKey)
-    private static let skippedTagKey = "updater.skippedUpstreamTag"  // 键名沿用旧的，升级后已跳过的版本不丢
+    /// 键名沿用最早的写法，升级后已跳过的版本不丢。
+    private static let skippedTagKey = "updater.skippedUpstreamTag"
 
-    /// 有新版本时的版本号（不管跳没跳过）；设置页提示用它。
+    /// 查到的新版本号（跳没跳过都算）。设置页用它。
     var availableUpdateTag: String? {
-        if case .available(let tag, _, _) = state { return tag }
-        return nil
-    }
-
-    /// 还需要提醒的版本号（已跳过的不算）；顶部箭头和底部标签圆点都用它。
-    var pendingUpdateTag: String? {
-        guard let tag = availableUpdateTag, tag != skippedTag else { return nil }
+        guard case .available(let tag, _, _) = state else { return nil }
         return tag
     }
+
+    /// 还要提醒的新版本号（跳过的不算）。顶部箭头、底部「设置」圆点用它。
+    var pendingUpdateTag: String? {
+        availableUpdateTag.flatMap { $0 == skippedTag ? nil : $0 }
+    }
+
+    private let transfer = UpdateTransfer()
+    private var checkInFlight = false
+    private var checkIsManual = false
+    /// 开查前已经在提示的新版本：这次查失败就退回它，提示不消失。
+    private var fallbackState: State?
+    /// 正在下载的安装包应有的 SHA-256。
+    private var expectedDigest: String?
+
+    // MARK: 跳过 / 预览
 
     func skipUpdate() {
         guard let tag = availableUpdateTag else { return }
@@ -64,269 +95,173 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
         if !RenderMode.isOfflineShot { UserDefaults.standard.removeObject(forKey: Self.skippedTagKey) }
     }
 
-    /// 离屏截图用：不联网，直接显示「有新版本」，可选已跳过。
+    /// 离屏截图用：不联网，直接摆出「有新版本」（可选已跳过）。
     func usePreview(tag: String, skipped: Bool) {
-        state = .available(tag, URL(string: "https://github.com/\(Updater.updateRepo)/releases/download/\(tag)/Tokei.dmg")!, "")
+        let asset = URL(string: "https://github.com/\(Self.updateRepo)/releases/download/\(tag)/Tokei.dmg")!
+        state = .available(tag, asset, "")
         skippedTag = skipped ? tag : nil
     }
 
-    /// 只查自己仓库的 GitHub 发布页。查哪个仓库见 `updateRepo`。
-    private let apiURLs: [URL] = [URL(string: "https://api.github.com/repos/\(Updater.updateRepo)/releases/latest")!]
-    private var downloadTask: URLSessionDownloadTask?
-    private var expectedSHA256: String?
-    private var checkedReleases: [UpdateRelease] = []
-    private var sawValidMetadata = false
-    private var sawNewerIncompleteRelease = false
-    private var lastCheckUserInitiated = false
-    private var isCheckRunning = false
-    /// 检查前已经查到的新版本：这次检查失败时退回它，不让提示消失。
-    private var stateBeforeCheck: State?
-    private lazy var session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForResource = 300
-        return URLSession(configuration: config, delegate: self, delegateQueue: .main)
-    }()
+    // MARK: 检查
 
-    static let shared = Updater()
-
-    /// 检查新版本；查到后提示，点升级才下载安装。
+    /// 查一次最新发布。自动检查失败不打扰（下个周期再查）；手动检查失败提示 5 秒。
     func checkForUpdate(userInitiated: Bool = false) {
-        let alreadyAvailable = availableUpdateTag != nil
-        guard !isCheckRunning, alreadyAvailable || state == .idle || state == .upToDate || {
-            if case .failed = state { return true }; return false
-        }() else { return }
-        isCheckRunning = true
-        lastCheckUserInitiated = userInitiated
-        stateBeforeCheck = alreadyAvailable ? state : nil
-        // 已有提示时，后台复查不动界面，免得箭头每小时闪一下。
-        if !alreadyAvailable || userInitiated { state = .checking }
-        checkedReleases = []
-        sawValidMetadata = false
-        sawNewerIncompleteRelease = false
-        tryCheck(index: 0)
-    }
+        guard !checkInFlight, mayStartCheck else { return }
+        checkInFlight = true
+        checkIsManual = userInitiated
+        let alreadyOffered = availableUpdateTag != nil
+        fallbackState = alreadyOffered ? state : nil
+        // 已经在提示新版本时，后台复查不动界面，免得箭头每小时闪一下。
+        if userInitiated || !alreadyOffered { state = .checking }
 
-    private func tryCheck(index: Int) {
-        guard index < apiURLs.count else {
-            isCheckRunning = false
-            lastCheckedAt = Date()
-            switch state {
-            case .downloading, .installing: return
-            default: break
-            }
-            if let release = UpdateSecurity.newestRelease(
-                in: checkedReleases,
-                newerThan: Self.currentVersion
-            ) {
-                stateBeforeCheck = nil
-                state = .available(release.tag, release.downloadURL, release.sha256)
-            } else if sawNewerIncompleteRelease {
-                finishFailedCheck(L("更新信息不完整"))
-            } else if sawValidMetadata {
-                stateBeforeCheck = nil
-                setTransientState(.upToDate, delay: 3)
-            } else {
-                finishFailedCheck(L("网络不可用"))
-            }
+        guard let api = UpdateSecurity.latestReleaseAPI(repo: Self.updateRepo),
+              UpdateSecurity.isAllowedMetadataURL(api) else {
+            finishCheck(nil)
             return
         }
-        let apiURL = apiURLs[index]
-        guard UpdateSecurity.isAllowedMetadataURL(apiURL) else {
-            tryCheck(index: index + 1)
-            return
-        }
-        var req = URLRequest(url: apiURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        session.dataTask(with: req) { [weak self] data, response, _ in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard let http = response as? HTTPURLResponse,
-                      (200..<300).contains(http.statusCode),
-                      let responseURL = http.url,
-                      UpdateSecurity.isAllowedMetadataURL(responseURL),
-                      let data = data,
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let tag = UpdateSecurity.releaseTag(from: json) else {
-                    self.tryCheck(index: index + 1)
-                    return
-                }
-                self.sawValidMetadata = true
-                if UpdateSecurity.isNewerVersion(tag, than: Self.currentVersion) {
-                    if let release = UpdateSecurity.validatedRelease(from: json),
-                       Self.isTrustedDownload(release.downloadURL) {
-                        self.checkedReleases.append(release)
-                    } else {
-                        self.sawNewerIncompleteRelease = true
-                    }
-                }
-                self.tryCheck(index: index + 1)
-            }
-        }.resume()
+        transfer.fetchLatestRelease(api) { [weak self] json in self?.finishCheck(json) }
     }
 
-    /// 手动检查失败要告诉用户；自动检查失败保持静默，下次定时再试。
-    private func finishFailedCheck(_ message: String) {
-        if lastCheckUserInitiated {
-            setTransientState(.failed(message), delay: 5)
+    /// 空闲、已是最新、上次失败时可以查；正在提示新版本时也要接着查，否则跳过之后发现不了更新的版本。
+    private var mayStartCheck: Bool {
+        switch state {
+        case .idle, .upToDate, .failed, .available: return true
+        case .checking, .downloading, .installing: return false
+        }
+    }
+
+    private func finishCheck(_ json: [String: Any]?) {
+        checkInFlight = false
+        lastCheckedAt = Date()
+        switch state {
+        case .downloading, .installing: return   // 查的途中用户已经点了升级
+        default: break
+        }
+        let outcome = json.flatMap {
+            UpdateSecurity.evaluate(latest: $0, currentVersion: Self.currentVersion, repo: Self.updateRepo)
+        }
+        switch outcome {
+        case .newer(let release):
+            fallbackState = nil
+            state = .available(release.tag, release.downloadURL, release.sha256)
+        case .upToDate:
+            fallbackState = nil
+            flash(.upToDate, seconds: 3)
+        case .incomplete:
+            checkFailed(L("更新信息不完整"))
+        case nil:
+            checkFailed(L("网络不可用"))
+        }
+    }
+
+    private func checkFailed(_ message: String) {
+        if checkIsManual {
+            flash(.failed(message), seconds: 5)
         } else {
-            state = stateBeforeCheck ?? .idle
+            state = fallbackState ?? .idle
         }
     }
 
-    private func setTransientState(_ nextState: State, delay: TimeInterval) {
-        state = nextState
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self else { return }
-            if self.state == nextState { self.state = self.stateBeforeCheck ?? .idle }
+    /// 摆出一个短暂状态，到点还是它就退回开查前的样子。
+    private func flash(_ shown: State, seconds: TimeInterval) {
+        state = shown
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.state == shown else { return }
+            self.state = self.fallbackState ?? .idle
         }
     }
+
+    // MARK: 下载与安装
 
     func performUpdate() {
-        guard case .available(_, let url, let sha256) = state,
-              UpdateSecurity.isAllowedDownloadSourceURL(url),
-              Self.isTrustedDownload(url) else {
+        guard case .available(_, let url, let digest) = state,
+              UpdateSecurity.isAllowedDownloadSourceURL(url), Self.isTrustedDownload(url) else {
             state = .failed(L("更新地址不受信任"))
             return
         }
-        expectedSHA256 = sha256
+        guard !digest.isEmpty else {
+            state = .failed(L("更新包缺少校验信息"))
+            return
+        }
+        expectedDigest = digest
         state = .downloading(0)
-        downloadTask = session.downloadTask(with: url)
-        downloadTask?.resume()
+        transfer.download(url, progress: { [weak self] fraction in
+            self?.state = .downloading(fraction)
+        }, finished: { [weak self] result in
+            self?.downloadFinished(result)
+        })
     }
 
-    // MARK: - URLSessionDownloadDelegate
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                    totalBytesExpectedToWrite: Int64) {
-        let progress = totalBytesExpectedToWrite > 0
-            ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
-            : 0
-        state = .downloading(progress)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didFinishDownloadingTo location: URL) {
-        guard let finalURL = downloadTask.response?.url,
-              UpdateSecurity.isAllowedDownloadResponseURL(finalURL) else {
-            failDownload(L("更新地址不受信任"))
-            return
-        }
-        guard let expectedSHA256 = expectedSHA256 else {
-            failDownload(L("更新包缺少校验信息"))
-            return
-        }
-        let actualSHA256: String
-        do {
-            actualSHA256 = try UpdateSecurity.sha256(of: location)
-        } catch {
-            failDownload(L("更新包校验失败"))
-            return
-        }
-        guard actualSHA256 == expectedSHA256 else {
-            failDownload(L("更新包校验失败"))
-            return
-        }
-
-        let workspace: UpdateWorkspace
-        do {
-            workspace = try UpdateInstaller.createWorkspace()
-        } catch {
-            failDownload(L("创建更新目录失败"))
-            return
-        }
-        do {
-            try FileManager.default.moveItem(at: location, to: workspace.dmgURL)
-        } catch {
-            try? FileManager.default.removeItem(at: workspace.rootURL)
-            failDownload(L("准备更新文件失败"))
-            return
-        }
-        self.expectedSHA256 = nil
-        self.downloadTask = nil
-        install(workspace: workspace)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let redirectURL = request.url else {
-            completionHandler(nil)
-            return
-        }
-        let isDownload = task.taskIdentifier == downloadTask?.taskIdentifier
-        let isAllowed = isDownload
-            ? UpdateSecurity.isAllowedDownloadResponseURL(redirectURL)
-            : UpdateSecurity.isAllowedMetadataURL(redirectURL)
-        if !isAllowed, isDownload {
-            failDownload(L("更新地址不受信任"))
-        }
-        completionHandler(isAllowed ? request : nil)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard task.taskIdentifier == downloadTask?.taskIdentifier else { return }
-        if let error = error {
-            expectedSHA256 = nil
-            downloadTask = nil
+    private func downloadFinished(_ result: UpdateTransfer.DownloadResult) {
+        let digest = expectedDigest
+        expectedDigest = nil
+        switch result {
+        case .refused:
+            state = .failed(L("更新地址不受信任"))
+        case .failed(let message):
+            // 已经因为别的原因报过错的，不再覆盖。
             if case .failed = state { return }
-            state = .failed(error.localizedDescription)
+            state = .failed(message)
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                 if case .failed = self?.state { self?.state = .idle }
             }
+        case .saved(let file, let finalURL):
+            guard let finalURL, UpdateSecurity.isAllowedDownloadResponseURL(finalURL) else {
+                state = .failed(L("更新地址不受信任"))
+                return
+            }
+            guard let digest else {
+                state = .failed(L("更新包缺少校验信息"))
+                return
+            }
+            guard (try? UpdateSecurity.sha256(of: file)) == digest else {
+                state = .failed(L("更新包校验失败"))
+                return
+            }
+            stage(file)
         }
     }
 
-    private func failDownload(_ message: String) {
-        expectedSHA256 = nil
-        downloadTask = nil
-        state = .failed(message)
+    /// 核对过的安装包挪进一次性私有目录，然后开始换包。必须在下载回调里同步做完：回调一返回临时文件就会被删。
+    private func stage(_ file: URL) {
+        guard let workspace = try? UpdateInstaller.createWorkspace() else {
+            state = .failed(L("创建更新目录失败"))
+            return
+        }
+        do {
+            try FileManager.default.moveItem(at: file, to: workspace.dmgURL)
+        } catch {
+            try? FileManager.default.removeItem(at: workspace.rootURL)
+            state = .failed(L("准备更新文件失败"))
+            return
+        }
+        install(from: workspace)
     }
 
-    // MARK: - Install
-
-    private func install(workspace: UpdateWorkspace) {
+    private func install(from workspace: UpdateWorkspace) {
         state = .installing
-        let appURL = Bundle.main.bundleURL
-        let backupURL = workspace.backupURL(for: appURL)
-        do {
-            try UpdateInstaller.script.write(
-                to: workspace.scriptURL,
-                atomically: true,
-                encoding: .utf8
-            )
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: workspace.scriptURL.path
-            )
-        } catch {
+        let abandon = { (message: String) in
             try? FileManager.default.removeItem(at: workspace.rootURL)
-            state = .failed(L("准备安装脚本失败"))
+            self.state = .failed(message)
+        }
+        do {
+            try UpdateInstaller.writeScript(into: workspace)
+        } catch {
+            abandon(L("准备安装脚本失败"))
             return
         }
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        proc.arguments = [
-            workspace.scriptURL.path,
-            workspace.dmgURL.path,
-            workspace.mountURL.path,
-            appURL.path,
-            workspace.rootURL.path,
-            backupURL.path,
-        ]
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
+        let installer = Process()
+        installer.executableURL = URL(fileURLWithPath: "/bin/bash")
+        installer.arguments = workspace.scriptArguments(replacing: Bundle.main.bundleURL)
+        installer.standardOutput = FileHandle.nullDevice
+        installer.standardError = FileHandle.nullDevice
         do {
-            try proc.run()
+            try installer.run()
         } catch {
-            try? FileManager.default.removeItem(at: workspace.rootURL)
-            state = .failed(L("启动安装程序失败"))
+            abandon(L("启动安装程序失败"))
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            NSApp.terminate(nil)
-        }
+        // 脚本会先等一秒再动手；这里稍等让它起来，然后退出把位置让出来。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
     }
 }

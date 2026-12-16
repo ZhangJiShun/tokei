@@ -9,11 +9,12 @@ from _swift_harness import ROOT, SWIFT_TESTS_DIR, compile_swift, skip_unless_mac
 class UpdaterSecurityTests(unittest.TestCase):
     @skip_unless_macos_swift("Tokei updater is macOS-only")
     def test_swift_security_policy(self):
-        policy = ROOT / "Tokei" / "Sources" / "TokeiUpdateSecurity" / "UpdateSecurity.swift"
+        # 整个更新安全模块（版本号、信任规则、换包脚本、shell 转义）一起编译。
+        module = sorted((ROOT / "Tokei" / "Sources" / "TokeiUpdateSecurity").glob("*.swift"))
         harness = SWIFT_TESTS_DIR / "UpdaterSecurityCheck.swift"
 
         binary = compile_swift(
-            [policy, harness],
+            [*module, harness],
             parse_as_library=False,
         )
 
@@ -92,7 +93,10 @@ class UpdaterSecurityTests(unittest.TestCase):
         self.assertNotIn("isLocalBuild", updater)
         self.assertIn("Self.isTrustedDownload(url)", updater)
         # 查到过新版本后还要继续检查，否则跳过之后发现不了更新的版本。
-        self.assertIn("alreadyAvailable || state == .idle", updater)
+        self.assertIn("case .idle, .upToDate, .failed, .available: return true", updater)
+        # 发布信息的判断交给更新安全模块（有 Swift 行为测试），App 里不再自己解析。
+        self.assertIn("UpdateSecurity.evaluate(latest:", updater)
+        self.assertNotIn("JSONSerialization", updater)
 
         # 顶部箭头：点了直接升级；已跳过的版本不显示箭头和圆点。
         self.assertIn('.iconTip(L("升级 %@", tag))', panel)
