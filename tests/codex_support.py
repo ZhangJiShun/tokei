@@ -1,0 +1,104 @@
+"""Codex 老测试改写后共用的构造工具：拼 rollout 记录、写进临时 HOME、调新采集器 codex.scan。
+
+tests/collector/ 里的公共部分（临时 HOME、固定时区）靠 sys.path 引入；全量测试里 test_collector_rewrite.py
+也会调整同一份路径，这里先放好，单独跑某个文件时也能用。
+"""
+
+import json
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from rewrite_support import CollectorTestCase, write_lines  # noqa: E402
+from collector.tools import codex  # noqa: E402
+
+FOUR = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def write_json(path, payload):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle)
+
+
+def line(record):
+    return (json.dumps(record) + "\n").encode()
+
+
+def session_meta(sid, parent=None, history_base=None, cwd="/tmp/project"):
+    payload = {"session_id": parent or sid, "id": sid, "cwd": cwd, "model_provider": "custom"}
+    if parent:
+        payload["forked_from_id"] = parent
+    if history_base is not None:
+        payload["history_mode"] = "paginated"
+        payload["history_base"] = history_base
+    return line({"timestamp": "2024-01-08T00:00:00Z", "type": "session_meta", "payload": payload})
+
+
+def turn_context(ts, model, ordinal=None):
+    record = {"timestamp": ts}
+    if ordinal is not None:
+        record["ordinal"] = ordinal
+    record.update({"type": "turn_context", "payload": {"model": model, "cwd": "/tmp/project"}})
+    return line(record)
+
+
+def token_count(ts, total, last, ordinal=None, rate_limits=None):
+    record = {"timestamp": ts}
+    if ordinal is not None:
+        record["ordinal"] = ordinal
+    info = {"total_token_usage": dict(zip(FOUR, total)), "last_token_usage": dict(zip(FOUR, last))}
+    record.update({"type": "event_msg", "payload": {"type": "token_count", "info": info}})
+    if rate_limits is not None:
+        record["payload"]["rate_limits"] = rate_limits
+    return line(record)
+
+
+def usage_record(ts, response_id, usage, thread_total=None, thread_id=None):
+    """新式 token_usage_record：本次四数、可带累计四数和所属线程。"""
+    payload = {"response_id": response_id, "usage": dict(zip(FOUR, usage))}
+    if thread_total is not None:
+        payload["thread_token_usage"] = dict(zip(FOUR, thread_total))
+    if thread_id:
+        payload["thread_id"] = thread_id
+    return line({"timestamp": ts, "type": "token_usage_record", "payload": payload})
+
+
+def event(ts, day, total, last, model="gpt-5.4", rid=None, reserved=False):
+    """采集器内部的事件列表：时间, 本地日期, 累计四数, 本次四数, 模型原名, 响应 ID 指纹, 生成秒数, 首字延迟, 是否 Reserve。"""
+    return [ts, day, *total, *last, model, rid, None, None, reserved]
+
+
+def entry(sid, events, parent=None, page=None, rids=(), size=1):
+    return {"sid": sid, "parent": parent, "page": page, "size": size, "events": events,
+            "state": {"rids": sorted(rids)}}
+
+
+class CodexTestCase(CollectorTestCase):
+    def setUp(self):
+        super().setUp()
+        self.n = 0
+
+    def put(self, name, *lines, archived=False):
+        base = os.path.join(self.home, ".codex", "archived_sessions" if archived else "sessions")
+        path = os.path.join(base, name)
+        write_lines(path, list(lines))
+        return path
+
+    def scan(self):
+        return codex.scan(self.book, self.ranges, cache_dir=self.cache)
+
+    def total(self):
+        return self.scan()["ranges"]["all"]
+
+    @staticmethod
+    def rows(bucket):
+        return {row["model_id"]: row for row in bucket["models"]}
