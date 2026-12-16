@@ -9,13 +9,14 @@ import json
 import os
 from datetime import datetime
 
-from ..core import deepseek_price, paths, perf
+from ..core import deepseek_price, ledger, paths, perf
 from ..core.cache import ToolCache
 from ..core.timeutil import RANGE_KEYS
 from . import _shared
 
 TOOL = "opencode"
-RULES_VERSION = 1
+RULES_VERSION = 2   # 2：逐日记录带小时分布
+COST_VERSION = 6    # 账本按它判断新记录能否替换旧记录
 
 
 # ---------------------------------------------------------------- 位置
@@ -98,6 +99,7 @@ def message_usage(message, book, session_id="", created_ms=0):
                   session=message.get("sessionID") or session_id)
     _shared.add_usage(record, usage["in"], usage["out"], usage["cr"], usage["cw"], usage["reason"], cost,
                       model, cost_cny=cost_cny)
+    record["hours"][created.hour] = _shared.token_total(record)
     return record
 
 
@@ -291,7 +293,9 @@ def scan(book, ranges, cache_dir=None):
     buckets = {key: _shared.new_bucket() for key in RANGE_KEYS}
     for day_key, day in days.items():
         day["sessions"] = sorted(sessions.get(day_key, set()))
+        day["_cost_version"] = COST_VERSION
+    for day_key, day in ledger.reconcile("opencode", days).items():
         for key in ranges.keys_for(day_key):
             _shared.merge_day(buckets[key], day)
-            buckets[key]["sessions"].update(day["sessions"])
+            buckets[key]["sessions"].update(day.get("sessions", []))
     return {"ranges": {key: _shared.token_range(bucket, book) for key, bucket in buckets.items()}, "days": days}

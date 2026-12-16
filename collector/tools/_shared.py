@@ -122,7 +122,8 @@ def file_signature(paths):
 
 def new_day():
     """cost_cny 第一次记账时才出现：没有数据的范围输出整数 0（与旧脚本一致）。"""
-    return {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0, "credits": 0.0, "models": {}}
+    return {"in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0, "credits": 0.0, "models": {},
+            "hours": [0] * 24}
 
 
 def new_bucket():
@@ -157,6 +158,13 @@ def add_usage(target, inp=0, out=0, cr=0, cw=0, reason=0, cost=0.0, model=None, 
     add_model(target["models"], model, inp, out, cr, cw, reason, cost, credits, cost_cny)
 
 
+def add_hours(target, hours):
+    """24 小时 token 分布逐小时加进 target["hours"]。"""
+    mine = target.setdefault("hours", [0] * 24)
+    for hour, amount in enumerate(hours[:24]):
+        mine[hour] += amount
+
+
 def merge_day(target, day):
     """把一天（或一条记录）的合计、模型行、速度样本加进 target。"""
     add_usage(target, day.get("in", 0), day.get("out", 0), day.get("cr", 0), day.get("cw", 0),
@@ -164,6 +172,8 @@ def merge_day(target, day):
               cost_cny=day.get("cost_cny", 0))
     if day.get("perf"):
         perf.merge(target.setdefault("perf", {}), day["perf"])
+    if isinstance(day.get("hours"), list):
+        add_hours(target, day["hours"])
     for model, row in (day.get("models") or {}).items():
         add_model(target["models"], model, row.get("in", 0), row.get("out", 0), row.get("cr", 0),
                   row.get("cw", 0), row.get("reason", 0), row.get("cost", 0),
