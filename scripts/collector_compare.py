@@ -466,6 +466,15 @@ def ledger_part(ledger, tools):
     return result
 
 
+def canonical_models(value):
+    """模型行同成本时的先后，旧脚本取决于字典遍历顺序（每次运行不同），比较前统一按（成本降序、名字）排。"""
+    if isinstance(value, dict):
+        return {k: (sorted((canonical_models(r) for r in v), key=lambda r: (-(r.get("cost") or 0), str(r.get("name"))))
+                    if k == "models" and isinstance(v, list) and all(isinstance(r, dict) for r in v)
+                    else canonical_models(v)) for k, v in value.items()}
+    return value
+
+
 def run_scenario(args, tools, work):
     """账本场景：拿同一份账本当起点，（可选）删掉部分旧日志，新旧各跑一次，比较各范围的结果和写回的账本。"""
     seed = os.path.abspath(args.ledger_seed)
@@ -500,7 +509,8 @@ def run_scenario(args, tools, work):
         diff = Diff()
         for section in ("ranges", "reserve_ranges"):
             if section in old[tool]:
-                diff.compare(old[tool][section], new[tool].get(section), f"{tool}.{section}")
+                diff.compare(canonical_models(old[tool][section]), canonical_models(new[tool].get(section)),
+                             f"{tool}.{section}")
         warm_diff = Diff()
         warm_diff.compare(new[tool].get("ranges"), warm[tool].get("ranges"), f"{tool}(热缓存)")
         a = old[tool]["ranges"]["all"]
