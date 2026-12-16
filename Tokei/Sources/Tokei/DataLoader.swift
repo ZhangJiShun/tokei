@@ -876,10 +876,13 @@ final class DataLoader {
     /// 破坏签名（codesign: a sealed resource is missing or invalid），所以环境里即使设了
     /// PYTHONDONTWRITEBYTECODE 也照样写，每轮刷新不必重新编译。不支持 pycache_prefix 的老 Python 不写缓存。
     /// 第一个参数是采集器路径，其余原样交给采集器。
+    /// 第一句先把当前目录（`-c` 自动放在 sys.path 最前面）拿掉：同步时当前目录是同步仓库，别的设备推上来的
+    /// json.py、runpy.py 之类会盖掉标准库被执行。sys 是内建模块、os 在解释器启动时已载入，不受影响。
     static let scriptLauncherPython = """
+    import sys
+    sys.path[:] = [p for p in sys.path if p not in ("", ".")]
     import os
     import runpy
-    import sys
 
     target = sys.argv[1]
     root = target if target.endswith(".pyz") else os.path.dirname(target)
@@ -897,8 +900,9 @@ final class DataLoader {
     /// App 读到的 Claude 额度作为第二个参数传进来，由这段前置代码放进环境变量 TOKEI_CLAUDE_QUOTA_JSON
     /// （同步层运行命令时会清理环境，不能靠继承）。
     static let syncSnapshotPython = """
-    import os
     import sys
+    sys.path[:] = [p for p in sys.path if p not in ("", ".")]
+    import os
 
     claude_quota = sys.argv.pop(2)
     if claude_quota:

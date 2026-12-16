@@ -342,7 +342,8 @@ def _load(cache, paths_, kind, reader):
         if not entry or entry.get("sig") != signature or entry.get("kind") != kind:
             try:
                 value = reader(path)
-            except OSError:   # 这次读不了（正在写、权限）：沿用上次读好的结果，下次再试
+            except OSError:   # 这次读不了（正在写、权限）：沿用上次读好的结果，下次再试，本轮结果不留作复用
+                memo.mark_incomplete()
                 if entry and entry.get("kind") == kind:
                     entries[path] = entry
                 continue

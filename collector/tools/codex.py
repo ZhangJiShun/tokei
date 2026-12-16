@@ -588,7 +588,8 @@ def valid_entry(entry):
 def scan(book, ranges, cache_dir=None, dirs=None):
     files = manifest(dirs)
     parts = {"dirs": dirs, "files": memo.files_digest(files), "rules": RULES_VERSION}
-    return memo.run(TOOL, parts, lambda: _scan(book, ranges, cache_dir, files), book, ranges, cache_dir)
+    return memo.run(TOOL, parts, lambda: _scan(book, ranges, cache_dir, files), book, ranges, cache_dir,
+                    ledger_tools=(TOOL, "codex_reserve"))
 
 
 def _scan(book, ranges, cache_dir, files):
@@ -601,6 +602,7 @@ def _scan(book, ranges, cache_dir, files):
             try:
                 entry = parse_file(path, st, entry)
             except OSError:
+                memo.mark_incomplete()   # 读不了的文件下一轮重读，本轮结果不留作复用
                 continue
             entry["sig"] = signature
             cache.put(path, entry)

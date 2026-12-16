@@ -47,6 +47,17 @@ def clone_home(target):
         if os.path.exists(os.path.join(dest, name)):
             continue
         subprocess.run(["cp", "-cRp", source, os.path.join(dest, name)], check=True)
+    # App 学到的 Antigravity 会话目录存的是真实家目录下的绝对路径：不改的话新旧两边都会去读实时数据，
+    # 隔几十秒跑的两次结果自然不同。改指到副本里（副本里没有的目录两边都读不到，照样公平）
+    learned = os.path.join(dest, "antigravity_dirs.json")
+    if os.path.isfile(learned):
+        with open(learned, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if isinstance(data, dict) and isinstance(data.get("dirs"), list):
+            data["dirs"] = [os.path.join(target, os.path.relpath(d, real))
+                            if isinstance(d, str) and d.startswith(real + os.sep) else d for d in data["dirs"]]
+            with open(learned, "w", encoding="utf-8") as handle:
+                json.dump(data, handle)
 
 
 def run(command, home, out_path):
@@ -82,6 +93,21 @@ def drop_volatile(value):
     return {k: v for k, v in value.items() if k != "now"} if isinstance(value, dict) else value
 
 
+def without_codex_projects(old, new):
+    """有意差异（commands.md 第 7 节第 4 条）：新采集器能读出 Codex 早期会话的工作目录，旧脚本记在 "" 下，
+    所以有 Codex 参与的项目数字、排名都会变。项目页按路径对齐，去掉任一边有 Codex 的项目，其余项目逐项比；
+    回顾页每天的项目名单只有名字、分不出来自哪个工具，不比（项目归属由项目页的比较把关）。"""
+    if isinstance(old, list) and isinstance(new, list) and all(isinstance(p, dict) and "path" in p for p in old + new):
+        codex = {p["path"] for p in old + new if "codex" in (p.get("tools") or [])}
+        keep = lambda rows: {p["path"]: p for p in rows if p["path"] not in codex}
+        return keep(old), keep(new)
+    if isinstance(old, dict) and isinstance(new, dict) and isinstance(old.get("wrapped"), dict):
+        old, new = json.loads(json.dumps(old)), json.loads(json.dumps(new))
+        old["wrapped"].pop("day_projects", None)
+        new.get("wrapped", {}).pop("day_projects", None)
+    return old, new
+
+
 def load(path):
     try:
         with open(path, encoding="utf-8") as handle:
@@ -113,6 +139,9 @@ def main():
         ok &= not diff.problems
         for name in WRITTEN_FILES:
             a, b = load(os.path.join(old_home, ".tokei", name)), load(os.path.join(new_home, ".tokei", name))
+            # 新旧各用一份副本，文件签名里带着各自副本的路径，换成同一个占位再比
+            a = json.loads(json.dumps(a).replace(old_home, "<HOME>"))
+            b = json.loads(json.dumps(b).replace(new_home, "<HOME>"))
             file_diff = cc.Diff()
             file_diff.compare(a, b, name)
             print(f"== 写回 {name}：字段相同 {file_diff.exact}，不同 {len(file_diff.problems)}")
@@ -126,6 +155,7 @@ def main():
             slug = label.replace(" ", "").replace("-", "")
             a = run([sys.executable, os.path.join(REPO, "usage.30s.py")] + extra, old_home, os.path.join(work, f"old-{slug}.json"))
             b = run([sys.executable, "-m", "collector"] + extra, new_home, os.path.join(work, f"new-{slug}.json"))
+            a, b = without_codex_projects(a, b)
             extra_diff = cc.Diff()
             extra_diff.compare(tie_order(drop_volatile(a)), tie_order(drop_volatile(b)), label)
             print(f"== {label}：字段相同 {extra_diff.exact}，浮点尾差 {extra_diff.float_tail}，不同 {len(extra_diff.problems)}")

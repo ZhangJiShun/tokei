@@ -34,8 +34,8 @@ crontab -l 2>/dev/null | grep -q tokei && echo "✅ crontab 已配置" || echo "
 
 ```bash
 mkdir -p ~/.tokei
-curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz
-echo "✅ 采集脚本已安装"
+curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz \
+  && echo "✅ 采集脚本已安装" || echo "❌ 下载采集脚本失败，检查网络后重试，不要继续后面的步骤"
 ```
 
 ### 步骤 3: 配置同步仓库

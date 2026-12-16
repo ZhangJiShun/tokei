@@ -80,6 +80,19 @@ class CollectorLauncherTests(unittest.TestCase):
         self.assertEqual(out["argv"], ["--write-sync"])
         self.assertIsNone(out["quota"])
 
+    def test_modules_in_the_current_directory_are_not_imported(self):
+        """同步时当前目录是同步仓库：里面同名的标准库模块不能被导入执行。"""
+        repo = self.home / "sync-repo"
+        repo.mkdir()
+        for name in ("json", "runpy", "os", "importlib", "hashlib"):
+            (repo / f"{name}.py").write_text("raise SystemExit('HIJACKED')\n", encoding="utf-8")
+        for code in (LAUNCHER, SYNC_PREFIX + "\n" + LAUNCHER):
+            args = [""] if code is not LAUNCHER else []
+            result = subprocess.run([sys.executable, "-c", code, str(self.bundle / "collector"), *args, "--json"],
+                                    capture_output=True, text=True, env=self.env, cwd=str(repo))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("HIJACKED", result.stdout + result.stderr)
+
     def test_swift_side_builds_the_sync_helper_from_both_blocks(self):
         self.assertIn('""" + "\\n" + scriptLauncherPython', SOURCE)
 

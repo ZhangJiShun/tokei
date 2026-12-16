@@ -136,6 +136,12 @@ if [ "$RELEASE" = 1 ]; then
         die "发布页 $TAG 已经存在：先把 Updater.swift 里的 releaseTag 加 1、提交、备份，再发版"
     fi
     echo "将发布: ${TAG}（带 Apple 芯片安装包）"
+else
+    # 源码里的 install.sh、README、Linux 配置命令都从最新发布页下载 tokei-collector.pyz；
+    # 最新发布页还没有这个附件时只推源码，别人照说明装会下载失败，必须连发布页一起发
+    LATEST_ASSETS="$(gh release view --repo "$PUBLIC_REPO" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+    printf '%s\n' "$LATEST_ASSETS" | grep -qx 'tokei-collector.pyz' \
+        || die "最新发布页还没有 tokei-collector.pyz，只推源码会让安装说明下载失败：加 --release 一起发版"
 fi
 
 if [ "$DRY" = 1 ]; then

@@ -295,6 +295,19 @@ class SyncTests(Isolated):
         self.assertTrue(sync.write_configured({"claude": {}}, Sources()))
         self.assertNotIn("_dashboard", json.load(open(os.path.join(sync_dir, "dev.json"))))
 
+    def test_failing_dashboard_data_still_writes_the_snapshot(self):
+        """统计页数据是附带的：算的时候出错，用量主体照样写出去。"""
+        sync_dir = self.write_snapshot_config()
+
+        class Sources(sync.Sources):
+            def dashboard(self):
+                raise ValueError("坏数据")
+
+        self.assertTrue(sync.write_configured({"claude": {}}, Sources()))
+        snapshot = json.load(open(os.path.join(sync_dir, "dev.json")))
+        self.assertIn("claude", snapshot)
+        self.assertNotIn("_dashboard", snapshot)
+
     def test_default_dashboard_source_is_the_collector_dashboard(self):
         from collector import dashboard
         with mock.patch.object(dashboard, "sync_dashboard", return_value={"daily": [], "wrapped": {}}) as made:

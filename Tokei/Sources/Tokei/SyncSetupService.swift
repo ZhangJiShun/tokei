@@ -36,7 +36,8 @@ enum SyncSetupService {
             -c core.fsmonitor=false \
             clone \(quotedRemote) ~/.tokei/sync
         fi
-        curl -fsSL \(collectorDownloadURL) -o ~/.tokei/tokei-collector.pyz
+        # 下载失败就停在这里，不写配置、不装定时任务（用 if 而不是 exit：这段是粘贴进终端运行的）
+        if curl -fsSL \(collectorDownloadURL) -o ~/.tokei/tokei-collector.pyz; then
         cat > ~/.tokei/config.json <<JSON
         {"sync_dir":"~/.tokei/sync","device_id":"$(hostname -s)","auto_sync":true,"sync_interval":30}
         JSON
@@ -518,6 +519,9 @@ enum SyncSetupService {
         SH
         chmod +x ~/.tokei/tokei-sync.sh
         (crontab -l 2>/dev/null | grep -v 'tokei-sync.sh'; echo '*/30 * * * * ~/.tokei/tokei-sync.sh') | crontab -
+        else
+          echo "下载 Tokei 采集器失败，请检查网络后重新运行这段命令" >&2
+        fi
         """
     }
 }

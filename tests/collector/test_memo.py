@@ -69,9 +69,21 @@ class MemoRules(MemoTestCase):
         self.run_memo(value={"s": {1, 2}})
         self.assertEqual(self.calls, 2)
 
+    def test_incomplete_scan_is_not_stored(self):
+        """有输入这一轮没读成功（库被锁等）：结果照常返回，但下一轮必须重读，不能把残缺结果一直用下去。"""
+        def partial():
+            self.calls += 1
+            if self.calls == 1:
+                memo.mark_incomplete()
+            return {"n": self.calls}
+
+        self.assertEqual(memo.run("demo", {"files": "a"}, partial, self.book, self.ranges, self.cache), {"n": 1})
+        self.assertEqual(memo.run("demo", {"files": "a"}, partial, self.book, self.ranges, self.cache), {"n": 2})
+        self.assertEqual(memo.run("demo", {"files": "a"}, partial, self.book, self.ranges, self.cache), {"n": 2})
+
     def test_broken_memo_file_is_ignored(self):
         self.run_memo()
-        path = os.path.join(self.cache, "memo", "demo.json")
+        path = os.path.join(self.cache, "memo", "demo.no-ledger.json")
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("{broken")
         self.assertEqual(self.run_memo(), {"n": 2})
@@ -102,6 +114,27 @@ class MemoAndLedger(MemoTestCase):
         memo.run("demo", {"files": "a"}, scan_that_writes, self.book, self.ranges, self.cache)
         memo.run("demo", {"files": "a"}, scan_that_writes, self.book, self.ranges, self.cache)
         self.assertEqual(self.calls, 2)
+
+
+    def test_runs_with_and_without_ledger_keep_their_own_results(self):
+        """主刷新（带账本）和统计类命令（不带）轮流跑，不互相顶掉对方的结果。"""
+        book = self.open_ledger({"demo": {}})
+        self.run_memo()
+        ledger_module.deactivate()
+        self.run_memo()
+        ledger_module.activate(book)
+        self.run_memo()
+        self.assertEqual(self.calls, 2)
+
+    def test_extra_ledger_sections_are_checked(self):
+        """Codex 的结果也依赖账本里 codex_reserve 一段，那段变了要重算。"""
+        book = self.open_ledger({"demo": {}, "demo_reserve": {}})
+        sections = ("demo", "demo_reserve")
+        memo.run("demo", {"files": "a"}, self.compute(), self.book, self.ranges, self.cache, ledger_tools=sections)
+        book.data["tools"]["demo_reserve"]["2026-12-01"] = {"in": 5}
+        result = memo.run("demo", {"files": "a"}, self.compute(), self.book, self.ranges, self.cache,
+                          ledger_tools=sections)
+        self.assertEqual(result, {"n": 2})
 
 
 class ClaudeUsesMemo(MemoTestCase):

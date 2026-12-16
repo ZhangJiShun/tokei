@@ -467,7 +467,8 @@ def _scan(book, ranges, cache_dir, files):
         if not entry or entry.get("sig") != signature:
             parsed = load_database(path) if database else load_session_file(path)
             if parsed is None:
-                # 这一刻读不了（库被锁、文件写到一半）：沿用上次的结果，没有就跳过
+                # 这一刻读不了（库被锁、文件写到一半）：沿用上次的结果，没有就跳过；本轮结果不留作复用
+                memo.mark_incomplete()
                 if entry:
                     entries[path] = entry
                 continue

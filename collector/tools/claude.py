@@ -590,6 +590,7 @@ def _scan(book, ranges, cache_dir, manifest):
             try:
                 entry = parse_file(path, st.st_size, entry, book)
             except OSError:
+                memo.mark_incomplete()   # 读不了的文件下一轮重读，本轮结果不留作复用
                 continue
             entry["sig"] = signature
             cache.put(path, entry)

@@ -20,6 +20,12 @@ from . import paths
 
 VERSION = 1
 _CODE = {}
+_INCOMPLETE = []
+
+
+def mark_incomplete():
+    """扫描中有输入这一轮没读成功（库被锁、文件读一半）时调用：本轮结果照常返回，但不存，下一轮重读。"""
+    _INCOMPLETE.append(True)
 
 
 def digest(value):
@@ -93,15 +99,17 @@ def _context(book, ranges):
             "restore": (active.data or {}).get("_restore_generation") if active else "no-ledger"}
 
 
-def _ledger_digest(tool):
+def _ledger_digest(sections):
     active = ledger_module.active()
     if active is None:
         return "no-ledger"
-    return digest([active.stored_days(tool), bool(active.readonly)])
+    return digest([[active.stored_days(name) for name in sections], bool(active.readonly)])
 
 
 def _path(tool, cache_dir):
-    return os.path.join(cache_dir or paths.cache_dir(), "memo", f"{tool}.json")
+    """带账本（主刷新）和不带账本（统计类命令、同步快照里的统计页数据）的结果分开存，免得轮流互相覆盖。"""
+    mode = "ledger" if ledger_module.active() is not None else "no-ledger"
+    return os.path.join(cache_dir or paths.cache_dir(), "memo", f"{tool}.{mode}.json")
 
 
 def _load(path):
@@ -137,8 +145,10 @@ def _roundtrips(value):
         return False
 
 
-def run(tool, parts, compute, book, ranges, cache_dir=None):
-    """parts：除通用状态外本工具结果还依赖的东西（能 JSON 序列化）。compute：真正的扫描，返回结果。"""
+def run(tool, parts, compute, book, ranges, cache_dir=None, ledger_tools=None):
+    """parts：除通用状态外本工具结果还依赖的东西（能 JSON 序列化）。compute：真正的扫描，返回结果。
+    ledger_tools：结果依赖账本里哪几段（默认只有 tool 自己，Codex 还有 codex_reserve）。"""
+    sections = tuple(ledger_tools or (tool,))
     if os.environ.get("TOKEI_NO_SCAN_MEMO") == "1":
         return compute()
     path = _path(tool, cache_dir)
@@ -147,15 +157,16 @@ def run(tool, parts, compute, book, ranges, cache_dir=None):
         context = _context(book, ranges)
         if context is not None:
             key = digest([context, parts])
-            before = _ledger_digest(tool)
+            before = _ledger_digest(sections)
             entry = _load(path)
             if entry and entry.get("key") == key and entry.get("ledger") == before and "result" in entry:
                 return entry["result"]
     except Exception:   # 记忆坏了就当没有，照常扫描
         key = None
+    del _INCOMPLETE[:]
     result = compute()
     try:
-        if key is not None and _ledger_digest(tool) == before and _roundtrips(result):
+        if key is not None and not _INCOMPLETE and _ledger_digest(sections) == before and _roundtrips(result):
             _save(path, {"key": key, "ledger": before, "result": result})
     except Exception:
         pass

@@ -199,7 +199,10 @@ def write_configured(usage, sources=None, now=None):
     snapshot["_device"] = device_id
     snapshot["_ts"] = int(time.time() if now is None else now)
     snapshot["_range_bounds"] = range_bounds()
-    dashboard = (sources or Sources()).dashboard()
+    try:
+        dashboard = (sources or Sources()).dashboard()
+    except Exception:   # 统计页数据是附带的：算不出来就不带，用量主体照样同步
+        dashboard = None
     if dashboard:
         snapshot["_dashboard"] = dashboard
     return write_file(sync_dir, device_id, snapshot)
