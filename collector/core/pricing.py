@@ -79,6 +79,11 @@ def _version_line(name):
     return match.group(1), (int(match.group(2)), int(match.group(3) or 0)), match.group(4), base == name
 
 
+def _shipped_default(model, price):
+    """用户价格文件里的这一项是不是安装包放进去的默认值（当前或以前版本），而不是用户自己改的。"""
+    return price == data.BUILTIN_PRICE_FIXES.get(model) or price in data.PREVIOUS_PRICE_FIXES.get(model, ())
+
+
 class PriceBook:
     """一次采集用的价格表快照。解析结果在实例内记忆，价格文件改了要新建实例。"""
 
@@ -132,8 +137,8 @@ class PriceBook:
         user_models = self.user_overrides.get("models")
         if isinstance(user_models, dict):
             for model, price in user_models.items():
-                # 安装时复制的内置默认值允许被官方价更新；真正的自定义值仍优先
-                if model in self.official and price == data.BUILTIN_PRICE_FIXES.get(model):
+                # 安装时复制的内置默认值（含以前版本的）让位给内置修正和官方价；真正的自定义值仍优先
+                if _shipped_default(model, price):
                     continue
                 if isinstance(price, dict):
                     models[model] = {**models.get(model, {}), **price}
@@ -403,7 +408,7 @@ class PriceBook:
         custom_models = self.user_overrides.get("models")
         custom = custom_models.get(price_id) if isinstance(custom_models, dict) else None
         usable = (isinstance(profile, dict)
-                  and (custom is None or custom == data.BUILTIN_PRICE_FIXES.get(price_id))
+                  and (custom is None or _shipped_default(price_id, custom))
                   and isinstance(profile.get("threshold"), int)
                   and 0 < profile["threshold"] <= 10_000_000
                   and all(valid_price(profile.get(k)) for k in ("in", "out", "cache_read")))

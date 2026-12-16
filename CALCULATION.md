@@ -73,7 +73,7 @@ Tokei 显示的成本是**按各家公开的接口单价折算的美元**，回�
    这份只是起点：第一次运行时复制到 `~/.tokei/pricing.json`（已经有就不复制），之后后台每天用 OpenRouter 目录整份刷新它，目录里有的模型改用目录价、`source` 也随之去掉，目录里没有的模型保留原值。
 3. **内置修正**：采集器里写死的几条官方价，用来纠正目录里已知不准的模型。
 4. **OpenAI 官方核价**：后台每天读一次 OpenAI 官方价格页，结果存在 `~/.tokei/pricing_official.json`，只收 OpenAI 的模型，校验通过才用。
-5. **你自己的价格** `~/.tokei/pricing_overrides.json`：优先级最高。
+5. **你自己的价格** `~/.tokei/pricing_overrides.json`：优先级最高。这个文件第一次安装时会带上安装包里的默认值，和默认值（含以前版本的）一模一样的条目不算你自己的价格。
 
 关掉自动核价：设置 → 隐私与网络 → 模型价格自动核对。详见 [docs/automatic-pricing.md](docs/automatic-pricing.md)。
 

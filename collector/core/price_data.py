@@ -18,7 +18,7 @@ BASE_PRICES = {'anthropic/claude-fable-5.2': {'in': 8.0, 'out': 40.0, 'cache_rea
  'anthropic/claude-opus-4.8': {'in': 5.0, 'out': 25.0, 'cache_read': 0.5, 'cache_write': 6.25},
  'anthropic/claude-sonnet-4.6': {'in': 3.0, 'out': 15.0, 'cache_read': 0.3, 'cache_write': 3.75},
  'anthropic/claude-haiku-4.5': {'in': 1.0, 'out': 5.0, 'cache_read': 0.1, 'cache_write': 1.25},
- 'openai/gpt-5.6-sol': {'in': 4.0, 'out': 20.0, 'cache_read': 0.4, 'cache_write': 5.0},
+ 'openai/gpt-5.6-sol': {'in': 5.0, 'out': 30.0, 'cache_read': 0.5, 'cache_write': 6.25},
  'openai/gpt-5.6-terra': {'in': 2.0, 'out': 12.0, 'cache_read': 0.2, 'cache_write': 2.5},
  'openai/gpt-5.6-luna': {'in': 0.2, 'out': 1.2, 'cache_read': 0.02, 'cache_write': 0.25},
  'openai/gpt-5.5': {'in': 5.0, 'out': 30.0, 'cache_read': 0.5, 'cache_write': 0.0},
@@ -49,7 +49,13 @@ BUILTIN_PRICE_FIXES = {
         "openai/gpt-6-astra", "openai/gpt-6-sol", "openai/gpt-6.1-sol",
         "openai/gpt-6.1-terra", "openai/gpt-6-luna",
     )},
-    "openai/gpt-5.6-sol": {"in": 4.0, "out": 20.0, "cache_read": 0.4, "cache_write": 5.0},
+    "openai/gpt-5.6-sol": {"in": 5.0, "out": 30.0, "cache_read": 0.5, "cache_write": 6.25},
+}
+
+# 以前随安装包放进 ~/.tokei/pricing_overrides.json 的默认值（那份文件只在首次安装时复制、之后不再更新）。
+# 用户文件里的值等于这些旧默认值时不算自定义，让位给内置修正和官方核价。
+PREVIOUS_PRICE_FIXES = {
+    "openai/gpt-5.6-sol": ({"in": 4.0, "out": 20.0, "cache_read": 0.4, "cache_write": 5.0},),
 }
 
 # Antigravity 编排角色名 → 实际模型（antigravity.google/docs/models）

@@ -223,16 +223,19 @@ def _optional_dollars(text):
 
 
 def _context_threshold(text):
-    match = re.search(r"Short context:\s*≤\s*([\d.]+)\s*([KM]?)\s+input tokens", text)
+    # 旧写法「Short context: ≤272K input tokens」；2026-12 起「Use **Short** for up to 272,000 input tokens」
+    match = (re.search(r"Short context:\s*≤\s*([\d.,]+)\s*([KM]?)\s+input tokens", text)
+             or re.search(r"Use \**Short\** for up to\s*([\d.,]+)\s*([KM]?)\s+input tokens", text))
     if not match:
         return None
-    return int(float(match.group(1)) * {"": 1, "K": 1000, "M": 1_000_000}[match.group(2)])
+    return int(float(match.group(1).replace(",", "")) * {"": 1, "K": 1000, "M": 1_000_000}[match.group(2)])
 
 
 def parse_openai_page(markdown):
     """只读官方 Standard 表（不混入 Batch / Fast 的折扣或倍数）→ {openai/<型号>: 价格}。"""
+    # 标准表到下一个三级标题为止：后面紧跟的 Fast / Ultrafast 是加价表，混进来会把价格算成两倍
     start = markdown.find("### Standard pricing data")
-    end = markdown.find("### Batch pricing data", start)
+    end = markdown.find("\n### ", start + 1) if start >= 0 else -1
     if start < 0 or end < 0:
         raise ValueError("OpenAI Standard pricing section not found")
     if not re.search(r"Prices per (?:1M|1,000,000) tokens", markdown[:start], re.IGNORECASE):

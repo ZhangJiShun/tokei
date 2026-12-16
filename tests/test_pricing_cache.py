@@ -231,7 +231,10 @@ class PricingCacheTests(unittest.TestCase):
         override_path = Path(__file__).resolve().parents[1] / "pricing_overrides.json"
         shipped = json.loads(override_path.read_text(encoding="utf-8"))
 
-        for model, price in USAGE._BUILTIN_OVERRIDE_MODELS.items():
+        # 价格以 App 实际运行的新采集器为准（旧脚本不再随包发布，GPT-5.6 Sol 改价后只改了新采集器）
+        from collector.core import price_data
+        self.assertEqual(set(USAGE._BUILTIN_OVERRIDE_MODELS), set(price_data.BUILTIN_PRICE_FIXES))
+        for model, price in price_data.BUILTIN_PRICE_FIXES.items():
             self.assertEqual(shipped["models"][model], price)
         for alias, model in USAGE._BUILTIN_OVERRIDE_ALIASES.items():
             self.assertEqual(shipped["aliases"][alias], model)
@@ -473,11 +476,15 @@ class PricingCacheTests(unittest.TestCase):
 
     def test_current_official_and_snapshot_prices_resolve_exactly(self):
         self.assertEqual(USAGE._resolve_id("gpt-5.6"), "openai/gpt-5.6-sol")
-        self.assertEqual(USAGE._raw_price("gpt-5.6"), {
-            "in": 4.0,
-            "out": 20.0,
-            "cache_read": 0.4,
-            "cache_write": 5.0,
+        from collector.core.pricing import PriceBook
+        override_path = Path(__file__).resolve().parents[1] / "pricing_overrides.json"
+        shipped = json.loads(override_path.read_text(encoding="utf-8"))
+        price = PriceBook(catalog={}, overrides=shipped, official={}).price("gpt-5.6")
+        self.assertEqual({k: price[k] for k in ("in", "out", "cache_read", "cache_write")}, {
+            "in": 5.0,
+            "out": 30.0,
+            "cache_read": 0.5,
+            "cache_write": 6.25,
         })
         self.assertEqual(
             USAGE._resolve_id("qwen3.8-max-0902"),
