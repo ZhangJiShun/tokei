@@ -40,12 +40,13 @@ struct SubscriptionQuotaStateCheck {
         }
         try require(crossed(stale: true, reset: t - 60), "过期读数且窗口已重置 → 属于上一个窗口")
         try require(!crossed(stale: true, reset: t + 60), "过期读数仍在窗口内 → 照常显示")
+        try require(crossed(stale: true, reset: t), "重置时刻正好是现在也算已重置")
         try require(!crossed(stale: false, reset: t - 60), "新鲜读数不处理")
         try require(!crossed(stale: true, reset: nil), "没有重置时刻无从比较")
     }
 
     private static func remainingText() throws {
-        let cases: [(Double, String)] = [(0, "已用尽"), (-4, "已用尽"), (42.4, "42%"), (120, "100%")]
+        let cases: [(Double, String)] = [(0, "已用尽"), (-4, "已用尽"), (0.4, "已用尽"), (0.5, "0%"), (0.6, "1%"),(42.4, "42%"), (120, "100%")]
         for (input, expected) in cases {
             try require(SubscriptionQuotaPresentation.remainingLabel(input) == expected,
                         "剩余 \(input) 应显示 \(expected)")

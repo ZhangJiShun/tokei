@@ -136,5 +136,12 @@ struct GrokBotQuotaBridgeCheck {
             && (kept["eventKey"] as? String)?.count == 64                     // 换成不可逆的事件键
             && (kept["tokenUsage"] as? [String: Any])?["cacheReadTokens"] as? Int == 400
         if !cleaned { exit(1) }
+
+        // 事件键由内容算出：同一事件两次清洗得到同一个键，token 变了键就变。
+        func key(input: Int) -> String? {
+            let json = #"{"usageEventsDisplay":[{"timestamp":"1800000000000","model":"grok-code-fast-1","clientType":"sand","tokenUsage":{"inputTokens":\#(input),"outputTokens":30}}]}"#
+            return GrokBotQuotaBridge.sanitizedUsageEvents(from: Data(json.utf8))?.first?["eventKey"] as? String
+        }
+        guard let first = key(input: 120), first == key(input: 120), first != key(input: 121) else { exit(1) }
     }
 }

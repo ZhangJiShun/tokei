@@ -81,6 +81,13 @@ struct PerfStatMergeCheck {
             "GPT-5.6 Sol": PerfModelStat(tps: 30, ttft: nil, n: 1),
         ])
         try require(list.model(named: "Glm 5.3 Flash")?.tps == 50, "大小写不同也能对上")
+        try require(list.model(named: "GLM-5.3 Flash")?.tps == 50, "标点不同也能对上")
         try require(list.model(named: "GPT-5.6 Luna") == nil, "不同模型不误配")
+
+        // 两边落在同一个桶：逐桶相加，而不是只取一边。
+        let x = PerfStat(tps: 100, ttft: 1, n: 2, o: 100, g: 1, tn: 2, th: ["40": 2])
+        let y = PerfStat(tps: 100, ttft: 1, n: 1, o: 100, g: 1, tn: 1, th: ["40": 1])
+        let same = PerfStat.merged(x, y)
+        try require(same?.th == ["40": 3] && same?.tn == 3, "同桶直方图相加")
     }
 }

@@ -33,6 +33,8 @@ struct UsageEmptyStateCheck {
             ([.week: 2_000, .month: 9_000], "本周 2000", "本周先于本月"),
             ([:], nil, "没有旁证就不编"),
             ([.today: 5, .week: 100, .month: 100], nil, "今日有量时不给旁证"),
+            ([.today: 5, .yesterday: 100, .week: 100, .month: 100, .year: 100], nil, "今日有量时一律不给旁证"),
+            ([.yesterday: 100, .week: 200, .month: 300], "昨日 100", "昨日先于本周和本月"),
         ]
         for item in witnessCases {
             let got = resolveToday(refreshing: false, item.table)
