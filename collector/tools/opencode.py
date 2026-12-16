@@ -7,6 +7,7 @@
 import glob
 import json
 import os
+import sqlite3
 from datetime import datetime
 
 from ..core import deepseek_price, ledger, paths, perf
@@ -192,13 +193,32 @@ def _loads(raw):
         return None
 
 
-def read_database(path, book):
-    """→ (逐日用量, 消息 ID 列表)。"""
+def _session_directories(connection, tables):
+    """会话自带的工作目录（绝对路径才算）：{会话 ID: 目录}，先出现的为准。"""
+    found = {}
+    for table in ("session", "session_v2"):
+        if table not in tables:
+            continue
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        if not {"id", "directory"} <= columns:
+            continue
+        try:
+            for session_id, directory in connection.execute(f"SELECT id, directory FROM {table}"):
+                if isinstance(directory, str) and _shared.is_absolute_project(directory):
+                    found.setdefault(session_id, directory)
+        except sqlite3.Error:
+            pass
+    return found
+
+
+def read_database(path, book, with_projects=False):
+    """→ (逐日用量, 消息 ID 列表)。with_projects：每天再按会话工作目录记项目足迹（MiMoCode 用）。"""
     days, ids, sessions = {}, set(), {}
     connection = _shared.open_sqlite(path)
     try:
         connection.execute("PRAGMA query_only=ON")
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        directories = _session_directories(connection, tables) if with_projects else {}
         steps = step_timing(connection, tables)
         for message_id, session_id, created_ms, message in _db_messages(connection, tables):
             if message_id and str(message_id) in ids:
@@ -216,6 +236,17 @@ def read_database(path, book):
             _shared.merge_day(day, record)
             if record["session"]:
                 sessions.setdefault(day_key, set()).add(record["session"])
+            directory = directories.get(session_id)
+            if directory:
+                bucket = day.setdefault("projects", {}).setdefault(
+                    directory, {"tokens": 0, "cost": 0.0, "models": {}, "sessions": []})
+                bucket["tokens"] += _shared.token_total(record)
+                bucket["cost"] += record["cost"]
+                for model, usage in record["models"].items():
+                    bucket["models"][model] = bucket["models"].get(model, 0) + _shared.token_total(usage)
+                marker = record["session"] or session_id
+                if marker and marker not in bucket["sessions"]:
+                    bucket["sessions"].append(str(marker))
     finally:
         connection.close()
     for day_key, ids_of_day in sessions.items():

@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -163,6 +164,14 @@ def add_hours(target, hours):
     mine = target.setdefault("hours", [0] * 24)
     for hour, amount in enumerate(hours[:24]):
         mine[hour] += amount
+
+
+_WINDOWS_ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def is_absolute_project(path):
+    """会话记下的工作目录是不是绝对路径：POSIX 的 /…，Windows 的 C:\\… 和 \\\\server\\share。"""
+    return isinstance(path, str) and (path.startswith("/") or bool(_WINDOWS_ABS.match(path)))
 
 
 def merge_day(target, day):
