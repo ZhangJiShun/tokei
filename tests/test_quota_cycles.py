@@ -4,19 +4,11 @@
 时间用两种口径：和日历无关的规则用「第 N 周」这样的整周秒数，
 和本地日历有关的规则（月窗口、自然日）用本地时间 datetime。
 """
-import json
-import os
-import subprocess
-import sys
-import tempfile
-import textwrap
-import threading
-import time
-import unittest
+import json, os, subprocess, sys, tempfile, textwrap, threading, time, unittest
 from contextlib import contextmanager
 from datetime import datetime as LocalTime
-from pathlib import Path
-from unittest import mock
+import pathlib
+import unittest.mock as mock
 
 import codex_support  # noqa: F401  先把 tests/collector 放进导入路径
 from collector import sync
@@ -27,6 +19,7 @@ from codex_support import CodexTestCase, line, session_meta, token_count, turn_c
 from rewrite_support import fixed_book
 
 
+Path = pathlib.Path
 HOUR = 3600
 DAY = 24 * HOUR
 W = cycles_mod.WEEK_SECONDS
@@ -93,19 +86,17 @@ class CycleStartRuleTests(unittest.TestCase):
             (at(2028, 3, 30, 7), at(2028, 2, 29, 7)),   # 闰年 2 月
         )
         for reset, expected in pairs:
-            with self.subTest(reset=reset):
+            with self.subTest(month_reset=reset):
                 self.assertEqual(cycles_mod.cycle_start(reset, "month"), expected)
 
     @unittest.skipUnless(hasattr(time, "tzset"), "需要能切换本地时区")
     def test_month_window_survives_a_daylight_saving_switch(self):
         # 柏林 2027-03-28 切夏令时：起止两头的 UTC 偏移不同，但本地钟点要一致。
-        try:
-            with mock.patch.dict(os.environ, {"TZ": "Europe/Berlin"}):
-                time.tzset()
-                got = cycles_mod.cycle_start(at(2027, 4, 10, 8), "month")
-                self.assertEqual(got, at(2027, 3, 10, 8))
-        finally:
+        self.addCleanup(time.tzset)  # 测完把进程时区恢复回去
+        with mock.patch.dict(os.environ, {"TZ": "Europe/Berlin"}):
             time.tzset()
+            got = cycles_mod.cycle_start(at(2027, 4, 10, 8), "month")
+            self.assertEqual(got, at(2027, 3, 10, 8))
 
 
 # ---------------------------------------------------------------- 读数提取
@@ -118,7 +109,7 @@ class ToolReadingTests(unittest.TestCase):
         reset, updated = wk(500), wk(499, 3 * HOUR)
         for window, accepted in (("week", True), ("month", True), ("day", False),
                                  ("quarter", False), (None, False)):
-            with self.subTest(window=window):
+            with self.subTest(reading_window=window):
                 source = {"grok": {"pct": 37.5, "reset": reset, "q_updated": updated,
                                    "window": window}}
                 expected = (37.5, reset, updated, window) if accepted else None
@@ -131,7 +122,7 @@ class ToolReadingTests(unittest.TestCase):
             "codex": {"pw": 61, "rw": reset, "window": "month"},
         }
         for tool, data in sources.items():
-            with self.subTest(tool=tool):
+            with self.subTest(source_tool=tool):
                 self.assertEqual(quota_detail.tool_reading({tool: data}, tool),
                                  (61, reset, 0, "week"))
 
@@ -163,12 +154,12 @@ class PeerAnchorMergeTests(unittest.TestCase):
             {"reset": 50_000 + JITTER - 1, "first_seen": 800, "last_seen": 1_700,
              "max_used": 64.0},
         ]})
-        self.assertEqual(len(anchors["codex"]), 1)
+        self.assertEqual([len(anchors["codex"])], [1])
         merged = anchors["codex"][0]
         self.assertEqual((merged["max_used"], merged["last_seen"]), (64.0, 1_700))
 
     def test_window_seen_only_by_the_peer_is_added(self):
-        anchors = {}
+        anchors = dict()
         cycles_mod.merge_anchors(anchors, {"grok": [row(9_000, 6.0, seen=8_500)]})
         self.assertEqual([r["reset"] for r in anchors["grok"]], [9_000])
 
@@ -179,16 +170,16 @@ class PeerAnchorMergeTests(unittest.TestCase):
         self.assertEqual(anchors["codex"][0]["max_used"], 91.0)
 
     def test_garbage_rows_tools_and_containers_are_skipped(self):
-        anchors = {}
+        anchors = dict()
         cycles_mod.merge_anchors(anchors, {
             "codex": [{"reset": "明天"}, {"reset": -5}, {"reset": 0}, {"peak": 3}, 42, None],
             "copilot": [row(9_000, 6.0)],
             "claude": {"reset": 9_000},
         })
-        self.assertEqual(anchors, {})
+        self.assertFalse(anchors)
 
     def test_non_numeric_peak_and_seen_fall_back_to_zero(self):
-        anchors = {}
+        anchors = dict()
         cycles_mod.merge_anchors(
             anchors, {"codex": [{"reset": 9_000, "max_used": "很多", "last_seen": "昨天"}]})
         self.assertEqual((anchors["codex"][0]["max_used"], anchors["codex"][0]["last_seen"]),
@@ -225,7 +216,7 @@ class MonthlyCycleSlicingTests(unittest.TestCase):
 
     def test_previous_reset_is_borrowed_only_if_monthly_and_within_three_days(self):
         reset, calendar_start = at(2027, 8, 12, 14), at(2027, 7, 12, 14)
-        for previous_window in ("month", "week"):
+        for previous_window in ["month", "week"]:
             for shift_days in (-4, -3, 1, 3, 4):
                 with self.subTest(previous_window=previous_window, shift_days=shift_days):
                     previous_reset = calendar_start + shift_days * DAY
@@ -260,10 +251,10 @@ class WeeklyCycleSlicingTests(unittest.TestCase):
                          [(wk(299), wk(300), 15.0, True, "week")])
 
     def test_next_cycle_start_cuts_off_the_previous_cycle_across_window_kinds(self):
-        scenarios = (
+        scenarios = [
             ("week", at(2027, 3, 8, 6), "month", at(2027, 4, 2, 6)),
             ("month", at(2027, 3, 25, 6), "week", at(2027, 3, 29, 6)),
-        )
+        ]
         for old_window, old_reset, new_window, new_reset in scenarios:
             with self.subTest(old=old_window, new=new_window):
                 old_start = cycles_mod.cycle_start(old_reset, old_window)
@@ -328,14 +319,14 @@ class EarlyResetConfirmationTests(unittest.TestCase):
         cycles_mod.record_anchor(anchors, "codex", first_zero, 0.0, first_zero - W)
         cycles_mod.record_anchor(anchors, "codex", drifted, 0.0, drifted - W)
         self.assertIs(anchors["codex"][-2]["confirmed_reset"], True)
-        self.assertNotIn("confirmed_reset", anchors["codex"][-1])
+        self.assertFalse("confirmed_reset" in anchors["codex"][-1])
         sliced = cycles_of(anchors, "codex", drifted - W)
         self.assertEqual(len(sliced), 2)
         self.assertEqual(sliced[0][0], first_zero - W)
 
     def test_confirmation_from_a_peer_counts_without_any_local_rows(self):
         reset = wk(310)
-        anchors = {}
+        anchors = dict()
         cycles_mod.merge_anchors(anchors, {"codex": [
             {"reset": reset, "last_seen": reset - W, "max_used": 0.0, "confirmed_reset": True},
         ]})
@@ -364,29 +355,29 @@ class CycleSpecPersistenceTests(unittest.TestCase):
         (charted, missing, anchors), _disk = self.specs(
             {"codex": {"pw": 97.0, "rw": wk(320), "pw_stale": True}}, wk(320) - 600,
             stored={"codex": [row(wk(319), 45.0)]})
-        self.assertEqual(charted, ["codex"])
-        self.assertNotIn("codex", missing)
+        self.assertEqual(list(charted), ["codex"])
+        self.assertFalse("codex" in missing)
         self.assertEqual([r["reset"] for r in anchors["codex"]], [wk(319)])
 
     def test_peer_rows_are_shown_but_never_written_to_the_local_file(self):
         (charted, missing, anchors), disk = self.specs(
             {}, wk(320), peers=[{"codex": [row(wk(319), 45.0, seen=wk(319))]}])
-        self.assertEqual(charted, ["codex"])
-        self.assertNotIn("codex", missing)
+        self.assertEqual(list(charted), ["codex"])
+        self.assertFalse("codex" in missing)
         self.assertEqual([r["reset"] for r in anchors["codex"]], [wk(319)])
         self.assertIsNone(disk)
 
     def test_local_weekly_reading_is_saved(self):
         (charted, _missing, _anchors), disk = self.specs(
             {"grok": {"pct": 41.0, "reset": wk(320), "window": "week"}}, wk(319, DAY))
-        self.assertEqual(charted, ["grok"])
+        self.assertEqual(list(charted), ["grok"])
         self.assertEqual([r["reset"] for r in disk["grok"]], [wk(320)])
 
     def test_local_monthly_reading_is_saved_with_month_window(self):
         (charted, _missing, _anchors), disk = self.specs(
             {"grok": {"pct": 41.0, "reset": wk(320), "window": "month"}}, wk(319, DAY))
-        self.assertEqual(charted, ["grok"])
-        self.assertEqual(disk["grok"][0]["window"], "month")
+        self.assertEqual(list(charted), ["grok"])
+        self.assertEqual(disk["grok"][0].get("window"), "month")
 
     def test_tools_without_readings_or_history_are_listed_as_missing(self):
         (charted, missing, _anchors), _disk = self.specs({}, wk(320))
@@ -402,7 +393,7 @@ class MainRefreshRecordingTests(unittest.TestCase):
             refresh.record_quota_readings(
                 {"grok": {"pct": 33, "reset": reset, "window": "month"}}, now)
             anchors = cycles_mod.load_anchors()
-        self.assertEqual(anchors["grok"][0]["window"], "month")
+        self.assertEqual(anchors["grok"][0].get("window"), "month")
         newest = cycles_of(anchors, "grok", now)[0]
         self.assertEqual((newest[0], newest[4]), (at(2027, 8, 7, 16), "month"))
 
@@ -465,12 +456,12 @@ class CrossProcessLockTests(unittest.TestCase):
             lock.__enter__()
             holding = True
             child = None
-            try:
+            try:  # 子进程占着锁
                 child = subprocess.Popen(
                     [sys.executable, "-c", _LOCK_PROBE, root, str(wk(330)), str(wk(329))],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ))
                 self.assertEqual(child.stdout.readline().strip(), "armed")
-                with self.assertRaises(subprocess.TimeoutExpired):
+                with self.assertRaises(subprocess.TimeoutExpired):  # 锁被占用时不该很快返回
                     child.wait(timeout=0.3)
                 # 锁还在手里时写入较低的峰值，子进程拿到锁后必须在它之上合并。
                 cycles_mod.save_anchors({"codex": [row(wk(330), 58)]})
@@ -479,7 +470,7 @@ class CrossProcessLockTests(unittest.TestCase):
                 _out, err = child.communicate(timeout=20)
                 self.assertEqual(child.returncode, 0, err)
                 self.assertEqual(cycles_mod.load_anchors()["codex"][0]["max_used"], 100)
-            finally:
+            finally:  # 无论成败都放开子进程
                 if holding:
                     lock.__exit__(None, None, None)
                 if child is not None:
@@ -572,11 +563,11 @@ class SyncFolderDeviceTests(unittest.TestCase):
             Path(folder, "laptop.json").write_text(json.dumps({
                 "_device": "laptop",
                 "_quota_anchors": {"codex": [row(wk(350), 52.0)]},
-            }), encoding="utf-8")
+            }), encoding="utf-8")  # 对端快照一
             Path(folder, "studio.json").write_text(json.dumps({
                 "_device": "studio",
                 "_quota_anchors": {"codex": [row(wk(360), 52.0)]},
-            }), encoding="utf-8")
+            }), encoding="utf-8")  # 对端快照二
             Path(folder, "broken.json").write_text("{not json", encoding="utf-8")
             Path(folder, "notes.txt").write_text("{}", encoding="utf-8")
             config = {"sync_dir": folder, "device_id": "studio"}
@@ -584,7 +575,7 @@ class SyncFolderDeviceTests(unittest.TestCase):
         # 没带账本的设备不参与 token 合并，只有本机。
         self.assertEqual([entry[0] for entry in devices], [SELF])
         # 自己那份快照不算 peer；坏文件和非 json 文件跳过。
-        self.assertEqual(len(peer_anchors), 1)
+        self.assertEqual([len(peer_anchors)], [1])
         self.assertEqual([r["reset"] for r in peer_anchors[0]["codex"]], [wk(350)])
 
 
@@ -658,14 +649,14 @@ class QuotaDetailOutputTests(unittest.TestCase):
         self.assertEqual(quota_detail.current_used({}, devices, "codex", reset, "week", now), 27)
 
     def test_local_reading_wins_over_a_newer_peer_reading(self):
-        now = int(time.time())
+        now = int(time.time() // 1)
         reset = now + 4 * DAY
         local = {"codex": {"pw": 4, "rw": reset, "q_updated": now - 600}}
         devices = [("peer", {}, {"codex": {"pw": 50, "rw": reset, "q_updated": now}}, {})]
         self.assertEqual(quota_detail.current_used(local, devices, "codex", reset, "week", now), 4)
 
     def test_reading_for_another_window_is_not_used(self):
-        now = int(time.time())
+        now = int(time.time() // 1)
         reset = now + 4 * DAY
         local = {"codex": {"pw": 4, "rw": reset + JITTER + 60, "q_updated": now}}
         self.assertIsNone(quota_detail.current_used(local, [], "codex", reset, "week", now))
@@ -699,18 +690,18 @@ class LedgerCostAllocationTests(unittest.TestCase):
     """只有账本（没有逐条事件）时：整日算全价，首尾不完整的日子按 token 占比分摊。"""
 
     def test_whole_days_cost_in_full_and_edge_days_by_token_share(self):
-        hours = [0] * 24
+        hours = [0 for _ in range(24)]
         hours[3], hours[20] = 150, 450
         ledger = {"claude": {
             "2027-02-09": {"in": 600, "cost": 6.0, "hours": hours},
             "2027-02-10": {"in": 900, "cost": 4.0},
             "2027-02-11": {"in": 70, "cost": 77.0},
-        }}
+        }}  # 三天的账本
         start = quota_detail.local_day_range("2027-02-09")[0] + 12 * HOUR
         end = quota_detail.local_day_range("2027-02-11")[0]
         tokens, _per_device, approx, cost = claude_window(ledger_devices(ledger), start, end)
         self.assertEqual(tokens, 450 + 900)
-        self.assertFalse(approx)
+        self.assertIs(approx, False)
         # 9 日下午占当天 450/600 的 token，成本摊 3/4；11 日不在窗口里。
         self.assertAlmostEqual(cost, 4.0 + 6.0 * 0.75)
 
@@ -754,10 +745,10 @@ class EventCostAllocationTests(unittest.TestCase):
         events, hours = [], [0] * 24
         for hour, tokens, cost in requests:
             events.append((day_start + hour * HOUR, self.DAY_KEY, tokens, cost))
-            hours[hour] += tokens
+            hours[hour] = hours[hour] + tokens
         ledger = {"claude": {self.DAY_KEY: {"in": day_tokens, "cost": day_cost, "hours": hours}}}
         devices = [(SELF, ledger, None, quota_detail.daily_from_tools(ledger))]
-        return devices, events, day_start, day_end
+        return (devices, events, day_start, day_end)
 
     def test_matching_events_use_their_own_costs_for_a_partial_day(self):
         devices, events, start, end = self.own_day([(5, 240, 7.0), (19, 160, 3.0)])
@@ -780,7 +771,7 @@ class EventCostAllocationTests(unittest.TestCase):
         devices, events, start, _end = self.own_day([(14, 400, 10.0)])
         window = (start + 14 * HOUR + 20 * 60, start + 15 * HOUR)
         tokens, _d, _a, cost = claude_window(devices, *window, events)
-        self.assertEqual((tokens, cost), (0, 0.0))
+        self.assertEqual([tokens, cost], [0, 0.0])
 
 class CodexEventTests(CodexTestCase):
     def test_codex_events_skip_the_reserve_model_and_count_cached_tokens(self):
@@ -831,5 +822,5 @@ class SyncSnapshotQuotaTests(unittest.TestCase):
         self.assertNotIn("_quota_anchors", self.publish("{坏了"))
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ == '__main__':
+    raise SystemExit(unittest.main())
