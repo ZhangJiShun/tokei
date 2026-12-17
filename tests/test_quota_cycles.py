@@ -94,7 +94,7 @@ class CycleStartRuleTests(unittest.TestCase):
         # 柏林 2027-03-28 切夏令时：起止两头的 UTC 偏移不同，但本地钟点要一致。
         self.addCleanup(time.tzset)  # 测完把进程时区恢复回去
         with mock.patch.dict(os.environ, {"TZ": "Europe/Berlin"}):
-            time.tzset()
+            time.tzset()  # 让新的 TZ 生效
             got = cycles_mod.cycle_start(at(2027, 4, 10, 8), "month")
             self.assertEqual(got, at(2027, 3, 10, 8))
 
@@ -150,10 +150,8 @@ class PeerAnchorMergeTests(unittest.TestCase):
 
     def test_resets_within_jitter_from_two_devices_become_one_row(self):
         anchors = {"codex": [row(50_000, 22.0, seen=1_000)]}
-        cycles_mod.merge_anchors(anchors, {"codex": [
-            {"reset": 50_000 + JITTER - 1, "first_seen": 800, "last_seen": 1_700,
-             "max_used": 64.0},
-        ]})
+        near_twin = {"reset": 50_000 + JITTER - 1, "first_seen": 800, "last_seen": 1_700, "max_used": 64.0}
+        cycles_mod.merge_anchors(anchors, {"codex": [near_twin]})
         self.assertEqual([len(anchors["codex"])], [1])
         merged = anchors["codex"][0]
         self.assertEqual((merged["max_used"], merged["last_seen"]), (64.0, 1_700))
@@ -171,11 +169,9 @@ class PeerAnchorMergeTests(unittest.TestCase):
 
     def test_garbage_rows_tools_and_containers_are_skipped(self):
         anchors = dict()
-        cycles_mod.merge_anchors(anchors, {
-            "codex": [{"reset": "明天"}, {"reset": -5}, {"reset": 0}, {"peak": 3}, 42, None],
-            "copilot": [row(9_000, 6.0)],
-            "claude": {"reset": 9_000},
-        })
+        junk = {"codex": [{"reset": "明天"}, {"reset": -5}, {"reset": 0}, {"peak": 3}, 42, None],
+                "copilot": [row(9_000, 6.0)], "claude": {"reset": 9_000}}
+        cycles_mod.merge_anchors(anchors, junk)
         self.assertFalse(anchors)
 
     def test_non_numeric_peak_and_seen_fall_back_to_zero(self):
