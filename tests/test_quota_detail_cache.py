@@ -108,7 +108,7 @@ class CodexUnitsTests(CodexTestCase):
 
 class DetailBuildTests(ClaudeTestCase):
     def test_detail_build_reads_each_tool_cache_once(self):
-        now = round(time.time())
+        now = int(time.time())
         self.write("p/s.jsonl", [claude_assistant("m1", self.now, "claude-opus-5-5", inp=100, out=10)])
         self.scan()
         anchors = {tool: [{"reset": now + 3600, "max_used": 20}] for tool in ("claude", "codex")}

@@ -201,7 +201,7 @@ class ClaudeTimingTests(CollectorTestCase):
         base = {"id": "msg-1", "model": OPUS, "usage": {"input_tokens": 10, "output_tokens": 400}}
         # 键序照真实日志：parentUuid 在最前，附件行的 type 紧挨 uuid
         rows = (
-            {"isSidechain": False, "parentUuid": None, "type": "user",
+            {"parentUuid": None, "isSidechain": False, "type": "user",
              "message": {"role": "user", "content": "继续"}, "uuid": ask, "timestamp": iso(0)},
             {"parentUuid": ask, "isSidechain": False, "attachment": {"type": "todo_reminder"},
              "type": "attachment", "uuid": note, "timestamp": iso(2)},
@@ -210,7 +210,7 @@ class ClaudeTimingTests(CollectorTestCase):
             {"parentUuid": listing, "isSidechain": False, "type": "assistant", "requestId": "req-1",
              "message": {**base, "content": [{"type": "thinking"}]},
              "uuid": str(uuid.uuid4()), "timestamp": iso(2), "thinkingDurationMs": 1500},
-            {"isSidechain": False, "parentUuid": None, "type": "assistant", "requestId": "req-1",
+            {"parentUuid": None, "isSidechain": False, "type": "assistant", "requestId": "req-1",
              "message": {**base, "content": [{"type": "text"}]},
              "uuid": str(uuid.uuid4()), "timestamp": iso(6)},
         )
