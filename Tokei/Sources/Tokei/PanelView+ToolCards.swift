@@ -121,9 +121,9 @@ extension PanelView {
                 cycleSpendRow("codex", reset: x.weekResetTime)
             }
             // Reserve 常驻:额度行跟 5h/周排在一起;按模型紧跟额度行,不跟重置卡/plan隔开。
-            if let q = x.reserveLimit, let pct = q.usedPercent {
+            if let q = x.reserveLimit, let pct = q.percentUsed {
                 quotaRow(title: L("Reserve 剩余"), pct: 100 - pct, detail: L("常规额度外"),
-                         reset: q.resetsAt, tint: Theme.codex, stale: q.staleFlag == true)
+                         reset: q.resetsAtEpoch, tint: Theme.codex, stale: q.staleFlag == true)
             }
             }
             .cardShareExcluded()
@@ -137,7 +137,7 @@ extension PanelView {
                     updated: x.quotaUpdatedAt,
                     help: L("窗口重置后本机又用过 Codex，旧读数不再准确；等下一条额度记录更新。"))
             }
-            if let cards = x.resetCards, cards.count > 0 {
+            if let cards = x.resetCards, cards.cardCount > 0 {
                 codexResetCardsRow(cards)
             }
             if let plan = x.planName {
@@ -255,7 +255,7 @@ extension PanelView {
         let now = Date()
         let nowEpoch = Int(now.timeIntervalSince1970)
         let expirations = cards.expiryTimes.filter { $0 > nowEpoch }.sorted()
-        let activeCount = cards.expiryTimes.isEmpty ? cards.count : expirations.count
+        let activeCount = cards.expiryTimes.isEmpty ? cards.cardCount : expirations.count
         if activeCount > 0 {
         VStack(alignment: .leading, spacing: 0) {
         Button {
@@ -688,10 +688,10 @@ extension PanelView {
                     .fixedSize(horizontal: false, vertical: true)
                     .cardShareExcluded()
             } else if let package = stat?.quotaSnapshot, package.packageOnly, let balance = package.balance {
-                doubaoPackages(balance, fresh: package.isFresh(), updated: package.updatedEpoch).cardShareExcluded()
+                doubaoPackages(balance, fresh: package.isRecent(), updated: package.updatedEpoch).cardShareExcluded()
                 doubaoSessionsRow(r)
                 Group {
-                if package.isFresh() {
+                if package.isRecent() {
                     Text(L("读自豆包官网「订阅与额度管理」 · 更新于 %@", Fmt.localTime(package.updatedEpoch ?? 0)))
                         .ink(8.5, Theme.tTertiary)
                 } else {
@@ -705,13 +705,13 @@ extension PanelView {
                 }
                 .cardShareExcluded()
             } else if let quota {
-                let fresh = quota.isFresh()
+                let fresh = quota.isRecent()
                 let rows = quota.quotaWindows.sorted { $0.windowCode < $1.windowCode }
                 Group {
                 ForEach(Array(rows.enumerated()), id: \.element.windowCode) { tier, window in
                     // 多窗口按工具色深浅区分（WindowTier），和表盘、额度条同一规则。
                     let tint = Theme.doubaoWork.opacity(WindowTier.opacity(tier))
-                    if window.underOnePercent && !window.hasReset() {
+                    if window.underOnePercent && !window.resetHasPassed() {
                         HStack {
                             Text(window.windowCode == 1 ? L("5h 剩余") : L("周 剩余")).foregroundStyle(Theme.tPrimary)
                             Spacer()
@@ -725,7 +725,7 @@ extension PanelView {
                     } else {
                         quotaRow(title: window.windowCode == 1 ? L("5h 剩余") : L("周 剩余"), pct: window.remainingPoints,
                                  reset: window.resetEpoch, tint: tint,
-                                 stale: !fresh || window.hasReset())
+                                 stale: !fresh || window.resetHasPassed())
                     }
                 }
                 }
@@ -742,8 +742,8 @@ extension PanelView {
                 }
             } else {
                 CostHeadline(value: Fmt.human(r.sessionCount),
-                             caption: DoubaoWorkReport.activityLabel(for: sel), tint: Theme.doubaoWork)
-                Text(stat?.displaySourceCaption ?? DoubaoWorkReport.sourceCaption)
+                             caption: DoubaoWorkReport.sessionCaption(for: sel), tint: Theme.doubaoWork)
+                Text(stat?.provenanceText ?? DoubaoWorkReport.provenanceNote)
                     .ink(8.5, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let status = stat?.quotaSnapshot?.snapshotState, status != "connected" {
@@ -762,7 +762,7 @@ extension PanelView {
     /// 今日新建会话（豆包卡里各种状态共用的一行）。
     func doubaoSessionsRow(_ r: DoubaoWorkSpan) -> some View {
         HStack {
-            Text(DoubaoWorkReport.activityLabel(for: sel))
+            Text(DoubaoWorkReport.sessionCaption(for: sel))
             Spacer()
             Text(Fmt.human(r.sessionCount)).font(.num(Theme.fontSize(10.5)))
         }

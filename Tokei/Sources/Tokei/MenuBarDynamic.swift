@@ -102,7 +102,7 @@ enum MenuBarDynamic {
         guard let quota = usage.doubaoWorkStat.quotaSnapshot, quota.quotaWindows.isEmpty, let balance = quota.balance,
               let available = balance.isAvailable else { return nil }
         let login = quota.snapshotState == "login_required"
-        let fresh = quota.isFresh(now: now)
+        let fresh = quota.isRecent(now: now)
         let amount = Fmt.human(Int(available.rounded()))
         let barFraction = login ? nil : balance.remainingPercent.map { $0 / 100 }
         let menuText = login ? "—" : amount

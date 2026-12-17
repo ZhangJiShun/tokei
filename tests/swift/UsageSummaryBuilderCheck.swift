@@ -200,7 +200,7 @@ struct UsageSummaryBuilderCheck {
         botRanges.previousWeek = QoderSpan(sessionCount: 0, callCount: 27, turnCount: 27)
         var withBot = usage
         withBot.grokBotStat.periods = botRanges
-        let bot = UsageSummaryBuilder.line(forToolID: "grok-bot", usage: withBot, range: .lastWeek,
+        let bot = UsageSummaryBuilder.line(forToolID: "grok-bot", usage: withBot, range: .priorWeek,
                                            visibility: .allVisible)
         try check(bot?.name == "Grok Bot" && bot?.calls == 27, "Grok Bot 没有账号用量时用本机调用数")
         try check(bot?.extra?.contains("27") == true, "Grok Bot 写上消息条数")
@@ -216,7 +216,7 @@ struct UsageSummaryBuilderCheck {
         try check(money.costUSD == 0.42 && money.costYuan == 3.1, "两种币种都能解码")
 
         let stale = try JSONDecoder().decode(CodexReserveReading.self, from: Data(#"{"used_percent":61,"stale":true}"#.utf8))
-        try check(stale.usedPercent == 61 && stale.staleFlag == true, "Reserve 额度的过期标记能解码")
+        try check(stale.percentUsed == 61 && stale.staleFlag == true, "Reserve 额度的过期标记能解码")
         let legacy = try JSONDecoder().decode(CodexReserveReading.self, from: Data(#"{"used_percent":61}"#.utf8))
         try check(legacy.staleFlag == nil, "旧数据没有过期标记照样能解码")
 

@@ -1051,7 +1051,7 @@ struct PanelView: View {
         }
         let own = slice(sel)
         if hasAny(own) { return own }
-        let fallbacks: [TimeSpan] = [.today, .yesterday, .week, .lastWeek, .month, .year, .all]
+        let fallbacks: [TimeSpan] = [.today, .yesterday, .week, .priorWeek, .month, .year, .all]
         return fallbacks.filter { $0 != sel }.map(slice).first(where: hasAny) ?? own
     }
 
@@ -1142,7 +1142,7 @@ struct PanelView: View {
                  tint: Theme.grokBot,
                  compact: botEmpty && !botRecent && u.grokBotStat.quotaSnapshot.isAvailable,
                  AnyView(grokBotBlock(u.grokBotStat, bot.range, bot.usage, displayedRange: bot.key))),
-            card("doubaowork", "Doubao Work", showDoubaoWork, active: u.doubaoWorkStat.hasActivity,
+            card("doubaowork", "Doubao Work", showDoubaoWork, active: u.doubaoWorkStat.hasAnyActivity,
                  tint: Theme.doubaoWork, AnyView(doubaoWorkBlock(u.doubaoWorkStat.periods.get(range)))),
             card("qoder", "Qoder Desktop", showQoder,
                  active: qoderR.callCount > 0 || qoderR.inputTokens + qoderR.cachedTokens + qoderR.outputTokens > 0,

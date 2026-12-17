@@ -6,22 +6,28 @@ import Foundation
 // MARK: - 时间范围
 
 enum TimeSpan: String, CaseIterable, Identifiable {
-    case yesterday, today, week, lastWeek = "last_week", month, year, all
+    case yesterday
+    case today
+    case week
+    case priorWeek = "last_week"
+    case month
+    case year
+    case all
 
-    /// 界面上能选的范围（不含「全部」）。
-    static let displayCases: [TimeSpan] = [.today, .yesterday, .week, .lastWeek, .month, .year]
+    /// 选择器里列出的范围，「全部」只在内部使用。
+    static let displayCases: [TimeSpan] = [.today, .yesterday, .week, .priorWeek, .month, .year]
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .yesterday: return L("昨日")
-        case .today: return L("今日")
-        case .week: return L("本周")
-        case .lastWeek: return L("上周")
-        case .month: return L("本月")
-        case .year: return L("本年")
-        case .all: return L("全部")
+        case .today: L("今日")
+        case .yesterday: L("昨日")
+        case .week: L("本周")
+        case .priorWeek: L("上周")
+        case .month: L("本月")
+        case .year: L("本年")
+        case .all: L("全部")
         }
     }
 }
@@ -56,8 +62,8 @@ struct SpanTable<Period: Codable>: Codable {
     }
 
     /// 工具的区间类型声明了「宽容」时，缺了或坏了的范围各自当空的；否则任何一个常用范围坏了都整体报错。
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         if let tolerant = Period.self as? any ForgivingPeriod.Type, let blank = tolerant.blank as? Period {
             self.init(today: box.lenient(forKey: .today, default: blank), yesterday: box.lenient(forKey: .yesterday, default: blank),
                       week: box.lenient(forKey: .week, default: blank), previousWeek: box.lenient(forKey: .previousWeek, default: blank),
@@ -80,7 +86,7 @@ struct SpanTable<Period: Codable>: Codable {
         case .today: \.today
         case .yesterday: \.yesterday
         case .week: \.week
-        case .lastWeek: \.previousWeek
+        case .priorWeek: \.previousWeek
         case .month: \.month
         case .year: \.year
         case .all: nil
@@ -477,8 +483,8 @@ struct CodexSpan: Codable {
         self.modelRows = modelRows
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         self.init(cacheHitRate: try box.value(.cacheHitRate, default: 0), inputTokens: try box.value(.inputTokens, default: 0),
                   cachedTokens: try box.value(.cachedTokens, default: 0), outputTokens: try box.value(.outputTokens, default: 0),
                   reasoningTokens: try box.value(.reasoningTokens, default: 0), costUSD: try box.value(.costUSD, default: 0),
@@ -516,7 +522,7 @@ struct CodexReport: Codable {
 
 
     var hasQuotaData: Bool {
-        fiveHourPercent != nil || weekPercent != nil || reserveLimit != nil || (resetCards?.count ?? 0) > 0
+        fiveHourPercent != nil || weekPercent != nil || reserveLimit != nil || (resetCards?.cardCount ?? 0) > 0
     }
 }
 
@@ -530,29 +536,28 @@ struct CodexLoginInfo: Codable, Equatable {
 }
 
 struct CodexResetCardSet: Codable {
-    var count: Int
+    var cardCount: Int
     var expiryTimes: [Int]
     var updatedEpoch: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case count, expiryTimes = "expires", updatedEpoch = "updated"
+        case cardCount = "count", expiryTimes = "expires", updatedEpoch = "updated"
     }
 }
 
 struct CodexReserveReading: Codable {
-    var usedPercent: Double?
-    var resetsAt: Int?
-    var windowMinutes: Int?
+    var percentUsed: Double?
+    var resetsAtEpoch: Int?
+    var windowSpanMin: Int?
     var planName: String?
     var updatedEpoch: Int?
     var staleFlag: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case usedPercent = "used_percent", resetsAt = "resets_at"
-        case windowMinutes = "window_minutes", planName = "plan", updatedEpoch = "updated"
+        case percentUsed = "used_percent", resetsAtEpoch = "resets_at"
+        case windowSpanMin = "window_minutes", planName = "plan", updatedEpoch = "updated"
         case staleFlag = "stale"
     }
-
 }
 
 // MARK: - Gemini
@@ -649,8 +654,8 @@ struct GrokSpan: Codable {
         case responseLatency = "response", speed = "perf"
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         tokensReported = try box.value(.tokensReported, default: 0)
         cacheHitRate = try box.value(.cacheHitRate, default: 0)
         self.inputTokens = try box.value(.inputTokens, default: 0)
@@ -715,8 +720,8 @@ struct GrokReport: Codable {
         case loginExpired = "auth_expired"
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         // 先后与旧版一致：几个字段同时坏时，报出来的是同一个错
         periods = try box.decode(GrokSpans.self, forKey: .periods)
         activeModel = try box.decodeIfPresent(String.self, forKey: .activeModel)
@@ -778,8 +783,8 @@ struct QoderSpan: Codable {
         (self.durationMs, self.contextFill, self.toolCallCount, self.estimatedCount) = (durationMs, contextFill, toolCallCount, estimatedCount)
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         self.init(inputTokens: try box.value(.inputTokens, default: 0), outputTokens: try box.value(.outputTokens, default: 0),
                   cacheReadTokens: try box.value(.cacheReadTokens, default: 0), cacheWriteTokens: try box.value(.cacheWriteTokens, default: 0),
                   creditPoints: try box.value(.creditPoints, default: 0),
@@ -829,8 +834,8 @@ struct QoderIdeSpan: Codable {
         (self.contextFill, self.durationMs) = (contextFill, durationMs)
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         self.init(inputTokens: try box.value(.inputTokens, default: 0), outputTokens: try box.value(.outputTokens, default: 0),
                   cachedTokens: try box.value(.cachedTokens, default: 0), sessionCount: try box.value(.sessionCount, default: 0),
                   subAgentCount: try box.value(.subAgentCount, default: 0), callCount: try box.value(.callCount, default: 0),
@@ -880,8 +885,8 @@ struct TokenModelRow: Codable, Identifiable {
     var id: String { modelKey ?? modelName }
 
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         modelKey = try box.decodeIfPresent(String.self, forKey: .modelKey)
         modelName = try box.decode(String.self, forKey: .modelName)
         tokensReported = try box.decodeIfPresent(Int.self, forKey: .tokensReported)
@@ -949,8 +954,8 @@ struct OpenClawSpan: Codable {
         case costUSD = "cost", sessionCount = "sessions", modelRows = "models", speed = "perf"
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         // 任务三项是 OpenClaw 自己的计数，必须有；token 部分缺了按 0
         taskCount = try box.decode(Int.self, forKey: .taskCount)
         completedCount = try box.decode(Int.self, forKey: .completedCount)
@@ -1018,8 +1023,8 @@ struct TokenUsageSpan: Codable {
         self.coverageNote = coverageNote
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         tokensReported = try box.value(.tokensReported, default: 0)
         cacheHitRate = try box.value(.cacheHitRate, default: 0)
         self.inputTokens = try box.value(.inputTokens, default: 0)
@@ -1073,7 +1078,7 @@ struct KimiCodeReport: Codable {
 
 /// QwenWork 桌面端报的一个额度分段。`total == 0` 不代表用完：有的套餐只给剩余点数。
 struct QwenWorkQuotaPart: Codable, Identifiable {
-    var id = ""
+    var partKey = ""
     var segmentKind = ""
     var totalPoints: Double?
     var usedPoints: Double?
@@ -1083,15 +1088,17 @@ struct QwenWorkQuotaPart: Codable, Identifiable {
     var renewalEpoch: Int?
     var expiryEpoch: Int?
 
+    var id: String { partKey }
+
     private enum CodingKeys: String, CodingKey {
-        case id, segmentKind = "kind", totalPoints = "total", usedPoints = "used"
+        case partKey = "id", segmentKind = "kind", totalPoints = "total", usedPoints = "used"
         case remainingPoints = "remaining", usedPercentage = "percentage_used", unitName = "unit"
         case renewalEpoch = "renews_at", expiryEpoch = "expires_at"
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
-        id = try box.value(.id, default: "")
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
+        partKey = try box.value(.partKey, default: "")
         segmentKind = try box.value(.segmentKind, default: "")
         totalPoints = box.lenient(forKey: .totalPoints)
         usedPoints = box.lenient(forKey: .usedPoints)
@@ -1117,8 +1124,8 @@ struct QwenWorkPoolQuota: Codable {
         case usedPercentage = "percentage_used", unitName = "unit", expiryEpoch = "expires_at"
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         totalPoints = box.lenient(forKey: .totalPoints)
         usedPoints = box.lenient(forKey: .usedPoints)
         remainingPoints = box.lenient(forKey: .remainingPoints)
@@ -1152,8 +1159,8 @@ struct QwenWorkQuotaReport: Codable {
 
     init() {}
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         isAvailable = box.lenient(forKey: .isAvailable, default: false)
         isExceeded = box.lenient(forKey: .isExceeded, default: false)
         isTeam = box.lenient(forKey: .isTeam, default: false)
@@ -1172,7 +1179,7 @@ struct QwenWorkQuotaReport: Codable {
 // MARK: - 通用额度（Antigravity、Cursor、Zed、sub2api、z.ai 以及各工具的 quota）
 
 struct ProviderQuotaSlot: Codable, Identifiable {
-    var id = ""
+    var slotKey = ""
     var windowHeading = ""
     var usedShare: Double?
     var resetEpoch: Int?
@@ -1185,17 +1192,19 @@ struct ProviderQuotaSlot: Codable, Identifiable {
     var updatedEpoch: Double?
     var staleFlag: Bool?
 
+    var id: String { slotKey }
+
     private enum CodingKeys: String, CodingKey {
-        case id, windowHeading = "title", usedShare = "used_pct", resetEpoch = "reset"
+        case slotKey = "id", windowHeading = "title", usedShare = "used_pct", resetEpoch = "reset"
         case windowLengthMin = "window_minutes", detailText = "detail", usageKnown = "usage_known"
         case refreshCadence = "cadence", groupName = "group", scopeName = "scope"
         case updatedEpoch = "updated", staleFlag = "stale"
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
-        id = try box.value(.id, default: "")
-        windowHeading = try box.value(.windowHeading, default: id)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
+        slotKey = try box.value(.slotKey, default: "")
+        windowHeading = try box.value(.windowHeading, default: slotKey)
         usageKnown = box.lenient(forKey: .usageKnown, default: true)
         usedShare = box.lenient(forKey: .usedShare)
         resetEpoch = box.lenient(forKey: .resetEpoch)
@@ -1218,8 +1227,8 @@ struct ProviderQuotaNote: Codable {
         case rowCaption = "label", valueText = "value", secondaryText = "secondary"
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         rowCaption = try box.value(.rowCaption, default: "")
         valueText = try box.value(.valueText, default: "")
         secondaryText = box.lenient(forKey: .secondaryText)
@@ -1264,8 +1273,8 @@ struct ProviderQuotaReport: Codable {
 
     init() {}
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         isAvailable = box.lenient(forKey: .isAvailable, default: false)
         staleFlag = box.lenient(forKey: .staleFlag, default: false)
         quotaWindows = box.lenient(forKey: .quotaWindows, default: [])
@@ -1314,8 +1323,8 @@ struct OpenCodeReport: Codable {
     /// 只用来看 quota 对象里有没有这两个键。
     private enum QuotaProbe: String, CodingKey { case available, status }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         periods = try box.decode(TokenUsageSpans.self, forKey: .periods)
         // 空的 quota 表示没开额度查询；查询失败也会写出 available / status，照常解
         guard let probe = try? box.nestedContainer(keyedBy: QuotaProbe.self, forKey: .quotaSnapshot),
@@ -1340,8 +1349,8 @@ struct GrokBotReport: Codable {
         self.quotaSnapshot = quotaSnapshot
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         self.init(periods: box.lenient(forKey: .periods, default: .empty),
                   quotaSnapshot: box.lenient(forKey: .quotaSnapshot, default: ProviderQuotaReport()))
     }
@@ -1364,8 +1373,8 @@ struct DoubaoWorkSpan: Codable, Equatable {
         self.sessionIDs = sessionIDs.flatMap(Self.normalizedIDs)
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         self.init(sessionCount: box.lenient(forKey: .sessionCount, default: 0), sessionIDs: box.lenient(forKey: .sessionIDs))
     }
 
@@ -1411,7 +1420,7 @@ struct DoubaoQuotaSlot: Codable, Equatable {
 
     /// 类型只认 1（当前时段）和 2（周）；百分比有限且在 0…100；时间不能为负、不能晚于 `latestMillis`，
     /// 有结束时间时不能早于开始时间。
-    var isValid: Bool {
+    var isPlausible: Bool {
         let knownType = (1...2).contains(windowCode)
         let percentOK = usedPercentRaw.isFinite && (0...100).contains(usedPercentRaw)
         let timesOK = startMs >= 0 && (0...Self.latestMillis).contains(endMs)
@@ -1425,7 +1434,7 @@ struct DoubaoQuotaSlot: Codable, Equatable {
     var rowCaption: String { windowCode == 1 ? "5h" : L("周") }
     var resetEpoch: Int? { endMs > 0 ? Int(endMs / 1000) : nil }
 
-    func hasReset(now: Date = Date()) -> Bool {
+    func resetHasPassed(now: Date = Date()) -> Bool {
         guard let resetEpoch else { return false }
         return resetEpoch <= Int(now.timeIntervalSince1970)
     }
@@ -1460,7 +1469,7 @@ struct DoubaoPointsBalance: Codable, Equatable {
         }
 
         /// 名字不超过 40 个字；点数缺着可以，写了就得是非负有限数；百分比在 0…100；到期时间在合理范围内。
-        var isValid: Bool {
+        var isPlausible: Bool {
             func sane(_ points: Double?) -> Bool { points.map { $0.isFinite && $0 >= 0 } ?? true }
             let percentSane = usedPercentRaw.map { $0.isFinite && (0...100).contains($0) } ?? true
             let expirySane = (0...DoubaoQuotaSlot.latestMillis).contains(endMs)
@@ -1498,10 +1507,10 @@ struct DoubaoPointsBalance: Codable, Equatable {
     }
 
     /// 总数和各类汇总都是非负有限数，汇总最多 8 类、额度包最多 20 个；总数和额度包至少得有一样。
-    var isValid: Bool {
+    var isPlausible: Bool {
         let totalSane = totalPoints.map { $0.isFinite && $0 >= 0 } ?? true
         let summariesSane = summaries.count <= 8 && summaries.allSatisfy { $0.remainingPoints.isFinite && $0.remainingPoints >= 0 }
-        let itemsSane = items.count <= 20 && items.allSatisfy(\.isValid)
+        let itemsSane = items.count <= 20 && items.allSatisfy(\.isPlausible)
         let hasContent = totalPoints != nil || !items.isEmpty
         return totalSane && summariesSane && itemsSane && hasContent
     }
@@ -1558,14 +1567,14 @@ struct DoubaoPointsBalance: Codable, Equatable {
 }
 
 struct DoubaoQuotaSnapshot: Codable {
-    var version = 1
+    var schemaVersion = 1
     var snapshotState: String
     var updatedEpoch: Int?
     var quotaWindows: [DoubaoQuotaSlot]
     var balance: DoubaoPointsBalance?
 
     private enum CodingKeys: String, CodingKey {
-        case version, snapshotState = "status", updatedEpoch = "updated", quotaWindows = "windows"
+        case schemaVersion = "version", snapshotState = "status", updatedEpoch = "updated", quotaWindows = "windows"
         case balance
     }
 
@@ -1579,9 +1588,9 @@ struct DoubaoQuotaSnapshot: Codable {
         self.balance = balance
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
-        version = try box.decode(Int.self, forKey: .version)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
+        schemaVersion = try box.decode(Int.self, forKey: .schemaVersion)
         snapshotState = try box.decode(String.self, forKey: .snapshotState)
         updatedEpoch = try box.decodeIfPresent(Int.self, forKey: .updatedEpoch)
         quotaWindows = try box.value(.quotaWindows, default: [])
@@ -1595,10 +1604,10 @@ struct DoubaoQuotaSnapshot: Codable {
     /// 快照是否自洽：版本和状态认得、窗口最多两个且类型不重复、额度包合法，
     /// 并且「已连接」时确实读到了东西（有窗口或额度包，且有更新时间）。
     private var isWellFormed: Bool {
-        guard version == 1, Self.knownStatuses.contains(snapshotState) else { return false }
+        guard schemaVersion == 1, Self.knownStatuses.contains(snapshotState) else { return false }
         let kinds = Set(quotaWindows.map(\.windowCode))
-        guard quotaWindows.count <= 2, kinds.count == quotaWindows.count, quotaWindows.allSatisfy(\.isValid) else { return false }
-        if let balance, !balance.isValid { return false }
+        guard quotaWindows.count <= 2, kinds.count == quotaWindows.count, quotaWindows.allSatisfy(\.isPlausible) else { return false }
+        if let balance, !balance.isPlausible { return false }
         guard snapshotState == "connected" else { return true }
         return (!quotaWindows.isEmpty || balance != nil) && (updatedEpoch ?? 0) > 0
     }
@@ -1607,19 +1616,19 @@ struct DoubaoQuotaSnapshot: Codable {
     var packageOnly: Bool { quotaWindows.isEmpty && balance?.isAvailable != nil }
 
     /// 已连接，且读数在现在之前半小时到之后五分钟之间。
-    func isFresh(now: Date = Date()) -> Bool {
+    func isRecent(now: Date = Date()) -> Bool {
         guard snapshotState == "connected", let updatedEpoch else { return false }
         let secondsOld = Int(now.timeIntervalSince1970) - updatedEpoch
         return (-300...1800).contains(secondsOld)
     }
 
     /// 菜单栏和卡片上的一句话：只有额度包时写可用点数，否则逐个写还没重置的窗口。
-    var summary: String? {
-        guard isFresh() else { return nil }
+    var oneLiner: String? {
+        guard isRecent() else { return nil }
         if packageOnly, let points = balance?.isAvailable {
             return L("可用额度 %@", Fmt.grouped(Int(points.rounded())))
         }
-        let active = quotaWindows.filter { !$0.hasReset() }.sorted { $0.windowCode < $1.windowCode }
+        let active = quotaWindows.filter { !$0.resetHasPassed() }.sorted { $0.windowCode < $1.windowCode }
         if active.isEmpty { return nil }
         let pieces = active.map { window -> String in
             let reading = window.underOnePercent
@@ -1644,8 +1653,8 @@ struct DoubaoWorkReport: Codable {
 
     init() {}
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         periods = box.lenient(forKey: .periods, default: DoubaoWorkSpans())
         dataSource = box.lenient(forKey: .dataSource)
         updatedEpoch = box.lenient(forKey: .updatedEpoch)
@@ -1655,18 +1664,18 @@ struct DoubaoWorkReport: Codable {
     private var hasAccountQuota: Bool { quotaSnapshot?.quotaWindows.isEmpty == false || quotaSnapshot?.balance != nil }
 
     /// 是否有活动按当前快照判断；选中的那个范围本来就可能是 0。
-    var hasActivity: Bool {
+    var hasAnyActivity: Bool {
         hasAccountQuota || TimeSpan.allCases.contains { periods.get($0).sessionCount > 0 }
     }
 
-    static func activityLabel(for range: TimeSpan) -> String {
+    static func sessionCaption(for range: TimeSpan) -> String {
         range == .all ? L("累计会话") : L("%@ 新建会话", range.label)
     }
 
-    static var sourceCaption: String { L("仅统计已缓存的 Agent 会话，未提供 Token 用量") }
+    static var provenanceNote: String { L("仅统计已缓存的 Agent 会话，未提供 Token 用量") }
 
-    var displaySourceCaption: String {
-        hasAccountQuota ? L("账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量") : Self.sourceCaption
+    var provenanceText: String {
+        hasAccountQuota ? L("账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量") : Self.provenanceNote
     }
 }
 
@@ -1689,8 +1698,8 @@ struct DevinReport: Codable {
         self.quotaSnapshot = quotaSnapshot
     }
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         self.init(periods: box.lenient(forKey: .periods, default: .empty),
                   quotaSnapshot: box.lenient(forKey: .quotaSnapshot, default: ProviderQuotaReport()))
     }
@@ -1735,8 +1744,8 @@ struct HeapBox<Value> {
 }
 
 extension HeapBox: Decodable where Value: Decodable {
-    init(from decoder: Decoder) throws {
-        storage = Storage(try Value(from: decoder))
+    init(from source: Decoder) throws {
+        storage = Storage(try Value(from: source))
     }
 }
 
@@ -1801,8 +1810,8 @@ struct UsageSnapshot: Codable {
     }
 
 
-    init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
         accountFingerprints = box.lenient(forKey: .accountFingerprints, default: [:])
 
         // 会报错的字段按旧版先后解码：几个字段同时坏时，报出来的是同一个错。

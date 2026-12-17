@@ -432,7 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             note(account.weekResetAt)
             note(account.fableWeekResetAt)
         }
-        note(usage.codexStat.reserveLimit?.resetsAt)
+        note(usage.codexStat.reserveLimit?.resetsAtEpoch)
         if let doubao = usage.doubaoWorkStat.quotaSnapshot {
             for win in doubao.quotaWindows { note(win.resetEpoch) }
             for item in doubao.balance?.items ?? [] where item.time_type == 1 { note(item.end) }

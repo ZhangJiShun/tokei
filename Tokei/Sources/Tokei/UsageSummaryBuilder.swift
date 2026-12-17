@@ -270,10 +270,10 @@ enum UsageSummaryBuilder {
 
     /// Doubao Work 没有 token，只看活动：有活动才出现。
     private static func doubaoWorkLine(_ stat: DoubaoWorkReport, _ range: TimeSpan) -> Line? {
-        guard stat.hasActivity else { return nil }
+        guard stat.hasAnyActivity else { return nil }
         return Line(id: "doubaowork", name: "Doubao Work", sessions: stat.periods.get(range).sessionCount,
-                    extra: stat.quotaSnapshot?.summary, activityLabel: DoubaoWorkReport.activityLabel(for: range),
-                    sourceCaption: stat.displaySourceCaption)
+                    extra: stat.quotaSnapshot?.oneLiner, activityLabel: DoubaoWorkReport.sessionCaption(for: range),
+                    sourceCaption: stat.provenanceText)
     }
 
     private static func qoderDesktopLine(_ r: QoderIdeSpan) -> Line {

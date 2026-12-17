@@ -517,7 +517,7 @@ extension PanelView {
         case "login_required":
             let last = quota.updatedEpoch.map { L("登录已过期 · 上次读到额度 %@", Fmt.reset($0)) } ?? L("登录已过期")
             return ("● " + last, true)
-        case "connected" where quota.isFresh():
+        case "connected" where quota.isRecent():
             return ("● " + L("已连接 · 更新于 %@", Fmt.localTime(quota.updatedEpoch ?? 0)), false)
         default:
             return ("● " + L("额度暂时读不到，会自动重试"), false)
@@ -527,7 +527,7 @@ extension PanelView {
     var doubaoConnectTitle: String {
         guard let quota = store.usage?.doubaoWorkStat.quotaSnapshot else { return L("连接豆包账号查看额度") }
         if quota.snapshotState == "login_required" { return L("重新登录豆包") }
-        return quota.isFresh() ? L("重新连接") : L("连接豆包账号查看额度")
+        return quota.isRecent() ? L("重新连接") : L("连接豆包账号查看额度")
     }
 
     static func setQoderIdeEnabled(_ enabled: Bool) {

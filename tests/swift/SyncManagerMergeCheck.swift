@@ -24,7 +24,7 @@ struct SyncManagerMergeCheck {
         let boundaries = SyncManager.currentRangeBounds()
         let empty = CodexSpan()
         var peers: [PeerDevice] = []
-        for (index, target) in [TimeSpan.yesterday, .lastWeek, .month].enumerated() {
+        for (index, target) in [TimeSpan.yesterday, .priorWeek, .month].enumerated() {
             var remote = try usage()
             remote.codexStat.reservePeriods = CodexSpans(
                 today: CodexSpan(inputTokens: 50, cachedTokens: 50), yesterday: empty, week: empty,

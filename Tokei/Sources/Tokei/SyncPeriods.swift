@@ -27,7 +27,7 @@ enum SyncPeriods {
             .today: span(day, shift(day, .day, 1)),
             .yesterday: span(shift(day, .day, -1), day),
             .week: span(monday, shift(monday, .day, 7)),
-            .lastWeek: span(shift(monday, .day, -7), monday),
+            .priorWeek: span(shift(monday, .day, -7), monday),
             .month: span(firstOfMonth, shift(firstOfMonth, .month, 1)),
             .year: span(firstOfYear, shift(firstOfYear, .year, 1)),
             .all: RangeBoundary(start: nil, end: nil),

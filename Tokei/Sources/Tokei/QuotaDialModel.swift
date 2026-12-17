@@ -128,7 +128,7 @@ enum QuotaDialBuilder {
                     return x.windowCode == 1 ? 300 : nil
                 }()
                 return .init(id: x.windowID, title: x.rowCaption, remaining: x.remainingPoints, reset: x.resetEpoch,
-                             windowMinutes: spanMinutes, stale: !q.isFresh())
+                             windowMinutes: spanMinutes, stale: !q.isRecent())
             }
             updated = q.updatedEpoch
         case "gemini": return provider(u.antigravityStat)

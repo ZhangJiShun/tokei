@@ -22,7 +22,7 @@ class DoubaoWorkSwiftTests(TestCase):
         expectations = {
             "模型里的窗口名": (model, 'windowCode == 1 ? "5h" : L("周")', True),
             "通用窗口读数认识豆包": (dial, 'case "doubaowork":', True),
-            "过期读数保留并标过期": (dial, "stale: !q.isFresh()", True),
+            "过期读数保留并标过期": (dial, "stale: !q.isRecent()", True),
             "悬停和菜单栏没有自拼窗口": (dynamic, 'id: "doubao\\(', False),
             "菜单栏用统一的额度说明": (dynamic, "doubaoQuotaNote", True),
             "总览详情的窗口标题": (panel, 'window.windowCode == 1 ? L("5h 剩余") : L("周 剩余")', True),

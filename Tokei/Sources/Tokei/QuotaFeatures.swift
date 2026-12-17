@@ -95,7 +95,7 @@ extension UsageSnapshot {
         value.codexStat.fiveHourIsStale = expired(codexStat.fiveHourPercent, codexStat.quotaUpdatedAt, codexStat.fiveHourResetTime, codexStat.fiveHourIsStale, maxAge: codexMaxAge)
         value.codexStat.weekIsStale = expired(codexStat.weekPercent, codexStat.quotaUpdatedAt, codexStat.weekResetTime, codexStat.weekIsStale, maxAge: codexMaxAge)
         if var reserve = value.codexStat.reserveLimit {
-            let reserveResetPassed = reserve.resetsAt.map { $0 <= now } ?? false
+            let reserveResetPassed = reserve.resetsAtEpoch.map { $0 <= now } ?? false
             reserve.staleFlag = providerStale(reserve.updatedEpoch, reserve.staleFlag == true || reserveResetPassed)
             value.codexStat.reserveLimit = reserve
         }
@@ -139,7 +139,7 @@ extension UsageSnapshot {
         if value.grokBotStat.quotaSnapshot.isAvailable { value.grokBotStat.quotaSnapshot.staleFlag = providerStale(value.grokBotStat.quotaSnapshot.updatedEpoch, value.grokBotStat.quotaSnapshot.staleFlag) }
         if value.qwenworkStat.isAvailable { value.qwenworkStat.staleFlag = providerStale(value.qwenworkStat.updatedEpoch, value.qwenworkStat.staleFlag) }
         if var doubao = value.doubaoWorkStat.quotaSnapshot, doubao.snapshotState == "connected",
-           !doubao.isFresh(now: Date(timeIntervalSince1970: TimeInterval(now))) {
+           !doubao.isRecent(now: Date(timeIntervalSince1970: TimeInterval(now))) {
             doubao.snapshotState = "unavailable"
             value.doubaoWorkStat.quotaSnapshot = doubao
         }

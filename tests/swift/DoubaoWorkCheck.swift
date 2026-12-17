@@ -68,13 +68,13 @@ struct DoubaoWorkCheck {
     // MARK: 解码
 
     private static func decoding(empty: UsageSnapshot) throws {
-        try ensure(!empty.doubaoWorkStat.hasActivity, "旧快照没有这一项时应是空的")
+        try ensure(!empty.doubaoWorkStat.hasAnyActivity, "旧快照没有这一项时应是空的")
         for junk: Any in [NSNull(), "malformed", ["ranges": NSNull()]] {
-            try ensure(!(try usage(doubao: junk)).doubaoWorkStat.hasActivity, "可选数据损坏不能连累整个 Usage 解码")
+            try ensure(!(try usage(doubao: junk)).doubaoWorkStat.hasAnyActivity, "可选数据损坏不能连累整个 Usage 解码")
         }
         let partial = try usage(doubao: ["ranges": ["today": "bad", "year": ["sessions": 2]],
                                          "source": NSNull(), "updated": "bad"])
-        try ensure(partial.doubaoWorkStat.hasActivity, "缺会话编号时仍要保留较早的计数")
+        try ensure(partial.doubaoWorkStat.hasAnyActivity, "缺会话编号时仍要保留较早的计数")
         try ensure(partial.doubaoWorkStat.periods.today.sessionCount == 0, "损坏的区间各自回落到默认值")
         try ensure(partial.doubaoWorkStat.periods.get(.all).sessionCount == 2, "旧数据的「累计」回落到「今年」")
         try ensure(partial.doubaoWorkStat.updatedEpoch == nil, "无效时间戳按未知处理")
@@ -111,12 +111,12 @@ struct DoubaoWorkCheck {
         stat["quota"] = reading
         let withQuota = try usage(doubao: stat)
         let quota = withQuota.doubaoWorkStat.quotaSnapshot!
-        try ensure(quota.isFresh(now: now), "新鲜的额度时间戳要保留")
+        try ensure(quota.isRecent(now: now), "新鲜的额度时间戳要保留")
         try ensure(quota.quotaWindows[0].remainingPoints == 80 && quota.quotaWindows[0].resetEpoch == epoch + 604_800,
                    "额度是百分比，重置时间的毫秒只换算一次")
-        try ensure(!quota.isFresh(now: now.addingTimeInterval(1801)), "过久的读数应算过期")
-        try ensure(quota.quotaWindows[0].hasReset(now: now.addingTimeInterval(604_801)), "过了结束时间的窗口应算已重置")
-        try ensure(try usage(doubao: ["quota": reading]).doubaoWorkStat.hasActivity, "已连接的额度即使没有会话缓存也要显示")
+        try ensure(!quota.isRecent(now: now.addingTimeInterval(1801)), "过久的读数应算过期")
+        try ensure(quota.quotaWindows[0].resetHasPassed(now: now.addingTimeInterval(604_801)), "过了结束时间的窗口应算已重置")
+        try ensure(try usage(doubao: ["quota": reading]).doubaoWorkStat.hasAnyActivity, "已连接的额度即使没有会话缓存也要显示")
 
         let foreign = SyncManager.merge(local: local, peers: [asPeer(withQuota, at: now)], now: now)
         try ensure(foreign.doubaoWorkStat.quotaSnapshot == nil, "别的设备的账号额度不能顶替本机账号")
@@ -168,7 +168,7 @@ struct DoubaoWorkCheck {
 
     private static func shareText(empty: UsageSnapshot, merged: UsageSnapshot) throws {
         let zeroToday = try usage(doubao: activity([idA, idB], includeToday: false))
-        try ensure(zeroToday.doubaoWorkStat.hasActivity && zeroToday.doubaoWorkStat.periods.today.sessionCount == 0,
+        try ensure(zeroToday.doubaoWorkStat.hasAnyActivity && zeroToday.doubaoWorkStat.periods.today.sessionCount == 0,
                    "已有会话时，今天为零的卡片也要保持活跃")
         func line(_ u: UsageSnapshot, _ r: TimeSpan, _ vis: UsageToolVisibility = .allVisible) -> UsageSummaryBuilder.Line? {
             UsageSummaryBuilder.line(forToolID: "doubaowork", usage: u, range: r, visibility: vis)
@@ -178,7 +178,7 @@ struct DoubaoWorkCheck {
         let noMetrics = today.tokens == nil && today.cost == nil && today.cost_cny == nil && today.calls == nil
             && today.input == nil && today.output == nil && today.reason == nil && today.hit == nil
         try ensure(noMetrics, "活动类分享不能编出 token、成本、调用次数")
-        try ensure(today.sourceCaption == DoubaoWorkReport.sourceCaption, "分享要说明指标的局限")
+        try ensure(today.sourceCaption == DoubaoWorkReport.provenanceNote, "分享要说明指标的局限")
         let cumulative = line(zeroToday, .all)!
         try ensure(cumulative.sessions == 2 && cumulative.activityLabel == "累计会话", "「全部」用累计会话")
 
