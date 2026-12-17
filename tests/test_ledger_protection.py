@@ -1,14 +1,31 @@
+"""账本保护：坏账本不覆盖、不凭同步快照自愈；写盘前校验；恢复代数与未完成的恢复。"""
 import json
-from datetime import date
+import os
 import tempfile
 import unittest
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
-from test_codex_limits import USAGE
+from codex_support import ClaudeTestCase, claude_assistant, claude_user, read_json, write_json
+from collector.core import ledger as ledger_module
+from collector.core import output
+from collector.core.ledger import Ledger, LedgerReadError
+from collector.tools import claude
+
+TODAY = date(2026, 12, 15)
 
 
 class LedgerProtectionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name, "ledger.json")
+        self.addCleanup(ledger_module.deactivate)
+
+    def open(self):
+        return Ledger(str(self.path), today=TODAY).open()
+
     def test_invalid_history_never_falls_back_or_overwrites(self):
         for raw in ('{', '{"v":2,"tools":{}}', '{"v":1,"tools":[]}', '{"v":1,"tools":{},"tools":{}}',
                     '{"v":1,"tools":{},"qodercli_schema":"broken"}',
@@ -17,14 +34,17 @@ class LedgerProtectionTests(unittest.TestCase):
                     '{"v":1,"tools":{"claude":{"bad-date":{}}}}',
                     '{"v":1,"tools":{"claude":{"2026-10-03":{"in":-1}}}}',
                     '{"v":1,"tools":{"claude":{"2026-10-03":{"cost":NaN}}}}'):
-            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp, 'ledger.json'); path.write_text(raw)
-                with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
-                     mock.patch.object(USAGE, '_load_tokei_config') as config:
-                    with self.assertRaises(USAGE.LedgerReadError):
-                        USAGE._load_ledger_from_disk()
-                    config.assert_not_called()
-                self.assertEqual(path.read_text(), raw)
+            with self.subTest(raw=raw):
+                self.path.write_text(raw)
+                with mock.patch.object(Ledger, "_own_snapshot_ledger") as adopt:
+                    book = self.open()
+                    adopt.assert_not_called()    # 账本坏了绝不去同步快照里“自愈”
+                self.assertTrue(book.readonly)
+                self.assertIn("LedgerReadError", book.load_error)
+                self.assertEqual(book.data, {"v": ledger_module.VERSION, "tools": {}})
+                self.assertEqual(self.path.read_text(), raw)
+                with self.assertRaises((LedgerReadError, ValueError)):
+                    ledger_module.parse(raw)
 
     def test_per_project_buckets_load_and_bad_buckets_are_rejected(self):
         # OpenCode、Hermes、Devin、Grok 按项目分桶：projects 是 {项目: {...}}，不是列表
@@ -34,103 +54,102 @@ class LedgerProtectionTests(unittest.TestCase):
         bad_models = {"v": 1, "tools": {"opencode": {"2026-10-03": {"projects": {"/p": {"models": {"m": -1}}}}}}}
         for label, data, should_load in (("good", good, True), ("bad-sessions", bad_sessions, False),
                                          ("bad-models", bad_models, False)):
-            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp, 'ledger.json'); path.write_text(json.dumps(data))
-                with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)):
-                    if should_load:
-                        USAGE._load_ledger_from_disk()
-                    else:
-                        with self.assertRaises(USAGE.LedgerReadError):
-                            USAGE._load_ledger_from_disk()
-                        self.assertEqual(path.read_text(), json.dumps(data))
+            with self.subTest(label):
+                self.path.write_text(json.dumps(data))
+                book = self.open()
+                self.assertEqual(book.readonly, not should_load)
+                if should_load:
+                    self.assertIsNone(book.load_error)
+                    self.assertEqual(book.data, data)
+                else:
+                    self.assertEqual(self.path.read_text(), json.dumps(data))
 
-    def test_compute_degrades_instead_of_failing_when_history_invalid(self):
-        # 账本读不出来：采集器不再整体退出，而是只读日志输出，带 _errors.ledger，且不写账本。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            path = root / 'ledger.json'; path.write_bytes(b'{"v":1,"tools":{"claude":{"2026-')
-            before = path.read_bytes()
-            with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
-                 mock.patch.object(USAGE, '_SCAN_CACHE_FILE', str(root / 'cache.json')), \
-                 mock.patch.object(USAGE, '_DEFAULT_SCAN_CACHE_FILE', str(root / 'cache.json')), \
-                 mock.patch.object(USAGE, '_LEGACY_SCAN_CACHE_FILE', str(root / 'absent.json')), \
-                 mock.patch.object(USAGE, '_save_ledger') as save, \
-                 mock.patch.dict(USAGE._LEDGER_CACHE, data=None, dirty=False, readonly=False):
-                result = USAGE.compute(local_only=True)
-                self.assertIn('ledger', result['_errors'])
-                self.assertIn('claude', result)
-                self.assertTrue(USAGE._LEDGER_CACHE['readonly'])
-                USAGE._ledger_mark_dirty()
-                USAGE.ledger_flush()
+    def test_collection_degrades_instead_of_failing_when_history_invalid(self):
+        # 账本读不出来：采集器不整体退出，只读日志输出，带 errors.ledger，且不写账本。
+        self.path.write_bytes(b'{"v":1,"tools":{"claude":{"2026-')
+        before = self.path.read_bytes()
+        with tempfile.TemporaryDirectory() as home:
+            log = os.path.join(home, "proj", "s.jsonl")
+            os.makedirs(os.path.dirname(log))
+            now = datetime(2026, 12, 15, 10, 0).astimezone()
+            Path(log).write_text("\n".join([claude_user("u0", now), claude_assistant("m0", now, inp=7, out=1)]) + "\n")
+            cache = os.path.join(home, "cache")
+            book = Ledger(str(self.path), today=TODAY)
+            with mock.patch.object(claude, "log_root", return_value=home), \
+                    mock.patch.object(Ledger, "_save") as save:
+                result = output.collect({"claude": claude.scan}, ["claude"], cache_dir=cache, with_days=True,
+                                        now=now, ledger=book)
+                self.assertIn("ledger", result["errors"])
+                self.assertEqual(result["claude"]["ranges"]["all"]["in"], 7)
+                self.assertTrue(book.readonly)
+                book.mark_dirty()
+                book.flush()
                 save.assert_not_called()
-            self.assertEqual(path.read_bytes(), before)
-            self.assertEqual(sorted(p.name for p in root.iterdir() if p.name.startswith('ledger.json.bak')), [])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir() if p.name.startswith("ledger.json.bak")), [])
 
     def test_concurrent_invalid_file_keeps_dirty_memory_and_bytes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp, 'ledger.json'); path.write_text('{')
-            # 刚写的文件会被 10 分钟落盘节流挡住；这里测的是锁内校验，关掉节流
-            with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
-                 mock.patch.object(USAGE, '_LEDGER_TODAY_FLUSH_INTERVAL', 0), \
-                 mock.patch.dict(USAGE._LEDGER_CACHE, data={'v': 1, 'tools': {}}, dirty=True):
-                with self.assertRaises(USAGE.LedgerReadError): USAGE.ledger_flush()
-                self.assertTrue(USAGE._LEDGER_CACHE['dirty'])
-                self.assertEqual(path.read_text(), '{')
+        book = self.open()
+        book.data = {"v": 1, "tools": {}}
+        self.path.write_text("{")
+        book.dirty = book.urgent = True
+        error = book.flush()
+        self.assertIn("LedgerReadError", error)
+        self.assertTrue(book.dirty)
+        self.assertEqual(self.path.read_text(), "{")
 
     def test_restore_generation_does_not_resurrect_old_scan(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp, 'ledger.json')
-            restored = {'v': 1, 'tools': {}, '_restore_generation': 'new'}
-            path.write_text(json.dumps(restored))
-            with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
-                 mock.patch.object(USAGE, '_LEDGER_TODAY_FLUSH_INTERVAL', 0), \
-                 mock.patch.dict(USAGE._LEDGER_CACHE, data={'v': 1, 'tools': {'claude': {'2026-10-03': {'in': 99}}}}, dirty=True):
-                USAGE.ledger_flush()
-                self.assertEqual(json.loads(path.read_text()), restored)
-                self.assertFalse(USAGE._LEDGER_CACHE['dirty'])
+        restored = {"v": 1, "tools": {}, "_restore_generation": "new"}
+        self.path.write_text(json.dumps(restored))
+        book = self.open()
+        book.data = {"v": 1, "tools": {"claude": {"2026-10-03": {"in": 99}}}}   # 恢复前的旧内存
+        book.dirty = book.urgent = True
+        self.assertIsNone(book.flush())
+        self.assertEqual(json.loads(self.path.read_text()), restored)
+        self.assertFalse(book.dirty)
 
     def test_unfinished_restore_blocks_collection(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp, 'ledger.json'); path.write_text('{"v":1,"tools":{}}')
-            Path(tmp, 'restore-pending.json').write_text('{}')
-            with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)):
-                with self.assertRaises(USAGE.LedgerReadError): USAGE._load_ledger_from_disk()
+        self.path.write_text('{"v":1,"tools":{}}')
+        Path(self.tmp.name, "restore-pending.json").write_text("{}")
+        book = self.open()
+        self.assertTrue(book.readonly)
+        self.assertIn("restore unfinished", book.load_error)
 
     def test_durable_write_rejects_nonfinite_input(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp, 'ledger.json')
-            with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
-                 mock.patch.object(USAGE.os, 'fsync', wraps=USAGE.os.fsync) as sync:
-                self.assertTrue(USAGE._save_ledger({'v': 1, 'tools': {}}))
-                sync.assert_called_once()
-                with self.assertRaises(USAGE.LedgerReadError):
-                    USAGE._save_ledger({'v': 1, 'tools': {'claude': {'2026-10-03': {'in': float('inf')}}}})
-                self.assertEqual(json.loads(path.read_text()), {'v': 1, 'tools': {}})
+        book = self.open()
+        book.data = {"v": 1, "tools": {}}
+        book.dirty = book.urgent = True
+        with mock.patch.object(ledger_module.os, "fsync", wraps=os.fsync) as sync:
+            self.assertIsNone(book.flush())
+            sync.assert_called_once()
+        book.data = {"v": 1, "tools": {"claude": {"2026-10-03": {"in": float("inf")}}}}
+        book.dirty = book.urgent = True
+        self.assertIn("账本写入失败", book.flush())
+        self.assertEqual(json.loads(self.path.read_text()), {"v": 1, "tools": {}})
 
-    def test_restore_rebuilds_persistent_scan_cache_without_old_value(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp); log_dir = root / 'logs'; log_dir.mkdir()
-            path = root / 'ledger.json'; scan_path = root / 'cache.json'
-            source = log_dir / 'session.jsonl'
-            source.write_text(json.dumps({'timestamp': date.today().isoformat() + 'T12:00:00+08:00',
-                'sessionId': 'fixture', 'providerData': {'messageId': 'response-1', 'requestModelId': 'unknown-fixture',
-                'rawUsage': {'prompt_tokens': 100, 'completion_tokens': 0, 'total_tokens': 100}}}) + '\n')
-            with mock.patch.object(USAGE, 'WORKBUDDY_DIR', str(log_dir)), \
-                 mock.patch.object(USAGE, '_LEDGER_FILE', str(path)), \
-                 mock.patch.object(USAGE, '_SCAN_CACHE_FILE', str(scan_path)), \
-                 mock.patch.object(USAGE, '_DEFAULT_SCAN_CACHE_FILE', str(scan_path)), \
-                 mock.patch.object(USAGE, '_LEGACY_SCAN_CACHE_FILE', str(root / 'absent.json')), \
-                 mock.patch.dict(USAGE._LEDGER_CACHE, data=None, dirty=False):
-                cache = USAGE._load_scan_cache()
-                USAGE.scan_workbuddy(USAGE.range_bounds(), cache); USAGE.ledger_flush()
-                restored = json.loads(path.read_text()); restored['_restore_generation'] = 'confirmed-restore'
-                cache['workbuddy'][str(source)]['records'][0]['in'] = 1000
-                cache['_dirty'] = True; USAGE._save_scan_cache(cache)
-                manifest = Path(USAGE._scan_shard_dir(), 'manifest.json'); old = manifest.read_bytes()
-                path.write_text(json.dumps(restored)); USAGE._LEDGER_CACHE.update(data=None, dirty=False)
-                new_cache = USAGE._load_scan_cache()
-                self.assertNotIn('workbuddy', new_cache)
-                self.assertEqual(manifest.read_bytes(), old)
-                result = USAGE.scan_workbuddy(USAGE.range_bounds(), new_cache); USAGE.ledger_flush()
-                self.assertEqual(result['ranges']['all']['in'], 100)
-                self.assertEqual(json.loads(path.read_text())['tools']['workbuddy'][date.today().isoformat()]['in'], 100)
+
+class RestoreRebuildsDerivedResultsTests(ClaudeTestCase):
+    def test_restore_does_not_reuse_a_stored_scan_result_from_before_the_restore(self):
+        # 旧版测的是“恢复后持久化的扫描缓存要重建、旧值不能留下”；新采集器里逐文件缓存只存日志解析结果，
+        # 不含账本状态，会受恢复影响的是整工具结果复用文件：恢复代数变了，旧结果不能再被取用
+        os.environ.pop("TOKEI_NO_SCAN_MEMO", None)
+        self.write("p/s.jsonl", [claude_user("u0", self.now), claude_assistant("m0", self.now, inp=100, out=0)])
+        book = self.use_ledger()
+        for _ in range(3):
+            self.scan_all()
+            book.flush()
+        memo_file = os.path.join(self.cache, "memo", "claude.ledger.json")
+        stored = read_json(memo_file)
+        stored["result"]["ranges"]["all"]["in"] = 1000   # 毒化：如果被取用就会读到 1000
+        write_json(memo_file, stored)
+        restored = read_json(self.ledger_path)
+        restored["_restore_generation"] = "confirmed-restore"
+        write_json(self.ledger_path, restored)
+        self.use_ledger(reload=True)
+        self.assertEqual(self.scan_all()["ranges"]["all"]["in"], 100)
+        self.ledger.flush()
+        self.assertEqual(read_json(self.ledger_path)["tools"]["claude"]["2026-12-15"]["in"], 100)
+
+
+if __name__ == "__main__":
+    unittest.main()
