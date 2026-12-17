@@ -31,6 +31,6 @@
 
 ## 参考与回归测试
 
-参考：[Pi 消息字段](https://github.com/earendil-works/pi/blob/main/packages/ai/src/types.ts)、[Pi 会话格式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)、[oh-my-pi 毫秒计时字段](https://github.com/can1357/oh-my-pi/blob/main/packages/ai/src/types.ts)。
+相关字段定义见：[Pi 消息字段](https://github.com/earendil-works/pi/blob/main/packages/ai/src/types.ts)、[Pi 会话格式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)、[oh-my-pi 毫秒计时字段](https://github.com/can1357/oh-my-pi/blob/main/packages/ai/src/types.ts)。
 
 回归测试：`tests/test_pi_rate_accuracy.py`（Pi 的计时优先级、单位、等待、平均、异常字段、缓存与账本升级）、`tests/test_minimax_rate_accuracy.py`（MiniMax 的逐次匹配、工具间隔、等待标记、重复与异常记录、缓存与账本升级）、`tests/test_perf.py`（其他采集器与跨设备合并）、`tests/test_metric_grid_refresh.py`（原生指标网格的动态刷新）。

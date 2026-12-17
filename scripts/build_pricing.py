@@ -363,7 +363,8 @@ def dump(table):
     def line(value):
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(", ", ": "))
     rows = [f"  {line(model)}: {line(entry)}" for model, entry in table["models"].items()]
-    return ("{\n" f'"_meta": {line(table["_meta"])},\n' '"models": {\n' + ",\n".join(rows) + "\n}\n}\n")
+    head = f'{{"_meta": {line(table["_meta"])},'
+    return "\n".join([head, '"models": {', ",\n".join(rows), "}}"]) + "\n"
 
 
 def main(argv=None):

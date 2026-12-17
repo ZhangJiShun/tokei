@@ -1,53 +1,54 @@
-# CodeBuddy 本地用量接入
+# 接入 CodeBuddy Code 的本地用量
 
-## 目标
+这是一份设计记录，说明 CodeBuddy Code 当初为什么这样接、哪些事明确不做。现行的读取规则以 `docs/collector-spec/workbuddy.md` 和采集器代码为准。
 
-为 Tokei 增加独立的 CodeBuddy Code 本地用量来源，读取本机 `~/.codebuddy/projects/**/*.jsonl` 中已经落盘的模型调用数据，在不读取会话正文或账号凭据的前提下展示 Token、缓存拆分、会话数、模型明细和 CodeBuddy Credits，并让数据进入现有账本、日报、项目排行、同步和 macOS 卡片。
+## 要解决的问题
 
-## 范围
+CodeBuddy Code 会把每一次模型调用写在本机的 `~/.codebuddy/projects/**/*.jsonl` 里。Tokei 要把这些记录单独统计成一个工具，让用户看到：Token 数、缓存读写的拆分、会话数、各模型的用量，以及 CodeBuddy 自己的计量单位「点数（Credits）」。
 
-- 新增 `codebuddy` provider，默认读取 `~/.codebuddy/projects`，支持环境变量覆盖。
-- 复用 WorkBuddy 的 JSONL 解析、按文件签名缓存、按日账本和项目归属逻辑。
-- 解析 `message.usage` 与 `providerData.rawUsage` 的输入、输出、缓存读写和 `credit`；同一模型调用只计一次。
-- 纳入主会话和 `subagents`，使用 `sessionId` 与模型消息 ID 做去重，不使用会跨多次调用复用的 conversation ID 去重。
-- 在 Python JSON 输出、ledger、日报、项目排行和 Swift 数据模型/同步/UI 中增加独立 CodeBuddy 字段；回顾继续沿用全局 Token/估算成本口径，原生 Credit 在卡片、复制摘要和日报中单独展示。
-- 新增脱敏合成 fixture 与现有本机真实样本的只读验证，不把真实 transcript、模型私有别名、凭据或机器绝对路径写入仓库。
+读取时只取数字和模型名，不碰对话正文，也不碰任何账号凭据。统计出来的数据要和其他工具走同一条路：历史账本、日报、项目排行、多设备同步、菜单栏卡片。
 
-## 不在范围内
+## 做什么
 
-- 不读取 CodeBuddy auth、OAuth、local storage、运行日志或 trace 作为主数据源。
-- 不请求 CodeBuddy 官方网络额度接口，不实现账户剩余 Credit/套餐余额。
-- 不把 CodeBuddy Credit 换算成美元；美元字段若无法命中明确价格，只标记为估算/未知，不显示为免费。
-- 不改动 WorkBuddy、其他 provider 的业务口径，不顺手重构无关 UI。
+- 新增独立的 `codebuddy` 工具，默认读 `~/.codebuddy/projects`，目录可以用环境变量改。
+- 记录格式和 WorkBuddy 几乎一致，所以直接复用 WorkBuddy 的解析、按文件缓存、按日入账和项目归属。
+- 每条记录里，`message.usage` 和 `providerData.rawUsage` 两处都有输入、输出、缓存读写和 `credit`，同一次调用只算一次。
+- 主会话和 `subagents` 子目录都读。
+- 采集器的 JSON 输出、账本、日报、项目排行，以及 App 里的数据模型、同步和界面，都给 CodeBuddy 留独立字段。回顾页继续用全局统一的 Token 和估算成本口径；点数在卡片、复制摘要、日报里单独显示。
+- 测试用脱敏后的合成样本；真实对话、私有模型别名、凭据、本机绝对路径一律不进仓库。
 
-## 关键决策
+## 明确不做
 
-1. `~/.codebuddy/projects/**/*.jsonl` 是主源。它包含逐次模型调用以及稳定的 `messageId`/entry ID；`traces` 只有聚合数据，`logs` 可能重复且包含敏感正文。
-2. 以 `providerData.messageId` 为模型 generation 去重主键，回退到 entry `id`，并与 `sessionId`、时间戳组成复合键。`conversationRequestId` 只作为关联信息，不能作为去重键。
-3. `message.usage.input_tokens`/`rawUsage.prompt_tokens` 是含缓存的 prompt 总量；`cache_read_input_tokens`/`prompt_cache_hit_tokens` 是其子集，展示输入时拆成非缓存输入与缓存读。`completion_thinking_tokens` 已包含在输出中，不再额外累加推理。
-4. `rawUsage.credit` 进入独立 `credits` 字段，沿用现有 Qoder CLI 对 Credits 的格式化方式，但不复用美元 `cost` 字段。
-5. CodeBuddy 使用独立 provider key 和 UI 卡片，避免与 WorkBuddy 的缓存/账本/项目统计混合。
+- 不读 CodeBuddy 的登录信息、OAuth、浏览器本地存储、运行日志和 trace。
+- 不去请求 CodeBuddy 官方的额度接口，所以不显示账户剩余点数或套餐余额。
+- 不把点数折算成美元。查不到明确价格的模型，美元一栏标成「估算／未知」，绝不显示成免费。
+- 不改动 WorkBuddy 和其他工具的统计口径，不顺手整理无关界面。
 
-## 实施步骤
+## 几个关键判断
 
-1. 为通用 Token 日桶、模型桶和 `TokenUsageRange` 增加可选 Credits 累加能力，并使旧缓存/旧同步快照向后兼容。
-2. 将 WorkBuddy 记录解析补充为可选 Credit 字段和 parser 版本；新增 `scan_codebuddy()`，把 CodeBuddy root 接到 `compute()`。
-3. 补齐 Python 的 ledger reconcile、daily costs、wrapped、projects 和诊断输出，确保 Token/成本/Credit 不重复累计。
-4. 补齐 Swift `Usage`、`TokenModelStat`、`TokenUsageRange`、`SyncManager`、面板卡片、设置开关、日报、回顾、分享图和项目颜色/标签。
-5. 增加合成测试：snake/camel/raw usage 对齐、缓存拆分、Credit 保留、重复 message ID、主会话与 subagent、未知价格不冒充美元。
-6. 在 worktree 中运行 Python 测试、Swift 同步检查、`swift build` 和本机 CodeBuddy live-only scanner；确认不读取凭据、不保存 transcript，检查 PR diff 无真实本机数据。
+1. **用 `projects` 目录下的 jsonl 当唯一数据源。** 里面有逐次调用，并带稳定的消息编号；`traces` 只有汇总，`logs` 既会重复又夹着敏感正文。
+2. **怎么认「同一次调用」**：优先用 `providerData.messageId`，没有就用记录自己的 `id`，再和 `sessionId`、时间戳拼成组合键。`conversationRequestId` 会在多次调用间复用，只能当参考，不能拿来去重。
+3. **输入里含缓存。** `message.usage.input_tokens` 或 `rawUsage.prompt_tokens` 是含缓存的提示总量，`cache_read_input_tokens` 或 `prompt_cache_hit_tokens` 是其中一部分。显示时把输入拆成「未命中缓存的输入」和「缓存读」。`completion_thinking_tokens` 已经算在输出里，不再另加一次推理。
+4. **点数单独存。** `rawUsage.credit` 写进专门的 `credits` 字段，显示方式沿用 Qoder CLI 的点数，不和美元成本混用。
+5. **自成一个工具。** CodeBuddy 有自己的名字、缓存、账本和卡片，不和 WorkBuddy 的统计混在一起。
 
-## 验证
+## 实施顺序
 
-- `python3 -m py_compile usage.30s.py`
-- `PYTHONPATH=tests python3 -m unittest ...`
-- `bash Tokei/Tests/run-sync-integration-checks.sh`
-- `swift build --package-path Tokei`
-- 对本机 `~/.codebuddy/projects` 做禁写扫描，核对记录数、Token、缓存、Credit、重复键和二次扫描缓存命中。
-- 构建完成后再在合并后的 `dev` 上生成并覆盖安装本地 macOS App。
+1. 通用的按日、按模型用量，以及 App 里的 `TokenUsageRange`，加上可选的点数累加；老缓存和老的同步快照仍然能读。
+2. WorkBuddy 的记录解析补上可选的点数字段和解析版本号；新增 `scan_codebuddy()`，把 CodeBuddy 目录接进总计算流程。
+3. 账本对账、逐日成本、回顾、项目统计和诊断输出都补齐，保证 Token、成本、点数不重复累计。
+4. App 一侧补齐：`Usage`、`TokenModelStat`、`TokenUsageRange`、`SyncManager`、卡片、设置开关、日报、回顾、分享图、项目颜色与标签。
+5. 加合成数据的测试：下划线、驼峰、原始用量三种写法对得上，缓存拆分正确，点数不丢，重复的消息编号只算一次，主会话和子代理都算，未知价格不冒充美元。
+6. 跑 Python 测试、Swift 同步检查和编译，再对本机的 CodeBuddy 目录做一次只读扫描，确认没有读取凭据、没有保存对话，提交的改动里也没有真实的本机数据。
 
-## 假设与延期
+## 验证清单
 
-- 当前安装的 CodeBuddy Code CLI 为 2.151.0；未来字段变化由 parser 的字段回退和版本化缓存处理。
-- 现有本机样本的未映射模型不产生可验证的美元成本；第一版以 CodeBuddy Credits 为准确消费指标。
-- OpenClaw PR #75 保持原始分支和提交不改写，最终在 `dev` 上与 CodeBuddy 分支一起合并并解决主线冲突。
+- Python 单元测试通过。
+- `bash Tokei/Tests/run-sync-integration-checks.sh` 通过。
+- `swift build --package-path Tokei` 编译通过。
+- 对本机 `~/.codebuddy/projects` 做只读扫描，核对记录数、Token、缓存、点数和重复编号，再扫一次确认缓存命中。
+
+## 当时的假设和留到以后的事
+
+- 接入时本机的 CodeBuddy Code CLI 版本是 2.151.0。以后字段变了，靠解析里的字段回退和缓存版本号兜底。
+- 当时本机样本里有些模型没有可核实的价格，算不出美元；第一版以点数作为最可靠的消费指标。

@@ -1,5 +1,4 @@
-{
-"_meta": {"count": 564, "official_count": 72, "official_sources": {"Anthropic": "https://platform.claude.com/docs/en/about-claude/pricing.md", "DeepSeek": "https://api-docs.deepseek.com/quick_start/pricing.md", "Google": "https://aistudio.google.com/docs/pricing.md", "MiniMax": "https://platform.minimax.io/docs/guides/pricing.md", "OpenAI": "https://developers.openai.com/api/docs/pricing.md", "xAI": "https://docs.grok.com/developers/models.md"}, "source": "各厂商官方价格页 + openrouter.ai/api/v1/models（官方页没有的模型）", "updated_at": "2026-12-16 18:23:46+0800"},
+{"_meta": {"count": 564, "official_count": 72, "official_sources": {"Anthropic": "https://platform.claude.com/docs/en/about-claude/pricing.md", "DeepSeek": "https://api-docs.deepseek.com/quick_start/pricing.md", "Google": "https://aistudio.google.com/docs/pricing.md", "MiniMax": "https://platform.minimax.io/docs/guides/pricing.md", "OpenAI": "https://developers.openai.com/api/docs/pricing.md", "xAI": "https://docs.grok.com/developers/models.md"}, "source": "各厂商官方价格页 + openrouter.ai/api/v1/models（官方页没有的模型）", "updated_at": "2026-12-16 18:23:46+0800"},
 "models": {
   "ai21/jamba-large-1.7": {"cache_read": 0.0, "cache_write": 0.0, "in": 2.0, "out": 8.0, "retired": true, "source": "openrouter.ai/api/v1/models（2026-10-27 快照）"},
   "aion-labs/aion-1.0": {"cache_read": 0.0, "cache_write": 0.0, "in": 4.0, "out": 8.0, "retired": true, "source": "openrouter.ai/api/v1/models（2026-10-27 快照）"},
@@ -565,5 +564,4 @@
   "~x-ai/grok-latest": {"cache_read": 0.5, "cache_write": 0.0, "canonical_slug": "~x-ai/grok-latest", "in": 2.0, "name": "xAI: Grok Latest", "out": 6.0, "source": "openrouter.ai/api/v1/models（2026-10-27 快照）"},
   "~z-ai/glm-flash-latest": {"cache_read": 0.03, "cache_write": 0.0, "canonical_slug": "~z-ai/glm-flash-latest", "in": 0.0413, "name": "Z.ai: GLM Flash Latest", "out": 0.0758, "source": "openrouter.ai/api/v1/models（2026-10-27 快照）"},
   "~z-ai/glm-latest": {"cache_read": 0.0689, "cache_write": 0.0, "canonical_slug": "~z-ai/glm-latest", "in": 0.0699, "name": "Z.ai: GLM Latest", "out": 1.4, "source": "openrouter.ai/api/v1/models（2026-10-27 快照）"}
-}
-}
+}}

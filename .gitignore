@@ -1,18 +1,23 @@
-.build/
-*.app/
-*.dmg
-Tokei/latest.json
-.DS_Store
-__pycache__/
-.wrangler/
-.playwright-mcp/
-*.png
-tokei-article.md
-Tokei-feature/
+# ---- 构建产物 ----
+**/.build/
+**/*.app/
+**/*.dmg
+**/build/
+/Tokei/latest.json
+
+# ---- 系统与缓存 ----
+**/.DS_Store
+**/__pycache__/
+**/.wrangler/
+**/.playwright-mcp/
+
+# ---- 临时文件 ----
+**/*.png
+**/tokei-article.md
+**/Tokei-feature/
+
 # 只忽略仓库根目录下 Qoder 自己生成的目录；测试样本里的同名目录要入库
 /.qoder/
-# 菜单栏工具图标（LobeHub，MIT）：运行时用的 PNG 要入库
-!Tokei/Sources/Tokei/Resources/icons/*.png
 
-# 采集器打包产物（scripts/build-collector.sh）
-build/
+# 菜单栏工具图标（LobeHub，MIT）：运行时用的 PNG 要入库
+!/Tokei/Sources/Tokei/Resources/icons/*.png

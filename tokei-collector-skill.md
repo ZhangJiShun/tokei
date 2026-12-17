@@ -1,62 +1,61 @@
-# Tokei 采集器（给远程 Agent 用）
+# Tokei 采集器（装在远程机器上）
 
-在一台设备上读取本机各 AI 工具的用量，写进共享的 Git 仓库，让 Tokei 面板把多台设备汇总起来看。
+作用：读取这台机器上各个 AI 工具的用量记录，写进共用的 Git 仓库，让你电脑上的 Tokei 面板能把所有机器的用量合在一起看。
 
-## 怎么装
+## 安装
 
-对远程机器上的 Agent 说：
+对远程机器上的 Agent 说一句：
 
 ```
-安装 tokei-collector skill,同步仓库: <your-repo-url>,设备名: <server-name>
+请安装 tokei-collector，同步仓库填 <your-repo-url>，设备名填 <server-name>
 ```
 
-Agent 只需运行下面这条命令：
+它只需要执行这一条命令：
 
 ```bash
-curl -sL https://raw.githubusercontent.com/<user>/tokei-sync/main/install.sh | bash -s -- \
-  --repo git@github.com:<user>/tokei-sync.git \
-  --name <server-name>
+curl -sL "https://raw.githubusercontent.com/<user>/tokei-sync/main/install.sh" \
+  | bash -s -- --repo "git@github.com:<user>/tokei-sync.git" --name "<server-name>"
 ```
 
-## 装完之后发生什么
+## 装好以后的运行过程
 
-1. 同步仓库被克隆到 `~/.tokei/sync/`。
-2. 定时任务默认每 30 分钟运行一次 `tokei-collector.pyz --json`，采集本机所有受支持工具的用量。
-3. 结果写成 `~/.tokei/sync/<设备名>.json`。
-4. 只提交这一份本机文件，再用 `git fetch` + `rebase` + `push` 推送，失败会重试，这样多台设备同时推送也不会分叉。
-5. 本机的 Tokei 从同一个仓库读取，自动汇总所有设备。
+1. 同步仓库克隆到 `~/.tokei/sync/`。
+2. 定时任务每 30 分钟（默认）执行一次 `tokei-collector.pyz --json`，扫描本机支持的所有工具。
+3. 扫描结果写入 `~/.tokei/sync/<设备名>.json`。
+4. 只提交这一个属于本机的文件，然后 `git fetch`、`rebase`、`push`；推送失败会自动重试，所以几台设备同时推送也不会冲突。
+5. 你电脑上的 Tokei 读取同一个仓库，把各设备的数据合并显示。
 
-## 会读哪些工具的本地记录
+## 会读取的本地记录
 
-装了就读，没装就跳过：
+哪个工具装了就读哪个，没装的自动跳过：
 
-- Claude Code (`~/.claude/`)
-- Codex (`~/.codex/`)
-- Gemini CLI (`~/.gemini/`)
-- Grok Build (`~/.grok/`)
-- Qoder 桌面版 (`~/Library/Application Support/Qoder/`)
-- QoderWork (`~/Library/Application Support/QoderWork/`)
-- Qoder CLI (`~/.qoder/projects/`)
-- Qoder CN (`~/.qoder-cn/projects/`)
-- Hermes (`~/.hermes/`)
-- ZCode (`~/.zcode/cli/db/db.sqlite`)
-- MiMoCode (`~/.local/share/mimocode/` 或 `~/Library/Application Support/mimocode/`)
-- MiniMax Code (`~/.minimax/v2/`)
-- OpenClaw (`~/.openclaw/`)
-- Pi Coding Agent CLI (`~/.pi/agent/sessions/`)
-- WorkBuddy (`~/.workbuddy/projects/`)
-- CodeBuddy Code (`~/.codebuddy/projects/`)
-- DeepSeek Harness (`~/.dsh/sessions/`)
-- OpenCode (`~/.local/share/opencode/`)
-- Qwen Code (`~/.qwen/`)
-- Kimi Code (`${KIMI_CODE_HOME:-~/.kimi-code}/`，兼容旧版 `${KIMI_SHARE_DIR:-~/.kimi}/`)
-- Muse Code (`${TOKEI_MUSE_DIR:-~/.local/share/muse}/sessions/`)
-- Command Code (`${TOKEI_CMDCODE_DIR:-~/.commandcode}/projects/`)
-- GitHub Copilot (`${TOKEI_COPILOT_DIR:-~/.copilot}/session-state/`)
+- Claude Code：`~/.claude/`
+- Codex：`~/.codex/`
+- Gemini CLI：`~/.gemini/`
+- Grok Build：`~/.grok/`
+- Qoder 桌面版：`~/Library/Application Support/Qoder/`
+- QoderWork：`~/Library/Application Support/QoderWork/`
+- Qoder CLI：`~/.qoder/projects/`
+- Qoder CN：`~/.qoder-cn/projects/`
+- Hermes：`~/.hermes/`
+- ZCode：`~/.zcode/cli/db/db.sqlite`
+- MiMoCode：`~/.local/share/mimocode/`，或 `~/Library/Application Support/mimocode/`
+- MiniMax Code：`~/.minimax/v2/`
+- OpenClaw：`~/.openclaw/`
+- Pi Coding Agent CLI：`~/.pi/agent/sessions/`
+- WorkBuddy：`~/.workbuddy/projects/`
+- CodeBuddy Code：`~/.codebuddy/projects/`
+- DeepSeek Harness：`~/.dsh/sessions/`
+- OpenCode：`~/.local/share/opencode/`
+- Qwen Code：`~/.qwen/`
+- Kimi Code：`${KIMI_CODE_HOME:-~/.kimi-code}/`，旧版目录 `${KIMI_SHARE_DIR:-~/.kimi}/` 也认
+- Muse Code：`${TOKEI_MUSE_DIR:-~/.local/share/muse}/sessions/`
+- Command Code：`${TOKEI_CMDCODE_DIR:-~/.commandcode}/projects/`
+- GitHub Copilot：`${TOKEI_COPILOT_DIR:-~/.copilot}/session-state/`
 
-## 卸载
+## 想卸载时
 
 ```bash
 crontab -l | grep -v "tokei/sync.sh" | crontab -
-rm -rf ~/.tokei/
+rm -rf "$HOME/.tokei"
 ```
