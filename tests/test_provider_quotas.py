@@ -250,7 +250,7 @@ class OpenCodeGoTests(QuotaTestCase):
             original_db = db.read_bytes()
             with mock.patch.dict(os.environ, {"OPENCODE_DB": db.name}):
                 self.assertEqual(opencode_go.api_key(os.environ), "active-fixture")
-                self.assertEqual(db.read_bytes(), original_db)
+                self.assertEqual(original_db, db.read_bytes())
                 with closing(sqlite3.connect(db)) as connection, connection:
                     connection.execute("DELETE FROM credential WHERE integration_id = 'opencode-go'")
                 # 新版凭据表说了算：表里删掉的 Key 不会从旧的 auth.json 里捡回来
@@ -265,12 +265,12 @@ class OpenCodeGoTests(QuotaTestCase):
             "unknown": {"percent": 10, "resetsAt": "2026-12-01T00:00:00Z"},
         }}
         quota = opencode_go.normalize(payload, 123)
-        self.assertTrue(quota["available"])
-        self.assertEqual(quota["updated"], 123)
+        self.assertIs(bool(quota["available"]), True)
+        self.assertEqual(123, quota["updated"])
         self.assertEqual([w["id"] for w in quota["windows"]],
                          ["opencode-go-5h", "opencode-go-weekly", "opencode-go-monthly"])
-        self.assertEqual([w["used_pct"] for w in quota["windows"]], [30, 100, 0])
-        self.assertEqual([w["window_minutes"] for w in quota["windows"]], [300, 10080, None])
+        self.assertEqual([30, 100, 0], [w["used_pct"] for w in quota["windows"]])
+        self.assertEqual([300, 10080, None], [w["window_minutes"] for w in quota["windows"]])
         self.assertEqual(quota["windows"][0]["reset"],
                          int(datetime(2026, 11, 21, 15, tzinfo=__import__("datetime").timezone.utc).timestamp()))
         for invalid in [None, False, "30", -1, 101]:
@@ -302,17 +302,17 @@ class OpenCodeGoTests(QuotaTestCase):
             common.save_quota("opencode_go", legacy, {"available": False, "status": "no_subscription"}, now,
                               cache_unavailable=True)
             quota = opencode_go.fetch(ctx)
-            self.assertEqual(quota["windows"][0]["used_pct"], 37)
+            self.assertEqual(37, quota["windows"][0]["used_pct"])
             request.assert_called_once_with(ctx, "private-fixture-a")
             self.assertEqual(opencode_go.fetch(ctx), quota)
-            self.assertEqual(request.call_count, 1)
+            self.assertEqual(1, request.call_count)
             # 窗口已重置：即使还在正常有效期内也要重新查
             ctx.t += 120
             request.side_effect = TimeoutError("opaque-error-body private-fixture-a")
             stale = opencode_go.fetch(ctx)
-            self.assertTrue(stale["stale"])
+            self.assertIs(bool(stale["stale"]), True)
             self.assertEqual(opencode_go.fetch(ctx), stale)
-            self.assertEqual(request.call_count, 2)
+            self.assertEqual(2, request.call_count)
             os.environ["OPENCODE_GO_API_KEY"] = "private-fixture-b"
             self.assertEqual(opencode_go.fetch(ctx)["status"], "unavailable")
             request.side_effect = None
@@ -328,7 +328,7 @@ class OpenCodeGoTests(QuotaTestCase):
                 self.assertEqual(opencode_go.fetch(ctx)["status"], status)
                 before = request.call_count
                 self.assertEqual(opencode_go.fetch(ctx)["status"], status)
-                self.assertEqual(request.call_count, before)
+                self.assertEqual(before, request.call_count)
         cache = self.cache_file.read_text(encoding="utf-8")
         self.assertNotIn("private-fixture", cache)
         self.assertNotIn("opaque-error-body", cache)
@@ -346,11 +346,11 @@ class OpenCodeGoTests(QuotaTestCase):
             self.assertEqual(opencode_go.request_usage(ctx, key), (403, {"error_code": 1010}))
         call, = ctx.commands
         argv = call["argv"]
-        self.assertEqual(argv[:2], ["/usr/bin/curl", "-q"])
-        self.assertEqual(argv[-2:], ["--url", "https://opencode.ai/inference/go/v1/usage"])
+        self.assertEqual(["/usr/bin/curl", "-q"], argv[:2])
+        self.assertEqual(["--url", "https://opencode.ai/inference/go/v1/usage"], argv[-2:])
         self.assertNotIn(key, " ".join(argv))
         self.assertNotIn("--location", argv)
-        self.assertEqual(argv[argv.index("--header") + 1], "@-")
+        self.assertEqual("@-", argv[argv.index("--header") + 1])
         self.assertEqual(call["input"], b"Authorization: Bearer private-fixture\n")
         self.assertEqual(call["env"], network)
         self.assertEqual(ctx.requests, [])
@@ -398,7 +398,7 @@ class HttpAndCacheTests(QuotaTestCase):
             common.json_request(Context(), url, headers={"Authorization": "Bearer secret"})
         self.assertEqual(common.json_request(Context(), url, headers={"Authorization": "Bearer secret"},
                                              with_status=True), (302, {}))
-        self.assertEqual(leaked, [])
+        self.assertEqual([], leaked)
     def test_antigravity_csrf_bypasses_environment_and_system_proxies(self):
         import urllib.request
         token = "fixture-only-csrf"
@@ -605,7 +605,7 @@ class CursorTests(QuotaTestCase):
             connection.commit()
         with mock.patch.dict(os.environ, {"TOKEI_CURSOR_AUTH_DB": str(db_path)}):
             session = cursor.session(FakeContext())
-        self.assertEqual(session["account"], "cursor@example.com")
+        self.assertEqual("cursor@example.com", session["account"])
         self.assertIn("WorkosCursorSessionToken=cursor-user%3A%3A", session["cookie"])
         summary = {
             "billingCycleStart": "2026-08-01T00:00:00Z",
@@ -618,32 +618,32 @@ class CursorTests(QuotaTestCase):
             },
         }
         quota = cursor.normalize(summary, NOW, sess=session)
-        self.assertTrue(quota["available"])
-        self.assertEqual(quota["plan"], "Cursor Pro")
-        self.assertEqual([row["id"] for row in quota["windows"]], ["cursor-auto", "cursor-api"])
-        self.assertEqual([row["used_pct"] for row in quota["windows"]], [12.5, 7.5])
-        self.assertEqual(quota["windows"][0]["reset"], 1_788_220_800)
-        self.assertEqual(quota["details"][0]["value"], "$3.88 / $20.00")
-        self.assertEqual(quota["details"][1]["value"], "$4.50 / $10.00")
-        self.assertIsNone(quota["windows"][1]["detail"])
+        self.assertIs(bool(quota["available"]), True)
+        self.assertEqual("Cursor Pro", quota["plan"])
+        self.assertEqual(["cursor-auto", "cursor-api"], [row["id"] for row in quota["windows"]])
+        self.assertEqual([12.5, 7.5], [row["used_pct"] for row in quota["windows"]])
+        self.assertEqual(1_788_220_800, quota["windows"][0]["reset"])
+        self.assertEqual("$3.88 / $20.00", quota["details"][0]["value"])
+        self.assertEqual("$4.50 / $10.00", quota["details"][1]["value"])
+        self.assertIs(quota["windows"][1]["detail"], None)
     def test_cursor_total_spend_uses_percent_when_plan_used_is_allotment(self):
         quota = cursor.normalize({
             "membershipType": "pro_plus",
             "individualUsage": {"plan": {"used": 7000, "limit": 7000, "totalPercentUsed": 8.365737,
                                          "autoPercentUsed": 7.173333, "apiPercentUsed": 24.0}},
         }, NOW)
-        self.assertEqual([row["id"] for row in quota["windows"]], ["cursor-auto", "cursor-api"])
-        self.assertIsNone(quota["windows"][1]["detail"])
-        self.assertEqual(quota["details"][0]["value"], "$16.80 / $70.00")
-        self.assertEqual([row["used_pct"] for row in quota["windows"]], [7.173333, 24.0])
+        self.assertEqual(["cursor-auto", "cursor-api"], [row["id"] for row in quota["windows"]])
+        self.assertIs(quota["windows"][1]["detail"], None)
+        self.assertEqual("$16.80 / $70.00", quota["details"][0]["value"])
+        self.assertEqual([7.173333, 24.0], [row["used_pct"] for row in quota["windows"]])
     def test_cursor_legacy_request_quota_overrides_token_percent(self):
         summary = {"membershipType": "pro",
                    "individualUsage": {"plan": {"used": 500, "limit": 1000, "totalPercentUsed": 50}}}
         legacy = {"gpt-4": {"numRequestsTotal": 240, "maxRequestUsage": 500}}
         quota = cursor.normalize(summary, NOW, request_usage=legacy)
-        self.assertEqual(len(quota["windows"]), 1)
-        self.assertEqual(quota["windows"][0]["used_pct"], 48.0)
-        self.assertEqual(quota["windows"][0]["detail"], "240 / 500 requests")
+        self.assertEqual(1, len(quota["windows"]))
+        self.assertEqual(48.0, quota["windows"][0]["used_pct"])
+        self.assertEqual("240 / 500 requests", quota["windows"][0]["detail"])
     def test_cursor_fetch_uses_cookie_and_normalized_legacy_user_id(self):
         session = {
             "cookie": "WorkosCursorSessionToken=cursor-user%3A%3Atoken",
@@ -672,9 +672,9 @@ class CursorTests(QuotaTestCase):
             return 200, {"hasNonZeroIncludedLimit": False}
         ctx.respond = respond
         quota = cursor.fetch_quota(ctx, session)
-        self.assertEqual(quota["windows"][0]["used_pct"], 24.0)
+        self.assertEqual(24.0, quota["windows"][0]["used_pct"])
         self.assertEqual(len(ctx.requests), 5)
-        self.assertEqual(quota["usage"]["ranges"]["today"]["tokens"], 0)
+        self.assertEqual(0, quota["usage"]["ranges"]["today"]["tokens"])
     def test_cursor_usage_events_map_tokens_cost_and_models(self):
         ctx = FakeContext(int(datetime(2026, 12, 15, 12, 0).timestamp()))
         stamp = int(ctx.now() * 1000)
@@ -687,15 +687,15 @@ class CursorTests(QuotaTestCase):
                             "cacheWriteTokens": 0, "totalCents": "2.5"}},
         ]
         today = cursor.usage_from_events(ctx, events)["ranges"]["today"]
-        self.assertEqual(today["tokens"], 205)
-        self.assertEqual(today["in"], 140)
-        self.assertEqual(today["out"], 25)
-        self.assertEqual(today["cr"], 30)
-        self.assertEqual(today["cw"], 10)
-        self.assertEqual(today["requests"], 2)
-        self.assertAlmostEqual(today["cost"], 0.15)
-        self.assertEqual(today["models"][0]["name"], "GPT-5.6 Sol")
-        self.assertEqual(today["models"][0]["tokens"], 205)
+        self.assertEqual(205, today["tokens"])
+        self.assertEqual(140, today["in"])
+        self.assertEqual(25, today["out"])
+        self.assertEqual(30, today["cr"])
+        self.assertEqual(10, today["cw"])
+        self.assertEqual(2, today["requests"])
+        self.assertAlmostEqual(0.15, today["cost"])
+        self.assertEqual("GPT-5.6 Sol", today["models"][0]["name"])
+        self.assertEqual(205, today["models"][0]["tokens"])
 
 class ZedTests(QuotaTestCase):
     def test_zed_maps_limited_and_unlimited_prediction_plans(self):
@@ -709,14 +709,14 @@ class ZedTests(QuotaTestCase):
             },
         }
         quota = zed.normalize(payload, NOW)
-        self.assertEqual(quota["plan"], "Zed Pro")
-        self.assertEqual(quota["account"], "octocat")
-        self.assertEqual(quota["windows"][0]["used_pct"], 24.0)
-        self.assertEqual(quota["windows"][0]["detail"], "12 / 50 predictions")
+        self.assertEqual("Zed Pro", quota["plan"])
+        self.assertEqual("octocat", quota["account"])
+        self.assertEqual(24.0, quota["windows"][0]["used_pct"])
+        self.assertEqual("12 / 50 predictions", quota["windows"][0]["detail"])
         payload["plan"]["usage"]["edit_predictions"]["limit"] = "unlimited"
         unlimited = zed.normalize(payload, NOW)
-        self.assertEqual(unlimited["windows"][0]["used_pct"], 0.0)
-        self.assertEqual(unlimited["windows"][0]["detail"], "Unlimited")
+        self.assertEqual(0.0, unlimited["windows"][0]["used_pct"])
+        self.assertEqual("Unlimited", unlimited["windows"][0]["detail"])
     def test_zed_lists_plans_for_each_organization(self):
         payload = {
             "user": {"github_login": "octocat", "name": "Octo Cat"},
@@ -730,17 +730,17 @@ class ZedTests(QuotaTestCase):
                      "usage": {"edit_predictions": {"used": 2, "limit": {"limited": 10}}}},
         }
         quota = zed.normalize(payload, NOW)
-        self.assertEqual(quota["plan"], "Zed Student + Zed VIP")
+        self.assertEqual("Zed Student + Zed VIP", quota["plan"])
         self.assertEqual(quota["details"], [
             {"label": "账号", "value": "Octo Cat"},
             {"label": "Octo's Organization", "value": "Zed Student", "secondary": "当前组织"},
             {"label": "Zed VIP", "value": "Zed VIP"},
         ])
-        self.assertEqual(quota["windows"][0]["used_pct"], 20.0)
+        self.assertEqual(20.0, quota["windows"][0]["used_pct"])
     def test_zed_settings_reject_cross_origin_credentials(self):
         trusted = zed.connection({"credentials_url": "zed-preview-key", "server_url": "https://zed.dev"})
-        self.assertEqual(trusted["service"], "zed-preview-key")
-        self.assertEqual(trusted["api_url"], "https://cloud.zed.dev/client/users/me")
+        self.assertEqual("zed-preview-key", trusted["service"])
+        self.assertEqual("https://cloud.zed.dev/client/users/me", trusted["api_url"])
         self.assertIsNone(zed.connection({"credentials_url": "https://zed.dev",
                                           "server_url": "https://attacker.example.com"}))
         self.assertIsNone(zed.connection({"server_url": "http://localhost:3000"}))
@@ -765,7 +765,7 @@ class ZedTests(QuotaTestCase):
         self.assertEqual(request["url"], "https://cloud.zed.dev/client/users/me")
         self.assertEqual(request["headers"]["Authorization"], "42 zed-token")
         self.assertEqual(request["headers"]["User-Agent"], "Tokei/1.0")
-        self.assertEqual(quota["windows"][0]["used_pct"], 10.0)
+        self.assertEqual(10.0, quota["windows"][0]["used_pct"])
 
 class Sub2ApiAndZaiTests(QuotaTestCase):
     def test_sub2api_validates_url_and_maps_subscription_windows(self):
@@ -785,11 +785,11 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
             },
             "usage": {"today": {"requests": 4, "total_tokens": 1200, "actual_cost": 1.25}},
         }, NOW)
-        self.assertEqual(quota["plan"], "Claude Team")
-        self.assertEqual([row["used_pct"] for row in quota["windows"][:3]], [20.0, 25.0, 30.0])
-        self.assertEqual(quota["details"][0]["value"], "$42.50")
-        self.assertEqual(quota["details"][2]["value"], "1,200")
-        self.assertEqual(quota["details"][2]["secondary"], "$1.25")
+        self.assertEqual("Claude Team", quota["plan"])
+        self.assertEqual([20.0, 25.0, 30.0], [row["used_pct"] for row in quota["windows"][:3]])
+        self.assertEqual("$42.50", quota["details"][0]["value"])
+        self.assertEqual("1,200", quota["details"][2]["value"])
+        self.assertEqual("$1.25", quota["details"][2]["secondary"])
     def test_sub2api_fetch_sends_bearer_key_to_normalized_usage_url(self):
         ctx = FakeContext()
         ctx.respond = lambda request: (200, {"isValid": True, "balance": 5})
@@ -801,7 +801,7 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertIn("/v1/usage?days=30&timezone=", request["url"])
         self.assertEqual(request["headers"]["Authorization"], "Bearer group-key")
         self.assertEqual(request["timeout"], 15)
-        self.assertEqual(quota["details"][0]["value"], "$5.00")
+        self.assertEqual("$5.00", quota["details"][0]["value"])
     def test_zai_maps_session_weekly_and_mcp_limits(self):
         payload = {"code": 200, "success": True, "data": {"planName": "Pro", "limits": [
             {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 25, "nextResetTime": 1_785_816_000_000},
@@ -811,12 +811,12 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
              "usageDetails": [{"modelCode": "search-prime", "usage": 210}]},
         ]}}
         quota = zai.normalize(payload, NOW, region="global")
-        self.assertEqual(quota["plan"], "Pro")
-        self.assertEqual([row["used_pct"] for row in quota["windows"]], [25.0, 9.0, 22.4])
-        self.assertEqual(quota["windows"][0]["window_minutes"], 300)
-        self.assertEqual(quota["windows"][1]["window_minutes"], 10080)
-        self.assertEqual(quota["windows"][2]["title"], "MCP")
-        self.assertEqual(quota["details"][-1]["value"], "210")
+        self.assertEqual("Pro", quota["plan"])
+        self.assertEqual([25.0, 9.0, 22.4], [row["used_pct"] for row in quota["windows"]])
+        self.assertEqual(300, quota["windows"][0]["window_minutes"])
+        self.assertEqual(10080, quota["windows"][1]["window_minutes"])
+        self.assertEqual("MCP", quota["windows"][2]["title"])
+        self.assertEqual("210", quota["details"][-1]["value"])
     def test_zai_team_url_replaces_existing_type_parameter(self):
         # 旧脚本的接口地址可以带查询参数，团队范围要把已有的 type 换成 2；
         # 新采集器的地址由官方域名拼出来、不带查询参数，团队范围固定加 type=2，个人范围不带。
@@ -847,9 +847,9 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
                                           "Z_AI_REGION": "global", "Z_AI_USAGE_SCOPE": "team",
                                           "Z_AI_ORGANIZATION": "org", "Z_AI_PROJECT": "project"}):
             quota = zai.fetch(ctx)
-        self.assertEqual(quota["windows"][0]["used_pct"], 25.0)
+        self.assertEqual(25.0, quota["windows"][0]["used_pct"])
         self.assertEqual(len(ctx.requests), 2)
-        self.assertEqual(quota["usage"]["ranges"]["month"]["tokens"], 0)
+        self.assertEqual(0, quota["usage"]["ranges"]["month"]["tokens"])
     def test_zai_model_usage_maps_daily_ranges_and_models(self):
         today = datetime(2026, 12, 15, 8, 0)
         yesterday = today - timedelta(days=1)
@@ -859,10 +859,10 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
                               {"modelName": "glm-4.7", "tokensUsage": [20, None]}],
         }}
         usage = zai.model_usage(payload, Ranges(datetime(2026, 12, 15, 12, 0)))
-        self.assertEqual(usage["ranges"]["today"]["tokens"], 120)
-        self.assertEqual(usage["ranges"]["yesterday"]["tokens"], 50)
-        self.assertEqual(usage["ranges"]["all"]["tokens"], 170)
-        self.assertEqual(usage["ranges"]["year"]["coverage"], "近30天")
+        self.assertEqual(120, usage["ranges"]["today"]["tokens"])
+        self.assertEqual(50, usage["ranges"]["yesterday"]["tokens"])
+        self.assertEqual(170, usage["ranges"]["all"]["tokens"])
+        self.assertEqual("近30天", usage["ranges"]["year"]["coverage"])
         self.assertEqual(usage["ranges"]["today"]["models"][0], {
             "name": "Glm 5.3", "tokens": 100, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0})
 
@@ -903,9 +903,9 @@ class AntigravityTests(QuotaTestCase):
                   "--csrf_token language-token --app_data_dir antigravity "
                   "--extension_server_port 64123 --extension_server_csrf_token extension-token")
         processes = antigravity.parse_processes(output)
-        self.assertEqual(processes[0]["pid"], 123)
-        self.assertEqual(processes[0]["csrf_token"], "language-token")
-        self.assertEqual(processes[0]["extension_port"], 64123)
+        self.assertEqual(123, processes[0]["pid"])
+        self.assertEqual("language-token", processes[0]["csrf_token"])
+        self.assertEqual(64123, processes[0]["extension_port"])
         self.assertEqual(processes[0]["mode"], "ide")
         quota = antigravity.summary_quota({"response": {"groups": [
             {"displayName": "Gemini Models", "buckets": [
@@ -937,8 +937,8 @@ class AntigravityTests(QuotaTestCase):
         ]}}, NOW)
         rows = quota["windows"]
         self.assertEqual([row["used_pct"] for row in rows], [1.01, 0.78433, 0.0, 0.0])
-        self.assertTrue(all(row["usage_known"] for row in rows))
-        self.assertTrue(all(row["detail"] is None for row in rows))
+        self.assertIs(bool(all(row["usage_known"] for row in rows)), True)
+        self.assertIs(bool(all(row["detail"] is None for row in rows)), True)
         self.assertIsNotNone(rows[1]["reset"])
     def test_antigravity_remaining_distinguishes_zero_full_and_unknown(self):
         for fields, used in [
@@ -955,9 +955,9 @@ class AntigravityTests(QuotaTestCase):
                 row = self.rows([{"displayName": "Gemini Models", "buckets": [
                     {"bucketId": "gemini-5h", "description": "Quota status", **fields}]}])[0]
                 self.assertEqual(row["id"], "antigravity-gemini-5h")
-                self.assertEqual(row["used_pct"], used)
-                self.assertEqual(row["usage_known"], used is not None)
-                self.assertEqual(row["detail"], "暂时无法读取" if used is None else None)
+                self.assertEqual(used, row["used_pct"])
+                self.assertEqual(used is not None, row["usage_known"])
+                self.assertEqual("暂时无法读取" if used is None else None, row["detail"])
     def test_antigravity_refreshes_quota_cached_by_old_parser(self):
         # 缓存指纹里带着解析版本：旧版本存下的“读不出”缓存不会被新版本拿来用，要重新问一次。
         summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
@@ -994,13 +994,13 @@ class AntigravityTests(QuotaTestCase):
                 {"bucketId": "gemini-weekly", "remainingFraction": 0.9},
                 {"bucketId": "gemini-5h", "remainingFraction": 0.8}]},
         ])
-        self.assertEqual(len(rows), 5)
+        self.assertEqual(5, len(rows))
         self.assertEqual([row["used_pct"] for row in rows[:2]], [20.0, 10.0])
-        self.assertEqual(rows[-1]["id"], "antigravity-gemini-argon-weekly")
-        self.assertEqual(rows[-1]["title"], "Gemini 4 Argon 周")
-        self.assertEqual(rows[-1]["used_pct"], 100.0)
-        self.assertTrue(rows[-1]["usage_known"])
-        self.assertEqual(rows[-1]["window_minutes"], 10080)
+        self.assertEqual("antigravity-gemini-argon-weekly", rows[-1]["id"])
+        self.assertEqual("Gemini 4 Argon 周", rows[-1]["title"])
+        self.assertEqual(100.0, rows[-1]["used_pct"])
+        self.assertIs(bool(rows[-1]["usage_known"]), True)
+        self.assertEqual(10080, rows[-1]["window_minutes"])
         self.assertEqual((rows[-1]["cadence"], rows[-1]["group"]), ("week", "gemini"))
         self.assertIsNotNone(rows[-1]["reset"])
     def test_antigravity_argon_exhaustion_does_not_slow_other_model_queries(self):
@@ -1026,9 +1026,9 @@ class AntigravityTests(QuotaTestCase):
                 rows = self.rows([{"displayName": "Gemini 4 Argon", "buckets": [
                     {"bucketId": "gemini-argon-wtu-weekly", **fields}]}])
                 row = rows[-1]
-                self.assertEqual(row["used_pct"], expected)
-                self.assertEqual(row["usage_known"], expected is not None)
-                self.assertEqual(row["scope"], "model")
+                self.assertEqual(expected, row["used_pct"])
+                self.assertEqual(expected is not None, row["usage_known"])
+                self.assertEqual("model", row["scope"])
                 self.assertTrue(all(r["used_pct"] is None for r in rows[:4]))
         rows = self.rows([
             {"displayName": "Gemini Models", "buckets": [{"bucketId": "gemini-weekly", "remainingFraction": 1}]},
@@ -1044,8 +1044,8 @@ class AntigravityTests(QuotaTestCase):
         common.save_quota("antigravity", old_marker, {
             "available": True, "windows": [{"id": "antigravity-gemini-weekly"}]}, NOW)
         quota = antigravity.fetch(ctx)
-        self.assertEqual(quota["windows"][-1]["id"], "antigravity-gemini-argon-weekly")
-        self.assertEqual(quota["windows"][-1]["used_pct"], 0.0)
+        self.assertEqual("antigravity-gemini-argon-weekly", quota["windows"][-1]["id"])
+        self.assertEqual(0.0, quota["windows"][-1]["used_pct"])
         self.assertEqual(len(ctx.requests), 2)
     def test_antigravity_summary_failure_keeps_stale_groups_not_model_rows(self):
         summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
@@ -1082,7 +1082,7 @@ class AntigravityTests(QuotaTestCase):
             "cascadeModelConfigData": {"clientModelConfigs": [
                 {"label": "Gemini Pro", "quotaInfo": {"remainingFraction": 1}}]},
         }})
-        self.assertEqual(identity, {"plan": "Google AI Pro", "account": "test@example.com"})
+        self.assertEqual({"plan": "Google AI Pro", "account": "test@example.com"}, identity)
     def test_antigravity_scan_skips_ps_after_an_empty_result(self):
         ctx = FakeContext()
         ctx.run_result = lambda argv: Completed(0, b"")
@@ -1145,9 +1145,9 @@ class AntigravityTests(QuotaTestCase):
             entries = antigravity.daemon_credentials(ctx)
             processes = antigravity._add_daemons(ctx, [], entries, None)
             endpoints = antigravity.endpoints(ctx, processes[0], 1.0)
-        self.assertEqual(entries[0]["token"], "daemon-token")
-        self.assertEqual(processes[0]["pid"], 4321)
-        self.assertEqual(processes[0]["csrf_token"], "daemon-token")
+        self.assertEqual("daemon-token", entries[0]["token"])
+        self.assertEqual(4321, processes[0]["pid"])
+        self.assertEqual("daemon-token", processes[0]["csrf_token"])
         self.assertIn(("https", 63041, "daemon-token", True), endpoints)
         self.assertIn(("http", 63042, "daemon-token", True), endpoints)
     def test_antigravity_daemon_file_with_dead_pid_is_ignored(self):
@@ -1158,13 +1158,13 @@ class AntigravityTests(QuotaTestCase):
         ctx = FakeContext()   # FakeSystem：谁都不活着
         entries = antigravity.daemon_credentials(ctx)
         processes = antigravity._add_daemons(ctx, [], entries, None)
-        self.assertEqual(entries, [])
-        self.assertEqual(processes, [])
+        self.assertEqual([], entries)
+        self.assertEqual([], processes)
     def test_antigravity_endpoints_ignore_dead_ls_port(self):
         ctx = FakeContext()
         process = {"pid": 9, "csrf_token": "token", "ls_port": 54570, "ports": [51213], "daemon_ports": []}
         endpoints = antigravity.endpoints(ctx, process, 1.0)
-        self.assertEqual({port for _scheme, port, _csrf, _required in endpoints}, {51213})
+        self.assertEqual({51213}, {port for _scheme, port, _csrf, _required in endpoints})
         self.assertIn(("https", 51213, "token", True), endpoints)
         # 旧版从环境变量里拿的 LS 地址（ls_port）不再使用：没有监听表就没有端点。
         unknown = {"pid": 9, "csrf_token": "token", "ls_port": 54570, "ports": []}

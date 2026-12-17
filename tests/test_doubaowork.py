@@ -181,7 +181,7 @@ class DoubaoBinaryTests(DoubaoCase):
         array = doubaowork.decode_value(header + encoded)
         self.assertIs(array[0], array[1])
         sparse = doubaowork.decode_value(header + b"a\x03U\x01S\x01x@\x01\x03")
-        self.assertEqual(sparse, [None, "x", None])
+        self.assertEqual([None, "x", None], sparse)
         text = "豆包".encode("utf-16-le")
         self.assertEqual(doubaowork.decode_value(header + b"c" + sized(text)), "豆包")
         with self.assertRaises(ValueError):
@@ -259,11 +259,11 @@ class DoubaoScannerTests(DoubaoCase):
         database(self.root, [(KEY, stored(cached(rows), compressed=True)),
                              (KEY + b"copy", stored(cached(rows)))])
         result = self.scan()
-        self.assertEqual(result["ranges"]["today"]["sessions"], 0)
-        self.assertEqual(result["ranges"]["yesterday"]["sessions"], 1)
-        self.assertEqual(result["ranges"]["all"]["sessions"], 1)
+        self.assertEqual(0, result["ranges"]["today"]["sessions"])
+        self.assertEqual(1, result["ranges"]["yesterday"]["sessions"])
+        self.assertEqual(1, result["ranges"]["all"]["sessions"])
         self.assertEqual(result["updated"], int(fixed_now()))
-        self.assertEqual(set(result["ranges"]["all"]), {"sessions", "session_ids"})
+        self.assertEqual({"sessions", "session_ids"}, set(result["ranges"]["all"]))
         self.assertRegex(result["ranges"]["all"]["session_ids"][0], r"^[a-f0-9]{64}$")
         serialized = json.dumps(result) + Path(self.cache, "doubaowork.json").read_text()
         for private in ("private-title-never-persist", "private-prompt-never-persist", "synthetic-account-a", "task-a", "model_item_key"):
@@ -272,9 +272,9 @@ class DoubaoScannerTests(DoubaoCase):
         database(self.root, [(KEY, stored(cached([conversation()]))),
                              (KEY + b"other", stored(cached([conversation()], uid="synthetic-account-b")))])
         first = self.scan()
-        self.assertEqual(first["ranges"]["today"]["sessions"], 2)
+        self.assertEqual(2, first["ranges"]["today"]["sessions"])
         with mock.patch.object(doubaowork, "read_database", side_effect=AssertionError("warm parse")):
-            self.assertEqual(self.scan(), first)
+            self.assertEqual(first, self.scan())
         self.assertEqual(sync.safe_payload({"doubaowork": first})["doubaowork"], first)
 
     def run_with_ledger(self):
@@ -289,7 +289,7 @@ class DoubaoScannerTests(DoubaoCase):
     def test_cache_cleanup_and_collector_restart_keep_deduplicated_history(self):
         database(self.root, [(KEY, stored(cached([conversation()])))])
         first = self.run_with_ledger()
-        self.assertEqual(first["ranges"]["all"]["sessions"], 1)
+        self.assertEqual(1, first["ranges"]["all"]["sessions"])
         shutil.rmtree(self.root)
         # 重启：新的账本对象从磁盘读；豆包的目录和扫描缓存都没了，历史靠账本保住
         again = self.run_with_ledger()
@@ -308,19 +308,19 @@ class DoubaoScannerTests(DoubaoCase):
         self.assertEqual(ledger_module.token_sum(day, "doubaowork"), 0)
     def test_new_session_same_day_increases_history_and_bad_rotation_keeps_last_good(self):
         database(self.root, [(KEY, stored(cached([conversation()])))])
-        self.assertEqual(self.scan()["ranges"]["today"]["sessions"], 1)
+        self.assertEqual(1, self.scan()["ranges"]["today"]["sessions"])
         database(self.root, [(KEY, stored(cached([conversation(), conversation("task-b")])))])
         second = self.scan()
-        self.assertEqual(second["ranges"]["today"]["sessions"], 2)
+        self.assertEqual(2, second["ranges"]["today"]["sessions"])
         (self.root / "MANIFEST-000001").write_bytes(b"corrupt manifest")
-        self.assertEqual(self.scan(), second)
+        self.assertEqual(second, self.scan())
     def test_missing_invalid_and_future_timestamps_are_never_assigned_mtime(self):
         rows = []
         for i, timestamp in enumerate((None, "not-a-date", True, "nan", "1", str(int(fixed_now()) + 3600))):
             row = conversation(str(i)); row["create_time"] = timestamp; rows.append(row)
         database(self.root, [(KEY, stored(cached(rows)))])
         result = self.scan()
-        self.assertEqual(result["ranges"]["all"]["sessions"], 0)
+        self.assertEqual(0, result["ranges"]["all"]["sessions"])
         self.assertNotIn("updated", result)
     def test_profile_discovery_and_duplicate_chat_launcher_caches(self):
         chat = self.root / "Default" / "IndexedDB" / "chrome_doubaowork-chat_0.indexeddb.leveldb"
@@ -328,7 +328,7 @@ class DoubaoScannerTests(DoubaoCase):
         for root in (chat, launcher):
             database(root, [(KEY, stored(cached([conversation()])))])
         self.assertEqual(len(doubaowork.databases()), 2)
-        self.assertEqual(self.scan()["ranges"]["today"]["sessions"], 1)
+        self.assertEqual(1, self.scan()["ranges"]["today"]["sessions"])
     def test_missing_blob_in_another_store_does_not_hide_valid_conversations(self):
         other = KEY[:2] + b"\x03" + KEY[3:]
         reference_key = other[:3] + b"\x03" + other[4:]
@@ -337,13 +337,13 @@ class DoubaoScannerTests(DoubaoCase):
         reference = b"\0" + vint(0x123) + b"\0" + vint(len(payload))
         database(self.root, [(KEY, stored(cached([conversation()]))),
                              (other, wrapper), (reference_key, reference)])
-        self.assertEqual(self.scan()["ranges"]["all"]["sessions"], 1)
+        self.assertEqual(1, self.scan()["ranges"]["all"]["sessions"])
         # The missing file can arrive after its WAL entry, without a DB change.
         blob = Path(str(self.root) + ".blob") / "4" / "01" / "123"
         blob.parent.mkdir(parents=True); blob.write_bytes(payload)
-        self.assertEqual(self.scan()["ranges"]["all"]["sessions"], 2)
+        self.assertEqual(2, self.scan()["ranges"]["all"]["sessions"])
         with mock.patch.object(doubaowork, "read_database", side_effect=AssertionError("warm parse")):
-            self.assertEqual(self.scan()["ranges"]["all"]["sessions"], 2)
+            self.assertEqual(2, self.scan()["ranges"]["all"]["sessions"])
     def test_shipping_json_entry_point_in_isolated_home(self):
         database(self.root, [(KEY, stored(cached([conversation()])))])
         env = {key: value for key, value in os.environ.items()
