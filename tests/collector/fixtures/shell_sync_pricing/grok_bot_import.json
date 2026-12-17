@@ -1,0 +1,95 @@
+{
+ "errors": {
+  "bad_date": {
+   "archive": null,
+   "code": 1,
+   "stderr": "Grok Bot import: Invalid isoformat string: 'bad-date'\n",
+   "stdout": ""
+  },
+  "bad_header": {
+   "archive": null,
+   "code": 1,
+   "stderr": "Grok Bot import: Unrecognized Grok dashboard usage export\n",
+   "stdout": ""
+  },
+  "future_date": {
+   "archive": null,
+   "code": 1,
+   "stderr": "Grok Bot import: The export has no Grok Bot token records in this date range\n",
+   "stdout": ""
+  },
+  "missing_file": {
+   "archive": null,
+   "code": 1,
+   "stderr": "Grok Bot import: [Errno 2] No such file or directory: '<WORK>/missing.csv'\n",
+   "stdout": ""
+  },
+  "no_date": {
+   "archive": null,
+   "code": 1,
+   "stderr": "Grok Bot import: not enough values to unpack (expected 2, got 1)\n",
+   "stdout": ""
+  },
+  "two_principals": {
+   "archive": null,
+   "code": 1,
+   "stderr": "Grok Bot import: Choose an export for one Grok Bot account\n",
+   "stdout": ""
+  }
+ },
+ "normal": {
+  "archive": {
+   "2026-12-10": {
+    "cost": 0.0,
+    "cost_cny": 0.0,
+    "cr": 70,
+    "credits": 0.0,
+    "cw": 3,
+    "in": 18,
+    "models": {
+     "grok-bot-default": {
+      "cost": 0.0,
+      "cost_cny": 0.0,
+      "cr": 70,
+      "credits": 0.0,
+      "cw": 3,
+      "in": 18,
+      "out": 9,
+      "reason": 0
+     }
+    },
+    "out": 9,
+    "reason": 0,
+    "requests": 1,
+    "tokens": 100
+   },
+   "2026-12-11": {
+    "cost": 0.0,
+    "cost_cny": 0.0,
+    "cr": 0,
+    "credits": 0.0,
+    "cw": 0,
+    "in": 5,
+    "models": {
+     "unknown": {
+      "cost": 0.0,
+      "cost_cny": 0.0,
+      "cr": 0,
+      "credits": 0.0,
+      "cw": 0,
+      "in": 5,
+      "out": 1,
+      "reason": 0
+     }
+    },
+    "out": 1,
+    "reason": 0,
+    "requests": 1,
+    "tokens": 6
+   }
+  },
+  "code": 0,
+  "stderr": "",
+  "stdout": "{\"from\": \"2026-12-10\", \"through\": \"2026-12-11\", \"days\": 2, \"tokens\": 106, \"events\": 2}\n"
+ }
+}

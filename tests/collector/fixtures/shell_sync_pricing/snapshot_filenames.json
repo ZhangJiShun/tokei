@@ -1,0 +1,62 @@
+[
+ {
+  "name": "mac",
+  "result": "mac.json"
+ },
+ {
+  "name": "家里的 MacBook",
+  "result": "家里的 MacBook.json"
+ },
+ {
+  "name": " mac ",
+  "result": "mac.json"
+ },
+ {
+  "name": "../x",
+  "result": null
+ },
+ {
+  "name": "a/b",
+  "result": null
+ },
+ {
+  "name": "a\\b",
+  "result": null
+ },
+ {
+  "name": "t\tn",
+  "result": null
+ },
+ {
+  "name": "n\u0000n",
+  "result": null
+ },
+ {
+  "name": ".",
+  "result": null
+ },
+ {
+  "name": "..",
+  "result": null
+ },
+ {
+  "name": "",
+  "result": null
+ },
+ {
+  "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "result": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.json"
+ },
+ {
+  "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "result": null
+ },
+ {
+  "name": null,
+  "result": null
+ },
+ {
+  "name": 5,
+  "result": null
+ }
+]

@@ -170,7 +170,8 @@ Pi 取消息里的 `model` 字段，不做旧脚本的“实际服务模型”�
 
 ## 对比与测试
 
-- `tests/collector/test_shell_sync_pricing.py`：`--json` 外壳（新旧在同一份夹具 HOME 上去掉易变字段后逐字段相同）、
+- `tests/collector/test_shell_sync_pricing.py`：`--json` 外壳（同一份夹具 HOME、固定时钟，去掉 `_meta` 后逐字段等于录好的样本）、
   `--local-only` 空形状、同步快照去账号信息（含 `_quota_anchors`、`claude@`）、快照落盘规则（符号链接、大小写、非法设备名）、
   价格解析和落盘（离线夹具）、`--update-unknown`、Grok Bot 导入。
 - 样本：`tests/collector/fixtures/shell/`（脱敏的配置、价格目录、OpenAI 价格页、账单导出）。
+- 录好的期望值：`tests/collector/fixtures/shell_sync_pricing/`（样本当初由旧脚本录制，说明见该目录 README.md）；本组原先与旧脚本逐字段对照的用例都改成对照这些样本。

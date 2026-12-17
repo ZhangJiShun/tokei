@@ -1,0 +1,11 @@
+{
+ "_meta": {
+  "updated_at": "2026-12-01 00:00:00+0800",
+  "count": 3
+ },
+ "models": {
+  "anthropic/claude-sonnet-5.5": {"in": 3.0, "out": 15.0, "cache_read": 0.3, "cache_write": 3.75},
+  "qwen/qwen3.8-max": {"in": 1.2, "out": 6.0, "cache_read": 0.0, "cache_write": 0.0},
+  "vendor/other-pro": {"in": 2.0, "out": 8.0, "cache_read": 0.5, "cache_write": 0.0}
+ }
+}

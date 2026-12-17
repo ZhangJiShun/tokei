@@ -1,6 +1,6 @@
-"""额度来源：新采集器对每份录好的样本，结果必须与旧脚本当时算出的 expected.json 逐字段相同。
+"""额度来源：新采集器对每份录好的样本，结果必须等于录好的 expected.json（样本当初由旧脚本录制）。
 
-比的是返回值、发出的请求、跑过的命令和写下的状态文件。每份样本一个测试；样本和生成办法见 quota_replay.py。
+比的是返回值、发出的请求、跑过的命令和写下的状态文件。每份样本一个测试；样本说明见 quota_replay.py。
 """
 
 import re
@@ -18,7 +18,7 @@ def _make_test(case_dir):
     def test(self):
         case = quota_replay.load_case(case_dir)
         expected = quota_replay.load_expected(case_dir)
-        self.assertIsNotNone(expected, "缺 expected.json：先跑 scripts/collector_compare.py --quotas --write-golden")
+        self.assertIsNotNone(expected, "缺 expected.json：样本目录里要有录好的期望值")
         actual = quota_replay.run_new(case)
         diffs = quota_replay.differences(expected, actual, case["_name"])
         self.assertEqual(diffs, [], "\n".join(diffs))

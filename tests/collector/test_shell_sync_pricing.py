@@ -1,16 +1,15 @@
-"""输出外壳、同步快照、价格维护、Grok Bot 导入：和旧脚本逐字段对比（规格 docs/collector-spec/shell-sync-pricing.md）。
+"""输出外壳、同步快照、价格维护、Grok Bot 导入：结果等于录好的样本（规格 docs/collector-spec/shell-sync-pricing.md）。
 
-对比用的是旧脚本的同名函数；碰磁盘的地方（价目表、覆盖文件、扫描缓存）一律指到临时目录。
+样本在 fixtures/shell_sync_pricing/，当初由旧脚本对同样的输入录制（说明见该目录的 README.md）；
+碰磁盘的地方（价目表、覆盖文件、扫描缓存）一律指到临时目录，时钟固定在 2026-12-15 中午。
 """
 
 import contextlib
 import copy
-import importlib.util
 import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -22,23 +21,34 @@ from collector import grok_bot_import, pricing_update, shell, sync
 from collector.core.timeutil import Ranges
 from collector.quotas.context import Context
 from collector.tools import SCANNERS
-from quota_replay import OLD_SCRIPT, differences
+from quota_replay import differences
 from rewrite_support import FIXTURES, CollectorTestCase
 
 SHELL = os.path.join(FIXTURES, "shell")
+SAMPLES = os.path.join(FIXTURES, "shell_sync_pricing")
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OPENAI_PAGE = os.path.join(REPO, "tests", "fixtures", "openai_standard_pricing.md")
 
-_OLD = []
+FROZEN = datetime(2026, 12, 15, 12, 0)   # 录样本时旧脚本也是这个时刻
 
 
-def old_module():
-    if not _OLD:
-        spec = importlib.util.spec_from_file_location("tokei_old_shell", OLD_SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _OLD.append(module)
-    return _OLD[0]
+def sample(name):
+    """录好的样本（fixtures/shell_sync_pricing/<名字>.json）。"""
+    with open(os.path.join(SAMPLES, name + ".json"), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def frozen_clock():
+    """让价格表和统计范围认为现在是 2026-12-15 12:00（本地时区）。"""
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(FROZEN.timestamp(), tz)
+
+    stack = contextlib.ExitStack()
+    for target in ("collector.core.timeutil.datetime", "collector.core.pricing.datetime"):
+        stack.enter_context(mock.patch(target, Frozen))
+    return stack
 
 
 def fixture(name):
@@ -61,12 +71,12 @@ class Isolated(CollectorTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def seed_prices(self):
-        old = old_module()
-        for name, source in (("pricing.json", old.PRICING_FILE), ("pricing_overrides.json", old.OVERRIDES_FILE),
-                             ("pricing_official.json", old.OFFICIAL_PRICING_FILE)):
-            if os.path.isfile(source):
-                shutil.copy(source, os.path.join(self.tokei_home, name))
+    def seed_prices(self, directory=None):
+        """放一份固定的小价目表和覆盖表（样本就是用它们录的），不受仓库里实际价格影响。"""
+        directory = directory or self.tokei_home
+        os.makedirs(directory, exist_ok=True)
+        shutil.copy(os.path.join(SAMPLES, "pinned_pricing.json"), os.path.join(directory, "pricing.json"))
+        shutil.copy(os.path.join(SAMPLES, "pinned_overrides.json"), os.path.join(directory, "pricing_overrides.json"))
 
     def write_config(self, **values):
         with open(os.path.join(self.tokei_home, "config.json"), "w", encoding="utf-8") as handle:
@@ -76,25 +86,19 @@ class Isolated(CollectorTestCase):
 # ---------------------------------------------------------------- 外壳
 
 class JsonShellTests(Isolated):
-    def run_old(self, *args):
-        env = dict(os.environ, HOME=self.home, TZ="Asia/Shanghai")
-        for key in ("TOKEI_HOME",):
-            env.pop(key, None)
-        done = subprocess.run([sys.executable, OLD_SCRIPT, *args], env=env, capture_output=True, text=True, timeout=120)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return json.loads(done.stdout)
-
-    def test_local_only_matches_old_script_field_by_field(self):
+    def test_local_only_equals_the_recorded_output_field_by_field(self):
         self.install_claude_fixture()
-        os.environ.pop("TOKEI_HOME")   # 新旧都用 HOME/.tokei，价目表走仓库里随带的那份
-        old = self.run_old("--json", "--local-only", "--no-sync-snapshot")
-        new = shell.build(SCANNERS, local_only=True, cache_dir=self.cache)
-        new.pop("_meta")
-        self.assertEqual(differences(old, new), [])
-        self.assertEqual(old["claude"]["q5"], None)   # 空形状：键在，值是 null
+        os.environ.pop("TOKEI_HOME")   # 样本按 HOME/.tokei 录的
+        self.seed_prices(os.path.join(self.home, ".tokei"))
+        with frozen_clock():
+            new = shell.build(SCANNERS, local_only=True, cache_dir=self.cache)
+        new.pop("_meta")   # 有意差别：新采集器多一个 _meta
+        expected = sample("json_local_only")
+        self.assertEqual(differences(expected, new), [])
+        self.assertEqual(expected["claude"]["q5"], None)   # 空形状：键在，值是 null
         self.assertEqual((new["antigravity"], new["devin"]["quota"]), ({}, {}))
 
-    def test_errors_use_the_old_keys_and_failed_tools_keep_their_shape(self):
+    def test_errors_use_the_legacy_keys_and_failed_tools_keep_their_shape(self):
         def boom(book, ranges, cache_dir=None):
             raise RuntimeError("日志坏了")
 
@@ -123,7 +127,7 @@ class JsonShellTests(Isolated):
         self.assertEqual(shell.pricing_metadata(), {"updated_at": "2026-12-01", "count": 7, "official_source": "s",
                                                     "official_verified_at": 5, "official_count": 3})
 
-    def test_provider_keys_from_stdin_follow_the_old_conditions(self):
+    def test_provider_keys_from_stdin_follow_the_legacy_conditions(self):
         body = json.dumps({"SUB2API_API_KEY": "k1", "Z_AI_API_KEY": 5, "TOKEI_MINIMAX_API_KEY": "k3", "OTHER": "x"})
         tauri = {"TOKEI_HOST": "tauri", "TOKEI_PROVIDER_KEYS_STDIN": "1"}
 
@@ -141,16 +145,13 @@ class JsonShellTests(Isolated):
         self.assertEqual(read("not json", dict(tauri)), {})
         self.assertEqual(read("[1]", dict(tauri)), {})
 
-    def test_old_and_new_read_provider_keys_the_same_way(self):
-        old = old_module()
+    def test_provider_keys_equal_the_recorded_ones(self):
         body = json.dumps({"SUB2API_API_KEY": "k1", "Z_AI_API_KEY": 5, "TOKEI_MINIMAX_API_KEY": "k3"}).encode()
-        for platform, host, flag in (("linux", "tauri", "1"), ("linux", "tauri", "0"), ("linux", "x", "1")):
-            env = {"TOKEI_HOST": host, "TOKEI_PROVIDER_KEYS_STDIN": flag}
-            fake = mock.Mock(buffer=io.BytesIO(body))
-            with mock.patch.object(old, "_IS_LINUX", platform == "linux"), mock.patch.dict(os.environ, env, clear=False), \
-                    mock.patch.object(old.sys, "stdin", fake):
-                expected = old._read_provider_keys_from_stdin()
-            self.assertEqual(shell.read_provider_keys(io.BytesIO(body), dict(env), platform), expected)
+        rows = sample("provider_keys_stdin")
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            env = {"TOKEI_HOST": row["host"], "TOKEI_PROVIDER_KEYS_STDIN": row["flag"]}
+            self.assertEqual(shell.read_provider_keys(io.BytesIO(body), dict(env), row["platform"]), row["keys"], row)
 
     def test_unknown_commands_fall_through(self):
         self.assertIsNone(shell.dispatch(["--tools", "claude"]))
@@ -200,11 +201,10 @@ class JsonShellTests(Isolated):
 # ---------------------------------------------------------------- 同步快照
 
 class SyncTests(Isolated):
-    def test_safe_payload_matches_old_script(self):
-        old = old_module()
+    def test_safe_payload_equals_the_recorded_sample(self):
         usage = fixture_json("sync_usage_with_accounts.json")
         before = copy.deepcopy(usage)
-        self.assertEqual(differences(old._sync_safe_usage_payload(usage), sync.safe_payload(usage)), [])
+        self.assertEqual(differences(sample("safe_payload"), sync.safe_payload(usage)), [])
         self.assertEqual(usage, before)   # 不改传入的数据
 
     def test_safe_payload_really_strips_the_account_information(self):
@@ -219,11 +219,11 @@ class SyncTests(Isolated):
     def test_only_claude_anchors_means_no_anchor_key(self):
         self.assertNotIn("_quota_anchors", sync.safe_payload({"_quota_anchors": {"claude@o": [1]}}))
 
-    def test_file_names_match_old_rules(self):
-        old = old_module()
-        for name in ("mac", "家里的 MacBook", " mac ", "../x", "a/b", "a\\b", "t\tn", "n\0n", ".", "..", "", "x" * 128,
-                     "x" * 129, None, 5):
-            self.assertEqual(sync.snapshot_filename(name), old._sync_snapshot_filename(name), repr(name))
+    def test_file_names_equal_the_recorded_results(self):
+        rows = sample("snapshot_filenames")
+        self.assertEqual(len(rows), 15)
+        for row in rows:
+            self.assertEqual(sync.snapshot_filename(row["name"]), row["result"], repr(row["name"]))
 
     def test_writing_is_atomic_private_and_does_not_follow_links(self):
         root = os.path.join(self.work, "repo")
@@ -250,19 +250,13 @@ class SyncTests(Isolated):
             self.assertFalse(sync.write_file(root, bad, {"n": 1}), bad)
         self.assertFalse(sync.write_file(os.path.join(root, "missing"), "mac", {}))
 
-    def test_range_bounds_match_old_script(self):
-        old = old_module()
-        self.assertEqual(sync.range_bounds(), old.range_boundaries())
-        for day in (datetime(2026, 12, 31, 12), datetime(2027, 1, 1, 8), datetime(2026, 3, 1, 8), datetime(2024, 2, 29, 9)):
-            fake = {"today": day.replace(hour=0, minute=0), "yesterday": None, "week": None}
-            midnight = day.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-            from datetime import timedelta
-            week = midnight - timedelta(days=midnight.weekday())
-            bounds = {"today": midnight, "yesterday": midnight - timedelta(days=1), "week": week,
-                      "last_week": week - timedelta(days=7), "last_week_end": week,
-                      "month": midnight.replace(day=1), "year": midnight.replace(month=1, day=1)}
-            with mock.patch.object(old, "range_bounds", return_value=bounds):
-                self.assertEqual(sync.range_bounds(Ranges(day)), old.range_boundaries(), day)
+    def test_range_bounds_equal_the_recorded_ones(self):
+        self.assertEqual(sync.range_bounds(), sync.range_bounds(Ranges()))   # 不给范围就按现在
+        rows = sample("range_bounds")
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            day = datetime.fromisoformat(row["day"])
+            self.assertEqual(sync.range_bounds(Ranges(day)), row["bounds"], row["day"])
 
     def write_snapshot_config(self, device="dev"):
         sync_dir = os.path.join(self.work, "sync")
@@ -270,7 +264,7 @@ class SyncTests(Isolated):
         self.write_config(sync_dir=sync_dir, device_id=device)
         return sync_dir
 
-    def test_configured_snapshot_has_the_old_extra_keys(self):
+    def test_configured_snapshot_has_the_legacy_extra_keys(self):
         sync_dir = self.write_snapshot_config()
 
         class Sources(sync.Sources):
@@ -395,15 +389,10 @@ class PricingTests(Isolated):
     def setUp(self):
         super().setUp()
         self.out, self.err = io.StringIO(), io.StringIO()
-        old = old_module()
-        for name in ("_record_pricing_changes", "_remove_scan_cache_files", "_remove_codex_event_cache_dir"):
-            patcher = mock.patch.object(old, name, lambda *args: None)
-            patcher.start()
-            self.addCleanup(patcher.stop)
 
-    def test_openai_page_parses_like_the_old_script(self):
+    def test_openai_page_parses_to_the_recorded_prices(self):
         page = open(OPENAI_PAGE, encoding="utf-8").read()
-        self.assertEqual(differences(old_module()._parse_openai_prices(page), pricing_update.parse_openai_page(page)), [])
+        self.assertEqual(differences(sample("openai_page_prices"), pricing_update.parse_openai_page(page)), [])
         self.assertEqual(len(pricing_update.parse_openai_page(page)), 4)
 
     def test_changed_or_truncated_openai_page_is_refused(self):
@@ -411,37 +400,23 @@ class PricingTests(Isolated):
         for broken in (page.replace("### Standard pricing data", "### Other"), page.replace("Prices per 1M tokens", "Prices"),
                        page.replace("$1.00", "n/a").replace("$2.00", "n/a").replace("$10.00", "n/a"),
                        page.replace("Short context: ≤272K input tokens", "")):
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError):   # 旧脚本对这四种坏页面同样抛 ValueError（录样本时核对过）
                 pricing_update.parse_openai_page(broken)
-            with self.assertRaises(ValueError):
-                old_module()._parse_openai_prices(broken)
 
-    def test_catalog_update_writes_what_the_old_script_writes(self):
-        old = old_module()
+    def test_catalog_update_writes_the_recorded_file_and_line(self):
         raw = fixture("openrouter_models.json").encode()
-        results = []
-        for which in ("old", "new"):
-            target = os.path.join(self.work, which + "-pricing.json")
-            shutil.copy(os.path.join(SHELL, "pricing_previous.json"), target)
-            if which == "old":
-                with mock.patch.object(old, "PRICING_FILE", target), \
-                        mock.patch("urllib.request.urlopen", return_value=FakeResponse(raw)), \
-                        contextlib.redirect_stdout(io.StringIO()) as printed:
-                    self.assertEqual(old._update_catalog_prices(), 0)
-                line = printed.getvalue().strip()
-            else:
-                shutil.copy(os.path.join(SHELL, "pricing_previous.json"), os.path.join(self.tokei_home, "pricing.json"))
-                line = pricing_update.update_catalog(fetch=lambda: raw)
-                target = os.path.join(self.tokei_home, "pricing.json")
-            data = json.load(open(target, encoding="utf-8"))
-            data["_meta"].pop("updated_at")
-            results.append((data, line.replace(target, "<file>")))
-        self.assertEqual(differences(results[0], results[1]), [])
-        models = results[1][0]["models"]
+        target = os.path.join(self.tokei_home, "pricing.json")
+        shutil.copy(os.path.join(SHELL, "pricing_previous.json"), target)
+        line = pricing_update.update_catalog(fetch=lambda: raw)
+        data = json.load(open(target, encoding="utf-8"))
+        data["_meta"].pop("updated_at")
+        recorded = sample("catalog_update")
+        self.assertEqual(differences(recorded, {"file": data, "line": line.replace(target, "<file>")}), [])
+        models = data["models"]
         self.assertEqual(set(models), {"anthropic/claude-sonnet-5.5", "vendor/fixture-max", "vendor/retired-one"})
         self.assertTrue(models["vendor/retired-one"]["retired"])
         self.assertEqual(models["anthropic/claude-sonnet-5.5"]["in"], 2.0)
-        self.assertEqual(results[1][1], "已更新 2 个在线模型，保留 1 个历史模型 → <file>")
+        self.assertEqual(recorded["line"], "已更新 2 个在线模型，保留 1 个历史模型 → <file>")
 
     def test_empty_or_bad_catalog_keeps_the_old_file(self):
         target = os.path.join(self.tokei_home, "pricing.json")
@@ -453,24 +428,12 @@ class PricingTests(Isolated):
                 pricing_update.update_catalog(fetch=lambda raw=raw: raw)
         self.assertEqual(open(target).read(), before)
 
-    def test_openai_update_writes_the_official_file(self):
+    def test_openai_update_writes_the_recorded_official_file(self):
         page = open(OPENAI_PAGE, "rb").read()
-        old = old_module()
-        outputs = []
-        official_old = os.path.join(self.work, "official-old.json")
-        with mock.patch.object(old, "OFFICIAL_PRICING_FILE", official_old), \
-                mock.patch.object(old, "_fetch_openai_prices",
-                                  lambda: old._parse_openai_prices(page.decode())), \
-                mock.patch.object(old, "_load_official_pricing", lambda: {}), \
-                mock.patch.object(old, "_time") as fake_time, \
-                contextlib.redirect_stdout(io.StringIO()) as printed:
-            fake_time.time.return_value = 1_800_000_000
-            old._update_openai_prices()
-        outputs.append((json.load(open(official_old)), printed.getvalue().strip()))
         line = pricing_update.update_openai(fetch=lambda: page, now=1_800_000_000)
-        outputs.append((json.load(open(pricing_update.official_path())), line))
-        self.assertEqual(differences(*outputs), [])
-        self.assertEqual(outputs[1][1], "已核对 4 个 OpenAI 官方模型价格")
+        recorded = sample("openai_official_update")
+        self.assertEqual(differences(recorded, {"file": json.load(open(pricing_update.official_path())), "line": line}), [])
+        self.assertEqual(line, "已核对 4 个 OpenAI 官方模型价格")
 
     def test_update_prices_records_state_and_exit_codes(self):
         calls = []
@@ -512,40 +475,22 @@ class PricingTests(Isolated):
         self.assertEqual(called, [])
         self.assertEqual(json.load(open(pricing_update.state_path()))["scheduled_at"], 0)
 
-    def test_refresh_due_matches_old_script(self):
-        old = old_module()
-        now = 10_000_000
-        fresh = {"last_attempt": now - 600, "catalog_checked_at": now, "openai_checked_at": now,
-                 "checked_models": ["a"], "errors": []}
-        cases = [({}, ()), (fresh, ()), (fresh, ("b",)), (fresh, ("a",)),
-                 (dict(fresh, last_attempt=now - 10), ("b",)), (dict(fresh, errors=["x"], last_attempt=now - 1000), ()),
-                 (dict(fresh, errors=["x"], last_attempt=now - 4000, catalog_checked_at=0), ()),
-                 (dict(fresh, unknown_signature=pricing_update.signature(["b"])), ("b",)),
-                 (dict(fresh, catalog_checked_at=now - 90000), ()), (None, ("z",))]
-        for state, unknown in cases:
-            with mock.patch.object(old, "_OFFICIAL_PRICING_DB", {"x": 1}):
-                expected = old._pricing_refresh_due(state, unknown, now)
-            self.assertEqual(pricing_update.refresh_due(state, unknown, now, official_known=True), expected, (state, unknown))
-        with mock.patch.object(old, "_OFFICIAL_PRICING_DB", {}):
-            self.assertEqual(pricing_update.refresh_due(fresh, (), now, official_known=False),
-                             old._pricing_refresh_due(fresh, (), now))
+    def test_refresh_due_equals_the_recorded_answers(self):
+        rows = sample("refresh_due")
+        self.assertEqual(len(rows), 11)
+        for row in rows:
+            self.assertEqual(pricing_update.refresh_due(row["state"], tuple(row["unknown"]), row["now"],
+                                                        official_known=row["official_known"]),
+                             row["expected"], row)
 
-    def test_update_unknown_matches_old_script(self):
-        old = old_module()
+    def test_update_unknown_writes_the_recorded_output_and_overrides(self):
         self.seed_prices()
-        names = ["claude-sonnet-5.5", "qwen3.9-max", "totally-new-thing", "vendor/other-flash", "gpt-5.6-sol", "<synthetic>"]
-        old_overrides = os.path.join(self.work, "old-overrides.json")
-        shutil.copy(os.path.join(self.tokei_home, "pricing_overrides.json"), old_overrides)
-        with mock.patch.object(old, "OVERRIDES_FILE", old_overrides), \
-                mock.patch.object(old, "_scan_local_models", lambda: set(names)), \
-                contextlib.redirect_stdout(io.StringIO()) as printed:
-            old.update_unknown()
+        recorded = sample("update_unknown")
         out = io.StringIO()
-        self.assertEqual(pricing_update.update_unknown(models=names, out=out), 0)
-        self.assertEqual(differences(json.loads(printed.getvalue()), json.loads(out.getvalue())), [])
-        self.assertEqual(differences(json.load(open(old_overrides)),
+        self.assertEqual(pricing_update.update_unknown(models=recorded["models"], out=out), 0)
+        self.assertEqual(differences(recorded["output"], json.loads(out.getvalue())), [])
+        self.assertEqual(differences(recorded["overrides"],
                                      json.load(open(os.path.join(self.tokei_home, "pricing_overrides.json")))), [])
-        self.assertEqual(out.getvalue().strip(), printed.getvalue().strip())
 
     def test_update_unknown_when_everything_matches(self):
         self.seed_prices()
@@ -662,37 +607,32 @@ class PricingTests(Isolated):
 # ---------------------------------------------------------------- Grok Bot 导入
 
 class GrokBotImportTests(Isolated):
-    def run_both(self, args, kind="normal"):
-        old = old_module()
-        archive_old = os.path.join(self.work, "old-archive.json")
-        archive_new = os.path.join(self.work, "new-archive.json")
-        results = []
-        for which in ("old", "new"):
-            out, err = io.StringIO(), io.StringIO()
-            if which == "old":
-                with mock.patch.object(old, "_grok_bot_export_path", return_value=archive_old), \
-                        mock.patch.object(old.sys, "argv", ["usage.30s.py", "--import-grok-bot-usage", *args]), \
-                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = old.import_grok_bot_export()
-            else:
-                with mock.patch.object(grok_bot_import, "export_path", return_value=archive_new):
-                    code = grok_bot_import.run(args, out=out, err=err)
-            results.append((code, out.getvalue(), err.getvalue()))
-        archives = [json.load(open(p)) if os.path.exists(p) else None for p in (archive_old, archive_new)]
-        return results, archives, (archive_old, archive_new)
+    def run_new(self, args):
+        """跑一次导入，结果写成和样本同样的形状（路径换成占位符）。"""
+        archive = os.path.join(self.work, "archive.json")
+        if os.path.exists(archive):
+            os.remove(archive)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(grok_bot_import, "export_path", return_value=archive):
+            code = grok_bot_import.run(args, out=out, err=err)
 
-    def test_import_matches_the_old_script_and_keeps_no_private_values(self):
+        def plain(text):
+            return text.replace(SHELL, "<SHELL>").replace(self.work, "<WORK>")
+
+        return {"code": code, "stdout": plain(out.getvalue()), "stderr": plain(err.getvalue()),
+                "archive": json.load(open(archive)) if os.path.exists(archive) else None}
+
+    def test_import_equals_the_recorded_result_and_keeps_no_private_values(self):
         csv_path = os.path.join(SHELL, "grok_bot_usage.csv")
-        results, archives, paths_ = self.run_both([csv_path, "2026-12-01"])
-        self.assertEqual(results[0], results[1])
-        self.assertEqual(differences(*archives), [])
-        self.assertEqual(results[1][0], 0)
-        self.assertEqual(json.loads(results[1][1]), {"from": "2026-12-10", "through": "2026-12-11", "days": 2,
-                                                     "tokens": 106, "events": 2})
-        day = archives[1]["2026-12-10"]
+        result = self.run_new([csv_path, "2026-12-01"])
+        self.assertEqual(differences(sample("grok_bot_import")["normal"], result), [])
+        self.assertEqual(result["code"], 0)
+        self.assertEqual(json.loads(result["stdout"]), {"from": "2026-12-10", "through": "2026-12-11", "days": 2,
+                                                        "tokens": 106, "events": 2})
+        day = result["archive"]["2026-12-10"]
         self.assertEqual((day["in"], day["out"], day["cr"], day["cw"], day["tokens"], day["requests"]), (18, 9, 70, 3, 100, 1))
-        self.assertEqual(set(archives[1]["2026-12-11"]["models"]), {"unknown"})
-        text = open(paths_[1]).read()
+        self.assertEqual(set(result["archive"]["2026-12-11"]["models"]), {"unknown"})
+        text = json.dumps(result)
         for private in ("bill-1", "fixture-principal", "fixture@example.invalid"):
             self.assertNotIn(private, text)
 
@@ -708,19 +648,22 @@ class GrokBotImportTests(Isolated):
             grok_bot_import.run([csv_path, "2026-12-01"], out=io.StringIO())
         self.assertEqual(json.load(open(archive))["2026-12-10"]["tokens"], 9999)
 
-    def test_error_cases_match_the_old_script(self):
+    def test_error_cases_equal_the_recorded_results(self):
         csv_path = os.path.join(SHELL, "grok_bot_usage.csv")
         bad = os.path.join(self.work, "bad.csv")
         open(bad, "w").write("a,b\n1,2\n")
         two = os.path.join(self.work, "two.csv")
         text = open(csv_path, encoding="utf-8").read().replace("fixture-principal", "p2", 1)
         open(two, "w", encoding="utf-8").write(text)
-        for args in ([bad, "2026-12-01"], [csv_path, "2027-01-01"], [csv_path, "bad-date"], [two, "2026-12-01"],
-                     [os.path.join(self.work, "missing.csv"), "2026-12-01"], [csv_path]):
-            results, archives, _ = self.run_both(args)
-            self.assertEqual(results[0], results[1], args)
-            self.assertEqual(results[1][0], 1, args)
-            self.assertEqual(archives, [None, None])
+        recorded = sample("grok_bot_import")["errors"]
+        cases = {"bad_header": [bad, "2026-12-01"], "future_date": [csv_path, "2027-01-01"],
+                 "bad_date": [csv_path, "bad-date"], "two_principals": [two, "2026-12-01"],
+                 "missing_file": [os.path.join(self.work, "missing.csv"), "2026-12-01"], "no_date": [csv_path]}
+        self.assertEqual(set(cases), set(recorded))
+        for name, args in cases.items():
+            result = self.run_new(args)
+            self.assertEqual(differences(recorded[name], result), [], name)
+            self.assertEqual((result["code"], result["archive"]), (1, None), name)
 
     def test_authorization_is_required(self):
         err = io.StringIO()
@@ -728,8 +671,7 @@ class GrokBotImportTests(Isolated):
         self.assertEqual(grok_bot_import.run([os.path.join(SHELL, "grok_bot_usage.csv"), "2026-12-01"], ctx=ctx, err=err), 1)
         self.assertEqual(err.getvalue().strip(), "Grok Bot import: An active Grok Bot authorization is required")
 
-    def test_archive_location_follows_the_old_scope(self):
-        old = old_module()
+    def test_archive_location_equals_the_recorded_scope(self):
         account = "a" * 64
         secrets = os.path.join(self.work, "secrets.json")
         json.dump({"cursor-accounts": json.dumps({"active": account, "accounts": {account: {}}})}, open(secrets, "w"))
@@ -737,11 +679,7 @@ class GrokBotImportTests(Isolated):
         open(marker, "w").write("x")
         env = {"TOKEI_GROK_BOT_SECRETS": secrets, "TOKEI_GROK_BOT_AUTH_MARKER": marker, "TOKEI_GROK_BOT_QUOTA": "1"}
         path = grok_bot_import.export_path(Context(env))
-        with mock.patch.object(old, "_USER_DIR", self.tokei_home), \
-                mock.patch.object(old, "_provider_quota_enabled", lambda name: True), \
-                mock.patch.object(old, "_grok_bot_active_account_id", lambda: account), \
-                mock.patch.object(old, "_grok_bot_authorization_generation", lambda: 1):
-            self.assertEqual(path, old._grok_bot_export_path())
+        self.assertEqual(os.path.relpath(path, self.tokei_home), sample("grok_bot_archive_path")["relative_to_state_dir"])
         self.assertEqual(grok_bot_import.export_path(Context({**env, "TOKEI_GROK_BOT_QUOTA": "0"})), None)
         os.remove(marker)
         self.assertIsNone(grok_bot_import.export_path(Context(env)))

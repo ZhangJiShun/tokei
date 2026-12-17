@@ -1,32 +1,29 @@
-"""额度对比的回放工具：让旧脚本和新采集器对同一份录好的样本各算一遍。
+"""额度样本的回放工具：新采集器对同一份录好的样本重放，结果与 expected.json 比。
 
 额度是联网实时数据，先后两次请求结果会变，所以不直接比线上结果，而是：
 - 每个样本（case）是一个目录：case.json 写明固定时刻、环境变量、录好的 HTTP 应答和命令输出，
   home/ 是放进临时 HOME 的文件（凭据文件用假的、配置、已有缓存）；
 - 新采集器用 ReplayContext 跑（时间固定，请求和命令按样本应答）；
-- 旧脚本在子进程里跑：冻结 time.time / datetime.now，把 urllib 和 subprocess.run 换成同一份样本应答；
-- 两边比四样东西：返回值、发出的请求（方法、地址、请求头、请求体）、跑过的命令、写下的状态文件。
+- 比四样东西：返回值、发出的请求（方法、地址、请求头、请求体）、跑过的命令、写下的状态文件。
 
-expected.json 是旧脚本对这份样本算出的结果（scripts/collector_compare.py --quotas --write-golden 生成），
-测试只拿新采集器去比它，不再依赖旧脚本。
+expected.json 是样本当初由旧脚本算出的结果（旧脚本已删除，不再重新生成；之后改行为时人工改它并写明原因）。
 
 case.json 字段：
     now        固定时刻（epoch 秒）
     tz         时区（默认 Asia/Shanghai）
     env        额外环境变量（只有这些和 HOME/TZ；所有 TOKEI_* 先清空）
-    call       {"old": 旧脚本函数名（无参调用）, "new": "模块名" 或 "模块名:函数名"（参数为 ctx，默认 fetch）}
+    call       {"new": "模块名" 或 "模块名:函数名"（参数为 ctx，默认 fetch）}
     http       [{"method", "url", "status", "headers"?, "json" | "body" | "error": {"type", "message"}}]
                同一请求录了多条就按顺序依次应答，用完后重复最后一条；没录的请求按网络不通处理
     commands   [{"argv": [...], "returncode", "stdout", "stderr"} 或 {"argv": [...], "timeout": true}]
                argv_prefix 代替 argv 时按前缀匹配；没录的命令按“找不到程序”处理
-    hooks      可选：tests/collector/quota_hooks/<名字>.py，提供 patch_old(old, case) / patch_new(ctx, case)；
+    hooks      可选：tests/collector/quota_hooks/<名字>.py，提供 patch_new(ctx, case)；
                patch_new 改了模块级的东西要返回一个还原函数（新采集器在测试进程里跑，不还原会串到别的测试）
     ignore_state 不比较的状态文件（相对 HOME）
 """
 
 import copy
 import importlib
-import io
 import json
 import os
 import shutil
@@ -38,7 +35,6 @@ import urllib.error
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 CASES_ROOT = os.path.join(HERE, "fixtures", "quotas")
-OLD_SCRIPT = os.path.join(REPO, "usage.30s.py")
 DEFAULT_TZ = "Asia/Shanghai"
 STATE_DIR = ".tokei"
 
@@ -282,7 +278,7 @@ def run_new(case):
 
 
 def _call(function):
-    """调用并把抛出的异常记成 {"raised": "类型: 信息"}（旧脚本联网失败时直接抛，由外层记进 errors）。"""
+    """调用并把抛出的异常记成 {"raised": "类型: 信息"}（联网失败时直接抛，由外层记进 errors）。"""
     try:
         return function()
     except Exception as error:
@@ -310,151 +306,6 @@ def _plain(value):
     """转成 JSON 能表示的样子（集合按排序列表），两边才能逐字段比。"""
     return json.loads(json.dumps(value, ensure_ascii=False, default=lambda v: sorted(v)
                                  if isinstance(v, (set, frozenset)) else str(v)))
-
-
-# ---------------------------------------------------------------- 旧脚本：子进程里冻结时钟、替换联网和命令
-
-def run_old(case):
-    """在子进程里跑旧脚本的对应函数 → 与 run_new 同样结构。"""
-    work = tempfile.mkdtemp(prefix="tokei-quota-old-")
-    try:
-        home = prepare_home(case, work)
-        env = case_env(case, home)
-        out = os.path.join(work, "old.json")
-        command = [sys.executable, os.path.abspath(__file__), "--run-old", case["_dir"], home, out]
-        subprocess.run(command, check=True, env=env, cwd=REPO)
-        with open(out, "r", encoding="utf-8") as handle:
-            return json.load(handle)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-
-
-def _freeze_clock(moment):
-    import datetime as datetime_module
-    import time
-
-    real_datetime, real_date = datetime_module.datetime, datetime_module.date
-
-    class FrozenDatetime(real_datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return cls.fromtimestamp(moment, tz)
-
-        @classmethod
-        def utcnow(cls):
-            return cls.fromtimestamp(moment, datetime_module.timezone.utc).replace(tzinfo=None)
-
-        @classmethod
-        def today(cls):
-            return cls.fromtimestamp(moment)
-
-    class FrozenDate(real_date):
-        @classmethod
-        def today(cls):
-            return real_datetime.fromtimestamp(moment).date()
-
-    datetime_module.datetime = FrozenDatetime
-    datetime_module.date = FrozenDate
-    time.time = lambda: float(moment)
-    time.time_ns = lambda: int(moment * 1_000_000_000)
-
-
-class _FakeResponse(io.BytesIO):
-    def __init__(self, status, headers, data):
-        super().__init__(data)
-        self.status = self.code = status
-        self.headers = self.msg = _HeaderView(headers)
-
-    def getcode(self):
-        return self.status
-
-    def info(self):
-        return self.headers
-
-    def geturl(self):
-        return ""
-
-
-class _HeaderView(dict):
-    def get_all(self, name, default=None):
-        value = self.get(name)
-        return [value] if value is not None else default
-
-    def items(self):
-        return list(super().items())
-
-
-def _patch_old_io(recordings):
-    import urllib.request
-
-    def fake_open(self, fullurl, data=None, timeout=None):
-        if isinstance(fullurl, str):
-            fullurl = urllib.request.Request(fullurl, data=data)
-        body = fullurl.data if fullurl.data is not None else data
-        headers = dict(fullurl.header_items())
-        status, response_headers, payload = recordings.answer_http(
-            fullurl.get_method(), fullurl.full_url, headers, body)
-        if 200 <= status < 300:
-            return _FakeResponse(status, response_headers, payload)
-        raise urllib.error.HTTPError(fullurl.full_url, status, f"HTTP {status}",
-                                     _HeaderView(response_headers), io.BytesIO(payload))
-
-    urllib.request.OpenerDirector.open = fake_open
-
-    real_run = subprocess.run
-
-    def fake_run(args, *pargs, **kwargs):
-        argv = [args] if isinstance(args, str) else list(args)
-        input_data = kwargs.get("input")
-        try:
-            code, stdout, stderr = recordings.answer_command(argv, input_data)
-        except subprocess.TimeoutExpired:
-            raise
-        text = kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding")
-        if text:
-            stdout, stderr = stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace")
-        capture = kwargs.get("capture_output") or kwargs.get("stdout") is not None
-        result = subprocess.CompletedProcess(argv, code, stdout if capture else None,
-                                             stderr if capture else None)
-        if kwargs.get("check") and code:
-            raise subprocess.CalledProcessError(code, argv, result.stdout, result.stderr)
-        return result
-
-    subprocess.run = fake_run
-
-    def fake_popen(args, *pargs, **kwargs):
-        argv = [args] if isinstance(args, str) else list(args)
-        recordings.command_log.append({"argv": [str(part) for part in argv], "input": None,
-                                       "popen": True})
-        raise FileNotFoundError(2, "No such file or directory", argv[0] if argv else "")
-
-    subprocess.Popen = fake_popen
-    return real_run
-
-
-def _old_main(case_dir, home, out):
-    import time
-    time.tzset()
-    case = load_case(case_dir)
-    _freeze_clock(float(case["now"]))
-    recordings = Recordings(case)
-    before = snapshot_state(home)
-    _patch_old_io(recordings)
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("tokei_old_collector", OLD_SCRIPT)
-    old = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(old)
-    hooks = _hooks(case)
-    if hooks is not None and hasattr(hooks, "patch_old"):
-        hooks.patch_old(old, case)
-    output = _call(getattr(old, case["call"]["old"]))
-    after = snapshot_state(home)
-    result = _home_marked(_plain({"output": output, "requests": recordings.request_log,
-                                  "commands": recordings.command_log,
-                                  "state": changed_state(before, after, case.get("ignore_state") or ())}),
-                          home)
-    with open(out, "w", encoding="utf-8") as handle:
-        json.dump(result, handle, ensure_ascii=False, indent=1, sort_keys=True)
 
 
 # ---------------------------------------------------------------- 比较
@@ -491,12 +342,3 @@ def differences(old, new, where="", limit=60):
 def _short(value):
     text = json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= 200 else text[:197] + "..."
-
-
-if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--run-old":
-        sys.path.insert(0, HERE)
-        _old_main(*sys.argv[2:5])
-    else:
-        print("仅供 scripts/collector_compare.py --quotas 和测试内部调用", file=sys.stderr)
-        sys.exit(2)

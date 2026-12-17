@@ -58,10 +58,10 @@ Grok Bot 的活动数）和 `_recalc_costs`（按价格表重算成本、单价�
 - 账本不再每轮白写：CodeBuddy 不在无单价迁移名单里，以前每轮都“迁移”一次并标脏。
 
 App 已改用新采集器：包内 `collector` 目录直接运行；`tokei-collector.pyz` 装到 `~/.tokei` 并随发布页上传，供 Linux 同步设备下载。
-验证：
-- `python3 scripts/collector_shadow.py`：本机数据的副本上旧脚本和新采集器各刷新一次，比 `--json` 输出、写回的 `ledger.json`、
+迁移时的验证（对应脚本已随旧脚本一起删除，结果当时已得出）：
+- 整体对照：本机数据的副本上旧脚本和新采集器各刷新一次，比 `--json` 输出、写回的 `ledger.json`、
   `quota_anchors.json`、`antigravity_quota_usage.json`，再比 `--dashboard`、`--projects`、`--quota-detail`。
-- `python3 scripts/collector_compare_commands.py --diagnose-extras`：逐个工具对照 `hours` 和 `project_usage_days`。
+- 逐个工具对照 `hours` 和 `project_usage_days`。
 
 第 4 批有意不照搬的副作用：
 - DeepSeek Harness 解压缓存目录的清理（`_deepseek_sweep_decompressed_cache`）：采集器只读，改由 App 负责解压的那段

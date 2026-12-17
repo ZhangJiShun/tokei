@@ -1,6 +1,6 @@
 """查询命令（统计页、回顾页、项目足迹）：虚构样本上的输出必须和旧脚本当时的输出逐字段一致。
 
-样本由 scripts/make_command_fixtures.py 生成（inputs.json 是新采集器形状的输入，expected.json 是旧脚本在同一份数据上的输出）。
+样本是迁移时由旧脚本生成后入库的（inputs.json 是新采集器形状的输入，expected.json 是旧脚本在同一份数据上的输出）。
 """
 
 import json

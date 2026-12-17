@@ -2,7 +2,7 @@
 
 形状见 collector/commands/inputs.py：{日期: {项目路径: {tokens, cost, cost_cny, models, sessions}}}，
 没有项目路径的用量（只有记录型工具会有）记在 "" 下；每天的 hours 是 24 个整数。
-数值与旧脚本的扫描缓存对过（scripts/collector_compare_commands.py --diagnose-extras）。
+数值迁移时与旧脚本的扫描缓存逐项对过。
 """
 
 from collector.tools import (copilot, deepseek_harness, devin, grok, hermes, mimocode, minimax, opencode,
