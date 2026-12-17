@@ -1,54 +1,61 @@
-"""A refreshed native metric grid must match a fresh render of the same data."""
-from pathlib import Path
+"""刷新后的原生指标网格，必须和同一份数据直接渲染出来的一模一样。"""
 import tempfile
 import unittest
+from pathlib import Path
 
 from _swift_harness import ROOT, SRC, run_swift_check, skip_unless_macos_swift
 
 
-def source_block(source, marker):
-    """Compile the production renderer directly; do not maintain a test copy."""
-    start = source.index(marker)
-    opening = source.index("{", start)
-    depth, end = 1, opening + 1
-    while depth:
-        depth += (source[end] == "{") - (source[end] == "}")
-        end += 1
-    return source[start:end]
+def block_from(text, marker):
+    """按花括号配平，把生产代码里的一整块原样截出来，测试里不留第二份拷贝。"""
+    first = text.index(marker)
+    level, cursor = 0, text.index("{", first)
+    while True:
+        char = text[cursor]
+        level += char == "{"
+        level -= char == "}"
+        cursor += 1
+        if level == 0:
+            return text[first:cursor]
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def assemble_harness():
+    panel = "\n".join(read(part) for part in sorted(SRC.glob("PanelView*.swift")))
+    design, theme = read(SRC / "Design.swift"), read(SRC / "Theme.swift")
+    identity_marker = "private enum MetricGridCell: Identifiable"
+    pieces = {
+        "PRODUCTION_INK": block_from(theme, "extension View {\n    /// 一句话定字号"),
+        "PRODUCTION_REVEAL": "\n".join([
+            block_from(design, "struct RevealGrow: Equatable"),
+            block_from(design, "private struct RevealGrowKey: EnvironmentKey"),
+            block_from(design, "extension EnvironmentValues {\n    var revealGrow")]),
+        "PRODUCTION_CELLS": block_from(design, "struct MetricCell: View") + "\n"
+                            + block_from(design, "struct RingMetricCell: View"),
+        "PRODUCTION_METRIC": block_from(panel, "struct Metric {"),
+        "PRODUCTION_IDENTITY": block_from(panel, identity_marker) if identity_marker in panel else "",
+        "PRODUCTION_GRID": "@ViewBuilder\n" + block_from(panel, "func metricGrid("),
+    }
+    template = read(ROOT / "tests/swift/MetricGridRefreshCheck.swift.in")
+    for key, code in pieces.items():
+        template = template.replace(f"/* {key} */", code)
+    return template
 
 
 @skip_unless_macos_swift("Native SwiftUI grid is macOS-only")
-class MetricGridRefreshTests(unittest.TestCase):
-    def test_updates_do_not_keep_old_metric_cells(self):
-        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((SRC).glob("PanelView*.swift")))
-        design = (SRC / "Design.swift").read_text(encoding="utf-8")
-        source = (ROOT / "tests/swift/MetricGridRefreshCheck.swift.in").read_text(encoding="utf-8")
-        cells = source_block(design, "struct MetricCell: View")
-        cells += "\n" + source_block(design, "struct RingMetricCell: View")
-        reveal = source_block(design, "struct RevealGrow: Equatable")
-        reveal += "\n" + source_block(design, "private struct RevealGrowKey: EnvironmentKey")
-        reveal += "\n" + source_block(design, "extension EnvironmentValues {\n    var revealGrow")
-        theme = (SRC / "Theme.swift").read_text(encoding="utf-8")
-        source = source.replace("/* PRODUCTION_INK */", source_block(theme, "extension View {\n    /// 一句话定字号"))
-        source = source.replace("/* PRODUCTION_REVEAL */", reveal)
-        identity_marker = "private enum MetricGridCell: Identifiable"
-        identity = source_block(panel, identity_marker) if identity_marker in panel else ""
-        source = source.replace("/* PRODUCTION_CELLS */", cells)
-        source = source.replace("/* PRODUCTION_METRIC */", source_block(panel, "struct Metric {"))
-        source = source.replace("/* PRODUCTION_IDENTITY */", identity)
-        source = source.replace("/* PRODUCTION_GRID */", "@ViewBuilder\n" + source_block(panel, "func metricGrid("))
-        with tempfile.TemporaryDirectory(prefix="tokei-grid-regression-") as tmp:
-            directory = Path(tmp)
-            swift = directory / "check.swift"
-            swift.write_text(source, encoding="utf-8")
-            result = run_swift_check(
-                [swift],
-                args=(str(directory / "renders"),),
-                parse_as_library=False,
-                module_name="MetricGridRefreshCheck",
-                run_timeout=60,
-            )
-            self.assertIn("native rendered updates: 40, failures: 0", result.stdout)
+class MetricGridUpdateTests(unittest.TestCase):
+    def test_refresh_leaves_no_stale_metric_cells(self):
+        program = assemble_harness()
+        with tempfile.TemporaryDirectory(prefix="tokei-grid-regression-") as scratch:
+            work = Path(scratch)
+            (work / "check.swift").write_text(program, encoding="utf-8")
+            outcome = run_swift_check([work / "check.swift"], args=(str(work / "renders"),),
+                                      parse_as_library=False, module_name="MetricGridRefreshCheck",
+                                      run_timeout=60)
+        self.assertIn("native rendered updates: 40, failures: 0", outcome.stdout)
 
 
 if __name__ in ("__main__",):
