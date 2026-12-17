@@ -31,8 +31,7 @@ class SyncSnapshotSafetyTests(SnapshotCase):
         self.assertIn("DispatchQueue.main.asyncAfter(deadline: .now() + 5", store)
         self.assertIn('@Published var syncStatus = ""', store)
         # 同步结果带退出原因回到界面；推送只推审计过的提交号，不再盲推 HEAD、不吞错误
-        for needle in ("completion:", "@escaping (GitSyncResult) -> Void"):
-            self.assertIn(needle, sync)
+        self.assertIn("completion: @escaping (GitSyncResult) -> Void", sync)
         self.assertIn('g push origin "${audited}:refs/heads/main"', sync)
         self.assertNotIn("push origin HEAD", sync)
         self.assertNotIn("2>/dev/null; git push", sync)

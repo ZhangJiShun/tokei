@@ -94,7 +94,7 @@ const scenarios = {
     });
     const tiny = windowsResponse();
     firstGroup(tiny).window_limits[0].less_than_one_percent = true;
-    assert.ok(project(tiny).windows[0].less_than_one_percent);
+    assert.equal(project(tiny).windows[0].less_than_one_percent, true);
   },
 
   '观察器忽略别的域名，只转发成功的概览响应里最少的那部分': async () => {

@@ -26,7 +26,7 @@ class ClaudeQuotaCacheTests(CodexTestCase):
         return os.path.join(paths.user_dir(), quota.STATE_FILE)
 
     def iso(self, epoch):
-        return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f+00:00").replace("+00:00", "Z")
+        return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).isoformat().replace("+00:00", "Z")
     def payload(self, q5, q7, qf=None):
         payload = {"five_hour": {"utilization": q5, "resets_at": self.iso(self.now + 3600)},
                    "seven_day": {"utilization": q7, "resets_at": self.iso(self.now + 7 * 86400)}}
