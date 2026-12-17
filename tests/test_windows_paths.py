@@ -1,10 +1,13 @@
+"""Windows 目录的发现：环境变量里的候选路径、AppData 下的默认位置。"""
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_codex_limits import USAGE
+import codex_support  # noqa: F401  先把 tests/collector 放进导入路径
+from collector.core import paths
+from collector.tools import devin, grok_bot
 
 
 class WindowsPathDiscoveryTests(unittest.TestCase):
@@ -17,73 +20,30 @@ class WindowsPathDiscoveryTests(unittest.TestCase):
                 "TOKEI_TEST_ROOT": tmp,
                 "TOKEI_TEST_PATHS": configured,
             }):
-                paths = USAGE._path_candidates(
-                    "TOKEI_TEST_PATHS", "$TOKEI_TEST_ROOT/second")
+                found = paths.candidates("TOKEI_TEST_PATHS", "$TOKEI_TEST_ROOT/second")
 
-        self.assertEqual(paths, [os.path.abspath(first), os.path.abspath(second)])
+        self.assertEqual(found, [os.path.abspath(first), os.path.abspath(second)])
 
     def test_appdata_candidates_feed_each_supported_discovery_layer(self):
+        # 新采集器只有 Devin 数据库、Grok Bot 目录、豆包 Work 还会去 AppData 里找；
+        # 旧脚本的 Gemini / OpenCode / Qoder / Claude 缓存的 AppData 位置在新采集器里没有对应，见提交说明。
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             roaming = root / "AppData" / "Roaming"
             local = root / "AppData" / "Local"
 
-            gemini_root = roaming / "Gemini" / "conversations"
-            gemini_file = gemini_root / "project" / "chats" / "session-win.json"
-            gemini_file.parent.mkdir(parents=True)
-            gemini_file.write_text("{}", encoding="utf-8")
+            devin_db = local / "devin" / "cli" / "sessions.db"
+            devin_db.parent.mkdir(parents=True)
+            devin_db.write_bytes(b"sqlite")
 
-            opencode_data = roaming / "opencode"
-            opencode_db = opencode_data / "opencode.db"
-            opencode_messages = opencode_data / "storage" / "message"
-            opencode_messages.mkdir(parents=True)
-            opencode_db.write_bytes(b"sqlite")
+            bot_root = roaming / "Grok Bot" / "sand-client-persistence"
+            bot_root.mkdir(parents=True)
 
-            qoder_db = roaming / "QoderWork" / "data" / "agents.db"
-            qoder_ide_db = roaming / "Qoder" / "SharedClientCache" / "cache" / "db" / "local.db"
-            qoder_db.parent.mkdir(parents=True)
-            qoder_ide_db.parent.mkdir(parents=True)
-            qoder_db.write_bytes(b"sqlite")
-            qoder_ide_db.write_bytes(b"sqlite")
-
-            claude_cache = roaming / "Claude" / "Cache" / "Cache_Data"
-            claude_cache.mkdir(parents=True)
-            cache_file = claude_cache / "entry_0"
-            cache_file.write_bytes(b"cache")
-
-            env = {
-                "TOKEI_GEMINI_DIR": "",
-                "TOKEI_OPENCODE_DATA_DIR": "",
-                "TOKEI_OPENCODE_DIR": "",
-                "TOKEI_QODER_DB": "",
-                "TOKEI_QODER_IDE_DB": "",
-                "TOKEI_CLAUDE_CACHE_DIR": "",
-                "MIMOCODE_HOME": "",
-                "XDG_DATA_HOME": "",
-            }
-            with mock.patch.dict(os.environ, env), \
-                 mock.patch.object(USAGE, "GEMINI_DIR", str(root / "missing-gemini")), \
-                 mock.patch.object(USAGE, "GEMINI_DIRS", [str(gemini_root)]), \
-                 mock.patch.object(USAGE, "OPENCODE_DATA_DIR", str(root / "missing-opencode")), \
-                 mock.patch.object(USAGE, "OPENCODE_DATA_DIRS", [str(opencode_data)]), \
-                 mock.patch.object(USAGE, "OPENCODE_DB", str(root / "missing.db")), \
-                 mock.patch.object(USAGE, "OPENCODE_DIR", str(root / "missing-messages")), \
-                 mock.patch.object(USAGE, "_QODER_DB", str(root / "missing-qoder.db")), \
-                 mock.patch.object(USAGE, "QODER_DB_PATHS", [str(qoder_db)]), \
-                 mock.patch.object(USAGE, "QODER_IDE_DB", str(root / "missing-qoder-ide.db")), \
-                 mock.patch.object(USAGE, "QODER_IDE_DB_PATHS", [str(qoder_ide_db)]), \
-                 mock.patch.object(USAGE, "CLAUDE_CACHE", str(root / "missing-cache")), \
-                 mock.patch.object(USAGE, "CLAUDE_CACHE_DIRS", [str(claude_cache)]), \
-                 mock.patch.object(USAGE, "APPDATA", str(roaming)), \
-                 mock.patch.object(USAGE, "LOCALAPPDATA", str(local)):
-                self.assertEqual(USAGE._gemini_session_files(), [str(gemini_file.resolve())])
-                self.assertEqual(USAGE._opencode_db_paths(), [str(opencode_db.resolve())])
-                self.assertEqual(USAGE._opencode_json_dirs(), [str(opencode_messages.resolve())])
-                self.assertEqual(USAGE._qoder_db_path(), str(qoder_db))
-                self.assertEqual(USAGE._qoder_ide_db_path(), str(qoder_ide_db))
-                self.assertEqual([r["path"] for r in USAGE._claude_cache_records()], [str(cache_file.resolve())])
-                with mock.patch.object(USAGE.os, "name", "nt"):
-                    self.assertEqual(USAGE._mimocode_data_dirs()[0], str(local / "mimocode"))
+            env = {"HOME": str(root), "APPDATA": str(roaming), "LOCALAPPDATA": str(local),
+                   "TOKEI_DEVIN_CLI_DB": "", "TOKEI_GROK_BOT_DIR": ""}
+            with mock.patch.dict(os.environ, env):
+                self.assertEqual(devin.database(), str(devin_db.resolve()))
+                self.assertEqual(grok_bot.roots(), [str(bot_root.resolve())])
 
 
 if __name__ == "__main__":

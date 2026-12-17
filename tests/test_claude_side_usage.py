@@ -3,85 +3,41 @@
 真实来源（Claude Code 2.1.x）：WebSearch / WebFetch 由小模型 claude-haiku-5-5 代办，
 主模型自己的上下文压缩等调用也不写消息；会话结束时追加一行
 {"type":"cost-state","sessionId":…,"modelUsage":{模型:{inputTokens,…,webSearchRequests,costUSD}}}，
-续聊时从上一行恢复后接着累加。
+续聊时从上一行恢复后接着累加。照新采集器 collector/tools/claude.py（side_calls / continuations）。
 """
+import hashlib
 import json
-import tempfile
-import unittest
-from datetime import datetime, timedelta
-from pathlib import Path
+import os
+from datetime import timedelta
 
-from test_codex_limits import USAGE
+from codex_support import ClaudeTestCase, claude_assistant, claude_user, cost_state, compact
+from collector.commands.quota_events import EventSource
+from collector.core import ledger as ledger_module
+from collector.core.pricing import strip_context_suffix
+from collector.tools import claude
 
 OPUS = "claude-opus-5-5"
 HAIKU = "claude-haiku-5-5"
-
-
-def compact(record):
-    return json.dumps(record, separators=(",", ":"))
+NAMES = {"Opus 5.5": OPUS, "Haiku 5.5": HAIKU}
 
 
 def user(uuid, when):
-    # 与真实日志一致的键序与紧凑格式，scan 才会把它认作增量续读的切点
-    return compact({"parentUuid": None, "isSidechain": False, "type": "user",
-                    "message": {"role": "user", "content": "hi"},
-                    "uuid": uuid, "timestamp": when.isoformat()})
+    return claude_user(uuid, when)
 
 
-def assistant(message_id, when, model=OPUS, inp=0, out=0, cr=0, cw=0, searches=0,
-              cw5=None, cw1=None, fetches=0):
-    usage = {"input_tokens": inp, "output_tokens": out,
-             "cache_read_input_tokens": cr, "cache_creation_input_tokens": cw}
-    if searches or fetches:
-        usage["server_tool_use"] = {"web_search_requests": searches, "web_fetch_requests": fetches}
-    if cw5 is not None or cw1 is not None:
-        usage["cache_creation"] = {"ephemeral_5m_input_tokens": cw5,
-                                   "ephemeral_1h_input_tokens": cw1}
-    return compact({"parentUuid": None, "isSidechain": False, "type": "assistant",
-                    "timestamp": when.isoformat(), "requestId": "req-" + message_id,
-                    "cwd": "/tmp/claude-project",
-                    "message": {"id": message_id, "model": model, "usage": usage}})
+def assistant(message_id, when, model=OPUS, **kw):
+    return claude_assistant(message_id, when, model=model, **kw)
 
 
-def cost_state(session_id, models, start_time=0):
-    usage = {}
-    for model, u in models.items():
-        usage[model] = {"inputTokens": u.get("in", 0), "outputTokens": u.get("out", 0),
-                        "cacheReadInputTokens": u.get("cr", 0),
-                        "cacheCreationInputTokens": u.get("cw", 0),
-                        "webSearchRequests": u.get("ws", 0), "costUSD": u.get("cost_usd", 0)}
-        if "cw1" in u:
-            usage[model]["cacheCreationEphemeral5mInputTokens"] = u.get("cw5", 0)
-            usage[model]["cacheCreationEphemeral1hInputTokens"] = u["cw1"]
-    return compact({"type": "cost-state", "sessionId": session_id, "totalCostUSD": 0,
-                    "totalAPIDuration": 0, "totalAPIDurationWithoutRetries": 0,
-                    "totalToolDuration": 0, "totalLinesAdded": 0, "totalLinesRemoved": 0,
-                    "totalDuration": 0, "startTime": start_time, "modelUsage": usage,
-                    "hasUnknownModelCost": False})
-
-
-class ClaudeSideUsageTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        self.old_dir = USAGE.CLAUDE_DIR
-        USAGE.CLAUDE_DIR = self.tmp.name
-        self.cache = {"v": USAGE._SCAN_CACHE_VERSION}
-        self.now = datetime.now().astimezone().replace(microsecond=0)
-
-    def tearDown(self):
-        USAGE.CLAUDE_DIR = self.old_dir
-        self.tmp.cleanup()
-
-    def write(self, name, lines, append=False):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a" if append else "w", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
-        return path
-
+class ClaudeSideUsageTests(ClaudeTestCase):
     def scan(self, key="all"):
-        return USAGE.scan_claude(USAGE.range_bounds(), self.cache)["ranges"][key]
+        """模型行按内部 ID 取：web_searches / web_fetches 还原成旧的 ws / wf 字段名。"""
+        bucket = super().scan(key)
+        rows = {}
+        for row in bucket["models"]:
+            rows[NAMES.get(row["name"], row["name"])] = dict(row, ws=row.get("web_searches", 0),
+                                                              **({"wf": row["web_fetches"]} if "web_fetches" in row else {}))
+        return dict(bucket, models=rows)
 
     def test_haiku_search_counted_from_cost_state(self):
         self.write("project/s1.jsonl", [
@@ -120,6 +76,7 @@ class ClaudeSideUsageTests(unittest.TestCase):
         self.assertAlmostEqual(haiku["cost"], 0.020001)
 
     def test_model_fetch_counter_survives_deduplication_and_log_removal(self):
+        self.use_ledger()   # 日志删掉后靠账本留住计数
         trigger = json.loads(assistant("trigger", self.now, inp=10))
         trigger["message"]["content"] = [{"type": "tool_use", "name": "WebFetch", "id": "tool-1"}]
         path = self.write("project/fetch.jsonl", [
@@ -133,7 +90,7 @@ class ClaudeSideUsageTests(unittest.TestCase):
         self.assertEqual(models[HAIKU]["wf"], 2)
         self.assertNotIn("wf", models[OPUS])
 
-        path.unlink()
+        os.unlink(path)
         self.assertEqual(self.scan("today")["models"][HAIKU]["wf"], 2)
 
     def test_side_tokens_do_not_use_the_session_total_as_the_long_prompt_size(self):
@@ -200,11 +157,10 @@ class ClaudeSideUsageTests(unittest.TestCase):
             assistant("m1", self.now),
             cost_state("s7", {HAIKU: {"cw": 400, "cw5": 100, "cw1": 300}}),
         ])
-        side = USAGE._claude_side_events(
-            str(self.root / "project/s7.jsonl"),
-            {"events": [], "costs": [USAGE._claude_cost_state(
-                cost_state("s7", {HAIKU: {"cw": 400, "cw5": 100, "cw1": 300}}), 2,
-                self.now.timestamp())]})
+        line = cost_state("s7", {HAIKU: {"cw": 400, "cw5": 100, "cw1": 300}})
+        side = claude.side_calls(
+            os.path.join(self.claude_root(), "project/s7.jsonl"),
+            {"events": [], "costs": [claude._cost_state(line, 2, self.now.timestamp())]}, [], self.book)
         self.assertEqual((side[0]["cw5"], side[0]["cw1"]), (100, 300))
         self.assertEqual(self.scan()["models"][HAIKU]["cw"], 400)
 
@@ -224,12 +180,11 @@ class ClaudeSideUsageTests(unittest.TestCase):
         # 子代理日志（<会话>/subagents/agent-*.jsonl）不是一个新会话；它最新时，当前会话仍是主会话
         self.write("project/s9.jsonl", [assistant("m1", self.now - timedelta(seconds=30), inp=100)])
         sub = self.write("project/s9/subagents/agent-1.jsonl", [assistant("sub-1", self.now, inp=30)])
-        result = USAGE.scan_claude(USAGE.range_bounds(), self.cache)
-        sessions = result["ranges"]["all"]["sessions"]
-        self.assertEqual(sessions if isinstance(sessions, int) else len(sessions), 1)
-        self.assertEqual(result["cur"]["name"], "s9.jsonl"[:8])
-        self.assertEqual(result["cur"]["in"], 130)
-        self.assertTrue(sub.exists())
+        result = self.scan_all()
+        self.assertEqual(result["ranges"]["all"]["sessions"], 1)
+        self.assertEqual(result["session_name"], "s9.jsonl"[:8])
+        self.assertEqual(result["session_total"], 130)
+        self.assertTrue(os.path.exists(sub))
 
     def test_duplicate_subagent_message_only_subtracted_once(self):
         message = assistant("sub-1", self.now, inp=30)
@@ -259,7 +214,7 @@ class ClaudeSideUsageTests(unittest.TestCase):
             assistant("m2", self.now, inp=200),
         ])
         self.assertEqual(self.scan()["models"][HAIKU]["in"], 1000)
-        entry = self.cache["claude"][str(path)]
+        entry = self.cache_entry(path)
         self.assertEqual(len(entry["costs"]), 1)
         self.assertGreater(entry["cut"][1], entry["costs"][0]["line"])
 
@@ -269,7 +224,7 @@ class ClaudeSideUsageTests(unittest.TestCase):
         usage = self.scan()
         self.assertEqual(usage["models"][HAIKU]["in"], 1400)
         self.assertEqual(usage["models"][OPUS]["in"], 300)
-        self.assertEqual(len(self.cache["claude"][str(path)]["costs"]), 2)
+        self.assertEqual(len(self.cache_entry(path)["costs"]), 2)
 
     def test_quota_events_include_side_usage(self):
         self.write("project/s10.jsonl", [
@@ -277,7 +232,7 @@ class ClaudeSideUsageTests(unittest.TestCase):
             cost_state("s10", {OPUS: {"in": 10}, HAIKU: {"in": 900, "out": 100}}),
         ])
         self.scan()
-        totals = sorted(tokens for _, _, tokens, _ in USAGE._quota_claude_events(self.cache))
+        totals = sorted(row[2] for row in EventSource(self.book, self.cache).claude())
         self.assertEqual(totals, [10, 1000])
 
     def test_context_window_suffix_in_cost_state_matches_logged_base_model(self):
@@ -293,12 +248,10 @@ class ClaudeSideUsageTests(unittest.TestCase):
         self.assertEqual(set(usage["models"]), {OPUS, HAIKU})
         opus = usage["models"][OPUS]
         self.assertEqual((opus["in"], opus["out"], opus["cr"], opus["cw"]), (120, 60, 52_000, 1_000))
-        expected_opus_cost = USAGE._claude_event_cost({
-            "model": OPUS, "in": 120, "out": 60, "cr": 52_000, "cw": 1_000,
-        })
+        expected_opus_cost = self.book.claude_cost(OPUS, 120, 60, 52_000, 1_000)
         self.assertAlmostEqual(opus["cost"], expected_opus_cost, places=9)
-        self.assertEqual(USAGE._normalize(f"{OPUS}[1m]"), USAGE._normalize(OPUS))
-        self.assertEqual(USAGE.price_for(f"{OPUS}[1m]"), USAGE.price_for(OPUS))
+        self.assertEqual(strip_context_suffix(f"{OPUS}[1m]"), strip_context_suffix(OPUS))
+        self.assertEqual(self.book.price(f"{OPUS}[1m]"), self.book.price(OPUS))
 
     def test_cost_state_merges_base_and_context_suffix_variants(self):
         self.write("project/ctx-mix.jsonl", [
@@ -401,7 +354,8 @@ class ClaudeSideUsageTests(unittest.TestCase):
         ])
         sid_b = hashlib.sha256(b"resumed-b.jsonl").hexdigest()
         sid_deleted = hashlib.sha256(b"archived-deleted.jsonl").hexdigest()
-        ledger = USAGE._load_ledger()
+        self.use_ledger()
+        ledger = self.ledger.data
         ledger["tools"]["claude"] = {
             today_key: {
                 "in": 0, "out": 0, "cr": 5_001_200, "cw": 0, "cost": 1.0,
@@ -439,7 +393,7 @@ class ClaudeSideUsageTests(unittest.TestCase):
         self.assertEqual(ledger["tools"]["claude"][phantom_day]["cr"], 100_000)
         self.assertEqual(all_range["cr"], 5_000_000 + 1_200 + 100_000)
         # 再次合并旧版 v1 大值记录时，仍保持 v2 的修正结果。
-        remerged = USAGE.ledger_reconcile("claude", {today_key: {"cr": 5_001_200}}, {
+        remerged = ledger_module.reconcile("claude", {today_key: {"cr": 5_001_200}}, {
             "resumed-b.jsonl": {today_key: {"cr": 5_001_200, "_accounting_version": 1}},
         })
         self.assertEqual(remerged[today_key]["cr"], 1_200)

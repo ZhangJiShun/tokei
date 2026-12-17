@@ -240,6 +240,7 @@ def usage_record(event, book, created_at=None, session_model=None):
         price = book.price(model)
         cost = (tokens["in"] * price["in"] + tokens["out"] * price["out"] + tokens["cr"] * price["cache_read"]
                 + tokens["cw"] * price["cache_write"]) / 1e6
+        cost *= book.grok_long_prompt_factor(model, tokens["in"] + tokens["cr"] + tokens["cw"])
     record = dict(tokens, date=when.date().isoformat(), hour=when.hour, cost=cost, model=model)
     seconds = pi.stream_seconds(event.get("timestamp"), message.get("timestamp"))
     if seconds:

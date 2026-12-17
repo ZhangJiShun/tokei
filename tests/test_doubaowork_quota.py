@@ -1,43 +1,55 @@
-"""Projected cache validation only; these tests never load credentials or use the network."""
+"""豆包 Work 额度投影缓存（新采集器 collector/tools/doubaowork.py 的 quota()）：只校验投影文件，不读凭据、不联网。"""
 import copy
 import json
-import tempfile
+import os
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-try:
-    from .test_codex_limits import USAGE
-except ImportError:
-    from test_codex_limits import USAGE
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/collector")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from collector.tools import doubaowork
+from rewrite_support import CollectorTestCase
+
+NOW = 1800000000
 
 
-class DoubaoWorkQuotaTests(unittest.TestCase):
+class DoubaoWorkQuotaTests(CollectorTestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / "doubaowork_quota_cache.json"
-        self.patch = mock.patch.object(USAGE, "_USER_DIR", self.tmp.name)
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
-        self.config = mock.patch.object(USAGE, "_tokei_config", return_value={"doubaowork_quota_enabled": True})
-        self.config_mock = self.config.start()
-        self.addCleanup(self.config.stop)
+        super().setUp()
+        # 状态目录指到临时目录，开关写在 config.json 里
+        self.state = Path(self.work) / "state"
+        self.state.mkdir()
+        patcher = mock.patch.dict(os.environ, {"TOKEI_HOME": str(self.state)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.path = self.state / "doubaowork_quota_cache.json"
+        self.set_flag(True)
         self.raw = {"version": 1, "status": "connected", "updated": 1800000000, "windows": [
             {"window_type": 1, "used_percent": 0, "start_time_ms": 0, "end_time_ms": 0,
              "less_than_one_percent": False},
             {"window_type": 2, "used_percent": 20, "start_time_ms": 1799900000000,
              "end_time_ms": 1800504800000, "less_than_one_percent": False}]}
 
+    def set_flag(self, flag):
+        with open(self.state / "config.json", "w") as handle:
+            json.dump({"doubaowork_quota_enabled": flag}, handle)
+
     def read(self, value=None):
         self.path.write_text(json.dumps(self.raw if value is None else value))
-        return USAGE._doubaowork_quota_cache(now=1800000000)
+        return doubaowork.quota(now=NOW)
 
     def test_off_by_default_and_explicit_boolean_only(self):
-        for flag in [None, False, 1, "true"]:
-            self.config_mock.return_value = {"doubaowork_quota_enabled": flag}
-            with mock.patch("builtins.open", side_effect=AssertionError("disabled must not read cache")):
-                self.assertIsNone(USAGE._doubaowork_quota_cache())
+        self.path.write_text(json.dumps(self.raw))
+        # 没有 config.json、或值不是严格的 True：不读额度缓存
+        (self.state / "config.json").unlink()
+        with mock.patch.object(doubaowork, "read_limited", side_effect=AssertionError("disabled must not read cache")):
+            self.assertIsNone(doubaowork.quota())
+            for flag in [None, False, 1, "true"]:
+                self.set_flag(flag)
+                self.assertIsNone(doubaowork.quota())
 
     def test_exact_zero_full_and_under_one_percent(self):
         for amount in [0, 20, 100, 0.25]:
@@ -77,10 +89,10 @@ class DoubaoWorkQuotaTests(unittest.TestCase):
         self.assertIsNone(self.read())
 
     def test_missing_truncated_and_oversized_cache_are_unknown(self):
-        self.assertIsNone(USAGE._doubaowork_quota_cache())
+        self.assertIsNone(doubaowork.quota())
         for data in [b"{", b"x" * 65537, b"null", b"[]"]:
             self.path.write_bytes(data)
-            self.assertIsNone(USAGE._doubaowork_quota_cache())
+            self.assertIsNone(doubaowork.quota())
 
     def balance_raw(self):
         return {"version": 1, "status": "connected", "updated": 1800000000, "windows": [], "balance": {
@@ -116,11 +128,8 @@ class DoubaoWorkQuotaTests(unittest.TestCase):
 
     def test_quota_reaches_collector_without_local_conversations(self):
         self.path.write_text(json.dumps(self.raw))
-        with mock.patch.object(USAGE, "_doubao_databases", return_value=[]), \
-             mock.patch.object(USAGE, "ledger_touch"), \
-             mock.patch.object(USAGE, "ledger_reconcile", return_value={}), \
-             mock.patch.object(USAGE._time, "time", return_value=1800000000):
-            result = USAGE.scan_doubaowork({}, {})
+        with mock.patch.object(doubaowork.time, "time", return_value=NOW):
+            result = doubaowork.scan(self.book, self.ranges, cache_dir=self.cache)
         self.assertEqual(result["ranges"]["today"]["sessions"], 0)
         self.assertEqual(result["quota"]["windows"][1]["used_percent"], 20)
         self.assertNotIn("tokens", result)

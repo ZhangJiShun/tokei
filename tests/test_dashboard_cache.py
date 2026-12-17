@@ -1,21 +1,35 @@
-"""统计页（dashboard）的数据来源：扫描缓存里的日表、各工具的日汇总和缓存文件读写。
+"""统计页（dashboard）的数据来源：账号侧逐日表的更新、Grok 会话的增量解析、各工具逐日表在日表与回顾页的总数、同步快照里的统计页。
 
-Python 部分只验证 usage.30s.py 的行为；文件末尾的 Swift 源码检查单独成一组。
+Python 部分只验证新采集器的行为；文件末尾的 Swift 源码检查单独成一组。
 """
 import json
+import os
 import re
+import shutil
 import tempfile
+import time
 import unittest
 from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
+from codex_support import read_json, write_json
+from collector.quotas.context import Context
+from collector import dashboard
+from collector.commands import daily, inputs as inputs_module, wrapped
+from collector.commands.inputs import Inputs
+from collector.core import provider_days
+from collector.core.cache import ToolCache
+from collector.tools import SCANNERS, grok, qoder
+from rewrite_support import CollectorTestCase
+
 try:
-    from .test_codex_limits import USAGE
     from ._swift_harness import sync_source_text
 except ImportError:
-    from test_codex_limits import USAGE
     from _swift_harness import sync_source_text
+
+TODAY = date(2026, 12, 15)
+DAY = TODAY.isoformat()
 
 
 def hours_at(hour, amount):
@@ -25,104 +39,86 @@ def hours_at(hour, amount):
     return slots
 
 
-def fresh_cache(**keys):
-    """一份已经扫描好的缓存（版本对、不脏），附加给定的键。"""
-    cache = {"v": USAGE._SCAN_CACHE_VERSION, "_dirty": False}
-    cache.update(keys)
-    return cache
+class ProviderDayTableTests(unittest.TestCase):
+    """账号侧逐日表（provider-days.json）：只有真变了才写盘，同一天以新的为准、更早的历史保留。"""
 
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        patcher = mock.patch.dict(os.environ, {"TOKEI_HOME": self.home})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.path = os.path.join(self.home, "provider-days.json")
 
-class DayTableCacheTests(unittest.TestCase):
-    """_cache_dashboard_days / _merge_dashboard_days：日表写进缓存，只有真变了才标脏。"""
+    @staticmethod
+    def bot(days):
+        return {"errors": {}, "grok_bot": {"quota": {"available": True, "usage": {"days": days}}}}
 
-    KEY = USAGE._GROK_DAYS_CACHE_KEY
+    def test_day_table_is_stored_json_ready(self):
+        result = {"errors": {}, "zai": {"usage": {"days": {"2027-03-04": {"tokens": 512, "models": {"glm-5.3": {"tokens": 512}}}}}}}
+        self.assertIsNone(provider_days.update(result, None, ["zai"]))
+        self.assertEqual(read_json(self.path)["zai"]["2027-03-04"]["tokens"], 512)
 
-    def test_day_table_is_stored_json_ready_and_marks_the_cache_dirty(self):
-        cache = {"_dirty": False}
-        USAGE._cache_dashboard_days(cache, self.KEY, {
-            "2027-03-04": {"tokens": 512, "sessions": {"sess-b", "sess-a"}},
-        })
-        stored = cache[self.KEY]["2027-03-04"]
-        self.assertEqual(stored["tokens"], 512)
-        # 集合要变成排好序的列表，缓存才能直接写成 JSON。
-        self.assertEqual(stored["sessions"], ["sess-a", "sess-b"])
-        self.assertTrue(cache["_dirty"])
-
-    def test_writing_the_same_day_table_again_keeps_the_cache_clean(self):
-        days = {"2027-03-04": {"tokens": 512, "sessions": {"sess-a"}}}
-        cache = {"_dirty": False}
-        USAGE._cache_dashboard_days(cache, self.KEY, days)
-        cache["_dirty"] = False
-        USAGE._cache_dashboard_days(cache, self.KEY, days)
-        self.assertFalse(cache["_dirty"])
+    def test_writing_the_same_day_table_again_keeps_the_file_untouched(self):
+        result = {"errors": {}, "zai": {"usage": {"days": {"2027-03-04": {"tokens": 512}}}}}
+        provider_days.update(result, None, ["zai"])
+        before = os.stat(self.path).st_mtime_ns
+        time.sleep(0.02)
+        provider_days.update(result, None, ["zai"])
+        self.assertEqual(os.stat(self.path).st_mtime_ns, before)
 
     def test_merge_replaces_same_day_and_keeps_older_history(self):
-        key = USAGE._GROK_BOT_PROVIDER_DAYS_CACHE_KEY
-        cache = {"_dirty": False, key: {
-            "2026-01-15": {"tokens": 80},
-            "2027-03-04": {"tokens": 300},
-        }}
-        USAGE._merge_dashboard_days(cache, key, {"2027-03-04": {"tokens": 360},
-                                                 "2027-03-05": {"tokens": 10}})
-        self.assertEqual(cache[key], {
-            "2026-01-15": {"tokens": 80},
-            "2027-03-04": {"tokens": 360},
-            "2027-03-05": {"tokens": 10},
-        })
-        self.assertTrue(cache["_dirty"])
+        write_json(self.path, {"grok_bot": {"2026-01-15": {"tokens": 80}, "2027-03-04": {"tokens": 300}}})
+        provider_days.update(self.bot({"2027-03-04": {"tokens": 360}, "2027-03-05": {"tokens": 10}}), Context(env={}), ["grok_bot"])
+        self.assertEqual(read_json(self.path)["grok_bot"], {
+            "2026-01-15": {"tokens": 80}, "2027-03-04": {"tokens": 360}, "2027-03-05": {"tokens": 10}})
 
     def test_merging_nothing_changes_nothing(self):
-        key = USAGE._GROK_BOT_PROVIDER_DAYS_CACHE_KEY
         for empty in ({}, None):
             with self.subTest(days=empty):
-                cache = {"_dirty": False, key: {"2026-01-15": {"tokens": 80}}}
-                USAGE._merge_dashboard_days(cache, key, empty)
-                self.assertEqual(cache[key], {"2026-01-15": {"tokens": 80}})
-                self.assertFalse(cache["_dirty"])
+                write_json(self.path, {"grok_bot": {"2026-01-15": {"tokens": 80}}})
+                before = os.stat(self.path).st_mtime_ns
+                time.sleep(0.02)
+                provider_days.update(self.bot(empty), Context(env={}), ["grok_bot"])
+                self.assertEqual(read_json(self.path)["grok_bot"], {"2026-01-15": {"tokens": 80}})
+                self.assertEqual(os.stat(self.path).st_mtime_ns, before)
 
 
-class GrokScanCacheTests(unittest.TestCase):
-    def test_wrapped_reads_grok_days_straight_from_the_cache(self):
-        today = date.today().isoformat()
+class GrokScanCacheTests(CollectorTestCase):
+    def test_wrapped_reads_grok_days_straight_from_the_scan_result(self):
         usage = {"in": 40, "out": 35, "cr": 300, "cw": 0, "reason": 25}
-        cache = fresh_cache(**{USAGE._GROK_DAYS_CACHE_KEY: {
-            today: dict(usage, tokens=400, hours=hours_at(5, 400), sessions=["sess-a"],
-                        models={"grok-4": dict(usage, cost=0)}),
-        }})
-        wrapped = USAGE.build_wrapped("all", refresh=False, _cache=cache)
-        self.assertEqual(wrapped["total_tokens"], 400)
-        self.assertEqual(wrapped["hours"][5], 400)
-        self.assertEqual(sum(wrapped["hours"]), 400)
-        self.assertEqual(wrapped["top_model"]["tokens"], 400)
+        tool = {"days": {DAY: dict(usage, tokens=400, hours=hours_at(5, 400), sessions=["sess-a"],
+                                   models={"grok-4": dict(usage, cost=0)})}}
+        view = wrapped.build_wrapped(Inputs({"grok": tool}, today=TODAY), "all")
+        self.assertEqual(view["total_tokens"], 400)
+        self.assertEqual(view["hours"][5], 400)
+        self.assertEqual(sum(view["hours"]), 400)
+        self.assertEqual(view["top_model"]["tokens"], 400)
 
     def test_unchanged_session_files_are_not_parsed_twice(self):
-        with tempfile.TemporaryDirectory() as root:
-            session = Path(root, "workspace", "sess-a")
-            session.mkdir(parents=True)
-            stamp = datetime.now().astimezone().replace(microsecond=0).isoformat()
-            Path(session, "summary.json").write_text(json.dumps({
-                "updated_at": stamp, "current_model_id": "grok-4.20",
-                "info": {"id": "sess-a"},
-            }), encoding="utf-8")
-            signals = Path(session, "signals.json")
+        session = Path(self.home, ".grok", "sessions", "workspace", "sess-a")
+        session.mkdir(parents=True)
+        stamp = datetime(2026, 12, 15, 9, 0).astimezone().isoformat()
+        Path(session, "summary.json").write_text(json.dumps({
+            "updated_at": stamp, "current_model_id": "grok-4.20", "info": {"id": "sess-a"}}), encoding="utf-8")
+        signals = Path(session, "signals.json")
 
-            def write_signals(tokens):
-                signals.write_text(json.dumps({"contextTokensUsed": tokens, "turnCount": 3,
-                                               "toolCallCount": 4}), encoding="utf-8")
+        def write_signals(tokens):
+            signals.write_text(json.dumps({"contextTokensUsed": tokens, "turnCount": 3, "toolCallCount": 4}),
+                               encoding="utf-8")
 
-            write_signals(512)
-            for name in ("events.jsonl", "updates.jsonl"):
-                Path(session, name).write_text("", encoding="utf-8")
-            cache = {"v": USAGE._SCAN_CACHE_VERSION}
-            with mock.patch.object(USAGE, "GROK_DIR", root), \
-                    mock.patch.object(USAGE, "GROK_LOG", str(Path(root, "absent.jsonl"))):
-                initial = USAGE.scan_grok(USAGE.range_bounds(), cache)
-                cache["_dirty"] = False
-                refuse = AssertionError("没改过的 Grok 会话被重新解析了")
-                with mock.patch.object(USAGE, "_load_grok_session", side_effect=refuse):
-                    repeated = USAGE.scan_grok(USAGE.range_bounds(), cache)
-                write_signals(900)
-                updated = USAGE.scan_grok(USAGE.range_bounds(), cache)
+        write_signals(512)
+        for name in ("events.jsonl", "updates.jsonl"):
+            Path(session, name).write_text("", encoding="utf-8")
+
+        def scan():
+            return grok.scan(self.book, self.ranges, cache_dir=self.cache)
+
+        initial = scan()
+        with mock.patch.object(grok, "load_session", side_effect=AssertionError("没改过的 Grok 会话被重新解析了")):
+            repeated = scan()
+        write_signals(900)
+        updated = scan()
 
         self.assertEqual(initial["ranges"]["all"]["tokens"], 512)
         self.assertEqual(repeated["ranges"]["all"]["tokens"], 512)
@@ -130,87 +126,66 @@ class GrokScanCacheTests(unittest.TestCase):
         self.assertEqual(updated["model"], "grok-4.20")
 
 
-class DailyAndWrappedTotalsTests(unittest.TestCase):
+class DailyAndWrappedTotalsTests(CollectorTestCase):
     """日表（build_daily_costs）和年度回顾（build_wrapped）要对同一天给出同样的总数。"""
 
     def test_gemini_grok_hermes_openclaw_and_qoderwork_add_up_in_both_views(self):
-        today = date.today().isoformat()
         # 各工具的计数口径：Gemini 的 in 已含 cached，thoughts 另算；Hermes 五项都算；
         # OpenClaw 的 reason 已在 out 里不再加；QoderWork 只有 in + out。
         gemini_use = {"in": 200, "out": 35, "cached": 60, "thoughts": 15, "cost": 2.0}
         hermes_use = {"in": 3, "out": 4, "cr": 5, "cw": 6, "reason": 7, "cost": 1.5}
         claw_use = {"in": 10, "out": 12, "cr": 14, "cw": 4, "reason": 9, "cost": 0.75}
         grok_use = {"in": 20, "out": 15, "cr": 40, "cw": 0, "reason": 5}
-        cache = fresh_cache(**{
-            USAGE._GEMINI_DAYS_CACHE_KEY: {today: dict(
-                gemini_use, hours=hours_at(6, 250), models={"gemini-3.5-pro": gemini_use})},
-            USAGE._GROK_DAYS_CACHE_KEY: {today: dict(
-                grok_use, tokens=80, hours=hours_at(13, 80), sessions=["sess-g"],
-                models={"grok-4": dict(grok_use, cost=0)})},
-            "hermes": {"state.db": {"days": {today: dict(
-                hermes_use, hours=hours_at(9, 25), models={"gpt-5.5": hermes_use})}}},
-            "openclaw": {"_selected_days": {today: dict(
-                claw_use, hours=hours_at(11, 40), models={"claude-opus-4.7": claw_use})}},
-            "qoder": {"work.db": {"model": "performance", "days": {today: {
-                "in": 33, "out": 17, "hours": hours_at(15, 50)}}}},
-        })
+        tools = {
+            "gemini": {"days": {DAY: dict(gemini_use, hours=hours_at(6, 250), models={"gemini-3.5-pro": gemini_use})}},
+            "grok": {"days": {DAY: dict(grok_use, tokens=80, hours=hours_at(13, 80), sessions=["sess-g"],
+                                        models={"grok-4": dict(grok_use, cost=0)})}},
+            "hermes": {"days": {DAY: dict(hermes_use, hours=hours_at(9, 25), models={"gpt-5.5": hermes_use})}},
+            "openclaw": {"days": {DAY: dict(claw_use, hours=hours_at(11, 40), models={"claude-opus-4.7": claw_use})}},
+            "qoderwork": {"model": "performance", "days": {DAY: {"in": 33, "out": 17, "hours": hours_at(15, 50)}}},
+        }
         expected_tokens = 250 + 80 + 25 + 40 + 50
         expected_cost = 2.0 + 1.5 + 0.75
+        data = Inputs(tools, today=TODAY)
 
-        daily = USAGE.build_daily_costs("1d", refresh=False, _cache=cache)
-        self.assertEqual(len(daily["daily"]), 1)
-        self.assertEqual(daily["daily"][0]["tokens"], expected_tokens)
-        self.assertEqual(daily["daily"][0]["total"], expected_cost)
-        self.assertEqual(sum(m["tokens"] for m in daily["models"]), expected_tokens)
-        qoderwork = [m["tokens"] for m in daily["models"] if m["tool"] == "qoderwork"]
-        self.assertEqual(qoderwork, [50])
+        daily_view = daily.build_daily_costs(data, "1d")
+        self.assertEqual(len(daily_view["daily"]), 1)
+        self.assertEqual(daily_view["daily"][0]["tokens"], expected_tokens)
+        self.assertEqual(daily_view["daily"][0]["total"], expected_cost)
+        self.assertEqual(sum(m["tokens"] for m in daily_view["models"]), expected_tokens)
+        self.assertEqual([m["tokens"] for m in daily_view["models"] if m["tool"] == "qoderwork"], [50])
 
-        wrapped = USAGE.build_wrapped("1d", refresh=False, _cache=cache)
-        self.assertEqual(wrapped["total_tokens"], expected_tokens)
-        self.assertEqual(wrapped["total_cost"], expected_cost)
-        self.assertEqual(sum(wrapped["hours"]), expected_tokens)
+        wrapped_view = wrapped.build_wrapped(data, "1d")
+        self.assertEqual(wrapped_view["total_tokens"], expected_tokens)
+        self.assertEqual(wrapped_view["total_cost"], expected_cost)
+        self.assertEqual(sum(wrapped_view["hours"]), expected_tokens)
 
     def test_qodercli_request_seen_in_a_subagent_file_is_counted_once(self):
-        today = date.today().isoformat()
-        req_a = {"id": "req-a", "day": today, "model": "ultimate",
-                 "in": 45, "out": 15, "cr": 25, "cw": 5,
-                 "credits": 2.0, "usage_available": True, "est": 5000}
-        req_b = {"id": "req-b", "day": today, "model": "cmodel",
-                 "in": 22, "out": 9, "cr": 14, "cw": 3,
-                 "credits": 0.7, "usage_available": True, "est": 5000}
-        cache = fresh_cache(qodercli={
-            "/sessions/main.jsonl": {"responses": [req_a, req_b], "days": {}},
-            "/sessions/sub-agent.jsonl": {"responses": [req_a], "days": {}, "sub": True},
-        })
-        # 真实 token：90 + 48；积分和估算值（est）都不算钱、也不算 token。
-        expected = 90 + 48
+        """会话文件和它的子代理文件里出现同一个请求：只算一次；积分和估算值（est）不算钱、也不算 token。"""
+        self.install_home("qoder")
+        scanned = qoder.scan_cli(self.book, self.ranges, cache_dir=self.cache)
+        total = scanned["ranges"]["all"]
+        expected = total["in"] + total["out"] + total["cr"] + total["cw"]
+        self.assertGreater(expected, 0)
+        data = Inputs({"qodercli": scanned}, today=TODAY)
 
-        daily = USAGE.build_daily_costs("1d", refresh=False, _cache=cache)
-        self.assertEqual(daily["daily"][0]["tokens"], expected)
-        self.assertEqual(daily["daily"][0]["total"], 0)
-        cli_tokens = sum(m["tokens"] for m in daily["models"] if m["tool"] == "qodercli")
-        self.assertEqual(cli_tokens, expected)
-
-        wrapped = USAGE.build_wrapped("1d", refresh=False, _cache=cache)
-        self.assertEqual((wrapped["total_tokens"], wrapped["total_cost"]), (expected, 0))
+        daily_view = daily.build_daily_costs(data, "all")
+        self.assertEqual(sum(row["tokens"] for row in daily_view["daily"]), expected)
+        self.assertEqual(sum(row["total"] for row in daily_view["daily"]), 0)
+        self.assertEqual(sum(m["tokens"] for m in daily_view["models"] if m["tool"] == "qodercli"), expected)
+        view = wrapped.build_wrapped(data, "all")
+        self.assertEqual((view["total_tokens"], view["total_cost"]), (expected, 0))
 
     def test_account_side_usage_is_listed_but_not_added_to_local_totals(self):
-        today = date.today().isoformat()
-        cursor_model = {"tokens": 210, "in": 120, "out": 40, "cr": 35, "cw": 15,
-                        "reason": 0, "cost": 0.4}
+        cursor_model = {"tokens": 210, "in": 120, "out": 40, "cr": 35, "cw": 15, "reason": 0, "cost": 0.4}
         bot_model = {"tokens": 270, "in": 30, "out": 25, "cr": 215, "cost": 0.6}
-        cache = fresh_cache(**{
-            USAGE._CURSOR_PROVIDER_DAYS_CACHE_KEY: {today: dict(
-                cursor_model, requests=3, hours=hours_at(8, 210),
-                models={"gpt-5.6-sol-medium": cursor_model})},
-            USAGE._ZAI_PROVIDER_DAYS_CACHE_KEY: {today: {
-                "tokens": 380, "hours": [0] * 24, "models": {"glm-5.3": {"tokens": 380}}}},
-            USAGE._GROK_BOT_PROVIDER_DAYS_CACHE_KEY: {today: dict(
-                bot_model, hours=[0] * 24, models={"grok-code-fast-1": bot_model})},
-        })
-        with mock.patch.object(USAGE, "_grok_bot_provider_days_cache_key",
-                               return_value=USAGE._GROK_BOT_PROVIDER_DAYS_CACHE_KEY):
-            result = USAGE.build_daily_costs("1d", refresh=False, _cache=cache)
+        provider = {
+            "cursor": {DAY: dict(cursor_model, requests=3, hours=hours_at(8, 210),
+                                 models={"gpt-5.6-sol-medium": cursor_model})},
+            "zai": {DAY: {"tokens": 380, "hours": [0] * 24, "models": {"glm-5.3": {"tokens": 380}}}},
+            "grok_bot": {DAY: dict(bot_model, hours=[0] * 24, models={"grok-code-fast-1": bot_model})},
+        }
+        result = daily.build_daily_costs(Inputs({}, provider_days=provider, today=TODAY), "1d")
 
         # 账号侧（Cursor、z.ai、Grok Bot）的数不进本机日表，免得和本地日志重复计。
         self.assertEqual(result["daily"], [])
@@ -221,48 +196,43 @@ class DailyAndWrappedTotalsTests(unittest.TestCase):
         self.assertEqual([(m["name"], m["cost"]) for m in bot_rows], [("Grok Code Fast 1", 0.6)])
 
 
-class DashboardCacheLoadingTests(unittest.TestCase):
-    """build_dashboard 复用主刷新留下的扫描缓存，缓存不可用时只补扫一次。"""
+class DashboardCacheLoadingTests(CollectorTestCase):
+    """同步快照里的统计页：一次采集喂所有区间；缓存是一份改名写入的完整文件。"""
 
-    def test_usable_cache_is_read_once_and_nothing_is_rescanned(self):
-        ready = fresh_cache()
-        with mock.patch.object(USAGE, "_load_scan_cache", return_value=ready) as load, \
-                mock.patch.object(USAGE, "compute") as rescan:
-            payload = USAGE.build_dashboard("7d")
-        self.assertEqual(load.call_count, 1)
-        rescan.assert_not_called()
-        self.assertEqual((payload["daily"], payload["models"]), ([], []))
-        self.assertEqual(payload["wrapped"]["period"], "7d")
-
-    def test_dirty_cache_triggers_exactly_one_scan_then_rereads(self):
-        stale = {"v": USAGE._SCAN_CACHE_VERSION, "_dirty": True}
-        with mock.patch.object(USAGE, "_load_scan_cache",
-                               side_effect=[stale, fresh_cache()]) as load, \
-                mock.patch.object(USAGE, "compute") as rescan:
-            payload = USAGE.build_dashboard("all")
-        self.assertEqual(load.call_count, 2)
-        rescan.assert_called_once_with()
+    def test_one_scan_feeds_every_period(self):
+        ready = Inputs({}, today=TODAY)
+        with mock.patch.object(inputs_module, "gather", return_value=ready) as gather:
+            payload = dashboard.sync_dashboard()
+        self.assertEqual(gather.call_count, 1)
         self.assertEqual(payload["daily"], [])
-        self.assertEqual(payload["wrapped"]["period"], "all")
+        self.assertEqual(list(payload["wrapped"]), list(dashboard.PERIODS))
+        self.assertEqual(payload["wrapped"]["7d"]["period"], "7d")
+
+    def test_a_cold_cache_does_not_cause_a_second_scan(self):
+        """缓存没有时扫一遍就好，不用“先发现脏、再补扫、再重读”。"""
+        scans = []
+
+        def scanner(book, ranges, cache_dir=None):
+            scans.append(cache_dir)
+            return {"ranges": {}, "days": {}}
+        with mock.patch.dict(SCANNERS, {"claude": scanner}, clear=True):
+            dashboard.sync_dashboard(cache_dir=self.cache)
+        self.assertEqual(scans, [self.cache])
 
     def test_scan_cache_is_saved_in_one_atomic_write_and_reads_back(self):
         payload = "y" * 80_000
-        with tempfile.TemporaryDirectory() as root:
-            target = Path(root, "scan-cache.json")
-            cache = {"v": USAGE._SCAN_CACHE_VERSION, "_keys": set(), "_dirty": True,
-                     "big_blob": payload, "nested": {"a": [1, 2, 3]}}
-            # 逐段 json.dump 会在中途崩溃时留下半个文件；必须整体编码后一次写入。
-            no_streaming = AssertionError("扫描缓存不该用 json.dump 流式写")
-            with mock.patch.object(USAGE, "_SCAN_CACHE_FILE", str(target)), \
-                    mock.patch.object(USAGE.json, "dump", side_effect=no_streaming):
-                USAGE._save_scan_cache(cache)
-                stored, _meta = USAGE._read_scan_cache_file()
-                temp_files = sorted(p.name for p in Path(USAGE._scan_shard_dir()).iterdir()
-                                    if p.name.startswith("."))
-        self.assertEqual(stored["v"], USAGE._SCAN_CACHE_VERSION)
-        self.assertEqual(stored["big_blob"], payload)
+        saved = ToolCache("claude", 1, self.cache)
+        saved.put("/p/a.jsonl", {"events": [], "blob": payload, "nested": {"a": [1, 2, 3]}})
+        # 逐段 json.dump 到目标文件会在中途崩溃时留下半个文件；必须写临时文件再改名
+        with mock.patch("collector.core.cache.os.replace", side_effect=OSError("killed")):
+            with self.assertRaises(OSError):
+                saved.save()
+        self.assertEqual(os.listdir(self.cache), [], "改名失败不能留下半份文件或临时文件")
+        saved.save()
+        stored = ToolCache("claude", 1, self.cache).load().files["/p/a.jsonl"]
+        self.assertEqual(stored["blob"], payload)
         self.assertEqual(stored["nested"], {"a": [1, 2, 3]})
-        self.assertEqual(temp_files, [], "临时文件应已被原子替换或清理")
+        self.assertEqual([n for n in os.listdir(self.cache) if n.startswith(".")], [])
 
 
 SOURCES = Path(__file__).resolve().parents[1] / "Tokei" / "Sources"

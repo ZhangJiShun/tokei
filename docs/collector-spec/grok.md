@@ -29,7 +29,7 @@
 
 ## 4. 成本与汇总
 
-- 成本：记录带 ticks 就用 ticks ÷ 1e10；否则按价格表（无价模型记 0）：in×输入 + cr×缓存读 + cw×缓存写 + (out + reason)×输出；`x-ai/grok-4.6` 单次调用提示 ≥ 20 万 token 时整次 ×2。
+- 成本：记录带 ticks 就用 ticks ÷ 1e10；否则按价格表（无价模型记 0）：in×输入 + cr×缓存读 + cw×缓存写 + (out + reason)×输出；单次调用提示（输入 + 缓存读 + 缓存写）≥ 20 万 token 时整次 ×2，只对官方价格页列出该档位的型号生效：grok-4.7、4.6、4.5、4.3，以及 grok-4.20 的 0309-reasoning、0309-non-reasoning、multi-agent-0309（见 `price_data.GROK_LONG_PROMPT_TIERS`，依据 docs.grok.com/developers/pricing）。
 - 记录模型：记录自己的 → 会话指标的模型 → 当前模型 → `grok`。
 - 逐日：token、成本、按模型分行、速度样本（样本数 = 调用次数）、tokens、calls、turns；逐日数据不含会话集合（与旧脚本一致）。
 - 范围：会话 = 指标会话 ∪ 有用量的会话；`usage_available` = 有 token 或有调用；没有用量时 `tokens` 显示上下文占用。上下文% = 占用 ÷ 窗口。最后按模型行重算成本，但保留日志自带的成本（旧 `_recalc_costs` 的 keep_logged：按请求翻倍的计价汇总后算不回来）。

@@ -1,140 +1,151 @@
+"""原币种记账：DeepSeek 官方直连按人民币、转售渠道按美元，两种币种在账本、统计页里分开记、不互相串。"""
+import json
+import os
 import unittest
-import hashlib
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from pathlib import Path
 from unittest import mock
-from test_codex_limits import USAGE
-from test_deepseek_harness import harness_event
+
+import codex_support  # noqa: F401  先把 tests/collector 放进导入路径
+from collector.commands import daily, wrapped
+from collector.commands.inputs import Inputs
+from collector.core import ledger as ledger_module
+from collector.core import output
+from collector.core.pricing import PriceBook
+from collector.tools import deepseek_harness, opencode
+from rewrite_support import CollectorTestCase
+
+DAY = "2026-09-11"
+TODAY = date(2026, 12, 15)
+MILLION = 1_000_000
 
 
-class NativeCurrencyTests(unittest.TestCase):
+def harness_event(timestamp, step, usage, provider, model="deepseek-v4-flash"):
+    return {"type": "assistant/message", "time": timestamp,
+            "data": {"turn": 1, "step": step, "usage": usage,
+                     "message": {"source": {"kind": "model", "provider": provider, "model": model}}}}
+
+
+class NativeCurrencyTests(CollectorTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(ledger_module, "TODAY_FLUSH_INTERVAL", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.ledger_path = os.path.join(self.work, "ledger.json")
+
+    def ledger(self, tools=None):
+        if tools is not None:
+            Path(self.ledger_path).write_text(json.dumps({"v": ledger_module.VERSION, "tools": tools}), encoding="utf-8")
+        return ledger_module.Ledger(self.ledger_path, today=TODAY).open()
+
     def test_mixed_official_and_channel_survive_ledger_ranges_and_dashboard(self):
         ts = int(datetime(2026, 9, 11, 4, tzinfo=timezone.utc).timestamp() * 1000)
-        event = harness_event('assistant/message', ts, 1, 1,
-                              {'inputTokens': 1_000_000, 'outputTokens': 1_000_000,
-                               'cacheReadTokens': 1_000_000}, model='deepseek-v4-flash')
-        official = USAGE._deepseek_harness_usage_record(event)
-        self.assertEqual(official['cost'], 0)
-        self.assertAlmostEqual(official['cost_cny'], 5.02)
-        event['data']['message']['source']['provider'] = 'openrouter'
-        event['data']['step'] = 2
-        with mock.patch.object(USAGE, '_raw_price', return_value={
-            'in': 0.1, 'out': 0.2, 'cache_read': 0.01, 'cache_write': 0}):
-            channel = USAGE._deepseek_harness_usage_record(event)
-        self.assertAlmostEqual(channel['cost'], 0.31)
-        self.assertEqual(channel['cost_cny'], 0)
-        sources = {}
-        for record in (official, channel):
-            USAGE._ledger_add_record_source(sources, 'session', record['date'], record)
-        day = sources['session'][official['date']]
-        bucket = USAGE._empty_token_bucket()
-        USAGE._merge_token_day(bucket, day)
-        self.assertAlmostEqual(bucket['cost'], 0.31)
-        self.assertAlmostEqual(bucket['cost_cny'], 5.02)
-        models = USAGE._format_token_models(bucket['models'])
-        self.assertEqual(len(models), 1)
-        self.assertAlmostEqual(models[0]['cost_cny'], 5.02)
-        result = {'deepseek_harness': {'ranges': {'today': {'models': models, 'cost': .31, 'cost_cny': 5.02}}}}
-        USAGE._recalc_costs(result)
-        self.assertAlmostEqual(models[0]['cost'], .31)
-        self.assertAlmostEqual(models[0]['cost_cny'], 5.02)
-        cache = {'deepseek_harness': {'a': {'sid': 'session', 'records': [official, channel]}}}
-        ledger = {'tools': {'deepseek_harness': {official['date']: day}}}
-        with mock.patch.object(USAGE, '_load_ledger', return_value=ledger):
-            dashboard = USAGE.build_daily_costs(refresh=False, _cache=cache)
-            wrapped = USAGE.build_wrapped(refresh=False, _cache=cache)
-        self.assertAlmostEqual(sum(d['cost_cny'] for d in dashboard['daily']), 5.02)
-        self.assertAlmostEqual(sum(m.get('cost_cny', 0) for m in dashboard['models']), 5.02)
-        self.assertAlmostEqual(wrapped['cost_cny'], 5.02)
-        self.assertAlmostEqual(wrapped['total_cost'], .31)
+        usage = {"inputTokens": MILLION, "outputTokens": MILLION, "cacheReadTokens": MILLION}
+        book = PriceBook()
+        official = deepseek_harness._call(harness_event(ts, 1, usage, "deepseek-official"), "x", "x", book)
+        self.assertEqual(official["cost"], 0)
+        self.assertAlmostEqual(official["cost_cny"], 5.02)
+        channel = deepseek_harness._call(harness_event(ts, 2, usage, "openrouter"), "x", "x", book)
+        self.assertEqual(channel["cost_cny"], 0)
+        price = book.price(book.pricing_id("deepseek-v4-flash"))
+        self.assertAlmostEqual(channel["cost"], price["in"] + price["out"] + price["cache_read"])
+
+        # 同一个会话里两种来源的调用，走完整条采集 → 账本 → 区间 → 统计页
+        root = os.path.join(self.home, ".tokei", "cache", "dsh-sessions", "proj", "session-a")
+        os.makedirs(root)
+        with open(os.path.join(root, "session.jsonl"), "w", encoding="utf-8") as handle:
+            for event in (harness_event(ts, 1, usage, "deepseek-official"), harness_event(ts, 2, usage, "openrouter")):
+                handle.write(json.dumps(event) + "\n")
+        collected = output.collect({"deepseek_harness": deepseek_harness.scan}, ["deepseek_harness"],
+                                   cache_dir=self.cache, with_days=True,
+                                   now=datetime(2026, 12, 15, 12, 0).astimezone(), ledger=self.ledger())
+        tool = collected["deepseek_harness"]
+        total = tool["ranges"]["all"]
+        self.assertAlmostEqual(total["cost"], channel["cost"])
+        self.assertAlmostEqual(total["cost_cny"], 5.02)
+        [row] = total["models"]
+        self.assertAlmostEqual(row["cost_cny"], 5.02)
+        self.assertAlmostEqual(row["cost"], channel["cost"])
+        inputs = Inputs({"deepseek_harness": tool}, today=TODAY)
+        dashboard, report = daily.build_daily_costs(inputs, "all"), wrapped.build_wrapped(inputs, "all")
+        self.assertAlmostEqual(sum(d["cost_cny"] for d in dashboard["daily"]), 5.02)
+        self.assertAlmostEqual(sum(m.get("cost_cny", 0) for m in dashboard["models"]), 5.02)
+        self.assertAlmostEqual(report["cost_cny"], 5.02)
+        self.assertEqual(report["total_cost"], round(channel["cost"], 2))   # 总览按两位小数
 
     def test_opencode_requires_explicit_official_provider(self):
-        message = {'role': 'assistant', 'modelID': 'deepseek-flash',
-                   'time': {'created': int(datetime(2026, 9, 11, 6, tzinfo=timezone.utc).timestamp()*1000)},
-                   'tokens': {'input': 1_000_000, 'output': 1_000_000}, 'cost': .75}
-        for provider, usd, cny in [('deepseek', 0, 10), ('openrouter', .75, 0), ('', .75, 0)]:
+        created = int(datetime(2026, 9, 11, 6, tzinfo=timezone.utc).timestamp() * 1000)
+        message = {"role": "assistant", "modelID": "deepseek-flash", "time": {"created": created},
+                   "tokens": {"input": MILLION, "output": MILLION}, "cost": .75}
+        for provider, usd, cny in [("deepseek", 0, 10), ("openrouter", .75, 0), ("", .75, 0)]:
             with self.subTest(provider=provider):
-                message['providerID'] = provider
-                day = USAGE._opencode_message_day(message)
-                self.assertEqual(day['cost'], usd)
-                self.assertEqual(day['cost_cny'], cny)
-                merged = USAGE._empty_token_day()
-                USAGE._merge_live_token_day(merged, day)
-                self.assertEqual(merged['cost_cny'], cny)
-                self.assertEqual(merged['models']['deepseek-flash']['cost_cny'], cny)
+                message["providerID"] = provider
+                record = opencode.message_usage(message, self.book)
+                self.assertEqual(record["cost"], usd)
+                self.assertEqual(record["cost_cny"], cny)
+                self.assertEqual(record["models"]["deepseek-flash"]["cost_cny"], cny)
 
     def test_new_currency_revision_replaces_old_usd_source(self):
-        old = {'in': 1_000_000, 'cost': .15, '_cost_version': 4}
-        new = {'in': 1_000_000, 'cost': 0, 'cost_cny': 1, '_cost_version': 5}
-        ledger = {'v': USAGE._LEDGER_VERSION, 'tools': {'deepseek_harness': {
-            '2026-09-11': dict(old, _sources={hashlib.sha256(b's').hexdigest(): old})}}}
-        saved = USAGE._LEDGER_CACHE.copy()
-        try:
-            USAGE._LEDGER_CACHE.update(data=ledger, dirty=False)
-            result = USAGE.ledger_reconcile('deepseek_harness', {'2026-09-11': new},
-                                            {'s': {'2026-09-11': new}})
-            self.assertEqual(result['2026-09-11']['cost'], 0)
-            self.assertEqual(result['2026-09-11']['cost_cny'], 1)
-        finally:
-            USAGE._LEDGER_CACHE.clear()
-            USAGE._LEDGER_CACHE.update(saved)
+        old = {"in": MILLION, "cost": .15, "_cost_version": 4}
+        new = {"in": MILLION, "cost": 0, "cost_cny": 1, "_cost_version": 5}
+        book = self.ledger({"deepseek_harness": {DAY: dict(old, _sources={ledger_module.source_id("s"): old})}})
+        result = book.reconcile("deepseek_harness", {DAY: new}, {"s": {DAY: new}})
+        self.assertEqual(result[DAY]["cost"], 0)
+        self.assertEqual(result[DAY]["cost_cny"], 1)
 
     def test_aggregate_legacy_currency_migration_drops_reconstructed_usd(self):
-        old = {'in': 1_000_000, 'cost': .14, '_cost_version': 3,
-               'models': {'deepseek-v4-flash': {'in': 1_000_000, 'cost': .14}}}
-        new = {'in': 1_000_000, 'cost': 0, 'cost_cny': 1, '_cost_version': 5,
-               'models': {'deepseek-v4-flash': {'in': 1_000_000, 'cost_cny': 1}}}
-        value = USAGE._ledger_merge_sources(old, {'session': new}, 'deepseek_harness')
-        self.assertEqual(value['in'], 1_000_000)
-        self.assertEqual(value['cost'], 0)
-        self.assertEqual(value['cost_cny'], 1)
-        self.assertEqual(value['models']['deepseek-v4-flash'].get('cost', 0), 0)
+        old = {"in": MILLION, "cost": .14, "_cost_version": 3,
+               "models": {"deepseek-v4-flash": {"in": MILLION, "cost": .14}}}
+        new = {"in": MILLION, "cost": 0, "cost_cny": 1, "_cost_version": 5,
+               "models": {"deepseek-v4-flash": {"in": MILLION, "cost_cny": 1}}}
+        value = ledger_module.merge_sources(old, {"session": new}, "deepseek_harness")
+        self.assertEqual(value["in"], MILLION)
+        self.assertEqual(value["cost"], 0)
+        self.assertEqual(value["cost_cny"], 1)
+        self.assertEqual(value["models"]["deepseek-v4-flash"].get("cost", 0), 0)
 
     def test_opencode_partial_logs_cannot_replace_older_larger_ledger(self):
-        day = '2026-09-11'
-        old = {'in': 1000, 'cost': 1}
-        live = {'in': 400, 'cost': 0, 'cost_cny': .0004, '_cost_version': 2}
-        ledger = {'v': USAGE._LEDGER_VERSION, 'tools': {'opencode': {day: old}}}
-        with mock.patch.object(USAGE, '_load_ledger', return_value=ledger):
-            result = USAGE.ledger_reconcile('opencode', {day: live})
-            self.assertEqual(result[day]['in'], 1000)
-            self.assertEqual(ledger['tools']['opencode'][day]['cost'], 1)
-            complete = dict(live, **{'in': 1000, 'cost_cny': .001})
-            result = USAGE.ledger_reconcile('opencode', {day: complete})
-            self.assertEqual(result[day]['cost'], 0)
-            self.assertEqual(result[day]['cost_cny'], .001)
+        live = {"in": 400, "cost": 0, "cost_cny": .0004, "_cost_version": 2}
+        book = self.ledger({"opencode": {DAY: {"in": 1000, "cost": 1}}})
+        result = book.reconcile("opencode", {DAY: live})
+        self.assertEqual(result[DAY]["in"], 1000)
+        self.assertEqual(book.data["tools"]["opencode"][DAY]["cost"], 1)
+        complete = dict(live, **{"in": 1000, "cost_cny": .001})
+        result = book.reconcile("opencode", {DAY: complete})
+        self.assertEqual(result[DAY]["cost"], 0)
+        self.assertEqual(result[DAY]["cost_cny"], .001)
 
     def test_partial_harness_migration_keeps_unattributed_history(self):
-        old = {'in': 1000, 'cost': 1}
-        new = {'in': 400, 'cost': 0, 'cost_cny': .4, '_cost_version': 5}
-        result = USAGE._ledger_merge_sources(old, {'s': new}, 'deepseek_harness')
-        self.assertEqual(result['in'], 1000)
-        self.assertEqual(result['cost'], 1)
-        self.assertEqual(result['_sources']['legacy']['in'], 600)
-        # Fully migrated orphan currency is cleaned even after an earlier save.
-        orphan = {'in': 1000, 'cost': 1, 'cost_cny': 1,
-                  '_sources': {'legacy': {'in': 0, 'cost': 1},
-                               's': {'in': 1000, 'cost_cny': 1}}}
-        full = {'in': 1000, 'cost_cny': 1}
-        repaired = USAGE._ledger_merge_sources(orphan, {'s': full}, 'deepseek_harness')
-        self.assertEqual(repaired['cost'], 0)
-        self.assertEqual(repaired['cost_cny'], 1)
-        self.assertEqual(repaired, USAGE._ledger_merge_sources(repaired, {'s': full}, 'deepseek_harness'))
+        old = {"in": 1000, "cost": 1}
+        new = {"in": 400, "cost": 0, "cost_cny": .4, "_cost_version": 5}
+        result = ledger_module.merge_sources(old, {"s": new}, "deepseek_harness")
+        self.assertEqual(result["in"], 1000)
+        self.assertEqual(result["cost"], 1)
+        self.assertEqual(result["_sources"]["legacy"]["in"], 600)
+        # 已经完整迁移的孤儿币种，即使之前存过一次也要清掉
+        orphan = {"in": 1000, "cost": 1, "cost_cny": 1,
+                  "_sources": {"legacy": {"in": 0, "cost": 1}, "s": {"in": 1000, "cost_cny": 1}}}
+        full = {"in": 1000, "cost_cny": 1}
+        repaired = ledger_module.merge_sources(orphan, {"s": full}, "deepseek_harness")
+        self.assertEqual(repaired["cost"], 0)
+        self.assertEqual(repaired["cost_cny"], 1)
+        self.assertEqual(repaired, ledger_module.merge_sources(repaired, {"s": full}, "deepseek_harness"))
 
     def test_cny_amount_is_not_ledger_token_volume(self):
-        self.assertEqual(USAGE._ledger_day_total({'in': 400, 'cost': 1, 'cost_cny': 1000}), 400)
+        self.assertEqual(ledger_module.day_total({"in": 400, "cost": 1, "cost_cny": 1000}), 400)
 
     def test_opencode_flush_keeps_concurrently_saved_history(self):
-        import tempfile
-        import json
-        from pathlib import Path
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'ledger.json'
-            path.write_text(json.dumps({'v': USAGE._LEDGER_VERSION, 'tools': {
-                'opencode': {'2026-09-11': {'in': 1000, 'cost': 1}}}}))
-            USAGE._LEDGER_CACHE.update(data={'v': USAGE._LEDGER_VERSION, 'tools': {
-                'opencode': {'2026-09-11': {'in': 400, 'cost_cny': .4, '_cost_version': 2}}}}, dirty=True)
-            with mock.patch.object(USAGE, '_LEDGER_FILE', str(path)):
-                USAGE.ledger_flush()
-            day = json.loads(path.read_text())['tools']['opencode']['2026-09-11']
-            self.assertEqual(day['in'], 1000)
-            self.assertEqual(day['cost'], 1)
+        book = self.ledger({"opencode": {DAY: {"in": 1000, "cost": 1}}})
+        # 另一个进程在这之间写了更大的历史；本进程手里的是只看到一部分日志的旧内存
+        book.data = {"v": ledger_module.VERSION, "tools": {
+            "opencode": {DAY: {"in": 400, "cost_cny": .4, "_cost_version": 2}}}}
+        book.dirty = book.urgent = True
+        self.assertIsNone(book.flush())
+        day = json.loads(Path(self.ledger_path).read_text(encoding="utf-8"))["tools"]["opencode"][DAY]
+        self.assertEqual(day["in"], 1000)
+        self.assertEqual(day["cost"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

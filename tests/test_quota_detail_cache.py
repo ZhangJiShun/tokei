@@ -1,3 +1,4 @@
+"""额度明细的数据来源：复用主刷新刚写的结果、事件来自增量缓存（去重、Codex 的 token 口径）、缓存只读一次。"""
 import json
 import os
 import tempfile
@@ -6,116 +7,122 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_codex_limits import USAGE
+from codex_support import (ClaudeTestCase, CodexTestCase, claude_assistant, claude_user, session_meta, token_count,
+                           turn_context)
+from collector.commands import cli, quota_detail
+from collector.commands.quota_events import EventSource
+from collector.core.cache import ToolCache
+
+NOW = 1_800_000_000
 
 
-class QuotaDetailCacheTests(unittest.TestCase):
+class SnapshotTests(unittest.TestCase):
+    """~/.tokei/last_usage.json：主刷新刚写的结果，一分钟内、三个有周额度的工具都在才直接用。"""
+
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        patcher = mock.patch.dict(os.environ, {"TOKEI_HOME": self.home.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.path = Path(self.home.name, "last_usage.json")
+        self.payload = {tool: {} for tool, _ in quota_detail.QUOTA_TOOLS}
+
+    def stamp(self, age):
+        os.utime(self.path, (NOW - age, NOW - age))
+
     def test_recent_snapshot_avoids_collection_and_preserves_quota_fields(self):
-        payload = {tool: {} for tool, _ in USAGE._QUOTA_TOOLS}
-        payload['codex'] = {'pw': 42, 'rw': 2000000000, 'q_updated': 1900000000}
-        cache = {'_dirty': False, 'codex': {}}
-        with tempfile.TemporaryDirectory() as home:
-            path = Path(home, '.tokei', 'last_usage.json')
-            path.parent.mkdir()
-            path.write_text(json.dumps(payload))
-            with mock.patch.object(USAGE, 'HOME', home), \
-                 mock.patch.object(USAGE, '_load_scan_cache', return_value=cache) as load, \
-                 mock.patch.object(USAGE, 'compute') as collect:
-                actual, actual_cache = USAGE._quota_detail_inputs()
-
-        self.assertEqual(actual, payload)
-        self.assertIs(actual_cache, cache)
-        load.assert_called_once_with()
+        self.payload["codex"] = {"pw": 42, "rw": 2000000000, "q_updated": 1900000000}
+        self.path.write_text(json.dumps(self.payload))
+        self.stamp(5)
+        self.assertEqual(cli.recent_payload(now=NOW), self.payload)
+        with mock.patch.object(cli, "fresh_payload") as collect, \
+                mock.patch.object(quota_detail, "build_quota_detail", return_value={}) as build, \
+                mock.patch.object(cli.time, "time", return_value=NOW), \
+                mock.patch.object(cli.sys, "stdout", mock.MagicMock()):
+            cli.run("quota_detail")
         collect.assert_not_called()
+        self.assertEqual(build.call_args.args[0], self.payload)
 
     def test_missing_stale_future_corrupt_and_invalid_snapshots_collect(self):
-        valid = json.dumps({tool: {} for tool, _ in USAGE._QUOTA_TOOLS})
-        cases = [(None, 0), (valid, -61), (valid, 120), ('{', 0), ('[]', 0), ('{}', 0)]
-        for content, offset in cases:
-            with self.subTest(content=content, offset=offset), tempfile.TemporaryDirectory() as home:
-                path = Path(home, '.tokei', 'last_usage.json')
-                path.parent.mkdir()
+        valid = json.dumps(self.payload)
+        cases = [(None, 0), (valid, 61), (valid, -120), ("{", 0), ("[]", 0), ("{}", 0)]
+        for content, age in cases:
+            with self.subTest(content=content, age=age):
+                if self.path.exists():
+                    self.path.unlink()
                 if content is not None:
-                    path.write_text(content)
-                    stamp = time.time() + offset
-                    os.utime(path, (stamp, stamp))
-                with mock.patch.object(USAGE, 'HOME', home), mock.patch.object(USAGE, 'compute', return_value={'fresh': True}) as collect:
-                    self.assertEqual((USAGE._recent_quota_detail_payload() or USAGE.compute()), {'fresh': True})
-                    collect.assert_called_once_with()
+                    self.path.write_text(content)
+                    self.stamp(age)
+                self.assertIsNone(cli.recent_payload(now=NOW))
+                with mock.patch.object(cli, "fresh_payload", return_value={"fresh": True}) as collect, \
+                        mock.patch.object(quota_detail, "build_quota_detail", return_value={}) as build, \
+                        mock.patch.object(cli.time, "time", return_value=NOW), \
+                        mock.patch.object(cli.sys, "stdout", mock.MagicMock()):
+                    cli.run("quota_detail")
+                collect.assert_called_once()
+                self.assertEqual(build.call_args.args[0], {"fresh": True})
 
     def test_snapshot_age_tolerates_only_small_file_clock_skew(self):
-        payload = {tool: {} for tool, _ in USAGE._QUOTA_TOOLS}
-        now = 1_800_000_000
-        for age, accepted in ((0, True), (-0.5, True), (-1, True),
-                              (-1.01, False), (60, True), (60.01, False)):
-            with self.subTest(age=age), tempfile.TemporaryDirectory() as home:
-                path = Path(home, '.tokei', 'last_usage.json')
-                path.parent.mkdir()
-                path.write_text(json.dumps(payload))
-                os.utime(path, (now - age, now - age))
-                with mock.patch.object(USAGE, 'HOME', home), \
-                        mock.patch.object(USAGE, 'datetime', wraps=USAGE.datetime) as clock:
-                    clock.now.return_value = USAGE.datetime.fromtimestamp(now)
-                    actual = USAGE._recent_quota_detail_payload()
-                self.assertEqual(actual, payload if accepted else None)
+        self.path.write_text(json.dumps(self.payload))
+        for age, accepted in ((0, True), (-0.5, True), (-1, True), (-1.01, False), (60, True), (60.01, False)):
+            with self.subTest(age=age):
+                self.stamp(age)
+                self.assertEqual(cli.recent_payload(now=NOW), self.payload if accepted else None)
 
-    def test_dirty_event_cache_forces_collection_and_reloads_cache(self):
-        payload = {tool: {} for tool, _ in USAGE._QUOTA_TOOLS}
-        refreshed_cache = {'_dirty': False, 'codex': {'fresh': True}}
-        with tempfile.TemporaryDirectory() as home:
-            path = Path(home, '.tokei', 'last_usage.json')
-            path.parent.mkdir()
-            path.write_text(json.dumps(payload))
-            with mock.patch.object(USAGE, 'HOME', home), \
-                 mock.patch.object(USAGE, '_load_scan_cache', side_effect=[
-                     {'_dirty': True}, refreshed_cache,
-                 ]) as load, \
-                 mock.patch.object(USAGE, 'compute', return_value=payload) as collect:
-                actual, cache = USAGE._quota_detail_inputs()
 
-        self.assertEqual(actual, payload)
-        self.assertIs(cache, refreshed_cache)
-        collect.assert_called_once_with()
-        self.assertEqual(load.call_count, 2)
+class SharedCacheTests(ClaudeTestCase):
+    def test_events_follow_the_cache_written_by_a_later_collection(self):
+        """快照过期要重新采集：事件来源每次读最新的缓存，不拿采集前的旧缓存。"""
+        events = EventSource(self.book, self.cache)
+        self.assertEqual(events.claude(), [])
+        self.write("p/s.jsonl", [claude_assistant("m1", self.now, "claude-opus-5-5", inp=100, out=10, cr=20)])
+        self.scan()
+        self.assertEqual([e[2] for e in EventSource(self.book, self.cache).claude()], [130])
 
-    def test_shared_cache_preserves_deduplication_and_codex_token_units(self):
-        ts = "2026-07-10T00:00:00+00:00"
-        cache = {
-            'claude': {'session': {'events': [
-                {'mid': 'm', 'timestamp': ts, 'in': 100, 'out': 10, 'cr': 20},
-                {'mid': 'm', 'timestamp': ts, 'in': 100, 'out': 10, 'cr': 20},
-            ]}},
-            'codex': {
-                'canonical': {'canonical': True, 'event_count': 2, 'drop_count': 1},
-                'duplicate': {'canonical': False, 'event_count': 2},
-            },
-        }
-        # idx6 includes cached input; idx7 must not be added a second time.
-        row = [ts, '2026-07-10', 100, 80, 5, 0, 100, 80, 5]
-        with mock.patch.object(USAGE, '_load_scan_cache', return_value=cache) as load, \
-             mock.patch.object(USAGE, '_iter_codex_cached_events', return_value=[row]) as rows:
-            expected_claude = USAGE._quota_claude_events()
-            expected_codex = USAGE._quota_codex_events([(1, 2000000000)])
-            load.reset_mock()
-            rows.reset_mock()
-            self.assertEqual(USAGE._quota_claude_events(cache), expected_claude)
-            self.assertEqual(USAGE._quota_codex_events([(1, 2000000000)], cache), expected_codex)
-            self.assertEqual([e[2] for e in expected_claude], [130])
-            self.assertEqual([e[2] for e in expected_codex], [105])
-            rows.assert_called_once_with('canonical', start_index=1)
-            load.assert_not_called()
+    def test_shared_cache_preserves_deduplication(self):
+        duplicate = claude_assistant("m", self.now, "claude-opus-5-5", inp=100, out=10, cr=20)
+        self.write("p/s.jsonl", [claude_user("u1", self.now), duplicate, duplicate])
+        self.scan()
+        first = EventSource(self.book, self.cache).claude()
+        self.assertEqual([e[2] for e in first], [130])
+        self.assertEqual(EventSource(self.book, self.cache).claude(), first)
 
-    def test_detail_loads_event_cache_once_for_both_providers(self):
+
+class CodexUnitsTests(CodexTestCase):
+    def test_codex_token_units_count_cached_input_once(self):
+        # 输入 100 里含缓存 80；缓存不能再加一次：100 + 5 = 105
+        use = (100, 80, 5, 0)
+        body = [session_meta("canon"), turn_context("2026-12-15T01:00:00Z", "gpt-5.5"),
+                token_count("2026-12-15T01:30:00Z", use, use)]
+        self.put("rollout-canon.jsonl", *body)
+        self.put("rollout-copy.jsonl", session_meta("canon"), *body[1:])   # 同一会话的复制品，不能重复算
+        self.scan()
+        rows = EventSource(self.book, self.cache).codex([(1, 2_000_000_000)])
+        self.assertEqual([row[2] for row in rows], [105])
+        self.assertEqual(EventSource(self.book, self.cache).codex([(1, 2_000_000_000)]), rows)
+
+
+class DetailBuildTests(ClaudeTestCase):
+    def test_detail_loads_each_event_cache_once_for_both_providers(self):
         now = int(time.time())
-        cache = {'claude': {}, 'codex': {}}
-        anchors = {tool: [{'reset': now + 3600, 'max_used': 20}] for tool in ('claude', 'codex')}
-        with mock.patch.object(USAGE, '_quota_detail_inputs', return_value=({}, cache)) as inputs, \
-             mock.patch.object(USAGE, '_quota_device_ledgers', return_value=([], [])), \
-             mock.patch.object(USAGE, '_quota_cycle_specs', return_value=(['claude', 'codex'], ['grok'], anchors)):
-            result = USAGE.build_quota_detail()
-            self.assertEqual(len(result['cycles']), 2)
-            self.assertEqual({c['tool'] for c in result['cycles']}, {'claude', 'codex'})
-            inputs.assert_called_once_with()
+        self.write("p/s.jsonl", [claude_assistant("m1", self.now, "claude-opus-5-5", inp=100, out=10)])
+        self.scan()
+        anchors = {tool: [{"reset": now + 3600, "max_used": 20}] for tool in ("claude", "codex")}
+        loads = []
+        real_load = ToolCache.load
+
+        def counting(cache):
+            loads.append(cache.tool)
+            return real_load(cache)
+        with mock.patch.object(ToolCache, "load", counting), \
+                mock.patch.object(quota_detail, "device_ledgers", return_value=([], [])), \
+                mock.patch.object(quota_detail, "cycle_specs", return_value=(["claude", "codex"], ["grok"], anchors)):
+            result = quota_detail.build_quota_detail({}, {}, EventSource(self.book, self.cache), self.book, {}, now)
+        self.assertEqual({c["tool"] for c in result["cycles"]}, {"claude", "codex"})
+        self.assertEqual(loads.count("claude"), 1)
+        self.assertLessEqual(loads.count("codex"), 1)
+
 
     def test_view_load_waits_for_the_main_refresh(self):
         root = Path(__file__).resolve().parents[1] / 'Tokei' / 'Sources' / 'Tokei'

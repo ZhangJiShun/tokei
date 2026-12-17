@@ -1,19 +1,24 @@
-"""Hard event-output/window budgets with real available zstd backends."""
+"""OpenClaw zstd 事件正文的输出与窗口硬上限（新采集器 collector.tools.openclaw，真实可用的 zstd 后端）。"""
 import builtins
 import contextlib
 import io
 import json
 import sqlite3
 import tempfile
+import os
+import sys
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-try:
-    from .test_codex_limits import USAGE
-except ImportError:
-    from test_codex_limits import USAGE
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from collector.tools import openclaw  # noqa: E402
+from rewrite_support import fixed_book  # noqa: E402
 try:
     from compression import zstd as STDLIB
 except ImportError:
@@ -43,8 +48,7 @@ class OpenClawZstdLimitTests(unittest.TestCase):
                 raise AssertionError("stdlib must be preferred")
             return original_import(name, *args, **kwargs)
 
-        with mock.patch("builtins.__import__", side_effect=select), \
-             mock.patch.object(USAGE, "_OPENCLAW_ZSTD_AVAILABLE", None):
+        with mock.patch("builtins.__import__", side_effect=select):
             yield
 
     def encode(self, payload, known):
@@ -59,16 +63,16 @@ class OpenClawZstdLimitTests(unittest.TestCase):
 
     def check_output_limit(self, backend):
         self.require_backend(backend)
-        cap = USAGE._OPENCLAW_MAX_EVENT_BYTES
+        cap = openclaw._MAX_EVENT_BYTES
         for known in (True, False):
             with self.subTest(backend=backend, known_size=known):
                 exact = b"x" * cap
                 compressed = self.encode(exact, known)
                 with self.backend(backend):
-                    self.assertEqual(USAGE._openclaw_zstd_blob(compressed), exact)
+                    self.assertEqual(openclaw.inflate(compressed), exact)
                 oversized = self.encode(b"x" * (cap + 1), known)
                 with self.backend(backend):
-                    self.assertTrue(USAGE._openclaw_zstd_blob(oversized) is None,
+                    self.assertTrue(openclaw.inflate(oversized) is None,
                                     "oversized frame was accepted")
 
     def test_stdlib_known_and_unknown_size_output_limit(self):
@@ -90,7 +94,7 @@ class OpenClawZstdLimitTests(unittest.TestCase):
             with OPTIONAL.ZstdDecompressor().stream_reader(io.BytesIO(frame)) as reader:
                 self.assertEqual(reader.read(), payload)
         with self.backend(backend):
-            self.assertIsNone(USAGE._openclaw_zstd_blob(frame))
+            self.assertIsNone(openclaw.inflate(frame))
 
     def test_stdlib_rejects_window_abuse(self):
         self.check_window_limit("stdlib")
@@ -107,10 +111,10 @@ class OpenClawZstdLimitTests(unittest.TestCase):
                     ("trailing", good + b"garbage"),
                     ("extra-frame", good + self.encode(b"extra", known)),
                     ("oversized-extra-frame", good + self.encode(
-                        b"x" * (USAGE._OPENCLAW_MAX_EVENT_BYTES + 1), known))):
+                        b"x" * (openclaw._MAX_EVENT_BYTES + 1), known))):
                 with self.subTest(backend=backend, known_size=known, case=label):
                     with self.backend(backend):
-                        self.assertIsNone(USAGE._openclaw_zstd_blob(frame))
+                        self.assertIsNone(openclaw.inflate(frame))
 
     def test_stdlib_rejects_incomplete_or_trailing_frames(self):
         self.check_invalid_frames("stdlib")
@@ -121,8 +125,8 @@ class OpenClawZstdLimitTests(unittest.TestCase):
     def test_stdlib_is_preferred_without_importing_optional_package(self):
         frame = self.encode(b"small event", True)
         with self.backend("stdlib"):
-            self.assertTrue(USAGE._openclaw_zstd_available())
-            self.assertEqual(USAGE._openclaw_zstd_blob(frame), b"small event")
+            self.assertTrue(openclaw.zstd_available())
+            self.assertEqual(openclaw.inflate(frame), b"small event")
 
     def test_actual_optional_backend_reads_sqlite_usage(self):
         if OPTIONAL is None:
@@ -152,7 +156,7 @@ class OpenClawZstdLimitTests(unittest.TestCase):
                 )
                 connection.commit()
             with self.backend("optional"):
-                sessions = USAGE._scan_openclaw_agent_db(str(path), sqlite3)
+                sessions = openclaw.read_agent_database(str(path), fixed_book())
         day = sessions["real-module-session"]["days"][now.date().isoformat()]
         self.assertEqual((day["in"], day["out"]), (7, 2))
 

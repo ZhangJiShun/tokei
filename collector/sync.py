@@ -45,7 +45,7 @@ class Sources:
 
     def anchors(self):
         """周期锚点 {键: [...]}；没有、读不出来返回 None（不发布）。"""
-        path = os.path.join(paths.user_dir(), "quota_anchors.json")
+        path = os.path.join(paths.user_dir(), "quota_cycles.json")
         try:
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)

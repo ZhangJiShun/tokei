@@ -18,20 +18,23 @@ class ReviewLedgerTests(unittest.TestCase):
             path.write_text(json.dumps(old))
             memo = {"v": 1, "tools": {"claude": {date.today().isoformat(): {"in": 120}}}}
             with mock.patch.object(USAGE, "_LEDGER_FILE", str(path)), \
-                 mock.patch.dict(USAGE._LEDGER_CACHE, data=memo, dirty=True), \
+                 mock.patch.object(USAGE, "_LEDGER_TODAY_FLUSH_INTERVAL", 0), \
+                 mock.patch.dict(USAGE._LEDGER_CACHE, data=memo, dirty=True, urgent=False, readonly=False), \
                  mock.patch.object(USAGE.os, "replace", side_effect=OSError("disk full")):
                 USAGE.ledger_flush()
                 self.assertTrue(USAGE._LEDGER_CACHE["dirty"])
                 self.assertEqual(json.loads(path.read_text()), old)
                 self.assertEqual(list(Path(directory).glob(".ledger-*")), [])
             with mock.patch.object(USAGE, "_LEDGER_FILE", str(path)), \
-                 mock.patch.dict(USAGE._LEDGER_CACHE, data=memo, dirty=True):
+                 mock.patch.object(USAGE, "_LEDGER_TODAY_FLUSH_INTERVAL", 0), \
+                 mock.patch.dict(USAGE._LEDGER_CACHE, data=memo, dirty=True, urgent=False, readonly=False):
                 USAGE.ledger_flush()
                 self.assertFalse(USAGE._LEDGER_CACHE["dirty"])
                 self.assertEqual(json.loads(path.read_text())["tools"], memo["tools"])
 
     def test_lock_failure_does_not_write_without_lock(self):
-        with mock.patch.dict(USAGE._LEDGER_CACHE, data={"v": 1, "tools": {}}, dirty=True), \
+        with mock.patch.object(USAGE, "_LEDGER_TODAY_FLUSH_INTERVAL", 0), \
+             mock.patch.dict(USAGE._LEDGER_CACHE, data={"v": 1, "tools": {}}, dirty=True, urgent=False, readonly=False), \
              mock.patch.object(USAGE.os, "open", side_effect=OSError("lock unavailable")), \
              mock.patch.object(USAGE, "_save_ledger") as save:
             USAGE.ledger_flush()
@@ -48,7 +51,8 @@ class ReviewLedgerTests(unittest.TestCase):
     def test_flock_failure_closes_open_descriptor_and_keeps_dirty(self):
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch.object(USAGE, "_LEDGER_FILE", str(Path(directory) / "ledger.json")), \
-             mock.patch.dict(USAGE._LEDGER_CACHE, data={"v": 1, "tools": {}}, dirty=True), \
+             mock.patch.object(USAGE, "_LEDGER_TODAY_FLUSH_INTERVAL", 0), \
+             mock.patch.dict(USAGE._LEDGER_CACHE, data={"v": 1, "tools": {}}, dirty=True, urgent=False, readonly=False), \
              mock.patch("fcntl.flock", side_effect=OSError("lock failed")), \
              mock.patch.object(USAGE.os, "close", wraps=USAGE.os.close) as close, \
              mock.patch.object(USAGE, "_save_ledger") as save:
