@@ -1088,10 +1088,10 @@ extension PanelView {
                 ForEach(periodEnded ? [] : g.productRows.filter { $0.usedPctNow != nil }) { product in
                     if let used = product.usedPctNow {
                         grokProductShareRow(
-                            name: Self.grokProductLabel(product.name),
+                            name: Self.grokProductLabel(product.productName),
                             usedPct: used,
                             tint: Theme.grok,
-                            help: Self.grokProductHelp(product.name)
+                            help: Self.grokProductHelp(product.productName)
                         )
                     }
                 }

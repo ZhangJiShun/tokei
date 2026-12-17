@@ -201,11 +201,11 @@ final class SpeedReading: Codable, Equatable {
     func model(named name: String) -> ModelSpeedReading? {
         guard let byModel else { return nil }
         if let exact = byModel[name] { return exact }
-        let target = Self.matchKey(name)
-        return byModel.first(where: { Self.matchKey($0.key) == target })?.value
+        let target = Self.looseKey(name)
+        return byModel.first(where: { Self.looseKey($0.key) == target })?.value
     }
 
-    static func matchKey(_ name: String) -> String {
+    static func looseKey(_ name: String) -> String {
         String(String.UnicodeScalarView(name.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
     }
 
@@ -306,7 +306,7 @@ struct ModelSpeedReading: Codable, Equatable {
                 }
                 passed += bucket.count
             }
-            return 0
+            return 0.0
         }
         // 偶数个样本取中间两个的平均。
         let middle = (sample(atRank: (population + 1) / 2) + sample(atRank: (population + 2) / 2)) / 2
@@ -684,14 +684,14 @@ struct GrokSpan: Codable {
 }
 
 struct GrokProductShare: Codable, Identifiable {
-    var name: String
+    var productName: String
     var usedPctNow: Double?
 
     private enum CodingKeys: String, CodingKey {
-        case name, usedPctNow = "pct"
+        case productName = "name", usedPctNow = "pct"
     }
 
-    var id: String { name }
+    var id: String { productName }
 }
 
 struct GrokReport: Codable {
@@ -1157,8 +1157,9 @@ struct QwenWorkQuotaReport: Codable {
         case updatedEpoch = "updated", staleFlag = "stale"
     }
 
-    init() {}
+}
 
+extension QwenWorkQuotaReport {
     init(from source: Decoder) throws {
         let box = try source.container(keyedBy: CodingKeys.self)
         isAvailable = box.lenient(forKey: .isAvailable, default: false)
@@ -1271,8 +1272,32 @@ struct ProviderQuotaReport: Codable {
         case updatedEpoch = "updated", staleFlag = "stale"
     }
 
-    init() {}
 
+    func windowIsStale(_ window: ProviderQuotaSlot) -> Bool {
+        staleFlag || window.staleFlag == true
+    }
+
+    func windowUpdated(_ window: ProviderQuotaSlot) -> Int? {
+        if let own = window.updatedEpoch { return Int(own) }
+        return updatedEpoch
+    }
+
+    /// 能记进额度历史的读数（窗口 id → 剩余百分比）：只收当前有效、用量已知的。
+    func remainingByWindow(at moment: Date = Date()) -> [String: Double] {
+        guard isAvailable, !staleFlag else { return [:] }
+        let nowEpoch = Int(moment.timeIntervalSince1970)
+        var result: [String: Double] = [:]
+        for window in quotaWindows {
+            let usable = !window.id.isEmpty && window.usageKnown && !windowIsStale(window)
+            guard usable, let used = window.usedShare, used.isFinite, (0...100).contains(used) else { continue }
+            if let reset = window.resetEpoch, reset <= nowEpoch { continue }
+            result[window.id] = 100 - used
+        }
+        return result
+    }
+}
+
+extension ProviderQuotaReport {
     init(from source: Decoder) throws {
         let box = try source.container(keyedBy: CodingKeys.self)
         isAvailable = box.lenient(forKey: .isAvailable, default: false)
@@ -1286,29 +1311,6 @@ struct ProviderQuotaReport: Codable {
         grokUsageFetch = box.lenient(forKey: .grokUsageFetch)
         dataSource = box.lenient(forKey: .dataSource)
         updatedEpoch = box.lenient(forKey: .updatedEpoch)
-    }
-
-    func windowIsStale(_ window: ProviderQuotaSlot) -> Bool {
-        staleFlag || window.staleFlag == true
-    }
-
-    func windowUpdated(_ window: ProviderQuotaSlot) -> Int? {
-        if let own = window.updatedEpoch { return Int(own) }
-        return updatedEpoch
-    }
-
-    /// 能记进额度历史的读数（窗口 id → 剩余百分比）：只收当前有效、用量已知的。
-    func remainingByWindow(at date: Date = Date()) -> [String: Double] {
-        guard isAvailable, !staleFlag else { return [:] }
-        let now = Int(date.timeIntervalSince1970)
-        var result: [String: Double] = [:]
-        for window in quotaWindows {
-            let usable = !window.id.isEmpty && window.usageKnown && !windowIsStale(window)
-            guard usable, let used = window.usedShare, used.isFinite, (0...100).contains(used) else { continue }
-            if let reset = window.resetEpoch, reset <= now { continue }
-            result[window.id] = 100 - used
-        }
-        return result
     }
 }
 
@@ -1651,15 +1653,6 @@ struct DoubaoWorkReport: Codable {
         case quotaSnapshot = "quota"
     }
 
-    init() {}
-
-    init(from source: Decoder) throws {
-        let box = try source.container(keyedBy: CodingKeys.self)
-        periods = box.lenient(forKey: .periods, default: DoubaoWorkSpans())
-        dataSource = box.lenient(forKey: .dataSource)
-        updatedEpoch = box.lenient(forKey: .updatedEpoch)
-        quotaSnapshot = box.lenient(forKey: .quotaSnapshot)
-    }
 
     private var hasAccountQuota: Bool { quotaSnapshot?.quotaWindows.isEmpty == false || quotaSnapshot?.balance != nil }
 
@@ -1676,6 +1669,16 @@ struct DoubaoWorkReport: Codable {
 
     var provenanceText: String {
         hasAccountQuota ? L("账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量") : Self.provenanceNote
+    }
+}
+
+extension DoubaoWorkReport {
+    init(from source: Decoder) throws {
+        let box = try source.container(keyedBy: CodingKeys.self)
+        periods = box.lenient(forKey: .periods, default: DoubaoWorkSpans())
+        dataSource = box.lenient(forKey: .dataSource)
+        updatedEpoch = box.lenient(forKey: .updatedEpoch)
+        quotaSnapshot = box.lenient(forKey: .quotaSnapshot)
     }
 }
 
@@ -1728,12 +1731,12 @@ struct HeapBox<Value> {
 
     var wrappedValue: Value {
         get { storage.content }
-        set {
+        set(replacement) {
             // 独占时原地改，被别处共享时换一份新的，别的副本不受影响。
             if isKnownUniquelyReferenced(&storage) {
-                storage.content = newValue
+                storage.content = replacement
             } else {
-                storage = Storage(newValue)
+                storage = Storage(replacement)
             }
         }
         _modify {
