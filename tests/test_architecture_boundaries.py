@@ -355,7 +355,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             re.compile(r"\bKERN_PROCARGS\b"),
             re.compile(r"/proc/[^/\s]+/environ"),
         )
-        targets = _all_swift_files() + [ROOT / "usage.30s.py"]
+        targets = _all_swift_files() + sorted((ROOT / "collector").rglob("*.py"))
         offenders = []
         for path in targets:
             text = path.read_text(encoding="utf-8")

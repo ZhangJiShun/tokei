@@ -123,8 +123,8 @@ App 在主刷新（`--json`）之外还会调用几个命令行模式。旧脚�
 
 ## 8. 验证
 
-- `scripts/collector_compare_commands.py`：把本机日志克隆进临时目录，旧脚本扫一遍后用它自己的函数出结果，新采集器扫同一份快照出结果，
+- 迁移时的逐项对照（脚本已随旧脚本一起删除）：把本机日志克隆进临时目录，旧脚本扫一遍后用它自己的函数出结果，新采集器扫同一份快照出结果，
   逐字段比较 `--daily-costs`、`--wrapped`、`--dashboard`（五个统计范围）、`--projects` 和 `--quota-detail`（额度读数用录好的一份、时间冻结、
   状态文件各用一份相同的副本）。`hours`/`projects` 由旧缓存按第 2 节形状注入。
 - `tests/collector/fixtures/commands/`：没数据的工具（Kimi Code、Muse Code、Command Code、Qwen Code、Copilot 等）用脱敏样本；
-  `expected.json` 是旧脚本在同一份样本上的输出；`tests/collector/test_commands.py` 核对。样本由 `scripts/make_command_fixtures.py` 生成。
+  `expected.json` 是旧脚本在同一份样本上的输出；`tests/collector/test_commands.py` 核对。样本是迁移时由旧脚本生成后入库的，测试不再依赖旧脚本或重新生成。

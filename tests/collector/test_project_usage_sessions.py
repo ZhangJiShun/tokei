@@ -1,8 +1,7 @@
 """会话文件型工具的 project_usage_days（每天按项目的用量）和 hours（每天每小时的 token）。
 
 形状见 collector/commands/inputs.py：{日期: {项目路径: {tokens, cost, cost_cny, models, sessions}}}，
-没有项目路径的用量记在 "" 下；每天的 hours 是 24 个整数。数值与旧脚本的扫描缓存对过（见
-scripts/collector_compare_commands.py --diagnose-extras）。
+没有项目路径的用量记在 "" 下；每天的 hours 是 24 个整数。数值迁移时与旧脚本的扫描缓存逐项对过。
 """
 
 import os

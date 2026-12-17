@@ -1,0 +1,166 @@
+[
+ {
+  "expected": true,
+  "now": 10000000,
+  "official_known": true,
+  "state": {},
+  "unknown": []
+ },
+ {
+  "expected": false,
+  "now": 10000000,
+  "official_known": true,
+  "state": {
+   "catalog_checked_at": 10000000,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [],
+   "last_attempt": 9999400,
+   "openai_checked_at": 10000000
+  },
+  "unknown": []
+ },
+ {
+  "expected": true,
+  "now": 10000000,
+  "official_known": true,
+  "state": {
+   "catalog_checked_at": 10000000,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [],
+   "last_attempt": 9999400,
+   "openai_checked_at": 10000000
+  },
+  "unknown": [
+   "b"
+  ]
+ },
+ {
+  "expected": false,
+  "now": 10000000,
+  "official_known": true,
+  "state": {
+   "catalog_checked_at": 10000000,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [],
+   "last_attempt": 9999400,
+   "openai_checked_at": 10000000
+  },
+  "unknown": [
+   "a"
+  ]
+ },
+ {
+  "expected": false,
+  "now": 10000000,
+  "official_known": true,
+  "state": {
+   "catalog_checked_at": 10000000,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [],
+   "last_attempt": 9999990,
+   "openai_checked_at": 10000000
+  },
+  "unknown": [
+   "b"
+  ]
+ },
+ {
+  "expected": false,
+  "now": 10000000,
+  "official_known": true,
+  "state": {
+   "catalog_checked_at": 10000000,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [
+    "x"
+   ],
+   "last_attempt": 9999000,
+   "openai_checked_at": 10000000
+  },
+  "unknown": []
+ },
+ {
+  "expected": true,
+  "now": 10000000,
+  "official_known": true,
+  "state": {
+   "catalog_checked_at": 0,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [
+    "x"
+   ],
+   "last_attempt": 9996000,
+   "openai_checked_at": 10000000
+  },
+  "unknown": []
+ },
+ {
+  "expected": false,
+  "now": 10000000,
+  "official_known": true,
+  "state": {
+   "catalog_checked_at": 10000000,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [],
+   "last_attempt": 9999400,
+   "openai_checked_at": 10000000,
+   "unknown_signature": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
+  },
+  "unknown": [
+   "b"
+  ]
+ },
+ {
+  "expected": true,
+  "now": 10000000,
+  "official_known": true,
+  "state": {
+   "catalog_checked_at": 9910000,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [],
+   "last_attempt": 9999400,
+   "openai_checked_at": 10000000
+  },
+  "unknown": []
+ },
+ {
+  "expected": true,
+  "now": 10000000,
+  "official_known": true,
+  "state": null,
+  "unknown": [
+   "z"
+  ]
+ },
+ {
+  "expected": true,
+  "now": 10000000,
+  "official_known": false,
+  "state": {
+   "catalog_checked_at": 10000000,
+   "checked_models": [
+    "a"
+   ],
+   "errors": [],
+   "last_attempt": 9999400,
+   "openai_checked_at": 10000000
+  },
+  "unknown": []
+ }
+]

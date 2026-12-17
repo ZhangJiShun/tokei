@@ -18,22 +18,27 @@ class ToolActivityTests(unittest.TestCase):
 
     def test_session_log_roots_match_the_collector(self):
         """各工具的会话目录要和采集器认的一致，否则「在用」永远认不出来。"""
-        collector = (ROOT / "usage.30s.py").read_text()
+        tools = ROOT / "collector" / "tools"
+        claude, codex, grok, workbuddy, doubao = (
+            (tools / f"{name}.py").read_text() for name in ("claude", "codex", "grok", "workbuddy", "doubaowork"))
         activity = (ROOT / "Tokei/Sources/Tokei/ToolActivity.swift").read_text()
-        for needle in ('os.path.join(HOME, ".claude", "projects")',
-                       'os.path.join(HOME, ".codex", "sessions")',
-                       '"GROK_HOME"', '"sessions")'):
-            self.assertIn(needle, collector)
+        self.assertIn('os.path.join(paths.home(), ".claude", "projects")', claude)
+        self.assertIn('os.path.join(home, ".codex", "sessions")', codex)
+        self.assertIn('"GROK_HOME"', grok)
+        self.assertIn('"sessions"', grok)
+        kimi = (tools / "kimicode.py").read_text()
+        for needle in ('"TOKEI_KIMI_DIR"', '".kimi-code"', '".kimi"'):
+            self.assertIn(needle, kimi)
         for needle in ('"/.claude/projects"', '"/.codex/sessions"', '"GROK_HOME"',
                        '"/.kimi-code/sessions"', '"/.kimi/sessions"', '"TOKEI_KIMI_DIR"',
                        '"/.workbuddy/projects"', '"/.workbuddy-ai/projects"'):
             self.assertIn(needle, activity)
         # WorkBuddy 的目录采集器也读同一个
-        for needle in ('os.path.join(HOME, ".workbuddy", "projects")',
-                       'os.path.join(HOME, ".workbuddy-ai", "projects")'):
-            self.assertIn(needle, collector)
+        for needle in ('os.path.join(home, ".workbuddy", "projects")',
+                       'os.path.join(home, ".workbuddy-ai", "projects")'):
+            self.assertIn(needle, workbuddy)
         # 豆包工作：采集器按 `Profile *` 找数据库，监听也要认（数据在 `Profile 1/`，`Default/` 自 9 月起不再写入）
-        self.assertIn('glob.glob(os.path.join(root, "Profile *"))', collector)
+        self.assertIn('glob.glob(os.path.join(root, "Profile *"))', doubao)
         self.assertIn('hasPrefix("Profile ")', activity)
         self.assertIn('"/IndexedDB"', activity)
 

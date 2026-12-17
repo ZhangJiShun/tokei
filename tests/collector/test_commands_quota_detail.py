@@ -1,5 +1,5 @@
 """额度周期详情：虚构样本（两个 Claude 账号、Codex 周额度、Grok 月额度、一个对端设备）上的输出
-和锚点文件的落盘结果，必须和旧脚本当时的一致。样本由 scripts/make_command_fixtures.py 生成。"""
+和锚点文件的落盘结果，必须和旧脚本当时的一致。样本是迁移时由旧脚本生成后入库的。"""
 
 import copy
 import json

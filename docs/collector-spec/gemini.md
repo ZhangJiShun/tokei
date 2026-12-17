@@ -48,6 +48,6 @@
 - 会话快照 JSON 损坏：旧脚本整个 Gemini 采集抛异常、本轮无数据；新代码只跳过这一个文件。
 - 不做：`_remember_antigravity_quota_usage`（为额度页记 Antigravity 用量，属第 3 批额度）、项目路径、按小时分布、账本。
 
-## 7. 对比结果（2026-12-15，`scripts/collector_compare.py --tools gemini`）
+## 7. 对比结果（2026-12-15，迁移时与旧脚本逐日对照）
 
 本机真实数据：26 天，逐日字段完全相同 6553，差异 0；热缓存重跑与冷启动一致。

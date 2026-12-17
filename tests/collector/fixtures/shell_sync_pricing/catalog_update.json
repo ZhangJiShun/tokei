@@ -1,0 +1,36 @@
+{
+ "file": {
+  "_meta": {
+   "active_count": 2,
+   "count": 3,
+   "retained_count": 1,
+   "source": "openrouter/api/v1/models"
+  },
+  "models": {
+   "anthropic/claude-sonnet-5.5": {
+    "cache_read": 0.1,
+    "cache_write": 2.5,
+    "canonical_slug": "anthropic/claude-sonnet-5.5",
+    "in": 2.0,
+    "name": "Claude Sonnet 5.5",
+    "out": 10.0
+   },
+   "vendor/fixture-max": {
+    "cache_read": 0.0,
+    "cache_write": 0.0,
+    "in": 3.0,
+    "name": "Fixture Max",
+    "out": 12.0,
+    "owned_by": "vendor"
+   },
+   "vendor/retired-one": {
+    "cache_read": 0.0,
+    "cache_write": 0.0,
+    "in": 1.0,
+    "out": 2.0,
+    "retired": true
+   }
+  }
+ },
+ "line": "已更新 2 个在线模型，保留 1 个历史模型 → <file>"
+}

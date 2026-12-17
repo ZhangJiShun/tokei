@@ -1,0 +1,23 @@
+[
+ {
+  "flag": "1",
+  "host": "tauri",
+  "keys": {
+   "SUB2API_API_KEY": "k1",
+   "TOKEI_MINIMAX_API_KEY": "k3"
+  },
+  "platform": "linux"
+ },
+ {
+  "flag": "0",
+  "host": "tauri",
+  "keys": {},
+  "platform": "linux"
+ },
+ {
+  "flag": "1",
+  "host": "x",
+  "keys": {},
+  "platform": "linux"
+ }
+]

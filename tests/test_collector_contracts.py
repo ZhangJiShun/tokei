@@ -3,18 +3,30 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from test_codex_limits import USAGE
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from collector import quotas as quota_sources  # noqa: E402
+from collector import pricing_update  # noqa: E402
+from collector.commands import inputs as command_inputs  # noqa: E402
+from collector.commands.daily import build_daily_costs  # noqa: E402
+from collector.commands.wrapped import build_wrapped  # noqa: E402
+from collector.core import ledger as ledger_module  # noqa: E402
+from collector.quotas import common as quota_common  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 DATALOADER_SWIFT = REPO_ROOT / "Tokei" / "Sources" / "Tokei" / "DataLoader.swift"
-USAGE_PY = REPO_ROOT / "usage.30s.py"
+COLLECTOR_DIR = REPO_ROOT / "collector"
 
 
 def _load_ledger_check():
@@ -57,7 +69,7 @@ class CollectorContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ledger.json"
             path.write_text(json.dumps(valid_ledger), encoding="utf-8")
-            USAGE._validate_ledger(valid_ledger)
+            ledger_module.validate(valid_ledger)
             report = LEDGER_CHECK.check(path)
             errors = [item for item in report["issues"] if item["severity"] == "error"]
             self.assertEqual(errors, [], f"ledger_check rejected valid collector ledger: {errors}")
@@ -106,8 +118,8 @@ class CollectorContractTests(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "ledger.json"
                 path.write_text(json.dumps(payload), encoding="utf-8")
-                with self.assertRaises(USAGE.LedgerReadError):
-                    USAGE._validate_ledger(payload)
+                with self.assertRaises(ledger_module.LedgerReadError):
+                    ledger_module.validate(payload)
                 report = LEDGER_CHECK.check(path)
                 errors = [item for item in report["issues"] if item["severity"] == "error"]
                 self.assertTrue(errors, f"ledger_check failed to flag invalid case {name}")
@@ -119,17 +131,17 @@ class CollectorContractTests(unittest.TestCase):
         routine_timeout = float(match.group(1))
         self.assertGreater(
             routine_timeout,
-            float(USAGE._LOCK_WAIT_SECONDS),
-            "DataLoader.routineScanTimeout must strictly exceed collector _LOCK_WAIT_SECONDS",
+            float(ledger_module.LOCK_WAIT_SECONDS),
+            "DataLoader.routineScanTimeout must strictly exceed collector ledger LOCK_WAIT_SECONDS",
         )
         self.assertGreater(
             routine_timeout,
-            float(USAGE._PROVIDER_QUOTA_TOTAL_TIMEOUT),
-            "DataLoader.routineScanTimeout must strictly exceed collector _PROVIDER_QUOTA_TOTAL_TIMEOUT",
+            float(quota_sources.TOTAL_TIMEOUT),
+            "DataLoader.routineScanTimeout must strictly exceed collector quotas TOTAL_TIMEOUT",
         )
         self.assertGreater(
             routine_timeout,
-            float(USAGE._LOCK_WAIT_SECONDS) + float(USAGE._PROVIDER_QUOTA_TOTAL_TIMEOUT),
+            float(ledger_module.LOCK_WAIT_SECONDS) + float(quota_sources.TOTAL_TIMEOUT),
             "DataLoader.routineScanTimeout must strictly exceed lock wait + provider quota total timeout",
         )
 
@@ -145,16 +157,18 @@ class CollectorContractTests(unittest.TestCase):
         self.assertLess(log_pos, strip_pos, "DataLoader.runScript must log _errors before stripping _ keys")
 
     def test_atomic_write_json_sets_private_permissions(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "nested" / "quota.json"
-            payload = {"中文": True, "v": 1}
-            USAGE._atomic_write_json(str(target), payload)
-            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), payload)
-            mode = stat.S_IMODE(os.stat(target).st_mode)
-            self.assertEqual(mode, 0o600)
+        for name, writer in (("quotas.common", quota_common.write_json), ("pricing_update", pricing_update.write_json)):
+            with self.subTest(writer=name), tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / "nested" / "quota.json"
+                payload = {"中文": True, "v": 1}
+                writer(str(target), payload)
+                self.assertEqual(json.loads(target.read_text(encoding="utf-8")), payload)
+                mode = stat.S_IMODE(os.stat(target).st_mode)
+                self.assertEqual(mode, 0o600)
+                self.assertEqual([p.name for p in target.parent.iterdir()], ["quota.json"])   # 没留临时文件
 
     def test_build_daily_costs_does_not_double_count_prime_agent(self):
-        today = datetime.now().astimezone().date().isoformat()
+        today = datetime.now().astimezone().date()
         day = {
             "in": 100,
             "out": 20,
@@ -174,29 +188,17 @@ class CollectorContractTests(unittest.TestCase):
                 }
             },
         }
-        cache = {
-            "v": USAGE._SCAN_CACHE_VERSION,
-            "_dirty": False,
-            "prime_agent": {
-                "/tmp/prime-session.jsonl": {
-                    "days": {today: day},
-                    "proj": "/tmp/prime-project",
-                    "sid": "session-id",
-                }
-            },
-        }
-        ledger = {
-            "v": USAGE._LEDGER_VERSION,
-            "tools": {"prime_agent": {today: dict(day)}},
-        }
-        with mock.patch.object(USAGE, "_load_ledger", return_value=ledger):
-            result = USAGE.build_daily_costs("1d", refresh=False, _cache=cache)
-        rows = [row for row in result["daily"] if row["date"] == today]
+        # 逐日表里有这一天，账本里也有同一天（日志还在时两边都有）：只能算一次
+        inputs = command_inputs.Inputs({"prime_agent": {"days": {today.isoformat(): day}}},
+                                       {"v": ledger_module.VERSION, "tools": {"prime_agent": {today.isoformat(): dict(day)}}},
+                                       today=today)
+        result = build_daily_costs(inputs, "1d")
+        rows = [row for row in result["daily"] if row["date"] == today.isoformat()]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["tokens"], 200)
 
     def test_build_wrapped_tolerates_oversized_opencode_and_zcode_hours(self):
-        today = datetime.now().astimezone().date().isoformat()
+        today = datetime.now().astimezone().date()
         malformed_day = {
             "in": 10,
             "out": 5,
@@ -208,33 +210,35 @@ class CollectorContractTests(unittest.TestCase):
             "models": {"m": {"in": 10, "out": 5, "cost": 0.05}},
         }
         valid_day = dict(malformed_day, hours=[2] + [0] * 23)
-        cache = {
-            "v": USAGE._SCAN_CACHE_VERSION,
-            "_dirty": False,
-            "opencode": {"f1": {"days": {today: malformed_day}}},
-            "zcode": {"f2": {"days": {today: valid_day}}},
-        }
-        with mock.patch.object(USAGE, "_load_ledger", return_value={"v": USAGE._LEDGER_VERSION, "tools": {}}):
-            wrapped = USAGE.build_wrapped("1d", refresh=False, _cache=cache)
+        inputs = command_inputs.Inputs({"opencode": {"days": {today.isoformat(): malformed_day}},
+                                        "zcode": {"days": {today.isoformat(): valid_day}}},
+                                       {"v": ledger_module.VERSION, "tools": {}}, today=today)
+        wrapped = build_wrapped(inputs, "1d")
         self.assertEqual(len(wrapped["hours"]), 24)
         self.assertEqual(sum(wrapped["hours"]), 2)
         self.assertEqual(wrapped["total_tokens"], 30)
 
-    def test_usage_post_user_dir_paths_do_not_hardcode_home_tokei(self):
-        lines = USAGE_PY.read_text(encoding="utf-8").splitlines()
-        user_dir_fn_idx = next(
-            (idx for idx, line in enumerate(lines) if line.startswith("def _user_dir(")),
-            None,
-        )
-        self.assertIsNotNone(user_dir_fn_idx)
-        # Skip the 5-line _user_dir() SSOT implementation itself.
-        start_idx = user_dir_fn_idx + 6
+    def test_collector_state_paths_do_not_hardcode_home_tokei(self):
+        """状态文件一律走 paths.user_dir()（尊重 TOKEI_HOME）。例外只有两处：它们和 App 约定固定在 ~/.tokei
+        （TokeiPaths.swift 的 dshDecompressedDir / grokBotAuthMarkerFile），且各自有环境变量可换。"""
+        allowed = {
+            ("collector/core/paths.py", "def user_dir"),
+            ("collector/tools/deepseek_harness.py", "dsh-sessions"),
+            ("collector/quotas/grok_bot_helper.py", "grok_bot_keychain_authorized"),
+        }
         offenders = []
-        pattern = re.compile(r'os\.path\.join\(\s*HOME\s*,\s*["\']\.tokei["\']')
-        for lineno, line in enumerate(lines[start_idx:], start=start_idx + 1):
-            if pattern.search(line):
-                offenders.append(f"usage.30s.py:{lineno}: {line.strip()}")
-        self.assertEqual(offenders, [], "Hardcoded os.path.join(HOME, '.tokei', ...) found after _user_dir():\n" + "\n".join(offenders))
+        pattern = re.compile(r'os\.path\.join\(\s*[\w.()]+\s*,\s*["\']\.tokei["\']')
+        for path in sorted(COLLECTOR_DIR.rglob("*.py")):
+            relative = path.relative_to(REPO_ROOT).as_posix()
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for lineno, line in enumerate(lines, start=1):
+                if not pattern.search(line):
+                    continue
+                context = "\n".join(lines[max(0, lineno - 3):lineno])
+                if any(rel == relative and marker in context for rel, marker in allowed):
+                    continue
+                offenders.append(f"{relative}:{lineno}: {line.strip()}")
+        self.assertEqual(offenders, [], "Hardcoded os.path.join(<home>, '.tokei', ...) found:\n" + "\n".join(offenders))
 
 
 if __name__ == "__main__":

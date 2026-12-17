@@ -1,0 +1,53 @@
+{
+ "models": [
+  "claude-sonnet-5.5",
+  "qwen3.9-max",
+  "totally-new-thing",
+  "vendor/other-flash",
+  "gpt-5.6-sol",
+  "<synthetic>"
+ ],
+ "output": {
+  "added": [
+   {
+    "canonical": "qwen/qwen3.9-max",
+    "method": "estimated from qwen/qwen3.8-max",
+    "model": "qwen3.9-max",
+    "price": {
+     "cache_read": 0.0,
+     "cache_write": 0.0,
+     "in": 1.2,
+     "out": 6.0,
+     "source": "qwen/qwen3.8-max"
+    }
+   },
+   {
+    "canonical": "totally-new-thing",
+    "method": "no estimate available, using fallback",
+    "model": "totally-new-thing",
+    "price": null
+   },
+   {
+    "canonical": "vendor/other-flash",
+    "method": "no estimate available, using fallback",
+    "model": "vendor/other-flash",
+    "price": null
+   }
+  ],
+  "count": 3,
+  "status": "ok"
+ },
+ "overrides": {
+  "aliases": {
+   "qwen3.9-max": "qwen/qwen3.9-max"
+  },
+  "models": {
+   "qwen/qwen3.9-max": {
+    "cache_read": 0.0,
+    "cache_write": 0.0,
+    "in": 1.2,
+    "out": 6.0
+   }
+  }
+ }
+}

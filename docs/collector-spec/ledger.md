@@ -79,8 +79,7 @@ Gemini、Grok 的逐日表旧脚本也塞进缓存（`_gemini_dashboard_days`、
 
 ## 8. 验证
 
-- `scripts/collector_compare.py`：逐日（含 `projects`/`hours`）和范围零差异；`--ledger-seed 账本 [--drop-before 日期]`
-  是账本场景：以旧脚本写出的账本为起点，删掉一部分日志，新旧各跑一次，比范围结果和写回的账本，再热跑一次确认文件不再变。
+- 迁移时的新旧对照（脚本已删）：逐日（含 `projects`/`hours`）和范围零差异；账本场景：以旧脚本写出的账本为起点，删掉一部分日志，新旧各跑一次，比范围结果和写回的账本，再热跑一次确认文件不再变。
 - `tests/collector/test_ledger.py`：账本核心的单元测试，期望值来自旧脚本在同一输入上的结果
   （夹具 `tests/collector/fixtures/ledger/`）。永久测试不依赖旧脚本（旧脚本将被删除）。
 

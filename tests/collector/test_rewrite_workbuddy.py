@@ -1,9 +1,11 @@
 """WorkBuddy / 国际版 / CodeBuddy 采集：样本含输入含缓存的写法、只有点数的记录、坏行、会话分叉的重复记录、
 运行日志里的耗时、CodeBuddy 跨会话同一请求 ID 和只认精确价。"""
 
+import builtins
 import json
 import os
 import shutil
+from unittest import mock
 
 from collector.tools import workbuddy
 from rewrite_support import CollectorTestCase
@@ -93,6 +95,36 @@ class WorkBuddyTests(CollectorTestCase):
         os.remove(self.path(".workbuddy", "logs", "2026-12-15", "agent.log"))
         perf = self.scan()["days"]["2026-12-15"]["perf"]
         self.assertNotIn("th", perf["GLM-5.3-Flash"])   # 日志没了，退回端到端（不含首字）
+
+    def test_hot_scan_opens_no_session_logs_and_append_reads_only_changed_file(self):
+        # 性能守卫：缓存命中的刷新不能再打开会话日志；只追加一个文件时只重读这一个。
+        projects = self.path(".workbuddy", "projects")
+        real_open = builtins.open
+        opened = []
+
+        def counting_open(path, *args, **kwargs):
+            if isinstance(path, (str, os.PathLike)) and str(path).startswith(projects):
+                opened.append(str(path))
+            return real_open(path, *args, **kwargs)
+
+        def counted_scan():
+            opened.clear()
+            with mock.patch("builtins.open", counting_open):
+                result = self.scan()
+            return result, list(opened)
+
+        cold, cold_opened = counted_scan()
+        self.assertGreater(len(cold_opened), 0)
+        hot, hot_opened = counted_scan()
+        self.assertEqual(hot, cold)
+        self.assertEqual(hot_opened, [])
+        session = self.path(".workbuddy", "projects", "Users-demo-alpha", "sess-wb-a1.jsonl")
+        with open(session, "a") as handle:
+            handle.write(json.dumps({"id": "new-2", "timestamp": 1797310000000, "type": "function_call",
+                                     "providerData": {"usage": {"inputTokens": 1, "outputTokens": 1}}}) + "\n")
+        os.utime(session, None)
+        _, appended_opened = counted_scan()
+        self.assertEqual(appended_opened, [session])
 
     def test_unreadable_session_keeps_last_good_result(self):
         cold = self.scan()

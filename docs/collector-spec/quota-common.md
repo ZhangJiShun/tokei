@@ -74,8 +74,8 @@
 
 额度是联网实时数据，不能直接比线上结果。`tests/collector/fixtures/quotas/<来源>/<样本>/` 是录好的样本
 （固定时刻、环境变量、HTTP 应答、命令输出、临时 HOME 里的文件），新旧两边各算一遍，
-比较返回值、发出的请求、跑过的命令和写下的状态文件：`python3 scripts/collector_compare.py --quotas`。
+比较返回值、发出的请求、跑过的命令和写下的状态文件（迁移时已逐项对照，结果一致）。
 
 Codex 额度的上半段（从本机日志里取最新额度读数、逐日逐小时用量）不靠样本，跟着用量对比一起在真实日志上比：
-`python3 scripts/collector_compare.py` 末尾的「codex 额度中间数据」一节，新 `codex.scan()["_quota_inputs"]`
+迁移时的用量对照末尾有「codex 额度中间数据」一节，新 `codex.scan()["_quota_inputs"]`
 对旧 `_codex_core_scan_tracked` 的 `latest_limits` / `g_limits` / `reserve_limits` 和逐日用量。

@@ -1,0 +1,50 @@
+{
+ "_errors": {
+  "claude": "unreadable log"
+ },
+ "_pricing": {
+  "count": 0,
+  "updated_at": ""
+ },
+ "_quota_anchors": {
+  "codex": [
+   {
+    "max_used": 40.0,
+    "reset": 1700000000
+   }
+  ]
+ },
+ "claude": {
+  "q5": 10.0,
+  "ranges": {
+   "today": {
+    "in": 1
+   }
+  }
+ },
+ "codex": {
+  "p5": 1.0,
+  "ranges": {}
+ },
+ "devin": {
+  "ranges": {}
+ },
+ "gemini": {
+  "ranges": {}
+ },
+ "grok_bot": {
+  "quota": {
+   "pct": 3
+  },
+  "ranges": {}
+ },
+ "kimicode": {
+  "ranges": {}
+ },
+ "minimax": {
+  "ranges": {}
+ },
+ "opencode": {
+  "ranges": {}
+ }
+}

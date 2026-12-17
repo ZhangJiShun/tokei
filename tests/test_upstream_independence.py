@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RUNTIME_PATHS = ["Tokei/Sources", "Tokei/package.sh", "usage.30s.py", "install.sh",
+RUNTIME_PATHS = ["Tokei/Sources", "Tokei/package.sh", "collector", "install.sh",
                  "scripts", "skills", "doubaowork-quota.js"]
 UPSTREAM_MARKERS = ["lanshuagent.com", "cclank/tokei"]
 # 只在本机给 Jason 看上游动态的工具：只读上游、不进安装包，允许写上游地址。
