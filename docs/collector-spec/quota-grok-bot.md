@@ -72,6 +72,6 @@ Tokei App 自带的可执行文件，凭授权读钥匙串、拉额度和用量�
 
 - Windows 原生桥接（授权身份、按账号分目录的事件存档、Windows 进程检测）。
 - 非 macOS 时借用 Cursor 登录查 Grok Bot 的分支：macOS 上自身助手失效时一律只给兜底值，不访问其他应用的凭据。
-- 账单导出（`--import-grok-bot-usage`、`grok_bot_exports/`）和把逐日用量并入扫描缓存
-  （`_merge_grok_bot_provider_days`）：属于用量看板，不在额度模块。它用到本结果的 `usage.days`、
-  `usage_fetch.complete_from_day`、`stale`，并会改写 `usage` 和 `usage_fetch`（加 `latest_day`、`latest_usage`）。
+- 账单导出（`--import-grok-bot-usage`、`grok_bot_exports/`）的存取不在额度模块：导入见 `shell-sync-pricing.md` 第 4 节，
+  并入逐日用量由 `collector/grok_bot_import.days_with_exports` 在读出时做（口径见 `ledger.md`），
+  它会让输出里的 `usage` 和 `usage_fetch` 带上导出那几天（`latest_day`、`latest_usage`）。

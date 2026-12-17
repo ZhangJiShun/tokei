@@ -1,21 +1,9 @@
-import io
-import json
-import sys
-import tempfile
 import unittest
-import urllib.error
-from pathlib import Path
-from unittest import mock
 
-from _swift_harness import CORE_SRC, ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
-
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-import importlib.util
-
-_SPEC = importlib.util.spec_from_file_location("tokei_usage_for_wake_test", ROOT / "usage.30s.py")
-USAGE = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(USAGE)
+from _swift_harness import CORE_SRC, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
+from codex_support import FakeCtx
+from collector.quotas import codex as quota
+from rewrite_support import CollectorTestCase
 
 
 class AutoWakeTests(unittest.TestCase):
@@ -128,49 +116,43 @@ class AutoWakeTests(unittest.TestCase):
         self.assertNotIn("find-generic-password", text)
         self.assertNotIn("api.anthropic.com", text)
 
+
+# 临时 HOME 的测试单独成类：换了 HOME 会让上面 Swift 编译缓存换位置
+class CodexLoginExpiredTests(CollectorTestCase):
     def test_codex_live_limits_distinguishes_401_auth_expired_from_network_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            auth_file = root / "auth.json"
-            cache_file = root / "codex_quota_cache.json"
-            auth_file.write_text(
-                json.dumps({"tokens": {"access_token": "tok-1", "account_id": "acct-1"}}),
-                encoding="utf-8",
-            )
-            http_401 = urllib.error.HTTPError(
-                "https://chatgpt.com/backend-api/wham/usage",
-                401,
-                "Unauthorized",
-                hdrs={},
-                fp=io.BytesIO(b"{}"),
-            )
-            try:
-                with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_file)), \
-                     mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_file)), \
-                     mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False), \
-                     mock.patch("urllib.request.urlopen", side_effect=http_401):
-                    USAGE.fetch_codex_live_limits()
-                    self.assertTrue(USAGE._codex_live_auth_expired())
-            finally:
-                http_401.close()
+        # 新采集器：实时额度被拒（401）→ 记登录过期；换新令牌后解除；普通网络故障不算过期。
+        def cred(token):
+            return quota.credentials({"tokens": {"access_token": token, "account_id": "acct-1"}})
 
-            # 换新 token 重新登录后 auth_key 变化，auth_expired 立刻解除。
-            auth_file.write_text(
-                json.dumps({"tokens": {"access_token": "tok-2", "account_id": "acct-1"}}),
-                encoding="utf-8",
-            )
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_file)), \
-                 mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_file)), \
-                 mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False):
-                self.assertFalse(USAGE._codex_live_auth_expired())
+        now = 1_800_000_000.0
+        ctx = FakeCtx(now=now)
+        ctx.route("wham/usage", {}, status=401)
+        first = cred("tok-1")
+        self.assertIsNone(quota.fetch_live(ctx, first, now))
+        self.assertEqual(len(ctx.calls), 1)
+        self.assertTrue(quota.login_expired(first))
 
-            # 普通网络故障不标为 auth_expired。
-            with mock.patch.object(USAGE, "CODEX_AUTH", str(auth_file)), \
-                 mock.patch.object(USAGE, "CODEX_QUOTA_CACHE", str(cache_file)), \
-                 mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False), \
-                 mock.patch("urllib.request.urlopen", side_effect=OSError("network unreachable")):
-                USAGE.fetch_codex_live_limits()
-                self.assertFalse(USAGE._codex_live_auth_expired())
+        # 换新 token 重新登录后令牌指纹变化，过期标记立刻解除（不必再联网）
+        second = cred("tok-2")
+        self.assertFalse(quota.login_expired(second))
+
+        # 普通网络故障（连不上）不标为登录过期；同一令牌上次的过期标记也被清掉
+        offline = FakeCtx(now=now + 400)
+        quota.fetch_live(offline, first, now + 400)
+        self.assertEqual(len(offline.calls), 1)
+        self.assertFalse(quota.login_expired(first))
+
+        # 再次被拒又会标上；403 同样算
+        denied = FakeCtx(now=now + 800)
+        denied.route("wham/usage", {}, status=403)
+        quota.fetch_live(denied, first, now + 800)
+        self.assertTrue(quota.login_expired(first))
+        # 拿到有效读数后恢复
+        good = FakeCtx(now=now + 1200)
+        good.route("wham/usage", {"rate_limit": {"primary_window": {
+            "used_percent": 5, "limit_window_seconds": 604800, "reset_at": int(now) + 86400}}})
+        self.assertIsNotNone(quota.fetch_live(good, first, now + 1200))
+        self.assertFalse(quota.login_expired(first))
 
 
 if __name__ == "__main__":

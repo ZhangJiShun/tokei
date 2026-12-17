@@ -5,13 +5,20 @@
 """
 import re
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from test_codex_limits import USAGE
-
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from collector.tools import gemini  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "tests" / "collector"))
+from test_rewrite_gemini import field, generation, make_database  # noqa: E402
+
 CORE = ROOT / "Tokei" / "Sources" / "TokeiCore" / "AntigravityWakeCore.swift"
 PROVIDER = ROOT / "Tokei" / "Sources" / "Tokei" / "AntigravityWakeProvider.swift"
 ORCHESTRATOR = ROOT / "Tokei" / "Sources" / "Tokei" / "WakeOrchestrator.swift"
@@ -33,10 +40,6 @@ class AntigravityWakeCollectorTests(unittest.TestCase):
         swift = CORE.read_text(encoding="utf-8")
         m = re.search(r'static let workDirectoryName = "([^"]+)"', swift)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), USAGE._ANTIGRAVITY_WAKE_DIR_NAME)
-        import sys
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        from collector.tools import gemini
         self.assertEqual(m.group(1), gemini.WAKE_DIR_NAME, "App 跑的新采集器也要认得唤醒会话")
 
     def test_wake_conversation_is_skipped_and_others_are_not(self):
@@ -44,16 +47,30 @@ class AntigravityWakeCollectorTests(unittest.TestCase):
             wake = Path(tmp) / "wake.db"
             other = Path(tmp) / "other.db"
             lookalike = Path(tmp) / "lookalike.db"
-            _make_db(wake, "/Users/someone/.tokei/" + USAGE._ANTIGRAVITY_WAKE_DIR_NAME)
+            _make_db(wake, "/Users/someone/.tokei/" + gemini.WAKE_DIR_NAME)
             _make_db(other, "/Users/someone/projects/app")
-            _make_db(lookalike, "/Users/someone/my" + USAGE._ANTIGRAVITY_WAKE_DIR_NAME)
+            _make_db(lookalike, "/Users/someone/my" + gemini.WAKE_DIR_NAME)
             for path, expected in ((wake, True), (other, False), (lookalike, False)):
                 conn = sqlite3.connect(path)
                 try:
-                    self.assertEqual(USAGE._antigravity_is_wake_conversation(conn), expected, path.name)
+                    self.assertEqual(gemini._is_wake(conn), expected, path.name)
                 finally:
                     conn.close()
-            self.assertIsNone(USAGE._load_antigravity_db(str(wake)))
+            self.assertEqual(gemini.load_database(str(wake)), gemini.NOTHING, "唤醒会话整库不计用量")
+
+    def test_wake_database_with_usage_is_dropped_but_lookalike_is_counted(self):
+        # 同样带一条真实生成记录：目录名正好是唤醒目录的整库不算，名字只是相似的照常计入。
+        with tempfile.TemporaryDirectory() as tmp:
+            stamp = 1_800_000_000
+            paths = {}
+            for name, wake in (("wake", True), ("project", False)):
+                paths[name] = str(Path(tmp) / (name + ".db"))
+                make_database(paths[name], [field(1, generation("gemini-3.1-pro", 100, 10, 0, 0, epoch=stamp))],
+                              wake=wake)
+            self.assertEqual(gemini.load_database(paths["wake"]), gemini.NOTHING)
+            loaded = gemini.load_database(paths["project"])
+            self.assertNotIn(loaded, (None, gemini.NOTHING))
+            self.assertEqual(len(loaded["events"]), 1)
 
     def test_old_databases_without_the_table_still_parse(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -61,7 +78,7 @@ class AntigravityWakeCollectorTests(unittest.TestCase):
             conn = sqlite3.connect(path)
             conn.execute("CREATE TABLE gen_metadata (idx integer, data blob)")
             conn.commit()
-            self.assertFalse(USAGE._antigravity_is_wake_conversation(conn))
+            self.assertFalse(gemini._is_wake(conn))
             conn.close()
 
 

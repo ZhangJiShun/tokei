@@ -1,17 +1,15 @@
-import importlib.util
+import os
 import re
+import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from collector.commands import quota_cycles, quota_detail  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "Tokei" / "Sources" / "Tokei"
-
-
-def collector():
-    spec = importlib.util.spec_from_file_location("usage_collector", ROOT / "usage.30s.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class QuotaTrendToolsTests(unittest.TestCase):
@@ -22,17 +20,16 @@ class QuotaTrendToolsTests(unittest.TestCase):
         for match in re.finditer(r'static let \w+ = ActivityTool\(\s*id: "(\w+)".*?quotaPage: \.(\w+)', swift, re.S):
             if match.group(2) != "none":
                 ids.append(match.group(1))
-        self.assertEqual(ids, [tool for tool, _sources in collector()._QUOTA_TREND_TOOLS])
+        self.assertEqual(ids, [tool for tool, _sources in quota_detail.TREND_TOOLS])
 
     def test_daily_points_carry_per_tool_tokens_and_credits(self):
-        u = collector()
         tools = {
             "claude": {"2026-10-16": {"in": 10, "out": 5, "cr": 100, "cw": 1}},
             "codex": {"2026-10-16": {"in": 7, "out": 3}},
             "workbuddy": {"2026-10-16": {"in": 4, "out": 2, "cr": 20, "reason": 1, "credits": 12.5}},
             "workbuddy_ai": {"2026-10-16": {"in": 1, "out": 1, "cr": 8, "credits": 0.25}},
         }
-        row = u._quota_daily_from_tools(tools)["2026-10-16"]
+        row = quota_detail.daily_from_tools(tools)["2026-10-16"]
         # 老字段照旧（周期卡按它们算窗口 token）
         self.assertEqual((row["c"], row["x"], row["g"]), (116, 10, 0))
         # 新字段按工具 id；国际版并进 WorkBuddy
@@ -42,8 +39,7 @@ class QuotaTrendToolsTests(unittest.TestCase):
         self.assertNotIn("grok", row["t"], "没有用量的工具不凭空出现")
 
     def test_workbuddy_never_creates_quota_cycle_cards_or_missing_hints(self):
-        u = collector()
-        self.assertNotIn("workbuddy", [tool for tool, _key in u._QUOTA_TOOLS])
+        self.assertNotIn("workbuddy", [tool for tool, _key in quota_cycles.QUOTA_TOOLS])
 
     def test_the_quota_page_reads_the_registry_not_per_tool_branches(self):
         view = (SRC / "QuotaHistoryView.swift").read_text()

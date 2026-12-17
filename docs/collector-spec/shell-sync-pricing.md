@@ -166,7 +166,7 @@ Pi 取消息里的 `model` 字段，不做旧脚本的“实际服务模型”�
   目录权限 0700、`.lock` 文件上加排它锁；同一天只在新值 token 数 ≥ 已存的才覆盖。
 - 成功输出一行 JSON：`{"from","through","days","tokens","events"}`，退出 0。没有可用记录报
   `The export has no Grok Bot token records in this date range`。
-- 旧脚本的“把导出并入扫描缓存的 `usage.days`”（`_grok_bot_usage_days_with_exports`）属于统计页，归会话 B 的统计命令。
+- 导出并入逐日用量不在导入命令里，而是读出时做（`days_with_exports`，口径见 `ledger.md`）：额度输出和统计命令都认导出的账单。
 
 ## 对比与测试
 
