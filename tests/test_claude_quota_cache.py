@@ -161,9 +161,9 @@ class SwiftDecoderParityTests(unittest.TestCase):
         cls.swift = loader.read_text(encoding="utf-8")
     def test_swift_skips_future_dated_files_with_the_same_tolerance(self):
         self.assertEqual(5 * 60, quota.FUTURE_SKEW)
-        for needle in ("claudeQuotaFutureSkew: TimeInterval = 5 * 60",
-                       "claudeCacheRecords().filter { $0.modified <= horizon }"):
+        for needle in ("claudeQuotaFutureSkew = TimeInterval(300)",
+                       "claudeCacheRecords().filter { $0.mtime <= horizon }"):
             self.assertIn(needle, self.swift)
     def test_swift_state_version_follows_the_collector_version(self):
-        self.assertIn(f"var version = {quota.STATE_VERSION}", self.swift)
-        self.assertIn(f"state.version == {quota.STATE_VERSION} else", self.swift)
+        self.assertIn(f"var version: Int = {quota.STATE_VERSION}", self.swift)
+        self.assertIn(f"stored.version == {quota.STATE_VERSION} else", self.swift)

@@ -7,11 +7,11 @@ import IOKit.pwr_mgt
 // 保持亮屏 = 既防关屏又防系统睡眠；允许关屏 = 只防系统在空闲时睡眠。
 final class KeepAwake: ObservableObject {
     /// 是否正在防休眠。
-    @Published var active = false
+    @Published var active: Bool = false
     /// false = 保持亮屏；true = 允许关屏。
     @Published var allowDisplaySleep = false
     /// 定时结束的时刻；nil 表示一直保持到手动停止。
-    @Published var endsAt: Date? = nil
+    @Published var endsAt: Date?
 
     /// 状态变化时通知菜单栏刷新。
     var onStateChange: (() -> Void)?
@@ -22,17 +22,16 @@ final class KeepAwake: ObservableObject {
     private var batteryWatch: Timer?
 
     /// 低电量保护：开着时，没插电且电量到 20% 以下就自动停止。
-    var lowBatteryGuard: Bool {
-        get { UserDefaults.standard.value(for: AppPreferences.keepAwakeLowBattery) }
-        set {
-            UserDefaults.standard.setValue(newValue, for: AppPreferences.keepAwakeLowBattery)
-            syncBatteryTimer()
-            objectWillChange.send()
-        }
+    var lowBatteryGuard: Bool { get { UserDefaults.standard.value(for: AppPreferences.keepAwakeLowBattery) } set { saveLowBatteryGuard(newValue) } }
+
+    private func saveLowBatteryGuard(_ on: Bool) {
+        UserDefaults.standard.setValue(on, for: AppPreferences.keepAwakeLowBattery)
+        syncBatteryTimer()
+        objectWillChange.send()
     }
 
     deinit {
-        clear()
+        releaseAssertions()
     }
 
     // MARK: 开关
@@ -43,12 +42,12 @@ final class KeepAwake: ObservableObject {
 
     /// `minutes` 为空或不大于 0，就一直保持，直到手动停止。
     func start(minutes: Int?) {
-        let end = minutes.flatMap { $0 > 0 ? Date().addingTimeInterval(TimeInterval($0) * 60) : nil }
-        start(endsAt: end)
+        guard let minutes, minutes > 0 else { return start(endsAt: nil) }
+        start(endsAt: Date(timeIntervalSinceNow: Double(minutes) * 60))
     }
 
     func stop() {
-        clear()
+        releaseAssertions()
         active = false
         endsAt = nil
         onStateChange?()
@@ -64,14 +63,11 @@ final class KeepAwake: ObservableObject {
 
     /// 按结束时刻启动：切换模式时沿用原来的结束时刻，不会被取整改掉。
     private func start(endsAt end: Date?) {
-        clear()
-        var displayOK = true
-        if !allowDisplaySleep {
-            displayOK = false
-            if let handle = takeAssertion(kIOPMAssertionTypePreventUserIdleDisplaySleep, label: "display") {
-                displayAssertion = handle
-                displayOK = true
-            }
+        releaseAssertions()
+        var displayOK = allowDisplaySleep
+        if !displayOK, let handle = takeAssertion(kIOPMAssertionTypePreventUserIdleDisplaySleep, label: "display") {
+            displayAssertion = handle
+            displayOK = true
         }
         let systemHandle = takeAssertion(kIOPMAssertionTypePreventUserIdleSystemSleep, label: "system")
         if let systemHandle { systemAssertion = systemHandle }
@@ -81,8 +77,8 @@ final class KeepAwake: ObservableObject {
             stop()
             return
         }
-        active = true
         endsAt = end
+        active = true
         if let end { scheduleAutoStop(at: end) }
         syncBatteryTimer()
         onStateChange?()
@@ -112,7 +108,7 @@ final class KeepAwake: ObservableObject {
         batteryWatch = nil
         guard active, lowBatteryGuard else { return }
         let watcher = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
-            self?.checkBattery()
+            self?.stopIfBatteryLow()
         }
         watcher.tolerance = 10
         RunLoop.main.add(watcher, forMode: .common)
@@ -120,13 +116,13 @@ final class KeepAwake: ObservableObject {
     }
 
     /// 没插电且电量 ≤ 20% 时自动停止（开了「低电量保护」才查）。
-    private func checkBattery() {
-        guard lowBatteryGuard, let battery = Self.batteryState() else { return }
-        if battery.pct <= 20, !battery.charging { stop() }
+    private func stopIfBatteryLow() {
+        guard lowBatteryGuard, let battery = Self.batteryState(), !battery.charging else { return }
+        if battery.pct <= 20 { stop() }
     }
 
     /// 放掉断言、取消两个定时器。
-    private func clear() {
+    private func releaseAssertions() {
         if displayAssertion != 0 { IOPMAssertionRelease(displayAssertion) }
         if systemAssertion != 0 { IOPMAssertionRelease(systemAssertion) }
         displayAssertion = 0
@@ -139,6 +135,7 @@ final class KeepAwake: ObservableObject {
 
     /// 第一块电源的电量百分比和是否在充电（接着交流电）；台式机没有电池时为 nil。
     static func batteryState() -> (pct: Int, charging: Bool)? {
+        let noBattery: (pct: Int, charging: Bool)? = nil
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         for source in list {
@@ -149,6 +146,6 @@ final class KeepAwake: ObservableObject {
             let onAC = (detail[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
             return (maximum > 0 ? current * 100 / maximum : current, onAC)
         }
-        return nil
+        return noBattery
     }
 }
