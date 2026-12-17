@@ -1,13 +1,8 @@
 """Kimi Code 采集（新采集器 collector.tools.kimicode）：协议 1 与 1.5 的 wire、子代理、根 wire 镜像、账本、目录覆盖和回顾页。"""
 
-import hashlib
-import json
-import os
-import shutil
-import sys
-import unittest
-from datetime import date, datetime
-from unittest import mock
+import sys, os, json, shutil, hashlib, unittest
+from datetime import datetime, date
+from unittest.mock import patch
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
@@ -28,27 +23,15 @@ def total(usage):
     return usage["in"] + usage["out"] + usage["cr"] + usage["cw"] + usage.get("reason", 0)
 
 
-def status(timestamp, message_id, usage):
-    return {
-        "timestamp": timestamp,
-        "message": {
-            "type": "StatusUpdate",
-            "payload": {"message_id": message_id, "token_usage": usage},
-        },
-    }
+def status(ts, mid, tokens):
+    body = {"message_id": mid, "token_usage": tokens}
+    return {"timestamp": ts, "message": {"type": "StatusUpdate", "payload": body}}
 
 
-def subagent(timestamp, agent_id, message_id, usage):
-    return {
-        "timestamp": timestamp,
-        "message": {
-            "type": "SubagentEvent",
-            "payload": {
-                "agent_id": agent_id,
-                "event": status(timestamp, message_id, usage)["message"],
-            },
-        },
-    }
+def subagent(ts, agent, mid, tokens):
+    inner = status(ts, mid, tokens)["message"]
+    return {"timestamp": ts, "message": {"type": "SubagentEvent",
+                                         "payload": {"agent_id": agent, "event": inner}}}
 
 
 class KimiCodeScanTests(CollectorTestCase):
@@ -59,11 +42,11 @@ class KimiCodeScanTests(CollectorTestCase):
 
     def create_session(self):
         project = "/tmp/kimi-project"
-        project_hash = hashlib.md5(project.encode("utf-8")).hexdigest()
-        session_dir = os.path.join(self.root, "sessions", project_hash, "session-1")
+        digest = hashlib.md5(project.encode()).hexdigest()
+        session_dir = os.path.join(self.root, "sessions", digest, "session-1")
         os.makedirs(session_dir)
         timestamp = NOW.timestamp()
-        records = [
+        lines = [
             {"type": "metadata", "protocol_version": "1"},
             status(timestamp, "message-1", {"input_other": 100, "output": 20, "input_cache_read": 30,
                                             "input_cache_creation": 5}),
@@ -77,13 +60,13 @@ class KimiCodeScanTests(CollectorTestCase):
         ]
         wire = os.path.join(session_dir, "wire.jsonl")
         with open(wire, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(json.dumps(record) for record in records) + "\n{broken\n")
+            handle.write("\n".join(map(json.dumps, lines)) + "\n{broken\n")
         with open(os.path.join(self.root, "kimi.json"), "w", encoding="utf-8") as handle:
             json.dump({"work_dirs": [{"path": project, "kaos": "local"}]}, handle)
         return wire, project
 
     def create_modern_session(self):
-        project = "/tmp/kimi-modern-project"
+        project = "/tmp/kimi-modern-project"  # 新协议的工作目录
         session_dir = os.path.join(self.root, "sessions", "wd_kimi-modern_deadbeef", "session-modern")
         timestamp_ms = int(NOW.timestamp() * 1000)
         os.makedirs(session_dir)
@@ -92,8 +75,8 @@ class KimiCodeScanTests(CollectorTestCase):
                        "agents": {"main": {"type": "main"}, "agent-1": {"type": "sub", "parentAgentId": "main"}}},
                       handle)
 
-        def usage(time_offset, inp, out, cr=0, cw=0, scope="turn"):
-            return {"type": "usage.record", "time": timestamp_ms + time_offset, "usageScope": scope,
+        def usage(offset, inp, out, cr=0, cw=0, scope="turn"):
+            return {"type": "usage.record", "time": timestamp_ms + offset, "usageScope": scope,
                     "model": "moonshot/kimi-k3",
                     "usage": {"inputOther": inp, "output": out, "inputCacheRead": cr, "inputCacheCreation": cw}}
 
@@ -117,14 +100,13 @@ class KimiCodeScanTests(CollectorTestCase):
     def test_wire_usage_includes_scoped_subagents_and_splits_cache(self):
         _, project = self.create_session()
         result = self.scan()
-        with mock.patch.object(kimicode, "read_wire", side_effect=AssertionError("unchanged wire was rescanned")):
+        with patch.object(kimicode, "read_wire", side_effect=AssertionError("unchanged wire was rescanned")):
             self.assertEqual(self.scan(), result)
-        usage = result["ranges"]["all"]
-        self.assertEqual((usage["in"], usage["out"], usage["cr"], usage["cw"]), (150, 33, 40, 7))
-        self.assertEqual(total(usage), 230)
+        allr = result["ranges"]["all"]
+        self.assertEqual([allr[k] for k in ("in", "out", "cr", "cw")], [150, 33, 40, 7])
+        self.assertEqual(total(allr), 230)
         self.assertEqual(result["days"]["2026-12-15"]["sessions"], ["session-1"])
-        self.assertEqual(usage["models"], [])
-        self.assertEqual(usage["cost"], 0)
+        self.assertEqual((allr["models"], allr["cost"]), ([], 0))
         self.assertEqual(result["days"]["2026-12-15"]["projects"], [project])
         self.assertEqual(result["days"]["2026-12-15"]["hours"][9], 230)
 
@@ -152,20 +134,19 @@ class KimiCodeScanTests(CollectorTestCase):
         self.assertEqual(result["days"]["2026-12-15"]["projects"], [project])
         self.assertEqual(result["days"]["2026-12-15"]["hours"][9], 230)
 
-    def _write_root_wire(self, session_dir, records):
+    def _write_root_wire(self, session_dir, extra):
+        head = {"type": "metadata", "protocol_version": "1.5"}
+        text = "\n".join(json.dumps(item) for item in [head] + list(extra)) + "\n"
         with open(os.path.join(session_dir, "wire.jsonl"), "w", encoding="utf-8") as handle:
-            handle.write("\n".join(json.dumps(record) for record in [
-                {"type": "metadata", "protocol_version": "1.5"}, *records]) + "\n")
+            handle.write(text)
 
     def _agent_records(self, wires):
-        records = []
+        found = []
         for wire in wires:
             with open(wire, encoding="utf-8") as handle:
-                for line in handle.read().splitlines():
-                    record = json.loads(line)
-                    if record.get("type") == "usage.record":
-                        records.append(record)
-        return records
+                parsed = [json.loads(line) for line in handle.read().splitlines()]
+            found.extend(item for item in parsed if item.get("type") == "usage.record")
+        return found
 
     def session_dir(self, wires):
         return os.path.dirname(os.path.dirname(os.path.dirname(wires[0])))
@@ -208,7 +189,7 @@ class KimiCodeScanTests(CollectorTestCase):
                 return self.scan()["ranges"]["all"]
             finally:
                 ledger.deactivate()
-                with mock.patch.object(ledger, "TODAY_FLUSH_INTERVAL", 0):
+                with patch.object(ledger, "TODAY_FLUSH_INTERVAL", 0):
                     self.assertIsNone(book.flush())
 
         first = run()
@@ -232,7 +213,7 @@ class KimiCodeScanTests(CollectorTestCase):
         for wire in wires:
             old.put(wire, {"sig": kimicode._signature(wire), "days": {}, "sid": "session-modern"})
         old.save()
-        with mock.patch.object(kimicode, "read_wire", wraps=kimicode.read_wire) as parser:
+        with patch.object(kimicode, "read_wire", wraps=kimicode.read_wire) as parser:
             result = self.scan()
         self.assertEqual(parser.call_count, len(wires))
         self.assertEqual(total(result["ranges"]["all"]), 230)
@@ -262,4 +243,4 @@ class KimiCodeScanTests(CollectorTestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(unittest.main())
