@@ -1,4 +1,4 @@
-"""Run only the decoder-probe block with a non-installing Python test stub."""
+"""只跑 install.sh 里检测解压库的那一段，并用一个不会真装东西的假 python3 顶替。"""
 import json
 import os
 import shutil
@@ -8,50 +8,51 @@ import tempfile
 import unittest
 from pathlib import Path
 
+BASH = shutil.which("bash") or ""
+INSTALLER_RUNS_HERE = bool(BASH) and os.name == "posix"
+INSTALL_SH = Path(__file__).resolve().parents[1] / "install.sh"
 
-BASH = shutil.which("bash")
+STUB_BODY = """#!{interpreter}
+import json, os, sys
+with open(os.environ["PROBE_LOG"], "a") as sink:
+    sink.write(json.dumps(sys.argv[1:]) + "\\n")
+raise SystemExit(int(os.environ["PROBE_EXIT"]))
+"""
 
 
-@unittest.skipUnless(os.name == "posix" and BASH,
-                     "The POSIX collector installer requires bash; Windows uses the native installer")
-class OpenClawInstallerProbeTests(unittest.TestCase):
-    def run_probe(self, exit_code):
-        script = (Path(__file__).resolve().parents[1] / "install.sh").read_text()
-        start = script.index("# 4.")
-        end = script.index("# 5.", start)
-        block = script[start:end]
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            executable = root / "python3"
-            log = root / "calls.jsonl"
-            executable.write_text(
-                "#!" + sys.executable + "\n"
-                "import json,os,sys\n"
-                "with open(os.environ['PROBE_LOG'],'a') as f: "
-                "f.write(json.dumps(sys.argv[1:])+'\\n')\n"
-                "raise SystemExit(int(os.environ['PROBE_EXIT']))\n")
-            executable.chmod(0o700)
-            environment = os.environ.copy()
-            environment.update(PATH=str(root), PROBE_LOG=str(log),
-                               PROBE_EXIT=str(exit_code), TOKEI_DIR=str(root / "tokei"))
-            result = subprocess.run(
-                [BASH, "-c", block], env=environment,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
-            calls = [json.loads(line) for line in log.read_text().splitlines()]
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 1, "probe must never launch pip installation")
-        self.assertNotIn("--break-system-packages", block)
-        return result.stdout
+def probe_section():
+    text = INSTALL_SH.read_text()
+    begin = text.index("# 4.")
+    return text[begin:text.index("# 5.", begin)]
 
-    def test_available_decoder_does_not_install(self):
-        output = self.run_probe(0)
-        self.assertIn("已可用", output)
 
-    def test_missing_decoder_prints_manual_isolated_hint_without_installing(self):
-        output = self.run_probe(1)
-        self.assertIn("-m venv", output)
-        self.assertIn("venv/bin/python", output)
-        self.assertIn("暂时跳过", output)
+@unittest.skipUnless(INSTALLER_RUNS_HERE, "install.sh needs bash on a POSIX system")
+class InstallerDecoderProbeTests(unittest.TestCase):
+    def probe(self, python_exit):
+        section = probe_section()
+        with tempfile.TemporaryDirectory() as scratch:
+            folder = Path(scratch)
+            stub = folder / "python3"
+            stub.write_text(STUB_BODY.format(interpreter=sys.executable))
+            stub.chmod(0o700)
+            log = folder / "calls.jsonl"
+            env = dict(os.environ, PATH=str(folder), PROBE_LOG=str(log), PROBE_EXIT=str(python_exit),
+                       TOKEI_DIR=str(folder / "tokei"))
+            run = subprocess.run([BASH, "-c", section], env=env, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, timeout=5)
+            invocations = [json.loads(row) for row in log.read_text().splitlines()]
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(len(invocations), 1, "probe must never launch pip installation")
+        self.assertNotIn("--break-system-packages", section)
+        return run.stdout
+
+    def test_decoder_already_present_skips_installation(self):
+        self.assertIn("已可用", self.probe(0))
+
+    def test_absent_decoder_only_prints_a_venv_hint(self):
+        printed = self.probe(1)
+        for fragment in ("-m venv", "venv/bin/python", "暂时跳过"):
+            self.assertIn(fragment, printed)
 
 
 if __name__ in ("__main__",):
