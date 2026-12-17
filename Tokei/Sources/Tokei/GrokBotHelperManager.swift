@@ -16,21 +16,21 @@ enum GrokBotHelperManager {
 
     private static let helperName = "TokeiGrokBotHelper"
 
-    /// 解析结果的缓存。进程内只解析一次（临时失败除外），所有读写都在 `guardLock` 里。
-    private struct Cache {
+    /// 解析结果的缓存。进程内只解析一次（临时失败除外），所有读写都在 `stateLock` 里。
+    private struct ResolutionState {
         var url: URL?
         var settled = false
         var blocked = false
         /// 已装辅助程序的协议版本；界面据此提示重新授权，主线程上不会为此起进程。
         var installedVersion: Int?
     }
-    private static let guardLock = NSLock()
-    private static var cache = Cache()
+    private static let stateLock = NSLock()
+    private static var resolution = ResolutionState()
 
-    private static func withCache<T>(_ body: (inout Cache) -> T) -> T {
-        guardLock.lock()
-        defer { guardLock.unlock() }
-        return body(&cache)
+    private static func withState<T>(_ body: (inout ResolutionState) -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body(&resolution)
     }
 
     // MARK: - 解析
@@ -39,7 +39,7 @@ enum GrokBotHelperManager {
         macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
         blockedHelperDigests: Set<String> = unsafeLegacyHelperDigests
     ) -> URL? {
-        withCache { state in
+        withState { state in
             if state.settled { return state.url }
             let candidate = installedHelperURL
             let probe = probeVersion(candidate, requireCurrentUserOwner: true)
@@ -70,39 +70,34 @@ enum GrokBotHelperManager {
     /// 命令行 `--grok-bot-resolve-helper`：把解析结果以 JSON 打到标准输出，给外部脚本用。
     static func runIfRequested() -> Bool {
         guard CommandLine.arguments.contains("--grok-bot-resolve-helper") else { return false }
-        let path = resolvedHelperURL()?.path
-        let report: [String: Any] = [
-            "helper": path as Any? ?? NSNull(),
-            "blocked": path == nil || isBackgroundAccessBlocked,
-        ]
-        if let json = try? JSONSerialization.data(withJSONObject: report) {
-            FileHandle.standardOutput.write(json)
-        }
+        let helperPath = resolvedHelperURL()?.path
+        let blocked = helperPath == nil || isBackgroundAccessBlocked
+        let report: [String: Any] = ["helper": helperPath as Any? ?? NSNull(), "blocked": blocked]
+        guard let json = try? JSONSerialization.data(withJSONObject: report) else { return true }
+        FileHandle.standardOutput.write(json)
         return true
     }
 
-    static var isBackgroundAccessBlocked: Bool { withCache { $0.blocked } }
+    static var isBackgroundAccessBlocked: Bool { withState { $0.blocked } }
 
     /// 已装的辅助程序能用但不是最新：提示用户重新授权一次换成新版。
     static var needsReauthorization: Bool {
-        withCache { $0.blocked || ($0.installedVersion.map { $0 < 2 } ?? false) }
+        withState { $0.blocked || ($0.installedVersion.map { $0 < 2 } ?? false) }
     }
 
     // MARK: - 安装
 
     static func installIfNeeded() -> URL? {
-        let destination = installedHelperURL
-        if isCurrentVersion(destination, requireCurrentUserOwner: true) {
-            remember(destination)
-            return destination
+        let target = installedHelperURL
+        func accept() -> URL {
+            remember(target)
+            return target
         }
-        guard let source = bundledHelperURLs.first(where: {
-            isCurrentVersion($0, requireCurrentUserOwner: false)
-        }) else { return nil }
-        guard copyAtomically(from: source, to: destination),
-              isCurrentVersion(destination, requireCurrentUserOwner: true) else { return nil }
-        remember(destination)
-        return destination
+        if isCurrentVersion(target, requireCurrentUserOwner: true) { return accept() }
+        let source = bundledHelperURLs.first { isCurrentVersion($0, requireCurrentUserOwner: false) }
+        guard let source, copyAtomically(from: source, to: target),
+              isCurrentVersion(target, requireCurrentUserOwner: true) else { return nil }
+        return accept()
     }
 
     /// 先复制成同目录的临时文件（只有自己能读写执行），再用 rename 一步换上，不会留下半个文件。
@@ -127,7 +122,7 @@ enum GrokBotHelperManager {
 
     /// 装好（或确认已是新版）后：缓存成可用，并记下版本。
     private static func remember(_ url: URL) {
-        withCache { state in
+        withState { state in
             state.url = url
             state.settled = true
             state.blocked = false
@@ -138,8 +133,9 @@ enum GrokBotHelperManager {
     // MARK: - 位置
 
     private static func overridePath(_ variable: String) -> URL? {
-        guard let raw = ProcessInfo.processInfo.environment[variable], !raw.isEmpty else { return nil }
-        return URL(fileURLWithPath: NSString(string: raw).expandingTildeInPath)
+        let raw = ProcessInfo.processInfo.environment[variable] ?? ""
+        if raw.isEmpty { return nil }
+        return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
     }
 
     private static var installedHelperURL: URL {

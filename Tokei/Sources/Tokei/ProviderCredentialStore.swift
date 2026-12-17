@@ -4,10 +4,10 @@ import LocalAuthentication
 import Security
 
 /// 用户在设置里填的第三方额度查询密钥（存在钥匙串里，账户名就是这个原始值）。
-enum ProviderSecret: String {
+enum ProviderSecret: String, CaseIterable {
+    case minimax
     case sub2api
     case zai
-    case minimax
 }
 
 /// 额度查询密钥的存取，以及交给采集器的环境变量。规格见 docs/app-spec/credentials.md。
@@ -28,22 +28,22 @@ enum ProviderCredentialStore {
         .appendingPathComponent("tokei-provider-" + UUID().uuidString + ".keychain-db")
     static let providerConfigURL = testKeychainURL.deletingPathExtension().appendingPathExtension("json")
     private static let testKeychain: SecKeychain = {
-        let password = Data("tokei-provider-test".utf8)
-        var created: SecKeychain?
-        let status = testKeychainURL.path.withCString { path in
-            password.withUnsafeBytes { bytes in
-                SecKeychainCreate(path, UInt32(password.count), bytes.baseAddress, false, nil, &created)
+        let throwawayPassword = Data("tokei-provider-test".utf8)
+        var keychain: SecKeychain?
+        let status = testKeychainURL.path.withCString { filePath in
+            throwawayPassword.withUnsafeBytes { raw in
+                SecKeychainCreate(filePath, UInt32(throwawayPassword.count), raw.baseAddress, false, nil, &keychain)
             }
         }
-        guard status == errSecSuccess, let created else {
+        guard status == errSecSuccess, let keychain else {
             fatalError("Unable to create isolated provider test keychain: \(status)")
         }
-        return created
+        return keychain
     }()
 
     static func purgeTestItems() {
-        let all: [ProviderSecret] = [.sub2api, .zai, .minimax]
-        all.map { Quiet.query(itemQuery($0)) }.forEach { query in
+        for provider in ProviderSecret.allCases {
+            let query = Quiet.query(itemQuery(provider))
             _ = Quiet.run { SecItemDelete(query as CFDictionary) }
         }
     }
@@ -63,16 +63,10 @@ enum ProviderCredentialStore {
     // MARK: 命令行入口（设置里的 Zed 授权按钮会以子进程方式调用）
 
     static func runIfRequested() -> Bool {
-        let arguments = CommandLine.arguments
-        let interactive: Bool
-        if arguments.contains("--zed-authorize") {
-            interactive = true
-        } else if arguments.contains("--zed-verify") {
-            interactive = false
-        } else {
-            return false
-        }
-        let found = zedCredentials(allowInteraction: interactive) != nil
+        let flags = Set(CommandLine.arguments)
+        guard flags.contains("--zed-authorize") || flags.contains("--zed-verify") else { return false }
+        // 两个都带时以「授权」为准（允许系统弹框）。
+        let found = zedCredentials(allowInteraction: flags.contains("--zed-authorize")) != nil
         print(found ? "ok" : "unavailable")
         exit(found ? 0 : 2)
     }
@@ -104,8 +98,9 @@ enum ProviderCredentialStore {
     /// 先改已有条目，没有再新建；新建的条目只在本机、开机解锁后可读，不随钥匙串同步。
     private static func save(_ data: Data, for provider: ProviderSecret) -> OSStatus {
         let existing = Quiet.query(itemQuery(provider))
-        let updated = SecItemUpdate(existing as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        guard updated == errSecItemNotFound else { return updated }
+        let changes = [kSecValueData as String: data] as CFDictionary
+        let updated = SecItemUpdate(existing as CFDictionary, changes)
+        if updated != errSecItemNotFound { return updated }
 
         var item = itemQuery(provider)
 #if TOKEI_PROVIDER_CREDENTIAL_STORE_TEST
@@ -118,11 +113,9 @@ enum ProviderCredentialStore {
     }
 
     private static func itemQuery(_ provider: ProviderSecret) -> [String: Any] {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: provider.rawValue,
-        ]
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword]
+        query[kSecAttrAccount as String] = provider.rawValue
+        query[kSecAttrService as String] = service
 #if TOKEI_PROVIDER_CREDENTIAL_STORE_TEST
         query[kSecMatchSearchList as String] = [testKeychain]
 #endif
@@ -200,9 +193,7 @@ enum ProviderCredentialStore {
         return values
     }
 
-    static var openCodeGoQuotaEnabled: Bool {
-        providerQuotaEnabled(openCodeGoProvider)
-    }
+    static var openCodeGoQuotaEnabled: Bool { providerQuotaEnabled(openCodeGoProvider) }
 
     /// 某个来源的额度查询开没开。环境变量 `TOKEI_<来源>_QUOTA=1/0` 优先（OpenCode Go 不认），
     /// 其次是 App 配置里的 `<来源>_quota_enabled`，都没有就是关。
@@ -224,12 +215,12 @@ enum ProviderCredentialStore {
     // MARK: Zed 自己存在钥匙串里的登录凭据（只读）
 
     private struct ZedSettings: Decodable {
-        var credentialsURL: String?
-        var serverURL: String?
+        let credentialsURL: String?
+        let serverURL: String?
 
-        enum CodingKeys: String, CodingKey {
-            case credentialsURL = "credentials_url"
+        private enum CodingKeys: String, CodingKey {
             case serverURL = "server_url"
+            case credentialsURL = "credentials_url"
         }
     }
 
@@ -255,13 +246,10 @@ enum ProviderCredentialStore {
 
     private static func zedItem(_ itemClass: CFString, _ attribute: CFString, _ server: String,
                                 allowInteraction: Bool) -> (userID: String, accessToken: String)? {
-        var query: [String: Any] = [
-            kSecClass as String: itemClass,
-            attribute as String: server,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecReturnAttributes as String: true,
-            kSecReturnData as String: true,
-        ]
+        var query: [String: Any] = [kSecClass as String: itemClass, attribute as String: server]
+        query[kSecReturnData as String] = true
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var found: AnyObject?
         let status: OSStatus
         if allowInteraction {
