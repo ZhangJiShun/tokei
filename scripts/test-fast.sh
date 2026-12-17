@@ -3,6 +3,7 @@
 #   scripts/test-fast.sh         默认：仅跑纯 Python 快速回归（跳过调用 swiftc 的测试）
 #   scripts/test-fast.sh --all   跑完整测试套（等价于 python3 -m unittest discover -s tests）
 #   scripts/test-fast.sh --swift 只跑包含 swiftc / Swift 集成编译的测试
+#   scripts/test-fast.sh --all-parallel  完整测试套，按模块多进程并行跑（约 1 分钟，用法见 scripts/test-parallel.py）
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,9 +14,14 @@ case "${1:-}" in
     "") MODE="fast" ;;
     --all) MODE="all" ;;
     --swift) MODE="swift" ;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
-    *) echo "未知参数: $1（支持 --all / --swift / --help）" >&2; exit 1 ;;
+    --all-parallel) MODE="all-parallel" ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    *) echo "未知参数: $1（支持 --all / --all-parallel / --swift / --help）" >&2; exit 1 ;;
 esac
+
+if [ "$MODE" = "all-parallel" ]; then
+    exec python3 scripts/test-parallel.py
+fi
 
 if [ "$MODE" = "all" ]; then
     exec python3 -m unittest discover -s tests
