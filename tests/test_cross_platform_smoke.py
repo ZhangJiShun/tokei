@@ -101,16 +101,17 @@ class SmokeRunTests(unittest.TestCase):
         else:
             target.write_text(text, encoding="utf-8")
 
-    @classmethod
-    def _plant_config(cls):
-        cls.sync_dir = cls.home / "sync"
-        cls.sync_dir.mkdir(parents=True)
-        data_dir = cls.home / ".tokei"
+    @staticmethod
+    def _config_for(home):
+        sync_dir = home / "sync"
+        sync_dir.mkdir(parents=True)
+        data_dir = home / ".tokei"
         data_dir.mkdir()
-        config = {"device_id": "smoke-pc", "sync_dir": str(cls.sync_dir),
+        config = {"device_id": "smoke-pc", "sync_dir": str(sync_dir),
                   "auto_sync": False, "note": "中文配置", "auto_pricing_enabled": False}
         (data_dir / "config.json").write_text(json.dumps(config, ensure_ascii=False),
                                               encoding="utf-8")
+        return sync_dir
 
     @staticmethod
     def _env_for(home):
@@ -135,7 +136,7 @@ class SmokeRunTests(unittest.TestCase):
         now = dt.datetime.now().astimezone()
         cls._plant_claude_for(cls.home, now)
         cls._plant_codex_for(cls.home, now)
-        cls._plant_config()
+        cls.sync_dir = cls._config_for(cls.home)
         cls.env = cls._env_for(cls.home)
 
     def run_script(self, *args: str) -> str:

@@ -18,11 +18,11 @@ from collector.quotas import (antigravity, antigravity_probe, common, cursor, op
 from collector.quotas.context import Completed, Context, Response  # noqa: E402
 
 NOW = 1_800_000_000
-def _jwt(payload):
-    def encode(value):
-        raw = json.dumps(value, separators=(",", ":")).encode("utf-8")
-        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-    return f"{encode({'alg': 'none'})}.{encode(payload)}.signature"
+def _jwt(payload) -> str:
+    def segment(part):
+        compact = json.dumps(part, separators=(",", ":")).encode()
+        return base64.urlsafe_b64encode(compact).decode().rstrip("=")
+    return ".".join([segment({"alg": "none"}), segment(payload), "signature"])
 class FakeContext(Context):
     """时间固定（self.t）；请求和命令都记下来，按 respond / run_result 应答，不碰真实网络和进程。"""
 
@@ -99,7 +99,7 @@ class QuotaTestCase(unittest.TestCase):
 
 
 class ProviderSwitchTests(QuotaTestCase):
-    def test_provider_queries_are_opt_in_except_local_antigravity(self):
+    def test_only_local_antigravity_queries_run_without_opt_in(self):
         ctx = Context()
         self.config()
         for name in ("cursor", "grok_bot", "zed", "sub2api", "zai", "opencode_go"):
@@ -110,7 +110,7 @@ class ProviderSwitchTests(QuotaTestCase):
         self.assertTrue(common.provider_enabled(ctx, "cursor"))
         with mock.patch.dict(os.environ, {"TOKEI_CURSOR_QUOTA": "0"}):
             self.assertFalse(common.provider_enabled(ctx, "cursor"))
-    def test_opencode_go_credentials_require_opt_in(self):
+    def test_opencode_go_credentials_stay_unread_until_opted_in(self):
         ctx = FakeContext()
         with mock.patch.dict(os.environ, {"OPENCODE_GO_API_KEY": "fixture-key"}):
             self.config(opencode_go_quota_enabled="false")
@@ -157,13 +157,13 @@ class OpenCodeGoTests(QuotaTestCase):
             db.executemany("INSERT INTO credential VALUES (?, ?, ?, ?, ?, ?)", rows)
             db.commit()
         return path
-    def test_opencode_go_reuses_running_service_for_the_active_official_workspace(self):
+    def test_opencode_go_shares_running_service_for_the_active_documented_workspace(self):
         password, workspace = "local-service-fixture", "workspace-fixture"
-        info = {"version": "2.4.3", "pid": 1234}
+        info = dict(version="2.4.3", pid=1234)
         reset_ms = (NOW + 3600) * 1000
         meters = {name: {"percent": used, "resetsAt": reset_ms}
                   for name, used in (("rolling", 0), ("weekly", 31.5), ("monthly", 100))}
-        paths = ("/api/info", "/api/experimental/usage/limits")
+        paths = ["/api/info", "/api/experimental/usage/limits"]
         ctx = FakeContext()
         def respond(request):
             if request["url"].endswith(paths[0]):
@@ -182,11 +182,12 @@ class OpenCodeGoTests(QuotaTestCase):
             registration = self.root / "state" / "opencode" / "service.json"
             registration.parent.mkdir(parents=True)
             service = {**info, "id": "service-fixture", "password": password, "url": "http://localhost:48080"}
-            def write_registration():
-                registration.write_text(json.dumps(service), encoding="utf-8")
-                registration.chmod(0o600)
-            credential = {"type": "oauth", "access": "oauth-fixture",
-                          "metadata": {"orgID": workspace, "server": "https://opencode.ai/console"}}
+            def write_registration() -> None:
+                registration.write_text(json.dumps(service))
+                os.chmod(registration, 0o600)
+            console = "https://opencode.ai/console"
+            credential = {"access": "oauth-fixture", "type": "oauth",
+                          "metadata": {"server": console, "orgID": workspace}}
             self.database([("account-fixture", "opencode", json.dumps(credential), 1, 1, 1)])
             db_path = self.root / "data" / "opencode" / "opencode.db"
             write_registration()
@@ -229,17 +230,17 @@ class OpenCodeGoTests(QuotaTestCase):
         # 已退役的环境变量里的 Key 不会被拿去查官方接口
         self.assertFalse([r for r in ctx.requests if "opencode.ai" in r["url"]])
         self.assertEqual(ctx.commands, [])
-    def test_opencode_go_uses_the_active_local_go_key_or_opencode_environment(self):
+    def test_opencode_go_relies_on_the_active_local_go_key_or_opencode_environment(self):
         data = self.root / "custom"
         data.mkdir()
         env = {"TOKEI_OPENCODE_DATA_DIR": str(data)}
         with mock.patch.dict(os.environ, env):
             auth = data / "auth.json"
-            v1 = {"opencode": {"type": "api", "key": "other-provider"}}
-            auth.write_text(json.dumps(v1), encoding="utf-8")
+            v1 = {"opencode": {"key": "other-provider", "type": "api"}}
+            auth.write_text(json.dumps(v1))
             self.assertFalse(opencode_go.api_key(os.environ))
-            v1["opencode-go"] = {"type": "api", "key": "legacy-fixture"}
-            auth.write_text(json.dumps(v1), encoding="utf-8")
+            v1["opencode-go"] = {"key": "legacy-fixture", "type": "api"}
+            auth.write_text(json.dumps(v1))
             self.assertEqual(opencode_go.api_key(os.environ), "legacy-fixture")
 
             db = self.database([
@@ -247,23 +248,23 @@ class OpenCodeGoTests(QuotaTestCase):
                 ("two", "opencode-go", '{"type":"key","key":"inactive-fixture"}', 0, 2, 2),
                 ("three", "opencode", '{"type":"key","key":"unrelated-fixture"}', 1, 3, 3)],
                 name="custom-opencode.db", folder=data)
-            original_db = db.read_bytes()
-            with mock.patch.dict(os.environ, {"OPENCODE_DB": db.name}):
+            before_bytes = db.read_bytes()
+            with mock.patch.dict(os.environ, dict(OPENCODE_DB=db.name)):
                 self.assertEqual(opencode_go.api_key(os.environ), "active-fixture")
-                self.assertEqual(original_db, db.read_bytes())
-                with closing(sqlite3.connect(db)) as connection, connection:
-                    connection.execute("DELETE FROM credential WHERE integration_id = 'opencode-go'")
+                self.assertEqual(before_bytes, db.read_bytes())
+                with closing(sqlite3.connect(db)) as handle, handle:
+                    handle.execute("DELETE FROM credential WHERE integration_id = ?", ("opencode-go",))
                 # 新版凭据表说了算：表里删掉的 Key 不会从旧的 auth.json 里捡回来
                 self.assertFalse(opencode_go.api_key(os.environ))
-                with mock.patch.dict(os.environ, {"OPENCODE_GO_API_KEY": "opencode-fixture"}):
+                with mock.patch.dict(os.environ, dict(OPENCODE_GO_API_KEY="opencode-fixture")):
                     self.assertEqual(opencode_go.api_key(os.environ), "opencode-fixture")
-    def test_opencode_go_uses_official_used_percent_and_reset(self):
-        payload = {"usage": {
-            "monthly": {"percent": 0, "resetsAt": "2026-12-01T00:00:00.000Z"},
-            "rolling": {"percent": 30, "resetsAt": "2026-11-21T23:00:00+08:00"},
-            "weekly": {"percent": 100, "status": "rate-limited", "resetsAt": "2026-11-23T00:00:00Z"},
-            "unknown": {"percent": 10, "resetsAt": "2026-12-01T00:00:00Z"},
-        }}
+    def test_opencode_go_relies_on_documented_used_percent_and_reset(self):
+        payload = {"usage": dict(
+            monthly={"resetsAt": "2026-12-01T00:00:00.000Z", "percent": 0},
+            rolling={"resetsAt": "2026-11-21T23:00:00+08:00", "percent": 30},
+            weekly={"resetsAt": "2026-11-23T00:00:00Z", "percent": 100, "status": "rate-limited"},
+            unknown={"resetsAt": "2026-12-01T00:00:00Z", "percent": 10},
+        )}
         quota = opencode_go.normalize(payload, 123)
         self.assertIs(bool(quota["available"]), True)
         self.assertEqual(123, quota["updated"])
@@ -271,28 +272,28 @@ class OpenCodeGoTests(QuotaTestCase):
                          ["opencode-go-5h", "opencode-go-weekly", "opencode-go-monthly"])
         self.assertEqual([30, 100, 0], [w["used_pct"] for w in quota["windows"]])
         self.assertEqual([300, 10080, None], [w["window_minutes"] for w in quota["windows"]])
-        self.assertEqual(quota["windows"][0]["reset"],
-                         int(datetime(2026, 11, 21, 15, tzinfo=__import__("datetime").timezone.utc).timestamp()))
-        for invalid in [None, False, "30", -1, 101]:
-            payload["usage"]["rolling"]["percent"] = invalid
+        first_reset = datetime(2026, 11, 21, 15, tzinfo=__import__("datetime").timezone.utc)
+        self.assertEqual(int(first_reset.timestamp()), quota["windows"][0]["reset"])
+        for invalid in (None, False, "30", -1, 101):
+            payload["usage"]["rolling"].update(percent=invalid)
             self.assertEqual(len(opencode_go.normalize(payload, 123)["windows"]), 2)
-        payload["usage"]["weekly"]["resetsAt"] = "not a timestamp"
+        payload["usage"]["weekly"].update(resetsAt="not a timestamp")
         self.assertEqual(len(opencode_go.normalize(payload, 123)["windows"]), 1)
         self.assertFalse(opencode_go.normalize({"usage": []}, 123)["available"])
-    def test_opencode_go_locked_database_does_not_read_older_credentials(self):
+    def test_opencode_go_locked_database_never_falls_back_to_older_credentials(self):
         ctx = FakeContext()
         env = {"TOKEI_OPENCODE_GO_QUOTA": "1", "OPENCODE_API_KEY": "different-fixture",
                "XDG_DATA_HOME": str(self.root / "data")}
         with mock.patch.dict(os.environ, env):
             db = self.database([("1", "opencode-go", '{"type":"key","key":"legacy-fixture"}', 1, 1, 1)])
             with closing(sqlite3.connect(db)) as writer:
-                writer.execute("BEGIN EXCLUSIVE")
+                writer.execute("BEGIN EXCLUSIVE TRANSACTION")
                 self.assertEqual(opencode_go.fetch(ctx)["status"], "unavailable")
         self.assertEqual(ctx.requests, [])
         self.assertEqual(ctx.commands, [])
-    def test_opencode_go_caches_by_key_and_handles_rejections_without_leaking_credentials(self):
+    def test_opencode_go_stores_by_key_and_copes_with_rejections_without_leaking_credentials(self):
         now = int(datetime(2026, 11, 21, 14, tzinfo=__import__("datetime").timezone.utc).timestamp())
-        meters = {"usage": {"rolling": {"percent": 37, "resetsAt": "2026-11-21T14:02:00Z"}}}
+        meters = {"usage": {"rolling": {"resetsAt": "2026-11-21T14:02:00Z", "percent": 37}}}
         ctx = FakeContext(now)
         with mock.patch.dict(os.environ, {"TOKEI_OPENCODE_GO_QUOTA": "1",
                                           "OPENCODE_GO_API_KEY": "private-fixture-a"}), \
@@ -308,32 +309,33 @@ class OpenCodeGoTests(QuotaTestCase):
             self.assertEqual(1, request.call_count)
             # 窗口已重置：即使还在正常有效期内也要重新查
             ctx.t += 120
-            request.side_effect = TimeoutError("opaque-error-body private-fixture-a")
+            request.side_effect = TimeoutError("private-fixture-a opaque-error-body")
             stale = opencode_go.fetch(ctx)
             self.assertIs(bool(stale["stale"]), True)
             self.assertEqual(opencode_go.fetch(ctx), stale)
             self.assertEqual(2, request.call_count)
             os.environ["OPENCODE_GO_API_KEY"] = "private-fixture-b"
             self.assertEqual(opencode_go.fetch(ctx)["status"], "unavailable")
-            request.side_effect = None
-            for code, payload, status in [
-                (403, {"cloudflare_error": True, "error_code": 1010}, "unavailable"),
-                (403, {"type": "error", "error": {"type": "ForbiddenError"}}, "unavailable"),
-                (401, {"type": "error", "error": {"type": "AuthError"}}, "invalid_key"),
-                (403, {"type": "error", "error": {
-                    "type": "EntitlementError", "message": "opaque-error-body"}}, "no_subscription"),
-            ]:
+            request.side_effect = None  # 不再抛超时
+            outcomes = [
+                (403, {"error_code": 1010, "cloudflare_error": True}, "unavailable"),
+                (403, {"error": {"type": "ForbiddenError"}, "type": "error"}, "unavailable"),
+                (401, {"error": {"type": "AuthError"}, "type": "error"}, "invalid_key"),
+                (403, {"error": {"message": "opaque-error-body", "type": "EntitlementError"},
+                       "type": "error"}, "no_subscription"),
+            ]
+            for code, payload, status in outcomes:
                 ctx.t += 360
-                request.return_value = (code, payload)
+                request.return_value = (code, dict(payload))
                 self.assertEqual(opencode_go.fetch(ctx)["status"], status)
-                before = request.call_count
+                calls_before = request.call_count
                 self.assertEqual(opencode_go.fetch(ctx)["status"], status)
-                self.assertEqual(before, request.call_count)
+                self.assertEqual(calls_before, request.call_count)
         cache = self.cache_file.read_text(encoding="utf-8")
         self.assertNotIn("private-fixture", cache)
         self.assertNotIn("opaque-error-body", cache)
-    def test_opencode_go_curl_passes_only_network_settings_and_pipes_the_key(self):
-        key = "private-fixture"
+    def test_opencode_go_curl_hands_over_just_network_settings_and_pipes_the_key(self):
+        key = "private-" + "fixture"
         network = {"HTTPS_PROXY": "http://proxy.fixture:8080", "NO_PROXY": "localhost",
                    "CURL_CA_BUNDLE": "ca.fixture"}
         ctx = FakeContext(env={
@@ -348,8 +350,8 @@ class OpenCodeGoTests(QuotaTestCase):
         argv = call["argv"]
         self.assertEqual(["/usr/bin/curl", "-q"], argv[:2])
         self.assertEqual(["--url", "https://opencode.ai/inference/go/v1/usage"], argv[-2:])
-        self.assertNotIn(key, " ".join(argv))
-        self.assertNotIn("--location", argv)
+        self.assertFalse(key in " ".join(argv))
+        self.assertFalse("--location" in argv)
         self.assertEqual("@-", argv[argv.index("--header") + 1])
         self.assertEqual(call["input"], b"Authorization: Bearer private-fixture\n")
         self.assertEqual(call["env"], network)
@@ -376,26 +378,33 @@ class HttpAndCacheTests(QuotaTestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return server
-    def test_provider_http_does_not_follow_redirects_with_credentials(self):
-        leaked = []
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                if self.path == "/start":
-                    self.send_response(302)
-                    self.send_header("Location", "/leak")
-                    self.end_headers()
-                    self.wfile.write(b"{}")
-                    return
-                leaked.append(self.headers.get("Authorization"))
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"{}")
-            def log_message(self, _format, *_args):
-                pass
+    def test_provider_http_refuses_to_follow_redirects_carrying_credentials(self):
+        leaked: list = []
+
+        class Handler(BaseHTTPRequestHandler):  # 第一跳 302 跳到另一个路径
+            protocol_version = "HTTP/1.0"
+
+            def reply(self, status, location=None):
+                self.send_response(status)
+                if location:
+                    self.send_header("Location", location)
+                body = b"{}"
+                self.send_header("Content-Length", str(len(body)))
+                super().end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                if self.path != "/start":
+                    leaked.append(self.headers.get("Authorization"))
+                    return self.reply(200)
+                self.reply(302, "/leak")
+
+            def log_message(self, *_ignored):
+                return None
         server = self.serve(Handler)
         url = f"http://127.0.0.1:{server.server_port}/start"
-        with self.assertRaises(RuntimeError):
-            common.json_request(Context(), url, headers={"Authorization": "Bearer secret"})
+        self.assertRaises(RuntimeError, common.json_request, Context(), url,
+                          headers={"Authorization": "Bearer secret"})
         self.assertEqual(common.json_request(Context(), url, headers={"Authorization": "Bearer secret"},
                                              with_status=True), (302, {}))
         self.assertEqual([], leaked)
@@ -595,28 +604,24 @@ class HttpAndCacheTests(QuotaTestCase):
 
 
 class CursorTests(QuotaTestCase):
-    def test_cursor_reads_app_auth_and_maps_usage_summary(self):
+    def test_cursor_loads_app_auth_and_converts_usage_digest(self):
         token = _jwt({"sub": "auth0|cursor-user", "email": "cursor@example.com", "exp": 4_000_000_000})
         db_path = self.root / "state.vscdb"
         with closing(sqlite3.connect(db_path)) as connection:
-            connection.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)")
-            connection.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)",
-                               ("cursorAuth/accessToken", token))
-            connection.commit()
+            connection.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID")
+            connection.execute("INSERT INTO ItemTable (value, key) VALUES (?, ?)", (token, "cursorAuth/accessToken"))
+            connection.commit()  # 写盘后再让被测代码去读
         with mock.patch.dict(os.environ, {"TOKEI_CURSOR_AUTH_DB": str(db_path)}):
             session = cursor.session(FakeContext())
         self.assertEqual("cursor@example.com", session["account"])
-        self.assertIn("WorkosCursorSessionToken=cursor-user%3A%3A", session["cookie"])
-        summary = {
-            "billingCycleStart": "2026-08-01T00:00:00Z",
-            "billingCycleEnd": "2026-09-01T00:00:00Z",
-            "membershipType": "pro",
-            "individualUsage": {
-                "plan": {"used": 388, "limit": 2000, "totalPercentUsed": 19.4,
-                         "autoPercentUsed": 12.5, "apiPercentUsed": 7.5},
-                "onDemand": {"enabled": True, "used": 450, "limit": 1000},
-            },
-        }
+        self.assertTrue(session["cookie"].startswith("WorkosCursorSessionToken=cursor-user%3A%3A"))
+        plan_part = {"limit": 2000, "used": 388, "totalPercentUsed": 19.4,
+                     "apiPercentUsed": 7.5, "autoPercentUsed": 12.5}
+        summary = dict(membershipType="pro",
+                       billingCycleEnd="2026-09-01T00:00:00Z",
+                       billingCycleStart="2026-08-01T00:00:00Z",
+                       individualUsage={"onDemand": {"limit": 1000, "used": 450, "enabled": True},
+                                        "plan": plan_part})
         quota = cursor.normalize(summary, NOW, sess=session)
         self.assertIs(bool(quota["available"]), True)
         self.assertEqual("Cursor Pro", quota["plan"])
@@ -626,45 +631,41 @@ class CursorTests(QuotaTestCase):
         self.assertEqual("$3.88 / $20.00", quota["details"][0]["value"])
         self.assertEqual("$4.50 / $10.00", quota["details"][1]["value"])
         self.assertIs(quota["windows"][1]["detail"], None)
-    def test_cursor_total_spend_uses_percent_when_plan_used_is_allotment(self):
-        quota = cursor.normalize({
-            "membershipType": "pro_plus",
-            "individualUsage": {"plan": {"used": 7000, "limit": 7000, "totalPercentUsed": 8.365737,
-                                         "autoPercentUsed": 7.173333, "apiPercentUsed": 24.0}},
-        }, NOW)
+    def test_cursor_total_spend_relies_on_percent_when_plan_used_is_allotment(self):
+        plan = {"limit": 7000, "used": 7000, "apiPercentUsed": 24.0,
+                "autoPercentUsed": 7.173333, "totalPercentUsed": 8.365737}
+        quota = cursor.normalize({"individualUsage": {"plan": plan},
+                                  "membershipType": "pro_plus"}, NOW)
         self.assertEqual(["cursor-auto", "cursor-api"], [row["id"] for row in quota["windows"]])
         self.assertIs(quota["windows"][1]["detail"], None)
         self.assertEqual("$16.80 / $70.00", quota["details"][0]["value"])
         self.assertEqual([7.173333, 24.0], [row["used_pct"] for row in quota["windows"]])
-    def test_cursor_legacy_request_quota_overrides_token_percent(self):
+    def test_cursor_legacy_request_allowance_beats_token_percent(self):
         summary = {"membershipType": "pro",
                    "individualUsage": {"plan": {"used": 500, "limit": 1000, "totalPercentUsed": 50}}}
-        legacy = {"gpt-4": {"numRequestsTotal": 240, "maxRequestUsage": 500}}
+        legacy = {"gpt-4": {"maxRequestUsage": 500, "numRequestsTotal": 240}}
         quota = cursor.normalize(summary, NOW, request_usage=legacy)
         self.assertEqual(1, len(quota["windows"]))
         self.assertEqual(48.0, quota["windows"][0]["used_pct"])
         self.assertEqual("240 / 500 requests", quota["windows"][0]["detail"])
-    def test_cursor_fetch_uses_cookie_and_normalized_legacy_user_id(self):
-        session = {
-            "cookie": "WorkosCursorSessionToken=cursor-user%3A%3Atoken",
-            "account": "cursor@example.com",
-            "subject": "auth0|cursor-user",
-            "user_id": "cursor-user",
-            "marker": "cursor-marker",
-        }
+    def test_cursor_query_relies_on_cookie_and_normalized_legacy_user_id(self):
+        session = dict(marker="cursor-marker", user_id="cursor-user", subject="auth0|cursor-user",
+                       account="cursor@example.com",
+                       cookie="WorkosCursorSessionToken=cursor-user%3A%3Atoken")
         ctx = FakeContext()
 
         def respond(request):
             url = request["url"]
             self.assertEqual(request["headers"]["Cookie"], "WorkosCursorSessionToken=cursor-user%3A%3Atoken")
-            if url.endswith("/api/usage-summary"):
-                return 200, {"membershipType": "pro", "individualUsage": {"plan": {"used": 100, "limit": 1000}}}
-            if url.endswith("/api/auth/me"):
-                return 200, {"sub": "auth0|cursor-user", "email": "cursor@example.com"}
-            if "/api/usage?" in url:
-                self.assertTrue(url.endswith("user=cursor-user"), url)
-                return 200, {"gpt-4": {"numRequestsTotal": 24, "maxRequestUsage": 100}}
-            if url.endswith("/api/dashboard/get-filtered-usage-events"):
+            if url.rsplit("/", 1)[-1] == "usage-summary":
+                return 200, {"individualUsage": {"plan": {"limit": 1000, "used": 100}},
+                             "membershipType": "pro"}
+            if url.rsplit("/", 1)[-1] == "me":
+                return 200, {"email": "cursor@example.com", "sub": "auth0|cursor-user"}
+            if url.find("/api/usage?") >= 0:
+                self.assertEqual("user=cursor-user", url.replace("?", "&").rsplit("&", 1)[-1])
+                return 200, {"gpt-4": {"maxRequestUsage": 100, "numRequestsTotal": 24}}
+            if url.endswith("get-filtered-usage-events"):
                 self.assertEqual(request["method"], "POST")
                 return 200, {"totalUsageEventsCount": 0, "usageEventsDisplay": []}
             self.assertEqual(request["method"], "POST")
@@ -675,17 +676,17 @@ class CursorTests(QuotaTestCase):
         self.assertEqual(24.0, quota["windows"][0]["used_pct"])
         self.assertEqual(len(ctx.requests), 5)
         self.assertEqual(0, quota["usage"]["ranges"]["today"]["tokens"])
-    def test_cursor_usage_events_map_tokens_cost_and_models(self):
+    def test_cursor_usage_events_map_tokens_cost_and_model_list(self):
         ctx = FakeContext(int(datetime(2026, 12, 15, 12, 0).timestamp()))
         stamp = int(ctx.now() * 1000)
-        events = [
-            {"timestamp": str(stamp), "model": "gpt-5.6-sol-medium",
-             "tokenUsage": {"inputTokens": 100, "outputTokens": 20, "cacheReadTokens": 30,
-                            "cacheWriteTokens": 10, "totalCents": 12.5}},
-            {"timestamp": stamp, "model": "gpt-5.6-sol-medium",
-             "tokenUsage": {"inputTokens": 40, "outputTokens": 5, "cacheReadTokens": 0,
-                            "cacheWriteTokens": 0, "totalCents": "2.5"}},
-        ]
+        model = "gpt-5.6-sol-medium"
+        first = {"model": model, "timestamp": str(stamp),
+                 "tokenUsage": {"totalCents": 12.5, "cacheWriteTokens": 10, "cacheReadTokens": 30,
+                                "outputTokens": 20, "inputTokens": 100}}
+        second = {"model": model, "timestamp": stamp,
+                  "tokenUsage": {"totalCents": "2.5", "cacheWriteTokens": 0, "cacheReadTokens": 0,
+                                 "outputTokens": 5, "inputTokens": 40}}
+        events = [first, second]
         today = cursor.usage_from_events(ctx, events)["ranges"]["today"]
         self.assertEqual(205, today["tokens"])
         self.assertEqual(140, today["in"])
@@ -698,59 +699,51 @@ class CursorTests(QuotaTestCase):
         self.assertEqual(205, today["models"][0]["tokens"])
 
 class ZedTests(QuotaTestCase):
-    def test_zed_maps_limited_and_unlimited_prediction_plans(self):
-        payload = {
-            "user": {"id": 42, "github_login": "octocat", "name": "Octo Cat"},
-            "plan": {
-                "plan_v3": "zed_pro",
-                "subscription_period": {"started_at": "2026-08-01T00:00:00Z", "ended_at": "2026-09-01T00:00:00Z"},
-                "usage": {"edit_predictions": {"used": 12, "limit": {"limited": 50}}},
-                "has_overdue_invoices": False,
-            },
-        }
+    def test_zed_converts_limited_and_unlimited_prediction_plans(self):
+        period = {"ended_at": "2026-09-01T00:00:00Z", "started_at": "2026-08-01T00:00:00Z"}
+        payload = {"plan": {"has_overdue_invoices": False, "plan_v3": "zed_pro",
+                            "usage": {"edit_predictions": {"limit": {"limited": 50}, "used": 12}},
+                            "subscription_period": period},
+                   "user": {"name": "Octo Cat", "github_login": "octocat", "id": 42}}
         quota = zed.normalize(payload, NOW)
         self.assertEqual("Zed Pro", quota["plan"])
         self.assertEqual("octocat", quota["account"])
         self.assertEqual(24.0, quota["windows"][0]["used_pct"])
         self.assertEqual("12 / 50 predictions", quota["windows"][0]["detail"])
-        payload["plan"]["usage"]["edit_predictions"]["limit"] = "unlimited"
+        payload["plan"]["usage"]["edit_predictions"].update(limit="unlimited")
         unlimited = zed.normalize(payload, NOW)
         self.assertEqual(0.0, unlimited["windows"][0]["used_pct"])
         self.assertEqual("Unlimited", unlimited["windows"][0]["detail"])
-    def test_zed_lists_plans_for_each_organization(self):
-        payload = {
-            "user": {"github_login": "octocat", "name": "Octo Cat"},
-            "default_organization_id": 10,
-            "organizations": [
-                {"id": 10, "name": "Octo's Organization", "is_personal": True},
-                {"id": 20, "name": "Zed VIP", "is_personal": False},
-            ],
+    def test_zed_enumerates_plans_for_each_organization(self):
+        orgs = [{"is_personal": True, "name": "Octo's Organization", "id": 10},
+                {"is_personal": False, "name": "Zed VIP", "id": 20}]
+        payload: dict = {
+            "organizations": orgs, "default_organization_id": 10,
+            "user": {"name": "Octo Cat", "github_login": "octocat"},
             "plans_by_organization": {"10": "zed_student", "20": "zed_vip"},
             "plan": {"plan_v3": "zed_student",
                      "usage": {"edit_predictions": {"used": 2, "limit": {"limited": 10}}}},
         }
         quota = zed.normalize(payload, NOW)
         self.assertEqual("Zed Student + Zed VIP", quota["plan"])
-        self.assertEqual(quota["details"], [
-            {"label": "账号", "value": "Octo Cat"},
-            {"label": "Octo's Organization", "value": "Zed Student", "secondary": "当前组织"},
-            {"label": "Zed VIP", "value": "Zed VIP"},
-        ])
+        expected_details = [
+            {"value": "Octo Cat", "label": "账号"},
+            {"value": "Zed Student", "label": "Octo's Organization", "secondary": "当前组织"},
+            {"value": "Zed VIP", "label": "Zed VIP"},
+        ]
+        self.assertEqual(expected_details, quota["details"])
         self.assertEqual(20.0, quota["windows"][0]["used_pct"])
-    def test_zed_settings_reject_cross_origin_credentials(self):
+    def test_zed_settings_refuse_credentials_for_another_origin(self):
         trusted = zed.connection({"credentials_url": "zed-preview-key", "server_url": "https://zed.dev"})
         self.assertEqual("zed-preview-key", trusted["service"])
         self.assertEqual("https://cloud.zed.dev/client/users/me", trusted["api_url"])
         self.assertIsNone(zed.connection({"credentials_url": "https://zed.dev",
                                           "server_url": "https://attacker.example.com"}))
         self.assertIsNone(zed.connection({"server_url": "http://localhost:3000"}))
-    def test_zed_fetch_sends_native_authorization_header(self):
-        payload = {
-            "user": {"id": 42, "github_login": "octocat", "name": None},
-            "plan": {"plan_v3": "zed_pro", "subscription_period": None,
-                     "usage": {"edit_predictions": {"used": 1, "limit": {"limited": 10}}},
-                     "has_overdue_invoices": False},
-        }
+    def test_zed_query_attaches_native_authorization_header(self):
+        plan = {"has_overdue_invoices": False, "subscription_period": None, "plan_v3": "zed_pro",
+                "usage": {"edit_predictions": {"limit": {"limited": 10}, "used": 1}}}
+        payload = {"plan": plan, "user": {"name": None, "github_login": "octocat", "id": 42}}
         settings = self.root / "zed-settings.json"
         settings.write_text(json.dumps({"server_url": "https://zed.dev", "credentials_url": "https://zed.dev"}),
                             encoding="utf-8")
@@ -768,7 +761,7 @@ class ZedTests(QuotaTestCase):
         self.assertEqual(10.0, quota["windows"][0]["used_pct"])
 
 class Sub2ApiAndZaiTests(QuotaTestCase):
-    def test_sub2api_validates_url_and_maps_subscription_windows(self):
+    def test_sub2api_checks_url_and_converts_subscription_windows(self):
         self.assertEqual(sub2api.usage_url("https://api.example.com", "Asia/Taipei"),
                          "https://api.example.com/v1/usage?days=30&timezone=Asia%2FTaipei")
         self.assertEqual(sub2api.usage_url("http://127.0.0.1:8080/v1", "UTC"),
@@ -777,12 +770,12 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertIsNone(sub2api.usage_url("https://user:pass@api.example.com", "UTC"))
 
         quota = sub2api.normalize({
-            "mode": "unrestricted", "isValid": True, "planName": "Claude Team", "balance": 42.5, "unit": "USD",
-            "subscription": {
-                "daily_usage_usd": 2, "weekly_usage_usd": 10, "monthly_usage_usd": 30,
-                "daily_limit_usd": 10, "weekly_limit_usd": 40, "monthly_limit_usd": 100,
-                "expires_at": "2026-09-01T00:00:00Z",
-            },
+            "unit": "USD", "balance": 42.5, "planName": "Claude Team", "isValid": True,
+            "mode": "unrestricted",
+            "subscription": dict(
+                monthly_limit_usd=100, weekly_limit_usd=40, daily_limit_usd=10,
+                monthly_usage_usd=30, weekly_usage_usd=10, daily_usage_usd=2,
+                expires_at="2026-09-01T00:00:00Z"),
             "usage": {"today": {"requests": 4, "total_tokens": 1200, "actual_cost": 1.25}},
         }, NOW)
         self.assertEqual("Claude Team", quota["plan"])
@@ -790,7 +783,7 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertEqual("$42.50", quota["details"][0]["value"])
         self.assertEqual("1,200", quota["details"][2]["value"])
         self.assertEqual("$1.25", quota["details"][2]["secondary"])
-    def test_sub2api_fetch_sends_bearer_key_to_normalized_usage_url(self):
+    def test_sub2api_query_attaches_bearer_key_to_normalized_usage_url(self):
         ctx = FakeContext()
         ctx.respond = lambda request: (200, {"isValid": True, "balance": 5})
         with mock.patch.dict(os.environ, {"TOKEI_SUB2API_QUOTA": "1", "SUB2API_API_KEY": "group-key",
@@ -802,7 +795,7 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertEqual(request["headers"]["Authorization"], "Bearer group-key")
         self.assertEqual(request["timeout"], 15)
         self.assertEqual("$5.00", quota["details"][0]["value"])
-    def test_zai_maps_session_weekly_and_mcp_limits(self):
+    def test_zai_converts_session_weekly_and_mcp_limits(self):
         payload = {"code": 200, "success": True, "data": {"planName": "Pro", "limits": [
             {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 25, "nextResetTime": 1_785_816_000_000},
             {"type": "TOKENS_LIMIT", "unit": 6, "number": 1, "percentage": 9, "nextResetTime": 1_786_291_200_000},
@@ -817,7 +810,7 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertEqual(10080, quota["windows"][1]["window_minutes"])
         self.assertEqual("MCP", quota["windows"][2]["title"])
         self.assertEqual("210", quota["details"][-1]["value"])
-    def test_zai_team_url_replaces_existing_type_parameter(self):
+    def test_zai_team_url_overwrites_existing_type_parameter(self):
         # 旧脚本的接口地址可以带查询参数，团队范围要把已有的 type 换成 2；
         # 新采集器的地址由官方域名拼出来、不带查询参数，团队范围固定加 type=2，个人范围不带。
         self.assertEqual(zai.quota_url("https://api.z.ai", "team"),
@@ -828,17 +821,17 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertTrue(usage_url.startswith("https://api.z.ai/api/monitor/usage/model-usage?"))
         self.assertIn("type=3", usage_url)
         self.assertNotIn("type=", zai.model_usage_url("https://api.z.ai", "personal", datetime(2026, 12, 15, 12, 0)))
-    def test_zai_team_fetch_sends_scope_headers_and_type(self):
+    def test_zai_team_query_attaches_scope_headers_and_type(self):
         ctx = FakeContext()
         def respond(request):
             url = request["url"]
             self.assertEqual(request["headers"]["Authorization"], "Bearer zai-key")
             self.assertEqual(request["headers"]["Bigmodel-Organization"], "org")
             self.assertEqual(request["headers"]["Bigmodel-Project"], "project")
-            if "/api/monitor/usage/model-usage?" in url:
-                self.assertIn("type=3", url)
+            if url.count("/api/monitor/usage/model-usage?"):
+                self.assertTrue("type=3" in url)
                 return 200, {"code": 200, "success": True, "data": {"x_time": [], "modelDataList": []}}
-            self.assertTrue(url.endswith("/api/monitor/usage/quota/limit?type=2"), url)
+            self.assertTrue(url.endswith("/quota/limit?type=2"), url)
             return 200, {"code": 200, "success": True, "data": {"limits": [
                 {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 25}]}}
 
@@ -850,9 +843,9 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertEqual(25.0, quota["windows"][0]["used_pct"])
         self.assertEqual(len(ctx.requests), 2)
         self.assertEqual(0, quota["usage"]["ranges"]["month"]["tokens"])
-    def test_zai_model_usage_maps_daily_ranges_and_models(self):
+    def test_zai_model_usage_converts_daily_ranges_and_model_list(self):
         today = datetime(2026, 12, 15, 8, 0)
-        yesterday = today - timedelta(days=1)
+        yesterday = today - timedelta(hours=24)
         payload = {"code": 200, "success": True, "data": {
             "x_time": [today.strftime("%Y-%m-%d %H:%M"), yesterday.strftime("%Y-%m-%d %H:%M")],
             "modelDataList": [{"modelName": "glm-5.3", "tokensUsage": [100, 50]},
@@ -863,12 +856,26 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertEqual(50, usage["ranges"]["yesterday"]["tokens"])
         self.assertEqual(170, usage["ranges"]["all"]["tokens"])
         self.assertEqual("近30天", usage["ranges"]["year"]["coverage"])
-        self.assertEqual(usage["ranges"]["today"]["models"][0], {
-            "name": "Glm 5.3", "tokens": 100, "in": 0, "out": 0, "cr": 0, "cw": 0, "reason": 0, "cost": 0.0})
+        top_model = usage["ranges"]["today"]["models"][0]
+        self.assertEqual({"name": "Glm 5.3", "tokens": 100, "cost": 0.0, "in": 0, "out": 0,
+                          "cr": 0, "cw": 0, "reason": 0}, top_model)
 
 
 PS_IDE = ("{pid} /Applications/Antigravity.app/Contents/Resources/language_server_macos_arm "
           "--csrf_token {token} --app_data_dir antigravity")
+def bucket(bucket_id, remaining=None, **more):
+    """额度摘要里的一个桶；remaining 为 None 时不写 remainingFraction 字段。"""
+    entry = {"bucketId": bucket_id}
+    if remaining is not None:
+        entry["remainingFraction"] = remaining
+    entry.update(more)
+    return entry
+
+
+def group(name, *buckets):
+    return {"displayName": name, "buckets": list(buckets)}
+
+
 SUMMARY_PATH = "RetrieveUserQuotaSummary"
 STATUS_PATH = "GetUserStatus"
 
@@ -898,7 +905,7 @@ class AntigravityTests(QuotaTestCase):
 
     def rows(self, groups):
         return antigravity.summary_quota({"groups": groups}, NOW)["windows"]
-    def test_antigravity_parses_process_and_quota_summary(self):
+    def test_antigravity_decodes_process_and_quota_digest(self):
         output = ("123 /Applications/Antigravity.app/Contents/Resources/language_server_macos_arm "
                   "--csrf_token language-token --app_data_dir antigravity "
                   "--extension_server_port 64123 --extension_server_csrf_token extension-token")
@@ -924,7 +931,7 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(quota["windows"][1]["window_minutes"], 10080)
         self.assertEqual([row["cadence"] for row in quota["windows"]], ["5h", "week", "5h", "week"])
         self.assertEqual([row["group"] for row in quota["windows"]], ["gemini", "gemini", "3p", "3p"])
-    def test_antigravity_flat_quota_summary_matches_live_response(self):
+    def test_antigravity_flat_quota_digest_lines_up_live_response(self):
         quota = antigravity.summary_quota({"response": {"groups": [
             {"displayName": "Gemini Models", "buckets": [
                 {"bucketId": "gemini-weekly", "remainingFraction": 0.9921567,
@@ -935,33 +942,33 @@ class AntigravityTests(QuotaTestCase):
                 {"bucketId": "3p-weekly", "remainingFraction": 1},
                 {"bucketId": "3p-5h", "remainingFraction": 1}]},
         ]}}, NOW)
-        rows = quota["windows"]
+        rows = list(quota["windows"])
         self.assertEqual([row["used_pct"] for row in rows], [1.01, 0.78433, 0.0, 0.0])
         self.assertIs(bool(all(row["usage_known"] for row in rows)), True)
         self.assertIs(bool(all(row["detail"] is None for row in rows)), True)
         self.assertIsNotNone(rows[1]["reset"])
-    def test_antigravity_remaining_distinguishes_zero_full_and_unknown(self):
-        for fields, used in [
-            ({"remainingFraction": 0}, 100.0),
-            ({"remainingFraction": 1}, 0.0),
-            ({"remainingFraction": 0, "remaining": {"remainingFraction": 1}}, 100.0),
-            ({"remaining": {"remainingFraction": 0}}, 100.0),
-            ({"remaining": {"case": "remainingFraction", "value": 1}}, 0.0),
-            ({}, None),
-            ({"remainingFraction": None}, None),
-            ({"remainingFraction": "invalid"}, None),
-        ]:
-            with self.subTest(fields=fields):
+    def test_antigravity_remaining_tells_apart_zero_full_and_unknown(self):
+        cases = (
+            (100.0, {"remainingFraction": 0}),
+            (0.0, {"remainingFraction": 1}),
+            (100.0, {"remaining": {"remainingFraction": 1}, "remainingFraction": 0}),
+            (100.0, {"remaining": {"remainingFraction": 0}}),
+            (0.0, {"remaining": {"value": 1, "case": "remainingFraction"}}),
+            (None, {}),
+            (None, {"remainingFraction": None}),
+            (None, {"remainingFraction": "invalid"}),
+        )
+        for used, fields in cases:
+            with self.subTest(case=repr(fields)):
                 row = self.rows([{"displayName": "Gemini Models", "buckets": [
                     {"bucketId": "gemini-5h", "description": "Quota status", **fields}]}])[0]
                 self.assertEqual(row["id"], "antigravity-gemini-5h")
                 self.assertEqual(used, row["used_pct"])
                 self.assertEqual(used is not None, row["usage_known"])
                 self.assertEqual("暂时无法读取" if used is None else None, row["detail"])
-    def test_antigravity_refreshes_quota_cached_by_old_parser(self):
+    def test_antigravity_re_reads_quota_cached_by_old_parser(self):
         # 缓存指纹里带着解析版本：旧版本存下的“读不出”缓存不会被新版本拿来用，要重新问一次。
-        summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
-            {"bucketId": "gemini-5h", "remainingFraction": 1}]}]}
+        summary = {"groups": [group("Gemini Models", bucket("gemini-5h", 1))]}
         ctx = self.agy_ctx(summary=summary)
         old_marker = common.marker("antigravity", "quota-summary-v4", "")
         common.save_quota("antigravity", old_marker, {
@@ -973,26 +980,24 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(len(ctx.requests), 2)
         self.assertEqual(antigravity.fetch(ctx), quota)
         self.assertEqual(len(ctx.requests), 2)
-    def test_antigravity_only_keeps_four_official_shared_windows(self):
+    def test_antigravity_just_retains_four_documented_shared_windows(self):
         rows = self.rows([
-            {"displayName": "Gemini Models", "buckets": [
-                {"bucketId": "opaque-id", "window": "weekly", "remainingFraction": 1},
-                {"bucketId": "gemini-weekly-duplicate", "remainingFraction": 0.2},
-                {"bucketId": "gemini-daily", "remainingFraction": 0.5},
-                {"bucketId": "gemini-5h", "remainingFraction": 0.9}]},
+            group("Gemini Models",
+                  bucket("opaque-id", 1, window="weekly"),
+                  bucket("gemini-weekly-duplicate", 0.2),
+                  bucket("gemini-daily", 0.5),
+                  bucket("gemini-5h", 0.9)),
             {"displayName": "Other Models", "buckets": [{"bucketId": "other-weekly", "remainingFraction": 0.4}]},
         ])
         self.assertEqual([row["title"] for row in rows], ["Gemini 5h", "Gemini 周", "Claude/GPT 5h", "Claude/GPT 周"])
         self.assertEqual([row["used_pct"] for row in rows], [10.0, 0.0, None, None])
         self.assertFalse(rows[2]["usage_known"])
-    def test_antigravity_argon_weekly_is_separate_from_shared_gemini(self):
+    def test_antigravity_argon_weekly_is_independent_from_shared_gemini(self):
         rows = self.rows([
-            {"displayName": "Gemini 4 Argon", "buckets": [
-                {"bucketId": "gemini-argon-wtu-weekly", "window": "weekly", "remainingFraction": 0,
-                 "resetTime": "2027-01-15T00:00:00Z"}]},
-            {"displayName": "Gemini Models", "buckets": [
-                {"bucketId": "gemini-weekly", "remainingFraction": 0.9},
-                {"bucketId": "gemini-5h", "remainingFraction": 0.8}]},
+            group("Gemini 4 Argon",
+                  bucket("gemini-argon-wtu-weekly", 0, window="weekly",
+                         resetTime="2027-01-15T00:00:00Z")),
+            group("Gemini Models", bucket("gemini-weekly", 0.9), bucket("gemini-5h", 0.8)),
         ])
         self.assertEqual(5, len(rows))
         self.assertEqual([row["used_pct"] for row in rows[:2]], [20.0, 10.0])
@@ -1002,27 +1007,25 @@ class AntigravityTests(QuotaTestCase):
         self.assertIs(bool(rows[-1]["usage_known"]), True)
         self.assertEqual(10080, rows[-1]["window_minutes"])
         self.assertEqual((rows[-1]["cadence"], rows[-1]["group"]), ("week", "gemini"))
-        self.assertIsNotNone(rows[-1]["reset"])
-    def test_antigravity_argon_exhaustion_does_not_slow_other_model_queries(self):
+        self.assertTrue(rows[-1]["reset"] is not None)
+    def test_antigravity_argon_depletion_does_not_slow_other_model_queries(self):
         quota = antigravity.summary_quota({"groups": [
-            {"displayName": "Gemini Models", "buckets": [
-                {"bucketId": "gemini-weekly", "remainingFraction": 0.9},
-                {"bucketId": "gemini-5h", "remainingFraction": 0.8}]},
-            {"displayName": "Gemini 4 Argon", "buckets": [
-                {"bucketId": "gemini-argon-wtu-weekly", "window": "weekly", "remainingFraction": 0,
-                 "resetTime": NOW + 86400}]},
+            group("Gemini Models", bucket("gemini-weekly", 0.9), bucket("gemini-5h", 0.8)),
+            group("Gemini 4 Argon",
+                  bucket("gemini-argon-wtu-weekly", 0, window="weekly", resetTime=NOW + 86400)),
         ]}, NOW)
         common.save_quota("antigravity", "argon-fixture", quota, NOW - 500)
         self.assertIsNone(common.cached_quota("antigravity", "argon-fixture", 60, NOW))
         self.assertIsNone(common.latest_cached_quota("antigravity", 60, NOW))
-    def test_antigravity_argon_preserves_unknown_full_and_disabled_states(self):
-        for fields, expected in [
-            ({"remainingFraction": 1}, 0.0),
-            ({"remaining": {"remainingFraction": 0.25}}, 75.0),
-            ({}, None),
-            ({"remainingFraction": "invalid"}, None),
-        ]:
-            with self.subTest(fields=fields):
+    def test_antigravity_argon_retains_unknown_full_and_disabled_cases(self):
+        cases = [
+            (0.0, {"remainingFraction": 1}),
+            (75.0, {"remaining": {"remainingFraction": 0.25}}),
+            (None, {}),
+            (None, {"remainingFraction": "invalid"}),
+        ]
+        for expected, fields in cases:
+            with self.subTest(case=repr(fields)):
                 rows = self.rows([{"displayName": "Gemini 4 Argon", "buckets": [
                     {"bucketId": "gemini-argon-wtu-weekly", **fields}]}])
                 row = rows[-1]
@@ -1032,13 +1035,12 @@ class AntigravityTests(QuotaTestCase):
                 self.assertTrue(all(r["used_pct"] is None for r in rows[:4]))
         rows = self.rows([
             {"displayName": "Gemini Models", "buckets": [{"bucketId": "gemini-weekly", "remainingFraction": 1}]},
-            {"displayName": "Gemini 4 Argon", "buckets": [
-                {"bucketId": "gemini-argon-wtu-weekly", "disabled": True, "remainingFraction": 0}]},
+            group("Gemini 4 Argon", bucket("gemini-argon-wtu-weekly", 0, disabled=True)),
         ])
         self.assertEqual(len(rows), 4)
-    def test_antigravity_argon_refreshes_cached_four_window_summary(self):
-        summary = {"groups": [{"displayName": "Gemini 4 Argon", "buckets": [
-            {"bucketId": "gemini-argon-wtu-weekly", "window": "weekly", "remainingFraction": 1}]}]}
+    def test_antigravity_argon_re_reads_cached_four_window_digest(self):
+        summary = {"groups": [group("Gemini 4 Argon",
+                                    bucket("gemini-argon-wtu-weekly", 1, window="weekly"))]}
         ctx = self.agy_ctx(summary=summary)
         old_marker = common.marker("antigravity", "quota-summary-v3", "")
         common.save_quota("antigravity", old_marker, {
@@ -1047,10 +1049,10 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual("antigravity-gemini-argon-weekly", quota["windows"][-1]["id"])
         self.assertEqual(0.0, quota["windows"][-1]["used_pct"])
         self.assertEqual(len(ctx.requests), 2)
-    def test_antigravity_summary_failure_keeps_stale_groups_not_model_rows(self):
-        summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
-            {"bucketId": "gemini-weekly", "remainingFraction": 1, "resetTime": NOW + 5 * 86400},
-            {"bucketId": "gemini-5h", "remainingFraction": 0.98, "resetTime": NOW + 3 * 3600}]}]}
+    def test_antigravity_digest_failure_retains_stale_groups_not_model_rows(self):
+        summary = {"groups": [group("Gemini Models",
+                                    bucket("gemini-weekly", 1, resetTime=NOW + 5 * 86400),
+                                    bucket("gemini-5h", 0.98, resetTime=NOW + 3 * 3600))]}
         ctx = self.agy_ctx(summary=summary)
         fresh = antigravity.fetch(ctx)
         self.assertFalse(fresh["stale"])
@@ -1076,14 +1078,15 @@ class AntigravityTests(QuotaTestCase):
         with self.assertRaises(TimeoutError):
             antigravity.fetch(ctx)
         self.assertTrue(ctx.requests)
-    def test_antigravity_user_status_only_supplies_account_identity(self):
+    def test_antigravity_user_status_just_provides_account_identity(self):
+        model_config = {"clientModelConfigs": [
+            {"quotaInfo": {"remainingFraction": 1}, "label": "Gemini Pro"}]}
         identity = antigravity.identity({"userStatus": {
-            "email": "test@example.com", "userTier": {"name": "Google AI Pro"},
-            "cascadeModelConfigData": {"clientModelConfigs": [
-                {"label": "Gemini Pro", "quotaInfo": {"remainingFraction": 1}}]},
+            "userTier": {"name": "Google AI Pro"}, "email": "test@example.com",
+            "cascadeModelConfigData": model_config,
         }})
         self.assertEqual({"plan": "Google AI Pro", "account": "test@example.com"}, identity)
-    def test_antigravity_scan_skips_ps_after_an_empty_result(self):
+    def test_antigravity_scan_bypasses_ps_after_an_empty_result(self):
         ctx = FakeContext()
         ctx.run_result = lambda argv: Completed(0, b"")
         def scans():
@@ -1122,7 +1125,7 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(request["headers"]["X-Codeium-Csrf-Token"], "csrf-token")
         self.assertEqual(request["headers"]["Connect-Protocol-Version"], "1")
         self.assertTrue(request["insecure"])
-    def test_antigravity_endpoints_dual_protocol_and_csrf(self):
+    def test_antigravity_endpoints_dual_scheme_and_csrf(self):
         ctx = FakeContext()
         process = {"pid": 999, "csrf_token": "token-xyz", "ls_port": 63041, "ports": [63040, 63041]}
         endpoints = antigravity.endpoints(ctx, process, 1.0)
@@ -1134,7 +1137,7 @@ class AntigravityTests(QuotaTestCase):
         endpoints = antigravity.endpoints(ctx, {"pid": 999, "csrf_token": "", "ports": [63040]}, 1.0)
         self.assertIn(("http", 63040, "", False), endpoints)
         self.assertIn(("https", 63040, "", False), endpoints)
-    def test_antigravity_daemon_file_supplies_token_and_ports(self):
+    def test_antigravity_daemon_file_provides_token_and_ports(self):
         daemon = self.root / ".gemini" / "antigravity" / "daemon"
         daemon.mkdir(parents=True)
         (daemon / "ls_fixture.json").write_text(json.dumps({
@@ -1148,9 +1151,9 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual("daemon-token", entries[0]["token"])
         self.assertEqual(4321, processes[0]["pid"])
         self.assertEqual("daemon-token", processes[0]["csrf_token"])
-        self.assertIn(("https", 63041, "daemon-token", True), endpoints)
-        self.assertIn(("http", 63042, "daemon-token", True), endpoints)
-    def test_antigravity_daemon_file_with_dead_pid_is_ignored(self):
+        self.assertEqual(1, endpoints.count(("https", 63041, "daemon-token", True)))
+        self.assertTrue(("http", 63042, "daemon-token", True) in endpoints)
+    def test_antigravity_daemon_file_with_dead_pid_is_skipped(self):
         daemon = self.root / ".gemini" / "antigravity" / "daemon"
         daemon.mkdir(parents=True)
         (daemon / "ls_fixture.json").write_text(json.dumps({
@@ -1160,14 +1163,14 @@ class AntigravityTests(QuotaTestCase):
         processes = antigravity._add_daemons(ctx, [], entries, None)
         self.assertEqual([], entries)
         self.assertEqual([], processes)
-    def test_antigravity_endpoints_ignore_dead_ls_port(self):
+    def test_antigravity_endpoints_skip_dead_ls_port(self):
         ctx = FakeContext()
         process = {"pid": 9, "csrf_token": "token", "ls_port": 54570, "ports": [51213], "daemon_ports": []}
         endpoints = antigravity.endpoints(ctx, process, 1.0)
         self.assertEqual({51213}, {port for _scheme, port, _csrf, _required in endpoints})
-        self.assertIn(("https", 51213, "token", True), endpoints)
+        self.assertTrue(("https", 51213, "token", True) in endpoints)
         # 旧版从环境变量里拿的 LS 地址（ls_port）不再使用：没有监听表就没有端点。
-        unknown = {"pid": 9, "csrf_token": "token", "ls_port": 54570, "ports": []}
+        unknown = {"ports": [], "ls_port": 54570, "csrf_token": "token", "pid": 9}
         self.assertEqual(antigravity.endpoints(ctx, unknown, 1.0), [])
     def test_antigravity_fetch_surfaces_csrf_rejection_without_writing_tokens(self):
         ctx = self.agy_ctx(process=PS_IDE.format(pid=777, token="bad-token"))
@@ -1180,10 +1183,9 @@ class AntigravityTests(QuotaTestCase):
         self.assertFalse((self.state / "antigravity_credentials.json").exists())
         for path in written:
             self.assertNotIn("bad-token", path.read_text(encoding="utf-8", errors="replace"))
-        self.assertIn("HTTP 401", str(raised.exception))
-    def test_antigravity_fetch_fallback_on_http_or_ssl_error(self):
-        summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
-            {"bucketId": "gemini-5h", "remainingFraction": 0.8}]}]}
+        self.assertTrue("HTTP 401" in str(raised.exception))
+    def test_antigravity_query_failover_on_http_or_ssl_error(self):
+        summary = {"groups": [group("Gemini Models", bucket("gemini-5h", 0.8))]}
         ctx = self.agy_ctx(process=PS_IDE.format(pid=888, token="valid-token"))
         answers = iter([(400, {}), (200, summary), (200, {})])
         ctx.respond = lambda request: next(answers)

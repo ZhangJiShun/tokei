@@ -48,7 +48,7 @@ class StubEvents:
 class AntigravityCycleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="agq-")
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(lambda: self.tmp.cleanup())
 
         home = pathlib.Path(self.tmp.name)
         env = {"HOME": str(home), "TOKEI_HOME": str(home / ".tokei"), "TZ": "Asia/Shanghai"}
