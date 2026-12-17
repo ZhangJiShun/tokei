@@ -3,7 +3,7 @@ import AppKit
 import TokeiUpdateSecurity
 
 extension PanelRoot {
-    var settingsContent: some View {
+    var settingsTabBody: some View {
         // 目录 + 子页：点目录里的一行进子页，左上「‹ 设置」回目录。设置项本身的绑定都没变，只是换了位置。
         VStack(alignment: .leading, spacing: 12) {
             if let page = settingsPage {

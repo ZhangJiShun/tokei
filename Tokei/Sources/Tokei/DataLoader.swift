@@ -8,12 +8,11 @@ import TokeiUpdateSecurity
 /// 另外在本机直接读 Claude 桌面版的缓存拿额度（见文件下半部分的扩展）。
 final class UsageFeedLoader {
     /// 一次采集器运行的结果。
-    struct ScriptResult {
-        var stdout: String
-        var stderr: String
-        var exitCode: Int32
-        var elapsed: TimeInterval
-        var timedOut: Bool
+    struct CollectorRun {
+        let stdout, stderr: String
+        let exitCode: Int32
+        let elapsed: TimeInterval
+        let timedOut: Bool
     }
 
     /// 完整刷新可能要建索引（首次或缓存失效后），给足时间。
@@ -22,7 +21,7 @@ final class UsageFeedLoader {
     static let routineScanTimeout: TimeInterval = 180
 
     /// 采集器位置：安装包里 `collector` 目录优先；开发时没有安装包，就用用户目录里的 tokei-collector.pyz。
-    static var scriptPath: String = {
+    static let collectorEntry: String = {
         if let resources = Bundle.main.resourcePath {
             let packaged = (resources as NSString).appendingPathComponent("collector")
             let entry = (packaged as NSString).appendingPathComponent("__main__.py")
@@ -78,7 +77,7 @@ final class UsageFeedLoader {
                 }
                 for key in raw.keys where key.hasPrefix("_") { raw.removeValue(forKey: key) }
                 if let claude = raw["claude"] as? [String: Any] {
-                    ClaudeQuotaSelection.apply(to: &raw, native: scanClaudeQuota())
+                    ClaudeQuotaSelection.apply(to: &raw, native: readClaudeQuota())
                     var merged = raw["claude"] as? [String: Any] ?? claude
                     normalizeClaudeQuota(&merged)
                     raw["claude"] = merged
@@ -177,7 +176,7 @@ final class UsageFeedLoader {
 
     /// 本机读到的 Claude 额度，序列化成稳定排序的 JSON 文本，交给采集器当环境变量。
     private static func nativeClaudeQuotaJSON() -> String? {
-        guard let quota = scanClaudeQuota(), JSONSerialization.isValidJSONObject(quota),
+        guard let quota = readClaudeQuota(), JSONSerialization.isValidJSONObject(quota),
               let bytes = try? JSONSerialization.data(withJSONObject: quota, options: [.sortedKeys]) else { return nil }
         return String(data: bytes, encoding: .utf8)
     }
@@ -230,7 +229,7 @@ final class UsageFeedLoader {
     /// 写同步快照的命令（采集器的 `--write-sync`）；设备名和同步目录由 App 直接给，盖过 config.json。
     static func syncSnapshotCommand(deviceID: String, syncDir: String) -> SyncCommand {
         let quota = nativeClaudeQuotaJSON() ?? ""
-        let arguments = ["-c", syncSnapshotPython, scriptPath, quota,
+        let arguments = ["-c", syncSnapshotPython, collectorEntry, quota,
                          "--write-sync", "--device-id", deviceID, "--sync-dir", syncDir]
         guard pythonPath == "/usr/bin/env" else {
             return SyncCommand(executable: pythonPath, arguments: arguments, supervisorExecutable: pythonPath)
@@ -247,10 +246,10 @@ final class UsageFeedLoader {
 
     static func runScriptRaw(args: [String] = ["--json", "--no-sync-snapshot"],
                              timeout: TimeInterval = 8,
-                             extraEnv: [String: String] = [:]) -> ScriptResult {
+                             extraEnv: [String: String] = [:]) -> CollectorRun {
         // 离屏截图带了假数据（--usage）时不能触发后台采集、读本机凭据或请求服务商。
         if RenderMode.offscreen && CommandLine.arguments.contains("--usage") {
-            return ScriptResult(stdout: "", stderr: "Offscreen fixture: collection disabled",
+            return CollectorRun(stdout: "", stderr: "Offscreen fixture: collection disabled",
                                 exitCode: -1, elapsed: 0, timedOut: false)
         }
         collectorQueueLock.lock()
@@ -258,7 +257,7 @@ final class UsageFeedLoader {
         let deepSeekSessions = prepareDeepSeekHarnessSessions()
 
         let proc = Process()
-        let launcherArgs = ["-c", scriptLauncherPython, scriptPath] + args
+        let launcherArgs = ["-c", scriptLauncherPython, collectorEntry] + args
         if pythonPath == "/usr/bin/env" {
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             proc.arguments = ["python3"] + launcherArgs
@@ -275,7 +274,7 @@ final class UsageFeedLoader {
         do {
             try proc.run()
         } catch {
-            return ScriptResult(stdout: "", stderr: error.localizedDescription, exitCode: -1,
+            return CollectorRun(stdout: "", stderr: error.localizedDescription, exitCode: -1,
                                 elapsed: elapsed(), timedOut: false)
         }
 
@@ -311,14 +310,14 @@ final class UsageFeedLoader {
             watchdog.cancel()
             if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
             let (partialOut, partialErr) = collected.snapshot()
-            return ScriptResult(stdout: text(partialOut),
+            return CollectorRun(stdout: text(partialOut),
                                 stderr: text(partialErr) + "\nCollector pipes did not close after timeout; gave up waiting.",
                                 exitCode: -1, elapsed: elapsed(), timedOut: true)
         }
         proc.waitUntilExit()
         watchdog.cancel()
         let (finalOut, finalErr) = collected.snapshot()
-        return ScriptResult(stdout: text(finalOut), stderr: text(finalErr),
+        return CollectorRun(stdout: text(finalOut), stderr: text(finalErr),
                             exitCode: proc.terminationStatus, elapsed: elapsed(),
                             timedOut: timeoutFlag.value)
     }
@@ -734,7 +733,7 @@ extension UsageFeedLoader {
     }
 
     /// 取当前 Claude 额度读数：能复用就复用，否则扫一遍缓存。结果里已合并命令行读数。
-    static func scanClaudeQuota(now: Date = Date()) -> [String: Any]? {
+    static func readClaudeQuota(now: Date = Date()) -> [String: Any]? {
         claudeQuotaScanLock.withLock { scanClaudeQuotaSerialized(now: now) }
     }
 
@@ -813,7 +812,7 @@ extension UsageFeedLoader {
                 }
             }
 
-            let desktop = finishClaudeQuotaScan(
+            let desktop = settleClaudeQuotaScan(
                 files: records, original: original, state: &state, selected: &selected,
                 inspected: &inspected, pickInvalid: pickInvalid, firstEverScan: firstEverScan,
                 nowEpoch: nowEpoch)
@@ -846,7 +845,7 @@ extension UsageFeedLoader {
     /// 扫描收尾：必要时全量找一遍，更新并保存状态，登记账号，产出字典。
     private typealias QuotaDictionary = [String: Any]
 
-    private static func finishClaudeQuotaScan(
+    private static func settleClaudeQuotaScan(
         files: [CacheFile],
         original: ScanState,
         state: inout ScanState,
@@ -950,8 +949,7 @@ extension UsageFeedLoader {
                 let declared = ZSTD_getFrameContentSize(frame, frameLength)
                 let room: Int
                 switch declared {
-                case ZSTD_CONTENTSIZE_ERROR:
-                    return false
+                case ZSTD_CONTENTSIZE_ERROR: return false
                 case ZSTD_CONTENTSIZE_UNKNOWN:
                     room = min(max(frameLength * 64, 64 * 1024), 64 * 1024 * 1024)
                 default:
@@ -988,24 +986,24 @@ extension UsageFeedLoader {
             ? disk.homeDirectoryForCurrentUser.appendingPathComponent(".dsh/sessions", isDirectory: true)
             : URL(fileURLWithPath: NSString(string: customRoot).expandingTildeInPath, isDirectory: true)
         ).standardizedFileURL
-        let outputRoot = deepSeekCacheURL
+        let mirrorRoot = deepSeekCacheURL
         // 没装 DeepSeek Harness（或目录暂时不在，比如外置盘没挂载）：什么都不做，
         // 不建空缓存目录，也不动已有副本；采集器自己会判断目录是否存在。
         var isFolder: ObjCBool = false
         guard disk.fileExists(atPath: sourceRoot.path, isDirectory: &isFolder), isFolder.boolValue else {
-            return outputRoot
+            return mirrorRoot
         }
         let now = Date()
         let rootMtime = (try? disk.attributesOfItem(atPath: sourceRoot.path))?[.modificationDate] as? Date
         // 同一目录 10 秒内且根目录没变，就不重新核对。
         if let last = lastDeepSeekCheck, last.path == sourceRoot.path, last.rootMtime == rootMtime,
            now.timeIntervalSince(last.checkedAt) < 10 {
-            return outputRoot
+            return mirrorRoot
         }
         lastDeepSeekCheck = (sourceRoot.path, now, rootMtime)
         let ownerOnlyDir: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
-        try? disk.createDirectory(at: outputRoot, withIntermediateDirectories: true, attributes: ownerOnlyDir)
-        let manifestURL = outputRoot.appendingPathComponent("manifest.json", isDirectory: false)
+        try? disk.createDirectory(at: mirrorRoot, withIntermediateDirectories: true, attributes: ownerOnlyDir)
+        let manifestURL = mirrorRoot.appendingPathComponent("manifest.json", isDirectory: false)
         var previous: [String: DeepSeekSourceSignature] = [:]
         if let saved = try? Data(contentsOf: manifestURL),
            let known = try? JSONDecoder().decode([String: DeepSeekSourceSignature].self, from: saved) {
@@ -1014,11 +1012,11 @@ extension UsageFeedLoader {
 
         let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
         guard let walker = disk.enumerator(at: sourceRoot, includingPropertiesForKeys: Array(resourceKeys),
-                                         options: [.skipsHiddenFiles]) else { return outputRoot }
+                                         options: [.skipsHiddenFiles]) else { return mirrorRoot }
         /// 把源文件的相对路径变成缓存里副本的位置（去掉 `.zstd`），不在缓存目录内就不要。
         func copyLocation(for relative: String) -> URL? {
-            let target = outputRoot.appendingPathComponent(String(relative.dropLast(".zstd".count))).standardizedFileURL
-            return target.path.hasPrefix(outputRoot.path + "/") ? target : nil
+            let target = mirrorRoot.appendingPathComponent(String(relative.dropLast(".zstd".count))).standardizedFileURL
+            return target.path.hasPrefix(mirrorRoot.path + "/") ? target : nil
         }
         let rootPath = sourceRoot.path
         let sourcePrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
@@ -1060,7 +1058,7 @@ extension UsageFeedLoader {
         if lastDeepSeekSweep.map({ now.timeIntervalSince($0) >= 24 * 3600 }) ?? true {
             lastDeepSeekSweep = now
             let kept = Set(current.keys.map { String($0.dropLast(".zstd".count)) })
-            DeepSeekCacheSweep.run(root: outputRoot, keep: kept, now: now)
+            DeepSeekCacheSweep.run(root: mirrorRoot, keep: kept, now: now)
         }
         return deepSeekCacheURL
     }

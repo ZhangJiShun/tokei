@@ -25,7 +25,7 @@ class PanelFontScaleTests(unittest.TestCase):
                 SWIFT_TESTS_DIR / "PanelTypographyCheck.swift",
             ]
         )
-        self.assertIn("panel typography checks passed", result.stdout)
+        self.assertIn("panel typography: all OK", result.stdout)
 
     def test_no_raw_fixed_font_sizes_outside_the_allowlist(self):
         violations = []

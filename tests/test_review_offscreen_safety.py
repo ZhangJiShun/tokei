@@ -35,7 +35,7 @@ class ReviewOffscreenSafetyTests(unittest.TestCase):
         swift = '''import Foundation
 enum RenderMode { static var offscreen = true }
 struct Entry {
-struct ScriptResult { var stdout: String; var stderr: String; var exitCode: Int32; var elapsed: TimeInterval; var timedOut: Bool }
+struct CollectorRun { var stdout: String; var stderr: String; var exitCode: Int32; var elapsed: TimeInterval; var timedOut: Bool }
 static let collectorQueueLock = NSLock()
 ''' + prefix + '''fatalError("collector body reached")
 }

@@ -26,8 +26,8 @@ enum TextScaleChoice: String, CaseIterable, Identifiable {
     }
 
     /// 设计稿上的字号按当前档位缩放，并托住下限。
-    static func scaled(_ points: CGFloat) -> CGFloat {
-        let target = points * current.scale
+    static func scaled(_ designPoints: CGFloat) -> CGFloat {
+        let target = designPoints * current.scale
         return Swift.max(minimumPoints, target)
     }
 }

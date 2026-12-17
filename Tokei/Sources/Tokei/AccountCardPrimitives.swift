@@ -118,7 +118,7 @@ struct AccountWindow: Identifiable {
 
     var resetSinceReading: Bool {
         if let reset, TimeInterval(reset) <= Date().timeIntervalSince1970 { return true }
-        return SubscriptionQuotaPresentation.hasResetSinceReading(stale: stale, reset: reset)
+        return QuotaReadingDisplay.resetPassedSinceReading(stale: stale, reset: reset)
     }
 
     var footLeft: String {
@@ -186,7 +186,7 @@ struct AccountBigMeter: View {
         if resetSince {
             Text(L("已重置")).font(.system(size: Theme.fontSize(15), weight: .medium)).foregroundStyle(Theme.tTertiary)
         } else if let value {
-            let label = SubscriptionQuotaPresentation.remainingLabel(value)
+            let label = QuotaReadingDisplay.remainingPercentText(value)
             let ink: Color = alert ? Theme.quotaTint(remaining: value, base: Theme.tPrimary)
                 : (window.stale ? Theme.tTertiary : Theme.tPrimary)
             if label.hasSuffix("%") {
@@ -222,7 +222,7 @@ struct AccountSmallMeter: View {
                 Circle().fill(color).frame(width: 6, height: 6)
                 Text(window.title).font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tSecondary).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(resetSince ? L("已重置") : (value.map { SubscriptionQuotaPresentation.remainingLabel($0) } ?? "—"))
+                Text(resetSince ? L("已重置") : (value.map { QuotaReadingDisplay.remainingPercentText($0) } ?? "—"))
                     .font(.num(Theme.fontSize(11.5), .semibold))
                     .foregroundStyle(window.stale || resetSince ? Theme.tTertiary : Theme.tPrimary)
             }

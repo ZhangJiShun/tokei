@@ -3,9 +3,9 @@ import SwiftUI
 // 统计 → 用量最上面的回顾（docs/app-spec/stats.md 第 6 节）：头卡（总 token、花费彩蛋）、数字格、
 // 巅峰日、成就墙、活跃时段。切时间范围时卡片不动，里面的值原地换。小零件在 WrappedPieces.swift。
 struct RecapView: View {
-    let data: WrappedData
-    @Binding var period: WrappedPeriod
-    var onPeriodChange: (WrappedPeriod) -> Void = { (_: WrappedPeriod) in }
+    let data: RecapData
+    @Binding var period: RecapPeriod
+    var onPeriodChange: (RecapPeriod) -> Void = { (_: RecapPeriod) in }
 
     @State private var showsEveryBadge = false
     /// 花费彩蛋这次说哪句（咖啡 / 火锅 / 码字），每次出现随机挑。

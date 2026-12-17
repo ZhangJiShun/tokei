@@ -4,9 +4,10 @@ import SwiftUI
 /// 面板本身的毛玻璃在窗口层画（见 PanelWindow.swift 里的 PanelContainerView，按面板轮廓裁形）；
 /// 这个视图给久坐提醒这类普通小窗用。
 struct FrostedBackdrop: NSViewRepresentable {
+    typealias NSViewType = NSVisualEffectView
     var material: NSVisualEffectView.Material = .popover
 
-    func makeNSView(context: Context) -> NSVisualEffectView {
+    func makeNSView(context: Context) -> NSViewType {
         let glass = NSVisualEffectView()
         glass.state = .active
         glass.blendingMode = .behindWindow
@@ -25,9 +26,10 @@ private final class ClickThroughView: NSView {
 }
 
 struct HoverHint: NSViewRepresentable {
+    typealias NSViewType = NSView
     let caption: String
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context: Context) -> NSViewType {
         let anchor = ClickThroughView()
         anchor.toolTip = caption
         return anchor
@@ -437,9 +439,11 @@ struct MeterBar: View {
     let scaleMax: Double
     let tint: Color
 
+    private static let labelToBarGap: CGFloat = 5
+
     var body: some View {
         let humanTokens = Fmt.compactCount(tokenCount)
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Self.labelToBarGap) {
             labelRow(humanTokens)
             barTrack
         }
@@ -659,8 +663,10 @@ struct PillTabs: View {
         }
     }
 
+    private static let classicCellGap: CGFloat = 2
+
     private var classicBody: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Self.classicCellGap) {
             ForEach(TimeSpan.displayCases) { span in classicCell(span) }
         }
         .padding(2)
@@ -711,40 +717,40 @@ struct PillTabs: View {
 // `spinning` 为真时只转图标本身（底色方块不动）；用 TimelineView 按时间算角度，
 // 不靠状态动画，所以一变回 false 就立刻停在原位，不会残留、也不会倒转。
 struct ToolbarIconButton: View {
-    var icon: String
+    let icon: String
     var active: Bool
     var size: CGFloat = 28
     var iconSize: CGFloat = 12
     var color: Color?
     var spinning = false
-    var action: () -> Void
-    @State private var hover = false
+    let action: () -> Void
+    @State private var pointerInside = false
 
     var body: some View {
-        Button(action: action) {
+        Button { action() } label: {
             glyph
                 .frame(width: size, height: size)
                 .background { backdrop }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onHover { pointerInside = $0 }
     }
 
     @ViewBuilder
     private var backdrop: some View {
         if !Theme.liquid {
-            let fill = active ? Theme.accent.opacity(0.15) : (hover ? Theme.controlFill : Color.clear)
+            let fill = active ? Theme.accent.opacity(0.15) : (pointerInside ? Theme.controlFill : Color.clear)
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill)
         } else if active {
             Circle().fill(Theme.accent.opacity(0.16))
-        } else if hover {
+        } else if pointerInside {
             LiquidControlSurface(shape: Circle(), hover: true)
         }
     }
 
     private var tint: Color {
-        active ? Theme.accent : (color ?? (hover ? Theme.tPrimary : Theme.tSecondary))
+        active ? Theme.accent : (color ?? (pointerInside ? Theme.tPrimary : Theme.tSecondary))
     }
 
     @ViewBuilder

@@ -9,7 +9,7 @@ class EmptyStateSwiftTests(unittest.TestCase):
     def test_empty_state_logic_passes_swift_checks(self):
         harness = SWIFT_TESTS_DIR / "UsageEmptyStateCheck.swift"
         outcome = run_swift_check([SRC / "Model.swift", SRC / "L10n.swift", SRC / "UsageEmptyState.swift", harness])
-        self.assertIn("usage empty state checks passed", outcome.stdout)
+        self.assertIn("usage empty state: all OK", outcome.stdout)
 
 
 class RefreshScheduleGuards(unittest.TestCase):

@@ -8,16 +8,16 @@ struct PanelRoot: View {
     @ObservedObject var gate: StoreGate
     @ObservedObject var trimModel: PanelTrimModel
     @ObservedObject var layout: PanelSizingContext
-    var scrollable: Bool
+    var scrollsContent: Bool
     /// 背景色、设置页「有数据」名单的缓存：没有变化的输入就不重新构造三十多张工具卡。
     @State var derivedCache = DerivedCache()
 
-    init(store: Store, layout: PanelSizingContext = PanelSizingContext(), scrollable: Bool = true) {
+    init(store: Store, layout: PanelSizingContext = PanelSizingContext(), scrollsContent: Bool = true) {
         self.store = store
         self._gate = ObservedObject(wrappedValue: store.gate)
         self._trimModel = ObservedObject(wrappedValue: store.panelTrimModel)
         self._layout = ObservedObject(wrappedValue: layout)
-        self.scrollable = scrollable
+        self.scrollsContent = scrollsContent
     }
 
     final class DerivedCache {
@@ -104,7 +104,7 @@ struct PanelRoot: View {
     /// 改动时加一，让设置页和菜单栏跟着刷新。
     @State var dynamicToolTick = 0
     /// 离屏截图（--expand-models）时把「按模型」列表全部展开，方便检查明细行。
-    static var expandModelsForShot = false
+    static var showsAllModelRowsForShot = false
     /// 新建面板从哪一页开始：离屏截图用它直接拍某一页（Tokei --shot out.png --mode settings），平时恒为卡片页。
     static var initialMode: PanelMode = .cards
     /// 离屏截图（--reset-feed）注入了公告数据的产品：强制显示它们的「额外重置」胶囊、角标和卡片块。
@@ -147,16 +147,13 @@ struct PanelRoot: View {
         var trimToken = 0
     }
     enum ToolCardPresentation {
-        case compactStatus
+        case statusOnly
         case standard
     }
     struct ToolCardItem: Identifiable {
-        let id: String
-        let name: String
-        let tint: Color
-        let active: Bool
-        let visible: Bool
-        var presentation: ToolCardPresentation = .standard
+        let id, name: String
+        let tint: Color, active: Bool, visible: Bool
+        var presentation = ToolCardPresentation.standard
         private var makeContent: (() -> AnyView)?
         /// 详情内容惰性构建：列表里折叠着的工具不会去算它那一整块视图。
         var content: AnyView { makeContent?() ?? AnyView(EmptyView()) }
@@ -281,9 +278,9 @@ struct PanelRoot: View {
 
     var body: some View {
         let canvasWidth = pageWidth(for: mode)
-        let fixedCanvas: CGSize? = scrollable ? layout.contentSize : nil
+        let fixedCanvas: CGSize? = scrollsContent ? layout.contentSize : nil
         Group {
-            if scrollable {
+            if scrollsContent {
                 // 标题栏与底部标签栏固定，只有中间的内容区滚动。
                 VStack(spacing: 0) {
                     headerBar
@@ -457,7 +454,7 @@ struct PanelRoot: View {
     /// 标题栏 + 统计/资讯顶部的页内切换条，固定在面板顶部。
     var headerBar: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
+            titleBar
                 .padding(.horizontal, Theme.headerHorizontalPad)
                 .padding(.top, Theme.headerTopPad)
             // 总览的时间范围切换已挪进「用量一体卡」（2026-11-25 效果图 v9），标题栏下不再有这一条。
@@ -549,13 +546,13 @@ struct PanelRoot: View {
     /// 这一页点过去能不能马上显示（就是当前页，或已经搭好留在后面）：能的话底栏镜片按下当帧就起步，
     /// 不能的话镜片等新页搭好再滑（`LiquidTrack` / `ChoiceSegmented` 的 `ready`）。
     func pageIsReady(_ key: String) -> Bool {
-        guard scrollable else { return false }
+        guard scrollsContent else { return false }
         return key == mode.pageKey || keptPageKeys.contains(key)
     }
 
     /// 把这一页记进常驻名单（不动画；它已经搭好在那里，或者下一轮会在后面悄悄搭好）。
     func keep(_ key: String) {
-        guard scrollable, isKeepable(key) else { return }
+        guard scrollsContent, isKeepable(key) else { return }
         var next = keptPages
         if next.identity != contentIdentity { next = KeptPages(identity: contentIdentity, keys: [], trimToken: next.trimToken) }
         guard !next.keys.contains(key) else { return }
@@ -593,7 +590,7 @@ struct PanelRoot: View {
     /// 同一页里的切换（统计的额度 | 用量、已在设置页里换子页）不分两步，直接带动画换。
     /// 2026-12-04 方案 4：已经搭好留在后面的常驻页（`keptPages`）不用再搭，直接换显示，和底栏镜片同一帧起步。
     func go(to next: PanelMode, prepare: () -> Void = {}) {
-        guard scrollable, next.pageKey != mode.pageKey else {
+        guard scrollsContent, next.pageKey != mode.pageKey else {
             // 后面正搭着别的页时又回到当前页：那一页作废。
             incoming = nil
             withAnimation(Motion.page) {
@@ -668,7 +665,7 @@ struct PanelRoot: View {
                             prominent: true,
                             // 那一半已经搭好：镜片按下当帧就走；还没搭（第一次打开或刚回收后）：等搭好再滑。
                             ready: { statsBuilt.contains($0) })
-            if mode == .dashboard && hasMultipleDevices { deviceScopePicker }
+            if mode == .dashboard && hasMultipleDevices { deviceScopeToggle }
         }
     }
 
@@ -936,7 +933,7 @@ struct PanelRoot: View {
             } else if m == .tools {
                 toolsContent
             } else if m == .settings {
-                settingsContent
+                settingsTabBody
             } else if let snapshot = store.usage {
                 overviewContent(snapshot)
             } else {
@@ -961,7 +958,7 @@ struct PanelRoot: View {
         .frame(height: 90)
     }
 
-    // MARK: - 品牌头部
+    // MARK: - 标题栏
 
     /// 左上角的品牌标志：点一下回到总览（已经在总览就不动）。
     private var brandHomeButton: some View {
@@ -975,11 +972,14 @@ struct PanelRoot: View {
         .iconTip(L("主页"))
     }
 
-    var header: some View {
+    /// 连续 3 次同步失败才亮警告，偶尔一次网络抖动不打扰。
+    private var showsSyncWarning: Bool { store.syncFailStreak >= 3 }
+
+    var titleBar: some View {
         HStack(spacing: 8) {
             brandHomeButton
-            updatePill
-            if store.syncFailStreak >= 3 {
+            updateBadge
+            if showsSyncWarning {
                 // 点了直接进「多设备同步」子页看详情。
                 Button { openSettings(.sync) } label: {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -1035,7 +1035,7 @@ struct PanelRoot: View {
                              onExtraRefresh: mode == .news ? { NewsStore.shared.refreshManual() } : nil)
     }
 
-    var deviceScopePicker: some View {
+    var deviceScopeToggle: some View {
         ChoiceSegmented(options: [(id: false, label: L("本机")), (id: true, label: L("全部"))],
                         selection: Binding(get: { store.showAllDevices }, set: { store.showAllDevices = $0 }))
             .frame(width: 104)
@@ -1063,7 +1063,7 @@ struct PanelRoot: View {
         func card(_ id: String, _ name: String, _ visible: Bool, active: Bool, tint: Color,
                   compact: Bool = false, _ content: @autoclosure @escaping () -> AnyView) -> ToolCardItem {
             ToolCardItem(id: id, name: name, visible: visible, active: active, tint: tint,
-                         presentation: compact ? .compactStatus : .standard, content: content())
+                         presentation: compact ? .statusOnly : .standard, content: content())
         }
         // 只有「会话数 > 0 就算在用」的那一类工具，共用同一块详情。
         func plain(_ id: String, _ name: String, _ visible: Bool, _ r: TokenUsageSpan, tint: Color,
@@ -1280,7 +1280,7 @@ struct PanelRoot: View {
         }
         let standard = rows.enumerated().filter { shown[$0.offset].presentation == .standard }.map(\.element)
             .sorted { ($0.tokens ?? -1) > ($1.tokens ?? -1) }
-        let compact = rows.enumerated().filter { shown[$0.offset].presentation == .compactStatus }.map { pair -> ToolListItem in
+        let compact = rows.enumerated().filter { shown[$0.offset].presentation == .statusOnly }.map { pair -> ToolListItem in
             var item = pair.element
             item.note = windowsByID.contains(item.id) ? L("仅额度") : L("暂无活动")
             return item
@@ -1298,7 +1298,7 @@ struct PanelRoot: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     PillTabs(sel: $sel)
-                    if hasMultipleDevices { deviceScopePicker }
+                    if hasMultipleDevices { deviceScopeToggle }
                 }
                 .padding(Self.hubInset)
                 overviewHero(lines: lines, cards: cards, embedded: true)
@@ -1340,8 +1340,8 @@ struct PanelRoot: View {
     }
 
     /// 全部工具合计：总量、成本、按工具的占比条（前 4 名 + 其他）。账号级用量不并入。
-    func overviewHero(lines: [UsageDigestBuilder.Line], cards: [ToolCardItem], embedded: Bool = false) -> some View {
-        let t = UsageDigestBuilder.totals(for: lines)
+    func overviewHero(lines: [UsageDigestBuilder.ToolRow], cards: [ToolCardItem], embedded: Bool = false) -> some View {
+        let t = UsageDigestBuilder.tally(of: lines)
         let tint = Dictionary(cards.map { ($0.id, $0.tint) }, uniquingKeysWith: { a, _ in a })
         let name = Dictionary(cards.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let ranked = lines.filter { ($0.tokens ?? 0) > 0 }.sorted { ($0.tokens ?? 0) > ($1.tokens ?? 0) }
@@ -1369,7 +1369,7 @@ struct PanelRoot: View {
     func cardContentIdentity(for item: ToolCardItem) -> String {
         let style: String
         switch item.presentation {
-        case .compactStatus: style = "compact"
+        case .statusOnly: style = "compact"
         case .standard: style = "standard"
         }
         return [item.id, style, sel.rawValue, "\(store.syncEnabled)", "\(store.showAllDevices)"].joined(separator: ":")
@@ -1442,7 +1442,7 @@ struct PanelRoot: View {
     }
 
     @ViewBuilder
-    var updatePill: some View {
+    var updateBadge: some View {
         switch updater.state {
         case .available(let tag, _, _) where tag == updater.skippedTag:
             EmptyView()

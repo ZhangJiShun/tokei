@@ -145,7 +145,7 @@ class PanelIdleReclaimSourceTests(unittest.TestCase):
 
         dash = _read("DashboardView.swift")
         self.assertIn("final class DashboardSelectionState: ObservableObject", dash)
-        self.assertIn("@Published var wrappedPeriod: WrappedPeriod = .all", dash)
+        self.assertIn("@Published var wrappedPeriod: RecapPeriod = .all", dash)
         self.assertIn("@Published var heatRange: Int = 2", dash)
         dash_init = _extract_block(dash, "init(store: Store, selection: DashboardSelectionState")
         self.assertIn("let period = selection.wrappedPeriod", dash_init)
@@ -204,7 +204,7 @@ class PanelIdleReclaimSourceTests(unittest.TestCase):
         self.assertIn("private var inFlight: [String: Int] = [:]", repo)
         clear_fn = _extract_block(repo, "func clearMemoryCache()")
         self.assertIn("inFlight.removeAll()", clear_fn)
-        load_fn = _extract_block(repo, "func load(_ period: WrappedPeriod")
+        load_fn = _extract_block(repo, "func load(_ period: RecapPeriod")
         self.assertIn("if self.inFlight[key] == generation", load_fn)
 
     def test_dashboard_and_projects_retries_gate_on_visibility_and_reload_on_reentry(self):
@@ -212,10 +212,10 @@ class PanelIdleReclaimSourceTests(unittest.TestCase):
         self.assertIn("func setVisible(_ visible: Bool)", repo)
         self.assertIn("cancelPendingRetries()", repo)
         self.assertIn("memoryGeneration", repo)
-        retry_fn = _extract_block(repo, "private func scheduleRetry(_ period: WrappedPeriod)")
+        retry_fn = _extract_block(repo, "private func scheduleRetry(_ period: RecapPeriod)")
         self.assertIn("guard isVisible", retry_fn)
         self.assertIn("self.isVisible", retry_fn)
-        load_fn = _extract_block(repo, "func load(_ period: WrappedPeriod")
+        load_fn = _extract_block(repo, "func load(_ period: RecapPeriod")
         self.assertIn("!failedPeriods.contains(key)", load_fn, "上次失败后重新进入即使仍在 freshness 窗口内也必须重试")
 
         dash = _read("DashboardView.swift")
@@ -358,7 +358,7 @@ enum RenderMode { static var offscreen = false }
 enum Fmt { static func compactCount(_ n: Int) -> String { "\\(n)" } }
 
 enum UsageFeedLoader {
-    struct ScriptResult {
+    struct CollectorRun {
         var stdout: String
         var stderr: String
         var exitCode: Int32
@@ -421,7 +421,7 @@ enum UsageFeedLoader {
         return count
     }
 
-    static func runScriptRaw(args: [String], timeout: TimeInterval) -> ScriptResult {
+    static func runScriptRaw(args: [String], timeout: TimeInterval) -> CollectorRun {
         lock.lock()
         _calls.append(args)
         let stub: Stub
@@ -435,7 +435,7 @@ enum UsageFeedLoader {
                 : quotaQueue.removeFirst()
         } else {
             lock.unlock()
-            return ScriptResult(stdout: "", stderr: "", exitCode: 1, elapsed: 0, timedOut: false)
+            return CollectorRun(stdout: "", stderr: "", exitCode: 1, elapsed: 0, timedOut: false)
         }
         lock.unlock()
 
@@ -448,9 +448,9 @@ enum UsageFeedLoader {
         }
         defer { stub.finished?.signal() }
         if let json = capturedJSON {
-            return ScriptResult(stdout: json, stderr: "", exitCode: 0, elapsed: 0.01, timedOut: false)
+            return CollectorRun(stdout: json, stderr: "", exitCode: 0, elapsed: 0.01, timedOut: false)
         }
-        return ScriptResult(stdout: "", stderr: "fail", exitCode: 1, elapsed: 0.01, timedOut: false)
+        return CollectorRun(stdout: "", stderr: "fail", exitCode: 1, elapsed: 0.01, timedOut: false)
     }
 }
 

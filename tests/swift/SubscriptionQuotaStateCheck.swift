@@ -11,7 +11,7 @@ private func require(_ ok: Bool, _ label: String) throws {
 private typealias Reading = (value: Double?, stale: Bool?)
 
 @main
-struct SubscriptionQuotaStateCheck {
+enum SubscriptionQuotaStateCheckRun {
     static func main() throws {
         Lingo.forcedLanguage = AppLanguage.zh
         try stateResolution()
@@ -28,7 +28,7 @@ struct SubscriptionQuotaStateCheck {
             ([(100, true), (73, true)], .expired, "全部过期"),
         ]
         for item in cases {
-            try require(SubscriptionQuotaState.resolve(item.readings) == item.expected, item.why)
+            try require(SubscriptionQuotaState.classify(item.readings) == item.expected, item.why)
         }
     }
 
@@ -36,7 +36,7 @@ struct SubscriptionQuotaStateCheck {
         let t = 1_800_000_000
         let now = Date(timeIntervalSince1970: TimeInterval(t))
         func crossed(stale: Bool, reset: Int?) -> Bool {
-            SubscriptionQuotaPresentation.hasResetSinceReading(stale: stale, reset: reset, now: now)
+            QuotaReadingDisplay.resetPassedSinceReading(stale: stale, reset: reset, now: now)
         }
         try require(crossed(stale: true, reset: t - 60), "过期读数且窗口已重置 → 属于上一个窗口")
         try require(!crossed(stale: true, reset: t + 60), "过期读数仍在窗口内 → 照常显示")
@@ -48,7 +48,7 @@ struct SubscriptionQuotaStateCheck {
     private static func remainingText() throws {
         let cases: [(Double, String)] = [(0, "已用尽"), (-4, "已用尽"), (0.4, "已用尽"), (0.5, "0%"), (0.6, "1%"),(42.4, "42%"), (120, "100%")]
         for (input, expected) in cases {
-            try require(SubscriptionQuotaPresentation.remainingLabel(input) == expected,
+            try require(QuotaReadingDisplay.remainingPercentText(input) == expected,
                         "剩余 \(input) 应显示 \(expected)")
         }
     }

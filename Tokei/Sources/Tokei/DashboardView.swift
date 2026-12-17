@@ -6,7 +6,7 @@ import SwiftUI
 
 /// 用量页的选择（回顾的时间范围、热力图跨度），换页回来还在。
 final class DashboardSelectionState: ObservableObject {
-    @Published var wrappedPeriod: WrappedPeriod = .all
+    @Published var wrappedPeriod: RecapPeriod = .all
     /// 热力图：0 周、1 月、2 年。
     @Published var heatRange: Int = 2
 }
@@ -48,7 +48,7 @@ struct DashboardView: View, Equatable {
         }
     }
 
-    private var wrappedPeriod: WrappedPeriod { selection.wrappedPeriod }
+    private var wrappedPeriod: RecapPeriod { selection.wrappedPeriod }
 
     var body: some View {
         return page
@@ -175,7 +175,7 @@ struct DashboardView: View, Equatable {
 
     /// 切回顾的时间范围：不包整页动画，排版直接到位，大数字逐位滚、其余值原地淡换（WrappedView 里各自处理）。
     /// 包整页动画时成就卡会斜着飞、新旧列表行叠影。
-    private func loadWrapped(_ period: WrappedPeriod) {
+    private func loadWrapped(_ period: RecapPeriod) {
         if let cached = dashboardRepository.payload(for: period) { apply(cached, animated: false) }
         dashboardRepository.load(period)
     }

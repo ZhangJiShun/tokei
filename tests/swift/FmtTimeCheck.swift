@@ -13,7 +13,7 @@ private func shifted(_ reference: Date, by seconds: Int) -> Date {
 }
 
 @main
-struct FmtTimeCheck {
+enum FmtTimeCheckRun {
     static func main() {
         Lingo.forcedLanguage = AppLanguage.zh
         checkLocalTime()

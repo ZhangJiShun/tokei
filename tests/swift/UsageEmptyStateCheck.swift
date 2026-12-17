@@ -18,7 +18,7 @@ private func resolveToday(refreshing: Bool, _ table: [TimeSpan: Int]) -> CardEmp
 }
 
 @main
-struct UsageEmptyStateCheck {
+enum UsageEmptyStateCheckRun {
     static func main() throws {
         Lingo.forcedLanguage = AppLanguage.zh
 
@@ -49,6 +49,6 @@ struct UsageEmptyStateCheck {
             try require(got == .idle(lastUsed: nil), "\(key.rawValue) 不应有旁证")
         }
 
-        print("usage empty state checks passed")
+        print("usage empty state: all OK")
     }
 }

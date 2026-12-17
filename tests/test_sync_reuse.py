@@ -322,7 +322,7 @@ struct RangeBoundary: Codable, Equatable {
 }
 struct PeerDashboardSnapshot: Codable {
     var daily: [DailyCost] = []
-    var wrapped: [String: WrappedData] = [:]
+    var wrapped: [String: RecapData] = [:]
 }
 struct PeerDevice: Identifiable {
     var id: String { deviceId }

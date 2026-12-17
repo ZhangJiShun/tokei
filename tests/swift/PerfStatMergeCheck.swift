@@ -13,7 +13,7 @@ private func stat(_ json: String) throws -> SpeedReading {
 }
 
 @main
-struct PerfStatMergeCheck {
+enum PerfStatMergeCheckRun {
     static func main() throws {
         let local = try stat("""
         {"tps":100.0,"ttft":0.33,"n":4,"o":1000,"g":10.0,"tn":2,"th":{"40":2},

@@ -3,7 +3,7 @@ import AppKit
 import TokeiUpdateSecurity
 
 /// 项目页的一行：采集器 `--projects` 输出里的一个项目。
-struct TrailEntry: Codable, Identifiable {
+struct TrailEntry: Codable {
     let path: String
     let name: String
     /// 最近活跃日期，`yyyy-MM-dd`。
@@ -19,8 +19,6 @@ struct TrailEntry: Codable, Identifiable {
     let tools: [String]
     /// 正在监听的本地端口；没有则为空。
     let ports: [Int]?
-
-    var id: String { path }
 
     private enum CodingKeys: String, CodingKey {
         case path, name, sessions, tokens, cost, tools, ports
@@ -108,6 +106,8 @@ private enum ProjectLauncher {
 }
 
 struct ProjectTrailPage: View {
+    /// 读项目列表在后台并发队列上跑（扫日志可能要好几秒），结果回主线程再落到界面。
+    private static let scanQueue = DispatchQueue(label: "tokei.projects-scan", qos: .utility, attributes: .concurrent)
     private final class LoadCoordinator {
         var isMounted = false
         var isVisible = false
@@ -160,13 +160,13 @@ struct ProjectTrailPage: View {
         return known
     }
 
-    private var pinned: Set<String> {
+    private var pinnedPaths: Set<String> {
         let lines = pinnedRaw.split(separator: "\n")
         return Set(lines.map { String($0) })
     }
 
     private func flipPin(_ path: String) {
-        var marked = pinned
+        var marked = pinnedPaths
         if marked.contains(path) { marked.remove(path) } else { marked.insert(path) }
         pinnedRaw = marked.sorted().joined(separator: "\n")
     }
@@ -230,7 +230,7 @@ struct ProjectTrailPage: View {
         // 切页会重建此视图；按需构建和布局项目行，减少首屏工作。
         LazyVStack(alignment: .leading, spacing: 10) {
             titleBar
-            searchBar
+            searchRow
             HStack(spacing: 8) {
                 ChoiceSegmented(options: [(id: false, label: L("最近")), (id: true, label: L("用量最多"))],
                                 selection: $selection.sortByUsage)
@@ -249,7 +249,7 @@ struct ProjectTrailPage: View {
                 .transition(.opacity)
             } else {
                 // 同次构建只拆一次置顶列表、排一次序；分组共享当天边界。
-                let pins = pinned
+                let pins = pinnedPaths
                 let list = visibleProjects(pinned: pins)
                 if list.isEmpty {
                     centeredNote(L("无匹配项目"))
@@ -264,21 +264,21 @@ struct ProjectTrailPage: View {
                         }
                     // 行依次浮现：次序按显示顺序数，前 6 行错开，后面的和第 6 行同时。
                     let sameNamed = duplicateNames
-                    let position = Dictionary(Bucket.allCases.flatMap { buckets[$0] ?? [] }.enumerated().map { ($1.id, $0) },
+                    let position = Dictionary(Bucket.allCases.flatMap { buckets[$0] ?? [] }.enumerated().map { ($1.path, $0) },
                                               uniquingKeysWith: { first, _ in first })
                     ForEach(Bucket.allCases, id: \.self) { bucket in
                         if let items = buckets[bucket], !items.isEmpty {
                             if !sortByUsage {
-                                sectionHeader(bucket.title, dormant: bucket == .dormant)
-                                    .staggerIn(position[items[0].id] ?? 0)
+                                sectionTitle(bucket.title, dormant: bucket == .dormant)
+                                    .staggerIn(position[items[0].path] ?? 0)
                             }
-                            ForEach(items) { item in
+                            ForEach(items, id: \.path) { item in
                                 projectRow(item, isPinned: pins.contains(item.path), dupNames: sameNamed)
-                                    .staggerIn(position[item.id] ?? 0)
+                                    .staggerIn(position[item.path] ?? 0)
                             }
                         }
                     }
-                    footer.staggerIn(Motion.staggerLimit)
+                    listFooter.staggerIn(Motion.staggerLimit)
                 }
                 temporaryToggle(pinned: pins)
             }
@@ -365,11 +365,10 @@ struct ProjectTrailPage: View {
         .buttonStyle(.plain)
     }
 
-    var searchBar: some View {
+    var searchRow: some View {
         let fieldShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .ink(10, Theme.tTertiary, weight: .medium)
+            Image(systemName: "magnifyingglass").ink(10, Theme.tTertiary, weight: .medium)
             searchField
             if !query.isEmpty { clearQueryButton }
         }
@@ -378,13 +377,11 @@ struct ProjectTrailPage: View {
         .background(fieldShape.fill(Color.primary.opacity(0.06)))
     }
 
-    func sectionHeader(_ title: String, dormant: Bool = false) -> some View {
+    func sectionTitle(_ text: String, dormant: Bool = false) -> some View {
         let tint = dormant ? Theme.tTertiary : Theme.tSecondary
         return HStack(spacing: 5) {
             if dormant { Text("💤").font(.system(size: Theme.fontSize(10))) }
-            Text(title)
-                .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                .foregroundStyle(tint)
+            Text(text).ink(11, tint, weight: .semibold)
         }
         .padding(.top, CGFloat(4))
     }
@@ -546,7 +543,7 @@ struct ProjectTrailPage: View {
         }
     }
 
-    var footer: some View {
+    var listFooter: some View {
         // 临时目录项目被折叠时，页脚的数量和最远日期也只算列表里看得到的。
         let counted = showTemporary ? projects : projects.filter { !Self.isTemporary($0.path) }
         let earliest = counted.compactMap({ Self.parseDate($0.lastActive) }).min()
@@ -593,7 +590,7 @@ struct ProjectTrailPage: View {
         if !silent { loading = true }
         let generation = coordinator.generation
         let trimToken = trimModel.token
-        DispatchQueue.global(qos: .utility).async {
+        Self.scanQueue.async {
             let result = UsageFeedLoader.runScriptRaw(args: ["--projects"], timeout: 90)
             // 成功返回空数组 = 真没有项目；退出码非 0、超时或解析失败 = 读取失败，不覆盖已有列表。
             let list: [TrailEntry]? = (result.exitCode == 0 && !result.timedOut)

@@ -4,7 +4,7 @@ import Foundation
 /// 用量汇总（docs/app-spec/stats.md 第 1 节）：每个工具一行怎么取数、合计怎么算、复制文字长什么样。
 /// 顺带守着几处同一条复制路径会用到的小工具：金额写法、Reserve 额度解码、工具主题色、账号打码。
 @main
-struct UsageSummaryBuilderCheck {
+enum UsageSummaryBuilderCheckRun {
     private struct Failure: Error, CustomStringConvertible { let description: String }
 
     private static func check(_ ok: @autoclosure () -> Bool, _ what: String) throws {
@@ -22,7 +22,7 @@ struct UsageSummaryBuilderCheck {
         try checkAccountLevelTools(sample)
         try checkSpecialTools(sample)
         try checkHelpers()
-        print("usage summary builder checks passed")
+        print("usage summary builder: all OK")
     }
 
     // MARK: - 每个工具一行
@@ -66,7 +66,7 @@ struct UsageSummaryBuilderCheck {
         let openClaw = UsageDigestBuilder.line(forToolID: "openclaw", usage: usage, range: .year, visibility: .allVisible)
         try check(openClaw?.tokens == 9 && openClaw?.reason == 9, "OpenClaw 的推理 token 进总数")
 
-        let t = UsageDigestBuilder.totals(for: lines)
+        let t = UsageDigestBuilder.tally(of: lines)
         try check(t.tools == 5, "合计工具数")
         try check(abs(t.cost - 3.35) < 0.000_1, "合计成本 2.40+0.80+0.15")
         try check(t.input == 2_000 + 500 + 60 + 12_000 + 80_000, "合计输入")
@@ -104,8 +104,8 @@ struct UsageSummaryBuilderCheck {
         mixed.deepseekHarnessStat.periods.today.inputTokens = 80
         try check(UsageDigestBuilder.text(usage: mixed, range: .today, visibility: .allVisible).contains("¥3.10"),
                   "人民币成本照原币写出来")
-        let mixedTotals = UsageDigestBuilder.totals(
-            for: UsageDigestBuilder.toolLines(usage: mixed, range: .today, visibility: .allVisible))
+        let mixedTotals = UsageDigestBuilder.tally(
+            of: UsageDigestBuilder.toolLines(usage: mixed, range: .today, visibility: .allVisible))
         try check(mixedTotals.cost_cny == 3.10, "人民币单独合计")
     }
 
@@ -113,14 +113,14 @@ struct UsageSummaryBuilderCheck {
         let stamped = UsageDigestBuilder.text(usage: usage, range: .today, visibility: .allVisible,
                                                updated: "更新 08:07:06")
         try check(stamped.contains("更新于 08:07:06") && !stamped.contains("更新于 更新"), "店里的「更新 …」要换成「更新于 …」")
-        try check(UsageDigestBuilder.formatUpdatedLine("更新 08:07:06") == "更新于 08:07:06", "去掉「更新」前缀")
-        try check(UsageDigestBuilder.formatUpdatedLine("更新于 10:00") == "更新于 10:00", "已有「更新于」不重复加")
-        try check(UsageDigestBuilder.formatUpdatedLine("10:00") == "更新于 10:00", "光秃秃的时间补上前缀")
-        try check(UsageDigestBuilder.formatUpdatedLine("加载中…") == nil, "加载中不算时间")
-        try check(UsageDigestBuilder.formatUpdatedLine("预览") == nil
-                  && UsageDigestBuilder.formatUpdatedLine("加载失败") == nil
-                  && UsageDigestBuilder.formatUpdatedLine("  ") == nil
-                  && UsageDigestBuilder.formatUpdatedLine(nil) == nil, "状态字样和空白都不写")
+        try check(UsageDigestBuilder.updatedCaption("更新 08:07:06") == "更新于 08:07:06", "去掉「更新」前缀")
+        try check(UsageDigestBuilder.updatedCaption("更新于 10:00") == "更新于 10:00", "已有「更新于」不重复加")
+        try check(UsageDigestBuilder.updatedCaption("10:00") == "更新于 10:00", "光秃秃的时间补上前缀")
+        try check(UsageDigestBuilder.updatedCaption("加载中…") == nil, "加载中不算时间")
+        try check(UsageDigestBuilder.updatedCaption("预览") == nil
+                  && UsageDigestBuilder.updatedCaption("加载失败") == nil
+                  && UsageDigestBuilder.updatedCaption("  ") == nil
+                  && UsageDigestBuilder.updatedCaption(nil) == nil, "状态字样和空白都不写")
     }
 
     // MARK: - 账号级工具不进合计
@@ -141,7 +141,7 @@ struct UsageSummaryBuilderCheck {
         let lines = UsageDigestBuilder.toolLines(usage: withAccounts, range: .today, visibility: .allVisible)
         try check(lines.contains { $0.id == "zai" }, "z.ai 也能单独复制")
         let plain = UsageDigestBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
-        try check(UsageDigestBuilder.totals(for: lines) == UsageDigestBuilder.totals(for: plain),
+        try check(UsageDigestBuilder.tally(of: lines) == UsageDigestBuilder.tally(of: plain),
                   "账号级的两行不改变任何合计")
         var hidden = ToolVisibilitySet.allVisible
         hidden.cursor = false

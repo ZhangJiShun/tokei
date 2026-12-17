@@ -318,7 +318,7 @@ enum Shot {
             let store = Store(offline: isOffline)
             store.usage = usage
             store.lastUpdated = L("预览")
-            let content = PanelRoot(store: store, scrollable: false)
+            let content = PanelRoot(store: store, scrollsContent: false)
                 .environment(\.colorScheme, scheme)
             let renderer = ImageRenderer(content: content)
             renderer.scale = 2
@@ -430,7 +430,7 @@ enum Shot {
             let modeName = CommandLine.arguments.firstIndex(of: "--mode").flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil } ?? "cards"
             let context = PageShareImage.Context(
                 tint: Theme.accent, label: modeName == "cards" ? TimeSpan.today.label : modeName,
-                footer: [L("Tokei · 知度"), UsageDigestBuilder.formatUpdatedLine(store.lastUpdated)]
+                footer: [L("Tokei · 知度"), UsageDigestBuilder.updatedCaption(store.lastUpdated)]
                     .compactMap { $0 }.joined(separator: " · "))
             if let card {
                 image = PageShareImage.captureCard(id: card, host: host, store: store, context: context)
@@ -541,7 +541,7 @@ enum Shot {
             let content: AnyView
             if CommandLine.arguments.contains("--wrapped-sample") {
                 // 数据页的内容是异步加载的，离屏截图里是空的；这个样本只用来检查「回顾」页的排版。
-                var d = WrappedData()
+                var d = RecapData()
                 d.total_tokens = 17_430_000_000; d.total_cost = 8537.21; d.cost_cny = 1.05
                 d.active_days = 134; d.streak_cur = 33; d.streak_max = 41
                 d.busiest = WrappedBusiest(date: "2026-09-26", tokens: 1_090_000_000)
@@ -556,7 +556,7 @@ enum Shot {
                         .background { OffscreenGlass() }
                         .environment(\.colorScheme, scheme))
             } else {
-                content = AnyView(PanelRoot(store: store, scrollable: false)
+                content = AnyView(PanelRoot(store: store, scrollsContent: false)
                     .environment(\.colorScheme, scheme))
             }
             let renderer = ImageRenderer(content: content)

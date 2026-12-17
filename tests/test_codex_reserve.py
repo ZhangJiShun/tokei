@@ -309,7 +309,7 @@ class SwiftSemanticsTests(unittest.TestCase):
         # 来回跳，同样让人看不懂；现在改成照常画出、压暗并标成 stale。Reserve 只在窗口翻篇后
         # 才会过期，所以这一行写「已重置」而不是旧百分比，卡片底部落款「上次读到」，不再弹警告框。
         for rule in ("stale: q.staleFlag == true", "x.reserveLimit?.staleFlag == true",
-                     "SubscriptionQuotaPresentation.hasResetSinceReading"):
+                     "QuotaReadingDisplay.resetPassedSinceReading"):
             self.assertIn(rule, panel)
         self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
         self.assertIn("UsageMetrics.totalCost(in: usage, range: key)", dashboard)

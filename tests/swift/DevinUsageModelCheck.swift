@@ -19,7 +19,7 @@ private func rangeJSON(models: String = "[]", inTok: Int = 0, out: Int = 0, cr: 
 }
 
 @main
-struct DevinUsageModelCheck {
+enum DevinUsageModelCheckRun {
     static func main() throws {
         Lingo.forcedLanguage = AppLanguage.zh
         try bothSources()

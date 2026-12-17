@@ -10,7 +10,7 @@ class QoderModelTests(TestCase):
                 SWIFT_TESTS_DIR / "QoderUsageModelCheck.swift",
             ]
         )
-        self.assertIn("qoder usage model checks passed", result.stdout)
+        self.assertIn("qoder usage model: all OK", result.stdout)
     def test_qoderwork_decoding_never_borrows_the_qoder_key(self):
         model = (ROOT / "Tokei/Sources/Tokei/Model.swift").read_text(encoding="utf-8")
         begin = model.index("qoderworkStat = box")

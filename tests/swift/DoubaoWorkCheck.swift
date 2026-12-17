@@ -170,7 +170,7 @@ struct DoubaoWorkCheck {
         let zeroToday = try usage(doubao: activity([idA, idB], includeToday: false))
         try ensure(zeroToday.doubaoWorkStat.hasAnyActivity && zeroToday.doubaoWorkStat.periods.today.sessionCount == 0,
                    "已有会话时，今天为零的卡片也要保持活跃")
-        func line(_ u: UsageSnapshot, _ r: TimeSpan, _ vis: ToolVisibilitySet = .allVisible) -> UsageDigestBuilder.Line? {
+        func line(_ u: UsageSnapshot, _ r: TimeSpan, _ vis: ToolVisibilitySet = .allVisible) -> UsageDigestBuilder.ToolRow? {
             UsageDigestBuilder.line(forToolID: "doubaowork", usage: u, range: r, visibility: vis)
         }
         let today = line(zeroToday, .today)!
@@ -195,7 +195,7 @@ struct DoubaoWorkCheck {
         try ensure(line(zeroToday, .today, withoutDoubao) == nil, "隐藏的卡片不能出现在分享里")
         try ensure(line(empty, .today) == nil, "旧的空快照不能生成分享卡片")
         try ensure(ToolCardSorting.tokens(for: "doubaowork", usage: merged, range: .today) == 0, "总量未知，排序时按 0")
-        let totals = UsageDigestBuilder.totals(for: [cumulative])
+        let totals = UsageDigestBuilder.tally(of: [cumulative])
         try ensure(totals.sessions == 2 && totals.calls == 0 && totals.tokens == 0 && totals.cost == 0, "活动不能抬高 token 和成本合计")
     }
 

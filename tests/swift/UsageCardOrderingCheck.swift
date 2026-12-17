@@ -1,13 +1,11 @@
 import Foundation
 
 private struct TotalsCase: Decodable {
-    let id, range: String
-    let tokens: Int
+    let id, range: String, tokens: Int
 }
 
 private struct SortCase: Decodable {
-    let range: String
-    let ids, expected: [String]
+    let range: String, ids: [String], expected: [String]
 }
 
 private struct Scenario: Decodable {
@@ -22,7 +20,7 @@ private func fail(_ message: String) -> Never {
 }
 
 @main
-struct UsageCardOrderingCheck {
+enum UsageCardOrderingCheckRun {
     static func main() {
         guard let path = CommandLine.arguments.dropFirst().first,
               let raw = FileManager.default.contents(atPath: path),

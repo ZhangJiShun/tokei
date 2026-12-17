@@ -11,4 +11,4 @@ class SummaryBuilderSwiftTests(TestCase):
     def test_period_visibility_and_totals_match_the_swift_builder(self):
         files = [SRC / f"{stem}.swift" for stem in SUMMARY_SOURCES]
         files.append(SWIFT_TESTS_DIR / "UsageSummaryBuilderCheck.swift")
-        self.assertIn("usage summary builder checks passed", run_swift_check(files).stdout)
+        self.assertIn("usage summary builder: all OK", run_swift_check(files).stdout)

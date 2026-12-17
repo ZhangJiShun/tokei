@@ -254,7 +254,7 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
             let stale = reading.stale == true
             let reset = source.reset(in: usage)
             let resetPassed = reset.map { $0 <= Int(Date().timeIntervalSince1970) } ?? false
-            if resetPassed || SubscriptionQuotaPresentation.hasResetSinceReading(
+            if resetPassed || QuotaReadingDisplay.resetPassedSinceReading(
                 stale: stale, reset: reset) {
                 return MenuBarMetric(kind: .quota(source), value: "—", remaining: nil, stale: true)
             }

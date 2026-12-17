@@ -367,7 +367,7 @@ struct QuotaDialSection: View {
     private func windowStatus(_ w: QuotaDialWindow, now: Date) -> some View {
         if let line = w.paceLine(now: now) {
             paceText(line)
-        } else if SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now)
+        } else if QuotaReadingDisplay.resetPassedSinceReading(stale: w.stale, reset: w.reset, now: now)
                     || w.resetPassed(now: now) {
             Text(L("已重置"))
                 .ink(11.5, Theme.tTertiary, weight: .semibold)

@@ -72,16 +72,14 @@ enum Lingo {
     static func data(_ text: String) -> String { text }
 
     /// 价格更新报告：去掉每行首尾空白和空行。
-    static func dataLines(_ text: String) -> String {
+    static func trimmedReportLines(_ text: String) -> String {
         let lines = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
         return lines.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    static let syncErrorPrefix = "Tokei sync error: "
-
     /// 同步脚本的输出：换行统一成 \n，其余原样。
-    static func syncOutput(_ output: String) -> String {
+    static func normalizedSyncOutput(_ output: String) -> String {
         let rows = output.split(whereSeparator: \.isNewline).map(String.init)
         return rows.joined(separator: "\n")
     }

@@ -46,9 +46,10 @@ _MARKDOWN = re.compile(r"^```[\w+-]*$|^-{3,}$|^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{0,}
 # Swift 语言和 SwiftUI / AppKit 规定的固定写法：整行内容由框架决定，没有作者的选择
 _SWIFT_IDIOMS = re.compile(r"^(var body: some View \{|@main|static func main\(\)( throws)? \{"
                            r"|@(ViewBuilder|MainActor|propertyWrapper|discardableResult|objc)"
-                           r"|var wrappedValue: Value \{|_modify \{|///|case \d+:|return (true|false|nil)"
+                           r"|var wrappedValue: Value \{|_modify \{|///"
                            r"|(ZStack|VStack|HStack|Group|LazyVStack|LazyHStack) \{"
-                           r"|DispatchQueue\.main\.async \{|(let app =|_ =) NSApplication\.shared)$")
+                           r"|DispatchQueue\.main\.async \{|(let app =|_ =) NSApplication\.shared"
+                           r"|extension View \{|Spacer\((minLength: 0)?\))$")
 _KEYWORDS = {"} else {", "else {", "else:", "else", "fi", "done", "esac", "then", "do", "return",
              "pass", "break", "continue", "default:", "try:", "finally:", "end"}
 

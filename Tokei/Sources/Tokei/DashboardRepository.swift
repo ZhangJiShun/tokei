@@ -43,12 +43,12 @@ final class DashboardRepository: ObservableObject {
         retryCount.removeAll()
     }
 
-    func payload(for period: WrappedPeriod) -> DashboardPayload? {
+    func payload(for period: RecapPeriod) -> DashboardPayload? {
         payloads[period.rawValue]
     }
 
     /// 失败后 30 秒自动重试，最多 3 次；成功后计数清零。同一周期同一时刻只有一个在途请求（见 load），仅在页面与面板可见时重试。
-    private func scheduleRetry(_ period: WrappedPeriod) {
+    private func scheduleRetry(_ period: RecapPeriod) {
         guard isVisible, !RenderMode.offscreen else { return }
         let key = period.rawValue
         let n = retryCount[key] ?? 0
@@ -68,7 +68,7 @@ final class DashboardRepository: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
     }
 
-    func load(_ period: WrappedPeriod, force: Bool = false) {
+    func load(_ period: RecapPeriod, force: Bool = false) {
         let key = period.rawValue
         let pendingForcedReload = isVisible && forcedReloadPending.contains(key)
         if !force, !pendingForcedReload, !failedPeriods.contains(key),

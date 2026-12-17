@@ -212,10 +212,10 @@ struct HourRhythm: View {
 
 /// 回顾的时间范围：液态玻璃皮肤用可拖的镜片（`LiquidTrack`），经典皮肤用小分段。
 struct PeriodSwitch: View {
-    let period: WrappedPeriod
-    let choose: (WrappedPeriod) -> Void
+    let period: RecapPeriod
+    let choose: (RecapPeriod) -> Void
 
-    private let options = WrappedPeriod.allCases
+    private let options = RecapPeriod.allCases
 
     var body: some View {
         if Theme.liquid {
@@ -250,7 +250,7 @@ struct PeriodSwitch: View {
             .shadow(color: .black.opacity(visible ? 0.12 : 0), radius: 1, y: 0.5)
     }
 
-    private func caption(_ option: WrappedPeriod, on: Bool) -> some View {
+    private func caption(_ option: RecapPeriod, on: Bool) -> some View {
         Text(option.label)
             .font(.system(size: Theme.fontSize(9), weight: on ? .bold : .medium))
             .foregroundStyle(Theme.tPrimary)

@@ -21,7 +21,7 @@ extension PanelRoot {
         let context = PageShareImage.Context(
             tint: backdropTint,
             label: pageLabel,
-            footer: [L("Tokei · 知度"), UsageDigestBuilder.formatUpdatedLine(store.lastUpdated)]
+            footer: [L("Tokei · 知度"), UsageDigestBuilder.updatedCaption(store.lastUpdated)]
                 .compactMap { $0 }.joined(separator: " · "))
         // 先把对勾画出来，再截图：截图（逐屏 3 倍重绘页面）要占住主线程几百毫秒，
         // 原来是截完才换对勾，点下去像没反应、要等一两秒（2026-11-25 用户反馈）。
@@ -45,7 +45,7 @@ extension PanelRoot {
         let context = PageShareImage.Context(
             tint: backdropTint,
             label: (range ?? sel).label,
-            footer: [L("Tokei · 知度"), UsageDigestBuilder.formatUpdatedLine(store.lastUpdated)]
+            footer: [L("Tokei · 知度"), UsageDigestBuilder.updatedCaption(store.lastUpdated)]
                 .compactMap { $0 }.joined(separator: " · "))
         // 和整页图一样先把对勾画出来再截，点下去立刻有反应；失败换回相机。
         copyFeedback = false
@@ -398,7 +398,7 @@ extension PanelRoot {
                     priceResult = count > 0 ? L("补全 %@ 个模型", count) : L("所有模型已匹配 ✓")
                 } else {
                     // 采集器用中文一行一句汇报，逐行翻译成界面语言。
-                    priceResult = Lingo.dataLines(output)
+                    priceResult = Lingo.trimmedReportLines(output)
                 }
                 store.refresh()
             }
@@ -435,9 +435,9 @@ extension PanelRoot {
         }
     }
 
-    static func formatDiagnostics(_ result: UsageFeedLoader.ScriptResult) -> String {
+    static func formatDiagnostics(_ result: UsageFeedLoader.CollectorRun) -> String {
         let fm = FileManager.default
-        let script = UsageFeedLoader.scriptPath
+        let script = UsageFeedLoader.collectorEntry
         let exists = fm.fileExists(atPath: script)
         let size = ((try? fm.attributesOfItem(atPath: script)[.size] as? NSNumber)?.intValue) ?? 0
         var lines = [

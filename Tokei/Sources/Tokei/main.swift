@@ -98,7 +98,7 @@ if launchArguments.contains("--quota-detail-json") {
     QuotaDetailSource.fixtureURL = fixture
 }
 
-if launchArguments.contains("--expand-models") { PanelRoot.expandModelsForShot = true }
+if launchArguments.contains("--expand-models") { PanelRoot.showsAllModelRowsForShot = true }
 
 // 设置子页：--settings-page appearance|menubar|aiTools|privacy|sync|data，不写就是目录。
 // 旧写法 --tab general|reminders|tools、backup、maintenance 也认，映射见 SettingsPage.named。
@@ -120,7 +120,7 @@ if launchArguments.contains("--scroll-perf") { ScrollPerf.run() }
 // MARK: - 3. 菜单栏 App
 
 let app = NSApplication.shared
-let delegate: AppDelegate = AppDelegate()
-app.delegate = delegate
+let appDelegate = AppDelegate()
+app.delegate = appDelegate
 _ = app.setActivationPolicy(.accessory)
 NSApp.run()

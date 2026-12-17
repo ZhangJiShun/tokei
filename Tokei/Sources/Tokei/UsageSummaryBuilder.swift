@@ -19,9 +19,8 @@ struct ToolVisibilitySet: Equatable {
 /// 口径见 docs/app-spec/stats.md 第 1 节；只做计算，不碰界面。
 enum UsageDigestBuilder {
     /// 一个工具在所选时间范围里的用量。缺的项是 nil，不是 0。
-    struct Line: Equatable, Identifiable {
-        var id: String
-        var name: String
+    struct ToolRow: Equatable, Identifiable {
+        let id, name: String
         var cost_cny: Double?
         var cost: Double? = nil
         /// 大字显示的 token 总数（和卡片同一口径）。
@@ -41,7 +40,7 @@ enum UsageDigestBuilder {
         var sourceCaption: String?
 
         /// 什么都没有的行不出现。注意人民币成本不算「有」——只有它的行同样不出现。
-        var isEmpty: Bool {
+        var hasNoUsage: Bool {
             guard activityLabel == nil, (extra ?? "").isEmpty else { return false }
             let breakdown = [input, output, cacheRead, cacheWrite, reason].reduce(0) { $0 + ($1 ?? 0) }
             return (tokens ?? 0) <= 0 && (sessions ?? 0) <= 0 && (calls ?? 0) <= 0
@@ -49,28 +48,21 @@ enum UsageDigestBuilder {
         }
     }
 
-    struct Totals: Equatable {
+    struct Tally: Equatable {
         var cost_cny = 0.0
-        var cost: Double
-        var tokens: Int
-        var sessions: Int
-        var calls: Int
-        var tools: Int
-        var input: Int
-        var output: Int
-        var cacheRead: Int
-        var cacheWrite: Int
-        var reason: Int
+        var cost = 0.0
+        var tokens = 0, sessions = 0, calls = 0, tools = 0
+        var input = 0, output = 0, cacheRead = 0, cacheWrite = 0, reason = 0
     }
 
     /// 账号级数据（Cursor、z.ai）和本机工具会重复，不进合计。
     private static let accountLevelIDs: Set<String> = ["cursor", "zai"]
 
-    static func totals(for lines: [Line]) -> Totals {
+    static func tally(of lines: [ToolRow]) -> Tally {
         let counted = lines.filter { !accountLevelIDs.contains($0.id) }
-        func sum(_ key: KeyPath<Line, Int?>) -> Int { counted.reduce(0) { $0 + ($1[keyPath: key] ?? 0) } }
-        func money(_ key: KeyPath<Line, Double?>) -> Double { counted.reduce(0) { $0 + ($1[keyPath: key] ?? 0) } }
-        return Totals(cost_cny: money(\.cost_cny), cost: money(\.cost),
+        func sum(_ key: KeyPath<ToolRow, Int?>) -> Int { counted.reduce(0) { $0 + ($1[keyPath: key] ?? 0) } }
+        func money(_ key: KeyPath<ToolRow, Double?>) -> Double { counted.reduce(0) { $0 + ($1[keyPath: key] ?? 0) } }
+        return Tally(cost_cny: money(\.cost_cny), cost: money(\.cost),
                       tokens: sum(\.tokens), sessions: sum(\.sessions), calls: sum(\.calls),
                       tools: counted.count,
                       input: sum(\.input), output: sum(\.output),
@@ -87,14 +79,14 @@ enum UsageDigestBuilder {
             rows.append(L("（当前范围无可复制的用量）"))
         } else {
             rows += perTool.map(describe)
-            rows += totalRows(totals(for: perTool))
+            rows += totalRows(tally(of: perTool))
         }
-        if let stamp = formatUpdatedLine(updated) { rows.append(stamp) }
+        if let stamp = updatedCaption(updated) { rows.append(stamp) }
         return rows.joined(separator: "\n")
     }
 
     /// 合计一行、明细一行；各项为正才写，整行没内容就不写。
-    private static func totalRows(_ t: Totals) -> [String] {
+    private static func totalRows(_ t: Tally) -> [String] {
         var headline: [String] = []
         if t.cost > 0 || t.cost_cny > 0 { headline.append(nativeMoney(t.cost, t.cost_cny)) }
         if t.tokens > 0 { headline.append("\(Fmt.compactCount(t.tokens)) tok") }
@@ -114,7 +106,7 @@ enum UsageDigestBuilder {
         return rows
     }
 
-    private static func describe(_ line: Line) -> String {
+    private static func describe(_ line: ToolRow) -> String {
         if let label = line.activityLabel {
             let parts = ["\(Fmt.compactCount(line.sessions ?? 0)) \(label)"] + [line.sourceCaption].compactMap { $0 }
             return "\(line.name)  " + parts.joined(separator: " · ")
@@ -130,7 +122,7 @@ enum UsageDigestBuilder {
 
     /// 店里记的时间可能是「更新 21:51:18」或「更新于 09:00」：统一成「更新于 …」，不叠成「更新于 更新 …」。
     /// 加载中、加载失败、预览这类状态字样不算时间，不写。按当前界面语言识别。
-    static func formatUpdatedLine(_ updated: String?) -> String? {
+    static func updatedCaption(_ updated: String?) -> String? {
         let raw = (updated ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty, raw != L("加载失败"), raw != L("预览"), !raw.hasPrefix(L("加载中")) else { return nil }
         // 长的前缀先试：「更新」也是「更新于」的开头。
@@ -143,25 +135,25 @@ enum UsageDigestBuilder {
     // MARK: - 每个工具一行
 
     static func line(forToolID id: String, usage: UsageSnapshot, range: TimeSpan,
-                     visibility: ToolVisibilitySet) -> Line? {
+                     visibility: ToolVisibilitySet) -> ToolRow? {
         toolLines(usage: usage, range: range, visibility: visibility).first { $0.id == id }
     }
 
-    static func toolLines(usage: UsageSnapshot, range: TimeSpan, visibility: ToolVisibilitySet) -> [Line] {
-        catalog.flatMap { entry -> [Line] in
+    static func toolLines(usage: UsageSnapshot, range: TimeSpan, visibility: ToolVisibilitySet) -> [ToolRow] {
+        catalog.flatMap { entry -> [ToolRow] in
             guard visibility[keyPath: entry.shown] else { return [] }
-            return entry.lines(usage, range).filter { !$0.isEmpty }
+            return entry.lines(usage, range).filter { !$0.hasNoUsage }
         }
     }
 
     /// 一个工具在汇总里的位置、开关和取数方式。顺序就是输出顺序。
     private struct Entry {
         let shown: KeyPath<ToolVisibilitySet, Bool>
-        let lines: (UsageSnapshot, TimeSpan) -> [Line]
+        let lines: (UsageSnapshot, TimeSpan) -> [ToolRow]
     }
 
     private static func one(_ shown: KeyPath<ToolVisibilitySet, Bool>,
-                            _ make: @escaping (UsageSnapshot, TimeSpan) -> Line?) -> Entry {
+                            _ make: @escaping (UsageSnapshot, TimeSpan) -> ToolRow?) -> Entry {
         Entry(shown: shown) { usage, range in make(usage, range).map { [$0] } ?? [] }
     }
 
@@ -209,16 +201,16 @@ enum UsageDigestBuilder {
     private static func positive(_ value: Int) -> Int? { value > 0 ? value : nil }
     private static func positive(_ value: Double) -> Double? { value > 0 ? value : nil }
 
-    private static func claudeLine(_ r: ClaudeSpan) -> Line {
-        Line(id: "claude", name: "Claude Code", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens,
+    private static func claudeLine(_ r: ClaudeSpan) -> ToolRow {
+        ToolRow(id: "claude", name: "Claude Code", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens,
              sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens,
              hit: positive(r.cacheHitRate))
     }
 
     /// Codex 后面紧跟 Luna Reserve（采集器有 reserve 数据时）。
-    private static func codexLines(_ usage: UsageSnapshot, _ range: TimeSpan) -> [Line] {
-        func make(_ id: String, _ name: String, _ r: CodexSpan) -> Line {
-            Line(id: id, name: name, cost: r.costUSD, tokens: r.tokensReported, sessions: r.sessionCount,
+    private static func codexLines(_ usage: UsageSnapshot, _ range: TimeSpan) -> [ToolRow] {
+        func make(_ id: String, _ name: String, _ r: CodexSpan) -> ToolRow {
+            ToolRow(id: id, name: name, cost: r.costUSD, tokens: r.tokensReported, sessions: r.sessionCount,
                  input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens,
                  reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
         }
@@ -229,24 +221,24 @@ enum UsageDigestBuilder {
         return result
     }
 
-    private static func geminiLine(_ r: GeminiSpan) -> Line {
-        Line(id: "gemini", name: "Gemini", cost: r.costUSD, tokens: r.inputTokens + r.cachedTokens + r.outputTokens + r.thoughtTokens,
+    private static func geminiLine(_ r: GeminiSpan) -> ToolRow {
+        ToolRow(id: "gemini", name: "Gemini", cost: r.costUSD, tokens: r.inputTokens + r.cachedTokens + r.outputTokens + r.thoughtTokens,
              sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens,
              reason: positive(r.thoughtTokens), hit: positive(r.cacheHitRate))
     }
 
     /// Cursor、z.ai 这类账号级数据：每一项都是有才写。
-    private static func accountLine(id: String, name: String, _ r: TokenUsageSpan) -> Line {
-        Line(id: id, name: name, cost_cny: (r.costYuan ?? 0) > 0 ? r.costYuan : nil, cost: positive(r.costUSD),
+    private static func accountLine(id: String, name: String, _ r: TokenUsageSpan) -> ToolRow {
+        ToolRow(id: id, name: name, cost_cny: (r.costYuan ?? 0) > 0 ? r.costYuan : nil, cost: positive(r.costUSD),
              tokens: positive(r.totalTokens), sessions: positive(r.sessionCount), calls: positive(r.requestCount),
              input: r.hasComponents ? r.inputTokens : nil, output: r.hasComponents ? r.outputTokens : nil,
              cacheRead: positive(r.cacheReadTokens), cacheWrite: positive(r.cacheWriteTokens), reason: positive(r.reasoningTokens),
              hit: positive(r.cacheHitRate))
     }
 
-    private static func grokLine(_ r: GrokSpan) -> Line {
+    private static func grokLine(_ r: GrokSpan) -> ToolRow {
         let itemized = r.hasUsageDetail
-        return Line(id: "grok", name: "Grok", cost: positive(r.costUSD),
+        return ToolRow(id: "grok", name: "Grok", cost: positive(r.costUSD),
                     tokens: itemized ? r.inputTokens + r.outputTokens + r.cacheReadTokens + r.reasoningTokens : r.tokensReported,
                     sessions: max(r.sessionCount, r.usageSessionCount), calls: positive(r.usageCallCount),
                     input: itemized ? r.inputTokens : nil, output: itemized ? r.outputTokens : nil, cacheRead: itemized ? r.cacheReadTokens : nil,
@@ -254,10 +246,10 @@ enum UsageDigestBuilder {
     }
 
     /// Grok Bot：token、成本来自账号用量；会话、调用先看本机记录，没有再用账号的。
-    private static func grokBotLine(_ usage: UsageSnapshot, _ range: TimeSpan) -> Line {
+    private static func grokBotLine(_ usage: UsageSnapshot, _ range: TimeSpan) -> ToolRow {
         let local = usage.grokBotStat.periods.get(range)
         let account = usage.grokBotStat.quotaSnapshot.usageStats?.periods.get(range) ?? TokenUsageSpan()
-        return Line(id: "grok-bot", name: "Grok Bot",
+        return ToolRow(id: "grok-bot", name: "Grok Bot",
                     cost_cny: (account.costYuan ?? 0) > 0 ? account.costYuan : nil, cost: positive(account.costUSD),
                     tokens: positive(account.totalTokens),
                     sessions: positive(local.sessionCount) ?? positive(account.sessionCount),
@@ -269,38 +261,38 @@ enum UsageDigestBuilder {
     }
 
     /// Doubao Work 没有 token，只看活动：有活动才出现。
-    private static func doubaoWorkLine(_ stat: DoubaoWorkReport, _ range: TimeSpan) -> Line? {
+    private static func doubaoWorkLine(_ stat: DoubaoWorkReport, _ range: TimeSpan) -> ToolRow? {
         guard stat.hasAnyActivity else { return nil }
-        return Line(id: "doubaowork", name: "Doubao Work", sessions: stat.periods.get(range).sessionCount,
+        return ToolRow(id: "doubaowork", name: "Doubao Work", sessions: stat.periods.get(range).sessionCount,
                     extra: stat.quotaSnapshot?.oneLiner, activityLabel: DoubaoWorkReport.sessionCaption(for: range),
                     sourceCaption: stat.provenanceText)
     }
 
-    private static func qoderDesktopLine(_ r: QoderIdeSpan) -> Line {
+    private static func qoderDesktopLine(_ r: QoderIdeSpan) -> ToolRow {
         // 「命中率」那一格放的是上下文占用 ctx。
-        Line(id: "qoder", name: "Qoder Desktop", tokens: r.inputTokens + r.cachedTokens + r.outputTokens, sessions: r.sessionCount,
+        ToolRow(id: "qoder", name: "Qoder Desktop", tokens: r.inputTokens + r.cachedTokens + r.outputTokens, sessions: r.sessionCount,
              calls: r.callCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens, hit: positive(r.contextFill))
     }
 
-    private static func qoderWorkLine(_ r: QoderSpan) -> Line {
-        Line(id: "qoderwork", name: "QoderWork", tokens: r.inputTokens + r.outputTokens, sessions: r.sessionCount, calls: r.callCount,
+    private static func qoderWorkLine(_ r: QoderSpan) -> ToolRow {
+        ToolRow(id: "qoderwork", name: "QoderWork", tokens: r.inputTokens + r.outputTokens, sessions: r.sessionCount, calls: r.callCount,
              input: r.inputTokens, output: r.outputTokens)
     }
 
-    private static func qoderCliLine(id: String, name: String, _ r: QoderSpan) -> Line {
-        Line(id: id, name: name, tokens: r.totalTokens, sessions: r.sessionCount, calls: r.callCount,
+    private static func qoderCliLine(id: String, name: String, _ r: QoderSpan) -> ToolRow {
+        ToolRow(id: id, name: name, tokens: r.totalTokens, sessions: r.sessionCount, calls: r.callCount,
              input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens, hit: positive(r.cacheHitRate),
              extra: r.creditPoints > 0 ? "\(Fmt.credits(r.creditPoints)) Credits" : nil)
     }
 
-    private static func hermesLine(_ r: HermesSpan) -> Line {
-        Line(id: "hermes", name: "Hermes", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens,
+    private static func hermesLine(_ r: HermesSpan) -> ToolRow {
+        ToolRow(id: "hermes", name: "Hermes", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens,
              sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens,
              reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
     }
 
-    private static func openClawLine(_ r: OpenClawSpan) -> Line {
-        Line(id: "openclaw", name: "OpenClaw", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens,
+    private static func openClawLine(_ r: OpenClawSpan) -> ToolRow {
+        ToolRow(id: "openclaw", name: "OpenClaw", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens,
              sessions: r.sessionCount, calls: positive(r.taskCount), input: r.inputTokens, output: r.outputTokens,
              cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens, reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
     }
@@ -313,9 +305,9 @@ enum UsageDigestBuilder {
         static let standard = TokenPolicy()
     }
 
-    private static func tokenLine(id: String, name: String, _ r: TokenUsageSpan, _ policy: TokenPolicy) -> Line {
+    private static func tokenLine(id: String, name: String, _ r: TokenUsageSpan, _ policy: TokenPolicy) -> ToolRow {
         let total = r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + (policy.reasonInsideOutput ? 0 : r.reasoningTokens)
-        return Line(id: id, name: name,
+        return ToolRow(id: id, name: name,
                     cost_cny: policy.cost ? r.costYuan : nil, cost: policy.cost ? r.costUSD : nil,
                     tokens: total, sessions: r.sessionCount,
                     input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens,
@@ -324,11 +316,11 @@ enum UsageDigestBuilder {
     }
 
     /// Copilot 只知道输出：输入、缓存、成本、命中率都不写，标「仅输出」；什么都没有时整行不出现。
-    private static func copilotLine(_ r: TokenUsageSpan) -> Line? {
+    private static func copilotLine(_ r: TokenUsageSpan) -> ToolRow? {
         let total = r.outputTokens + r.reasoningTokens
         guard total != 0 || r.sessionCount != 0 || r.creditPoints != 0 else { return nil }
         let premium = r.creditPoints > 0 ? " · \(Fmt.credits(r.creditPoints)) Premium Requests" : ""
-        return Line(id: "copilot", name: "GitHub Copilot", tokens: total, sessions: r.sessionCount,
+        return ToolRow(id: "copilot", name: "GitHub Copilot", tokens: total, sessions: r.sessionCount,
                     output: r.outputTokens, reason: positive(r.reasoningTokens), extra: L("仅输出") + premium)
     }
 }

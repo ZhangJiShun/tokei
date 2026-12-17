@@ -206,7 +206,7 @@ struct QuotaHistoryView: View, Equatable {
                                                tool: tool, selectedWindows: pools),
             latestRecovery: QuotaHistoryProjection.latestRecovery(from: everything, tool: tool, selectedWindows: pools),
             // 看某个账号时没登录的空档是常态，不算「说不清归属」，容差放宽到不会触发。
-            daily: QuotaHistoryProjection.dailyConsumption(
+            daily: QuotaHistoryProjection.perDayUsage(
                 from: everything, tool: tool, edgeTolerance: effectiveAccount == nil ? 2 * 3600 : 400 * 86_400))
     }
 
@@ -723,7 +723,7 @@ struct QuotaTrajectorySection: View {
             }
         }
         ForEach(dailyWindows, id: \.self) { window in
-            dailyConsumption(window)
+            perDayUsage(window)
         }
         changes
         if tool != .antigravity { activityList }
@@ -804,7 +804,7 @@ struct QuotaTrajectorySection: View {
     }
 
     @ViewBuilder
-    private func dailyConsumption(_ window: String) -> some View {
+    private func perDayUsage(_ window: String) -> some View {
         let rows = Array(frame.daily.filter { $0.lane == window }.prefix(7))
         if !rows.isEmpty {
             let longest = max(rows.map(\.spent).max() ?? 0, 0.1)

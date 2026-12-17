@@ -255,7 +255,7 @@ import Foundation
             QuotaHistoryPoint(stamp: midnight + offset, codexWeekLeft: remaining)
         }
         func daily(_ points: [QuotaHistoryPoint], tolerance: TimeInterval = 2 * 3_600) -> [QuotaDailyConsumption] {
-            QuotaHistoryProjection.dailyConsumption(from: points, tool: .codex, calendar: utc, edgeTolerance: tolerance)
+            QuotaHistoryProjection.perDayUsage(from: points, tool: .codex, calendar: utc, edgeTolerance: tolerance)
         }
         let samples = [
             // 第 1 天 00:30 ~ 23:30：70 → 64，用掉 6
@@ -336,7 +336,7 @@ import Foundation
         let back = QuotaHistoryProjection.latestRecovery(from: store.points, tool: .antigravity,
                                                          selectedWindows: [gemini.title])
         try check(back?.before == 90 && back?.left == 100, "回升算在选中的模型组")
-        let perDay = QuotaHistoryProjection.dailyConsumption(from: store.points, tool: .antigravity)
+        let perDay = QuotaHistoryProjection.perDayUsage(from: store.points, tool: .antigravity)
         try check(perDay.first { $0.lane == gemini.title }?.spent == 4, "回升不抵扣已用的额度")
 
         store.flushNow()   // 写盘有节流，重新读之前先落盘

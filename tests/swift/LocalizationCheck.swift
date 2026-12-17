@@ -35,10 +35,10 @@ struct LocalizationCheck {
     private static func checkCollectorText() {
         let report = ["已更新 454 个在线模型，保留 144 个历史模型 → /tmp/pricing.json",
                       "已核对 12 个 OpenAI 官方模型价格"].joined(separator: "\n")
-        expect(Lingo.dataLines(report + "\n\n") == report, "价格更新报告要原样保留（去掉末尾空行）")
+        expect(Lingo.trimmedReportLines(report + "\n\n") == report, "价格更新报告要原样保留（去掉末尾空行）")
 
         let syncError = "From github.com:someone/tokei-data\nTokei sync error: 同步仓库必须位于 main 分支，当前为 feature/x"
-        expect(Lingo.syncOutput(syncError) == syncError, "同步失败的细节原样保留")
+        expect(Lingo.normalizedSyncOutput(syncError) == syncError, "同步失败的细节原样保留")
     }
 
     /// 万 / 亿 / 万亿 三档单位，以及星期标签。

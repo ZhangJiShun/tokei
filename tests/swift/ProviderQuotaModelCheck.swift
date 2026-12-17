@@ -19,13 +19,14 @@ private func sixRanges(_ overrides: [String: String] = [:], fill: String) -> Str
 }
 
 @main
-struct ProviderQuotaModelCheck {
+enum ProviderQuotaModelCheckRun {
     static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
+        // 下面断言中文文案：固定界面语言，换台英文系统的机器跑也一样。
         Lingo.forcedLanguage = AppLanguage.zh
-        if CommandLine.arguments.contains("--usage-stdin") {
-            try disabledProvidersDecode()
-            print("provider quota usage decode passed")
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.count == 2, arguments[0] == "--collector-output" {
+            try disabledProvidersDecode(URL(fileURLWithPath: arguments[1]))
+            print("collector output: disabled providers OK")
             return
         }
         try fullQuota()
@@ -37,9 +38,9 @@ struct ProviderQuotaModelCheck {
         print("provider quota model checks passed")
     }
 
-    /// 从标准输入读一份完整 Usage：没启用的几个第三方额度都应解码成「不可用」。
-    private static func disabledProvidersDecode() throws {
-        let usage = try JSONDecoder().decode(UsageSnapshot.self, from: FileHandle.standardInput.readDataToEndOfFile())
+    /// 采集器在全新用户目录里跑出的完整输出：没启用的几个第三方额度都应解码成「不可用」。
+    private static func disabledProvidersDecode(_ file: URL) throws {
+        let usage = try JSONDecoder().decode(UsageSnapshot.self, from: Data(contentsOf: file))
         try must(!usage.cursorStat.isAvailable, "未启用的 Cursor 应解码为不可用")
         try must(!usage.zedStat.isAvailable, "未启用的 Zed 应解码为不可用")
         try must(!usage.sub2apiStat.isAvailable, "未启用的 Sub2API 应解码为不可用")

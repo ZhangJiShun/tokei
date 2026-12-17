@@ -6,7 +6,7 @@ extension PanelRoot {
     // MARK: - Claude 卡片
     @ViewBuilder
     func claudeBlock(_ c: ClaudeReport, _ r: ClaudeSpan) -> some View {
-        let quotaState = SubscriptionQuotaState.resolve([
+        let quotaState = SubscriptionQuotaState.classify([
             (value: c.fiveHourPct, stale: c.fiveHourStale),
             (value: c.weekPct, stale: c.weekStale),
             (value: c.fableWeekPct, stale: c.fableWeekStale),
@@ -172,7 +172,7 @@ extension PanelRoot {
     func resetAnnouncements(_ source: ResetSource, divider: Bool = true) -> some View {
         if showsResetAnnouncements(source) {
             if divider { thinDivider }
-            ResetAnnouncementView(monitor: .shared(source), live: scrollable && store.popoverVisible)
+            ResetAnnouncementView(monitor: .shared(source), live: scrollsContent && store.popoverVisible)
         }
     }
 
@@ -590,7 +590,7 @@ extension PanelRoot {
             if window.usageKnown, let used = window.usedShare {
                 // 采集器给的窗口名、说明是中文原文，显示时才翻译。
                 let windowStale = expiresAtReset
-                    ? (quota.staleFlag || SubscriptionQuotaPresentation.hasResetSinceReading(stale: true, reset: window.resetEpoch))
+                    ? (quota.staleFlag || QuotaReadingDisplay.resetPassedSinceReading(stale: true, reset: window.resetEpoch))
                     : (quota.windowIsStale(window) || (window.resetEpoch.map { $0 <= nowEpoch } ?? false))
                 quotaRow(
                     title: Lingo.data(window.windowHeading),
@@ -998,12 +998,12 @@ extension PanelRoot {
     @ViewBuilder
     func grokBlock(_ g: GrokReport, _ r: GrokSpan) -> some View {
         let hasUsage = r.sessionCount > 0 || r.usageCallCount > 0
-        let periodEnded = SubscriptionQuotaPresentation.hasResetSinceReading(
+        let periodEnded = QuotaReadingDisplay.resetPassedSinceReading(
             stale: true, reset: g.resetEpoch)
         let stale = g.staleFlag == true || periodEnded
         // 旧版采集器在周期过期后会抹掉 reset 并把用量清零。
         let used = stale && g.resetEpoch == nil && g.usedPctNow == 0 ? nil : g.usedPctNow
-        let quotaState = SubscriptionQuotaState.resolve([(value: used, stale: stale)])
+        let quotaState = SubscriptionQuotaState.classify([(value: used, stale: stale)])
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Grok", tint: Theme.grok, sessions: r.sessionCount, toolID: hasUsage ? "grok" : nil)
             if hasUsage {
@@ -1951,13 +1951,13 @@ extension PanelRoot {
                     .font(.system(size: Theme.fontSize(9))).foregroundStyle(tint)
                 Text(L("按模型 (%@)", models.count))
                     .ink(11, Theme.tSecondary, weight: .medium)
-                DisclosureChevron(open: open.wrappedValue || Self.expandModelsForShot, size: 8)
+                DisclosureChevron(open: open.wrappedValue || Self.showsAllModelRowsForShot, size: 8)
                 Spacer()
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        DisclosureReveal(open: open.wrappedValue || Self.expandModelsForShot) {
+        DisclosureReveal(open: open.wrappedValue || Self.showsAllModelRowsForShot) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("按模型 · %@", periodLabel ?? sel.label))
                     .ink(11, Theme.tSecondary, weight: .semibold)
@@ -1966,7 +1966,7 @@ extension PanelRoot {
                     let hit = tokenModelHit(m)
                     let hasBreakdown = m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens + m.reasoningTokens > 0
                         || m.costUSD > 0 || m.creditPoints > 0 || m.inputPrice > 0 || m.outputPrice > 0
-                    let isExpanded = expandedModels.contains(m.id) || Self.expandModelsForShot
+                    let isExpanded = expandedModels.contains(m.id) || Self.showsAllModelRowsForShot
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
                             guard hasBreakdown else { return }
@@ -2053,18 +2053,18 @@ extension PanelRoot {
                     .font(.system(size: Theme.fontSize(9))).foregroundStyle(tint)
                 Text(L("按模型 (%@)", models.count))
                     .ink(11, Theme.tSecondary, weight: .medium)
-                DisclosureChevron(open: open.wrappedValue || Self.expandModelsForShot, size: 8)
+                DisclosureChevron(open: open.wrappedValue || Self.showsAllModelRowsForShot, size: 8)
                 Spacer()
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        DisclosureReveal(open: open.wrappedValue || Self.expandModelsForShot) {
+        DisclosureReveal(open: open.wrappedValue || Self.showsAllModelRowsForShot) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("按模型 · %@", periodLabel ?? sel.label))
                     .ink(11, Theme.tSecondary, weight: .semibold)
                 ForEach(models) { m in
-                    let isExpanded = expandedModels.contains(m.id) || Self.expandModelsForShot
+                    let isExpanded = expandedModels.contains(m.id) || Self.showsAllModelRowsForShot
                     let hasWebTools = m.webSearches > 0 || m.webFetches > 0
                     let name = Lingo.data(m.name)
                     let compactWebTools = name.count > 18 || (m.webSearches > 0 && m.webFetches > 0)
@@ -2247,7 +2247,7 @@ extension PanelRoot {
         let valueStyle: AnyShapeStyle = low ? AnyShapeStyle(Color.red)
             : warn ? AnyShapeStyle(Color.orange)
             : AnyShapeStyle(dimmed ? Theme.tTertiary : Theme.tPrimary)
-        let resetSinceReading = SubscriptionQuotaPresentation.hasResetSinceReading(
+        let resetSinceReading = QuotaReadingDisplay.resetPassedSinceReading(
             stale: stale, reset: reset)
         return VStack(spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -2262,7 +2262,7 @@ extension PanelRoot {
                     Text(L("已重置"))
                         .ink(11, Theme.tTertiary, weight: .semibold)
                 } else {
-                    Text(SubscriptionQuotaPresentation.remainingLabel(pct))
+                    Text(QuotaReadingDisplay.remainingPercentText(pct))
                         .font(.num(Theme.fontSize(12), .semibold))
                         .foregroundStyle(valueStyle)
                     // 无重置时间时不显示「· ?」，避免分产品行误导。

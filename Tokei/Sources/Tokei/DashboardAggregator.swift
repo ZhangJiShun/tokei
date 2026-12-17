@@ -2,7 +2,7 @@ import Foundation
 
 /// Pure Foundation aggregation helpers for Dashboard daily costs, streaks, and per-model breakdowns.
 enum DashboardAggregator {
-    static func rangeKey(for period: WrappedPeriod) -> TimeSpan {
+    static func rangeKey(for period: RecapPeriod) -> TimeSpan {
         switch period {
         case .day: return .today
         case .week: return .week
@@ -12,7 +12,7 @@ enum DashboardAggregator {
         }
     }
 
-    static func firstDay(for period: WrappedPeriod) -> String {
+    static func firstDay(for period: RecapPeriod) -> String {
         let today = Date()
         let cal = Calendar.current
         let fmt = Fmt.ymdFormatter
@@ -34,13 +34,13 @@ enum DashboardAggregator {
         }
     }
 
-    static func includes(dateString: String, in period: WrappedPeriod) -> Bool {
+    static func includes(dateString: String, in period: RecapPeriod) -> Bool {
         guard let start = firstDayString(for: period) else { return true }
         if period == .day { return dateString == start }
         return dateString >= start
     }
 
-    static func firstDayString(for period: WrappedPeriod) -> String? {
+    static func firstDayString(for period: RecapPeriod) -> String? {
         period == .all ? nil : firstDay(for: period)
     }
 
@@ -172,7 +172,7 @@ enum DashboardAggregator {
         return (maxRun, current)
     }
 
-    static func usageModels(from usage: UsageSnapshot, period: WrappedPeriod) -> [ModelCost] {
+    static func usageModels(from usage: UsageSnapshot, period: RecapPeriod) -> [ModelCost] {
         let key = rangeKey(for: period)
         var out: [ModelCost] = []
 

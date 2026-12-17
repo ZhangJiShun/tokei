@@ -21,14 +21,14 @@ extension PanelRoot {
             settingsSection("cup.and.saucer", L("防休眠")) {
                 settingsToggleRow(L("保持唤醒"), isOn: Binding(
                     get: { ka.active },
-                    set: { $0 ? ka.start(minutes: toolsAwakeMinutes == 0 ? nil : toolsAwakeMinutes) : ka.stop() }))
+                    set: { $0 ? ka.start(forMinutes: toolsAwakeMinutes == 0 ? nil : toolsAwakeMinutes) : ka.stop() }))
                 settingsControlRow(L("时长")) {
                     ChoiceSegmented(
                         options: [(id: 0, label: L("无限期")), (id: 15, label: "15m"), (id: 30, label: "30m"),
                                   (id: 60, label: "1h"), (id: 120, label: "2h")],
                         selection: Binding(get: { toolsAwakeMinutes }, set: { v in
                             toolsAwakeMinutes = v
-                            if ka.active { ka.start(minutes: v == 0 ? nil : v) }
+                            if ka.active { ka.start(forMinutes: v == 0 ? nil : v) }
                         }))
                         .frame(width: 210)
                 }

@@ -129,7 +129,7 @@ struct QuickPopover: View {
                     }
                     QuickTile(icon: "cup.and.saucer", title: L("防休眠"), on: keepAwake.active) {
                         if keepAwake.active { keepAwake.stop() }
-                        else { keepAwake.start(minutes: awakeMinutes == 0 ? nil : awakeMinutes) }
+                        else { keepAwake.start(forMinutes: awakeMinutes == 0 ? nil : awakeMinutes) }
                     }
                 }
             }

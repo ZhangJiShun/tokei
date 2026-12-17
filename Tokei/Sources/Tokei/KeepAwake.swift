@@ -37,11 +37,11 @@ final class AwakeHold: ObservableObject {
     // MARK: 开关
 
     func toggle() {
-        if active { stop() } else { start(minutes: nil) }
+        if active { stop() } else { start(forMinutes: nil) }
     }
 
     /// `minutes` 为空或不大于 0，就一直保持，直到手动停止。
-    func start(minutes: Int?) {
+    func start(forMinutes minutes: Int?) {
         guard let minutes, minutes > 0 else { return start(endsAt: nil) }
         start(endsAt: Date(timeIntervalSinceNow: Double(minutes) * 60))
     }
@@ -117,8 +117,8 @@ final class AwakeHold: ObservableObject {
 
     /// 没插电且电量 ≤ 20% 时自动停止（开了「低电量保护」才查）。
     private func stopIfBatteryLow() {
-        guard lowBatteryGuard, let battery = Self.batteryState(), !battery.charging else { return }
-        if battery.pct <= 20 { stop() }
+        guard lowBatteryGuard, let battery = Self.batteryReading(), !battery.charging else { return }
+        if battery.percent <= 20 { stop() }
     }
 
     /// 放掉断言、取消两个定时器。
@@ -134,8 +134,8 @@ final class AwakeHold: ObservableObject {
     }
 
     /// 第一块电源的电量百分比和是否在充电（接着交流电）；台式机没有电池时为 nil。
-    static func batteryState() -> (pct: Int, charging: Bool)? {
-        let noBattery: (pct: Int, charging: Bool)? = nil
+    static func batteryReading() -> (percent: Int, charging: Bool)? {
+        let noBattery: (percent: Int, charging: Bool)? = nil
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         for source in list {

@@ -255,7 +255,7 @@ struct QuotaHistoryProjection: Sendable {
     // 相邻两次读数下降就记为消耗，记在后一次所在的那天；上升不抵扣（周额度是滚动窗口，旧用量过期会慢慢回升），
     /// 升幅够 `refillThreshold` 则记一次回满。只有真说不清归属才标「约」：下降跨过零点、并且落点离那天的
     /// 开头 / 结尾超过 `edgeTolerance`；以及最早那天开头就缺采样（更早没有记录）。
-    static func dailyConsumption(
+    static func perDayUsage(
         from snaps: [QuotaHistoryPoint],
         tool kind: QuotaHistoryTool,
         calendar cal: Calendar = .current,

@@ -1986,7 +1986,7 @@ enum Fmt {
     /// 按系统时区写时刻（Codex 重置卡到期时间等），和额度行的重置时间一致。
     static func localTime(_ epoch: Int) -> String { resetStamp(epoch) }
 
-    /// 重置卡到期列表上的时区说明，如「本地 · GMT+8」。
+    /// 到期列表标题旁的时区注记（例：本地 · GMT+8）。
     static func zoneNote() -> String {
         let tz = TimeZone.current
         let loc = Locale(identifier: AppLanguage.current.rawValue)

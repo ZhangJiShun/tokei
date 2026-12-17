@@ -13,7 +13,7 @@ private func parse<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
 }
 
 @main
-struct QoderUsageModelCheck {
+enum QoderUsageModelCheckRun {
     static func main() throws {
         Lingo.forcedLanguage = AppLanguage.zh
 
@@ -39,6 +39,6 @@ struct QoderUsageModelCheck {
         let ide = try parse(QoderIdeSpan.self, #"{"in":90,"cached":10,"out":5,"calls":1}"#)
         try require([ide.inputTokens, ide.cachedTokens, ide.outputTokens].reduce(0, +) == 105, "桌面端合计")
 
-        print("qoder usage model checks passed")
+        print("qoder usage model: all OK")
     }
 }

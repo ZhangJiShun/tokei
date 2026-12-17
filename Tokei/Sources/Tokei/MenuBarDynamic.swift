@@ -79,7 +79,7 @@ enum MenuBarDynamic {
         let window = picked.map { windows[$0] }
         // 过期读数和空闲路径一样：数字保留、变淡；窗口已经重置的不拿上一个窗口的数冒充，写「—」。
         let resetSince = window.map {
-            SubscriptionQuotaPresentation.hasResetSinceReading(stale: $0.stale, reset: $0.reset, now: now)
+            QuotaReadingDisplay.resetPassedSinceReading(stale: $0.stale, reset: $0.reset, now: now)
                 || $0.resetPassed(now: now)
         } ?? false
         let remaining: Double? = resetSince ? nil : window?.remaining
@@ -275,7 +275,7 @@ enum MenuBarDynamic {
                 if let windows = QuotaDialBuilder.windows(forToolID: other.usageID, usage: usage)?.windows,
                    let index = settings.window.pick(from: windows.map { ($0.id, $0.remaining, $0.stale || $0.resetPassed(now: now)) }) {
                     let w = windows[index]
-                    if !SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now),
+                    if !QuotaReadingDisplay.resetPassedSinceReading(stale: w.stale, reset: w.reset, now: now),
                        !w.resetPassed(now: now) {
                         row.remaining = w.remaining
                         row.stale = w.stale
@@ -346,7 +346,7 @@ enum MenuBarDynamic {
         var lines: [String] = []
         for w in windows {
             // 窗口已经重置：旧百分比属于上一个窗口，不能再写成「剩余」。
-            if SubscriptionQuotaPresentation.hasResetSinceReading(stale: w.stale, reset: w.reset, now: now)
+            if QuotaReadingDisplay.resetPassedSinceReading(stale: w.stale, reset: w.reset, now: now)
                 || w.resetPassed(now: now) {
                 lines.append(L("%@ 已重置，等下一次读数", w.title))
                 continue

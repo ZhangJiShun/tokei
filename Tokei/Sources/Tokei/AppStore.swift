@@ -534,7 +534,7 @@ final class Store: ObservableObject {
                 self.syncManager.synchronize(snapshotCommand: snapshotCommand) { [weak self] result in
                     guard let self else { return }
                     self.syncing = false
-                    self.syncDetail = Lingo.syncOutput(result.output)
+                    self.syncDetail = Lingo.normalizedSyncOutput(result.output)
                     if result.succeeded {
                         self.syncSucceeded = true
                         self.syncFailStreak = 0

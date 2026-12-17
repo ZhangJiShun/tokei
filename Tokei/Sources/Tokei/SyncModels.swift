@@ -47,7 +47,7 @@ struct PeerDevice: Identifiable {
 
 struct PeerDashboardSnapshot: Codable {
     var daily: [DailyCost] = []
-    var wrapped: [String: WrappedData] = [:]
+    var wrapped: [String: RecapData] = [:]
 }
 
 /// 一个统计区间的 [start, end) 日期（yyyy-MM-dd）；「全部」两端都为空。

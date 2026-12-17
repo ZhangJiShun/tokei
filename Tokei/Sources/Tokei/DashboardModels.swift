@@ -112,7 +112,7 @@ struct DashboardPayload: Codable {
     var daily: [DailyCost]
     var models: [ModelCost]
     var provider_models: [ModelCost]? = nil
-    var wrapped: WrappedData
+    var wrapped: RecapData
 }
 
 struct WrappedAchievement: Codable, Identifiable {
@@ -145,7 +145,7 @@ struct WrappedBusiest: Codable { var date = ""; var tokens = 0 }
 struct WrappedModel: Codable { var name = "-"; var tokens = 0 }
 struct WrappedPeakDay: Codable { var date: String; var tokens: Int; var projects: [String]? }
 
-struct WrappedData: Codable {
+struct RecapData: Codable {
     var total_tokens = 0
     var cost_cny: Double? = nil
     var total_cost: Double = 0
@@ -166,7 +166,7 @@ struct WrappedData: Codable {
     var period: String = "all"
 }
 
-enum WrappedPeriod: String, CaseIterable {
+enum RecapPeriod: String, CaseIterable {
     case day = "1d", week = "7d", month = "30d", year = "365d", all = "all"
     var label: String {
         switch self {
