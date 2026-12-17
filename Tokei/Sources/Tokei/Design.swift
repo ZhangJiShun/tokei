@@ -194,7 +194,7 @@ struct OffscreenGlass: View {
 struct Card<Content: View>: View {
     let tint: Color
     @ViewBuilder let content: () -> Content
-    @State private var hovered = false
+    @State private var hover = false
     /// 面板开着、这一页（这一半）正显示着。藏在后面的常驻页、面板收起时不挂跟踪区域：跟踪区域不认透明和不接点击。
     @Environment(\.tokeiPanelVisible) private var panelVisible
     var body: some View {
@@ -204,9 +204,9 @@ struct Card<Content: View>: View {
             .padding(Theme.outerPad)
             .background {
                 if Theme.liquid {
-                    LiquidContentSurface(shape: shape, lift: hovered ? 1.25 : 1)
+                    LiquidContentSurface(shape: shape, lift: hover ? 1.25 : 1)
                 } else {
-                    shape.fill(hovered ? Theme.cardFillHover : Theme.cardFill)
+                    shape.fill(hover ? Theme.cardFillHover : Theme.cardFill)
                 }
             }
             .overlay {
@@ -223,11 +223,11 @@ struct Card<Content: View>: View {
             // 离屏截图（ImageRenderer）画不了 AppKit 视图，会画成禁止图标，截图时不挂。
             // 已知差异：跟踪区域按几何位置判断，光标停在悬浮底栏上时，底栏下面那张卡片也会亮（透过玻璃看得到）。
             .background {
-                if panelVisible && !RenderMode.offscreen && !PerfVariant.noCardHover { HoverTracker(hover: $hovered) }
+                if panelVisible && !RenderMode.offscreen && !PerfVariant.noCardHover { HoverTracker(hover: $hover) }
             }
             // 面板收起（窗口只是藏起来，收不到「光标出去」）、页面切走时清掉，下次打开不会还亮着。
-            .onChange(of: panelVisible) { visible in if !visible { hovered = false } }
-            .animation(Motion.hover, value: hovered)
+            .onChange(of: panelVisible) { visible in if !visible { hover = false } }
+            .animation(Motion.hover, value: hover)
     }
 }
 
@@ -624,8 +624,8 @@ struct SegmentedTabs: View {
                                    .foregroundStyle(Theme.tPrimary)
                                    .padding(.vertical, 5)
                            })
-        .onChange(of: sel) { newValue in
-            if highlighted != newValue { highlighted = newValue }
+        .onChange(of: sel) { value in
+            if highlighted != value { highlighted = value }
         }
     }
 
@@ -666,10 +666,10 @@ struct SegmentedTabs: View {
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
-        .onChange(of: sel) { newValue in
+        .onChange(of: sel) { value in
             // 自己按出来的：高亮块按下时已经滑过去（连点时中间那次的换数据也不算外部改动）；外面改的（比如别处同步了范围）直接跟上。
-            guard pressed == nil, highlighted != newValue else { return }
-            highlighted = newValue
+            guard pressed == nil, highlighted != value else { return }
+            highlighted = value
         }
     }
 }

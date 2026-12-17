@@ -41,9 +41,9 @@ enum PanelPlacement {
     /// 这块屏幕上面板最高能到多少：先按比例，再不超过「可见高度减上下边距」，最后保住最小高度。
     static func maximumHeight(anchorVisibleFrame: NSRect?,
                               fallbackVisibleFrame: NSRect? = nil) -> CGFloat {
-        let available = anchorVisibleFrame?.height ?? fallbackVisibleFrame?.height ?? fallbackVisibleHeight
-        let byRatio = available * heightRatio
-        let byMargin = available - verticalMargin
+        let visibleHeight = anchorVisibleFrame?.height ?? fallbackVisibleFrame?.height ?? fallbackVisibleHeight
+        let byRatio = visibleHeight * heightRatio
+        let byMargin = visibleHeight - verticalMargin
         return max(minimumHeight, min(byMargin, byRatio))
     }
 
@@ -59,10 +59,10 @@ enum PanelPlacement {
     static func panelSize(width: CGFloat,
                           anchorVisibleFrame: NSRect?,
                           fallbackVisibleFrame: NSRect? = nil) -> CGSize {
-        let tallest = maximumHeight(anchorVisibleFrame: anchorVisibleFrame,
-                                    fallbackVisibleFrame: fallbackVisibleFrame)
+        let height = maximumHeight(anchorVisibleFrame: anchorVisibleFrame,
+                                   fallbackVisibleFrame: fallbackVisibleFrame)
         let finalWidth = max(width, minimumWidth).rounded(.up)
-        return CGSize(width: finalWidth, height: tallest.rounded(.up))
+        return CGSize(width: finalWidth, height: height.rounded(.up))
     }
 }
 
