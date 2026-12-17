@@ -98,7 +98,7 @@
   `sync.Sources.ledger() -> dict`，默认读 `~/.tokei/ledger.json`（只读，不做备份恢复，读不出来抛 `LedgerUnreadable`）；
   A 的账本模块落地后把默认实现换成它。账本读不出来时 `--write-sync` 退出码 1、不写快照（旧脚本 `readonly` 行为）；
   `--json` 路径同样不写。
-- `_quota_anchors`（仅 `--write-sync`）：周期锚点，文件 `~/.tokei/quota_anchors.json` 的 `anchors` 字典；
+- `_quota_anchors`（仅 `--write-sync`）：周期锚点，文件 `~/.tokei/quota_cycles.json` 的 `anchors` 字典；
   文件不存在或为空不附；读不出来（坏 JSON）不附。接口 `sync.Sources.anchors() -> dict | None`。
 - `_pricing`：同第 1 节，`--write-sync` 也带。
 

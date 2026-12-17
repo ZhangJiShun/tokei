@@ -4,7 +4,7 @@
 
 ## 已经做了的
 
-`usage.30s.py` 只读 Doubao Work 的 Chromium IndexedDB：会话类型和 Agent 标记都对得上才计数；按会话**创建日**归属，不会因为后来又有更新而重复计入。卡片显示的是已缓存的 Agent 新建会话数。
+采集器（`collector/tools/doubaowork.py`）只读 Doubao Work 的 Chromium IndexedDB：会话类型和 Agent 标记都对得上才计数；按会话**创建日**归属，不会因为后来又有更新而重复计入。卡片显示的是已缓存的 Agent 新建会话数。
 
 会话标识 = 账号 + 原始会话 ID 的哈希。只存哈希和时间，不存标题和正文。账本保留已采集的记录，多设备按哈希取并集。
 
