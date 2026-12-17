@@ -168,18 +168,18 @@ struct QuotaDetailPayload {
 }
 
 /// 额度周期明细的内存 + 磁盘缓存，负责按需调采集脚本刷新。
-final class QuotaDetailRepository: ObservableObject {
+final class QuotaDetailSource: ObservableObject {
     /// 离屏截图的合成数据入口（`--quota-detail-json`）：只读，不跑脚本也不写回。
     static var fixtureURL: URL? = nil
     static var fixtureMode: Bool = false
     static let shared = makeShared()
 
-    private static func makeShared() -> QuotaDetailRepository {
-        guard fixtureMode else { return QuotaDetailRepository() }
+    private static func makeShared() -> QuotaDetailSource {
+        guard fixtureMode else { return QuotaDetailSource() }
         // 没提供周期假数据时界面要呈现空状态：本机缓存不能混进 --usage 截图，所以指向一个并不存在的临时文件。
         let missingFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("tokei-shot-\(UUID().uuidString)/quota_detail.json")
-        return QuotaDetailRepository(fileURL: fixtureURL ?? missingFile, readOnly: true)
+        return QuotaDetailSource(fileURL: fixtureURL ?? missingFile, readOnly: true)
     }
 
     /// 当前展示的数据；还没读到时为空。
@@ -200,7 +200,7 @@ final class QuotaDetailRepository: ObservableObject {
     private var memoryGeneration = 0
     private var inFlightGeneration: Int?
 
-    init(fileURL: URL = QuotaDetailRepository.defaultFileURL, readOnly: Bool = false) {
+    init(fileURL: URL = QuotaDetailSource.defaultFileURL, readOnly: Bool = false) {
         self.isReadOnly = readOnly
         self.fileURL = fileURL
         if isReadOnly { payload = cachedPayloadFromDisk() }
@@ -268,7 +268,7 @@ final class QuotaDetailRepository: ObservableObject {
 
     /// 后台跑采集脚本取周期明细；拿到合法结果才写回磁盘缓存。
     private func fetch(generation: Int) {
-        let run = DataLoader.runScriptRaw(args: ["--quota-detail"], timeout: 30)
+        let run = UsageFeedLoader.runScriptRaw(args: ["--quota-detail"], timeout: 30)
         let output = Data(run.stdout.utf8)
         var decoded: QuotaDetailPayload?
         if run.exitCode == 0 && !run.timedOut {

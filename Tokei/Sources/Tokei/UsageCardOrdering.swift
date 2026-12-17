@@ -1,10 +1,10 @@
 import Foundation
 
 /// 总览里工具卡片的先后：当前范围用得越多越靠前。
-enum UsageCardOrdering {
+enum ToolCardSorting {
     // 排序和计数口径写在同一处，改一个工具的口径时不会漏掉另一头。
     /// 按 token 从多到少排（负数当 0）；一样多的（包括只有额度、没有用量的卡）保持传进来的先后。
-    static func sorted<Card>(_ cards: [Card], tokens: (Card) -> Int) -> [Card] {
+    static func sorted<SurfaceCard>(_ cards: [SurfaceCard], tokens: (SurfaceCard) -> Int) -> [SurfaceCard] {
         let weights = cards.map { Swift.max(0, tokens($0)) }
         let positions = Array(cards.indices).sorted { left, right in
             if weights[left] == weights[right] { return left < right }

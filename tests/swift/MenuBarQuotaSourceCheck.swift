@@ -10,7 +10,7 @@ private func require(_ ok: @autoclosure () -> Bool, _ text: String) throws {
 }
 
 /// 替身采集入口：这里的检查只算模型，一旦碰到真实采集脚本就直接崩掉。
-enum DataLoader {
+enum UsageFeedLoader {
     static func runScriptRaw(args scriptArgs: [String], timeout limit: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
         fatalError("Collector must stay untouched during menu bar model checks")
     }
@@ -40,7 +40,7 @@ private func metric(_ source: MenuBarQuotaSource, _ remaining: Double) -> MenuBa
     static func main() throws -> Void {
         // 断言写的是中文文案，所以钉死语言，免得换一台系统语言不同的机器就变。
         _ = NSApplication.shared
-        L10n.forcedLanguage = .zh
+        Lingo.forcedLanguage = .zh
 
         let suites: [(String, () throws -> Void)] = [
             ("来源顺序与标签", identity),

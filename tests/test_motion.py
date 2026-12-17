@@ -118,7 +118,7 @@ class MotionTests(unittest.TestCase):
         self.assertNotIn(
             ".animation(Motion.revealGrow(",
             design,
-            "RingMetricCell/MiniBar 不要用 .animation(Motion.revealGrow(...)) 挂在视图上，改在 onChange 里用 withAnimation 单独驱动进度",
+            "RingFigureCell/MiniBar 不要用 .animation(Motion.revealGrow(...)) 挂在视图上，改在 onChange 里用 withAnimation 单独驱动进度",
         )
         self.assertNotIn(
             "guard let child = subviews.first else { return .zero }",

@@ -2,7 +2,7 @@ import AppKit
 import Combine
 
 /// 面板的尺寸和位置怎么算。只依赖 AppKit，方便脱离界面单独测试。
-enum PanelPlacement {
+enum PanelAnchoring {
     // 面板最多占屏幕可见高度的比例。取比例而不是固定像素，各块屏幕上占的份额一致，小屏也不会被顶满。
     // 0.618、0.718、0.8 试下来都偏矮；0.88 放在可见高度 1122 的屏上是 987 点，离顶满（1082）还空约 95 点。
     static let heightRatio = CGFloat(0.88)
@@ -61,7 +61,7 @@ enum PanelPlacement {
 }
 
 /// 面板内容画布的尺寸，以及「换页后宽度是否变了」的判断。
-final class PanelLayoutContext: ObservableObject {
+final class PanelSizingContext: ObservableObject {
     @Published private(set) var contentSize: CGSize  // 画布当前尺寸
 
     /// 面板此刻停在哪一页：PanelView 负责上报，具体含义由 App 解释。
@@ -70,10 +70,10 @@ final class PanelLayoutContext: ObservableObject {
     /// 切页签、刷新数据都不动它（issue #97）。
     private(set) var page: String = "cards"
     /// 当前页要多宽（PanelView 换页时报告）。
-    private(set) var pageWidth = PanelPlacement.provisionalSize.width
+    private(set) var pageWidth = PanelAnchoring.provisionalSize.width
     var onPageWidthChange: (() -> Void)? = nil
 
-    init(contentSize initialSize: CGSize = PanelPlacement.provisionalSize) {
+    init(contentSize initialSize: CGSize = PanelAnchoring.provisionalSize) {
         contentSize = initialSize
     }
 
@@ -86,7 +86,7 @@ final class PanelLayoutContext: ObservableObject {
 
     func update(anchorVisibleFrame anchorArea: NSRect?,
                 fallbackVisibleFrame backupArea: NSRect?) {
-        let target = PanelPlacement.panelSize(width: pageWidth,
+        let target = PanelAnchoring.panelSize(width: pageWidth,
                                               anchorVisibleFrame: anchorArea,
                                               fallbackVisibleFrame: backupArea)
         let widthMoved = abs(contentSize.width - target.width) > 0.5

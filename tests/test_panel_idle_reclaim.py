@@ -5,7 +5,7 @@
 2. 180 秒空闲回收清理隐藏页、当前重型统计/项目数据、DerivedCache 与背景图层，重开恢复原页与功能；
 3. 取消无必要的跨页面预搭（schedulePrewarm）与 Dashboard 预取（AppStore/PanelView/KeepAliveSwitch），
    同时保留总览 CycleSpendRow 所需的 QuotaDetail 磁盘回填与刷新预热；
-4. DashboardRepository 与 ProjectTrailView 的失败重试必须感知面板/页面可见性，隐藏期间不后台重试，
+4. DashboardRepository 与 ProjectTrailPage 的失败重试必须感知面板/页面可见性，隐藏期间不后台重试，
    重新进入时能立即重新加载并恢复自动重试能力。
 """
 import json
@@ -84,7 +84,7 @@ class PanelIdleReclaimSourceTests(unittest.TestCase):
         self.assertIn("panelTrimModel.isTrimmed = true", trim_fn)
         self.assertIn("panelTrimModel.token &+= 1", trim_fn)
         self.assertIn("DashboardRepository.shared.clearMemoryCache()", trim_fn)
-        self.assertIn("QuotaDetailRepository.shared.clearMemoryCache()", trim_fn)
+        self.assertIn("QuotaDetailSource.shared.clearMemoryCache()", trim_fn)
         restore_fn = _extract_block(store, "func restoreFromIdleTrim()")
         self.assertIn("panelTrimModel.isTrimmed = false", restore_fn)
 
@@ -105,11 +105,11 @@ class PanelIdleReclaimSourceTests(unittest.TestCase):
         self.assertNotIn("dashboardPrewarmStarted", store, "取消打开面板即预取 Dashboard 的旧行为")
         self.assertNotIn("DashboardRepository.shared.load(", store)
         self.assertIn("private func prewarmQuotaDetailIfReady()", store, "保留总览所需的额度明细预热")
-        self.assertIn("QuotaDetailRepository.shared.load(force: false)", store)
+        self.assertIn("QuotaDetailSource.shared.load(force: false)", store)
 
         app = _read("AppDelegate.swift")
         show_fn = _extract_block(app, "private func showPanel(")
-        self.assertIn("QuotaDetailRepository.shared.rehydrateIfNeeded()", show_fn)
+        self.assertIn("QuotaDetailSource.shared.rehydrateIfNeeded()", show_fn)
         self.assertIn("store.refresh(prewarmQuotaDetail: true)", show_fn)
 
         panel = _read("PanelView.swift")
@@ -180,7 +180,7 @@ class PanelIdleReclaimSourceTests(unittest.TestCase):
     def test_project_trail_and_dashboard_repository_guard_against_stale_inflight_after_unmount_or_trim(self):
         panel = _read("PanelView.swift")
         self.assertEqual(panel.count("trimModel: store.panelTrimModel"), 3,
-                         "KeepAliveSwitch 与两处 ProjectTrailView 都必须传入 panelTrimModel")
+                         "KeepAliveSwitch 与两处 ProjectTrailPage 都必须传入 panelTrimModel")
 
         proj = _read("ProjectTrailView.swift")
         coord = _extract_block(proj, "private final class LoadCoordinator")
@@ -357,7 +357,7 @@ import Foundation
 enum RenderMode { static var offscreen = false }
 enum Fmt { static func compactCount(_ n: Int) -> String { "\\(n)" } }
 
-enum DataLoader {
+enum UsageFeedLoader {
     struct ScriptResult {
         var stdout: String
         var stderr: String
@@ -489,7 +489,7 @@ struct RepoCheck {
         let dash = DashboardRepository.shared
         dash.clearMemoryCache()
         dash.setVisible(true)
-        DataLoader.enqueueDashboard(json: nil)
+        UsageFeedLoader.enqueueDashboard(json: nil)
         dash.load(.all, force: false)
         waitUntil("dashboard failure state") { dash.failedPeriods.contains("all") }
 
@@ -498,7 +498,7 @@ struct RepoCheck {
         dash.setVisible(true)
 
         let validDash = #"{"daily":[],"models":[],"wrapped":{"total_tokens":42,"total_cost":1.0,"active_days":1,"streak_max":1,"streak_cur":1,"busiest":{"date":"","tokens":0},"top_model":{"name":"-","tokens":0},"hours":[],"weekday":[],"projects":[],"max_projs_day":0,"night_share":0,"first_day":"","achievements":[],"period":"all"}}"#
-        DataLoader.setDefaultDashboardJSON(validDash)
+        UsageFeedLoader.setDefaultDashboardJSON(validDash)
         dash.load(.all, force: false)
         waitUntil("dashboard re-entry reload") {
             dash.payload(for: .all)?.wrapped.total_tokens == 42 && !dash.failedPeriods.contains("all")
@@ -517,13 +517,13 @@ struct RepoCheck {
         let freshDashStarted = DispatchSemaphore(value: 0)
         let freshDashRelease = DispatchSemaphore(value: 0)
 
-        DataLoader.enqueueDashboard(
+        UsageFeedLoader.enqueueDashboard(
             json: staleWeek,
             started: staleDashStarted,
             release: staleDashRelease,
             finished: staleDashFinished
         )
-        DataLoader.enqueueDashboard(
+        UsageFeedLoader.enqueueDashboard(
             json: freshWeek,
             started: freshDashStarted,
             release: freshDashRelease
@@ -547,17 +547,17 @@ struct RepoCheck {
                      "late stale pre-trim response must not overwrite reopened dashboard payload")
         dash.clearMemoryCache()
 
-        // 2. QuotaDetailRepository clearMemoryCache + rehydrateIfNeeded (nobody reopens while in-flight)
+        // 2. QuotaDetailSource clearMemoryCache + rehydrateIfNeeded (nobody reopens while in-flight)
         let qdURL = tmp.appendingPathComponent("quota_detail.json")
         let validQD = #"{"daily":[],"cycles":[],"devices":["mac"],"missing":[],"now":1000}"#
         try! validQD.write(to: qdURL, atomically: true, encoding: .utf8)
-        let qd = QuotaDetailRepository(fileURL: qdURL)
+        let qd = QuotaDetailSource(fileURL: qdURL)
         qd.rehydrateIfNeeded()
         precondition(qd.payload?.devices == ["mac"], "rehydrateIfNeeded must restore disk cache")
 
         let q1Started = DispatchSemaphore(value: 0)
         let q1Release = DispatchSemaphore(value: 0)
-        DataLoader.enqueueQuota(
+        UsageFeedLoader.enqueueQuota(
             json: #"{"daily":[],"cycles":[],"devices":["fresh"],"missing":[],"now":1001}"#,
             started: q1Started,
             release: q1Release
@@ -573,22 +573,22 @@ struct RepoCheck {
         qd.rehydrateIfNeeded()
         precondition(qd.payload?.devices == ["fresh"], "rehydrateIfNeeded after reopen reads fresh disk cache")
 
-        // 3. QuotaDetailRepository trim + reopen with load(force: false) while pre-trim task is still in-flight
+        // 3. QuotaDetailSource trim + reopen with load(force: false) while pre-trim task is still in-flight
         let q2Started = DispatchSemaphore(value: 0)
         let q2Release = DispatchSemaphore(value: 0)
         let q2FollowupStarted = DispatchSemaphore(value: 0)
         let q2FollowupRelease = DispatchSemaphore(value: 0)
-        DataLoader.enqueueQuota(
+        UsageFeedLoader.enqueueQuota(
             json: #"{"daily":[],"cycles":[],"devices":["stale-pre-trim"],"missing":[],"now":1002}"#,
             started: q2Started,
             release: q2Release
         )
-        DataLoader.enqueueQuota(
+        UsageFeedLoader.enqueueQuota(
             json: #"{"daily":[],"cycles":[],"devices":["reopened-false"],"missing":[],"now":1003}"#,
             started: q2FollowupStarted,
             release: q2FollowupRelease
         )
-        let callsBeforeFalse = DataLoader.quotaCallCount()
+        let callsBeforeFalse = UsageFeedLoader.quotaCallCount()
         qd.load(force: true)
         waitSemaphore(q2Started, label: "pre-trim load started before load(false) reopen")
         qd.clearMemoryCache()
@@ -597,7 +597,7 @@ struct RepoCheck {
         // Reopen while pre-trim task is still in-flight: must preserve single-flight and schedule follow-up
         qd.rehydrateIfNeeded()
         qd.load(force: false)
-        precondition(DataLoader.quotaCallCount() == callsBeforeFalse + 1,
+        precondition(UsageFeedLoader.quotaCallCount() == callsBeforeFalse + 1,
                      "single-flight must not start a concurrent quota detail task while pre-trim task is in-flight")
 
         q2Release.signal()
@@ -608,32 +608,32 @@ struct RepoCheck {
         waitUntil("reopened load(force: false) completes") {
             !qd.refreshing && qd.payload?.devices == ["reopened-false"]
         }
-        let diskAfterFalse = QuotaDetailRepository(fileURL: qdURL)
+        let diskAfterFalse = QuotaDetailSource(fileURL: qdURL)
         diskAfterFalse.rehydrateIfNeeded()
         precondition(diskAfterFalse.payload?.devices == ["reopened-false"],
                      "reopened load(force: false) follow-up must persist fresh disk cache")
 
-        // 4. QuotaDetailRepository trim + reopen with load(force: true) while pre-trim task is still in-flight
+        // 4. QuotaDetailSource trim + reopen with load(force: true) while pre-trim task is still in-flight
         let q3Started = DispatchSemaphore(value: 0)
         let q3Release = DispatchSemaphore(value: 0)
         let q3FollowupStarted = DispatchSemaphore(value: 0)
         let q3FollowupRelease = DispatchSemaphore(value: 0)
-        DataLoader.enqueueQuota(
+        UsageFeedLoader.enqueueQuota(
             json: #"{"daily":[],"cycles":[],"devices":["stale-pre-trim-force"],"missing":[],"now":1004}"#,
             started: q3Started,
             release: q3Release
         )
-        DataLoader.enqueueQuota(
+        UsageFeedLoader.enqueueQuota(
             json: #"{"daily":[],"cycles":[],"devices":["reopened-true"],"missing":[],"now":1005}"#,
             started: q3FollowupStarted,
             release: q3FollowupRelease
         )
-        let callsBeforeTrue = DataLoader.quotaCallCount()
+        let callsBeforeTrue = UsageFeedLoader.quotaCallCount()
         qd.load(force: true)
         waitSemaphore(q3Started, label: "pre-trim load started before load(true) reopen")
         qd.clearMemoryCache()
         qd.load(force: true)
-        precondition(DataLoader.quotaCallCount() == callsBeforeTrue + 1,
+        precondition(UsageFeedLoader.quotaCallCount() == callsBeforeTrue + 1,
                      "single-flight must not start a concurrent quota detail task on load(true) while pre-trim task is in-flight")
 
         q3Release.signal()
@@ -646,14 +646,14 @@ struct RepoCheck {
         }
 
         // 5. Original freshness and same-generation single-flight semantics remain intact
-        let callsAfterTrue = DataLoader.quotaCallCount()
+        let callsAfterTrue = UsageFeedLoader.quotaCallCount()
         qd.load(force: false)
-        precondition(DataLoader.quotaCallCount() == callsAfterTrue && !qd.refreshing,
+        precondition(UsageFeedLoader.quotaCallCount() == callsAfterTrue && !qd.refreshing,
                      "freshness window must skip redundant non-forced load")
 
         let sfStarted = DispatchSemaphore(value: 0)
         let sfRelease = DispatchSemaphore(value: 0)
-        DataLoader.enqueueQuota(
+        UsageFeedLoader.enqueueQuota(
             json: #"{"daily":[],"cycles":[],"devices":["same-gen"],"missing":[],"now":1006}"#,
             started: sfStarted,
             release: sfRelease
@@ -664,13 +664,13 @@ struct RepoCheck {
         sfRelease.signal()
         waitUntil("same-gen load completes") { !qd.refreshing && qd.payload?.devices == ["same-gen"] }
         drainMainQueue()
-        precondition(DataLoader.quotaCallCount() == callsAfterTrue + 1 && !qd.refreshing,
+        precondition(UsageFeedLoader.quotaCallCount() == callsAfterTrue + 1 && !qd.refreshing,
                      "non-forced load in same generation must not trigger duplicate follow-up request")
 
         // 6. DashboardRepository: forced refresh while in-flight, hidden before completion,
         //    must not launch while hidden and must catch up once on reopen within 30s freshness.
         dash.clearMemoryCache()
-        let dashBaseCalls = DataLoader.dashboardCallCount()
+        let dashBaseCalls = UsageFeedLoader.dashboardCallCount()
         let d1Started = DispatchSemaphore(value: 0)
         let d1Release = DispatchSemaphore(value: 0)
         let d1Finished = DispatchSemaphore(value: 0)
@@ -679,8 +679,8 @@ struct RepoCheck {
         let d2Finished = DispatchSemaphore(value: 0)
         let dash101 = #"{"daily":[],"models":[],"wrapped":{"total_tokens":101,"total_cost":1.0,"active_days":1,"streak_max":1,"streak_cur":1,"busiest":{"date":"","tokens":0},"top_model":{"name":"-","tokens":0},"hours":[],"weekday":[],"projects":[],"max_projs_day":0,"night_share":0,"first_day":"","achievements":[],"period":"all"}}"#
         let dash202 = #"{"daily":[],"models":[],"wrapped":{"total_tokens":202,"total_cost":2.0,"active_days":1,"streak_max":1,"streak_cur":1,"busiest":{"date":"","tokens":0},"top_model":{"name":"-","tokens":0},"hours":[],"weekday":[],"projects":[],"max_projs_day":0,"night_share":0,"first_day":"","achievements":[],"period":"all"}}"#
-        DataLoader.enqueueDashboard(json: dash101, started: d1Started, release: d1Release, finished: d1Finished)
-        DataLoader.enqueueDashboard(json: dash202, started: d2Started, release: d2Release, finished: d2Finished)
+        UsageFeedLoader.enqueueDashboard(json: dash101, started: d1Started, release: d1Release, finished: d1Finished)
+        UsageFeedLoader.enqueueDashboard(json: dash202, started: d2Started, release: d2Release, finished: d2Finished)
 
         dash.setVisible(true)
         dash.load(.all, force: false)
@@ -695,7 +695,7 @@ struct RepoCheck {
 
         precondition(dash.payload(for: .all)?.wrapped.total_tokens == 101,
                      "in-flight payload should still update cache")
-        precondition(DataLoader.dashboardCallCount() == dashBaseCalls + 1,
+        precondition(UsageFeedLoader.dashboardCallCount() == dashBaseCalls + 1,
                      "forced reload must not start while hidden")
 
         // Reopen within 30s freshness window: must run deferred forced reload exactly once.
@@ -707,13 +707,13 @@ struct RepoCheck {
         waitUntil("dashboard deferred forced payload applied") {
             dash.payload(for: .all)?.wrapped.total_tokens == 202
         }
-        precondition(DataLoader.dashboardCallCount() == dashBaseCalls + 2,
+        precondition(UsageFeedLoader.dashboardCallCount() == dashBaseCalls + 2,
                      "reopening within freshness must perform deferred forced reload once")
 
         // Subsequent non-forced load within 30s (e.g. onPageShown after onChange) must stay skipped.
         dash.load(.all, force: false)
         drainMainQueue()
-        precondition(DataLoader.dashboardCallCount() == dashBaseCalls + 2,
+        precondition(UsageFeedLoader.dashboardCallCount() == dashBaseCalls + 2,
                      "follow-up load must not fire a duplicate request within freshness")
 
         // Also if reopened BEFORE in-flight completes, completion still runs deferred reload once.
@@ -724,10 +724,10 @@ struct RepoCheck {
         let d4Release = DispatchSemaphore(value: 0)
         let dash303 = #"{"daily":[],"models":[],"wrapped":{"total_tokens":303,"total_cost":3.0,"active_days":1,"streak_max":1,"streak_cur":1,"busiest":{"date":"","tokens":0},"top_model":{"name":"-","tokens":0},"hours":[],"weekday":[],"projects":[],"max_projs_day":0,"night_share":0,"first_day":"","achievements":[],"period":"all"}}"#
         let dash404 = #"{"daily":[],"models":[],"wrapped":{"total_tokens":404,"total_cost":4.0,"active_days":1,"streak_max":1,"streak_cur":1,"busiest":{"date":"","tokens":0},"top_model":{"name":"-","tokens":0},"hours":[],"weekday":[],"projects":[],"max_projs_day":0,"night_share":0,"first_day":"","achievements":[],"period":"all"}}"#
-        DataLoader.enqueueDashboard(json: dash303, started: d3Started, release: d3Release)
-        DataLoader.enqueueDashboard(json: dash404, started: d4Started, release: d4Release)
+        UsageFeedLoader.enqueueDashboard(json: dash303, started: d3Started, release: d3Release)
+        UsageFeedLoader.enqueueDashboard(json: dash404, started: d4Started, release: d4Release)
 
-        let callsBeforeInFlightReopen = DataLoader.dashboardCallCount()
+        let callsBeforeInFlightReopen = UsageFeedLoader.dashboardCallCount()
         dash.setVisible(true)
         dash.load(.all, force: false)
         waitSemaphore(d3Started, label: "dashboard d3 started")
@@ -735,7 +735,7 @@ struct RepoCheck {
         dash.setVisible(false)
         dash.setVisible(true)
         dash.load(.all, force: false)
-        precondition(DataLoader.dashboardCallCount() == callsBeforeInFlightReopen + 1,
+        precondition(UsageFeedLoader.dashboardCallCount() == callsBeforeInFlightReopen + 1,
                      "reopen while in-flight must preserve single-flight")
         d3Release.signal()
         waitSemaphore(d4Started, label: "dashboard d4 started after d3 completion")
@@ -744,7 +744,7 @@ struct RepoCheck {
             dash.payload(for: .all)?.wrapped.total_tokens == 404
         }
         drainMainQueue()
-        precondition(DataLoader.dashboardCallCount() == callsBeforeInFlightReopen + 2,
+        precondition(UsageFeedLoader.dashboardCallCount() == callsBeforeInFlightReopen + 2,
                      "reopen while in-flight must trigger deferred forced reload only once")
 
         print("repo_reclaim_ok")

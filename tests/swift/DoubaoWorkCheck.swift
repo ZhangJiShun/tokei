@@ -52,7 +52,7 @@ private func asPeer(_ u: UsageSnapshot, at now: Date, named id: String = "peer")
 struct DoubaoWorkCheck {
     @MainActor
     static func main() throws {
-        L10n.forcedLanguage = AppLanguage.zh
+        Lingo.forcedLanguage = AppLanguage.zh
         let empty = try usage()
         try decoding(empty: empty)
         let union = try sessionUnion()
@@ -170,8 +170,8 @@ struct DoubaoWorkCheck {
         let zeroToday = try usage(doubao: activity([idA, idB], includeToday: false))
         try ensure(zeroToday.doubaoWorkStat.hasAnyActivity && zeroToday.doubaoWorkStat.periods.today.sessionCount == 0,
                    "已有会话时，今天为零的卡片也要保持活跃")
-        func line(_ u: UsageSnapshot, _ r: TimeSpan, _ vis: UsageToolVisibility = .allVisible) -> UsageSummaryBuilder.Line? {
-            UsageSummaryBuilder.line(forToolID: "doubaowork", usage: u, range: r, visibility: vis)
+        func line(_ u: UsageSnapshot, _ r: TimeSpan, _ vis: ToolVisibilitySet = .allVisible) -> UsageDigestBuilder.Line? {
+            UsageDigestBuilder.line(forToolID: "doubaowork", usage: u, range: r, visibility: vis)
         }
         let today = line(zeroToday, .today)!
         try ensure(today.sessions == 0 && today.activityLabel == "今日 新建会话", "分享要保留所选的零值区间")
@@ -187,15 +187,15 @@ struct DoubaoWorkCheck {
         let withQuota = line(try usage(doubao: live), .today)!
         try ensure(withQuota.extra?.contains("80%") == true && withQuota.tokens == nil, "分享要带真实的额度百分比，且不编 token")
 
-        let copied = UsageSummaryBuilder.text(usage: zeroToday, range: .today, visibility: .allVisible)
+        let copied = UsageDigestBuilder.text(usage: zeroToday, range: .today, visibility: .allVisible)
         try ensure(copied.contains("Doubao Work  0 今日 新建会话"), "纯文本要写出实际展示的指标")
         try ensure(!copied.contains("0 tok") && !copied.contains("成本") && !copied.contains("调用"), "纯文本不能编出用量")
-        var withoutDoubao = UsageToolVisibility.allVisible
+        var withoutDoubao = ToolVisibilitySet.allVisible
         withoutDoubao.doubaoWork = false
         try ensure(line(zeroToday, .today, withoutDoubao) == nil, "隐藏的卡片不能出现在分享里")
         try ensure(line(empty, .today) == nil, "旧的空快照不能生成分享卡片")
-        try ensure(UsageCardOrdering.tokens(for: "doubaowork", usage: merged, range: .today) == 0, "总量未知，排序时按 0")
-        let totals = UsageSummaryBuilder.totals(for: [cumulative])
+        try ensure(ToolCardSorting.tokens(for: "doubaowork", usage: merged, range: .today) == 0, "总量未知，排序时按 0")
+        let totals = UsageDigestBuilder.totals(for: [cumulative])
         try ensure(totals.sessions == 2 && totals.calls == 0 && totals.tokens == 0 && totals.cost == 0, "活动不能抬高 token 和成本合计")
     }
 

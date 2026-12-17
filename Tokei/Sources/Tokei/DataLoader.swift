@@ -6,7 +6,7 @@ import TokeiUpdateSecurity
 
 /// 采集器的 Swift 侧入口：找到采集器、拉起 Python 进程、取回并整理 JSON，
 /// 另外在本机直接读 Claude 桌面版的缓存拿额度（见文件下半部分的扩展）。
-final class DataLoader {
+final class UsageFeedLoader {
     /// 一次采集器运行的结果。
     struct ScriptResult {
         var stdout: String
@@ -401,7 +401,7 @@ private final class CollectorPipeOutput {
 // 桌面版每次请求「组织/…/usage」，响应会以 zstd 压缩的形式留在它的网络缓存里。
 // 这里直接读缓存拿到最新读数。首次全量找一遍，之后只看有变化的文件，并复用最近一次有效的那份。
 
-extension DataLoader {
+extension UsageFeedLoader {
     /// 缓存目录里的一个文件（只记扫描要用的信息）。
     fileprivate struct CacheFile {
         let location: String
@@ -906,7 +906,7 @@ extension DataLoader {
 
 // MARK: - zstd 解压与 DeepSeek Harness 会话副本
 
-extension DataLoader {
+extension UsageFeedLoader {
     private static let deepSeekPreparationLock = NSLock()
     private static let deepSeekMaxDecompressedSize = 2 * 1024 * 1024 * 1024
 

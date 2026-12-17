@@ -24,7 +24,7 @@ class LoadFailureHandlingTests(unittest.TestCase):
     def test_projects_failure_keeps_old_list(self):
         s = (SRC / "ProjectTrailView.swift").read_text()
         self.assertNotIn("?? []\n            DispatchQueue.main.async", s)
-        self.assertRegex(s, r"let list: \[TrailProject\]\? =")
+        self.assertRegex(s, r"let list: \[TrailEntry\]\? =")
         self.assertRegex(s, r"if let list \{\s*cached = list")
         self.assertIn("guard !inFlight else { return }", s)
         self.assertIn("scheduleRetry()", s)

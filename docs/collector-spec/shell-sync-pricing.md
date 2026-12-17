@@ -15,11 +15,11 @@
 
 查过 `Tokei/Sources/Tokei` 的调用点：
 - `--json --no-sync-snapshot`（主刷新）、`--json --no-sync-snapshot --local-only`（首屏）：读标准输出；
-  `DataLoader.runScript` 把所有 `_` 开头的键删掉后解码，`_errors` 只用来写日志。
+  `UsageFeedLoader.runScript` 把所有 `_` 开头的键删掉后解码，`_errors` 只用来写日志。
 - `--update-prices`（AppDelegate、设置页）、`--update-unknown`（设置页）：设置页读标准输出的最后几行显示结果。
 - 同步层（`Sync/`）用 `--write-sync --device-id 设备名 --sync-dir 目录` 生成本机快照：这两个参数盖过 config.json 里的
   同名设置（`sync.override_config`），App 读到的 Claude 额度经环境变量 `TOKEI_CLAUDE_QUOTA_JSON` 交给采集器。
-  App 以 `python3 -c <启动代码> <包内 collector 目录> 参数…` 运行（`DataLoader.scriptLauncherPython`，字节码缓存在
+  App 以 `python3 -c <启动代码> <包内 collector 目录> 参数…` 运行（`UsageFeedLoader.scriptLauncherPython`，字节码缓存在
   `~/.tokei/cache/pycache`，不写进 App 包）；Linux 设备下载发布页附件 `tokei-collector.pyz` 后 `python3 tokei-collector.pyz …`。
 - **SwiftBar 文本输出（不带参数的 `main()`）：App、安装脚本、文档都不再用，不实现。**
   不带参数、也不带任何已知命令时，新采集器照原来的参数解析走（只输出采集 JSON）。

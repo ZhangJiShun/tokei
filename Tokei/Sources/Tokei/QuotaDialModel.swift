@@ -183,7 +183,7 @@ enum QuotaDialBuilder {
     private static func provider(_ q: ProviderQuotaReport) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
         let w: [QuotaDialWindow] = q.quotaWindows.compactMap { x in
             guard x.usageKnown, let used = x.usedShare else { return nil }
-            return QuotaDialWindow(id: x.id, title: L10n.data(x.windowHeading),
+            return QuotaDialWindow(id: x.id, title: Lingo.data(x.windowHeading),
                                    remaining: max(0, min(100, 100 - used)), reset: x.resetEpoch,
                                    windowMinutes: x.windowLengthMin.map(Double.init), stale: q.windowIsStale(x),
                                    timeBased: x.id == "zed-cycle", updated: q.windowUpdated(x))

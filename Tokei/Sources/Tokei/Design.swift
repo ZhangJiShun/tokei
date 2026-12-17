@@ -3,7 +3,7 @@ import SwiftUI
 /// 面板背后的系统毛玻璃（`.popover` 材质，随系统深浅色和壁纸自动变化）。
 /// 面板本身的毛玻璃在窗口层画（见 PanelWindow.swift 里的 PanelContainerView，按面板轮廓裁形）；
 /// 这个视图给久坐提醒这类普通小窗用。
-struct VisualEffect: NSViewRepresentable {
+struct FrostedBackdrop: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .popover
 
     func makeNSView(context: Context) -> NSVisualEffectView {
@@ -24,7 +24,7 @@ private final class ClickThroughView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { return nil }
 }
 
-struct Tip: NSViewRepresentable {
+struct HoverHint: NSViewRepresentable {
     let caption: String
 
     func makeNSView(context: Context) -> NSView {
@@ -41,7 +41,7 @@ struct Tip: NSViewRepresentable {
 extension View {
     func tip(_ text: String) -> some View {
         let tipsAllowed = !RenderMode.offscreen && !OffscreenRender.suppressTips
-        return overlay { if tipsAllowed { Tip(caption: text) } }
+        return overlay { if tipsAllowed { HoverHint(caption: text) } }
     }
     /// 有内容才挂提示（nil 时什么都不加）。
     @ViewBuilder func optionalTip(_ text: String?) -> some View {
@@ -210,7 +210,7 @@ struct OffscreenGlass: View {
 // 毛玻璃之上的卡片:中性半透明 + 0.5pt 细边 + 顶部高光。工具色不参与卡片外观，
 // 只出现在圆点、进度条和命中环上；`tint` 参数保留，避免改动全部调用点。
 // 悬停只提亮，不缩放、不加投影——开着的时候不能做布局动画。
-struct Card<Content: View>: View {
+struct SurfaceCard<Content: View>: View {
     let tint: Color
     @ViewBuilder let content: () -> Content
     @State private var hover = false
@@ -371,7 +371,7 @@ extension EnvironmentValues {
 }
 
 // 额度页用的细进度条：底下一条轨道，上面按百分比盖一段填充。
-struct MiniBar: View {
+struct SlimBar: View {
     /// 填充百分比，0 到 100。
     let percent: Double
     let tint: Color
@@ -429,7 +429,7 @@ struct MiniBar: View {
 }
 
 // 模型、项目共用的排行条：中性轨道上盖一段胶囊，长度按用量取对数刻度。
-struct StatBar: View {
+struct MeterBar: View {
     let title: String
     let tokenCount: Int
     var cnyCost: Double? = nil
@@ -480,7 +480,7 @@ struct StatBar: View {
 
 // 指标格子:小标签 + 数值。不再给每个指标配彩色图标——一张卡里 6 个图标只会分散注意力。
 // `icon` 参数保留，避免改动全部工具卡的调用点。
-struct MetricCell: View {
+struct FigureCell: View {
     let icon: String
     let caption: String
     let reading: String
@@ -503,7 +503,7 @@ struct MetricCell: View {
     }
 }
 
-struct RingMetricCell: View {
+struct RingFigureCell: View {
     let percent: Double
     let caption: String
     let tint: Color
@@ -575,7 +575,7 @@ struct RingMetricCell: View {
 }
 
 // 大号总量 + 右侧成本。成本是仅次于总量的第二关注点，抬到和总量同一行。
-struct CostHeadline: View {
+struct SpendHeadline: View {
     let value: String
     let caption: String
     let tint: Color
@@ -619,7 +619,7 @@ struct CostHeadline: View {
 
 // 自定义滑动分段控件(替代原生 segmented),选中态滑动高亮。曜石外观：
 // 透明槽 + 金色发丝边，选中项是淡金滑块 + 金色文字。
-struct SegmentedTabs: View {
+struct PillTabs: View {
     @Binding var sel: TimeSpan
     // 高亮若直接跟 sel，要等数据重载完才会动，点下去像没反应；所以先动本地状态，之后再和外部对齐。
     @State private var highlighted: TimeSpan

@@ -48,7 +48,7 @@ if let folder = launchOutput("--make-iconset", default: "/tmp/AppIcon.iconset") 
 
 // 离屏截图检查各语言排版：Tokei --lang en --shot /tmp/en.png
 if let language = launchArgument(after: "--lang") {
-    L10n.forcedLanguage = AppLanguage(rawValue: language)
+    Lingo.forcedLanguage = AppLanguage(rawValue: language)
 }
 
 if launchArguments.contains("--no-backdrop") { RenderMode.transparentBackdrop = true }
@@ -68,21 +68,21 @@ if let skin = launchArgument(after: "--skin") {
 }
 
 if let mode = launchArgument(after: "--mode") {
-    let pages: [String: PanelView.PanelMode] = [
+    let pages: [String: PanelRoot.PanelMode] = [
         "cards": .cards, "quota": .quotaHistory, "dashboard": .dashboard, "news": .news,
         "accounts": .accounts, "projects": .projects, "tools": .tools, "settings": .settings,
     ]
-    PanelView.initialMode = pages[mode] ?? .cards
+    PanelRoot.initialMode = pages[mode] ?? .cards
 }
 if let tools = launchList(after: "--expand") {
-    PanelView.initialExpandedTools = tools
+    PanelRoot.initialExpandedTools = tools
 }
 
 // 额度明细的只读样例文件只给总览 / 额度页的离屏截图用，进不了正常启动。
 let offlineShot = RenderMode.isOfflineShot
-QuotaDetailRepository.fixtureMode = offlineShot  // 只有离屏截图才读样例
+QuotaDetailSource.fixtureMode = offlineShot  // 只有离屏截图才读样例
 if launchArguments.contains("--quota-detail-json") {
-    let pageAllowsFixture = PanelView.initialMode == .cards || PanelView.initialMode == .quotaHistory
+    let pageAllowsFixture = PanelRoot.initialMode == .cards || PanelRoot.initialMode == .quotaHistory
     guard offlineShot, launchArguments.contains("--shot"), pageAllowsFixture,
           let file = launchArgument(after: "--quota-detail-json"), !file.hasPrefix("--") else {
         fputs("Tokei --quota-detail-json needs --usage <file> and --shot <file>, in cards or quota mode\n", stderr)
@@ -95,19 +95,19 @@ if launchArguments.contains("--quota-detail-json") {
         fputs("Tokei --quota-detail-json: \(reason)\n", stderr)
         exit(EX_DATAERR)
     }
-    QuotaDetailRepository.fixtureURL = fixture
+    QuotaDetailSource.fixtureURL = fixture
 }
 
-if launchArguments.contains("--expand-models") { PanelView.expandModelsForShot = true }
+if launchArguments.contains("--expand-models") { PanelRoot.expandModelsForShot = true }
 
 // 设置子页：--settings-page appearance|menubar|aiTools|privacy|sync|data，不写就是目录。
 // 旧写法 --tab general|reminders|tools、backup、maintenance 也认，映射见 SettingsPage.named。
 private let settingsFlag = launchArguments.contains("--settings-page") ? "--settings-page" : "--tab"
 if let page = launchArgument(after: settingsFlag) {
-    PanelView.initialSettingsPage = SettingsPage.named(page)
+    PanelRoot.initialSettingsPage = SettingsPage.named(page)
 }
 if let open = launchList(after: "--settings-open") {
-    PanelView.initialSettingsOpen = open
+    PanelRoot.initialSettingsOpen = open
 }
 
 if let path = launchOutput("--share-shot", default: "/tmp/tokei_share.png") { ShareShot.run(path: path) }

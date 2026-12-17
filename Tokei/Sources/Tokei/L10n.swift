@@ -12,7 +12,7 @@ extension AppLanguage: Identifiable {
     var id: String { self.rawValue }
 }
 
-enum L10n {
+enum Lingo {
     /// 测试与离屏截图入口会设置它；输出始终是中文。
     static var forcedLanguage: AppLanguage? = .zh
 
@@ -92,5 +92,5 @@ func L(_ key: String) -> String { key }
 
 /// 带参数的界面文案，如 `L("额度来源 %@ · %@", source, updated)`。
 func L(_ key: String, _ values: Any...) -> String {
-    L10n.format(key, values)
+    Lingo.format(key, values)
 }

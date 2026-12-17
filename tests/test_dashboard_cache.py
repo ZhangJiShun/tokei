@@ -254,7 +254,7 @@ class SwiftSourceRuleTests(unittest.TestCase):
         self.assertIsNotNone(prewarm)
         self.assertAllIn(["guard quotaDetailPrewarmPending, popoverVisible else { return }",
                           "quotaDetailPrewarmPending = false",
-                          "QuotaDetailRepository.shared.load(force: false)"], prewarm)
+                          "QuotaDetailSource.shared.load(force: false)"], prewarm)
         # 看板仓库：同一区间不并发重复拉；清内存时作废在途结果。
         self.assertAllIn(["private var inFlight: [String: Int] = [:]",
                           "memoryGeneration &+= 1",

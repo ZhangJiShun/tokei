@@ -6,7 +6,7 @@ import IOKit
 // 连续用机（中间没有长时间空闲）满了设定的分钟数，就弹一个自绘浮窗提醒起身；人一走开，计时自动清零。
 // 用自绘浮窗而不是系统通知：临时签名的 App 发通知常被系统拒收，浮窗不挑签名、一定能弹出来。
 // 注意：它量的是「连续用机」，不是真实坐姿——看视频、开会不动键鼠也会被当成离开。
-final class SitReminder: ObservableObject {
+final class SeatBreakReminder: ObservableObject {
     private var checkTimer: Timer?
     /// 这一段连续用机从什么时候算起；nil = 当前不在计时。
     private var streakStart: Date?
@@ -143,7 +143,7 @@ final class SitReminder: ObservableObject {
     private func showNudge(_ text: String) {
         DispatchQueue.main.async(execute: {
             Self.playChime()
-            ReminderHUD.show(title: L("久坐提醒"), body: text)
+            BreakToast.show(title: L("久坐提醒"), body: text)
         })
     }
 
@@ -166,14 +166,14 @@ final class SitReminder: ObservableObject {
 }
 
 // 屏幕右上角的浮窗提醒（无边框 NSPanel 里放 SwiftUI），4.5 秒后淡出。
-enum ReminderHUD {
+enum BreakToast {
     private static var current: NSPanel?
     private static let size = CGSize(width: 320, height: 80)
 
     static func show(title: String, body text: String) {
         current?.close()
         let frame = NSRect(origin: .zero, size: size)
-        let content = NSHostingView(rootView: ReminderHUDView(title: title, message: text))
+        let content = NSHostingView(rootView: BreakToastView(title: title, message: text))
         content.frame = frame
 
         let hud = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -208,7 +208,7 @@ enum ReminderHUD {
     }
 }
 
-struct ReminderHUDView: View {
+struct BreakToastView: View {
     let title: String
     let message: String
 
@@ -242,7 +242,7 @@ struct ReminderHUDView: View {
             .frame(width: 320, height: 80, alignment: Alignment.leading)
         // 底层用系统毛玻璃，深浅色自动跟着系统走
         return card
-            .background { VisualEffect() }
+            .background { FrostedBackdrop() }
             .clipShape(shape)
             .overlay(shape.strokeBorder(Theme.cardEdge, lineWidth: 0.5))
     }

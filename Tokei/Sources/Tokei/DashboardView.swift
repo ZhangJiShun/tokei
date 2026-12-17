@@ -133,7 +133,7 @@ struct DashboardView: View, Equatable {
     @ViewBuilder
     private var sections: some View {
         if let wrapped = shown.wrapped, wrapped.total_tokens > 0 {
-            WrappedView(data: wrapped, period: $selection.wrappedPeriod) { loadWrapped($0) }
+            RecapView(data: wrapped, period: $selection.wrappedPeriod) { loadWrapped($0) }
                 .staggerIn(0)
         }
         if !shown.models.isEmpty {

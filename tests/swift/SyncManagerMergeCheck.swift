@@ -19,7 +19,7 @@ private func expect(_ condition: @autoclosure () -> Bool, _ reason: String) {
 @main
 struct SyncManagerMergeCheck {
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        Lingo.forcedLanguage = .zh
         let local = try usage()
         let boundaries = SyncManager.currentRangeBounds()
         let empty = CodexSpan()

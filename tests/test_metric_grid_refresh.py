@@ -34,8 +34,8 @@ def assemble_harness():
             block_from(design, "struct RevealGrow: Equatable"),
             block_from(design, "private struct RevealGrowKey: EnvironmentKey"),
             block_from(design, "extension EnvironmentValues {\n    var revealGrow")]),
-        "PRODUCTION_CELLS": block_from(design, "struct MetricCell: View") + "\n"
-                            + block_from(design, "struct RingMetricCell: View"),
+        "PRODUCTION_CELLS": block_from(design, "struct FigureCell: View") + "\n"
+                            + block_from(design, "struct RingFigureCell: View"),
         "PRODUCTION_METRIC": block_from(panel, "struct Metric {"),
         "PRODUCTION_IDENTITY": block_from(panel, identity_marker) if identity_marker in panel else "",
         "PRODUCTION_GRID": "@ViewBuilder\n" + block_from(panel, "func metricGrid("),

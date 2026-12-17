@@ -2,17 +2,17 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
-struct PanelView: View {
+struct PanelRoot: View {
     let store: Store
     /// 面板视图树观察闸门而不是直接观察 Store：面板收起时 Store 的变化不会重算整棵树（见 StoreGate）。
     @ObservedObject var gate: StoreGate
     @ObservedObject var trimModel: PanelTrimModel
-    @ObservedObject var layout: PanelLayoutContext
+    @ObservedObject var layout: PanelSizingContext
     var scrollable: Bool
     /// 背景色、设置页「有数据」名单的缓存：没有变化的输入就不重新构造三十多张工具卡。
     @State var derivedCache = DerivedCache()
 
-    init(store: Store, layout: PanelLayoutContext = PanelLayoutContext(), scrollable: Bool = true) {
+    init(store: Store, layout: PanelSizingContext = PanelSizingContext(), scrollable: Bool = true) {
         self.store = store
         self._gate = ObservedObject(wrappedValue: store.gate)
         self._trimModel = ObservedObject(wrappedValue: store.panelTrimModel)
@@ -60,9 +60,9 @@ struct PanelView: View {
     /// 离屏截图用：`--settings-open a,b` 让这几个折叠行一开始就展开。
     static var initialSettingsOpen: Set<String> = []
     /// 设置页当前打开的子页（nil = 目录）。
-    @State var settingsPage: SettingsPage? = PanelView.initialSettingsPage
+    @State var settingsPage: SettingsPage? = PanelRoot.initialSettingsPage
     /// 总览列表里展开了详情的工具。
-    @State var expandedTools: Set<String> = PanelView.initialExpandedTools
+    @State var expandedTools: Set<String> = PanelRoot.initialExpandedTools
     @State var notificationTool: String?
     /// 总览表盘当前看哪个工具（记住上次的选择；失效时退回第一个有额度的工具）。
     @AppStorage("overviewDialTool") var dialToolID = ""
@@ -109,7 +109,7 @@ struct PanelView: View {
     static var initialMode: PanelMode = .cards
     /// 离屏截图（--reset-feed）注入了公告数据的产品：强制显示它们的「额外重置」胶囊、角标和卡片块。
     static var resetPreviewSources: Set<ResetSource> = []
-    @State var mode: PanelMode = PanelView.initialMode
+    @State var mode: PanelMode = PanelRoot.initialMode
     /// 正在后面悄悄搭的下一页（见 `go(to:)`）：搭好、提交完，下一轮才正式换成 `mode`。
     @State var incoming: PanelMode?
     /// 留着不拆的主页面（2026-12-04 方案 4「页面常驻」，见 `keepablePageKeys`）：切走只是藏到后面，切回来不用重搭，
@@ -122,12 +122,12 @@ struct PanelView: View {
     /// 「统计」标签里上次看的是额度页还是用量（数据页）：点底部「统计」回到这一半。
     @State var lastStatsMode: PanelMode = .quotaHistory
     /// 「资讯」页顶部「热点 | 日报」停在哪一边（面板开着期间记住，切走再回来不变）。
-    @State var newsSection: NewsSection = PanelView.initialNewsSection
+    @State var newsSection: NewsSection = PanelRoot.initialNewsSection
     /// 日报翻天时自增，通知外部滚动区回到顶部。
     @State var newsScrollTopTick = 0
     /// 离屏截图（--news-section daily）从日报那一边开始。
     static var initialNewsSection: NewsSection = .hot
-    @State var trailProjects: [TrailProject]?
+    @State var trailProjects: [TrailEntry]?
     /// 静置回收会卸载子页面视图树；这几份轻量选择留在 PanelView，重开时沿用上次的统计区间与跨度。
     @State var dashboardSelection = DashboardSelectionState()
     @State var quotaSelection = QuotaHistorySelectionState()
@@ -137,7 +137,7 @@ struct PanelView: View {
         /// 额度页、数据页同属底部「统计」标签。
         var isStats: Bool { self == .quotaHistory || self == .dashboard }
         /// 页面的身份：统计的额度、用量是同一页里的两半（页内切换），算一页。
-        var pageKey: String { isStats ? PanelView.statsTabID : rawValue }
+        var pageKey: String { isStats ? PanelRoot.statsTabID : rawValue }
     }
     /// 常驻页名单。记着搭它们时的皮肤：换皮肤整棵内容树重建（`contentIdentity`），旧名单跟着作废，不会一口气把几页全重搭。
     struct KeptPages: Equatable {
@@ -249,8 +249,8 @@ struct PanelView: View {
     @State var copyFeedback = false
     @State var copiedToolID: String?
 
-    var toolVisibility: UsageToolVisibility {
-        let flags = UsageToolVisibility(
+    var toolVisibility: ToolVisibilitySet {
+        let flags = ToolVisibilitySet(
             claude: showClaude, codex: showCodex, gemini: showGemini, cursor: showCursor,
             zed: showZed, sub2api: showSub2API, zai: showZai, grok: showGrok, grokBot: showGrokBot,
             doubaoWork: showDoubaoWork, qoder: showQoder, qoderwork: showQoderWork,
@@ -691,7 +691,7 @@ struct PanelView: View {
     func pageScroll(for m: PanelMode) -> some View {
         if m == .projects {
             ScrollView {
-                ProjectTrailView(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
+                ProjectTrailPage(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
                     .fillWidth(.topLeading)
                     .padding(.horizontal, Theme.outerPad)
                     .padding(.vertical, 4)
@@ -926,7 +926,7 @@ struct PanelView: View {
                     openSettings(.aiTools, row: row)
                 }
             } else if m == .projects {
-                ProjectTrailView(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
+                ProjectTrailPage(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
             } else if m == .news {
                 // 资讯页切走只是藏到后面（常驻）：只在它正显示着时才算面板可见——联网刷新、「看过」记录都跟着停。
                 NewsPageView(store: NewsStore.shared, section: newsSection,
@@ -1243,7 +1243,7 @@ struct PanelView: View {
         let cards = cachedToolCards(for: u)
         let fullCards = LazyToolCards { self.toolCards(for: u) }
         let tools = dialTools(for: u, cards: cards)
-        let lines = UsageSummaryBuilder.toolLines(usage: u, range: sel, visibility: toolVisibility)
+        let lines = UsageDigestBuilder.toolLines(usage: u, range: sel, visibility: toolVisibility)
             .filter { $0.id != "codex_reserve" }   // Reserve 的用量并在 Codex 详情里，不单算一行
         let lineByID = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let shown = cards.filter { ($0.visible && $0.active) || $0.id == notificationTool }
@@ -1297,7 +1297,7 @@ struct PanelView: View {
             // 分段控件、数字滚动、占比条伸缩都是原来那一套，只是挪到了这里。
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    SegmentedTabs(sel: $sel)
+                    PillTabs(sel: $sel)
                     if hasMultipleDevices { deviceScopePicker }
                 }
                 .padding(Self.hubInset)
@@ -1340,8 +1340,8 @@ struct PanelView: View {
     }
 
     /// 全部工具合计：总量、成本、按工具的占比条（前 4 名 + 其他）。账号级用量不并入。
-    func overviewHero(lines: [UsageSummaryBuilder.Line], cards: [ToolCardItem], embedded: Bool = false) -> some View {
-        let t = UsageSummaryBuilder.totals(for: lines)
+    func overviewHero(lines: [UsageDigestBuilder.Line], cards: [ToolCardItem], embedded: Bool = false) -> some View {
+        let t = UsageDigestBuilder.totals(for: lines)
         let tint = Dictionary(cards.map { ($0.id, $0.tint) }, uniquingKeysWith: { a, _ in a })
         let name = Dictionary(cards.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let ranked = lines.filter { ($0.tokens ?? 0) > 0 }.sorted { ($0.tokens ?? 0) > ($1.tokens ?? 0) }
@@ -1410,7 +1410,7 @@ struct PanelView: View {
     @State var zedAuthorizing = false
     @State var zedAuthorizationResult = ""
     /// 设置页里当前展开的折叠行（键是各行自己起的名字）。
-    @State var settingsOpen: Set<String> = PanelView.initialSettingsOpen
+    @State var settingsOpen: Set<String> = PanelRoot.initialSettingsOpen
     /// 深链跳到设置某一行时闪一下的那一行（settingsDisclosureRow 的 key）；闪完清空。
     @State var settingsFlashKey: String?
     @AppStorage("syncDir") var syncDir = ""
@@ -1425,7 +1425,7 @@ struct PanelView: View {
     @AppStorage(KeyboardLock.blockMouseKey) var keyboardLockBlockMouse = true
     @AppStorage(KeyboardLock.holdKey) var keyboardLockHold = true
     @AppStorage(MenuBarDensity.defaultsKey) var menuBarDensity = MenuBarDensity.full.rawValue
-    @AppStorage(PanelFontSize.defaultsKey) var panelFontSize = PanelFontSize.small.rawValue
+    @AppStorage(TextScaleChoice.defaultsKey) var panelFontSize = TextScaleChoice.small.rawValue
 
     /// 防休眠时长（小工具页和「快捷」弹层共用）；记住上次的选择，重开 App 不回到「无限期」。
     @AppStorage("keepAwakeMinutes") var toolsAwakeMinutes = 0
@@ -1533,7 +1533,7 @@ struct CycleSpendRow: View {
     let tool: String
     let account: String?
     let reset: Int?
-    @ObservedObject private var cycleDetail = QuotaDetailRepository.shared
+    @ObservedObject private var cycleDetail = QuotaDetailSource.shared
 
     var body: some View {
         if let cycle = cycleDetail.payload?.currentCycle(for: tool, account: account, endingAt: reset),

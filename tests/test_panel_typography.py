@@ -40,7 +40,7 @@ class PanelFontScaleTests(unittest.TestCase):
     def test_font_size_setting_persists_with_small_default(self):
         parts = sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift"))
         source = "\n".join(p.read_text() for p in parts)
-        for needle in ("@AppStorage(PanelFontSize.defaultsKey)", "PanelFontSize.small.rawValue",
+        for needle in ("@AppStorage(TextScaleChoice.defaultsKey)", "TextScaleChoice.small.rawValue",
                        'settingsControlRow(L("字体大小"))', "selection: $panelFontSize"):
             self.assertIn(needle, source)
 

@@ -23,7 +23,7 @@ struct CodexAccountCard: View {
     }
 
     var body: some View {
-        Card(tint: Theme.codex) {
+        SurfaceCard(tint: Theme.codex) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .tool(.codex), name: "Codex") { EmptyView() }
                 AccountIdentityLine(identity: codex.accountLabel?.accountEmail, plan: codex.planName, tint: Theme.codex,
@@ -191,7 +191,7 @@ struct ClaudeAccountsCard: View {
         let accounts = order.compactMap { n in all.first { $0.accountBadge == n } }
         let shown = AccountSegment.shown(numbers: accounts.map(\.accountBadge),
                                          live: accounts.filter(\.isSignedIn).map(\.accountBadge), picked: picked)
-        Card(tint: Theme.claude) {
+        SurfaceCard(tint: Theme.claude) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .tool(.claude), name: "Claude") {
                     if accounts.count >= 2, let shown {
@@ -487,7 +487,7 @@ struct GrokAccountCard: View {
         let state = GrokQuotaCardState.resolve(
             hasQuota: grok.usedPctNow != nil, authExpired: grok.loginExpired == true,
             liveEnabled: liveEnabled, loginFileExists: GrokQuotaCardState.loginFileExists())
-        Card(tint: Theme.grok) {
+        SurfaceCard(tint: Theme.grok) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .mask("grok", Theme.tPrimary), name: "Grok") {
                     switch state {
@@ -558,7 +558,7 @@ struct GrokBotAccountCard: View {
             AccountWindow(id: w.id.isEmpty ? "w\(i)" : w.id, title: w.windowHeading, remaining: remainingPercent(w.usedShare),
                           reset: w.resetEpoch, tier: i, stale: quota.staleFlag, minutes: w.windowLengthMin.map(Double.init))
         }
-        Card(tint: Theme.grokBot) {
+        SurfaceCard(tint: Theme.grokBot) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .mask("grok", Theme.grokBot), name: "Grok Bot") {
                     if let plan = quota.planName, !plan.isEmpty { AccountChip(text: plan, color: Theme.grokBot) }
@@ -633,7 +633,7 @@ struct AntigravityAccountCard: View {
 
     var body: some View {
         let groups = groups
-        Card(tint: Theme.gemini) {
+        SurfaceCard(tint: Theme.gemini) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .tool(.antigravity), name: "Antigravity") {
                     if let plan = quota.planName, !plan.isEmpty { AccountChip(text: plan, color: Theme.gemini) }

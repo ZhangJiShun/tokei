@@ -25,7 +25,7 @@ class SyncReuseTests(unittest.TestCase):
         do_sync_end = self.app_store.index("func startAutoSync", do_sync_start)
         do_sync_body = self.app_store[do_sync_start:do_sync_end]
 
-        self.assertIn("DataLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)", do_sync_body)
+        self.assertIn("UsageFeedLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)", do_sync_body)
         self.assertIn("self.syncManager.synchronize(snapshotCommand: snapshotCommand)", do_sync_body)
         self.assertNotIn("self.refresh()", do_sync_body, "同步成功后不得无条件再跑一轮完整本地扫描")
         self.assertIn("self.refreshAfterSuccessfulSync()", do_sync_body)
@@ -204,10 +204,10 @@ enum SkinChoice {
     static func resolve(_ s: String, date: Date) -> PanelSkin { .standard }
 }
 enum SkinRuntime { static var current: PanelSkin = .standard }
-final class KeepAwake { var onStateChange: (() -> Void)? }
+final class AwakeHold { var onStateChange: (() -> Void)? }
 final class KeyboardLock { var hidePanel: (() -> Void)?; var isBlocked: (() -> Bool)?; var locked = false }
 final class WipeScreen { var hidePanel: (() -> Void)?; var isBlocked: (() -> Bool)?; var active = false }
-final class SitReminder {}
+final class SeatBreakReminder {}
 struct QuotaAlertSample {
     var used: Double? = nil
     var updated: Int? = nil
@@ -253,8 +253,8 @@ final class DashboardRepository {
     func load(_ scope: Scope, force: Bool) {}
     func clearMemoryCache() {}
 }
-final class QuotaDetailRepository {
-    static let shared = QuotaDetailRepository()
+final class QuotaDetailSource {
+    static let shared = QuotaDetailSource()
     func load(force: Bool) {}
     func clearMemoryCache() {}
 }
@@ -278,8 +278,8 @@ struct QuotaCapture {
     var grokUpdated: Int?
 }
 
-final class QuotaHistoryStore: ObservableObject {
-    static let shared = QuotaHistoryStore(fileURL: URL(fileURLWithPath: "/dev/null"))
+final class QuotaTrailStore: ObservableObject {
+    static let shared = QuotaTrailStore(fileURL: URL(fileURLWithPath: "/dev/null"))
     private let lock = NSLock()
     private(set) var recordedCaptures: [QuotaCapture] = []
     init(fileURL: URL) {}
@@ -384,7 +384,7 @@ final class SyncManager {
     }
 }
 
-enum DataLoader {
+enum UsageFeedLoader {
     static let fullScanTimeout: TimeInterval = 600
     static let routineScanTimeout: TimeInterval = 180
     static var onLoad: ((TimeInterval, Bool, @escaping (UsageSnapshot?) -> Void) -> Void)?
@@ -465,20 +465,20 @@ enum StoreTimingBehaviorCheck {
         // 不得复用旧 localUsage 并发重读 peers 或用旧结果覆盖新结果。
         do {
             let store = makeStore()
-            QuotaHistoryStore.shared.resetCount()
+            QuotaTrailStore.shared.resetCount()
             var peerVal = 10
             store.syncManager.onLoadPeers = {
                 PeerLoadReport(peers: [try! makePeer(claudeTodayIn: peerVal)], issues: [])
             }
-            DataLoader.onLoad = { _, _, cb in
+            UsageFeedLoader.onLoad = { _, _, cb in
                 DispatchQueue.main.async { cb(try! makeUsage(claudeTodayIn: 100)) }
             }
             store.refresh()
             pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 110 }
-            precondition(QuotaHistoryStore.shared.count == 1, "Initial full refresh should record 1 history point")
+            precondition(QuotaTrailStore.shared.count == 1, "Initial full refresh should record 1 history point")
 
             var pendingLoadCallback: ((UsageSnapshot?) -> Void)?
-            DataLoader.onLoad = { _, _, cb in pendingLoadCallback = cb }
+            UsageFeedLoader.onLoad = { _, _, cb in pendingLoadCallback = cb }
             let callsBeforeSecondRefresh = store.syncManager.loadPeersCalls
 
             store.refresh()
@@ -494,7 +494,7 @@ enum StoreTimingBehaviorCheck {
             syncCompletion?(GitSyncResult(code: .success, output: "ok"))
             pumpMain(for: 0.08)
 
-            // 完整刷新仍在等待 DataLoader，绝对不能在此期间用旧 local 触发 loadPeers
+            // 完整刷新仍在等待 UsageFeedLoader，绝对不能在此期间用旧 local 触发 loadPeers
             precondition(
                 store.syncManager.loadPeersCalls == callsBeforeSecondRefresh,
                 "refreshAfterSuccessfulSync must check refreshInFlight first instead of launching peer-only merge with stale local (calls: \\(store.syncManager.loadPeersCalls) vs \\(callsBeforeSecondRefresh))"
@@ -506,7 +506,7 @@ enum StoreTimingBehaviorCheck {
             pumpMain(for: 0.08)
             precondition(store.localUsage?.claudeStat.periods.today.inputTokens == 200)
             precondition(store.usage?.claudeStat.periods.today.inputTokens == 250)
-            precondition(QuotaHistoryStore.shared.count == 2, "Expected 2 history captures, got \\(QuotaHistoryStore.shared.count)")
+            precondition(QuotaTrailStore.shared.count == 2, "Expected 2 history captures, got \\(QuotaTrailStore.shared.count)")
             print("case1-ok")
         }
 
@@ -514,12 +514,12 @@ enum StoreTimingBehaviorCheck {
         // lastLocalSuccessAt 不得早于 merge 发布，且旧 local 不得覆盖新结果。
         do {
             let store = makeStore()
-            QuotaHistoryStore.shared.resetCount()
+            QuotaTrailStore.shared.resetCount()
             var peerVal = 10
             store.syncManager.onLoadPeers = {
                 PeerLoadReport(peers: [try! makePeer(claudeTodayIn: peerVal)], issues: [])
             }
-            DataLoader.onLoad = { _, _, cb in
+            UsageFeedLoader.onLoad = { _, _, cb in
                 DispatchQueue.main.async { cb(try! makeUsage(claudeTodayIn: 100)) }
             }
             store.refresh()
@@ -545,9 +545,9 @@ enum StoreTimingBehaviorCheck {
             store.doSync()
             pumpMainUntil { peerEnteredFlag }
 
-            // 仅重读 peers 期间来了一个外部刷新：不得忽略，DataLoader 必须立刻开跑并先完成返回 300
+            // 仅重读 peers 期间来了一个外部刷新：不得忽略，UsageFeedLoader 必须立刻开跑并先完成返回 300
             var fullLoadStarted = false
-            DataLoader.onLoad = { _, _, cb in
+            UsageFeedLoader.onLoad = { _, _, cb in
                 fullLoadStarted = true
                 cb(try! makeUsage(claudeTodayIn: 300))
             }
@@ -578,29 +578,29 @@ enum StoreTimingBehaviorCheck {
             precondition(store.localUsage?.claudeStat.periods.today.inputTokens == 300, "New local 300 must not be overwritten by old 100")
             precondition(store.usage?.claudeStat.periods.today.inputTokens == 360, "Expected 300 + 60 = 360, got \\(store.usage?.claudeStat.periods.today.inputTokens ?? -1)")
             precondition(store.lastLocalSuccessAt != initialSuccessAt, "lastLocalSuccessAt should advance once 300 publishes")
-            precondition(QuotaHistoryStore.shared.count == 2, "Peer-only reload must not record extra history; expected 2, got \\(QuotaHistoryStore.shared.count)")
+            precondition(QuotaTrailStore.shared.count == 2, "Peer-only reload must not record extra history; expected 2, got \\(QuotaTrailStore.shared.count)")
             print("case2-ok")
         }
 
         // Case 3: 同步中已有完整刷新失败（含 force 跟进也失败）时，不得丢失 peers 更新，也不得重报历史。
         do {
             let store = makeStore()
-            QuotaHistoryStore.shared.resetCount()
+            QuotaTrailStore.shared.resetCount()
             var peerVal = 10
             store.syncManager.onLoadPeers = {
                 PeerLoadReport(peers: [try! makePeer(claudeTodayIn: peerVal)], issues: [])
             }
-            DataLoader.onLoad = { _, _, cb in
+            UsageFeedLoader.onLoad = { _, _, cb in
                 DispatchQueue.main.async { cb(try! makeUsage(claudeTodayIn: 100)) }
             }
             store.refresh()
             pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 110 }
-            let historyAfterInitial = QuotaHistoryStore.shared.count
+            let historyAfterInitial = QuotaTrailStore.shared.count
 
             var loadAttempt = 0
             var forceFlags: [Bool] = []
             var firstCb: ((UsageSnapshot?) -> Void)?
-            DataLoader.onLoad = { _, force, cb in
+            UsageFeedLoader.onLoad = { _, force, cb in
                 loadAttempt += 1
                 forceFlags.append(force)
                 if loadAttempt == 1 {
@@ -630,25 +630,25 @@ enum StoreTimingBehaviorCheck {
             precondition(forceFlags == [false, true], "Expected follow-up refresh to pass forceQuotaRefresh=true, got \\(forceFlags)")
             precondition(store.lastRefreshFailed == true)
             precondition(store.usage?.claudeStat.periods.today.inputTokens == 190, "Peer update 90 lost after failed refresh + force follow-up! Got \\(store.usage?.claudeStat.periods.today.inputTokens ?? -1)")
-            precondition(QuotaHistoryStore.shared.count == historyAfterInitial, "Failed refresh + peer reload must not re-record stale history")
+            precondition(QuotaTrailStore.shared.count == historyAfterInitial, "Failed refresh + peer reload must not re-record stale history")
             print("case3-ok")
         }
 
         // Case 4: 连续仅重读 peers 时不重复上报过时额度历史，且只读到最新 peers。
         do {
             let store = makeStore()
-            QuotaHistoryStore.shared.resetCount()
+            QuotaTrailStore.shared.resetCount()
             var peerVal = 15
             store.syncManager.onLoadPeers = {
                 PeerLoadReport(peers: [try! makePeer(claudeTodayIn: peerVal)], issues: [])
             }
-            DataLoader.onLoad = { _, _, cb in
+            UsageFeedLoader.onLoad = { _, _, cb in
                 DispatchQueue.main.async { cb(try! makeUsage(claudeTodayIn: 100)) }
             }
             store.refresh()
             pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 115 }
             let baseSuccessAt = store.lastLocalSuccessAt
-            precondition(QuotaHistoryStore.shared.count == 1)
+            precondition(QuotaTrailStore.shared.count == 1)
 
             store.syncManager.onSynchronize = { _, cb in
                 DispatchQueue.main.async { cb(GitSyncResult(code: .success, output: "ok")) }
@@ -663,7 +663,7 @@ enum StoreTimingBehaviorCheck {
             pumpMain(for: 0.05)
 
             precondition(store.lastLocalSuccessAt == baseSuccessAt, "Peer-only reload must not modify lastLocalSuccessAt")
-            precondition(QuotaHistoryStore.shared.count == 1, "Peer-only reload must not re-report stale quota history (count=\\(QuotaHistoryStore.shared.count))")
+            precondition(QuotaTrailStore.shared.count == 1, "Peer-only reload must not re-report stale quota history (count=\\(QuotaTrailStore.shared.count))")
             print("case4-ok")
         }
 

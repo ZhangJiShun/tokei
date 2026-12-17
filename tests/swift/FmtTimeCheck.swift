@@ -15,7 +15,7 @@ private func shifted(_ reference: Date, by seconds: Int) -> Date {
 @main
 struct FmtTimeCheck {
     static func main() {
-        L10n.forcedLanguage = AppLanguage.zh
+        Lingo.forcedLanguage = AppLanguage.zh
         checkLocalTime()
         checkRemaining()
         checkSpan()

@@ -5,7 +5,7 @@ enum RenderMode { static var offscreen = false }
 
 @main struct QuotaNotificationCheck {
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        Lingo.forcedLanguage = .zh
         // 偏好设置域用临时目录里的绝对路径：写在这里而不是 ~/Library/Preferences，
         // 那边即使 removePersistentDomain 也会被系统留下一个空 .plist（每跑一次测试多一个）。
         let suiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")

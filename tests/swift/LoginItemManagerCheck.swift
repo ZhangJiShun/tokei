@@ -30,7 +30,7 @@ private final class StubLoginService: LoginItemBackend {
 
 @main struct LoginItemManagerCheck {
     @MainActor static func main() throws -> Void {
-        L10n.forcedLanguage = .zh   // 断言写的是中文，不能随测试机的系统语言变
+        Lingo.forcedLanguage = .zh   // 断言写的是中文，不能随测试机的系统语言变
         try checkManagerIntent()
         try checkLaunchAgent()
         print("login item manager checks passed")

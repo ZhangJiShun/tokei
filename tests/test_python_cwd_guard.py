@@ -4,7 +4,7 @@
 json.py、signal.py 会盖掉标准库被执行。要么加 `-I`，要么脚本第一句先把当前目录移出 sys.path
 （需要用户目录里装的包时，例如检测 zstandard）。直接运行 .pyz 不受影响（搜索路径第一项是压缩包本身）。
 
-App 里用参数数组拼出的启动代码（DataLoader、SyncGitTransaction）由 test_collector_launcher 实际运行检查。
+App 里用参数数组拼出的启动代码（UsageFeedLoader、SyncGitTransaction）由 test_collector_launcher 实际运行检查。
 """
 
 import re

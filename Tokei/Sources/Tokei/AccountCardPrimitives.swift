@@ -162,7 +162,7 @@ struct AccountBigMeter: View {
                 .frame(height: 30, alignment: .bottomLeading)
             Group {
                 if let value, !resetSince {
-                    MiniBar(percent: value, tint: color)
+                    SlimBar(percent: value, tint: color)
                 } else {
                     Capsule().fill(Theme.trackFill).frame(height: 5)
                 }
@@ -227,7 +227,7 @@ struct AccountSmallMeter: View {
                     .foregroundStyle(window.stale || resetSince ? Theme.tTertiary : Theme.tPrimary)
             }
             if let value, !resetSince {
-                MiniBar(percent: value, tint: color).frame(height: 4)
+                SlimBar(percent: value, tint: color).frame(height: 4)
             }
             HStack(spacing: 4) {
                 Text(window.footLeft).lineLimit(1)

@@ -130,7 +130,7 @@ struct WrappedAchievement: Codable, Identifiable {
             return L(template, Fmt.compactCount(tokens))
         }
         // 老缓存里没有原始数时退回采集器的句子，至少去掉数字和单位之间的空格。
-        return L10n.data(desc).replacingOccurrences(
+        return Lingo.data(desc).replacingOccurrences(
             of: "(\\d) (亿|万)", with: "$1$2", options: .regularExpression) // l10n-ignore
     }
 }

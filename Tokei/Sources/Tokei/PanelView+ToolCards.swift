@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
-extension PanelView {
+extension PanelRoot {
     // MARK: - Claude 卡片
     @ViewBuilder
     func claudeBlock(_ c: ClaudeReport, _ r: ClaudeSpan) -> some View {
@@ -14,7 +14,7 @@ extension PanelView {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Claude Code", tint: Theme.claude, sessions: r.sessionCount, toolID: r.sessionCount > 0 ? "claude" : nil)
             if r.sessionCount > 0 {
-                CostHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens), caption: L("%@ 总量", sel.label), tint: Theme.claude,
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens), caption: L("%@ 总量", sel.label), tint: Theme.claude,
                              cost: nativeMoney(r.costUSD))
                 metricGrid([], hit: r.cacheHitRate, extra: [
                     .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)),
@@ -86,7 +86,7 @@ extension PanelView {
             cardHead("Codex", tint: Theme.codex, sessions: r.sessionCount,
                      toolID: r.hasUsage || reserve?.hasUsage == true ? "codex" : nil)
             if r.hasUsage {
-                CostHeadline(value: Fmt.compactCount(r.inputTokens + r.cachedTokens + r.outputTokens), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: nativeMoney(r.costUSD))
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.cachedTokens + r.outputTokens), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: nativeMoney(r.costUSD))
                 metricGrid([],
                     hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
@@ -184,7 +184,7 @@ extension PanelView {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Kimi Code", tint: Theme.kimicode, sessions: r.sessionCount, toolID: r.sessionCount > 0 ? "kimicode" : nil)
             if r.sessionCount > 0 {
-                CostHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens),
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens),
                              caption: L("%@ 总量", sel.label), tint: Theme.kimicode)
                 metricGrid([], hit: r.cacheHitRate, extra: tokenUsageMetrics(r), tint: Theme.kimicode)
                 if !r.modelRows.isEmpty {
@@ -343,7 +343,7 @@ extension PanelView {
             if r.hasUsage {
                 cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessionCount,
                          toolID: "gemini")
-                CostHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", usageLabel), tint: Theme.gemini, cost: nativeMoney(r.costUSD))
+                SpendHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", usageLabel), tint: Theme.gemini, cost: nativeMoney(r.costUSD))
                 metricGrid([],
                     hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
@@ -463,7 +463,7 @@ extension PanelView {
         return RevealVStack(alignment: .leading, spacing: 11) {
             cardHead(title, tint: tint, sessions: r.sessionCount, toolID: hasUsage ? toolID : nil)
             if hasUsage {
-                CostHeadline(value: Fmt.compactCount(r.totalTokens),
+                SpendHeadline(value: Fmt.compactCount(r.totalTokens),
                              caption: L("%@ 总量", sel.label), tint: tint,
                              cost: estimatedCostLabel(r))
                 metricGrid([],
@@ -544,9 +544,9 @@ extension PanelView {
             if r.reasoningTokens > 0 { details.append(.init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))) }
         }
         return VStack(alignment: .leading, spacing: 9) {
-            CostHeadline(
+            SpendHeadline(
                 value: Fmt.compactCount(r.totalTokens),
-                caption: L("%@ 账号总量", r.coverageNote.map { L10n.data($0) } ?? periodLabel ?? sel.label),
+                caption: L("%@ 账号总量", r.coverageNote.map { Lingo.data($0) } ?? periodLabel ?? sel.label),
                 tint: tint
             )
             Text(L("账号级用量 · 单列统计，避免与本地工具日志重复计算"))
@@ -593,9 +593,9 @@ extension PanelView {
                     ? (quota.staleFlag || SubscriptionQuotaPresentation.hasResetSinceReading(stale: true, reset: window.resetEpoch))
                     : (quota.windowIsStale(window) || (window.resetEpoch.map { $0 <= nowEpoch } ?? false))
                 quotaRow(
-                    title: L10n.data(window.windowHeading),
+                    title: Lingo.data(window.windowHeading),
                     pct: max(0, min(100, 100 - used)),
-                    detail: window.detailText.map { L10n.data($0) },
+                    detail: window.detailText.map { Lingo.data($0) },
                     reset: window.resetEpoch,
                     tint: tint,
                     stale: windowStale,
@@ -603,10 +603,10 @@ extension PanelView {
                 )
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(L10n.data(window.windowHeading))
+                    Text(Lingo.data(window.windowHeading))
                         .ink(11, Theme.tSecondary)
                     Spacer(minLength: 6)
-                    Text(window.detailText.map { L10n.data($0) } ?? L("额度比例未知"))
+                    Text(window.detailText.map { Lingo.data($0) } ?? L("额度比例未知"))
                         .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                         .multilineTextAlignment(.trailing)
@@ -620,7 +620,7 @@ extension PanelView {
                 ForEach(Array(quota.detailRows.prefix(12).enumerated()), id: \.offset) { item in
                     let detail = item.element
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(L10n.data(detail.rowCaption))
+                        Text(Lingo.data(detail.rowCaption))
                             .ink(10, Theme.tTertiary)
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 1) {
@@ -628,7 +628,7 @@ extension PanelView {
                                 .font(.num(Theme.fontSize(10), .semibold))
                                 .foregroundStyle(Theme.tPrimary)
                             if let secondary = detail.secondaryText, !secondary.isEmpty {
-                                Text(L10n.data(secondary))
+                                Text(Lingo.data(secondary))
                                     .font(.num(Theme.fontSize(8.5)))
                                     .foregroundStyle(Theme.tTertiary)
                                     .multilineTextAlignment(.trailing)
@@ -669,7 +669,7 @@ extension PanelView {
         if detail.rowCaption.contains("到期"), let epoch = Int(detail.valueText) { // l10n-ignore
             return Fmt.resetStamp(epoch)
         }
-        return L10n.data(detail.valueText)
+        return Lingo.data(detail.valueText)
     }
 
     @ViewBuilder
@@ -741,7 +741,7 @@ extension PanelView {
                     .cardShareExcluded()
                 }
             } else {
-                CostHeadline(value: Fmt.compactCount(r.sessionCount),
+                SpendHeadline(value: Fmt.compactCount(r.sessionCount),
                              caption: DoubaoWorkReport.sessionCaption(for: sel), tint: Theme.doubaoWork)
                 Text(stat?.provenanceText ?? DoubaoWorkReport.provenanceNote)
                     .ink(8.5, Theme.tTertiary)
@@ -940,7 +940,7 @@ extension PanelView {
                     Text(L("%@暂无活动，显示%@最近记录", sel.label, displayedRange.label))
                         .ink(9.5, Theme.tTertiary)
                 }
-                CostHeadline(
+                SpendHeadline(
                     value: Fmt.compactCount(r.callCount > 0 ? r.callCount : r.turnCount),
                     caption: L("%@ 响应", displayedRange.label),
                     tint: Theme.grokBot
@@ -1007,7 +1007,7 @@ extension PanelView {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Grok", tint: Theme.grok, sessions: r.sessionCount, toolID: hasUsage ? "grok" : nil)
             if hasUsage {
-                CostHeadline(value: Fmt.compactCount(r.tokensReported),
+                SpendHeadline(value: Fmt.compactCount(r.tokensReported),
                              caption: r.hasUsageDetail ? L("%@ 真实用量", sel.label) : L("%@ 上下文快照", sel.label),
                              tint: Theme.grok)
                 let grokMetrics: [Metric] = {
@@ -1200,7 +1200,7 @@ extension PanelView {
                     .font(.num(Theme.fontSize(12), .semibold))
                     .foregroundStyle(Theme.tPrimary)
             }
-            MiniBar(percent: max(0, min(100, 100 - usedPct)), tint: tint.opacity(0.75))
+            SlimBar(percent: max(0, min(100, 100 - usedPct)), tint: tint.opacity(0.75))
         }
         .help(help)
     }
@@ -1222,7 +1222,7 @@ extension PanelView {
                 }
 
                 if let remaining = quota.remainingPoints {
-                    CostHeadline(
+                    SpendHeadline(
                         value: Fmt.credits(remaining),
                         caption: quota.isTeam ? L("团队账号个人可用积分") : L("个人可用积分"),
                         tint: Theme.qwenwork
@@ -1299,7 +1299,7 @@ extension PanelView {
 
             if let remainingPct {
                 HStack(spacing: 6) {
-                    MiniBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
+                    SlimBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
                     Text(String(format: "%.0f%%", remainingPct))
                         .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(remainingPct <= 15 ? Color.red : Theme.tSecondary)
@@ -1340,7 +1340,7 @@ extension PanelView {
             }
             if let remainingPct {
                 HStack(spacing: 6) {
-                    MiniBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
+                    SlimBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
                     Text(String(format: "%.0f%%", remainingPct))
                         .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(remainingPct <= 15 ? Color.red : Theme.tSecondary)
@@ -1405,7 +1405,7 @@ extension PanelView {
             let total = r.inputTokens + r.cachedTokens + r.outputTokens
             if r.callCount > 0 || total > 0 {
                 if total > 0 {
-                    CostHeadline(value: Fmt.compactCount(total), caption: L("%@ 总量", sel.label), tint: Theme.qoder)
+                    SpendHeadline(value: Fmt.compactCount(total), caption: L("%@ 总量", sel.label), tint: Theme.qoder)
                 }
                 metricGrid({
                     var items: [Metric] = [
@@ -1451,7 +1451,7 @@ extension PanelView {
             cardHeadPlain("QoderWork", tint: Theme.qoderwork, toolID: "qoderwork")
             if r.callCount > 0 || r.totalTokens > 0 {
                 if r.totalTokens > 0 {
-                    CostHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", sel.label), tint: Theme.qoderwork)
+                    SpendHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", sel.label), tint: Theme.qoderwork)
                 }
                 metricGrid({
                     var items: [Metric] = [
@@ -1491,10 +1491,10 @@ extension PanelView {
             cardHeadPlain(name, tint: tint, toolID: toolID)
             if r.callCount > 0 || r.totalTokens > 0 {
                 if exactTokens {
-                    CostHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", sel.label), tint: tint)
+                    SpendHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", sel.label), tint: tint)
                 } else if r.creditPoints > 0 {
                     // 内置路由不把 token 落盘（usage 全是 0），这时 Credits 是唯一的计量
-                    CostHeadline(value: Fmt.credits(r.creditPoints), caption: L("%@ Credits", sel.label), tint: tint)
+                    SpendHeadline(value: Fmt.credits(r.creditPoints), caption: L("%@ Credits", sel.label), tint: tint)
                 }
                 metricGrid(exactTokens && r.creditPoints > 0 ? [
                     .init("circle.hexagongrid.fill", "Credits", Fmt.credits(r.creditPoints)),
@@ -1536,7 +1536,7 @@ extension PanelView {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Hermes", tint: Theme.hermes, sessions: r.sessionCount, toolID: "hermes")
             if r.sessionCount > 0 {
-                CostHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens), caption: L("%@ 总量", sel.label), tint: Theme.hermes, cost: nativeMoney(r.costUSD))
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens), caption: L("%@ 总量", sel.label), tint: Theme.hermes, cost: nativeMoney(r.costUSD))
                 metricGrid([],
                     hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
@@ -1562,7 +1562,7 @@ extension PanelView {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("OpenClaw", tint: Theme.openclaw, sessions: r.sessionCount, toolID: "openclaw")
             if r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens > 0 {
-                CostHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens), caption: L("%@ 总量", sel.label), tint: Theme.openclaw, cost: nativeMoney(r.costUSD))
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens), caption: L("%@ 总量", sel.label), tint: Theme.openclaw, cost: nativeMoney(r.costUSD))
                 metricGrid([],
                     hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
@@ -1616,7 +1616,7 @@ extension PanelView {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("GitHub Copilot", tint: Theme.copilot, sessions: r.sessionCount, toolID: "copilot")
             if r.sessionCount > 0 || r.outputTokens + r.reasoningTokens > 0 || r.creditPoints > 0 {
-                CostHeadline(value: Fmt.compactCount(r.outputTokens + r.reasoningTokens), caption: "\(sel.label) · \(L("仅输出"))", tint: Theme.copilot)
+                SpendHeadline(value: Fmt.compactCount(r.outputTokens + r.reasoningTokens), caption: "\(sel.label) · \(L("仅输出"))", tint: Theme.copilot)
                 let premium: [Metric] = r.creditPoints > 0
                     ? [.init("circle.hexagongrid.fill", "Premium Requests", Fmt.credits(r.creditPoints))] : []
                 metricGrid([], hit: 0, extra: premium + [
@@ -1624,7 +1624,7 @@ extension PanelView {
                     .init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))
                 ], tint: Theme.copilot)
                 ForEach(r.modelRows) { model in
-                    Text("\(L10n.data(model.modelName)) · \(L("仅输出")): \(Fmt.compactCount(model.outputTokens + model.reasoningTokens)) (\(L("输出")) \(Fmt.compactCount(model.outputTokens)) · \(L("推理")) \(Fmt.compactCount(model.reasoningTokens)))")
+                    Text("\(Lingo.data(model.modelName)) · \(L("仅输出")): \(Fmt.compactCount(model.outputTokens + model.reasoningTokens)) (\(L("输出")) \(Fmt.compactCount(model.outputTokens)) · \(L("推理")) \(Fmt.compactCount(model.reasoningTokens)))")
                         .ink(10, Theme.tSecondary)
                 }
             } else { emptyHint }
@@ -1640,7 +1640,7 @@ extension PanelView {
             cardHead(title, tint: tint, sessions: r.sessionCount, toolID: toolID)
             if r.sessionCount > 0 {
                 let total = r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + (reasonIncludedInOutput ? 0 : r.reasoningTokens)
-                CostHeadline(value: Fmt.compactCount(total), caption: L("%@ 总量", sel.label), tint: tint,
+                SpendHeadline(value: Fmt.compactCount(total), caption: L("%@ 总量", sel.label), tint: tint,
                              cost: showsCost ? estimatedCostLabel(r) : nil)
                 let creditMetrics: [Metric] = showsCredits && r.creditPoints > 0
                     ? [.init("circle.hexagongrid.fill", "Credits", Fmt.credits(r.creditPoints))]
@@ -1684,7 +1684,7 @@ extension PanelView {
         let unpriced = unpricedModels(models)
         if !unpriced.isEmpty {
             Text(L("≈成本未计入没有公开价的模型：%@",
-                   unpriced.map { L10n.data($0.modelName) }.joined(separator: " · ")))
+                   unpriced.map { Lingo.data($0.modelName) }.joined(separator: " · ")))
                 .ink(9, Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1921,10 +1921,10 @@ extension PanelView {
             ForEach(cells) { cell in
                 switch cell {
                 case .metric(let metric):
-                    MetricCell(icon: metric.icon, caption: metric.label,
+                    FigureCell(icon: metric.icon, caption: metric.label,
                                reading: metric.value, tint: tint, help: metric.help)
                 case .cacheHit(let value):
-                    RingMetricCell(percent: value, caption: L("缓存命中"), tint: tint)
+                    RingFigureCell(percent: value, caption: L("缓存命中"), tint: tint)
                 }
             }
         }
@@ -1981,7 +1981,7 @@ extension PanelView {
                                 }
                                 Circle().fill(tint.opacity(0.7)).frame(width: 5, height: 5)
                                     .padding(.top, 5)
-                                Text(L10n.data(m.modelName)).font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tPrimary)
+                                Text(Lingo.data(m.modelName)).font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tPrimary)
                                     .lineLimit(2)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .layoutPriority(1)
@@ -2066,7 +2066,7 @@ extension PanelView {
                 ForEach(models) { m in
                     let isExpanded = expandedModels.contains(m.id) || Self.expandModelsForShot
                     let hasWebTools = m.webSearches > 0 || m.webFetches > 0
-                    let name = L10n.data(m.name)
+                    let name = Lingo.data(m.name)
                     let compactWebTools = name.count > 18 || (m.webSearches > 0 && m.webFetches > 0)
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
@@ -2212,7 +2212,7 @@ extension PanelView {
                     .padding(.horizontal, 6).padding(.vertical, 2.5)
                     .background(Capsule().fill(tint.opacity(0.12)))
                     .overlay(Capsule().strokeBorder(tint.opacity(0.25), lineWidth: 0.5))
-                    .help(priceRef.map { L("没有公开价格，按 %@ 的单价估算", L10n.data($0)) }
+                    .help(priceRef.map { L("没有公开价格，按 %@ 的单价估算", Lingo.data($0)) }
                           ?? L("每百万 token 的输入 / 输出单价，读 = 缓存读"))
                 }
             }
@@ -2275,7 +2275,7 @@ extension PanelView {
             }
             // 已经翻篇的窗口不画旧进度条：空条像「剩 0%」，满条像「回满了」，都不对
             if !resetSinceReading {
-                MiniBar(percent: pct, tint: barTint)
+                SlimBar(percent: pct, tint: barTint)
             }
         }
         .opacity(dimmed ? 0.65 : 1)

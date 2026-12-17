@@ -1916,7 +1916,7 @@ enum Fmt {
     /// token、次数的统一写法：中文用「万 / 亿 / 万亿」（345.6万、2.3亿），其他语言用 K / M / B / T。
     static func compactCount(_ n: Int) -> String {
         let x = Double(n)
-        let tier = (L10n.isChinese ? chineseTiers : westernTiers).first { x >= $0.threshold }
+        let tier = (Lingo.isChinese ? chineseTiers : westernTiers).first { x >= $0.threshold }
         guard let tier else { return String(format: "%.0f", x) }
         return String(format: tier.template, x / tier.divisor)
     }
@@ -2055,7 +2055,7 @@ enum Fmt {
 
     /// 周一到周日的短标签：中文「一…日」，其他语言取系统缩写（Mon / lun. / 月 / 월）。
     static var weekdayInitials: [String] {
-        if L10n.isChinese { return ["一", "二", "三", "四", "五", "六", "日"] } // l10n-ignore
+        if Lingo.isChinese { return ["一", "二", "三", "四", "五", "六", "日"] } // l10n-ignore
         let probe = DateFormatter()
         probe.locale = Locale(identifier: AppLanguage.current.rawValue)
         guard let fromSunday = probe.shortStandaloneWeekdaySymbols, fromSunday.count == 7 else {

@@ -31,7 +31,7 @@ extension Font {
 // 设计系统:颜色 / 间距 / 圆角集中定义,组件语义化复用。
 enum Theme {
     static func fontSize(_ points: CGFloat) -> CGFloat {
-        PanelFontSize.scaled(points)
+        TextScaleChoice.scaled(points)
     }
 
     /// 工具品牌色。浅色外观下向黑色混入 10%，避免琥珀、浅蓝这类亮色在白玻璃上发虚；

@@ -19,26 +19,26 @@ struct LocalizationCheck {
 
     /// 只发中文版：原文透传，占位符安全替换。
     private static func checkPassThrough() {
-        expect(L10n.isChinese, "只有中文的版本必须一直报告 isChinese")
+        expect(Lingo.isChinese, "只有中文的版本必须一直报告 isChinese")
         expect(L("防休眠") == "防休眠", "中文原样返回")
         expect(L("已用 %@%%", "38") == "已用 38%", "占位符替换结果：\(L("已用 %@%%", "38"))")
-        expect(L10n.data("连续 12 天") == "连续 12 天", "采集器给的中文不动")
+        expect(Lingo.data("连续 12 天") == "连续 12 天", "采集器给的中文不动")
     }
 
     private static func checkFormatting() {
-        expect(L10n.format("%2$@ – %1$@ %%", ["a", "b"]) == "b – a %", "位置参数和字面百分号")
-        expect(L10n.format("%@ / %@", [1, 2]) == "1 / 2", "非字符串参数")
-        expect(L10n.format("仅 %@ 项", []) == "仅  项", "参数不够时要安全降级，不崩")
+        expect(Lingo.format("%2$@ – %1$@ %%", ["a", "b"]) == "b – a %", "位置参数和字面百分号")
+        expect(Lingo.format("%@ / %@", [1, 2]) == "1 / 2", "非字符串参数")
+        expect(Lingo.format("仅 %@ 项", []) == "仅  项", "参数不够时要安全降级，不崩")
     }
 
     /// 多行的采集器输出、同步输出保持原来的中文行。
     private static func checkCollectorText() {
         let report = ["已更新 454 个在线模型，保留 144 个历史模型 → /tmp/pricing.json",
                       "已核对 12 个 OpenAI 官方模型价格"].joined(separator: "\n")
-        expect(L10n.dataLines(report + "\n\n") == report, "价格更新报告要原样保留（去掉末尾空行）")
+        expect(Lingo.dataLines(report + "\n\n") == report, "价格更新报告要原样保留（去掉末尾空行）")
 
         let syncError = "From github.com:someone/tokei-data\nTokei sync error: 同步仓库必须位于 main 分支，当前为 feature/x"
-        expect(L10n.syncOutput(syncError) == syncError, "同步失败的细节原样保留")
+        expect(Lingo.syncOutput(syncError) == syncError, "同步失败的细节原样保留")
     }
 
     /// 万 / 亿 / 万亿 三档单位，以及星期标签。

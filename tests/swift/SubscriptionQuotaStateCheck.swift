@@ -13,7 +13,7 @@ private typealias Reading = (value: Double?, stale: Bool?)
 @main
 struct SubscriptionQuotaStateCheck {
     static func main() throws {
-        L10n.forcedLanguage = AppLanguage.zh
+        Lingo.forcedLanguage = AppLanguage.zh
         try stateResolution()
         try resetDetection()
         try remainingText()

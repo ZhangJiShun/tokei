@@ -39,7 +39,7 @@ def layout_problems(overview: str, reset_views: str, panel: str) -> list[str]:
             problems.append(f"{name} 要用 ViewThatFits(in: .horizontal) 逐级变短，放不下不能硬撑")
     capsule_call = chain_after(panel, "ResetTitleCapsule(", 4)
     if ".fixedSize(" in capsule_call or ".layoutPriority(" in capsule_call:
-        problems.append("PanelView 标题栏里的 ResetTitleCapsule 外面不能再 fixedSize / 抬高优先级，会撑宽标题栏")
+        problems.append("PanelRoot 标题栏里的 ResetTitleCapsule 外面不能再 fixedSize / 抬高优先级，会撑宽标题栏")
     if ".layoutPriority(-1)" not in chain_after(row, "ResetRowBadge(", 4):
         problems.append("ToolListRow 里的 ResetRowBadge 要 .layoutPriority(-1)，放不下时先让位")
     return problems

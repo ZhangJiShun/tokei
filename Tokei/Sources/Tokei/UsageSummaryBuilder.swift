@@ -1,7 +1,7 @@
 import Foundation
 
 /// 设置里每个工具的开关（与 PanelView 里的 `@AppStorage("show…")` 一一对应，按这个顺序逐个传进来）。
-struct UsageToolVisibility: Equatable {
+struct ToolVisibilitySet: Equatable {
     var claude = true, codex = true, gemini = true
     var cursor = true, zed = true, sub2api = true, zai = true
     var grok = true, grokBot = true, doubaoWork = true
@@ -12,12 +12,12 @@ struct UsageToolVisibility: Equatable {
     var kimicode = true, musecode = true, cmdcode = true, copilot = true
     var devin = true, minimax = true
 
-    static let allVisible = UsageToolVisibility()
+    static let allVisible = ToolVisibilitySet()
 }
 
 /// 把一段时间里各工具的用量整理成「每个工具一行」，再算合计、拼成可复制的文字。
 /// 口径见 docs/app-spec/stats.md 第 1 节；只做计算，不碰界面。
-enum UsageSummaryBuilder {
+enum UsageDigestBuilder {
     /// 一个工具在所选时间范围里的用量。缺的项是 nil，不是 0。
     struct Line: Equatable, Identifiable {
         var id: String
@@ -79,7 +79,7 @@ enum UsageSummaryBuilder {
 
     // MARK: - 复制出去的文字
 
-    static func text(usage: UsageSnapshot, range: TimeSpan, visibility: UsageToolVisibility,
+    static func text(usage: UsageSnapshot, range: TimeSpan, visibility: ToolVisibilitySet,
                      updated: String? = nil) -> String {
         let perTool = toolLines(usage: usage, range: range, visibility: visibility)
         var rows = [L("Tokei 用量 · %@", range.label)]
@@ -143,11 +143,11 @@ enum UsageSummaryBuilder {
     // MARK: - 每个工具一行
 
     static func line(forToolID id: String, usage: UsageSnapshot, range: TimeSpan,
-                     visibility: UsageToolVisibility) -> Line? {
+                     visibility: ToolVisibilitySet) -> Line? {
         toolLines(usage: usage, range: range, visibility: visibility).first { $0.id == id }
     }
 
-    static func toolLines(usage: UsageSnapshot, range: TimeSpan, visibility: UsageToolVisibility) -> [Line] {
+    static func toolLines(usage: UsageSnapshot, range: TimeSpan, visibility: ToolVisibilitySet) -> [Line] {
         catalog.flatMap { entry -> [Line] in
             guard visibility[keyPath: entry.shown] else { return [] }
             return entry.lines(usage, range).filter { !$0.isEmpty }
@@ -156,17 +156,17 @@ enum UsageSummaryBuilder {
 
     /// 一个工具在汇总里的位置、开关和取数方式。顺序就是输出顺序。
     private struct Entry {
-        let shown: KeyPath<UsageToolVisibility, Bool>
+        let shown: KeyPath<ToolVisibilitySet, Bool>
         let lines: (UsageSnapshot, TimeSpan) -> [Line]
     }
 
-    private static func one(_ shown: KeyPath<UsageToolVisibility, Bool>,
+    private static func one(_ shown: KeyPath<ToolVisibilitySet, Bool>,
                             _ make: @escaping (UsageSnapshot, TimeSpan) -> Line?) -> Entry {
         Entry(shown: shown) { usage, range in make(usage, range).map { [$0] } ?? [] }
     }
 
     /// 普通 token 类工具：只差 id、名字和取哪份数据。
-    private static func plain(_ shown: KeyPath<UsageToolVisibility, Bool>, _ id: String, _ name: String,
+    private static func plain(_ shown: KeyPath<ToolVisibilitySet, Bool>, _ id: String, _ name: String,
                               _ policy: TokenPolicy = .standard,
                               _ ranges: @escaping (UsageSnapshot) -> TokenUsageSpans) -> Entry {
         one(shown) { usage, range in tokenLine(id: id, name: name, ranges(usage).get(range), policy) }

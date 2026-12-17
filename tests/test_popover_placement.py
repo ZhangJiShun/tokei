@@ -112,4 +112,4 @@ class PanelPlacementTests(TestCase):
         # 不能回到按页面内容量面板的做法：短页面会把下次打开的面板压矮
         for banned in ("fitting contentSize", "measuredPanelSize", "sizeThatFits"):
             self.assertNotIn(banned, placement + delegate,
-                             f"不要按页面内容量面板高度（{banned}）：高度只取屏幕上限，见 PanelPlacement.panelSize")
+                             f"不要按页面内容量面板高度（{banned}）：高度只取屏幕上限，见 PanelAnchoring.panelSize")

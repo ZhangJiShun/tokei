@@ -14,7 +14,7 @@ import Foundation
     static func main() throws { try runChecks() }
 
     private static func runChecks() throws {
-        L10n.forcedLanguage = Optional.some(.zh)
+        Lingo.forcedLanguage = Optional.some(.zh)
         try storeMergesMinutesAndTracksModelDeltas()
         try storeThrottlesDiskWrites()
         try projectionShapesTheChart()
@@ -37,7 +37,7 @@ import Foundation
 
     /// 记一次读数并等后台写盘结束。第一次写盘不等节流、马上在后台开始；紧接着的下一次记录若正撞上
     /// 后台写盘拿着文件锁，会被拒掉（QuotaHistoryStore.record 的已知窗口），不测节流的地方都先等它写完。
-    private static func record(_ store: QuotaHistoryStore, _ capture: QuotaCapture, at date: Date) {
+    private static func record(_ store: QuotaTrailStore, _ capture: QuotaCapture, at date: Date) {
         store.record(capture, at: date)
         store.flushNow()
     }
@@ -45,7 +45,7 @@ import Foundation
     private static func storeMergesMinutesAndTracksModelDeltas() throws {
         let (dir, file) = scratchFile("merge")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let ledger = QuotaHistoryStore(fileURL: file)
+        let ledger = QuotaTrailStore(fileURL: file)
 
         record(ledger, QuotaCapture(claudeFiveHourRemaining: 75, claudeWeekRemaining: 55, claudeFableWeekRemaining: 12,
                                   codexWeekRemaining: 40, claudeModelTotals: ["claude-opus": 1_000],
@@ -79,7 +79,7 @@ import Foundation
                   "一次扫描为空不能把基线清零")
 
         ledger.flushNow()
-        let reopened = QuotaHistoryStore(fileURL: file)
+        let reopened = QuotaTrailStore(fileURL: file)
         try check(reopened.points == ledger.points && ledger.points.count >= 2, "重新读出来和内存里一样")
 
         record(reopened, QuotaCapture(claudeFiveHourRemaining: 100, claudeWeekRemaining: 100,
@@ -90,21 +90,21 @@ import Foundation
     private static func storeThrottlesDiskWrites() throws {
         let (dir, file) = scratchFile("throttle")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file, writeInterval: 3_600)
+        let store = QuotaTrailStore(fileURL: file, writeInterval: 3_600)
         store.record(QuotaCapture(codexWeekRemaining: 80), at: at(0))
         store.flushNow()   // 第一次写盘不等节流；等它写完，之后的写盘都在一小时之后，不会和下面的记录抢锁
-        try check(QuotaHistoryStore(fileURL: file).points.count == 1, "第一个点马上落盘")
+        try check(QuotaTrailStore(fileURL: file).points.count == 1, "第一个点马上落盘")
         for minute in 1..<4 {
             store.record(QuotaCapture(codexWeekRemaining: Double(80 - minute)), at: at(minute * 60))
             try check(store.points.count == minute + 1, "内存马上更新")
         }
-        try check(QuotaHistoryStore(fileURL: file).points.count == 1, "节流期内的新点先只在内存里")
+        try check(QuotaTrailStore(fileURL: file).points.count == 1, "节流期内的新点先只在内存里")
         store.flushNow()
-        try check(QuotaHistoryStore(fileURL: file).points.count == 4, "立即落盘写下所有待写的点")
+        try check(QuotaTrailStore(fileURL: file).points.count == 4, "立即落盘写下所有待写的点")
         store.record(QuotaCapture(codexWeekRemaining: 60), at: at(900))
-        try check(QuotaHistoryStore(fileURL: file).points.count == 4, "刚落过盘，新点照样等节流")
+        try check(QuotaTrailStore(fileURL: file).points.count == 4, "刚落过盘，新点照样等节流")
         store.flushNow()
-        try check(QuotaHistoryStore(fileURL: file).points.count == 5, "落盘后才写进文件")
+        try check(QuotaTrailStore(fileURL: file).points.count == 5, "落盘后才写进文件")
     }
 
     // MARK: - 轨迹
@@ -157,7 +157,7 @@ import Foundation
     private static func grokHasOneNeutralWindow() throws {
         let (dir, file) = scratchFile("grok")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file)
+        let store = QuotaTrailStore(fileURL: file)
         record(store, QuotaCapture(grokRemaining: 64.5), at: at(0))
         record(store, QuotaCapture(grokRemaining: 63), at: at(61))
         try check(store.points.map(\.grokLeft) == [64.5, 63], "只有 Grok 读数也按分钟记")
@@ -175,7 +175,7 @@ import Foundation
         {"version":1,"points":[{"timestamp":1800000000,"claudeFiveHourRemaining":66,"claudeActivity":[],"codexActivity":[]}],
          "lastClaudeModelTotals":{},"lastCodexModelTotals":{},"hasClaudeBaseline":false,"hasCodexBaseline":false}
         """.utf8).write(to: file)
-        let legacy = QuotaHistoryStore(fileURL: file)
+        let legacy = QuotaTrailStore(fileURL: file)
         try check(legacy.points.count == 1 && legacy.points[0].grokLeft == nil, "支持 Grok 之前的历史文件照常能读")
     }
 
@@ -183,13 +183,13 @@ import Foundation
     private static func claudePointsRememberTheirAccount() throws {
         let (dir, file) = scratchFile("accounts")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file)
+        let store = QuotaTrailStore(fileURL: file)
         for (offset, week, org) in [(0, 80.0, "org-x"), (61, 77.0, "org-x"), (122, 30.0, "org-y"), (183, 76.0, "org-x")] {
             record(store, QuotaCapture(claudeWeekRemaining: week, claudeOrg: org), at: at(offset))
         }
         try check(store.points.map(\.claudeOrg) == ["org-x", "org-x", "org-y", "org-x"], "每个点记着账号")
         store.flushNow()
-        let reloaded = QuotaHistoryStore(fileURL: file)
+        let reloaded = QuotaTrailStore(fileURL: file)
         try check(reloaded.points.map(\.claudeOrg) == ["org-x", "org-x", "org-y", "org-x"], "账号标记能存能读")
         let onlyX = reloaded.points.filter { $0.claudeOrg == "org-x" }
         try check(QuotaHistoryProjection(points: onlyX, tool: .claude).dropEvents.map(\.drop).sorted() == [1, 3],
@@ -236,11 +236,11 @@ import Foundation
 
         let (dir, file) = scratchFile("reset")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file)
+        let store = QuotaTrailStore(fileURL: file)
         record(store, QuotaCapture(codexWeekRemaining: 0), at: at(0))
         record(store, QuotaCapture(codexWeekRemaining: 100), at: at(60))
         store.flushNow()
-        try check(QuotaHistoryStore(fileURL: file).points.map(\.codexWeekLeft) == [0, 100],
+        try check(QuotaTrailStore(fileURL: file).points.map(\.codexWeekLeft) == [0, 100],
                   "0 是真读数，存取后不能当成缺失")
     }
 
@@ -298,7 +298,7 @@ import Foundation
         {"version":1,"points":[{"timestamp":1800000000,"claudeWeekRemaining":74,"claudeActivity":[],"codexActivity":[],"antigravityRemaining":{"antigravity-gemini-5h":0}}],
          "lastClaudeModelTotals":{},"lastCodexModelTotals":{},"hasClaudeBaseline":false,"hasCodexBaseline":false}
         """.utf8).write(to: file)
-        let store = QuotaHistoryStore(fileURL: file)
+        let store = QuotaTrailStore(fileURL: file)
         try check(store.points.count == 1, "带着旧模型组的历史文件能读")
 
         let gemini = AntigravityHistoryWindow.geminiWeek, thirdParty = AntigravityHistoryWindow.thirdPartyWeek
@@ -340,7 +340,7 @@ import Foundation
         try check(perDay.first { $0.lane == gemini.title }?.spent == 4, "回升不抵扣已用的额度")
 
         store.flushNow()   // 写盘有节流，重新读之前先落盘
-        try check(QuotaHistoryStore(fileURL: file).points == store.points, "Antigravity 和旧历史一起存取")
+        try check(QuotaTrailStore(fileURL: file).points == store.points, "Antigravity 和旧历史一起存取")
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
         try check(saved?["version"] as? Int == 1, "兼容扩展，不改文件版本号")
     }

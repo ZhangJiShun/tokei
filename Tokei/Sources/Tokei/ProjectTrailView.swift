@@ -3,7 +3,7 @@ import AppKit
 import TokeiUpdateSecurity
 
 /// 项目页的一行：采集器 `--projects` 输出里的一个项目。
-struct TrailProject: Codable, Identifiable {
+struct TrailEntry: Codable, Identifiable {
     let path: String
     let name: String
     /// 最近活跃日期，`yyyy-MM-dd`。
@@ -107,7 +107,7 @@ private enum ProjectLauncher {
     }
 }
 
-struct ProjectTrailView: View {
+struct ProjectTrailPage: View {
     private final class LoadCoordinator {
         var isMounted = false
         var isVisible = false
@@ -119,7 +119,7 @@ struct ProjectTrailView: View {
 
     @ObservedObject var trimModel: PanelTrimModel
     @ObservedObject private var selection: ProjectTrailSelectionState
-    @Binding var cached: [TrailProject]?
+    @Binding var cached: [TrailEntry]?
     @State private var loading: Bool = false
     @State private var inFlight = false
     @State private var loadFailed = false
@@ -131,7 +131,7 @@ struct ProjectTrailView: View {
     /// 隐藏项目名（和用量页「项目排行」同一个开关）。
     @AppStorage("hideProjects") private var hideProjects = false
 
-    init(cached: Binding<[TrailProject]?>,
+    init(cached: Binding<[TrailEntry]?>,
          trimModel: PanelTrimModel = PanelTrimModel(),
          selection: ProjectTrailSelectionState = ProjectTrailSelectionState()) {
         self._cached = cached
@@ -155,7 +155,7 @@ struct ProjectTrailView: View {
         nonmutating set { selection.sortByUsage = newValue }
     }
 
-    private var projects: [TrailProject] {
+    private var projects: [TrailEntry] {
         guard let known = cached else { return [] }
         return known
     }
@@ -181,9 +181,9 @@ struct ProjectTrailView: View {
     /// 要列出的项目，已排好序。
     /// 有搜索词时按名字或路径匹配（临时目录也能搜到）；否则隐藏没置顶的临时目录项目。
     /// 排序：置顶在前；选了「用量最多」时再按 token 多少；最后按最近活跃。
-    private func visibleProjects(pinned: Set<String>) -> [TrailProject] {
+    private func visibleProjects(pinned: Set<String>) -> [TrailEntry] {
         let needle = query.lowercased()
-        let candidates: [TrailProject]
+        let candidates: [TrailEntry]
         if needle.isEmpty {
             candidates = projects.filter { showTemporary || pinned.contains($0.path) || !Self.isTemporary($0.path) }
         } else {
@@ -213,9 +213,9 @@ struct ProjectTrailView: View {
         }
 
         /// 置顶优先；其余按最近活跃距今的天数：当天、7 天内、14 天内，再久或日期读不出来都算沉睡。
-        static func of(_ project: TrailProject, pinned: Bool, calendar: Calendar, today: Date) -> Bucket {
+        static func of(_ project: TrailEntry, pinned: Bool, calendar: Calendar, today: Date) -> Bucket {
             if pinned { return .pinned }
-            guard let active = ProjectTrailView.parseDate(project.lastActive) else { return .dormant }
+            guard let active = ProjectTrailPage.parseDate(project.lastActive) else { return .dormant }
             let ageInDays = calendar.dateComponents([.day], from: calendar.startOfDay(for: active), to: today).day ?? 999
             switch ageInDays {
             case 0: return .today
@@ -257,7 +257,7 @@ struct ProjectTrailView: View {
                     let calendar = Calendar.current
                     let today = calendar.startOfDay(for: Date())
                     // 按用量排序时不分组，整个列表当作一组。
-                    let buckets: [Bucket: [TrailProject]] = sortByUsage
+                    let buckets: [Bucket: [TrailEntry]] = sortByUsage
                         ? [.pinned: list]
                         : Dictionary(grouping: list) {
                             Bucket.of($0, pinned: pins.contains($0.path), calendar: calendar, today: today)
@@ -404,7 +404,7 @@ struct ProjectTrailView: View {
     }
 
     /// 项目名；重名时后面接灰色的「 · 上级目录名」。
-    private func nameLabel(_ p: TrailProject, duplicated: Bool) -> Text {
+    private func nameLabel(_ p: TrailEntry, duplicated: Bool) -> Text {
         let title = Text(p.name).foregroundColor(Theme.tPrimary)
         let parent = duplicated ? parentFolderName(p.path) : ""
         if parent.isEmpty { return title }
@@ -412,7 +412,7 @@ struct ProjectTrailView: View {
     }
 
     /// 第一行：文件夹图标、项目名（重名时带上级目录）、用过的各工具色点。
-    private func titleLine(_ p: TrailProject, duplicated: Bool) -> some View {
+    private func titleLine(_ p: TrailEntry, duplicated: Bool) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "folder.fill")
                 .font(.system(size: Theme.fontSize(10), weight: .medium))
@@ -432,7 +432,7 @@ struct ProjectTrailView: View {
     }
 
     /// 第三行：最近活跃 · 会话数 · 花费 · 最常用模型。
-    private func statsLine(_ p: TrailProject) -> some View {
+    private func statsLine(_ p: TrailEntry) -> some View {
         HStack(spacing: 6) {
             Text(Fmt.agoText(p.lastActive)).ink(9, Theme.tTertiary)
             statDot
@@ -443,7 +443,7 @@ struct ProjectTrailView: View {
                 .foregroundStyle(Theme.tSecondary)
                 .moneyTip(p.cost, p.costCNY)
             if !p.topModel.isEmpty {
-                Text(L10n.data(p.topModel))
+                Text(Lingo.data(p.topModel))
                     .font(.num(Theme.fontSize(8)))
                     .foregroundStyle(Theme.tTertiary)
                     .lineLimit(1)
@@ -477,7 +477,7 @@ struct ProjectTrailView: View {
         .frame(height: 22)
     }
 
-    func projectRow(_ p: TrailProject, isPinned: Bool, dupNames: Set<String>) -> some View {
+    func projectRow(_ p: TrailEntry, isPinned: Bool, dupNames: Set<String>) -> some View {
         let rowShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         let pinButton = Button { flipPin(p.path) } label: {
             Image(systemName: isPinned ? "star.fill" : "star")
@@ -594,10 +594,10 @@ struct ProjectTrailView: View {
         let generation = coordinator.generation
         let trimToken = trimModel.token
         DispatchQueue.global(qos: .utility).async {
-            let result = DataLoader.runScriptRaw(args: ["--projects"], timeout: 90)
+            let result = UsageFeedLoader.runScriptRaw(args: ["--projects"], timeout: 90)
             // 成功返回空数组 = 真没有项目；退出码非 0、超时或解析失败 = 读取失败，不覆盖已有列表。
-            let list: [TrailProject]? = (result.exitCode == 0 && !result.timedOut)
-                ? try? JSONDecoder().decode([TrailProject].self, from: Data(result.stdout.utf8))
+            let list: [TrailEntry]? = (result.exitCode == 0 && !result.timedOut)
+                ? try? JSONDecoder().decode([TrailEntry].self, from: Data(result.stdout.utf8))
                 : nil
             DispatchQueue.main.async {
                 guard coordinator.isMounted,

@@ -9,7 +9,7 @@
 2. 画出来后才换内容：整页切换时新页先在当前页后面悄悄搭好（看不见、不动画）；
 3. 搭好、提交完，下一轮镜片滑过去、整条轻鼓、新页淡入同时开始。
 所有横排切换条都走 `LiquidTrack`，不走它的（会换行的胶囊、经典皮肤的分段条）也用同一顺序；
-整页切换的所有入口都走 `PanelView.go(to:)`。
+整页切换的所有入口都走 `PanelRoot.go(to:)`。
 
 2026-12-04 方案 4（效果图 https://claude.ai/artifact/7FSuau5xigMdfCHbGDht3m ，用户选定「常驻 + 收紧」）：
 装机后用户反馈每次切换起步前「卡顿停滞」——上面那套每次都先等搭页，镜片要停 0.18 秒左右才动。现在按内容是否已经搭好分两条路：
@@ -17,7 +17,7 @@
 - 没搭好（第一次打开某页、某一半）：沿用上面三步。
 内容一侧配合：总览、统计、资讯、账号常驻（切走只是藏起来）并在面板打开后空闲时预搭；统计页另一半也预搭。
 节奏收紧：镜片弹簧 0.34/0.74、特效 0.42 秒、去掉整条鼓起、计时器跟随屏幕刷新率。
-用户要求整个面板统一：这些都落在通用组件（`LiquidTrack`、`ChoiceSegmented`、`SegmentedTabs`、`KeepAliveSwitch`、`go(to:)`）里。
+用户要求整个面板统一：这些都落在通用组件（`LiquidTrack`、`ChoiceSegmented`、`PillTabs`、`KeepAliveSwitch`、`go(to:)`）里。
 """
 import re
 import sys
@@ -203,7 +203,7 @@ class SwitchOrderTests(unittest.TestCase):
         lens = body(read("LiquidGlass.swift"), "struct LiquidSelectionLens", "struct LiquidIconPop")
         self.assertIn(".frame(width: side, height: side)", lens, "彩虹边渐变按对角线画成正方形再转，宽镜片两头不漏")
         # 七曜（经典样式）的两个切换条也走同一顺序
-        tabs = body(read("Design.swift"), "struct SegmentedTabs", "// 标题栏图标按钮")
+        tabs = body(read("Design.swift"), "struct PillTabs", "// 标题栏图标按钮")
         self.assertIn("Motion.switchInOrder(select: { withAnimation(Motion.value) { sel = span } }", tabs)
         bar = body(read("OverviewComponents.swift"), "struct PanelTabBar", "private struct TabBarItem")
         self.assertIn("Motion.switchInOrder(select: { onSelect(id) }", bar)
@@ -211,7 +211,7 @@ class SwitchOrderTests(unittest.TestCase):
 
     def test_review_round_two(self):
         """第 2 轮审查（2026-12-03）：连点只认最后一次、双击不重复通知、额度画面缓存认数据版本。"""
-        tabs = body(read("Design.swift"), "struct SegmentedTabs", "// 标题栏图标按钮")
+        tabs = body(read("Design.swift"), "struct PillTabs", "// 标题栏图标按钮")
         self.assertIn("if thisPress == pressSerial { pressed = nil }", tabs, "连点时只有最后一次让高亮块滑")
         self.assertIn("guard pressed == nil, highlighted != value else { return }", tabs,
                       "连点 A→B→C 时 B 的换数据不算外部改动，高亮块不先跳到 B")
@@ -290,7 +290,7 @@ class SwitchWeightTests(unittest.TestCase):
     def test_card_hover_uses_simple_shape(self):
         """2026-12-04 Mac 二分：额度曲线卡的悬停区域包着整张图表，滚动时每帧按内容逐个判定，额度页约一半的帧超时。
         Card 的悬停改用背景里的 AppKit 跟踪区域（所有用 Card 的页面自动继承）。"""
-        card = body(read("Design.swift"), "struct Card<Content: View>: View", "/// 显影时传给")
+        card = body(read("Design.swift"), "struct SurfaceCard<Content: View>: View", "/// 显影时传给")
         self.assertIn("HoverTracker(hover: $hover)", card, "卡片悬停走背景里的 AppKit 跟踪区域")
         self.assertIn("panelVisible && !RenderMode.offscreen", card, "藏着的页、离屏截图都不挂跟踪区域")
         self.assertNotIn(".onHover", card, "不用 onHover 包住卡片内容")
@@ -355,7 +355,7 @@ class PlanFourTests(unittest.TestCase):
         self.assertIn("ready: { statsBuilt.contains($0) }", p, "统计「额度 | 用量」")
         self.assertIn("ready: { newsBuilt.contains($0) }", p, "资讯「热点 | 日报」")
         # 时间段 6 档数据采集时已算好：经典分段条高亮块按下当帧就滑（液态玻璃那种走 LiquidTrack 默认 ready）
-        tabs = body(read("Design.swift"), "struct SegmentedTabs", "// 标题栏图标按钮")
+        tabs = body(read("Design.swift"), "struct PillTabs", "// 标题栏图标按钮")
         self.assertRegex(tabs, r"withAnimation\(Motion\.spring\) \{ highlighted = span \}\s*Motion\.switchInOrder")
 
     def test_main_pages_stay_alive_and_switch_instantly(self):
@@ -568,7 +568,7 @@ def _iter_onchange_calls(block: str) -> list[tuple[int, str, str, str]]:
 class OnChangeSnapshotGuardTests(unittest.TestCase):
     """机械守卫：SwiftUI（macOS 13）单参数 `.onChange(of: X) { ... }` 闭包捕获的是变更前的 View/ViewModifier 值快照。
     1. 丢掉新值 `{ _ in ... }` 后再回头读 `self` 上的值属性/`@Environment`/`@Binding`，读到的是变更前旧值；
-    2. 即使接收了单参数 `{ next in ... }`，若顺手直接读 `self` 上另一个会同帧变化的可变值快照属性（如 `MiniBar.Fill` 在
+    2. 即使接收了单参数 `{ next in ... }`，若顺手直接读 `self` 上另一个会同帧变化的可变值快照属性（如 `SlimBar.Fill` 在
        `onChange(of: shown)` 里读 `target`/`delay`、在 `onChange(of: target)` 里读 `shown`），同帧更新时也会读到旧值。"""
 
     _STRUCT_RE = re.compile(
@@ -577,8 +577,8 @@ class OnChangeSnapshotGuardTests(unittest.TestCase):
     _FUNC_RE = re.compile(r"func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)[^{]*\{")
     _REF_WRAPPER_RE = re.compile(r"@(?:State|AppStorage|ObservedObject|StateObject|EnvironmentObject)\b")
     _REF_TYPE_NAMES = {
-        "Store", "StoreGate", "PanelLayoutContext", "TabBarFoldModel", "PanelTrimModel",
-        "NewsStore", "QuotaHistoryStore", "Updater", "LoginItemManager", "AccountSync",
+        "Store", "StoreGate", "PanelSizingContext", "TabBarFoldModel", "PanelTrimModel",
+        "NewsStore", "QuotaTrailStore", "Updater", "LoginItemManager", "AccountSync",
         "MonitorKeyControl", "BrightnessModel", "RefreshTimestampModel", "ToolScrollMetrics",
         "DerivedCache", "FrameCache",
     }

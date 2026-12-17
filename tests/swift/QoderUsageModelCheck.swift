@@ -15,7 +15,7 @@ private func parse<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
 @main
 struct QoderUsageModelCheck {
     static func main() throws {
-        L10n.forcedLanguage = AppLanguage.zh
+        Lingo.forcedLanguage = AppLanguage.zh
 
         // 命令行版：四类 token 都有，est 字段不参与总数。
         let cli = try parse(QoderSpan.self, """

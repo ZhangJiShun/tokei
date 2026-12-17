@@ -60,17 +60,17 @@ struct QuotaHistoryView: View, Equatable {
     }
 
     @ObservedObject
-    var history: QuotaHistoryStore
+    var history: QuotaTrailStore
     /// 桌面版登录了两个以上 Claude 账号时的账号列表；周期卡、轨迹按它拆开。
     var accounts: [ClaudeAccountReport] = []
     @ObservedObject private var selection: QuotaHistorySelectionState
     let onLoad: () -> ()
-    @ObservedObject private var detail: QuotaDetailRepository = .shared
+    @ObservedObject private var detail: QuotaDetailSource = .shared
     /// 上次因为页面显示出来而去拉明细的时间。
     @State private var loadRequestedAt = Date.distantPast
     @State private var frameCache = FrameCache()
 
-    init(history: QuotaHistoryStore,
+    init(history: QuotaTrailStore,
          accounts: [ClaudeAccountReport] = [],
          selection: QuotaHistorySelectionState = QuotaHistorySelectionState(),
          onLoad: @escaping () -> Void) {
@@ -254,7 +254,7 @@ extension ActivityTool {
 /// 统计 → 额度的上半：一个额度周期用了多少（docs/app-spec/stats.md 第 3 节）。
 /// 每个工具一块卡，当前周期和过去几个周期在同一张卡里；Antigravity 每个模型组一块，Claude 多账号每个账号一块。
 struct QuotaCycleSection: View {
-    @ObservedObject var detail: QuotaDetailRepository
+    @ObservedObject var detail: QuotaDetailSource
     var accounts: [ClaudeAccountReport]
     @ObservedObject var selection: QuotaHistorySelectionState
 
@@ -277,7 +277,7 @@ struct QuotaCycleSection: View {
                 SkeletonBlock(height: 124, radius: Theme.cardRadius).transition(.opacity)
             } else if shownKeys.isEmpty {
                 let fallbackTint = Theme.codex
-                Card(tint: fallbackTint) {
+                SurfaceCard(tint: fallbackTint) {
                     HStack {
                         Spacer()
                         Text(L("所有订阅的额度重置时间都拿不到，定位不了周期"))
@@ -405,7 +405,7 @@ struct QuotaCycleSection: View {
         let expandKey = pool.map { "\(key):\($0.rawValue)" } ?? key
         let historyName = pool.map { "Antigravity · \(L($0.title))" } ?? name(key)
         if let cycle = current(key, pool: pool?.rawValue) {
-            Card(tint: tint) {
+            SurfaceCard(tint: tint) {
                 VStack(alignment: .leading, spacing: Self.cardInnerGap) {
                     currentCycle(cycle)
                     if !history.isEmpty {
@@ -415,7 +415,7 @@ struct QuotaCycleSection: View {
                 }
             }
         } else if !history.isEmpty {
-            Card(tint: tint) {
+            SurfaceCard(tint: tint) {
                 pastCycles(key, history, compactTitle: false, expandKey: expandKey, name: historyName)
             }
         }
@@ -453,7 +453,7 @@ struct QuotaCycleSection: View {
         let signedIn = account(key)
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 8) {
-                let title = cycle.toolID == "antigravity" ? "Antigravity · \(L10n.data(cycle.windowTitle ?? ""))"
+                let title = cycle.toolID == "antigravity" ? "Antigravity · \(Lingo.data(cycle.windowTitle ?? ""))"
                     : L(cycle.isMonthly ? "%@ 月额度" : "%@ 周额度", name(cycle.toolID))
                 Text(title)
                     .ink(12, Theme.tPrimary, weight: .semibold)
@@ -512,7 +512,7 @@ struct QuotaCycleSection: View {
             }
             let devices = cycle.perDevice
             if devices.count > 1 {
-                Text(devices.map { "\(L10n.data($0.name)) \(Fmt.compactCount($0.tokens))" }.joined(separator: "  ·  "))
+                Text(devices.map { "\(Lingo.data($0.name)) \(Fmt.compactCount($0.tokens))" }.joined(separator: "  ·  "))
                     .digitInk(9, Theme.tTertiary)
                     .shrinksToFit(0.7)
             }
@@ -704,7 +704,7 @@ struct QuotaTrajectorySection: View {
     private static let statGap: CGFloat = 3
 
     var body: some View {
-        Card(tint: tool.tint) {
+        SurfaceCard(tint: tool.tint) {
             VStack(alignment: .leading, spacing: 12) {
                 summary
                 if let recovery = frame.latestRecovery {
@@ -1126,7 +1126,7 @@ struct QuotaUsageTrendCard: View {
              tokens: points.reduce(0) { $0 + $1.tokens(for: tool.id) },
              credits: points.reduce(0.0) { $0 + $1.credits(for: tool.id) })
         }
-        Card(tint: Theme.codex) {
+        SurfaceCard(tint: Theme.codex) {
             VStack(alignment: .leading, spacing: 12) {
                 // 一行最多 4 个工具，多的折到下一行；合计单独一行。
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: 4),

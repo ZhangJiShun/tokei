@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
-extension PanelView {
+extension PanelRoot {
     var settingsContent: some View {
         // 目录 + 子页：点目录里的一行进子页，左上「‹ 设置」回目录。设置项本身的绑定都没变，只是换了位置。
         VStack(alignment: .leading, spacing: 12) {
@@ -167,7 +167,7 @@ extension PanelView {
         settingsSection("textformat.size", L("界面")) {
             settingsControlRow(L("字体大小")) {
                 ChoiceSegmented(
-                    options: PanelFontSize.allCases.map { (id: $0.rawValue, label: $0.label) },
+                    options: TextScaleChoice.allCases.map { (id: $0.rawValue, label: $0.label) },
                     selection: $panelFontSize)
                     .frame(width: 104)
             }

@@ -5,7 +5,7 @@ import IOKit.pwr_mgt
 
 // 防休眠：向系统申请电源断言（IOPMAssertion），不起子进程。
 // 保持亮屏 = 既防关屏又防系统睡眠；允许关屏 = 只防系统在空闲时睡眠。
-final class KeepAwake: ObservableObject {
+final class AwakeHold: ObservableObject {
     /// 是否正在防休眠。
     @Published var active: Bool = false
     /// false = 保持亮屏；true = 允许关屏。

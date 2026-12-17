@@ -128,8 +128,8 @@ private struct BaselineStep {
 }
 
 /// 一分钟额度历史的内存缓存 + 磁盘文件：去重、合并同一分钟、节流写盘、保留期裁剪。
-final class QuotaHistoryStore: ObservableObject {
-    static let shared: QuotaHistoryStore = QuotaHistoryStore()
+final class QuotaTrailStore: ObservableObject {
+    static let shared: QuotaTrailStore = QuotaTrailStore()
 
     @Published private(set) var points: [QuotaHistoryPoint] {
         didSet { revision &+= 1 }
@@ -157,7 +157,7 @@ final class QuotaHistoryStore: ObservableObject {
     /// 环境变量 TOKEI_QUOTA_HISTORY_FILE 可改指到别的文件（离屏截图用假数据，不碰真数据）。
     private static var defaultFileURL: URL { TokeiPaths.quotaHistoryFile() }
 
-    init(fileURL: URL = QuotaHistoryStore.defaultFileURL, retentionHours: Int = 24 * 7,
+    init(fileURL: URL = QuotaTrailStore.defaultFileURL, retentionHours: Int = 24 * 7,
          writeInterval: TimeInterval = 300) {
         self.storageURL = fileURL
         self.writeInterval = writeInterval

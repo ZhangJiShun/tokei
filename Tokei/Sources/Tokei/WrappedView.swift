@@ -2,7 +2,7 @@ import SwiftUI
 
 // 统计 → 用量最上面的回顾（docs/app-spec/stats.md 第 6 节）：头卡（总 token、花费彩蛋）、数字格、
 // 巅峰日、成就墙、活跃时段。切时间范围时卡片不动，里面的值原地换。小零件在 WrappedPieces.swift。
-struct WrappedView: View {
+struct RecapView: View {
     let data: WrappedData
     @Binding var period: WrappedPeriod
     var onPeriodChange: (WrappedPeriod) -> Void = { (_: WrappedPeriod) in }
@@ -164,7 +164,7 @@ struct WrappedView: View {
             }
             GridRow {
                 NumberTile(L("峰值日"), text: peakDate(d.busiest.date), tint: Theme.warnRed)
-                NumberTile(L("本命模型"), text: L10n.data(d.top_model.name), tint: Theme.codex)
+                NumberTile(L("本命模型"), text: Lingo.data(d.top_model.name), tint: Theme.codex)
                     .gridCellColumns(2)
             }
         }

@@ -99,7 +99,7 @@ class PerfLightweightTests(unittest.TestCase):
 
         app = (SRC / "AppDelegate.swift").read_text(encoding="utf-8")
         self.assertIn('"overviewDialTool"', app)
-        self.assertIn("DataLoader.noteClaudeCacheWrite()", app)
+        self.assertIn("UsageFeedLoader.noteClaudeCacheWrite()", app)
 
     def test_idle_reclaim_and_on_demand_loading_guards(self):
         app = (SRC / "AppDelegate.swift").read_text(encoding="utf-8")

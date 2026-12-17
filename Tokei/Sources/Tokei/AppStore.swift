@@ -120,12 +120,12 @@ final class Store: ObservableObject {
     }
 
     lazy var syncManager = SyncManager()
-    let quotaHistory: QuotaHistoryStore
+    let quotaHistory: QuotaTrailStore
     private let offline: Bool
-    let keepAwake = KeepAwake()
+    let keepAwake = AwakeHold()
     let keyboardLock = KeyboardLock()
     let wipeScreen = WipeScreen()
-    let sitReminder = SitReminder()
+    let sitReminder = SeatBreakReminder()
     var autoSyncTimer: Timer?
     private var autoSyncStartupWorkItem: DispatchWorkItem?
     private var autoSyncPaused = false
@@ -183,7 +183,7 @@ final class Store: ObservableObject {
 
     init(offline: Bool = false) {
         self.offline = offline
-        quotaHistory = offline ? QuotaHistoryStore(
+        quotaHistory = offline ? QuotaTrailStore(
             fileURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("tokei-shot-\(UUID().uuidString)/quota_history.json")
         ) : .shared
@@ -228,7 +228,7 @@ final class Store: ObservableObject {
 
     func primeCachedUsage() {
         guard !offline else { return }
-        guard usage == nil, let local = DataLoader.loadCachedUsage() else { return }
+        guard usage == nil, let local = UsageFeedLoader.loadCachedUsage() else { return }
         localUsage = local
         var allDevices = local
         if syncEnabled {
@@ -268,7 +268,7 @@ final class Store: ObservableObject {
     /// 而且 QuotaDetailRepository 自己有 refreshing 门闩挡重入，不需要外面再挡一层。
     func loadQuotaDetail() {
         guard !offline else { return }
-        QuotaDetailRepository.shared.load(force: true)
+        QuotaDetailSource.shared.load(force: true)
     }
 
     private func performRefresh() {
@@ -276,10 +276,10 @@ final class Store: ObservableObject {
         let startedAt = lastRefreshStartedAt
         // 还没有任何数据（首次建索引）或上一轮超时了：给足时间；平时卡住就早点放弃这一轮。
         let timeout = (usage == nil || lastRefreshTimedOut)
-            ? DataLoader.fullScanTimeout : DataLoader.routineScanTimeout
+            ? UsageFeedLoader.fullScanTimeout : UsageFeedLoader.routineScanTimeout
         let forceQuota = forceQuotaPending
         forceQuotaPending = false
-        DataLoader.load(timeout: timeout, forceQuotaRefresh: forceQuota) { [weak self] u in
+        UsageFeedLoader.load(timeout: timeout, forceQuotaRefresh: forceQuota) { [weak self] u in
             guard let self = self else { return }
             self.lastRefreshTimedOut = u == nil && Date().timeIntervalSince(startedAt) >= timeout - 1
             guard let loaded = u else {
@@ -411,7 +411,7 @@ final class Store: ObservableObject {
         // 预热就一直轮空。重入由 QuotaDetailRepository 自己的门闩挡，且 60 秒内周期未变直接复用内存结果。
         guard quotaDetailPrewarmPending, popoverVisible else { return }
         quotaDetailPrewarmPending = false
-        QuotaDetailRepository.shared.load(force: false)
+        QuotaDetailSource.shared.load(force: false)
     }
 
     private func finishRefresh() {
@@ -434,7 +434,7 @@ final class Store: ObservableObject {
         panelTrimModel.isTrimmed = true
         panelTrimModel.token &+= 1
         DashboardRepository.shared.clearMemoryCache()
-        QuotaDetailRepository.shared.clearMemoryCache()
+        QuotaDetailSource.shared.clearMemoryCache()
     }
 
     func restoreFromIdleTrim() {
@@ -528,13 +528,13 @@ final class Store: ObservableObject {
         let deviceID = SyncManager.normalizedDeviceID(cfg.device_id)
         let syncDir = SyncManager.resolvedSyncDir(cfg)
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let snapshotCommand = DataLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)
+            let snapshotCommand = UsageFeedLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.syncManager.synchronize(snapshotCommand: snapshotCommand) { [weak self] result in
                     guard let self else { return }
                     self.syncing = false
-                    self.syncDetail = L10n.syncOutput(result.output)
+                    self.syncDetail = Lingo.syncOutput(result.output)
                     if result.succeeded {
                         self.syncSucceeded = true
                         self.syncFailStreak = 0

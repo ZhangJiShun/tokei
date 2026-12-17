@@ -33,13 +33,13 @@ struct UsageCardOrderingCheck {
 
         for item in scenario.cases {
             guard let range = TimeSpan(rawValue: item.range) else { fail("未知区间 \(item.range)") }
-            let got = UsageCardOrdering.tokens(for: item.id, usage: usage, range: range)
+            let got = ToolCardSorting.tokens(for: item.id, usage: usage, range: range)
             if got != item.tokens { fail("\(item.id)/\(item.range) 得到 \(got)，应为 \(item.tokens)") }
         }
 
         for item in scenario.orders {
             guard let range = TimeSpan(rawValue: item.range) else { fail("未知区间 \(item.range)") }
-            let got = UsageCardOrdering.sorted(item.ids) { UsageCardOrdering.tokens(for: $0, usage: usage, range: range) }
+            let got = ToolCardSorting.sorted(item.ids) { ToolCardSorting.tokens(for: $0, usage: usage, range: range) }
             if got != item.expected { fail("\(item.range) 排成 \(got)，应为 \(item.expected)") }
         }
 
