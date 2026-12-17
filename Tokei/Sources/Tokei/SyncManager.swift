@@ -10,10 +10,11 @@ import Foundation
 //   SyncGitTransaction.swift 在同步仓库里跑一次 Git 同步事务
 
 final class SyncManager {
-    static let supportedSyncIntervals = [30, 60, 120]
+    /// 可选的同步间隔（分钟）和默认值。
     static let defaultSyncInterval = 30
-    static let configPath = TokeiPaths.configFile
+    static let supportedSyncIntervals = [30, 60, 120]
     static let syncDir = TokeiPaths.syncDir.path
+    static let configPath = TokeiPaths.configFile
 
     private let lock = NSLock()
     private var storedConfig: SyncConfig?
@@ -58,52 +59,16 @@ final class SyncManager {
         return true
     }
 
-    @discardableResult
-    static func setQoderIdeEnabled(_ enabled: Bool) -> Bool {
-        SyncSettingsFile.setFlag("qoder_ide_enabled", enabled)
-    }
-
-    /// Grok 实时额度：默认关闭。
-    @discardableResult
-    static func setGrokLiveQuotaEnabled(_ enabled: Bool) -> Bool {
-        SyncSettingsFile.setFlag("grok_live_quota_enabled", enabled)
-    }
-
-    /// 千问办公额度：默认关闭，只让采集器查本机的 QwenWork 适配器。
-    @discardableResult
-    static func setQwenWorkQuotaEnabled(_ enabled: Bool) -> Bool {
-        SyncSettingsFile.setFlag("qwenwork_quota_enabled", enabled)
-    }
-
-    @discardableResult
-    static func setDoubaoWorkQuotaEnabled(_ enabled: Bool) -> Bool {
-        SyncSettingsFile.setFlag("doubaowork_quota_enabled", enabled)
-    }
-
-    @discardableResult
-    static func setProviderQuotaEnabled(_ provider: String, enabled: Bool) -> Bool {
-        SyncSettingsFile.setProviderQuotaEnabled(provider, enabled)
-    }
-
-    static func providerSetting(_ key: String) -> String? {
-        SyncSettingsFile.providerText(key)
-    }
-
-    @discardableResult
-    static func setProviderSetting(_ value: String?, forKey key: String) -> Bool {
-        SyncSettingsFile.setProviderText(value, key)
-    }
-
     // MARK: 对端快照与合并
 
     func loadPeers() -> PeerLoadReport {
         guard let current = config else {
-            return PeerLoadReport(peers: [], issues: [PeerLoadIssue(
-                file: Self.configPath.path, stage: .configuration, detail: L("同步配置缺失或无法解析"))])
+            let problem = PeerLoadIssue(file: Self.configPath.path, stage: .configuration,
+                                        detail: L("同步配置缺失或无法解析"))
+            return PeerLoadReport(peers: [], issues: [problem])
         }
-        return peerLoader.load(
-            directory: Self.resolvedSyncDir(current),
-            ownDeviceID: Self.normalizedDeviceID(current.device_id))
+        let own = Self.normalizedDeviceID(current.device_id)
+        return peerLoader.load(directory: Self.resolvedSyncDir(current), ownDeviceID: own)
     }
 
     static func merge(local: Usage, peers: [PeerDevice], now: Date = Date()) -> Usage {
@@ -119,18 +84,60 @@ final class SyncManager {
     /// 在同步仓库里跑一次同步事务；completion 总在主线程回调。
     func synchronize(snapshotCommand: SyncCommand,
                      completion: @escaping (GitSyncResult) -> Void) {
-        guard let current = config else {
-            completion(GitSyncResult(code: .invalidConfiguration, output: L("同步配置不可用")))
-            return
+        func refuse(_ reason: String) {
+            completion(GitSyncResult(code: .invalidConfiguration, output: reason))
         }
-        guard let deviceID = SyncDeviceName.validated(current.device_id) else {
-            completion(GitSyncResult(code: .invalidConfiguration, output: L("设备名不合法")))
-            return
-        }
-        SyncGitTransaction(
-            repository: Self.resolvedSyncDir(current),
-            deviceID: deviceID,
-            snapshot: snapshotCommand
-        ).start(completion: completion)
+        guard let current = config else { return refuse(L("同步配置不可用")) }
+        guard let deviceID = SyncDeviceName.validated(current.device_id) else { return refuse(L("设备名不合法")) }
+        let transaction = SyncGitTransaction(repository: Self.resolvedSyncDir(current),
+                                             deviceID: deviceID,
+                                             snapshot: snapshotCommand)
+        transaction.start(completion: completion)
+    }
+}
+
+// MARK: 各工具的开关（写进 ~/.tokei/config.json，采集器读同一份）
+
+extension SyncManager {
+    /// 写一个布尔开关；返回是否写成功。
+    @discardableResult
+    private static func writeFlag(_ key: String, _ on: Bool) -> Bool {
+        SyncSettingsFile.setFlag(key, on)
+    }
+
+    @discardableResult
+    static func setQoderIdeEnabled(_ enabled: Bool) -> Bool {
+        writeFlag("qoder_ide_enabled", enabled)
+    }
+
+    /// Grok 实时额度，默认关闭。
+    @discardableResult
+    static func setGrokLiveQuotaEnabled(_ enabled: Bool) -> Bool {
+        writeFlag("grok_live_quota_enabled", enabled)
+    }
+
+    /// 千问办公额度，默认关闭；开了也只让采集器查本机的 QwenWork 适配器。
+    @discardableResult
+    static func setQwenWorkQuotaEnabled(_ enabled: Bool) -> Bool {
+        writeFlag("qwenwork_quota_enabled", enabled)
+    }
+
+    @discardableResult
+    static func setDoubaoWorkQuotaEnabled(_ enabled: Bool) -> Bool {
+        writeFlag("doubaowork_quota_enabled", enabled)
+    }
+
+    @discardableResult
+    static func setProviderQuotaEnabled(_ provider: String, enabled: Bool) -> Bool {
+        SyncSettingsFile.setProviderQuotaEnabled(provider, enabled)
+    }
+
+    @discardableResult
+    static func setProviderSetting(_ value: String?, forKey key: String) -> Bool {
+        SyncSettingsFile.setProviderText(value, key)
+    }
+
+    static func providerSetting(_ key: String) -> String? {
+        SyncSettingsFile.providerText(key)
     }
 }

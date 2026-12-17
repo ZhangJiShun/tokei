@@ -9,8 +9,8 @@ private func expect(_ ok: @autoclosure () -> Bool, _ why: String, line: UInt = #
 }
 
 /// 只记次数、不碰系统登录项的替身。
-private final class StubLoginService: LoginItemServicing {
-    let diagnosticName = "stub"
+private final class StubLoginService: LoginItemBackend {
+    let methodName = "stub"
     var status: SMAppService.Status
     private(set) var registrations = 0
     private(set) var removals = 0
@@ -54,7 +54,7 @@ struct LoginItemManagerCheck {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
-        let key = LoginItemManager.requestedDefaultsKey
+        let key = LoginItemManager.wantedDefaultsKey
 
         let service = StubLoginService(.notRegistered)
         let manager = LoginItemManager(service: service, defaults: defaults)
@@ -80,7 +80,7 @@ struct LoginItemManagerCheck {
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
         let app = tmp.appendingPathComponent("Tokei-\(UUID().uuidString).app")
         let agentsDir = tmp.appendingPathComponent("LaunchAgents-\(UUID().uuidString)")
-        let plist = agentsDir.appendingPathComponent("\(LaunchAgentLoginItemService.label).plist")
+        let plist = agentsDir.appendingPathComponent("\(LaunchAgentBackend.label).plist")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         defer {
             try? FileManager.default.removeItem(at: app)
@@ -88,7 +88,7 @@ struct LoginItemManagerCheck {
         }
 
         var isLoaded = false
-        let agent = LaunchAgentLoginItemService(applicationURL: app, plistURL: plist, commandRunner: { args in
+        let agent = LaunchAgentBackend(plistURL: plist, applicationURL: app, commandRunner: { args in
             switch args.first {
             case "print": return (isLoaded ? 0 : 1, "")
             case "bootstrap": isLoaded = true; return (0, "")

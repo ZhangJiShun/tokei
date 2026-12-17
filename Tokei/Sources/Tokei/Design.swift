@@ -5,30 +5,41 @@ import SwiftUI
 /// 这个视图给久坐提醒这类普通小窗用。
 struct VisualEffect: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .popover
+
     func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = .behindWindow
-        v.state = .active
-        return v
+        let glass = NSVisualEffectView()
+        glass.state = .active
+        glass.blendingMode = .behindWindow
+        glass.material = material
+        return glass
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
+
+    func updateNSView(_ glass: NSVisualEffectView, context: Context) {
+        glass.material = material
+    }
 }
 
-private class PassthroughView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+/// 不接鼠标事件的空白视图：只负责挂系统的悬停提示，不挡下面的点击。
+private final class ClickThroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { return nil }
 }
 
 struct Tip: NSViewRepresentable {
-    let text: String
+    let caption: String
+
     func makeNSView(context: Context) -> NSView {
-        let v = PassthroughView(); v.toolTip = text; return v
+        let anchor = ClickThroughView()
+        anchor.toolTip = caption
+        return anchor
     }
-    func updateNSView(_ v: NSView, context: Context) { v.toolTip = text }
+
+    func updateNSView(_ anchor: NSView, context: Context) {
+        anchor.toolTip = caption
+    }
 }
 
 extension View {
-    func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen && !OffscreenRender.suppressTips { Tip(text: text) } } }
+    func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen && !OffscreenRender.suppressTips { Tip(caption: text) } } }
     /// 有内容才挂提示（nil 时什么都不加）。
     @ViewBuilder func optionalTip(_ text: String?) -> some View {
         if let text { tip(text) } else { self }
@@ -181,8 +192,8 @@ struct OffscreenGlass: View {
 // 只出现在圆点、进度条和命中环上；`tint` 参数保留，避免改动全部调用点。
 // 悬停只提亮，不缩放、不加投影——开着的时候不能做布局动画。
 struct Card<Content: View>: View {
-    var tint: Color
-    @ViewBuilder var content: () -> Content
+    let tint: Color
+    @ViewBuilder let content: () -> Content
     @State private var hover = false
     /// 面板开着、这一页（这一半）正显示着。藏在后面的常驻页、面板收起时不挂跟踪区域：跟踪区域不认透明和不接点击。
     @Environment(\.tokeiPanelVisible) private var panelVisible
@@ -341,8 +352,9 @@ extension EnvironmentValues {
 
 // 细进度条(配额用)。
 struct MiniBar: View {
-    var value: Double            // 0...100
-    var tint: Color
+    /// 填充百分比，0 到 100。
+    let percent: Double
+    let tint: Color
     /// 在总览工具行的「边缘显影」里：跟着所在那块出场，从 0 长到当前值（见 Disclosure.swift）。
     @Environment(\.revealGrow) private var grow
 
@@ -392,38 +404,46 @@ struct MiniBar: View {
     }
 
     var body: some View {
-        Fill(target: value, shown: grow?.shown ?? true, delay: grow?.delay ?? 0, tint: tint)
+        Fill(target: percent, shown: grow?.shown ?? true, delay: grow?.delay ?? 0, tint: tint)
     }
 }
 
 // 排行条:细 Capsule + 中性轨道,对数刻度。模型/项目共用。
 struct StatBar: View {
-    var name: String
-    var tokens: Int
-    var cost_cny: Double? = nil
-    var cost: Double
-    var maxTokens: Double
-    var tint: Color
+    let title: String
+    let tokenCount: Int
+    var cnyCost: Double? = nil
+    let usdCost: Double
+    let scaleMax: Double
+    let tint: Color
+
     var body: some View {
+        let humanTokens = Fmt.human(tokenCount)
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(name).font(.system(size: Theme.fontSize(11.5), weight: .medium))
-                    .foregroundStyle(Theme.tPrimary).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(Fmt.human(tokens)).font(.num(Theme.fontSize(10.5)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .numberTransition(Fmt.human(tokens))
-                moneyText(cost, cost_cny).font(.num(Theme.fontSize(11), .semibold))
+                Text(title)
+                    .font(.system(size: Theme.fontSize(11.5), weight: .medium))
                     .foregroundStyle(Theme.tPrimary)
-                    .numberTransition(nativeMoney(cost, cost_cny))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(humanTokens)
+                    .font(.num(Theme.fontSize(10.5)))
+                    .foregroundStyle(Theme.tSecondary)
+                    .numberTransition(humanTokens)
+                moneyText(usdCost, cnyCost)
+                    .font(.num(Theme.fontSize(11), .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                    .numberTransition(nativeMoney(usdCost, cnyCost))
             }
-            GeometryReader { geo in
-                let ratio = maxTokens > 0 ? (Double(tokens) / maxTokens).squareRoot() : 0
+            GeometryReader { proxy in
+                // 对数刻度的近似：开平方，让小项目也看得见。
+                let share = scaleMax > 0 ? (Double(tokenCount) / scaleMax).squareRoot() : 0
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.trackFill)
-                    Capsule().fill(tint)
-                        .frame(width: max(5, geo.size.width * CGFloat(ratio)))
-                        .animation(Motion.ring, value: ratio)
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: max(5, proxy.size.width * CGFloat(share)))
+                        .animation(Motion.ring, value: share)
                 }
             }
             .frame(height: 5)
@@ -434,23 +454,24 @@ struct StatBar: View {
 // 指标格子:小标签 + 数值。不再给每个指标配彩色图标——一张卡里 6 个图标只会分散注意力。
 // `icon` 参数保留，避免改动全部工具卡的调用点。
 struct MetricCell: View {
-    var icon: String
-    var label: String
-    var value: String
-    var tint: Color
-    /// 有说明时标签后面带个提示图标，悬停整格显示说明。
+    let icon: String
+    let caption: String
+    let reading: String
+    let tint: Color
+    /// 有说明时悬停整格显示说明。
     var help: String? = nil
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(label)
+            Text(caption)
                 .ink(10.5, Theme.tSecondary)
                 .lineLimit(1)
-            Text(value)
+            Text(reading)
                 .font(.num(Theme.fontSize(14), .semibold))
                 .foregroundStyle(Theme.tPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
-                .numberTransition(value)
+                .numberTransition(reading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(help ?? "")
@@ -458,9 +479,9 @@ struct MetricCell: View {
 }
 
 struct RingMetricCell: View {
-    var value: Double
-    var label: String
-    var tint: Color
+    let percent: Double
+    let caption: String
+    let tint: Color
     @Environment(\.revealGrow) private var grow
 
     /// 只在独立事务里驱动弧线进度，不把 `.animation(..., value: grow?.shown)` 挂在容器上，
@@ -509,16 +530,17 @@ struct RingMetricCell: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Arc(target: value, shown: grow?.shown ?? true, delay: grow?.delay ?? 0, tint: tint)
+            Arc(target: percent, shown: grow?.shown ?? true, delay: grow?.delay ?? 0, tint: tint)
             VStack(alignment: .leading, spacing: 1) {
-                Text(label)
+                Text(caption)
                     .ink(10.5, Theme.tSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                Text("\(Int(value.rounded()))%")
+                let whole = Int(percent.rounded())
+                Text("\(whole)%")
                     .font(.num(Theme.fontSize(14), .semibold))
                     .foregroundStyle(Theme.tPrimary)
-                    .numberTransition(Int(value.rounded()))
+                    .numberTransition(whole)
             }
             Spacer(minLength: 0)
         }
@@ -527,9 +549,9 @@ struct RingMetricCell: View {
 
 // 大号总量 + 右侧成本。成本是仅次于总量的第二关注点，抬到和总量同一行。
 struct CostHeadline: View {
-    var value: String
-    var caption: String
-    var tint: Color
+    let value: String
+    let caption: String
+    let tint: Color
     var cost: String? = nil
     var costLabel: String = L("≈成本")
     var body: some View {
@@ -577,8 +599,8 @@ struct SegmentedTabs: View {
     @Namespace private var ns
 
     init(sel: Binding<RangeKey>) {
-        _sel = sel
         _highlighted = State(initialValue: sel.wrappedValue)
+        _sel = sel
     }
 
     var body: some View {
@@ -603,22 +625,21 @@ struct SegmentedTabs: View {
                                    .padding(.vertical, 5)
                            })
         .onChange(of: sel) { value in
-            guard highlighted != value else { return }
-            highlighted = value
+            if highlighted != value { highlighted = value }
         }
     }
 
     private var classicBody: some View {
         HStack(spacing: 2) {
             ForEach(RangeKey.displayCases) { k in
-                let on = k == highlighted
+                let isCurrent = k == highlighted
                 Text(k.label)
                     .font(.system(size: Theme.fontSize(12), weight: k == (pressed ?? highlighted) ? .semibold : .regular))
                     .foregroundStyle(Theme.tPrimary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
                     .background {
-                        if on {
+                        if isCurrent {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(Theme.segmentThumb)
                                 .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)

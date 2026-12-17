@@ -14,16 +14,16 @@ public enum GrokBotQuotaBridge {
     /// 助手协议版本，App 据此判断要不要换新助手。5：`--grok-bot-data-json` 支持 `--since <毫秒>`。
     private static let helperVersion = "5"
 
-    private static let keychainService = "Grok Bot Safe Storage"
+    private static let safeStorageService = "Grok Bot Safe Storage"
     private static let host = "api2.cursor.sh"
     private static let quotaURL = URL(string: "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus")!
     private static let usageURL = URL(string: "https://api2.cursor.sh/aiserver.v1.DashboardService/GetFilteredUsageEvents")!
     /// 单个响应、请求体、本地密文文件的上限；用量分页的响应单独放宽。
-    private static let maxResponseBytes = 2 * 1024 * 1024
-    private static let maxUsageResponseBytes = 16 * 1024 * 1024
-    private static let usagePageSize = 1_000
+    private static let responseByteLimit = 2 * 1024 * 1024
+    private static let usagePageByteLimit = 16 * 1024 * 1024
+    private static let eventsPerPage = 1_000
     /// 平时只补最近两天（`--since`），这是第一次从年初全量拉时的页数上限：十万条。
-    private static let maxUsagePages = 100
+    private static let pageCountLimit = 100
 
     private struct Credential {
         let token: String
@@ -117,7 +117,7 @@ public enum GrokBotQuotaBridge {
                   var applications = listRef as? [SecTrustedApplication] else { return false }
             applications.removeAll { trustedApplicationPath($0) == executablePath }
             applications.append(trustedApp)
-            let label = description ?? keychainService as CFString
+            let label = description ?? safeStorageService as CFString
             guard SecACLSetContents(acl, applications as CFArray, label, prompt) == errSecSuccess else { return false }
             touched = true
         }
@@ -181,18 +181,17 @@ public enum GrokBotQuotaBridge {
     private static func safeStoragePassword(allowInteraction: Bool, returnKeychainItem: Bool)
         -> (password: Data, item: SecKeychainItem?)? {
         withKeychainInteractionSuppressed(allowInteraction: allowInteraction) {
-            var query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: keychainService,
-                kSecMatchLimit as String: kSecMatchLimitOne,
-                kSecReturnData as String: true,
-            ]
+            var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword]
+            query[kSecAttrService as String] = safeStorageService
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            query[kSecReturnData as String] = true
             if returnKeychainItem { query[kSecReturnRef as String] = true }
             if !allowInteraction {
-                let context = LAContext()
-                context.interactionNotAllowed = true
-                query[kSecUseAuthenticationContext as String] = context
+                // 后台读取：带上「不许交互」的认证上下文，要弹框就直接失败。
+                let quietContext = LAContext()
+                quietContext.interactionNotAllowed = true
                 query[kSecUseAuthenticationUI as String] = authenticationUIFail as CFString
+                query[kSecUseAuthenticationContext as String] = quietContext
             }
             var found: CFTypeRef?
             guard copyKeychainItem(query as CFDictionary, &found) == errSecSuccess else { return nil }
@@ -205,10 +204,8 @@ public enum GrokBotQuotaBridge {
     }
 
     private static func keychainItem(_ value: Any?) -> SecKeychainItem? {
-        guard let value else { return nil }
-        let reference = value as CFTypeRef
-        guard CFGetTypeID(reference) == SecKeychainItemGetTypeID() else { return nil }
-        return unsafeBitCast(reference, to: SecKeychainItem.self)
+        guard let value, CFGetTypeID(value as CFTypeRef) == SecKeychainItemGetTypeID() else { return nil }
+        return unsafeBitCast(value as CFTypeRef, to: SecKeychainItem.self)
     }
 
     /// 系统里「需要认证就直接失败」的取值；取不到符号时用它的字面值。
@@ -233,13 +230,13 @@ public enum GrokBotQuotaBridge {
             secretsURL = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/Grok Bot/sand-secrets.json")
         }
-        guard let file = try? Data(contentsOf: secretsURL), file.count <= maxResponseBytes,
+        guard let file = try? Data(contentsOf: secretsURL), file.count <= responseByteLimit,
               let secrets = try? JSONSerialization.jsonObject(with: file) as? [String: Any],
               let sealedMachineID = secrets["cursor-machine-id"] as? String,
               let machineID = unsealStoredSecret(sealedMachineID, password: password),
               isMachineID(machineID),
               let accountsText = secrets["cursor-accounts"] as? String,
-              let accountsData = accountsText.data(using: .utf8), accountsData.count <= maxResponseBytes,
+              let accountsData = accountsText.data(using: .utf8), accountsData.count <= responseByteLimit,
               let book = try? JSONSerialization.jsonObject(with: accountsData) as? [String: Any],
               let activeName = book["active"] as? String,
               let accounts = book["accounts"] as? [String: Any],
@@ -254,7 +251,7 @@ public enum GrokBotQuotaBridge {
         if stored.hasPrefix("scoped:v1:"), let lastColon = stored.lastIndex(of: ":") {
             payload = String(stored[stored.index(after: lastColon)...])
         }
-        guard payload.count <= maxResponseBytes,
+        guard payload.count <= responseByteLimit,
               let sealed = Data(base64Encoded: payload),
               let plain = decryptElectronSafeStorage(sealed, password: password),
               !plain.isEmpty else { return nil }
@@ -371,7 +368,7 @@ public enum GrokBotQuotaBridge {
     }
 
     private static func fetchQuota(_ login: Credential) -> [String: Any]? {
-        post(quotaURL, body: [:], login: login, timeout: 4, maxBytes: maxResponseBytes)
+        post(quotaURL, body: [:], login: login, timeout: 4, maxBytes: responseByteLimit)
     }
 
     /// `--since <毫秒>`：采集器按天存着事件，只需补最近的；没给就从年初拉。
@@ -397,19 +394,19 @@ public enum GrokBotQuotaBridge {
 
         var events: [[String: Any]] = []
         var serverTotal: Int?
-        for page in 1...maxUsagePages {
+        for page in 1...pageCountLimit {
             let body: [String: Any] = [
-                "page": page, "pageSize": usagePageSize,
+                "page": page, "pageSize": eventsPerPage,
                 "startDate": String(start), "endDate": String(end), "clientType": "sand",
             ]
-            guard let response = post(usageURL, body: body, login: login, timeout: 10, maxBytes: maxUsageResponseBytes),
+            guard let response = post(usageURL, body: body, login: login, timeout: 10, maxBytes: usagePageByteLimit),
                   let batch = response["usageEventsDisplay"] as? [[String: Any]] else { return nil }
             if let total = intValue(response["totalUsageEventsCount"]), total >= 0 {
                 if let serverTotal, serverTotal != total { return nil }
                 serverTotal = total
             }
             events += batch.compactMap(sanitizeUsageEvent)
-            let lastPage = batch.count < usagePageSize || serverTotal.map { page * usagePageSize >= $0 } ?? false
+            let lastPage = batch.count < eventsPerPage || serverTotal.map { page * eventsPerPage >= $0 } ?? false
             if lastPage { return (events, serverTotal ?? events.count, start) }
         }
         return nil
@@ -420,7 +417,7 @@ public enum GrokBotQuotaBridge {
                              maxBytes: Int) -> [String: Any]? {
         guard url.scheme == "https", url.host?.lowercased() == host,
               let bodyData = try? JSONSerialization.data(withJSONObject: body),
-              bodyData.count <= maxResponseBytes else { return nil }
+              bodyData.count <= responseByteLimit else { return nil }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -468,32 +465,32 @@ public enum GrokBotQuotaBridge {
     /// 服务器要求的 `x-cursor-checksum`：以「千秒」为单位的时间取低 6 字节（大端），
     /// 逐字节与上一个结果（起始 165）异或再加下标，URL 安全 base64（去掉补位），后面接机器 ID。
     private static func checksumHeader(machineID: String, now: Date = Date()) -> String {
-        let bucket = UInt64(max(0, Int64(now.timeIntervalSince1970 / 1_000)))
-        var bytes = (0..<6).map { UInt8(truncatingIfNeeded: bucket >> UInt64((5 - $0) * 8)) }
-        var chain: UInt8 = 165
-        for index in bytes.indices {
-            bytes[index] = (bytes[index] ^ chain) &+ UInt8(index)
-            chain = bytes[index]
+        let thousandSeconds = UInt64(max(0, Int64(now.timeIntervalSince1970 / 1_000)))
+        var scrambled: [UInt8] = []
+        var previous: UInt8 = 165
+        for index in 0..<6 {
+            let byte = UInt8(truncatingIfNeeded: thousandSeconds >> UInt64((5 - index) * 8))
+            let next = (byte ^ previous) &+ UInt8(index)
+            scrambled.append(next)
+            previous = next
         }
-        let encoded = Data(bytes).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-        return encoded + machineID
+        var urlSafe = Data(scrambled).base64EncodedString()
+        for (from, to) in [("+", "-"), ("/", "_"), ("=", "")] {
+            urlSafe = urlSafe.replacingOccurrences(of: from, with: to)
+        }
+        return urlSafe + machineID
     }
 
     /// 本机安装的 Grok Bot 版本号（形如 1.2.3），找不到按 0.30.0。
     private static var installedGrokBotVersion: String {
-        let plists = [
-            "/Applications/Grok Bot.app/Contents/Info.plist",
-            FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Applications/Grok Bot.app/Contents/Info.plist").path,
-        ]
-        for path in plists {
-            if let version = NSDictionary(contentsOfFile: path)?["CFBundleShortVersionString"] as? String,
-               version.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil {
-                return version
-            }
+        let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+        let candidates = ["/Applications/Grok Bot.app/Contents/Info.plist",
+                          userApps.appendingPathComponent("Grok Bot.app/Contents/Info.plist").path]
+        let versionShape = #"^\d+\.\d+\.\d+$"#
+        for path in candidates {
+            guard let version = NSDictionary(contentsOfFile: path)?["CFBundleShortVersionString"] as? String,
+                  version.range(of: versionShape, options: .regularExpression) != nil else { continue }
+            return version
         }
         return "0.30.0"
     }

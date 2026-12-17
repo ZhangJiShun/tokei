@@ -1,79 +1,79 @@
 import AppKit
 import Combine
 
+/// 面板的尺寸和位置怎么算。只依赖 AppKit，方便脱离界面单独测试。
 enum PanelPlacement {
-    static let verticalMargin: CGFloat = 40
-    /// 面板最多占屏幕可见高度的多少。
+    /// 面板最多占屏幕可见高度的比例。
     ///
-    /// 按比例封顶才是跟着屏幕走的做法：写死的 840 在 1112 高的屏幕上正好约 3/4，
-    /// 换到 13 寸上却会顶满。面板占屏幕的份额固定，无论哪块屏幕看起来都是同一个观感。
-    /// 实测取值：0.618 / 0.718 / 0.8 依次偏短，0.88 在 1122 高的屏幕上约 987 点，
-    /// 距离顶满（1082）仍留约 95 点余量，不至于贴边。
+    /// 用比例封顶，面板在每块屏幕上占的份额一样，观感一致；写死像素值换到小屏会顶满。
+    /// 试过 0.618、0.718、0.8 都偏矮；0.88 在可见高度 1122 的屏幕上是 987 点，离顶满（1082）还剩约 95 点。
     static let heightRatio: CGFloat = 0.88
+    /// 屏幕上下共留的边距（点）。
+    static let verticalMargin: CGFloat = 40
     static let minimumHeight: CGFloat = 320
     static let minimumWidth: CGFloat = 322
+    /// 拿不到任何屏幕信息时，假定的可见高度。
     static let fallbackVisibleHeight: CGFloat = 900
-    /// 还没挂到菜单栏按钮下时用的尺寸（启动那一刻）。面板真正打开前一定会按屏幕重算一次，
-    /// 所以这只是个不至于太离谱的起点，不是目标尺寸。
-    /// 宽度与 `Theme.panelWidth` 一致；这里写字面量，是为了让本文件能脱离 UI 代码单独编译、单独测试。
+    /// 启动那一刻、还没挂到菜单栏按钮下面时用的起始尺寸；真正打开前一定会按屏幕重算。
+    /// 宽度和 `Theme.panelWidth` 相同，这里写字面量，是为了让本文件能单独编译、单独测试。
     static let provisionalSize = CGSize(width: 380, height: 640)
 
-    /// 面板窗口的位置：**顶边贴着菜单栏下沿**（可见区域的上沿），水平以菜单栏按钮为中心，
-    /// 再夹进可见区域（面板本体左右各留 `edgeMargin`）。没有箭头、没有空隙。
+    /// 面板窗口的位置：顶边贴着可见区域的上沿（菜单栏下沿），水平以菜单栏按钮为中心，
+    /// 再收进可见区域内（左右各留 `edgeMargin`）。没有箭头，也没有缝隙。
     ///
-    /// 位置只由「按钮所在屏幕」的可见区域决定——不让系统替我们挑屏幕和锚点，
-    /// 这样全屏 Space、外接显示器下面板也不会被甩到别处（issue #97）。
+    /// 位置只看按钮所在那块屏幕的可见区域，不交给系统去选屏幕和锚点，
+    /// 所以全屏 Space 和外接显示器下面板不会跑到别处（issue #97）。
     static func frame(size: CGSize, anchorFrame: NSRect, visibleFrame: NSRect,
                       edgeMargin: CGFloat = 8) -> NSRect {
-        let minX = visibleFrame.minX + edgeMargin
-        let maxX = visibleFrame.maxX - edgeMargin - size.width
-        let centered = anchorFrame.midX - size.width / 2
-        // 面板比屏幕还宽（不该发生）：贴左边，至少看得到。
-        let x = maxX < minX ? visibleFrame.minX : min(max(centered, minX), maxX)
-        return NSRect(x: x.rounded(), y: (visibleFrame.maxY - size.height).rounded(),
-                      width: size.width, height: size.height)
+        let left = visibleFrame.minX + edgeMargin
+        let right = visibleFrame.maxX - edgeMargin - size.width
+        let originX: CGFloat
+        if right < left {
+            // 面板比屏幕还宽（正常不会发生）：贴着左边，至少能看见。
+            originX = visibleFrame.minX
+        } else {
+            originX = min(right, max(left, anchorFrame.midX - size.width / 2))
+        }
+        let originY = visibleFrame.maxY - size.height
+        return NSRect(x: originX.rounded(), y: originY.rounded(), width: size.width, height: size.height)
     }
 
-    /// 这块屏幕上面板最高能有多少：按比例取，再留出上下边距，并保住最小可用高度。
+    /// 这块屏幕上面板最高能到多少：先按比例，再不超过「可见高度减上下边距」，最后保住最小高度。
     static func maximumHeight(anchorVisibleFrame: NSRect?,
                               fallbackVisibleFrame: NSRect? = nil) -> CGFloat {
-        let visibleHeight = anchorVisibleFrame?.height
-            ?? fallbackVisibleFrame?.height
-            ?? fallbackVisibleHeight
-        let room = visibleHeight - verticalMargin
-        return max(minimumHeight, min(room, visibleHeight * heightRatio))
+        let visibleHeight = anchorVisibleFrame?.height ?? fallbackVisibleFrame?.height ?? fallbackVisibleHeight
+        let byRatio = visibleHeight * heightRatio
+        let byMargin = visibleHeight - verticalMargin
+        return max(minimumHeight, min(byMargin, byRatio))
     }
 
-    /// 面板该有多大：宽度跟着当前页，高度**永远**取这块屏幕的上限。
+    /// 面板该有多大：宽度跟着当前页，高度永远取这块屏幕的上限。
     ///
-    /// 不按页面内容量高度：面板记得上次停在哪一页，开着换页又不改尺寸（issue #97），
-    /// 按内容量的话，停在设置、数据这类短页面关掉，下次打开就整个矮一截，
-    /// 再切回首页也还是那个矮框。首页内容本来就比任何屏幕长，统一取上限，
-    /// 每次打开都一样高；短页面底部留白，比首页被装进矮框好。
+    /// 不按页面内容量高度：面板会记住上次停在哪一页，若按内容量，停在设置这类短页面时关掉，
+    /// 下次打开整个面板就矮一截，切回首页也是矮的。首页内容比任何屏幕都长，所以统一取上限，
+    /// 每次打开一样高，短页面底部留白即可。高度也不写死像素，免得换屏幕后不是浪费就是超出。
     ///
-    /// 不写死高度：写死的值对某一台机器也许刚好，换一块屏幕不是浪费就是超出。
-    ///
-    /// 在面板打开**之前**调用；开着的时候只在换到宽度不同的页面时调用一次，并像打开时
-    /// 一样挂到菜单栏按钮下重新显示（issue #105）。其余时候开着改尺寸会让窗口重新
-    /// 挑选屏幕和锚点（全屏 Space、外接显示器下尤其明显），那正是固定画布要挡掉的事。
+    /// 在面板打开之前调用；开着的时候只在换到宽度不同的页面时调用一次，并像打开时那样
+    /// 重新挂到菜单栏按钮下（issue #105）。别的时候改尺寸会让窗口重新挑屏幕和锚点
+    /// （全屏 Space、外接显示器下尤其明显），那正是固定画布要避免的。
     static func panelSize(width: CGFloat,
                           anchorVisibleFrame: NSRect?,
                           fallbackVisibleFrame: NSRect? = nil) -> CGSize {
         let height = maximumHeight(anchorVisibleFrame: anchorVisibleFrame,
                                    fallbackVisibleFrame: fallbackVisibleFrame)
-        return CGSize(width: max(width, minimumWidth).rounded(.up), height: height.rounded(.up))
+        let finalWidth = max(width, minimumWidth).rounded(.up)
+        return CGSize(width: finalWidth, height: height.rounded(.up))
     }
 }
 
+/// 面板内容画布的尺寸，以及「换页后宽度是否变了」的判断。
 final class PanelLayoutContext: ObservableObject {
     @Published private(set) var contentSize: CGSize
 
     /// 面板当前停在哪一页（PanelView 报告，值由 App 解释）。
-    ///
-    /// 现在所有页面同宽（Theme.panelWidth），换页不再改变宽度；`pageDidChange` 的宽度判断
-    /// 保留着，将来有页面要不同宽度时照旧生效（issue #105）。
-    /// 画布在打开前按当前页的宽度、屏幕的高度上限定好；开着的时候只有「换页并且宽度变了」
-    /// 才需要重新摆放。切页签、刷新数据宽度都不变，照旧是固定画布（issue #97）。
+    /// 目前所有页面同宽，换页不改宽度；宽度判断留着，将来有页面要不同宽度时照旧生效（issue #105）。
+    /// 画布在打开前按当前页的宽度和屏幕高度上限定好；开着时只有「换页且宽度变了」才重新摆放，
+    /// 切页签、刷新数据都不动它（issue #97）。
     private(set) var page = "cards"
     /// 当前页要多宽（PanelView 换页时报告）。
     private(set) var pageWidth = PanelPlacement.provisionalSize.width
@@ -87,20 +87,17 @@ final class PanelLayoutContext: ObservableObject {
         guard page != self.page else { return }
         self.page = page
         pageWidth = width
-        guard abs(width - contentSize.width) > 0.5 else { return }
-        onPageWidthChange?()
+        if abs(width - contentSize.width) > 0.5 { onPageWidthChange?() }
     }
 
     func update(anchorVisibleFrame: NSRect?,
                 fallbackVisibleFrame: NSRect?) {
-        let nextSize = PanelPlacement.panelSize(
-            width: pageWidth,
-            anchorVisibleFrame: anchorVisibleFrame,
-            fallbackVisibleFrame: fallbackVisibleFrame
-        )
-        guard abs(contentSize.width - nextSize.width) > 0.5
-                || abs(contentSize.height - nextSize.height) > 0.5 else { return }
-        contentSize = nextSize
+        let target = PanelPlacement.panelSize(width: pageWidth,
+                                              anchorVisibleFrame: anchorVisibleFrame,
+                                              fallbackVisibleFrame: fallbackVisibleFrame)
+        let widthMoved = abs(contentSize.width - target.width) > 0.5
+        let heightMoved = abs(contentSize.height - target.height) > 0.5
+        if widthMoved || heightMoved { contentSize = target }
     }
 }
 
@@ -120,7 +117,7 @@ struct PanelAutoCollapse {
         outsideSince = nil
     }
 
-    /// - Returns: true = 现在应该收起。
+    /// 返回 true 表示现在该收起。
     mutating func update(inside: Bool, suppressed: Bool, now: TimeInterval) -> Bool {
         if inside { armed = true }
         if inside || suppressed {
@@ -128,8 +125,9 @@ struct PanelAutoCollapse {
             return false
         }
         guard armed else { return false }
-        if outsideSince == nil { outsideSince = now }
-        // 留一点浮点误差的余地：102.6 - 102.0 在二进制里略小于 0.6。
-        return now - (outsideSince ?? now) >= delay - 1e-6
+        let since = outsideSince ?? now
+        outsideSince = since
+        // 浮点误差留一点余地：102.6 - 102.0 在二进制里略小于 0.6。
+        return now - since >= delay - 1e-6
     }
 }

@@ -6,7 +6,7 @@ import TokeiUpdateSecurity
 /// 用户点升级才下载，核对校验和后交给换包脚本（见 TokeiUpdateSecurity 的 UpdateHandoff）。
 /// 网络往来在 `UpdateTransfer`，这里只管状态。
 final class Updater: ObservableObject {
-    enum State: Equatable {
+    enum State {
         case idle
         case checking
         case upToDate
@@ -55,7 +55,7 @@ final class Updater: ObservableObject {
 
     // MARK: 状态
 
-    @Published var state: State = .idle
+    @Published var state = State.idle
     /// 上次查完的时间（设置页显示，自动检查按它排期）。
     @Published private(set) var lastCheckedAt: Date?
     /// 用户跳过的版本。再出更新的版本时版本号不同，提示自然回来。
@@ -105,14 +105,14 @@ final class Updater: ObservableObject {
     // MARK: 检查
 
     /// 查一次最新发布。自动检查失败不打扰（下个周期再查）；手动检查失败提示 5 秒。
-    func checkForUpdate(userInitiated: Bool = false) {
+    func checkForUpdate(userInitiated byUser: Bool = false) {
         guard !checkInFlight, mayStartCheck else { return }
         checkInFlight = true
-        checkIsManual = userInitiated
+        checkIsManual = byUser
         let alreadyOffered = availableUpdateTag != nil
         fallbackState = alreadyOffered ? state : nil
         // 已经在提示新版本时，后台复查不动界面，免得箭头每小时闪一下。
-        if userInitiated || !alreadyOffered { state = .checking }
+        if byUser || !alreadyOffered { state = .checking }
 
         guard let api = UpdateSecurity.latestReleaseAPI(repo: Self.updateRepo),
               UpdateSecurity.isAllowedMetadataURL(api) else {
@@ -202,7 +202,8 @@ final class Updater: ObservableObject {
             // 网络错误提示 5 秒后收起，回到可以重新检查的空闲状态。
             let shown = State.failed(message)
             state = shown
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            let hideAt = DispatchTime.now() + 5
+            DispatchQueue.main.asyncAfter(deadline: hideAt) { [weak self] in
                 guard let self, self.state == shown else { return }
                 self.state = .idle
             }
@@ -261,3 +262,5 @@ final class Updater: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
     }
 }
+
+extension Updater.State: Equatable {}

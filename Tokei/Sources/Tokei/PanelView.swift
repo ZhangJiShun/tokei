@@ -103,11 +103,10 @@ struct PanelView: View {
     /// 「参与的工具」开关：登记表里每个工具一个，存在各自的 defaultsKey 里；
     /// 改动时加一，让设置页和菜单栏跟着刷新。
     @State var dynamicToolTick = 0
-    /// 新建的面板从哪一页开始。离屏截图检查各页面用它（Tokei --shot out.png --mode settings）；
-    /// 平时恒为卡片页。
-    static var initialMode: PanelMode = .cards
-    /// 离屏截图（--expand-models）时把按模型列表全部展开，方便检查明细行。
+    /// 离屏截图（--expand-models）时把「按模型」列表全部展开，方便检查明细行。
     static var expandModelsForShot = false
+    /// 新建面板从哪一页开始：离屏截图用它直接拍某一页（Tokei --shot out.png --mode settings），平时恒为卡片页。
+    static var initialMode: PanelMode = .cards
     /// 离屏截图（--reset-feed）注入了公告数据的产品：强制显示它们的「额外重置」胶囊、角标和卡片块。
     static var resetPreviewSources: Set<ResetSource> = []
     @State var mode: PanelMode = PanelView.initialMode
@@ -147,16 +146,16 @@ struct PanelView: View {
         /// 处理过的最后一次清理信号（`PanelTrimModel.token`）。
         var trimToken = 0
     }
-    enum ToolCardPresentation: Equatable {
-        case standard
+    enum ToolCardPresentation {
         case compactStatus
+        case standard
     }
     struct ToolCardItem: Identifiable {
         let id: String
         let name: String
-        let visible: Bool
-        let active: Bool
         let tint: Color
+        let active: Bool
+        let visible: Bool
         var presentation: ToolCardPresentation = .standard
         private var makeContent: (() -> AnyView)?
         /// 详情内容惰性构建：列表里折叠着的工具不会去算它那一整块视图。
@@ -213,16 +212,15 @@ struct PanelView: View {
     @AppStorage("showCopilot") var showCopilot = true
     @AppStorage("showDevin") var showDevin = true
     @AppStorage("showMiniMax") var showMiniMax = true
-    /// 默认关闭：Grok 额度只读本地日志；开启后才用登录凭据请求实时账单接口。
+    /// 以下几个联网查额度的开关默认都关。Grok：关着只读本地日志，开了才拿登录凭据去请求实时账单接口。
     @AppStorage("grokLiveQuotaEnabled") var grokLiveQuotaEnabled = false
-    /// 默认关闭：显式授权后复用 Grok Bot 或 Cursor 登录态查询官方额度。
+    /// Grok Bot：用户明确授权后，复用 Grok Bot 或 Cursor 的登录态查官方额度。
     @AppStorage("grokBotQuotaEnabled") var grokBotQuotaEnabled = false
-    /// 默认关闭：开启后仅查询千问办公桌面端暴露在本机回环地址上的额度接口。
+    /// 千问办公：开了也只查它的桌面端在本机回环地址上开的额度接口。
     @AppStorage("qwenWorkQuotaEnabled") var qwenWorkQuotaEnabled = false
     @AppStorage("doubaoWorkQuotaEnabled") var doubaoWorkQuotaEnabled = false
-    /// 默认关闭：开启后复用 OpenCode 的登录态或它已配置的 Go 密钥查询 Go / Go Plus 额度。
+    /// OpenCode Go：开了就复用 OpenCode 的登录态或它已配的 Go 密钥，查 Go / Go Plus 的额度。
     @AppStorage("openCodeGoQuotaEnabled") var openCodeGoQuotaEnabled = false
-    /// 默认关闭：仅在 Desktop 缓存不可用时复用 Claude Code CLI 登录态查询官方额度。
     @AppStorage(ResetSource.codex.enabledKey) var codexResetAnnouncementsEnabled = true
     @AppStorage(ResetSource.antigravity.enabledKey) var antigravityResetAnnouncementsEnabled = true
     @AppStorage(ResetSource.claude.enabledKey) var claudeResetAnnouncementsEnabled = true
@@ -231,8 +229,8 @@ struct PanelView: View {
     @AppStorage("codexSubscriptionLookupEnabled") var codexSubscriptionLookupEnabled = true
     @AppStorage("codexLiveQuotaEnabled") var codexLiveQuotaEnabled = true
     @AppStorage("autoPricingEnabled") var autoPricingEnabled = true
-    /// 菜单栏额度来源（与显示卡片独立），每项是一个具体窗口。
-    /// 只有历史上就默认开的 Claude 5h 与 Codex 周保持默认开，其余窗口默认关，避免抢占状态栏。
+    /// 菜单栏上显示哪些额度窗口，和「显示哪些卡片」互不影响，每一项对应一个具体窗口。
+    /// 只有 Claude 的 5 小时窗口和 Codex 的周窗口默认开着（一直如此），其余默认关，免得把状态栏挤满。
     @AppStorage(MenuBarQuotaSource.claude5h.defaultsKey) var menuBarQuotaClaude5h = true
     @AppStorage(MenuBarQuotaSource.claudeWeek.defaultsKey) var menuBarQuotaClaudeWeek = false
     @AppStorage(MenuBarQuotaSource.claudeFable.defaultsKey) var menuBarQuotaClaudeFable = false
@@ -267,22 +265,21 @@ struct PanelView: View {
 
     var hasMultipleDevices: Bool { store.syncEnabled && !store.peers.isEmpty }
 
-    var maxPanelHeight: CGFloat {
-        layout.contentSize.height
-    }
+    var maxPanelHeight: CGFloat { layout.contentSize.height }
 
+    /// 调试输出里只留 exit / json / errors 三行，拼成一行摘要。
     var debugSummary: String {
-        guard !debugOutput.isEmpty else { return "" }
+        if debugOutput.isEmpty { return "" }
         let rows = debugOutput.components(separatedBy: .newlines)
-        let picked = ["exit:", "json:", "errors:"].map { prefix in rows.first { $0.hasPrefix(prefix) } ?? "" }
-        return picked.filter { !$0.isEmpty }.joined(separator: " · ")
+        let wanted = ["exit:", "json:", "errors:"].compactMap { prefix in rows.first { $0.hasPrefix(prefix) } }
+        return wanted.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// 每一页要多宽：所有页面同宽。换页不再改变宽度，也就不会触发弹窗重新摆放（issue #105）。
     func pageWidth(for mode: PanelMode) -> CGFloat { Theme.panelWidth }
 
     var body: some View {
-        let w = pageWidth(for: mode)
+        let canvasWidth = pageWidth(for: mode)
         Group {
             if scrollable {
                 // 标题栏与底部标签栏固定，只有中间的内容区滚动。
@@ -324,7 +321,7 @@ struct PanelView: View {
                 }
                 // 换语言、换皮肤时整棵内容树重建：各页面是独立视图，输入不变时不会自己重算文案和配色。
                 .id(contentIdentity)
-                .frame(width: w)
+                .frame(width: canvasWidth)
                 .frame(maxHeight: maxPanelHeight)
             } else {
                 // 离屏截图用的自然高度分支：不套滚动视图，也不钉到 layout 的尺寸上。
@@ -340,7 +337,7 @@ struct PanelView: View {
                 // 数据 / 项目 / 额度页的内容是异步加载的，截图那一刻往往还是空的或很短；
                 // 给个下限，截出来的图不至于只剩一条。
                 .frame(minHeight: mode == .cards || mode == .settings ? nil : 720, alignment: .top)
-                .frame(width: w, alignment: .top)
+                .frame(width: canvasWidth, alignment: .top)
             }
         }
         .frame(
@@ -1366,8 +1363,12 @@ struct PanelView: View {
     }
 
     func cardContentIdentity(for item: ToolCardItem) -> String {
-        let presentation = item.presentation == .compactStatus ? "compact" : "standard"
-        return "\(item.id):\(presentation):\(sel.rawValue):\(store.syncEnabled):\(store.showAllDevices)"
+        let style: String
+        switch item.presentation {
+        case .compactStatus: style = "compact"
+        case .standard: style = "standard"
+        }
+        return [item.id, style, sel.rawValue, "\(store.syncEnabled)", "\(store.showAllDevices)"].joined(separator: ":")
     }
 
 

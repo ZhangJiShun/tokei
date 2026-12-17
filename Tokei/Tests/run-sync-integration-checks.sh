@@ -1,7 +1,7 @@
 #!/bin/bash
 # 编译并运行多设备同步层的集成检查（Tokei/Tests/SyncIntegrationChecks.swift）。
 # 编译产物按「源码 + 编译器 + SDK」的指纹缓存，源码没变就直接复用。
-set -euo pipefail
+set -o errexit -o nounset -o pipefail
 package_dir="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$package_dir"
 

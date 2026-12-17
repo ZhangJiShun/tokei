@@ -51,7 +51,7 @@ struct DashboardView: View, Equatable {
     private var wrappedPeriod: WrappedPeriod { selection.wrappedPeriod }
 
     var body: some View {
-        page
+        return page
             // 一出现先摆上缓存（没有就骨架）；真正去拉数据等这一页显示出来（还在后面排着、没人看时不跑采集）。
             .onAppear { loadData(showLoading: true, fetch: false) }
             .onDisappear { dashboardRepository.setVisible(false) }

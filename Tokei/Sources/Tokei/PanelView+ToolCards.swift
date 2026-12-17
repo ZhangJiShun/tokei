@@ -1200,7 +1200,7 @@ extension PanelView {
                     .font(.num(Theme.fontSize(12), .semibold))
                     .foregroundStyle(Theme.tPrimary)
             }
-            MiniBar(value: max(0, min(100, 100 - usedPct)), tint: tint.opacity(0.75))
+            MiniBar(percent: max(0, min(100, 100 - usedPct)), tint: tint.opacity(0.75))
         }
         .help(help)
     }
@@ -1299,7 +1299,7 @@ extension PanelView {
 
             if let remainingPct {
                 HStack(spacing: 6) {
-                    MiniBar(value: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
+                    MiniBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
                     Text(String(format: "%.0f%%", remainingPct))
                         .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(remainingPct <= 15 ? Color.red : Theme.tSecondary)
@@ -1340,7 +1340,7 @@ extension PanelView {
             }
             if let remainingPct {
                 HStack(spacing: 6) {
-                    MiniBar(value: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
+                    MiniBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
                     Text(String(format: "%.0f%%", remainingPct))
                         .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(remainingPct <= 15 ? Color.red : Theme.tSecondary)
@@ -1738,7 +1738,7 @@ extension PanelView {
             .ink(10, Theme.tTertiary)
     }
 
-    /// 空态措辞见 `UsageEmptyState`：刷新中 / 真的没有，两者必须能分辨。
+    /// 空态措辞见 `CardEmptyReason`：刷新中 / 真的没有，两者必须能分辨。
     func usageEmptyHint(recent: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if store.isRefreshing {
@@ -1754,7 +1754,7 @@ extension PanelView {
     }
 
     func recentUsageHint(_ tokens: (RangeKey) -> Int) -> String? {
-        guard case .empty(let recent) = UsageEmptyState.resolve(
+        guard case .idle(let recent) = CardEmptyReason.decide(
             selected: sel, refreshing: false, tokens: tokens
         ) else { return nil }
         return recent
@@ -1921,10 +1921,10 @@ extension PanelView {
             ForEach(cells) { cell in
                 switch cell {
                 case .metric(let metric):
-                    MetricCell(icon: metric.icon, label: metric.label,
-                               value: metric.value, tint: tint, help: metric.help)
+                    MetricCell(icon: metric.icon, caption: metric.label,
+                               reading: metric.value, tint: tint, help: metric.help)
                 case .cacheHit(let value):
-                    RingMetricCell(value: value, label: L("缓存命中"), tint: tint)
+                    RingMetricCell(percent: value, caption: L("缓存命中"), tint: tint)
                 }
             }
         }
@@ -2275,7 +2275,7 @@ extension PanelView {
             }
             // 已经翻篇的窗口不画旧进度条：空条像「剩 0%」，满条像「回满了」，都不对
             if !resetSinceReading {
-                MiniBar(value: pct, tint: barTint)
+                MiniBar(percent: pct, tint: barTint)
             }
         }
         .opacity(dimmed ? 0.65 : 1)

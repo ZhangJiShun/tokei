@@ -1,86 +1,96 @@
 import Foundation
 
-/// 界面语言（已收敛为纯中文版本，保留极简兼容壳以承接上游同步）。
-///
-/// 历史的多语种 `.lproj` 词表已移除，所有中文原文直接透传，仅保留安全的 `%@` / `%N$@` / `%%` 格式化。
-enum AppLanguage: String, CaseIterable, Identifiable {
+/// 界面语言：现在只有中文，保留这个类型是因为离屏截图入口和 Model 里的日期格式还在读它。
+/// 旧的多语种词表已经移除，文案原样透传，只保留 `%@` / `%N$@` / `%%` 的格式化。
+enum AppLanguage: String, CaseIterable {
     case zh
 
-    var id: String { rawValue }
     static let current: AppLanguage = .zh
 }
 
+extension AppLanguage: Identifiable {
+    var id: String { self.rawValue }
+}
+
 enum L10n {
-    /// 保留给测试与离屏截图入口的无害兼容属性（始终以中文输出）。
+    /// 测试与离屏截图入口会设置它；输出始终是中文。
     static var forcedLanguage: AppLanguage? = .zh
 
     static let isChinese = true
 
     static func lookup(_ key: String) -> String { key }
 
-    /// 只解析 `%@`（按顺序）、`%1$@`（按位置）与 `%%`（字面百分号），避免 `%d`/`%@` 错配崩溃。
-    static func format(_ template: String, _ args: [Any]) -> String {
-        let values = args.map { "\($0)" }
-        let chars = Array(template)
-        var output = ""
-        var nextValue = 0
-        var i = 0
+    /// 只认三种占位：`%@`（按出现顺序取参数）、`%N$@`（按位置取）、`%%`（一个百分号）。
+    /// 别的 `%` 原样保留，参数不够就当空串，所以文案和参数错配也不会崩。
+    static func format(_ pattern: String, _ arguments: [Any]) -> String {
+        let texts = arguments.map { String(describing: $0) }
+        let scalars = Array(pattern)
+        var result = ""
+        var sequential = 0
+        var cursor = scalars.startIndex
 
-        /// 从 `start`（紧跟在 % 后面）起，读「数字$@」，返回数字和这段占的字符数；不是这个写法返回 nil。
-        func positional(from start: Int) -> (position: Int, length: Int)? {
-            guard let dollar = chars[start...].firstIndex(of: "$"),
-                  let position = Int(String(chars[start..<dollar])),
-                  dollar + 1 < chars.count, chars[dollar + 1] == "@" else { return nil }
-            return (position, dollar + 2 - start)
+        /// `%` 后面如果是「数字$@」，返回数字和整个占位符的字符数。
+        func numberedPlaceholder(at percent: Int) -> (number: Int, width: Int)? {
+            let digitsStart = percent + 1
+            guard digitsStart < scalars.count,
+                  let marker = scalars[digitsStart...].firstIndex(of: "$"),
+                  marker + 1 < scalars.count, scalars[marker + 1] == "@",
+                  let number = Int(String(scalars[digitsStart..<marker])) else { return nil }
+            return (number, marker + 2 - percent)
         }
 
-        while i < chars.count {
-            guard chars[i] == "%" else {
-                output.append(chars[i])
-                i += 1
+        while cursor < scalars.count {
+            let current = scalars[cursor]
+            if current != "%" {
+                result.append(current)
+                cursor += 1
                 continue
             }
-            let following: Character? = i + 1 < chars.count ? chars[i + 1] : nil
-            if following == "%" {
-                output.append("%")
-                i += 2
-            } else if following == "@" {
-                if nextValue < values.count { output += values[nextValue] }
-                nextValue += 1
-                i += 2
-            } else if let slot = positional(from: i + 1) {
-                if values.indices.contains(slot.position - 1) { output += values[slot.position - 1] }
-                i += 1 + slot.length
-            } else {
-                output.append("%")
-                i += 1
+            let next: Character? = cursor + 1 < scalars.count ? scalars[cursor + 1] : nil
+            switch next {
+            case "%":
+                result.append("%")
+                cursor += 2
+            case "@":
+                if sequential < texts.count { result += texts[sequential] }
+                sequential += 1
+                cursor += 2
+            default:
+                if let numbered = numberedPlaceholder(at: cursor) {
+                    let index = numbered.number - 1
+                    if index >= 0, index < texts.count { result += texts[index] }
+                    cursor += numbered.width
+                } else {
+                    result.append("%")
+                    cursor += 1
+                }
             }
         }
-        return output
+        return result
     }
 
     static func data(_ text: String) -> String { text }
 
+    /// 价格更新报告：去掉每行首尾空白和空行。
     static func dataLines(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline)
+        let lines = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n")
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     static let syncErrorPrefix = "Tokei sync error: "
 
+    /// 同步脚本的输出：换行统一成 \n，其余原样。
     static func syncOutput(_ output: String) -> String {
-        output.split(whereSeparator: \.isNewline)
-            .map(String.init)
-            .joined(separator: "\n")
+        let rows = output.split(whereSeparator: \.isNewline).map(String.init)
+        return rows.joined(separator: "\n")
     }
 }
 
-/// 界面文案：纯中文透传。
+/// 界面文案：纯中文，原样返回。
 func L(_ key: String) -> String { key }
 
-/// 带参数的界面文案：`L("额度来源 %@ · %@", source, updated)`。
-func L(_ key: String, _ args: Any...) -> String {
-    L10n.format(key, args)
+/// 带参数的界面文案，如 `L("额度来源 %@ · %@", source, updated)`。
+func L(_ key: String, _ values: Any...) -> String {
+    L10n.format(key, values)
 }

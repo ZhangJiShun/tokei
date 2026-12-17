@@ -322,12 +322,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(claude_md.readlink().as_posix(), "AGENTS.md")
 
     def test_swift_tests_reuse_shared_harness_not_raw_swiftc(self):
-        allowed_raw_swiftc = {"test_grok_bot_real_keychain.py"}
         raw_call = re.compile(r'subprocess\.\w+\(\s*\[\s*["\']swiftc["\']')
         offenders = []
         for path in sorted((ROOT / "tests").glob("test_*.py")):
-            if path.name in allowed_raw_swiftc:
-                continue
             text = path.read_text(encoding="utf-8")
             if raw_call.search(text):
                 offenders.append(path.name)

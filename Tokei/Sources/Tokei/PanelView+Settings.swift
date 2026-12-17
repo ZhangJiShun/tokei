@@ -380,7 +380,7 @@ extension PanelView {
                         .ink(9.5, Theme.tSecondary)
                     Spacer()
                     settingsActionButton(icon: "gear", title: L("打开设置")) {
-                        loginItem.openSystemSettings()
+                        loginItem.showSystemSettings()
                     }
                 }
             } else if let error = loginItem.errorMessage {
