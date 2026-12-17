@@ -1,17 +1,13 @@
-"""Muse Code 采集（新采集器 collector.tools.musecode）：完成事件拆缓存与去重、回退模型、毫秒时间、账本兜底和界面口径。"""
-
-import json
-import os
-import sys
-import unittest
+"""Muse Code 采集（collector.tools.musecode）：完成事件拆缓存与去重、回退模型、毫秒时间、账本兜底与界面口径。"""
+import json, os, shutil, sys, unittest
+import unittest.mock as mock
 from datetime import date, datetime
-from pathlib import Path
-from unittest import mock
-
-_HERE = os.path.dirname(os.path.abspath(__file__))
-for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
+import pathlib
+Path = pathlib.Path
+HERE = os.path.dirname(os.path.abspath(__file__))
+for entry in (os.path.join(HERE, "collector"), os.path.dirname(HERE)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
 
 from collector.commands import daily, wrapped  # noqa: E402
 from collector.commands.inputs import Inputs  # noqa: E402
@@ -21,250 +17,154 @@ from collector.tools import musecode  # noqa: E402
 from rewrite_support import CollectorTestCase  # noqa: E402
 
 NOW = datetime(2026, 12, 15, 9, 0).astimezone()
-
-
-def _us(amount):
-    return int(amount.timestamp() * 1_000_000)
-
-
-def metadata_record(sid, project, recorded_at):
-    return {
-        "schema_version": 1,
-        "id": "meta-1",
-        "stream": {"kind": "session", "id": sid},
-        "sequence": 1,
-        "recorded_at": recorded_at,
-        "record_type": "event",
-        "durability": "durable",
-        "causation_id": None,
-        "payload_type": "runtime.session.metadata",
-        "payload_schema_version": 1,
-        "payload": {
-            "kind": "metadata",
-            "record": {"workspace_root": project, "provider_id": "meta"},
-        },
-    }
-
-
-def run_model_record(sid, run_id, model_id, recorded_at):
-    return {
-        "schema_version": 1,
-        "id": "run-model-1",
-        "stream": {"kind": "session", "id": sid},
-        "sequence": 2,
-        "recorded_at": recorded_at,
-        "record_type": "event",
-        "durability": "durable",
-        "causation_id": None,
-        "payload_type": "run.model.configured",
-        "payload_schema_version": 1,
-        "payload": {
-            "kind": "run_model",
-            "record": {
-                "command_id": run_id,
-                "run_stream": {"kind": "run", "id": run_id},
-                "provider_id": "meta",
-                "model_id": model_id,
-            },
-        },
-    }
-
-
-def completed_record(sid, run_id, source_id, model, usage, recorded_at):
-    return {
-        "schema_version": 1,
-        "id": f"evt-{source_id}",
-        "stream": {"kind": "session", "id": sid},
-        "sequence": 10,
-        "recorded_at": recorded_at,
-        "record_type": "event",
-        "durability": "durable",
-        "causation_id": None,
-        "payload_type": "runtime.session",
-        "payload_schema_version": 1,
-        "payload": {
-            "kind": "run",
-            "run_id": run_id,
-            "event": {
-                "kind": "model_completed",
-                "usage": usage,
-                "duration_ms": 1000,
-                "finish_reason": "stop",
-                "model": model,
-            },
-        },
-        "source_run_record_id": source_id,
-        "source_run_record_sequence": 20,
-    }
-
-
-def attribution_record(sid, run_id, recorded_at):
-    # goal_usage_attribution 只是归因账本,不能重复计入用量。
-    return {
-        "schema_version": 1,
-        "stream": {"kind": "session", "id": sid},
-        "sequence": 11,
-        "recorded_at": recorded_at,
-        "record_type": "event",
-        "durability": "durable",
-        "causation_id": None,
-        "payload_type": "runtime.session",
-        "payload_schema_version": 1,
-        "payload": {
-            "kind": "run",
-            "run_id": run_id,
-            "event": {
-                "kind": "goal_usage_attribution",
-                "record": {
-                    "usage_id": "usage-1",
-                    "usage_family": "provider",
-                    "quantity": {"unit": "tokens", "reported": True,
-                                 "input_tokens": 99999, "output_tokens": 99999,
-                                 "cached_tokens": 0, "reasoning_tokens": 0},
-                },
-            },
-            "source_run_record_id": "attrib-1",
-            "source_run_record_sequence": 21,
-        },
-    }
-
-
+SESSION_STREAM = "session"
+def micros(moment):
+    return int(moment.timestamp() * 1_000_000)
+def envelope(sid, seq, stamp, payload_type, payload, **extra):
+    """日志的公共外壳：每条记录都带 stream / sequence / recorded_at 这些字段。"""
+    base = {"schema_version": 1, "stream": {"kind": SESSION_STREAM, "id": sid}, "sequence": seq,
+            "recorded_at": stamp, "record_type": "event", "durability": "durable", "causation_id": None,
+            "payload_type": payload_type, "payload_schema_version": 1, "payload": payload}
+    base.update(extra)
+    return base
+def session_info(sid, workspace, stamp):
+    body = {"kind": "metadata", "record": {"workspace_root": workspace, "provider_id": "meta"}}
+    return envelope(sid, 1, stamp, "runtime.session.metadata", body, id="meta-1")
+def configured_model(sid, run_id, model_id, stamp):
+    record = {"command_id": run_id, "run_stream": {"kind": "run", "id": run_id},
+              "provider_id": "meta", "model_id": model_id}
+    return envelope(sid, 2, stamp, "run.model.configured", {"kind": "run_model", "record": record},
+                    id="run-model-1")
+def model_done(sid, run_id, source_id, model, usage, stamp):
+    event = {"kind": "model_completed", "usage": usage, "duration_ms": 1000,
+             "finish_reason": "stop", "model": model}
+    return envelope(sid, 10, stamp, "runtime.session", {"kind": "run", "run_id": run_id, "event": event},
+                    id="evt-" + source_id, source_run_record_id=source_id, source_run_record_sequence=20)
+def attribution_only(sid, run_id, stamp):
+    # goal_usage_attribution 只是归因账本，再计入用量就重复了
+    quantity = {"unit": "tokens", "reported": True, "input_tokens": 99999, "output_tokens": 99999,
+                "cached_tokens": 0, "reasoning_tokens": 0}
+    event = {"kind": "goal_usage_attribution",
+             "record": {"usage_id": "usage-1", "usage_family": "provider", "quantity": quantity}}
+    body = {"kind": "run", "run_id": run_id, "event": event,
+            "source_run_record_id": "attrib-1", "source_run_record_sequence": 21}
+    return envelope(sid, 11, stamp, "runtime.session", body)
+def token_usage(inp, out, cached, written, reasoning):
+    return {"input_tokens": inp, "output_tokens": out, "cached_tokens": cached, "cache_write_tokens": written,
+            "cache_read_tokens": cached, "reasoning_tokens": reasoning}
 class MuseCodeScanTests(CollectorTestCase):
     def setUp(self):
         super().setUp()
         self.root = self.path("muse-root")
         os.environ["TOKEI_MUSE_DIR"] = self.root
-        # Muse 没有内置价，价来自价目表（OpenRouter）；这里给一份固定的，不读本机文件
-        models = {f"meta/{name}": {"in": 0.5, "out": 2.0, "cache_read": 0.05, "cache_write": 0.6}
-                  for name in ("muse-spark-1.2", "muse-spark-1.3", "muse-spark-1.3-contributor", "muse-glimmer-30b")}
-        self.book = PriceBook(catalog={"models": models}, overrides={}, official={})
+        # Muse 没有内置价，价格来自价目表（OpenRouter）；这里给一份固定的，不读本机文件
+        rate = {"in": 0.5, "out": 2.0, "cache_read": 0.05, "cache_write": 0.6}
+        names = ("muse-spark-1.2", "muse-spark-1.3", "muse-spark-1.3-contributor", "muse-glimmer-30b")
+        self.book = PriceBook(catalog={"models": {"meta/" + n: dict(rate) for n in names}},
+                              overrides={}, official={})
 
     def create_session(self):
-        project = "/tmp/muse-project"
-        sid = "sess-1"
-        session_file = os.path.join(self.root, "sessions", "2026", "12", "15", sid, "session.jsonl")
-        os.makedirs(os.path.dirname(session_file))
-        recorded_at = _us(NOW)
-        records = [
-            metadata_record(sid, project, recorded_at),
-            run_model_record(sid, "run-1", "muse-spark-1.2", recorded_at),
-            completed_record(sid, "run-1", "rec-1", "muse-spark-1.2", {
-                "input_tokens": 30000, "output_tokens": 500, "cached_tokens": 27000, "cache_write_tokens": 100,
-                "cache_read_tokens": 27000, "reasoning_tokens": 50}, recorded_at),
-            # 同一条 source_run_record_id 是重放，必须去重
-            completed_record(sid, "run-1", "rec-1", "muse-spark-1.2", {
-                "input_tokens": 11111, "output_tokens": 111, "cached_tokens": 0, "cache_write_tokens": 0,
-                "cache_read_tokens": 0, "reasoning_tokens": 0}, recorded_at),
-            # same-as-main 回退到 run.model.configured 的模型
-            completed_record(sid, "run-1", "rec-2", "same-as-main", {
-                "input_tokens": 10000, "output_tokens": 200, "cached_tokens": 1000, "cache_write_tokens": 0,
-                "cache_read_tokens": 1000, "reasoning_tokens": 10}, recorded_at),
-            attribution_record(sid, "run-1", recorded_at),
-        ]
-        with open(session_file, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(json.dumps(record) for record in records) + "\n{broken\n")
-        return session_file, project
-
+        workspace, sid = "/tmp/muse-project", "sess-1"
+        log = os.path.join(self.root, "sessions", "2026", "12", "15", sid, "session.jsonl")
+        os.makedirs(os.path.dirname(log))
+        t = micros(NOW)
+        entries = (
+            session_info(sid, workspace, t),
+            configured_model(sid, "run-1", "muse-spark-1.2", t),
+            model_done(sid, "run-1", "rec-1", "muse-spark-1.2", token_usage(30000, 500, 27000, 100, 50), t),
+            # 同一个 source_run_record_id 是重放，必须去重
+            model_done(sid, "run-1", "rec-1", "muse-spark-1.2", token_usage(11111, 111, 0, 0, 0), t),
+            # same-as-main 要回退到 run.model.configured 里配置的模型
+            model_done(sid, "run-1", "rec-2", "same-as-main", token_usage(10000, 200, 1000, 0, 10), t),
+            attribution_only(sid, "run-1", t),
+        )
+        with open(log, "w", encoding="utf-8") as out:
+            out.write("\n".join(json.dumps(e) for e in entries) + "\n{broken\n")
+        return log, workspace
     def scan(self):
         return musecode.scan(self.book, self.ranges, cache_dir=self.cache)
-
-    def expected_cost(self):
-        price = self.book.price("meta/muse-spark-1.2")
-        first = (3000 * price["in"] + 500 * price["out"] + 27000 * price["cache_read"]
-                 + 100 * price["cache_write"]) / 1e6
-        second = (9000 * price["in"] + 200 * price["out"] + 1000 * price["cache_read"]) / 1e6
-        return first + second
-
-    def test_completed_events_split_cache_and_dedupe_replays(self):
+    def expected_cost(self) -> float:
+        rate = self.book.price("meta/muse-spark-1.2")
+        parts = [(3000, rate["in"]), (500, rate["out"]), (27000, rate["cache_read"]), (100, rate["cache_write"]),
+                 (9000, rate["in"]), (200, rate["out"]), (1000, rate["cache_read"])]
+        return sum(count * price for count, price in parts) / 1e6
+    def test_completion_events_split_cache_and_ignore_replays(self):
         self.create_session()
-        result = self.scan()
+        first = self.scan()
         with mock.patch.object(musecode, "read_session", side_effect=AssertionError("unchanged session was rescanned")):
-            self.assertEqual(self.scan(), result)
+            self.assertEqual(self.scan(), first)
 
-        usage = result["ranges"]["all"]
-        self.assertEqual((usage["in"], usage["out"], usage["cr"], usage["cw"], usage["reason"]),
-                         (12000, 700, 28000, 100, 60))
-        self.assertEqual(musecode._token_total(usage), 40800)
-        self.assertEqual(usage["sessions"], 1)
-        self.assertEqual(result["days"]["2026-12-15"]["sessions"], ["sess-1"])
-        self.assertEqual(result["days"]["2026-12-15"]["projects"], ["/tmp/muse-project"])
-        self.assertAlmostEqual(usage["cost"], self.expected_cost(), places=6)
-        rows = usage["models"]
-        self.assertEqual([row["model_id"] for row in rows], ["meta/muse-spark-1.2"])
-        self.assertEqual((rows[0]["in"], rows[0]["reason"]), (12000, 60))
-        self.assertEqual(musecode._token_total(rows[0]), 40800)
-        self.assertEqual(result["days"]["2026-12-15"]["hours"][9], 40800)
+        total = first["ranges"]["all"]
+        self.assertEqual([total[k] for k in ("in", "out", "cr", "cw", "reason")], [12000, 700, 28000, 100, 60])
+        self.assertEqual(musecode._token_total(total), 12000 + 700 + 28000 + 100)
+        self.assertEqual(total["sessions"], 1)
+        day = first["days"]["2026-12-15"]
+        self.assertEqual((day["sessions"], day["projects"]), (["sess-1"], ["/tmp/muse-project"]))
+        self.assertAlmostEqual(total["cost"], self.expected_cost(), places=6)
+        models = total["models"]
+        self.assertEqual([m["model_id"] for m in models], ["meta/muse-spark-1.2"])
+        self.assertEqual([models[0]["in"], models[0]["reason"]], [12000, 60])
+        self.assertEqual(musecode._token_total(models[0]), 40800)
+        self.assertEqual(day["hours"][9], 40800)
 
-        inputs = Inputs({"musecode": result}, {}, {}, date(2026, 12, 15))
-        report = daily.build_daily_costs(inputs, "1d")
-        self.assertEqual(report["daily"][0]["tokens"], 40800)
-        muse_model = next(model for model in report["models"] if model["tool"] == "musecode")
-        self.assertEqual(muse_model["tokens"], 40800)
-        review = wrapped.build_wrapped(inputs, "1d")
-        self.assertEqual(review["total_tokens"], 40800)
-        self.assertEqual(review["top_model"]["tokens"], 40800)
+        feed = Inputs({"musecode": first}, {}, {}, date(2026, 12, 15))
+        costs = daily.build_daily_costs(feed, "1d")
+        self.assertEqual(costs["daily"][0]["tokens"], 40800)
+        row = [m for m in costs["models"] if m["tool"] == "musecode"][0]
+        self.assertEqual(row["tokens"], 40800)
+        recap = wrapped.build_wrapped(feed, "1d")
+        self.assertEqual((recap["total_tokens"], recap["top_model"]["tokens"]), (40800, 40800))
 
-    def test_missing_source_clears_stale_cache(self):
+    def test_removed_source_drops_the_stale_cache(self):
         self.create_session()
         self.scan()
-        import shutil
         shutil.rmtree(self.root)
         self.assertEqual(self.scan()["ranges"]["all"]["in"], 0)
-        reloaded = ToolCache(musecode.TOOL, musecode.RULES_VERSION, self.cache, valid_entry=musecode.valid_entry).load()
-        self.assertEqual(reloaded.files, {})
+        cache = ToolCache(musecode.TOOL, musecode.RULES_VERSION, self.cache, valid_entry=musecode.valid_entry)
+        self.assertEqual(cache.load().files, {})
 
-    def test_ledger_fallback_preserves_cost_without_double_counting_reasoning(self):
-        day = {"in": 12000, "out": 700, "cr": 28000, "cw": 100, "reason": 60, "cost": 0.25, "models": {},
-               "hours": [0] * 24}
-        inputs = Inputs({"musecode": {"days": {}}}, {"tools": {"musecode": {"2026-12-15": day}}}, {},
-                        date(2026, 12, 15))
-        report = daily.build_daily_costs(inputs, "1d")
-        review = wrapped.build_wrapped(inputs, "1d")
-        self.assertEqual(report["daily"][0]["tokens"], 40800)
-        self.assertEqual(report["daily"][0]["musecode"], 0.25)
-        self.assertEqual(report["daily"][0]["total"], 0.25)
-        self.assertEqual(review["total_tokens"], 40800)
-        self.assertEqual(review["total_cost"], 0.25)
+    def test_ledger_fallback_keeps_cost_and_counts_reasoning_once(self):
+        stored = {"in": 12000, "out": 700, "cr": 28000, "cw": 100, "reason": 60, "cost": 0.25,
+                  "models": {}, "hours": [0] * 24}
+        feed = Inputs({"musecode": {"days": {}}}, {"tools": {"musecode": {"2026-12-15": stored}}}, {},
+                      date(2026, 12, 15))
+        costs = daily.build_daily_costs(feed, "1d")
+        recap = wrapped.build_wrapped(feed, "1d")
+        today = costs["daily"][0]
+        self.assertEqual([today["tokens"], today["musecode"], today["total"]], [40800, 0.25, 0.25])
+        self.assertEqual([recap["total_tokens"], recap["total_cost"]], [40800, 0.25])
 
-    def test_millisecond_timestamps_and_flat_layout(self):
+    def test_millisecond_stamps_and_flat_directory_layout(self):
         sid = "sess-flat"
-        session_file = os.path.join(self.root, "sessions", sid, "session.jsonl")
-        os.makedirs(os.path.dirname(session_file))
-        with open(session_file, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(completed_record(sid, "run-9", "rec-9", "muse-spark-1.3", {
-                "input_tokens": 2000, "output_tokens": 100, "cached_tokens": 500, "cache_write_tokens": 0,
-                "cache_read_tokens": 500, "reasoning_tokens": 5}, int(NOW.timestamp() * 1000))) + "\n")
-        result = self.scan()
-        usage = result["ranges"]["all"]
-        self.assertEqual((usage["in"], usage["cr"], usage["reason"], usage["sessions"]), (1500, 500, 5, 1))
-        self.assertEqual(result["days"]["2026-12-15"]["sessions"], ["sess-flat"])
-        self.assertIn("meta/muse-spark-1.3", [row["model_id"] for row in usage["models"]])
-        self.assertEqual(result["days"]["2026-12-15"]["projects"], [])
+        log = os.path.join(self.root, "sessions", sid, "session.jsonl")
+        os.makedirs(os.path.dirname(log))
+        done = model_done(sid, "run-9", "rec-9", "muse-spark-1.3", token_usage(2000, 100, 500, 0, 5),
+                          int(NOW.timestamp() * 1000))
+        with open(log, "w", encoding="utf-8") as out:
+            out.write(json.dumps(done) + "\n")
+        got = self.scan()
+        total = got["ranges"]["all"]
+        self.assertEqual([total[k] for k in ("in", "cr", "reason", "sessions")], [1500, 500, 5, 1])
+        self.assertEqual(got["days"]["2026-12-15"]["sessions"], ["sess-flat"])
+        self.assertIn("meta/muse-spark-1.3", [m["model_id"] for m in total["models"]])
+        self.assertEqual(got["days"]["2026-12-15"]["projects"], [])
 
-    def test_normalize_maps_muse_models_to_meta_pricing(self):
-        self.assertEqual(self.book.normalize("muse-spark-1.3-contributor"), "meta/muse-spark-1.3-contributor")
-        self.assertEqual(self.book.normalize("muse-glimmer-30b"), "meta/muse-glimmer-30b")
+    def test_muse_model_names_resolve_to_meta_prices(self):
+        for raw in ("muse-spark-1.3-contributor", "muse-glimmer-30b"):
+            self.assertEqual(self.book.normalize(raw), "meta/" + raw)
         self.assertIsNotNone(self.book.pricing_id("muse-spark-1.3"))
-
-    def test_muse_ui_totals_treat_reasoning_as_output_detail(self):
-        root = Path(__file__).resolve().parents[1]
-        sources = root / "Tokei" / "Sources" / "Tokei"
-        panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
-        dashboard = (sources / "DashboardView.swift").read_text() + "\n" + (sources / "DashboardAggregator.swift").read_text()
-        usage_metrics = (sources / "UsageMetrics.swift").read_text()
-        summary = (sources / "UsageSummaryBuilder.swift").read_text()
-        muse_start = panel.index('plain("musecode"')
-        muse_call = panel[muse_start:panel.index('plain("cmdcode"', muse_start)]
-        self.assertIn("reasonInOutput: true", muse_call)
+    def test_app_totals_count_reasoning_inside_output(self):
+        sources = Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei"
+        panel = "\n".join(f.read_text(encoding="utf-8") for f in sorted(sources.glob("PanelView*.swift")))
+        dashboard = "\n".join((sources / n).read_text() for n in ("DashboardView.swift", "DashboardAggregator.swift"))
+        metrics = (sources / "UsageMetrics.swift").read_text()
+        builder = (sources / "UsageSummaryBuilder.swift").read_text()
+        begin = panel.index('plain("musecode"')
+        block = panel[begin:panel.index('plain("cmdcode"', begin)]
+        self.assertIn("reasonInOutput: true", block)
         self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
-        self.assertIn(
-            "tokenUsageTotal(usage.musecode.ranges.get(range), "
-            "reasonIncludedInOutput: true)", usage_metrics)
-        # 复制用量文字：Muse 的推理已在输出里（行为另见 tests/swift/UsageSummaryBuilderCheck.swift）。
-        self.assertIn(
-            'plain(\\.musecode, "musecode", "Muse Code", TokenPolicy(reasonInsideOutput: true))',
-            summary)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertIn("tokenUsageTotal(usage.musecode.ranges.get(range), reasonIncludedInOutput: true)", metrics)
+        # 复制用量文字时 Muse 的推理也已含在输出里（行为见 tests/swift/UsageSummaryBuilderCheck.swift）
+        self.assertIn('plain(\\.musecode, "musecode", "Muse Code", TokenPolicy(reasonInsideOutput: true))', builder)
+if __name__ == '__main__':
+    raise SystemExit(unittest.main())

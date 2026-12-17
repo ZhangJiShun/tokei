@@ -55,12 +55,12 @@ class QoderUsageTests(CollectorTestCase):
         usage = self.scan_cli(root)["ranges"]["all"]
         self.assertEqual((usage["in"], usage["cr"], usage["cw"], usage["out"]), (115, 60, 15, 35))
         self.assertEqual((usage["calls"], usage["usage_calls"]), (4, 3))
-        self.assertTrue(usage["usage_available"])
-        self.assertAlmostEqual(usage["credits"], 5.2)
+        self.assertIs(usage["usage_available"], True)
+        self.assertAlmostEqual(usage["credits"], 1.5 + 0.4 + 2.5 + 0.8)
         self.assertEqual(len(self.cached_paths("qodercli")), 2)
 
-    def test_qoder_cn_reads_its_own_directory_and_cache_key(self):
-        """国内版 ~/.qoder-cn 单独成键 qodercli_cn：目录、缓存、账本都不和国际版串。"""
+    def test_cn_edition_has_its_own_directory_and_cache_key(self):
+        """国内版（~/.qoder-cn）用 qodercli_cn 这个键，目录、缓存、账本都与国际版互不串。"""
         intl = self.path("intl", "projects")
         cn = self.path("cn", "projects")
         self.write_jsonl(os.path.join(intl, "project", "session.jsonl"),
@@ -81,12 +81,11 @@ class QoderUsageTests(CollectorTestCase):
         self.assertIsNone(book.flush())
 
         intl_usage, cn_usage = intl_result["ranges"]["all"], cn_result["ranges"]["all"]
-        self.assertEqual((intl_usage["calls"], intl_usage["in"]), (1, 100))
-        self.assertEqual(cn_usage["calls"], 2)
-        self.assertEqual(cn_usage["in"] + cn_usage["out"], 0)
-        self.assertFalse(cn_usage["usage_available"])
-        self.assertAlmostEqual(cn_usage["credits"], 3.5)
-        self.assertEqual(cn_result["model"], "qfmodel")
+        self.assertEqual([intl_usage["calls"], intl_usage["in"]], [1, 100])
+        self.assertEqual((cn_usage["calls"], cn_usage["in"], cn_usage["out"]), (2, 0, 0))
+        self.assertIs(cn_usage["usage_available"], False)
+        self.assertAlmostEqual(cn_usage["credits"], 2.0 + 1.5)
+        self.assertEqual(cn_result.get("model"), "qfmodel")
         with open(ledger_path, encoding="utf-8") as handle:
             self.assertEqual({"qodercli", "qodercli_cn"}, set(json.load(handle)["tools"]))
         self.assertTrue(all(intl in path for path in self.cached_paths("qodercli")))
@@ -103,33 +102,30 @@ class QoderUsageTests(CollectorTestCase):
         with open(path, encoding="utf-8") as handle:
             return json.load(handle)
 
-    def test_qoder_cn_ledger_schema_is_independent(self):
-        """国内版清账本只清自己，国际版已有的账本和 schema 不受影响。"""
+    def test_cn_ledger_is_reset_separately_from_international(self):
+        """国内版只清自己的账本，国际版现有的账本与结构版本保持原样。"""
         saved = self.prepared_ledger(
             {"v": 1, "qodercli_schema": ledger.QODERCLI_SCHEMA,
              "tools": {"qodercli": {"2026-01-01": {"calls": 3}},
                        "qodercli_cn": {"2026-01-01": {"calls": 9, "est": 999}}}},
             ["qodercli", "qodercli_cn"])
-        self.assertEqual(saved["tools"]["qodercli"], {"2026-01-01": {"calls": 3}})
-        self.assertEqual(saved["tools"]["qodercli_cn"], {})
+        self.assertEqual(saved["tools"], {"qodercli": {"2026-01-01": {"calls": 3}}, "qodercli_cn": {}})
         self.assertEqual(saved["qodercli_cn_schema"], ledger.QODERCLI_SCHEMA)
 
-    def test_legacy_qodercli_ledger_is_cleared_before_exact_usage(self):
+    def test_old_estimated_ledger_is_wiped_before_exact_counting(self):
         saved = self.prepared_ledger({"v": 1, "tools": {"qodercli": {"2026-01-01": {"calls": 9, "est": 999}}}},
                                      ["qodercli"])
-        self.assertEqual(saved["tools"]["qodercli"], {})
-        self.assertEqual(saved["qodercli_schema"], ledger.QODERCLI_SCHEMA)
+        self.assertEqual((saved["tools"]["qodercli"], saved["qodercli_schema"]), ({}, ledger.QODERCLI_SCHEMA))
 
-    def test_streaming_response_is_not_double_counted_when_request_id_arrives(self):
+    def test_streamed_reply_counts_once_after_request_id_appears(self):
         root = self.path("projects")
         partial = {"type": "assistant", "timestamp": NOW, "message": {"id": "message-1", "model": "ultimate", "content": []}}
         final = self.assistant(NOW, "message-1", "request-1", input_tokens=10, output_tokens=2)
         self.write_jsonl(os.path.join(root, "project", "session.jsonl"), [partial, final])
         usage = self.scan_cli(root)["ranges"]["all"]
-        self.assertEqual(usage["calls"], 1)
-        self.assertEqual(usage["in"] + usage["out"], 12)
+        self.assertEqual((usage["calls"], usage["in"] + usage["out"]), (1, 12))
 
-    def test_duplicate_request_keeps_richer_metadata(self):
+    def test_repeated_request_retains_the_richer_copy(self):
         root = self.path("projects")
         rich = self.assistant(NOW, "message-1", "request-1", input_tokens=10, output_tokens=2, credits=3.5)
         rich["message"]["content"] = [{"type": "tool_use", "id": "tool-1", "input": {}}]
@@ -137,11 +133,9 @@ class QoderUsageTests(CollectorTestCase):
         self.write_jsonl(os.path.join(root, "project", "session.jsonl"), [rich])
         self.write_jsonl(os.path.join(root, "project", "session", "subagents", "child.jsonl"), [sparse])
         usage = self.scan_cli(root)["ranges"]["all"]
-        self.assertEqual(usage["calls"], 1)
-        self.assertEqual(usage["tools"], 1)
-        self.assertEqual(usage["credits"], 3.5)
+        self.assertEqual([usage["calls"], usage["tools"], usage["credits"]], [1, 1, 3.5])
 
-    def test_qodercli_excludes_legacy_desktop_transcript_mirrors(self):
+    def test_desktop_transcript_mirrors_are_ignored(self):
         root = self.path("projects")
         self.write_jsonl(os.path.join(root, "project", "session.jsonl"),
                          [self.assistant(NOW, "cli-message", "cli-request", input_tokens=10, output_tokens=2)])
@@ -153,5 +147,5 @@ class QoderUsageTests(CollectorTestCase):
         self.assertFalse(any(f"{os.sep}transcript{os.sep}" in path for path in self.cached_paths("qodercli")))
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

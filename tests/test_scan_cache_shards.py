@@ -2,8 +2,7 @@
 
 以前整份 16 MB 的缓存在活跃使用时每 30 秒重写一次，哪怕只有 Claude 那一小块变了。
 新采集器每个工具一份 `<工具>.json`：没变的不重写，改名写入（进程被杀也不留半份），一个坏了只影响那个工具。
-旧版“分片清单、按会话分桶、读回旧单文件”这套机制随旧脚本一起没有了，对应的用例改成新缓存的同类保证。
-"""
+旧版“分片清单、按会话分桶、读回旧单文件”这套机制随旧脚本一起没有了，对应的用例改成新缓存的同类保证。"""
 
 import json
 import os
@@ -37,11 +36,11 @@ class ScanCacheFileTests(unittest.TestCase):
     def file(self, tool):
         return os.path.join(self.dir, f"{tool}.json")
 
-    def test_an_unchanged_tool_is_not_rewritten(self):
+    def test_untouched_tool_file_keeps_its_mtime(self):
         filled("claude", self.dir, {"a": {"n": 1}})
         filled("codex", self.dir, {"big": {"x": "x" * 1000}})
         before = os.stat(self.file("codex")).st_mtime_ns
-        time.sleep(0.02)
+        time.sleep(0.05)
 
         filled("claude", self.dir, {"a": {"n": 2}})
         reloaded = ToolCache("codex", RULES, self.dir).load()
@@ -135,5 +134,5 @@ class ResetTests(ClaudeTestCase):
         self.assertEqual(first["ranges"], again["ranges"])
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

@@ -4,9 +4,9 @@ import unittest
 from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, compile_swift, skip_unless_macos_swift
 
 
-class GrokBotHelperManagerTests(unittest.TestCase):
+class HelperManagerChecks(unittest.TestCase):
     @skip_unless_macos_swift()
-    def test_persistent_helper_is_installed_once_and_reused(self):
+    def test_helper_is_installed_once_then_reused_across_scenarios(self):
         binary = compile_swift(
             [
                 SRC / "GrokBotHelperManager.swift",
@@ -23,14 +23,16 @@ class GrokBotHelperManagerTests(unittest.TestCase):
                 )
                 self.assertIn("grok bot helper manager checks passed", result.stdout)
 
-    def test_release_package_contains_the_helper(self):
-        package = (ROOT / "Tokei/Package.swift").read_text()
-        script = (ROOT / "Tokei/package.sh").read_text()
-        loader = (ROOT / "Tokei/Sources/Tokei/DataLoader.swift").read_text()
-        self.assertIn('name: "TokeiGrokBotHelper"', package)
-        self.assertIn('Contents/Helpers/TokeiGrokBotHelper', script)
-        self.assertIn("GrokBotHelperManager.resolvedHelperURL()", loader)
+    def test_release_bundle_ships_the_helper(self):
+        read = lambda rel: (ROOT / rel).read_text()
+        expectations = [
+            ("Tokei/Package.swift", 'name: "TokeiGrokBotHelper"'),
+            ("Tokei/package.sh", "Contents/Helpers/TokeiGrokBotHelper"),
+            ("Tokei/Sources/Tokei/DataLoader.swift", "GrokBotHelperManager.resolvedHelperURL()"),
+        ]
+        for rel, needle in expectations:
+            self.assertIn(needle, read(rel), rel)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

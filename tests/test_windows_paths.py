@@ -1,50 +1,51 @@
-"""Windows 目录的发现：环境变量里的候选路径、AppData 下的默认位置。"""
-import os
-import tempfile
-import unittest
-from pathlib import Path
-from unittest import mock
+"""AppData 与环境变量形式的目录发现：候选路径的展开、排序、去重，以及几个工具的默认落点。"""
+import os, tempfile, unittest
+import unittest.mock as mock
+import pathlib
 
-import codex_support  # noqa: F401  先把 tests/collector 放进导入路径
+import codex_support  # noqa: F401  让 tests/collector 先进入导入路径
 from collector.core import paths
 from collector.tools import devin, grok_bot
+class AppDataDiscoveryTests(unittest.TestCase):
+    def test_env_candidates_expand_keep_order_and_drop_repeats(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            a_dir = pathlib.Path(scratch, "first")
+            b_dir = pathlib.Path(scratch, "second")
+            joined = os.pathsep.join([str(a_dir), str(b_dir), str(a_dir)])
+            patched = {"TOKEI_TEST_ROOT": scratch, "TOKEI_TEST_PATHS": joined}
+            with mock.patch.dict(os.environ, patched):
+                got = paths.candidates("TOKEI_TEST_PATHS", "$TOKEI_TEST_ROOT/second")
 
+        want = [os.path.abspath(a_dir), os.path.abspath(b_dir)]
+        self.assertEqual(got, want)
 
-class WindowsPathDiscoveryTests(unittest.TestCase):
-    def test_configured_candidates_are_expanded_prioritized_and_deduped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            first = Path(tmp) / "first"
-            second = Path(tmp) / "second"
-            configured = os.pathsep.join((str(first), str(second), str(first)))
-            with mock.patch.dict(os.environ, {
-                "TOKEI_TEST_ROOT": tmp,
-                "TOKEI_TEST_PATHS": configured,
-            }):
-                found = paths.candidates("TOKEI_TEST_PATHS", "$TOKEI_TEST_ROOT/second")
+    def test_appdata_locations_reach_devin_and_grok_bot_lookup(self):
+        # 新采集器里只有 Devin 数据库和 Grok Bot 目录还会去 AppData 找位置。
+        with tempfile.TemporaryDirectory() as scratch:
+            home = pathlib.Path(scratch)
+            roaming = home.joinpath("AppData", "Roaming")
+            local = home.joinpath("AppData", "Local")
 
-        self.assertEqual(found, [os.path.abspath(first), os.path.abspath(second)])
+            sessions_db = local.joinpath("devin", "cli", "sessions.db")
+            sessions_db.parent.mkdir(parents=True)
+            sessions_db.write_bytes(b"sqlite")
 
-    def test_appdata_candidates_feed_each_supported_discovery_layer(self):
-        # 新采集器只有 Devin 数据库、Grok Bot 目录、豆包 Work 还会去 AppData 里找；
-        # 旧脚本的 Gemini / OpenCode / Qoder / Claude 缓存的 AppData 位置在新采集器里没有对应，见提交说明。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            roaming = root / "AppData" / "Roaming"
-            local = root / "AppData" / "Local"
+            persistence = roaming.joinpath("Grok Bot", "sand-client-persistence")
+            persistence.mkdir(parents=True)
 
-            devin_db = local / "devin" / "cli" / "sessions.db"
-            devin_db.parent.mkdir(parents=True)
-            devin_db.write_bytes(b"sqlite")
+            overrides = {
+                "HOME": str(home),
+                "APPDATA": str(roaming),
+                "LOCALAPPDATA": str(local),
+                "TOKEI_DEVIN_CLI_DB": "",
+                "TOKEI_GROK_BOT_DIR": "",
+            }
+            with mock.patch.dict(os.environ, overrides):
+                found_db = devin.database()
+                found_roots = grok_bot.roots()
 
-            bot_root = roaming / "Grok Bot" / "sand-client-persistence"
-            bot_root.mkdir(parents=True)
+            self.assertEqual(found_db, str(sessions_db.resolve()))
+            self.assertEqual(found_roots, [str(persistence.resolve())])
 
-            env = {"HOME": str(root), "APPDATA": str(roaming), "LOCALAPPDATA": str(local),
-                   "TOKEI_DEVIN_CLI_DB": "", "TOKEI_GROK_BOT_DIR": ""}
-            with mock.patch.dict(os.environ, env):
-                self.assertEqual(devin.database(), str(devin_db.resolve()))
-                self.assertEqual(grok_bot.roots(), [str(bot_root.resolve())])
-
-
-if __name__ == "__main__":
-    unittest.main()
+if __name__ == '__main__':
+    raise SystemExit(unittest.main())

@@ -32,7 +32,7 @@ class ProjectSourceTests(unittest.TestCase):
     """项目足迹页与回顾页的每日项目必须来自同一个流——历史上两边各写各的，
     结果 pi 只出现在项目足迹、WorkBuddy 的回顾页项目名还是会话时间戳目录。"""
 
-    def test_both_dimensions_read_the_same_source(self):
+    def test_footprint_and_wrapped_share_one_project_stream(self):
         data = sample_inputs()
         footprint = {item["name"] for item in projects.build_projects(data, ports={})}
         names = {name for listed in wrapped.build_wrapped(data, "all")["day_projects"].values() for name in listed}
@@ -56,9 +56,8 @@ class ProjectSourceTests(unittest.TestCase):
         self.assertEqual(seen[0], seen[1])
         self.assertEqual(seen[0], seen[2])
 
-    def test_每个_harness_都被某个维度覆盖(self):
-        # 有项目路径可取的工具都应在册；没有 cwd 的工具（gemini/qwencode/zcode 等）
-        # 不在此列，是因为它们的日志里根本不记工作目录。
+    def test_project_capable_harnesses_are_registered(self):
+        # 只登记日志里能取到工作目录的工具；gemini/qwencode/zcode 等不记 cwd，所以不在名单里。
         for tool in ("claude", "codex", "devin", "minimax", "hermes", "opencode", "kimicode", "pi", "prime_agent",
                      "workbuddy", "workbuddy_ai", "deepseek_harness", "mimocode", "musecode", "cmdcode", "copilot",
                      "codebuddy"):
@@ -66,32 +65,32 @@ class ProjectSourceTests(unittest.TestCase):
             self.assertIn(tool, projects._LABELS, f"{tool} 的项目卡片要有工具名")
 
 
-class ProjectAggregationTests(unittest.TestCase):
-    def test_entry_shape_counts_one_session_per_entry(self):
+class ProjectContributionTests(unittest.TestCase):
+    def test_entry_shape_counts_each_entry_as_a_session(self):
         hits = [h for h in projects.contributions(sample_inputs()) if h["path"] == "/work/alpha"]
         self.assertEqual(len({sid for h in hits for sid in h["sessions"]}), 2, "两个文件=两次会话")
         self.assertEqual(sum(h["tokens"] for h in hits), 35)
         self.assertEqual(sum(h["cost"] for h in hits), 3.0)
 
-    def test_day_shape_carries_project_level_usage(self):
+    def test_day_shape_keeps_project_level_usage(self):
         hits = [h for h in projects.contributions(sample_inputs()) if h["path"] == "/work/beta"]
-        self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0]["tokens"], 100)
-        self.assertEqual(hits[0]["tool"], "devin")
-        self.assertIn("Swe 1 (Devin)", hits[0]["models"])
+        self.assertEqual([h["path"] for h in hits], ["/work/beta"])
+        only = hits[0]
+        self.assertEqual((only["tokens"], only["tool"]), (100, "devin"))
+        self.assertIn("Swe 1 (Devin)", only["models"])
 
-    def test_model_labels_always_name_their_tool(self):
-        """Claude 曾是唯一不带后缀的，项目卡片上只显示裸模型名，看不出是哪个工具。"""
+    def test_every_model_label_carries_its_tool_suffix(self):
+        """项目卡片上的模型名都要带工具后缀；Claude 曾是唯一光秃秃的那个。"""
         for hit in projects.contributions(sample_inputs()):
-            for name in hit["models"]:
-                self.assertTrue(name.endswith(f"({projects._LABELS[hit['tool']]})"), name)
+            suffix = "(%s)" % projects._LABELS[hit["tool"]]
+            self.assertTrue(all(n.endswith(suffix) for n in hit["models"]), hit["models"])
 
-    def test_wrapped_day_names_use_the_same_projects(self):
+    def test_wrapped_day_names_match_footprint_projects(self):
         names = wrapped.project_day_names(sample_inputs(), wrapped.PROJECT_TOOLS)
-        self.assertEqual(names.get("2026-09-20"), {"alpha"})
-        self.assertEqual(names.get("2026-09-21"), {"alpha", "beta"})
+        self.assertEqual({d: names.get(d) for d in ("2026-09-20", "2026-09-21")},
+                         {"2026-09-20": {"alpha"}, "2026-09-21": {"alpha", "beta"}})
 
-    def test_a_missing_or_placeholder_path_contributes_nothing(self):
+    def test_blank_or_placeholder_paths_are_skipped(self):
         data = Inputs({"claude": {"days": {"2026-09-21": {"in": 27}}, "project_usage_days": {
             "2026-09-21": {"": usage(9, 0, {}, ["x"]), "?": usage(9, 0, {}, ["y"])}}}}, today=TODAY)
         self.assertEqual(list(projects.contributions(data)), [])
@@ -109,8 +108,8 @@ class CodexProjectTests(CodexTestCase):
         with mock.patch.object(codex, "session_cwd", side_effect=AssertionError("暖缓存不该再读文件头")):
             self.scan()
 
-    def test_cwd_reader_only_touches_the_head_of_the_file(self):
-        # 只认 session_meta 那一行：按 cwd 匹配会一路扫到后面的大事件行
+    def test_cwd_lookup_stops_after_the_file_head(self):
+        # cwd 只从开头的 session_meta 里取，不往后翻大事件行
         filler = line({"type": "event_msg", "payload": {"type": "agent_message", "message": "x" * 100}})
         late = self.put("rollout-late.jsonl", *([filler] * 10), session_meta("late", cwd="/work/late"))
         early = self.meta_file("early", "/work/early")
@@ -120,5 +119,5 @@ class CodexProjectTests(CodexTestCase):
         self.assertEqual(codex.session_cwd(relative), "", "只认绝对路径")
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

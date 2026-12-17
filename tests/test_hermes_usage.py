@@ -1,10 +1,8 @@
 """Hermes 采集（新采集器 collector.tools.hermes）：现造 state.db，覆盖只有会话表、v22 明细表、迁移到一半和新旧重复行。"""
 
-import os
-import sqlite3
-import sys
-import unittest
-from pathlib import Path
+import os, sqlite3, sys, unittest
+import pathlib
+Path = pathlib.Path
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
@@ -16,44 +14,24 @@ from rewrite_support import CollectorTestCase  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 
-SESSION_SCHEMA = """
-CREATE TABLE sessions (
-    id TEXT PRIMARY KEY,
-    model TEXT,
-    started_at REAL,
-    input_tokens INTEGER DEFAULT 0,
-    output_tokens INTEGER DEFAULT 0,
-    cache_read_tokens INTEGER DEFAULT 0,
-    cache_write_tokens INTEGER DEFAULT 0,
-    reasoning_tokens INTEGER DEFAULT 0,
-    estimated_cost_usd REAL,
-    actual_cost_usd REAL
-)
-"""
+SESSION_COLUMNS = ["id TEXT PRIMARY KEY", "model TEXT", "started_at REAL", "input_tokens INTEGER DEFAULT 0",
+                   "output_tokens INTEGER DEFAULT 0", "cache_read_tokens INTEGER DEFAULT 0",
+                   "cache_write_tokens INTEGER DEFAULT 0", "reasoning_tokens INTEGER DEFAULT 0",
+                   "estimated_cost_usd REAL", "actual_cost_usd REAL"]
+SESSION_SCHEMA = "CREATE TABLE sessions (%s)" % ", ".join(SESSION_COLUMNS)
 
-USAGE_SCHEMA = """
-CREATE TABLE {table} (
-    session_id TEXT NOT NULL,
-    model TEXT NOT NULL,
-    billing_provider TEXT NOT NULL DEFAULT '',
-    billing_base_url TEXT NOT NULL DEFAULT '',
-    billing_mode TEXT NOT NULL DEFAULT '',
-    task TEXT DEFAULT '',
-    input_tokens INTEGER NOT NULL DEFAULT 0,
-    output_tokens INTEGER NOT NULL DEFAULT 0,
-    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
-    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
-    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
-    estimated_cost_usd REAL NOT NULL DEFAULT 0,
-    actual_cost_usd REAL,
-    first_seen REAL,
-    last_seen REAL
-)
-"""
+USAGE_COLUMNS = ["session_id TEXT NOT NULL", "model TEXT NOT NULL", "billing_provider TEXT NOT NULL DEFAULT ''",
+                 "billing_base_url TEXT NOT NULL DEFAULT ''", "billing_mode TEXT NOT NULL DEFAULT ''",
+                 "task TEXT DEFAULT ''", "input_tokens INTEGER NOT NULL DEFAULT 0",
+                 "output_tokens INTEGER NOT NULL DEFAULT 0", "cache_read_tokens INTEGER NOT NULL DEFAULT 0",
+                 "cache_write_tokens INTEGER NOT NULL DEFAULT 0", "reasoning_tokens INTEGER NOT NULL DEFAULT 0",
+                 "estimated_cost_usd REAL NOT NULL DEFAULT 0", "actual_cost_usd REAL", "first_seen REAL",
+                 "last_seen REAL"]
+USAGE_SCHEMA = "CREATE TABLE {table} (%s)" % ", ".join(USAGE_COLUMNS)
 
 
 class HermesUsageTests(CollectorTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.timestamp = datetime(2026, 12, 15, 9, 0).astimezone().timestamp()
 
@@ -62,8 +40,8 @@ class HermesUsageTests(CollectorTestCase):
         os.makedirs(folder, exist_ok=True)
         return folder
 
-    def scan(self, db_path):
-        self.assertEqual(hermes.databases(), [str(db_path)])
+    def scan_ranges(self, db_path):
+        self.assertEqual(hermes.databases(), [str(db_path)])  # 只应发现这一个库
         return hermes.scan(self.book, self.ranges, cache_dir=self.cache)["ranges"]
 
     @staticmethod
@@ -82,16 +60,13 @@ class HermesUsageTests(CollectorTestCase):
         connection.commit()
         connection.close()
 
-        ranges = self.scan(db_path)
+        ranges = self.scan_ranges(db_path)
 
-        self.assertEqual(ranges["today"]["in"], 100)
-        self.assertEqual(ranges["today"]["out"], 20)
-        self.assertEqual(ranges["today"]["cr"], 30)
-        self.assertEqual(ranges["today"]["reason"], 5)
-        self.assertEqual(ranges["today"]["sessions"], 1)
-        self.assertEqual(ranges["today"]["cost"], 1.25)
+        today = ranges["today"]
+        self.assertEqual([today[k] for k in ("in", "out", "cr", "reason", "sessions", "cost")],
+                         [100, 20, 30, 5, 1, 1.25])
 
-    def test_v22_usage_includes_auxiliary_tasks_without_double_counting_main(self):
+    def test_v22_detail_rows_add_helper_models_without_doubling_the_main_one(self):
         tmp = self.hermes_dir()
         db_path = Path(tmp) / "state.db"
         connection = sqlite3.connect(db_path)
@@ -115,18 +90,16 @@ class HermesUsageTests(CollectorTestCase):
         connection.commit()
         connection.close()
 
-        ranges = self.scan(db_path)
+        ranges = self.scan_ranges(db_path)
 
-        self.assertEqual(ranges["today"]["in"], 120)
-        self.assertEqual(ranges["today"]["out"], 25)
-        self.assertEqual(ranges["today"]["reason"], 3)
-        self.assertEqual(ranges["today"]["sessions"], 1)
-        self.assertEqual(ranges["today"]["cost"], 1.25)
+        today = ranges["today"]
+        self.assertEqual([today[k] for k in ("in", "out", "reason", "sessions", "cost")],
+                         [120, 25, 3, 1, 1.25])
         rows = self.models(ranges["today"])
         self.assertEqual(rows["main-model"]["in"], 100)
         self.assertEqual(rows["helper-model"]["in"], 20)
 
-    def test_partial_v22_migration_merges_legacy_orphans_and_current_usage(self):
+    def test_half_migrated_v22_merges_orphans_with_current_rows(self):
         tmp = self.hermes_dir()
         db_path = Path(tmp) / "state.db"
         connection = sqlite3.connect(db_path)
@@ -161,13 +134,12 @@ class HermesUsageTests(CollectorTestCase):
         connection.commit()
         connection.close()
 
-        ranges = self.scan(db_path)
+        ranges = self.scan_ranges(db_path)
 
-        self.assertEqual(ranges["today"]["in"], 610)
-        self.assertEqual(ranges["today"]["out"], 62)
-        self.assertEqual(ranges["today"]["sessions"], 2)
+        today = ranges["today"]
+        self.assertEqual([today["in"], today["out"], today["sessions"]], [610, 62, 2])
 
-    def test_duplicate_legacy_and_current_rows_use_larger_cumulative_record(self):
+    def test_same_session_in_old_and_new_tables_takes_the_larger_cumulative_row(self):
         tmp = self.hermes_dir()
         db_path = Path(tmp) / "state.db"
         connection = sqlite3.connect(db_path)
@@ -182,21 +154,17 @@ class HermesUsageTests(CollectorTestCase):
             ("session_model_usage_v21", 100, 10),
             ("session_model_usage", 120, 12),
         ):
-            connection.execute(
-                f"""INSERT INTO {table}
-                    (session_id, model, task, input_tokens, output_tokens, first_seen, last_seen)
-                    VALUES (?, ?, '', ?, ?, ?, ?)""",
-                ("same", "model", inp, out, self.timestamp, self.timestamp),
-            )
+            insert = ("INSERT INTO %s (session_id, model, task, input_tokens, output_tokens, first_seen, last_seen) "
+                      "VALUES (?, ?, '', ?, ?, ?, ?)" % table)
+            connection.execute(insert, ("same", "model", inp, out, self.timestamp, self.timestamp))
         connection.commit()
         connection.close()
 
-        ranges = self.scan(db_path)
+        ranges = self.scan_ranges(db_path)
 
-        self.assertEqual(ranges["today"]["in"], 120)
-        self.assertEqual(ranges["today"]["out"], 12)
-        self.assertEqual(ranges["today"]["sessions"], 1)
+        today = ranges["today"]
+        self.assertEqual([today["in"], today["out"], today["sessions"]], [120, 12, 1])
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ == '__main__':
+    raise SystemExit(unittest.main())

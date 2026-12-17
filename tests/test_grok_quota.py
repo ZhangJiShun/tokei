@@ -1,16 +1,10 @@
-"""Grok（Grok Build CLI）额度：直接测新采集器 collector/quotas/grok.py。
+"""Grok（Grok Build CLI）额度：直接测 collector/quotas/grok.py。
 
-联网和跑命令都换成假的（collector.quotas.context.Context 的子类），时间固定在 2026-07-19 12:00 UTC；
-全部用临时 HOME，不读真实 ~/.grok、~/.tokei，不联网。
+联网和跑命令都换成假实现（collector.quotas.context.Context 的子类），时间钉在 2026-07-19 12:00 UTC；
+所有路径都落在临时 HOME，不碰真实的 ~/.grok 和 ~/.tokei，也不联网。
 """
-
-import json
-import os
-import subprocess
-import sys
-import unittest
-from datetime import datetime, timezone
-
+import hashlib, json, os, sys, unittest
+from datetime import timezone, datetime
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "collector"))
 
 from collector.quotas import common, grok  # noqa: E402
@@ -18,18 +12,16 @@ from collector.quotas.context import Completed, Context, Response  # noqa: E402
 from rewrite_support import CollectorTestCase  # noqa: E402
 
 NOW = datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc).timestamp()
-WEEK_START, WEEK_END = "2026-07-14T08:24:06+00:00", "2026-07-21T08:24:06+00:00"
-
-
-def write_jsonl(path, records):
+PERIOD_OPEN, PERIOD_CLOSE = "2026-07-14T08:24:06+00:00", "2026-07-21T08:24:06+00:00"
+MORNING = "2026-07-19T03:00:00+00:00"
+def dump_lines(path, records):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        for record in records:
-            handle.write(json.dumps(record) + "\n")
+    with open(path, "w", encoding="utf-8") as out:
+        out.write("".join(json.dumps(r) + "\n" for r in records))
 
 
-class FakeContext(Context):
-    """固定时钟；请求按顺序给应答（异常对象会被抛出），命令按 on_run 应答；并记下每次调用。"""
+class ScriptedContext(Context):
+    """钉死时钟；请求依次取预设应答（是异常就抛），命令交给 on_run 回答，每次调用都记录下来。"""
 
     def __init__(self, env, responses=(), on_run=None):
         super().__init__(env=env)
@@ -46,10 +38,10 @@ class FakeContext(Context):
         self.requests.append({"url": url, "method": method, "headers": dict(headers or {})})
         if not self.responses:
             raise OSError("no network in tests")
-        answer = self.responses[0] if len(self.responses) == 1 else self.responses.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
+        nxt = self.responses[0] if len(self.responses) == 1 else self.responses.pop(0)
+        if isinstance(nxt, Exception):
+            raise nxt
+        return nxt
 
     def run(self, argv, *, timeout, input=None, env=None, cwd=None, max_output=None):
         self.commands.append({"argv": list(argv), "env": env, "cwd": cwd, "timeout": timeout})
@@ -57,367 +49,318 @@ class FakeContext(Context):
             raise FileNotFoundError(2, "no command", argv[0])
         return self.on_run(argv)
 
-
-def reply(body, status=200):
+def ok_json(body, status=200):
     return Response(status, {}, json.dumps(body).encode("utf-8"))
-
-
-def billing_line(pct, start, end, plan="SuperGrok", products=None, ts=None):
-    config = {"creditUsagePercent": pct,
-              "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": start, "end": end},
-              "billingPeriodStart": start, "billingPeriodEnd": end}
+def billing_entry(pct, begin, finish, plan="SuperGrok", products=None, ts=None):
+    cfg = {"creditUsagePercent": pct, "billingPeriodStart": begin, "billingPeriodEnd": finish,
+           "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": begin, "end": finish}}
     if products is not None:
-        config["productUsage"] = products
-    return {"ts": ts or start, "msg": "billing: fetched credits config",
-            "ctx": {"config": config, "subscriptionTier": plan}}
+        cfg["productUsage"] = products
+    return {"ts": ts or begin, "msg": "billing: fetched credits config",
+            "ctx": {"config": cfg, "subscriptionTier": plan}}
 
-
-class GrokQuotaTests(CollectorTestCase):
-    def setUp(self):
+class GrokLimitTests(CollectorTestCase):
+    def setUp(self) -> None:
         super().setUp()
         self.grok_home = self.path(".grok")
         self.log = os.path.join(self.grok_home, "logs", "unified.jsonl")
         self.auth = os.path.join(self.grok_home, "auth.json")
-        self.user = self.path(".tokei")
-        os.makedirs(self.user)
-        self.state = os.path.join(self.user, "grok_quota_cache.json")
+        self.tokei_dir = self.path(".tokei")
+        os.makedirs(self.tokei_dir)
+        self.state = os.path.join(self.tokei_dir, "grok_quota_cache.json")
 
-    # ---- 辅助
-    def ctx(self, *responses, env=None, on_run=None):
-        return FakeContext({"HOME": self.home, **(env or {})}, responses, on_run)
+    # ---- 工具方法
+    def context(self, *answers, env=None, on_run=None):
+        return ScriptedContext({"HOME": self.home, **(env or {})}, answers, on_run)
 
-    def enable_live(self):
-        with open(os.path.join(self.user, "config.json"), "w", encoding="utf-8") as handle:
-            json.dump({"grok_live_quota_enabled": True}, handle)
+    def turn_on_live(self):
+        with open(os.path.join(self.tokei_dir, "config.json"), "w", encoding="utf-8") as out:
+            json.dump({"grok_live_quota_enabled": True}, out)
 
-    def write_auth(self, token="test-token", expires_at=None):
+    def login(self, token="test-token", expires_at=None):
         os.makedirs(self.grok_home, exist_ok=True)
-        entry = {"key": token, "auth_mode": "oidc"}
+        profile = {"key": token, "auth_mode": "oidc"}
         if expires_at is not None:
-            entry["expires_at"] = expires_at
-        with open(self.auth, "w", encoding="utf-8") as handle:
-            json.dump({"https://auth.x.ai::id": entry}, handle)
+            profile["expires_at"] = expires_at
+        with open(self.auth, "w", encoding="utf-8") as out:
+            json.dump({"https://auth.x.ai::id": profile}, out)
 
-    def week_body(self, pct=33.0, start=WEEK_START, end=WEEK_END, products=None):
-        config = {"creditUsagePercent": pct,
-                  "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": start, "end": end}}
-        if products is not None:
-            config["productUsage"] = products
-        return {"config": config}
-
+    def weekly(self, pct=33.0, begin=PERIOD_OPEN, finish=PERIOD_CLOSE, products=None):
+        cfg = {"creditUsagePercent": pct,
+               "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": begin, "end": finish}}
+        if products:
+            cfg["productUsage"] = products
+        return {"config": cfg}
     # ---- 本地日志是默认来源
-    def test_local_log_is_preferred_and_live_disabled_by_default(self):
-        write_jsonl(self.log, [billing_line(44.0, WEEK_START, WEEK_END, ts="2026-07-19T02:00:00+00:00")])
-        self.write_auth()
-        ctx = self.ctx(reply(self.week_body(99.0)))
-        quota = grok.fetch(ctx)
+    def test_default_reads_local_log_and_never_goes_live(self):
+        dump_lines(self.log, [billing_entry(44.0, PERIOD_OPEN, PERIOD_CLOSE, ts="2026-07-19T02:00:00+00:00")])
+        self.login()
+        ctx = self.context(ok_json(self.weekly(99.0)))
+        got = grok.fetch(ctx)
 
-        self.assertEqual(ctx.requests, [])
-        self.assertEqual(ctx.commands, [])
-        self.assertEqual(quota["pct"], 44.0)
-        self.assertEqual(quota["plan"], "SuperGrok")
-        self.assertEqual(quota["source"], "log")
-        self.assertEqual(quota["window"], "week")
-        self.assertFalse(quota["stale"])
-        self.assertIsNotNone(quota["reset"])
+        self.assertEqual((ctx.requests, ctx.commands), ([], []))
+        self.assertEqual([got["pct"], got["plan"], got["source"], got["window"]], [44.0, "SuperGrok", "log", "week"])
+        self.assertFalse(got["stale"])
+        self.assertIsNotNone(got["reset"])
 
-    def test_local_log_treats_omitted_zero_percent_as_zero(self):
-        start, end = "2026-07-19T08:41:16+00:00", "2026-07-26T08:41:16+00:00"
-        write_jsonl(self.log, [{
-            "ts": "2026-07-19T09:00:00+00:00", "msg": "billing: fetched credits config",
-            "ctx": {"subscriptionTier": "X Premium+", "config": {
-                "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": start, "end": end},
-                "billingPeriodStart": start, "billingPeriodEnd": end, "isUnifiedBillingUser": True}}}])
+    def test_omitted_percent_in_the_log_means_zero(self):
+        begin, finish = "2026-07-19T08:41:16+00:00", "2026-07-26T08:41:16+00:00"
+        cfg = {"currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": begin, "end": finish},
+               "billingPeriodStart": begin, "billingPeriodEnd": finish, "isUnifiedBillingUser": True}
+        dump_lines(self.log, [{"ts": "2026-07-19T09:00:00+00:00", "msg": "billing: fetched credits config",
+                               "ctx": {"subscriptionTier": "X Premium+", "config": cfg}}])
 
-        quota = grok.fetch(self.ctx())
+        got = grok.fetch(self.context())
 
-        self.assertEqual(quota["pct"], 0.0)
-        self.assertEqual(quota["plan"], "X Premium+")
-        self.assertEqual(quota["source"], "log")
-        self.assertFalse(quota["stale"])
-        self.assertIsNotNone(quota["reset"])
+        self.assertEqual([got["pct"], got["plan"], got["source"]], [0.0, "X Premium+", "log"])
+        self.assertFalse(got["stale"])
+        self.assertIsNotNone(got["reset"])
 
-    def test_missing_percent_requires_complete_unified_period(self):
-        quota = grok.reading_from_config(
-            {"currentPeriod": {"start": "2026-07-19T08:41:16+00:00", "end": "2026-07-26T08:41:16+00:00"}}, NOW)
-        self.assertIsNone(quota)
+    def test_percent_may_only_be_omitted_with_a_full_unified_period(self):
+        partial = {"currentPeriod": {"start": "2026-07-19T08:41:16+00:00", "end": "2026-07-26T08:41:16+00:00"}}
+        self.assertIsNone(grok.reading_from_config(partial, NOW))
 
-    # ---- 实时额度的开关
-    def test_live_api_only_when_config_enabled(self):
-        self.enable_live()
-        self.write_auth()
-        write_jsonl(self.log, [billing_line(10.0, WEEK_START, WEEK_END, ts="2026-07-19T01:00:00+00:00")])
-        ctx = self.ctx(reply(self.week_body(55.0, products=[{"product": "GrokBuild", "usagePercent": 50.0}])))
-        quota = grok.fetch(ctx)
+    # ---- 实时额度开关
+    def test_live_endpoint_is_used_only_when_enabled_in_config(self):
+        self.turn_on_live()
+        self.login()
+        dump_lines(self.log, [billing_entry(10.0, PERIOD_OPEN, PERIOD_CLOSE, ts="2026-07-19T01:00:00+00:00")])
+        feed = [{"product": "GrokBuild", "usagePercent": 50.0}]
+        got = grok.fetch(self.context(ok_json(self.weekly(55.0, products=feed))))
 
-        self.assertEqual(quota["pct"], 55.0)
-        self.assertEqual(quota["source"], "live")
-        self.assertEqual(quota["products"][0]["name"], "GrokBuild")
+        self.assertEqual([got["pct"], got["source"]], [55.0, "live"])
+        self.assertEqual(got["products"][0]["name"], "GrokBuild")
 
-    def test_env_zero_forces_offline_even_if_config_enabled(self):
-        self.enable_live()
-        self.write_auth()
-        write_jsonl(self.log, [billing_line(12.0, WEEK_START, WEEK_END, ts="2026-07-19T01:00:00+00:00")])
-        ctx = self.ctx(reply(self.week_body(77.0)), env={"TOKEI_GROK_LIVE_QUOTA": "0"})
+    def test_env_zero_overrides_an_enabled_config(self):
+        self.turn_on_live()
+        self.login()
+        dump_lines(self.log, [billing_entry(12.0, PERIOD_OPEN, PERIOD_CLOSE, ts="2026-07-19T01:00:00+00:00")])
+        ctx = self.context(ok_json(self.weekly(77.0)), env={"TOKEI_GROK_LIVE_QUOTA": "0"})
 
         self.assertFalse(grok._live_enabled(ctx))
-        quota = grok.fetch(ctx)
-
+        got = grok.fetch(ctx)
         self.assertEqual(ctx.requests, [])
-        self.assertEqual(quota["source"], "log")
-        self.assertEqual(quota["pct"], 12.0)
+        self.assertEqual([got["source"], got["pct"]], ["log", 12.0])
 
-    def test_normalize_marks_expired_period_stale(self):
-        quota = grok.reading_from_config(
-            {"creditUsagePercent": 80.0,
-             "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2020-01-01T00:00:00+00:00"},
-             "productUsage": [{"product": "GrokBuild", "usagePercent": 70.0}]},
-            1_700_000_000, plan="SuperGrok", source="log", updated=1_700_000_000)
-        self.assertTrue(quota["stale"])
-        self.assertEqual(quota["pct"], 80.0)
-        self.assertEqual(quota["reset"], 1_577_836_800)
-        self.assertEqual(quota["products"][0]["pct"], 70.0)
+    def test_a_lapsed_billing_period_is_flagged_stale(self):
+        cfg = {"creditUsagePercent": 80.0,
+               "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2020-01-01T00:00:00+00:00"},
+               "productUsage": [{"product": "GrokBuild", "usagePercent": 70.0}]}
+        got = grok.reading_from_config(cfg, 1_700_000_000, plan="SuperGrok", source="log", updated=1_700_000_000)
+        self.assertTrue(got["stale"])
+        self.assertEqual([got["pct"], got["reset"], got["products"][0]["pct"]], [80.0, 1_577_836_800, 70.0])
 
-    # ---- 官方 CLI
-    def test_official_cli_quota_is_opt_in_cached_and_uses_a_restricted_environment(self):
-        self.write_auth()
-        executable = os.path.join(self.grok_home, "bin", "grok")
-        os.makedirs(os.path.dirname(executable))
-        with open(executable, "w", encoding="utf-8") as handle:
-            handle.write("synthetic")
-        os.chmod(executable, 0o700)
+    # ---- 官方命令行
+    def test_cli_quota_is_opt_in_cached_and_runs_in_a_stripped_environment(self):
+        self.login()
+        binary = os.path.join(self.grok_home, "bin", "grok")
+        os.makedirs(os.path.dirname(binary))
+        with open(binary, "w", encoding="utf-8") as out:
+            out.write("synthetic")
+        os.chmod(binary, 0o700)
 
-        def cli_output(argv):
-            return Completed(0, json.dumps({
-                "status": "ok", "plan": "Premium", "period": "weekly",
-                "usedPercent": 53.846154, "resetsAt": "2026-07-21T08:24:06Z"}).encode())
+        def fake_cli(argv):
+            return Completed(0, json.dumps({"status": "ok", "plan": "Premium", "period": "weekly",
+                                            "usedPercent": 53.846154,
+                                            "resetsAt": "2026-07-21T08:24:06Z"}).encode())
 
-        env = {"TOKEI_ZED_API_TOKEN": "synthetic"}
-        ctx = self.ctx(env=env, on_run=cli_output)
-        # 没开“实时额度”：既不跑命令也不联网
+        ctx = self.context(env={"TOKEI_ZED_API_TOKEN": "synthetic"}, on_run=fake_cli)
+        # 没开"实时额度"：不跑命令，也不联网
         self.assertEqual(grok.fetch(ctx), {})
         self.assertEqual((ctx.commands, ctx.requests), ([], []))
 
-        self.enable_live()
-        quota = grok.fetch(ctx)
-        self.assertEqual(quota, grok.fetch(ctx))
-        self.assertEqual((quota["source"], quota["pct"], quota["window"]), ("cli", 53.846154, "week"))
+        self.turn_on_live()
+        got = grok.fetch(ctx)
+        self.assertEqual(got, grok.fetch(ctx))
+        self.assertEqual([got["source"], got["pct"], got["window"]], ["cli", 53.846154, "week"])
         self.assertEqual(len(ctx.commands), 1)
-        command = ctx.commands[0]
-        self.assertEqual(command["argv"], [executable, "usage", "--json"])
-        self.assertNotIn("TOKEI_ZED_API_TOKEN", command["env"])
-        self.assertEqual(command["cwd"], self.grok_home)
+        call = ctx.commands[0]
+        self.assertEqual(call["argv"], [binary, "usage", "--json"])
+        self.assertNotIn("TOKEI_ZED_API_TOKEN", call["env"])
+        self.assertEqual(call["cwd"], self.grok_home)
         self.assertEqual(ctx.requests, [])
-
-    def test_legacy_billing_selects_xai_oauth_and_ignores_other_login_profiles(self):
-        self.write_auth(token="official")
-        with open(self.auth, encoding="utf-8") as handle:
-            supported = json.load(handle)
-        other = {"https://sso.example.net::id": {"key": "foreign", "auth_mode": "oidc"}}
-        with open(self.auth, "w", encoding="utf-8") as handle:
-            json.dump({**other, **supported}, handle)
+    def test_only_the_xai_oauth_profile_supplies_the_token(self):
+        self.login(token="official")
+        with open(self.auth, encoding="utf-8") as src:
+            genuine = json.load(src)
+        stranger = {"https://sso.example.net::id": {"key": "foreign", "auth_mode": "oidc"}}
+        with open(self.auth, "w", encoding="utf-8") as out:
+            json.dump({**stranger, **genuine}, out)
         self.assertEqual(grok._token(self.grok_home, NOW), ("official", False))
-        with open(self.auth, "w", encoding="utf-8") as handle:
-            json.dump(other, handle)
+        with open(self.auth, "w", encoding="utf-8") as out:
+            json.dump(stranger, out)
         self.assertEqual(grok._token(self.grok_home, NOW), (None, False))
 
     # ---- 账单接口
-    def test_live_fetch_uses_auth_and_writes_cache(self):
-        self.enable_live()
-        self.write_auth()
-        body = self.week_body(33.0, products=[{"product": "GrokBuild", "usagePercent": 30.0},
+    def test_live_fetch_authenticates_and_persists_the_result(self):
+        self.turn_on_live()
+        self.login()
+        payload = self.weekly(33.0, products=[{"product": "GrokBuild", "usagePercent": 30.0},
                                               {"product": "Api", "usagePercent": 3.0},
                                               {"product": "GrokChat"}])
-        ctx = self.ctx(reply(body))
-        quota = grok.fetch(ctx)
+        ctx = self.context(ok_json(payload))
+        got = grok.fetch(ctx)
 
         self.assertEqual(len(ctx.requests), 1)
-        request = ctx.requests[0]
-        self.assertEqual(request["url"], grok.BILLING_URL)
-        self.assertEqual(request["headers"]["Authorization"], "Bearer test-token")
-        self.assertEqual(quota["pct"], 33.0)
-        self.assertEqual(quota["source"], "live")
-        self.assertEqual(quota["window"], "week")
-        self.assertIsNotNone(quota["reset"])
-        # GrokChat 无 usagePercent 时 pct 为 None（界面会过滤），解析仍保留条目
-        self.assertEqual([(p["name"], p["pct"]) for p in quota["products"]],
+        sent = ctx.requests[0]
+        self.assertEqual((sent["url"], sent["headers"]["Authorization"]), (grok.BILLING_URL, "Bearer test-token"))
+        self.assertEqual([got["pct"], got["source"], got["window"]], [33.0, "live", "week"])
+        self.assertIsNotNone(got["reset"])
+        # GrokChat 没给 usagePercent 时 pct 为 None（界面会过滤），但条目要保留
+        self.assertEqual([(p["name"], p["pct"]) for p in got["products"]],
                          [("GrokBuild", 30.0), ("Api", 3.0), ("GrokChat", None)])
-        with open(self.state, encoding="utf-8") as handle:
-            cached = json.load(handle)
-        self.assertEqual(cached["quota"]["pct"], 33.0)
-        self.assertEqual(cached["source"], "live")
+        with open(self.state, encoding="utf-8") as src:
+            saved = json.load(src)
+        self.assertEqual([saved["quota"]["pct"], saved["source"]], [33.0, "live"])
 
-    def test_live_fetch_rejects_redirected_response(self):
-        # 新采集器从不跟随跳转（令牌不会被带到别的主机）：3xx 当失败，不当读数
-        self.enable_live()
-        self.write_auth()
-        ctx = self.ctx(Response(302, {"Location": "https://example.invalid/billing"},
-                                json.dumps({"config": {"creditUsagePercent": 20.0}}).encode()))
-        quota = grok.fetch(ctx)
+    def test_a_redirect_counts_as_failure_not_as_a_reading(self):
+        # 新采集器从不跟随跳转（令牌不会被带去别的主机）：3xx 视为失败
+        self.turn_on_live()
+        self.login()
+        bounce = Response(302, {"Location": "https://example.invalid/billing"},
+                          json.dumps({"config": {"creditUsagePercent": 20.0}}).encode())
+        ctx = self.context(bounce)
+        got = grok.fetch(ctx)
 
-        self.assertEqual(len(ctx.requests), 1)
-        self.assertEqual(ctx.requests[0]["url"], grok.BILLING_URL)
-        self.assertNotIn("pct", quota)
-        with open(self.state, encoding="utf-8") as handle:
-            self.assertIn("last_failure_at", json.load(handle))
+        self.assertEqual([r["url"] for r in ctx.requests], [grok.BILLING_URL])
+        self.assertNotIn("pct", got)
+        with open(self.state, encoding="utf-8") as src:
+            self.assertIn("last_failure_at", json.load(src))
 
-    def test_normalize_clamps_invalid_percentages(self):
-        quota = grok.reading_from_config(
-            {"creditUsagePercent": 140,
-             "productUsage": [{"product": "GrokBuild", "usagePercent": -3},
-                              {"product": "Api", "usagePercent": float("inf")}]}, 1_700_000_000)
-        self.assertEqual(quota["pct"], 100.0)
-        self.assertEqual(quota["products"][0]["pct"], 0.0)
-        self.assertIsNone(quota["products"][1]["pct"])
+    def test_out_of_range_percentages_are_clamped_or_dropped(self):
+        cfg = {"creditUsagePercent": 140,
+               "productUsage": [{"product": "GrokBuild", "usagePercent": -3},
+                                {"product": "Api", "usagePercent": float("inf")}]}
+        got = grok.reading_from_config(cfg, 1_700_000_000)
+        self.assertEqual([got["pct"], got["products"][0]["pct"]], [100.0, 0.0])
+        self.assertIsNone(got["products"][1]["pct"])
 
-    def test_live_api_parses_real_shape_product_usage(self):
-        """对齐真实接口：creditUsagePercent + productUsage 占用拆分。"""
-        self.enable_live()
-        self.write_auth()
-        body = {"config": {
-            "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY",
-                              "start": "2026-07-14T08:24:06.864825+00:00",
-                              "end": "2026-07-21T08:24:06.864825+00:00"},
+    def test_live_response_in_its_real_shape_yields_the_product_split(self):
+        """贴近真实接口：creditUsagePercent 加 productUsage 的占用拆分。"""
+        self.turn_on_live()
+        self.login()
+        opened, closed = "2026-07-14T08:24:06.864825+00:00", "2026-07-21T08:24:06.864825+00:00"
+        payload = {"config": {
+            "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": opened, "end": closed},
             "creditUsagePercent": 54.0,
             "productUsage": [{"product": "GrokBuild", "usagePercent": 52.0},
                              {"product": "Api", "usagePercent": 2.0}, {"product": "GrokChat"}],
-            "isUnifiedBillingUser": True,
-            "billingPeriodStart": "2026-07-14T08:24:06.864825+00:00",
-            "billingPeriodEnd": "2026-07-21T08:24:06.864825+00:00"}}
-        quota = grok.fetch(self.ctx(reply(body)))
+            "isUnifiedBillingUser": True, "billingPeriodStart": opened, "billingPeriodEnd": closed}}
+        got = grok.fetch(self.context(ok_json(payload)))
 
-        self.assertEqual(quota["pct"], 54.0)
-        self.assertEqual(quota["source"], "live")
-        self.assertEqual((quota["products"][0]["name"], quota["products"][0]["pct"]), ("GrokBuild", 52.0))
-        self.assertEqual((quota["products"][1]["name"], quota["products"][1]["pct"]), ("Api", 2.0))
-        # 分产品是占用占比，总和应接近总已用（允许接口四舍五入）
-        used = sum(p["pct"] for p in quota["products"] if p["pct"] is not None)
-        self.assertAlmostEqual(used, 54.0, places=5)
+        self.assertEqual([got["pct"], got["source"]], [54.0, "live"])
+        pairs = [(p["name"], p["pct"]) for p in got["products"][:2]]
+        self.assertEqual(pairs, [("GrokBuild", 52.0), ("Api", 2.0)])
+        # 分产品占比之和应当接近总已用（接口会四舍五入）
+        self.assertAlmostEqual(sum(p["pct"] for p in got["products"] if p["pct"] is not None), 54.0, places=5)
 
-    def test_live_api_failure_falls_back_to_local_log(self):
-        self.enable_live()
-        self.write_auth()
-        write_jsonl(self.log, [billing_line(41.0, WEEK_START, WEEK_END, ts="2026-07-19T03:00:00+00:00")])
-        quota = grok.fetch(self.ctx(OSError("network down")))
+    def test_live_failure_falls_back_to_the_local_log(self):
+        self.turn_on_live()
+        self.login()
+        dump_lines(self.log, [billing_entry(41.0, PERIOD_OPEN, PERIOD_CLOSE, ts=MORNING)])
+        got = grok.fetch(self.context(OSError("network down")))
+        self.assertEqual([got["pct"], got["source"], got["plan"]], [41.0, "log", "SuperGrok"])
 
-        self.assertEqual(quota["pct"], 41.0)
-        self.assertEqual(quota["source"], "log")
-        self.assertEqual(quota["plan"], "SuperGrok")
-
-    def test_live_api_skipped_without_auth_token(self):
-        self.enable_live()
-        write_jsonl(self.log, [billing_line(22.0, WEEK_START, WEEK_END, ts="2026-07-19T03:00:00+00:00")])
-        ctx = self.ctx(reply(self.week_body(88.0)))
-        quota = grok.fetch(ctx)
-
+    def test_no_login_token_means_no_live_request(self):
+        self.turn_on_live()
+        dump_lines(self.log, [billing_entry(22.0, PERIOD_OPEN, PERIOD_CLOSE, ts=MORNING)])
+        ctx = self.context(ok_json(self.weekly(88.0)))
+        got = grok.fetch(ctx)
         self.assertEqual(ctx.requests, [])
-        self.assertEqual(quota["source"], "log")
-        self.assertEqual(quota["pct"], 22.0)
-
+        self.assertEqual([got["source"], got["pct"]], ["log", 22.0])
     # ---- 令牌过期
-    def test_an_expired_login_skips_the_request_and_says_why(self):
-        """令牌过期后不再白敲接口，并让界面知道现在不是实时值。"""
-        self.enable_live()
-        self.write_auth(expires_at="2026-07-19T10:00:00.028992Z")
-        write_jsonl(self.log, [billing_line(41.0, WEEK_START, WEEK_END, ts="2026-07-19T03:00:00+00:00")])
-        ctx = self.ctx(reply(self.week_body(88.0)))
-        quota = grok.fetch(ctx)
+    def test_an_expired_login_skips_the_request_and_tells_the_ui(self):
+        """令牌过期后不再白敲接口，并让界面知道当前不是实时值。"""
+        self.turn_on_live()
+        self.login(expires_at="2026-07-19T10:00:00.028992Z")
+        dump_lines(self.log, [billing_entry(41.0, PERIOD_OPEN, PERIOD_CLOSE, ts=MORNING)])
+        ctx = self.context(ok_json(self.weekly(88.0)))
+        got = grok.fetch(ctx)
 
         self.assertEqual(ctx.requests, [])
-        self.assertEqual(quota["pct"], 41.0)
-        self.assertEqual(quota["source"], "log")
-        self.assertTrue(quota["auth_expired"])
-
-    def test_an_expired_login_without_any_local_value_still_reports_it(self):
-        self.enable_live()
-        self.write_auth(expires_at="2026-07-19T10:00:00Z")
-        ctx = self.ctx(reply(self.week_body(88.0)))
-        quota = grok.fetch(ctx)
+        self.assertEqual([got["pct"], got["source"]], [41.0, "log"])
+        self.assertTrue(got["auth_expired"])
+    def test_an_expired_login_with_no_local_reading_still_says_so(self):
+        self.turn_on_live()
+        self.login(expires_at="2026-07-19T10:00:00Z")
+        ctx = self.context(ok_json(self.weekly(88.0)))
+        got = grok.fetch(ctx)
 
         self.assertEqual(ctx.requests, [])
-        self.assertEqual(quota, {"auth_expired": True})
-
-    def test_a_token_about_to_expire_counts_as_expired(self):
-        self.write_auth(expires_at="2026-07-19T12:00:30Z")
+        self.assertEqual(got, {"auth_expired": True})
+    def test_a_token_seconds_from_expiry_is_treated_as_expired(self):
+        self.login(expires_at="2026-07-19T12:00:30Z")
         self.assertEqual(grok._token(self.grok_home, NOW), ("test-token", True))
-        self.write_auth(expires_at="2026-07-19T18:00:00Z")
+        self.login(expires_at="2026-07-19T18:00:00Z")
         self.assertEqual(grok._token(self.grok_home, NOW), ("test-token", False))
-
-    def test_a_valid_or_undated_token_still_queries_live(self):
-        for expires_at in ("2026-07-19T18:00:00Z", None):
-            with self.subTest(expires_at=expires_at):
+    def test_valid_or_undated_tokens_do_query_live(self):
+        for deadline in ("2026-07-19T18:00:00Z", None):
+            with self.subTest(expires_at=deadline):
                 if os.path.exists(self.state):
                     os.remove(self.state)
-                self.enable_live()
-                self.write_auth(expires_at=expires_at)
-                ctx = self.ctx(reply(self.week_body(33.0)))
-                quota = grok.fetch(ctx)
+                self.turn_on_live()
+                self.login(expires_at=deadline)
+                ctx = self.context(ok_json(self.weekly(33.0)))
+                got = grok.fetch(ctx)
                 self.assertEqual(len(ctx.requests), 1)
-                self.assertEqual((quota["pct"], quota["source"]), (33.0, "live"))
-                self.assertFalse(quota.get("auth_expired", False))
+                self.assertEqual([got["pct"], got["source"]], [33.0, "live"])
+                self.assertFalse(got.get("auth_expired", False))
 
-    # ---- 放进输出
-    def test_compute_surfaces_live_quota_fields(self):
-        """最终输出的 grok 块要带上 pct/reset/products/source，用量部分（model）原样保留。"""
-        self.enable_live()
-        self.write_auth()
-        body = self.week_body(12.5, products=[{"product": "GrokBuild", "usagePercent": 10.0},
-                                              {"product": "Api", "usagePercent": 2.5}])
-        quota = grok.fetch(self.ctx(reply(body)))
-        result = {"grok": {"ranges": {"today": {}}, "model": "grok-4.5"}}
-        grok.place(result, quota)
+    # ---- 并入输出
+    def test_place_merges_the_quota_into_the_grok_block(self):
+        """最终输出里的 grok 块要带上 pct/reset/products/source，用量部分（model）保持原样。"""
+        self.turn_on_live()
+        self.login()
+        feed = [{"product": "GrokBuild", "usagePercent": 10.0}, {"product": "Api", "usagePercent": 2.5}]
+        got = grok.fetch(self.context(ok_json(self.weekly(12.5, products=feed))))
+        out = {"grok": {"ranges": {"today": {}}, "model": "grok-4.5"}}
+        grok.place(out, got)
 
-        block = result["grok"]
-        self.assertEqual(block["pct"], 12.5)
-        self.assertEqual(block["reset"], common.iso_epoch(WEEK_END))
-        self.assertEqual(block["source"], "live")
-        self.assertEqual(block["window"], "week")
-        self.assertEqual(block["products"][1]["name"], "Api")
-        self.assertEqual(block["products"][1]["pct"], 2.5)
+        block = out["grok"]
+        self.assertEqual([block["pct"], block["reset"]], [12.5, common.iso_epoch(PERIOD_CLOSE)])
+        self.assertEqual([block["source"], block["window"]], ["live", "week"])
+        self.assertEqual((block["products"][1]["name"], block["products"][1]["pct"]), ("Api", 2.5))
         self.assertEqual(block["model"], "grok-4.5")
-        self.assertEqual(len(result["quota_identity"]["grok"]), 64)
+        self.assertEqual(len(out["quota_identity"]["grok"]), 64)
 
-    # ---- 缓存和退避
-    def test_cached_quota_sleeps_when_exhausted_until_reset(self):
-        """用量达到 100% 且 reset 还在未来时，即使超过 TTL 也复用缓存，不重新轮询。"""
+    # ---- 缓存与退避
+    def test_exhausted_cache_is_reused_until_its_reset(self):
+        """用量到 100% 且重置还在未来时，哪怕超过 TTL 也沿用缓存，不再轮询。"""
         common.write_json(self.state, {"fetched_at": NOW - 600, "source": "live", "quota": {
             "pct": 100.0, "reset": NOW + 3600, "plan": "SuperGrok", "window": "week"}})
-        recheck = common.EXHAUSTED_RECHECK
-        cached = grok._saved(NOW, grok.LIVE_TTL, exhausted_max_age=recheck)
-        self.assertIsNotNone(cached)
-        self.assertEqual(cached["pct"], 100.0)
+        slow = common.EXHAUSTED_RECHECK
+        hit = grok._saved(NOW, grok.LIVE_TTL, exhausted_max_age=slow)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["pct"], 100.0)
 
         # 本地兜底路径不传 exhausted_max_age，时效不变
         self.assertIsNone(grok._saved(NOW, grok.LIVE_TTL))
-        # 耗尽也只是放慢复查，超过复查间隔照样重新查
-        self.assertIsNone(grok._saved(NOW + recheck, grok.LIVE_TTL, exhausted_max_age=recheck))
-        self.assertIsNone(grok._saved(NOW + 3601, grok.LIVE_TTL, exhausted_max_age=recheck))
+        # 耗尽后只是放慢复查：过了复查间隔照样重新查
+        self.assertIsNone(grok._saved(NOW + slow, grok.LIVE_TTL, exhausted_max_age=slow))
+        self.assertIsNone(grok._saved(NOW + 3601, grok.LIVE_TTL, exhausted_max_age=slow))
 
-    def test_live_fetch_records_failure_backoff_for_300s(self):
-        self.enable_live()
-        self.write_auth("tok-1")
-        ctx = self.ctx(OSError("down"))
+    def test_a_failed_live_call_backs_off_instead_of_retrying_at_once(self):
+        self.turn_on_live()
+        self.login("tok-1")
+        ctx = self.context(OSError("down"))
         grok.fetch(ctx)
         grok.fetch(ctx)
 
         self.assertEqual(len(ctx.requests), 1)
-        with open(self.state, encoding="utf-8") as handle:
-            self.assertIn("last_failure_at", json.load(handle))
+        with open(self.state, encoding="utf-8") as src:
+            self.assertIn("last_failure_at", json.load(src))
 
-    def test_live_cache_skips_when_reset_passed(self):
-        self.enable_live()
-        self.write_auth("tok-1")
-        import hashlib
-        identity = hashlib.sha256(b"tok-1").hexdigest()
+    def test_cache_whose_reset_has_passed_is_not_served(self):
+        self.turn_on_live()
+        self.login("tok-1")
+        who = hashlib.sha256(b"tok-1").hexdigest()
         common.write_json(self.state, {"fetched_at": NOW - 10, "source": "live", "quota": {
-            "pct": 80.0, "reset": NOW - 1, "source": "live", "_identity": identity}})
-        body = self.week_body(0.0, start="2026-07-19T12:00:00+00:00", end="2026-07-26T12:00:00+00:00")
-        ctx = self.ctx(reply(body))
-        quota = grok.fetch(ctx)
+            "pct": 80.0, "reset": NOW - 1, "source": "live", "_identity": who}})
+        fresh = self.weekly(0.0, begin="2026-07-19T12:00:00+00:00", finish="2026-07-26T12:00:00+00:00")
+        ctx = self.context(ok_json(fresh))
+        got = grok.fetch(ctx)
 
         self.assertEqual(len(ctx.requests), 1)
-        self.assertEqual(quota["pct"], 0.0)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(got["pct"], 0.0)
+if __name__ == '__main__':
+    raise SystemExit(unittest.main())

@@ -1,76 +1,552 @@
 {
-  "usage": {
-    "claude": {"ranges": {"today": {"in": 100, "out": 20, "cr": 50, "cw": 5}, "week": {"in": 10000}, "year": {"in": 111}}},
-    "codex": {
-      "ranges": {"today": {"in": 100, "cached": 1000, "out": 200, "reason": 150}, "week": {"in": 500, "out": 1}},
-      "reserve_ranges": {"today": {"in": 20, "cached": 30, "out": 50, "reason": 40}}
+  "cases":[
+    {
+      "id":"claude",
+      "range":"today",
+      "tokens":525
     },
-    "gemini": {"ranges": {"today": {"in": 10, "cached": 20, "out": 30, "thoughts": 40}}},
-    "cursor": {"usage": {"ranges": {"today": {"tokens": 900, "in": 50, "cr": 20, "out": 10}}}},
-    "zai": {"usage": {"ranges": {"today": {"in": 30, "out": 20, "cr": 10, "cw": 5, "reason": 5}}}},
-    "zed": {"available": true, "windows": [{"id": "quota", "used_pct": 99}]},
-    "grok": {"ranges": {"today": {"tokens": 1000000, "usage_available": false}, "week": {"tokens": 200, "usage_available": true}}},
-    "grok_bot": {"quota": {"usage": {"ranges": {"today": {"tokens": 500}, "week": {"tokens": 15000}}}}},
-    "qoder": {"ranges": {"today": {"in": 40, "cached": 20, "out": 30}}},
-    "qoderwork": {"ranges": {"today": {"in": 2, "out": 3, "cr": 4, "cw": 5, "credits": 1000}}},
-    "qodercli": {"ranges": {"today": {"in": 3, "out": 7, "cr": 5, "cw": 5}}},
-    "qodercli_cn": {"ranges": {"today": {"in": 3, "out": 7, "cr": 5, "cw": 5}}},
-    "hermes": {"ranges": {"today": {"in": 4, "out": 6, "cr": 2, "cw": 2, "reason": 6}}},
-    "openclaw": {"ranges": {"today": {"in": 3, "out": 4, "cr": 2, "cw": 1, "reason": 3}}},
-    "opencode": {"ranges": {"today": {"in": 20, "out": 5, "cr": 10, "cw": 5, "reason": 10}}},
-    "musecode": {"ranges": {"today": {"in": 10, "out": 20, "cr": 5, "cw": 5, "reason": 15}}},
-    "deepseek_harness": {"ranges": {"today": {"in": 3, "out": 4, "cr": 2, "cw": 1, "reason": 2}}},
-    "workbuddy_ai": {"ranges": {"today": {"in": 1, "out": 2, "cr": 3, "cw": 4, "reason": 5}}},
-    "minimax": {"ranges": {"today": {"in": 100, "cr": 200, "out": 3, "reason": 4}}},
-    "kimicode": {"ranges": {"today": {"tokens": 25, "in": 10, "out": 10, "reason": 5}, "week": {"tokens": 9999, "in": 3, "out": 3, "reason": 2}}},
-    "devin": {"ranges": {"today": {"tokens": 700}}},
-    "qwenwork": {"remaining": 9999999},
-    "copilot": {"ranges": {
-      "today": {"tokens": 999999, "in": 50000, "cr": 40000, "cw": 10000, "out": 120, "reason": 30, "credits": 5000},
-      "week": {"out": 400, "reason": 50},
-      "yesterday": {"credits": 10000}
-    }}
-  },
-  "cases": [
-    {"id": "claude", "range": "today", "tokens": 175},
-    {"id": "codex", "range": "today", "tokens": 1400},
-    {"id": "gemini", "range": "today", "tokens": 100},
-    {"id": "cursor", "range": "today", "tokens": 900},
-    {"id": "zai", "range": "today", "tokens": 70},
-    {"id": "grok", "range": "today", "tokens": 0},
-    {"id": "grok", "range": "week", "tokens": 200},
-    {"id": "grok-bot", "range": "today", "tokens": 500},
-    {"id": "grok-bot", "range": "yesterday", "tokens": 0},
-    {"id": "qoder", "range": "today", "tokens": 90},
-    {"id": "qoderwork", "range": "today", "tokens": 14},
-    {"id": "qodercli", "range": "today", "tokens": 20},
-    {"id": "qodercli_cn", "range": "today", "tokens": 20},
-    {"id": "hermes", "range": "today", "tokens": 20},
-    {"id": "openclaw", "range": "today", "tokens": 10},
-    {"id": "opencode", "range": "today", "tokens": 50},
-    {"id": "musecode", "range": "today", "tokens": 40},
-    {"id": "deepseek_harness", "range": "today", "tokens": 12},
-    {"id": "workbuddy-ai", "range": "today", "tokens": 15},
-    {"id": "minimax", "range": "today", "tokens": 307},
-    {"id": "kimicode", "range": "today", "tokens": 25},
-    {"id": "kimicode", "range": "week", "tokens": 8},
-    {"id": "devin", "range": "today", "tokens": 700},
-    {"id": "zed", "range": "today", "tokens": 0},
-    {"id": "qwenwork", "range": "today", "tokens": 0},
-    {"id": "unknown", "range": "today", "tokens": 0},
-    {"id": "claude", "range": "all", "tokens": 111},
-    {"id": "copilot", "range": "today", "tokens": 150},
-    {"id": "copilot", "range": "week", "tokens": 450},
-    {"id": "copilot", "range": "yesterday", "tokens": 0}
+    {
+      "id":"codex",
+      "range":"today",
+      "tokens":4200
+    },
+    {
+      "id":"gemini",
+      "range":"today",
+      "tokens":300
+    },
+    {
+      "id":"cursor",
+      "range":"today",
+      "tokens":2700
+    },
+    {
+      "id":"zai",
+      "range":"today",
+      "tokens":210
+    },
+    {
+      "id":"grok",
+      "range":"today",
+      "tokens":0
+    },
+    {
+      "id":"grok",
+      "range":"week",
+      "tokens":600
+    },
+    {
+      "id":"grok-bot",
+      "range":"today",
+      "tokens":1500
+    },
+    {
+      "id":"grok-bot",
+      "range":"yesterday",
+      "tokens":0
+    },
+    {
+      "id":"qoder",
+      "range":"today",
+      "tokens":270
+    },
+    {
+      "id":"qoderwork",
+      "range":"today",
+      "tokens":42
+    },
+    {
+      "id":"qodercli",
+      "range":"today",
+      "tokens":60
+    },
+    {
+      "id":"qodercli_cn",
+      "range":"today",
+      "tokens":60
+    },
+    {
+      "id":"hermes",
+      "range":"today",
+      "tokens":60
+    },
+    {
+      "id":"openclaw",
+      "range":"today",
+      "tokens":30
+    },
+    {
+      "id":"opencode",
+      "range":"today",
+      "tokens":150
+    },
+    {
+      "id":"musecode",
+      "range":"today",
+      "tokens":120
+    },
+    {
+      "id":"deepseek_harness",
+      "range":"today",
+      "tokens":36
+    },
+    {
+      "id":"workbuddy-ai",
+      "range":"today",
+      "tokens":45
+    },
+    {
+      "id":"minimax",
+      "range":"today",
+      "tokens":921
+    },
+    {
+      "id":"kimicode",
+      "range":"today",
+      "tokens":75
+    },
+    {
+      "id":"kimicode",
+      "range":"week",
+      "tokens":24
+    },
+    {
+      "id":"devin",
+      "range":"today",
+      "tokens":2100
+    },
+    {
+      "id":"zed",
+      "range":"today",
+      "tokens":0
+    },
+    {
+      "id":"qwenwork",
+      "range":"today",
+      "tokens":0
+    },
+    {
+      "id":"unknown",
+      "range":"today",
+      "tokens":0
+    },
+    {
+      "id":"claude",
+      "range":"all",
+      "tokens":333
+    },
+    {
+      "id":"copilot",
+      "range":"today",
+      "tokens":450
+    },
+    {
+      "id":"copilot",
+      "range":"week",
+      "tokens":1350
+    },
+    {
+      "id":"copilot",
+      "range":"yesterday",
+      "tokens":0
+    }
   ],
-  "orders": [
-    {"range": "today", "ids": ["zed", "qwenwork", "claude", "codex", "cursor", "devin", "grok-bot", "grok"], "expected": ["codex", "cursor", "devin", "grok-bot", "claude", "zed", "qwenwork", "grok"]},
-    {"range": "week", "ids": ["zed", "claude", "codex", "grok-bot", "grok"], "expected": ["grok-bot", "claude", "codex", "grok", "zed"]},
-    {"range": "today", "ids": ["hermes", "qodercli_cn", "qodercli"], "expected": ["hermes", "qodercli_cn", "qodercli"]},
-    {"range": "yesterday", "ids": ["grok-bot", "claude", "codex"], "expected": ["grok-bot", "claude", "codex"]},
-    {"range": "today", "ids": ["zed", "claude", "codex"], "expected": ["codex", "claude", "zed"]},
-    {"range": "today", "ids": ["zed", "copilot", "claude", "codex", "grok"], "expected": ["codex", "claude", "copilot", "zed", "grok"]},
-    {"range": "week", "ids": ["copilot", "codex", "claude", "grok"], "expected": ["claude", "codex", "copilot", "grok"]},
-    {"range": "yesterday", "ids": ["zed", "copilot", "claude"], "expected": ["zed", "copilot", "claude"]}
-  ]
+  "orders":[
+    {
+      "expected":[
+        "codex",
+        "cursor",
+        "devin",
+        "grok-bot",
+        "claude",
+        "zed",
+        "qwenwork",
+        "grok"
+      ],
+      "ids":[
+        "zed",
+        "qwenwork",
+        "claude",
+        "codex",
+        "cursor",
+        "devin",
+        "grok-bot",
+        "grok"
+      ],
+      "range":"today"
+    },
+    {
+      "expected":[
+        "grok-bot",
+        "claude",
+        "codex",
+        "grok",
+        "zed"
+      ],
+      "ids":[
+        "zed",
+        "claude",
+        "codex",
+        "grok-bot",
+        "grok"
+      ],
+      "range":"week"
+    },
+    {
+      "expected":[
+        "hermes",
+        "qodercli_cn",
+        "qodercli"
+      ],
+      "ids":[
+        "hermes",
+        "qodercli_cn",
+        "qodercli"
+      ],
+      "range":"today"
+    },
+    {
+      "expected":[
+        "grok-bot",
+        "claude",
+        "codex"
+      ],
+      "ids":[
+        "grok-bot",
+        "claude",
+        "codex"
+      ],
+      "range":"yesterday"
+    },
+    {
+      "expected":[
+        "codex",
+        "claude",
+        "zed"
+      ],
+      "ids":[
+        "zed",
+        "claude",
+        "codex"
+      ],
+      "range":"today"
+    },
+    {
+      "expected":[
+        "codex",
+        "claude",
+        "copilot",
+        "zed",
+        "grok"
+      ],
+      "ids":[
+        "zed",
+        "copilot",
+        "claude",
+        "codex",
+        "grok"
+      ],
+      "range":"today"
+    },
+    {
+      "expected":[
+        "claude",
+        "codex",
+        "copilot",
+        "grok"
+      ],
+      "ids":[
+        "copilot",
+        "codex",
+        "claude",
+        "grok"
+      ],
+      "range":"week"
+    },
+    {
+      "expected":[
+        "zed",
+        "copilot",
+        "claude"
+      ],
+      "ids":[
+        "zed",
+        "copilot",
+        "claude"
+      ],
+      "range":"yesterday"
+    }
+  ],
+  "usage":{
+    "claude":{
+      "ranges":{
+        "today":{
+          "cr":150,
+          "cw":15,
+          "in":300,
+          "out":60
+        },
+        "week":{
+          "in":30000
+        },
+        "year":{
+          "in":333
+        }
+      }
+    },
+    "codex":{
+      "ranges":{
+        "today":{
+          "cached":3000,
+          "in":300,
+          "out":600,
+          "reason":450
+        },
+        "week":{
+          "in":1500,
+          "out":3
+        }
+      },
+      "reserve_ranges":{
+        "today":{
+          "cached":90,
+          "in":60,
+          "out":150,
+          "reason":120
+        }
+      }
+    },
+    "copilot":{
+      "ranges":{
+        "today":{
+          "cr":120000,
+          "credits":15000,
+          "cw":30000,
+          "in":150000,
+          "out":360,
+          "reason":90,
+          "tokens":2999997
+        },
+        "week":{
+          "out":1200,
+          "reason":150
+        },
+        "yesterday":{
+          "credits":30000
+        }
+      }
+    },
+    "cursor":{
+      "usage":{
+        "ranges":{
+          "today":{
+            "cr":60,
+            "in":150,
+            "out":30,
+            "tokens":2700
+          }
+        }
+      }
+    },
+    "deepseek_harness":{
+      "ranges":{
+        "today":{
+          "cr":6,
+          "cw":3,
+          "in":9,
+          "out":12,
+          "reason":6
+        }
+      }
+    },
+    "devin":{
+      "ranges":{
+        "today":{
+          "tokens":2100
+        }
+      }
+    },
+    "gemini":{
+      "ranges":{
+        "today":{
+          "cached":60,
+          "in":30,
+          "out":90,
+          "thoughts":120
+        }
+      }
+    },
+    "grok":{
+      "ranges":{
+        "today":{
+          "tokens":3000000,
+          "usage_available":false
+        },
+        "week":{
+          "tokens":600,
+          "usage_available":true
+        }
+      }
+    },
+    "grok_bot":{
+      "quota":{
+        "usage":{
+          "ranges":{
+            "today":{
+              "tokens":1500
+            },
+            "week":{
+              "tokens":45000
+            }
+          }
+        }
+      }
+    },
+    "hermes":{
+      "ranges":{
+        "today":{
+          "cr":6,
+          "cw":6,
+          "in":12,
+          "out":18,
+          "reason":18
+        }
+      }
+    },
+    "kimicode":{
+      "ranges":{
+        "today":{
+          "in":30,
+          "out":30,
+          "reason":15,
+          "tokens":75
+        },
+        "week":{
+          "in":9,
+          "out":9,
+          "reason":6,
+          "tokens":29997
+        }
+      }
+    },
+    "minimax":{
+      "ranges":{
+        "today":{
+          "cr":600,
+          "in":300,
+          "out":9,
+          "reason":12
+        }
+      }
+    },
+    "musecode":{
+      "ranges":{
+        "today":{
+          "cr":15,
+          "cw":15,
+          "in":30,
+          "out":60,
+          "reason":45
+        }
+      }
+    },
+    "openclaw":{
+      "ranges":{
+        "today":{
+          "cr":6,
+          "cw":3,
+          "in":9,
+          "out":12,
+          "reason":9
+        }
+      }
+    },
+    "opencode":{
+      "ranges":{
+        "today":{
+          "cr":30,
+          "cw":15,
+          "in":60,
+          "out":15,
+          "reason":30
+        }
+      }
+    },
+    "qoder":{
+      "ranges":{
+        "today":{
+          "cached":60,
+          "in":120,
+          "out":90
+        }
+      }
+    },
+    "qodercli":{
+      "ranges":{
+        "today":{
+          "cr":15,
+          "cw":15,
+          "in":9,
+          "out":21
+        }
+      }
+    },
+    "qodercli_cn":{
+      "ranges":{
+        "today":{
+          "cr":15,
+          "cw":15,
+          "in":9,
+          "out":21
+        }
+      }
+    },
+    "qoderwork":{
+      "ranges":{
+        "today":{
+          "cr":12,
+          "credits":3000,
+          "cw":15,
+          "in":6,
+          "out":9
+        }
+      }
+    },
+    "qwenwork":{
+      "remaining":9999999
+    },
+    "workbuddy_ai":{
+      "ranges":{
+        "today":{
+          "cr":9,
+          "cw":12,
+          "in":3,
+          "out":6,
+          "reason":15
+        }
+      }
+    },
+    "zai":{
+      "usage":{
+        "ranges":{
+          "today":{
+            "cr":30,
+            "cw":15,
+            "in":90,
+            "out":60,
+            "reason":15
+          }
+        }
+      }
+    },
+    "zed":{
+      "available":true,
+      "windows":[
+        {
+          "id":"quota",
+          "used_pct":87
+        }
+      ]
+    }
+  }
 }

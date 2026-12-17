@@ -28,7 +28,7 @@ class FakeSystem:
         return pid in self.alive
 
 
-class AntigravityDaemonRegressionTests(unittest.TestCase):
+class StaleDaemonRegressionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -42,30 +42,28 @@ class AntigravityDaemonRegressionTests(unittest.TestCase):
         ctx.antigravity_system = FakeSystem(alive)
         return ctx
 
-    def process(self):
-        return {"pid": 4321, "mode": "ide", "kind": "ide", "csrf_token": "", "ports": [51213],
-                "extension_port": None, "extension_csrf_token": None}
+    def ide_process(self):
+        return dict(pid=4321, mode="ide", kind="ide", csrf_token="", ports=[51213],
+                    extension_port=None, extension_csrf_token=None)
 
     def write_daemon(self, name, data, folder="antigravity"):
         directory = Path(self.tmp.name, ".gemini", folder, "daemon")
         directory.mkdir(parents=True, exist_ok=True)
         (directory / name).write_text(json.dumps(data), encoding="utf-8")
 
-    def test_known_process_ignores_daemon_with_no_matching_live_port(self):
-        process = self.process()
-        stale = {"pid": 4321, "token": "stale-fixture", "ports": [54570]}
+    def test_daemon_without_a_live_port_gives_no_credentials(self):
+        stale = dict(pid=4321, token="stale-fixture", ports=[54570])
         ctx = self.ctx(alive=[4321])
-        merged = antigravity._add_daemons(ctx, [process], [stale], None)
-        endpoints = antigravity.endpoints(ctx, merged[0], 1.0)
-        self.assertEqual(merged[0]["csrf_token"], "", "A stale daemon must not supply credentials")
-        self.assertEqual({row[1] for row in endpoints}, {51213})
+        merged = antigravity._add_daemons(ctx, [self.ide_process()], [stale], None)
+        found_ports = {row[1] for row in antigravity.endpoints(ctx, merged[0], 1.0)}
+        self.assertEqual(merged[0]["csrf_token"], "", "stale daemon leaked a credential")
+        self.assertEqual(found_ports, {51213})
 
-    def test_stale_daemon_does_not_shadow_a_later_valid_file(self):
-        process = self.process()
-        stale = {"pid": 4321, "token": "stale-fixture", "ports": [54570]}
-        valid = {"pid": 4321, "token": "current-fixture", "ports": [51213]}
-        merged = antigravity._add_daemons(self.ctx(alive=[4321]), [process], [stale, valid], None)
-        self.assertEqual(merged[0]["csrf_token"], "current-fixture")
+    def test_stale_daemon_file_cannot_hide_a_valid_one(self):
+        files = [dict(pid=4321, token="stale-fixture", ports=[54570]),
+                 dict(pid=4321, token="current-fixture", ports=[51213])]
+        merged = antigravity._add_daemons(self.ctx(alive=[4321]), [self.ide_process()], files, None)
+        self.assertEqual(merged[0]["csrf_token"], files[1]["token"])
 
     def test_desktop_hub_daemon_file_supplies_credentials(self):
         # 桌面版 2.x 写 hub_<端口>.json（不是 ls_*.json），命令行也不带 --csrf_token。
@@ -119,5 +117,5 @@ class AntigravityDaemonRegressionTests(unittest.TestCase):
         self.assertFalse(system.pid_alive(child.pid))
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())
