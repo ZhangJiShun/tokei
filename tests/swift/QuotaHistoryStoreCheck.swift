@@ -1,8 +1,7 @@
 import Foundation
 
 /// 额度快照的存取（QuotaHistoryStore）和额度轨迹的计算（QuotaHistoryProjection，docs/app-spec/stats.md 第 2 节）。
-@main
-enum QuotaHistoryStoreCheck {
+@main enum QuotaHistoryStoreCheck {
     private struct Failure: Error, CustomStringConvertible { let description: String }
 
     private static func check(_ ok: @autoclosure () -> Bool, _ what: String) throws {

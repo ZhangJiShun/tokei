@@ -26,8 +26,7 @@ private func cycle(adding extra: String = "") throws -> QuotaCycle {
     try JSONDecoder().decode(QuotaCycle.self, from: Data((cycleOpen + extra + "}").utf8))
 }
 
-@main
-enum QuotaDetailCheck {
+@main enum QuotaDetailCheck {
     static func main() throws { try runChecks() }
 
     private static func runChecks() throws {
