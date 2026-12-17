@@ -45,23 +45,26 @@ enum QuotaHistoryTool: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 某个快照里这个窗口还剩多少（0~100）；没读到是 nil。
+    /// 某个快照里这个窗口还剩多少（0~100）；没读到就是 nil。
     func remaining(_ window: String, at point: QuotaHistoryPoint) -> Double? {
+        let index = windowNames.firstIndex(of: window)
         switch self {
         case .claude:
-            switch window {
-            case windowNames[0]: return point.claudeFiveHourRemaining
-            case windowNames[1]: return point.claudeWeekRemaining
-            case windowNames[2]: return point.claudeFableWeekRemaining
+            switch index {
+            case 0: return point.claudeFiveHourRemaining
+            case 1: return point.claudeWeekRemaining
+            case 2: return point.claudeFableWeekRemaining
             default: return nil
             }
-        case .codex: return window == windowNames[0] ? point.codexWeekRemaining : nil
-        case .grok: return window == windowNames[0] ? point.grokRemaining : nil
+        case .codex:
+            return index == 0 ? point.codexWeekRemaining : nil
+        case .grok:
+            return index == 0 ? point.grokRemaining : nil
         case .antigravity:
-            // 坏读数（非有限数、超出 0~100）当没读到。
-            guard let pool = AntigravityHistoryWindow(title: window),
-                  let value = point.antigravityRemaining?[pool.rawValue],
-                  value.isFinite, value >= 0, value <= 100 else { return nil }
+            // 读数不是有限数、或不在 0~100 里，都当没读到
+            guard let group = AntigravityHistoryWindow(title: window),
+                  let value = point.antigravityRemaining?[group.rawValue],
+                  (0.0...100.0).contains(value) else { return nil }
             return value
         }
     }
@@ -249,26 +252,25 @@ struct QuotaHistoryProjection {
         }
     }
 
-    /// 本机留着的全部快照里最后一次回升（不跟着图表的时间范围走），只描述读数，不推断原因。
+    /// 本机留着的全部快照里最近的一次回升（不跟着图表的时间范围走），只描述读数、不推断原因。
     static func latestRecovery(from points: [QuotaHistoryPoint], tool: QuotaHistoryTool,
                                selectedWindows: [String]? = nil) -> QuotaChangeEvent? {
         let windows = tool.windowNames.filter { selectedWindows?.contains($0) ?? true }
-        var last: [String: (timestamp: Int, remaining: Double)] = [:]
-        var found: QuotaChangeEvent?
+        var previous: [String: (timestamp: Int, remaining: Double)] = [:]
+        var latest: QuotaChangeEvent?
         for point in points {
             for window in windows {
                 guard let value = tool.remaining(window, at: point) else { continue }
-                if let before = last[window], isRecovery(from: before.remaining, to: value) {
-                    found = QuotaChangeEvent(
-                        timestamp: Date(timeIntervalSince1970: TimeInterval(point.timestamp)),
-                        durationMinutes: max(1, (point.timestamp - before.timestamp) / 60),
-                        window: window, previousRemaining: before.remaining, remaining: value,
-                        activity: tool.activity(window, at: point))
-                }
-                last[window] = (point.timestamp, value)
+                defer { previous[window] = (point.timestamp, value) }
+                guard let before = previous[window], isRecovery(from: before.remaining, to: value) else { continue }
+                latest = QuotaChangeEvent(
+                    timestamp: Date(timeIntervalSince1970: TimeInterval(point.timestamp)),
+                    durationMinutes: max(1, (point.timestamp - before.timestamp) / 60),
+                    window: window, previousRemaining: before.remaining, remaining: value,
+                    activity: tool.activity(window, at: point))
             }
         }
-        return found
+        return latest
     }
 
     /// 按本地自然日算每个窗口用掉了多少（只用本机已有的快照）。新的日子在前，同一天按窗口顺序。
@@ -339,44 +341,42 @@ struct QuotaHistoryProjection {
             .map(\.row)
     }
 
-    /// 离 `date` 最近的那一分钟；两边一样近取早的。
+    /// 离 `date` 最近的那一分钟；左右一样近时取早的。
     func nearestHoverSample(to date: Date) -> QuotaHoverSample? {
-        guard let first = hoverSamples.first, let final = hoverSamples.last else { return nil }
-        // 第一个不早于 date 的样本。
-        var low = 0, high = hoverSamples.count
-        while low < high {
-            let mid = (low + high) / 2
-            if hoverSamples[mid].timestamp < date { low = mid + 1 } else { high = mid }
+        guard let first = hoverSamples.first, let last = hoverSamples.last else { return nil }
+        // 二分找第一个不早于 date 的样本
+        var lo = 0, hi = hoverSamples.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if hoverSamples[mid].timestamp < date { lo = mid + 1 } else { hi = mid }
         }
-        if low == 0 { return first }
-        if low == hoverSamples.count { return final }
-        let earlier = hoverSamples[low - 1], later = hoverSamples[low]
-        return date.timeIntervalSince(earlier.timestamp) <= later.timestamp.timeIntervalSince(date) ? earlier : later
+        guard lo > 0 else { return first }
+        guard lo < hoverSamples.count else { return last }
+        let before = hoverSamples[lo - 1], after = hoverSamples[lo]
+        let gapBefore = date.timeIntervalSince(before.timestamp)
+        let gapAfter = after.timestamp.timeIntervalSince(date)
+        return gapBefore <= gapAfter ? before : after
     }
 
-    /// 阶梯线只需要每次变值的两侧：平台中间的点去掉，首尾保留，图上看起来一模一样。
+    /// 阶梯线只要每次变值的两侧：平台中间的点去掉，首尾保留，画出来一模一样。
     private static func droppingPlateaus(_ series: [QuotaChartDatum]) -> [QuotaChartDatum] {
         guard series.count > 2 else { return series }
-        let inner = series.indices.dropFirst().dropLast().filter { index in
-            series[index].remaining != series[index - 1].remaining
-                || series[index].remaining != series[index + 1].remaining
+        let middle = (1..<(series.count - 1)).filter {
+            series[$0].remaining != series[$0 - 1].remaining || series[$0].remaining != series[$0 + 1].remaining
         }
-        return [series[0]] + inner.map { series[$0] } + [series[series.count - 1]]
+        return [series[0]] + middle.map { series[$0] } + [series[series.count - 1]]
     }
 
-    /// 一条线上「这一分钟在用的模型和上一分钟不一样」的点（没有活动的分钟不算）。
+    /// 一条线上「这一分钟在用的模型和上一分钟不一样」的点；没有活动的分钟不算切换，但会把「上一分钟」清空。
     private static func modelSwitches(_ series: [QuotaChartDatum]) -> [QuotaChartDatum] {
-        var previous: String?
-        var hits: [QuotaChartDatum] = []
-        for datum in series {
-            let models = datum.activity
+        var lastKey: String?
+        return series.filter { datum in
+            let names = datum.activity
                 .map { $0.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                 .filter { !$0.isEmpty }
-                .sorted()
-            let key = models.isEmpty ? nil : models.joined(separator: "\u{1F}")
-            if let key, key != previous { hits.append(datum) }
-            previous = key
+            let key = names.isEmpty ? nil : names.sorted().joined(separator: "\u{1F}")
+            defer { lastKey = key }
+            return key != nil && key != lastKey
         }
-        return hits
     }
 }

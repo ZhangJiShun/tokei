@@ -140,9 +140,9 @@ extension KeyedDecodingContainer {
 
 // MARK: - 速度
 
-/// 平均输出速度（token/秒）与首字延迟中位数（秒）；没有计时样本时整个字段缺省。
-/// o / g / th 是算出它们的原料（输出 token、生成秒数、首字延迟直方图），多台设备合并时据此重算。
-/// 用不可变的引用类型：Usage 里有一百多处 perf，做成值类型会把本就很大的 Usage 再撑大。
+/// 平均输出速度（token/秒）和首字延迟中位数（秒）；没有计时样本时整个字段缺省。
+/// o / g / th 是算出它们的原料（输出 token 数、生成秒数、首字延迟直方图），多台设备合并时要据此重算。
+/// 做成不可变的引用类型：Usage 里有一百多处 perf，值类型会把本来就很大的 Usage 再撑大。
 final class PerfStat: Codable, Equatable {
     let tps: Double
     let ttft: Double?
@@ -158,16 +158,9 @@ final class PerfStat: Codable, Equatable {
     init(tps: Double, ttft: Double?, n: Int, o: Int? = nil, g: Double? = nil, tn: Int? = nil,
          th: [String: Int]? = nil, models: [String: PerfModelStat]? = nil, en: Int? = nil,
          estimated: Int? = nil) {
-        self.tps = tps
-        self.ttft = ttft
-        self.n = n
-        self.o = o
-        self.g = g
-        self.tn = tn
-        self.th = th
-        self.models = models
-        self.en = en
-        self.estimated = estimated
+        self.tps = tps; self.ttft = ttft; self.n = n
+        self.o = o; self.g = g; self.tn = tn; self.th = th
+        self.models = models; self.en = en; self.estimated = estimated
     }
 
     /// 不分模型的总体读数。
@@ -176,36 +169,30 @@ final class PerfStat: Codable, Equatable {
     }
 
     static func == (lhs: PerfStat, rhs: PerfStat) -> Bool {
-        lhs.models == rhs.models && lhs.overall == rhs.overall
+        lhs.overall == rhs.overall && lhs.models == rhs.models
     }
 
-    /// 按模型行的显示名找速度。两边名字出自同一套归并规则，但大小写、标点可能不同
+    /// 按模型行的显示名找速度。两边的名字出自同一套归并规则，但大小写、标点可能不一样
     /// （GLM-5.3 / glm 5.3），精确找不到时只比字母和数字。
     func model(named name: String) -> PerfModelStat? {
         guard let models else { return nil }
-        if let hit = models[name] { return hit }
-        let wanted = Self.matchKey(name)
-        return models.first { Self.matchKey($0.key) == wanted }?.value
+        if let exact = models[name] { return exact }
+        let target = Self.matchKey(name)
+        return models.first(where: { Self.matchKey($0.key) == target })?.value
     }
 
     static func matchKey(_ name: String) -> String {
-        var kept = String.UnicodeScalarView()
-        for scalar in name.lowercased().unicodeScalars where CharacterSet.alphanumerics.contains(scalar) {
-            kept.append(scalar)
-        }
-        return String(kept)
+        String(String.UnicodeScalarView(name.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
     }
 
-    /// 两台设备的读数合并：总体和每个模型各自按 `PerfModelStat.merged` 重算，模型取并集。
+    /// 两台设备的读数合并：总体和每个模型各自重算（见 `PerfModelStat.merged`），模型取并集。
     static func merged(_ lhs: PerfStat?, _ rhs: PerfStat?) -> PerfStat? {
         guard let lhs, let rhs else { return lhs ?? rhs }
-        var byModel = lhs.models ?? [:]
-        for (name, theirs) in rhs.models ?? [:] {
-            byModel[name] = byModel[name]?.merged(with: theirs) ?? theirs
-        }
-        let sum = lhs.overall.merged(with: rhs.overall)
-        return PerfStat(tps: sum.tps, ttft: sum.ttft, n: sum.n, o: sum.o, g: sum.g, tn: sum.tn, th: sum.th,
-                        models: byModel.isEmpty ? nil : byModel, en: sum.en, estimated: sum.estimated)
+        let combined = (lhs.models ?? [:]).merging(rhs.models ?? [:]) { mine, theirs in mine.merged(with: theirs) }
+        let total = lhs.overall.merged(with: rhs.overall)
+        return PerfStat(tps: total.tps, ttft: total.ttft, n: total.n, o: total.o, g: total.g, tn: total.tn,
+                        th: total.th, models: combined.isEmpty ? nil : combined, en: total.en,
+                        estimated: total.estimated)
     }
 }
 
@@ -220,73 +207,75 @@ struct PerfModelStat: Codable, Equatable {
     var en: Int? = nil
     var estimated: Int? = nil
 
-    /// 按 `places` 位小数四舍五入（scale = 10 / 100）。
-    private static func round(_ value: Double, scale: Double) -> Double {
+    /// 四舍五入到 1/scale（scale = 10 是一位小数，100 是两位）。
+    private static func rounded(_ value: Double, to scale: Double) -> Double {
         (value * scale).rounded() / scale
     }
 
-    /// 两边都没有时保持没有；有一边就相加（缺的当 0）。
-    private static func addIfAny(_ a: Int?, _ b: Int?) -> Int? {
-        a == nil && b == nil ? nil : (a ?? 0) + (b ?? 0)
+    /// 两边都没有就保持没有；有一边就相加（缺的当 0）。
+    private static func sum(_ a: Int?, _ b: Int?) -> Int? {
+        guard a != nil || b != nil else { return nil }
+        return (a ?? 0) + (b ?? 0)
     }
 
     func merged(with other: PerfModelStat) -> PerfModelStat {
         let requests = n + other.n
-        var sum = PerfModelStat(tps: 0, ttft: nil, n: requests)
-        sum.en = Self.addIfAny(en, other.en)
-        sum.estimated = Self.addIfAny(estimated, other.estimated)
+        var out = PerfModelStat(tps: 0, ttft: nil, n: requests)
+        out.en = Self.sum(en, other.en)
+        out.estimated = Self.sum(estimated, other.estimated)
 
-        // 速度：有原料就用「输出合计 ÷ 秒数合计」，旧数据只能按请求数加权
-        if let o, let g, let theirO = other.o, let theirG = other.g, g + theirG > 0 {
-            sum.o = o + theirO
-            sum.g = g + theirG
-            sum.tps = Self.round(Double(o + theirO) / (g + theirG), scale: 10)
+        // 速度：两边都有原料就用「输出合计 ÷ 秒数合计」；旧数据没有原料，只能按请求数加权
+        if let o, let g, let o2 = other.o, let g2 = other.g, g + g2 > 0 {
+            out.o = o + o2
+            out.g = g + g2
+            out.tps = Self.rounded(Double(o + o2) / (g + g2), to: 10)
         } else if requests > 0 {
-            sum.tps = Self.round((tps * Double(n) + other.tps * Double(other.n)) / Double(requests), scale: 10)
+            let weighted = tps * Double(n) + other.tps * Double(other.n)
+            out.tps = Self.rounded(weighted / Double(requests), to: 10)
         }
 
-        // 首字延迟：两边都有直方图就合并后重取中位数，否则按样本数加权两边的中位数
-        if let th, let theirs = other.th {
-            let hist = th.merging(theirs, uniquingKeysWith: +)
-            sum.th = hist
-            sum.tn = hist.values.reduce(0, +)
-            sum.ttft = Self.median(hist)
+        // 首字延迟：两边都有直方图就合并后重取中位数；否则按各自的样本数加权两个中位数
+        if let th, let th2 = other.th {
+            let merged = th.merging(th2, uniquingKeysWith: +)
+            out.th = merged
+            out.tn = merged.values.reduce(0, +)
+            out.ttft = Self.median(merged)
         } else {
-            let mine = tn ?? (ttft == nil ? 0 : n)
-            let peer = other.tn ?? (other.ttft == nil ? 0 : other.n)
-            if mine + peer > 0 {
-                sum.tn = mine + peer
-                let weighted = (ttft ?? 0) * Double(mine) + (other.ttft ?? 0) * Double(peer)
-                sum.ttft = Self.round(weighted / Double(mine + peer), scale: 100)
+            let samples = tn ?? (ttft == nil ? 0 : n)
+            let otherSamples = other.tn ?? (other.ttft == nil ? 0 : other.n)
+            let all = samples + otherSamples
+            if all > 0 {
+                out.tn = all
+                let weighted = (ttft ?? 0) * Double(samples) + (other.ttft ?? 0) * Double(otherSamples)
+                out.ttft = Self.rounded(weighted / Double(all), to: 100)
             }
         }
-        return sum
+        return out
     }
 
-    /// 直方图中位数，分桶与采集器相同：第 0 桶 [0, 0.05)，第 k 桶 [0.05×1.05^(k-1), 0.05×1.05^k)，桶内线性插值。
+    /// 直方图的中位数。分桶与采集器相同：第 0 桶是 [0, 0.05)，第 k 桶是 [0.05×1.05^(k-1), 0.05×1.05^k)，桶内线性插值。
     static func median(_ hist: [String: Int]) -> Double? {
-        let buckets = hist
-            .compactMap { name, count -> (index: Int, count: Int)? in
-                guard let index = Int(name), count > 0 else { return nil }
-                return (index, count)
-            }
-            .sorted { $0.index < $1.index }
-        let samples = buckets.reduce(0) { $0 + $1.count }
-        guard samples > 0 else { return nil }
+        let ordered: [(index: Int, count: Int)] = hist
+            .compactMap { key, count in Int(key).flatMap { count > 0 ? ($0, count) : nil } }
+            .sorted { $0.0 < $1.0 }
+        let total = ordered.reduce(0) { $0 + $1.count }
+        guard total > 0 else { return nil }
 
-        func sample(at rank: Int) -> Double {
-            var passed = 0
-            for bucket in buckets {
-                guard passed + bucket.count < rank else {
-                    let low = bucket.index <= 0 ? 0 : 0.05 * pow(1.05, Double(bucket.index - 1))
-                    let high = 0.05 * pow(1.05, Double(max(bucket.index, 0)))
-                    return low + (high - low) * ((Double(rank - passed) - 0.5) / Double(bucket.count))
+        /// 按名次（从 1 起）取样本值：落进哪个桶，就在桶内按名次比例插值。
+        func value(atRank rank: Int) -> Double {
+            var before = 0
+            for bucket in ordered {
+                if before + bucket.count >= rank {
+                    let lower = bucket.index <= 0 ? 0 : 0.05 * pow(1.05, Double(bucket.index - 1))
+                    let upper = 0.05 * pow(1.05, Double(max(bucket.index, 0)))
+                    return lower + (upper - lower) * ((Double(rank - before) - 0.5) / Double(bucket.count))
                 }
-                passed += bucket.count
+                before += bucket.count
             }
             return 0
         }
-        return round((sample(at: (samples + 1) / 2) + sample(at: (samples + 2) / 2)) / 2, scale: 100)
+        let mid = (value(atRank: (total + 1) / 2) + value(atRank: (total + 2) / 2)) / 2
+        return rounded(mid, to: 100)
     }
 }
 
@@ -1581,72 +1570,76 @@ extension Usage {
 // MARK: - 共用写法
 
 enum Fmt {
-    /// 积分：整数写整数，否则最多两位小数、去掉多余的 0。
+    /// 积分：是整数就写整数，否则留两位小数并去掉末尾多余的 0。
     static func credits(_ n: Double) -> String {
-        if abs(n.rounded() - n) < 0.000_001 { return String(format: "%.0f", n) }
-        var text = String(format: "%.2f", n)
-        while text.hasSuffix("0") { text.removeLast() }
-        if text.hasSuffix(".") { text.removeLast() }
-        return text
+        guard abs(n - n.rounded()) >= 0.000_001 else { return String(format: "%.0f", n) }
+        let text = String(format: "%.2f", n)
+        let trimmed = text.replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
+        return trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
     }
 
-    /// 大数的档位：达到 `from` 就除以 `unit`、按 `format` 写。从大到小排。
-    private typealias Tier = (from: Double, unit: Double, format: String)
-    private static let chineseTiers: [Tier] = [
-        (999_950_000_000, 1_000_000_000_000, "%.1f万亿"), // l10n-ignore
-        (99_995_000, 100_000_000, "%.1f亿"), // l10n-ignore
-        (9_995, 10_000, "%.1f万"), // l10n-ignore
+    /// 大数分档：数值不小于 `threshold` 就除以 `divisor`、按 `template` 写，档位从大到小排。
+    /// 门槛取在四舍五入后会进位的位置，所以不会出现「10000.0万」「1000K」。
+    private struct Tier {
+        let threshold: Double
+        let divisor: Double
+        let template: String
+    }
+
+    private static let chineseTiers = [
+        Tier(threshold: 999_950_000_000, divisor: 1_000_000_000_000, template: "%.1f万亿"), // l10n-ignore
+        Tier(threshold: 99_995_000, divisor: 100_000_000, template: "%.1f亿"), // l10n-ignore
+        Tier(threshold: 9_995, divisor: 10_000, template: "%.1f万"), // l10n-ignore
     ]
-    private static let westernTiers: [Tier] = [
-        (999_950_000_000, 1_000_000_000_000, "%.1fT"),
-        (999_950_000, 1_000_000_000, "%.1fB"),
-        (999_500, 1_000_000, "%.1fM"),
-        (1_000, 1_000, "%.0fK"),
+    private static let westernTiers = [
+        Tier(threshold: 999_950_000_000, divisor: 1_000_000_000_000, template: "%.1fT"),
+        Tier(threshold: 999_950_000, divisor: 1_000_000_000, template: "%.1fB"),
+        Tier(threshold: 999_500, divisor: 1_000_000, template: "%.1fM"),
+        Tier(threshold: 1_000, divisor: 1_000, template: "%.0fK"),
     ]
 
-    /// token / 计数的统一写法：中文按「万 / 亿」（345.6万、2.3亿），其他语言 K / M / B。
-    /// 档位起点取在四舍五入后会进位的临界值，不会出现「10000.0万」「1000K」。
+    /// token、次数的统一写法：中文用「万 / 亿 / 万亿」（345.6万、2.3亿），其他语言用 K / M / B / T。
     static func human(_ n: Int) -> String {
-        let value = Double(n)
-        let tiers = L10n.isChinese ? chineseTiers : westernTiers
-        guard let tier = tiers.first(where: { value >= $0.from }) else { return String(format: "%.0f", value) }
-        return String(format: tier.format, value / tier.unit)
+        let x = Double(n)
+        let tier = (L10n.isChinese ? chineseTiers : westernTiers).first { x >= $0.threshold }
+        guard let tier else { return String(format: "%.0f", x) }
+        return String(format: tier.template, x / tier.divisor)
     }
 
-    /// 格式器缓存和千分位格式器共用一把锁（DateFormatter / NumberFormatter 建好后只读使用）。
-    private static let lock = NSLock()
+    // 下面的格式器都是建好后只读使用，缓存表和千分位格式器共用这把锁。
+    private static let guardLock = NSLock()
 
-    /// 千分位精确写法（234,567,890），分隔符固定为逗号，不随语言环境变。
-    private static let thousands: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = true
-        formatter.groupingSeparator = ","
-        return formatter
+    private static let commaFormatter: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.usesGroupingSeparator = true
+        f.groupingSeparator = ","   // 固定逗号，不随语言环境变
+        return f
     }()
 
+    /// 千分位精确写法：234,567,890。
     static func grouped(_ n: Int) -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return thousands.string(from: NSNumber(value: n)) ?? String(n)
+        guardLock.lock()
+        defer { guardLock.unlock() }
+        return commaFormatter.string(from: NSNumber(value: n)) ?? String(n)
     }
 
-    /// 同一格式 + 时区 + 语言环境只建一个格式器；每次按当前时区、语言环境查，运行中切换照样跟着变。
-    private static var dateFormatters: [String: DateFormatter] = [:]
+    /// 同一「格式 + 时区 + 语言环境」只建一个格式器；每次都按当前的时区和语言环境查，运行中切换也会跟着变。
+    private static var cachedDateFormatters: [String: DateFormatter] = [:]
 
     private static func dateFormatter(_ pattern: String) -> DateFormatter {
-        let zone = NSTimeZone.default  // 新建 DateFormatter 默认用的就是它
+        let zone = NSTimeZone.default   // 新建 DateFormatter 默认用的就是它
         let locale = Locale.current
-        let key = [pattern, zone.identifier, locale.identifier].joined(separator: "|")
-        lock.lock()
-        defer { lock.unlock() }
-        if let cached = dateFormatters[key] { return cached }
-        let formatter = DateFormatter()
-        formatter.dateFormat = pattern
-        formatter.timeZone = zone
-        formatter.locale = locale
-        dateFormatters[key] = formatter
-        return formatter
+        let cacheKey = "\(pattern)|\(zone.identifier)|\(locale.identifier)"
+        guardLock.lock()
+        defer { guardLock.unlock() }
+        if let existing = cachedDateFormatters[cacheKey] { return existing }
+        let made = DateFormatter()
+        made.dateFormat = pattern
+        made.timeZone = zone
+        made.locale = locale
+        cachedDateFormatters[cacheKey] = made
+        return made
     }
 
     static var ymdFormatter: DateFormatter { dateFormatter("yyyy-MM-dd") }
@@ -1657,20 +1650,22 @@ enum Fmt {
 
     private static func date(_ epoch: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(epoch)) }
 
-    /// 重置时刻：`MM-dd HH:mm`，没有写「?」。
+    /// 重置时刻写成 `MM-dd HH:mm`；没有就写「?」。
     static func reset(_ epoch: Int?) -> String {
-        epoch.map { mdhmFormatter.string(from: date($0)) } ?? "?"
+        guard let epoch else { return "?" }
+        return mdhmFormatter.string(from: date(epoch))
     }
 
-    /// 今天的时刻只写 `HH:mm`，别的日子同 `reset`（唤醒卡片等共用）。
+    /// 当天的时刻只写 `HH:mm`，其他日子同 `reset`（唤醒卡片等共用）。
     static func resetOrTodayTime(_ epoch: Int?) -> String {
         guard let epoch else { return "?" }
-        guard Calendar.current.isDateInToday(date(epoch)) else { return reset(epoch) }
-        return hmFormatter.string(from: date(epoch))
+        let moment = date(epoch)
+        return Calendar.current.isDateInToday(moment) ? hmFormatter.string(from: moment) : reset(epoch)
     }
 
     static func day(_ epoch: Int?) -> String {
-        epoch.map { mdFormatter.string(from: date($0)) } ?? "?"
+        guard let epoch else { return "?" }
+        return mdFormatter.string(from: date(epoch))
     }
 
     /// 按系统时区写时刻（Codex 重置卡到期时间等），和额度行的重置时间一致。
@@ -1680,28 +1675,31 @@ enum Fmt {
     static func localTimeZoneCaption() -> String {
         let zone = TimeZone.current
         let locale = Locale(identifier: AppLanguage.current.rawValue)
-        let name = zone.localizedName(for: .shortStandard, locale: locale)
-            ?? zone.localizedName(for: .generic, locale: locale)
-            ?? zone.identifier
-        return L("本地 · %@", name)
+        let label = [NSTimeZone.NameStyle.shortStandard, .generic]
+            .lazy.compactMap { zone.localizedName(for: $0, locale: locale) }.first ?? zone.identifier
+        return L("本地 · %@", label)
     }
 
-    /// 「还有多久 / 多久后用尽」的唯一写法：≥ 1 天 `5d18h`（按小时四舍五入，不会出现 1d24h），
-    /// ≥ 1 小时 `2h05m`，其余 `32m`。
+    /// 「还有多久 / 多久后用尽」的唯一写法：一天以上 `5d18h`（按小时四舍五入，不会写出 1d24h），
+    /// 一小时以上 `2h05m`，其余 `32m`。
     static func span(minutes: Double) -> String {
-        let total = max(0, Int(minutes.rounded()))
-        if total >= 24 * 60 {
-            let hours = Int((Double(total) / 60).rounded())
+        let whole = max(0, Int(minutes.rounded()))
+        switch whole {
+        case 1440...:
+            let hours = Int((Double(whole) / 60).rounded())
             return "\(hours / 24)d\(hours % 24)h"
+        case 60...:
+            return String(format: "%dh%02dm", whole / 60, whole % 60)
+        default:
+            return "\(whole)m"
         }
-        if total >= 60 { return "\(total / 60)h\(String(format: "%02d", total % 60))m" }
-        return "\(total)m"
     }
 
-    /// 离 `epoch` 还有多久（至少 1 分钟）；已经过了返回 nil。
+    /// 离 `epoch` 还剩多久（最少写 1 分钟）；已经过了返回 nil。
     private static func spanUntil(_ epoch: Int, now: Date) -> String? {
-        let seconds = TimeInterval(epoch) - now.timeIntervalSince1970
-        return seconds > 0 ? span(minutes: max(1, seconds / 60)) : nil
+        let left = TimeInterval(epoch) - now.timeIntervalSince1970
+        guard left > 0 else { return nil }
+        return span(minutes: max(1, left / 60))
     }
 
     /// 离到期还有多久（重置卡等）；已经过了写「已到期」。
@@ -1709,77 +1707,76 @@ enum Fmt {
         spanUntil(epoch, now: now) ?? L("已到期")
     }
 
-    /// 离重置还有多久；没有时间写「—」，已经过了写「即将重置」。
+    /// 离重置还有多久；没有时刻写「—」，已经过了写「即将重置」。
     static func countdown(_ epoch: Int?) -> String {
         guard let epoch else { return "—" }
         return spanUntil(epoch, now: Date()) ?? L("即将重置")
     }
 
-    /// 两位数以上取整，以下留一位小数。
-    private static func compact(_ value: Double, unit: String) -> String {
-        String(format: value >= 10 ? "%.0f" : "%.1f", value) + unit
+    /// 十以上取整，十以下留一位小数。
+    private static func trimmed(_ value: Double, suffix: String) -> String {
+        String(format: value < 10 ? "%.1f" : "%.0f", value) + suffix
     }
 
-    /// 输出速度：98 tok/s、6.2 tok/s；估算值前面加「≈」。
+    /// 输出速度：98 tok/s、6.2 tok/s；估算出来的前面加「≈」。
     static func tps(_ value: Double, estimated: Bool = false) -> String {
-        let speed = compact(value, unit: " tok/s")
-        return estimated ? "≈ " + speed : speed
+        (estimated ? "≈ " : "") + trimmed(value, suffix: " tok/s")
     }
 
-    /// 首字延迟这类秒级时长：1.4s、12s。
-    static func seconds(_ value: Double) -> String { compact(value, unit: "s") }
+    /// 首字延迟这类秒数：1.4s、12s。
+    static func seconds(_ value: Double) -> String { trimmed(value, suffix: "s") }
 
     /// 毫秒时长：1h5m、3m7s、12s。
     static func duration(_ ms: Int) -> String {
-        let s = ms / 1000
-        if s >= 3600 { return String(format: "%dh%dm", s / 3600, s % 3600 / 60) }
-        if s >= 60 { return String(format: "%dm%ds", s / 60, s % 60) }
-        return "\(s)s"
+        let total = ms / 1000
+        switch total {
+        case 3600...: return "\(total / 3600)h\(total % 3600 / 60)m"
+        case 60...: return "\(total / 60)m\(total % 60)s"
+        default: return "\(total)s"
+        }
     }
 
     static func price(_ x: Double) -> String { String(format: "%g", x) }
 
-    /// 周一到周日的短标签：中文「一…日」，其他语言用系统缩写（Mon / lun. / 月 / 월）。
+    /// 周一到周日的短标签：中文「一…日」，其他语言取系统缩写（Mon / lun. / 月 / 월）。
     static var weekdayLabels: [String] {
         if L10n.isChinese { return ["一", "二", "三", "四", "五", "六", "日"] } // l10n-ignore
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: AppLanguage.current.rawValue)
-        guard let sundayFirst = formatter.shortStandaloneWeekdaySymbols, sundayFirst.count == 7 else {
+        let probe = DateFormatter()
+        probe.locale = Locale(identifier: AppLanguage.current.rawValue)
+        guard let fromSunday = probe.shortStandaloneWeekdaySymbols, fromSunday.count == 7 else {
             return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         }
-        return Array(sundayFirst.dropFirst()) + [sundayFirst[0]]
+        return fromSunday.dropFirst() + [fromSunday[0]]
     }
 
-    /// `yyyy-MM-dd` 写成离今天多远：今天 / 昨天 / N天前 / N周前 / N月前；解不开原样返回。
+    /// `yyyy-MM-dd` 写成离今天多远：今天 / 昨天 / N天前 / N周前 / N月前；解不开就原样返回。
     static func relativeDate(_ iso: String) -> String {
-        guard let day = ymdFormatter.date(from: iso) else { return iso }
-        let calendar = Calendar.current
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: day),
-                                           to: calendar.startOfDay(for: Date())).day ?? 0
-        switch days {
+        guard let then = ymdFormatter.date(from: iso) else { return iso }
+        let cal = Calendar.current
+        let ago = cal.dateComponents([.day], from: cal.startOfDay(for: then), to: cal.startOfDay(for: Date())).day ?? 0
+        switch ago {
         case 0: return L("今天")
         case 1: return L("昨天")
-        case ...7: return L("%@天前", days)
-        case ...30: return L("%@周前", days / 7)
-        default: return L("%@月前", days / 30)
+        case ...7: return L("%@天前", ago)
+        case ...30: return L("%@周前", ago / 7)
+        default: return L("%@月前", ago / 30)
         }
     }
 }
 
-/// 金额拆成「主」「次」两段，各币种原样显示、不换汇不混加：
-/// 有美元（或两样都没有）时主 = 美元、次 = 「+ ¥x」；只有人民币时主 = 人民币、次 = nil。
+/// 金额拆成「主」「次」两段，各币种按原币显示、不换汇不混加：
+/// 有美元（或两样都没有）时主段是美元、次段是「+ ¥x」；只有人民币时主段是人民币、次段为 nil。
 func nativeMoneyParts(_ usd: Double, _ cny: Double? = nil) -> (primary: String, secondary: String?) {
-    // 不到 1 分写「<$0.01」：$0.00 看着像没算钱，其实是算了、只是很少
-    func written(_ symbol: String, _ value: Double) -> String {
-        value > 0 && value < 0.005 ? "<\(symbol)0.01" : symbol + String(format: "%.2f", value)
+    // 不到 1 分写「<$0.01」：写 $0.00 会像是没算钱，其实是算了、只是很少
+    func text(_ sign: String, _ amount: Double) -> String {
+        (0..<0.005).contains(amount) && amount > 0 ? "<\(sign)0.01" : sign + String(format: "%.2f", amount)
     }
     let yuan = cny ?? 0
-    guard usd > 0 || yuan <= 0 else { return (written("¥", yuan), nil) }
-    return (written("$", usd), yuan > 0 ? "+ " + written("¥", yuan) : nil)
+    if usd <= 0 && yuan > 0 { return (text("¥", yuan), nil) }
+    return (text("$", usd), yuan > 0 ? "+ " + text("¥", yuan) : nil)
 }
 
 func nativeMoney(_ usd: Double, _ cny: Double? = nil) -> String {
-    let parts = nativeMoneyParts(usd, cny)
-    guard let secondary = parts.secondary else { return parts.primary }
-    return parts.primary + " " + secondary
+    let (primary, secondary) = nativeMoneyParts(usd, cny)
+    return secondary.map { primary + " " + $0 } ?? primary
 }

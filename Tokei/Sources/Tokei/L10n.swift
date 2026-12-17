@@ -21,35 +21,42 @@ enum L10n {
     /// 只解析 `%@`（按顺序）、`%1$@`（按位置）与 `%%`（字面百分号），避免 `%d`/`%@` 错配崩溃。
     static func format(_ template: String, _ args: [Any]) -> String {
         let values = args.map { "\($0)" }
-        var result = ""
-        var next = 0
-        var index = template.startIndex
-        while index < template.endIndex {
-            let character = template[index]
-            guard character == "%" else {
-                result.append(character)
-                index = template.index(after: index)
+        let chars = Array(template)
+        var output = ""
+        var nextValue = 0
+        var i = 0
+
+        /// 从 `start`（紧跟在 % 后面）起，读「数字$@」，返回数字和这段占的字符数；不是这个写法返回 nil。
+        func positional(from start: Int) -> (position: Int, length: Int)? {
+            guard let dollar = chars[start...].firstIndex(of: "$"),
+                  let position = Int(String(chars[start..<dollar])),
+                  dollar + 1 < chars.count, chars[dollar + 1] == "@" else { return nil }
+            return (position, dollar + 2 - start)
+        }
+
+        while i < chars.count {
+            guard chars[i] == "%" else {
+                output.append(chars[i])
+                i += 1
                 continue
             }
-            let rest = template[template.index(after: index)...]
-            if rest.hasPrefix("%") {
-                result.append("%")
-                index = template.index(index, offsetBy: 2)
-            } else if rest.hasPrefix("@") {
-                result += next < values.count ? values[next] : ""
-                next += 1
-                index = template.index(index, offsetBy: 2)
-            } else if let dollar = rest.firstIndex(of: "$"),
-                      let position = Int(rest[rest.startIndex..<dollar]),
-                      rest[rest.index(after: dollar)...].hasPrefix("@") {
-                result += (1...values.count).contains(position) ? values[position - 1] : ""
-                index = template.index(dollar, offsetBy: 2)
+            let following: Character? = i + 1 < chars.count ? chars[i + 1] : nil
+            if following == "%" {
+                output.append("%")
+                i += 2
+            } else if following == "@" {
+                if nextValue < values.count { output += values[nextValue] }
+                nextValue += 1
+                i += 2
+            } else if let slot = positional(from: i + 1) {
+                if values.indices.contains(slot.position - 1) { output += values[slot.position - 1] }
+                i += 1 + slot.length
             } else {
-                result.append(character)
-                index = template.index(after: index)
+                output.append("%")
+                i += 1
             }
         }
-        return result
+        return output
     }
 
     static func data(_ text: String) -> String { text }

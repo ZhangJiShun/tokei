@@ -19,24 +19,20 @@ struct QuotaDailyPoint: Codable, Identifiable {
 
     /// 缺哪个字段都不报错（老缓存没有 t / cr，新版也可能没有 c / x / g）。
     init(from decoder: Decoder) throws {
-        let k = try decoder.container(keyedBy: CodingKeys.self)
-        d = try k.decode(String.self, forKey: .d)
-        c = try k.decodeIfPresent(Int.self, forKey: .c) ?? 0
-        x = try k.decodeIfPresent(Int.self, forKey: .x) ?? 0
-        g = try k.decodeIfPresent(Int.self, forKey: .g) ?? 0
-        t = try k.decodeIfPresent([String: Int].self, forKey: .t)
-        cr = try k.decodeIfPresent([String: Double].self, forKey: .cr)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        d = try box.decode(String.self, forKey: .d)
+        c = try box.decodeIfPresent(Int.self, forKey: .c) ?? 0
+        x = try box.decodeIfPresent(Int.self, forKey: .x) ?? 0
+        g = try box.decodeIfPresent(Int.self, forKey: .g) ?? 0
+        t = try box.decodeIfPresent([String: Int].self, forKey: .t)
+        cr = try box.decodeIfPresent([String: Double].self, forKey: .cr)
     }
 
-    /// 某个工具当天的 token。
+    /// 某个工具当天的 token：优先用按工具 id 给的 `t`，没有就退回老的三个字段。
     func tokens(for tool: String) -> Int {
-        if let t, let value = t[tool] { return value }
-        switch tool {
-        case "claude": return c
-        case "codex": return x
-        case "grok": return g
-        default: return 0
-        }
+        if let counted = t?[tool] { return counted }
+        let legacy = ["claude": c, "codex": x, "grok": g]
+        return legacy[tool] ?? 0
     }
 
     func credits(for tool: String) -> Double { cr?[tool] ?? 0 }
@@ -76,26 +72,27 @@ struct QuotaCycle: Codable, Identifiable {
     /// 重锚会把周期截短,月窗口也有长短 —— 照实标出来。
     var durationDays: Double { Double(end - start) / 86400 }
 
+    /// 能拿来外推的「已用百分比」：必须是真实读数（不是缓存里的旧读数）、没被标成不可外推、在 (0, 100] 里；
+    /// 除 Antigravity 外还要用到至少 3%，样本太少外推不准。
     private var projectionUsage: Double? {
-        guard cached_reading_at == nil, projection_available != false, let used = used_pct, used.isFinite,
-              used > 0, used <= 100 else { return nil }
-        guard tool == "antigravity" || used >= 3 else { return nil }
-        return used
+        guard cached_reading_at == nil, projection_available != false,
+              let used = used_pct, used.isFinite, used > 0, used <= 100 else { return nil }
+        return (tool == "antigravity" || used >= 3) ? used : nil
     }
 
-    /// 按已记录用量外推满额度容量；Antigravity 有有效读数就直接估算。
+    /// 按已记录的用量外推「用满整个额度」大约是多少 token。
     var projectedTotal: Int? {
         guard let used = projectionUsage, tokens > 0 else { return nil }
-        let projected = Double(tokens) / used * 100
-        return projected.isFinite && projected < Double(Int.max) ? Int(projected) : nil
+        let estimate = Double(tokens) / used * 100
+        guard estimate.isFinite, estimate < Double(Int.max) else { return nil }
+        return Int(estimate)
     }
 
-    /// 按相同额度比例估算用满时的 API 成本。
+    /// 同样的比例外推用满时的 API 折算成本。
     var projectedCost: Double? {
-        guard let used = projectionUsage,
-              let cost, cost.isFinite, cost > 0 else { return nil }
-        let projected = cost / used * 100
-        return projected.isFinite ? projected : nil
+        guard let used = projectionUsage, let cost, cost.isFinite, cost > 0 else { return nil }
+        let estimate = cost / used * 100
+        return estimate.isFinite ? estimate : nil
     }
 
     var costLabel: String? {
@@ -103,10 +100,10 @@ struct QuotaCycle: Codable, Identifiable {
         return String(format: "$%.2f", cost)
     }
 
+    /// 各设备的 token 占用，没用量的设备不列，多的在前。
     var deviceBreakdown: [(name: String, tokens: Int)] {
-        devices.filter { $0.value > 0 }
-            .sorted { $0.value > $1.value }
-            .map { (name: $0.key, tokens: $0.value) }
+        devices.compactMap { $0.value > 0 ? (name: $0.key, tokens: $0.value) : nil }
+            .sorted { $0.tokens > $1.tokens }
     }
 }
 
@@ -117,16 +114,17 @@ struct QuotaDetailPayload: Codable {
     var missing: [String]
     var now: Int
 
-    /// 与采集器的 120 秒重置抖动容差一致；过期周期仍然不能配到新读数。
+    /// 找出和某条额度读数对得上的「当前周期」。结束时间允许差 120 秒（与采集器的重置抖动容差一致）；
+    /// 已经过期的周期不能配给新读数。
     func currentCycle(for tool: String, account: String? = nil, windowID: String? = nil,
                       endingAt reset: Int?,
                       at now: Int = Int(Date().timeIntervalSince1970)) -> QuotaCycle? {
         guard let reset, reset > now else { return nil }
-        return cycles.first {
-            $0.tool == tool && $0.account == account &&
-                (windowID == nil || $0.window_id == windowID) &&
-                $0.current && $0.start <= now && $0.end > now &&
-                abs(Double($0.end) - Double(reset)) <= 120
+        return cycles.first { cycle in
+            cycle.tool == tool && cycle.account == account
+                && (windowID == nil || cycle.window_id == windowID)
+                && cycle.current && cycle.start <= now && cycle.end > now
+                && abs(cycle.end - reset) <= 120
         }
     }
 }

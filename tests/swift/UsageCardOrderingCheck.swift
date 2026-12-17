@@ -1,48 +1,55 @@
 import Foundation
 
-private struct TokenCase: Decodable {
+private struct TotalsCase: Decodable {
     let id: String
     let range: String
     let tokens: Int
 }
 
-private struct OrderCase: Decodable {
+private struct SortCase: Decodable {
     let range: String
     let ids: [String]
     let expected: [String]
 }
 
-private struct Fixture: Decodable {
+private struct Scenario: Decodable {
     let usage: Usage
-    let cases: [TokenCase]
-    let orders: [OrderCase]
+    let cases: [TotalsCase]
+    let orders: [SortCase]
 }
 
-private enum CheckFailure: Error {
-    case mismatch(String)
+private func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data("UsageCardOrderingCheck 失败：\(message)\n".utf8))
+    exit(1)
 }
 
 @main
 struct UsageCardOrderingCheck {
-    static func main() throws {
-        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
-        for test in fixture.cases {
-            let actual = UsageCardOrdering.tokens(for: test.id, usage: fixture.usage, range: RangeKey(rawValue: test.range)!)
-            guard actual == test.tokens else {
-                throw CheckFailure.mismatch("\(test.id)/\(test.range): \(actual), expected \(test.tokens)")
-            }
+    static func main() {
+        guard let path = CommandLine.arguments.dropFirst().first,
+              let raw = FileManager.default.contents(atPath: path),
+              let scenario = try? JSONDecoder().decode(Scenario.self, from: raw) else {
+            fail("读不到或解不开样例文件")
         }
-        for test in fixture.orders {
-            let range = RangeKey(rawValue: test.range)!
-            let actual = UsageCardOrdering.sorted(test.ids) { UsageCardOrdering.tokens(for: $0, usage: fixture.usage, range: range) }
-            guard actual == test.expected else {
-                throw CheckFailure.mismatch("\(test.range): \(actual), expected \(test.expected)")
-            }
+        let usage = scenario.usage
+
+        for item in scenario.cases {
+            guard let range = RangeKey(rawValue: item.range) else { fail("未知区间 \(item.range)") }
+            let got = UsageCardOrdering.tokens(for: item.id, usage: usage, range: range)
+            if got != item.tokens { fail("\(item.id)/\(item.range) 得到 \(got)，应为 \(item.tokens)") }
         }
-        let retained = fixture.usage.codex.ranges.get(.today)
-        guard retained.sessions == 0, retained.hasUsage, !CodexRange().hasUsage else {
-            throw CheckFailure.mismatch("Codex ledger tokens must be visible without live session metadata")
+
+        for item in scenario.orders {
+            guard let range = RangeKey(rawValue: item.range) else { fail("未知区间 \(item.range)") }
+            let got = UsageCardOrdering.sorted(item.ids) { UsageCardOrdering.tokens(for: $0, usage: usage, range: range) }
+            if got != item.expected { fail("\(item.range) 排成 \(got)，应为 \(item.expected)") }
         }
-        print("usage card ordering checks passed (\(fixture.cases.count) totals, \(fixture.orders.count) orders)")
+
+        // 只有账本里的 Codex 用量（没有实时会话信息）也要算作有用量
+        let ledgerOnly = usage.codex.ranges.get(.today)
+        if ledgerOnly.sessions != 0 || !ledgerOnly.hasUsage || CodexRange().hasUsage {
+            fail("Codex 账本里的 token 在没有实时会话信息时也必须可见")
+        }
+        print("usage card ordering checks passed (\(scenario.cases.count) totals, \(scenario.orders.count) orders)")
     }
 }

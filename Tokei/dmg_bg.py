@@ -1,167 +1,147 @@
 #!/usr/bin/env python3
-"""Generate DMG background image for Tokei installer — light warm theme."""
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
-import math, os
+"""生成安装盘（DMG）的背景图 dmg_background.png：暖色浅底，左边放 App、右边放 Applications，中间一支渐变箭头。"""
+import os
 
-W, H = 660, 400
-img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-draw = ImageDraw.Draw(img)
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-# Warm light gradient background
-for y in range(H):
-    t = y / H
-    r = int(245 - t * 12)
-    g = int(242 - t * 16)
-    b = int(238 - t * 20)
-    draw.line([(0, y), (W, y)], fill=(r, g, b, 255))
+WIDTH, HEIGHT = 660, 400
+SIZE = (WIDTH, HEIGHT)
+PAPER = (245, 242, 238)
+CORAL = (235, 120, 90)
+CORAL_SOFT = (245, 165, 130)
 
-# Soft radial glow behind icon positions
-def draw_glow(target, cx, cy, radius, color, alpha):
-    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ld = ImageDraw.Draw(layer)
+CJK_FONTS = [
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/System/Library/Fonts/Supplemental/Songti.ttc",
+    "/Library/Fonts/Arial Unicode.ttf",
+]
+MONO_FONTS = [
+    "/System/Library/Fonts/Menlo.ttc",
+    "/System/Library/Fonts/Monaco.dfont",
+    "/System/Library/Fonts/Supplemental/Courier New.ttf",
+]
+
+
+def load_font(candidates, size):
+    """取第一个能打开的字体；一个都没有就退回内置的点阵字体。"""
+    for path in candidates:
+        if not os.path.exists(path):
+            continue
+        try:
+            return ImageFont.truetype(path, size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def blank():
+    return Image.new("RGBA", SIZE, (0, 0, 0, 0))
+
+
+def lerp(a, b, t):
+    return int(a + t * (b - a))
+
+
+def paper_gradient():
+    """从上到下略微变深的暖白底。"""
+    canvas = Image.new("RGBA", SIZE, (0, 0, 0, 0))
+    pen = ImageDraw.Draw(canvas)
+    for y in range(HEIGHT):
+        t = y / HEIGHT
+        tone = (int(245 - t * 12), int(242 - t * 16), int(238 - t * 20), 255)
+        pen.line([(0, y), (WIDTH, y)], fill=tone)
+    return canvas
+
+
+def add_glow(base, center, radius, rgb, strength):
+    """在 center 处叠一团柔和的圆形光晕。"""
+    layer = blank()
+    pen = ImageDraw.Draw(layer)
+    cx, cy = center
     for r in range(radius, 0, -1):
-        t = r / radius
-        a = int(alpha * (1 - t * t))
-        ld.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(*color, a))
-    layer = layer.filter(ImageFilter.GaussianBlur(radius // 3))
-    return Image.alpha_composite(target, layer)
+        falloff = 1 - (r / radius) ** 2
+        pen.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(*rgb, int(strength * falloff)))
+    return Image.alpha_composite(base, layer.filter(ImageFilter.GaussianBlur(radius // 3)))
 
-# Glow behind Tokei.app icon (left) and Applications (right)
-icon_y = 190
-img = draw_glow(img, 150, icon_y, 70, (255, 200, 170), 35)
-img = draw_glow(img, 510, icon_y, 70, (200, 210, 240), 30)
 
-# ── Fonts ──
-def get_font(size):
-    for path in [
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/Supplemental/Songti.ttc",
-        "/Library/Fonts/Arial Unicode.ttf",
-    ]:
-        if os.path.exists(path):
-            try:
-                return ImageFont.truetype(path, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+def add_arrow(base, y, x_from, x_to):
+    # 先垫一层模糊的投影
+    shade = blank()
+    ImageDraw.Draw(shade).line([(x_from, y + 3), (x_to, y + 3)], fill=(180, 140, 120, 30), width=8)
+    base = Image.alpha_composite(base, shade.filter(ImageFilter.GaussianBlur(6)))
 
-def get_mono(size):
-    for path in [
-        "/System/Library/Fonts/Menlo.ttc",
-        "/System/Library/Fonts/Monaco.dfont",
-        "/System/Library/Fonts/Supplemental/Courier New.ttf",
-    ]:
-        if os.path.exists(path):
-            try:
-                return ImageFont.truetype(path, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+    layer = blank()
+    pen = ImageDraw.Draw(layer)
+    segments = 80
+    shaft = x_to - x_from - 20
+    for i in range(segments):
+        t = i / segments
+        colour = tuple(lerp(CORAL_SOFT[k], CORAL[k], t) for k in range(3))
+        left = int(x_from + t * shaft)
+        right = int(x_from + (i + 1) / segments * shaft)
+        pen.line([(left, y), (right, y)], fill=(*colour, 220), width=3)
 
-# ── Arrow ──
-arrow_y = icon_y + 5
-arrow_x1, arrow_x2 = 220, 440
-coral = (235, 120, 90)
-coral_light = (245, 165, 130)
+    tip = x_to - 8
+    pen.polygon([(tip + 18, y), (tip - 2, y - 13), (tip - 2, y + 13)], fill=(*CORAL, 230))
+    pen.polygon([(tip + 14, y - 1), (tip + 2, y - 8), (tip + 2, y - 1)], fill=(255, 180, 160, 70))
+    return Image.alpha_composite(base, layer)
 
-# Soft shadow
-shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-sd = ImageDraw.Draw(shadow)
-sd.line([(arrow_x1, arrow_y + 3), (arrow_x2, arrow_y + 3)],
-        fill=(180, 140, 120, 30), width=8)
-shadow = shadow.filter(ImageFilter.GaussianBlur(6))
-img = Image.alpha_composite(img, shadow)
 
-# Gradient arrow shaft
-arrow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-ad = ImageDraw.Draw(arrow)
-steps = 80
-for i in range(steps):
-    t = i / steps
-    x = int(arrow_x1 + t * (arrow_x2 - arrow_x1 - 20))
-    x_end = int(arrow_x1 + (i + 1) / steps * (arrow_x2 - arrow_x1 - 20))
-    r = int(coral_light[0] + t * (coral[0] - coral_light[0]))
-    g = int(coral_light[1] + t * (coral[1] - coral_light[1]))
-    b = int(coral_light[2] + t * (coral[2] - coral_light[2]))
-    ad.line([(x, arrow_y), (x_end, arrow_y)], fill=(r, g, b, 220), width=3)
+def text_width(pen, text, font):
+    left, _, right, _ = pen.textbbox((0, 0), text, font=font)
+    return right - left
 
-# Arrow head
-head_x = arrow_x2 - 8
-ad.polygon([
-    (head_x + 18, arrow_y),
-    (head_x - 2, arrow_y - 13),
-    (head_x - 2, arrow_y + 13),
-], fill=(*coral, 230))
-ad.polygon([
-    (head_x + 14, arrow_y - 1),
-    (head_x + 2, arrow_y - 8),
-    (head_x + 2, arrow_y - 1),
-], fill=(255, 180, 160, 70))
 
-img = Image.alpha_composite(img, arrow)
-draw = ImageDraw.Draw(img)
+def add_install_hint(base, arrow_y):
+    """箭头下方的小代码框：被系统拦截时在终端里跑的那条命令。"""
+    x, y, w, h = 265, arrow_y + 45, 370, 52
+    card = blank()
+    ImageDraw.Draw(card).rounded_rectangle([x, y, x + w, y + h], radius=6,
+                                           fill=(60, 55, 50, 22), outline=(180, 160, 140, 50), width=1)
+    base = Image.alpha_composite(base, card)
+    pen = ImageDraw.Draw(base)
 
-# ── Text ──
-title_font = get_font(13)
-hint_font = get_font(10)
-mono_font = get_mono(9)
-small_font = get_font(10)
+    small = load_font(CJK_FONTS, 10)
+    mono = load_font(MONO_FONTS, 9)
+    tiny = load_font(CJK_FONTS, 9)
+    pen.text((x + 10, y + 6), "首次被拦截? 终端运行:", fill=(150, 130, 110, 180), font=small)
+    pen.text((x + 10, y + 22), "sudo xattr -rd com.apple.quarantine", fill=(200, 120, 80, 200), font=mono)
+    pen.text((x + 10, y + 36), "/Applications/Tokei.app", fill=(200, 120, 80, 160), font=mono)
 
-# "Drag to Applications" above arrow
-txt = "拖入 Applications 安装"
-bbox = draw.textbbox((0, 0), txt, font=title_font)
-tw = bbox[2] - bbox[0]
-draw.text(((W - tw) // 2, arrow_y - 38), txt,
-          fill=(120, 100, 90, 200), font=title_font)
+    note = "详见 安装说明.txt"
+    pen.text((x + w - text_width(pen, note, tiny) - 8, y + h - 14), note,
+             fill=(160, 145, 130, 120), font=tiny)
+    return base
 
-# ── Code box with xattr command (right side, below arrow) ──
-cmd_label = "首次被拦截? 终端运行:"
-cmd_text = "sudo xattr -rd com.apple.quarantine"
-cmd_app = "/Applications/Tokei.app"
 
-box_x = 265
-box_y = arrow_y + 45
-box_w = 370
-box_h = 52
+def main():
+    icon_row = 190
+    img = paper_gradient()
+    img = add_glow(img, (150, icon_row), 70, (255, 200, 170), 35)
+    img = add_glow(img, (510, icon_row), 70, (200, 210, 240), 30)
+    arrow_row = icon_row + 5
+    img = add_arrow(img, arrow_row, 220, 440)
 
-# Code box background (semi-transparent warm gray with subtle border)
-code_bg = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-cd = ImageDraw.Draw(code_bg)
-cd.rounded_rectangle(
-    [box_x, box_y, box_x + box_w, box_y + box_h],
-    radius=6,
-    fill=(60, 55, 50, 22),
-    outline=(180, 160, 140, 50),
-    width=1
-)
-img = Image.alpha_composite(img, code_bg)
-draw = ImageDraw.Draw(img)
+    pen = ImageDraw.Draw(img)
+    heading = load_font(CJK_FONTS, 13)
+    caption = "拖入 Applications 安装"
+    pen.text(((WIDTH - text_width(pen, caption, heading)) // 2, arrow_row - 38), caption,
+             fill=(120, 100, 90, 200), font=heading)
 
-# Label
-draw.text((box_x + 10, box_y + 6), cmd_label,
-          fill=(150, 130, 110, 180), font=hint_font)
-# Command (two lines for readability)
-draw.text((box_x + 10, box_y + 22), cmd_text,
-          fill=(200, 120, 80, 200), font=mono_font)
-draw.text((box_x + 10, box_y + 36), cmd_app,
-          fill=(200, 120, 80, 160), font=mono_font)
+    img = add_install_hint(img, arrow_row)
 
-# "see README" hint
-readme_hint = "详见 安装说明.txt"
-bbox = draw.textbbox((0, 0), readme_hint, font=get_font(9))
-rw = bbox[2] - bbox[0]
-draw.text((box_x + box_w - rw - 8, box_y + box_h - 14), readme_hint,
-          fill=(160, 145, 130, 120), font=get_font(9))
+    pen = ImageDraw.Draw(img)
+    brand = "Tokei · AI Coding Usage Monitor"
+    brand_font = load_font(CJK_FONTS, 10)
+    pen.text(((WIDTH - text_width(pen, brand, brand_font)) // 2, 10), brand,
+             fill=(170, 155, 145, 130), font=brand_font)
 
-# Top brand
-ver = "Tokei · AI Coding Usage Monitor"
-bbox = draw.textbbox((0, 0), ver, font=small_font)
-vw = bbox[2] - bbox[0]
-draw.text(((W - vw) // 2, 10), ver, fill=(170, 155, 145, 130), font=small_font)
+    flat = Image.new("RGB", SIZE, PAPER)
+    flat.paste(img, mask=img)
+    flat.save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dmg_background.png"), quality=95)
+    print("Generated dmg_background.png")
 
-# Convert to RGB
-out = Image.new("RGB", (W, H), (245, 242, 238))
-out.paste(img, mask=img)
-out.save(os.path.join(os.path.dirname(__file__), "dmg_background.png"), quality=95)
-print("Generated dmg_background.png")
+
+if __name__ == "__main__":
+    main()

@@ -153,62 +153,69 @@ final class DataLoader {
     }
 
     private static func loadClaudeQuotaState() -> ClaudeQuotaState {
-        guard let data = try? Data(contentsOf: claudeQuotaStateURL),
-              let state = try? JSONDecoder().decode(ClaudeQuotaState.self, from: data),
+        // 版本号跟采集器的状态文件格式走；不一致就从头来过
+        guard let bytes = try? Data(contentsOf: claudeQuotaStateURL),
+              let state = try? JSONDecoder().decode(ClaudeQuotaState.self, from: bytes),
               state.version == 3 else { return ClaudeQuotaState() }
         return state
     }
 
     private static func saveClaudeQuotaState(_ state: ClaudeQuotaState) {
-        let directory = claudeQuotaStateURL.deletingLastPathComponent()
+        let file = claudeQuotaStateURL
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(state)
-            try data.write(to: claudeQuotaStateURL, options: .atomic)
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o600],
-                ofItemAtPath: claudeQuotaStateURL.path
-            )
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(state).write(to: file, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         } catch {
             fputs("Tokei Claude quota cache write failed: \(error)\n", stderr)
         }
     }
 
-    private static func parseClaudeQuota(_ record: ClaudeCacheRecord) -> ClaudeQuotaSnapshot? {
+    /// 读缓存文件里 zstd 压缩的那一段并解开；文件过大、过小或不是压缩内容都返回 nil。
+    /// `raw` 同时交给调用方，用来在压缩数据之前的请求头里找组织 ID 等线索。
+    /// `accepting` 先看一眼未解压的原文，不合格就不花力气解压（缓存目录里绝大多数文件都不相关）。
+    private static func readCompressedBody(_ record: ClaudeCacheRecord,
+                                           accepting: (Data) -> Bool = { _ in true }) -> (raw: Data, body: Data)? {
         guard record.size > 0, record.size <= claudeCacheFileLimit,
-              let data = try? Data(contentsOf: record.url, options: .mappedIfSafe) else { return nil }
-        let organization = Data("organizations/".utf8)
-        let usage = Data("/usage".utf8)
-        guard data.range(of: organization) != nil,
-              data.range(of: usage) != nil,
-              let magicRange = data.range(of: zstdMagic) else { return nil }
-        let compressed = Data(data[magicRange.lowerBound...])
-        guard let decompressed = zstdDecompress(compressed),
-              let json = try? JSONSerialization.jsonObject(with: decompressed) as? [String: Any]
-        else { return nil }
-        let fiveHour = json["five_hour"] as? [String: Any] ?? [:]
-        let sevenDay = json["seven_day"] as? [String: Any] ?? [:]
-        let fableLimit = (json["limits"] as? [[String: Any]])?.first { limit in
-            guard limit["kind"] as? String == "weekly_scoped",
-                  let scope = limit["scope"] as? [String: Any],
-                  let model = scope["model"] as? [String: Any],
-                  let displayName = model["display_name"] as? String
-            else { return false }
-            return displayName.caseInsensitiveCompare("Fable") == .orderedSame
+              let raw = try? Data(contentsOf: record.url, options: .mappedIfSafe),
+              accepting(raw),
+              let start = raw.range(of: zstdMagic)?.lowerBound,
+              let body = zstdDecompress(Data(raw[start...])) else { return nil }
+        return (raw, body)
+    }
+
+    private static func parseClaudeQuota(_ record: ClaudeCacheRecord) -> ClaudeQuotaSnapshot? {
+        // 只有「组织/…/usage」这个请求的缓存才是额度读数
+        guard record.size > 0, record.size <= claudeCacheFileLimit,
+              let raw = try? Data(contentsOf: record.url, options: .mappedIfSafe),
+              raw.range(of: Data("organizations/".utf8)) != nil,
+              raw.range(of: Data("/usage".utf8)) != nil,
+              let start = raw.range(of: zstdMagic)?.lowerBound,
+              let body = zstdDecompress(Data(raw[start...])),
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+
+        func window(_ name: String) -> [String: Any] { json[name] as? [String: Any] ?? [:] }
+        func number(_ dict: [String: Any], _ key: String) -> Double? { (dict[key] as? NSNumber)?.doubleValue }
+        let session = window("five_hour")
+        let week = window("seven_day")
+        // Fable 的周额度放在 limits 数组里：类型是 weekly_scoped，且作用范围的模型显示名是 Fable
+        let fable = (json["limits"] as? [[String: Any]] ?? []).first { entry in
+            let model = (entry["scope"] as? [String: Any])?["model"] as? [String: Any]
+            guard entry["kind"] as? String == "weekly_scoped", let name = model?["display_name"] as? String else {
+                return false
+            }
+            return name.caseInsensitiveCompare("Fable") == .orderedSame
         } ?? [:]
-        let q5 = (fiveHour["utilization"] as? NSNumber)?.doubleValue
-        let q7 = (sevenDay["utilization"] as? NSNumber)?.doubleValue
-        let qf = (fableLimit["percent"] as? NSNumber)?.doubleValue
-        guard q5 != nil || q7 != nil || qf != nil else { return nil }
+
+        let readings = (number(session, "utilization"), number(week, "utilization"), number(fable, "percent"))
+        guard readings.0 != nil || readings.1 != nil || readings.2 != nil else { return nil }
         return ClaudeQuotaSnapshot(
-            q5: q5,
-            q5Reset: isoToEpoch(fiveHour["resets_at"] as? String),
-            q7: q7,
-            q7Reset: isoToEpoch(sevenDay["resets_at"] as? String),
-            qf: qf,
-            qfReset: isoToEpoch(fableLimit["resets_at"] as? String),
+            q5: readings.0, q5Reset: isoToEpoch(session["resets_at"] as? String),
+            q7: readings.1, q7Reset: isoToEpoch(week["resets_at"] as? String),
+            qf: readings.2, qfReset: isoToEpoch(fable["resets_at"] as? String),
             updated: Int(record.modified),
-            org: ClaudeAccounts.organizationID(in: data)
+            org: ClaudeAccounts.organizationID(in: raw)
         )
     }
 
@@ -220,24 +227,27 @@ final class DataLoader {
     }
 
     private static func parseClaudeSubscription(_ record: ClaudeCacheRecord) -> (org: String, details: ClaudeSubscriptionDetails, updated: Int)? {
-        guard record.size > 0, record.size <= claudeCacheFileLimit,
-              let data = try? Data(contentsOf: record.url, options: .mappedIfSafe) else { return nil }
-        guard let org = ClaudeAccounts.subscriptionOrganizationID(in: data),
-              let magicRange = data.range(of: zstdMagic),
-              let decompressed = zstdDecompress(Data(data[magicRange.lowerBound...])),
-              let details = ClaudeSubscriptionLogic.parseDetailsJSON(decompressed) else { return nil }
+        guard let (raw, body) = readCompressedBody(record, accepting: { ClaudeAccounts.subscriptionOrganizationID(in: $0) != nil }),
+              let org = ClaudeAccounts.subscriptionOrganizationID(in: raw),
+              let details = ClaudeSubscriptionLogic.parseDetailsJSON(body) else { return nil }
         return (org, details, Int(record.modified))
     }
 
-    private static func noteClaudeSubscriptions(in records: [ClaudeCacheRecord]) {
-        var newest: [String: (details: ClaudeSubscriptionDetails, updated: Int)] = [:]
+    /// 每个账号只留修改时间最新的一条订阅详情。
+    private static func newestSubscriptions(in records: [ClaudeCacheRecord])
+        -> [String: (details: ClaudeSubscriptionDetails, updated: Int)] {
+        var best: [String: (details: ClaudeSubscriptionDetails, updated: Int)] = [:]
         for record in records {
-            guard let found = parseClaudeSubscription(record) else { continue }
-            if let existing = newest[found.org], existing.updated >= found.updated { continue }
-            newest[found.org] = (found.details, found.updated)
+            guard let item = parseClaudeSubscription(record) else { continue }
+            if let kept = best[item.org], kept.updated >= item.updated { continue }
+            best[item.org] = (item.details, item.updated)
         }
-        for (org, value) in newest {
-            ClaudeAccounts.observeSubscription(org: org, details: value.details, updated: value.updated)
+        return best
+    }
+
+    private static func noteClaudeSubscriptions(in records: [ClaudeCacheRecord]) {
+        for (org, entry) in newestSubscriptions(in: records) {
+            ClaudeAccounts.observeSubscription(org: org, details: entry.details, updated: entry.updated)
         }
     }
 
@@ -302,25 +312,24 @@ final class DataLoader {
         _ snapshot: ClaudeQuotaSnapshot,
         now: Int
     ) -> [String: Any] {
-        var result: [String: Any] = ["q_updated": snapshot.updated]
+        var out: [String: Any] = ["q_updated": snapshot.updated]
         if let org = snapshot.org, !org.isEmpty {
-            result["_identity"] = SHA256.hash(data: Data(org.utf8)).map { String(format: "%02x", $0) }.joined()
+            out["_identity"] = SHA256.hash(data: Data(org.utf8)).map { String(format: "%02x", $0) }.joined()
         }
-        if let q5 = snapshot.q5 { result["q5"] = q5 }
-        if let reset = snapshot.q5Reset { result["q5_reset"] = reset }
-        if let q7 = snapshot.q7 { result["q7"] = q7 }
-        if let reset = snapshot.q7Reset { result["q7_reset"] = reset }
-        if let qf = snapshot.qf { result["qf"] = qf }
-        if let reset = snapshot.qfReset { result["qf_reset"] = reset }
+        // 读数来源太旧（或时钟跑到未来）时，三个窗口一起算过期；各自的窗口过了重置时刻也算过期
         let age = now - snapshot.updated
         let sourceStale = age > claudeQuotaStaleTTL || age < -300
-        result["q5_stale"] = snapshot.q5 != nil &&
-            (sourceStale || (snapshot.q5Reset.map { $0 <= now } ?? false))
-        result["q7_stale"] = snapshot.q7 != nil &&
-            (sourceStale || (snapshot.q7Reset.map { $0 <= now } ?? false))
-        result["qf_stale"] = snapshot.qf != nil &&
-            (sourceStale || (snapshot.qfReset.map { $0 <= now } ?? false))
-        return result
+        let windows: [(key: String, value: Double?, reset: Int?)] = [
+            ("q5", snapshot.q5, snapshot.q5Reset),
+            ("q7", snapshot.q7, snapshot.q7Reset),
+            ("qf", snapshot.qf, snapshot.qfReset),
+        ]
+        for window in windows {
+            if let value = window.value { out[window.key] = value }
+            if let reset = window.reset { out[window.key + "_reset"] = reset }
+            out[window.key + "_stale"] = window.value != nil && (sourceStale || (window.reset ?? Int.max) <= now)
+        }
+        return out
     }
 
     /// 缓存目录里两万多个文件，扫一遍要几百毫秒；一次刷新要用两遍，面板开着时 10 秒刷新一次。
@@ -457,22 +466,25 @@ final class DataLoader {
         }
     }
 
+    /// 客户端缓存里没有新读数时，改用自动唤醒读取器写进账号记录的命令行读数（本函数自己不联网）；
+    /// 两边都有就取更新的那份。
     private static func combineClaudeQuotaWithCLI(desktopQuota: [String: Any]?, nowEpoch: Int) -> [String: Any]? {
-        // 客户端缓存没有新读数时，用自动唤醒读取器写进账号记录的命令行读数（本函数自己不联网）。
         guard !hasFreshClaudeCoreQuota(desktopQuota),
-              let cliQuota = ClaudeAccounts.freshestCLISnapshot(from: ClaudeAccounts.load(), now: nowEpoch) else {
+              let cli = ClaudeAccounts.freshestCLISnapshot(from: ClaudeAccounts.load(), now: nowEpoch) else {
             return desktopQuota
         }
-        guard let desktopQuota else { return cliQuota }
-        let desktopUpdated = intValue(desktopQuota["q_updated"]) ?? 0
-        let cliUpdated = intValue(cliQuota["q_updated"]) ?? 0
-        return cliUpdated >= desktopUpdated ? cliQuota : desktopQuota
+        guard let desktopQuota else { return cli }
+        let desktopTime = intValue(desktopQuota["q_updated"]) ?? 0
+        let cliTime = intValue(cli["q_updated"]) ?? 0
+        return cliTime >= desktopTime ? cli : desktopQuota
     }
 
+    /// 5 小时和 7 天两个核心窗口都有读数且都没过期，才算新鲜。
     private static func hasFreshClaudeCoreQuota(_ quota: [String: Any]?) -> Bool {
         guard let quota else { return false }
-        return numberValue(quota["q5"]) != nil && quota["q5_stale"] as? Bool != true &&
-            numberValue(quota["q7"]) != nil && quota["q7_stale"] as? Bool != true
+        return ["q5", "q7"].allSatisfy { key in
+            numberValue(quota[key]) != nil && quota[key + "_stale"] as? Bool != true
+        }
     }
 
     private static func finishClaudeQuotaScan(
@@ -526,29 +538,23 @@ final class DataLoader {
         return claudeQuotaDictionary(snapshot, now: nowEpoch)
     }
 
+    /// 解开一个 zstd 帧（缓存文件里只有一帧）。解出来超过 16 MB 的一律不要。
     private static func zstdDecompress(_ src: Data) -> Data? {
-        let bufSize = src.count
-        let frameSize = src.withUnsafeBytes { ptr -> Int in
-            ZSTD_findFrameCompressedSize(ptr.baseAddress, bufSize)
+        let limit = 16 * 1024 * 1024
+        return src.withUnsafeBytes { buffer -> Data? in
+            let frameBytes = ZSTD_findFrameCompressedSize(buffer.baseAddress, src.count)
+            guard ZSTD_isError(frameBytes) == 0 else { return nil }
+            let declared = ZSTD_getFrameContentSize(buffer.baseAddress, frameBytes)
+            let sizeKnown = declared != ZSTD_CONTENTSIZE_ERROR && declared != ZSTD_CONTENTSIZE_UNKNOWN
+            if sizeKnown && declared > UInt64(limit) { return nil }
+            // 帧头没写原始大小时，按压缩后的 20 倍估一个缓冲区
+            let capacity = sizeKnown ? Int(declared) : min(max(frameBytes * 20, 4096), limit)
+            guard capacity > 0, capacity <= limit else { return nil }
+            var out = [UInt8](repeating: 0, count: capacity)
+            let written = ZSTD_decompress(&out, capacity, buffer.baseAddress, frameBytes)
+            guard ZSTD_isError(written) == 0 else { return nil }
+            return Data(out.prefix(written))
         }
-        guard ZSTD_isError(frameSize) == 0 else { return nil }
-        let bound = src.withUnsafeBytes { ptr -> UInt64 in
-            ZSTD_getFrameContentSize(ptr.baseAddress, frameSize)
-        }
-        let maxSize = 16 * 1024 * 1024
-        if bound != ZSTD_CONTENTSIZE_ERROR && bound != ZSTD_CONTENTSIZE_UNKNOWN && bound > UInt64(maxSize) {
-            return nil
-        }
-        let dstSize = (bound == ZSTD_CONTENTSIZE_ERROR || bound == ZSTD_CONTENTSIZE_UNKNOWN)
-            ? min(max(frameSize * 20, 4096), maxSize)
-            : Int(bound)
-        guard dstSize > 0, dstSize <= maxSize else { return nil }
-        var dst = [UInt8](repeating: 0, count: dstSize)
-        let ret = src.withUnsafeBytes { srcPtr -> Int in
-            ZSTD_decompress(&dst, dstSize, srcPtr.baseAddress, frameSize)
-        }
-        guard ZSTD_isError(ret) == 0 else { return nil }
-        return Data(dst.prefix(ret))
     }
 
     private static func zstdDecompressFrames(_ src: Data) -> Data? {
@@ -690,13 +696,14 @@ final class DataLoader {
 
     private static var lastDeepSeekSweep: Date?
 
-    private static func isoToEpoch(_ s: String?) -> Int? {
-        guard let s = s else { return nil }
-        let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = fmt.date(from: s) { return Int(d.timeIntervalSince1970) }
-        fmt.formatOptions = [.withInternetDateTime]
-        if let d = fmt.date(from: s) { return Int(d.timeIntervalSince1970) }
+    private static func isoToEpoch(_ text: String?) -> Int? {
+        guard let text else { return nil }
+        let parser = ISO8601DateFormatter()
+        // 先按带毫秒的写法试，不行再按不带毫秒的
+        for options: ISO8601DateFormatter.Options in [[.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime]] {
+            parser.formatOptions = options
+            if let date = parser.date(from: text) { return Int(date.timeIntervalSince1970) }
+        }
         return nil
     }
 
@@ -794,25 +801,17 @@ final class DataLoader {
     private static func persistCachedUsage(_ data: Data) {
         persistLock.lock()
         defer { persistLock.unlock() }
-        // 内容和上次写入的完全相同、文件还在，就不重写（每轮 ~180KB 的原子写）；
-        // 只刷新 mtime，让 --quota-detail 的 60 秒 last_usage.json 复用窗口保持有效。
-        if lastPersistedUsage == data, FileManager.default.fileExists(atPath: lastUsageURL.path) {
-            try? FileManager.default.setAttributes(
-                [.modificationDate: Date()],
-                ofItemAtPath: lastUsageURL.path
-            )
+        let file = lastUsageURL
+        // 内容和上次写入的完全一样、文件也还在，就不重写（每轮约 180KB 的原子写）；
+        // 只刷新修改时间，让 --quota-detail 的 60 秒复用窗口继续有效。
+        if lastPersistedUsage == data, FileManager.default.fileExists(atPath: file.path) {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
             return
         }
         do {
-            try FileManager.default.createDirectory(
-                at: lastUsageURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try data.write(to: lastUsageURL, options: .atomic)
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o600],
-                ofItemAtPath: lastUsageURL.path
-            )
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             lastPersistedUsage = data
         } catch {
             fputs("Tokei usage cache write failed: \(error)\n", stderr)
@@ -827,29 +826,22 @@ final class DataLoader {
         (value as? NSNumber)?.intValue
     }
 
+    /// 重新判定三个窗口各自是否过期：没有读数的窗口去掉过期标记，有读数的按重置时刻和读数年龄算。
     private static func normalizeClaudeQuota(_ claude: inout [String: Any]) {
         let now = Int(Date().timeIntervalSince1970)
-        let updated = intValue(claude["q_updated"])
-        let staleAfter = QuotaPolicy.claudeMaxAge(
+        let readAt = intValue(claude["q_updated"])
+        let maxAge = QuotaPolicy.claudeMaxAge(
             q5: numberValue(claude["q5"]), q5Reset: intValue(claude["q5_reset"]),
             q7: numberValue(claude["q7"]), q7Reset: intValue(claude["q7_reset"]),
             now: now
         )
-        for (valueKey, resetKey, staleKey) in [
-            ("q5", "q5_reset", "q5_stale"),
-            ("q7", "q7_reset", "q7_stale"),
-            ("qf", "qf_reset", "qf_stale"),
-        ] {
-            guard numberValue(claude[valueKey]) != nil else {
-                claude.removeValue(forKey: staleKey)
-                continue
+        for window in ["q5", "q7", "qf"] {
+            if numberValue(claude[window]) == nil {
+                claude[window + "_stale"] = nil
+            } else {
+                claude[window + "_stale"] = QuotaPolicy.isWindowStale(
+                    updated: readAt, reset: intValue(claude[window + "_reset"]), now: now, maxAge: maxAge)
             }
-            claude[staleKey] = QuotaPolicy.isWindowStale(
-                updated: updated,
-                reset: intValue(claude[resetKey]),
-                now: now,
-                maxAge: staleAfter
-            )
         }
     }
 
@@ -952,54 +944,7 @@ final class DataLoader {
             proc.executableURL = URL(fileURLWithPath: pythonPath)
             proc.arguments = ["-c", scriptLauncherPython, scriptPath] + args
         }
-        var environment = ProcessInfo.processInfo.environment
-        environment["TOKEI_DSH_DECOMPRESSED_DIR"] = deepSeekSessions.path
-        let grokBotHelper = GrokBotHelperManager.resolvedHelperURL()?.path
-        environment["TOKEI_GROK_BOT_HELPER"] = grokBotHelper
-        environment["TOKEI_GROK_BOT_HELPER_BLOCKED"] =
-            grokBotHelper == nil || GrokBotHelperManager.isBackgroundAccessBlocked ? "1" : "0"
-        if let json = nativeClaudeQuotaJSON() {
-            environment["TOKEI_CLAUDE_QUOTA_JSON"] = json
-        } else {
-            environment.removeValue(forKey: "TOKEI_CLAUDE_QUOTA_JSON")
-        }
-        // 设置「Codex 订阅到期日查询」：关掉后采集器不再联网核实到期日，只用令牌里的旧快照。
-        if !UserDefaults.standard.value(for: AppPreferences.codexSubscriptionLookupEnabled) {
-            environment["TOKEI_CODEX_SUBSCRIPTION_LOOKUP"] = "0"
-        } else {
-            environment.removeValue(forKey: "TOKEI_CODEX_SUBSCRIPTION_LOOKUP")
-        }
-        // 设置「Codex 实时额度查询」：关掉后不再向 chatgpt.com 查 Codex 额度和重置卡，只显示本地日志里的用量。
-        if !UserDefaults.standard.value(for: AppPreferences.codexLiveQuotaEnabled) {
-            environment["TOKEI_CODEX_LIVE_QUOTA"] = "0"
-        } else {
-            environment.removeValue(forKey: "TOKEI_CODEX_LIVE_QUOTA")
-        }
-        // 设置「模型价格自动核对」：关掉后遇到价目表里没有的新模型也不联网核价，只用内置价格表。
-        if !UserDefaults.standard.value(for: AppPreferences.autoPricingEnabled) {
-            environment["TOKEI_AUTO_PRICING"] = "0"
-        } else {
-            environment.removeValue(forKey: "TOKEI_AUTO_PRICING")
-        }
-        let localOnly = args.contains("--local-only")
-        let openCodeGoLookup = args.contains("--json") &&
-            args.allSatisfy { $0 == "--json" || $0 == "--no-sync-snapshot" }
-        environment.removeValue(forKey: "TOKEI_OPENCODE_GO_API_KEY")
-        environment.removeValue(forKey: "TOKEI_OPENCODE_GO_QUOTA")
-        environment.removeValue(forKey: "TOKEI_OPENCODE_GO_REQUIRES_OVERRIDE")
-        environment.removeValue(forKey: "TOKEI_PROVIDER_KEYS_STDIN")
-        if !openCodeGoLookup {
-            environment["TOKEI_OPENCODE_GO_QUOTA"] = "0"
-        }
-        if !localOnly {
-            for (key, value) in ProviderCredentialStore.environmentOverrides() {
-                environment[key] = value
-            }
-        }
-        for (key, value) in extraEnv {
-            environment[key] = value
-        }
-        proc.environment = environment
+        proc.environment = collectorEnvironment(args: args, extraEnv: extraEnv, deepSeekDir: deepSeekSessions)
         let outPipe = Pipe()
         let errPipe = Pipe()
         proc.standardOutput = outPipe
@@ -1060,6 +1005,44 @@ final class DataLoader {
                             exitCode: proc.terminationStatus,
                             elapsed: Date().timeIntervalSince(started),
                             timedOut: timedOut.value)
+    }
+
+    /// 给采集器进程准备环境变量：继承当前环境，再按设置开关和本次参数增删。
+    private static func collectorEnvironment(args: [String], extraEnv: [String: String],
+                                             deepSeekDir: URL) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env["TOKEI_DSH_DECOMPRESSED_DIR"] = deepSeekDir.path
+
+        let helper = GrokBotHelperManager.resolvedHelperURL()?.path
+        env["TOKEI_GROK_BOT_HELPER"] = helper
+        env["TOKEI_GROK_BOT_HELPER_BLOCKED"] = helper == nil || GrokBotHelperManager.isBackgroundAccessBlocked ? "1" : "0"
+
+        if let quotaJSON = nativeClaudeQuotaJSON() {
+            env["TOKEI_CLAUDE_QUOTA_JSON"] = quotaJSON
+        } else {
+            env["TOKEI_CLAUDE_QUOTA_JSON"] = nil
+        }
+
+        // 设置里的三个联网开关：关掉就写 "0" 告诉采集器别联网，开着就清掉，免得残留的旧值误伤
+        let switches: [(setting: Bool, variable: String)] = [
+            (UserDefaults.standard.value(for: AppPreferences.codexSubscriptionLookupEnabled), "TOKEI_CODEX_SUBSCRIPTION_LOOKUP"),
+            (UserDefaults.standard.value(for: AppPreferences.codexLiveQuotaEnabled), "TOKEI_CODEX_LIVE_QUOTA"),
+            (UserDefaults.standard.value(for: AppPreferences.autoPricingEnabled), "TOKEI_AUTO_PRICING"),
+        ]
+        for item in switches { env[item.variable] = item.setting ? nil : "0" }
+
+        // OpenCode Go 的额度只在普通的整轮刷新里查；其余命令一律关掉
+        let isPlainRefresh = args.contains("--json") && args.allSatisfy { $0 == "--json" || $0 == "--no-sync-snapshot" }
+        for name in ["TOKEI_OPENCODE_GO_API_KEY", "TOKEI_OPENCODE_GO_QUOTA",
+                     "TOKEI_OPENCODE_GO_REQUIRES_OVERRIDE", "TOKEI_PROVIDER_KEYS_STDIN"] {
+            env[name] = nil
+        }
+        if !isPlainRefresh { env["TOKEI_OPENCODE_GO_QUOTA"] = "0" }
+
+        if !args.contains("--local-only") {
+            env.merge(ProviderCredentialStore.environmentOverrides()) { _, new in new }
+        }
+        return env.merging(extraEnv) { _, new in new }
     }
 }
 

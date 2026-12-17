@@ -257,26 +257,37 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         }
     }
 
-    /// 只看名字和有效期，不读值。豆包官网登录后会有 sessionid / sid_tt 一类会话 cookie。
+    /// 只看名字和有效期，不读值。豆包官网登录后会带 sessionid / sid_tt 之类的会话 cookie。
     nonisolated static func hasLoginCookie(_ cookies: [HTTPCookie], now: Date = Date()) -> Bool {
-        let names: Set<String> = ["sessionid", "sessionid_ss", "sid_tt", "sid_guard"]
+        let sessionNames: Set<String> = ["sessionid", "sessionid_ss", "sid_tt", "sid_guard"]
         return cookies.contains { cookie in
-            let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
-            return (domain == "doubao.com" || domain.hasSuffix(".doubao.com")) && names.contains(cookie.name)
-                && (cookie.expiresDate.map { $0 > now } ?? true)
+            let host = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+            let onDoubao = host == "doubao.com" || host.hasSuffix(".doubao.com")
+            let notExpired = cookie.expiresDate.map { $0 > now } ?? true
+            return onDoubao && sessionNames.contains(cookie.name) && notExpired
         }
     }
 
-    /// 登录失效：保留上次读到的窗口和额度包（界面写「某日的读数」），状态改成 login_required，停止后台刷新。
-    private func markLoginRequired() {
+    /// 把当前读数的状态改成 `status`（没有读数就新建一份只带状态的）并存盘，提示用户去登录。
+    private func settle(as status: String) {
         timeout?.cancel()
+        var current = snapshot ?? DoubaoWorkQuota(status: status)
+        current.status = status
+        snapshot = current
+        save(current)
+        statusLabel?.stringValue = L("尚未读取到额度，请确认登录后点击“读取额度”")
+        unloadWebViewSoon()
+    }
+
+    /// 登录失效：保留上次读到的窗口和额度包（界面写「某日的读数」），状态改成 login_required，并停掉后台刷新。
+    private func markLoginRequired() {
         timer?.invalidate()
         timer = nil
-        var value = snapshot ?? DoubaoWorkQuota(status: "login_required")
-        value.status = "login_required"
-        snapshot = value
-        save(value)
-        statusLabel?.stringValue = L("尚未读取到额度，请确认登录后点击“读取额度”")
+        settle(as: "login_required")
+    }
+
+    /// 放到下一轮主线程再卸页面：此刻往往正处在这个页面自己的回调里。
+    private func unloadWebViewSoon() {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.unloadWebView() }
         }
@@ -312,29 +323,32 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         }
     }
 
+    /// 找页面脚本：安装包里的资源优先；开发时直接从仓库根目录取。
+    private func quotaScriptURL() -> URL? {
+        if let bundled = Bundle.main.url(forResource: "doubaowork-quota", withExtension: "js") { return bundled }
+        guard Bundle.main.bundleURL.pathExtension != "app" else { return nil }
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { root.deleteLastPathComponent() }
+        return root.appendingPathComponent("doubaowork-quota.js")
+    }
+
     private func makeWebView() -> Bool {
         if webView != nil { return true }
-        let bundled = Bundle.main.url(forResource: "doubaowork-quota", withExtension: "js")
-        let development = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("doubaowork-quota.js")
-        let url = bundled ?? (Bundle.main.bundleURL.pathExtension == "app" ? nil : development)
-        guard let url, let script = try? String(contentsOf: url, encoding: .utf8) else {
+        guard let url = quotaScriptURL(), let script = try? String(contentsOf: url, encoding: .utf8) else {
             unavailable()
             return false
         }
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.userContentController.add(self, name: "tokeiDoubaoQuota")
-        configuration.userContentController.addUserScript(WKUserScript(
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.userContentController.add(self, name: "tokeiDoubaoQuota")
+        // 页面脚本里的占位串换成本次启动的随机口令：只有带对口令的消息才会被接受
+        config.userContentController.addUserScript(WKUserScript(
             source: script.replacingOccurrences(of: "__TOKEI_DOUBAO_NONCE__", with: nonce),
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 780, height: 650),
-            configuration: configuration)
-        view.navigationDelegate = self
-        webView = view
+        let page = WKWebView(frame: NSRect(x: 0, y: 0, width: 780, height: 650), configuration: config)
+        page.navigationDelegate = self
+        webView = page
         return true
     }
 
@@ -377,43 +391,41 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         save(quota)
         scheduleTimer(after: refreshInterval)
         statusLabel?.stringValue = L("已连接，后续每 5 分钟静默刷新")
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.unloadWebView() }
-        }
+        unloadWebViewSoon()
     }
 
     private func unavailable() {
         guard enabled else { return }
-        timeout?.cancel()
-        var value = snapshot ?? DoubaoWorkQuota(status: "unavailable")
-        value.status = "unavailable"
-        snapshot = value
-        save(value)
-        statusLabel?.stringValue = L("尚未读取到额度，请确认登录后点击“读取额度”")
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.unloadWebView() }
-        }
+        settle(as: "unavailable")
     }
 
     private func save(_ quota: DoubaoWorkQuota) {
-        guard let data = try? JSONEncoder().encode(quota) else { return }
+        guard let encoded = try? JSONEncoder().encode(quota) else { return }
+        let file = cacheURL
         do {
-            try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try data.write(to: cacheURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try encoded.write(to: file, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             NotificationCenter.default.post(name: Self.changed, object: nil)
-        } catch { /* A failed local write never opens a login or permission dialog. */ }
+        } catch {
+            // 本地写失败也不能弹出任何登录或授权窗口，静默放过
+        }
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
-                 withError error: Error) {
+    /// 用户自己取消的加载（NSURLErrorCancelled）不算失败。
+    private func treatAsFailure(_ error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { unavailable() }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        treatAsFailure(error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { unavailable() }
+        treatAsFailure(error)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

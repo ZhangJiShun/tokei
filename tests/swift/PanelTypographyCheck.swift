@@ -1,44 +1,36 @@
 import Foundation
 
-private enum TestFailure: Error {
-    case assertion(String)
+private func expect(_ ok: @autoclosure () -> Bool, _ why: String, line: UInt = #line) {
+    guard ok() else {
+        FileHandle.standardError.write(Data("PanelTypographyCheck 第 \(line) 行失败：\(why)\n".utf8))
+        exit(1)
+    }
 }
 
 @main
 struct PanelTypographyCheck {
-    static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
-        L10n.forcedLanguage = .zh
-        // 偏好设置域用临时目录里的绝对路径：写在这里而不是 ~/Library/Preferences，
-        // 那边即使 removePersistentDomain 也会被系统留下一个空 .plist（每跑一次测试多一个）。
-        let suiteNameDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: suiteNameDir, withIntermediateDirectories: true)
-        let suiteName = suiteNameDir.appendingPathComponent("defaults").path
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
-            throw TestFailure.assertion("could not create isolated defaults")
-        }
-        defer { defaults.removePersistentDomain(forName: suiteName); try? FileManager.default.removeItem(at: suiteNameDir) }
-
-        try expect(PanelFontSize.small.scale == 1, "small should preserve current sizes")
-        try expect(PanelFontSize.large.scale == 1.12, "large should use the bounded scale")
-        try expect(PanelFontSize.large.label == "大", "large should have a user-facing label")
-        try expect(PanelFontSize.allCases == [.small, .large], "only two sizes should be exposed")
-
-        // 字号下限：7pt、8pt 的标签也不会小于 8.5；正常字号不受影响，大号照常按比例放大。
-        let floor = PanelFontSize.minimumPoints
-        try expect(floor == 8.5, "the floor is 8.5pt")
-        try expect(PanelFontSize.small.scale * 7 < floor, "sanity: a 7pt label is below the floor")
-        try expect(PanelFontSize.scaled(7) >= floor && PanelFontSize.scaled(8) >= floor,
-                   "tiny labels are lifted to the floor: \(PanelFontSize.scaled(7))")
-        try expect(PanelFontSize.scaled(12) >= 12, "normal text is untouched")
-
+    static func main() {
+        L10n.forcedLanguage = .zh   // 断言写的是中文，不能随测试机的系统语言变
+        checkSizes()
+        checkFloor()
         print("panel typography checks passed")
     }
 
-    private static func expect(_ condition: @autoclosure () -> Bool,
-                               _ message: String) throws {
-        if !condition() {
-            throw TestFailure.assertion(message)
+    private static func checkSizes() {
+        expect(PanelFontSize.small.scale == 1, "小号保持现有字号")
+        expect(PanelFontSize.large.scale == 1.12, "大号用有上限的放大系数")
+        expect(PanelFontSize.large.label == "大", "大号要有面向用户的名字")
+        expect(PanelFontSize.allCases == [.small, .large], "只开放这两档")
+    }
+
+    /// 7pt、8pt 的小标签不会比下限更小；正常字号不受影响。
+    private static func checkFloor() {
+        let floor = PanelFontSize.minimumPoints
+        expect(floor == 8.5, "下限是 8.5pt")
+        expect(PanelFontSize.small.scale * 7 < floor, "前提：7pt 的标签确实低于下限")
+        for tiny in [7.0, 8.0] {
+            expect(PanelFontSize.scaled(tiny) >= floor, "\(tiny)pt 的小标签要被抬到下限，实际 \(PanelFontSize.scaled(tiny))")
         }
+        expect(PanelFontSize.scaled(12) >= 12, "正常文字不动")
     }
 }

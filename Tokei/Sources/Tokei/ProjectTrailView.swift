@@ -77,46 +77,52 @@ struct ProjectTrailView: View {
     }
 
     private func togglePin(_ path: String) {
-        var s = pinned
-        if s.contains(path) { s.remove(path) } else { s.insert(path) }
-        pinnedRaw = s.sorted().joined(separator: "\n")
+        var set = pinned
+        if set.remove(path) == nil { set.insert(path) }
+        pinnedRaw = set.sorted().joined(separator: "\n")
     }
 
-    /// 临时目录里的项目（系统临时文件夹、测试或脚本跑出来的），默认不在项目页列出。
+    private static let scratchRoots = ["/private/tmp/", "/tmp/", "/private/var/folders/", "/var/folders/"]
+
+    /// 落在系统临时目录下的项目（测试、脚本临时跑出来的），项目页默认不列。
     static func isTemporary(_ path: String) -> Bool {
-        ["/private/tmp/", "/tmp/", "/private/var/folders/", "/var/folders/"]
-            .contains { path.hasPrefix($0) }
+        scratchRoots.contains(where: path.hasPrefix)
     }
 
     /// 搜索时不隐藏，让用户能搜到；置顶的项目也不隐藏。
     private func isHiddenTemporary(_ p: TrailProject, pinned: Set<String>) -> Bool {
-        !showTemporary && !pinned.contains(p.path) && Self.isTemporary(p.path)
+        guard !showTemporary, !pinned.contains(p.path) else { return false }
+        return Self.isTemporary(p.path)
     }
 
+    /// 先按搜索词或临时目录规则筛，再排：置顶在前，其次按设定的排序键，最后按最近活跃。
     private func filtered(pinned: Set<String>) -> [TrailProject] {
-        let q = query.lowercased()
-        let list = projects.filter { p in
-            if q.isEmpty { return !isHiddenTemporary(p, pinned: pinned) }
-            return p.name.lowercased().contains(q) || p.path.lowercased().contains(q)
-        }
-        return list.sorted { a, b in
-            let ap = pinned.contains(a.path), bp = pinned.contains(b.path)
-            if ap != bp { return ap }
-            if sortByUsage, a.tokens != b.tokens { return a.tokens > b.tokens }
-            return a.last_active > b.last_active
+        let needle = query.lowercased()
+        let kept = needle.isEmpty
+            ? projects.filter { !isHiddenTemporary($0, pinned: pinned) }
+            : projects.filter { $0.name.lowercased().contains(needle) || $0.path.lowercased().contains(needle) }
+        let byUsage = sortByUsage
+        return kept.sorted { lhs, rhs in
+            let lp = pinned.contains(lhs.path), rp = pinned.contains(rhs.path)
+            if lp != rp { return lp }
+            if byUsage && lhs.tokens != rhs.tokens { return lhs.tokens > rhs.tokens }
+            return lhs.last_active > rhs.last_active
         }
     }
 
     private enum Group: String, CaseIterable { case pinned, today, week, earlier, dormant }
 
+    /// 按距今天数归组：当天、7 天内、14 天内，再久的算沉睡；日期读不出来也算沉睡。
     private func group(for p: TrailProject, pinned: Set<String>, cal: Calendar, today: Date) -> Group {
         if pinned.contains(p.path) { return .pinned }
-        guard let d = Self.parseDate(p.last_active) else { return .dormant }
-        let days = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: today).day ?? 999
-        if days == 0 { return .today }
-        if days <= 7 { return .week }
-        if days > 14 { return .dormant }
-        return .earlier
+        guard let active = Self.parseDate(p.last_active) else { return .dormant }
+        let age = cal.dateComponents([.day], from: cal.startOfDay(for: active), to: today).day ?? 999
+        switch age {
+        case 0: return .today
+        case ...7: return .week
+        case 8...14: return .earlier
+        default: return .dormant
+        }
     }
 
     private func groupLabel(_ g: Group) -> String {
@@ -284,16 +290,14 @@ struct ProjectTrailView: View {
 
     /// 名字重复的项目（如两个都叫 Tokei）的名字集合；只有这些行才追加上级目录名。
     private var duplicateNames: Set<String> {
-        var counts: [String: Int] = [:]
-        for p in projects { counts[p.name, default: 0] += 1 }
-        return Set(counts.filter { $0.value >= 2 }.keys)
+        let tally = projects.reduce(into: [String: Int]()) { $0[$1.name, default: 0] += 1 }
+        return Set(tally.compactMap { $0.value > 1 ? $0.key : nil })
     }
 
     /// 路径的上级目录名：/Users/jason/Documents/项目/Tokei → 项目；段数不足返回空串。
     private func parentFolderName(_ path: String) -> String {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
-        guard parts.count >= 2 else { return "" }
-        return String(parts[parts.count - 2])
+        let segments = path.split(separator: "/")
+        return segments.count < 2 ? "" : String(segments[segments.count - 2])
     }
 
     /// 项目名；重名时后面接灰色的「 · 上级目录名」。
@@ -317,18 +321,22 @@ struct ProjectTrailView: View {
                 .font(.system(size: Theme.fontSize(12), weight: .semibold))
                 .lineLimit(1)
             ForEach(p.tools, id: \.self) { tool in
-                Circle().fill(toolColor(tool)).frame(width: 5, height: 5)
+                Circle().fill(Theme.toolColor(for: tool)).frame(width: 5, height: 5)
             }
         }
+    }
+
+    private var statSeparator: some View {
+        Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
     }
 
     /// 最近活跃 · 会话数 · 花费 · 最常用模型。
     private func statsLine(_ p: TrailProject) -> some View {
         HStack(spacing: 6) {
             faint(Fmt.relativeDate(p.last_active))
-            Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
+            statSeparator
             Text(L("%@ 个会话", "\(p.sessions)")).ink(9, Theme.tTertiary)
-            Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
+            statSeparator
             moneyText(p.cost, p.cost_cny)
                 .font(.system(size: Theme.fontSize(9), weight: .medium))
                 .foregroundStyle(Theme.tSecondary)
@@ -448,14 +456,8 @@ struct ProjectTrailView: View {
 
     // MARK: - Helpers
 
-    func toolColor(_ t: String) -> Color {
-        Theme.toolColor(for: t)
-    }
-
     func abbreviatePath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path.hasPrefix(home) { return "~" + path.dropFirst(home.count) }
-        return path
+        (path as NSString).abbreviatingWithTildeInPath
     }
 
     func openInTerminal(_ path: String) {

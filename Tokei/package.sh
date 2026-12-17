@@ -1,75 +1,84 @@
 #!/bin/bash
-# 构建并打包成 .app + .dmg(无需 Xcode,仅 SwiftPM)。
+# 把 Tokei 编成 .app，并（默认）封成 .dmg。只用 SwiftPM，不需要 Xcode。
+#
+# 环境变量：
+#   TOKEI_ARCHS            要编的架构，默认 "arm64 x86_64"（合成通用二进制）
+#   TOKEI_BUILD_JOBS       编译并行数，默认 2
+#   TOKEI_BUILD_DATE       写进包里的打包日期（YYYY.MM.DD），默认今天
+#   TOKEI_LOCAL_BUILD      1 = 本地开发包（剥符号、.app 放进缓存目录）；默认 0
+#   TOKEI_APP_DIR          .app 的输出目录
+#   TOKEI_UPDATE_REPO      更新提示查哪个 GitHub 仓库的发布页（owner/repo）
+#   TOKEI_CODESIGN_IDENTITY 签名证书；"-" 表示 ad-hoc，不设则自动找本机证书
+#   TOKEI_SKIP_DMG / TOKEI_SKIP_DMG_STYLE  跳过 DMG / 只跳过 DMG 的窗口排版
 set -e
 cd "$(dirname "$0")"
 
+die() { echo "$1" >&2; exit 1; }
+
+# ---------- 参数检查 ----------
+
 VERSION="$(sed -nE 's/.*releaseTag = "v([^"]+)".*/\1/p' Sources/Tokei/Updater.swift | head -n 1)"
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "无法从 Updater.swift 读取版本号" >&2
-    exit 1
-fi
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "无法从 Updater.swift 读取版本号"
 
-# 只记录本次打包日期，不把它混入正式版本号或 CFBundleVersion。
-# 允许测试和可复现打包显式指定日期。
+# 打包日期单独记一个字段，不混进正式版本号或 CFBundleVersion；测试可以显式指定。
 BUILD_DATE="${TOKEI_BUILD_DATE:-$(date '+%Y.%m.%d')}"
-if [[ ! "$BUILD_DATE" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ ]]; then
-    echo "构建日期格式无效，应为 YYYY.MM.DD: $BUILD_DATE" >&2
-    exit 1
-fi
+[[ "$BUILD_DATE" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ ]] || die "构建日期格式无效，应为 YYYY.MM.DD: $BUILD_DATE"
 
-# 本地验证时显式设置 TOKEI_LOCAL_BUILD=1，避免更新到尚未包含本地修复的线上包。
+# 本地验证必须显式声明，免得更新提示把本地包换成还没带上修复的线上包。
 case "${TOKEI_LOCAL_BUILD:-0}" in
     0) LOCAL_BUILD=false ;;
     1) LOCAL_BUILD=true ;;
-    *) echo "TOKEI_LOCAL_BUILD 必须是 0 或 1" >&2; exit 1 ;;
+    *) die "TOKEI_LOCAL_BUILD 必须是 0 或 1" ;;
 esac
 
-# 更新提示查哪个 GitHub 仓库的发布页（换仓库时用 TOKEI_UPDATE_REPO 覆盖）。
 UPDATE_REPO="${TOKEI_UPDATE_REPO:-ZhangJiShun/tokei}"
-if [[ ! "$UPDATE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-    echo "TOKEI_UPDATE_REPO 必须是 owner/repo 形式: $UPDATE_REPO" >&2
-    exit 1
-fi
+[[ "$UPDATE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "TOKEI_UPDATE_REPO 必须是 owner/repo 形式: $UPDATE_REPO"
 
-# Command Line Tools 27 的 SwiftUI SDK 会引用 SwiftUIMacros.StateMacro，
-# 但部分 CLT 安装并未包含对应插件。此时使用同一工具链自带的 26.x SDK。
-if [[ -z "${SDKROOT:-}" ]]; then
-    DEVELOPER_PATH="$(xcode-select -p 2>/dev/null || true)"
-    DEFAULT_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
-    SWIFTUI_CORE_MODULES="$DEFAULT_SDK/System/Library/Frameworks/SwiftUICore.framework/Versions/A/Modules"
-    SWIFTUI_MACROS_PLUGIN="$DEVELOPER_PATH/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib"
-
-    if [[ "$DEVELOPER_PATH" == */CommandLineTools ]] \
-        && [[ -d "$SWIFTUI_CORE_MODULES" ]] \
-        && grep -Rqs 'type: "StateMacro"' "$SWIFTUI_CORE_MODULES" \
-        && [[ ! -f "$SWIFTUI_MACROS_PLUGIN" ]]; then
-        COMPATIBLE_SDK="$DEVELOPER_PATH/SDKs/MacOSX26.sdk"
-        if [[ ! -d "$COMPATIBLE_SDK" ]]; then
-            echo "当前 Command Line Tools 缺少 SwiftUIMacros，请安装完整 Xcode 后重试" >&2
-            exit 1
-        fi
-        export SDKROOT="$COMPATIBLE_SDK"
-        echo "Command Line Tools 缺少 SwiftUIMacros，使用兼容 SDK: $SDKROOT"
-    fi
-fi
-
-# 通用二进制：Apple 芯片和 Intel 各编一份再用 lipo 合成（issue #13）。
-# 不走 `--arch arm64 --arch x86_64`：那条路要完整 Xcode 的 xcbuild，
-# 只装 Command Line Tools 的机器编不了。本地只想快点验证时可设 TOKEI_ARCHS=arm64。
+# 通用二进制：两种架构各编一份再用 lipo 合并。不用 `--arch arm64 --arch x86_64`，
+# 那条路要完整 Xcode 的 xcbuild，只装了命令行工具的机器走不通。只想快速验证时设 TOKEI_ARCHS=arm64。
 ARCHS="${TOKEI_ARCHS:-arm64 x86_64}"
 BUILD_JOBS="${TOKEI_BUILD_JOBS:-2}"
-[[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "TOKEI_BUILD_JOBS 必须是正整数" >&2; exit 1; }
+[[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || die "TOKEI_BUILD_JOBS 必须是正整数"
 for arch in $ARCHS; do
     case "$arch" in
         arm64|x86_64) ;;
-        *) echo "TOKEI_ARCHS 只支持 arm64 / x86_64: $arch" >&2; exit 1 ;;
+        *) die "TOKEI_ARCHS 只支持 arm64 / x86_64: $arch" ;;
     esac
-    # Swift Build can share Products/Release across architectures within one scratch directory.
+done
+
+# ---------- SDK 兼容 ----------
+
+# 命令行工具 27 的 SwiftUI SDK 引用了 SwiftUIMacros.StateMacro，可有的安装里没有对应插件；
+# 碰到这种情况就改用同一工具链里自带的 26.x SDK。
+pick_compatible_sdk() {
+    [[ -z "${SDKROOT:-}" ]] || return 0
+    local developer_dir default_sdk core_modules macros_plugin fallback
+    developer_dir="$(xcode-select -p 2>/dev/null || true)"
+    default_sdk="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+    core_modules="$default_sdk/System/Library/Frameworks/SwiftUICore.framework/Versions/A/Modules"
+    macros_plugin="$developer_dir/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib"
+
+    [[ "$developer_dir" == */CommandLineTools ]] || return 0
+    [[ -d "$core_modules" ]] || return 0
+    grep -Rqs 'type: "StateMacro"' "$core_modules" || return 0
+    [[ ! -f "$macros_plugin" ]] || return 0
+
+    fallback="$developer_dir/SDKs/MacOSX26.sdk"
+    [[ -d "$fallback" ]] || die "当前 Command Line Tools 缺少 SwiftUIMacros，请安装完整 Xcode 后重试"
+    export SDKROOT="$fallback"
+    echo "Command Line Tools 缺少 SwiftUIMacros，使用兼容 SDK: $SDKROOT"
+}
+pick_compatible_sdk
+
+# ---------- 编译 ----------
+
+for arch in $ARCHS; do
+    # 同一个 scratch 目录下 Products/Release 会被不同架构共用，所以每个架构单独一个目录。
     swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --jobs "$BUILD_JOBS"
 done
 
-# .app 放哪里：TOKEI_LOCAL_BUILD=0 留在 Tokei/ 下；TOKEI_LOCAL_BUILD=1 默认放缓存目录，
-# 否则项目里会多一份 Tokei.app，被 Spotlight/启动台收录成"第二个 Tokei"。可用 TOKEI_APP_DIR 覆盖。
+# .app 的位置：正式包留在 Tokei/ 下；本地包默认放缓存目录，
+# 否则项目里多出一份 Tokei.app，会被 Spotlight 和启动台当成「第二个 Tokei」。
 if [ -n "${TOKEI_APP_DIR:-}" ]; then
     APP_DIR="$TOKEI_APP_DIR"
 elif [ "$LOCAL_BUILD" = true ]; then
@@ -84,15 +93,16 @@ PROJ_DIR="$(dirname "$(pwd)")"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 
-# 二进制
+# 把各架构的同名产物合成一个通用二进制，并逐个架构确认没丢。
 merge_arches() {
-    local product="$1" output="$2" slices=() arch
+    local product="$1" output="$2" arch
+    local slices=()
     for arch in $ARCHS; do
         slices+=("$(swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --show-bin-path)/$product")
     done
     lipo -create "${slices[@]}" -output "$output"
     for arch in $ARCHS; do
-        lipo "$output" -verify_arch "$arch" || { echo "$product 缺少 $arch" >&2; exit 1; }
+        lipo "$output" -verify_arch "$arch" || die "$product 缺少 $arch"
     done
 }
 merge_arches Tokei "$APP/Contents/MacOS/Tokei"
@@ -100,35 +110,43 @@ merge_arches TokeiGrokBotHelper "$APP/Contents/Helpers/TokeiGrokBotHelper"
 chmod 755 "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
 
 if [ "$LOCAL_BUILD" = true ]; then
-    # 仅本地开发装机瘦身：SwiftPM release 构建目录已有原始副本，这里只对合并后的两个二进制安全剥离调试与局部符号；
-    # TOKEI_LOCAL_BUILD=0 时保留符号。
+    # 只在本地开发装机时瘦身：对合并后的两个二进制剥掉调试和局部符号（SwiftPM 的构建目录里还留着原件）；
+    # 正式包保留符号。
     strip -S -x "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
 fi
 
-# 打包采集器和配置到 Resources：App 直接跑 collector 包目录（字节码缓存在 ~/.tokei，不进包）；
-# tokei-collector.pyz 是同一份代码的单文件版，App 启动时装到 ~/.tokei 供命令行和其他设备用。
-rm -rf "$APP/Contents/Resources/collector"
-(cd "$PROJ_DIR" && find collector -name '*.py' | sort | while IFS= read -r f; do
-    mkdir -p "$APP/Contents/Resources/$(dirname "$f")"
-    cp "$f" "$APP/Contents/Resources/$f"
+# ---------- 资源 ----------
+
+RES="$APP/Contents/Resources"
+
+# 采集器：App 直接跑 collector 包目录（字节码缓存放 ~/.tokei，不进包）；
+# tokei-collector.pyz 是同一份代码的单文件版，App 启动时装到 ~/.tokei，给命令行和其他设备用。
+rm -rf "$RES/collector"
+(cd "$PROJ_DIR" && find collector -name '*.py' | sort | while IFS= read -r src; do
+    mkdir -p "$RES/$(dirname "$src")"
+    cp "$src" "$RES/$src"
 done)
-"$PROJ_DIR/scripts/build-collector.sh" "$APP/Contents/Resources/tokei-collector.pyz" >/dev/null
-cp "$PROJ_DIR/doubaowork-quota.js" "$APP/Contents/Resources/"
-# 「账号」页的会话同步脚本：必须随包带上，否则别人的电脑上这一块会显示「不可用」
+"$PROJ_DIR/scripts/build-collector.sh" "$RES/tokei-collector.pyz" >/dev/null
+cp "$PROJ_DIR/doubaowork-quota.js" "$RES/"
+# 「账号」页的会话同步脚本一定要随包带上，否则别人电脑上这一块会显示「不可用」。
 cp "$PROJ_DIR/scripts/sync-claude-sessions" "$APP/Contents/Resources/"
-chmod 755 "$APP/Contents/Resources/sync-claude-sessions"
-[ -f "$PROJ_DIR/pricing.json" ] && cp "$PROJ_DIR/pricing.json" "$APP/Contents/Resources/"
-[ -f "$PROJ_DIR/pricing_overrides.json" ] && cp "$PROJ_DIR/pricing_overrides.json" "$APP/Contents/Resources/"
-[ -f "AppIcon.icns" ] && cp "AppIcon.icns" "$APP/Contents/Resources/"
-[ -d "Sources/Tokei/Resources/sit" ] && cp -R "Sources/Tokei/Resources/sit" "$APP/Contents/Resources/"
-[ -f "Sources/Tokei/Resources/github-mark.png" ] && cp "Sources/Tokei/Resources/github-mark.png" "$APP/Contents/Resources/"
-# 菜单栏动态显示用的工具图标（LobeHub，MIT）：只带运行时用的 PNG 和许可证，不带 source/ 里的 SVG
+chmod 755 "$RES/sync-claude-sessions"
+
+copy_if_present() {
+    local src="$1" dest="$2"
+    if [ -e "$src" ]; then cp -R "$src" "$dest"; fi
+}
+copy_if_present "$PROJ_DIR/pricing.json" "$RES/"
+copy_if_present "$PROJ_DIR/pricing_overrides.json" "$RES/"
+copy_if_present "AppIcon.icns" "$RES/"
+copy_if_present "Sources/Tokei/Resources/sit" "$RES/"
+copy_if_present "Sources/Tokei/Resources/github-mark.png" "$RES/"
+# 菜单栏动态显示用的工具图标（LobeHub，MIT）：只带运行时要用的 PNG 和许可证，不带 source/ 里的 SVG。
 if [ -d "Sources/Tokei/Resources/icons" ]; then
-    mkdir -p "$APP/Contents/Resources/icons"
-    cp Sources/Tokei/Resources/icons/*.png Sources/Tokei/Resources/icons/LICENSE.txt "$APP/Contents/Resources/icons/"
+    mkdir -p "$RES/icons"
+    cp Sources/Tokei/Resources/icons/*.png Sources/Tokei/Resources/icons/LICENSE.txt "$RES/icons/"
 fi
 
-# Info.plist
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -154,24 +172,25 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# A stable local signing identity keeps macOS Keychain ACLs valid across
-# rebuilds. Prefer Developer ID, then Apple Development; CI can force ad-hoc
-# signing with TOKEI_CODESIGN_IDENTITY=-.
-# 注意：自动探测只服务本地开发；要不带个人证书打包时传 TOKEI_CODESIGN_IDENTITY=-。
+# ---------- 签名 ----------
+
+# 用固定的本机证书签名，重编译后钥匙串里的授权才不会失效：先找 Developer ID，再找 Apple Development。
+# 自动探测只为本地开发服务；要打不带个人证书的包，传 TOKEI_CODESIGN_IDENTITY=-（ad-hoc）。
+find_signing_identity() {
+    local listing found
+    command -v security &>/dev/null || return 0
+    listing="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+    for kind in "Developer ID Application" "Apple Development"; do
+        found="$(echo "$listing" \
+            | sed -nE "s/^[[:space:]]*[0-9]+\) [0-9A-F]+ \"(${kind}:[^\"]+)\".*/\1/p" \
+            | head -n 1)"
+        if [ -n "$found" ]; then echo "$found"; return 0; fi
+    done
+}
+
 CODESIGN_IDENTITY="${TOKEI_CODESIGN_IDENTITY:-auto}"
 if [ "$CODESIGN_IDENTITY" = "auto" ]; then
-    CODESIGN_IDENTITY=""
-    if command -v security &>/dev/null; then
-        IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-        CODESIGN_IDENTITY="$(echo "$IDENTITIES" \
-            | sed -nE 's/^[[:space:]]*[0-9]+\) [0-9A-F]+ "(Developer ID Application:[^"]+)".*/\1/p' \
-            | head -n 1)"
-        if [ -z "$CODESIGN_IDENTITY" ]; then
-            CODESIGN_IDENTITY="$(echo "$IDENTITIES" \
-                | sed -nE 's/^[[:space:]]*[0-9]+\) [0-9A-F]+ "(Apple Development:[^"]+)".*/\1/p' \
-                | head -n 1)"
-        fi
-    fi
+    CODESIGN_IDENTITY="$(find_signing_identity)"
     [ -n "$CODESIGN_IDENTITY" ] || CODESIGN_IDENTITY="-"
 fi
 
@@ -185,38 +204,31 @@ codesign --verify --deep --strict "$APP"
 xattr -cr "$APP" 2>/dev/null || true
 echo "Built: $APP"
 
-# 打包 DMG（含自定义背景 + 图标布局）。本地开发只要 .app 时设 TOKEI_SKIP_DMG=1 跳过
-# （scripts/dev-install.sh 就是这样用的）：DMG 这一步要弹 Finder 窗口、多花十几秒。
-if [ "${TOKEI_SKIP_DMG:-0}" != "1" ] && command -v hdiutil &>/dev/null; then
-    DMG="Tokei.dmg"
-    rm -f "$DMG"
+# ---------- DMG ----------
 
-    # 生成背景图
-    BG_IMG="dmg_background.png"
-    if [ ! -f "$BG_IMG" ] && command -v python3 &>/dev/null; then
+# 带自定义背景和图标布局。只要 .app 时设 TOKEI_SKIP_DMG=1（scripts/dev-install.sh 就是这样）：
+# 这一步要弹 Finder 窗口，多花十几秒。
+make_dmg() {
+    local dmg="Tokei.dmg" bg="dmg_background.png"
+    local scratch_dmg="/tmp/tokei_rw_$$.dmg" stage="/tmp/tokei_mount_$$"
+    local attach_log volume_path
+    rm -f "$dmg"
+
+    if [ ! -f "$bg" ] && command -v python3 &>/dev/null; then
         python3 dmg_bg.py 2>/dev/null || true
     fi
 
-    TMP_DMG="/tmp/tokei_rw_$$.dmg"
-    MOUNT_DIR="/tmp/tokei_mount_$$"
     DEVICE=""
-
-    cleanup_dmg() {
-        if [ -n "${DEVICE:-}" ]; then
-            hdiutil detach -force "$DEVICE" >/dev/null 2>&1 || true
-            DEVICE=""
-        fi
-        rm -rf "${MOUNT_DIR:-}" "${TMP_DMG:-}" 2>/dev/null || true
-    }
+    MOUNT_DIR="$stage"
+    TMP_DMG="$scratch_dmg"
     trap cleanup_dmg EXIT INT TERM
 
-    # 创建可读写 DMG
-    mkdir -p "$MOUNT_DIR"
-    cp -R "$APP" "$MOUNT_DIR/"
-    ln -s /Applications "$MOUNT_DIR/Applications"
+    mkdir -p "$stage"
+    cp -R "$APP" "$stage/"
+    ln -s /Applications "$stage/Applications"
 
-    # 安装说明（可复制的 xattr 命令）
-    cat > "$MOUNT_DIR/安装说明.txt" <<'INSTALL'
+    # 可复制的解除隔离命令，放进盘里一份文字说明
+    cat > "$stage/安装说明.txt" <<'INSTALL'
 Tokei 安装说明
 ==============
 
@@ -231,35 +243,45 @@ Tokei 安装说明
 更多信息: https://github.com/ZhangJiShun/tokei
 INSTALL
 
-    # 复制背景图到隐藏目录
-    if [ -f "$BG_IMG" ]; then
-        mkdir -p "$MOUNT_DIR/.background"
-        cp "$BG_IMG" "$MOUNT_DIR/.background/bg.png"
+    if [ -f "$bg" ]; then
+        mkdir -p "$stage/.background"
+        cp "$bg" "$stage/.background/bg.png"
     fi
 
-    hdiutil create -volname "Tokei" -srcfolder "$MOUNT_DIR" -ov -format UDRW "$TMP_DMG" 2>/dev/null
-    rm -rf "$MOUNT_DIR"
+    hdiutil create -volname "Tokei" -srcfolder "$stage" -ov -format UDRW "$scratch_dmg" 2>/dev/null
+    rm -rf "$stage"
 
-    # 挂载并用 AppleScript 设置窗口样式
-    ATTACH_OUTPUT="$(hdiutil attach -readwrite -noverify "$TMP_DMG")"
-    DEVICE="$(echo "$ATTACH_OUTPUT" | awk '/^\/dev\/disk/ {print $1; exit}')"
-    VOLUME_PATH="$(echo "$ATTACH_OUTPUT" | sed -n 's|^.*\(/Volumes/.*\)$|\1|p' | head -n 1)"
-    if [ -z "$DEVICE" ]; then
-        echo "无法识别已挂载 DMG 的设备" >&2
-        exit 1
-    fi
+    attach_log="$(hdiutil attach -readwrite -noverify "$scratch_dmg")"
+    DEVICE="$(echo "$attach_log" | awk '/^\/dev\/disk/ {print $1; exit}')"
+    volume_path="$(echo "$attach_log" | sed -n 's|^.*\(/Volumes/.*\)$|\1|p' | head -n 1)"
+    [ -n "$DEVICE" ] || die "无法识别已挂载 DMG 的设备"
     sleep 1
 
-    # 新版 hdiutil 可能只附加设备而不返回 /Volumes 挂载点；窗口装饰是可选项。
-    if [ -n "$VOLUME_PATH" ] && [ -d "$VOLUME_PATH" ]; then
-        [ -d "$VOLUME_PATH/.background" ] \
-            && SetFile -a V "$VOLUME_PATH/.background" 2>/dev/null || true
-        [ -d "$VOLUME_PATH/.fseventsd" ] \
-            && SetFile -a V "$VOLUME_PATH/.fseventsd" 2>/dev/null || true
+    # 新版 hdiutil 可能只附加设备、不返回 /Volumes 挂载点；窗口装饰只是锦上添花。
+    if [ -n "$volume_path" ] && [ -d "$volume_path" ]; then
+        local hidden
+        for hidden in .background .fseventsd; do
+            [ -d "$volume_path/$hidden" ] && SetFile -a V "$volume_path/$hidden" 2>/dev/null || true
+        done
     fi
 
-    if [ "${TOKEI_SKIP_DMG_STYLE:-0}" != 1 ] && [ -n "$VOLUME_PATH" ] && [ -f "$VOLUME_PATH/.background/bg.png" ]; then
-        osascript <<'APPLE' || true
+    if [ "${TOKEI_SKIP_DMG_STYLE:-0}" != 1 ] && [ -n "$volume_path" ] && [ -f "$volume_path/.background/bg.png" ]; then
+        style_dmg_window
+    fi
+
+    sync
+    eject_dmg
+    sleep 1
+
+    hdiutil convert "$scratch_dmg" -format UDZO -o "$dmg" 2>/dev/null
+    rm -f "$scratch_dmg"
+    trap - EXIT INT TERM
+    echo "DMG: $(pwd)/$dmg"
+}
+
+# 用 Finder 脚本设置窗口大小、背景和三个图标的位置。失败不影响出包。
+style_dmg_window() {
+    osascript <<'APPLE' || true
 tell application "Finder"
     tell disk "Tokei"
         open
@@ -281,32 +303,36 @@ tell application "Finder"
     end tell
 end tell
 APPLE
-    fi
+}
 
-    sync
+# 先客气地弹出（最多试 5 次，等 Finder 放手），不行再强制卸载。
+eject_dmg() {
+    local eject_cmd attempt
     if command -v diskutil &>/dev/null; then
-        EJECT_COMMAND=(diskutil eject "$DEVICE")
+        eject_cmd=(diskutil eject "$DEVICE")
     else
-        EJECT_COMMAND=(hdiutil detach "$DEVICE")
+        eject_cmd=(hdiutil detach "$DEVICE")
     fi
-    EJECTED=0
-    for _attempt in 1 2 3 4 5; do
+    for attempt in 1 2 3 4 5; do
         sleep 1
-        if "${EJECT_COMMAND[@]}" >/dev/null 2>&1; then
-            EJECTED=1
-            break
+        if "${eject_cmd[@]}" >/dev/null 2>&1; then
+            DEVICE=""
+            return 0
         fi
     done
-    if [ "$EJECTED" -ne 1 ]; then
-        hdiutil detach -force "$DEVICE" 2>/dev/null || true
-    fi
+    hdiutil detach -force "$DEVICE" 2>/dev/null || true
     DEVICE=""
-    sleep 1
+}
 
-    # 转为压缩只读 DMG
-    hdiutil convert "$TMP_DMG" -format UDZO -o "$DMG" 2>/dev/null
-    rm -f "$TMP_DMG"
-    trap - EXIT INT TERM
-    echo "DMG: $(pwd)/$DMG"
+# 出错或中断时卸载设备、清掉临时文件。
+cleanup_dmg() {
+    if [ -n "${DEVICE:-}" ]; then
+        hdiutil detach -force "$DEVICE" >/dev/null 2>&1 || true
+        DEVICE=""
+    fi
+    rm -rf "${MOUNT_DIR:-}" "${TMP_DMG:-}" 2>/dev/null || true
+}
 
+if [ "${TOKEI_SKIP_DMG:-0}" != "1" ] && command -v hdiutil &>/dev/null; then
+    make_dmg
 fi

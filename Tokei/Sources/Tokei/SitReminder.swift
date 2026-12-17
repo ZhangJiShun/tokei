@@ -2,38 +2,50 @@ import AppKit
 import SwiftUI
 import IOKit
 
-// 久坐提醒:基于系统空闲(HIDIdleTime)判断"是否离开电脑"。
-// 连续用机(无长空闲)达设定时长 → 弹自绘浮窗提醒起身;离开后自动清零。
-// 用自绘 HUD 而非系统通知:ad-hoc 签名的 app 通知常被系统拒,HUD 不挑签名、必弹。
-// 注:测的是"连续用机",非真实坐姿——看视频/开会不操作会被当作离开。
+// 久坐提醒：用系统空闲时间（HIDIdleTime）判断人是不是离开了电脑。
+// 连续用机（中间没有长时间空闲）满了设定的分钟数，就弹一个自绘浮窗提醒起身；人一走开，计时自动清零。
+// 用自绘浮窗而不是系统通知：临时签名的 App 发通知常被系统拒收，浮窗不挑签名、一定能弹出来。
+// 注意：它量的是「连续用机」，不是真实坐姿——看视频、开会不动键鼠也会被当成离开。
 final class SitReminder: ObservableObject {
     private var timer: Timer?
+    /// 这一段连续用机从什么时候算起；nil = 当前不在计时。
     private var workStart: Date?
-    private var lastTick: Date?                  // 上一次 tick 的时间,用来发现"中间睡过/离开过"
-    private var sleepObservers: [(NotificationCenter, NSObjectProtocol)] = []
-    private let idleAwayThreshold: Double = 300   // 空闲 ≥5 分钟 = 离开,计时清零
+    /// 上一次检查的时刻，用来发现「两次检查之间睡过或离开过」。
+    private var lastTick: Date?
+    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+    /// 空闲达到这么久就当人离开了，计时清零。
+    private let awayAfterIdle: Double = 300
     private var pauseReasons: Set<String> = []
 
     var enabled: Bool { UserDefaults.standard.value(for: AppPreferences.sitReminderOn) }
     var intervalMin: Int {
-        let v = UserDefaults.standard.value(for: AppPreferences.sitReminderInterval)
-        return v > 0 ? v : AppPreferences.sitReminderInterval.defaultValue
+        let chosen = UserDefaults.standard.value(for: AppPreferences.sitReminderInterval)
+        return chosen > 0 ? chosen : AppPreferences.sitReminderInterval.defaultValue
     }
 
-    func updateRunning() { enabled ? start() : stop() }
+    func updateRunning() {
+        if enabled { start() } else { stop() }
+    }
 
     private func scheduleTimer() {
         timer?.invalidate()
-        let scheduled = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
-        scheduled.tolerance = 5
-        timer = scheduled
+        let checker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+        checker.tolerance = 5
+        timer = checker
     }
 
-    /// 从现在起重新计「连续用机」。
+    /// 从此刻起重新计「连续用机」。
     private func restartClock() {
-        let now = Date()
-        workStart = now
-        lastTick = now
+        workStart = Date()
+        lastTick = workStart
+    }
+
+    /// 一种会让计时暂停的情形：开始时停表，结束时（若别的情形也都结束了）再接着计。
+    private struct PauseTrigger {
+        let center: NotificationCenter
+        let begins: Notification.Name
+        let ends: Notification.Name
+        let reason: String
     }
 
     func start() {
@@ -41,17 +53,20 @@ final class SitReminder: ObservableObject {
         restartClock()
         pauseReasons.removeAll()
         scheduleTimer()
-        // 系统睡眠、息屏或锁屏期间彻底停掉定时器，恢复时才重连，不空转查 IOHIDSystem。
+
+        // 系统睡眠、息屏、锁屏期间把定时器彻底停掉，恢复后才重新接上，不空转去查 IOHIDSystem。
         let workspace = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()
-        let triggers: [(center: NotificationCenter, begin: Notification.Name, end: Notification.Name, reason: String)] = [
-            (workspace, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, "sleep"),
-            (workspace, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, "screens"),
-            (distributed, Notification.Name("com.apple.screenIsLocked"),
-             Notification.Name("com.apple.screenIsUnlocked"), "locked"),
+        let triggers = [
+            PauseTrigger(center: workspace, begins: NSWorkspace.willSleepNotification,
+                         ends: NSWorkspace.didWakeNotification, reason: "sleep"),
+            PauseTrigger(center: workspace, begins: NSWorkspace.screensDidSleepNotification,
+                         ends: NSWorkspace.screensDidWakeNotification, reason: "screens"),
+            PauseTrigger(center: distributed, begins: Notification.Name("com.apple.screenIsLocked"),
+                         ends: Notification.Name("com.apple.screenIsUnlocked"), reason: "locked"),
         ]
         for trigger in triggers {
-            let began = trigger.center.addObserver(forName: trigger.begin, object: nil, queue: .main) { [weak self] _ in
+            let pause = trigger.center.addObserver(forName: trigger.begins, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.pauseReasons.insert(trigger.reason)
                 self.workStart = nil
@@ -59,34 +74,37 @@ final class SitReminder: ObservableObject {
                 self.timer?.invalidate()
                 self.timer = nil
             }
-            let ended = trigger.center.addObserver(forName: trigger.end, object: nil, queue: .main) { [weak self] _ in
+            let resume = trigger.center.addObserver(forName: trigger.ends, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.pauseReasons.remove(trigger.reason)
-                // 所有暂停原因都解除、开关还开着、且定时器确实停着，才重新开始计时。
+                // 所有暂停原因都解除了、开关还开着、定时器确实停着，才重新开始计时
                 guard self.pauseReasons.isEmpty, self.enabled, self.timer == nil else { return }
                 self.restartClock()
                 self.scheduleTimer()
             }
-            sleepObservers += [(trigger.center, began), (trigger.center, ended)]
+            observers.append((trigger.center, pause))
+            observers.append((trigger.center, resume))
         }
     }
 
     func stop() {
-        timer?.invalidate(); timer = nil
+        timer?.invalidate()
+        timer = nil
         workStart = nil
         lastTick = nil
         pauseReasons.removeAll()
-        for (center, token) in sleepObservers { center.removeObserver(token) }
-        sleepObservers.removeAll()
+        observers.forEach { $0.center.removeObserver($0.token) }
+        observers.removeAll()
     }
 
-    /// 每 30 秒一次：离开太久（空闲 ≥ 5 分钟，或两次检查间隔远超 30 秒说明中间睡过）就清零，
+    /// 每 30 秒查一次：人离开太久（空闲达到阈值），或两次检查隔得远超 30 秒（说明中间睡过），就清零；
     /// 否则连续用机满设定时长就提醒一次并重新计时。
     private func tick() {
         let now = Date()
         if let previous = lastTick, now.timeIntervalSince(previous) > 90 { workStart = nil }
         lastTick = now
-        if Self.idleSeconds() >= idleAwayThreshold {
+
+        if Self.idleSeconds() >= awayAfterIdle {
             workStart = nil
             return
         }
@@ -102,71 +120,74 @@ final class SitReminder: ObservableObject {
 
     func testPing() { ping(L("测试提醒：久坐提醒已就绪 ✅")) }
 
+    /// 包里随附的提示音数量（sit/tip_0 … tip_5）。
     private static let tipCount = 6
 
     private func ping(_ body: String) {
         DispatchQueue.main.async {
             NSSound(named: "Blow")?.play()
-            let i = Int.random(in: 0..<Self.tipCount)
-            if let url = Bundle.main.url(forResource: "tip_\(i)", withExtension: "mp3", subdirectory: "sit") {
-                NSSound(contentsOf: url, byReference: true)?.play()
+            let pick = Int.random(in: 0..<Self.tipCount)
+            if let file = Bundle.main.url(forResource: "tip_\(pick)", withExtension: "mp3", subdirectory: "sit") {
+                NSSound(contentsOf: file, byReference: true)?.play()
             }
             ReminderHUD.show(title: L("久坐提醒"), body: body)
         }
     }
 
-    // 系统空闲秒数:读 IOHIDSystem 的 HIDIdleTime(纳秒)。
+    /// 系统空闲了多少秒：读 IOHIDSystem 的 HIDIdleTime（单位纳秒）；读不到当作 0。
     static func idleSeconds() -> Double {
-        var iter: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault,
-                                           IOServiceMatching("IOHIDSystem"), &iter) == KERN_SUCCESS else { return 0 }
-        defer { IOObjectRelease(iter) }
-        let entry = IOIteratorNext(iter)
-        guard entry != 0 else { return 0 }
-        defer { IOObjectRelease(entry) }
-        var props: Unmanaged<CFMutableDictionary>?
-        guard IORegistryEntryCreateCFProperties(entry, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-              let dict = props?.takeRetainedValue() as? [String: Any],
-              let ns = dict["HIDIdleTime"] as? UInt64 else { return 0 }
-        return Double(ns) / 1_000_000_000.0
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"),
+                                           &iterator) == KERN_SUCCESS else { return 0 }
+        defer { IOObjectRelease(iterator) }
+        let service = IOIteratorNext(iterator)
+        guard service != 0 else { return 0 }
+        defer { IOObjectRelease(service) }
+
+        var raw: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &raw, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let properties = raw?.takeRetainedValue() as? [String: Any],
+              let nanoseconds = properties["HIDIdleTime"] as? UInt64 else { return 0 }
+        return Double(nanoseconds) / 1_000_000_000
     }
 }
 
-// 屏幕右上角浮窗提醒(无边框 NSPanel + SwiftUI),4.5 秒后自动淡出。
+// 屏幕右上角的浮窗提醒（无边框 NSPanel 里放 SwiftUI），4.5 秒后淡出。
 enum ReminderHUD {
     private static var panel: NSPanel?
+    private static let size = CGSize(width: 320, height: 80)
 
     static func show(title: String, body: String) {
         panel?.close()
-        let w: CGFloat = 320, h: CGFloat = 80
-        let host = NSHostingView(rootView: ReminderHUDView(title: title, message: body))
-        host.frame = NSRect(x: 0, y: 0, width: w, height: h)
-        let p = NSPanel(contentRect: host.frame,
-                        styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: false)
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = true
-        p.level = .statusBar
-        p.contentView = host
-        if let screen = NSScreen.main {
-            let vf = screen.visibleFrame
-            p.setFrameOrigin(NSPoint(x: vf.maxX - w - 16, y: vf.maxY - h - 16))
+        let frame = NSRect(origin: .zero, size: size)
+        let content = NSHostingView(rootView: ReminderHUDView(title: title, message: body))
+        content.frame = frame
+
+        let hud = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                          backing: .buffered, defer: false)
+        hud.isOpaque = false
+        hud.backgroundColor = .clear
+        hud.hasShadow = true
+        hud.level = .statusBar
+        hud.contentView = content
+        if let visible = NSScreen.main?.visibleFrame {
+            hud.setFrameOrigin(NSPoint(x: visible.maxX - size.width - 16, y: visible.maxY - size.height - 16))
         }
-        p.alphaValue = 0
-        p.orderFrontRegardless()
-        panel = p
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            p.animator().alphaValue = 1
+        hud.alphaValue = 0
+        hud.orderFrontRegardless()
+        panel = hud
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            hud.animator().alphaValue = 1
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.4
-                p.animator().alphaValue = 0
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.4
+                hud.animator().alphaValue = 0
             }, completionHandler: {
-                p.close()
-                if panel === p { panel = nil }
+                hud.close()
+                if panel === hud { panel = nil }
             })
         }
     }
@@ -175,6 +196,11 @@ enum ReminderHUD {
 struct ReminderHUDView: View {
     var title: String
     var message: String
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Theme.hudCornerRadius, style: .continuous)
+    }
+
     var body: some View {
         HStack(spacing: 11) {
             BrandTile(size: 44)
@@ -187,10 +213,9 @@ struct ReminderHUDView: View {
         }
         .padding(12)
         .frame(width: 320, height: 80, alignment: .leading)
-        // 久坐提醒也是一块系统毛玻璃，外观跟随系统。
+        // 久坐提醒也是一块系统毛玻璃，外观跟随系统
         .background(VisualEffect())
-        .clipShape(RoundedRectangle(cornerRadius: Theme.hudCornerRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.hudCornerRadius, style: .continuous)
-            .strokeBorder(Theme.cardEdge, lineWidth: 0.5))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Theme.cardEdge, lineWidth: 0.5))
     }
 }
