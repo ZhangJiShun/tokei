@@ -10,24 +10,24 @@
 #   TOKEI_UPDATE_REPO      更新提示查哪个 GitHub 仓库的发布页（owner/repo）
 #   TOKEI_CODESIGN_IDENTITY 签名证书；"-" 表示 ad-hoc，不设则自动找本机证书
 #   TOKEI_SKIP_DMG / TOKEI_SKIP_DMG_STYLE  跳过 DMG / 只跳过 DMG 的窗口排版
-set -e
-cd "$(dirname "$0")"
+set -o errexit
+cd -- "$(dirname -- "$0")"
 
 die() { echo "$1" >&2; exit 1; }
 
 # ---------- 参数检查 ----------
 
-VERSION="$(sed -nE 's/.*releaseTag = "v([^"]+)".*/\1/p' Sources/Tokei/Updater.swift | head -n 1)"
+VERSION="$(sed -nE 's/^.*releaseTag = "v([^"]+)".*$/\1/p' Sources/Tokei/Updater.swift | head -n 1)"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "无法从 Updater.swift 读取版本号"
 
 # 打包日期单独记一个字段，不混进正式版本号或 CFBundleVersion；测试可以显式指定。
-BUILD_DATE="${TOKEI_BUILD_DATE:-$(date '+%Y.%m.%d')}"
+BUILD_DATE="${TOKEI_BUILD_DATE:-$(date +%Y.%m.%d)}"
 [[ "$BUILD_DATE" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ ]] || die "构建日期格式无效，应为 YYYY.MM.DD: $BUILD_DATE"
 
 # 本地验证必须显式声明，免得更新提示把本地包换成还没带上修复的线上包。
 case "${TOKEI_LOCAL_BUILD:-0}" in
-    0) LOCAL_BUILD=false ;;
     1) LOCAL_BUILD=true ;;
+    0) LOCAL_BUILD=false ;;
     *) die "TOKEI_LOCAL_BUILD 必须是 0 或 1" ;;
 esac
 
@@ -36,14 +36,11 @@ UPDATE_REPO="${TOKEI_UPDATE_REPO:-ZhangJiShun/tokei}"
 
 # 通用二进制：两种架构各编一份再用 lipo 合并。不用 `--arch arm64 --arch x86_64`，
 # 那条路要完整 Xcode 的 xcbuild，只装了命令行工具的机器走不通。只想快速验证时设 TOKEI_ARCHS=arm64。
-ARCHS="${TOKEI_ARCHS:-arm64 x86_64}"
-BUILD_JOBS="${TOKEI_BUILD_JOBS:-2}"
-[[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || die "TOKEI_BUILD_JOBS 必须是正整数"
+readonly ARCHS="${TOKEI_ARCHS:-arm64 x86_64}"
+JOBS="${TOKEI_BUILD_JOBS:-2}"
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "TOKEI_BUILD_JOBS 必须是正整数"
 for arch in $ARCHS; do
-    case "$arch" in
-        arm64|x86_64) ;;
-        *) die "TOKEI_ARCHS 只支持 arm64 / x86_64: $arch" ;;
-    esac
+    [[ "$arch" == "arm64" || "$arch" == "x86_64" ]] || die "TOKEI_ARCHS 只支持 arm64 / x86_64: $arch"
 done
 
 # ---------- SDK 兼容 ----------
@@ -74,7 +71,7 @@ pick_compatible_sdk
 
 for arch in $ARCHS; do
     # 同一个 scratch 目录下 Products/Release 会被不同架构共用，所以每个架构单独一个目录。
-    swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --jobs "$BUILD_JOBS"
+    swift build -c release --arch "$arch" --jobs "$JOBS" --scratch-path ".build/package-$arch"
 done
 
 # .app 的位置：正式包留在 Tokei/ 下；本地包默认放缓存目录，
@@ -88,26 +85,29 @@ else
 fi
 mkdir -p "$APP_DIR"
 APP="$APP_DIR/Tokei.app"
-PROJ_DIR="$(dirname "$(pwd)")"
+PROJ_DIR="$(dirname "$PWD")"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
+for sub in MacOS Helpers Resources; do
+    mkdir -p "$APP/Contents/$sub"
+done
 
 # 把各架构的同名产物合成一个通用二进制，并逐个架构确认没丢。
 merge_arches() {
-    local product="$1" output="$2" arch
-    local slices=()
+    local product="$1" output="$2" arch bin_dir
+    local inputs=()
     for arch in $ARCHS; do
-        slices+=("$(swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --show-bin-path)/$product")
+        bin_dir="$(swift build -c release --arch "$arch" --scratch-path ".build/package-$arch" --show-bin-path)"
+        inputs+=("$bin_dir/$product")
     done
-    lipo -create "${slices[@]}" -output "$output"
+    lipo -create -output "$output" "${inputs[@]}"
     for arch in $ARCHS; do
         lipo "$output" -verify_arch "$arch" || die "$product 缺少 $arch"
     done
 }
 merge_arches Tokei "$APP/Contents/MacOS/Tokei"
 merge_arches TokeiGrokBotHelper "$APP/Contents/Helpers/TokeiGrokBotHelper"
-chmod 755 "$APP/Contents/MacOS/Tokei" "$APP/Contents/Helpers/TokeiGrokBotHelper"
+chmod 755 "$APP/Contents/Helpers/TokeiGrokBotHelper" "$APP/Contents/MacOS/Tokei"
 
 if [ "$LOCAL_BUILD" = true ]; then
     # 只在本地开发装机时瘦身：对合并后的两个二进制剥掉调试和局部符号（SwiftPM 的构建目录里还留着原件）；
@@ -147,27 +147,28 @@ if [ -d "Sources/Tokei/Resources/icons" ]; then
     cp Sources/Tokei/Resources/icons/*.png Sources/Tokei/Resources/icons/LICENSE.txt "$RES/icons/"
 fi
 
-cat > "$APP/Contents/Info.plist" <<PLIST
+# 键的顺序没有讲究：先是身份和可执行文件，再是版本，最后是系统要求和更新仓库。
+cat > "$APP/Contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Tokei</string>
-    <key>CFBundleDisplayName</key><string>Tokei</string>
-    <key>CFBundleIdentifier</key><string>com.tokei.app</string>
-    <key>CFBundleVersion</key><string>${VERSION}</string>
-    <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-    <key>TokeiBuildDate</key><string>${BUILD_DATE}</string>
-    <key>TokeiUpdateRepo</key><string>${UPDATE_REPO}</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleExecutable</key><string>Tokei</string>
+    <key>CFBundleIdentifier</key><string>com.tokei.app</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleDisplayName</key><string>Tokei</string>
+    <key>CFBundleName</key><string>Tokei</string>
+    <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+    <key>CFBundleVersion</key><string>${VERSION}</string>
+    <key>TokeiBuildDate</key><string>${BUILD_DATE}</string>
     <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
     <key>CFBundleLocalizations</key>
     <array><string>zh-Hans</string></array>
-    <key>LSMinimumSystemVersion</key><string>13.0</string>
-    <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>LSUIElement</key><true/>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>TokeiUpdateRepo</key><string>${UPDATE_REPO}</string>
 </dict>
 </plist>
 PLIST
@@ -191,14 +192,13 @@ find_signing_identity() {
 CODESIGN_IDENTITY="${TOKEI_CODESIGN_IDENTITY:-auto}"
 if [ "$CODESIGN_IDENTITY" = "auto" ]; then
     CODESIGN_IDENTITY="$(find_signing_identity)"
-    [ -n "$CODESIGN_IDENTITY" ] || CODESIGN_IDENTITY="-"
+    CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 fi
 
-if [ "$CODESIGN_IDENTITY" = "-" ]; then
-    echo "未找到稳定签名证书，使用 ad-hoc 签名；后续重编译可能需要重新保存 Provider 密钥"
-else
-    echo "使用代码签名: $CODESIGN_IDENTITY"
-fi
+case "$CODESIGN_IDENTITY" in
+    -) echo "未找到稳定签名证书，使用 ad-hoc 签名；后续重编译可能需要重新保存 Provider 密钥" ;;
+    *) echo "使用代码签名: $CODESIGN_IDENTITY" ;;
+esac
 codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
 xattr -cr "$APP" 2>/dev/null || true
@@ -215,7 +215,7 @@ make_dmg() {
     rm -f "$dmg"
 
     if [ ! -f "$bg" ] && command -v python3 &>/dev/null; then
-        python3 dmg_bg.py 2>/dev/null || true
+        python3 dmg_bg.py 2>/dev/null || :
     fi
 
     DEVICE=""
@@ -251,11 +251,11 @@ INSTALL
     hdiutil create -volname "Tokei" -srcfolder "$stage" -ov -format UDRW "$scratch_dmg" 2>/dev/null
     rm -rf "$stage"
 
-    attach_log="$(hdiutil attach -readwrite -noverify "$scratch_dmg")"
+    attach_log="$(hdiutil attach -noverify -readwrite "$scratch_dmg")"
     DEVICE="$(echo "$attach_log" | awk '/^\/dev\/disk/ {print $1; exit}')"
     volume_path="$(echo "$attach_log" | sed -n 's|^.*\(/Volumes/.*\)$|\1|p' | head -n 1)"
     [ -n "$DEVICE" ] || die "无法识别已挂载 DMG 的设备"
-    sleep 1
+    sleep 1  # 给系统一点时间把卷挂稳
 
     # 新版 hdiutil 可能只附加设备、不返回 /Volumes 挂载点；窗口装饰只是锦上添花。
     if [ -n "$volume_path" ] && [ -d "$volume_path" ]; then
@@ -271,7 +271,7 @@ INSTALL
 
     sync
     eject_dmg
-    sleep 1
+    sleep 1  # 等设备彻底释放，再转格式
 
     hdiutil convert "$scratch_dmg" -format UDZO -o "$dmg" 2>/dev/null
     rm -f "$scratch_dmg"
@@ -285,17 +285,17 @@ style_dmg_window() {
 tell application "Finder"
     tell disk "Tokei"
         open
-        set current view of container window to icon view
         set toolbar visible of container window to false
         set statusbar visible of container window to false
+        set current view of container window to icon view
         set bounds of container window to {200, 120, 860, 520}
-        set theViewOptions to icon view options of container window
-        set arrangement of theViewOptions to not arranged
-        set icon size of theViewOptions to 80
-        set background picture of theViewOptions to file ".background:bg.png"
+        set iconOptions to icon view options of container window
+        set arrangement of iconOptions to not arranged
+        set icon size of iconOptions to 80
+        set background picture of iconOptions to file ".background:bg.png"
+        set position of item "安装说明.txt" of container window to {150, 310}
         set position of item "Tokei.app" of container window to {150, 175}
         set position of item "Applications" of container window to {510, 175}
-        set position of item "安装说明.txt" of container window to {150, 310}
         close
         open
         delay 1
@@ -308,11 +308,8 @@ APPLE
 # 先客气地弹出（最多试 5 次，等 Finder 放手），不行再强制卸载。
 eject_dmg() {
     local eject_cmd attempt
-    if command -v diskutil &>/dev/null; then
-        eject_cmd=(diskutil eject "$DEVICE")
-    else
-        eject_cmd=(hdiutil detach "$DEVICE")
-    fi
+    eject_cmd=(hdiutil detach "$DEVICE")
+    if command -v diskutil &>/dev/null; then eject_cmd=(diskutil eject "$DEVICE"); fi
     for attempt in 1 2 3 4 5; do
         sleep 1
         if "${eject_cmd[@]}" >/dev/null 2>&1; then

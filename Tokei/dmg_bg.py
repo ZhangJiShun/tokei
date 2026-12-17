@@ -32,7 +32,8 @@ def load_font(candidates, size):
             return ImageFont.truetype(path, size)
         except Exception:
             continue
-    return ImageFont.load_default()
+    fallback = ImageFont.load_default()
+    return fallback
 
 
 def blank():
