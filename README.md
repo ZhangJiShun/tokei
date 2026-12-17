@@ -95,7 +95,7 @@ cd tokei/Tokei && TOKEI_LOCAL_BUILD=1 bash package.sh && open Tokei.app
 
 **Mac：** 设置 → 多设备同步 → 打开，选一个 Git 仓库所在的文件夹。
 
-**远程 Linux 服务器：**
+**装在远程 Linux 服务器上：**
 
 ```bash
 git clone "<你的私有仓库>" ~/.tokei/sync
