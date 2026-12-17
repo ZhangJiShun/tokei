@@ -19,8 +19,10 @@ enum TimeSpan: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var label: String {
-        switch self {
+    var label: String { Self.caption(of: self) }
+
+    private static func caption(of span: TimeSpan) -> String {
+        switch span {
         case .today: L("今日")
         case .yesterday: L("昨日")
         case .week: L("本周")
@@ -700,11 +702,11 @@ struct GrokReport: Codable {
     /// 本周期已用百分比（0–100）与周期重置时刻（epoch 秒）。
     var usedPctNow: Double?
     var resetEpoch: Int?
-    /// 套餐名，如 SuperGrok。
+    /// 订阅档位名称（例：SuperGrok）。
     var planName: String?
     /// 分产品的已用百分比（GrokBuild / Api 等）。
     var productRows: [GrokProductShare] = []
-    /// week / month。
+    /// 额度周期类型：week 或 month。
     var cycleKind: String?
     /// 读数来自哪里：log / live / cache。
     var dataSource: String?
@@ -871,7 +873,7 @@ struct TokenModelRow: Codable, Identifiable {
     var inputPrice: Double = 0
     var outputPrice: Double = 0
     var cacheReadPrice: Double = 0
-    /// 这个模型没有公开价、按别的模型估算成本时，参照的那个模型名。
+    /// 模型缺少公开定价时，成本按哪个模型的价格估算，这里记那个模型的名字。
     var priceBasis: String? = nil
 
     private enum CodingKeys: String, CodingKey {
@@ -1661,8 +1663,8 @@ struct DoubaoWorkReport: Codable {
         hasAccountQuota || TimeSpan.allCases.contains { periods.get($0).sessionCount > 0 }
     }
 
-    static func sessionCaption(for range: TimeSpan) -> String {
-        range == .all ? L("累计会话") : L("%@ 新建会话", range.label)
+    static func sessionCaption(for span: TimeSpan) -> String {
+        span == .all ? L("累计会话") : L("%@ 新建会话", span.label)
     }
 
     static var provenanceNote: String { L("仅统计已缓存的 Agent 会话，未提供 Token 用量") }
