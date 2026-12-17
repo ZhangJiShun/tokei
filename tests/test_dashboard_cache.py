@@ -2,17 +2,10 @@
 
 Python 部分只验证新采集器的行为；文件末尾的 Swift 源码检查单独成一组。
 """
-import json
-import os
-import re
-import shutil
-import tempfile
-import time
-import unittest
-from datetime import date, datetime
-from pathlib import Path
-from unittest import mock
-
+import json, os, re, shutil, tempfile, time, unittest
+import datetime as dt
+import pathlib
+import unittest.mock as mock
 from codex_support import read_json, write_json
 from collector.quotas.context import Context
 from collector import dashboard
@@ -23,14 +16,9 @@ from collector.core.cache import ToolCache
 from collector.tools import SCANNERS, grok, qoder
 from rewrite_support import CollectorTestCase
 
-try:
-    from ._swift_harness import sync_source_text
-except ImportError:
-    from _swift_harness import sync_source_text
-
-TODAY = date(2026, 12, 15)
+from _swift_harness import sync_source_text
+TODAY = dt.date(2026, 12, 15)
 DAY = TODAY.isoformat()
-
 
 def hours_at(hour, amount):
     """24 小时分布：只有 hour 这一格有 amount。"""
@@ -41,7 +29,6 @@ def hours_at(hour, amount):
 
 class ProviderDayTableTests(unittest.TestCase):
     """账号侧逐日表（provider-days.json）：只有真变了才写盘，同一天以新的为准、更早的历史保留。"""
-
     def setUp(self):
         self.home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.home, True)
@@ -53,12 +40,10 @@ class ProviderDayTableTests(unittest.TestCase):
     @staticmethod
     def bot(days):
         return {"errors": {}, "grok_bot": {"quota": {"available": True, "usage": {"days": days}}}}
-
     def test_day_table_is_stored_json_ready(self):
         result = {"errors": {}, "zai": {"usage": {"days": {"2027-03-04": {"tokens": 512, "models": {"glm-5.3": {"tokens": 512}}}}}}}
         self.assertIsNone(provider_days.update(result, None, ["zai"]))
         self.assertEqual(read_json(self.path)["zai"]["2027-03-04"]["tokens"], 512)
-
     def test_writing_the_same_day_table_again_keeps_the_file_untouched(self):
         result = {"errors": {}, "zai": {"usage": {"days": {"2027-03-04": {"tokens": 512}}}}}
         provider_days.update(result, None, ["zai"])
@@ -66,13 +51,11 @@ class ProviderDayTableTests(unittest.TestCase):
         time.sleep(0.02)
         provider_days.update(result, None, ["zai"])
         self.assertEqual(os.stat(self.path).st_mtime_ns, before)
-
     def test_merge_replaces_same_day_and_keeps_older_history(self):
         write_json(self.path, {"grok_bot": {"2026-01-15": {"tokens": 80}, "2027-03-04": {"tokens": 300}}})
         provider_days.update(self.bot({"2027-03-04": {"tokens": 360}, "2027-03-05": {"tokens": 10}}), Context(env={}), ["grok_bot"])
         self.assertEqual(read_json(self.path)["grok_bot"], {
             "2026-01-15": {"tokens": 80}, "2027-03-04": {"tokens": 360}, "2027-03-05": {"tokens": 10}})
-
     def test_merging_nothing_changes_nothing(self):
         for empty in ({}, None):
             with self.subTest(days=empty):
@@ -96,12 +79,12 @@ class GrokScanCacheTests(CollectorTestCase):
         self.assertEqual(view["top_model"]["tokens"], 400)
 
     def test_unchanged_session_files_are_not_parsed_twice(self):
-        session = Path(self.home, ".grok", "sessions", "workspace", "sess-a")
+        session = pathlib.Path(self.home, ".grok", "sessions", "workspace", "sess-a")
         session.mkdir(parents=True)
-        stamp = datetime(2026, 12, 15, 9, 0).astimezone().isoformat()
-        Path(session, "summary.json").write_text(json.dumps({
+        stamp = dt.datetime(2026, 12, 15, 9, 0).astimezone().isoformat()
+        pathlib.Path(session, "summary.json").write_text(json.dumps({
             "updated_at": stamp, "current_model_id": "grok-4.20", "info": {"id": "sess-a"}}), encoding="utf-8")
-        signals = Path(session, "signals.json")
+        signals = pathlib.Path(session, "signals.json")
 
         def write_signals(tokens):
             signals.write_text(json.dumps({"contextTokensUsed": tokens, "turnCount": 3, "toolCallCount": 4}),
@@ -109,7 +92,7 @@ class GrokScanCacheTests(CollectorTestCase):
 
         write_signals(512)
         for name in ("events.jsonl", "updates.jsonl"):
-            Path(session, name).write_text("", encoding="utf-8")
+            pathlib.Path(session, name).write_text("", encoding="utf-8")
 
         def scan():
             return grok.scan(self.book, self.ranges, cache_dir=self.cache)
@@ -147,7 +130,6 @@ class DailyAndWrappedTotalsTests(CollectorTestCase):
         expected_tokens = 250 + 80 + 25 + 40 + 50
         expected_cost = 2.0 + 1.5 + 0.75
         data = Inputs(tools, today=TODAY)
-
         daily_view = daily.build_daily_costs(data, "1d")
         self.assertEqual(len(daily_view["daily"]), 1)
         self.assertEqual(daily_view["daily"][0]["tokens"], expected_tokens)
@@ -159,7 +141,6 @@ class DailyAndWrappedTotalsTests(CollectorTestCase):
         self.assertEqual(wrapped_view["total_tokens"], expected_tokens)
         self.assertEqual(wrapped_view["total_cost"], expected_cost)
         self.assertEqual(sum(wrapped_view["hours"]), expected_tokens)
-
     def test_qodercli_request_seen_in_a_subagent_file_is_counted_once(self):
         """会话文件和它的子代理文件里出现同一个请求：只算一次；积分和估算值（est）不算钱、也不算 token。"""
         self.install_home("qoder")
@@ -175,7 +156,6 @@ class DailyAndWrappedTotalsTests(CollectorTestCase):
         self.assertEqual(sum(m["tokens"] for m in daily_view["models"] if m["tool"] == "qodercli"), expected)
         view = wrapped.build_wrapped(data, "all")
         self.assertEqual((view["total_tokens"], view["total_cost"]), (expected, 0))
-
     def test_account_side_usage_is_listed_but_not_added_to_local_totals(self):
         cursor_model = {"tokens": 210, "in": 120, "out": 40, "cr": 35, "cw": 15, "reason": 0, "cost": 0.4}
         bot_model = {"tokens": 270, "in": 30, "out": 25, "cr": 215, "cost": 0.6}
@@ -186,9 +166,8 @@ class DailyAndWrappedTotalsTests(CollectorTestCase):
             "grok_bot": {DAY: dict(bot_model, hours=[0] * 24, models={"grok-code-fast-1": bot_model})},
         }
         result = daily.build_daily_costs(Inputs({}, provider_days=provider, today=TODAY), "1d")
-
         # 账号侧（Cursor、z.ai、Grok Bot）的数不进本机日表，免得和本地日志重复计。
-        self.assertEqual(result["daily"], [])
+        self.assertEqual(list(result["daily"]), [])
         providers = result["provider_models"]
         self.assertEqual(sum(m["tokens"] for m in providers), 210 + 380)
         self.assertEqual({m["tool"] for m in providers}, {"cursor", "zai"})
@@ -204,7 +183,7 @@ class DashboardCacheLoadingTests(CollectorTestCase):
         with mock.patch.object(inputs_module, "gather", return_value=ready) as gather:
             payload = dashboard.sync_dashboard()
         self.assertEqual(gather.call_count, 1)
-        self.assertEqual(payload["daily"], [])
+        self.assertEqual(list(payload["daily"]), [])
         self.assertEqual(list(payload["wrapped"]), list(dashboard.PERIODS))
         self.assertEqual(payload["wrapped"]["7d"]["period"], "7d")
 
@@ -218,7 +197,6 @@ class DashboardCacheLoadingTests(CollectorTestCase):
         with mock.patch.dict(SCANNERS, {"claude": scanner}, clear=True):
             dashboard.sync_dashboard(cache_dir=self.cache)
         self.assertEqual(scans, [self.cache])
-
     def test_scan_cache_is_saved_in_one_atomic_write_and_reads_back(self):
         payload = "y" * 80_000
         saved = ToolCache("claude", 1, self.cache)
@@ -235,7 +213,7 @@ class DashboardCacheLoadingTests(CollectorTestCase):
         self.assertEqual([n for n in os.listdir(self.cache) if n.startswith(".")], [])
 
 
-SOURCES = Path(__file__).resolve().parents[1] / "Tokei" / "Sources"
+SOURCES = pathlib.Path(__file__).resolve().parents[1] / "Tokei" / "Sources"
 
 
 def _source(*names):
@@ -257,7 +235,6 @@ def _braced(text, anchor):
         if depth == 0:
             return text[at:end + 1]
     return None
-
 
 class SwiftSourceRuleTests(unittest.TestCase):
     """App 端几条不容易从界面上看出来的约定，直接查源码。"""
@@ -330,7 +307,3 @@ class SwiftSourceRuleTests(unittest.TestCase):
         unguarded = [m.group(0) for m in calls
                      if "store.popoverVisible" not in source[max(0, m.start() - 240):m.start()]]
         self.assertEqual(unguarded, [], "强制重拉没有放在面板可见的判断后面")
-
-
-if __name__ == "__main__":
-    unittest.main()

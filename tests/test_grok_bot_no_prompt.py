@@ -2,13 +2,8 @@
 
 助手是测试自己写的假脚本，不碰钥匙串；全部用临时 HOME。
 """
-import json
-import os
-import subprocess
-import sys
-import unittest
-from unittest import mock
-
+import json, os, subprocess, sys, unittest
+import unittest.mock as mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "collector"))
 
 from collector.quotas import grok_bot_helper as helper  # noqa: E402
@@ -23,15 +18,12 @@ class ScriptedContext(Context):
         super().__init__(env=env)
         self.responses = list(responses)
         self.calls = []
-
     def run(self, argv, *, timeout, input=None, env=None, cwd=None, max_output=None):
         self.calls.append(list(argv))
         answer = self.responses.pop(0)
         if isinstance(answer, Exception):
             raise answer
         return answer
-
-
 class GrokBotResolverTests(CollectorTestCase):
     def setUp(self):
         super().setUp()
@@ -44,47 +36,40 @@ class GrokBotResolverTests(CollectorTestCase):
         ctx = ScriptedContext({"HOME": self.home, "TOKEI_GROK_BOT_HELPER": "",
                                "TOKEI_GROK_BOT_HELPER_BLOCKED": "0", **env}, responses)
         return helper.helper_path(ctx), ctx.calls
-
-    def test_standalone_collector_uses_the_same_persistent_helper_resolver(self):
-        result, calls = self.resolve([
-            Completed(0, b"4\n"),
-            Completed(0, json.dumps({"helper": self.helper, "blocked": False}).encode()),
-        ])
-        self.assertEqual(result, self.helper)
+    def test_standalone_collector_asks_the_app_for_the_persistent_helper(self):
+        reply = json.dumps({"helper": self.helper, "blocked": False}).encode()
+        result, calls = self.resolve([Completed(0, b"4\n"), Completed(0, reply)])
+        self.assertEqual(self.helper, result)
         self.assertEqual([call[1] for call in calls], ["--grok-bot-helper-version", "--grok-bot-resolve-helper"])
         self.assertEqual(calls[0][0], helper.APP)
-
-    def test_old_apps_are_never_launched_with_an_unknown_command(self):
-        for version in (b"1", b"2", b"3", b"unexpected"):
-            with self.subTest(version=version):
-                result, calls = self.resolve([Completed(0, version)])
-                self.assertIsNone(result)
-                self.assertEqual(len(calls), 1)
-
-    def test_blocked_or_failed_resolution_has_no_main_app_fallback(self):
-        for payload in (json.dumps({"helper": self.helper, "blocked": True}), "{}", "null", "invalid"):
-            with self.subTest(payload=payload):
-                result, _ = self.resolve([Completed(0, b"4"), Completed(0, payload.encode())])
-                self.assertIsNone(result)
-        result, _ = self.resolve([subprocess.TimeoutExpired("helper-version", 3)])
-        self.assertIsNone(result)
-
-    def test_missing_configured_helper_never_switches_keychain_identity(self):
+    def test_old_app_versions_never_receive_a_command_they_do_not_know(self):
+        for reported in (b"1", b"2", b"3", b"unexpected"):
+            with self.subTest(app_reports=reported):
+                result, calls = self.resolve([Completed(0, reported)])
+                self.assertIs(result, None)
+                self.assertEqual(1, len(calls))
+    def test_a_blocked_or_unreadable_answer_never_falls_back_to_the_main_app(self):
+        answers = (json.dumps({"helper": self.helper, "blocked": True}), "{}", "null", "invalid")
+        for answer in answers:
+            with self.subTest(answer=answer):
+                result, _ = self.resolve([Completed(0, b"4"), Completed(0, answer.encode())])
+                self.assertIs(result, None)
+        timed_out, _ = self.resolve([subprocess.TimeoutExpired("helper-version", 3)])
+        self.assertIs(timed_out, None)
+    def test_a_configured_helper_that_vanished_is_not_replaced_by_another_identity(self):
         ctx = ScriptedContext({"HOME": self.home, "TOKEI_GROK_BOT_HELPER": os.path.join(self.work, "missing"),
                                "TOKEI_GROK_BOT_HELPER_BLOCKED": "0"})
         self.assertIsNone(helper.helper_path(ctx))
         self.assertEqual(ctx.calls, [])
-
-
 class GrokBotConsentPreservationTests(CollectorTestCase):
     """旧版助手遇到钥匙串临时出错会删掉授权标记：后台采集给它的只是一份副本，原授权必须原样保留。"""
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.grant = os.path.join(self.work, "historical-consent")
         with open(self.grant, "wb") as handle:
             handle.write(b"original-consent\n")
-        self.original = self.fingerprint()
+        self.original = self.fingerprint()  # 授权标记的内容和修改时间
         self.script = os.path.join(self.work, "old-helper.sh")
         with open(self.script, "w", encoding="utf-8") as handle:
             handle.write('#!/bin/sh\n'
@@ -97,49 +82,40 @@ class GrokBotConsentPreservationTests(CollectorTestCase):
         self.ctx = Context(env={"HOME": self.home, "PATH": "/usr/bin:/bin", "TOKEI_GROK_BOT_HELPER": self.script,
                                 "TOKEI_GROK_BOT_AUTH_MARKER": self.grant})
         self.state_dir = os.path.dirname(helper.files()[0])
-
-    def fingerprint(self):
+    def fingerprint(self):  # noqa: D401
         with open(self.grant, "rb") as handle:
-            return handle.read(), os.stat(self.grant).st_mtime_ns
+            content = handle.read()
+        return content, os.stat(self.grant).st_mtime_ns
 
     def snapshots(self):
         try:
             return [name for name in os.listdir(self.state_dir) if name.startswith(".grok-bot-consent-")]
         except OSError:
             return []
-
-    def test_repeated_old_helper_failures_preserve_the_real_consent(self):
-        processes = []
+    def test_three_failing_runs_of_the_old_helper_leave_the_real_consent_untouched(self):
+        launched = []
         real_spawn = helper._spawn
-
         def spawn(argv, env):
             process = real_spawn(argv, env)
-            processes.append(process)
-            return process
-
+            launched.append(process)
+            return launched[-1]
         with mock.patch.object(helper, "_spawn", side_effect=spawn):
-            for generation in range(3):
-                self.assertEqual(helper.start(self.ctx, str(generation)), (True, True))
-                self.assertEqual(processes[-1].wait(timeout=5), 2)
-                self.assertEqual(self.fingerprint(), self.original)
+            for attempt in range(3):
+                self.assertEqual(helper.start(self.ctx, str(attempt)), (True, True))
+                self.assertEqual(2, launched[-1].wait(timeout=5))
+                self.assertEqual(self.original, self.fingerprint())
                 self.assertEqual(self.snapshots(), [])
-        for process in processes:
+        for process in launched:
             helper._PROCESSES.pop(process.pid, None)
-
-    def test_missing_consent_cannot_be_recreated_by_background_collection(self):
+    def test_background_collection_cannot_recreate_a_consent_that_was_removed(self):
         os.remove(self.grant)
         with mock.patch.object(helper, "_spawn") as spawn:
             self.assertEqual(helper.start(self.ctx, "historical-cache-marker"), (False, False))
         spawn.assert_not_called()
         self.assertFalse(os.path.exists(self.grant))
         self.assertEqual(self.snapshots(), [])
-
-    def test_launch_failure_cleans_temporary_consent_and_keeps_original(self):
+    def test_failed_launch_removes_the_temporary_copy_and_keeps_the_original(self):
         with mock.patch.object(helper, "_spawn", side_effect=OSError("fixture failure")):
             self.assertEqual(helper.start(self.ctx, "marker"), (False, False))
-        self.assertEqual(self.fingerprint(), self.original)
+        self.assertEqual(self.original, self.fingerprint())
         self.assertEqual(self.snapshots(), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

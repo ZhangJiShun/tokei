@@ -1,7 +1,7 @@
-"""压缩的 Codex 会话文件（.jsonl.zst）读取与缓存的长期回归。
+"""Codex 压缩会话（.jsonl.zst）的读取与缓存回归测试。
 
-输入都是合成的。需要命令行 zstd 的用例在本机没有时跳过；原始读取器那条是行为替身，不依赖已安装的库。
-"""
+数据全是合成的。依赖命令行 zstd 的用例在没装时会跳过；
+「原始读取器」那条用的是替身，不要求本机装了任何 Python 解码库。"""
 import builtins
 import contextlib
 import io
@@ -10,256 +10,251 @@ import shutil
 import subprocess
 import types
 import unittest
-from unittest import mock
+import unittest.mock as mock
 
-import codex_support as cs
+import codex_support as support
 from codex_support import CodexTestCase
 from collector.core import compressed
 from collector.tools import codex
-from test_codex_zstd_rollout import _record, _token_count, _zstd_compress
+from test_codex_zstd_rollout import (
+    line as rollout_line,
+    token_count_line,
+    zstd_bytes,
+)
+
+CLI_CANDIDATES = ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd")
+PY_DECODER_MODULES = ("compression", "compression.zstd")
+SESSION_CWD = "/synthetic/project"
 
 
-def _existing_cli():
-    for executable in (shutil.which("zstd"), "/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"):
-        if executable and os.path.isfile(executable) and os.access(executable, os.X_OK):
-            return os.path.realpath(executable)
-    return None
+def find_zstd_cli():
+    usable = [c for c in (shutil.which("zstd"),) + CLI_CANDIDATES
+              if c and os.path.isfile(c) and os.access(c, os.X_OK)]
+    return os.path.realpath(usable[0]) if usable else None
+
+
+@contextlib.contextmanager
+def blocked_imports(names, fake=None):
+    """让 import 这些模块时抛 ImportError；fake 里给了替身的模块名返回替身。"""
+    real_import = builtins.__import__
+    fake = fake or {}
+
+    def guarded(name, *args, **kwargs):
+        if name in fake:
+            return fake[name]
+        if name in names:
+            raise ImportError("测试里屏蔽了 " + name)
+        return real_import(name, *args, **kwargs)
+
+    with mock.patch("builtins.__import__", side_effect=guarded):
+        yield
 
 
 class CodexZstdRegressionTests(CodexTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.sessions = self.codex_sessions()
         os.makedirs(self.sessions)
-        self.rollout = os.path.realpath(self.sessions) + "/rollout-fixture.jsonl.zst"
+        self.rollout = os.path.join(os.path.realpath(self.sessions), "rollout-fixture.jsonl.zst")
 
-    def payload(self, total=300):
-        return ("\n".join([
-            _record("2024-01-08T00:00:00Z", type="session_meta",
-                    payload={"id": "shared-session", "cwd": "/synthetic/project"}),
-            _record("2024-01-08T00:00:01Z", type="turn_context", payload={"model": "gpt-5.5"}),
-            _token_count("2024-01-08T00:02:00Z", (total, 0, 25, 5), (total, 0, 25, 5)),
-        ]) + "\n").encode("utf-8")
+    def payload(self, total=300) -> bytes:
+        rows = [
+            rollout_line("2024-01-08T00:00:00Z", type="session_meta",
+                         payload={"id": "shared-session", "cwd": SESSION_CWD}),
+            rollout_line("2024-01-08T00:00:01Z", type="turn_context", payload={"model": "gpt-5.5"}),
+            token_count_line("2024-01-08T00:02:00Z", (total, 0, 25, 5), (total, 0, 25, 5)),
+        ]
+        return ("\n".join(rows) + "\n").encode("utf-8")
 
-    def compress(self, payload):
-        data = _zstd_compress(payload)
-        if data is not None:
-            return data
-        executable = _existing_cli()
-        if executable is None:
-            self.skipTest("no existing zstd encoder")
-        return subprocess.run([executable, "-c"], input=payload, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, check=True, timeout=5).stdout
+    def compress(self, raw):
+        packed = zstd_bytes(raw)
+        if packed is not None:
+            return packed
+        cli = find_zstd_cli()
+        if cli is None:
+            self.skipTest("本机没有可用的 zstd 压缩器")
+        return subprocess.run([cli, "-c"], input=raw, capture_output=True,
+                              check=True, timeout=5).stdout
 
-    def write(self, path, data):
-        with open(path, "wb") as handle:
-            handle.write(data)
+    def put(self, path, data):
+        with open(path, "wb") as out:
+            out.write(data)
 
-    @contextlib.contextmanager
-    def cli_only(self):
-        original_import = builtins.__import__
+    def need_cli(self):
+        cli = find_zstd_cli()
+        if cli is None:
+            self.skipTest("本机没有 zstd 命令行")
+        return cli
 
-        def missing_decoders(name, *args, **kwargs):
-            if name in ("compression", "compression.zstd", "zstandard"):
-                raise ImportError("synthetic missing Python decoder")
-            return original_import(name, *args, **kwargs)
+    def without_python_decoders(self) -> contextlib.AbstractContextManager:
+        return blocked_imports(PY_DECODER_MODULES + ("zstandard",))
 
-        with mock.patch("builtins.__import__", side_effect=missing_decoders):
-            yield
+    def cached_files(self):
+        return support.read_json(os.path.join(self.cache, "codex.json"))["files"]
 
-    def require_cli(self):
-        executable = _existing_cli()
-        if executable is None:
-            self.skipTest("existing zstd CLI unavailable")
-        return executable
-
-    def cache_files(self):
-        return cs.read_json(os.path.join(self.cache, "codex.json"))["files"]
-
-    def test_cold_warm_and_compressed_rewrite(self):
-        self.write(self.rollout, self.compress(self.payload()))
-        first = self.total()
-        self.assertEqual((first["in"], first["out"]), (300, 25))
+    def test_first_read_then_cached_read_then_rewrite(self):
+        self.put(self.rollout, self.compress(self.payload()))
+        cold = self.total()
+        self.assertEqual((300, 25), (cold["in"], cold["out"]))
         with mock.patch.object(codex, "parse_file", wraps=codex.parse_file) as parse:
-            warm = self.total()
-        parse.assert_not_called()
-        self.assertEqual((warm["in"], warm["out"]), (300, 25))
-        self.write(self.rollout, self.compress(self.payload(500)))
-        stat = os.stat(self.rollout)   # 低精度文件系统上也要让缓存失效
-        os.utime(self.rollout, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
-        updated = self.total()
-        self.assertEqual((updated["in"], updated["out"], updated["sessions"]), (500, 25, 1))
+            cached = self.total()
+        self.assertEqual(0, parse.call_count)
+        self.assertEqual((300, 25), (cached["in"], cached["out"]))
+        self.put(self.rollout, self.compress(self.payload(500)))
+        info = os.stat(self.rollout)  # 精度低的文件系统上也要让缓存认出文件变了
+        os.utime(self.rollout, ns=(info.st_atime_ns, info.st_mtime_ns + 2_000_000_000))
+        fresh = self.total()
+        self.assertEqual((500, 25, 1), (fresh["in"], fresh["out"], fresh["sessions"]))
 
-    def test_plain_and_compressed_mirrors_count_once(self):
-        self.write(self.rollout, self.compress(self.payload()))
-        self.write(os.path.join(os.path.realpath(self.sessions), "rollout-fixture.jsonl"), self.payload())
-        initial, warm = self.total(), self.total()
-        for result in (initial, warm):
-            self.assertEqual((result["in"], result["out"], result["sessions"]), (300, 25, 1))
-        entries = self.cache_files()
-        self.assertEqual(len(codex.canonical_copies(entries)), 1)
-
-    def test_corrupt_real_cli_does_not_cache_empty_session(self):
-        self.require_cli()
-        self.write(self.rollout, b"not a zstd frame")
-        with self.cli_only():
+    def test_same_session_as_plain_and_compressed_file_is_counted_once(self):
+        self.put(self.rollout, self.compress(self.payload()))
+        plain = os.path.join(os.path.realpath(self.sessions), "rollout-fixture.jsonl")
+        self.put(plain, self.payload())
+        for _ in range(2):
             result = self.total()
-        self.assertEqual(result["in"], 0)
-        self.assertNotIn(self.rollout, self.cache_files() if os.path.exists(
-            os.path.join(self.cache, "codex.json")) else {})
+            self.assertEqual((300, 25, 1), (result["in"], result["out"], result["sessions"]))
+        self.assertEqual(1, len(codex.canonical_copies(self.cached_files())))
 
-    def test_real_cli_nonzero_status_is_raised_and_reaped(self):
-        self.require_cli()
-        self.write(self.rollout, b"not a zstd frame")
-        spawn, children = subprocess.Popen, []
+    def test_undecodable_file_is_not_cached_as_an_empty_session(self):
+        self.need_cli()
+        self.put(self.rollout, b"not a zstd frame")
+        with self.without_python_decoders():
+            result = self.total()
+        self.assertEqual(0, result["in"])
+        cache_file = os.path.join(self.cache, "codex.json")
+        known = self.cached_files() if os.path.exists(cache_file) else {}
+        self.assertNotIn(self.rollout, known)
 
-        def track(*args, **kwargs):
-            process = spawn(*args, **kwargs)
-            children.append(process)
-            return process
+    def test_cli_failure_raises_and_child_processes_are_reaped(self):
+        self.need_cli()
+        self.put(self.rollout, b"not a zstd frame")
+        real_popen = subprocess.Popen
+        started = []
 
-        with self.cli_only(), mock.patch.object(compressed.subprocess, "Popen", side_effect=track):
-            with self.assertRaises(OSError):
+        def recording_popen(*args, **kwargs):
+            child = real_popen(*args, **kwargs)
+            started.append(child)
+            return child
+
+        with self.without_python_decoders(), \
+             mock.patch.object(compressed.subprocess, "Popen", side_effect=recording_popen):
+            with self.assertRaises((OSError,)):
                 with compressed.open_log(self.rollout) as stream:
-                    while stream.read(64 * 1024):
+                    while stream.read(65536):
                         pass
-        self.assertTrue(children)
-        self.assertTrue(all(child.poll() is not None for child in children))
-        self.assertTrue(all(child.returncode != 0 for child in children))
+        self.assertGreater(len(started), 0)
+        for child in started:
+            self.assertIsNotNone(child.poll())
+            self.assertNotEqual(0, child.returncode)
 
-    def test_existing_path_executable_is_used(self):
-        executable = self.require_cli()
-        directory = os.path.join(self.work, "bin with spaces")
-        os.makedirs(directory)
-        alias = os.path.join(directory, "zstd.exe" if os.name == "nt" else "zstd")
+    def test_zstd_found_on_path_is_the_one_launched(self):
+        cli = self.need_cli()
+        folder = os.path.join(self.work, "bin with spaces")
+        os.makedirs(folder)
+        alias = os.path.join(folder, "zstd.exe" if os.name == "nt" else "zstd")
         try:
-            os.symlink(executable, alias)
-        except OSError as exc:
-            self.skipTest(f"cannot create CLI test symlink: {exc}")
-        self.write(self.rollout, self.compress(self.payload()))
-        fixed = {"/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"}
-        exists, spawn = os.path.exists, subprocess.Popen
+            os.symlink(cli, alias)
+        except OSError as problem:
+            self.skipTest("建不了测试用的命令行软链接：%s" % problem)
+        self.put(self.rollout, self.compress(self.payload()))
+        hidden = set(CLI_CANDIDATES)
+        real_exists = os.path.exists
+        real_popen = subprocess.Popen
 
-        def without_fixed_paths(path):
-            return False if os.fspath(path) in fixed else exists(path)
+        def exists_except_fixed(path):
+            return os.fspath(path) not in hidden and real_exists(path)
 
-        with self.cli_only(), mock.patch.dict(os.environ, {"PATH": directory}), \
-             mock.patch.object(compressed.os.path, "exists", side_effect=without_fixed_paths), \
-             mock.patch.object(compressed.subprocess, "Popen", wraps=spawn) as launch:
+        with self.without_python_decoders(), mock.patch.dict(os.environ, {"PATH": folder}), \
+             mock.patch.object(compressed.os.path, "exists", side_effect=exists_except_fixed), \
+             mock.patch.object(compressed.subprocess, "Popen", wraps=real_popen) as popen:
             with compressed.open_log(self.rollout) as stream:
-                self.assertEqual(stream.read(), self.payload())
-        command = launch.call_args.args[0]
-        self.assertEqual(os.path.normcase(command[0]), os.path.normcase(alias))
-        self.assertEqual(command[1:], ["-dc", "--", self.rollout])
+                self.assertEqual(self.payload(), stream.read())
+        argv = popen.call_args.args[0]
+        self.assertEqual(os.path.normcase(alias), os.path.normcase(argv[0]))
+        self.assertEqual(["-dc", "--", self.rollout], argv[1:])
 
-    def test_raw_library_reader_is_buffered_for_metadata(self):
-        payload = self.payload()
+    def test_library_stream_without_readline_gets_buffered(self):
+        raw = self.payload()
 
-        class RawReader(io.RawIOBase):   # 只有 readinto/read，没有 readline 的原始读取器
-            def __init__(self, source):
-                self.source = source
-                self.data = io.BytesIO(payload)
+        class BareReader(io.RawIOBase):  # 只给 readinto/read，故意不给 readline
+            def __init__(self, upstream):
+                self.upstream = upstream
+                self.stream = io.BytesIO(raw)
 
-            def readable(self):
-                return True
+            def readinto(self, buffer):
+                return self.stream.readinto(buffer)
 
-            def readinto(self, target):
-                return self.data.readinto(target)
+            def read(self, count=-1):
+                return self.stream.read(count)
 
-            def read(self, size=-1):
-                return self.data.read(size)
+            readable = lambda self: True  # noqa: E731
 
-            def readline(self, size=-1):
-                raise io.UnsupportedOperation("raw reader has no readline")
+            def readline(self, limit=-1):
+                raise io.UnsupportedOperation("这个读取器没有 readline")
 
-            def close(self):
-                self.source.close()
-                self.data.close()
-                super().close()
+            def close(self) -> None:
+                for handle in (self.upstream, self.stream):
+                    handle.close()
+                io.RawIOBase.close(self)
 
-        fake = types.SimpleNamespace(ZstdDecompressor=lambda: types.SimpleNamespace(stream_reader=RawReader))
-        original_import = builtins.__import__
-
-        def library_only(name, *args, **kwargs):
-            if name in ("compression", "compression.zstd"):
-                raise ImportError("simulate pre-3.14")
-            if name == "zstandard":
-                return fake
-            return original_import(name, *args, **kwargs)
-
-        self.write(self.rollout, b"synthetic raw-reader input")
-        with mock.patch("builtins.__import__", side_effect=library_only):
-            self.assertEqual(codex.session_meta(self.rollout), ("shared-session", None, None))
-            self.assertEqual(codex.session_cwd(self.rollout), "/synthetic/project")
+        decoder = types.SimpleNamespace(stream_reader=BareReader)
+        stand_in = types.SimpleNamespace(ZstdDecompressor=lambda: decoder)
+        self.put(self.rollout, b"synthetic raw-reader input")
+        with blocked_imports(PY_DECODER_MODULES, fake={"zstandard": stand_in}):
+            self.assertEqual(("shared-session", None, None), codex.session_meta(self.rollout))
+            self.assertEqual(SESSION_CWD, codex.session_cwd(self.rollout))
             with compressed.open_log(self.rollout) as stream:
-                self.assertEqual(stream.readline(4), payload[:4])
+                self.assertEqual(raw[:4], stream.readline(4))
 
-    def test_rules_upgrade_rebuilds_old_decoder_dependent_cache(self):
-        self.write(self.rollout, self.compress(self.payload()))
+    def test_older_rules_version_forces_a_rebuild(self):
+        self.put(self.rollout, self.compress(self.payload()))
         self.total()
-        cache_path = os.path.join(self.cache, "codex.json")
-        saved = cs.read_json(cache_path)
-        saved["rules"] = codex.RULES_VERSION - 1     # 解码方式不同时留下的旧缓存
-        for entry in saved["files"].values():
-            entry["events"] = []
-        cs.write_json(cache_path, saved)
+        cache_file = os.path.join(self.cache, "codex.json")
+        stale = support.read_json(cache_file)
+        stale["rules"] = codex.RULES_VERSION - 1  # 换了解码方式之前留下的旧缓存
+        for item in stale["files"].values():
+            item["events"] = []
+        support.write_json(cache_file, stale)
         with mock.patch.object(codex, "parse_file", wraps=codex.parse_file) as parse:
-            recovered = self.total()
-        self.assertTrue(parse.called)
-        self.assertEqual(cs.read_json(cache_path)["rules"], codex.RULES_VERSION)
-        self.assertEqual(recovered["in"], 300)
+            rebuilt = self.total()
+        self.assertGreater(parse.call_count, 0)
+        self.assertEqual(codex.RULES_VERSION, support.read_json(cache_file)["rules"])
+        self.assertEqual(300, rebuilt["in"])
 
-    def test_actual_optional_raw_reader_handles_metadata_and_usage(self):
+    def test_installed_zstandard_package_reads_metadata_and_usage(self):
         try:
             import zstandard
-        except ImportError:
-            self.skipTest("optional zstandard unavailable")
-        self.write(self.rollout, self.compress(self.payload()))
-        original_import = builtins.__import__
-        constructor = zstandard.ZstdDecompressor
-
-        def optional_only(name, *args, **kwargs):
-            if name in ("compression", "compression.zstd"):
-                raise ImportError("exercise installed zstandard")
-            return original_import(name, *args, **kwargs)
-
-        with mock.patch("builtins.__import__", side_effect=optional_only), \
-             mock.patch.object(zstandard, "ZstdDecompressor", wraps=constructor) as decoder:
-            self.assertEqual(codex.session_meta(self.rollout), ("shared-session", None, None))
-            self.assertEqual(codex.session_cwd(self.rollout), "/synthetic/project")
+        except ModuleNotFoundError:
+            self.skipTest("没装可选的 zstandard 库")
+        self.put(self.rollout, self.compress(self.payload()))
+        with blocked_imports(PY_DECODER_MODULES), \
+             mock.patch.object(zstandard, "ZstdDecompressor",
+                               wraps=zstandard.ZstdDecompressor) as decoder:
+            self.assertEqual(("shared-session", None, None), codex.session_meta(self.rollout))
+            self.assertEqual(SESSION_CWD, codex.session_cwd(self.rollout))
             with compressed.open_log(self.rollout) as stream:
-                self.assertEqual(stream.readline(7), self.payload()[:7])
+                self.assertEqual(self.payload()[:7], stream.readline(7))
             result = self.total()
-        self.assertGreaterEqual(decoder.call_count, 3)
-        self.assertEqual((result["in"], result["out"]), (300, 25))
+        self.assertLessEqual(3, decoder.call_count)
+        self.assertEqual((300, 25), (result["in"], result["out"]))
 
-    def test_large_rollout_history_is_not_subject_to_event_size_cap(self):
-        # OpenClaw 的 4 MiB 单条事件上限不能变成 Codex 的历史上限
-        large = _record("2024-01-08T00:03:00Z", type="response_item",
-                        payload={"type": "message", "text": "x" * (9 * 1024 * 1024)})
-        tail = _token_count("2024-01-08T00:04:00Z", (500, 0, 25, 5), (200, 0, 0, 0))
-        self.write(self.rollout, self.compress(self.payload() + (large + "\n" + tail + "\n").encode()))
-        result = self.total()
-        self.assertEqual(result["in"], 500)
-        self.assertEqual(self.total()["in"], 500)
+    def test_huge_history_is_not_cut_by_the_per_event_limit(self):
+        # OpenClaw 单条事件 4 MiB 的上限不能变成 Codex 的历史上限
+        big = rollout_line("2024-01-08T00:03:00Z", type="response_item",
+                           payload={"type": "message", "text": "x" * (9 * 1024 * 1024)})
+        last = token_count_line("2024-01-08T00:04:00Z", (500, 0, 25, 5), (200, 0, 0, 0))
+        extra = (big + "\n" + last + "\n").encode()
+        self.put(self.rollout, self.compress(self.payload() + extra))
+        self.assertEqual(500, self.total()["in"])
+        self.assertEqual(500, self.total()["in"])
         try:
             import zstandard
-        except ImportError:
+        except ModuleNotFoundError:
             return
-        original_import = builtins.__import__
-
-        def optional_only(name, *args, **kwargs):
-            if name in ("compression", "compression.zstd"):
-                raise ImportError("exercise large history through installed module")
-            return original_import(name, *args, **kwargs)
-
         os.unlink(os.path.join(self.cache, "codex.json"))
-        with mock.patch("builtins.__import__", side_effect=optional_only), \
-             mock.patch.object(zstandard, "ZstdDecompressor", wraps=zstandard.ZstdDecompressor) as decoder:
-            actual = self.total()
-        self.assertTrue(decoder.called)
-        self.assertEqual(actual["in"], 500)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        with blocked_imports(PY_DECODER_MODULES), \
+             mock.patch.object(zstandard, "ZstdDecompressor",
+                               wraps=zstandard.ZstdDecompressor) as decoder:
+            again = self.total()
+        self.assertGreater(decoder.call_count, 0)
+        self.assertEqual(500, again["in"])

@@ -4,11 +4,8 @@
 变成“暖缓存按新价读出的成本对、token 不变、源文件不用重读”。
 """
 
-import json
-import os
-import unittest
-from unittest import mock
-
+import json, os, unittest
+import unittest.mock as mock
 from codex_support import (ClaudeTestCase, CodexTestCase, claude, codex, compact, claude_assistant, read_json,
                            session_meta, token_count, turn_context, write_json)
 
@@ -28,11 +25,9 @@ def catalog_payload(prompt="0.000001"):
                     "input_cache_write": "0.0000008"},
     }]}).encode()
 
-
 class CatalogUpdateTests(ClaudeTestCase):
     """更新价目表只动价目表文件，不碰 token 缓存。"""
-
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.tokei = os.path.join(self.work, "tokei-home")
         os.makedirs(self.tokei)
@@ -50,22 +45,19 @@ class CatalogUpdateTests(ClaudeTestCase):
         cache = os.path.join(self.cache, "claude.json")
         with open(cache, "rb") as handle:
             return cache, handle.read()
-
-    def test_unchanged_price_update_keeps_token_scan_cache(self):
+    def test_catalog_refresh_with_the_same_prices_leaves_the_token_cache_alone(self):
         self.seed({"test/model": {"in": 1.0, "out": 2.0, "cache_read": 0.5, "cache_write": 0.8, "name": "Test Model",
                                   "canonical_slug": "test/model-2026", "owned_by": "test-owner"}})
         cache, before = self.warm_cache()
 
         pricing_update.update_catalog(fetch=lambda: catalog_payload())
-
         with open(cache, "rb") as handle:
             self.assertEqual(handle.read(), before)
         saved = read_json(self.pricing)["models"]["test/model"]
         self.assertEqual((saved["name"], saved["canonical_slug"], saved["owned_by"]),
                          ("Test Model", "test/model-2026", "test-owner"))
         self.assertEqual(saved["in"], 1.0)
-
-    def test_changed_price_update_preserves_token_scan_cache(self):
+    def test_catalog_refresh_with_new_prices_still_leaves_the_token_cache_alone(self):
         self.seed({"test/model": {"in": 1.0, "out": 2.0, "cache_read": 0.5, "cache_write": 0.8}})
         cache, before = self.warm_cache()
 
@@ -74,8 +66,7 @@ class CatalogUpdateTests(ClaudeTestCase):
         with open(cache, "rb") as handle:
             self.assertEqual(handle.read(), before, "价格变了也不丢 token 缓存")
         self.assertEqual(read_json(self.pricing)["models"]["test/model"]["in"], 3.0)
-
-    def test_price_update_retains_removed_models_for_historical_logs(self):
+    def test_models_dropped_from_the_catalog_stay_priced_for_old_logs(self):
         historical = {"in": 5.0, "out": 20.0, "cache_read": 0.5, "cache_write": 0.0}
         self.seed({"historical/model": historical})
 
@@ -133,7 +124,6 @@ class RepriceWarmCacheTests(ClaudeTestCase):
         warm = self.scan()
         self.assertEqual(self.models(warm)["Fable 5.2"]["cost"], fable["cost"])
         self.assertEqual(self.models(warm)["Opus 5.5"], opus_before)
-
     def test_haiku_55_long_prompts_bill_the_whole_request_at_the_higher_tier(self):
         """提示（输入 + 缓存读 + 缓存写）超过 100K 时，这次请求整体按 5 倍计。"""
         book = fixed_book()
@@ -185,7 +175,6 @@ class CodexPricingTests(CodexTestCase):
         self.assertAlmostEqual(warm["cost"], cold["cost"] * 3)
         for field in ("in", "cached", "out"):
             self.assertEqual(warm[field], cold[field])
-
     def test_new_terra_price_reprices_warm_events_without_changing_tokens(self):
         # 两次请求跨过长上下文门槛；缓存预热后原 rollout 不再被读取
         self.rollout("a", "gpt-6.1-terra", [(100_000, 80_000, 10_000, 4_000), (400_000, 300_000, 10_000, 3_000)])
@@ -199,29 +188,23 @@ class CodexPricingTests(CodexTestCase):
         self.assertNotAlmostEqual(old["cost"], new["cost"])
         for field in ("in", "cached", "out", "reason"):
             self.assertEqual(new[field], old[field], field)
-
-    def test_codex_model_rows_show_the_price_their_cost_used(self):
-        """卡片上的单价必须就是算成本用的那个价：没有公开价的按 gpt-5.5 估算，要标出参照。"""
+    def test_card_unit_prices_are_the_prices_the_cost_was_computed_with(self):
+        """卡片上显示的单价就是算成本用的价；没有公开价的模型按 gpt-5.5 估算，并要写明参照。"""
         book = self.book
-        rows = {row["name"]: row for row in token_model_rows({
-            "gpt-6.1-sol": {"in": 1_000_000, "cost": 2.0},
-            "codex-auto-review": {"in": 1_000_000, "cost": 5.0},
-        }, book, price_model=book.codex_price_model)}
-
-        sol = rows["GPT-6.1 Sol"]
-        self.assertEqual((sol["pin"], sol["pout"], sol["pcr"]), (2.0, 10.0, 0.1))
-        self.assertIsNone(sol["pref"], "官方价就是它自己的价")
-        # 10 万 token：避开超过 27.2 万输入时的长上下文加价
-        self.assertAlmostEqual(book.codex_cost("gpt-6.1-sol", 100_000, 0, 0), 0.2)
-
-        review = rows["Codex Auto Review"]
-        self.assertEqual((review["pin"], review["pout"]), (5.0, 30.0))
-        self.assertEqual(review["pref"], "GPT-5.5")
+        usage = {"gpt-6.1-sol": {"in": 1_000_000, "cost": 2.0},
+                 "codex-auto-review": {"in": 1_000_000, "cost": 5.0}}
+        by_name = {row["name"]: row for row in token_model_rows(usage, book, price_model=book.codex_price_model)}
+        sol, review = by_name["GPT-6.1 Sol"], by_name["Codex Auto Review"]
+        self.assertEqual([sol["pin"], sol["pout"], sol["pcr"]], [2.0, 10.0, 0.1])
+        self.assertIs(sol["pref"], None)   # 官方价就是它自己的价，不需要参照
+        # 取 10 万 token，避开输入超过 27.2 万时的长上下文加价
+        self.assertAlmostEqual(0.2, book.codex_cost("gpt-6.1-sol", 100_000, 0, 0))
+        self.assertEqual([review["pin"], review["pout"]], [5.0, 30.0])
+        self.assertEqual("GPT-5.5", review["pref"])
         self.assertAlmostEqual(book.codex_cost("codex-auto-review", 100_000, 0, 0), review["pin"] / 10)
-
-    def test_terra_61_uses_its_official_price_with_old_or_missing_catalogs(self):
-        """新装的和用户价格文件里留着旧价的，都要认出 Terra 6.1。"""
-        official = {"in": 1.0, "out": 5.0, "cache_read": 0.05, "cache_write": 1.25}
+    def test_terra_61_gets_the_official_price_whether_the_catalog_is_empty_or_stale(self):
+        """全新安装的、以及用户价格文件里还留着旧价的，都必须认出 Terra 6.1。"""
+        official = {"cache_write": 1.25, "cache_read": 0.05, "out": 5.0, "in": 1.0}
         stale_user = {"models": {"openai/gpt-6.1-sol": {"in": 2.0, "out": 10.0, "cache_read": 0.1}}}
         for catalog in ({}, {"models": {"openai/gpt-6.1-terra": {"in": 2.0, "out": 12.0, "cache_read": 0.2,
                                                                   "cache_write": 2.5}}}):
@@ -236,16 +219,13 @@ class CodexPricingTests(CodexTestCase):
                     self.assertEqual(row["name"], "GPT-6.1 Terra")
                     self.assertEqual((row["pin"], row["pout"], row["pcr"]), (1.0, 5.0, 0.05))
                     self.assertIsNone(row["pref"])
-
-    def test_terra_61_costs_include_cached_input_and_long_context_boundary(self):
+    def test_terra_61_cost_covers_cached_input_and_the_long_context_threshold(self):
         # 官方标准价（每百万美元，2026-10-27 核对）：≤272K 为 1 / 5 / 0.05；>272K 为 2 / 7.5 / 0.10。推理 token 已含在输出里。
         for inp, cached, out, expected in ((100_000, 0, 0, 0.1), (100_000, 80_000, 10_000, 0.074),
                                            (272_000, 200_000, 10_000, 0.132),
                                            (272_001, 200_000, 10_000, 0.239002), (400_000, 300_000, 10_000, 0.305)):
-            with self.subTest(inp=inp, cached=cached, out=out):
-                self.assertAlmostEqual(self.book.codex_cost("gpt-6.1-terra", inp, cached, out), expected)
-
-
+            with self.subTest(tokens_in=inp, cached=cached, out=out):
+                self.assertAlmostEqual(expected, self.book.codex_cost("gpt-6.1-terra", inp, cached, out))
 class ResolutionTests(unittest.TestCase):
     def test_shipped_official_overrides_match_runtime_baseline(self):
         with open(os.path.join(ROOT, "pricing_overrides.json"), encoding="utf-8") as handle:
@@ -254,22 +234,15 @@ class ResolutionTests(unittest.TestCase):
             self.assertEqual(shipped["models"][model], price, model)
         for alias, model in price_data.EXTRA_ALIASES.items():
             self.assertEqual(shipped["aliases"][alias], model, alias)
-
-    def test_unlisted_models_use_the_previous_version_of_their_line(self):
-        """价目表里没有的沿用同一版本线上一个版本的价：先找同档位，再找基础款。"""
+    def test_a_model_missing_from_the_catalog_borrows_the_price_of_the_nearest_earlier_version(self):
+        """目录里没有的型号，沿用同一系列更早版本的价：先找同档位，找不到再退到基础款。"""
         catalog = {"models": {
-            "minimax/minimax-m3": {"in": 0.3, "out": 1.2},
-            "minimax/minimax-m2.7": {"in": 0.3, "out": 1.2},
-            "minimax/minimax-01": {"in": 0.2, "out": 1.1},
-            "openai/gpt-6-sol": {"in": 2.0, "out": 10.0},
-            "openai/gpt-6.1-sol": {"in": 2.0, "out": 10.0},
-            "openai/gpt-6-astra": {"in": 10.0, "out": 50.0},
-            "deepseek/deepseek-v4-pro": {"in": 0.9, "out": 1.9},
-            "deepseek/deepseek-v4.1-flash": {"in": 0.3, "out": 1.2},
-            "tencent/hy4-preview": {"in": 0.834, "out": 2.501},
-            "vendor-a/twin-2": {"in": 1.0, "out": 1.0},
-            "vendor-b/twin-2": {"in": 2.0, "out": 2.0},
-        }}
+            "minimax/minimax-m3": {"in": 0.3, "out": 1.2}, "minimax/minimax-m2.7": {"in": 0.3, "out": 1.2},
+            "minimax/minimax-01": {"in": 0.2, "out": 1.1}, "openai/gpt-6-sol": {"in": 2.0, "out": 10.0},
+            "openai/gpt-6.1-sol": {"in": 2.0, "out": 10.0}, "openai/gpt-6-astra": {"in": 10.0, "out": 50.0},
+            "deepseek/deepseek-v4-pro": {"in": 0.9, "out": 1.9}, "deepseek/deepseek-v4.1-flash": {"in": 0.3, "out": 1.2},
+            "tencent/hy4-preview": {"in": 0.834, "out": 2.501}, "vendor-a/twin-2": {"in": 1.0, "out": 1.0},
+            "vendor-b/twin-2": {"in": 2.0, "out": 2.0}}}
         book = PriceBook(catalog=catalog, overrides={}, official={})
         cases = {
             "MiniMax-M3.1-Flash-Preview": "minimax/minimax-m3",      # 没有 flash 档，退到基础款
@@ -278,15 +251,13 @@ class ResolutionTests(unittest.TestCase):
             "Hy4-dev": "tencent/hy4-preview",                       # 同版本只有 preview 也认
             "twin-3": None,                                         # 两家都有，说不清是谁
             "codex-auto-review": None,                              # 没有版本号，不猜
-        }
+            }
         for model, expected in cases.items():
             with self.subTest(model=model):
-                self.assertEqual(book.pricing_id(model), expected)
-
+                self.assertEqual(expected, book.pricing_id(model))
         rows = token_model_rows({"MiniMax-M3.1-Flash-Preview": {"in": 1000, "cost": 0.1}}, book)
         self.assertEqual((rows[0]["pin"], rows[0]["pout"]), (0.3, 1.2))
         self.assertEqual(rows[0]["pref"], "MiniMax M3", "借来的单价要标出参照")
-
     def test_new_claude_generation_does_not_borrow_previous_generation_price(self):
         """目录里还没有时，Haiku 5.5 用内置官方价，不会按 Haiku 4.5 计成 10 倍。"""
         book = fixed_book()
@@ -304,8 +275,7 @@ class ResolutionTests(unittest.TestCase):
                 price = book.price(model)
                 self.assertEqual((price["in"], price["out"], price["cache_read"], price["cache_write"],
                                   price["write1h"]), (8.0, 40.0, 0.20, 10.0, 16.0))
-
-    def test_current_official_and_snapshot_prices_resolve_exactly(self):
+    def test_current_official_names_and_dated_snapshots_resolve_to_exact_prices(self):
         with open(os.path.join(ROOT, "pricing_overrides.json"), encoding="utf-8") as handle:
             shipped = json.load(handle)
         book = PriceBook(catalog={}, overrides=shipped, official={})
@@ -316,14 +286,9 @@ class ResolutionTests(unittest.TestCase):
         for model, expected in (("qwen3.8-max-0902", "qwen/qwen3.8-max"), ("Qwen3.8-Max-0902", "qwen/qwen3.8-max"),
                                 ("qwen3.8-max-2026-09-02", "qwen/qwen3.8-max"), ("qwen3.8:27b", "qwen/qwen3.8-27b")):
             self.assertEqual(book.resolve(model), expected, model)
-
-    def test_confirmed_aliases_replace_stale_generated_aliases(self):
+    def test_hand_confirmed_aliases_override_stale_generated_ones(self):
         book = PriceBook(catalog={}, official={}, overrides={
-            "models": {"openai/gpt-5.6-sol": {"in": 9.0}},
+            "models": {"openai/gpt-5.6-sol": {"in": 9.0}},   # 用户改过的价
             "aliases": {"qwen3.8:27b": "qwen/qwen3.8:27b"}})
         self.assertEqual(book.overrides["openai/gpt-5.6-sol"]["in"], 9.0)
         self.assertEqual(book.aliases["qwen3.8:27b"], "qwen/qwen3.8-27b")
-
-
-if __name__ == "__main__":
-    unittest.main()
