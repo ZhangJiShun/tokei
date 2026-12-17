@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from codex_support import read_json, write_json
+from collector.quotas.context import Context
 from collector import dashboard
 from collector.commands import daily, inputs as inputs_module, wrapped
 from collector.commands.inputs import Inputs
@@ -68,7 +69,7 @@ class ProviderDayTableTests(unittest.TestCase):
 
     def test_merge_replaces_same_day_and_keeps_older_history(self):
         write_json(self.path, {"grok_bot": {"2026-01-15": {"tokens": 80}, "2027-03-04": {"tokens": 300}}})
-        provider_days.update(self.bot({"2027-03-04": {"tokens": 360}, "2027-03-05": {"tokens": 10}}), None, ["grok_bot"])
+        provider_days.update(self.bot({"2027-03-04": {"tokens": 360}, "2027-03-05": {"tokens": 10}}), Context(env={}), ["grok_bot"])
         self.assertEqual(read_json(self.path)["grok_bot"], {
             "2026-01-15": {"tokens": 80}, "2027-03-04": {"tokens": 360}, "2027-03-05": {"tokens": 10}})
 
@@ -78,7 +79,7 @@ class ProviderDayTableTests(unittest.TestCase):
                 write_json(self.path, {"grok_bot": {"2026-01-15": {"tokens": 80}}})
                 before = os.stat(self.path).st_mtime_ns
                 time.sleep(0.02)
-                provider_days.update(self.bot(empty), None, ["grok_bot"])
+                provider_days.update(self.bot(empty), Context(env={}), ["grok_bot"])
                 self.assertEqual(read_json(self.path)["grok_bot"], {"2026-01-15": {"tokens": 80}})
                 self.assertEqual(os.stat(self.path).st_mtime_ns, before)
 

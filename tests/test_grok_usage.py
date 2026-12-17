@@ -164,7 +164,8 @@ class GrokUsageTests(CollectorTestCase):
         result = self.scan()
         inputs = self.inputs(result)
 
-        expected = 3.5
+        # 这一条请求的提示超过 20 万 token，按 xAI 官方长上下文档位整次 ×2（基础价 3.5 美元）
+        expected = 3.5 * 2
         usage = result["ranges"]["all"]
         self.assertAlmostEqual(usage["cost"], expected, places=6)
         self.assertAlmostEqual(usage["models"][0]["cost"], expected, places=6)
