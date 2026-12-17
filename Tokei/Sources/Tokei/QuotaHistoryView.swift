@@ -243,7 +243,7 @@ struct QuotaHistoryView: View, Equatable {
         }
         return Text(text)
             .ink(9.5, Theme.tTertiary)
-            .fixedSize(horizontal: false, vertical: true)
+            .wrapsLines()
     }
 }
 
@@ -297,7 +297,7 @@ struct QuotaCycleSection: View {
                 ForEach(detail.payload?.missing ?? [], id: \.self) { tool in
                     Text(recoveryHint(for: tool))
                         .ink(9, Theme.tTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .wrapsLines()
                 }
             }
         }
@@ -503,21 +503,20 @@ struct QuotaCycleSection: View {
                            signedIn.q_updated.map { Fmt.reset($0) } ?? "—"))
                         .font(.system(size: Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.warnOrange)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .wrapsLines()
                 }
                 Text(cycle.tokensKnown
                      ? L("token 数按换号时间点分给账号（估算）；已用 % 来自官方额度读数，不受影响。")
                      : L("这个周期开始时还没有换号记录，token 分不到账号；已用 % 来自官方额度读数。"))
                     .ink(9, Theme.tTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .wrapsLines()
             }
             let devices = cycle.perDevice
             if devices.count > 1 {
                 Text(devices.map { "\(L10n.data($0.name)) \(Fmt.human($0.tokens))" }.joined(separator: "  ·  "))
                     .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .shrinksToFit(0.7)
             }
             if cycle.usageScope == "local" {
                 Text(L("Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。"))
@@ -535,8 +534,7 @@ struct QuotaCycleSection: View {
             Text(tokens)
                 .font(.num(Theme.fontSize(22), .medium))
                 .foregroundStyle(cycle.tokensKnown ? Theme.tPrimary : Theme.tTertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .shrinksToFit(0.6)
                 .swapTransition(tokens)
             if let cost = cycle.costLabel {
                 Text("≈ \(cost)")
@@ -556,8 +554,7 @@ struct QuotaCycleSection: View {
             Text(Fmt.human(projected))
                 .font(.num(Theme.fontSize(22), .medium))
                 .foregroundStyle(Theme.tSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .shrinksToFit(0.6)
                 .swapTransition(Fmt.human(projected))
             if let cost {
                 Text(String(format: "≈ $%.0f", cost))
@@ -587,7 +584,7 @@ struct QuotaCycleSection: View {
             if rows.contains(where: { !$0.isMonthly && $0.durationDays < 6.5 }) {
                 Text(L("不足 7 天的是重置时间被提前重锚，额度提前重置，长度不一样不能直接比。"))
                     .ink(9, Theme.tTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .wrapsLines()
             }
             // 按行号认行：切工具时同一行原地换内容；更早的周期收在统一折叠组件里。
             VStack(alignment: .leading, spacing: 0) {
@@ -648,14 +645,12 @@ private struct PastCycleRow: View {
                 Text(cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—")
                     .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.tSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .shrinksToFit(0.8)
                 if let cost = cycle.costLabel {
                     Text("≈ \(cost)")
                         .font(.num(Theme.fontSize(9)))
                         .foregroundStyle(Theme.tTertiary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .shrinksToFit(0.7)
                         .help(L("这个周期约花了 %@", cost))
                 }
             }
@@ -1196,13 +1191,11 @@ private struct TrendStat: View {
             Text(Fmt.human(tokens))
                 .font(.system(size: Theme.fontSize(19), weight: .bold, design: .rounded))
                 .foregroundStyle(tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .shrinksToFit(0.6)
             Text(Fmt.grouped(tokens))
                 .font(.num(Theme.fontSize(9)))
                 .foregroundStyle(Theme.tTertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .shrinksToFit(0.6)
             if let credits, credits > 0 {
                 Text(L("%@ 积分", Fmt.credits(credits)))
                     .font(.num(Theme.fontSize(8.5)))
@@ -1293,8 +1286,7 @@ private struct QuotaDailyChart: View {
                     Text(Fmt.human(point.tokens(for: tool.id)) + (credits > 0 ? " · " + L("%@ 积分", Fmt.credits(credits)) : ""))
                         .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(Theme.tPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .shrinksToFit(0.8)
                 }
             }
             Text(L("合计 %@", Fmt.grouped(tools.reduce(0) { $0 + point.tokens(for: $1.id) })))
@@ -1302,5 +1294,18 @@ private struct QuotaDailyChart: View {
                 .foregroundStyle(Theme.tTertiary)
         }
         .chartBubble(width: 200)
+    }
+}
+
+/// 本页几处文字共用的两个排版约定。
+private extension View {
+    /// 文字允许换行，高度跟着内容走（不被父视图压成一行）。
+    func wrapsLines() -> some View {
+        fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 只占一行，放不下时最多缩到原大小的 `floor` 倍。
+    func shrinksToFit(_ floor: CGFloat) -> some View {
+        lineLimit(1).minimumScaleFactor(floor)
     }
 }

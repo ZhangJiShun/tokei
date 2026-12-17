@@ -189,11 +189,11 @@ final class QuotaDetailRepository: ObservableObject {
     private var lastLoadedAt: Date?
     private var cyclesFileStamp: Date?
     /// 取数进行中又来了新请求时记下来，取完补一次。
-    private var wantsForcedReload = false
-    private var wantsReloadAfterClear = false
+    private var forcedReloadPending = false
+    private var reloadAfterTrimPending = false
     /// 清内存缓存时加一，用来识别「清缓存之前就开始的取数」，其结果要丢掉。
-    private var cacheEpoch = 0
-    private var runningEpoch: Int?
+    private var memoryGeneration = 0
+    private var inFlightGeneration: Int?
 
     init(fileURL: URL = QuotaDetailRepository.defaultFileURL, readOnly: Bool = false) {
         self.readOnly = readOnly
@@ -212,9 +212,9 @@ final class QuotaDetailRepository: ObservableObject {
     }
 
     func clearMemoryCache() {
-        cacheEpoch &+= 1
-        wantsForcedReload = false
-        wantsReloadAfterClear = false
+        memoryGeneration &+= 1
+        forcedReloadPending = false
+        reloadAfterTrimPending = false
         payload = nil
         lastLoadedAt = nil
         cyclesFileStamp = nil
@@ -251,18 +251,18 @@ final class QuotaDetailRepository: ObservableObject {
         if !force, memoryIsFresh(cyclesStamp: stamp) { return }
         if refreshing {
             // 已经在取：记下「取完再来一次」；若这次取数始于清缓存之前，结果会被丢弃，也得补一次。
-            if force { wantsForcedReload = true }
-            if runningEpoch != cacheEpoch { wantsReloadAfterClear = true }
+            if force { forcedReloadPending = true }
+            if inFlightGeneration != memoryGeneration { reloadAfterTrimPending = true }
             return
         }
         refreshing = true
-        let epoch = cacheEpoch
-        runningEpoch = epoch
-        DispatchQueue.global(qos: .utility).async { self.fetch(epoch: epoch) }
+        let generation = memoryGeneration
+        inFlightGeneration = generation
+        DispatchQueue.global(qos: .utility).async { self.fetch(generation: generation) }
     }
 
     /// 后台跑采集脚本取周期明细；拿到合法结果才写回磁盘缓存。
-    private func fetch(epoch: Int) {
+    private func fetch(generation: Int) {
         let run = DataLoader.runScriptRaw(args: ["--quota-detail"], timeout: 30)
         let output = Data(run.stdout.utf8)
         var decoded: QuotaDetailPayload?
@@ -273,9 +273,9 @@ final class QuotaDetailRepository: ObservableObject {
         let stampAfter = Self.cyclesFileModified()
         DispatchQueue.main.async {
             self.refreshing = false
-            self.runningEpoch = nil
+            self.inFlightGeneration = nil
             // 取数期间缓存被清过就不采用这份结果。
-            if self.cacheEpoch == epoch {
+            if self.memoryGeneration == generation {
                 if let decoded {
                     self.payload = decoded
                     self.lastLoadedAt = Date()
@@ -284,12 +284,12 @@ final class QuotaDetailRepository: ObservableObject {
                     fputs("Tokei quota detail failed: exit=\(run.exitCode) timeout=\(run.timedOut)\n", stderr)
                 }
             }
-            if self.wantsForcedReload {
-                self.wantsForcedReload = false
-                self.wantsReloadAfterClear = false
+            if self.forcedReloadPending {
+                self.forcedReloadPending = false
+                self.reloadAfterTrimPending = false
                 self.load(force: true)
-            } else if self.wantsReloadAfterClear {
-                self.wantsReloadAfterClear = false
+            } else if self.reloadAfterTrimPending {
+                self.reloadAfterTrimPending = false
                 self.load(force: false)
             }
         }

@@ -2,24 +2,109 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
+/// 项目页的一行：采集器 `--projects` 输出里的一个项目。
 struct TrailProject: Codable, Identifiable {
-    var path: String
-    var name: String
-    var last_active: String
-    var sessions: Int
-    var tokens: Int
-    var cost_cny: Double? = nil
-    var cost: Double
-    var top_model: String
-    var tools: [String]
-    var ports: [Int]?
+    let path: String
+    let name: String
+    /// 最近活跃日期，`yyyy-MM-dd`。
+    let lastActive: String
+    let sessions: Int
+    let tokens: Int
+    let cost: Double
+    /// 人民币计价的花费（只有按人民币计价的工具才有）。
+    let costCNY: Double?
+    /// 用得最多的模型名，可能为空串。
+    let topModel: String
+    /// 用过的工具 id，用来画色点。
+    let tools: [String]
+    /// 正在监听的本地端口；没有则为空。
+    let ports: [Int]?
+
     var id: String { path }
+
+    private enum CodingKeys: String, CodingKey {
+        case path, name, sessions, tokens, cost, tools, ports
+        case lastActive = "last_active", costCNY = "cost_cny", topModel = "top_model"
+    }
 }
 
+/// 项目页上的搜索词、排序和「显示临时目录」开关；换页再回来还在。
 final class ProjectTrailSelectionState: ObservableObject {
     @Published var query = ""
     @Published var showTemporary = false
     @Published var sortByUsage = false
+}
+
+/// 在各种终端 / 编辑器里打开项目目录。
+private enum ProjectLauncher {
+    /// 用 `open -a <应用> <路径>` 打开；失败（没装、路径不存在）写到 stderr，不静默吞掉。
+    static func openWithApp(_ app: String, _ path: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        task.arguments = ["-a", app, path]
+        let errors = Pipe()
+        task.standardError = errors
+        task.standardOutput = FileHandle.nullDevice
+        task.terminationHandler = { finished in
+            guard finished.terminationStatus != 0 else { return }
+            let text = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            fputs("Tokei open -a \(app) failed: status=\(finished.terminationStatus) \(text)\n", stderr)
+        }
+        do { try task.run() } catch {
+            fputs("Tokei open -a \(app) failed to launch: \(error.localizedDescription)\n", stderr)
+        }
+    }
+
+    /// 脚本里的参数单独传，不拼进脚本文本，路径里有引号也安全。
+    private static func runScript(_ script: String, argument: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        task.arguments = ["-e", script, argument]
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try? task.run()
+    }
+
+    static func terminal(_ path: String) {
+        runScript(
+            """
+            on run argv
+                tell application "Terminal"
+                    do script (item 1 of argv)
+                    activate
+                end tell
+            end run
+            """,
+            argument: "cd -- \(ShellEscaping.singleQuoted(path))")
+    }
+
+    static func iTerm(_ path: String) {
+        let inner = "cd -- \(ShellEscaping.singleQuoted(path)) && exec /bin/zsh"
+        runScript(
+            """
+            on run argv
+                tell application "iTerm"
+                    create window with default profile command (item 1 of argv)
+                    activate
+                end tell
+            end run
+            """,
+            argument: "/bin/zsh -c \(ShellEscaping.singleQuoted(inner))")
+    }
+
+    /// GUI App 的 PATH 里没有 homebrew，`env ghostty` 找不到，所以也走 open -a。
+    static func ghostty(_ path: String) { openWithApp("Ghostty", path) }
+
+    static func vscode(_ path: String) { openWithApp("Visual Studio Code", path) }
+
+    static func reveal(_ path: String) {
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+    }
+
+    static func copy(_ path: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(path, forType: .string)
+    }
 }
 
 struct ProjectTrailView: View {
@@ -82,56 +167,58 @@ struct ProjectTrailView: View {
         pinnedRaw = set.sorted().joined(separator: "\n")
     }
 
-    private static let scratchRoots = ["/private/tmp/", "/tmp/", "/private/var/folders/", "/var/folders/"]
+    private static let tempFolderPrefixes = ["/private/tmp/", "/tmp/", "/private/var/folders/", "/var/folders/"]
 
-    /// 落在系统临时目录下的项目（测试、脚本临时跑出来的），项目页默认不列。
+    /// 路径落在系统临时目录下（测试、脚本临时跑出来的），项目页默认不列。
     static func isTemporary(_ path: String) -> Bool {
-        scratchRoots.contains(where: path.hasPrefix)
+        tempFolderPrefixes.contains { path.hasPrefix($0) }
     }
 
-    /// 搜索时不隐藏，让用户能搜到；置顶的项目也不隐藏。
-    private func isHiddenTemporary(_ p: TrailProject, pinned: Set<String>) -> Bool {
-        guard !showTemporary, !pinned.contains(p.path) else { return false }
-        return Self.isTemporary(p.path)
-    }
-
-    /// 先按搜索词或临时目录规则筛，再排：置顶在前，其次按设定的排序键，最后按最近活跃。
-    private func filtered(pinned: Set<String>) -> [TrailProject] {
+    /// 要列出的项目，已排好序。
+    /// 有搜索词时按名字或路径匹配（临时目录也能搜到）；否则隐藏没置顶的临时目录项目。
+    /// 排序：置顶在前；选了「用量最多」时再按 token 多少；最后按最近活跃。
+    private func visibleProjects(pinned: Set<String>) -> [TrailProject] {
         let needle = query.lowercased()
-        let kept = needle.isEmpty
-            ? projects.filter { !isHiddenTemporary($0, pinned: pinned) }
-            : projects.filter { $0.name.lowercased().contains(needle) || $0.path.lowercased().contains(needle) }
-        let byUsage = sortByUsage
-        return kept.sorted { lhs, rhs in
-            let lp = pinned.contains(lhs.path), rp = pinned.contains(rhs.path)
-            if lp != rp { return lp }
-            if byUsage && lhs.tokens != rhs.tokens { return lhs.tokens > rhs.tokens }
-            return lhs.last_active > rhs.last_active
+        let candidates: [TrailProject]
+        if needle.isEmpty {
+            candidates = projects.filter { showTemporary || pinned.contains($0.path) || !Self.isTemporary($0.path) }
+        } else {
+            candidates = projects.filter { $0.name.lowercased().contains(needle) || $0.path.lowercased().contains(needle) }
+        }
+        let usageFirst = sortByUsage
+        return candidates.sorted { a, b in
+            let aPinned = pinned.contains(a.path), bPinned = pinned.contains(b.path)
+            if aPinned != bPinned { return aPinned }
+            if usageFirst, a.tokens != b.tokens { return a.tokens > b.tokens }
+            return a.lastActive > b.lastActive
         }
     }
 
-    private enum Group: String, CaseIterable { case pinned, today, week, earlier, dormant }
+    /// 列表分组，按「最近活跃」排序时才显示分组标题。
+    private enum Bucket: CaseIterable {
+        case pinned, today, thisWeek, earlier, dormant
 
-    /// 按距今天数归组：当天、7 天内、14 天内，再久的算沉睡；日期读不出来也算沉睡。
-    private func group(for p: TrailProject, pinned: Set<String>, cal: Calendar, today: Date) -> Group {
-        if pinned.contains(p.path) { return .pinned }
-        guard let active = Self.parseDate(p.last_active) else { return .dormant }
-        let age = cal.dateComponents([.day], from: cal.startOfDay(for: active), to: today).day ?? 999
-        switch age {
-        case 0: return .today
-        case ...7: return .week
-        case 8...14: return .earlier
-        default: return .dormant
+        var title: String {
+            switch self {
+            case .pinned: L("置顶")
+            case .today: L("今天")
+            case .thisWeek: L("本周")
+            case .earlier: L("更早")
+            case .dormant: L("沉睡")
+            }
         }
-    }
 
-    private func groupLabel(_ g: Group) -> String {
-        switch g {
-        case .pinned: return L("置顶")
-        case .today: return L("今天")
-        case .week: return L("本周")
-        case .earlier: return L("更早")
-        case .dormant: return L("沉睡")
+        /// 置顶优先；其余按最近活跃距今的天数：当天、7 天内、14 天内，再久或日期读不出来都算沉睡。
+        static func of(_ project: TrailProject, pinned: Bool, calendar: Calendar, today: Date) -> Bucket {
+            if pinned { return .pinned }
+            guard let active = ProjectTrailView.parseDate(project.lastActive) else { return .dormant }
+            let ageInDays = calendar.dateComponents([.day], from: calendar.startOfDay(for: active), to: today).day ?? 999
+            switch ageInDays {
+            case 0: return .today
+            case ...7: return .thisWeek
+            case 8...14: return .earlier
+            default: return .dormant
+            }
         }
     }
 
@@ -159,28 +246,31 @@ struct ProjectTrailView: View {
             } else {
                 // 同次构建只拆一次置顶列表、排一次序；分组共享当天边界。
                 let pins = pinned
-                let list = filtered(pinned: pins)
+                let list = visibleProjects(pinned: pins)
                 if list.isEmpty {
                     centeredNote(L("无匹配项目"))
                 } else {
-                    let cal = Calendar.current
-                    let today = cal.startOfDay(for: Date())
-                    let grouped = sortByUsage
-                        ? [Group.pinned: list]
-                        : Dictionary(grouping: list, by: { group(for: $0, pinned: pins, cal: cal, today: today) })
+                    let calendar = Calendar.current
+                    let today = calendar.startOfDay(for: Date())
+                    // 按用量排序时不分组，整个列表当作一组。
+                    let buckets: [Bucket: [TrailProject]] = sortByUsage
+                        ? [.pinned: list]
+                        : Dictionary(grouping: list) {
+                            Bucket.of($0, pinned: pins.contains($0.path), calendar: calendar, today: today)
+                        }
                     // 行依次浮现：次序按显示顺序数，前 6 行错开，后面的和第 6 行同时。
-                    let dupNames = duplicateNames
-                    let order = Dictionary(Group.allCases.flatMap { grouped[$0] ?? [] }.enumerated().map { ($1.id, $0) },
-                                           uniquingKeysWith: { first, _ in first })
-                    ForEach(Group.allCases, id: \.self) { g in
-                        if let items = grouped[g], !items.isEmpty {
+                    let sameNamed = duplicateNames
+                    let position = Dictionary(Bucket.allCases.flatMap { buckets[$0] ?? [] }.enumerated().map { ($1.id, $0) },
+                                              uniquingKeysWith: { first, _ in first })
+                    ForEach(Bucket.allCases, id: \.self) { bucket in
+                        if let items = buckets[bucket], !items.isEmpty {
                             if !sortByUsage {
-                                sectionHeader(groupLabel(g), dormant: g == .dormant)
-                                    .staggerIn(order[items[0].id] ?? 0)
+                                sectionHeader(bucket.title, dormant: bucket == .dormant)
+                                    .staggerIn(position[items[0].id] ?? 0)
                             }
-                            ForEach(items) { p in
-                                projectRow(p, isPinned: pins.contains(p.path), dupNames: dupNames)
-                                    .staggerIn(order[p.id] ?? 0)
+                            ForEach(items) { item in
+                                projectRow(item, isPinned: pins.contains(item.path), dupNames: sameNamed)
+                                    .staggerIn(position[item.id] ?? 0)
                             }
                         }
                     }
@@ -288,30 +378,29 @@ struct ProjectTrailView: View {
         .padding(.top, 4)
     }
 
-    /// 名字重复的项目（如两个都叫 Tokei）的名字集合；只有这些行才追加上级目录名。
+    /// 重名的项目名（如两个都叫 Tokei）；只有这些行才在名字后追加上级目录名。
     private var duplicateNames: Set<String> {
-        let tally = projects.reduce(into: [String: Int]()) { $0[$1.name, default: 0] += 1 }
-        return Set(tally.compactMap { $0.value > 1 ? $0.key : nil })
+        var counts: [String: Int] = [:]
+        for project in projects { counts[project.name, default: 0] += 1 }
+        return Set(counts.filter { $0.value > 1 }.keys)
     }
 
-    /// 路径的上级目录名：/Users/jason/Documents/项目/Tokei → 项目；段数不足返回空串。
+    /// 上级目录名：~/Documents/项目/Tokei → 项目；层级不够时为空串。
     private func parentFolderName(_ path: String) -> String {
-        let segments = path.split(separator: "/")
-        return segments.count < 2 ? "" : String(segments[segments.count - 2])
+        let parts = path.split(separator: "/")
+        guard parts.count >= 2 else { return "" }
+        return String(parts[parts.count - 2])
     }
 
     /// 项目名；重名时后面接灰色的「 · 上级目录名」。
     private func nameLabel(_ p: TrailProject, duplicated: Bool) -> Text {
-        let main = Text(p.name).foregroundColor(Theme.tPrimary)
+        let title = Text(p.name).foregroundColor(Theme.tPrimary)
         let parent = duplicated ? parentFolderName(p.path) : ""
-        guard !parent.isEmpty else { return main }
-        return main + Text(" · " + parent).foregroundColor(Theme.tTertiary).fontWeight(.regular)
+        if parent.isEmpty { return title }
+        return title + Text(" · " + parent).foregroundColor(Theme.tTertiary).fontWeight(.regular)
     }
 
-    /// 一行里的小字（相对时间、会话数）：9 号三级灰。
-    private func faint(_ text: String) -> some View { Text(text).ink(9, Theme.tTertiary) }
-
-    /// 项目名一行：文件夹图标、名字（重名时带上级目录）、用过的工具色点。
+    /// 第一行：文件夹图标、项目名（重名时带上级目录）、用过的各工具色点。
     private func titleLine(_ p: TrailProject, duplicated: Bool) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "folder.fill")
@@ -326,23 +415,24 @@ struct ProjectTrailView: View {
         }
     }
 
-    private var statSeparator: some View {
+    /// 第三行里小字之间的圆点分隔。
+    private var statDot: some View {
         Text("·").foregroundStyle(Theme.tTertiary).font(.system(size: Theme.fontSize(9)))
     }
 
-    /// 最近活跃 · 会话数 · 花费 · 最常用模型。
+    /// 第三行：最近活跃 · 会话数 · 花费 · 最常用模型。
     private func statsLine(_ p: TrailProject) -> some View {
         HStack(spacing: 6) {
-            faint(Fmt.relativeDate(p.last_active))
-            statSeparator
+            Text(Fmt.relativeDate(p.lastActive)).ink(9, Theme.tTertiary)
+            statDot
             Text(L("%@ 个会话", "\(p.sessions)")).ink(9, Theme.tTertiary)
-            statSeparator
-            moneyText(p.cost, p.cost_cny)
+            statDot
+            moneyText(p.cost, p.costCNY)
                 .font(.system(size: Theme.fontSize(9), weight: .medium))
                 .foregroundStyle(Theme.tSecondary)
-                .moneyTip(p.cost, p.cost_cny)
-            if !p.top_model.isEmpty {
-                Text(L10n.data(p.top_model))
+                .moneyTip(p.cost, p.costCNY)
+            if !p.topModel.isEmpty {
+                Text(L10n.data(p.topModel))
                     .font(.num(Theme.fontSize(8)))
                     .foregroundStyle(Theme.tTertiary)
                     .lineLimit(1)
@@ -350,14 +440,13 @@ struct ProjectTrailView: View {
         }
     }
 
-    /// 项目里正在监听的本地端口：点一下用浏览器打开。
+    /// 项目里正在监听的本地端口，点一下在浏览器里打开。
     private func portChips(_ ports: [Int]) -> some View {
         ScrollView(.horizontal, showsIndicators: ports.count > 4) {
             HStack(spacing: 5) {
                 ForEach(ports, id: \.self) { port in
                     Button {
-                        guard let url = URL(string: "http://localhost:\(port)") else { return }
-                        NSWorkspace.shared.open(url)
+                        if let url = URL(string: "http://localhost:\(port)") { NSWorkspace.shared.open(url) }
                     } label: {
                         HStack(spacing: 3) {
                             Circle().fill(.green).frame(width: 5, height: 5)
@@ -381,7 +470,7 @@ struct ProjectTrailView: View {
         HStack(spacing: 9) {
             VStack(alignment: .leading, spacing: 3) {
                 titleLine(p, duplicated: dupNames.contains(p.name))
-                Text(abbreviatePath(p.path))
+                Text((p.path as NSString).abbreviatingWithTildeInPath)
                     .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
                     .lineLimit(1)
@@ -402,19 +491,16 @@ struct ProjectTrailView: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(Color.primary.opacity(0.04)))
         .contentShape(Rectangle())
-        .onTapGesture { openInTerminal(p.path) }
+        .onTapGesture { ProjectLauncher.terminal(p.path) }
         .contextMenu {
-            Button(L("在终端打开")) { openInTerminal(p.path) }
-            Button(L("在 Ghostty 打开")) { openInGhostty(p.path) }
-            Button(L("在 iTerm 打开")) { openInITerm(p.path) }
+            Button(L("在终端打开")) { ProjectLauncher.terminal(p.path) }
+            Button(L("在 Ghostty 打开")) { ProjectLauncher.ghostty(p.path) }
+            Button(L("在 iTerm 打开")) { ProjectLauncher.iTerm(p.path) }
             Divider()
-            Button(L("在 Finder 中显示")) { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: p.path) }
-            Button(L("用 VS Code 打开")) { openInVSCode(p.path) }
+            Button(L("在 Finder 中显示")) { ProjectLauncher.reveal(p.path) }
+            Button(L("用 VS Code 打开")) { ProjectLauncher.vscode(p.path) }
             Divider()
-            Button(L("复制路径")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(p.path, forType: .string)
-            }
+            Button(L("复制路径")) { ProjectLauncher.copy(p.path) }
         }
     }
 
@@ -446,85 +532,12 @@ struct ProjectTrailView: View {
     var footer: some View {
         // 临时目录项目被折叠时，页脚的数量和最远日期也只算列表里看得到的。
         let counted = showTemporary ? projects : projects.filter { !Self.isTemporary($0.path) }
-        let earliest = counted.compactMap({ Self.parseDate($0.last_active) }).min()
-        let earliestStr = earliest.map { Self.dateFormatter.string(from: $0) } ?? "?"
-        return Text(L("共 %@ 个项目 · 最远 %@", counted.count, earliestStr))
+        let earliest = counted.compactMap({ Self.parseDate($0.lastActive) }).min()
+        let earliestText = earliest.map { Self.dateFormatter.string(from: $0) } ?? "?"
+        return Text(L("共 %@ 个项目 · 最远 %@", counted.count, earliestText))
             .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
             .frame(maxWidth: .infinity)
             .padding(.top, 4)
-    }
-
-    // MARK: - Helpers
-
-    func abbreviatePath(_ path: String) -> String {
-        (path as NSString).abbreviatingWithTildeInPath
-    }
-
-    func openInTerminal(_ path: String) {
-        let command = "cd -- \(ShellEscaping.singleQuoted(path))"
-        runAppleScript(
-            """
-            on run argv
-                tell application "Terminal"
-                    do script (item 1 of argv)
-                    activate
-                end tell
-            end run
-            """,
-            argument: command
-        )
-    }
-
-    func openInGhostty(_ path: String) {
-        // GUI App 的 PATH 里没有 homebrew，`env ghostty` 找不到；用 open -a 按应用名打开该目录。
-        openWithApp("Ghostty", path)
-    }
-
-    /// `/usr/bin/open -a <应用> <路径>`；失败（应用未安装、路径不存在等）写到 stderr，不静默吞掉。
-    private func openWithApp(_ app: String, _ path: String) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        proc.arguments = ["-a", app, path]
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-        proc.standardOutput = FileHandle.nullDevice
-        proc.terminationHandler = { p in
-            guard p.terminationStatus != 0 else { return }
-            let msg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            fputs("Tokei open -a \(app) failed: status=\(p.terminationStatus) \(msg)\n", stderr)
-        }
-        do { try proc.run() } catch {
-            fputs("Tokei open -a \(app) failed to launch: \(error.localizedDescription)\n", stderr)
-        }
-    }
-
-    func openInITerm(_ path: String) {
-        let shellCommand = "cd -- \(ShellEscaping.singleQuoted(path)) && exec /bin/zsh"
-        let launchCommand = "/bin/zsh -c \(ShellEscaping.singleQuoted(shellCommand))"
-        runAppleScript(
-            """
-            on run argv
-                tell application "iTerm"
-                    create window with default profile command (item 1 of argv)
-                    activate
-                end tell
-            end run
-            """,
-            argument: launchCommand
-        )
-    }
-
-    private func runAppleScript(_ source: String, argument: String) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        proc.arguments = ["-e", source, argument]
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        try? proc.run()
-    }
-
-    func openInVSCode(_ path: String) {
-        openWithApp("Visual Studio Code", path)
     }
 
     private static var dateFormatter: DateFormatter { Fmt.ymdFormatter }
