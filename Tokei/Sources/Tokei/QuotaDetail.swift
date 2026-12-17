@@ -251,7 +251,7 @@ final class QuotaDetailRepository: ObservableObject {
         if !force, memoryIsFresh(cyclesStamp: stamp) { return }
         if refreshing {
             // 已经在取：记下「取完再来一次」；若这次取数始于清缓存之前，结果会被丢弃，也得补一次。
-            if force { forcedReloadPending = true }
+            forcedReloadPending = forcedReloadPending || force
             if inFlightGeneration != memoryGeneration { reloadAfterTrimPending = true }
             return
         }
