@@ -32,13 +32,17 @@
     return LOGIN_MESSAGE.test(text);
   }
 
-  function pointsToLogin(url) {
+  function parseUrlOrNull(url) {
     try {
-      const {pathname} = new URL(String(url), root.location.href);
-      return /\/(login|signin|sign-in|passport|auth)(\/|$)/i.test(pathname);
+      return new URL(String(url), root.location.href);
     } catch (_) {
-      return false;
+      return null;
     }
+  }
+
+  function pointsToLogin(url) {
+    const target = parseUrlOrNull(url);
+    return target !== null && /\/(login|signin|sign-in|passport|auth)(\/|$)/i.test(target.pathname);
   }
 
   // ---- 把响应裁成需要的最小字段 ----
@@ -130,7 +134,7 @@
   const runningInNode = typeof document === "undefined" && typeof module === "object" && !!module.exports;
   if (runningInNode) {
     module.exports = {project: project};
-    return;
+    return undefined;
   }
 
   // ---- 页面里的旁观器：只在豆包的 https 顶层页面里启用 ----
@@ -140,17 +144,14 @@
   if (!onDoubaoTopPage) return;
 
   function isOverviewRequest(url) {
-    try {
-      const target = new URL(String(url), root.location.href);
-      return target.origin === root.location.origin && target.pathname === OVERVIEW_PATH;
-    } catch (_) {
-      return false;
-    }
+    const target = parseUrlOrNull(url);
+    return target !== null && target.origin === root.location.origin &&
+      target.pathname === OVERVIEW_PATH;
   }
 
   let lastSent = "";
   function send(snapshot) {
-    if (!snapshot) return;
+    if (snapshot == null) return;
     // 内容和上次一样就不重复发
     const fingerprint = [snapshot.status, JSON.stringify(snapshot.windows),
       JSON.stringify(snapshot.balance || null)].join(":");
@@ -226,4 +227,4 @@
       return originalSend.apply(this, args);
     };
   }
-})(globalThis);
+}(globalThis));

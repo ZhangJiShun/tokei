@@ -14,8 +14,9 @@ Devin 卡片有两个互不依赖的数据源，哪个有数据就显示哪个�
 Devin 的 Mac 版由 Windsurf 编辑器改名而来：bundle id 仍是 `com.exafunction.windsurf`，存储键也还叫 `windsurf.*`。它基于 VS Code，所以全局存储就是一个普通 SQLite 文件，最近一次拿到的套餐记在 `ItemTable` 里：
 
 ```sql
-SELECT key, value FROM ItemTable
- WHERE key LIKE 'windsurf.reactSettings.cachedPlanInfoData%'
+select key, value
+from ItemTable
+where key like 'windsurf.reactSettings.cachedPlanInfoData%';
 ```
 
 键名末尾带账号 id（`…cachedPlanInfoData:user-<32 位十六进制>`）；老键 `windsurf.settings.cachedPlanInfo` 只在新键查不到时兜底。支持目录同时找 `Application Support/Devin` 和 `Application Support/Windsurf`（改名前装过的机器留着后者），取修改时间最新的。
@@ -29,7 +30,7 @@ SELECT key, value FROM ItemTable
 | `remainingMessages` / `totalMessages` | 消息额度 | 免费套餐的消息池，无周期无重置 |
 | `overageBalanceMicros` | 超额余额 | 单位 micros，10,000,000 = 10 美元 |
 | `planName` | 套餐名 | 如 `Devin Pro` |
-| `accountIdentityText` | 账号行 | 形如 `someone@example.com - My Team` |
+| `accountIdentityText` | 账号行 | 邮箱加团队名，例如 `someone@example.com - My Team` |
 
 百分比和重置时间都是 Devin 自己给的，已用量直接用 `100 − 剩余`，不做推算。付费套餐会把消息数写成 `-1`，意思是「不适用」，任何一端为负都当作没有这一项；布尔字段也不当数字读，否则 `hideDailyQuota` 会被读成 1%。
 
@@ -51,11 +52,19 @@ SELECT key, value FROM ItemTable
 会话库里 `message_nodes.chat_message` 存整条消息的 JSON，助手消息的 `metadata.metrics` 带着该次回复的用量：
 
 ```json
-{ "role": "assistant", "metadata": {
-    "generation_model": "swe-1-6-slow",
+{
+  "role": "assistant",
+  "metadata": {
     "created_at": "2026-09-20T13:49:51.721142Z",
-    "metrics": { "input_tokens": 21, "output_tokens": 92,
-                 "cache_read_tokens": 29504, "cache_creation_tokens": null } } }
+    "generation_model": "swe-1-6-slow",
+    "metrics": {
+      "input_tokens": 21,
+      "output_tokens": 92,
+      "cache_read_tokens": 29504,
+      "cache_creation_tokens": null
+    }
+  }
+}
 ```
 
 - 输入与两个缓存桶是并列关系（Anthropic 口径），不能相减。实测见过输入 21、缓存读 29504，相减会变成 0。
@@ -66,9 +75,9 @@ SELECT key, value FROM ItemTable
 `message_nodes` 是一片森林（`node_id` / `parent_node_id`）。同一次回复可能被写成共用父节点的两个兄弟节点，用量和时间戳完全相同：
 
 ```
-session       node_id  parent  meta_created_at                input_tokens
-near-ravioli  26       25      2026-09-20T13:49:51.721142Z    17349
-near-ravioli  27       25      2026-09-20T13:49:51.721142Z    17349
+会话          节点  父节点  消息时间                       输入 token
+near-ravioli  26    25      2026-09-20T13:49:51.721142Z    17349
+near-ravioli  27    25      2026-09-20T13:49:51.721142Z    17349
 ```
 
 全部相加会让用量翻倍（实测 34,740，实际 17,370）。因此同一会话内「相同微秒时刻 + 相同用量 + 相同模型」只算一次；没有微秒时刻可比时按节点计，宁可多算也不漏。

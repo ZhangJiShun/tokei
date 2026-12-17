@@ -82,9 +82,7 @@ Tokei 每小时看一次发布页有没有新版本，有的话在面板顶部�
 
 ```bash
 git clone https://github.com/ZhangJiShun/tokei.git
-cd tokei/Tokei
-TOKEI_LOCAL_BUILD=1 bash package.sh
-open Tokei.app
+cd tokei/Tokei && TOKEI_LOCAL_BUILD=1 bash package.sh && open Tokei.app
 ```
 
 本机有开发者证书时会自动用它签名，这样存在钥匙串里的密钥在重新构建后还能读到；没有证书就用临时签名。想指定签名方式：`TOKEI_CODESIGN_IDENTITY=-` 强制临时签名，`TOKEI_CODESIGN_IDENTITY="证书名称"` 指定证书。发布页上的安装包一律是临时签名。
@@ -100,14 +98,14 @@ open Tokei.app
 **远程 Linux 服务器：**
 
 ```bash
-git clone <你的私有仓库> ~/.tokei/sync
+git clone "<你的私有仓库>" ~/.tokei/sync
 # 下载失败就停在这里，不写配置、不装定时任务
 if curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz; then
-echo '{"sync_dir":"~/.tokei/sync","device_id":"'$(hostname -s)'","auto_sync":true,"sync_interval":30}' > ~/.tokei/config.json
+printf '{"sync_dir":"~/.tokei/sync","device_id":"%s","auto_sync":true,"sync_interval":30}\n' "$(hostname -s)" > ~/.tokei/config.json
 cat > ~/.tokei/tokei-sync.sh <<'SH'
 #! /usr/bin/env bash
 # 只提交本机的快照文件；同步仓库里出现任何别的改动就停下，不上传也不覆盖。
-set -euo pipefail
+set -o errexit -o nounset -o pipefail
 tokei_home="$HOME/.tokei"
 cd "$tokei_home/sync"
 if command -v flock >/dev/null 2>&1; then
@@ -132,7 +130,8 @@ python3 "$tokei_home/tokei-collector.pyz" --json >/dev/null
 stop_if_other_changes
 git add -- ":(literal)$device_file"
 git diff --cached --quiet || git commit -q --only -m "tokei sync $device_id" -- ":(literal)$device_file"
-for attempt in 1 2 3; do
+for attempt in 1 2 3
+do
     git fetch -q origin main
     if ! git rebase -q origin/main; then
         git rebase --abort 2>/dev/null || true
@@ -141,11 +140,12 @@ for attempt in 1 2 3; do
     git push -q origin HEAD:main && exit 0
     sleep "$attempt"
 done
+echo "Tokei sync: 推送重试 3 次仍然失败" >&2
 exit 1
 SH
-chmod +x ~/.tokei/tokei-sync.sh
-# 每 30 分钟自动采集并同步，日志写入 ~/.tokei/sync.log
-(crontab -l 2>/dev/null | grep -v 'tokei-sync.sh'; echo '*/30 * * * * ~/.tokei/tokei-sync.sh >> ~/.tokei/sync.log 2>&1') | crontab -
+chmod 755 ~/.tokei/tokei-sync.sh
+# 登记定时任务：每 30 分钟采集并同步一次，输出追加到 ~/.tokei/sync.log
+{ crontab -l 2>/dev/null | grep -v 'tokei-sync.sh' || true; echo '*/30 * * * * ~/.tokei/tokei-sync.sh >> ~/.tokei/sync.log 2>&1'; } | crontab -
 else
   echo "下载采集器失败，检查网络后重新运行这段命令" >&2
 fi
@@ -181,7 +181,7 @@ fi
 | Hermes | `~/.hermes/state.db` 和各 profile 下的 `state.db` |
 | Pi / Prime Agent | `~/.pi/agent/sessions/`（含 oh-my-pi 的 `~/.omp/`）、`~/.prime/agent/` |
 | OpenClaw | `~/.openclaw/state/openclaw.sqlite` 和任务库 |
-| ZCode | `~/.zcode/cli/db/db.sqlite` |
+| ZCode | `~/.zcode/cli/db/db.sqlite`（SQLite 数据库） |
 | MiMoCode | `~/.local/share/mimocode/` 或 `~/Library/Application Support/mimocode/` 的数据库 |
 | Muse Code | `~/.local/share/muse/sessions/` |
 | Command Code | `~/.commandcode/projects/` |

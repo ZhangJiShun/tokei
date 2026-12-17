@@ -90,7 +90,7 @@ write_sync_script() {
     cat > "$sync_script" <<'SYNCEOF'
 #! /usr/bin/env bash
 # 只提交本机的快照文件；同步仓库里出现任何别的改动就停下，不上传也不覆盖。
-set -euo pipefail
+set -o errexit -o nounset -o pipefail
 tokei_home="$HOME/.tokei"
 cd "$tokei_home/sync"
 if command -v flock >/dev/null 2>&1; then
@@ -115,7 +115,8 @@ python3 "$tokei_home/tokei-collector.pyz" --json >/dev/null
 stop_if_other_changes
 git add -- ":(literal)$device_file"
 git diff --cached --quiet || git commit -q --only -m "tokei sync $device_id" -- ":(literal)$device_file"
-for attempt in 1 2 3; do
+for attempt in 1 2 3
+do
     git fetch -q origin main
     if ! git rebase -q origin/main; then
         git rebase --abort 2>/dev/null || true
@@ -124,6 +125,7 @@ for attempt in 1 2 3; do
     git push -q origin HEAD:main && exit 0
     sleep "$attempt"
 done
+echo "Tokei sync: 推送重试 3 次仍然失败" >&2
 exit 1
 SYNCEOF
     chmod +x "$sync_script"

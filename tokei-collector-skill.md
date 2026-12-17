@@ -7,15 +7,14 @@
 对远程机器上的 Agent 说一句：
 
 ```
-安装 tokei-collector skill,同步仓库: <your-repo-url>,设备名: <server-name>
+请安装 tokei-collector，同步仓库填 <your-repo-url>，设备名填 <server-name>
 ```
 
 它只需要执行这一条命令：
 
 ```bash
-curl -sL https://raw.githubusercontent.com/<user>/tokei-sync/main/install.sh | bash -s -- \
-  --repo git@github.com:<user>/tokei-sync.git \
-  --name <server-name>
+curl -sL "https://raw.githubusercontent.com/<user>/tokei-sync/main/install.sh" \
+  | bash -s -- --repo "git@github.com:<user>/tokei-sync.git" --name "<server-name>"
 ```
 
 ## 装好以后的运行过程
@@ -54,9 +53,9 @@ curl -sL https://raw.githubusercontent.com/<user>/tokei-sync/main/install.sh | b
 - Command Code：`${TOKEI_CMDCODE_DIR:-~/.commandcode}/projects/`
 - GitHub Copilot：`${TOKEI_COPILOT_DIR:-~/.copilot}/session-state/`
 
-## 卸载
+## 想卸载时
 
 ```bash
 crontab -l | grep -v "tokei/sync.sh" | crontab -
-rm -rf ~/.tokei/
+rm -rf "$HOME/.tokei"
 ```

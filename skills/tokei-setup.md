@@ -20,9 +20,9 @@
 ### 第 1 步：检查环境
 
 ```bash
-which git >/dev/null 2>&1 && echo "✅ git" || echo "❌ git"
-which python3 >/dev/null 2>&1 && echo "✅ python3" || echo "❌ python3"
-which gh >/dev/null 2>&1 && echo "✅ gh CLI" || echo "⚠️ 没装 gh CLI（可选，不装就手动建仓库）"
+command -v git >/dev/null && echo "✅ git" || echo "❌ git"
+command -v python3 >/dev/null && echo "✅ python3" || echo "❌ python3"
+command -v gh >/dev/null && echo "✅ gh CLI" || echo "⚠️ 没装 gh CLI（可选，不装就手动建仓库）"
 [ -d ~/.tokei/sync/.git ] && echo "✅ 同步仓库已在本机" || echo "⏳ 同步仓库还没配置"
 [ -f ~/.tokei/config.json ] && echo "✅ 本机配置已存在" || echo "⏳ 本机还没配置"
 crontab -l 2>/dev/null | grep -q tokei && echo "✅ 已有定时任务" || echo "⏳ 还没有定时任务"
@@ -33,7 +33,7 @@ crontab -l 2>/dev/null | grep -q tokei && echo "✅ 已有定时任务" || echo 
 ### 第 2 步：下载采集器
 
 ```bash
-mkdir -p ~/.tokei
+mkdir -p "$HOME/.tokei"
 curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz \
   && echo "✅ 采集器已下载" || echo "❌ 下载失败：请先检查网络，成功之前不要做后面的步骤"
 ```
@@ -46,18 +46,19 @@ curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-c
 
 ```bash
 # 已装 gh：
-gh repo create tokei-sync --private
-git clone $(gh repo view tokei-sync --json sshUrl -q .sshUrl) ~/.tokei/sync
+gh repo create tokei-sync --private --clone=false
+gh repo clone tokei-sync ~/.tokei/sync
 
 # 没装 gh：让用户先在 GitHub 网页上新建私有仓库 tokei-sync，再执行
-git clone git@github.com:<用户名>/tokei-sync.git ~/.tokei/sync
+git clone "git@github.com:<用户名>/tokei-sync.git" ~/.tokei/sync
 ```
 
 随后做首次提交并推上去：
 
 ```bash
-cd ~/.tokei/sync
-git add -A && git commit -m "init" && git push -u origin main
+git -C ~/.tokei/sync add -A
+git -C ~/.tokei/sync commit -m "初始化同步仓库"
+git -C ~/.tokei/sync push -u origin main
 ```
 
 **情况 B：其他设备已经建好仓库，这台只是加入**
@@ -65,21 +66,14 @@ git add -A && git commit -m "init" && git push -u origin main
 向用户要仓库地址后克隆：
 
 ```bash
-git clone <仓库地址> ~/.tokei/sync
+git clone "<仓库地址>" ~/.tokei/sync
 ```
 
 ### 第 4 步：写本机配置
 
 ```bash
 DEVICE_NAME=$(hostname -s)
-cat > ~/.tokei/config.json <<EOF
-{
-  "device_id": "$DEVICE_NAME",
-  "sync_dir": "~/.tokei/sync",
-  "auto_sync": false,
-  "sync_interval": 30
-}
-EOF
+printf '{\n  "device_id": "%s",\n  "sync_dir": "~/.tokei/sync",\n  "auto_sync": false,\n  "sync_interval": 30\n}\n' "$DEVICE_NAME" > ~/.tokei/config.json
 echo "✅ 配置已写好，设备名：$DEVICE_NAME"
 ```
 
@@ -103,10 +97,8 @@ DEVICE_NAME=$(python3 -I -c 'import json,os;print(json.load(open(os.path.expandu
 [ -f ~/.tokei/sync/${DEVICE_NAME}.json ] && echo "✅ 数据文件已生成" || echo "❌ 没找到数据文件"
 
 # 提交并推送
-cd ~/.tokei/sync && git add -A && git diff --cached --quiet || git commit -m "sync $DEVICE_NAME" && git push
-echo ""
-echo "═══ 配置完成 ═══"
-echo "  本机: $DEVICE_NAME"
+cd ~/.tokei/sync && git add -A && git diff --cached --quiet || git commit -m "同步 $DEVICE_NAME" && git push
+printf '\n═══ 配置完成 ═══\n  本机: %s\n' "$DEVICE_NAME"
 for f in ~/.tokei/sync/*.json; do
     [ -e "$f" ] && echo "  📱 $(basename "$f" .json)"
 done
