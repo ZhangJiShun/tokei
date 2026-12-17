@@ -13,8 +13,8 @@ private func counts(_ table: [RangeKey: Int]) -> (RangeKey) -> Int {
     { table[$0] ?? 0 }
 }
 
-private func resolveToday(refreshing: Bool, _ table: [RangeKey: Int]) -> UsageEmptyState {
-    UsageEmptyState.resolve(selected: .today, refreshing: refreshing, tokens: counts(table))
+private func resolveToday(refreshing: Bool, _ table: [RangeKey: Int]) -> CardEmptyReason {
+    CardEmptyReason.decide(selected: .today, refreshing: refreshing, tokens: counts(table))
 }
 
 @main
@@ -23,8 +23,8 @@ struct UsageEmptyStateCheck {
         L10n.forcedLanguage = .zh
 
         // 刷新中：不论数据如何，都先显示「正在刷新」。
-        try require(resolveToday(refreshing: true, [:]) == .refreshing, "刷新中 + 全空")
-        try require(resolveToday(refreshing: true, [.yesterday: 999]) == .refreshing, "刷新中 + 昨日有量")
+        try require(resolveToday(refreshing: true, [:]) == .loading, "刷新中 + 全空")
+        try require(resolveToday(refreshing: true, [.yesterday: 999]) == .loading, "刷新中 + 昨日有量")
 
         // 今日为空时，按 昨日 → 本周 → 本月 的顺序找一个有量的区间作旁证。
         let witnessCases: [(table: [RangeKey: Int], expected: String?, why: String)] = [
@@ -38,15 +38,15 @@ struct UsageEmptyStateCheck {
         ]
         for item in witnessCases {
             let got = resolveToday(refreshing: false, item.table)
-            try require(got == .empty(recent: item.expected), item.why)
+            try require(got == .idle(lastUsed: item.expected), item.why)
         }
 
         // 非「今日」的区间一律不给旁证。
         let others: [RangeKey] = [.yesterday, .week, .month, .year, .all]
         for key in others {
-            let got = UsageEmptyState.resolve(
+            let got = CardEmptyReason.decide(
                 selected: key, refreshing: false, tokens: counts([.yesterday: 500]))
-            try require(got == .empty(recent: nil), "\(key.rawValue) 不应有旁证")
+            try require(got == .idle(lastUsed: nil), "\(key.rawValue) 不应有旁证")
         }
 
         print("usage empty state checks passed")

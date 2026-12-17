@@ -1738,7 +1738,7 @@ extension PanelView {
             .ink(10, Theme.tTertiary)
     }
 
-    /// 空态措辞见 `UsageEmptyState`：刷新中 / 真的没有，两者必须能分辨。
+    /// 空态措辞见 `CardEmptyReason`：刷新中 / 真的没有，两者必须能分辨。
     func usageEmptyHint(recent: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if store.isRefreshing {
@@ -1754,7 +1754,7 @@ extension PanelView {
     }
 
     func recentUsageHint(_ tokens: (RangeKey) -> Int) -> String? {
-        guard case .empty(let recent) = UsageEmptyState.resolve(
+        guard case .idle(let recent) = CardEmptyReason.decide(
             selected: sel, refreshing: false, tokens: tokens
         ) else { return nil }
         return recent
