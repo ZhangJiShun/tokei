@@ -547,8 +547,8 @@ def _add_model(models, name, usage):
 
 def _add_day(target, day):
     for key in ("in", "out", "cr", "cw", "cost"):
-        target[key] += day[key]
-    for name, usage in day["models"].items():
+        target[key] += day.get(key, 0)   # 账本里的天允许缺字段（校验不要求），缺了按 0
+    for name, usage in (day.get("models") or {}).items():
         _add_model(target["models"], name, usage)
     if day.get("perf"):
         perf.merge(target.setdefault("perf", {}), day["perf"])
