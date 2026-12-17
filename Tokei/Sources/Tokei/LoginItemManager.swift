@@ -211,7 +211,7 @@ enum LoginItemBackends {
             case (true, .notFound):
                 errorMessage = Self.appMissingMessage
             case (false, .enabled), (false, .requiresApproval):
-                try service.unregister()
+                try self.service.unregister()
             default:
                 break
             }
