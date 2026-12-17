@@ -43,12 +43,19 @@ class UpstreamIndependenceTests(unittest.TestCase):
                      "import os.path", "from pathlib import Path", "from . import common",
                      "#!/usr/bin/env python3", "fi", "done", "esac", "    return", "pass", "else:", "default:",
                      "```", "```bash", "  ```sql", "---", "|---|---|", "| --- | :---: | ---: |",
-                     '<p align="center">', "</p>", "<details>", "</details>", "<br>", "<br/>"):
+                     '<p align="center">', "</p>", "<details>", "</details>", "<br>", "<br/>",
+                     "var body: some View {", "@main", "static func main() throws {", "static func main() {",
+                     "@ViewBuilder", "@MainActor", "@propertyWrapper", "var wrappedValue: Value {", "_modify {",
+                     "///", "case 2:", "return false", "ZStack {", "Group {", "DispatchQueue.main.async {",
+                     "let app = NSApplication.shared", "_ = NSApplication.shared"):
             with self.subTest(line=line):
                 self.assertTrue(upstream_residue.is_trivial(line))
         for line in ("return total", "let x = 1", "import json, re  # 解析价格", "struct Card: View {",
                      "if a {", "} else if b {", "def scan(path):", "from x import (a, b,", "print('hi')",
-                     "```bash run.sh", "| 工具 | 金额 |", "<summary>展开</summary>", "<p>说明</p>", "--- 注释"):
+                     "```bash run.sh", "| 工具 | 金额 |", "<summary>展开</summary>", "<p>说明</p>", "--- 注释",
+                     "var header: some View {", "@State private var hover = false", "case .expired:",
+                     "return total > 0", "VStack(alignment: .leading, spacing: 5) {", "/// 重置卡的时区说明",
+                     "DispatchQueue.main.asyncAfter(deadline: .now() + 1) {"):
             with self.subTest(line=line):
                 self.assertFalse(upstream_residue.is_trivial(line))
 

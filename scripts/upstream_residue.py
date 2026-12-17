@@ -5,7 +5,8 @@
 （即 UPSTREAM_TIP 能走到的提交），这一行就算上游残留。二进制文件看最后一次改动它的提交。
 没有内容的行不算（谁写都一样）：空行、只有括号和标点的行、单纯的 import 行、shebang、
 独占一行的语言关键字（else、fi、done、return、pass 等）、Markdown 代码块框线 / 分隔线 /
-表格分隔行 / 只有标签的 HTML。规则见 is_trivial()。
+表格分隔行 / 只有标签的 HTML、Swift 与 SwiftUI 规定的固定写法（var body、@main、main()、
+单独一行的特性标记等）。规则见 is_trivial()。
 
 用法：
   python3 scripts/upstream_residue.py              按文件列出残留行数（多的在前）
@@ -40,6 +41,12 @@ _IMPORT = re.compile(r"^(@testable\s+)?import\s+[\w.]+$"
 # Markdown 纯排版：代码块上下框线（可带语言名）、分隔线、表格分隔行、只有标签没有文字的 HTML
 _MARKDOWN = re.compile(r"^```[\w+-]*$|^-{3,}$|^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{0,}:?\s*$"
                        r"|^</?(p|details|div|br)(\s+[\w-]+=\"[^\"]*\")*\s*/?>$")
+# Swift 语言和 SwiftUI / AppKit 规定的固定写法：整行内容由框架决定，没有作者的选择
+_SWIFT_IDIOMS = re.compile(r"^(var body: some View \{|@main|static func main\(\)( throws)? \{"
+                           r"|@(ViewBuilder|MainActor|propertyWrapper|discardableResult|objc)"
+                           r"|var wrappedValue: Value \{|_modify \{|///|case \d+:|return (true|false|nil)"
+                           r"|(ZStack|VStack|HStack|Group|LazyVStack|LazyHStack) \{"
+                           r"|DispatchQueue\.main\.async \{|(let app =|_ =) NSApplication\.shared)$")
 _KEYWORDS = {"} else {", "else {", "else:", "else", "fi", "done", "esac", "then", "do", "return",
              "pass", "break", "continue", "default:", "try:", "finally:", "end"}
 
@@ -47,7 +54,8 @@ _KEYWORDS = {"} else {", "else {", "else:", "else", "fi", "done", "esac", "then"
 def is_trivial(line):
     """这一行没有作者内容：空行、纯括号标点、单纯 import、shebang、独占一行的关键字。"""
     text = line.strip()
-    return bool(_PUNCT_ONLY.match(text) or _IMPORT.match(text) or _MARKDOWN.match(text) or text in _KEYWORDS)
+    return bool(_PUNCT_ONLY.match(text) or _IMPORT.match(text) or _MARKDOWN.match(text)
+                or _SWIFT_IDIOMS.match(text) or text in _KEYWORDS)
 
 
 def git(*args):
