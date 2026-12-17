@@ -7,15 +7,15 @@ import IOKit
 // 用自绘浮窗而不是系统通知：临时签名的 App 发通知常被系统拒收，浮窗不挑签名、一定能弹出来。
 // 注意：它量的是「连续用机」，不是真实坐姿——看视频、开会不动键鼠也会被当成离开。
 final class SitReminder: ObservableObject {
-    private var timer: Timer?
+    private var checkTimer: Timer?
     /// 这一段连续用机从什么时候算起；nil = 当前不在计时。
-    private var workStart: Date?
+    private var streakStart: Date?
     /// 上一次检查的时刻，用来发现「两次检查之间睡过或离开过」。
     private var lastTick: Date?
     private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
     /// 空闲达到这么久就当人离开了，计时清零。
     private let awayAfterIdle: Double = 300
-    private var pauseReasons: Set<String> = []
+    private var holdReasons: Set<String> = []
 
     var enabled: Bool { UserDefaults.standard.value(for: AppPreferences.sitReminderOn) }
     var intervalMin: Int {
@@ -28,16 +28,16 @@ final class SitReminder: ObservableObject {
     }
 
     private func scheduleTimer() {
-        timer?.invalidate()
+        checkTimer?.invalidate()
         let checker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
         checker.tolerance = 5
-        timer = checker
+        checkTimer = checker
     }
 
     /// 从此刻起重新计「连续用机」。
     private func restartClock() {
-        workStart = Date()
-        lastTick = workStart
+        streakStart = Date()
+        lastTick = streakStart
     }
 
     /// 一种会让计时暂停的情形：开始时停表，结束时（若别的情形也都结束了）再接着计。
@@ -51,7 +51,7 @@ final class SitReminder: ObservableObject {
     func start() {
         stop()
         restartClock()
-        pauseReasons.removeAll()
+        holdReasons.removeAll()
         scheduleTimer()
 
         // 系统睡眠、息屏、锁屏期间把定时器彻底停掉，恢复后才重新接上，不空转去查 IOHIDSystem。
@@ -68,17 +68,17 @@ final class SitReminder: ObservableObject {
         for trigger in triggers {
             let pause = trigger.center.addObserver(forName: trigger.begins, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                self.pauseReasons.insert(trigger.reason)
-                self.workStart = nil
+                self.holdReasons.insert(trigger.reason)
+                self.streakStart = nil
                 self.lastTick = nil
-                self.timer?.invalidate()
-                self.timer = nil
+                self.checkTimer?.invalidate()
+                self.checkTimer = nil
             }
             let resume = trigger.center.addObserver(forName: trigger.ends, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
-                self.pauseReasons.remove(trigger.reason)
+                self.holdReasons.remove(trigger.reason)
                 // 所有暂停原因都解除了、开关还开着、定时器确实停着，才重新开始计时
-                guard self.pauseReasons.isEmpty, self.enabled, self.timer == nil else { return }
+                guard self.holdReasons.isEmpty, self.enabled, self.checkTimer == nil else { return }
                 self.restartClock()
                 self.scheduleTimer()
             }
@@ -88,11 +88,11 @@ final class SitReminder: ObservableObject {
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
-        workStart = nil
+        checkTimer?.invalidate()
+        checkTimer = nil
+        streakStart = nil
         lastTick = nil
-        pauseReasons.removeAll()
+        holdReasons.removeAll()
         observers.forEach { $0.center.removeObserver($0.token) }
         observers.removeAll()
     }
@@ -101,20 +101,22 @@ final class SitReminder: ObservableObject {
     /// 否则连续用机满设定时长就提醒一次并重新计时。
     private func tick() {
         let now = Date()
-        if let previous = lastTick, now.timeIntervalSince(previous) > 90 { workStart = nil }
+        let slept = lastTick.map { now.timeIntervalSince($0) > 90 } ?? false
+        if slept { streakStart = nil }
         lastTick = now
 
-        if Self.idleSeconds() >= awayAfterIdle {
-            workStart = nil
+        guard Self.secondsIdle() < awayAfterIdle else {
+            streakStart = nil
             return
         }
-        guard let started = workStart else {
-            workStart = Date()
+        guard let started = streakStart else {
+            streakStart = Date()
             return
         }
-        if Date().timeIntervalSince(started) >= Double(intervalMin) * 60 {
+        let limit = Double(intervalMin) * 60
+        if Date().timeIntervalSince(started) >= limit {
             ping(L("已连续用机 %@ 分钟，起来活动一下 🧍", intervalMin))
-            workStart = Date()
+            streakStart = Date()
         }
     }
 
@@ -130,6 +132,7 @@ final class SitReminder: ObservableObject {
         }
     }
 
+    /// 响一声并弹出浮窗（回到主线程做，定时器和通知回调都可能在别处）。
     private func ping(_ body: String) {
         DispatchQueue.main.async {
             Self.playChime()
@@ -138,7 +141,7 @@ final class SitReminder: ObservableObject {
     }
 
     /// 系统空闲了多少秒：读 IOHIDSystem 的 HIDIdleTime（单位纳秒）；读不到当作 0。
-    static func idleSeconds() -> Double {
+    static func secondsIdle() -> Double {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"),
                                            &iterator) == KERN_SUCCESS else { return 0 }
@@ -184,7 +187,8 @@ enum ReminderHUD {
             context.duration = 0.25
             hud.animator().alphaValue = 1
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
+        let fadeOutAt = DispatchTime.now() + 4.5
+        DispatchQueue.main.asyncAfter(deadline: fadeOutAt) {
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.4
                 hud.animator().alphaValue = 0
@@ -197,8 +201,8 @@ enum ReminderHUD {
 }
 
 struct ReminderHUDView: View {
-    var title: String
-    var message: String
+    let title: String
+    let message: String
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Theme.hudCornerRadius, style: .continuous)
@@ -208,15 +212,19 @@ struct ReminderHUDView: View {
         HStack(spacing: 11) {
             BrandTile(size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.tPrimary)
-                Text(message).font(.system(size: 11)).foregroundStyle(Theme.tSecondary)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.tPrimary)
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.tSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .padding(12)
         .frame(width: 320, height: 80, alignment: .leading)
-        // 久坐提醒也是一块系统毛玻璃，外观跟随系统
+        // 背景是系统毛玻璃，深浅色跟随系统
         .background(VisualEffect())
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.cardEdge, lineWidth: 0.5))
