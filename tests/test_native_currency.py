@@ -39,8 +39,8 @@ class NativeCurrencyTests(CollectorTestCase):
             Path(self.ledger_path).write_text(json.dumps({"v": ledger_module.VERSION, "tools": tools}), encoding="utf-8")
         return ledger_module.Ledger(self.ledger_path, today=TODAY).open()
 
-    def test_mixed_official_and_channel_survive_ledger_ranges_and_dashboard(self):
-        ts = int(datetime(2026, 9, 11, 4, tzinfo=timezone.utc).timestamp() * 1000)
+    def test_official_and_channel_costs_stay_separate_through_ledger_and_dashboard(self):
+        ts = round(datetime(2026, 9, 11, 4, tzinfo=timezone.utc).timestamp() * 1000)
         usage = {"inputTokens": MILLION, "outputTokens": MILLION, "cacheReadTokens": MILLION}
         book = PriceBook()
         official = deepseek_harness._call(harness_event(ts, 1, usage, "deepseek-official"), "x", "x", book)
@@ -74,19 +74,19 @@ class NativeCurrencyTests(CollectorTestCase):
         self.assertAlmostEqual(report["cost_cny"], 5.02)
         self.assertEqual(report["total_cost"], round(channel["cost"], 2))   # 总览按两位小数
 
-    def test_opencode_requires_explicit_official_provider(self):
+    def test_opencode_only_treats_named_official_providers_as_cny(self):
         created = int(datetime(2026, 9, 11, 6, tzinfo=timezone.utc).timestamp() * 1000)
         message = {"role": "assistant", "modelID": "deepseek-flash", "time": {"created": created},
                    "tokens": {"input": MILLION, "output": MILLION}, "cost": .75}
         for provider, usd, cny in [("deepseek", 0, 10), ("openrouter", .75, 0), ("", .75, 0)]:
-            with self.subTest(provider=provider):
+            with self.subTest(provider=provider or "(empty)"):
                 message["providerID"] = provider
                 record = opencode.message_usage(message, self.book)
                 self.assertEqual(record["cost"], usd)
                 self.assertEqual(record["cost_cny"], cny)
                 self.assertEqual(record["models"]["deepseek-flash"]["cost_cny"], cny)
 
-    def test_new_currency_revision_replaces_old_usd_source(self):
+    def test_currency_revision_bump_discards_the_usd_only_source(self):
         old = {"in": MILLION, "cost": .15, "_cost_version": 4}
         new = {"in": MILLION, "cost": 0, "cost_cny": 1, "_cost_version": 5}
         book = self.ledger({"deepseek_harness": {DAY: dict(old, _sources={ledger_module.source_id("s"): old})}})
@@ -94,7 +94,7 @@ class NativeCurrencyTests(CollectorTestCase):
         self.assertEqual(result[DAY]["cost"], 0)
         self.assertEqual(result[DAY]["cost_cny"], 1)
 
-    def test_aggregate_legacy_currency_migration_drops_reconstructed_usd(self):
+    def test_legacy_aggregate_migration_discards_rebuilt_usd(self):
         old = {"in": MILLION, "cost": .14, "_cost_version": 3,
                "models": {"deepseek-v4-flash": {"in": MILLION, "cost": .14}}}
         new = {"in": MILLION, "cost": 0, "cost_cny": 1, "_cost_version": 5,
@@ -105,7 +105,7 @@ class NativeCurrencyTests(CollectorTestCase):
         self.assertEqual(value["cost_cny"], 1)
         self.assertEqual(value["models"]["deepseek-v4-flash"].get("cost", 0), 0)
 
-    def test_opencode_partial_logs_cannot_replace_older_larger_ledger(self):
+    def test_short_opencode_logs_never_overwrite_a_bigger_ledger(self):
         live = {"in": 400, "cost": 0, "cost_cny": .0004, "_cost_version": 2}
         book = self.ledger({"opencode": {DAY: {"in": 1000, "cost": 1}}})
         result = book.reconcile("opencode", {DAY: live})
@@ -116,7 +116,7 @@ class NativeCurrencyTests(CollectorTestCase):
         self.assertEqual(result[DAY]["cost"], 0)
         self.assertEqual(result[DAY]["cost_cny"], .001)
 
-    def test_partial_harness_migration_keeps_unattributed_history(self):
+    def test_half_migrated_harness_keeps_unattributed_history(self):
         old = {"in": 1000, "cost": 1}
         new = {"in": 400, "cost": 0, "cost_cny": .4, "_cost_version": 5}
         result = ledger_module.merge_sources(old, {"s": new}, "deepseek_harness")
@@ -132,10 +132,10 @@ class NativeCurrencyTests(CollectorTestCase):
         self.assertEqual(repaired["cost_cny"], 1)
         self.assertEqual(repaired, ledger_module.merge_sources(repaired, {"s": full}, "deepseek_harness"))
 
-    def test_cny_amount_is_not_ledger_token_volume(self):
+    def test_cny_amount_is_not_counted_as_token_volume(self):
         self.assertEqual(ledger_module.day_total({"in": 400, "cost": 1, "cost_cny": 1000}), 400)
 
-    def test_opencode_flush_keeps_concurrently_saved_history(self):
+    def test_opencode_flush_preserves_history_saved_in_parallel(self):
         book = self.ledger({"opencode": {DAY: {"in": 1000, "cost": 1}}})
         # 另一个进程在这之间写了更大的历史；本进程手里的是只看到一部分日志的旧内存
         book.data = {"v": ledger_module.VERSION, "tools": {

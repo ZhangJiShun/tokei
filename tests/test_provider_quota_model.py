@@ -11,9 +11,19 @@ from _swift_harness import (
 )
 
 
-class ProviderQuotaModelTests(unittest.TestCase):
+def panel_source():
+    folder = ROOT / "Tokei/Sources/Tokei"
+    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(folder.glob("PanelView*.swift")))
+
+
+def card_body(source, first, following):
+    begin = source.index('card("%s"' % first)
+    return source[begin:source.index('card("%s"' % following, begin)]
+
+
+class ProviderQuotaPanelTests(unittest.TestCase):
     @skip_unless_macos_swift()
-    def test_swift_model_decodes_provider_quota(self):
+    def test_provider_quota_model_decodes_in_swift(self):
         result = run_swift_check(
             [
                 SRC / "Model.swift",
@@ -24,7 +34,7 @@ class ProviderQuotaModelTests(unittest.TestCase):
         self.assertIn("provider quota model checks passed", result.stdout)
 
     @skip_unless_macos_swift()
-    def test_fmt_local_time_and_remaining(self):
+    def test_local_time_and_remaining_formatting(self):
         result = run_swift_check(
             [
                 SRC / "L10n.swift",
@@ -34,32 +44,23 @@ class ProviderQuotaModelTests(unittest.TestCase):
         )
         self.assertIn("fmt time checks passed", result.stdout)
 
-    def test_codex_reset_cards_no_longer_pin_beijing_time(self):
-        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
-        self.assertNotIn("北京时间", source)
-        self.assertNotIn("beijingTime", source)
+    def test_reset_cards_do_not_hardcode_beijing_time(self):
+        for banned in ("北京时间", "beijingTime"):
+            self.assertNotIn(banned, panel_source())
 
-    def test_gemini_card_requires_selected_range_usage(self):
-        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
-        start = source.index('card("gemini"')
-        end = source.index('card("cursor"', start)
-        gemini_card = source[start:end]
+    def test_gemini_card_needs_usage_in_selected_range(self):
+        body = card_body(panel_source(), "gemini", "cursor")
+        self.assertIn("active: geminiR.hasUsage", body)
+        self.assertNotIn("antigravity.available", body)
+        self.assertNotIn("displayRange", panel_source())
 
-        self.assertIn("active: geminiR.hasUsage", gemini_card)
-        self.assertNotIn("antigravity.available", gemini_card)
-        self.assertNotIn("displayRange", source)
-
-    def test_cursor_card_requires_selected_range_usage(self):
-        source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
-        start = source.index('card("cursor"')
-        end = source.index('card("zed"', start)
-        cursor_card = source[start:end]
-
-        self.assertIn("active: cursorUse.totalTokens > 0 || cursorUse.requests > 0", cursor_card)
-        self.assertNotIn("u.cursor.available", cursor_card)
+    def test_cursor_card_needs_usage_in_selected_range(self):
+        body = card_body(panel_source(), "cursor", "zed")
+        self.assertIn("active: cursorUse.totalTokens > 0 || cursorUse.requests > 0", body)
+        self.assertNotIn("u.cursor.available", body)
 
     @skip_unless_macos_swift()
-    def test_sync_manager_provider_config_typechecks(self):
+    def test_provider_config_in_sync_manager_typechecks(self):
         typecheck_swift(
             [
                 SRC / "Model.swift",
