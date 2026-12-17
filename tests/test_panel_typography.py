@@ -15,9 +15,9 @@ NON_PANEL_FIXED_FONT_FILES = {
 }
 
 
-class PanelTypographyTests(unittest.TestCase):
+class PanelFontScaleTests(unittest.TestCase):
     @skip_unless_macos_swift()
-    def test_two_bounded_font_sizes(self):
+    def test_font_size_choices_are_bounded(self):
         result = run_swift_check(
             [
                 SRC / "PanelTypography.swift",
@@ -27,26 +27,22 @@ class PanelTypographyTests(unittest.TestCase):
         )
         self.assertIn("panel typography checks passed", result.stdout)
 
-    def test_panel_numeric_fonts_use_the_shared_scale(self):
-        raw_font = re.compile(r"\.font\(\.system\(size:\s*[0-9]")
-        violations = []
+    def test_no_raw_fixed_font_sizes_outside_the_allowlist(self):
         source_dir = ROOT / "Tokei/Sources/Tokei"
-        for path in sorted(source_dir.glob("*.swift")):
-            if path.name in NON_PANEL_FIXED_FONT_FILES:
-                continue
-            for line_number, line in enumerate(
-                path.read_text(encoding="utf-8").splitlines(), start=1
-            ):
-                if raw_font.search(line.split("//")[0]):
-                    violations.append(f"{path.name}:{line_number}")
-        self.assertEqual([], violations, "unscaled panel fonts: " + ", ".join(violations))
+        violations = []
+        raw_font = re.compile(r"\.font\(\.system\(size:\s*\d")
+        checked = [p for p in sorted(source_dir.glob("*.swift")) if p.name not in NON_PANEL_FIXED_FONT_FILES]
+        for path in checked:
+            rows = path.read_text(encoding="utf-8").splitlines()
+            violations += [f"{path.name}:{n}" for n, row in enumerate(rows, 1) if raw_font.search(row.split("//")[0])]
+        self.assertFalse(violations, "unscaled panel fonts: " + ", ".join(violations))
 
-    def test_setting_is_persistent_and_defaults_to_small(self):
-        source = "\n".join(p.read_text() for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
-        self.assertIn("@AppStorage(PanelFontSize.defaultsKey)", source)
-        self.assertIn("PanelFontSize.small.rawValue", source)
-        self.assertIn('settingsControlRow(L("字体大小"))', source)
-        self.assertIn("selection: $panelFontSize", source)
+    def test_font_size_setting_persists_with_small_default(self):
+        parts = sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift"))
+        source = "\n".join(p.read_text() for p in parts)
+        for needle in ("@AppStorage(PanelFontSize.defaultsKey)", "PanelFontSize.small.rawValue",
+                       'settingsControlRow(L("字体大小"))', "selection: $panelFontSize"):
+            self.assertIn(needle, source)
 
 
 if __name__ in ("__main__",):
