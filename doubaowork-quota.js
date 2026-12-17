@@ -1,6 +1,6 @@
 /* 只旁观豆包官方的额度响应，把精简后的读数交给本机；登录凭据和原始响应都留在网页里，不外传。 */
-(function (root) {
-  "use strict";
+(function main(root) {
+  'use strict';
 
   const ALLOWED_HOSTS = new Set(["www.doubao.com", "doubao.com"]);
   const OVERVIEW_PATH = "/alice/commerce/sale/subscription/overview/";
@@ -47,10 +47,11 @@
   function pickWindows(data) {
     const groups = data?.window_limit_section?.window_limit_groups;
     if (!Array.isArray(groups)) return [];
-    const general = groups.filter(g => g?.feature_group === "general");
-    if (general.length !== 1 || !Array.isArray(general[0].window_limits)) return null;
+    const generalGroups = groups.filter(group => group?.feature_group === "general");
+    const limits = generalGroups.length === 1 ? generalGroups[0].window_limits : undefined;
+    if (!Array.isArray(limits)) return null;
     const picked = [];
-    for (const item of general[0].window_limits) {
+    for (const item of limits) {
       if (!item || !WINDOW_TYPES.includes(item.window_type)) continue;
       const {used_percent: used, start_time: start, end_time: end} = item;
       const badTimes = !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
@@ -126,15 +127,17 @@
   }
 
   // 在 Node 里被测试脚本引用时，只导出 project，不挂任何页面钩子。
-  if (typeof document === "undefined" && typeof module === "object" && module.exports) {
-    module.exports = {project};
+  const runningInNode = typeof document === "undefined" && typeof module === "object" && !!module.exports;
+  if (runningInNode) {
+    module.exports = {project: project};
     return;
   }
 
   // ---- 页面里的旁观器：只在豆包的 https 顶层页面里启用 ----
 
-  if (root.location?.protocol !== "https:" || !ALLOWED_HOSTS.has(root.location.hostname) ||
-      root !== root.top) return;
+  const onDoubaoTopPage = root.location?.protocol === "https:" &&
+    ALLOWED_HOSTS.has(root.location.hostname) && root === root.top;
+  if (!onDoubaoTopPage) return;
 
   function isOverviewRequest(url) {
     try {
@@ -148,75 +151,79 @@
   let lastSent = "";
   function send(snapshot) {
     if (!snapshot) return;
-    const fingerprint = snapshot.status + ":" + JSON.stringify(snapshot.windows) +
-      JSON.stringify(snapshot.balance || null);
+    // 内容和上次一样就不重复发
+    const fingerprint = [snapshot.status, JSON.stringify(snapshot.windows),
+      JSON.stringify(snapshot.balance || null)].join(":");
     if (fingerprint === lastSent) return;
     lastSent = fingerprint;
     const message = {nonce: NONCE, snapshot};
     const handler = root.webkit?.messageHandlers?.tokeiDoubaoQuota;
-    if (handler) {
-      handler.postMessage(message);
-    } else {
+    if (!handler) {
       // 没有原生消息通道时，借一次会被原生导航回调拦下的跳转传出去，不会真的发网络请求。
-      root.location.href = "https://tokei.invalid/doubaowork-quota#" +
-        encodeURIComponent(JSON.stringify(message));
+      const payload = encodeURIComponent(JSON.stringify(message));
+      root.location.href = `https://tokei.invalid/doubaowork-quota#${payload}`;
+      return;
     }
+    handler.postMessage(message);
   }
 
   if (pointsToLogin(root.location.href)) send(loginRequiredSnapshot());
 
-  const realFetch = root.fetch;
-  if (typeof realFetch === "function") {
-    root.fetch = function () {
-      const pending = realFetch.apply(this, arguments);
-      const first = arguments[0];
-      if (isOverviewRequest(typeof first === "string" || first instanceof URL ? first : first?.url)) {
-        pending.then(response => {
-          if ([401, 403].includes(response.status) ||
-              (response.redirected && pointsToLogin(response.url))) {
-            send(loginRequiredSnapshot());
-            return;
-          }
-          if (!response.ok) return;
-          return response.clone().text().then(text => {
-            if (text.length <= MAX_BODY_CHARS) send(project(JSON.parse(text)));
-          });
-        }).catch(() => {});
-      }
-      return pending;
+  // 响应状态码或跳转目标表明没登录
+  const meansLoggedOut = (status, finalUrl, redirected) =>
+    status === 401 || status === 403 || (redirected && pointsToLogin(finalUrl));
+
+  // 包一层 fetch：先原样放行，再另外读一份响应副本
+  const originalFetch = root.fetch;
+  if (typeof originalFetch === "function") {
+    root.fetch = function (...args) {
+      const result = originalFetch.apply(this, args);
+      const [input] = args;
+      const requestUrl = typeof input === "string" || input instanceof URL ? input : input?.url;
+      if (!isOverviewRequest(requestUrl)) return result;
+      result.then(async response => {
+        if (meansLoggedOut(response.status, response.url, response.redirected)) {
+          send(loginRequiredSnapshot());
+        } else if (response.ok) {
+          const text = await response.clone().text();
+          if (text.length <= MAX_BODY_CHARS) send(project(JSON.parse(text)));
+        }
+      }).catch(() => {});
+      return result;
     };
   }
 
-  const XHR = root.XMLHttpRequest;
-  if (XHR?.prototype) {
-    const watched = new WeakSet();
-    const realOpen = XHR.prototype.open;
-    const realSend = XHR.prototype.send;
-    XHR.prototype.open = function (method, url) {
-      watched.delete(this);
-      if (isOverviewRequest(url)) watched.add(this);
-      return realOpen.apply(this, arguments);
-    };
-    XHR.prototype.send = function () {
-      if (watched.has(this)) {
-        this.addEventListener("load", function () {
-          try {
-            if ([401, 403].includes(this.status) ||
-                (this.responseURL && pointsToLogin(this.responseURL))) {
-              send(loginRequiredSnapshot());
-              return;
-            }
-            if (this.status < 200 || this.status >= 300) return;
-            if (this.responseType === "json") {
-              send(project(this.response));
-            } else if ((!this.responseType || this.responseType === "text") &&
-                       this.responseText.length <= MAX_BODY_CHARS) {
-              send(project(JSON.parse(this.responseText)));
-            }
-          } catch (_) {}
-        }, {once: true});
+  // 包一层 XMLHttpRequest：只盯额度总览那一个请求
+  const XhrClass = root.XMLHttpRequest;
+  if (XhrClass?.prototype) {
+    const tracked = new WeakSet();
+    const originalOpen = XhrClass.prototype.open;
+    const originalSend = XhrClass.prototype.send;
+    const onLoaded = function () {
+      try {
+        if (meansLoggedOut(this.status, this.responseURL, Boolean(this.responseURL))) {
+          send(loginRequiredSnapshot());
+          return;
+        }
+        if (this.status < 200 || this.status >= 300) return;
+        const kind = this.responseType;
+        if (kind === "json") {
+          send(project(this.response));
+        } else if ((!kind || kind === "text") && this.responseText.length <= MAX_BODY_CHARS) {
+          send(project(JSON.parse(this.responseText)));
+        }
+      } catch (_) {
+        // 解析不了就当没有这次读数
       }
-      return realSend.apply(this, arguments);
+    };
+    XhrClass.prototype.open = function (method, url, ...rest) {
+      tracked.delete(this);
+      if (isOverviewRequest(url)) tracked.add(this);
+      return originalOpen.call(this, method, url, ...rest);
+    };
+    XhrClass.prototype.send = function (...args) {
+      if (tracked.has(this)) this.addEventListener("load", onLoaded, {once: true});
+      return originalSend.apply(this, args);
     };
   }
 })(globalThis);

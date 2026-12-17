@@ -105,13 +105,13 @@ git clone <你的私有仓库> ~/.tokei/sync
 if curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz; then
 echo '{"sync_dir":"~/.tokei/sync","device_id":"'$(hostname -s)'","auto_sync":true,"sync_interval":30}' > ~/.tokei/config.json
 cat > ~/.tokei/tokei-sync.sh <<'SH'
-#!/usr/bin/env bash
-# 只提交本机快照；同步仓库里有任何其他改动就停下，不上传、不覆盖。
+#! /usr/bin/env bash
+# 只提交本机的快照文件；同步仓库里出现任何别的改动就停下，不上传也不覆盖。
 set -euo pipefail
-TOKEI="$HOME/.tokei"
-cd "$TOKEI/sync"
+tokei_home="$HOME/.tokei"
+cd "$tokei_home/sync"
 if command -v flock >/dev/null 2>&1; then
-    exec 9>"$TOKEI/sync.lock"
+    exec 9>"$tokei_home/sync.lock"
     flock -n 9 || exit 0
 fi
 device_id=$(python3 -I -c 'import json,os;print(json.load(open(os.path.expanduser("~/.tokei/config.json"))).get("device_id",""))')
@@ -127,7 +127,7 @@ stop_if_other_changes() {
     fi
 }
 stop_if_other_changes
-python3 "$TOKEI/tokei-collector.pyz" --json >/dev/null
+python3 "$tokei_home/tokei-collector.pyz" --json >/dev/null
 [ -f "$device_file" ] || { echo "Tokei sync: 没有生成本机快照 $device_file" >&2; exit 1; }
 stop_if_other_changes
 git add -- ":(literal)$device_file"
@@ -208,7 +208,7 @@ Copilot 的本地记录里，只有“输出 token（含推理）”和“高级
 
 ## 版本记录
 
-每个版本改了什么，见 [发布页](https://github.com/ZhangJiShun/tokei/releases) 和 [docs/releases/](docs/releases/)。
+每个版本改了什么，见[发布页](https://github.com/ZhangJiShun/tokei/releases)。
 
 ---
 

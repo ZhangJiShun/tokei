@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#! /usr/bin/env python3
 """用 ~/.tokei/sync 的 git 提交历史，补全 Claude 的逐日用量账本。
 
 同步快照每小时提交一次，快照里 claude.ranges.today / yesterday 带着当天完整的
@@ -9,24 +9,20 @@ Token 和分模型明细，逐个提交翻出来就能还原每一天（同一�
 用法：
   python3 scripts/backfill_ledger.py <设备>.json            只预览，不写任何文件
   python3 scripts/backfill_ledger.py <设备>.json --apply    合并进本机 ~/.tokei/ledger.json
-  python3 scripts/backfill_ledger.py <设备>.json --out 文件  导出成账本文件，拿去其他设备用
-"""
+  python3 scripts/backfill_ledger.py <设备>.json --out 文件  导出成账本文件，拿去其他设备用"""
 import fcntl
-import json
-import os
-import subprocess
-import sys
+import json, os, subprocess, sys
 import tempfile
 import time
 from datetime import datetime, timedelta
 
-SYNC_DIR = os.path.expanduser("~/.tokei/sync")
-LEDGER_FILE = os.path.expanduser("~/.tokei/ledger.json")
-FIELDS = ("in", "out", "cr", "cw")
+SYNC_REPO = os.path.expanduser("~/.tokei/sync")
+LEDGER_PATH = os.path.expanduser("~/.tokei/ledger.json")
+USAGE_KEYS = ("in", "out", "cr", "cw")
 
 
 def day_total(day):
-    return sum(float(day.get(k, 0) or 0) for k in FIELDS)
+    return sum(float(day.get(k, 0) or 0) for k in USAGE_KEYS)
 
 
 def claude_ranges(snapshot):
@@ -48,46 +44,42 @@ def read_ledger_for_merge(path):
     return ledger, None
 
 
-def git_show(rev, path):
-    shown = subprocess.run(["git", "-C", SYNC_DIR, "show", f"{rev}:{path}"],
+def show_at_commit(rev, path):
+    shown = subprocess.run(["git", "-C", SYNC_REPO, "show", f"{rev}:{path}"],
                            capture_output=True, text=True)
-    if shown.returncode:
-        return None
     try:
-        return json.loads(shown.stdout)
+        parsed = json.loads(shown.stdout) if shown.returncode == 0 else None
     except ValueError:
-        return None
+        parsed = None
+    return parsed
 
 
 def extract_range(snapshot, key):
     """取出快照里某个范围的 Token / 成本 / 分模型明细；没有用量返回 None。"""
     block = claude_ranges(snapshot).get(key) or {}
-    if day_total(block) <= 0:
-        return None
-    day = {k: int(block.get(k, 0) or 0) for k in FIELDS}
-    day["cost"] = float(block.get("cost", 0) or 0)
-    models = {}
-    for item in block.get("models") or []:
-        name = item.get("name")
-        if name:
-            models[name] = {k: int(item.get(k, 0) or 0) for k in FIELDS}
-            models[name]["cost"] = float(item.get("cost", 0) or 0)
-    if models:
-        day["models"] = models
-    return day
+    if day_total(block) > 0:
+        day = {k: int(block.get(k, 0) or 0) for k in USAGE_KEYS}
+        day["cost"] = float(block.get("cost", 0) or 0)
+        per_model = {}
+        for item in block.get("models") or []:
+            name = item.get("name")
+            if not name:
+                continue
+            per_model[name] = {k: int(item.get(k, 0) or 0) for k in USAGE_KEYS}
+            per_model[name]["cost"] = float(item.get("cost", 0) or 0)
+        if per_model:
+            day["models"] = per_model
+        return day
+    return None
 
 
 def list_commits(device_file):
     """该设备文件的所有提交，从旧到新：[(哈希, 时间戳)]。"""
     log = subprocess.run(
-        ["git", "-C", SYNC_DIR, "log", "--reverse", "--format=%H %ct", "--", device_file],
+        ["git", "-C", SYNC_REPO, "log", "--reverse", "--format=%H %ct", "--", device_file],
         capture_output=True, text=True).stdout
-    commits = []
-    for line in log.splitlines():
-        fields = line.split()
-        if len(fields) == 2:
-            commits.append((fields[0], int(fields[1])))
-    return commits
+    pairs = [line.split() for line in log.splitlines()]
+    return [(rev, int(stamp)) for rev, stamp in (p for p in pairs if len(p) == 2)]
 
 
 def replay_commits(device_file, commits):
@@ -101,9 +93,9 @@ def replay_commits(device_file, commits):
             days[date_key] = candidate
 
     for index, (rev, stamp) in enumerate(commits):
-        snapshot = git_show(rev, device_file)
+        snapshot = show_at_commit(rev, device_file)
         if not snapshot:
-            continue
+            continue  # 这个提交里读不出快照，跳过
         commit_day = datetime.fromtimestamp(stamp).date()
         keep_larger(commit_day.isoformat(), extract_range(snapshot, "today"))
         keep_larger((commit_day - timedelta(days=1)).isoformat(),
@@ -119,13 +111,13 @@ def replay_commits(device_file, commits):
 
 def known_days(days, export_only):
     """已经确定的天：本机应用时 = 本机账本 ∪ 还原结果；导出给别的设备时只用还原结果。"""
-    existing = {}
-    if not export_only:
-        try:
-            with open(LEDGER_FILE) as handle:
-                existing = json.load(handle)["tools"].get("claude", {})
-        except (OSError, ValueError, KeyError):
-            existing = {}
+    try:
+        if export_only:
+            raise KeyError("只导出：不读本机账本")
+        with open(LEDGER_PATH) as handle:
+            existing = json.load(handle)["tools"].get("claude", {})
+    except (OSError, ValueError, KeyError):
+        existing = {}
     merged = {}
     for source in (existing, days):
         for date_key, day in source.items():
@@ -138,7 +130,7 @@ def spread_residual(days, peak, known):
     """把提交历史之前的用量按成本占比摊到更早的日子，写进 days。"""
     if peak["snapshot"] is None:
         return
-    first_known = min(known) if known else None
+    first_known = min(known, default=None)
     covered = sum(day_total(day) for date_key, day in known.items()
                   if date_key <= peak["date"].isoformat())
     residual = peak["total"] - covered
@@ -151,17 +143,17 @@ def spread_residual(days, peak, known):
                and float(row.get("claude", 0) or 0) > 0]
     cost_sum = sum(cost for _, cost in earlier)
     all_range = claude_ranges(snapshot).get("all") or {}
-    field_ratio = {k: (all_range.get(k, 0) or 0) / max(peak["total"], 1) for k in FIELDS}
+    field_ratio = {k: (all_range.get(k, 0) or 0) / max(peak["total"], 1) for k in USAGE_KEYS}
 
     rebuilt = {}
     for day in days.values():
         for name, usage in (day.get("models") or {}).items():
-            bucket = rebuilt.setdefault(name, dict.fromkeys(FIELDS, 0))
-            for k in FIELDS:
+            bucket = rebuilt.setdefault(name, dict.fromkeys(USAGE_KEYS, 0))
+            for k in USAGE_KEYS:
                 bucket[k] += usage.get(k, 0)
     leftover_models = {}
     for name, usage in ((extract_range(snapshot, "all") or {}).get("models") or {}).items():
-        gap = {k: max(usage.get(k, 0) - rebuilt.get(name, {}).get(k, 0), 0) for k in FIELDS}
+        gap = {k: max(usage.get(k, 0) - rebuilt.get(name, {}).get(k, 0), 0) for k in USAGE_KEYS}
         if sum(gap.values()) > 0:
             gap["cost"] = max(usage.get("cost", 0.0), 0.0)
             leftover_models[name] = gap
@@ -169,10 +161,10 @@ def spread_residual(days, peak, known):
     print(f"残差(提交历史之前,{len(earlier)} 天按成本分摊): {residual/1e8:.1f}亿")
     for date_key, cost in earlier:
         share = cost / cost_sum if cost_sum else 1.0 / max(len(earlier), 1)
-        entry = {k: int(residual * field_ratio[k] * share) for k in FIELDS}
+        entry = {k: int(residual * field_ratio[k] * share) for k in USAGE_KEYS}
         entry["cost"] = round(cost, 4)
         entry["models"] = {
-            name: {**{k: int(usage[k] * share) for k in FIELDS},
+            name: {**{k: int(usage[k] * share) for k in USAGE_KEYS},
                    "cost": round(usage["cost"] * share, 4)}
             for name, usage in leftover_models.items()}
         if date_key not in days or day_total(entry) > day_total(days[date_key]):
@@ -182,7 +174,7 @@ def spread_residual(days, peak, known):
 def write_atomic(ledger, target):
     folder = os.path.dirname(target)
     tmp_path = None
-    try:
+    try:  # 先写临时文件再整体替换，写到一半出错也不会损坏原账本
         with tempfile.NamedTemporaryFile(
                 mode="w", dir=folder or ".", prefix=os.path.basename(target) + ".",
                 suffix=".tmp", delete=False, encoding="utf-8") as handle:
@@ -216,17 +208,17 @@ def lock_ledger(lock_fd):
 
 
 def merge_into_local_ledger(days):
-    folder = os.path.dirname(LEDGER_FILE)
+    folder = os.path.dirname(LEDGER_PATH)
     if folder:
         os.makedirs(folder, mode=0o700, exist_ok=True)
-    lock_fd = os.open(f"{LEDGER_FILE}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    lock_fd = os.open(f"{LEDGER_PATH}.lock", os.O_CREAT | os.O_RDWR, 0o600)
     locked = False
     try:
         locked = lock_ledger(lock_fd)
         if not locked:
-            print(f"获取账本锁超时({LEDGER_FILE}.lock),放弃写入", file=sys.stderr)
+            print(f"获取账本锁超时({LEDGER_PATH}.lock),放弃写入", file=sys.stderr)
             return 1
-        ledger, error = read_ledger_for_merge(LEDGER_FILE)
+        ledger, error = read_ledger_for_merge(LEDGER_PATH)
         if error:
             print(f"账本读取失败,已停止回填且未改动原文件: {error}", file=sys.stderr)
             return 1
@@ -237,8 +229,8 @@ def merge_into_local_ledger(days):
             if kept is None or day_total(day) > day_total(kept):
                 stored[date_key] = day
                 updated += 1
-        write_atomic(ledger, LEDGER_FILE)
-        print(f"已合并进 {LEDGER_FILE}: 更新 {updated} 天")
+        write_atomic(ledger, LEDGER_PATH)
+        print(f"已合并进 {LEDGER_PATH}: 更新 {updated} 天")
         return 0
     finally:
         if locked:
@@ -283,5 +275,5 @@ def main():
     return merge_into_local_ledger(days)
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == '__main__':
+    raise SystemExit(main())
