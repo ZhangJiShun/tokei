@@ -240,7 +240,8 @@ def read_log(path, previous):
         with open(path, "rb") as handle:
             end = _complete_offset(handle, st.st_size)
             resume = (previous.get("file") == identity and isinstance(previous.get("end"), int)
-                      and previous["end"] <= end and previous.get("guard") == _guard(handle, previous["end"]))
+                      and previous["end"] < end   # 只有变长才续读，同长度改写要整份重读
+                      and previous.get("guard") == _guard(handle, previous["end"]))
             records = list(previous.get("records") or []) if resume else []
             pending = {k: [list(p) for p in v] for k, v in (previous.get("pending") or {}).items()} if resume else {}
             timings = kept_timings

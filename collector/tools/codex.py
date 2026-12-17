@@ -365,7 +365,7 @@ def parse_file(path, st, previous):
         end = _complete_offset(handle, st.st_size)
         resume = None
         if (isinstance(previous, dict) and previous.get("file") == identity
-                and isinstance(previous.get("size"), int) and previous["size"] <= end
+                and isinstance(previous.get("size"), int) and previous["size"] < end   # 只有文件变长才续读：同样长度被改写（文件头改了）要整份重读
                 and previous.get("guard") == _guard(handle, previous["size"])):
             resume = previous
         if resume is not None:
