@@ -9,10 +9,10 @@ private func require(_ ok: @autoclosure () -> Bool, _ text: String) throws {
     if !ok() { throw Mismatch(text: text) }
 }
 
-/// 假的采集入口：模型检查绝不能真去跑采集脚本。
+/// 替身采集入口：这里的检查只算模型，一旦碰到真实采集脚本就直接崩掉。
 enum DataLoader {
-    static func runScriptRaw(args: [String], timeout: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
-        fatalError("Menu bar model checks must never invoke the collector")
+    static func runScriptRaw(args scriptArgs: [String], timeout limit: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
+        fatalError("Collector must stay untouched during menu bar model checks")
     }
 }
 
@@ -36,12 +36,11 @@ private func metric(_ source: MenuBarQuotaSource, _ remaining: Double) -> MenuBa
     MenuBarMetric(kind: .quota(source), value: String(Int(remaining)), remaining: remaining)
 }
 
-@main
-struct MenuBarQuotaSourceCheck {
-    static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
-        L10n.forcedLanguage = .zh
+@main struct MenuBarQuotaSourceCheck {
+    static func main() throws -> Void {
+        // 断言写的是中文文案，所以钉死语言，免得换一台系统语言不同的机器就变。
         _ = NSApplication.shared
+        L10n.forcedLanguage = .zh
 
         let suites: [(String, () throws -> Void)] = [
             ("来源顺序与标签", identity),
@@ -57,7 +56,7 @@ struct MenuBarQuotaSourceCheck {
         for (name, body) in suites {
             do { try body() } catch { throw Mismatch(text: "[\(name)] \(error)") }
         }
-        print("menu bar quota source checks passed")
+        print("menu bar quota source checks passed")  // 全部套件通过
     }
 
     private static func percentRounding() throws {
@@ -114,7 +113,7 @@ struct MenuBarQuotaSourceCheck {
         }
     }
 
-    /// 没碰过设置的用户，状态栏必须和改动前一模一样。
+    /// 从没改过设置的用户，状态栏要和改动之前完全相同。
     private static func unchangedForDefaultUsers() throws {
         try withCleanSwitches {
             let metrics = MenuBarQuotaSource.metrics(in: try fixtureUsage())
