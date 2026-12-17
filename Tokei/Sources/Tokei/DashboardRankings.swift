@@ -19,7 +19,7 @@ struct ModelRanking: View {
             Text(title).font(.system(size: Theme.fontSize(13), weight: .bold))
             if let note { Text(note).ink(9, Theme.tTertiary) }
             ForEach(leaders) { model in
-                StatBar(title: L10n.data(model.name),
+                MeterBar(title: Lingo.data(model.name),
                         tokenCount: model.tokens ?? (model.in ?? 0) + (model.out ?? 0),
                         cnyCost: showsCNY ? model.cost_cny : nil,
                         usdCost: model.cost,
@@ -50,7 +50,7 @@ struct ProjectRanking: View {
             DisclosureReveal(open: !hidden) {
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(projects) { project in
-                        StatBar(title: project.name, tokenCount: project.tokens, cnyCost: project.cost_cny,
+                        MeterBar(title: project.name, tokenCount: project.tokens, cnyCost: project.cost_cny,
                                 usdCost: project.cost, scaleMax: longest, tint: Theme.claude)
                     }
                 }

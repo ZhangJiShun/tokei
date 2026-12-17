@@ -3,82 +3,82 @@ import Foundation
 /// Single Source of Truth for per-tool token & cost calculation rules across
 /// Status Bar fallback, Dashboard totals, and Usage summaries.
 enum UsageMetrics {
-    static func tokenUsageTotal(_ r: TokenUsageRange, reasonIncludedInOutput: Bool = false) -> Int {
-        r.in + r.out + r.cr + r.cw + (reasonIncludedInOutput ? 0 : r.reason)
+    static func tokenUsageTotal(_ r: TokenUsageSpan, reasonIncludedInOutput: Bool = false) -> Int {
+        r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + (reasonIncludedInOutput ? 0 : r.reasoningTokens)
     }
 
-    static func copilotKnownOutputTotal(_ r: TokenUsageRange) -> Int {
-        r.out + r.reason
+    static func copilotKnownOutputTotal(_ r: TokenUsageSpan) -> Int {
+        r.outputTokens + r.reasoningTokens
     }
 
     /// Canonical token total for a single tool in a given `RangeKey`.
     /// Eliminates formula drift across `AppDelegate`, `DashboardView`, `UsageCardOrdering`, and `UsageSummaryBuilder`.
-    static func tokens(for toolKey: String, in usage: Usage, range: RangeKey) -> Int {
+    static func tokens(for toolKey: String, in usage: UsageSnapshot, range: TimeSpan) -> Int {
         switch ToolRegistry.canonicalID(toolKey) {
         case "claude":
-            let r = usage.claude.ranges.get(range)
-            return r.in + r.out + r.cr + r.cw
+            let r = usage.claudeStat.periods.get(range)
+            return r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens
         case "codex":
-            let r = usage.codex.ranges.get(range)
-            let reserve = usage.codex.reserveRanges?.get(range) ?? CodexRange()
-            return r.tokens + reserve.tokens
+            let r = usage.codexStat.periods.get(range)
+            let reserve = usage.codexStat.reservePeriods?.get(range) ?? CodexSpan()
+            return r.tokensReported + reserve.tokensReported
         case "gemini":
-            let r = usage.gemini.ranges.get(range)
-            return r.in + r.out + r.cached + r.thoughts
+            let r = usage.geminiStat.periods.get(range)
+            return r.inputTokens + r.outputTokens + r.cachedTokens + r.thoughtTokens
         case "grok":
-            let r = usage.grok.ranges.get(range)
-            return r.usage_available ? r.tokens : 0
+            let r = usage.grokStat.periods.get(range)
+            return r.hasUsageDetail ? r.tokensReported : 0
         case "grok-bot":
-            let accountTotal = usage.grokBot.quota.usage?.ranges.get(range).totalTokens ?? 0
-            return accountTotal > 0 ? accountTotal : usage.grokBot.ranges.get(range).totalTokens
+            let accountTotal = usage.grokBotStat.quotaSnapshot.usageStats?.periods.get(range).totalTokens ?? 0
+            return accountTotal > 0 ? accountTotal : usage.grokBotStat.periods.get(range).totalTokens
         case "hermes":
-            let r = usage.hermes.ranges.get(range)
-            return r.in + r.out + r.cr + r.cw + r.reason
+            let r = usage.hermesStat.periods.get(range)
+            return r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens
         case "zcode":
-            return tokenUsageTotal(usage.zcode.ranges.get(range))
+            return tokenUsageTotal(usage.zcodeStat.periods.get(range))
         case "mimocode":
-            return tokenUsageTotal(usage.mimocode.ranges.get(range))
+            return tokenUsageTotal(usage.mimocodeStat.periods.get(range))
         case "openclaw":
-            let r = usage.openclaw.ranges.get(range)
-            return r.in + r.out + r.cr + r.cw + r.reason
+            let r = usage.openclawStat.periods.get(range)
+            return r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens
         case "pi":
-            return tokenUsageTotal(usage.pi.ranges.get(range))
+            return tokenUsageTotal(usage.piStat.periods.get(range))
         case "prime_agent":
-            return tokenUsageTotal(usage.prime_agent.ranges.get(range))
+            return tokenUsageTotal(usage.primeAgentStat.periods.get(range))
         case "workbuddy":
-            return tokenUsageTotal(usage.workbuddy.ranges.get(range))
+            return tokenUsageTotal(usage.workbuddyStat.periods.get(range))
         case "workbuddy-ai":
-            return tokenUsageTotal(usage.workbuddyAI.ranges.get(range))
+            return tokenUsageTotal(usage.workbuddyAIStat.periods.get(range))
         case "codebuddy":
-            return tokenUsageTotal(usage.codebuddy.ranges.get(range))
+            return tokenUsageTotal(usage.codebuddyStat.periods.get(range))
         case "deepseek_harness":
-            return tokenUsageTotal(usage.deepseekHarness.ranges.get(range))
+            return tokenUsageTotal(usage.deepseekHarnessStat.periods.get(range))
         case "opencode":
-            return tokenUsageTotal(usage.opencode.ranges.get(range))
+            return tokenUsageTotal(usage.opencodeStat.periods.get(range))
         case "qwencode":
-            return tokenUsageTotal(usage.qwencode.ranges.get(range))
+            return tokenUsageTotal(usage.qwencodeStat.periods.get(range))
         case "kimicode":
-            return tokenUsageTotal(usage.kimicode.ranges.get(range))
+            return tokenUsageTotal(usage.kimicodeStat.periods.get(range))
         case "musecode":
-            return tokenUsageTotal(usage.musecode.ranges.get(range), reasonIncludedInOutput: true)
+            return tokenUsageTotal(usage.musecodeStat.periods.get(range), reasonIncludedInOutput: true)
         case "cmdcode":
-            return tokenUsageTotal(usage.cmdcode.ranges.get(range))
+            return tokenUsageTotal(usage.cmdcodeStat.periods.get(range))
         case "copilot":
-            return copilotKnownOutputTotal(usage.copilot.ranges.get(range))
+            return copilotKnownOutputTotal(usage.copilotStat.periods.get(range))
         case "devin":
-            return tokenUsageTotal(usage.devin.ranges.get(range))
+            return tokenUsageTotal(usage.devinStat.periods.get(range))
         case "minimax":
-            return tokenUsageTotal(usage.minimax.ranges.get(range))
+            return tokenUsageTotal(usage.minimaxStat.periods.get(range))
         case "qoder":
-            let r = usage.qoder.ranges.get(range)
-            return r.in + r.out + r.cached
+            let r = usage.qoderStat.periods.get(range)
+            return r.inputTokens + r.outputTokens + r.cachedTokens
         case "qoderwork":
-            let r = usage.qoderwork.ranges.get(range)
-            return r.in + r.out
+            let r = usage.qoderworkStat.periods.get(range)
+            return r.inputTokens + r.outputTokens
         case "qodercli":
-            return usage.qodercli.ranges.get(range).totalTokens
+            return usage.qodercliStat.periods.get(range).totalTokens
         case "qodercli_cn":
-            return usage.qodercliCN.ranges.get(range).totalTokens
+            return usage.qodercliCNStat.periods.get(range).totalTokens
         default:
             return 0
         }
@@ -94,12 +94,12 @@ enum UsageMetrics {
     ]
 
     /// Total tokens across all tracked local usage tools for a given `RangeKey` (Dashboard total).
-    static func totalTokens(in usage: Usage, range: RangeKey) -> Int {
+    static func totalTokens(in usage: UsageSnapshot, range: TimeSpan) -> Int {
         trackedUsageToolIDs.reduce(0) { $0 + tokens(for: $1, in: usage, range: range) }
     }
 
     /// Total visible today tokens for menu-bar idle fallback (respecting each tool's `show*` preference).
-    static func totalVisibleTodayTokens(in usage: Usage, defaults: UserDefaults = .standard) -> Int {
+    static func totalVisibleTodayTokens(in usage: UsageSnapshot, defaults: UserDefaults = .standard) -> Int {
         var total = 0
         for id in trackedUsageToolIDs + ["grok-bot"] {
             guard AppPreferences.isToolVisible(id, in: defaults) else { continue }
@@ -109,28 +109,28 @@ enum UsageMetrics {
     }
 
     /// Total USD cost across all cost-bearing local usage tools for a given `RangeKey`.
-    static func totalCost(in usage: Usage, range: RangeKey) -> Double {
-        usage.claude.ranges.get(range).cost
-            + usage.codex.ranges.get(range).cost
-            + (usage.codex.reserveRanges?.get(range).cost ?? 0)
-            + usage.gemini.ranges.get(range).cost
-            + usage.hermes.ranges.get(range).cost
-            + usage.zcode.ranges.get(range).cost
-            + usage.mimocode.ranges.get(range).cost
-            + usage.openclaw.ranges.get(range).cost
-            + usage.pi.ranges.get(range).cost
-            + usage.prime_agent.ranges.get(range).cost
-            + usage.workbuddy.ranges.get(range).cost
-            + usage.workbuddyAI.ranges.get(range).cost
-            + usage.codebuddy.ranges.get(range).cost
-            + usage.deepseekHarness.ranges.get(range).cost
-            + usage.opencode.ranges.get(range).cost
-            + usage.qwencode.ranges.get(range).cost
-            + usage.kimicode.ranges.get(range).cost
-            + usage.musecode.ranges.get(range).cost
-            + usage.cmdcode.ranges.get(range).cost
-            + usage.copilot.ranges.get(range).cost
-            + usage.devin.ranges.get(range).cost
-            + usage.minimax.ranges.get(range).cost
+    static func totalCost(in usage: UsageSnapshot, range: TimeSpan) -> Double {
+        usage.claudeStat.periods.get(range).costUSD
+            + usage.codexStat.periods.get(range).costUSD
+            + (usage.codexStat.reservePeriods?.get(range).costUSD ?? 0)
+            + usage.geminiStat.periods.get(range).costUSD
+            + usage.hermesStat.periods.get(range).costUSD
+            + usage.zcodeStat.periods.get(range).costUSD
+            + usage.mimocodeStat.periods.get(range).costUSD
+            + usage.openclawStat.periods.get(range).costUSD
+            + usage.piStat.periods.get(range).costUSD
+            + usage.primeAgentStat.periods.get(range).costUSD
+            + usage.workbuddyStat.periods.get(range).costUSD
+            + usage.workbuddyAIStat.periods.get(range).costUSD
+            + usage.codebuddyStat.periods.get(range).costUSD
+            + usage.deepseekHarnessStat.periods.get(range).costUSD
+            + usage.opencodeStat.periods.get(range).costUSD
+            + usage.qwencodeStat.periods.get(range).costUSD
+            + usage.kimicodeStat.periods.get(range).costUSD
+            + usage.musecodeStat.periods.get(range).costUSD
+            + usage.cmdcodeStat.periods.get(range).costUSD
+            + usage.copilotStat.periods.get(range).costUSD
+            + usage.devinStat.periods.get(range).costUSD
+            + usage.minimaxStat.periods.get(range).costUSD
     }
 }

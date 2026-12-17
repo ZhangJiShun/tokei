@@ -1,6 +1,6 @@
 """Render only synthetic --usage fixtures; never starts the normal App.
 
-Requires the reviewed offscreen side-effect guards in DataLoader/PanelView.
+Requires the reviewed offscreen side-effect guards in UsageFeedLoader/PanelView.
 Creates a new output directory; existing reports/images are never overwritten.
 Pillow is used only to assemble inspection sheets, not to edit product images.
 """

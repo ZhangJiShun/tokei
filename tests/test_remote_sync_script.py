@@ -19,13 +19,13 @@ with open(path, "w") as f:
 
 
 def extract_install_script(text):
-    match = re.search(r"<<'SYNCEOF'\n(.*?)\nSYNCEOF\n", text, re.S)
+    match = re.search(r"<<'TOKEI_SYNC_SCRIPT_EOF'\n(.*?)\nTOKEI_SYNC_SCRIPT_EOF\n", text, re.S)
     assert match, "install.sh 中找不到同步脚本"
     return match.group(1) + "\n"
 
 
 def extract_readme_script(text):
-    match = re.search(r"cat > ~/\.tokei/tokei-sync\.sh <<'SH'\n(.*?)\nSH\n", text, re.S)
+    match = re.search(r"cat > ~/\.tokei/tokei-sync\.sh <<'TOKEI_SYNC_SCRIPT_EOF'\n(.*?)\nTOKEI_SYNC_SCRIPT_EOF\n", text, re.S)
     assert match, "README 中找不到同步脚本"
     return match.group(1) + "\n"
 

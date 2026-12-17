@@ -8,8 +8,8 @@ private func require(_ ok: Bool, _ label: String) throws {
     guard ok else { throw Mismatch(description: label) }
 }
 
-private func decodeStat(_ json: String) throws -> DevinStat {
-    try JSONDecoder().decode(DevinStat.self, from: Data(json.utf8))
+private func decodeStat(_ json: String) throws -> DevinReport {
+    try JSONDecoder().decode(DevinReport.self, from: Data(json.utf8))
 }
 
 /// 一个有数据的区间；其余区间用同样形状的空数据。
@@ -21,7 +21,7 @@ private func rangeJSON(models: String = "[]", inTok: Int = 0, out: Int = 0, cr: 
 @main
 struct DevinUsageModelCheck {
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        Lingo.forcedLanguage = AppLanguage.zh
         try bothSources()
         try messagePoolPlan()
         try emptyObject()
@@ -44,17 +44,17 @@ struct DevinUsageModelCheck {
            "source":"devin-app-cache","updated":1789912191,"stale":false}}
         """)
 
-        let r = stat.ranges.get(.today)
-        try require(r.in == 17370 && r.out == 166, "今日输入输出")
-        try require(r.cr == 41664 && r.cw == 0, "今日缓存")
+        let r = stat.periods.get(.today)
+        try require(r.inputTokens == 17370 && r.outputTokens == 166, "今日输入输出")
+        try require(r.cacheReadTokens == 41664 && r.cacheWriteTokens == 0, "今日缓存")
         try require(r.totalTokens == 17370 + 166 + 41664, "今日总数")
-        try require(r.sessions == 1 && r.models.count == 1, "会话与模型")
+        try require(r.sessionCount == 1 && r.modelRows.count == 1, "会话与模型")
 
-        let q = stat.quota
-        try require(q.available && q.plan == "Devin Pro", "套餐")
-        try require(q.windows.map(\.id) == ["devin-daily", "devin-weekly"], "窗口顺序")
-        try require(q.windows.map(\.window_minutes) == [1440, 10080], "窗口长度")
-        try require(!q.stale && q.updated == 1789912191, "快照新鲜度")
+        let q = stat.quotaSnapshot
+        try require(q.isAvailable && q.planName == "Devin Pro", "套餐")
+        try require(q.quotaWindows.map(\.id) == ["devin-daily", "devin-weekly"], "窗口顺序")
+        try require(q.quotaWindows.map(\.windowLengthMin) == [1440, 10080], "窗口长度")
+        try require(!q.staleFlag && q.updatedEpoch == 1789912191, "快照新鲜度")
     }
 
     /// 免费套餐是一池消息数：没有周期、没有重置时刻。
@@ -65,17 +65,17 @@ struct DevinUsageModelCheck {
                       "usage_known":true,"detail":"剩余 1,750 / 2,500 条"}],
           "source":"devin-app-cache","updated":1789912191,"stale":true}}
         """)
-        let w = stat.quota.windows
+        let w = stat.quotaSnapshot.quotaWindows
         try require(w.count == 1, "只有一个窗口")
-        try require(w[0].window_minutes == nil && w[0].reset == nil, "无周期无重置")
-        try require(stat.quota.stale, "过期标记")
-        try require(stat.ranges.get(.today).totalTokens == 0, "缺 ranges 时解码为空")
+        try require(w[0].windowLengthMin == nil && w[0].resetEpoch == nil, "无周期无重置")
+        try require(stat.quotaSnapshot.staleFlag, "过期标记")
+        try require(stat.periods.get(.today).totalTokens == 0, "缺 ranges 时解码为空")
     }
 
     /// 旧版脚本配新版 App：两半都缺也不能解码失败。
     private static func emptyObject() throws {
         let stat = try decodeStat("{}")
-        try require(!stat.quota.available, "缺 quota")
-        try require(stat.ranges.get(.all).totalTokens == 0, "缺 ranges")
+        try require(!stat.quotaSnapshot.isAvailable, "缺 quota")
+        try require(stat.periods.get(.all).totalTokens == 0, "缺 ranges")
     }
 }

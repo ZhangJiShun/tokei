@@ -20,7 +20,7 @@ struct MiniPanelCheck {
     }
 
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        Lingo.forcedLanguage = .zh
 
         // 窗口已重置：不写旧百分比，也不画配速线
         let reset = MiniPanelBuilder.row(window("5h", remaining: 40, resetInMinutes: -5, total: 300), shown: true, now: now)

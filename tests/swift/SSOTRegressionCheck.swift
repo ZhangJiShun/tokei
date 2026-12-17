@@ -58,7 +58,7 @@ struct SSOTRegressionCheck {
             "cached": 0, "thoughts": 0, "reason": 0, "cost": 0,
             "sessions": 0, "models": [], "tasks": 0, "completed": 0, "failed": 0,
         ]
-        let ranges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, empty) })
+        let ranges = Dictionary(uniqueKeysWithValues: TimeSpan.allCases.map { ($0.rawValue, empty) })
         var payload: [String: Any] = [:]
         for key in ["claude", "codex", "gemini", "grok", "hermes", "openclaw", "opencode"] {
             payload[key] = ["ranges": ranges, "session_name": "fixture", "session_total": 0]
@@ -82,13 +82,13 @@ struct SSOTRegressionCheck {
                 ["id": "antigravity-gemini-argon-weekly", "title": "Argon 周", "used_pct": 90, "usage_known": true, "reset": now + 86400, "window_minutes": 10080],
             ],
         ]
-        var usage = try JSONDecoder().decode(Usage.self, from: JSONSerialization.data(withJSONObject: payload))
-        var primeRange = TokenUsageRange(); primeRange.in = 100; primeRange.out = 50; primeRange.reason = 25
-        usage.prime_agent.ranges.today = primeRange
-        var copilotRange = TokenUsageRange(); copilotRange.in = 999; copilotRange.out = 40; copilotRange.reason = 10
-        usage.copilot.ranges.today = copilotRange
-        var museRange = TokenUsageRange(); museRange.in = 100; museRange.out = 60; museRange.reason = 20
-        usage.musecode.ranges.today = museRange
+        var usage = try JSONDecoder().decode(UsageSnapshot.self, from: JSONSerialization.data(withJSONObject: payload))
+        var primeRange = TokenUsageSpan(); primeRange.inputTokens = 100; primeRange.outputTokens = 50; primeRange.reasoningTokens = 25
+        usage.primeAgentStat.periods.today = primeRange
+        var copilotRange = TokenUsageSpan(); copilotRange.inputTokens = 999; copilotRange.outputTokens = 40; copilotRange.reasoningTokens = 10
+        usage.copilotStat.periods.today = copilotRange
+        var museRange = TokenUsageSpan(); museRange.inputTokens = 100; museRange.outputTokens = 60; museRange.reasoningTokens = 20
+        usage.musecodeStat.periods.today = museRange
 
         try expect(UsageMetrics.tokens(for: "prime_agent", in: usage, range: .today) == 175, "prime_agent tokens must be 175")
         try expect(UsageMetrics.tokens(for: "copilot", in: usage, range: .today) == 50, "copilot must count out+reason only (50)")

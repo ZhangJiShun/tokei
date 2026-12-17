@@ -6,10 +6,9 @@ import LocalAuthentication
 // Grok Bot 额度桥的检查：钥匙串交互策略（后台绝不弹框、用完恢复原设置）、读取失败时不动已有授权、
 // 本地令牌解密、用量事件脱敏。任何一项不满足都直接 precondition 失败。
 
-@main
-struct GrokBotQuotaBridgeCheck {
-    static func main() {
-        if GrokBotQuotaBridge.runIfRequested() { return }
+@main struct GrokBotQuotaBridgeCheck {
+    static func main() -> Void {
+        guard !GrokBotQuotaBridge.runIfRequested() else { return }
         interactionPolicy()
         failedReadsKeepConsent()
         tokenDecryption()
@@ -68,43 +67,49 @@ struct GrokBotQuotaBridgeCheck {
         try! consent.write(to: marker)
         func stamp() -> Date? { try! marker.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
         let originalStamp = stamp()
-        setenv("TOKEI_GROK_BOT_AUTH_MARKER", marker.path, 1)
-        defer {
-            unsetenv("TOKEI_GROK_BOT_AUTH_MARKER")
+        let markerVariable = "TOKEI_GROK_BOT_AUTH_MARKER"
+        setenv(markerVariable, marker.path, 1)
+        func cleanUp() {
+            unsetenv(markerVariable)
             try? FileManager.default.removeItem(at: dir)
         }
+        defer { cleanUp() }
 
         var lookups = 0
         let failures = [errSecInteractionNotAllowed, errSecAuthFailed, errSecNotAvailable, errSecItemNotFound]
         for status in failures {
-            GrokBotQuotaBridge.copyKeychainItem = { query, _ in
+            GrokBotQuotaBridge.copyKeychainItem = { request, _ in
                 lookups += 1
-                let dict = query as! [String: Any]
+                let dict = request as! [String: Any]
                 precondition((dict[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true,
                              "后台查询必须带「不许交互」的上下文")
                 precondition(dict[kSecUseAuthenticationUI as String] != nil)
                 return status
             }
-            for _ in 0..<3 {
-                precondition(GrokBotQuotaBridge.fetchQuotaJSON(allowInteraction: false) == nil)
-                precondition(GrokBotQuotaBridge.fetchDataJSON(allowInteraction: false) == nil)
-                precondition(!GrokBotQuotaBridge.verifyPersistentAuthorization())
+            for _ in 1...3 {
+                let quotaOut = GrokBotQuotaBridge.fetchQuotaJSON(allowInteraction: false)
+                let dataOut = GrokBotQuotaBridge.fetchDataJSON(allowInteraction: false)
+                precondition(quotaOut == nil)
+                precondition(dataOut == nil)
+                precondition(GrokBotQuotaBridge.verifyPersistentAuthorization() == false)
                 precondition(try! Data(contentsOf: marker) == consent, "读取失败不能改动授权标记内容")
                 precondition(stamp() == originalStamp, "读取失败不能碰授权标记的修改时间")
             }
         }
         precondition(lookups == failures.count * 3 * 3, "每轮应恰好查询 3 次")
 
-        GrokBotQuotaBridge.copyKeychainItem = { _, _ in errSecUserCanceled }
+        GrokBotQuotaBridge.copyKeychainItem = { _, _ in return errSecUserCanceled }
         precondition(!GrokBotQuotaBridge.authorize(), "取消新的授权弹框，要保留已有授权")
         precondition(try! Data(contentsOf: marker) == consent)
 
-        try! FileManager.default.removeItem(at: marker)
-        GrokBotQuotaBridge.copyKeychainItem = { _, _ in
+        try! FileManager.default.removeItem(atPath: marker.path)
+        GrokBotQuotaBridge.copyKeychainItem = { (_: CFDictionary, _: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus in
             preconditionFailure("没有授权标记时，任何钥匙串查询都不该发生")
         }
-        precondition(GrokBotQuotaBridge.fetchQuotaJSON(allowInteraction: false) == nil)
-        precondition(GrokBotQuotaBridge.fetchDataJSON(allowInteraction: false) == nil)
+        let quotaAfterRevoke = GrokBotQuotaBridge.fetchQuotaJSON(allowInteraction: false)
+        let dataAfterRevoke = GrokBotQuotaBridge.fetchDataJSON(allowInteraction: false)
+        precondition(quotaAfterRevoke == nil)
+        precondition(dataAfterRevoke == nil)
     }
 
     // MARK: 令牌解密

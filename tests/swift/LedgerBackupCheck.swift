@@ -17,7 +17,7 @@ import Foundation
         let old = Data("{\"v\":1,\"tools\":{\"claude\":{\"2026-10-01\":{\"in\":100}}}}".utf8)
         try old.write(to: ledger)
         let historyURL = dataDir.appendingPathComponent("quota_history.json")
-        let history = QuotaHistoryStore(fileURL: historyURL)
+        let history = QuotaTrailStore(fileURL: historyURL)
         history.record(.init(claudeFiveHourRemaining: 80), at: Date(timeIntervalSince1970: 1_790_000_000))
         history.flushNow()
         var service = LedgerBackupService(home: home)

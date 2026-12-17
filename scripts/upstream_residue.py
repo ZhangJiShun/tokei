@@ -29,7 +29,9 @@ ROOT = Path(__file__).resolve().parent.parent
 UPSTREAM_TIP = "efce938073467f3fec10393ed31e7327fd25ae12"
 BASELINE = ROOT / "scripts" / "upstream_residue_baseline.json"
 # 第三方开源代码（自带许可证，不是上游作者写的），不计入。
-THIRD_PARTY = ("Tokei/Sources/CZstd/",)  # Meta 的 zstd 解压库，BSD 许可
+# 第三方原件，不是上游作者写的：CZstd 是 Meta 的 zstd 解压库（BSD 许可）；
+# github-mark.png 是 GitHub 官方发布的 Octocat 标志图（商标素材，只能原样使用，不能重绘）。
+THIRD_PARTY = ("Tokei/Sources/CZstd/", "Tokei/Sources/Tokei/Resources/github-mark.png")
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".icns", ".ico", ".pdf", ".ttf", ".otf",
                    ".woff", ".woff2", ".mp4", ".mov", ".mp3", ".m4a", ".wav", ".aiff", ".dmg", ".zip", ".zst", ".zstd", ".sqlite", ".db"}
 

@@ -29,7 +29,7 @@ def chain_after(text: str, anchor: str, lines: int = 8) -> str:
 def layout_problems(overview: str, reset_views: str, panel: str) -> list[str]:
     problems = []
     row = struct_body(overview, "ToolListRow")
-    for anchor in ("Text(Fmt.human(tokens))", "Text(text)"):
+    for anchor in ("Text(Fmt.compactCount(tokens))", "Text(text)"):
         if ".fixedSize()" not in chain_after(row, anchor, 7):
             problems.append(f"ToolListRow 的 {anchor} 要 .lineLimit(1).fixedSize()，数字不能被角标挤到换行")
     if "ViewThatFits(in: .horizontal)" not in chain_after(row, "if let cost = item.cost", 8):
@@ -39,7 +39,7 @@ def layout_problems(overview: str, reset_views: str, panel: str) -> list[str]:
             problems.append(f"{name} 要用 ViewThatFits(in: .horizontal) 逐级变短，放不下不能硬撑")
     capsule_call = chain_after(panel, "ResetTitleCapsule(", 4)
     if ".fixedSize(" in capsule_call or ".layoutPriority(" in capsule_call:
-        problems.append("PanelView 标题栏里的 ResetTitleCapsule 外面不能再 fixedSize / 抬高优先级，会撑宽标题栏")
+        problems.append("PanelRoot 标题栏里的 ResetTitleCapsule 外面不能再 fixedSize / 抬高优先级，会撑宽标题栏")
     if ".layoutPriority(-1)" not in chain_after(row, "ResetRowBadge(", 4):
         problems.append("ToolListRow 里的 ResetRowBadge 要 .layoutPriority(-1)，放不下时先让位")
     return problems

@@ -87,7 +87,7 @@ CONFIG_PY
     echo "[✓] 配置已写入 $TOKEI_DIR/config.json"
 }
 write_sync_script() {
-    cat > "$sync_script" <<'SYNCEOF'
+    cat > "$sync_script" <<'TOKEI_SYNC_SCRIPT_EOF'
 #! /usr/bin/env bash
 # 只提交本机的快照文件；同步仓库里出现任何别的改动就停下，不上传也不覆盖。
 set -o errexit -o nounset -o pipefail
@@ -126,8 +126,8 @@ do
     sleep "$attempt"
 done
 echo "Tokei sync: 推送重试 3 次仍然失败" >&2
-exit 1
-SYNCEOF
+exit "1"
+TOKEI_SYNC_SCRIPT_EOF
     chmod +x "$sync_script"
     echo "[✓] 同步脚本已生成: $sync_script"
 }

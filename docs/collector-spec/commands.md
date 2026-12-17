@@ -10,7 +10,7 @@ App 在主刷新（`--json`）之外还会调用几个命令行模式。旧脚�
 | 命令 | 调用方 | 读哪些字段 |
 |---|---|---|
 | `--dashboard --period all\|1d\|7d\|30d\|365d` | `DashboardRepository`（统计页），超时 90 秒 | `daily`（逐日各工具成本与 token）、`models`、`provider_models`、`wrapped` |
-| `--projects` | `ProjectTrailView`（项目足迹页），超时 90 秒 | 数组，每项 `path name last_active sessions tokens cost cost_cny top_model tools ports` |
+| `--projects` | `ProjectTrailPage`（项目足迹页），超时 90 秒 | 数组，每项 `path name last_active sessions tokens cost cost_cny top_model tools ports` |
 | `--quota-detail` | `QuotaDetail`（额度周期详情），超时 30 秒 | `daily`、`cycles`、`devices`、`missing`、`now` |
 | `--daily-costs`、`--wrapped` | 旧脚本里存在；`--dashboard` 就是两者合并，App 目前不单独调用 | 与 `--dashboard` 里对应部分相同 |
 

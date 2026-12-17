@@ -2,20 +2,20 @@ import Foundation
 
 /// 把 App 包里的单文件采集器和价格表装到 ~/.tokei，供命令行和其他设备的同步脚本使用。
 /// App 自己运行包内的 collector 目录，不读这里的副本。
-public enum CollectorScriptInstaller {
+public enum CollectorScriptInstaller: Swift.Sendable {
     public static let collectorName = "tokei-collector.pyz"
     static let markerName = "collector.version"
 
-    public static func sync(resourceDir: String, userDir: URL, bundledRelease: String) {
-        let fileManager = FileManager.default
-        try? fileManager.createDirectory(at: userDir, withIntermediateDirectories: true)
-        installCollector(resourceDir: resourceDir, userDir: userDir, bundledRelease: bundledRelease)
+    public static func sync(resourceDir bundleFolder: String, userDir targetFolder: URL, bundledRelease: String) {
+        let files = FileManager.default
+        try? files.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+        installCollector(resourceDir: bundleFolder, userDir: targetFolder, bundledRelease: bundledRelease)
         // 价格表只在没有时放一份：用户目录里的可能被核价更新过，不能被安装包里的旧表盖掉
         for name in ["pricing.json", "pricing_overrides.json"] {
-            let source = (resourceDir as NSString).appendingPathComponent(name)
-            let destination = userDir.appendingPathComponent(name).path
-            if fileManager.fileExists(atPath: source), !fileManager.fileExists(atPath: destination) {
-                try? fileManager.copyItem(atPath: source, toPath: destination)
+            let shipped = (bundleFolder as NSString).appendingPathComponent(name)
+            let installed = targetFolder.appendingPathComponent(name).path
+            if files.fileExists(atPath: shipped), !files.fileExists(atPath: installed) {
+                try? files.copyItem(atPath: shipped, toPath: installed)
             }
         }
     }

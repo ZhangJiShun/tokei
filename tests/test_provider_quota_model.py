@@ -56,7 +56,7 @@ class ProviderQuotaPanelTests(unittest.TestCase):
 
     def test_cursor_card_needs_usage_in_selected_range(self):
         body = card_body(panel_source(), "cursor", "zed")
-        self.assertIn("active: cursorUse.totalTokens > 0 || cursorUse.requests > 0", body)
+        self.assertIn("active: cursorUse.totalTokens > 0 || cursorUse.requestCount > 0", body)
         self.assertNotIn("u.cursor.available", body)
 
     @skip_unless_macos_swift()

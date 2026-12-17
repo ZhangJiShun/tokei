@@ -51,10 +51,9 @@ private func makeParent(of url: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
 }
 
-@main
-struct GrokBotHelperManagerCheck {
-    static func main() throws {
-        if let scenario = CommandLine.arguments.dropFirst().first {
+@main struct GrokBotHelperManagerCheck {
+    static func main() throws -> Void {
+        if let scenario = Array(CommandLine.arguments.dropFirst()).first {
             try runScenario(scenario)
         } else {
             try runMainFlow()
@@ -66,11 +65,12 @@ struct GrokBotHelperManagerCheck {
 
     private static func runMainFlow() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-grok-helper-\(UUID().uuidString)")
-        defer {
+        func teardown() {
             Env.clear()
-            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(atPath: root.path)
         }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { teardown() }
+        try FileManager.default.createDirectory(atPath: root.path, withIntermediateDirectories: true)
         // 先跑升级旧版这一段：管理器会在进程里缓存解析结果。
         try upgradeOlderHelper(in: root.appendingPathComponent("legacy"))
         try freshInstallAndReuse(in: root)
@@ -102,7 +102,7 @@ struct GrokBotHelperManagerCheck {
         try makeHelper(at: bundled, tag: "original")
         try makeParent(of: installed)
         // 固定位置原来是个指向打包版的符号链接：安装要把它换成真实文件。
-        try FileManager.default.createSymbolicLink(at: installed, withDestinationURL: bundled)
+        try FileManager.default.createSymbolicLink(atPath: installed.path, withDestinationPath: bundled.path)
         Env.point(bundled: bundled, installed: installed, marker: marker)
 
         try demand(GrokBotHelperManager.installIfNeeded() == installed, "助手应装到固定位置")
@@ -122,10 +122,10 @@ struct GrokBotHelperManagerCheck {
 
     private static func runScenario(_ name: String) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-helper-authorization-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let installed = root.appendingPathComponent("installed/TokeiGrokBotHelper")
-        let bundled = root.appendingPathComponent("bundled/TokeiGrokBotHelper")
-        let marker = root.appendingPathComponent("authorized")
+        defer { try? FileManager.default.removeItem(atPath: root.path) }
+        let installed = root.appendingPathComponent("installed").appendingPathComponent("TokeiGrokBotHelper")
+        let bundled = root.appendingPathComponent("bundled").appendingPathComponent("TokeiGrokBotHelper")
+        let marker = root.appendingPathComponent("authorized", isDirectory: false)
         try makeParent(of: installed)
         try makeParent(of: bundled)
 
@@ -142,9 +142,9 @@ struct GrokBotHelperManagerCheck {
         let denyList: Set<String> = name == "blocked-v2" ? [oldDigest] : []
         let systemMajor = name.contains("modern") ? 27 : 15
         if name == "missing-helper" {
-            try FileManager.default.removeItem(at: installed)
+            try FileManager.default.removeItem(atPath: installed.path)
         } else if name == "invalid-helper" {
-            try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: installed.path)
+            try FileManager.default.setAttributes([FileAttributeKey.posixPermissions: 0o777], ofItemAtPath: installed.path)
         }
 
         let resolved = GrokBotHelperManager.resolvedHelperURL(macOSMajorVersion: systemMajor, blockedHelperDigests: denyList)
@@ -172,8 +172,8 @@ struct GrokBotHelperManagerCheck {
             try demand(!GrokBotHelperManager.needsReauthorization, "正常升级不需要重新授权")
         }
 
-        try FileManager.default.removeItem(at: marker)
-        for _ in 0..<3 { _ = GrokBotHelperManager.resolvedHelperURL() }
+        try FileManager.default.removeItem(atPath: marker.path)
+        for _ in 1...3 { let _ = GrokBotHelperManager.resolvedHelperURL() }
         try demand(!FileManager.default.fileExists(atPath: marker.path), "后台刷新绝不能去探测授权")
     }
 }

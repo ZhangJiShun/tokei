@@ -6,7 +6,7 @@ import IOKit
 // 连续用机（中间没有长时间空闲）满了设定的分钟数，就弹一个自绘浮窗提醒起身；人一走开，计时自动清零。
 // 用自绘浮窗而不是系统通知：临时签名的 App 发通知常被系统拒收，浮窗不挑签名、一定能弹出来。
 // 注意：它量的是「连续用机」，不是真实坐姿——看视频、开会不动键鼠也会被当成离开。
-final class SitReminder: ObservableObject {
+final class SeatBreakReminder: ObservableObject {
     private var checkTimer: Timer?
     /// 这一段连续用机从什么时候算起；nil = 当前不在计时。
     private var streakStart: Date?
@@ -18,9 +18,12 @@ final class SitReminder: ObservableObject {
     private var holdReasons: Set<String> = []
 
     var enabled: Bool { UserDefaults.standard.value(for: AppPreferences.sitReminderOn) }
-    var intervalMin: Int {
+    var intervalMin: Int { Self.configuredInterval() }
+
+    private static func configuredInterval() -> Int {
         let chosen = UserDefaults.standard.value(for: AppPreferences.sitReminderInterval)
-        return chosen > 0 ? chosen : AppPreferences.sitReminderInterval.defaultValue
+        guard chosen <= 0 else { return chosen }
+        return AppPreferences.sitReminderInterval.defaultValue
     }
 
     func updateRunning() {
@@ -29,7 +32,7 @@ final class SitReminder: ObservableObject {
 
     private func scheduleTimer() {
         checkTimer?.invalidate()
-        let checker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+        let checker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.checkIdleStreak() }
         checker.tolerance = 5
         checkTimer = checker
     }
@@ -48,8 +51,10 @@ final class SitReminder: ObservableObject {
         let reason: String
     }
 
-    func start() {
-        stop()
+    func start() { beginWatching() }
+
+    private func beginWatching() {
+        endWatching()
         restartClock()
         holdReasons.removeAll()
         scheduleTimer()
@@ -87,19 +92,21 @@ final class SitReminder: ObservableObject {
         }
     }
 
-    func stop() {
+    func stop() { endWatching() }
+
+    private func endWatching() {
+        for entry in observers { entry.center.removeObserver(entry.token) }
+        observers = []
         checkTimer?.invalidate()
         checkTimer = nil
         streakStart = nil
         lastTick = nil
         holdReasons.removeAll()
-        observers.forEach { $0.center.removeObserver($0.token) }
-        observers.removeAll()
     }
 
     /// 每 30 秒查一次：人离开太久（空闲达到阈值），或两次检查隔得远超 30 秒（说明中间睡过），就清零；
     /// 否则连续用机满设定时长就提醒一次并重新计时。
-    private func tick() {
+    private func checkIdleStreak() {
         let now = Date()
         let slept = lastTick.map { now.timeIntervalSince($0) > 90 } ?? false
         if slept { streakStart = nil }
@@ -115,12 +122,12 @@ final class SitReminder: ObservableObject {
         }
         let limit = Double(intervalMin) * 60
         if Date().timeIntervalSince(started) >= limit {
-            ping(L("已连续用机 %@ 分钟，起来活动一下 🧍", intervalMin))
+            showNudge(L("已连续用机 %@ 分钟，起来活动一下 🧍", intervalMin))
             streakStart = Date()
         }
     }
 
-    func testPing() { ping(L("测试提醒：久坐提醒已就绪 ✅")) }
+    func testPing() { showNudge(L("测试提醒：久坐提醒已就绪 ✅")) }
 
     /// 提醒时响一声柔和的木琴（sit/chime.m4a，代码合成，来历见同目录 README）；包里没有就用系统提示音。
     private static func playChime() {
@@ -133,11 +140,11 @@ final class SitReminder: ObservableObject {
     }
 
     /// 响一声并弹出浮窗（回到主线程做，定时器和通知回调都可能在别处）。
-    private func ping(_ body: String) {
-        DispatchQueue.main.async {
+    private func showNudge(_ text: String) {
+        DispatchQueue.main.async(execute: {
             Self.playChime()
-            ReminderHUD.show(title: L("久坐提醒"), body: body)
-        }
+            BreakToast.show(title: L("久坐提醒"), body: text)
+        })
     }
 
     /// 系统空闲了多少秒：读 IOHIDSystem 的 HIDIdleTime（单位纳秒）；读不到当作 0。
@@ -159,14 +166,14 @@ final class SitReminder: ObservableObject {
 }
 
 // 屏幕右上角的浮窗提醒（无边框 NSPanel 里放 SwiftUI），4.5 秒后淡出。
-enum ReminderHUD {
-    private static var panel: NSPanel?
+enum BreakToast {
+    private static var current: NSPanel?
     private static let size = CGSize(width: 320, height: 80)
 
-    static func show(title: String, body: String) {
-        panel?.close()
+    static func show(title: String, body text: String) {
+        current?.close()
         let frame = NSRect(origin: .zero, size: size)
-        let content = NSHostingView(rootView: ReminderHUDView(title: title, message: body))
+        let content = NSHostingView(rootView: BreakToastView(title: title, message: text))
         content.frame = frame
 
         let hud = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -181,7 +188,7 @@ enum ReminderHUD {
         }
         hud.alphaValue = 0
         hud.orderFrontRegardless()
-        panel = hud
+        current = hud
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.25
@@ -189,18 +196,19 @@ enum ReminderHUD {
         }
         let fadeOutAt = DispatchTime.now() + 4.5
         DispatchQueue.main.asyncAfter(deadline: fadeOutAt) {
+            let finish = {
+                hud.close()
+                if current === hud { current = nil }
+            }
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.4
                 hud.animator().alphaValue = 0
-            }, completionHandler: {
-                hud.close()
-                if panel === hud { panel = nil }
-            })
+            }, completionHandler: finish)
         }
     }
 }
 
-struct ReminderHUDView: View {
+struct BreakToastView: View {
     let title: String
     let message: String
 
@@ -208,25 +216,34 @@ struct ReminderHUDView: View {
         RoundedRectangle(cornerRadius: Theme.hudCornerRadius, style: .continuous)
     }
 
-    var body: some View {
-        HStack(spacing: 11) {
+    private var row: some View {
+        HStack(alignment: .center, spacing: 11) {
             BrandTile(size: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.tSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
+            texts
+            Spacer(minLength: .zero)
         }
-        .padding(12)
-        .frame(width: 320, height: 80, alignment: .leading)
-        // 背景是系统毛玻璃，深浅色跟随系统
-        .background(VisualEffect())
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Theme.cardEdge, lineWidth: 0.5))
+    }
+
+    private var texts: some View {
+        VStack(alignment: .leading, spacing: CGFloat(2)) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.tPrimary)
+            Text(message)
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.tSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    var body: some View {
+        let card = row
+            .padding(.all, 12)
+            .frame(width: 320, height: 80, alignment: Alignment.leading)
+        // 底层用系统毛玻璃，深浅色自动跟着系统走
+        return card
+            .background { FrostedBackdrop() }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Theme.cardEdge, lineWidth: 0.5))
     }
 }

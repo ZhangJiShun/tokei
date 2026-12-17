@@ -2,73 +2,73 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
-extension PanelView {
+extension PanelRoot {
     // MARK: - Claude 卡片
     @ViewBuilder
-    func claudeBlock(_ c: ClaudeStat, _ r: ClaudeRange) -> some View {
+    func claudeBlock(_ c: ClaudeReport, _ r: ClaudeSpan) -> some View {
         let quotaState = SubscriptionQuotaState.resolve([
-            (value: c.q5, stale: c.q5_stale),
-            (value: c.q7, stale: c.q7_stale),
-            (value: c.qf, stale: c.qf_stale),
+            (value: c.fiveHourPct, stale: c.fiveHourStale),
+            (value: c.weekPct, stale: c.weekStale),
+            (value: c.fableWeekPct, stale: c.fableWeekStale),
         ])
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Claude Code", tint: Theme.claude, sessions: r.sessions, toolID: r.sessions > 0 ? "claude" : nil)
-            if r.sessions > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.claude,
-                             cost: nativeMoney(r.cost))
-                metricGrid([], hit: r.hit, extra: [
-                    .init("arrow.down", L("输入"), Fmt.human(r.in)),
-                    .init("arrow.up", L("输出"), Fmt.human(r.out)),
-                    .init("bolt.fill", L("缓存读"), Fmt.human(r.cr)),
-                    .init("square.stack.3d.up.fill", L("缓存写"), Fmt.human(r.cw)),
-                ] + perfMetrics(r.perf), tint: Theme.claude)
-                let claudeRows = r.models.filter { $0.name != "合成" }.map { m in // l10n-ignore
-                    let denom = m.cr + m.cw + m.in
-                    let hit = denom > 0 ? Double(m.cr) / Double(denom) * 100 : 0
-                    return ModelRow(name: m.name, pin: m.pin, pout: m.pout, pcr: m.pcr ?? 0,
-                                   cost: m.cost, total: m.total, hit: hit,
-                                   tokIn: m.in, tokOut: m.out, tokCR: m.cr, tokCW: m.cw,
-                                   perf: r.perf?.model(named: m.name),
-                                   webSearches: m.web_searches ?? 0, webFetches: m.web_fetches ?? 0)
+            cardHead("Claude Code", tint: Theme.claude, sessions: r.sessionCount, toolID: r.sessionCount > 0 ? "claude" : nil)
+            if r.sessionCount > 0 {
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens), caption: L("%@ 总量", sel.label), tint: Theme.claude,
+                             cost: nativeMoney(r.costUSD))
+                metricGrid([], hit: r.cacheHitRate, extra: [
+                    .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)),
+                    .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)),
+                    .init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cacheReadTokens)),
+                    .init("square.stack.3d.up.fill", L("缓存写"), Fmt.compactCount(r.cacheWriteTokens)),
+                ] + perfMetrics(r.speed), tint: Theme.claude)
+                let claudeRows = r.modelRows.filter { $0.modelName != "合成" }.map { m in // l10n-ignore
+                    let denom = m.cacheReadTokens + m.cacheWriteTokens + m.inputTokens
+                    let hit = denom > 0 ? Double(m.cacheReadTokens) / Double(denom) * 100 : 0
+                    return ModelRow(name: m.modelName, pin: m.inputPrice, pout: m.outputPrice, pcr: m.cacheReadPrice ?? 0,
+                                   cost: m.costUSD, total: m.totalPoints, hit: hit,
+                                   tokIn: m.inputTokens, tokOut: m.outputTokens, tokCR: m.cacheReadTokens, tokCW: m.cacheWriteTokens,
+                                   perf: r.speed?.model(named: m.modelName),
+                                   webSearches: m.webSearchCount ?? 0, webFetches: m.webFetchCount ?? 0)
                 }
                 if !claudeRows.isEmpty {
                     modelDisclosure(claudeRows, open: modelListOpen("claude"), tint: Theme.claude)
                 }
             } else if quotaState != .unavailable {
                 usageEmptyHint(recent: recentUsageHint { key in
-                    let range = c.ranges.get(key)
-                    return range.in + range.out + range.cr + range.cw
+                    let range = c.periods.get(key)
+                    return range.inputTokens + range.outputTokens + range.cacheReadTokens + range.cacheWriteTokens
                 })
             }
 
             Group {
-            if quotaState != .unavailable, let accounts = c.accounts, accounts.count >= 2 {
+            if quotaState != .unavailable, let accounts = c.accountRows, accounts.count >= 2 {
                 // 桌面版登录了多个账号：额度按账号拆成几小块，数字角标对应表盘上的账号。
                 thinDivider
                 claudeAccountQuotas(accounts)
             } else if quotaState != .unavailable {
                 thinDivider
-                if let q5 = c.q5 {
-                    quotaRow(title: L("5h 剩余"), pct: 100 - q5, reset: c.q5_reset,
-                             tint: Theme.claude, stale: c.q5_stale == true)
+                if let q5 = c.fiveHourPct {
+                    quotaRow(title: L("5h 剩余"), pct: 100 - q5, reset: c.fiveHourResetAt,
+                             tint: Theme.claude, stale: c.fiveHourStale == true)
                 }
-                if let q7 = c.q7 {
-                    quotaRow(title: L("周 · 全部 剩余"), pct: 100 - q7, reset: c.q7_reset,
-                             tint: Theme.claude, stale: c.q7_stale == true)
-                    cycleSpendRow("claude", reset: c.q7_reset)
+                if let q7 = c.weekPct {
+                    quotaRow(title: L("周 · 全部 剩余"), pct: 100 - q7, reset: c.weekResetAt,
+                             tint: Theme.claude, stale: c.weekStale == true)
+                    cycleSpendRow("claude", reset: c.weekResetAt)
                 }
-                if let qf = c.qf {
-                    quotaRow(title: L("周 · Fable 剩余"), pct: 100 - qf, reset: c.qf_reset,
-                             tint: .orange, stale: c.qf_stale == true)
+                if let qf = c.fableWeekPct {
+                    quotaRow(title: L("周 · Fable 剩余"), pct: 100 - qf, reset: c.fableWeekResetAt,
+                             tint: .orange, stale: c.fableWeekStale == true)
                 }
                 claudeQuotaStatus(c)
-            } else if r.sessions > 0 {
+            } else if r.sessionCount > 0 {
                 thinDivider
                 quotaStateNotice(
                     title: L("暂未读取到额度数据"),
                     detail: L("用量统计不受影响。在「账号」页完成命令行登录后，客户端没开时也能读到额度。"),
                     source: L("Claude Code 额度缓存"),
-                    updated: c.q_updated,
+                    updated: c.quotaUpdatedAt,
                     tint: Theme.claude
                 )
             }
@@ -80,50 +80,50 @@ extension PanelView {
 
     // MARK: - Codex 卡片
     @ViewBuilder
-    func codexBlock(_ x: CodexStat, _ r: CodexRange) -> some View {
-        let reserve = x.reserveRanges?.get(sel)
+    func codexBlock(_ x: CodexReport, _ r: CodexSpan) -> some View {
+        let reserve = x.reservePeriods?.get(sel)
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Codex", tint: Theme.codex, sessions: r.sessions,
+            cardHead("Codex", tint: Theme.codex, sessions: r.sessionCount,
                      toolID: r.hasUsage || reserve?.hasUsage == true ? "codex" : nil)
             if r.hasUsage {
-                CostHeadline(value: Fmt.human(r.in + r.cached + r.out), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: nativeMoney(r.cost))
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.cachedTokens + r.outputTokens), caption: L("%@ 总量", sel.label), tint: Theme.codex, cost: nativeMoney(r.costUSD))
                 metricGrid([],
-                    hit: r.hit, extra: {
+                    hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
-                        .init("arrow.down", L("输入"), Fmt.human(r.in)),
-                        .init("bolt.fill", L("缓存读"), Fmt.human(r.cached)),
-                        .init("arrow.up", L("输出"), Fmt.human(r.out)),
+                        .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)),
+                        .init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cachedTokens)),
+                        .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)),
                     ]
-                    if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
-                    return items + perfMetrics(r.perf)
+                    if r.reasoningTokens > 0 { items.append(.init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))) }
+                    return items + perfMetrics(r.speed)
                 }(), tint: Theme.codex)
-                if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelListOpen("codex"), tint: Theme.codex,
-                                         reasonIncludedInOutput: true, perf: r.perf)
+                if !r.modelRows.isEmpty {
+                    tokenModelDisclosure(r.modelRows, open: modelListOpen("codex"), tint: Theme.codex,
+                                         reasonIncludedInOutput: true, perf: r.speed)
                 }
             } else if x.hasQuotaData && reserve?.hasUsage != true {
                 usageEmptyHint(recent: recentUsageHint { key in
-                    let range = x.ranges.get(key)
-                    return range.in + range.out + range.reason
+                    let range = x.periods.get(key)
+                    return range.inputTokens + range.outputTokens + range.reasoningTokens
                 })
             }
             Group {
             if x.hasQuotaData {
                 thinDivider
             }
-            if let p5 = x.p5 {
-                quotaRow(title: L("5h 剩余"), pct: 100 - p5, reset: x.r5,
-                         tint: Theme.codex, stale: x.p5_stale == true)
+            if let p5 = x.fiveHourPercent {
+                quotaRow(title: L("5h 剩余"), pct: 100 - p5, reset: x.fiveHourResetTime,
+                         tint: Theme.codex, stale: x.fiveHourIsStale == true)
             }
-            if let pw = x.pw {
-                quotaRow(title: L("周 剩余"), pct: 100 - pw, reset: x.rw,
-                         tint: Theme.codex, stale: x.pw_stale == true)
-                cycleSpendRow("codex", reset: x.rw)
+            if let pw = x.weekPercent {
+                quotaRow(title: L("周 剩余"), pct: 100 - pw, reset: x.weekResetTime,
+                         tint: Theme.codex, stale: x.weekIsStale == true)
+                cycleSpendRow("codex", reset: x.weekResetTime)
             }
             // Reserve 常驻:额度行跟 5h/周排在一起;按模型紧跟额度行,不跟重置卡/plan隔开。
-            if let q = x.reserveQuota, let pct = q.usedPercent {
+            if let q = x.reserveLimit, let pct = q.percentUsed {
                 quotaRow(title: L("Reserve 剩余"), pct: 100 - pct, detail: L("常规额度外"),
-                         reset: q.resetsAt, tint: Theme.codex, stale: q.stale == true)
+                         reset: q.resetsAtEpoch, tint: Theme.codex, stale: q.staleFlag == true)
             }
             }
             .cardShareExcluded()
@@ -132,15 +132,15 @@ extension PanelView {
                 codexReserveBlock(reserve)
             }
             Group {
-            if x.p5_stale == true || x.pw_stale == true || x.reserveQuota?.stale == true {
+            if x.fiveHourIsStale == true || x.weekIsStale == true || x.reserveLimit?.staleFlag == true {
                 staleQuotaFootnote(
-                    updated: x.q_updated,
+                    updated: x.quotaUpdatedAt,
                     help: L("窗口重置后本机又用过 Codex，旧读数不再准确；等下一条额度记录更新。"))
             }
-            if let cards = x.reset_cards, cards.count > 0 {
+            if let cards = x.resetCards, cards.cardCount > 0 {
                 codexResetCardsRow(cards)
             }
-            if let plan = x.plan {
+            if let plan = x.planName {
                 HStack {
                     Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                     Spacer()
@@ -180,20 +180,20 @@ extension PanelView {
     // 额度来自官方 usages 接口,登录态由 Kimi Code CLI 自己刷新(有效期很短),
     // 因此这里必须能表达"读数已过期",而不是把上一次的百分比一直显示下去。
     @ViewBuilder
-    func kimiCodeBlock(_ x: KimiCodeStat, _ r: TokenUsageRange) -> some View {
+    func kimiCodeBlock(_ x: KimiCodeReport, _ r: TokenUsageSpan) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Kimi Code", tint: Theme.kimicode, sessions: r.sessions, toolID: r.sessions > 0 ? "kimicode" : nil)
-            if r.sessions > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason),
+            cardHead("Kimi Code", tint: Theme.kimicode, sessions: r.sessionCount, toolID: r.sessionCount > 0 ? "kimicode" : nil)
+            if r.sessionCount > 0 {
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens),
                              caption: L("%@ 总量", sel.label), tint: Theme.kimicode)
-                metricGrid([], hit: r.hit, extra: tokenUsageMetrics(r), tint: Theme.kimicode)
-                if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelListOpen("kimicode"), tint: Theme.kimicode)
+                metricGrid([], hit: r.cacheHitRate, extra: tokenUsageMetrics(r), tint: Theme.kimicode)
+                if !r.modelRows.isEmpty {
+                    tokenModelDisclosure(r.modelRows, open: modelListOpen("kimicode"), tint: Theme.kimicode)
                 }
             } else if x.hasQuota {
                 usageEmptyHint(recent: recentUsageHint { key in
-                    let range = x.ranges.get(key)
-                    return range.in + range.out + range.cr + range.cw + range.reason
+                    let range = x.periods.get(key)
+                    return range.inputTokens + range.outputTokens + range.cacheReadTokens + range.cacheWriteTokens + range.reasoningTokens
                 })
             } else {
                 emptyHint
@@ -202,21 +202,21 @@ extension PanelView {
             if x.hasQuota || x.hasStaleQuota {
                 thinDivider
             }
-            if let p5 = x.p5 {
-                quotaRow(title: L("5h 剩余"), pct: 100 - p5, reset: x.r5,
-                         tint: Theme.kimicode, stale: x.p5_stale == true)
+            if let p5 = x.fiveHourPercent {
+                quotaRow(title: L("5h 剩余"), pct: 100 - p5, reset: x.fiveHourResetTime,
+                         tint: Theme.kimicode, stale: x.fiveHourIsStale == true)
             }
-            if let pw = x.pw {
+            if let pw = x.weekPercent {
                 // 接口只给了这一档的重置时刻,没有说周期是周还是月,所以标题不写周期名。
-                quotaRow(title: L("订阅额度 剩余"), pct: 100 - pw, reset: x.rw,
-                         tint: Theme.kimicode, stale: x.pw_stale == true)
+                quotaRow(title: L("订阅额度 剩余"), pct: 100 - pw, reset: x.weekResetTime,
+                         tint: Theme.kimicode, stale: x.weekIsStale == true)
             }
             if x.hasStaleQuota {
                 staleQuotaFootnote(
-                    updated: x.q_updated,
+                    updated: x.quotaUpdatedAt,
                     help: L("Kimi Code 的登录态很快到期，过期后 Tokei 不再查询官方额度，也不会代它刷新。在 Kimi Code 里发一条消息即可让它自行刷新，额度随后恢复更新。"))
             }
-            if let plan = x.plan, !plan.isEmpty {
+            if let plan = x.planName, !plan.isEmpty {
                 HStack {
                     Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                     Spacer()
@@ -227,7 +227,7 @@ extension PanelView {
                         .background(Capsule().fill(Theme.kimicode.opacity(0.16)))
                 }
             }
-            if r.sessions > 0 && !x.hasQuota && !x.hasStaleQuota {
+            if r.sessionCount > 0 && !x.hasQuota && !x.hasStaleQuota {
                 thinDivider
                 quotaStateNotice(
                     title: L("暂未读取到额度数据"),
@@ -251,11 +251,11 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func codexResetCardsRow(_ cards: CodexResetCards) -> some View {
+    func codexResetCardsRow(_ cards: CodexResetCardSet) -> some View {
         let now = Date()
         let nowEpoch = Int(now.timeIntervalSince1970)
-        let expirations = cards.expires.filter { $0 > nowEpoch }.sorted()
-        let activeCount = cards.expires.isEmpty ? cards.count : expirations.count
+        let expirations = cards.expiryTimes.filter { $0 > nowEpoch }.sorted()
+        let activeCount = cards.expiryTimes.isEmpty ? cards.cardCount : expirations.count
         if activeCount > 0 {
         VStack(alignment: .leading, spacing: 0) {
         Button {
@@ -290,7 +290,7 @@ extension PanelView {
                     Text(L("到期时间"))
                         .ink(9.5, Theme.tTertiary, weight: .medium)
                     Spacer()
-                    Text(Fmt.localTimeZoneCaption())
+                    Text(Fmt.zoneNote())
                         .font(.num(Theme.fontSize(9)))
                         .foregroundStyle(Theme.tTertiary)
                 }
@@ -325,9 +325,9 @@ extension PanelView {
     // 明细只有按模型展开,没有顶层总量/成本大字:Reserve 只有 gpt-reserve 一个模型,
     // 顶层再摆一遍和按模型里完全重复。无用量时整个分区不显示(额度行常驻在上方)。
     @ViewBuilder
-    func codexReserveBlock(_ r: CodexRange) -> some View {
+    func codexReserveBlock(_ r: CodexSpan) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            tokenModelDisclosure(r.models, open: modelListOpen("codex_reserve"), tint: Theme.codex,
+            tokenModelDisclosure(r.modelRows, open: modelListOpen("codex_reserve"), tint: Theme.codex,
                                  reasonIncludedInOutput: true)
         }
     }
@@ -335,49 +335,49 @@ extension PanelView {
     // MARK: - Gemini / Antigravity 卡片
     @ViewBuilder
     func geminiBlock(
-        _ r: GeminiRange,
-        quota: ProviderQuotaStat
+        _ r: GeminiSpan,
+        quota: ProviderQuotaReport
     ) -> some View {
         let usageLabel = sel.label
         RevealVStack(alignment: .leading, spacing: 11) {
             if r.hasUsage {
-                cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessions,
+                cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessionCount,
                          toolID: "gemini")
-                CostHeadline(value: Fmt.human(r.totalTokens), caption: L("%@ 总量", usageLabel), tint: Theme.gemini, cost: nativeMoney(r.cost))
+                SpendHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", usageLabel), tint: Theme.gemini, cost: nativeMoney(r.costUSD))
                 metricGrid([],
-                    hit: r.hit, extra: {
+                    hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
-                        .init("arrow.down", L("输入"), Fmt.human(r.in)),
-                        .init("arrow.up", L("输出"), Fmt.human(r.out)),
-                        .init("bolt.fill", L("缓存"), Fmt.human(r.cached)),
+                        .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)),
+                        .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)),
+                        .init("bolt.fill", L("缓存"), Fmt.compactCount(r.cachedTokens)),
                     ]
-                    if r.thoughts > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.thoughts))) }
-                    let speedHelp = L("共 %@ 个有效请求。回复 token 合计 ÷ 流式时长合计。流式时长从首个 token 到结束，包含流中的思考时间。首个 token 前的等待见 TTFT。", r.perf?.n ?? 0)
-                    return items + perfMetrics(r.perf, speedHelp: speedHelp)
+                    if r.thoughtTokens > 0 { items.append(.init("brain", L("推理"), Fmt.compactCount(r.thoughtTokens))) }
+                    let speedHelp = L("共 %@ 个有效请求。回复 token 合计 ÷ 流式时长合计。流式时长从首个 token 到结束，包含流中的思考时间。首个 token 前的等待见 TTFT。", r.speed?.timedRequests ?? 0)
+                    return items + perfMetrics(r.speed, speedHelp: speedHelp)
                 }(), tint: Theme.gemini)
-                if !r.models.isEmpty {
-                    let geminiRows = r.models.map { m in
-                        let total = m.in + m.out + m.cached + m.thoughts
-                        let denom = m.cached + m.in
-                        let hit = denom > 0 ? Double(m.cached) / Double(denom) * 100 : 0
-                        return ModelRow(name: m.name, pin: m.pin, pout: m.pout, pcr: m.pcr ?? 0,
-                                        cost: m.cost, total: total, hit: hit,
-                                        tokIn: m.in, tokOut: m.out, tokCR: m.cached, tokReason: m.thoughts,
-                                        perf: r.perf?.model(named: m.name))
+                if !r.modelRows.isEmpty {
+                    let geminiRows = r.modelRows.map { m in
+                        let total = m.inputTokens + m.outputTokens + m.cachedTokens + m.thoughtTokens
+                        let denom = m.cachedTokens + m.inputTokens
+                        let hit = denom > 0 ? Double(m.cachedTokens) / Double(denom) * 100 : 0
+                        return ModelRow(name: m.modelName, pin: m.inputPrice, pout: m.outputPrice, pcr: m.cacheReadPrice ?? 0,
+                                        cost: m.costUSD, total: total, hit: hit,
+                                        tokIn: m.inputTokens, tokOut: m.outputTokens, tokCR: m.cachedTokens, tokReason: m.thoughtTokens,
+                                        perf: r.speed?.model(named: m.modelName))
                     }
                     modelDisclosure(geminiRows, open: modelListOpen("gemini"), tint: Theme.gemini,
                                     periodLabel: usageLabel)
                 }
-            } else if quota.available {
-                cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessions)
+            } else if quota.isAvailable {
+                cardHead("Gemini / Antigravity", tint: Theme.gemini, sessions: r.sessionCount)
             }
             Group {
-            if quota.available {
+            if quota.isAvailable {
                 if r.hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: Theme.gemini)
             }
             // 今天没用过、也没额度时（从四家一览临时点开）卡里只有这一块，顶上不画分隔线。
-            resetAnnouncements(.antigravity, divider: r.hasUsage || quota.available)
+            resetAnnouncements(.antigravity, divider: r.hasUsage || quota.isAvailable)
             }
             .cardShareExcluded()
         }
@@ -385,11 +385,11 @@ extension PanelView {
 
     /// Devin 的两个来源互不相干，卡片上也分开呈现：上半是 CLI 会话库里的
     /// 本地 token，下半是桌面端启动时写下的套餐额度。任何一半有数据就画那一半。
-    func devinBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat) -> some View {
+    func devinBlock(_ r: TokenUsageSpan, quota: ProviderQuotaReport) -> some View {
         let setupHint = L("请打开一次 Devin 桌面端并登录，它会把套餐额度写入本地；")
             + L("Token 统计来自 Devin CLI 的会话库。")
         let quotaHint: String?
-        switch quota.status {
+        switch quota.snapshotState {
         case "cache_expired": quotaHint = L("Devin 额度缓存已过期。请打开 Devin 桌面端刷新额度。")
         case "desktop_cache_missing": quotaHint = setupHint
         default: quotaHint = nil
@@ -402,14 +402,14 @@ extension PanelView {
     /// OpenCode：没开 Go 额度查询时和普通 token 卡一样；开了就在 token 下面接 Go / Go Plus 额度，
     /// 查不到时写明原因（没登录、密钥无效、没有订阅）。
     @ViewBuilder
-    func openCodeBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat?) -> some View {
+    func openCodeBlock(_ r: TokenUsageSpan, quota: ProviderQuotaReport?) -> some View {
         if let quota {
             tokenAndQuotaBlock(
                 title: "OpenCode", toolID: "opencode", tint: Theme.opencode, r,
                 quota: openCodeQuotaForDisplay(quota),
                 modelsOpen: modelListOpen("opencode"),
                 emptyHint: L("暂时无法查询 OpenCode Go 额度。"),
-                quotaHint: quota.available ? nil : openCodeGoQuotaMessage(quota.status),
+                quotaHint: quota.isAvailable ? nil : openCodeGoQuotaMessage(quota.snapshotState),
                 settingsRow: "ai-opencode",
                 expiresAtReset: true)
         } else {
@@ -418,14 +418,14 @@ extension PanelView {
         }
     }
 
-    private func openCodeQuotaForDisplay(_ quota: ProviderQuotaStat) -> ProviderQuotaStat {
+    private func openCodeQuotaForDisplay(_ quota: ProviderQuotaReport) -> ProviderQuotaReport {
         var display = quota
-        display.windows = quota.windows.map { window in
+        display.quotaWindows = quota.quotaWindows.map { window in
             var displayWindow = window
             switch window.id {
-            case "opencode-go-5h": displayWindow.title = "5h 剩余" // l10n-ignore
-            case "opencode-go-weekly": displayWindow.title = "周剩余" // l10n-ignore
-            case "opencode-go-monthly": displayWindow.title = "月剩余" // l10n-ignore
+            case "opencode-go-5h": displayWindow.windowHeading = "5h 剩余" // l10n-ignore
+            case "opencode-go-weekly": displayWindow.windowHeading = "周剩余" // l10n-ignore
+            case "opencode-go-monthly": displayWindow.windowHeading = "月剩余" // l10n-ignore
             default: break
             }
             return displayWindow
@@ -444,7 +444,7 @@ extension PanelView {
 
     /// MiniMax Code：token 来自桌面端的本地库，额度要用户在设置里填 Token Plan Key
     /// 才会联网查询；没填就只画 token，不催。
-    func miniMaxBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat) -> some View {
+    func miniMaxBlock(_ r: TokenUsageSpan, quota: ProviderQuotaReport) -> some View {
         tokenAndQuotaBlock(
             title: "MiniMax Code", toolID: "minimax", tint: Theme.minimax, r, quota: quota,
             modelsOpen: modelListOpen("minimax"),
@@ -454,27 +454,27 @@ extension PanelView {
     }
 
     func tokenAndQuotaBlock(
-        title: String, toolID: String, tint: Color, _ r: TokenUsageRange,
-        quota: ProviderQuotaStat, modelsOpen: Binding<Bool>, emptyHint: String,
+        title: String, toolID: String, tint: Color, _ r: TokenUsageSpan,
+        quota: ProviderQuotaReport, modelsOpen: Binding<Bool>, emptyHint: String,
         quotaHint: String? = nil, settingsRow: String? = nil,
         expiresAtReset: Bool = false
     ) -> some View {
-        let hasUsage = r.sessions > 0
+        let hasUsage = r.sessionCount > 0
         return RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead(title, tint: tint, sessions: r.sessions, toolID: hasUsage ? toolID : nil)
+            cardHead(title, tint: tint, sessions: r.sessionCount, toolID: hasUsage ? toolID : nil)
             if hasUsage {
-                CostHeadline(value: Fmt.human(r.totalTokens),
+                SpendHeadline(value: Fmt.compactCount(r.totalTokens),
                              caption: L("%@ 总量", sel.label), tint: tint,
                              cost: estimatedCostLabel(r))
                 metricGrid([],
-                           hit: r.hit, extra: tokenUsageMetrics(r) + perfMetrics(r.perf), tint: tint)
-                unpricedModelsNote(r.models)
-                if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelsOpen, tint: tint, perf: r.perf)
+                           hit: r.cacheHitRate, extra: tokenUsageMetrics(r) + perfMetrics(r.speed), tint: tint)
+                unpricedModelsNote(r.modelRows)
+                if !r.modelRows.isEmpty {
+                    tokenModelDisclosure(r.modelRows, open: modelsOpen, tint: tint, perf: r.speed)
                 }
             }
             Group {
-            if quota.available {
+            if quota.isAvailable {
                 if hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: tint, expiresAtReset: expiresAtReset)
             } else if let hint = quotaHint ?? (hasUsage ? nil : emptyHint) {
@@ -490,24 +490,24 @@ extension PanelView {
     @ViewBuilder
     func providerQuotaBlock(
         _ title: String,
-        quota: ProviderQuotaStat,
-        usage: TokenUsageRange? = nil,
+        quota: ProviderQuotaReport,
+        usage: TokenUsageSpan? = nil,
         modelsOpen: Binding<Bool>? = nil,
         tint: Color,
         toolID: String? = nil,
-        range: RangeKey? = nil,
+        range: TimeSpan? = nil,
         setupHint: String,
         settingsRow: String? = nil
     ) -> some View {
-        let rangeData = usage ?? TokenUsageRange()
-        let hasUsage = rangeData.totalTokens > 0 || rangeData.requests > 0
+        let rangeData = usage ?? TokenUsageSpan()
+        let hasUsage = rangeData.totalTokens > 0 || rangeData.requestCount > 0
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain(title, tint: tint, toolID: hasUsage ? toolID : nil, range: range)
             if hasUsage {
                 providerTokenUsageContent(rangeData, modelsOpen: modelsOpen, tint: tint)
             }
             Group {
-            if quota.available {
+            if quota.isAvailable {
                 if hasUsage { thinDivider }
                 providerQuotaContent(quota, tint: tint)
             } else if !hasUsage {
@@ -519,44 +519,44 @@ extension PanelView {
     }
 
     func providerTokenUsageContent(
-        _ r: TokenUsageRange,
+        _ r: TokenUsageSpan,
         modelsOpen: Binding<Bool>?,
         tint: Color,
         periodLabel: String? = nil
     ) -> some View {
         var top: [Metric] = []
-        if r.cost > 0 {
-            top.append(.init("dollarsign.circle", L("API 价"), nativeMoney(r.cost, r.cost_cny)))
+        if r.costUSD > 0 {
+            top.append(.init("dollarsign.circle", L("API 价"), nativeMoney(r.costUSD, r.costYuan)))
         }
-        if r.requests > 0 {
-            top.append(.init("arrow.triangle.2.circlepath", L("请求"), Fmt.human(r.requests)))
+        if r.requestCount > 0 {
+            top.append(.init("arrow.triangle.2.circlepath", L("请求"), Fmt.compactCount(r.requestCount)))
         }
         var details: [Metric] = []
         if r.hasComponents {
             details = [
-                .init("arrow.down", L("输入"), Fmt.human(r.in)),
-                .init("arrow.up", L("输出"), Fmt.human(r.out)),
+                .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)),
+                .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)),
             ]
-            if r.cr > 0 { details.append(.init("bolt.fill", L("缓存读"), Fmt.human(r.cr))) }
-            if r.cw > 0 {
-                details.append(.init("square.stack.3d.up.fill", L("缓存写"), Fmt.human(r.cw)))
+            if r.cacheReadTokens > 0 { details.append(.init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cacheReadTokens))) }
+            if r.cacheWriteTokens > 0 {
+                details.append(.init("square.stack.3d.up.fill", L("缓存写"), Fmt.compactCount(r.cacheWriteTokens)))
             }
-            if r.reason > 0 { details.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
+            if r.reasoningTokens > 0 { details.append(.init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))) }
         }
         return VStack(alignment: .leading, spacing: 9) {
-            CostHeadline(
-                value: Fmt.human(r.totalTokens),
-                caption: L("%@ 账号总量", r.coverage.map { L10n.data($0) } ?? periodLabel ?? sel.label),
+            SpendHeadline(
+                value: Fmt.compactCount(r.totalTokens),
+                caption: L("%@ 账号总量", r.coverageNote.map { Lingo.data($0) } ?? periodLabel ?? sel.label),
                 tint: tint
             )
             Text(L("账号级用量 · 单列统计，避免与本地工具日志重复计算"))
                 .ink(8.5, Theme.tTertiary)
             if !top.isEmpty || !details.isEmpty {
-                metricGrid(top, hit: r.hit, extra: details, tint: tint)
+                metricGrid(top, hit: r.cacheHitRate, extra: details, tint: tint)
             }
-            if !r.models.isEmpty, let modelsOpen {
+            if !r.modelRows.isEmpty, let modelsOpen {
                 tokenModelDisclosure(
-                    r.models,
+                    r.modelRows,
                     open: modelsOpen,
                     tint: tint,
                     periodLabel: periodLabel
@@ -567,14 +567,14 @@ extension PanelView {
 
     @ViewBuilder
     func providerQuotaContent(
-        _ quota: ProviderQuotaStat, tint: Color, expiresAtReset: Bool = false
+        _ quota: ProviderQuotaReport, tint: Color, expiresAtReset: Bool = false
     ) -> some View {
-        if quota.plan != nil || quota.account != nil {
+        if quota.planName != nil || quota.accountLabel != nil {
             HStack(spacing: 6) {
-                if let plan = quota.plan, !plan.isEmpty {
+                if let plan = quota.planName, !plan.isEmpty {
                     providerQuotaPill(plan, tint: tint)
                 }
-                if let account = quota.account, !account.isEmpty {
+                if let account = quota.accountLabel, !account.isEmpty {
                     Text(account)
                         .font(.num(Theme.fontSize(9)))
                         .foregroundStyle(Theme.tTertiary)
@@ -586,27 +586,27 @@ extension PanelView {
         }
 
         let nowEpoch = Int(Date().timeIntervalSince1970)
-        ForEach(quota.windows) { window in
-            if window.usage_known, let used = window.used_pct {
+        ForEach(quota.quotaWindows) { window in
+            if window.usageKnown, let used = window.usedShare {
                 // 采集器给的窗口名、说明是中文原文，显示时才翻译。
                 let windowStale = expiresAtReset
-                    ? (quota.stale || SubscriptionQuotaPresentation.hasResetSinceReading(stale: true, reset: window.reset))
-                    : (quota.windowIsStale(window) || (window.reset.map { $0 <= nowEpoch } ?? false))
+                    ? (quota.staleFlag || SubscriptionQuotaPresentation.hasResetSinceReading(stale: true, reset: window.resetEpoch))
+                    : (quota.windowIsStale(window) || (window.resetEpoch.map { $0 <= nowEpoch } ?? false))
                 quotaRow(
-                    title: L10n.data(window.title),
+                    title: Lingo.data(window.windowHeading),
                     pct: max(0, min(100, 100 - used)),
-                    detail: window.detail.map { L10n.data($0) },
-                    reset: window.reset,
+                    detail: window.detailText.map { Lingo.data($0) },
+                    reset: window.resetEpoch,
                     tint: tint,
                     stale: windowStale,
                     dimWhenStale: !expiresAtReset
                 )
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(L10n.data(window.title))
+                    Text(Lingo.data(window.windowHeading))
                         .ink(11, Theme.tSecondary)
                     Spacer(minLength: 6)
-                    Text(window.detail.map { L10n.data($0) } ?? L("额度比例未知"))
+                    Text(window.detailText.map { Lingo.data($0) } ?? L("额度比例未知"))
                         .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tTertiary)
                         .multilineTextAlignment(.trailing)
@@ -614,21 +614,21 @@ extension PanelView {
             }
         }
 
-        if !quota.details.isEmpty {
+        if !quota.detailRows.isEmpty {
             thinDivider
             VStack(spacing: 6) {
-                ForEach(Array(quota.details.prefix(12).enumerated()), id: \.offset) { item in
+                ForEach(Array(quota.detailRows.prefix(12).enumerated()), id: \.offset) { item in
                     let detail = item.element
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(L10n.data(detail.label))
+                        Text(Lingo.data(detail.rowCaption))
                             .ink(10, Theme.tTertiary)
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(providerQuotaDetailValue(detail))
                                 .font(.num(Theme.fontSize(10), .semibold))
                                 .foregroundStyle(Theme.tPrimary)
-                            if let secondary = detail.secondary, !secondary.isEmpty {
-                                Text(L10n.data(secondary))
+                            if let secondary = detail.secondaryText, !secondary.isEmpty {
+                                Text(Lingo.data(secondary))
                                     .font(.num(Theme.fontSize(8.5)))
                                     .foregroundStyle(Theme.tTertiary)
                                     .multilineTextAlignment(.trailing)
@@ -639,15 +639,15 @@ extension PanelView {
             }
         }
 
-        if quota.stale {
+        if quota.staleFlag {
             staleQuotaFootnote(
-                updated: quota.updated,
+                updated: quota.updatedEpoch,
                 help: L("当前展示最近一次成功结果；登录态或网络恢复后会自动刷新。"))
-        } else if let updated = quota.updated {
+        } else if let updated = quota.updatedEpoch {
             HStack(spacing: 5) {
                 Image(systemName: "clock")
                     .font(.system(size: Theme.fontSize(8.5)))
-                Text(L("额度更新于 %@", Fmt.reset(updated)))
+                Text(L("额度更新于 %@", Fmt.resetStamp(updated)))
                     .font(.num(Theme.fontSize(9)))
                 Spacer(minLength: 4)
             }
@@ -664,35 +664,35 @@ extension PanelView {
             .background(Capsule().fill(tint.opacity(0.16)))
     }
 
-    func providerQuotaDetailValue(_ detail: ProviderQuotaDetail) -> String {
+    func providerQuotaDetailValue(_ detail: ProviderQuotaNote) -> String {
         // 采集器给的标签是中文原文（显示时才翻译），按原文认。
-        if detail.label.contains("到期"), let epoch = Int(detail.value) { // l10n-ignore
-            return Fmt.reset(epoch)
+        if detail.rowCaption.contains("到期"), let epoch = Int(detail.valueText) { // l10n-ignore
+            return Fmt.resetStamp(epoch)
         }
-        return L10n.data(detail.value)
+        return Lingo.data(detail.valueText)
     }
 
     @ViewBuilder
-    func doubaoWorkBlock(_ r: DoubaoWorkRange) -> some View {
-        let stat = store.usage?.doubaoWork
-        let quota = stat?.quota.flatMap { $0.windows.isEmpty ? nil : $0 }
+    func doubaoWorkBlock(_ r: DoubaoWorkSpan) -> some View {
+        let stat = store.usage?.doubaoWorkStat
+        let quota = stat?.quotaSnapshot.flatMap { $0.quotaWindows.isEmpty ? nil : $0 }
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Doubao Work", tint: Theme.doubaoWork, toolID: r.sessions > 0 ? "doubaowork" : nil)
+            cardHead("Doubao Work", tint: Theme.doubaoWork, toolID: r.sessionCount > 0 ? "doubaowork" : nil)
             // 额度（登录提示、额度包、5h / 周剩余、连接按钮）不进单张卡片图，会话数留着。
-            if let login = stat?.quota, login.status == "login_required",
-               login.balance?.available != nil || !login.windows.isEmpty {
-                doubaoLoginNotice(updated: login.updated).cardShareExcluded()
+            if let login = stat?.quotaSnapshot, login.snapshotState == "login_required",
+               login.balance?.isAvailable != nil || !login.quotaWindows.isEmpty {
+                doubaoLoginNotice(updated: login.updatedEpoch).cardShareExcluded()
                 doubaoSessionsRow(r)
                 Text(L("Tokei 里单独保存的豆包官网登录已失效，和豆包 App 本身的登录无关。"))
                     .ink(8.5, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .cardShareExcluded()
-            } else if let package = stat?.quota, package.packageOnly, let balance = package.balance {
-                doubaoPackages(balance, fresh: package.isFresh(), updated: package.updated).cardShareExcluded()
+            } else if let package = stat?.quotaSnapshot, package.packageOnly, let balance = package.balance {
+                doubaoPackages(balance, fresh: package.isRecent(), updated: package.updatedEpoch).cardShareExcluded()
                 doubaoSessionsRow(r)
                 Group {
-                if package.isFresh() {
-                    Text(L("读自豆包官网「订阅与额度管理」 · 更新于 %@", Fmt.localTime(package.updated ?? 0)))
+                if package.isRecent() {
+                    Text(L("读自豆包官网「订阅与额度管理」 · 更新于 %@", Fmt.localTime(package.updatedEpoch ?? 0)))
                         .ink(8.5, Theme.tTertiary)
                 } else {
                     HStack {
@@ -705,27 +705,27 @@ extension PanelView {
                 }
                 .cardShareExcluded()
             } else if let quota {
-                let fresh = quota.isFresh()
-                let rows = quota.windows.sorted { $0.window_type < $1.window_type }
+                let fresh = quota.isRecent()
+                let rows = quota.quotaWindows.sorted { $0.windowCode < $1.windowCode }
                 Group {
-                ForEach(Array(rows.enumerated()), id: \.element.window_type) { tier, window in
+                ForEach(Array(rows.enumerated()), id: \.element.windowCode) { tier, window in
                     // 多窗口按工具色深浅区分（WindowTier），和表盘、额度条同一规则。
                     let tint = Theme.doubaoWork.opacity(WindowTier.opacity(tier))
-                    if window.less_than_one_percent && !window.hasReset() {
+                    if window.underOnePercent && !window.resetHasPassed() {
                         HStack {
-                            Text(window.window_type == 1 ? L("5h 剩余") : L("周 剩余")).foregroundStyle(Theme.tPrimary)
+                            Text(window.windowCode == 1 ? L("5h 剩余") : L("周 剩余")).foregroundStyle(Theme.tPrimary)
                             Spacer()
                             Text(L("已用 <1%")).foregroundStyle(Theme.tSecondary)
-                            if let reset = window.reset {
-                                Text("· \(Fmt.reset(reset))").foregroundStyle(Theme.tTertiary)
+                            if let reset = window.resetEpoch {
+                                Text("· \(Fmt.resetStamp(reset))").foregroundStyle(Theme.tTertiary)
                             }
                         }
                         .font(.system(size: Theme.fontSize(11.5)))
                         .opacity(fresh ? 1 : 0.65)
                     } else {
-                        quotaRow(title: window.window_type == 1 ? L("5h 剩余") : L("周 剩余"), pct: window.remaining,
-                                 reset: window.reset, tint: tint,
-                                 stale: !fresh || window.hasReset())
+                        quotaRow(title: window.windowCode == 1 ? L("5h 剩余") : L("周 剩余"), pct: window.remainingPoints,
+                                 reset: window.resetEpoch, tint: tint,
+                                 stale: !fresh || window.resetHasPassed())
                     }
                 }
                 }
@@ -741,30 +741,30 @@ extension PanelView {
                     .cardShareExcluded()
                 }
             } else {
-                CostHeadline(value: Fmt.human(r.sessions),
-                             caption: DoubaoWorkStat.activityLabel(for: sel), tint: Theme.doubaoWork)
-                Text(stat?.displaySourceCaption ?? DoubaoWorkStat.sourceCaption)
+                SpendHeadline(value: Fmt.compactCount(r.sessionCount),
+                             caption: DoubaoWorkReport.sessionCaption(for: sel), tint: Theme.doubaoWork)
+                Text(stat?.provenanceText ?? DoubaoWorkReport.provenanceNote)
                     .ink(8.5, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let status = stat?.quota?.status, status != "connected" {
-                    Text(MenuBarDynamic.doubaoQuotaNote(stat?.quota))
+                if let status = stat?.quotaSnapshot?.snapshotState, status != "connected" {
+                    Text(MenuBarDynamic.doubaoQuotaNote(stat?.quotaSnapshot))
                         .font(.system(size: Theme.fontSize(8.5)))
                         .foregroundStyle(Theme.staleAmber)
                         .fixedSize(horizontal: false, vertical: true)
                         .cardShareExcluded()
                 }
-                doubaoConnectButton(stat?.quota == nil ? L("连接豆包账号查看额度") : L("重新连接"), icon: true)
+                doubaoConnectButton(stat?.quotaSnapshot == nil ? L("连接豆包账号查看额度") : L("重新连接"), icon: true)
                     .cardShareExcluded()
             }
         }
     }
 
     /// 今日新建会话（豆包卡里各种状态共用的一行）。
-    func doubaoSessionsRow(_ r: DoubaoWorkRange) -> some View {
+    func doubaoSessionsRow(_ r: DoubaoWorkSpan) -> some View {
         HStack {
-            Text(DoubaoWorkStat.activityLabel(for: sel))
+            Text(DoubaoWorkReport.sessionCaption(for: sel))
             Spacer()
-            Text(Fmt.human(r.sessions)).font(.num(Theme.fontSize(10.5)))
+            Text(Fmt.compactCount(r.sessionCount)).font(.num(Theme.fontSize(10.5)))
         }
         .ink(10, Theme.tSecondary)
     }
@@ -779,7 +779,7 @@ extension PanelView {
                 Text(L("豆包登录已过期"))
                     .ink(11.5, Theme.tPrimary, weight: .semibold)
                 if let updated {
-                    Text(L("额度停在 %@ 的读数", Fmt.reset(updated)))
+                    Text(L("额度停在 %@ 的读数", Fmt.resetStamp(updated)))
                         .font(.num(Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.tSecondary)
                 }
@@ -794,14 +794,14 @@ extension PanelView {
 
     /// 额度包：顶部可用合计与构成，下面先到期的两包各一条（条长 = 剩余），其余合成一行。
     @ViewBuilder
-    func doubaoPackages(_ balance: DoubaoWorkQuotaBalance, fresh: Bool, updated: Int?) -> some View {
+    func doubaoPackages(_ balance: DoubaoPointsBalance, fresh: Bool, updated: Int?) -> some View {
         let shown = Array(balance.itemsByExpiry.prefix(2))
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(balance.available.map { Fmt.grouped(Int($0.rounded())) } ?? "—")
+                Text(balance.isAvailable.map { Fmt.withCommas(Int($0.rounded())) } ?? "—")
                     .font(.num(Theme.fontSize(22), .semibold))
                     .foregroundStyle(fresh ? Theme.tPrimary : Theme.tSecondary)
-                    .numberTransition(balance.available.map { Fmt.grouped(Int($0.rounded())) } ?? "—")
+                    .numberTransition(balance.isAvailable.map { Fmt.withCommas(Int($0.rounded())) } ?? "—")
                 Text(L("可用额度"))
                     .ink(10, Theme.tSecondary)
                 Spacer(minLength: 6)
@@ -821,8 +821,8 @@ extension PanelView {
                         .ink(11.5, Theme.tPrimary)
                         .lineLimit(1)
                     Spacer(minLength: 6)
-                    if let remaining = item.remaining {
-                        Text(L("剩 %@", Fmt.grouped(Int(remaining.rounded()))))
+                    if let remaining = item.remainingPoints {
+                        Text(L("剩 %@", Fmt.withCommas(Int(remaining.rounded()))))
                             .font(.num(Theme.fontSize(10), .semibold))
                             .foregroundStyle(fresh ? Theme.doubaoWork : Theme.tSecondary)
                     }
@@ -849,7 +849,7 @@ extension PanelView {
                     Text(L("其余额度"))
                         .ink(11.5, Theme.tPrimary)
                     Spacer()
-                    Text(L("剩 %@", Fmt.grouped(Int(rest.rounded()))))
+                    Text(L("剩 %@", Fmt.withCommas(Int(rest.rounded()))))
                         .font(.num(Theme.fontSize(10), .semibold))
                         .foregroundStyle(fresh ? Theme.doubaoWork.opacity(0.75) : Theme.tSecondary)
                 }
@@ -859,11 +859,11 @@ extension PanelView {
     }
 
     /// 「/ 7,200 · 12-24 11:40 到期」：总量和到期（或重置）时间。
-    func doubaoPackageCaption(_ item: DoubaoWorkQuotaBalance.Item) -> String {
+    func doubaoPackageCaption(_ item: DoubaoPointsBalance.Item) -> String {
         var parts: [String] = []
-        if let total = item.total { parts.append("/ " + Fmt.grouped(Int(total.rounded()))) }
+        if let total = item.totalPoints { parts.append("/ " + Fmt.withCommas(Int(total.rounded()))) }
         if let end = item.end {
-            parts.append(item.time_type == 1 ? L("%@ 重置", Fmt.reset(end)) : L("%@ 到期", Fmt.reset(end)))
+            parts.append(item.time_type == 1 ? L("%@ 重置", Fmt.resetStamp(end)) : L("%@ 到期", Fmt.resetStamp(end)))
         }
         return parts.joined(separator: " · ")
     }
@@ -886,26 +886,26 @@ extension PanelView {
     // MARK: - Grok Bot 卡片
     @ViewBuilder
     func grokBotBlock(
-        _ stat: GrokBotStat,
-        _ r: QoderRange,
-        _ usage: TokenUsageRange,
-        displayedRange: RangeKey
+        _ stat: GrokBotReport,
+        _ r: QoderSpan,
+        _ usage: TokenUsageSpan,
+        displayedRange: TimeSpan
     ) -> some View {
-        let hasActivity = r.sessions > 0 || r.calls > 0 || r.turns > 0
-        let hasSelectedUsage = usage.totalTokens > 0 || usage.requests > 0
-        let usageStatus = stat.quota.usage_fetch?.status
-        let quotaUpdated = stat.quota.available && !stat.quota.stale && stat.quota.source == "grok-bot-api"
-        let recentUsage: TokenUsageRange? = {
+        let hasActivity = r.sessionCount > 0 || r.callCount > 0 || r.turnCount > 0
+        let hasSelectedUsage = usage.totalTokens > 0 || usage.requestCount > 0
+        let usageStatus = stat.quotaSnapshot.grokUsageFetch?.snapshotState
+        let quotaUpdated = stat.quotaSnapshot.isAvailable && !stat.quotaSnapshot.staleFlag && stat.quotaSnapshot.dataSource == "grok-bot-api"
+        let recentUsage: TokenUsageSpan? = {
             guard displayedRange == .today, !hasSelectedUsage, usageStatus != "complete",
-                  let fetch = stat.quota.usage_fetch, fetch.latest_day != nil,
-                  let latest = fetch.latest_usage, latest.totalTokens > 0 else { return nil }
+                  let fetch = stat.quotaSnapshot.grokUsageFetch, fetch.latestDay != nil,
+                  let latest = fetch.latestUsage, latest.totalTokens > 0 else { return nil }
             return latest
         }()
         let hasUsage = hasSelectedUsage || recentUsage != nil
-        let periodLabel = recentUsage == nil ? displayedRange.label : stat.quota.usage_fetch?.latest_day
+        let periodLabel = recentUsage == nil ? displayedRange.label : stat.quotaSnapshot.grokUsageFetch?.latestDay
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Grok Bot", tint: Theme.grokBot,
-                     sessions: r.sessions > 0 ? r.sessions : usage.sessions,
+                     sessions: r.sessionCount > 0 ? r.sessionCount : usage.sessionCount,
                      toolID: (hasActivity || hasUsage) ? "grok-bot" : nil,
                      range: displayedRange)
             if hasUsage {
@@ -925,14 +925,14 @@ extension PanelView {
                 } else if usageStatus == "unavailable" {
                     Text(L("官方用量暂未更新 · 显示已保存的记录"))
                         .ink(8.5, Theme.tTertiary)
-                } else if !stat.quota.stale && usageStatus == "partial" {
+                } else if !stat.quotaSnapshot.staleFlag && usageStatus == "partial" {
                     Text(L("本次官方用量明细可能不全"))
                         .ink(8.5, Theme.tTertiary)
                 }
                 if hasActivity {
                     Text(recentUsage == nil
-                         ? L("本地记录 · %@ 条消息 · %@ 次响应", r.turns, r.calls)
-                         : L("今日本地记录 · %@ 条消息 · %@ 次响应", r.turns, r.calls))
+                         ? L("本地记录 · %@ 条消息 · %@ 次响应", r.turnCount, r.callCount)
+                         : L("今日本地记录 · %@ 条消息 · %@ 次响应", r.turnCount, r.callCount))
                         .ink(8.5, Theme.tTertiary)
                 }
             } else if hasActivity {
@@ -940,35 +940,35 @@ extension PanelView {
                     Text(L("%@暂无活动，显示%@最近记录", sel.label, displayedRange.label))
                         .ink(9.5, Theme.tTertiary)
                 }
-                CostHeadline(
-                    value: Fmt.human(r.calls > 0 ? r.calls : r.turns),
+                SpendHeadline(
+                    value: Fmt.compactCount(r.callCount > 0 ? r.callCount : r.turnCount),
                     caption: L("%@ 响应", displayedRange.label),
                     tint: Theme.grokBot
                 )
                 metricGrid({
                     var items: [Metric] = [
-                        .init("bubble.left", L("你的消息"), Fmt.human(r.turns)),
-                        .init("sparkles", L("响应"), Fmt.human(r.calls)),
+                        .init("bubble.left", L("你的消息"), Fmt.compactCount(r.turnCount)),
+                        .init("sparkles", L("响应"), Fmt.compactCount(r.callCount)),
                     ]
-                    if r.tools > 0 {
-                        items.append(.init("wrench.and.screwdriver", L("工具调用"), Fmt.human(r.tools)))
+                    if r.toolCallCount > 0 {
+                        items.append(.init("wrench.and.screwdriver", L("工具调用"), Fmt.compactCount(r.toolCallCount)))
                     }
-                    if r.duration > 0 {
-                        items.append(.init("clock", L("活跃"), Fmt.duration(r.duration * 1000)))
+                    if r.durationMs > 0 {
+                        items.append(.init("clock", L("活跃"), Fmt.durationText(r.durationMs * 1000)))
                     }
                     return items
                 }(), tint: Theme.grokBot)
-            } else if !stat.quota.available {
+            } else if !stat.quotaSnapshot.isAvailable {
                 emptyHint
             }
             if !hasUsage && (hasActivity || quotaUpdated) {
-                Text(grokBotActivityCaption(stat.quota))
+                Text(grokBotActivityCaption(stat.quotaSnapshot))
                     .ink(8.5, Theme.tTertiary)
             }
             Group {
-            if stat.quota.available {
+            if stat.quotaSnapshot.isAvailable {
                 if hasActivity || hasUsage { thinDivider }
-                providerQuotaContent(stat.quota, tint: Theme.grokBot, expiresAtReset: true)
+                providerQuotaContent(stat.quotaSnapshot, tint: Theme.grokBot, expiresAtReset: true)
             } else if grokBotQuotaEnabled {
                 Text(GrokBotHelperManager.isBackgroundAccessBlocked
                      ? L("为避免系统授权弹窗，已暂停后台查询；历史统计保留")
@@ -981,14 +981,14 @@ extension PanelView {
         }
     }
 
-    func grokBotActivityCaption(_ quota: ProviderQuotaStat) -> String {
-        if !quota.available && !grokBotQuotaEnabled {
+    func grokBotActivityCaption(_ quota: ProviderQuotaReport) -> String {
+        if !quota.isAvailable && !grokBotQuotaEnabled {
             return L("本地活动 · 授权后显示官方 Token、模型和成本")
         }
-        if quota.available && !quota.stale && quota.source == "grok-bot-api" {
-            return quota.usage_fetch?.status == "complete"
+        if quota.isAvailable && !quota.staleFlag && quota.dataSource == "grok-bot-api" {
+            return quota.grokUsageFetch?.snapshotState == "complete"
                 ? L("额度已更新 · 该时段暂无官方用量记录")
-                : quota.usage_fetch?.latest_day.map { L("最近一笔 Token 明细 · %@", $0) }
+                : quota.grokUsageFetch?.latestDay.map { L("最近一笔 Token 明细 · %@", $0) }
                     ?? L("额度已更新 · 该时段用量明细暂不可用")
         }
         return L("本地活动 · 该时段用量明细暂不可用")
@@ -996,74 +996,74 @@ extension PanelView {
 
     // MARK: - Grok 卡片
     @ViewBuilder
-    func grokBlock(_ g: GrokStat, _ r: GrokRange) -> some View {
-        let hasUsage = r.sessions > 0 || r.usage_calls > 0
+    func grokBlock(_ g: GrokReport, _ r: GrokSpan) -> some View {
+        let hasUsage = r.sessionCount > 0 || r.usageCallCount > 0
         let periodEnded = SubscriptionQuotaPresentation.hasResetSinceReading(
-            stale: true, reset: g.reset)
-        let stale = g.stale == true || periodEnded
+            stale: true, reset: g.resetEpoch)
+        let stale = g.staleFlag == true || periodEnded
         // 旧版采集器在周期过期后会抹掉 reset 并把用量清零。
-        let used = stale && g.reset == nil && g.pct == 0 ? nil : g.pct
+        let used = stale && g.resetEpoch == nil && g.usedPctNow == 0 ? nil : g.usedPctNow
         let quotaState = SubscriptionQuotaState.resolve([(value: used, stale: stale)])
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Grok", tint: Theme.grok, sessions: r.sessions, toolID: hasUsage ? "grok" : nil)
+            cardHead("Grok", tint: Theme.grok, sessions: r.sessionCount, toolID: hasUsage ? "grok" : nil)
             if hasUsage {
-                CostHeadline(value: Fmt.human(r.tokens),
-                             caption: r.usage_available ? L("%@ 真实用量", sel.label) : L("%@ 上下文快照", sel.label),
+                SpendHeadline(value: Fmt.compactCount(r.tokensReported),
+                             caption: r.hasUsageDetail ? L("%@ 真实用量", sel.label) : L("%@ 上下文快照", sel.label),
                              tint: Theme.grok)
                 let grokMetrics: [Metric] = {
                     var items: [Metric] = []
-                    if r.usage_available {
-                        if r.cost > 0 {
-                            items.append(.init("dollarsign.circle", L("≈成本"), nativeMoney(r.cost)))
+                    if r.hasUsageDetail {
+                        if r.costUSD > 0 {
+                            items.append(.init("dollarsign.circle", L("≈成本"), nativeMoney(r.costUSD)))
                         }
-                        items.append(.init("arrow.down", L("输入"), Fmt.human(r.in)))
-                        items.append(.init("bolt.fill", L("缓存读"), Fmt.human(r.cr)))
-                        if r.cw > 0 {
-                            items.append(.init("square.stack", L("缓存写"), Fmt.human(r.cw)))
+                        items.append(.init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)))
+                        items.append(.init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cacheReadTokens)))
+                        if r.cacheWriteTokens > 0 {
+                            items.append(.init("square.stack", L("缓存写"), Fmt.compactCount(r.cacheWriteTokens)))
                         }
-                        items.append(.init("arrow.up", L("输出"), Fmt.human(r.out)))
-                        if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
-                        items.append(.init("waveform", L("调用"), "\(r.usage_calls)"))
+                        items.append(.init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)))
+                        if r.reasoningTokens > 0 { items.append(.init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))) }
+                        items.append(.init("waveform", L("调用"), "\(r.usageCallCount)"))
                     }
                     items.append(contentsOf: [
-                        .init("arrow.triangle.2.circlepath", L("轮次"), "\(r.turns ?? 0)"),
-                        .init("wrench.and.screwdriver", L("工具"), "\(r.tools ?? 0)"),
+                        .init("arrow.triangle.2.circlepath", L("轮次"), "\(r.turnCount ?? 0)"),
+                        .init("wrench.and.screwdriver", L("工具"), "\(r.toolCallCount ?? 0)"),
                     ])
-                    if let duration = r.duration, duration > 0 {
-                        items.append(.init("clock", L("耗时"), Fmt.duration(duration * 1000)))
+                    if let duration = r.durationMs, duration > 0 {
+                        items.append(.init("clock", L("耗时"), Fmt.durationText(duration * 1000)))
                     }
-                    if let ctx = r.ctx, ctx > 0 {
+                    if let ctx = r.contextFill, ctx > 0 {
                         items.append(.init("chart.bar.fill", L("窗口"), String(format: "%.0f%%", ctx)))
                     }
-                    if let ttft = r.ttft, ttft > 0 {
+                    if let ttft = r.firstTokenLatency, ttft > 0 {
                         items.append(.init("timer", L("首字"), String(format: "%.1fs", Double(ttft) / 1000)))
                     }
-                    if let response = r.response, response > 0 {
+                    if let response = r.responseLatency, response > 0 {
                         items.append(.init("speedometer", L("响应"), String(format: "%.1fs", Double(response) / 1000)))
                     }
                     // 首字时间 Grok 自己已有统计，这里只补输出速度
-                    let estimated = r.perf?.estimated ?? 0
+                    let estimated = r.speed?.estimatedSampleCount ?? 0
                     let speedHelp = estimated > 0
                         ? L("%@ 次调用按客户端思考和输出阶段估算，计入推理 Token，扣除首字等待和工具执行时间。", estimated)
                         : nil
-                    items += perfMetrics(r.perf, includeTTFT: false, speedHelp: speedHelp)
-                    if (r.errors ?? 0) > 0 {
-                        items.append(.init("exclamationmark.triangle", L("错误"), "\(r.errors ?? 0)"))
+                    items += perfMetrics(r.speed, includeTTFT: false, speedHelp: speedHelp)
+                    if (r.errorCount ?? 0) > 0 {
+                        items.append(.init("exclamationmark.triangle", L("错误"), "\(r.errorCount ?? 0)"))
                     }
-                    if (r.cancellations ?? 0) > 0 {
-                        items.append(.init("xmark.circle", L("取消"), "\(r.cancellations ?? 0)"))
+                    if (r.cancelCount ?? 0) > 0 {
+                        items.append(.init("xmark.circle", L("取消"), "\(r.cancelCount ?? 0)"))
                     }
                     return items
                 }()
-                metricGrid([], hit: r.usage_available ? r.hit : 0,
+                metricGrid([], hit: r.hasUsageDetail ? r.cacheHitRate : 0,
                            extra: grokMetrics, tint: Theme.grok)
-                if r.usage_available && !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelListOpen("grok"), tint: Theme.grok, perf: r.perf)
-                } else if let model = g.model, !model.isEmpty {
+                if r.hasUsageDetail && !r.modelRows.isEmpty {
+                    tokenModelDisclosure(r.modelRows, open: modelListOpen("grok"), tint: Theme.grok, perf: r.speed)
+                } else if let model = g.activeModel, !model.isEmpty {
                     modelBadge(model, tint: Theme.grok)
                 }
-                Text(r.usage_available
-                     ? (r.cost > 0
+                Text(r.hasUsageDetail
+                     ? (r.costUSD > 0
                         ? L("来自 Grok Build 本地推理日志；成本按 API 价估算，订阅实付不按此。")
                         : L("来自 Grok Build 本地推理日志；当前模型未匹配到公开价格。"))
                      : L("旧版日志未保存真实用量，当前仅展示上下文与执行指标。"))
@@ -1071,31 +1071,31 @@ extension PanelView {
                     .fixedSize(horizontal: false, vertical: true)
             } else if quotaState != .unavailable {
                 usageEmptyHint(recent: recentUsageHint { key in
-                    let range = g.ranges.get(key)
-                    return range.in + range.out + range.cr + range.cw + range.reason
+                    let range = g.periods.get(key)
+                    return range.inputTokens + range.outputTokens + range.cacheReadTokens + range.cacheWriteTokens + range.reasoningTokens
                 })
             }
 
             Group {
             if let pct = used {
                 thinDivider
-                let title = (g.window == "month") ? L("月 剩余") : L("周 剩余")
+                let title = (g.cycleKind == "month") ? L("月 剩余") : L("周 剩余")
                 // 总剩余：同一周额度池。分产品 usagePercent 是该产品在池内的占用占比，不是独立额度剩余。
-                quotaRow(title: title, pct: 100 - pct, reset: g.reset,
+                quotaRow(title: title, pct: 100 - pct, reset: g.resetEpoch,
                          tint: Theme.grok, stale: stale, dimWhenStale: false)
-                if !periodEnded { cycleSpendRow("grok", reset: g.reset) }
+                if !periodEnded { cycleSpendRow("grok", reset: g.resetEpoch) }
                 // 周期结束后，分产品占比说的是上一个周期，不再列出
-                ForEach(periodEnded ? [] : g.products.filter { $0.pct != nil }) { product in
-                    if let used = product.pct {
+                ForEach(periodEnded ? [] : g.productRows.filter { $0.usedPctNow != nil }) { product in
+                    if let used = product.usedPctNow {
                         grokProductShareRow(
-                            name: Self.grokProductLabel(product.name),
+                            name: Self.grokProductLabel(product.productName),
                             usedPct: used,
                             tint: Theme.grok,
-                            help: Self.grokProductHelp(product.name)
+                            help: Self.grokProductHelp(product.productName)
                         )
                     }
                 }
-                if let plan = g.plan, !plan.isEmpty {
+                if let plan = g.planName, !plan.isEmpty {
                     HStack {
                         Text("plan").font(.system(size: Theme.fontSize(11))).foregroundStyle(Theme.tTertiary)
                         Spacer()
@@ -1107,17 +1107,17 @@ extension PanelView {
                     }
                 }
                 grokQuotaStatus(g)
-                if g.auth_expired == true { grokAuthExpiredNotice(g) }
-            } else if g.auth_expired == true {
+                if g.loginExpired == true { grokAuthExpiredNotice(g) }
+            } else if g.loginExpired == true {
                 if hasUsage { thinDivider }
                 grokAuthExpiredNotice(g)
-            } else if hasUsage || g.pct != nil {
+            } else if hasUsage || g.usedPctNow != nil {
                 thinDivider
                 quotaStateNotice(
                     title: L("暂未读取到额度数据"),
                     detail: L("用量统计不受影响；检测到订阅周期后会自动展示。"),
-                    source: grokQuotaSourceLabel(g.source),
-                    updated: g.q_updated,
+                    source: grokQuotaSourceLabel(g.dataSource),
+                    updated: g.quotaUpdatedAt,
                     tint: Theme.grok
                 )
             }
@@ -1127,20 +1127,20 @@ extension PanelView {
     }
 
     /// 实时开关开着但登录过期时，明说现在看的是本地值，以及怎么恢复。
-    func grokAuthExpiredNotice(_ g: GrokStat) -> some View {
+    func grokAuthExpiredNotice(_ g: GrokReport) -> some View {
         quotaStateNotice(
             title: L("Grok 登录已过期"),
             detail: L("实时额度暂停查询，先显示本地日志里的额度。运行一次 grok 续期后自动恢复。"),
-            source: grokQuotaSourceLabel(g.source),
-            updated: g.q_updated,
+            source: grokQuotaSourceLabel(g.dataSource),
+            updated: g.quotaUpdatedAt,
             tint: Theme.grok,
             warning: true
         )
     }
 
-    func grokQuotaStatus(_ stat: GrokStat) -> some View {
-        let sourceLabel = grokQuotaSourceLabel(stat.source)
-        let updated = stat.q_updated.map { Fmt.reset($0) } ?? L("更新时间未知")
+    func grokQuotaStatus(_ stat: GrokReport) -> some View {
+        let sourceLabel = grokQuotaSourceLabel(stat.dataSource)
+        let updated = stat.quotaUpdatedAt.map { Fmt.resetStamp($0) } ?? L("更新时间未知")
         return HStack(spacing: 5) {
             Image(systemName: "clock")
                 .font(.system(size: Theme.fontSize(9)))
@@ -1149,7 +1149,7 @@ extension PanelView {
             Spacer()
         }
         .foregroundStyle(Theme.tTertiary)
-        .help(stat.source == "live"
+        .help(stat.dataSource == "live"
               ? L("已开启 Grok 实时额度查询。Grok Build / API 等为同一周额度池内的占用拆分，共享上方重置时间。")
               : L("默认只读 ~/.grok 本地日志，不访问网络"))
     }
@@ -1200,19 +1200,19 @@ extension PanelView {
                     .font(.num(Theme.fontSize(12), .semibold))
                     .foregroundStyle(Theme.tPrimary)
             }
-            MiniBar(percent: max(0, min(100, 100 - usedPct)), tint: tint.opacity(0.75))
+            SlimBar(percent: max(0, min(100, 100 - usedPct)), tint: tint.opacity(0.75))
         }
         .help(help)
     }
 
     // MARK: - 千问办公额度卡片
     @ViewBuilder
-    func qwenWorkBlock(_ quota: QwenWorkQuota) -> some View {
+    func qwenWorkBlock(_ quota: QwenWorkQuotaReport) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain(L("千问办公"), tint: Theme.qwenwork)
 
-            if quota.available || quota.remaining != nil || !quota.segments.isEmpty || quota.shared != nil {
-                if quota.exceeded {
+            if quota.isAvailable || quota.remainingPoints != nil || !quota.segmentRows.isEmpty || quota.sharedPool != nil {
+                if quota.isExceeded {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
                         Text(L("官方额度状态：已用尽"))
@@ -1221,43 +1221,43 @@ extension PanelView {
                     .foregroundStyle(Color.red.opacity(0.92))
                 }
 
-                if let remaining = quota.remaining {
-                    CostHeadline(
+                if let remaining = quota.remainingPoints {
+                    SpendHeadline(
                         value: Fmt.credits(remaining),
-                        caption: quota.is_team ? L("团队账号个人可用积分") : L("个人可用积分"),
+                        caption: quota.isTeam ? L("团队账号个人可用积分") : L("个人可用积分"),
                         tint: Theme.qwenwork
                     )
                 }
 
                 // 有明确比例时才画进度条。部分千问办公套餐只返回绝对积分余额。
-                if let remainingPct = quota.remaining_pct {
+                if let remainingPct = quota.remainingPercentage {
                     quotaRow(
                         title: L("综合剩余比例"),
                         pct: max(0, min(100, remainingPct)),
                         reset: nil,
                         tint: Theme.qwenwork,
-                        stale: quota.stale
+                        stale: quota.staleFlag
                     )
                 }
 
-                if let expiresAt = quota.expires_at {
+                if let expiresAt = quota.expiryEpoch {
                     qwenWorkDateRow(L("额度有效期"), epoch: expiresAt)
                 }
-                if let planExpiration = quota.plan_expiration,
-                   planExpiration != quota.expires_at {
+                if let planExpiration = quota.planExpiresAt,
+                   planExpiration != quota.expiryEpoch {
                     qwenWorkDateRow(L("套餐有效期"), epoch: planExpiration)
                 }
 
-                if !quota.segments.isEmpty {
+                if !quota.segmentRows.isEmpty {
                     thinDivider
                     Text(L("个人积分明细"))
                         .ink(10, Theme.tSecondary, weight: .semibold)
-                    ForEach(Array(quota.segments.enumerated()), id: \.offset) { item in
+                    ForEach(Array(quota.segmentRows.enumerated()), id: \.offset) { item in
                         qwenWorkSegmentRow(item.element)
                     }
                 }
 
-                if let shared = quota.shared {
+                if let shared = quota.sharedPool {
                     thinDivider
                     qwenWorkSharedBlock(shared)
                 }
@@ -1273,9 +1273,9 @@ extension PanelView {
         }
     }
 
-    func qwenWorkSegmentRow(_ segment: QwenWorkQuotaSegment) -> some View {
-        let remainingPct = ((segment.total ?? 0) > 0)
-            ? segment.percentage_used.map { max(0, min(100, 100 - $0)) }
+    func qwenWorkSegmentRow(_ segment: QwenWorkQuotaPart) -> some View {
+        let remainingPct = ((segment.totalPoints ?? 0) > 0)
+            ? segment.usedPercentage.map { max(0, min(100, 100 - $0)) }
             : nil
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1283,15 +1283,15 @@ extension PanelView {
                     .ink(11, Theme.tSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                if let remaining = segment.remaining {
-                    Text(L("剩余 %@ %@", Fmt.credits(remaining), Self.qwenWorkUnitLabel(segment.unit)))
+                if let remaining = segment.remainingPoints {
+                    Text(L("剩余 %@ %@", Fmt.credits(remaining), Self.qwenWorkUnitLabel(segment.unitName)))
                         .font(.num(Theme.fontSize(11), .semibold))
                         .foregroundStyle(Theme.tPrimary)
                 }
             }
 
-            if let total = segment.total, total > 0 {
-                let used = segment.used.map(Fmt.credits) ?? "?"
+            if let total = segment.totalPoints, total > 0 {
+                let used = segment.usedPoints.map(Fmt.credits) ?? "?"
                 Text(L("已用 %@ / 总量 %@", used, Fmt.credits(total)))
                     .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
@@ -1299,54 +1299,54 @@ extension PanelView {
 
             if let remainingPct {
                 HStack(spacing: 6) {
-                    MiniBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
+                    SlimBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
                     Text(String(format: "%.0f%%", remainingPct))
                         .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(remainingPct <= 15 ? Color.red : Theme.tSecondary)
                 }
             }
 
-            if let renewsAt = segment.renews_at {
+            if let renewsAt = segment.renewalEpoch {
                 qwenWorkDateRow(L("续期"), epoch: renewsAt)
-            } else if let expiresAt = segment.expires_at {
+            } else if let expiresAt = segment.expiryEpoch {
                 qwenWorkDateRow(L("到期"), epoch: expiresAt)
             }
         }
         .padding(.vertical, 1)
     }
 
-    func qwenWorkSharedBlock(_ shared: QwenWorkSharedQuota) -> some View {
-        let remainingPct = ((shared.total ?? 0) > 0)
-            ? shared.percentage_used.map { max(0, min(100, 100 - $0)) }
+    func qwenWorkSharedBlock(_ shared: QwenWorkPoolQuota) -> some View {
+        let remainingPct = ((shared.totalPoints ?? 0) > 0)
+            ? shared.usedPercentage.map { max(0, min(100, 100 - $0)) }
             : nil
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(L("团队共享资源包"))
                     .ink(10, Theme.tSecondary, weight: .semibold)
                 Spacer(minLength: 6)
-                if let remaining = shared.remaining {
-                    Text(L("剩余 %@ %@", Fmt.credits(remaining), Self.qwenWorkUnitLabel(shared.unit)))
+                if let remaining = shared.remainingPoints {
+                    Text(L("剩余 %@ %@", Fmt.credits(remaining), Self.qwenWorkUnitLabel(shared.unitName)))
                         .font(.num(Theme.fontSize(11), .semibold))
                         .foregroundStyle(Theme.tPrimary)
                 }
             }
             Text(L("共享包独立展示，不计入上方个人积分"))
                 .ink(8.5, Theme.tTertiary)
-            if let total = shared.total, total > 0 {
-                let used = shared.used.map(Fmt.credits) ?? "?"
+            if let total = shared.totalPoints, total > 0 {
+                let used = shared.usedPoints.map(Fmt.credits) ?? "?"
                 Text(L("已用 %@ / 总量 %@", used, Fmt.credits(total)))
                     .font(.num(Theme.fontSize(9)))
                     .foregroundStyle(Theme.tTertiary)
             }
             if let remainingPct {
                 HStack(spacing: 6) {
-                    MiniBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
+                    SlimBar(percent: remainingPct, tint: remainingPct <= 15 ? .red : Theme.qwenwork)
                     Text(String(format: "%.0f%%", remainingPct))
                         .font(.num(Theme.fontSize(9.5), .semibold))
                         .foregroundStyle(remainingPct <= 15 ? Color.red : Theme.tSecondary)
                 }
             }
-            if let expiresAt = shared.expires_at {
+            if let expiresAt = shared.expiryEpoch {
                 qwenWorkDateRow(L("共享包到期"), epoch: expiresAt)
             }
         }
@@ -1356,34 +1356,34 @@ extension PanelView {
         HStack(spacing: 5) {
             Image(systemName: "calendar")
                 .font(.system(size: Theme.fontSize(8.5)))
-            Text("\(label) · \(Fmt.reset(epoch))")
+            Text("\(label) · \(Fmt.resetStamp(epoch))")
                 .font(.num(Theme.fontSize(9.5)))
             Spacer()
         }
         .foregroundStyle(Theme.tTertiary)
     }
 
-    func qwenWorkQuotaStatus(_ quota: QwenWorkQuota) -> some View {
+    func qwenWorkQuotaStatus(_ quota: QwenWorkQuotaReport) -> some View {
         let sourceLabel: String
-        switch quota.source {
+        switch quota.dataSource {
         case "mcp", "local_mcp": sourceLabel = L("本机 QwenWork 接口")
         case "cache": sourceLabel = L("本地缓存")
         default: sourceLabel = L("额度数据")
         }
-        let updated = quota.updated.map { Fmt.reset($0) } ?? L("更新时间未知")
+        let updated = quota.updatedEpoch.map { Fmt.resetStamp($0) } ?? L("更新时间未知")
         return HStack(spacing: 5) {
-            Image(systemName: quota.stale ? "exclamationmark.triangle.fill" : "clock")
+            Image(systemName: quota.staleFlag ? "exclamationmark.triangle.fill" : "clock")
                 .font(.system(size: Theme.fontSize(9)))
-            Text("\(quota.stale ? L("缓存可能已过期") : sourceLabel) · \(updated)")
+            Text("\(quota.staleFlag ? L("缓存可能已过期") : sourceLabel) · \(updated)")
                 .font(.num(Theme.fontSize(9.5)))
             Spacer()
         }
-        .foregroundStyle(quota.stale ? Color.orange.opacity(0.88) : Theme.tTertiary)
+        .foregroundStyle(quota.staleFlag ? Color.orange.opacity(0.88) : Theme.tTertiary)
         .help(L("Tokei 仅通过千问办公桌面端的本机 QwenWork 接口读取额度，不读取或保存登录凭据。"))
     }
 
-    static func qwenWorkSegmentLabel(_ segment: QwenWorkQuotaSegment) -> String {
-        let key = segment.id.isEmpty ? segment.kind : segment.id
+    static func qwenWorkSegmentLabel(_ segment: QwenWorkQuotaPart) -> String {
+        let key = segment.id.isEmpty ? segment.segmentKind : segment.id
         switch key.lowercased().replacingOccurrences(of: "-", with: "_") {
         case "plan", "plan_credits": return L("套餐积分")
         case "addon", "add_on", "add_on_credits": return L("加购积分")
@@ -1399,43 +1399,43 @@ extension PanelView {
 
     // MARK: - Qoder IDE 卡片
     @ViewBuilder
-    func qoderIdeBlock(_ q: QoderIdeStat, _ r: QoderIdeRange) -> some View {
+    func qoderIdeBlock(_ q: QoderIdeReport, _ r: QoderIdeSpan) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain("Qoder Desktop", tint: Theme.qoder, toolID: "qoder")
-            let total = r.in + r.cached + r.out
-            if r.calls > 0 || total > 0 {
+            let total = r.inputTokens + r.cachedTokens + r.outputTokens
+            if r.callCount > 0 || total > 0 {
                 if total > 0 {
-                    CostHeadline(value: Fmt.human(total), caption: L("%@ 总量", sel.label), tint: Theme.qoder)
+                    SpendHeadline(value: Fmt.compactCount(total), caption: L("%@ 总量", sel.label), tint: Theme.qoder)
                 }
                 metricGrid({
                     var items: [Metric] = [
-                        .init("terminal", L("模型调用"), "\(r.calls)"),
-                        .init("person.2", L("会话"), "\(r.sessions)"),
+                        .init("terminal", L("模型调用"), "\(r.callCount)"),
+                        .init("person.2", L("会话"), "\(r.sessionCount)"),
                     ]
-                    if r.sub_agents > 0 {
-                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.sub_agents)"))
+                    if r.subAgentCount > 0 {
+                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.subAgentCount)"))
                     }
-                    if r.messages > 0 {
-                        items.append(.init("bubble.left.and.bubble.right", L("消息数"), Fmt.human(r.messages)))
+                    if r.messageCount > 0 {
+                        items.append(.init("bubble.left.and.bubble.right", L("消息数"), Fmt.compactCount(r.messageCount)))
                     }
-                    if r.ctx > 0 {
-                        items.append(.init("chart.bar.fill", L("缓存命中"), String(format: "%.0f%%", r.ctx)))
+                    if r.contextFill > 0 {
+                        items.append(.init("chart.bar.fill", L("缓存命中"), String(format: "%.0f%%", r.contextFill)))
                     }
-                    if r.duration > 0 {
-                        items.append(.init("clock", L("耗时"), Fmt.duration(r.duration * 1000)))
+                    if r.durationMs > 0 {
+                        items.append(.init("clock", L("耗时"), Fmt.durationText(r.durationMs * 1000)))
                     }
-                    if r.in > 0 {
-                        items.append(.init("arrow.down", L("输入"), Fmt.human(r.in)))
+                    if r.inputTokens > 0 {
+                        items.append(.init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)))
                     }
-                    if r.out > 0 {
-                        items.append(.init("arrow.up", L("输出"), Fmt.human(r.out)))
+                    if r.outputTokens > 0 {
+                        items.append(.init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)))
                     }
-                    if r.cached > 0 {
-                        items.append(.init("bolt.fill", L("缓存读"), Fmt.human(r.cached)))
+                    if r.cachedTokens > 0 {
+                        items.append(.init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cachedTokens)))
                     }
                     return items
                 }(), tint: Theme.qoder)
-                if let model = q.model, !model.isEmpty {
+                if let model = q.activeModel, !model.isEmpty {
                     modelBadge(model, tint: Theme.qoder)
                 }
             } else {
@@ -1446,33 +1446,33 @@ extension PanelView {
 
     // MARK: - QoderWork 卡片
     @ViewBuilder
-    func qoderworkBlock(_ q: QoderStat, _ r: QoderRange) -> some View {
+    func qoderworkBlock(_ q: QoderReport, _ r: QoderSpan) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain("QoderWork", tint: Theme.qoderwork, toolID: "qoderwork")
-            if r.calls > 0 || r.totalTokens > 0 {
+            if r.callCount > 0 || r.totalTokens > 0 {
                 if r.totalTokens > 0 {
-                    CostHeadline(value: Fmt.human(r.totalTokens), caption: L("%@ 总量", sel.label), tint: Theme.qoderwork)
+                    SpendHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", sel.label), tint: Theme.qoderwork)
                 }
                 metricGrid({
                     var items: [Metric] = [
-                        .init("terminal", L("任务"), "\(r.calls)"),
-                        .init("person.2", L("会话"), "\(r.sessions)"),
-                        .init("clock", L("耗时"), Fmt.duration(r.duration)),
+                        .init("terminal", L("任务"), "\(r.callCount)"),
+                        .init("person.2", L("会话"), "\(r.sessionCount)"),
+                        .init("clock", L("耗时"), Fmt.durationText(r.durationMs)),
                     ]
-                    if r.in > 0 { items.append(.init("arrow.down", L("输入"), Fmt.human(r.in))) }
-                    if r.out > 0 { items.append(.init("arrow.up", L("输出"), Fmt.human(r.out))) }
-                    if r.sub_agents > 0 {
-                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.sub_agents)"))
+                    if r.inputTokens > 0 { items.append(.init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens))) }
+                    if r.outputTokens > 0 { items.append(.init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens))) }
+                    if r.subAgentCount > 0 {
+                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.subAgentCount)"))
                     }
-                    if r.turns > 0 {
-                        items.append(.init("bubble.left.and.bubble.right", L("模型调用"), Fmt.human(r.turns)))
+                    if r.turnCount > 0 {
+                        items.append(.init("bubble.left.and.bubble.right", L("模型调用"), Fmt.compactCount(r.turnCount)))
                     }
-                    if r.ctx > 0 {
-                        items.append(.init("chart.bar.fill", L("平均深度"), String(format: "%.0f%%", r.ctx)))
+                    if r.contextFill > 0 {
+                        items.append(.init("chart.bar.fill", L("平均深度"), String(format: "%.0f%%", r.contextFill)))
                     }
                     return items
                 }(), tint: Theme.qoderwork)
-                if let model = q.model, !model.isEmpty {
+                if let model = q.activeModel, !model.isEmpty {
                     modelBadge(model, tint: Theme.qoderwork)
                 }
             } else {
@@ -1484,44 +1484,44 @@ extension PanelView {
     // MARK: - Qoder CLI / Qoder CN 卡片
     /// 国际版与国内版（~/.qoder-cn）transcript 同格式，共用一张卡片的排法。
     @ViewBuilder
-    func qodercliBlock(_ q: QoderStat, _ r: QoderRange, name: String, toolID: String,
+    func qodercliBlock(_ q: QoderReport, _ r: QoderSpan, name: String, toolID: String,
                        tint: Color, modelsOpen: Binding<Bool>) -> some View {
-        let exactTokens = r.usage_available && r.totalTokens > 0
+        let exactTokens = r.hasUsageDetail && r.totalTokens > 0
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain(name, tint: tint, toolID: toolID)
-            if r.calls > 0 || r.totalTokens > 0 {
+            if r.callCount > 0 || r.totalTokens > 0 {
                 if exactTokens {
-                    CostHeadline(value: Fmt.human(r.totalTokens), caption: L("%@ 总量", sel.label), tint: tint)
-                } else if r.credits > 0 {
+                    SpendHeadline(value: Fmt.compactCount(r.totalTokens), caption: L("%@ 总量", sel.label), tint: tint)
+                } else if r.creditPoints > 0 {
                     // 内置路由不把 token 落盘（usage 全是 0），这时 Credits 是唯一的计量
-                    CostHeadline(value: Fmt.credits(r.credits), caption: L("%@ Credits", sel.label), tint: tint)
+                    SpendHeadline(value: Fmt.credits(r.creditPoints), caption: L("%@ Credits", sel.label), tint: tint)
                 }
-                metricGrid(exactTokens && r.credits > 0 ? [
-                    .init("circle.hexagongrid.fill", "Credits", Fmt.credits(r.credits)),
-                ] : [], hit: r.hit, extra: {
+                metricGrid(exactTokens && r.creditPoints > 0 ? [
+                    .init("circle.hexagongrid.fill", "Credits", Fmt.credits(r.creditPoints)),
+                ] : [], hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
-                        .init("terminal", L("模型调用"), "\(r.calls)"),
-                        .init("person.2", L("会话"), "\(r.sessions)"),
-                        .init("bubble.left.and.bubble.right", L("消息数"), Fmt.human(r.turns)),
-                        .init("clock", L("活跃"), Fmt.duration(r.duration)),
+                        .init("terminal", L("模型调用"), "\(r.callCount)"),
+                        .init("person.2", L("会话"), "\(r.sessionCount)"),
+                        .init("bubble.left.and.bubble.right", L("消息数"), Fmt.compactCount(r.turnCount)),
+                        .init("clock", L("活跃"), Fmt.durationText(r.durationMs)),
                     ]
-                    if r.usage_available {
-                        items.append(.init("arrow.down", L("输入"), Fmt.human(r.in)))
-                        items.append(.init("arrow.up", L("输出"), Fmt.human(r.out)))
-                        if r.cr > 0 { items.append(.init("bolt.fill", L("缓存读"), Fmt.human(r.cr))) }
-                        if r.cw > 0 { items.append(.init("square.stack.3d.up.fill", L("缓存写"), Fmt.human(r.cw))) }
+                    if r.hasUsageDetail {
+                        items.append(.init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)))
+                        items.append(.init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)))
+                        if r.cacheReadTokens > 0 { items.append(.init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cacheReadTokens))) }
+                        if r.cacheWriteTokens > 0 { items.append(.init("square.stack.3d.up.fill", L("缓存写"), Fmt.compactCount(r.cacheWriteTokens))) }
                     }
-                    if r.tools > 0 {
-                        items.append(.init("wrench.and.screwdriver", L("工具调用"), Fmt.human(r.tools)))
+                    if r.toolCallCount > 0 {
+                        items.append(.init("wrench.and.screwdriver", L("工具调用"), Fmt.compactCount(r.toolCallCount)))
                     }
-                    if r.sub_agents > 0 {
-                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.sub_agents)"))
+                    if r.subAgentCount > 0 {
+                        items.append(.init("point.3.connected.trianglepath.dotted", L("子 Agent"), "\(r.subAgentCount)"))
                     }
-                    return items + perfMetrics(r.perf)
+                    return items + perfMetrics(r.speed)
                 }(), tint: tint)
-                if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelsOpen, tint: tint, perf: r.perf)
-                } else if let model = q.model, !model.isEmpty {
+                if !r.modelRows.isEmpty {
+                    tokenModelDisclosure(r.modelRows, open: modelsOpen, tint: tint, perf: r.speed)
+                } else if let model = q.activeModel, !model.isEmpty {
                     modelBadge(model, tint: tint)
                 }
             } else {
@@ -1532,23 +1532,23 @@ extension PanelView {
 
     // MARK: - Hermes 卡片
     @ViewBuilder
-    func hermesBlock(_ r: HermesRange, modelsOpen: Binding<Bool>) -> some View {
+    func hermesBlock(_ r: HermesSpan, modelsOpen: Binding<Bool>) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("Hermes", tint: Theme.hermes, sessions: r.sessions, toolID: "hermes")
-            if r.sessions > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason), caption: L("%@ 总量", sel.label), tint: Theme.hermes, cost: nativeMoney(r.cost))
+            cardHead("Hermes", tint: Theme.hermes, sessions: r.sessionCount, toolID: "hermes")
+            if r.sessionCount > 0 {
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens), caption: L("%@ 总量", sel.label), tint: Theme.hermes, cost: nativeMoney(r.costUSD))
                 metricGrid([],
-                    hit: r.hit, extra: {
+                    hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
-                        .init("arrow.down", L("输入"), Fmt.human(r.in)),
-                        .init("arrow.up", L("输出"), Fmt.human(r.out)),
-                        .init("bolt.fill", L("缓存读"), Fmt.human(r.cr)),
+                        .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)),
+                        .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)),
+                        .init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cacheReadTokens)),
                     ]
-                    if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
-                    return items + perfMetrics(r.perf)
+                    if r.reasoningTokens > 0 { items.append(.init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))) }
+                    return items + perfMetrics(r.speed)
                 }(), tint: Theme.hermes)
-                if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelsOpen, tint: Theme.hermes, perf: r.perf)
+                if !r.modelRows.isEmpty {
+                    tokenModelDisclosure(r.modelRows, open: modelsOpen, tint: Theme.hermes, perf: r.speed)
                 }
             } else {
                 emptyHint
@@ -1558,46 +1558,46 @@ extension PanelView {
 
     // MARK: - OpenClaw 卡片
     @ViewBuilder
-    func openclawBlock(_ r: OpenClawRange, modelsOpen: Binding<Bool>) -> some View {
+    func openclawBlock(_ r: OpenClawSpan, modelsOpen: Binding<Bool>) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("OpenClaw", tint: Theme.openclaw, sessions: r.sessions, toolID: "openclaw")
-            if r.in + r.out + r.cr + r.cw + r.reason > 0 {
-                CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw), caption: L("%@ 总量", sel.label), tint: Theme.openclaw, cost: nativeMoney(r.cost))
+            cardHead("OpenClaw", tint: Theme.openclaw, sessions: r.sessionCount, toolID: "openclaw")
+            if r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens > 0 {
+                SpendHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens), caption: L("%@ 总量", sel.label), tint: Theme.openclaw, cost: nativeMoney(r.costUSD))
                 metricGrid([],
-                    hit: r.hit, extra: {
+                    hit: r.cacheHitRate, extra: {
                     var items: [Metric] = [
-                        .init("arrow.down", L("输入"), Fmt.human(r.in)),
-                        .init("arrow.up", L("输出"), Fmt.human(r.out)),
-                        .init("bolt.fill", L("缓存读"), Fmt.human(r.cr)),
+                        .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)),
+                        .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)),
+                        .init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cacheReadTokens)),
                     ]
-                    if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
-                    if r.tasks > 0 { items.append(.init("checklist", L("任务"), "\(r.tasks)")) }
-                    return items + perfMetrics(r.perf)
+                    if r.reasoningTokens > 0 { items.append(.init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))) }
+                    if r.taskCount > 0 { items.append(.init("checklist", L("任务"), "\(r.taskCount)")) }
+                    return items + perfMetrics(r.speed)
                 }(), tint: Theme.openclaw)
-                if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelsOpen, tint: Theme.openclaw,
-                                         reasonIncludedInOutput: true, perf: r.perf)
+                if !r.modelRows.isEmpty {
+                    tokenModelDisclosure(r.modelRows, open: modelsOpen, tint: Theme.openclaw,
+                                         reasonIncludedInOutput: true, perf: r.speed)
                 }
-            } else if r.tasks > 0 {
+            } else if r.taskCount > 0 {
                 HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("任务")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-                        Text("\(r.tasks)")
+                        Text("\(r.taskCount)")
                             .font(.system(size: Theme.fontSize(16), weight: .bold, design: .rounded))
                             .foregroundStyle(Theme.tPrimary)
                     }
-                    if r.completed > 0 {
+                    if r.completedCount > 0 {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L("完成")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-                            Text("\(r.completed)")
+                            Text("\(r.completedCount)")
                                 .font(.system(size: Theme.fontSize(16), weight: .bold, design: .rounded))
                                 .foregroundStyle(.green)
                         }
                     }
-                    if r.failed > 0 {
+                    if r.failedCount > 0 {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L("失败")).font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-                            Text("\(r.failed)")
+                            Text("\(r.failedCount)")
                                 .font(.system(size: Theme.fontSize(16), weight: .bold, design: .rounded))
                                 .foregroundStyle(.red.opacity(0.8))
                         }
@@ -1612,47 +1612,47 @@ extension PanelView {
 
     // MARK: - Token usage cards
     @ViewBuilder
-    func copilotOutputBlock(_ r: TokenUsageRange) -> some View {
+    func copilotOutputBlock(_ r: TokenUsageSpan) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead("GitHub Copilot", tint: Theme.copilot, sessions: r.sessions, toolID: "copilot")
-            if r.sessions > 0 || r.out + r.reason > 0 || r.credits > 0 {
-                CostHeadline(value: Fmt.human(r.out + r.reason), caption: "\(sel.label) · \(L("仅输出"))", tint: Theme.copilot)
-                let premium: [Metric] = r.credits > 0
-                    ? [.init("circle.hexagongrid.fill", "Premium Requests", Fmt.credits(r.credits))] : []
+            cardHead("GitHub Copilot", tint: Theme.copilot, sessions: r.sessionCount, toolID: "copilot")
+            if r.sessionCount > 0 || r.outputTokens + r.reasoningTokens > 0 || r.creditPoints > 0 {
+                SpendHeadline(value: Fmt.compactCount(r.outputTokens + r.reasoningTokens), caption: "\(sel.label) · \(L("仅输出"))", tint: Theme.copilot)
+                let premium: [Metric] = r.creditPoints > 0
+                    ? [.init("circle.hexagongrid.fill", "Premium Requests", Fmt.credits(r.creditPoints))] : []
                 metricGrid([], hit: 0, extra: premium + [
-                    .init("arrow.up", L("输出"), Fmt.human(r.out)),
-                    .init("brain", L("推理"), Fmt.human(r.reason))
+                    .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)),
+                    .init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))
                 ], tint: Theme.copilot)
-                ForEach(r.models) { model in
-                    Text("\(L10n.data(model.name)) · \(L("仅输出")): \(Fmt.human(model.out + model.reason)) (\(L("输出")) \(Fmt.human(model.out)) · \(L("推理")) \(Fmt.human(model.reason)))")
+                ForEach(r.modelRows) { model in
+                    Text("\(Lingo.data(model.modelName)) · \(L("仅输出")): \(Fmt.compactCount(model.outputTokens + model.reasoningTokens)) (\(L("输出")) \(Fmt.compactCount(model.outputTokens)) · \(L("推理")) \(Fmt.compactCount(model.reasoningTokens)))")
                         .ink(10, Theme.tSecondary)
                 }
             } else { emptyHint }
         }
     }
 
-    func tokenUsageBlock(title: String, _ r: TokenUsageRange, tint: Color,
+    func tokenUsageBlock(title: String, _ r: TokenUsageSpan, tint: Color,
                          modelsOpen: Binding<Bool>, inclusiveIO: Bool = false,
                          showsCost: Bool = true, showsCredits: Bool = false,
                          reasonIncludedInOutput: Bool = false,
                          toolID: String? = nil) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
-            cardHead(title, tint: tint, sessions: r.sessions, toolID: toolID)
-            if r.sessions > 0 {
-                let total = r.in + r.out + r.cr + r.cw + (reasonIncludedInOutput ? 0 : r.reason)
-                CostHeadline(value: Fmt.human(total), caption: L("%@ 总量", sel.label), tint: tint,
+            cardHead(title, tint: tint, sessions: r.sessionCount, toolID: toolID)
+            if r.sessionCount > 0 {
+                let total = r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + (reasonIncludedInOutput ? 0 : r.reasoningTokens)
+                SpendHeadline(value: Fmt.compactCount(total), caption: L("%@ 总量", sel.label), tint: tint,
                              cost: showsCost ? estimatedCostLabel(r) : nil)
-                let creditMetrics: [Metric] = showsCredits && r.credits > 0
-                    ? [.init("circle.hexagongrid.fill", "Credits", Fmt.credits(r.credits))]
+                let creditMetrics: [Metric] = showsCredits && r.creditPoints > 0
+                    ? [.init("circle.hexagongrid.fill", "Credits", Fmt.credits(r.creditPoints))]
                     : []
                 metricGrid([],
-                    hit: r.hit, extra: creditMetrics + tokenUsageMetrics(r, inclusiveIO: inclusiveIO)
-                        + perfMetrics(r.perf), tint: tint)
-                if showsCost { unpricedModelsNote(r.models) }
-                if !r.models.isEmpty {
-                    tokenModelDisclosure(r.models, open: modelsOpen, tint: tint,
+                    hit: r.cacheHitRate, extra: creditMetrics + tokenUsageMetrics(r, inclusiveIO: inclusiveIO)
+                        + perfMetrics(r.speed), tint: tint)
+                if showsCost { unpricedModelsNote(r.modelRows) }
+                if !r.modelRows.isEmpty {
+                    tokenModelDisclosure(r.modelRows, open: modelsOpen, tint: tint,
                                          reasonIncludedInOutput: reasonIncludedInOutput,
-                                         inclusiveIO: inclusiveIO, perf: r.perf)
+                                         inclusiveIO: inclusiveIO, perf: r.speed)
                 }
             } else {
                 emptyHint
@@ -1661,53 +1661,53 @@ extension PanelView {
     }
 
     /// 有 token、却既没有公开价也没有 Credits 的模型。这些不估美元（不按别的模型猜价）。
-    func unpricedModels(_ models: [TokenModelStat]) -> [TokenModelStat] {
+    func unpricedModels(_ models: [TokenModelRow]) -> [TokenModelRow] {
         models.filter {
-            $0.in + $0.out + $0.cr + $0.cw + $0.reason > 0 && $0.cost == 0
-                && ($0.cost_cny ?? 0) == 0 && $0.credits == 0
+            $0.inputTokens + $0.outputTokens + $0.cacheReadTokens + $0.cacheWriteTokens + $0.reasoningTokens > 0 && $0.costUSD == 0
+                && ($0.costYuan ?? 0) == 0 && $0.creditPoints == 0
         }
     }
 
     /// 「≈成本」的值。用到的模型全都没有公开价时写「—」：$0.00 看着像算出来的结果。
-    func estimatedCostLabel(_ r: TokenUsageRange) -> String {
-        let used = r.models.filter { $0.in + $0.out + $0.cr + $0.cw + $0.reason > 0 }
-        if r.cost == 0 && (r.cost_cny ?? 0) == 0 && !used.isEmpty
+    func estimatedCostLabel(_ r: TokenUsageSpan) -> String {
+        let used = r.modelRows.filter { $0.inputTokens + $0.outputTokens + $0.cacheReadTokens + $0.cacheWriteTokens + $0.reasoningTokens > 0 }
+        if r.costUSD == 0 && (r.costYuan ?? 0) == 0 && !used.isEmpty
             && unpricedModels(used).count == used.count {
             return "—"
         }
-        return nativeMoney(r.cost, r.cost_cny)
+        return nativeMoney(r.costUSD, r.costYuan)
     }
 
     /// 写明哪些模型没算进「≈成本」，免得把部分成本当成全部花费。
     @ViewBuilder
-    func unpricedModelsNote(_ models: [TokenModelStat]) -> some View {
+    func unpricedModelsNote(_ models: [TokenModelRow]) -> some View {
         let unpriced = unpricedModels(models)
         if !unpriced.isEmpty {
             Text(L("≈成本未计入没有公开价的模型：%@",
-                   unpriced.map { L10n.data($0.name) }.joined(separator: " · ")))
+                   unpriced.map { Lingo.data($0.modelName) }.joined(separator: " · ")))
                 .ink(9, Theme.tTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    func tokenUsageMetrics(_ r: TokenUsageRange, inclusiveIO: Bool = false) -> [Metric] {
+    func tokenUsageMetrics(_ r: TokenUsageSpan, inclusiveIO: Bool = false) -> [Metric] {
         if inclusiveIO {
             var items: [Metric] = [
-                .init("arrow.down", L("输入"), Fmt.human(r.in + r.cr + r.cw)),
-                .init("arrow.up", L("输出"), Fmt.human(r.out + r.reason)),
+                .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens)),
+                .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens + r.reasoningTokens)),
             ]
-            if r.cr > 0 { items.append(.init("bolt.fill", L("其中缓存读"), Fmt.human(r.cr))) }
-            if r.reason > 0 { items.append(.init("brain", L("其中推理"), Fmt.human(r.reason))) }
-            if r.cw > 0 { items.append(.init("square.stack.3d.up.fill", L("其中缓存写"), Fmt.human(r.cw))) }
+            if r.cacheReadTokens > 0 { items.append(.init("bolt.fill", L("其中缓存读"), Fmt.compactCount(r.cacheReadTokens))) }
+            if r.reasoningTokens > 0 { items.append(.init("brain", L("其中推理"), Fmt.compactCount(r.reasoningTokens))) }
+            if r.cacheWriteTokens > 0 { items.append(.init("square.stack.3d.up.fill", L("其中缓存写"), Fmt.compactCount(r.cacheWriteTokens))) }
             return items
         }
         var items: [Metric] = [
-            .init("arrow.down", L("输入"), Fmt.human(r.in)),
-            .init("arrow.up", L("输出"), Fmt.human(r.out)),
-            .init("bolt.fill", L("缓存读"), Fmt.human(r.cr)),
-            .init("square.stack.3d.up.fill", L("缓存写"), Fmt.human(r.cw)),
+            .init("arrow.down", L("输入"), Fmt.compactCount(r.inputTokens)),
+            .init("arrow.up", L("输出"), Fmt.compactCount(r.outputTokens)),
+            .init("bolt.fill", L("缓存读"), Fmt.compactCount(r.cacheReadTokens)),
+            .init("square.stack.3d.up.fill", L("缓存写"), Fmt.compactCount(r.cacheWriteTokens)),
         ]
-        if r.reason > 0 { items.append(.init("brain", L("推理"), Fmt.human(r.reason))) }
+        if r.reasoningTokens > 0 { items.append(.init("brain", L("推理"), Fmt.compactCount(r.reasoningTokens))) }
         return items
     }
 
@@ -1753,7 +1753,7 @@ extension PanelView {
         .ink(10, Theme.tTertiary)
     }
 
-    func recentUsageHint(_ tokens: (RangeKey) -> Int) -> String? {
+    func recentUsageHint(_ tokens: (TimeSpan) -> Int) -> String? {
         guard case .idle(let recent) = CardEmptyReason.decide(
             selected: sel, refreshing: false, tokens: tokens
         ) else { return nil }
@@ -1769,7 +1769,7 @@ extension PanelView {
         warning: Bool = false
     ) -> some View {
         let statusTint = warning ? Color.orange : tint
-        let updatedLabel = updated.map { L("上次更新 %@", Fmt.reset($0)) } ?? L("尚无更新时间")
+        let updatedLabel = updated.map { L("上次更新 %@", Fmt.resetStamp($0)) } ?? L("尚无更新时间")
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: warning ? "exclamationmark.triangle.fill" : "info.circle.fill")
@@ -1816,17 +1816,17 @@ extension PanelView {
 
     /// 输出速度、首字时间两格，只在有样本时出现。速度 = 输出 token 总数 ÷ 生成总时长，
     /// 拿不到首字时间的请求速度含等待（端到端）；首字时间有长尾，取中位数。
-    func perfMetrics(_ perf: PerfStat?, includeTTFT: Bool = true, speedHelp: String? = nil) -> [Metric] {
-        guard let perf, perf.n > 0 else { return [] }
-        let includesWait = (perf.en ?? 0) > 0
+    func perfMetrics(_ perf: SpeedReading?, includeTTFT: Bool = true, speedHelp: String? = nil) -> [Metric] {
+        guard let perf, perf.timedRequests > 0 else { return [] }
+        let includesWait = (perf.waitIncludedCount ?? 0) > 0
         var items: [Metric] = [.init("gauge.medium", includesWait ? L("输出速度（含等待）") : L("输出速度"),
-                                     Fmt.tps(perf.tps, estimated: (perf.estimated ?? 0) > 0),
+                                     Fmt.speedText(perf.outputSpeed, estimated: (perf.estimatedSampleCount ?? 0) > 0),
                                      help: includesWait
-                                       ? L("输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度", perf.n, perf.en ?? 0)
-                                       : speedHelp ?? L("输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算", perf.n))]
-        if includeTTFT, let ttft = perf.ttft {
+                                       ? L("输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度", perf.timedRequests, perf.waitIncludedCount ?? 0)
+                                       : speedHelp ?? L("输出 token 总数 ÷ 生成总时长，来自 %@ 个请求；拿不到首字时间的请求按整个请求的耗时算", perf.timedRequests))]
+        if includeTTFT, let ttft = perf.firstTokenLatency {
             items.append(.init("timer", L("首字时间"), Fmt.seconds(ttft),
-                               help: L("从发出请求到收到第一个 token 的时间，%@ 个请求的中位数", perf.tn ?? perf.n)))
+                               help: L("从发出请求到收到第一个 token 的时间，%@ 个请求的中位数", perf.ttftSampleCount ?? perf.timedRequests)))
         }
         return items
     }
@@ -1860,7 +1860,7 @@ extension PanelView {
         var tokCR: Int = 0
         var tokCW: Int = 0
         var tokReason: Int = 0
-        var perf: PerfModelStat? = nil
+        var perf: ModelSpeedReading? = nil
         var webSearches: Int = 0
         var webFetches: Int = 0
         var id: String { name }
@@ -1868,17 +1868,17 @@ extension PanelView {
         var costLabel: String { nativeMoney(cost) }
     }
 
-    func tokenModelTotal(_ m: TokenModelStat, reasonIncludedInOutput: Bool = false) -> Int {
-        if let tokens = m.tokens, tokens > 0 { return tokens }
-        return m.in + m.out + m.cr + m.cw + (reasonIncludedInOutput ? 0 : m.reason)
+    func tokenModelTotal(_ m: TokenModelRow, reasonIncludedInOutput: Bool = false) -> Int {
+        if let tokens = m.tokensReported, tokens > 0 { return tokens }
+        return m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens + (reasonIncludedInOutput ? 0 : m.reasoningTokens)
     }
 
-    func tokenModelHit(_ m: TokenModelStat) -> Double {
-        let denom = m.cr + m.cw + m.in
-        return denom > 0 ? Double(m.cr) / Double(denom) * 100 : 0
+    func tokenModelHit(_ m: TokenModelRow) -> Double {
+        let denom = m.cacheReadTokens + m.cacheWriteTokens + m.inputTokens
+        return denom > 0 ? Double(m.cacheReadTokens) / Double(denom) * 100 : 0
     }
 
-    func cardHead(_ title: String, tint: Color, sessions: Int = 0, toolID: String? = nil, range: RangeKey? = nil) -> some View {
+    func cardHead(_ title: String, tint: Color, sessions: Int = 0, toolID: String? = nil, range: TimeSpan? = nil) -> some View {
         CardHeadRow(title: title, tint: tint, sessions: sessions,
                     copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint, range: range)) })
             // 嵌在列表里时这一行只放相机按钮：复制成图时整行拿掉，连它占的间距一起收。
@@ -1893,7 +1893,7 @@ extension PanelView {
     }
 
     // 无命中环的卡头(Grok 无缓存命中数据)。
-    func cardHeadPlain(_ title: String, tint: Color, toolID: String? = nil, range: RangeKey? = nil) -> some View {
+    func cardHeadPlain(_ title: String, tint: Color, toolID: String? = nil, range: TimeSpan? = nil) -> some View {
         CardHeadRow(title: title, tint: tint, sessions: 0,
                     copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint, range: range)) })
             // 嵌在列表里时这一行只放相机按钮：复制成图时整行拿掉，连它占的间距一起收。
@@ -1901,7 +1901,7 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func cardCopyButton(toolID: String, tint: Color, range: RangeKey? = nil) -> some View {
+    func cardCopyButton(toolID: String, tint: Color, range: TimeSpan? = nil) -> some View {
         let done = copiedToolID == toolID
         ToolbarIconButton(icon: done ? "checkmark" : "camera", active: false,
                           size: 22, iconSize: 11, color: done ? tint : nil) {
@@ -1921,10 +1921,10 @@ extension PanelView {
             ForEach(cells) { cell in
                 switch cell {
                 case .metric(let metric):
-                    MetricCell(icon: metric.icon, caption: metric.label,
+                    FigureCell(icon: metric.icon, caption: metric.label,
                                reading: metric.value, tint: tint, help: metric.help)
                 case .cacheHit(let value):
-                    RingMetricCell(percent: value, caption: L("缓存命中"), tint: tint)
+                    RingFigureCell(percent: value, caption: L("缓存命中"), tint: tint)
                 }
             }
         }
@@ -1935,11 +1935,11 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func tokenModelDisclosure(_ models: [TokenModelStat], open: Binding<Bool>, tint: Color,
+    func tokenModelDisclosure(_ models: [TokenModelRow], open: Binding<Bool>, tint: Color,
                               reasonIncludedInOutput: Bool = false,
                               inclusiveIO: Bool = false,
                               periodLabel: String? = nil,
-                              perf: PerfStat? = nil) -> some View {
+                              perf: SpeedReading? = nil) -> some View {
         // 统一折叠组件（Disclosure.swift）：标题行与内容包在一起，内容区高度从 0 长开并裁切。
         // 和上一行之间的 11pt 间距放进内容区里，收起时不留空。
         VStack(alignment: .leading, spacing: 0) {
@@ -1964,8 +1964,8 @@ extension PanelView {
                 ForEach(models) { m in
                     let total = tokenModelTotal(m, reasonIncludedInOutput: reasonIncludedInOutput)
                     let hit = tokenModelHit(m)
-                    let hasBreakdown = m.in + m.out + m.cr + m.cw + m.reason > 0
-                        || m.cost > 0 || m.credits > 0 || m.pin > 0 || m.pout > 0
+                    let hasBreakdown = m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens + m.reasoningTokens > 0
+                        || m.costUSD > 0 || m.creditPoints > 0 || m.inputPrice > 0 || m.outputPrice > 0
                     let isExpanded = expandedModels.contains(m.id) || Self.expandModelsForShot
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
@@ -1981,14 +1981,14 @@ extension PanelView {
                                 }
                                 Circle().fill(tint.opacity(0.7)).frame(width: 5, height: 5)
                                     .padding(.top, 5)
-                                Text(L10n.data(m.name)).font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tPrimary)
+                                Text(Lingo.data(m.modelName)).font(.system(size: Theme.fontSize(11.5))).foregroundStyle(Theme.tPrimary)
                                     .lineLimit(2)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .layoutPriority(1)
                                 Spacer(minLength: 6)
                                 HStack(spacing: 6) {
                                     if total > 0 {
-                                        Text(Fmt.human(total))
+                                        Text(Fmt.compactCount(total))
                                             .font(.num(Theme.fontSize(9.5)))
                                             .foregroundStyle(Theme.tTertiary)
                                     }
@@ -1999,13 +1999,13 @@ extension PanelView {
                                             .padding(.horizontal, 4).padding(.vertical, 1)
                                             .background(Capsule().fill(Color.primary.opacity(0.06)))
                                     }
-                                    if m.cost > 0 || (m.cost_cny ?? 0) > 0 {
-                                        moneyText(m.cost, m.cost_cny)
+                                    if m.costUSD > 0 || (m.costYuan ?? 0) > 0 {
+                                        moneyText(m.costUSD, m.costYuan)
                                             .font(.num(Theme.fontSize(11.5), .semibold))
                                             .foregroundStyle(Theme.tPrimary)
                                     }
-                                    if m.credits > 0 {
-                                        Text("\(Fmt.credits(m.credits)) C")
+                                    if m.creditPoints > 0 {
+                                        Text("\(Fmt.credits(m.creditPoints)) C")
                                             .font(.num(Theme.fontSize(11.5), .semibold))
                                             .foregroundStyle(Theme.tPrimary)
                                     }
@@ -2016,13 +2016,13 @@ extension PanelView {
                         }
                         .buttonStyle(.plain)
                         DisclosureReveal(open: isExpanded && hasBreakdown) {
-                            modelDetailRow(tokIn: inclusiveIO ? m.in + m.cr + m.cw : m.in,
-                                           tokOut: inclusiveIO ? m.out + m.reason : m.out,
-                                           tokCR: m.cr, tokCW: m.cw,
-                                           tokReason: m.reason,
-                                           pin: m.pin, pout: m.pout, pcr: m.pcr, hit: hit, tint: tint,
-                                           componentsAreSubtotals: inclusiveIO, priceRef: m.pref,
-                                           perf: perf?.model(named: m.name))
+                            modelDetailRow(tokIn: inclusiveIO ? m.inputTokens + m.cacheReadTokens + m.cacheWriteTokens : m.inputTokens,
+                                           tokOut: inclusiveIO ? m.outputTokens + m.reasoningTokens : m.outputTokens,
+                                           tokCR: m.cacheReadTokens, tokCW: m.cacheWriteTokens,
+                                           tokReason: m.reasoningTokens,
+                                           pin: m.inputPrice, pout: m.outputPrice, pcr: m.cacheReadPrice, hit: hit, tint: tint,
+                                           componentsAreSubtotals: inclusiveIO, priceRef: m.priceBasis,
+                                           perf: perf?.model(named: m.modelName))
                         }
                     }
                 }
@@ -2066,7 +2066,7 @@ extension PanelView {
                 ForEach(models) { m in
                     let isExpanded = expandedModels.contains(m.id) || Self.expandModelsForShot
                     let hasWebTools = m.webSearches > 0 || m.webFetches > 0
-                    let name = L10n.data(m.name)
+                    let name = Lingo.data(m.name)
                     let compactWebTools = name.count > 18 || (m.webSearches > 0 && m.webFetches > 0)
                     VStack(alignment: .leading, spacing: 0) {
                         Button {
@@ -2144,7 +2144,7 @@ extension PanelView {
     func modelDetailRow(tokIn: Int, tokOut: Int, tokCR: Int, tokCW: Int, tokReason: Int = 0,
                          pin: Double, pout: Double, pcr: Double = 0, hit: Double = 0, tint: Color,
                          componentsAreSubtotals: Bool = false, priceRef: String? = nil,
-                         perf: PerfModelStat? = nil) -> some View {
+                         perf: ModelSpeedReading? = nil) -> some View {
         let tagFont = Font.num(Theme.fontSize(9), .medium)
         let labelFont = Font.system(size: Theme.fontSize(8.5))
         let bg = tint.opacity(0.08)
@@ -2152,26 +2152,26 @@ extension PanelView {
         HStack(spacing: 0) {
             Spacer().frame(width: 20)
             FlowRow(spacing: 4) {
-                detailTag("↓ \(Fmt.human(tokIn))", label: L("输入"), tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
-                detailTag("↑ \(Fmt.human(tokOut))", label: L("输出"), tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
+                detailTag("↓ \(Fmt.compactCount(tokIn))", label: L("输入"), tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
+                detailTag("↑ \(Fmt.compactCount(tokOut))", label: L("输出"), tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
                 if tokCR > 0 {
-                    detailTag("⚡ \(Fmt.human(tokCR))", label: componentsAreSubtotals ? L("其中缓存读") : L("缓存读"),
+                    detailTag("⚡ \(Fmt.compactCount(tokCR))", label: componentsAreSubtotals ? L("其中缓存读") : L("缓存读"),
                               tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
                 }
                 if tokCW > 0 {
-                    detailTag("✎ \(Fmt.human(tokCW))", label: componentsAreSubtotals ? L("其中缓存写") : L("缓存写"),
+                    detailTag("✎ \(Fmt.compactCount(tokCW))", label: componentsAreSubtotals ? L("其中缓存写") : L("缓存写"),
                               tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
                 }
                 if tokReason > 0 {
-                    detailTag("◉ \(Fmt.human(tokReason))", label: componentsAreSubtotals ? L("其中推理") : L("推理"),
+                    detailTag("◉ \(Fmt.compactCount(tokReason))", label: componentsAreSubtotals ? L("其中推理") : L("推理"),
                               tagFont: tagFont, labelFont: labelFont, bg: bg, border: border)
                 }
                 if let perf {
                     HStack(spacing: 2) {
-                        Text((perf.en ?? 0) > 0 ? L("速度（含等待）") : L("速度")).font(labelFont).foregroundStyle(Theme.tSecondary)
-                        Text(Fmt.tps(perf.tps, estimated: (perf.estimated ?? 0) > 0))
+                        Text((perf.waitIncludedCount ?? 0) > 0 ? L("速度（含等待）") : L("速度")).font(labelFont).foregroundStyle(Theme.tSecondary)
+                        Text(Fmt.speedText(perf.outputSpeed, estimated: (perf.estimatedSampleCount ?? 0) > 0))
                             .font(tagFont).foregroundStyle(tint)
-                        if let ttft = perf.ttft {
+                        if let ttft = perf.firstTokenLatency {
                             Text("·").font(tagFont).foregroundStyle(tint.opacity(0.6))
                             Text(L("首字")).font(labelFont).foregroundStyle(Theme.tSecondary)
                             Text(Fmt.seconds(ttft)).font(tagFont).foregroundStyle(tint)
@@ -2180,11 +2180,11 @@ extension PanelView {
                     .padding(.horizontal, 6).padding(.vertical, 2.5)
                     .background(Capsule().fill(bg))
                     .overlay(Capsule().strokeBorder(border, lineWidth: 0.5))
-                    .help((perf.en ?? 0) > 0
-                          ? L("输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度", perf.n, perf.en ?? 0)
-                          : perf.ttft == nil
-                            ? L("输出速度来自 %@ 个请求", perf.n)
-                            : L("输出速度来自 %@ 个请求，首字时间中位数来自其中 %@ 个", perf.n, perf.tn ?? perf.n))
+                    .help((perf.waitIncludedCount ?? 0) > 0
+                          ? L("输出 token 总数 ÷ 记录耗时；%@ 个请求中，%@ 个包含首字等待，无法还原纯生成速度", perf.timedRequests, perf.waitIncludedCount ?? 0)
+                          : perf.firstTokenLatency == nil
+                            ? L("输出速度来自 %@ 个请求", perf.timedRequests)
+                            : L("输出速度来自 %@ 个请求，首字时间中位数来自其中 %@ 个", perf.timedRequests, perf.ttftSampleCount ?? perf.timedRequests))
                 }
                 if hit > 0 {
                     HStack(spacing: 2) {
@@ -2212,7 +2212,7 @@ extension PanelView {
                     .padding(.horizontal, 6).padding(.vertical, 2.5)
                     .background(Capsule().fill(tint.opacity(0.12)))
                     .overlay(Capsule().strokeBorder(tint.opacity(0.25), lineWidth: 0.5))
-                    .help(priceRef.map { L("没有公开价格，按 %@ 的单价估算", L10n.data($0)) }
+                    .help(priceRef.map { L("没有公开价格，按 %@ 的单价估算", Lingo.data($0)) }
                           ?? L("每百万 token 的输入 / 输出单价，读 = 缓存读"))
                 }
             }
@@ -2267,7 +2267,7 @@ extension PanelView {
                         .foregroundStyle(valueStyle)
                     // 无重置时间时不显示「· ?」，避免分产品行误导。
                     if reset != nil {
-                        Text("· \(Fmt.reset(reset))")
+                        Text("· \(Fmt.resetStamp(reset))")
                             .font(.num(Theme.fontSize(10.5)))
                             .foregroundStyle(Theme.tTertiary)
                     }
@@ -2275,20 +2275,20 @@ extension PanelView {
             }
             // 已经翻篇的窗口不画旧进度条：空条像「剩 0%」，满条像「回满了」，都不对
             if !resetSinceReading {
-                MiniBar(percent: pct, tint: barTint)
+                SlimBar(percent: pct, tint: barTint)
             }
         }
         .opacity(dimmed ? 0.65 : 1)
         .help(resetSinceReading
-              ? L("窗口已在 %@ 重置，还没读到新窗口的额度", Fmt.reset(reset))
+              ? L("窗口已在 %@ 重置，还没读到新窗口的额度", Fmt.resetStamp(reset))
               : stale ? L("上次读到的额度，尚未刷新")
-                      : (reset != nil ? L("%@ 后重置", Fmt.countdown(reset)) : ""))
+                      : (reset != nil ? L("%@ 后重置", Fmt.timeLeft(reset)) : ""))
     }
 
     /// 多账号的 Claude 额度：每个账号一块（角标 + 当前登录/未登录 + 各窗口）。
     @ViewBuilder
-    func claudeAccountQuotas(_ accounts: [ClaudeAccountStat]) -> some View {
-        let shown = accounts.liveFirst.filter { !claudeHideSignedOut || $0.live }
+    func claudeAccountQuotas(_ accounts: [ClaudeAccountReport]) -> some View {
+        let shown = accounts.liveFirst.filter { !claudeHideSignedOut || $0.isSignedIn }
         VStack(alignment: .leading, spacing: 12) {
             Text(L("额度 · 按账号"))
                 .ink(10.5, Theme.tTertiary)
@@ -2296,30 +2296,30 @@ extension PanelView {
                 if index > 0 { thinDivider }
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 6) {
-                        AccountBadge(number: a.number, tint: Theme.claude)
-                        if a.live { Circle().fill(Theme.okGreen).frame(width: 6, height: 6) }
-                        Text(a.live ? L("当前登录") : L("未登录"))
+                        AccountBadge(number: a.accountBadge, tint: Theme.claude)
+                        if a.isSignedIn { Circle().fill(Theme.okGreen).frame(width: 6, height: 6) }
+                        Text(a.isSignedIn ? L("当前登录") : L("未登录"))
                             .font(.system(size: Theme.fontSize(11), weight: .medium))
-                            .foregroundStyle(a.live ? Theme.okGreen : Theme.warnOrange)
+                            .foregroundStyle(a.isSignedIn ? Theme.okGreen : Theme.warnOrange)
                         Spacer()
-                        if let updated = a.q_updated {
-                            Text((a.live ? L("额度更新") : L("读于")) + " · " + Fmt.reset(updated))
+                        if let updated = a.quotaUpdatedAt {
+                            Text((a.isSignedIn ? L("额度更新") : L("读于")) + " · " + Fmt.resetStamp(updated))
                                 .font(.num(Theme.fontSize(9.5)))
                                 .foregroundStyle(Theme.tTertiary)
                         }
                     }
-                    if let q5 = a.q5 {
-                        quotaRow(title: L("5h 剩余"), pct: 100 - q5, reset: a.q5_reset,
-                                 tint: Theme.claude, stale: a.q5_stale == true)
+                    if let q5 = a.fiveHourPct {
+                        quotaRow(title: L("5h 剩余"), pct: 100 - q5, reset: a.fiveHourResetAt,
+                                 tint: Theme.claude, stale: a.fiveHourStale == true)
                     }
-                    if let q7 = a.q7 {
-                        quotaRow(title: L("周 · 全部 剩余"), pct: 100 - q7, reset: a.q7_reset,
-                                 tint: Theme.claude, stale: a.q7_stale == true)
-                        cycleSpendRow("claude", account: a.org, reset: a.q7_reset)
+                    if let q7 = a.weekPct {
+                        quotaRow(title: L("周 · 全部 剩余"), pct: 100 - q7, reset: a.weekResetAt,
+                                 tint: Theme.claude, stale: a.weekStale == true)
+                        cycleSpendRow("claude", account: a.orgKey, reset: a.weekResetAt)
                     }
-                    if let qf = a.qf {
-                        quotaRow(title: L("周 · Fable 剩余"), pct: 100 - qf, reset: a.qf_reset,
-                                 tint: .orange, stale: a.qf_stale == true)
+                    if let qf = a.fableWeekPct {
+                        quotaRow(title: L("周 · Fable 剩余"), pct: 100 - qf, reset: a.fableWeekResetAt,
+                                 tint: .orange, stale: a.fableWeekStale == true)
                     }
                 }
             }
@@ -2335,16 +2335,16 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func claudeQuotaStatus(_ stat: ClaudeStat) -> some View {
+    func claudeQuotaStatus(_ stat: ClaudeReport) -> some View {
         // 读数的来源是一起刷新的：只要还有一个窗口是新的，其余过期的只是窗口翻篇（行上写「已重置」）
-        let hasFreshQuota = (stat.q5 != nil && stat.q5_stale != true) ||
-            (stat.q7 != nil && stat.q7_stale != true) ||
-            (stat.qf != nil && stat.qf_stale != true)
+        let hasFreshQuota = (stat.fiveHourPct != nil && stat.fiveHourStale != true) ||
+            (stat.weekPct != nil && stat.weekStale != true) ||
+            (stat.fableWeekPct != nil && stat.fableWeekStale != true)
         if hasFreshQuota {
             HStack(spacing: 5) {
                 Image(systemName: "clock")
                     .font(.system(size: Theme.fontSize(9)))
-                Text(L("额度更新") + " · " + (stat.q_updated.map { Fmt.reset($0) } ?? L("更新时间未知")))
+                Text(L("额度更新") + " · " + (stat.quotaUpdatedAt.map { Fmt.resetStamp($0) } ?? L("更新时间未知")))
                     .font(.num(Theme.fontSize(9.5)))
                 Spacer()
             }
@@ -2352,7 +2352,7 @@ extension PanelView {
             .help(L("来自 Claude Code CLI 或 Desktop"))
         } else {
             staleQuotaFootnote(
-                updated: stat.q_updated,
+                updated: stat.quotaUpdatedAt,
                 help: L("Claude Code 或 Claude 桌面端下次读到额度时自动刷新"))
         }
     }
@@ -2362,7 +2362,7 @@ extension PanelView {
     func modelTrailing(_ m: ModelRow) -> some View {
         HStack(spacing: 6) {
             if m.total > 0 {
-                Text(Fmt.human(m.total))
+                Text(Fmt.compactCount(m.total))
                     .font(.num(Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tTertiary)
             }
@@ -2386,7 +2386,7 @@ extension PanelView {
         HStack(spacing: 5) {
             Image(systemName: "clock.arrow.circlepath")
                 .font(.system(size: Theme.fontSize(9)))
-            Text(L("上次读到 · %@", updated.map { Fmt.reset($0) } ?? L("更新时间未知")))
+            Text(L("上次读到 · %@", updated.map { Fmt.resetStamp($0) } ?? L("更新时间未知")))
                 .font(.num(Theme.fontSize(9.5)))
             Spacer()
         }

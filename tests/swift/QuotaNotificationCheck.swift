@@ -5,7 +5,7 @@ enum RenderMode { static var offscreen = false }
 
 @main struct QuotaNotificationCheck {
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        Lingo.forcedLanguage = .zh
         // 偏好设置域用临时目录里的绝对路径：写在这里而不是 ~/Library/Preferences，
         // 那边即使 removePersistentDomain 也会被系统留下一个空 .plist（每跑一次测试多一个）。
         let suiteDir = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-defaults-\(UUID().uuidString)")
@@ -30,45 +30,45 @@ enum RenderMode { static var offscreen = false }
             completion(failDelivery ? LedgerBackupError.unavailable : nil)
         }, clear: { clears += 1 }, attach: { _ in })
         let service = QuotaAlertCoordinator(defaults: defaults, client: client)
-        var usage = try JSONDecoder().decode(Usage.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
+        var usage = try JSONDecoder().decode(UsageSnapshot.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
         let now = Int(Date().timeIntervalSince1970)
-        usage.claude.q5 = 80; usage.claude.q_updated = now - 1801; usage.claude.q5_stale = false
-        precondition(usage.quotasForPresentation(at: now).claude.q5_stale == true)
-        usage.claude.q_updated = nil
-        precondition(usage.quotasForPresentation(at: now).claude.q5_stale == true)
-        usage.claude.q_updated = now
-        usage.claude.q5_reset = now - 1
-        precondition(usage.quotasForPresentation(at: now).claude.q5_stale == true)
+        usage.claudeStat.fiveHourPct = 80; usage.claudeStat.quotaUpdatedAt = now - 1801; usage.claudeStat.fiveHourStale = false
+        precondition(usage.quotasForPresentation(at: now).claudeStat.fiveHourStale == true)
+        usage.claudeStat.quotaUpdatedAt = nil
+        precondition(usage.quotasForPresentation(at: now).claudeStat.fiveHourStale == true)
+        usage.claudeStat.quotaUpdatedAt = now
+        usage.claudeStat.fiveHourResetAt = now - 1
+        precondition(usage.quotasForPresentation(at: now).claudeStat.fiveHourStale == true)
         // 额度用尽、还没重置：一小时前的读数仍算有效（与 DataLoader 的两小时规则一致），超过两小时才过期
-        usage.claude.q5 = 100; usage.claude.q5_reset = now + 3600; usage.claude.q5_stale = false
-        usage.claude.q_updated = now - 3600
-        precondition(usage.quotasForPresentation(at: now).claude.q5_stale == false)
-        usage.claude.q_updated = now - 7201
-        precondition(usage.quotasForPresentation(at: now).claude.q5_stale == true)
-        usage.antigravity = ProviderQuotaStat()
-        usage.antigravity.available = true
-        usage.antigravity.stale = false
-        usage.antigravity.updated = now - 60
-        usage.antigravity.windows = [
-            try JSONDecoder().decode(ProviderQuotaWindow.self, from: Data("""
+        usage.claudeStat.fiveHourPct = 100; usage.claudeStat.fiveHourResetAt = now + 3600; usage.claudeStat.fiveHourStale = false
+        usage.claudeStat.quotaUpdatedAt = now - 3600
+        precondition(usage.quotasForPresentation(at: now).claudeStat.fiveHourStale == false)
+        usage.claudeStat.quotaUpdatedAt = now - 7201
+        precondition(usage.quotasForPresentation(at: now).claudeStat.fiveHourStale == true)
+        usage.antigravityStat = ProviderQuotaReport()
+        usage.antigravityStat.isAvailable = true
+        usage.antigravityStat.staleFlag = false
+        usage.antigravityStat.updatedEpoch = now - 60
+        usage.antigravityStat.quotaWindows = [
+            try JSONDecoder().decode(ProviderQuotaSlot.self, from: Data("""
             {"id":"antigravity-gemini-5h","title":"Gemini 5h","used_pct":11,"reset":\(now + 3600),"updated":\(now - 60),"stale":false}
             """.utf8)),
-            try JSONDecoder().decode(ProviderQuotaWindow.self, from: Data("""
+            try JSONDecoder().decode(ProviderQuotaSlot.self, from: Data("""
             {"id":"antigravity-gemini-weekly","title":"Gemini 周","used_pct":0,"reset":\(now + 86400),"updated":\(now - 3600),"stale":false}
             """.utf8))
         ]
         let presentedAgy = usage.quotasForPresentation(at: now)
-        precondition(!presentedAgy.antigravity.stale, "top-level antigravity remains fresh from newest window")
-        precondition(presentedAgy.antigravity.windows[0].stale != true, "fresh antigravity window stays fresh")
-        precondition(presentedAgy.antigravity.windows[1].stale == true, "antigravity window past antigravityStaleTTL marks stale")
+        precondition(!presentedAgy.antigravityStat.staleFlag, "top-level antigravity remains fresh from newest window")
+        precondition(presentedAgy.antigravityStat.quotaWindows[0].staleFlag != true, "fresh antigravity window stays fresh")
+        precondition(presentedAgy.antigravityStat.quotaWindows[1].staleFlag == true, "antigravity window past antigravityStaleTTL marks stale")
         let agySamples = presentedAgy.alertSamples.filter { $0.tool == "antigravity" }
         precondition(agySamples.first(where: { $0.window == "gemini-5h" })?.stale == false)
         precondition(agySamples.first(where: { $0.window == "gemini-week" })?.stale == true)
         precondition(agySamples.first(where: { $0.window == "gemini-week" })?.updated == now - 3600)
-        usage.claude.q_updated = now
-        usage.quotaIdentity = ["claude": String(repeating: "a", count: 64)]
-        usage.claude.q5 = 80; usage.claude.q_updated = now
-        usage.claude.q5_reset = now + 7200; usage.claude.q5_stale = false
+        usage.claudeStat.quotaUpdatedAt = now
+        usage.accountFingerprints = ["claude": String(repeating: "a", count: 64)]
+        usage.claudeStat.fiveHourPct = 80; usage.claudeStat.quotaUpdatedAt = now
+        usage.claudeStat.fiveHourResetAt = now + 7200; usage.claudeStat.fiveHourStale = false
         service.observe(usage, activeTools: ["claude"])
         precondition(authorizations == 0 && permissionReads == 0 && submissions == 0)
         defaults.set(false, forKey: "quotaAlertQuiet")
@@ -83,7 +83,7 @@ enum RenderMode { static var offscreen = false }
         service.setEnabled(true); drain()
         precondition(authorizations == 1 && service.settings.enabled && !service.permissionStatus.isEmpty)
         service.observe(usage, activeTools: ["claude"])
-        usage.claude.q5 = 90; usage.claude.q_updated = now + 60
+        usage.claudeStat.fiveHourPct = 90; usage.claudeStat.quotaUpdatedAt = now + 60
         service.observe(usage, activeTools: ["claude"], now: Date(timeIntervalSince1970: Double(now + 60))); drain()
         precondition(submissions == 1 && defaults.stringArray(forKey: "quotaAlertSent") == nil)
         precondition(captured?.content.userInfo["tokeiQuotaTool"] as? String == "claude")
@@ -106,10 +106,10 @@ enum RenderMode { static var offscreen = false }
         RenderMode.offscreen = false
         accept = true; delayPermission = true
         service.setEnabled(true); drain()
-        usage.quotaIdentity["claude"] = String(repeating: "b", count: 64)
-        usage.claude.q5 = 80; usage.claude.q_updated = now
+        usage.accountFingerprints["claude"] = String(repeating: "b", count: 64)
+        usage.claudeStat.fiveHourPct = 80; usage.claudeStat.quotaUpdatedAt = now
         service.observe(usage, activeTools: ["claude"])
-        usage.claude.q5 = 90; usage.claude.q_updated = now + 60
+        usage.claudeStat.fiveHourPct = 90; usage.claudeStat.quotaUpdatedAt = now + 60
         service.observe(usage, activeTools: ["claude"], now: Date(timeIntervalSince1970: Double(now + 60)))
         precondition(pendingPermissions.count == 1)
         defaults.set(10, forKey: "quotaAlertThreshold")

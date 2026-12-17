@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// 面板字号：「小」是原始大小，「大」整体放大 12%。选择存在偏好 `panelFontSize` 里，读不懂按「小」。
-enum PanelFontSize: String, CaseIterable, Identifiable {
+enum TextScaleChoice: String, CaseIterable, Identifiable {
     case small
     case large
 
@@ -20,9 +20,9 @@ enum PanelFontSize: String, CaseIterable, Identifiable {
         }
     }
 
-    static var current: PanelFontSize {
+    static var current: TextScaleChoice {
         guard let stored = UserDefaults.standard.string(forKey: defaultsKey) else { return .small }
-        return PanelFontSize(rawValue: stored) ?? .small
+        return TextScaleChoice(rawValue: stored) ?? .small
     }
 
     /// 设计稿上的字号按当前档位缩放，并托住下限。

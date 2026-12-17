@@ -72,7 +72,7 @@ git clone "<仓库地址>" ~/.tokei/sync
 ### 第 4 步：写本机配置
 
 ```bash
-DEVICE_NAME=$(hostname -s)
+DEVICE_NAME="$(hostname -s)"
 printf '{\n  "device_id": "%s",\n  "sync_dir": "~/.tokei/sync",\n  "auto_sync": false,\n  "sync_interval": 30\n}\n' "$DEVICE_NAME" > ~/.tokei/config.json
 echo "✅ 配置已写好，设备名：$DEVICE_NAME"
 ```

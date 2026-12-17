@@ -8,11 +8,10 @@ private func expect(_ ok: @autoclosure () -> Bool, _ why: String, line: UInt = #
 }
 
 private func ceiling(of height: CGFloat) -> CGFloat {
-    (height * PanelPlacement.heightRatio).rounded(.up)
+    (height * PanelAnchoring.heightRatio).rounded(.up)
 }
 
-@main
-struct PopoverPlacementCheck {
+@main struct PopoverPlacementCheck {
     static func main() {
         checkPageRefit()
         checkHeights()
@@ -24,7 +23,7 @@ struct PopoverPlacementCheck {
 
     /// 换页只有在宽度真的变了才请 App 重摆弹窗（issue #105），其余一概不动（issue #97）。
     private static func checkPageRefit() {
-        let narrow = PanelLayoutContext(contentSize: CGSize(width: 322, height: 600))
+        let narrow = PanelSizingContext(contentSize: CGSize(width: 322, height: 600))
         var narrowRefits = 0
         narrow.onPageWidthChange = { narrowRefits += 1 }
         narrow.pageDidChange("cards", width: 322)
@@ -34,49 +33,49 @@ struct PopoverPlacementCheck {
         narrow.pageDidChange("settings", width: 640)
         expect(narrowRefits == 1, "停在同一页，不该再重摆")
 
-        let wide = PanelLayoutContext(contentSize: CGSize(width: 640, height: 600))
-        var wideRefits = 0
-        wide.onPageWidthChange = { wideRefits += 1 }
-        for page in ["settings", "dashboard", "cards"] { wide.pageDidChange(page, width: 640) }
-        expect(wideRefits == 0 && wide.page == "cards", "宽度相同的页之间切换，画布保持不动")
+        let roomy = PanelSizingContext(contentSize: CGSize(width: 640, height: 600))
+        var roomyRefits = 0
+        roomy.onPageWidthChange = { roomyRefits += 1 }
+        for name in ["settings", "dashboard", "cards"] { roomy.pageDidChange(name, width: 640) }
+        expect(roomyRefits == 0 && roomy.page == "cards", "宽度相同的页之间切换，画布保持不动")
     }
 
     /// 高度永远取当前屏幕的上限，不看页面内容；换屏幕就换上限，没有写死的数字。
     private static func checkHeights() {
-        let external = NSRect(x: 1920, y: 0, width: 1920, height: 1040)
+        let secondScreen = NSRect(x: 1920, y: 0, width: 1920, height: 1040)
         let laptop = NSRect(x: 0, y: 0, width: 1512, height: 900)
         let tinyScreen = NSRect(x: 0, y: 0, width: 800, height: 300)
 
-        expect(PanelPlacement.maximumHeight(anchorVisibleFrame: external, fallbackVisibleFrame: laptop)
-               == 1040 * PanelPlacement.heightRatio, "状态栏图标所在的屏幕优先于当前焦点屏幕")
-        expect(PanelPlacement.maximumHeight(anchorVisibleFrame: nil, fallbackVisibleFrame: laptop)
-               == 900 * PanelPlacement.heightRatio, "只有拿不到图标所在屏幕时才用备用屏幕")
-        expect(PanelPlacement.maximumHeight(anchorVisibleFrame: tinyScreen, fallbackVisibleFrame: nil)
-               == PanelPlacement.minimumHeight, "小屏幕也要保住可用的最小高度")
+        expect(PanelAnchoring.maximumHeight(anchorVisibleFrame: secondScreen, fallbackVisibleFrame: laptop)
+               == 1040 * PanelAnchoring.heightRatio, "状态栏图标所在的屏幕优先于当前焦点屏幕")
+        expect(PanelAnchoring.maximumHeight(anchorVisibleFrame: nil, fallbackVisibleFrame: laptop)
+               == 900 * PanelAnchoring.heightRatio, "只有拿不到图标所在屏幕时才用备用屏幕")
+        expect(PanelAnchoring.maximumHeight(anchorVisibleFrame: tinyScreen, fallbackVisibleFrame: nil)
+               == PanelAnchoring.minimumHeight, "小屏幕也要保住可用的最小高度")
 
-        expect(PanelPlacement.panelSize(width: 380, anchorVisibleFrame: external, fallbackVisibleFrame: laptop)
+        expect(PanelAnchoring.panelSize(width: 380, anchorVisibleFrame: secondScreen, fallbackVisibleFrame: laptop)
                == CGSize(width: 380, height: ceiling(of: 1040)), "面板总是以屏幕上限的高度打开")
-        expect(PanelPlacement.panelSize(width: 380, anchorVisibleFrame: laptop).height == ceiling(of: 900),
+        expect(PanelAnchoring.panelSize(width: 380, anchorVisibleFrame: laptop).height == ceiling(of: 900),
                "上限跟着屏幕走")
-        expect(PanelPlacement.panelSize(width: 100, anchorVisibleFrame: tinyScreen)
-               == CGSize(width: PanelPlacement.minimumWidth, height: PanelPlacement.minimumHeight),
+        expect(PanelAnchoring.panelSize(width: 100, anchorVisibleFrame: tinyScreen)
+               == CGSize(width: PanelAnchoring.minimumWidth, height: PanelAnchoring.minimumHeight),
                "极小的屏幕也保住最小宽高")
     }
 
     /// 面板记得停在哪一页：停在短页面关掉再开，也不能矮一截；换到更宽的页只改宽度。
     private static func checkRememberedSize() {
-        let external = NSRect(x: 1920, y: 0, width: 1920, height: 1040)
+        let secondScreen = NSRect(x: 1920, y: 0, width: 1920, height: 1040)
         let laptop = NSRect(x: 0, y: 0, width: 1512, height: 900)
-        let layout = PanelLayoutContext()
-        layout.update(anchorVisibleFrame: external, fallbackVisibleFrame: laptop)
+        let layout = PanelSizingContext()
+        layout.update(anchorVisibleFrame: secondScreen, fallbackVisibleFrame: laptop)
         let first = layout.contentSize
 
-        layout.pageDidChange("settings", width: PanelPlacement.provisionalSize.width)
-        layout.update(anchorVisibleFrame: external, fallbackVisibleFrame: laptop)
+        layout.pageDidChange("settings", width: PanelAnchoring.provisionalSize.width)
+        layout.update(anchorVisibleFrame: secondScreen, fallbackVisibleFrame: laptop)
         expect(layout.contentSize == first && first.height == ceiling(of: 1040), "停在短页重开，面板不能变矮")
 
         layout.pageDidChange("wide", width: 640)
-        layout.update(anchorVisibleFrame: external, fallbackVisibleFrame: laptop)
+        layout.update(anchorVisibleFrame: secondScreen, fallbackVisibleFrame: laptop)
         expect(layout.contentSize == CGSize(width: 640, height: ceiling(of: 1040)), "宽度跟页面走，高度仍是上限")
     }
 
@@ -86,26 +85,26 @@ struct PopoverPlacementCheck {
         let size = CGSize(width: 440, height: 700)
         let icon = NSRect(x: 1000, y: 876, width: 60, height: 24)
 
-        let normal = PanelPlacement.frame(size: size, anchorFrame: icon, visibleFrame: screen)
+        let normal = PanelAnchoring.frame(size: size, anchorFrame: icon, visibleFrame: screen)
         expect(normal.maxY == screen.maxY, "顶边紧贴菜单栏，没有缝")
         expect(normal.midX == icon.midX, "面板在图标正下方居中")
         expect(normal.size == size, "尺寸原样透传")
 
-        let nearRight = PanelPlacement.frame(size: size, anchorFrame: NSRect(x: 1400, y: 876, width: 30, height: 24),
+        let nearRight = PanelAnchoring.frame(size: size, anchorFrame: NSRect(x: 1400, y: 876, width: 30, height: 24),
                                              visibleFrame: screen)
         expect(nearRight.maxX == screen.maxX - 8, "靠右时夹在右边缘内")
-        let nearLeft = PanelPlacement.frame(size: size, anchorFrame: NSRect(x: 4, y: 876, width: 30, height: 24),
+        let nearLeft = PanelAnchoring.frame(size: size, anchorFrame: NSRect(x: 4, y: 876, width: 30, height: 24),
                                             visibleFrame: screen)
         expect(nearLeft.minX == screen.minX + 8, "靠左时夹在左边缘内")
 
         // 副屏在主屏右侧：横坐标用它自己的坐标，不是从 0 起
         let second = NSRect(x: 1440, y: -200, width: 1920, height: 1056)
-        let onSecond = PanelPlacement.frame(size: size, anchorFrame: NSRect(x: 3300, y: 856, width: 40, height: 24),
+        let onSecond = PanelAnchoring.frame(size: size, anchorFrame: NSRect(x: 3300, y: 856, width: 40, height: 24),
                                             visibleFrame: second)
         expect(onSecond.maxY == second.maxY, "副屏上同样贴着可见区域顶边")
         expect(onSecond.maxX == second.maxX - 8 && onSecond.minX > second.minX, "夹在副屏内，而不是主屏")
 
-        let oversize = PanelPlacement.frame(size: CGSize(width: 900, height: 300), anchorFrame: icon,
+        let oversize = PanelAnchoring.frame(size: CGSize(width: 900, height: 300), anchorFrame: icon,
                                             visibleFrame: NSRect(x: 0, y: 0, width: 800, height: 600))
         expect(oversize.minX == 0, "面板比屏幕还宽时贴左，不落到屏幕外")
     }

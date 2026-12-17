@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
-extension PanelView {
+extension PanelRoot {
     var toolsContent: some View {
         let ka = store.keepAwake
         return VStack(alignment: .leading, spacing: 12) {
@@ -102,9 +102,9 @@ private struct ToolsDockSectionView: View {
     @State private var attempt = 0
 
     var body: some View {
-        PanelView.settingsSection("dock.rectangle", L("程序坞")) {
-            PanelView.settingsControlRow(L("重启程序坞")) {
-                PanelView.settingsActionButton(icon: "dock.rectangle", title: L("重启")) { restart() }
+        PanelRoot.settingsSection("dock.rectangle", L("程序坞")) {
+            PanelRoot.settingsControlRow(L("重启程序坞")) {
+                PanelRoot.settingsActionButton(icon: "dock.rectangle", title: L("重启")) { restart() }
             }
             Text(L("放大窗口后底部钻到程序坞下面时，点一下"))
                 .ink(9.5, Theme.tTertiary)
@@ -159,9 +159,9 @@ private struct ToolsMonitorSectionView: View {
     @AppStorage(MonitorKeyControl.enabledKey) private var monitorKeyEnabled = false
 
     var body: some View {
-        PanelView.settingsSection("display", L("外接显示器")) {
+        PanelRoot.settingsSection("display", L("外接显示器")) {
             if mainDisplay.available {
-                PanelView.settingsControlRow(L("主显示器")) {
+                PanelRoot.settingsControlRow(L("主显示器")) {
                     ChoiceSegmented(
                         options: mainDisplay.items.map { (id: $0.id, label: $0.name) },
                         selection: Binding(
@@ -172,7 +172,7 @@ private struct ToolsMonitorSectionView: View {
             }
             if brightness.availability == .available {
                 if !brightness.displayName.isEmpty && !mainDisplay.available {
-                    PanelView.settingsValueRow(L("当前显示器")) {
+                    PanelRoot.settingsValueRow(L("当前显示器")) {
                         Text(brightness.displayName)
                             .ink(10.5, Theme.tSecondary, weight: .medium)
                     }
@@ -183,7 +183,7 @@ private struct ToolsMonitorSectionView: View {
                     if brightness.volume != nil { BrightnessVolumeRow(model: brightness) }
                 }
                 .padding(.vertical, 6)
-                PanelView.settingsToggleRow(L("键盘控制外接屏"), isOn: $monitorKeyEnabled)
+                PanelRoot.settingsToggleRow(L("键盘控制外接屏"), isOn: $monitorKeyEnabled)
                     .onChange(of: monitorKeyEnabled) { _ in keyControl.apply(prompt: true) }
                 Text(L("鼠标在外接屏上时，键盘上的亮度键、音量键调这块屏；在内置屏上照常。"))
                     .ink(9.5, Theme.tSecondary)
@@ -201,7 +201,7 @@ private struct ToolsMonitorSectionView: View {
                                 .font(.system(size: Theme.fontSize(9.5), weight: .medium))
                                 .foregroundStyle(Color.orange)
                             Spacer(minLength: 4)
-                            PanelView.settingsActionButton(icon: "gearshape", title: L("去授权")) { keyControl.apply(prompt: true) }
+                            PanelRoot.settingsActionButton(icon: "gearshape", title: L("去授权")) { keyControl.apply(prompt: true) }
                         }
                     }
                 }
@@ -210,7 +210,7 @@ private struct ToolsMonitorSectionView: View {
                     .ink(9.5, Theme.tSecondary)
                     .padding(.vertical, 6)
             }
-            PanelView.settingsToggleRow(L("快捷里显示亮度"), isOn: $brightnessEnabled)
+            PanelRoot.settingsToggleRow(L("快捷里显示亮度"), isOn: $brightnessEnabled)
         }
         .onAppear {
             brightness.probe()

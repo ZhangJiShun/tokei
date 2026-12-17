@@ -42,10 +42,10 @@ extension QuotaAlertSample {
     }
 }
 
-extension Usage {
+extension UsageSnapshot {
     /// Refreshing local logs does not make an old account quota current.
     /// Feed the same freshness rule to the existing stale display and history.
-    func quotasForPresentation(at now: Int = Int(Date().timeIntervalSince1970)) -> Usage {
+    func quotasForPresentation(at now: Int = Int(Date().timeIntervalSince1970)) -> UsageSnapshot {
         var value = self
         func expired(_ used: Double?, _ updated: Int?, _ reset: Int?, _ stale: Bool?,
                      maxAge: Int = QuotaPolicy.standardStaleTTL) -> Bool? {
@@ -61,112 +61,112 @@ extension Usage {
             return !QuotaPolicy.isTimestampFresh(updated, now: now, maxAge: maxAge)
         }
         let claudeMaxAge = QuotaPolicy.claudeMaxAge(
-            q5: claude.q5, q5Reset: claude.q5_reset,
-            q7: claude.q7, q7Reset: claude.q7_reset,
+            q5: claudeStat.fiveHourPct, q5Reset: claudeStat.fiveHourResetAt,
+            q7: claudeStat.weekPct, q7Reset: claudeStat.weekResetAt,
             now: now
         )
-        value.claude.q5_stale = expired(claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale, maxAge: claudeMaxAge)
-        value.claude.q7_stale = expired(claude.q7, claude.q_updated, claude.q7_reset, claude.q7_stale, maxAge: claudeMaxAge)
-        value.claude.qf_stale = expired(claude.qf, claude.q_updated, claude.qf_reset, claude.qf_stale, maxAge: claudeMaxAge)
-        if var accounts = value.claude.accounts {
+        value.claudeStat.fiveHourStale = expired(claudeStat.fiveHourPct, claudeStat.quotaUpdatedAt, claudeStat.fiveHourResetAt, claudeStat.fiveHourStale, maxAge: claudeMaxAge)
+        value.claudeStat.weekStale = expired(claudeStat.weekPct, claudeStat.quotaUpdatedAt, claudeStat.weekResetAt, claudeStat.weekStale, maxAge: claudeMaxAge)
+        value.claudeStat.fableWeekStale = expired(claudeStat.fableWeekPct, claudeStat.quotaUpdatedAt, claudeStat.fableWeekResetAt, claudeStat.fableWeekStale, maxAge: claudeMaxAge)
+        if var accounts = value.claudeStat.accountRows {
             for idx in accounts.indices {
                 let acct = accounts[idx]
-                let acctMaxAge = acct.live
+                let acctMaxAge = acct.isSignedIn
                     ? QuotaPolicy.claudeMaxAge(
-                        q5: acct.q5, q5Reset: acct.q5_reset,
-                        q7: acct.q7, q7Reset: acct.q7_reset,
+                        q5: acct.fiveHourPct, q5Reset: acct.fiveHourResetAt,
+                        q7: acct.weekPct, q7Reset: acct.weekResetAt,
                         now: now
                     )
                     : QuotaPolicy.claudeBackgroundMaxAge(
-                        q5: acct.q5, q5Reset: acct.q5_reset,
-                        q7: acct.q7, q7Reset: acct.q7_reset,
+                        q5: acct.fiveHourPct, q5Reset: acct.fiveHourResetAt,
+                        q7: acct.weekPct, q7Reset: acct.weekResetAt,
                         now: now
                     )
-                accounts[idx].q5_stale = expired(acct.q5, acct.q_updated, acct.q5_reset, acct.q5_stale, maxAge: acctMaxAge)
-                accounts[idx].q7_stale = expired(acct.q7, acct.q_updated, acct.q7_reset, acct.q7_stale, maxAge: acctMaxAge)
-                accounts[idx].qf_stale = expired(acct.qf, acct.q_updated, acct.qf_reset, acct.qf_stale, maxAge: acctMaxAge)
+                accounts[idx].fiveHourStale = expired(acct.fiveHourPct, acct.quotaUpdatedAt, acct.fiveHourResetAt, acct.fiveHourStale, maxAge: acctMaxAge)
+                accounts[idx].weekStale = expired(acct.weekPct, acct.quotaUpdatedAt, acct.weekResetAt, acct.weekStale, maxAge: acctMaxAge)
+                accounts[idx].fableWeekStale = expired(acct.fableWeekPct, acct.quotaUpdatedAt, acct.fableWeekResetAt, acct.fableWeekStale, maxAge: acctMaxAge)
             }
-            value.claude.accounts = accounts
+            value.claudeStat.accountRows = accounts
         }
-        let codexExhausted = [(codex.p5, codex.r5), (codex.pw, codex.rw)].contains { used, reset in
+        let codexExhausted = [(codexStat.fiveHourPercent, codexStat.fiveHourResetTime), (codexStat.weekPercent, codexStat.weekResetTime)].contains { used, reset in
             (used ?? 0) >= 100 && (reset ?? 0) > now
         }
         let codexMaxAge = codexExhausted ? QuotaPolicy.exhaustedStaleTTL : QuotaPolicy.standardStaleTTL
-        value.codex.p5_stale = expired(codex.p5, codex.q_updated, codex.r5, codex.p5_stale, maxAge: codexMaxAge)
-        value.codex.pw_stale = expired(codex.pw, codex.q_updated, codex.rw, codex.pw_stale, maxAge: codexMaxAge)
-        if var reserve = value.codex.reserveQuota {
-            let reserveResetPassed = reserve.resetsAt.map { $0 <= now } ?? false
-            reserve.stale = providerStale(reserve.updated, reserve.stale == true || reserveResetPassed)
-            value.codex.reserveQuota = reserve
+        value.codexStat.fiveHourIsStale = expired(codexStat.fiveHourPercent, codexStat.quotaUpdatedAt, codexStat.fiveHourResetTime, codexStat.fiveHourIsStale, maxAge: codexMaxAge)
+        value.codexStat.weekIsStale = expired(codexStat.weekPercent, codexStat.quotaUpdatedAt, codexStat.weekResetTime, codexStat.weekIsStale, maxAge: codexMaxAge)
+        if var reserve = value.codexStat.reserveLimit {
+            let reserveResetPassed = reserve.resetsAtEpoch.map { $0 <= now } ?? false
+            reserve.staleFlag = providerStale(reserve.updatedEpoch, reserve.staleFlag == true || reserveResetPassed)
+            value.codexStat.reserveLimit = reserve
         }
-        let kimiExhausted = [(kimicode.p5, kimicode.r5), (kimicode.pw, kimicode.rw)].contains { used, reset in
+        let kimiExhausted = [(kimicodeStat.fiveHourPercent, kimicodeStat.fiveHourResetTime), (kimicodeStat.weekPercent, kimicodeStat.weekResetTime)].contains { used, reset in
             (used ?? 0) >= 100 && (reset ?? 0) > now
         }
         let kimiMaxAge = kimiExhausted ? QuotaPolicy.exhaustedStaleTTL : QuotaPolicy.standardStaleTTL
-        value.kimicode.p5_stale = expired(kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale, maxAge: kimiMaxAge)
-        value.kimicode.pw_stale = expired(kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale, maxAge: kimiMaxAge)
-        let grokExhausted = (grok.pct ?? 0) >= 100 && (grok.reset ?? 0) > now
-        value.grok.stale = expired(grok.pct, grok.q_updated, grok.reset, grok.stale, maxAge: grokExhausted ? QuotaPolicy.exhaustedStaleTTL : QuotaPolicy.standardStaleTTL)
-        if value.antigravity.available {
-            if !value.antigravity.stale {
-                if let updated = value.antigravity.updated {
+        value.kimicodeStat.fiveHourIsStale = expired(kimicodeStat.fiveHourPercent, kimicodeStat.quotaUpdatedAt, kimicodeStat.fiveHourResetTime, kimicodeStat.fiveHourIsStale, maxAge: kimiMaxAge)
+        value.kimicodeStat.weekIsStale = expired(kimicodeStat.weekPercent, kimicodeStat.quotaUpdatedAt, kimicodeStat.weekResetTime, kimicodeStat.weekIsStale, maxAge: kimiMaxAge)
+        let grokExhausted = (grokStat.usedPctNow ?? 0) >= 100 && (grokStat.resetEpoch ?? 0) > now
+        value.grokStat.staleFlag = expired(grokStat.usedPctNow, grokStat.quotaUpdatedAt, grokStat.resetEpoch, grokStat.staleFlag, maxAge: grokExhausted ? QuotaPolicy.exhaustedStaleTTL : QuotaPolicy.standardStaleTTL)
+        if value.antigravityStat.isAvailable {
+            if !value.antigravityStat.staleFlag {
+                if let updated = value.antigravityStat.updatedEpoch {
                     if now - updated > QuotaPolicy.antigravityStaleTTL {
-                        value.antigravity.stale = true
+                        value.antigravityStat.staleFlag = true
                     }
                 } else {
-                    value.antigravity.stale = true
+                    value.antigravityStat.staleFlag = true
                 }
             }
-            for idx in value.antigravity.windows.indices {
-                let win = value.antigravity.windows[idx]
-                let winUpdated = win.updated.map { Int($0) } ?? value.antigravity.updated
-                if value.antigravity.stale || win.stale == true
+            for idx in value.antigravityStat.quotaWindows.indices {
+                let win = value.antigravityStat.quotaWindows[idx]
+                let winUpdated = win.updatedEpoch.map { Int($0) } ?? value.antigravityStat.updatedEpoch
+                if value.antigravityStat.staleFlag || win.staleFlag == true
                     || !QuotaPolicy.isTimestampFresh(winUpdated, now: now, maxAge: QuotaPolicy.antigravityStaleTTL) {
-                    value.antigravity.windows[idx].stale = true
+                    value.antigravityStat.quotaWindows[idx].staleFlag = true
                 }
             }
         }
-        if value.cursor.available { value.cursor.stale = providerStale(value.cursor.updated, value.cursor.stale) }
-        if value.zed.available { value.zed.stale = providerStale(value.zed.updated, value.zed.stale) }
-        if value.sub2api.available { value.sub2api.stale = providerStale(value.sub2api.updated, value.sub2api.stale) }
-        if value.zai.available { value.zai.stale = providerStale(value.zai.updated, value.zai.stale) }
-        if value.devin.quota.available { value.devin.quota.stale = providerStale(value.devin.quota.updated, value.devin.quota.stale) }
-        if value.minimax.quota.available { value.minimax.quota.stale = providerStale(value.minimax.quota.updated, value.minimax.quota.stale) }
-        if var openCodeGo = value.opencode.quota, openCodeGo.available {
-            openCodeGo.stale = providerStale(openCodeGo.updated, openCodeGo.stale)
-            value.opencode.quota = openCodeGo
+        if value.cursorStat.isAvailable { value.cursorStat.staleFlag = providerStale(value.cursorStat.updatedEpoch, value.cursorStat.staleFlag) }
+        if value.zedStat.isAvailable { value.zedStat.staleFlag = providerStale(value.zedStat.updatedEpoch, value.zedStat.staleFlag) }
+        if value.sub2apiStat.isAvailable { value.sub2apiStat.staleFlag = providerStale(value.sub2apiStat.updatedEpoch, value.sub2apiStat.staleFlag) }
+        if value.zaiStat.isAvailable { value.zaiStat.staleFlag = providerStale(value.zaiStat.updatedEpoch, value.zaiStat.staleFlag) }
+        if value.devinStat.quotaSnapshot.isAvailable { value.devinStat.quotaSnapshot.staleFlag = providerStale(value.devinStat.quotaSnapshot.updatedEpoch, value.devinStat.quotaSnapshot.staleFlag) }
+        if value.minimaxStat.quotaSnapshot.isAvailable { value.minimaxStat.quotaSnapshot.staleFlag = providerStale(value.minimaxStat.quotaSnapshot.updatedEpoch, value.minimaxStat.quotaSnapshot.staleFlag) }
+        if var openCodeGo = value.opencodeStat.quotaSnapshot, openCodeGo.isAvailable {
+            openCodeGo.staleFlag = providerStale(openCodeGo.updatedEpoch, openCodeGo.staleFlag)
+            value.opencodeStat.quotaSnapshot = openCodeGo
         }
-        if value.grokBot.quota.available { value.grokBot.quota.stale = providerStale(value.grokBot.quota.updated, value.grokBot.quota.stale) }
-        if value.qwenwork.available { value.qwenwork.stale = providerStale(value.qwenwork.updated, value.qwenwork.stale) }
-        if var doubao = value.doubaoWork.quota, doubao.status == "connected",
-           !doubao.isFresh(now: Date(timeIntervalSince1970: TimeInterval(now))) {
-            doubao.status = "unavailable"
-            value.doubaoWork.quota = doubao
+        if value.grokBotStat.quotaSnapshot.isAvailable { value.grokBotStat.quotaSnapshot.staleFlag = providerStale(value.grokBotStat.quotaSnapshot.updatedEpoch, value.grokBotStat.quotaSnapshot.staleFlag) }
+        if value.qwenworkStat.isAvailable { value.qwenworkStat.staleFlag = providerStale(value.qwenworkStat.updatedEpoch, value.qwenworkStat.staleFlag) }
+        if var doubao = value.doubaoWorkStat.quotaSnapshot, doubao.snapshotState == "connected",
+           !doubao.isRecent(now: Date(timeIntervalSince1970: TimeInterval(now))) {
+            doubao.snapshotState = "unavailable"
+            value.doubaoWorkStat.quotaSnapshot = doubao
         }
         return value
     }
 
     var alertSamples: [QuotaAlertSample] {
         func sample(_ tool: String, _ window: String, _ used: Double?, _ updated: Int?, _ reset: Int?, _ stale: Bool?) -> QuotaAlertSample {
-            .init(tool: tool, window: window, identity: quotaIdentity[tool], used: used,
+            .init(tool: tool, window: window, identity: accountFingerprints[tool], used: used,
                   updated: updated, reset: reset, stale: stale == true)
         }
         func agySample(_ windowKey: String, id: String) -> QuotaAlertSample {
-            let w = antigravity.windows.first(where: { $0.id == id })
-            let winUpdated = w.flatMap { antigravity.windowUpdated($0) } ?? antigravity.updated
-            let winStale = w.map { antigravity.windowIsStale($0) } ?? antigravity.stale
-            return sample("antigravity", windowKey, w?.usage_known == true ? w?.used_pct : nil,
-                          winUpdated, w?.reset, winStale)
+            let w = antigravityStat.quotaWindows.first(where: { $0.id == id })
+            let winUpdated = w.flatMap { antigravityStat.windowUpdated($0) } ?? antigravityStat.updatedEpoch
+            let winStale = w.map { antigravityStat.windowIsStale($0) } ?? antigravityStat.staleFlag
+            return sample("antigravity", windowKey, w?.usageKnown == true ? w?.usedShare : nil,
+                          winUpdated, w?.resetEpoch, winStale)
         }
         return [
-            sample("claude", "5h", claude.q5, claude.q_updated, claude.q5_reset, claude.q5_stale),
-            sample("claude", "week", claude.q7, claude.q_updated, claude.q7_reset, claude.q7_stale),
-            sample("claude", "fable", claude.qf, claude.q_updated, claude.qf_reset, claude.qf_stale),
-            sample("codex", "5h", codex.p5, codex.q_updated, codex.r5, codex.p5_stale),
-            sample("codex", "week", codex.pw, codex.q_updated, codex.rw, codex.pw_stale),
-            sample("kimicode", "5h", kimicode.p5, kimicode.q_updated, kimicode.r5, kimicode.p5_stale),
-            sample("kimicode", "subscription", kimicode.pw, kimicode.q_updated, kimicode.rw, kimicode.pw_stale),
-            sample("grok", "quota", grok.pct, grok.q_updated, grok.reset, grok.stale),
+            sample("claude", "5h", claudeStat.fiveHourPct, claudeStat.quotaUpdatedAt, claudeStat.fiveHourResetAt, claudeStat.fiveHourStale),
+            sample("claude", "week", claudeStat.weekPct, claudeStat.quotaUpdatedAt, claudeStat.weekResetAt, claudeStat.weekStale),
+            sample("claude", "fable", claudeStat.fableWeekPct, claudeStat.quotaUpdatedAt, claudeStat.fableWeekResetAt, claudeStat.fableWeekStale),
+            sample("codex", "5h", codexStat.fiveHourPercent, codexStat.quotaUpdatedAt, codexStat.fiveHourResetTime, codexStat.fiveHourIsStale),
+            sample("codex", "week", codexStat.weekPercent, codexStat.quotaUpdatedAt, codexStat.weekResetTime, codexStat.weekIsStale),
+            sample("kimicode", "5h", kimicodeStat.fiveHourPercent, kimicodeStat.quotaUpdatedAt, kimicodeStat.fiveHourResetTime, kimicodeStat.fiveHourIsStale),
+            sample("kimicode", "subscription", kimicodeStat.weekPercent, kimicodeStat.quotaUpdatedAt, kimicodeStat.weekResetTime, kimicodeStat.weekIsStale),
+            sample("grok", "quota", grokStat.usedPctNow, grokStat.quotaUpdatedAt, grokStat.resetEpoch, grokStat.staleFlag),
             agySample("gemini-5h", id: "antigravity-gemini-5h"),
             agySample("gemini-week", id: "antigravity-gemini-weekly"),
             agySample("claude-gpt-5h", id: "antigravity-3p-5h"),
@@ -240,7 +240,7 @@ final class QuotaAlertCoordinator: NSObject, ObservableObject, UNUserNotificatio
 
     func resetBaselines() { permissionGeneration += 1; policy.resetBaselines(); inFlight = [] }
 
-    func observe(_ usage: Usage, activeTools: Set<String>, now: Date = Date()) {
+    func observe(_ usage: UsageSnapshot, activeTools: Set<String>, now: Date = Date()) {
         guard !RenderMode.offscreen, settings.enabled else { return }
         latestSamples = Dictionary(uniqueKeysWithValues: usage.alertSamples.map { ($0.id, $0) })
         latestActiveTools = activeTools

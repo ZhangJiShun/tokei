@@ -304,15 +304,15 @@ class SwiftSemanticsTests(unittest.TestCase):
         usage_metrics = (sources / "UsageMetrics.swift").read_text()
         panel = "\n".join(p.read_text(encoding="utf-8") for p in sorted((sources).glob("PanelView*.swift")))
         main = (sources / "AppDelegate.swift").read_text()
-        self.assertIn("var stale: Bool?", model, "额度模型要有 stale 字段")
+        self.assertIn("var staleFlag: Bool?", model, "额度模型要有 stale 字段")
         # 读数过期了不能当成当前值。曾经的做法是整行藏起来，可是额度在「有」和「没有」之间
         # 来回跳，同样让人看不懂；现在改成照常画出、压暗并标成 stale。Reserve 只在窗口翻篇后
         # 才会过期，所以这一行写「已重置」而不是旧百分比，卡片底部落款「上次读到」，不再弹警告框。
-        for rule in ("stale: q.stale == true", "x.reserveQuota?.stale == true",
+        for rule in ("stale: q.staleFlag == true", "x.reserveLimit?.staleFlag == true",
                      "SubscriptionQuotaPresentation.hasResetSinceReading"):
             self.assertIn(rule, panel)
         self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
         self.assertIn("UsageMetrics.totalCost(in: usage, range: key)", dashboard)
-        self.assertIn("r.tokens + reserve.tokens", usage_metrics)
-        self.assertIn("+ (usage.codex.reserveRanges?.get(range).cost ?? 0)", usage_metrics)
+        self.assertIn("r.tokensReported + reserve.tokensReported", usage_metrics)
+        self.assertIn("+ (usage.codexStat.reservePeriods?.get(range).costUSD ?? 0)", usage_metrics)
         self.assertIn("UsageMetrics.totalVisibleTodayTokens(in: u, defaults: ud)", main)

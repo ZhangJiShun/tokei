@@ -125,16 +125,16 @@ struct AccountWindow: Identifiable {
         let seconds = reset.map { TimeInterval($0) - Date().timeIntervalSince1970 }
         switch AccountWindowFoot.resolve(hasValue: remaining != nil, stale: stale, resetSinceReading: resetSinceReading,
                                          secondsToReset: seconds, hasReadAt: readAt != nil) {
-        case .countdown: return L("%@ 后重置", Fmt.countdown(reset))
+        case .countdown: return L("%@ 后重置", Fmt.timeLeft(reset))
         case .resetting: return L("即将重置")
-        case .readAt: return L("读于") + " " + Fmt.reset(readAt)
+        case .readAt: return L("读于") + " " + Fmt.resetStamp(readAt)
         case .stale: return L("读数已过期")
         case .newWindowPending: return L("还没读到新窗口的额度")
         case .blank: return " "
         }
     }
 
-    var footRight: String? { reset != nil && !resetSinceReading ? Fmt.reset(reset) : nil }
+    var footRight: String? { reset != nil && !resetSinceReading ? Fmt.resetStamp(reset) : nil }
 }
 
 func remainingPercent(_ used: Double?) -> Double? { used.map { 100 - $0 } }
@@ -162,7 +162,7 @@ struct AccountBigMeter: View {
                 .frame(height: 30, alignment: .bottomLeading)
             Group {
                 if let value, !resetSince {
-                    MiniBar(percent: value, tint: color)
+                    SlimBar(percent: value, tint: color)
                 } else {
                     Capsule().fill(Theme.trackFill).frame(height: 5)
                 }
@@ -227,7 +227,7 @@ struct AccountSmallMeter: View {
                     .foregroundStyle(window.stale || resetSince ? Theme.tTertiary : Theme.tPrimary)
             }
             if let value, !resetSince {
-                MiniBar(percent: value, tint: color).frame(height: 4)
+                SlimBar(percent: value, tint: color).frame(height: 4)
             }
             HStack(spacing: 4) {
                 Text(window.footLeft).lineLimit(1)
@@ -291,7 +291,7 @@ struct UpdatedLine: View {
         if let updated {
             HStack(spacing: 5) {
                 Image(systemName: "clock").font(.system(size: Theme.fontSize(9)))
-                Text(L("额度更新于 %@", Fmt.reset(updated)))
+                Text(L("额度更新于 %@", Fmt.resetStamp(updated)))
             }
             .font(.num(Theme.fontSize(10)))
             .foregroundStyle(Theme.tTertiary)

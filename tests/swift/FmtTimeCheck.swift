@@ -15,7 +15,7 @@ private func shifted(_ reference: Date, by seconds: Int) -> Date {
 @main
 struct FmtTimeCheck {
     static func main() {
-        L10n.forcedLanguage = .zh
+        Lingo.forcedLanguage = AppLanguage.zh
         checkLocalTime()
         checkRemaining()
         checkSpan()
@@ -25,17 +25,19 @@ struct FmtTimeCheck {
 
     /// 到期时间要跟着系统时区走，不再固定写北京时间。基准：2026-10-23 04:53 UTC。
     private static func checkLocalTime() {
-        let expiry = 1_792_731_180
-        NSTimeZone.default = TimeZone(identifier: "America/Los_Angeles")!
-        verify(Fmt.localTime(expiry) == "10-22 21:53", "洛杉矶应是 10-22 21:53")
-        NSTimeZone.default = TimeZone(identifier: "Asia/Shanghai")!
-        verify(Fmt.localTime(expiry) == "10-23 12:53", "换成上海要跟着变")
-        verify(Fmt.localTimeZoneCaption().hasPrefix("本地 · "), "列表上要注明用的是本地时区")
+        let deadline = 1_792_731_180
+        let losAngeles = TimeZone(identifier: "America/Los_Angeles")!
+        let shanghai = TimeZone(identifier: "Asia/Shanghai")!
+        NSTimeZone.default = losAngeles
+        verify(Fmt.localTime(deadline) == "10-22 21:53", "洛杉矶应是 10-22 21:53")
+        NSTimeZone.default = shanghai
+        verify(Fmt.localTime(deadline) == "10-23 12:53", "换成上海要跟着变")
+        verify(Fmt.zoneNote().hasPrefix("本地 · "), "列表上要注明用的是本地时区")
     }
 
     private static func checkRemaining() {
-        let expiry = 1_792_731_180
-        let at = Date(timeIntervalSince1970: TimeInterval(expiry))
+        let deadline = 1_792_731_180
+        let at = Date(timeIntervalSince1970: TimeInterval(deadline))
         let cases: [(secondsBefore: Int, expected: String, why: String)] = [
             (16 * 86400 + 6 * 3600 + 120, "16d6h", "十几天后到期按天显示"),
             (26 * 3600 + 5 * 60, "1d2h", "超过一天统一按天写，和表盘、配速行同一个阈值"),
@@ -44,7 +46,7 @@ struct FmtTimeCheck {
             (-60, "已到期", "过了时间就是已到期"),
         ]
         for c in cases {
-            verify(Fmt.remaining(expiry, now: shifted(at, by: -c.secondsBefore)) == c.expected, c.why)
+            verify(Fmt.remaining(deadline, now: shifted(at, by: -c.secondsBefore)) == c.expected, c.why)
         }
     }
 
@@ -59,7 +61,7 @@ struct FmtTimeCheck {
             (-3, "0m", "负数不能崩"),
         ]
         for c in cases { verify(Fmt.span(minutes: c.minutes) == c.expected, c.why) }
-        verify(Fmt.countdown(nil) == "—", "没有重置时间写破折号，不写问号")
+        verify(Fmt.timeLeft(nil) == "—", "没有重置时间写破折号，不写问号")
     }
 
     private static func checkNativeMoney() {

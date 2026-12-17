@@ -9,9 +9,9 @@ import Foundation
 //   SyncUsageMerge.swift     把多台设备的用量合成「全部设备」
 //   SyncGitTransaction.swift 在同步仓库里跑一次 Git 同步事务
 
-final class SyncManager {
+internal final class SyncManager {
     /// 可选的同步间隔（分钟）和默认值。
-    static let defaultSyncInterval = 30
+    static let defaultSyncInterval: Int = 30
     static let supportedSyncIntervals = [30, 60, 120]
     static let syncDir = TokeiPaths.syncDir.path
     static let configPath = TokeiPaths.configFile
@@ -44,19 +44,16 @@ final class SyncManager {
         return trimmed.isEmpty ? syncDir : NSString(string: trimmed).expandingTildeInPath
     }
 
-    static func loadConfig() -> SyncConfig? {
+    static func loadConfig() -> Optional<SyncConfig> {
         SyncSettingsFile.readSyncConfig()
     }
 
     /// 写同步配置。设备名不合法、或想改掉已经绑定的设备名时返回 false，磁盘不动。
-    @discardableResult
-    func saveConfig(_ candidate: SyncConfig) -> Bool {
+    @discardableResult func saveConfig(_ candidate: SyncConfig) -> Bool {
         let bound = config.flatMap { SyncDeviceName.validated($0.device_id) }
-        guard let written = SyncSettingsFile.writeSyncConfig(candidate, boundDeviceID: bound) else {
-            return false
-        }
-        config = written
-        return true
+        let outcome = SyncSettingsFile.writeSyncConfig(candidate, boundDeviceID: bound)
+        if let written = outcome { config = written }
+        return outcome != nil
     }
 
     // MARK: 对端快照与合并
@@ -71,11 +68,11 @@ final class SyncManager {
         return peerLoader.load(directory: Self.resolvedSyncDir(current), ownDeviceID: own)
     }
 
-    static func merge(local: Usage, peers: [PeerDevice], now: Date = Date()) -> Usage {
+    static func merge(local: UsageSnapshot, peers: [PeerDevice], now: Date = Date()) -> UsageSnapshot {
         SyncUsageMerge.combine(local: local, peers: peers, now: now)
     }
 
-    static func currentRangeBounds(now: Date = Date()) -> [RangeKey: RangeBoundary] {
+    static func currentRangeBounds(now: Date = Date()) -> [TimeSpan: RangeBoundary] {
         SyncPeriods.boundaries(at: now)
     }
 
@@ -105,35 +102,29 @@ extension SyncManager {
         SyncSettingsFile.setFlag(key, on)
     }
 
-    @discardableResult
-    static func setQoderIdeEnabled(_ enabled: Bool) -> Bool {
+    @discardableResult static func setQoderIdeEnabled(_ enabled: Bool) -> Bool {
         writeFlag("qoder_ide_enabled", enabled)
     }
 
     /// Grok 实时额度，默认关闭。
-    @discardableResult
-    static func setGrokLiveQuotaEnabled(_ enabled: Bool) -> Bool {
+    @discardableResult static func setGrokLiveQuotaEnabled(_ enabled: Bool) -> Bool {
         writeFlag("grok_live_quota_enabled", enabled)
     }
 
     /// 千问办公额度，默认关闭；开了也只让采集器查本机的 QwenWork 适配器。
-    @discardableResult
-    static func setQwenWorkQuotaEnabled(_ enabled: Bool) -> Bool {
+    @discardableResult static func setQwenWorkQuotaEnabled(_ enabled: Bool) -> Bool {
         writeFlag("qwenwork_quota_enabled", enabled)
     }
 
-    @discardableResult
-    static func setDoubaoWorkQuotaEnabled(_ enabled: Bool) -> Bool {
+    @discardableResult static func setDoubaoWorkQuotaEnabled(_ enabled: Bool) -> Bool {
         writeFlag("doubaowork_quota_enabled", enabled)
     }
 
-    @discardableResult
-    static func setProviderQuotaEnabled(_ provider: String, enabled: Bool) -> Bool {
+    @discardableResult static func setProviderQuotaEnabled(_ provider: String, enabled: Bool) -> Bool {
         SyncSettingsFile.setProviderQuotaEnabled(provider, enabled)
     }
 
-    @discardableResult
-    static func setProviderSetting(_ value: String?, forKey key: String) -> Bool {
+    @discardableResult static func setProviderSetting(_ value: String?, forKey key: String) -> Bool {
         SyncSettingsFile.setProviderText(value, key)
     }
 

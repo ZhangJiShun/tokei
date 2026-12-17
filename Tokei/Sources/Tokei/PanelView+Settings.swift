@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
-extension PanelView {
+extension PanelRoot {
     var settingsContent: some View {
         // 目录 + 子页：点目录里的一行进子页，左上「‹ 设置」回目录。设置项本身的绑定都没变，只是换了位置。
         VStack(alignment: .leading, spacing: 12) {
@@ -167,7 +167,7 @@ extension PanelView {
         settingsSection("textformat.size", L("界面")) {
             settingsControlRow(L("字体大小")) {
                 ChoiceSegmented(
-                    options: PanelFontSize.allCases.map { (id: $0.rawValue, label: $0.label) },
+                    options: TextScaleChoice.allCases.map { (id: $0.rawValue, label: $0.label) },
                     selection: $panelFontSize)
                     .frame(width: 104)
             }
@@ -512,22 +512,22 @@ extension PanelView {
 
     /// 设置里豆包额度那一行的状态：登录过期（橙）/ 已连接 / 暂时读不到。没连过返回 nil。
     var doubaoQuotaStatusLine: (text: String, warning: Bool)? {
-        guard let quota = store.usage?.doubaoWork.quota else { return nil }
-        switch quota.status {
+        guard let quota = store.usage?.doubaoWorkStat.quotaSnapshot else { return nil }
+        switch quota.snapshotState {
         case "login_required":
-            let last = quota.updated.map { L("登录已过期 · 上次读到额度 %@", Fmt.reset($0)) } ?? L("登录已过期")
+            let last = quota.updatedEpoch.map { L("登录已过期 · 上次读到额度 %@", Fmt.resetStamp($0)) } ?? L("登录已过期")
             return ("● " + last, true)
-        case "connected" where quota.isFresh():
-            return ("● " + L("已连接 · 更新于 %@", Fmt.localTime(quota.updated ?? 0)), false)
+        case "connected" where quota.isRecent():
+            return ("● " + L("已连接 · 更新于 %@", Fmt.localTime(quota.updatedEpoch ?? 0)), false)
         default:
             return ("● " + L("额度暂时读不到，会自动重试"), false)
         }
     }
 
     var doubaoConnectTitle: String {
-        guard let quota = store.usage?.doubaoWork.quota else { return L("连接豆包账号查看额度") }
-        if quota.status == "login_required" { return L("重新登录豆包") }
-        return quota.isFresh() ? L("重新连接") : L("连接豆包账号查看额度")
+        guard let quota = store.usage?.doubaoWorkStat.quotaSnapshot else { return L("连接豆包账号查看额度") }
+        if quota.snapshotState == "login_required" { return L("重新登录豆包") }
+        return quota.isRecent() ? L("重新连接") : L("连接豆包账号查看额度")
     }
 
     static func setQoderIdeEnabled(_ enabled: Bool) {
@@ -919,7 +919,7 @@ extension PanelView {
                         Text(p.deviceId)
                             .font(.system(size: Theme.fontSize(10), weight: .medium)).foregroundStyle(Theme.tPrimary)
                         Spacer()
-                        Text(Fmt.reset(Int(p.lastSync.timeIntervalSince1970)))
+                        Text(Fmt.resetStamp(Int(p.lastSync.timeIntervalSince1970)))
                             .font(.num(Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                     }
                 }
@@ -1509,14 +1509,14 @@ extension PanelView {
         let u = store.usage
         switch id {
         case "claude":
-            if let n = u?.claude.accounts?.count, n >= 2 { return (L("%@ 个账号", n), false) }
+            if let n = u?.claudeStat.accountRows?.count, n >= 2 { return (L("%@ 个账号", n), false) }
         case "zed":
-            if showZed, u?.zed.available != true { return (L("没授权"), true) }
+            if showZed, u?.zedStat.isAvailable != true { return (L("没授权"), true) }
         case "cursor":
-            if showCursor, u?.cursor.available != true { return (L("没读到额度"), true) }
+            if showCursor, u?.cursorStat.isAvailable != true { return (L("没读到额度"), true) }
             if !showCursor { return (L("复用 Cursor.app 的登录信息，无需设置"), false) }
         case "grok-bot":
-            if showGrokBot, grokBotQuotaEnabled, !(u?.grokBot.quota.available ?? false) { return (L("没授权"), true) }
+            if showGrokBot, grokBotQuotaEnabled, !(u?.grokBotStat.quotaSnapshot.isAvailable ?? false) { return (L("没授权"), true) }
         case "sub2api":
             if showSub2API, !sub2APIKeyStored { return (L("没配置"), true) }
         case "zai":
@@ -1524,11 +1524,11 @@ extension PanelView {
         case "minimax":
             if showMiniMax, !miniMaxKeyStored { return (active ? L("有数据 · 额度没配置") : L("没配置"), true) }
         case "opencode":
-            if openCodeGoQuotaEnabled, let quota = u?.opencode.quota, !quota.available {
-                return (quota.status == "missing_key" ? L("Go 额度 · 没读到登录") : L("Go 额度 · 查询失败"), true)
+            if openCodeGoQuotaEnabled, let quota = u?.opencodeStat.quotaSnapshot, !quota.isAvailable {
+                return (quota.snapshotState == "missing_key" ? L("Go 额度 · 没读到登录") : L("Go 额度 · 查询失败"), true)
             }
         case "doubaowork":
-            if doubaoWorkQuotaEnabled, u?.doubaoWork.quota?.status == "login_required" { return (L("登录已过期"), true) }
+            if doubaoWorkQuotaEnabled, u?.doubaoWorkStat.quotaSnapshot?.snapshotState == "login_required" { return (L("登录已过期"), true) }
         default: break
         }
         return (active ? L("有数据") : L("没检测到本地数据"), false)

@@ -88,9 +88,9 @@ enum ScrollPerf {
         store.refreshSkin()
         guard let screen = NSScreen.main else { print("PERF ERROR no screen"); exit(3) }
         let vf = screen.visibleFrame
-        let size = CGSize(width: Theme.panelWidth, height: PanelPlacement.maximumHeight(anchorVisibleFrame: vf))
-        let layout = PanelLayoutContext(contentSize: size)
-        let host = NSHostingView(rootView: PanelView(store: store, layout: layout))
+        let size = CGSize(width: Theme.panelWidth, height: PanelAnchoring.maximumHeight(anchorVisibleFrame: vf))
+        let layout = PanelSizingContext(contentSize: size)
+        let host = NSHostingView(rootView: PanelRoot(store: store, layout: layout))
         host.sizingOptions = []
         store.snapshotHost = host
         let win = PanelWindow()
@@ -115,7 +115,7 @@ enum ScrollPerf {
         installObserver()
         let fps = screen.maximumFramesPerSecond
         print("PERF ENV macOS=\(ProcessInfo.processInfo.operatingSystemVersionString) screenMaxFPS=\(fps) scale=\(screen.backingScaleFactor)")
-        print("PERF ENV skin=\(store.skin) liquid=\(Theme.liquid) mode=\(PanelView.initialMode) panel=\(Int(size.width))x\(Int(size.height)) variants=\(variants.sorted())")
+        print("PERF ENV skin=\(store.skin) liquid=\(Theme.liquid) mode=\(PanelRoot.initialMode) panel=\(Int(size.width))x\(Int(size.height)) variants=\(variants.sorted())")
         fflush(stdout)
         // 等数据、皮肤、预搭都落定再开始。
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { MainActor.assumeIsolated { begin() } }

@@ -38,10 +38,10 @@ public struct ReleaseVersion: Comparable, Sendable {
     }
 }
 
-public enum UpdateSecurity {
+public enum UpdateSecurity: Swift.Sendable {
     /// 远端版本是否比本机新。两边有任何一个读不懂，就当没有更新。
-    public static func isNewerVersion(_ remote: String, than local: String) -> Bool {
-        guard let theirs = ReleaseVersion(remote), let ours = ReleaseVersion(local) else { return false }
+    public static func isNewerVersion(_ candidate: String, than installed: String) -> Bool {
+        guard let theirs = ReleaseVersion(candidate), let ours = ReleaseVersion(installed) else { return false }
         return theirs > ours
     }
 }

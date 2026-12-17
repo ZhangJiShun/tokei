@@ -13,8 +13,8 @@ protocol LoginItemBackend: AnyObject {
     /// 命令行诊断输出里用的名字。
     var methodName: String { get }
     var status: SMAppService.Status { get }
-    func register() throws
-    func unregister() throws
+    func register() throws -> Void
+    func unregister() throws -> Void
 }
 
 extension SMAppService: LoginItemBackend {
@@ -26,8 +26,9 @@ final class LaunchAgentBackend: LoginItemBackend {
     /// 启动项在系统里的名字（plist 的 Label，也是 launchctl 认的名字）。
     static let label = "com.tokei.app.login"
 
-    typealias CommandResult = (status: Int32, output: String)
-    typealias CommandRunner = ([String]) -> CommandResult
+    typealias ExitCode = Int32
+    typealias CommandResult = (status: ExitCode, output: String)
+    typealias CommandRunner = (_ arguments: [String]) -> CommandResult
 
     private enum Failure: LocalizedError {
         case notAnApp
@@ -43,7 +44,7 @@ final class LaunchAgentBackend: LoginItemBackend {
         }
     }
 
-    let plistURL: URL
+    internal let plistURL: URL
     let applicationURL: URL
     let methodName = "launchAgent"
 
@@ -56,14 +57,16 @@ final class LaunchAgentBackend: LoginItemBackend {
 
     init(plistURL: URL? = nil,
          applicationURL: URL = Bundle.main.bundleURL,
-         fileManager: FileManager = .default,
+         fileManager: FileManager = FileManager.default,
          commandRunner: @escaping CommandRunner = LaunchAgentBackend.defaultRunner) {
         let agentsFolder = fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents")
         self.plistURL = plistURL ?? agentsFolder.appendingPathComponent(Self.label + ".plist")
-        self.applicationURL = applicationURL.standardizedFileURL
+        self.applicationURL = Self.normalized(applicationURL)
         self.files = fileManager
         self.runLaunchctl = commandRunner
     }
+
+    private static func normalized(_ location: URL) -> URL { location.standardizedFileURL }
 
     /// 启动项里只放一条命令：用 open 打开这个 App。
     private var openCommand: [String] { ["/usr/bin/open", applicationURL.path] }
@@ -71,7 +74,7 @@ final class LaunchAgentBackend: LoginItemBackend {
     var hasConfiguration: Bool { files.fileExists(atPath: plistURL.path) }
 
     /// 启动项文件不是为当前这个 App 写的 → 未登记；是的话，系统里已加载 → 已生效，没加载 → 等批准。
-    var status: SMAppService.Status {
+    var status: ServiceManagement.SMAppService.Status {
         guard writtenForThisApp else { return .notRegistered }
         return runLaunchctl(["print", target]).status == 0 ? .enabled : .requiresApproval
     }
@@ -135,8 +138,7 @@ enum LoginItemBackends {
 }
 
 /// 设置页「开机自启」开关背后的状态。
-@MainActor
-final class LoginItemManager: ObservableObject {
+@MainActor final class LoginItemManager: ObservableObject {
     /// 用户想不想开机自启（和系统里实际登记的状态分开记）。
     nonisolated static let wantedDefaultsKey = "launchAtLoginRequested"
     static let shared = LoginItemManager()
@@ -160,11 +162,11 @@ final class LoginItemManager: ObservableObject {
 
     @Published private(set) var errorMessage: String?
     /// 已登记，但还要用户到系统设置里批准。
-    @Published private(set) var requiresApproval = false
+    @Published private(set) var requiresApproval: Bool = false
     /// 开关显示为开（已生效、等批准都算）。
     @Published private(set) var enabled = false
 
-    private let defaults: UserDefaults
+    private let prefs: UserDefaults
     private let service: LoginItemBackend
 
     private convenience init() {
@@ -172,20 +174,20 @@ final class LoginItemManager: ObservableObject {
     }
 
     init(service: LoginItemBackend, defaults: UserDefaults) {
-        self.defaults = defaults
+        self.prefs = defaults
         self.service = service
-        refresh()
+        self.refresh()
         reregisterIfLost()
     }
 
     private var wanted: Bool {
-        get { defaults.bool(forKey: Self.wantedDefaultsKey) }
-        set { defaults.set(newValue, forKey: Self.wantedDefaultsKey) }
+        get { prefs.bool(forKey: Self.wantedDefaultsKey) }
+        set { prefs.set(newValue, forKey: Self.wantedDefaultsKey) }
     }
 
     /// 按系统里的实际状态刷新开关。看到已登记就记下「想要」；想要却找不到 App 时提示。
     /// 只有真正生效了才清掉之前的错误提示。
-    func refresh() {
+    func refresh() -> Void {
         let reported = service.status
         requiresApproval = reported == .requiresApproval
         enabled = requiresApproval || reported == .enabled
@@ -198,82 +200,87 @@ final class LoginItemManager: ObservableObject {
     }
 
     /// 用户拨开关：先记下意愿，再按当前状态登记或撤销，最后刷新（半秒后再确认一次，系统状态有延迟）。
-    func setEnabled(_ shouldEnable: Bool) {
-        errorMessage = nil
-        wanted = shouldEnable
+    func setEnabled(_ turnOn: Bool) {
+        self.errorMessage = nil
+        wanted = turnOn
         let before = service.status
-        do {
-            if shouldEnable {
-                if before == .notRegistered {
-                    try service.register()
-                } else if before == .notFound {
-                    errorMessage = Self.appMissingMessage
-                }
-            } else if before == .enabled || before == .requiresApproval {
-                try service.unregister()
+        func attempt() throws {
+            switch (turnOn, before) {
+            case (true, .notRegistered):
+                try service.register()
+            case (true, .notFound):
+                errorMessage = Self.appMissingMessage
+            case (false, .enabled), (false, .requiresApproval):
+                try self.service.unregister()
+            default:
+                break
             }
-        } catch {
-            errorMessage = error.localizedDescription
         }
-        refresh()
+        do { try attempt() } catch let failure {
+            errorMessage = failure.localizedDescription
+        }
+        self.refresh()
         confirmShortlyAfter()
     }
 
     /// 用户想要自启、登记却没了（升级换了路径、被系统清掉）：重新登记。返回补登后是否生效。
-    @discardableResult
-    func reregisterIfLost() -> Bool {
-        guard wanted && service.status == .notRegistered else {
-            refresh()
-            return false
+    @discardableResult func reregisterIfLost() -> Bool {
+        let lost = wanted && service.status == .notRegistered
+        if !lost {
+            self.refresh()
+            return lost
         }
-        do {
-            try service.register()
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
+        do { try service.register(); self.errorMessage = nil } catch let failure {
+            self.errorMessage = failure.localizedDescription
         }
-        refresh()
+        self.refresh()
         confirmShortlyAfter()
-        return enabled
+        return self.enabled
     }
 
     func showSystemSettings() {
-        SMAppService.openSystemSettingsLoginItems()
+        ServiceManagement.SMAppService.openSystemSettingsLoginItems()
     }
 
     private func confirmShortlyAfter() {
         let recheckAt = DispatchTime.now() + 0.5
         DispatchQueue.main.asyncAfter(deadline: recheckAt) { [weak self] in
-            self?.refresh()
+            guard let owner = self else { return }
+            owner.refresh()
         }
     }
 }
 
 /// 诊断和脚本用的命令行：`--login-item-status / --login-item-register / --login-item-unregister`，
 /// 可加 `--login-item-output <文件>` 把结果另存一份。输出「方式:状态」，出错时再加一行「error=原因」。
-enum LoginItemCommandLine {
+internal enum LoginItemCommandLine {
     private enum Action: String, CaseIterable {
         case status = "--login-item-status"
         case register = "--login-item-register"
         case unregister = "--login-item-unregister"
     }
 
-    static func runIfRequested(arguments: [String] = CommandLine.arguments) -> Bool {
+    static func runIfRequested(arguments: [String] = Swift.CommandLine.arguments) -> Bool {
         guard let action = Action.allCases.first(where: { arguments.contains($0.rawValue) }) else { return false }
         let backend = LoginItemBackends.make()
         func alreadyOn() -> Bool { [.enabled, .requiresApproval].contains(backend.status) }
 
-        var problem: String?
-        do {
-            if action == .register {
+        func perform() throws {
+            switch action {
+            case .register:
                 UserDefaults.standard.set(true, forKey: LoginItemManager.wantedDefaultsKey)
                 if !alreadyOn() { try backend.register() }
-            } else if action == .unregister {
+            case .unregister:
                 UserDefaults.standard.set(false, forKey: LoginItemManager.wantedDefaultsKey)
                 if alreadyOn() { try backend.unregister() }
+            case .status:
+                break
             }
-        } catch {
-            problem = error.localizedDescription
+        }
+
+        var problem: String?
+        if case .failure(let failure) = Result(catching: perform) {
+            problem = failure.localizedDescription
         }
 
         var lines = ["\(backend.methodName):\(statusName(backend.status))"]
@@ -287,12 +294,12 @@ enum LoginItemCommandLine {
     }
 
     private static func statusName(_ status: SMAppService.Status) -> String {
-        switch status {
-        case .notFound: return "notFound"
-        case .requiresApproval: return "requiresApproval"
-        case .enabled: return "enabled"
-        case .notRegistered: return "notRegistered"
-        @unknown default: return "unknown(\(status.rawValue))"
-        }
+        let names: [SMAppService.Status: String] = [
+            .notFound: "notFound",
+            .requiresApproval: "requiresApproval",
+            .enabled: "enabled",
+            .notRegistered: "notRegistered",
+        ]
+        return names[status] ?? "unknown(\(status.rawValue))"
     }
 }

@@ -13,7 +13,7 @@ enum Shot {
         _ = NSApplication.shared
         // 另外用真实用量数据把动态显示的结果构建一遍，打印出来核对（窗口选择、百分比、悬停提示）。
         if CommandLine.arguments.contains("--with-usage") {
-            let usage = DataLoader.loadSync()
+            let usage = UsageFeedLoader.loadSync()
             for choice in DynamicWindowChoice.allCases {
                 var settings = DynamicMenuBarSettings()
                 settings.window = choice
@@ -152,12 +152,12 @@ enum Shot {
     static func doubaoPackageSamples() -> [MiniPanelContent] {
         let now = Date()
         let epoch = Int(now.timeIntervalSince1970)
-        func usage(status: String, updated: Int) -> Usage? {
+        func usage(status: String, updated: Int) -> UsageSnapshot? {
             let zero: [String: Any] = ["sessions": 7, "session_ids": []]
             let empty: [String: Any] = [
                 "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0, "reason": 0, "thoughts": 0,
                 "tokens": 0, "cost": 0, "models": [], "sessions": 0, "tasks": 0, "completed": 0, "failed": 0]
-            let ranges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, empty) })
+            let ranges = Dictionary(uniqueKeysWithValues: TimeSpan.allCases.map { ($0.rawValue, empty) })
             var json: [String: Any] = [:]
             for tool in ["codex", "gemini", "grok", "hermes", "openclaw", "opencode"] { json[tool] = ["ranges": ranges] }
             json["claude"] = ["ranges": ranges, "session_name": "", "session_total": 0]
@@ -170,7 +170,7 @@ enum Shot {
                               ["name": "活动赠送额度", "category": 3, "used": 57, "total": 200, "used_percent": 28.5, // l10n-ignore
                                "end_time_ms": (epoch + 9 * 86400 + 3600) * 1000, "time_type": 2]],
                     "has_more": true]]]
-            return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? Usage.decode(from: $0) }
+            return (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? UsageSnapshot.decode(from: $0) }
         }
         let events = [ToolActivityEvent(tool: .doubaowork, at: now)]
         return [usage(status: "connected", updated: epoch - 60), usage(status: "login_required", updated: epoch - 19 * 86400)]
@@ -262,12 +262,12 @@ enum Shot {
 
     /// 截图用的数据：加 `--usage /path/usage.json` 就直接渲染这份数据（不跑采集器），
     /// 否则跑一遍采集器读本机真实数据。
-    static func loadUsageForShot() -> Usage? {
+    static func loadUsageForShot() -> UsageSnapshot? {
         if let idx = CommandLine.arguments.firstIndex(of: "--usage"),
            CommandLine.arguments.count > idx + 1 {
             let url = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
             do {
-                return try Usage.decode(from: Data(contentsOf: url))
+                return try UsageSnapshot.decode(from: Data(contentsOf: url))
             } catch {
                 fputs("Tokei --usage: \(error)\n", stderr)
                 return nil
@@ -318,7 +318,7 @@ enum Shot {
             let store = Store(offline: isOffline)
             store.usage = usage
             store.lastUpdated = L("预览")
-            let content = PanelView(store: store, scrollable: false)
+            let content = PanelRoot(store: store, scrollable: false)
                 .environment(\.colorScheme, scheme)
             let renderer = ImageRenderer(content: content)
             renderer.scale = 2
@@ -394,7 +394,7 @@ enum Shot {
             var windowHeight: CGFloat = 640
             if let i = CommandLine.arguments.firstIndex(of: "--window-height"), CommandLine.arguments.count > i + 1,
                let h = Double(CommandLine.arguments[i + 1]) { windowHeight = CGFloat(h) }
-            let layout = PanelLayoutContext(contentSize: CGSize(width: Theme.panelWidth, height: windowHeight))
+            let layout = PanelSizingContext(contentSize: CGSize(width: Theme.panelWidth, height: windowHeight))
             if CommandLine.arguments.contains("--lazy-test") {
                 // 合成的懒加载列表：检查「先滚一遍再截」能截到没滚到过的行。
                 let lazyHost = NSHostingView(rootView: ScrollView {
@@ -413,7 +413,7 @@ enum Shot {
                       ImageExport.writePNG(image, to: path) else { exit(1) }
                 exit(0)
             }
-            let host = NSHostingView(rootView: PanelView(store: store, layout: layout))
+            let host = NSHostingView(rootView: PanelRoot(store: store, layout: layout))
             host.sizingOptions = []
             store.snapshotHost = host
             // 和真实面板一样的窗口（无边框 NSPanel）；放在屏幕上的真实位置，但完全透明，用户看不到。
@@ -429,8 +429,8 @@ enum Shot {
             var finished = false
             let modeName = CommandLine.arguments.firstIndex(of: "--mode").flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil } ?? "cards"
             let context = PageShareImage.Context(
-                tint: Theme.accent, label: modeName == "cards" ? RangeKey.today.label : modeName,
-                footer: [L("Tokei · 知度"), UsageSummaryBuilder.formatUpdatedLine(store.lastUpdated)]
+                tint: Theme.accent, label: modeName == "cards" ? TimeSpan.today.label : modeName,
+                footer: [L("Tokei · 知度"), UsageDigestBuilder.formatUpdatedLine(store.lastUpdated)]
                     .compactMap { $0 }.joined(separator: " · "))
             if let card {
                 image = PageShareImage.captureCard(id: card, host: host, store: store, context: context)
@@ -486,7 +486,7 @@ enum Shot {
             do {
                 let data = try Data(contentsOf: URL(fileURLWithPath: path))
                 ResetMonitor.shared(source).usePreview(try ResetFeed.decode(data))
-                PanelView.resetPreviewSources.insert(source)
+                PanelRoot.resetPreviewSources.insert(source)
             } catch {
                 fputs("Tokei --reset-feed \(source.slug): \(error)\n", stderr)
             }
@@ -523,7 +523,7 @@ enum Shot {
             }
             if let s = CommandLine.arguments.firstIndex(of: "--news-section"), CommandLine.arguments.count > s + 1,
                let section = NewsSection(rawValue: CommandLine.arguments[s + 1]) {
-                PanelView.initialNewsSection = section
+                PanelRoot.initialNewsSection = section
             }
         }
         // --update-tag <版本号> [--update-skipped]：渲染「有新版本」/「已跳过」，不联网。
@@ -550,13 +550,13 @@ enum Shot {
                 d.hours = (0..<24).map { ($0 * 37) % 90 + 5 }
                 // 离屏渲染画不出 ScrollView 的内容，所以这里不套滚动视图。
                 content = AnyView(
-                    WrappedView(data: d, period: .constant(.all))
+                    RecapView(data: d, period: .constant(.all))
                         .padding(Theme.outerPad)
                         .frame(width: Theme.panelWidth, alignment: .top)
                         .background { OffscreenGlass() }
                         .environment(\.colorScheme, scheme))
             } else {
-                content = AnyView(PanelView(store: store, scrollable: false)
+                content = AnyView(PanelRoot(store: store, scrollable: false)
                     .environment(\.colorScheme, scheme))
             }
             let renderer = ImageRenderer(content: content)
@@ -579,7 +579,7 @@ enum ShareShot {
             exit(1)
         }
         let toolID = CommandLine.arguments[toolIdx + 1]
-        PanelView.initialExpandedTools.insert(toolID)
+        PanelRoot.initialExpandedTools.insert(toolID)
         Shot.pageShot(path: path, card: toolID)
     }
 }

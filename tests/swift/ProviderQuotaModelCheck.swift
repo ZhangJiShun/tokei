@@ -22,7 +22,7 @@ private func sixRanges(_ overrides: [String: String] = [:], fill: String) -> Str
 struct ProviderQuotaModelCheck {
     static func main() throws {
         // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
-        L10n.forcedLanguage = .zh
+        Lingo.forcedLanguage = AppLanguage.zh
         if CommandLine.arguments.contains("--usage-stdin") {
             try disabledProvidersDecode()
             print("provider quota usage decode passed")
@@ -39,11 +39,11 @@ struct ProviderQuotaModelCheck {
 
     /// 从标准输入读一份完整 Usage：没启用的几个第三方额度都应解码成「不可用」。
     private static func disabledProvidersDecode() throws {
-        let usage = try JSONDecoder().decode(Usage.self, from: FileHandle.standardInput.readDataToEndOfFile())
-        try must(!usage.cursor.available, "未启用的 Cursor 应解码为不可用")
-        try must(!usage.zed.available, "未启用的 Zed 应解码为不可用")
-        try must(!usage.sub2api.available, "未启用的 Sub2API 应解码为不可用")
-        try must(!usage.zai.available, "未启用的 z.ai 应解码为不可用")
+        let usage = try JSONDecoder().decode(UsageSnapshot.self, from: FileHandle.standardInput.readDataToEndOfFile())
+        try must(!usage.cursorStat.isAvailable, "未启用的 Cursor 应解码为不可用")
+        try must(!usage.zedStat.isAvailable, "未启用的 Zed 应解码为不可用")
+        try must(!usage.sub2apiStat.isAvailable, "未启用的 Sub2API 应解码为不可用")
+        try must(!usage.zaiStat.isAvailable, "未启用的 z.ai 应解码为不可用")
     }
 
     private static func fullQuota() throws {
@@ -56,22 +56,22 @@ struct ProviderQuotaModelCheck {
          "usage": {"ranges": \(sixRanges(["today": today, "year": #"{"coverage": "近30天"}"#], fill: "{}"))},
          "source": "fixture", "updated": 1787702400, "stale": false}
         """
-        let quota = try decode(ProviderQuotaStat.self, json)
-        try must(quota.available && quota.plan == "Pro", "可用状态与套餐")
-        try must(quota.windows.first?.used_pct == 35.5, "窗口已用百分比")
-        try must(quota.windows.first?.window_minutes == 10080, "窗口时长")
-        try must(quota.details.first?.secondary == "USD", "明细的次要文字")
-        let used = quota.usage?.ranges
+        let quota = try decode(ProviderQuotaReport.self, json)
+        try must(quota.isAvailable && quota.planName == "Pro", "可用状态与套餐")
+        try must(quota.quotaWindows.first?.usedShare == 35.5, "窗口已用百分比")
+        try must(quota.quotaWindows.first?.windowLengthMin == 10080, "窗口时长")
+        try must(quota.detailRows.first?.secondaryText == "USD", "明细的次要文字")
+        let used = quota.usageStats?.periods
         try must(used?.today.totalTokens == 205, "用量 token 合计")
-        try must(used?.today.requests == 2, "用量请求数")
-        try must(used?.today.models.first?.tokens == 205, "按模型的 token")
-        try must(used?.year.coverage == "近30天", "区间覆盖范围说明")
+        try must(used?.today.requestCount == 2, "用量请求数")
+        try must(used?.today.modelRows.first?.tokensReported == 205, "按模型的 token")
+        try must(used?.year.coverageNote == "近30天", "区间覆盖范围说明")
     }
 
     private static func emptyQuota() throws {
-        let blank = try decode(ProviderQuotaStat.self, "{}")
-        try must(!blank.available, "空对象应为不可用")
-        try must(blank.windows.isEmpty && blank.details.isEmpty, "空对象没有窗口和明细")
+        let blank = try decode(ProviderQuotaReport.self, "{}")
+        try must(!blank.isAvailable, "空对象应为不可用")
+        try must(blank.quotaWindows.isEmpty && blank.detailRows.isEmpty, "空对象没有窗口和明细")
     }
 
     private static func grokBot() throws {
@@ -80,16 +80,16 @@ struct ProviderQuotaModelCheck {
          "quota": {"available": true, "plan": "X Premium+",
                    "windows": [{"id": "grok-bot-period", "title": "本周期额度", "used_pct": 12.5}]}}
         """
-        let stat = try decode(GrokBotStat.self, json)
-        try must(stat.ranges.today.calls == 2, "Grok Bot 回复次数")
-        try must(stat.ranges.today.tools == 1, "Grok Bot 工具调用数")
-        try must(stat.quota.windows.first?.used_pct == 12.5, "Grok Bot 额度")
+        let stat = try decode(GrokBotReport.self, json)
+        try must(stat.periods.today.callCount == 2, "Grok Bot 回复次数")
+        try must(stat.periods.today.toolCallCount == 1, "Grok Bot 工具调用数")
+        try must(stat.quotaSnapshot.quotaWindows.first?.usedShare == 12.5, "Grok Bot 额度")
     }
 
     private static func geminiRanges() throws {
         let nothing = #"{"hit": 0, "in": 0, "out": 0, "cached": 0, "thoughts": 0, "cost": 0, "models": [], "sessions": 0}"#
         let some = #"{"hit": 75, "in": 100, "out": 20, "cached": 30, "thoughts": 10, "cost": 1.25, "models": [], "sessions": 1}"#
-        let ranges = try decode(GeminiRanges.self, sixRanges(
+        let ranges = try decode(GeminiSpans.self, sixRanges(
             ["today": nothing, "last_week": nothing], fill: some))
         try must(!ranges.get(.today).hasUsage, "所选区间为空时，Gemini 卡片应保持隐藏")
         try must(ranges.get(.yesterday).hasUsage, "所选区间有用量时，Gemini 卡片应出现")
@@ -98,20 +98,20 @@ struct ProviderQuotaModelCheck {
 
     private static func historySamples() throws {
         let json = """
-        {"available":true,"stale":false,"windows":[
+        {"stale":false,"available":true,"windows":[
           {"id":"full","used_pct":0,"reset":2001}, {"id":"empty","used_pct":100},
           {"id":"expired","used_pct":30,"reset":2000}, {"id":"unknown","used_pct":0,"usage_known":false},
           {"id":"missing"}, {"id":"invalid","used_pct":-1}, {"id":"invalid-high","used_pct":101},
           {"id":"","used_pct":20}]}
         """
-        let quota = try decode(ProviderQuotaStat.self, json)
+        let quota = try decode(ProviderQuotaReport.self, json)
         let noon = Date(timeIntervalSince1970: 2000)
         try must(quota.remainingByWindow(at: noon) == ["full": 100, "empty": 0], "只记已知且未过期的读数；真实的 0 和 100 要保留")
         var copy = quota
-        copy.stale = true
+        copy.staleFlag = true
         try must(copy.remainingByWindow(at: noon).isEmpty, "过期的额度不能当成新采样")
-        copy.stale = false
-        copy.available = false
+        copy.staleFlag = false
+        copy.isAvailable = false
         try must(copy.remainingByWindow(at: noon).isEmpty, "不可用的额度要跳过")
     }
 
@@ -121,9 +121,9 @@ struct ProviderQuotaModelCheck {
           {"id":"antigravity-gemini-5h","used_pct":11,"reset":3000,"updated":1990,"stale":false},
           {"id":"antigravity-gemini-weekly","used_pct":0,"reset":9000,"updated":1000,"stale":true}]}
         """
-        let quota = try decode(ProviderQuotaStat.self, json)
-        let (fresh, old) = (quota.windows[0], quota.windows[1])
-        try must(quota.windows.count == 2 && old.stale == true, "单个窗口的过期字段要能解码")
+        let quota = try decode(ProviderQuotaReport.self, json)
+        let (fresh, old) = (quota.quotaWindows[0], quota.quotaWindows[1])
+        try must(quota.quotaWindows.count == 2 && old.staleFlag == true, "单个窗口的过期字段要能解码")
         try must(!quota.windowIsStale(fresh), "新鲜窗口保持新鲜")
         try must(quota.windowIsStale(old), "过期窗口要报告过期")
         try must(quota.windowUpdated(old) == 1000, "窗口更新时间优先取窗口自己的")

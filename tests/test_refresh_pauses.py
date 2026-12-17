@@ -57,7 +57,7 @@ class RefreshPauseTests(unittest.TestCase):
         pauses = app[app.index('private func observeRefreshPauses'):app.index('private func observePanelEnvironment')]
         self.assertIn('activityExpiryTimer?.invalidate()', pauses)
 
-        doubao_obs = app[app.index('DoubaoWorkQuotaBridge.changed'):app.index('PanelView.syncProviderQuotaConfigOnLaunch')]
+        doubao_obs = app[app.index('DoubaoWorkQuotaBridge.changed'):app.index('PanelRoot.syncProviderQuotaConfigOnLaunch')]
         self.assertIn('refreshPauseReasons.isEmpty', doubao_obs)
 
         claude_watch = app[app.index('private func setUpClaudeAccountWatch'):app.index('private func seedToolActivityFromLogs')]

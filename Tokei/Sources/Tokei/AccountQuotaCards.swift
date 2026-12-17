@@ -8,35 +8,35 @@ private struct CardDivider: View {
 // MARK: - Codex
 
 struct CodexAccountCard: View {
-    var codex: CodexStat
+    var codex: CodexReport
     var now: Int = Int(Date().timeIntervalSince1970)
     @AppStorage("accountsCodexWakeExpanded") private var wakeExpanded = AccountsShot.expand
 
     /// 有任何可显示的东西才出这张卡（没装 Codex 的人不用看到一张空卡）。
-    static func hasContent(_ c: CodexStat) -> Bool { AccountVisibility.codex(c) }
+    static func hasContent(_ c: CodexReport) -> Bool { AccountVisibility.codex(c) }
 
     private var windows: [AccountWindow] {
-        [AccountWindow(id: "5h", title: "5h", remaining: remainingPercent(codex.p5), reset: codex.r5, tier: 0,
-                       stale: codex.p5_stale == true, minutes: 300),
-         AccountWindow(id: "week", title: L("周"), remaining: remainingPercent(codex.pw), reset: codex.rw, tier: 1,
-                       stale: codex.pw_stale == true, minutes: 10_080)]
+        [AccountWindow(id: "5h", title: "5h", remaining: remainingPercent(codex.fiveHourPercent), reset: codex.fiveHourResetTime, tier: 0,
+                       stale: codex.fiveHourIsStale == true, minutes: 300),
+         AccountWindow(id: "week", title: L("周"), remaining: remainingPercent(codex.weekPercent), reset: codex.weekResetTime, tier: 1,
+                       stale: codex.weekIsStale == true, minutes: 10_080)]
     }
 
     var body: some View {
-        Card(tint: Theme.codex) {
+        SurfaceCard(tint: Theme.codex) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .tool(.codex), name: "Codex") { EmptyView() }
-                AccountIdentityLine(identity: codex.account?.email, plan: codex.plan, tint: Theme.codex,
-                                    status: codex.auth_expired == true
+                AccountIdentityLine(identity: codex.accountLabel?.accountEmail, plan: codex.planName, tint: Theme.codex,
+                                    status: codex.loginExpired == true
                                         ? (L("登录已过期"), Theme.warnOrange)
                                         : (L("当前"), Theme.okGreen))
-                if codex.p5 == nil && codex.pw == nil {
+                if codex.fiveHourPercent == nil && codex.weekPercent == nil {
                     CardNote(text: L("还没读到额度"))
                 } else {
                     AccountWindowsView(windows: windows, tint: Theme.codex)
                     AccountPaceLine(windows: windows)
                 }
-                if codex.auth_expired == true {
+                if codex.loginExpired == true {
                     QuotaAuthDiagnosticBanner(
                         message: L("Codex 登录已失效，实时额度暂停更新"),
                         buttonTitle: L("去重新登录")
@@ -45,9 +45,9 @@ struct CodexAccountCard: View {
                     }
                 }
                 AccountSubscriptionSlot(base: SubscriptionCatalog.codexEntry(codex), now: now)
-                UpdatedLine(updated: codex.q_updated)
+                UpdatedLine(updated: codex.quotaUpdatedAt)
                 CardDivider()
-                CodexWakeSection(email: codex.account?.email, expanded: $wakeExpanded)
+                CodexWakeSection(email: codex.accountLabel?.accountEmail, expanded: $wakeExpanded)
             }
         }
     }
@@ -168,7 +168,7 @@ private struct SubscriptionStrip: View {
 // MARK: - Claude（多账号：卡头分段控件；自动唤醒与会话同步跟着所选账号走）
 
 struct ClaudeAccountsCard: View {
-    var claude: ClaudeStat
+    var claude: ClaudeReport
     @ObservedObject var sync: AccountSync
     @ObservedObject private var orchestrator = WakeOrchestrator.shared
     /// 对调编号、改了邮箱 / 套餐之后让面板重读一次。
@@ -186,16 +186,16 @@ struct ClaudeAccountsCard: View {
 
     var body: some View {
         // 当前登录的账号排第一（最左边），其余按编号；换号后新登录的自动挪到第一个。
-        let all = claude.accounts ?? []
-        let order = AccountSegment.order(numbers: all.map(\.number), live: all.filter(\.live).map(\.number))
-        let accounts = order.compactMap { n in all.first { $0.number == n } }
-        let shown = AccountSegment.shown(numbers: accounts.map(\.number),
-                                         live: accounts.filter(\.live).map(\.number), picked: picked)
-        Card(tint: Theme.claude) {
+        let all = claude.accountRows ?? []
+        let order = AccountSegment.order(numbers: all.map(\.accountBadge), live: all.filter(\.isSignedIn).map(\.accountBadge))
+        let accounts = order.compactMap { n in all.first { $0.accountBadge == n } }
+        let shown = AccountSegment.shown(numbers: accounts.map(\.accountBadge),
+                                         live: accounts.filter(\.isSignedIn).map(\.accountBadge), picked: picked)
+        SurfaceCard(tint: Theme.claude) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .tool(.claude), name: "Claude") {
                     if accounts.count >= 2, let shown {
-                        ChoiceSegmented(options: accounts.map { ($0.number, $0.live ? L("当前") : L("未登录")) },
+                        ChoiceSegmented(options: accounts.map { ($0.accountBadge, $0.isSignedIn ? L("当前") : L("未登录")) },
                                         selection: Binding(get: { shown }, set: { v in withAnimation(Motion.page) { picked = v } }),
                                         badge: { $0 })
                             .frame(width: 168)
@@ -203,9 +203,9 @@ struct ClaudeAccountsCard: View {
                         Text(L("读自本机缓存")).font(.system(size: Theme.fontSize(10.5))).foregroundStyle(Theme.tTertiary)
                     }
                 }
-                if accounts.count >= 2, let account = accounts.first(where: { $0.number == shown }) {
+                if accounts.count >= 2, let account = accounts.first(where: { $0.accountBadge == shown }) {
                     accountBody(account)
-                        .id(account.number)
+                        .id(account.accountBadge)
                         .transition(.opacity)
                     // 下面两行属于整个 Claude（两个账号共用），切换账号时不动。
                     CardDivider()
@@ -232,20 +232,20 @@ struct ClaudeAccountsCard: View {
         return list
     }
 
-    private func accountBody(_ a: ClaudeAccountStat) -> some View {
+    private func accountBody(_ a: ClaudeAccountReport) -> some View {
         let _ = orchestrator.revision
-        let list = windows(q5: a.q5, r5: a.q5_reset, s5: a.q5_stale == true,
-                           q7: a.q7, r7: a.q7_reset, s7: a.q7_stale == true,
-                           qf: a.qf, rf: a.qf_reset, sf: a.qf_stale == true,
-                           readAt: a.live ? nil : a.q_updated)
-        let staleDiagnostic: WakeAuthHealth? = (!a.live && (a.q5_stale == true || a.q7_stale == true))
-            ? orchestrator.claudeQuotaDiagnostic(forOrg: a.org, number: a.number)
+        let list = windows(q5: a.fiveHourPct, r5: a.fiveHourResetAt, s5: a.fiveHourStale == true,
+                           q7: a.weekPct, r7: a.weekResetAt, s7: a.weekStale == true,
+                           qf: a.fableWeekPct, rf: a.fableWeekResetAt, sf: a.fableWeekStale == true,
+                           readAt: a.isSignedIn ? nil : a.quotaUpdatedAt)
+        let staleDiagnostic: WakeAuthHealth? = (!a.isSignedIn && (a.fiveHourStale == true || a.weekStale == true))
+            ? orchestrator.claudeQuotaDiagnostic(forOrg: a.orgKey, number: a.accountBadge)
             : nil
         return VStack(alignment: .leading, spacing: 10) {
-            AccountIdentityLine(identity: a.email ?? L("账号 %@", "\(a.number)"), plan: a.plan, tint: Theme.claude,
-                                status: a.live ? (L("当前登录"), Theme.okGreen) : (L("未登录"), Theme.warnOrange))
+            AccountIdentityLine(identity: a.accountEmail ?? L("账号 %@", "\(a.accountBadge)"), plan: a.planName, tint: Theme.claude,
+                                status: a.isSignedIn ? (L("当前登录"), Theme.okGreen) : (L("未登录"), Theme.warnOrange))
             AccountWindowsView(windows: list, tint: Theme.claude)
-            if a.live { AccountPaceLine(windows: list) }
+            if a.isSignedIn { AccountPaceLine(windows: list) }
             if let diag = staleDiagnostic {
                 switch diag {
                 case .expired:
@@ -275,22 +275,22 @@ struct ClaudeAccountsCard: View {
             }
             AccountSubscriptionSlot(base: SubscriptionCatalog.claudeEntry(a),
                                     onClaudeEdit: { ClaudeAccountProfileEditor.present(for: a) { onChange() } })
-            UpdatedLine(updated: a.q_updated)
+            UpdatedLine(updated: a.quotaUpdatedAt)
         }
     }
 
-    private func wakeItems(for accounts: [ClaudeAccountStat]) -> [WakeDisplayItem] {
+    private func wakeItems(for accounts: [ClaudeAccountReport]) -> [WakeDisplayItem] {
         let allTargets = orchestrator.targets(for: "claude")
         var ordered: [WakeDisplayItem] = []
         var usedIds = Set<WakeTargetID>()
         for acct in accounts {
-            if let target = orchestrator.claudeTarget(forOrg: acct.org, number: acct.number),
+            if let target = orchestrator.claudeTarget(forOrg: acct.orgKey, number: acct.accountBadge),
                !usedIds.contains(target.id) {
                 usedIds.insert(target.id)
                 ordered.append(WakeDisplayItem(
                     target: target,
-                    badgeNumber: acct.number,
-                    email: acct.email,
+                    badgeNumber: acct.accountBadge,
+                    email: acct.accountEmail,
                     tint: Theme.claude
                 ))
             }
@@ -309,10 +309,10 @@ struct ClaudeAccountsCard: View {
     /// 方案 C：「自动唤醒」「换号与同步」各收成一行摘要，点开是对齐两边的分组（苹果分组列表的写法：组 + 组下说明）。
     /// 换号 / 同步 / 录入进行中、完成或失败时自动展开，进度不会被收起来。
     @ViewBuilder
-    private func sharedRows(_ accounts: [ClaudeAccountStat], shown: Int?) -> some View {
+    private func sharedRows(_ accounts: [ClaudeAccountReport], shown: Int?) -> some View {
         let wakeItems = wakeItems(for: accounts)
-        let targetStat = accounts.first { $0.number == shown && !$0.live } ?? accounts.first { !$0.live }
-        let target = targetStat.map { ClaudeSwitchTarget(number: $0.number, org: $0.org, email: $0.email) }
+        let targetStat = accounts.first { $0.accountBadge == shown && !$0.isSignedIn } ?? accounts.first { !$0.isSignedIn }
+        let target = targetStat.map { ClaudeSwitchTarget(number: $0.accountBadge, org: $0.orgKey, email: $0.accountEmail) }
         let syncBusy = sync.phase != .idle
         let syncOpen = syncBusy ? !syncCollapsedWhileBusy : syncExpanded
         VStack(alignment: .leading, spacing: 4) {
@@ -371,26 +371,26 @@ struct ClaudeAccountsCard: View {
 
     @ViewBuilder
     private var singleAccountBody: some View {
-        if claude.q5 != nil || claude.q7 != nil {
-            let list = windows(q5: claude.q5, r5: claude.q5_reset, s5: claude.q5_stale == true,
-                               q7: claude.q7, r7: claude.q7_reset, s7: claude.q7_stale == true,
-                               qf: claude.qf, rf: claude.qf_reset, sf: claude.qf_stale == true, readAt: nil)
+        if claude.fiveHourPct != nil || claude.weekPct != nil {
+            let list = windows(q5: claude.fiveHourPct, r5: claude.fiveHourResetAt, s5: claude.fiveHourStale == true,
+                               q7: claude.weekPct, r7: claude.weekResetAt, s7: claude.weekStale == true,
+                               qf: claude.fableWeekPct, rf: claude.fableWeekResetAt, sf: claude.fableWeekStale == true, readAt: nil)
             AccountWindowsView(windows: list, tint: Theme.claude)
             AccountPaceLine(windows: list)
-            if let until = claude.subscription_until,
+            if let until = claude.subscriptionEndsAt,
                let state = CodexSubscriptionState.resolve(
                    until: until,
                    now: Int(Date().timeIntervalSince1970),
-                   quotaFresh: (claude.q5 != nil && claude.q5_stale != true) || (claude.q7 != nil && claude.q7_stale != true)
+                   quotaFresh: (claude.fiveHourPct != nil && claude.fiveHourStale != true) || (claude.weekPct != nil && claude.weekStale != true)
                ) {
                 SubscriptionStrip(
                     state: state,
                     until: until,
-                    dateOnly: claude.subscription_source == ClaudeSubscriptionSource.manual.rawValue,
-                    manual: claude.subscription_source == ClaudeSubscriptionSource.manual.rawValue
+                    dateOnly: claude.subscriptionOrigin == ClaudeSubscriptionSource.manual.rawValue,
+                    manual: claude.subscriptionOrigin == ClaudeSubscriptionSource.manual.rawValue
                 )
             }
-            UpdatedLine(updated: claude.q_updated)
+            UpdatedLine(updated: claude.quotaUpdatedAt)
         } else {
             CardNote(text: L("还没读到额度"))
         }
@@ -404,22 +404,22 @@ struct ClaudeAccountsCard: View {
 /// Claude 卡「账号管理」展开后的内容：每个账号一行（编号、登录状态、邮箱 / 套餐，可编辑），两个账号时可对调编号，
 /// 加上「总览里隐藏未登录的账号」。存储和副作用与原来设置页的「Claude 账号」完全一样。
 struct ClaudeAccountManageGroup: View {
-    var accounts: [ClaudeAccountStat]
+    var accounts: [ClaudeAccountReport]
     var onChange: () -> Void
     @AppStorage("claudeHideSignedOut") private var hideSignedOut = false
 
     var body: some View {
-        let sorted = accounts.sorted { $0.number < $1.number }
+        let sorted = accounts.sorted { $0.accountBadge < $1.accountBadge }
         VStack(alignment: .leading, spacing: 6) {
             AccountInsetGroup {
                 ForEach(Array(sorted.enumerated()), id: \.element.id) { index, a in
                     if index > 0 { Rectangle().fill(Theme.separator).frame(height: 0.5).padding(.leading, 24) }
                     HStack(spacing: 8) {
-                        AccountBadge(number: a.number, tint: Theme.claude, size: 16)
+                        AccountBadge(number: a.accountBadge, tint: Theme.claude, size: 16)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(a.live ? L("当前登录") : L("未登录"))
+                            Text(a.isSignedIn ? L("当前登录") : L("未登录"))
                                 .font(.system(size: Theme.fontSize(11.5)))
-                                .foregroundStyle(a.live ? Theme.okGreen : Theme.warnOrange)
+                                .foregroundStyle(a.isSignedIn ? Theme.okGreen : Theme.warnOrange)
                             Text(Self.profileLine(a))
                                 .font(.num(Theme.fontSize(9.5)))
                                 .foregroundStyle(Theme.tTertiary)
@@ -440,7 +440,7 @@ struct ClaudeAccountManageGroup: View {
                         Spacer(minLength: 8)
                         SettingsActionButton(icon: "arrow.left.arrow.right", title: L("对调编号")) {
                             let swapped = ClaudeAccounts.mutate { registry in
-                                ClaudeAccounts.swapNumbers(sorted[0].org, sorted[1].org, in: &registry)
+                                ClaudeAccounts.swapNumbers(sorted[0].orgKey, sorted[1].orgKey, in: &registry)
                             }
                             if swapped { onChange() }
                         }
@@ -463,36 +463,36 @@ struct ClaudeAccountManageGroup: View {
     }
 
     /// 账号行的第二行：填了邮箱 / 套餐就显示它们（有到期日顺带拼短日期），没填显示组织 ID 前 8 位。
-    static func profileLine(_ a: ClaudeAccountStat) -> String {
-        var parts = [a.email, a.plan?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
-        if let until = a.subscription_until, until > 0 {
+    static func profileLine(_ a: ClaudeAccountReport) -> String {
+        var parts = [a.accountEmail, a.planName?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
+        if let until = a.subscriptionEndsAt, until > 0 {
             let f = DateFormatter()
             f.dateFormat = "MM-dd"
             parts.append(L("%@ 到期", f.string(from: Date(timeIntervalSince1970: TimeInterval(until)))))
         }
-        return parts.isEmpty ? L("组织 %@", String(a.org.prefix(8)) + "…") : parts.joined(separator: " · ")
+        return parts.isEmpty ? L("组织 %@", String(a.orgKey.prefix(8)) + "…") : parts.joined(separator: " · ")
     }
 }
 
 // MARK: - Grok
 
 struct GrokAccountCard: View {
-    var grok: GrokStat
+    var grok: GrokReport
     var liveEnabled: Bool
     var onOpenSettings: () -> Void
 
-    static func isVisible(_ g: GrokStat, liveEnabled: Bool) -> Bool { AccountVisibility.grok(g, liveEnabled: liveEnabled) }
+    static func isVisible(_ g: GrokReport, liveEnabled: Bool) -> Bool { AccountVisibility.grok(g, liveEnabled: liveEnabled) }
 
     var body: some View {
         let state = GrokQuotaCardState.resolve(
-            hasQuota: grok.pct != nil, authExpired: grok.auth_expired == true,
+            hasQuota: grok.usedPctNow != nil, authExpired: grok.loginExpired == true,
             liveEnabled: liveEnabled, loginFileExists: GrokQuotaCardState.loginFileExists())
-        Card(tint: Theme.grok) {
+        SurfaceCard(tint: Theme.grok) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .mask("grok", Theme.tPrimary), name: "Grok") {
                     switch state {
                     case .reading:
-                        if let plan = grok.plan, !plan.isEmpty { AccountChip(text: plan, color: Theme.grok) }
+                        if let plan = grok.planName, !plan.isEmpty { AccountChip(text: plan, color: Theme.grok) }
                     case .authExpired, .noLogin:
                         statusText(state == .authExpired ? L("登录已过期") : L("未登录"), color: Theme.warnOrange)
                     case .liveOff:
@@ -503,13 +503,13 @@ struct GrokAccountCard: View {
                 }
                 switch state {
                 case .reading:
-                    let list = [AccountWindow(id: "cycle", title: L("本周期额度"), remaining: remainingPercent(grok.pct),
-                                              reset: grok.reset, tier: 0, stale: grok.stale == true, minutes: nil)]
+                    let list = [AccountWindow(id: "cycle", title: L("本周期额度"), remaining: remainingPercent(grok.usedPctNow),
+                                              reset: grok.resetEpoch, tier: 0, stale: grok.staleFlag == true, minutes: nil)]
                     AccountWindowsView(windows: list, tint: Theme.grok)
-                    if grok.source == "log" {
+                    if grok.dataSource == "log" {
                         CardNote(text: L("读自本机日志，可能不是最新"))
                     }
-                    UpdatedLine(updated: grok.q_updated)
+                    UpdatedLine(updated: grok.quotaUpdatedAt)
                 case .authExpired:
                     CardNote(text: L("Grok 登录已过期，下次运行 grok 时会自动续期，之后这里就有额度。"),
                              color: Theme.warnOrange)
@@ -545,36 +545,36 @@ struct GrokAccountCard: View {
 // MARK: - Grok Bot
 
 struct GrokBotAccountCard: View {
-    var quota: ProviderQuotaStat
+    var quota: ProviderQuotaReport
     var queryEnabled: Bool
 
-    static func isVisible(_ q: ProviderQuotaStat, queryEnabled: Bool) -> Bool {
+    static func isVisible(_ q: ProviderQuotaReport, queryEnabled: Bool) -> Bool {
         AccountVisibility.grokBot(q, queryEnabled: queryEnabled)
     }
 
     var body: some View {
-        let windows = quota.windows.filter { $0.usage_known && $0.used_pct != nil }
+        let windows = quota.quotaWindows.filter { $0.usageKnown && $0.usedShare != nil }
         let list = windows.enumerated().map { i, w in
-            AccountWindow(id: w.id.isEmpty ? "w\(i)" : w.id, title: w.title, remaining: remainingPercent(w.used_pct),
-                          reset: w.reset, tier: i, stale: quota.stale, minutes: w.window_minutes.map(Double.init))
+            AccountWindow(id: w.id.isEmpty ? "w\(i)" : w.id, title: w.windowHeading, remaining: remainingPercent(w.usedShare),
+                          reset: w.resetEpoch, tier: i, stale: quota.staleFlag, minutes: w.windowLengthMin.map(Double.init))
         }
-        Card(tint: Theme.grokBot) {
+        SurfaceCard(tint: Theme.grokBot) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .mask("grok", Theme.grokBot), name: "Grok Bot") {
-                    if let plan = quota.plan, !plan.isEmpty { AccountChip(text: plan, color: Theme.grokBot) }
+                    if let plan = quota.planName, !plan.isEmpty { AccountChip(text: plan, color: Theme.grokBot) }
                 }
-                if let account = quota.account, !account.isEmpty {
+                if let account = quota.accountLabel, !account.isEmpty {
                     AccountIdentityLine(identity: account, plan: nil, tint: Theme.grokBot)
                 }
                 if list.isEmpty {
-                    CardNote(text: quota.available ? L("还没读到额度")
+                    CardNote(text: quota.isAvailable ? L("还没读到额度")
                                                    : L("官方数据暂时不可用，Tokei 将自动重试"))
                 } else {
                     AccountWindowsView(windows: list, tint: Theme.grokBot)
                     AccountPaceLine(windows: list)
                 }
                 AccountSubscriptionSlot(base: SubscriptionCatalog.grokBotEntry(quota))
-                UpdatedLine(updated: quota.updated)
+                UpdatedLine(updated: quota.updatedEpoch)
             }
         }
     }
@@ -584,11 +584,11 @@ struct GrokBotAccountCard: View {
 
 /// 两组模型（Gemini；Claude · GPT）各有 5h 与周两个窗口：分两小组，组内 5h 在左、周在右。
 struct AntigravityAccountCard: View {
-    var quota: ProviderQuotaStat
+    var quota: ProviderQuotaReport
     @AppStorage("accountsAntigravityWakeExpanded") private var wakeExpanded = AccountsShot.expand
 
     /// 读到过额度、或有账号信息才出这张卡（没装 Antigravity 的人不用看到空卡）。
-    static func isVisible(_ q: ProviderQuotaStat) -> Bool { AccountVisibility.antigravity(q) }
+    static func isVisible(_ q: ProviderQuotaReport) -> Bool { AccountVisibility.antigravity(q) }
 
     private struct Group: Identifiable {
         var id: String
@@ -603,8 +603,8 @@ struct AntigravityAccountCard: View {
         ]
         var result: [Group] = []
         for spec in specs {
-            let matching = quota.windows.filter { w in
-                w.id.hasPrefix(spec.prefix) && w.usage_known && w.used_pct != nil
+            let matching = quota.quotaWindows.filter { w in
+                w.id.hasPrefix(spec.prefix) && w.usageKnown && w.usedShare != nil
             }
             let sorted = matching.sorted { a, b in
                 func order(_ id: String) -> Int {
@@ -615,13 +615,13 @@ struct AntigravityAccountCard: View {
                 return order(a.id) < order(b.id)
             }
             let list: [AccountWindow] = sorted.compactMap { w in
-                guard let used = w.used_pct else { return nil }
+                guard let used = w.usedShare else { return nil }
                 let is5h = w.id.hasSuffix("-5h")
                 let title: String = w.id == "antigravity-gemini-argon-weekly"
                     ? L("Gemini 4 Argon 周")
                     : (is5h ? "5h" : L("周"))
-                let minutes = Double(w.window_minutes ?? (is5h ? 300 : 10_080))
-                return AccountWindow(id: w.id, title: title, remaining: remainingPercent(used), reset: w.reset,
+                let minutes = Double(w.windowLengthMin ?? (is5h ? 300 : 10_080))
+                return AccountWindow(id: w.id, title: title, remaining: remainingPercent(used), reset: w.resetEpoch,
                                      tier: is5h ? 0 : 1, stale: quota.windowIsStale(w), minutes: minutes)
             }
             if !list.isEmpty {
@@ -633,17 +633,17 @@ struct AntigravityAccountCard: View {
 
     var body: some View {
         let groups = groups
-        Card(tint: Theme.gemini) {
+        SurfaceCard(tint: Theme.gemini) {
             VStack(alignment: .leading, spacing: 10) {
                 ToolCardHeader(mark: .tool(.antigravity), name: "Antigravity") {
-                    if let plan = quota.plan, !plan.isEmpty { AccountChip(text: plan, color: Theme.gemini) }
+                    if let plan = quota.planName, !plan.isEmpty { AccountChip(text: plan, color: Theme.gemini) }
                 }
-                if let account = quota.account, !account.isEmpty {
+                if let account = quota.accountLabel, !account.isEmpty {
                     AccountIdentityLine(identity: account, plan: nil, tint: Theme.gemini,
-                                        status: quota.stale ? (L("读数已过期"), Theme.warnOrange) : (L("当前"), Theme.okGreen))
+                                        status: quota.staleFlag ? (L("读数已过期"), Theme.warnOrange) : (L("当前"), Theme.okGreen))
                 }
                 if groups.isEmpty {
-                    CardNote(text: quota.available ? L("还没读到额度")
+                    CardNote(text: quota.isAvailable ? L("还没读到额度")
                                                    : L("还没读到额度。agy 没在运行，或本机服务暂时读不到；打开 agy 后会自动读取。"))
                 } else {
                     ForEach(groups) { group in
@@ -660,7 +660,7 @@ struct AntigravityAccountCard: View {
                     }
                 }
                 AccountSubscriptionSlot(base: SubscriptionCatalog.antigravityEntry(quota))
-                UpdatedLine(updated: quota.updated)
+                UpdatedLine(updated: quota.updatedEpoch)
                 CardDivider()
                 AntigravityWakeSection(expanded: $wakeExpanded)
             }
@@ -687,19 +687,19 @@ private final class ClaudeProfileEditorActionTarget: NSObject {
 
 enum ClaudeAccountProfileEditor {
     /// 弹一个小窗口编辑邮箱、套餐和可选订阅到期日（网页信用卡订阅会自动读官方日期；Apple 内购可按开通日预填后微调）。
-    static func present(for account: ClaudeAccountStat, onSaved: () -> Void) {
+    static func present(for account: ClaudeAccountReport, onSaved: () -> Void) {
         let now = Int(Date().timeIntervalSince1970)
-        let entry = ClaudeAccounts.load().accounts[account.org.lowercased()]
+        let entry = ClaudeAccounts.load().accounts[account.orgKey.lowercased()]
         let officialUntil = entry?.subscriptionUntil
         let manualUntil = entry?.manualSubscriptionUntil
-        let isApple = (account.billing_type ?? entry?.billingType) == "apple_subscription"
-        let createdAt = account.subscription_created_at ?? entry?.subscriptionCreatedAt
-        let interval = account.billing_interval ?? entry?.billingInterval
-        let detailsURLString = account.subscription_details_url ?? entry?.subscriptionDetailsURL
+        let isApple = (account.billingKind ?? entry?.billingType) == "apple_subscription"
+        let createdAt = account.subscriptionStartedAt ?? entry?.subscriptionCreatedAt
+        let interval = account.billingCycle ?? entry?.billingInterval
+        let detailsURLString = account.subscriptionPageURL ?? entry?.subscriptionDetailsURL
             ?? (isApple ? "https://apps.apple.com/account/subscriptions" : nil)
 
         let alert = NSAlert()
-        alert.messageText = L("账号 %@ 的资料与订阅", "\(account.number)")
+        alert.messageText = L("账号 %@ 的资料与订阅", "\(account.accountBadge)")
         alert.informativeText = L("邮箱与套餐仅在本机显示。网页信用卡订阅会自动读取到期日；Apple 内购可在此手动记录到期日。")
         alert.addButton(withTitle: L("保存"))
         alert.addButton(withTitle: L("取消"))
@@ -716,13 +716,13 @@ enum ClaudeAccountProfileEditor {
         var y = totalHeight - 24
         let email = NSTextField(frame: NSRect(x: 0, y: y, width: width, height: 24))
         email.placeholderString = L("邮箱 / 账号名")
-        email.stringValue = account.email ?? ""
+        email.stringValue = account.accountEmail ?? ""
         box.addSubview(email)
 
         y -= 30
         let plan = NSTextField(frame: NSRect(x: 0, y: y, width: width, height: 24))
         plan.placeholderString = L("套餐，如 Pro")
-        plan.stringValue = account.plan ?? ""
+        plan.stringValue = account.planName ?? ""
         box.addSubview(plan)
 
         y -= 32
@@ -801,7 +801,7 @@ enum ClaudeAccountProfileEditor {
 
         let saved = ClaudeAccounts.mutate { registry in
             ClaudeAccounts.setProfile(
-                org: account.org,
+                org: account.orgKey,
                 email: email.stringValue,
                 plan: plan.stringValue,
                 manualSubscriptionUntil: newManualUntil,

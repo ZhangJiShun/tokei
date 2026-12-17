@@ -277,7 +277,7 @@ struct BadgeView: View {
             medal
             VStack(alignment: .leading, spacing: 1) {
                 // 成就名来自采集器（中文原文），「看过」也按原文记，只在显示时翻译。
-                Text(L10n.data(a.title))
+                Text(Lingo.data(a.title))
                     .font(.system(size: Theme.fontSize(11.5), weight: .bold))
                     .foregroundStyle(Theme.tPrimary)
                 Text(a.displayDesc)

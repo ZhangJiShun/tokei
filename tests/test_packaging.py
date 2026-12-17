@@ -13,7 +13,7 @@ class PackageScriptTests(unittest.TestCase):
     def test_each_shipped_executable_is_lipo_merged_and_checked(self):
         for name, dest in (("Tokei", "$APP/Contents/MacOS/Tokei"),
                            ("TokeiGrokBotHelper", "$APP/Contents/Helpers/TokeiGrokBotHelper")):
-            self.assertIn(f'merge_arches {name} "{dest}"', self.package)
+            self.assertIn(f'fuse_arch_slices {name} "{dest}"', self.package)
         for step in ("lipo -create", '-verify_arch "$arch"'):
             self.assertIn(step, self.package)
         # 旧写法是直接拷单架构产物，不能回来
@@ -28,7 +28,7 @@ class PackageScriptTests(unittest.TestCase):
     def test_updates_are_checked_against_our_own_repository(self):
         """自己装的、发给朋友的包，都查自己仓库的发布页。"""
         for needle in ('UPDATE_REPO="${TOKEI_UPDATE_REPO:-ZhangJiShun/tokei}"',
-                       "<key>TokeiUpdateRepo</key><string>${UPDATE_REPO}</string>"):
+                       'plist_string TokeiUpdateRepo "$UPDATE_REPO"'):
             self.assertIn(needle, self.package)
         self.assertNotIn("TOKEI_UPDATE_REPO=", read("scripts", "dev-install.sh"))
         updater = read("Tokei", "Sources", "Tokei", "Updater.swift")

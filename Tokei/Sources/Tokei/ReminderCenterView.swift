@@ -14,7 +14,7 @@ struct ReminderAnchorKey: PreferenceKey {
 
 /// 标题栏里的铃铛按钮。
 struct ReminderBellButton: View {
-    var usage: Usage?
+    var usage: UsageSnapshot?
     @Binding var open: Bool
     @ObservedObject private var store = SubscriptionReminderStore.shared
 
@@ -44,7 +44,7 @@ struct ReminderBellButton: View {
 /// 叠层：定位在铃铛下面，点弹层外任意处收起。
 struct ReminderLayer: ViewModifier {
     @Binding var open: Bool
-    var usage: Usage?
+    var usage: UsageSnapshot?
     var panelVisible: Bool
     /// 「看账号」：切到账号页并滚到那张卡（参数是工具键）。
     var onJump: (String) -> Void
@@ -108,7 +108,7 @@ struct ReminderLayer: ViewModifier {
 struct ReminderPopover: View {
     enum Tab: Hashable { case todo, all }
     static let width: CGFloat = 316
-    var usage: Usage?
+    var usage: UsageSnapshot?
     @Binding var tab: Tab
     var onJump: (String) -> Void
     var onDataChanged: () -> Void
@@ -292,7 +292,7 @@ struct ReminderPopover: View {
 
     private func edit(_ e: SubscriptionEntry) {
         if let org = SubscriptionCatalog.claudeOrg(e),
-           let account = usage?.claude.accounts?.first(where: { $0.org.lowercased() == org }) {
+           let account = usage?.claudeStat.accountRows?.first(where: { $0.orgKey.lowercased() == org }) {
             ClaudeAccountProfileEditor.present(for: account) { onDataChanged() }
         } else {
             SubscriptionDateEditor.present(for: e)

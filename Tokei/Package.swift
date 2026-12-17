@@ -1,4 +1,4 @@
-// swift-tools-version:5.9
+// swift-tools-version: 5.9
 import PackageDescription
 
 /// 只有源码的普通库目标：目录和目标同名。
@@ -30,15 +30,17 @@ let appTarget: Target = .executableTarget(
     exclude: ["Resources"]
 )
 
-let package = Package(
-    name: "Tokei",
-    platforms: [.macOS(.v13)],
-    targets: [
-        zstdTarget,
-        sourceOnlyLibrary("TokeiCore"),
-        sourceOnlyLibrary("TokeiUpdateSecurity"),
-        sourceOnlyLibrary("GrokBotBridge"),
-        grokHelperTarget,
-        appTarget,
-    ]
+let manifestTargets: [Target] = [
+    zstdTarget,
+    sourceOnlyLibrary("TokeiCore"),
+    sourceOnlyLibrary("TokeiUpdateSecurity"),
+    sourceOnlyLibrary("GrokBotBridge"),
+    grokHelperTarget,
+    appTarget,
+]
+
+let package: Package = Package(
+    name: appTarget.name,
+    platforms: [SupportedPlatform.macOS(.v13)],
+    targets: manifestTargets
 )

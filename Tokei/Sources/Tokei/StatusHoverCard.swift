@@ -337,7 +337,7 @@ struct MiniPanelView: View {
                         Circle().fill(base.opacity(item.opacity)).frame(width: 6, height: 6)
                         Text(item.label).foregroundStyle(Theme.Glass.tSecondary)
                         Spacer(minLength: 2)
-                        Text(Fmt.human(item.value)).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.Glass.tPrimary)
+                        Text(Fmt.compactCount(item.value)).font(.num(Theme.fontSize(10))).foregroundStyle(Theme.Glass.tPrimary)
                     }
                     .font(.system(size: Theme.fontSize(10)))
                     .lineLimit(1)

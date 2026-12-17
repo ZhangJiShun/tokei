@@ -3,7 +3,7 @@ import AppKit
 import TokeiUpdateSecurity
 
 /// 项目页的一行：采集器 `--projects` 输出里的一个项目。
-struct TrailProject: Codable, Identifiable {
+struct TrailEntry: Codable, Identifiable {
     let path: String
     let name: String
     /// 最近活跃日期，`yyyy-MM-dd`。
@@ -107,7 +107,7 @@ private enum ProjectLauncher {
     }
 }
 
-struct ProjectTrailView: View {
+struct ProjectTrailPage: View {
     private final class LoadCoordinator {
         var isMounted = false
         var isVisible = false
@@ -117,21 +117,21 @@ struct ProjectTrailView: View {
         var retryWork: DispatchWorkItem?
     }
 
-    @Binding var cached: [TrailProject]?
     @ObservedObject var trimModel: PanelTrimModel
     @ObservedObject private var selection: ProjectTrailSelectionState
-    @State private var loading = false
+    @Binding var cached: [TrailEntry]?
+    @State private var loading: Bool = false
     @State private var inFlight = false
     @State private var loadFailed = false
     @State private var autoRetries = 0
     @State private var coordinator = LoadCoordinator()
     @Environment(\.tokeiPanelVisible) private var panelVisible
     @Environment(\.tokeiPageActive) private var pageActive
-    @AppStorage("pinnedProjects") private var pinnedRaw = ""
+    @AppStorage("pinnedProjects") private var pinnedRaw: String = ""
     /// 隐藏项目名（和用量页「项目排行」同一个开关）。
     @AppStorage("hideProjects") private var hideProjects = false
 
-    init(cached: Binding<[TrailProject]?>,
+    init(cached: Binding<[TrailEntry]?>,
          trimModel: PanelTrimModel = PanelTrimModel(),
          selection: ProjectTrailSelectionState = ProjectTrailSelectionState()) {
         self._cached = cached
@@ -155,16 +155,20 @@ struct ProjectTrailView: View {
         nonmutating set { selection.sortByUsage = newValue }
     }
 
-    private var projects: [TrailProject] { cached ?? [] }
-
-    private var pinned: Set<String> {
-        Set(pinnedRaw.split(separator: "\n").map(String.init))
+    private var projects: [TrailEntry] {
+        guard let known = cached else { return [] }
+        return known
     }
 
-    private func togglePin(_ path: String) {
-        var set = pinned
-        if set.remove(path) == nil { set.insert(path) }
-        pinnedRaw = set.sorted().joined(separator: "\n")
+    private var pinned: Set<String> {
+        let lines = pinnedRaw.split(separator: "\n")
+        return Set(lines.map { String($0) })
+    }
+
+    private func flipPin(_ path: String) {
+        var marked = pinned
+        if marked.contains(path) { marked.remove(path) } else { marked.insert(path) }
+        pinnedRaw = marked.sorted().joined(separator: "\n")
     }
 
     private static let tempFolderPrefixes = ["/private/tmp/", "/tmp/", "/private/var/folders/", "/var/folders/"]
@@ -177,9 +181,9 @@ struct ProjectTrailView: View {
     /// 要列出的项目，已排好序。
     /// 有搜索词时按名字或路径匹配（临时目录也能搜到）；否则隐藏没置顶的临时目录项目。
     /// 排序：置顶在前；选了「用量最多」时再按 token 多少；最后按最近活跃。
-    private func visibleProjects(pinned: Set<String>) -> [TrailProject] {
+    private func visibleProjects(pinned: Set<String>) -> [TrailEntry] {
         let needle = query.lowercased()
-        let candidates: [TrailProject]
+        let candidates: [TrailEntry]
         if needle.isEmpty {
             candidates = projects.filter { showTemporary || pinned.contains($0.path) || !Self.isTemporary($0.path) }
         } else {
@@ -209,9 +213,9 @@ struct ProjectTrailView: View {
         }
 
         /// 置顶优先；其余按最近活跃距今的天数：当天、7 天内、14 天内，再久或日期读不出来都算沉睡。
-        static func of(_ project: TrailProject, pinned: Bool, calendar: Calendar, today: Date) -> Bucket {
+        static func of(_ project: TrailEntry, pinned: Bool, calendar: Calendar, today: Date) -> Bucket {
             if pinned { return .pinned }
-            guard let active = ProjectTrailView.parseDate(project.lastActive) else { return .dormant }
+            guard let active = ProjectTrailPage.parseDate(project.lastActive) else { return .dormant }
             let ageInDays = calendar.dateComponents([.day], from: calendar.startOfDay(for: active), to: today).day ?? 999
             switch ageInDays {
             case 0: return .today
@@ -253,7 +257,7 @@ struct ProjectTrailView: View {
                     let calendar = Calendar.current
                     let today = calendar.startOfDay(for: Date())
                     // 按用量排序时不分组，整个列表当作一组。
-                    let buckets: [Bucket: [TrailProject]] = sortByUsage
+                    let buckets: [Bucket: [TrailEntry]] = sortByUsage
                         ? [.pinned: list]
                         : Dictionary(grouping: list) {
                             Bucket.of($0, pinned: pins.contains($0.path), calendar: calendar, today: today)
@@ -345,37 +349,44 @@ struct ProjectTrailView: View {
             .frame(height: 80)
     }
 
+    private var searchField: some View {
+        TextField(L("搜索项目…"), text: $selection.query)
+            .font(.system(size: Theme.fontSize(11)))
+            .textFieldStyle(.plain)
+            .foregroundStyle(Theme.tPrimary)
+    }
+
+    private var clearQueryButton: some View {
+        Button { query = "" } label: {
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: Theme.fontSize(10)))
+                .foregroundStyle(Theme.tTertiary)
+        }
+        .buttonStyle(.plain)
+    }
+
     var searchBar: some View {
-        HStack(spacing: 7) {
+        let fieldShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
                 .ink(10, Theme.tTertiary, weight: .medium)
-            TextField(L("搜索项目…"), text: $selection.query)
-                .font(.system(size: Theme.fontSize(11)))
-                .textFieldStyle(.plain)
-                .foregroundStyle(Theme.tPrimary)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: Theme.fontSize(10))).foregroundStyle(Theme.tTertiary)
-                }
-                .buttonStyle(.plain)
-            }
+            searchField
+            if !query.isEmpty { clearQueryButton }
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Color.primary.opacity(0.06)))
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .background(fieldShape.fill(Color.primary.opacity(0.06)))
     }
 
     func sectionHeader(_ title: String, dormant: Bool = false) -> some View {
-        HStack(spacing: 5) {
-            if dormant {
-                Text("💤").font(.system(size: Theme.fontSize(10)))
-            }
+        let tint = dormant ? Theme.tTertiary : Theme.tSecondary
+        return HStack(spacing: 5) {
+            if dormant { Text("💤").font(.system(size: Theme.fontSize(10))) }
             Text(title)
                 .font(.system(size: Theme.fontSize(11), weight: .semibold))
-                .foregroundStyle(dormant ? Theme.tTertiary : Theme.tSecondary)
+                .foregroundStyle(tint)
         }
-        .padding(.top, 4)
+        .padding(.top, CGFloat(4))
     }
 
     /// 重名的项目名（如两个都叫 Tokei）；只有这些行才在名字后追加上级目录名。
@@ -393,7 +404,7 @@ struct ProjectTrailView: View {
     }
 
     /// 项目名；重名时后面接灰色的「 · 上级目录名」。
-    private func nameLabel(_ p: TrailProject, duplicated: Bool) -> Text {
+    private func nameLabel(_ p: TrailEntry, duplicated: Bool) -> Text {
         let title = Text(p.name).foregroundColor(Theme.tPrimary)
         let parent = duplicated ? parentFolderName(p.path) : ""
         if parent.isEmpty { return title }
@@ -401,7 +412,7 @@ struct ProjectTrailView: View {
     }
 
     /// 第一行：文件夹图标、项目名（重名时带上级目录）、用过的各工具色点。
-    private func titleLine(_ p: TrailProject, duplicated: Bool) -> some View {
+    private func titleLine(_ p: TrailEntry, duplicated: Bool) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "folder.fill")
                 .font(.system(size: Theme.fontSize(10), weight: .medium))
@@ -421,9 +432,9 @@ struct ProjectTrailView: View {
     }
 
     /// 第三行：最近活跃 · 会话数 · 花费 · 最常用模型。
-    private func statsLine(_ p: TrailProject) -> some View {
+    private func statsLine(_ p: TrailEntry) -> some View {
         HStack(spacing: 6) {
-            Text(Fmt.relativeDate(p.lastActive)).ink(9, Theme.tTertiary)
+            Text(Fmt.agoText(p.lastActive)).ink(9, Theme.tTertiary)
             statDot
             Text(L("%@ 个会话", "\(p.sessions)")).ink(9, Theme.tTertiary)
             statDot
@@ -432,7 +443,7 @@ struct ProjectTrailView: View {
                 .foregroundStyle(Theme.tSecondary)
                 .moneyTip(p.cost, p.costCNY)
             if !p.topModel.isEmpty {
-                Text(L10n.data(p.topModel))
+                Text(Lingo.data(p.topModel))
                     .font(.num(Theme.fontSize(8)))
                     .foregroundStyle(Theme.tTertiary)
                     .lineLimit(1)
@@ -466,42 +477,48 @@ struct ProjectTrailView: View {
         .frame(height: 22)
     }
 
-    func projectRow(_ p: TrailProject, isPinned: Bool, dupNames: Set<String>) -> some View {
-        HStack(spacing: 9) {
-            VStack(alignment: .leading, spacing: 3) {
-                titleLine(p, duplicated: dupNames.contains(p.name))
-                Text((p.path as NSString).abbreviatingWithTildeInPath)
-                    .font(.num(Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                statsLine(p)
-                if let ports = p.ports, !ports.isEmpty { portChips(ports) }
-            }
-            Spacer(minLength: 4)
-            Button { togglePin(p.path) } label: {
-                Image(systemName: isPinned ? "star.fill" : "star")
-                    .font(.system(size: Theme.fontSize(10), weight: .medium))
-                    .foregroundStyle(isPinned ? Theme.qoder : Theme.tTertiary)
-            }
-            .buttonStyle(.plain)
-            .tip(isPinned ? L("取消置顶") : L("置顶"))
+    func projectRow(_ p: TrailEntry, isPinned: Bool, dupNames: Set<String>) -> some View {
+        let rowShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let pinButton = Button { flipPin(p.path) } label: {
+            Image(systemName: isPinned ? "star.fill" : "star")
+                .font(.system(size: Theme.fontSize(10), weight: .medium))
+                .foregroundStyle(isPinned ? Theme.qoder : Theme.tTertiary)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(Color.primary.opacity(0.04)))
-        .contentShape(Rectangle())
+        let details = VStack(alignment: .leading, spacing: 3) {
+            titleLine(p, duplicated: dupNames.contains(p.name))
+            Text((p.path as NSString).abbreviatingWithTildeInPath)
+                .font(.num(Theme.fontSize(9)))
+                .foregroundStyle(Theme.tTertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            statsLine(p)
+            if let ports = p.ports, !ports.isEmpty { portChips(ports) }
+        }
+        return HStack(spacing: 9) {
+            details
+            Spacer(minLength: CGFloat(4))
+            pinButton
+                .buttonStyle(.plain)
+                .tip(isPinned ? L("取消置顶") : L("置顶"))
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .background(rowShape.fill(Color.primary.opacity(0.04)))
+        .contentShape(.rect)
         .onTapGesture { ProjectLauncher.terminal(p.path) }
-        .contextMenu {
-            Button(L("在终端打开")) { ProjectLauncher.terminal(p.path) }
-            Button(L("在 Ghostty 打开")) { ProjectLauncher.ghostty(p.path) }
-            Button(L("在 iTerm 打开")) { ProjectLauncher.iTerm(p.path) }
-            Divider()
-            Button(L("在 Finder 中显示")) { ProjectLauncher.reveal(p.path) }
-            Button(L("用 VS Code 打开")) { ProjectLauncher.vscode(p.path) }
-            Divider()
-            Button(L("复制路径")) { ProjectLauncher.copy(p.path) }
-        }
+        .contextMenu { rowMenu(for: p.path) }
+    }
+
+    @ViewBuilder
+    private func rowMenu(for path: String) -> some View {
+        Button(L("在终端打开")) { ProjectLauncher.terminal(path) }
+        Button(L("在 Ghostty 打开")) { ProjectLauncher.ghostty(path) }
+        Button(L("在 iTerm 打开")) { ProjectLauncher.iTerm(path) }
+        Divider()
+        Button(L("在 Finder 中显示")) { ProjectLauncher.reveal(path) }
+        Button(L("用 VS Code 打开")) { ProjectLauncher.vscode(path) }
+        Divider()
+        Button(L("复制路径")) { ProjectLauncher.copy(path) }
     }
 
     /// 列表末尾的临时目录开关：收起时显示被隐藏的数量，展开后可再收起。搜索时不显示。
@@ -535,15 +552,16 @@ struct ProjectTrailView: View {
         let earliest = counted.compactMap({ Self.parseDate($0.lastActive) }).min()
         let earliestText = earliest.map { Self.dateFormatter.string(from: $0) } ?? "?"
         return Text(L("共 %@ 个项目 · 最远 %@", counted.count, earliestText))
-            .font(.system(size: Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 4)
+            .font(.system(size: Theme.fontSize(9)))
+            .foregroundStyle(Theme.tTertiary)
+            .frame(maxWidth: CGFloat.infinity)
+            .padding(.top, CGFloat(4))
     }
 
     private static var dateFormatter: DateFormatter { Fmt.ymdFormatter }
 
-    static func parseDate(_ s: String) -> Date? {
-        dateFormatter.date(from: s)
+    static func parseDate(_ text: String) -> Date? {
+        dateFormatter.date(from: text)
     }
 
     private func handleVisibilityChange(_ visible: Bool) {
@@ -576,10 +594,10 @@ struct ProjectTrailView: View {
         let generation = coordinator.generation
         let trimToken = trimModel.token
         DispatchQueue.global(qos: .utility).async {
-            let result = DataLoader.runScriptRaw(args: ["--projects"], timeout: 90)
+            let result = UsageFeedLoader.runScriptRaw(args: ["--projects"], timeout: 90)
             // 成功返回空数组 = 真没有项目；退出码非 0、超时或解析失败 = 读取失败，不覆盖已有列表。
-            let list: [TrailProject]? = (result.exitCode == 0 && !result.timedOut)
-                ? try? JSONDecoder().decode([TrailProject].self, from: Data(result.stdout.utf8))
+            let list: [TrailEntry]? = (result.exitCode == 0 && !result.timedOut)
+                ? try? JSONDecoder().decode([TrailEntry].self, from: Data(result.stdout.utf8))
                 : nil
             DispatchQueue.main.async {
                 guard coordinator.isMounted,

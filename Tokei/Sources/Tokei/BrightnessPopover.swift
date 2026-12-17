@@ -101,7 +101,7 @@ struct QuickPopover: View {
     static let width: CGFloat = 252
     @ObservedObject var model: BrightnessModel
     @ObservedObject var mainDisplay: MainDisplay
-    @ObservedObject var keepAwake: KeepAwake
+    @ObservedObject var keepAwake: AwakeHold
     var store: Store
     var awakeMinutes: Int
     var brightnessEnabled: Bool

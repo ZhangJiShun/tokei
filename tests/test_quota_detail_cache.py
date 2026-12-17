@@ -131,14 +131,14 @@ class DetailBuildTests(ClaudeTestCase):
         text = lambda name: (root / name).read_text()
         panel = "\n".join(path.read_text(encoding="utf-8") for path in sorted(root.glob("PanelView*.swift")))
         main, history, repository = text("AppStore.swift"), text("QuotaHistoryView.swift"), text("QuotaDetail.swift")
-        for needle in ("func loadQuotaDetail()", "QuotaDetailRepository.shared.load(force: true)"):
+        for needle in ("func loadQuotaDetail()", "QuotaDetailSource.shared.load(force: true)"):
             self.assertIn(needle, main)
         self.assertIn("onLoad: store.loadQuotaDetail", panel)
         # 2026-12-04 统计页常驻、可能在后面预搭：改成真正显示出来才拉（见 Motion.swift `onPageShown`）
         self.assertRegex(history, r'\.onPageShown \{[\s\S]{0,160}onLoad\(\)')
         self.assertNotIn(".onAppear { detail.load() }", history)
         for needle in ("private var forcedReloadPending = false",
-                       "forcedReloadPending = forcedReloadPending || force",
+                       "forcedReloadPending = forcedReloadPending || reload",
                        "if self.forcedReloadPending"):
             self.assertIn(needle, repository)
 

@@ -1,10 +1,10 @@
 """纯中文界面的格式化与打包护栏（ADR-003）。
 本 fork 已按产品决策收敛为纯中文版本，移除了 en/fr/ja/ko `.lproj` 词表与设置里的语言切换项，
-保留 `L(...)` / `L10n.data(...)` 兼容入口以便未来同步上游代码。
+保留 `L(...)` / `Lingo.data(...)` 兼容入口以便未来同步上游代码。
 这个文件守住四件事：
 1. 不允许重新引入废弃的多语言 `.lproj` 词表；
 2. 不带参数的 `L("…")` 里不允许残存 `%@` 占位符；
-3. `L10n` 格式化、中文数字单位与星期标签行为正确；
+3. `Lingo` 格式化、中文数字单位与星期标签行为正确；
 4. `package.sh` 只声明 `zh-Hans`，不再复制 `Localization/*.lproj`。"""
 import pathlib, re, unittest
 from _swift_harness import SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift

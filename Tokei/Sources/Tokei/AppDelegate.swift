@@ -15,7 +15,7 @@ private enum StatusTiming {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
-    let panelLayout = PanelLayoutContext()
+    let panelLayout = PanelSizingContext()
     var statusItem: NSStatusItem!
     var panelController: PanelController!
     /// 「正在用哪个工具」：文件事件 + token 增量两路信号，见 ToolActivity.swift。
@@ -168,9 +168,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 启动时先把 Qoder IDE / Grok / 千问办公额度开关落盘到 config.json,
         // 确保随后的 refresh() 触发的 Python 扫描能读到正确配置。
-        PanelView.syncQoderIdeConfigOnLaunch()
-        PanelView.syncGrokLiveQuotaConfigOnLaunch()
-        PanelView.syncQwenWorkQuotaConfigOnLaunch()
+        PanelRoot.syncQoderIdeConfigOnLaunch()
+        PanelRoot.syncGrokLiveQuotaConfigOnLaunch()
+        PanelRoot.syncQwenWorkQuotaConfigOnLaunch()
         let doubaoQuotaEnabled = UserDefaults.standard.bool(forKey: DoubaoWorkQuotaBridge.defaultsKey)
         SyncManager.setDoubaoWorkQuotaEnabled(doubaoQuotaEnabled)
         DoubaoWorkQuotaBridge.shared.configure(enabled: doubaoQuotaEnabled)
@@ -179,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, self.refreshPauseReasons.isEmpty else { return }
             self.store.refresh()
         }
-        PanelView.syncProviderQuotaConfigOnLaunch()
+        PanelRoot.syncProviderQuotaConfigOnLaunch()
         if var syncConfig = store.syncManager.config {
             let interval = SyncManager.normalizedSyncInterval(syncConfig.sync_interval)
             if syncConfig.sync_interval != interval {
@@ -225,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func ensurePanelController() {
         guard panelController == nil else { return }
-        let host = NSHostingView(rootView: PanelView(
+        let host = NSHostingView(rootView: PanelRoot(
             store: store,
             layout: panelLayout
         ))
@@ -427,25 +427,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         for sample in usage.alertSamples { note(sample.reset) }
-        for account in usage.claude.accounts ?? [] {
-            note(account.q5_reset)
-            note(account.q7_reset)
-            note(account.qf_reset)
+        for account in usage.claudeStat.accountRows ?? [] {
+            note(account.fiveHourResetAt)
+            note(account.weekResetAt)
+            note(account.fableWeekResetAt)
         }
-        note(usage.codex.reserveQuota?.resetsAt)
-        if let doubao = usage.doubaoWork.quota {
-            for win in doubao.windows { note(win.reset) }
+        note(usage.codexStat.reserveLimit?.resetsAtEpoch)
+        if let doubao = usage.doubaoWorkStat.quotaSnapshot {
+            for win in doubao.quotaWindows { note(win.resetEpoch) }
             for item in doubao.balance?.items ?? [] where item.time_type == 1 { note(item.end) }
         }
-        let providers: [ProviderQuotaStat] = [
-            usage.cursor, usage.zed, usage.sub2api, usage.zai,
-            usage.grokBot.quota, usage.devin.quota, usage.minimax.quota,
+        let providers: [ProviderQuotaReport] = [
+            usage.cursorStat, usage.zedStat, usage.sub2apiStat, usage.zaiStat,
+            usage.grokBotStat.quotaSnapshot, usage.devinStat.quotaSnapshot, usage.minimaxStat.quotaSnapshot,
         ]
-        for provider in providers where provider.available {
-            for win in provider.windows { note(win.reset) }
+        for provider in providers where provider.isAvailable {
+            for win in provider.quotaWindows { note(win.resetEpoch) }
         }
-        if let opencode = usage.opencode.quota, opencode.available {
-            for win in opencode.windows { note(win.reset) }
+        if let opencode = usage.opencodeStat.quotaSnapshot, opencode.isAvailable {
+            for win in opencode.quotaWindows { note(win.resetEpoch) }
         }
         return earliest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }
@@ -501,7 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.hoverCard.isPaused = false
                 self.scheduleRootCheckTimer()
                 self.refreshToolActivityRootsIfDue()
-                DataLoader.noteClaudeCacheWrite()
+                UsageFeedLoader.noteClaudeCacheWrite()
                 self.updateStatusTitle()
                 self.store.refresh()
                 self.scheduleNextRefreshTimer()
@@ -564,7 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let total = UsageMetrics.totalVisibleTodayTokens(in: u, defaults: ud)
                     // 没有任何额度读数时退回今日总量；连总量都是 0 就只留标。
                     if total > 0 {
-                        metrics.append(.init(kind: .total, value: Fmt.human(total)))
+                        metrics.append(.init(kind: .total, value: Fmt.compactCount(total)))
                     }
                 }
             }
@@ -674,17 +674,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setUpClaudeAccountWatch() {
         guard !RenderMode.offscreen else { return }
         claudeCacheWatcher.onCacheWrite = {
-            DataLoader.noteClaudeCacheWrite()
+            UsageFeedLoader.noteClaudeCacheWrite()
         }
         claudeCacheWatcher.onSwitch = { [weak self] _ in
             guard let self, UserDefaults.standard.object(forKey: "showClaude") as? Bool != false else { return }
-            DataLoader.invalidateClaudeQuotaScanReuse()
+            UsageFeedLoader.invalidateClaudeQuotaScanReuse()
             WakeOrchestrator.shared.notifyDesktopAccountChanged()
             guard self.refreshPauseReasons.isEmpty else { return }
             self.store.refreshForExternalChange()
         }
         claudeCacheWatcher.start()
-        DataLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
+        UsageFeedLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
     }
 
     /// 启动时恢复「刚刚在用谁」：文件监听要等日志被写一次才知道，所以先读各工具会话日志的最后修改时间，
@@ -721,7 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshToolActivityWatcher()
         if !RenderMode.offscreen {
             claudeCacheWatcher.start()
-            DataLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
+            UsageFeedLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
         }
     }
 
@@ -760,8 +760,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 兜底信号：完整扫描后，某工具今日 token 数比上次多了，也算「在用」。
     /// 只看本机数据——多设备合并后别的机器的用量不该触发这台机器的菜单栏。
     /// 菜单栏动态显示关着也记：打开面板时表盘要停在正在用的工具上。
-    func observeToolTotals(_ usage: Usage) {
-        let lines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
+    func observeToolTotals(_ usage: UsageSnapshot) {
+        let lines = UsageDigestBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
         let now = Date()
         for tool in ActivityTool.allCases where tool.usesTokenFallback {
             // 一个工具可能有几个统计来源（WorkBuddy 国际版是另一个 id），按和算。
@@ -892,7 +892,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let result = DataLoader.runScriptRaw(args: ["--update-prices"], timeout: 45)
+            let result = UsageFeedLoader.runScriptRaw(args: ["--update-prices"], timeout: 45)
             guard result.exitCode == 0 && !result.timedOut else {
                 TokeiLog.error("pricing", "auto update failed (exit=\(result.exitCode), timeout=\(result.timedOut))")
                 return
@@ -951,9 +951,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !RenderMode.offscreen {
             claudeCacheWatcher.start()   // 启动时还没有缓存目录的话，这里补上（已在盯就什么都不做）
-            DataLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
+            UsageFeedLoader.setClaudeCacheWatcherActive(claudeCacheWatcher.isWatching)
         }
-        QuotaDetailRepository.shared.rehydrateIfNeeded()
+        QuotaDetailSource.shared.rehydrateIfNeeded()
         ensurePanelController()
         store.refresh(prewarmQuotaDetail: true)
         store.dialAutoCandidates = activityTracker.dialCandidates(now: Date(), hold: dynamicSettings.hold)

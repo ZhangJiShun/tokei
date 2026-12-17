@@ -9,10 +9,10 @@ private func require(_ ok: @autoclosure () -> Bool, _ text: String) throws {
     if !ok() { throw Mismatch(text: text) }
 }
 
-/// 假的采集入口：模型检查绝不能真去跑采集脚本。
-enum DataLoader {
-    static func runScriptRaw(args: [String], timeout: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
-        fatalError("Menu bar model checks must never invoke the collector")
+/// 替身采集入口：这里的检查只算模型，一旦碰到真实采集脚本就直接崩掉。
+enum UsageFeedLoader {
+    static func runScriptRaw(args scriptArgs: [String], timeout limit: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
+        fatalError("Collector must stay untouched during menu bar model checks")
     }
 }
 
@@ -27,8 +27,8 @@ private func withCleanSwitches(setAll: Bool? = nil, _ body: () throws -> Void) r
     try body()
 }
 
-private func fixtureUsage() throws -> Usage {
-    do { return try JSONDecoder().decode(Usage.self, from: Data(fixtureJSON.utf8)) }
+private func fixtureUsage() throws -> UsageSnapshot {
+    do { return try JSONDecoder().decode(UsageSnapshot.self, from: Data(fixtureJSON.utf8)) }
     catch { throw Mismatch(text: "fixture decode failed: \(error)") }
 }
 
@@ -36,12 +36,11 @@ private func metric(_ source: MenuBarQuotaSource, _ remaining: Double) -> MenuBa
     MenuBarMetric(kind: .quota(source), value: String(Int(remaining)), remaining: remaining)
 }
 
-@main
-struct MenuBarQuotaSourceCheck {
-    static func main() throws {
-        // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
-        L10n.forcedLanguage = .zh
+@main struct MenuBarQuotaSourceCheck {
+    static func main() throws -> Void {
+        // 断言写的是中文文案，所以钉死语言，免得换一台系统语言不同的机器就变。
         _ = NSApplication.shared
+        Lingo.forcedLanguage = .zh
 
         let suites: [(String, () throws -> Void)] = [
             ("来源顺序与标签", identity),
@@ -57,7 +56,7 @@ struct MenuBarQuotaSourceCheck {
         for (name, body) in suites {
             do { try body() } catch { throw Mismatch(text: "[\(name)] \(error)") }
         }
-        print("menu bar quota source checks passed")
+        print("menu bar quota source checks passed")  // 全部套件通过
     }
 
     private static func percentRounding() throws {
@@ -114,7 +113,7 @@ struct MenuBarQuotaSourceCheck {
         }
     }
 
-    /// 没碰过设置的用户，状态栏必须和改动前一模一样。
+    /// 从没改过设置的用户，状态栏要和改动之前完全相同。
     private static func unchangedForDefaultUsers() throws {
         try withCleanSwitches {
             let metrics = MenuBarQuotaSource.metrics(in: try fixtureUsage())
@@ -141,7 +140,7 @@ struct MenuBarQuotaSourceCheck {
 
             // 账号没有这个窗口 → 整项不出现。
             var noFable = usage
-            noFable.claude.qf = nil
+            noFable.claudeStat.fableWeekPct = nil
             try require(MenuBarQuotaSource.metrics(in: noFable).map(\.kind.displayName)
                         == ["Claude 5h", "Claude 周", "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok",
                             "Antigravity 5h", "Antigravity 周", "Antigravity Claude/GPT 5h",
@@ -150,22 +149,22 @@ struct MenuBarQuotaSourceCheck {
 
             // 数据过期：照常显示上次读到的数（标记过期，状态栏变淡），不再整项消失。
             var expired = usage
-            expired.codex.p5_stale = true
-            func codex5h(_ u: Usage) -> MenuBarMetric? {
+            expired.codexStat.fiveHourIsStale = true
+            func codex5h(_ u: UsageSnapshot) -> MenuBarMetric? {
                 MenuBarQuotaSource.metrics(in: u).first { $0.kind.displayName == "Codex 5h" }
             }
             let kept = codex5h(expired)
             try require(kept?.value == "12" && kept?.stale == true && kept?.remaining == 12, "过期窗口应保留上次读数并标记过期")
 
             // 窗口已重置：上一个窗口的数不能冒充，写「—」。
-            expired.codex.r5 = Int(Date().timeIntervalSince1970) - 60
+            expired.codexStat.fiveHourResetTime = Int(Date().timeIntervalSince1970) - 60
             let afterReset = codex5h(expired)
             try require(afterReset?.value == "—" && afterReset?.remaining == nil && afterReset?.stale == true,
                         "读数之后已重置的窗口应显示破折号")
 
             // Antigravity 单个窗口过期，只影响该窗口自己的过期标记。
             var oneStale = usage
-            oneStale.antigravity.windows[1].stale = true
+            oneStale.antigravityStat.quotaWindows[1].staleFlag = true
             let agy = MenuBarQuotaSource.metrics(in: oneStale)
             func flag(_ s: MenuBarQuotaSource) -> Bool? { agy.first { $0.kind == .quota(s) }?.stale }
             try require(flag(.antigravityGemini5h) == false && flag(.antigravityGeminiWeek) == true,
@@ -174,7 +173,7 @@ struct MenuBarQuotaSourceCheck {
             var argon = usage
             try require(MenuBarQuotaSource.settingsSources(in: argon).contains(.antigravityArgonWeek),
                         "账号还有 Argon 窗口时，设置里要保留它的独立开关")
-            argon.antigravity.windows.removeAll { $0.id == MenuBarQuotaSource.antigravityArgonWeek.windowID }
+            argon.antigravityStat.quotaWindows.removeAll { $0.id == MenuBarQuotaSource.antigravityArgonWeek.windowID }
             try require(!MenuBarQuotaSource.settingsSources(in: argon).contains(.antigravityArgonWeek),
                         "账号没有 Argon 窗口时，不应显示它的独立开关")
         }
@@ -187,7 +186,7 @@ struct MenuBarQuotaSourceCheck {
             // 过期的窗口照常占位。设置页的提示和预览走这个谓词，必须和 metrics(in:) 完全一致，
             // 否则又会宣布状态栏没画出来的组合。
             var staleFable = usage
-            staleFable.claude.qf_stale = true
+            staleFable.claudeStat.fableWeekStale = true
             try require(MenuBarQuotaSource.claudeFable.isRenderable(in: staleFable), "过期窗口应继续占位")
             let drawn = MenuBarQuotaSource.metrics(in: staleFable)
             for source in MenuBarQuotaSource.allCases {
@@ -197,7 +196,7 @@ struct MenuBarQuotaSourceCheck {
 
             // 真实的 Pro 账号：服务端只下发 7 天窗口，没有 5h；设置页照样列出开关，状态栏跳过它。
             var weeklyOnly = usage
-            weeklyOnly.codex.p5 = nil
+            weeklyOnly.codexStat.fiveHourPercent = nil
             try require(!MenuBarQuotaSource.codex5h.isRenderable(in: weeklyOnly), "服务端没发 5h 窗口时不能画 codex5h")
             try require(MenuBarQuotaSource.codexWeek.isRenderable(in: weeklyOnly), "缺 5h 窗口不能连累周窗口")
         }

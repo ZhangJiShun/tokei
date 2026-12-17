@@ -390,13 +390,13 @@ class AppSideMergeTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         model_src = (repo / "Tokei/Sources/Tokei/Model.swift").read_text(encoding="utf-8")
         sync_src = sync_source_text()
-        pattern = r"struct (\w+)Range: Codable \{(?:(?!\nstruct ).)*?var perf: PerfStat\?"
+        pattern = r"struct (\w+)Span: Codable \{(?:(?!\nstruct ).)*?var speed: SpeedReading\?"
         carriers = {m.group(1) for m in re.finditer(pattern, model_src, re.S)}
         self.assertTrue({"Claude", "Codex", "Hermes", "TokenUsage"} <= carriers)
         for kind in carriers:
-            block = re.search(r"extension " + kind + r"Range: SyncAbsorbing \{.*?\n\}\n", sync_src, re.S)
+            block = re.search(r"extension " + kind + r"Span: SyncAbsorbing \{.*?\n\}\n", sync_src, re.S)
             self.assertIsNotNone(block, kind)
-            self.assertIn("perf = PerfStat.merged(perf, o.perf)", block.group(0), kind)
+            self.assertIn("speed = SpeedReading.merged(speed, o.speed)", block.group(0), kind)
 
 
 class UsageDecodeThreadTests(unittest.TestCase):
@@ -404,8 +404,8 @@ class UsageDecodeThreadTests(unittest.TestCase):
         # Usage 的解码栈帧超过 GCD 工作线程的 512 KB 栈：放在后台队列里直接解码会崩
         sources = Path(__file__).resolve().parents[1] / "Tokei/Sources/Tokei"
         bad = sorted(f.name for f in sources.glob("*.swift")
-                     if f.name != "Model.swift" and "decode(Usage.self" in f.read_text(encoding="utf-8"))
-        self.assertEqual(bad, [], "请改用 Usage.decode(from:)")
+                     if f.name != "Model.swift" and "decode(UsageSnapshot.self" in f.read_text(encoding="utf-8"))
+        self.assertEqual(bad, [], "请改用 UsageSnapshot.decode(from:)")
 
 
 if __name__ == '__main__':

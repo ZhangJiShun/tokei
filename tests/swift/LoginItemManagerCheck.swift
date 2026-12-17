@@ -11,28 +11,26 @@ private func expect(_ ok: @autoclosure () -> Bool, _ why: String, line: UInt = #
 /// 只记次数、不碰系统登录项的替身。
 private final class StubLoginService: LoginItemBackend {
     let methodName = "stub"
-    var status: SMAppService.Status
+    var status: ServiceManagement.SMAppService.Status
     private(set) var registrations = 0
     private(set) var removals = 0
 
     init(_ initial: SMAppService.Status) { status = initial }
 
-    func register() throws {
-        registrations += 1
-        status = .enabled
+    func register() throws -> Void {
+        self.registrations += 1
+        self.status = .enabled
     }
 
-    func unregister() throws {
-        removals += 1
-        status = .notRegistered
+    func unregister() throws -> Void {
+        self.removals += 1
+        self.status = .notRegistered
     }
 }
 
-@main
-struct LoginItemManagerCheck {
-    @MainActor
-    static func main() throws {
-        L10n.forcedLanguage = .zh   // 断言写的是中文，不能随测试机的系统语言变
+@main struct LoginItemManagerCheck {
+    @MainActor static func main() throws -> Void {
+        Lingo.forcedLanguage = .zh   // 断言写的是中文，不能随测试机的系统语言变
         try checkManagerIntent()
         try checkLaunchAgent()
         print("login item manager checks passed")
@@ -57,15 +55,15 @@ struct LoginItemManagerCheck {
         let key = LoginItemManager.wantedDefaultsKey
 
         let service = StubLoginService(.notRegistered)
-        let manager = LoginItemManager(service: service, defaults: defaults)
-        manager.setEnabled(true)
+        let toggle = LoginItemManager(service: service, defaults: defaults)
+        toggle.setEnabled(true)
         expect(service.registrations == 1, "打开开关只注册一次")
-        expect(manager.enabled, "注册后应显示为已开启")
+        expect(toggle.enabled, "注册后应显示为已开启")
         expect(defaults.bool(forKey: key), "开启的意图要保存")
 
-        manager.setEnabled(false)
+        toggle.setEnabled(false)
         expect(service.removals == 1, "关闭开关只注销一次")
-        expect(!manager.enabled, "注销后应显示为已关闭")
+        expect(!toggle.enabled, "注销后应显示为已关闭")
         expect(!defaults.bool(forKey: key), "关闭的意图要保存")
 
         defaults.set(true, forKey: key)
@@ -82,10 +80,11 @@ struct LoginItemManagerCheck {
         let agentsDir = tmp.appendingPathComponent("LaunchAgents-\(UUID().uuidString)")
         let plist = agentsDir.appendingPathComponent("\(LaunchAgentBackend.label).plist")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        defer {
+        func tidy() {
             try? FileManager.default.removeItem(at: app)
             try? FileManager.default.removeItem(at: agentsDir)
         }
+        defer { tidy() }
 
         var isLoaded = false
         let agent = LaunchAgentBackend(plistURL: plist, applicationURL: app, commandRunner: { args in

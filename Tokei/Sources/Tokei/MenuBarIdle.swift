@@ -48,7 +48,7 @@ enum MenuBarIdle {
 
     /// 空闲时的迷你面板：菜单栏上显示了哪些额度来源，就按工具讲哪几个（同一工具的窗口并成一组）。
     /// 第一组标题行写「空闲」，后面的组不重复写。没有环（只有标）时返回 nil，悬停卡退回文字版。
-    static func panel(plan: MenuBarIdlePlan, usage: Usage?, now: Date,
+    static func panel(plan: MenuBarIdlePlan, usage: UsageSnapshot?, now: Date,
                       keepAwake: Bool) -> MiniPanelContent? {
         guard let usage, case .rings(let rings) = plan.content else { return nil }
         var tools: [ActivityTool] = []

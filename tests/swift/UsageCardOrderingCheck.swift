@@ -1,19 +1,17 @@
 import Foundation
 
 private struct TotalsCase: Decodable {
-    let id: String
-    let range: String
+    let id, range: String
     let tokens: Int
 }
 
 private struct SortCase: Decodable {
     let range: String
-    let ids: [String]
-    let expected: [String]
+    let ids, expected: [String]
 }
 
 private struct Scenario: Decodable {
-    let usage: Usage
+    let usage: UsageSnapshot
     let cases: [TotalsCase]
     let orders: [SortCase]
 }
@@ -34,20 +32,20 @@ struct UsageCardOrderingCheck {
         let usage = scenario.usage
 
         for item in scenario.cases {
-            guard let range = RangeKey(rawValue: item.range) else { fail("未知区间 \(item.range)") }
-            let got = UsageCardOrdering.tokens(for: item.id, usage: usage, range: range)
+            guard let range = TimeSpan(rawValue: item.range) else { fail("未知区间 \(item.range)") }
+            let got = ToolCardSorting.tokens(for: item.id, usage: usage, range: range)
             if got != item.tokens { fail("\(item.id)/\(item.range) 得到 \(got)，应为 \(item.tokens)") }
         }
 
         for item in scenario.orders {
-            guard let range = RangeKey(rawValue: item.range) else { fail("未知区间 \(item.range)") }
-            let got = UsageCardOrdering.sorted(item.ids) { UsageCardOrdering.tokens(for: $0, usage: usage, range: range) }
+            guard let range = TimeSpan(rawValue: item.range) else { fail("未知区间 \(item.range)") }
+            let got = ToolCardSorting.sorted(item.ids) { ToolCardSorting.tokens(for: $0, usage: usage, range: range) }
             if got != item.expected { fail("\(item.range) 排成 \(got)，应为 \(item.expected)") }
         }
 
         // 只有账本里的 Codex 用量（没有实时会话信息）也要算作有用量
-        let ledgerOnly = usage.codex.ranges.get(.today)
-        if ledgerOnly.sessions != 0 || !ledgerOnly.hasUsage || CodexRange().hasUsage {
+        let ledgerOnly = usage.codexStat.periods.get(.today)
+        if ledgerOnly.sessionCount != 0 || !ledgerOnly.hasUsage || CodexSpan().hasUsage {
             fail("Codex 账本里的 token 在没有实时会话信息时也必须可见")
         }
         print("usage card ordering checks passed (\(scenario.cases.count) totals, \(scenario.orders.count) orders)")

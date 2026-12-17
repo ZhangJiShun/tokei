@@ -87,11 +87,11 @@ private enum Sample {
     static var seconds: Int { Int(now.timeIntervalSince1970) }
 
     /// Usage 必需的 7 个工具、各区间为零；Claude 今日输入可调。
-    static func usage(claudeTodayIn: Int = 0, _ edit: (inout ClaudeStat) -> Void = { _ in }) throws -> Usage {
+    static func usage(claudeTodayIn: Int = 0, _ edit: (inout ClaudeReport) -> Void = { _ in }) throws -> UsageSnapshot {
         let zero: [String: Any] = ["hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0,
                                    "thoughts": 0, "reason": 0, "cost": 0, "sessions": 0, "models": [],
                                    "tasks": 0, "completed": 0, "failed": 0, "tokens": 0]
-        var ranges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, zero) })
+        var ranges = Dictionary(uniqueKeysWithValues: TimeSpan.allCases.map { ($0.rawValue, zero) })
         var payload: [String: Any] = [:]
         for tool in ["codex", "gemini", "grok", "hermes", "openclaw", "opencode"] {
             payload[tool] = ["ranges": ranges]
@@ -100,18 +100,18 @@ private enum Sample {
         today["in"] = claudeTodayIn
         ranges["today"] = today
         payload["claude"] = ["ranges": ranges, "session_name": "", "session_total": 0]
-        var usage = try Usage.decode(from: JSONSerialization.data(withJSONObject: payload))
-        edit(&usage.claude)
+        var usage = try UsageSnapshot.decode(from: JSONSerialization.data(withJSONObject: payload))
+        edit(&usage.claudeStat)
         return usage
     }
 
-    static func peer(_ id: String, _ usage: Usage, writtenAt: Date = now) -> PeerDevice {
+    static func peer(_ id: String, _ usage: UsageSnapshot, writtenAt: Date = now) -> PeerDevice {
         let bounds = SyncManager.currentRangeBounds(now: writtenAt)
         return PeerDevice(deviceId: id, lastSync: writtenAt, usage: usage,
                           rangeBounds: Dictionary(uniqueKeysWithValues: bounds.map { ($0.key.rawValue, $0.value) }))
     }
 
-    static func merged(_ local: Usage, _ peers: PeerDevice...) -> Usage {
+    static func merged(_ local: UsageSnapshot, _ peers: PeerDevice...) -> UsageSnapshot {
         SyncManager.merge(local: local, peers: peers, now: now)
     }
 }
@@ -126,172 +126,172 @@ private enum MergeChecks {
                        "percentage_used": null, "unit": "credits"}],
          "source": "mcp", "updated": 1786650000, "stale": false}
         """#
-        let quota = try JSONDecoder().decode(QwenWorkQuota.self, from: Data(json.utf8))
-        try require(quota.available && quota.remaining == 2100, "绝对余额没解成可用 2100")
-        try require(quota.remaining_pct == nil, "没有百分比却解出了百分比")
-        try require(quota.segments.count == 1 && quota.segments[0].total == 0
-                        && quota.segments[0].percentage_used == nil, "total=0 的余额段变了")
+        let quota = try JSONDecoder().decode(QwenWorkQuotaReport.self, from: Data(json.utf8))
+        try require(quota.isAvailable && quota.remainingPoints == 2100, "绝对余额没解成可用 2100")
+        try require(quota.remainingPercentage == nil, "没有百分比却解出了百分比")
+        try require(quota.segmentRows.count == 1 && quota.segmentRows[0].totalPoints == 0
+                        && quota.segmentRows[0].usedPercentage == nil, "total=0 的余额段变了")
     }
 
     static func claudeQuotaAdoption() throws {
         let fresh = Sample.seconds - 60
         let peerUsage = try Sample.usage(claudeTodayIn: 50) {
-            $0.q5 = 40; $0.q5_reset = Sample.seconds + 3600
-            $0.q7 = 60; $0.q7_reset = Sample.seconds + 86400
-            $0.qf = 20; $0.qf_reset = Sample.seconds + 86400
-            $0.q_updated = fresh
+            $0.fiveHourPct = 40; $0.fiveHourResetAt = Sample.seconds + 3600
+            $0.weekPct = 60; $0.weekResetAt = Sample.seconds + 86400
+            $0.fableWeekPct = 20; $0.fableWeekResetAt = Sample.seconds + 86400
+            $0.quotaUpdatedAt = fresh
         }
         // 本机没额度：用对端的，token 照常相加
         let adopted = Sample.merged(try Sample.usage(claudeTodayIn: 100), Sample.peer("cloud", peerUsage))
-        try require(adopted.claude.q5 == 40 && adopted.claude.q7 == 60 && adopted.claude.qf == 20
-                        && adopted.claude.q_updated == fresh, "本机没额度时没采用对端额度")
-        try require([adopted.claude.q5_stale, adopted.claude.q7_stale, adopted.claude.qf_stale] == [false, false, false],
+        try require(adopted.claudeStat.fiveHourPct == 40 && adopted.claudeStat.weekPct == 60 && adopted.claudeStat.fableWeekPct == 20
+                        && adopted.claudeStat.quotaUpdatedAt == fresh, "本机没额度时没采用对端额度")
+        try require([adopted.claudeStat.fiveHourStale, adopted.claudeStat.weekStale, adopted.claudeStat.fableWeekStale] == [false, false, false],
                     "新鲜的对端额度被标成过期")
-        try require(adopted.claude.ranges.today.in == 150, "采用额度时 token 没合并：\(adopted.claude.ranges.today.in)")
+        try require(adopted.claudeStat.periods.today.inputTokens == 150, "采用额度时 token 没合并：\(adopted.claudeStat.periods.today.inputTokens)")
 
         // 对端没额度（哪怕更新）：不能把本机的清掉
-        let mine = try Sample.usage { $0.q5 = 10; $0.q7 = 20; $0.q_updated = fresh }
-        let empty = try Sample.usage { $0.q_updated = fresh + 100 }
+        let mine = try Sample.usage { $0.fiveHourPct = 10; $0.weekPct = 20; $0.quotaUpdatedAt = fresh }
+        let empty = try Sample.usage { $0.quotaUpdatedAt = fresh + 100 }
         let kept = Sample.merged(mine, Sample.peer("cloud", empty))
-        try require(kept.claude.q5 == 10 && kept.claude.q7 == 20 && kept.claude.q_updated == fresh,
+        try require(kept.claudeStat.fiveHourPct == 10 && kept.claudeStat.weekPct == 20 && kept.claudeStat.quotaUpdatedAt == fresh,
                     "没额度的对端覆盖了本机额度")
 
         // 对端更新就换，更旧就不换
-        let older = try Sample.usage { $0.q5 = 10; $0.q7 = 20; $0.q_updated = fresh - 600 }
-        try require(Sample.merged(older, Sample.peer("cloud", peerUsage)).claude.q5 == 40, "更新的对端额度没被采用")
-        let newer = try Sample.usage { $0.q5 = 10; $0.q7 = 20; $0.q_updated = fresh + 30 }
-        let stay = Sample.merged(newer, Sample.peer("cloud", peerUsage)).claude
-        try require(stay.q5 == 10 && stay.q7 == 20 && stay.q_updated == fresh + 30, "更旧的对端额度盖掉了本机")
+        let older = try Sample.usage { $0.fiveHourPct = 10; $0.weekPct = 20; $0.quotaUpdatedAt = fresh - 600 }
+        try require(Sample.merged(older, Sample.peer("cloud", peerUsage)).claudeStat.fiveHourPct == 40, "更新的对端额度没被采用")
+        let newer = try Sample.usage { $0.fiveHourPct = 10; $0.weekPct = 20; $0.quotaUpdatedAt = fresh + 30 }
+        let stay = Sample.merged(newer, Sample.peer("cloud", peerUsage)).claudeStat
+        try require(stay.fiveHourPct == 10 && stay.weekPct == 20 && stay.quotaUpdatedAt == fresh + 30, "更旧的对端额度盖掉了本机")
     }
 
     static func claudeQuotaFreshness() throws {
         let none = try Sample.usage()
-        func adopt(_ edit: (inout ClaudeStat) -> Void) throws -> ClaudeStat {
-            Sample.merged(none, Sample.peer("cloud", try Sample.usage(edit))).claude
+        func adopt(_ edit: (inout ClaudeReport) -> Void) throws -> ClaudeReport {
+            Sample.merged(none, Sample.peer("cloud", try Sample.usage(edit))).claudeStat
         }
         // 写入时说没过期，但已是 31 分钟前：按现在算过期；没值的窗口不算过期
         let aged = try adopt {
-            $0.q5 = 40; $0.q5_reset = Sample.seconds + 3600; $0.q5_stale = false
-            $0.q7 = 60; $0.q7_reset = Sample.seconds + 86400; $0.q7_stale = false
-            $0.qf_stale = false; $0.q_updated = Sample.seconds - 31 * 60
+            $0.fiveHourPct = 40; $0.fiveHourResetAt = Sample.seconds + 3600; $0.fiveHourStale = false
+            $0.weekPct = 60; $0.weekResetAt = Sample.seconds + 86400; $0.weekStale = false
+            $0.fableWeekStale = false; $0.quotaUpdatedAt = Sample.seconds - 31 * 60
         }
-        try require(aged.q5 == 40 && aged.q5_stale == true && aged.q7_stale == true, "31 分钟前的额度没标过期")
-        try require(aged.qf_stale == false, "没值的窗口被标成过期")
+        try require(aged.fiveHourPct == 40 && aged.fiveHourStale == true && aged.weekStale == true, "31 分钟前的额度没标过期")
+        try require(aged.fableWeekStale == false, "没值的窗口被标成过期")
         // 29 分钟前还算新
-        let recent = try adopt { $0.q5 = 40; $0.q5_reset = Sample.seconds + 3600; $0.q_updated = Sample.seconds - 29 * 60 }
-        try require(recent.q5_stale == false, "29 分钟前的额度被标成过期")
+        let recent = try adopt { $0.fiveHourPct = 40; $0.fiveHourResetAt = Sample.seconds + 3600; $0.quotaUpdatedAt = Sample.seconds - 29 * 60 }
+        try require(recent.fiveHourStale == false, "29 分钟前的额度被标成过期")
         // 快照自己标了过期、其实还新：以现在为准
         let relabeled = try adopt {
-            $0.q5 = 40; $0.q5_reset = Sample.seconds + 3600; $0.q5_stale = true; $0.q_updated = Sample.seconds - 60
+            $0.fiveHourPct = 40; $0.fiveHourResetAt = Sample.seconds + 3600; $0.fiveHourStale = true; $0.quotaUpdatedAt = Sample.seconds - 60
         }
-        try require(relabeled.q5_stale == false, "沿用了快照里的旧过期标记")
+        try require(relabeled.fiveHourStale == false, "沿用了快照里的旧过期标记")
         // 数据新但 5 小时窗口已过 reset：只有它过期
         let reset = try adopt {
-            $0.q5 = 90; $0.q5_reset = Sample.seconds - 1
-            $0.q7 = 60; $0.q7_reset = Sample.seconds + 86400
-            $0.q_updated = Sample.seconds - 60
+            $0.fiveHourPct = 90; $0.fiveHourResetAt = Sample.seconds - 1
+            $0.weekPct = 60; $0.weekResetAt = Sample.seconds + 86400
+            $0.quotaUpdatedAt = Sample.seconds - 60
         }
-        try require(reset.q5_stale == true && reset.q7_stale == false, "reset 已过的判断串到了别的窗口")
+        try require(reset.fiveHourStale == true && reset.weekStale == false, "reset 已过的判断串到了别的窗口")
         // 没有 q_updated 当过期
-        let undated = try adopt { $0.q5 = 40; $0.q5_reset = Sample.seconds + 3600 }
-        try require(undated.q5_stale == true, "没有 q_updated 的额度没标过期")
+        let undated = try adopt { $0.fiveHourPct = 40; $0.fiveHourResetAt = Sample.seconds + 3600 }
+        try require(undated.fiveHourStale == true, "没有 q_updated 的额度没标过期")
     }
 
     static func claudeQuotaWholeGroup() throws {
         let fresh = Sample.seconds - 60
         let mine = try Sample.usage {
-            $0.q5 = 11; $0.q5_reset = Sample.seconds + 111; $0.q5_stale = false
-            $0.q7 = 22; $0.q7_reset = Sample.seconds + 222; $0.q7_stale = false
-            $0.qf = 33; $0.qf_reset = Sample.seconds + 333; $0.qf_stale = false
-            $0.q_updated = fresh - 300
+            $0.fiveHourPct = 11; $0.fiveHourResetAt = Sample.seconds + 111; $0.fiveHourStale = false
+            $0.weekPct = 22; $0.weekResetAt = Sample.seconds + 222; $0.weekStale = false
+            $0.fableWeekPct = 33; $0.fableWeekResetAt = Sample.seconds + 333; $0.fableWeekStale = false
+            $0.quotaUpdatedAt = fresh - 300
         }
-        let theirs = try Sample.usage { $0.q7 = 77; $0.q7_reset = Sample.seconds + 7777; $0.q_updated = fresh }
-        let c = Sample.merged(mine, Sample.peer("cloud", theirs)).claude
-        try require(c.q7 == 77 && c.q7_reset == Sample.seconds + 7777 && c.q_updated == fresh, "对端额度组没被采用")
-        try require(c.q5 == nil && c.q5_reset == nil && c.qf == nil && c.qf_reset == nil,
+        let theirs = try Sample.usage { $0.weekPct = 77; $0.weekResetAt = Sample.seconds + 7777; $0.quotaUpdatedAt = fresh }
+        let c = Sample.merged(mine, Sample.peer("cloud", theirs)).claudeStat
+        try require(c.weekPct == 77 && c.weekResetAt == Sample.seconds + 7777 && c.quotaUpdatedAt == fresh, "对端额度组没被采用")
+        try require(c.fiveHourPct == nil && c.fiveHourResetAt == nil && c.fableWeekPct == nil && c.fableWeekResetAt == nil,
                     "本机的 q5/qf 混进了对端的额度组")
-        try require(c.q5_stale == false && c.qf_stale == false, "采用的额度组带着已不存在窗口的过期标记")
+        try require(c.fiveHourStale == false && c.fableWeekStale == false, "采用的额度组带着已不存在窗口的过期标记")
     }
 
     static func claudeQuotaTiesAndOrder() throws {
         let t = Sample.seconds - 60
-        let staleMine = try Sample.usage { $0.q5 = 10; $0.q5_reset = Sample.seconds - 10; $0.q5_stale = true; $0.q_updated = t }
-        let freshMine = try Sample.usage { $0.q5 = 10; $0.q5_reset = Sample.seconds + 3600; $0.q5_stale = false; $0.q_updated = t }
-        let freshPeer = try Sample.usage { $0.q5 = 55; $0.q5_reset = Sample.seconds + 3600; $0.q_updated = t }
-        let stalePeer = try Sample.usage { $0.q5 = 99; $0.q5_reset = Sample.seconds - 10; $0.q_updated = t }
-        try require(Sample.merged(staleMine, Sample.peer("p", freshPeer)).claude.q5 == 55, "平手且本机过期，没换成新鲜的对端")
-        try require(Sample.merged(freshMine, Sample.peer("p", freshPeer)).claude.q5 == 10, "平手且本机新鲜，却被换掉")
-        try require(Sample.merged(staleMine, Sample.peer("p", stalePeer)).claude.q5 == 10, "平手且对端也过期，却被换掉")
+        let staleMine = try Sample.usage { $0.fiveHourPct = 10; $0.fiveHourResetAt = Sample.seconds - 10; $0.fiveHourStale = true; $0.quotaUpdatedAt = t }
+        let freshMine = try Sample.usage { $0.fiveHourPct = 10; $0.fiveHourResetAt = Sample.seconds + 3600; $0.fiveHourStale = false; $0.quotaUpdatedAt = t }
+        let freshPeer = try Sample.usage { $0.fiveHourPct = 55; $0.fiveHourResetAt = Sample.seconds + 3600; $0.quotaUpdatedAt = t }
+        let stalePeer = try Sample.usage { $0.fiveHourPct = 99; $0.fiveHourResetAt = Sample.seconds - 10; $0.quotaUpdatedAt = t }
+        try require(Sample.merged(staleMine, Sample.peer("p", freshPeer)).claudeStat.fiveHourPct == 55, "平手且本机过期，没换成新鲜的对端")
+        try require(Sample.merged(freshMine, Sample.peer("p", freshPeer)).claudeStat.fiveHourPct == 10, "平手且本机新鲜，却被换掉")
+        try require(Sample.merged(staleMine, Sample.peer("p", stalePeer)).claudeStat.fiveHourPct == 10, "平手且对端也过期，却被换掉")
 
-        let a = Sample.peer("a", try Sample.usage { $0.q5 = 1; $0.q_updated = t - 200 })
-        let b = Sample.peer("b", try Sample.usage { $0.q5 = 2; $0.q_updated = t })
-        let c = Sample.peer("c", try Sample.usage { $0.q5 = 3; $0.q_updated = t - 100 })
+        let a = Sample.peer("a", try Sample.usage { $0.fiveHourPct = 1; $0.quotaUpdatedAt = t - 200 })
+        let b = Sample.peer("b", try Sample.usage { $0.fiveHourPct = 2; $0.quotaUpdatedAt = t })
+        let c = Sample.peer("c", try Sample.usage { $0.fiveHourPct = 3; $0.quotaUpdatedAt = t - 100 })
         let none = try Sample.usage()
-        try require(Sample.merged(none, a, b, c).claude.q5 == 2 && Sample.merged(none, c, b, a).claude.q5 == 2,
+        try require(Sample.merged(none, a, b, c).claudeStat.fiveHourPct == 2 && Sample.merged(none, c, b, a).claudeStat.fiveHourPct == 2,
                     "多台对端时没取最新的那份额度")
     }
 
     static func claudeWebToolCounts() throws {
-        let row = try JSONDecoder().decode(ClaudeModelStat.self, from: Data(
+        let row = try JSONDecoder().decode(ClaudeModelRow.self, from: Data(
             #"{"name":"Haiku 5.5","in":10,"out":2,"cr":0,"cw":0,"cost":0.01,"pin":0.1,"pout":0.5}"#.utf8))
-        try require(row.web_searches == nil && row.web_fetches == nil, "老快照的模型行应解出空的次数")
-        var searches = row; searches.web_searches = 2
-        var both = row; both.web_searches = 4; both.web_fetches = 1
-        let local = try Sample.usage { $0.ranges.today.models = [row] }
+        try require(row.webSearchCount == nil && row.webFetchCount == nil, "老快照的模型行应解出空的次数")
+        var searches = row; searches.webSearchCount = 2
+        var both = row; both.webSearchCount = 4; both.webFetchCount = 1
+        let local = try Sample.usage { $0.periods.today.modelRows = [row] }
         let merged = Sample.merged(local,
-                                   Sample.peer("s", try Sample.usage { $0.ranges.today.models = [searches] }),
-                                   Sample.peer("b", try Sample.usage { $0.ranges.today.models = [both] }))
-            .claude.ranges.today.models
-        try require(merged.count == 1 && merged[0].web_searches == 6 && merged[0].web_fetches == 1
-                        && merged[0].in == 30, "同一模型的联网次数没合进同一行")
+                                   Sample.peer("s", try Sample.usage { $0.periods.today.modelRows = [searches] }),
+                                   Sample.peer("b", try Sample.usage { $0.periods.today.modelRows = [both] }))
+            .claudeStat.periods.today.modelRows
+        try require(merged.count == 1 && merged[0].webSearchCount == 6 && merged[0].webFetchCount == 1
+                        && merged[0].inputTokens == 30, "同一模型的联网次数没合进同一行")
     }
 
     static func periodsAlignByBoundary() throws {
         // 对端是昨天写的：它的「今日」并进本机「昨日」，不进本机「今日」；「全部」总是合并
         let yesterday = Sample.now.addingTimeInterval(-86_400)
         var theirs = try Sample.usage(claudeTodayIn: 7)
-        theirs.claude.ranges.all = theirs.claude.ranges.today
+        theirs.claudeStat.periods.all = theirs.claudeStat.periods.today
         let merged = Sample.merged(try Sample.usage(claudeTodayIn: 100), Sample.peer("old", theirs, writtenAt: yesterday))
-        try require(merged.claude.ranges.today.in == 100, "昨天的快照算进了今日")
-        try require(merged.claude.ranges.yesterday.in == 7, "昨天快照的今日没并进昨日")
-        try require(merged.claude.ranges.all?.in == 7, "「全部」没合并")
+        try require(merged.claudeStat.periods.today.inputTokens == 100, "昨天的快照算进了今日")
+        try require(merged.claudeStat.periods.yesterday.inputTokens == 7, "昨天快照的今日没并进昨日")
+        try require(merged.claudeStat.periods.all?.inputTokens == 7, "「全部」没合并")
         // 对端没写某个区间的边界：这个区间不合并
         var partial = Sample.peer("partial", try Sample.usage(claudeTodayIn: 5))
-        partial.rangeBounds.removeValue(forKey: RangeKey.today.rawValue)
-        try require(Sample.merged(try Sample.usage(), partial).claude.ranges.today.in == 0, "没有边界的区间被合并了")
+        partial.rangeBounds.removeValue(forKey: TimeSpan.today.rawValue)
+        try require(Sample.merged(try Sample.usage(), partial).claudeStat.periods.today.inputTokens == 0, "没有边界的区间被合并了")
     }
 
     static func providerQuotaChoice() throws {
-        func quota(updated: Int, live: Bool, stale: Bool = false) throws -> ProviderQuotaStat {
+        func quota(updated: Int, live: Bool, stale: Bool = false) throws -> ProviderQuotaReport {
             let window = live ? #"[{"id":"w","usage_known":true,"used_pct":30,"reset":\#(Sample.seconds + 600)}]"# : "[]"
             let json = #"{"available":true,"windows":\#(window),"updated":\#(updated),"stale":\#(stale)}"#
-            return try JSONDecoder().decode(ProviderQuotaStat.self, from: Data(json.utf8))
+            return try JSONDecoder().decode(ProviderQuotaReport.self, from: Data(json.utf8))
         }
-        func pick(_ mine: ProviderQuotaStat, _ theirs: ProviderQuotaStat) throws -> Int? {
-            var local = try Sample.usage(); local.grokBot.quota = mine
-            var remote = try Sample.usage(); remote.grokBot.quota = theirs
-            return Sample.merged(local, Sample.peer("p", remote)).grokBot.quota.updated
+        func pick(_ mine: ProviderQuotaReport, _ theirs: ProviderQuotaReport) throws -> Int? {
+            var local = try Sample.usage(); local.grokBotStat.quotaSnapshot = mine
+            var remote = try Sample.usage(); remote.grokBotStat.quotaSnapshot = theirs
+            return Sample.merged(local, Sample.peer("p", remote)).grokBotStat.quotaSnapshot.updatedEpoch
         }
         try require(try pick(quota(updated: 100, live: true), quota(updated: 200, live: false)) == 100,
                     "更新但没有额度读数的对端换掉了有读数的本机")
         try require(try pick(quota(updated: 100, live: false), quota(updated: 50, live: true)) == 50,
                     "有读数的对端没换掉没读数的本机")
         try require(try pick(quota(updated: 100, live: true), quota(updated: 200, live: true)) == 200, "更新的对端没被采用")
-        var staleLocal = try Sample.usage(); staleLocal.grokBot.quota = try quota(updated: 100, live: true, stale: true)
-        var freshRemote = try Sample.usage(); freshRemote.grokBot.quota = try quota(updated: 100, live: true)
-        try require(!Sample.merged(staleLocal, Sample.peer("p", freshRemote)).grokBot.quota.stale,
+        var staleLocal = try Sample.usage(); staleLocal.grokBotStat.quotaSnapshot = try quota(updated: 100, live: true, stale: true)
+        var freshRemote = try Sample.usage(); freshRemote.grokBotStat.quotaSnapshot = try quota(updated: 100, live: true)
+        try require(!Sample.merged(staleLocal, Sample.peer("p", freshRemote)).grokBotStat.quotaSnapshot.staleFlag,
                     "平手且本机过期时没换成不过期的对端")
-        try require(Sample.merged(freshRemote, Sample.peer("p", staleLocal)).grokBot.quota.stale == false,
+        try require(Sample.merged(freshRemote, Sample.peer("p", staleLocal)).grokBotStat.quotaSnapshot.staleFlag == false,
                     "平手时过期的对端换掉了不过期的本机")
-        try require(try pick(quota(updated: 100, live: true), ProviderQuotaStat()) == 100, "没数据的对端换掉了本机")
+        try require(try pick(quota(updated: 100, live: true), ProviderQuotaReport()) == 100, "没数据的对端换掉了本机")
     }
 
     static func modelNameUnion() throws {
-        var local = try Sample.usage(); local.grok.model = "grok-4, grok-code"
-        var remote = try Sample.usage(); remote.grok.model = " grok-code ,grok-5,, "
-        try require(Sample.merged(local, Sample.peer("p", remote)).grok.model == "grok-4, grok-code, grok-5",
+        var local = try Sample.usage(); local.grokStat.activeModel = "grok-4, grok-code"
+        var remote = try Sample.usage(); remote.grokStat.activeModel = " grok-code ,grok-5,, "
+        try require(Sample.merged(local, Sample.peer("p", remote)).grokStat.activeModel == "grok-4, grok-code, grok-5",
                     "模型名没按先后去重合并")
-        try require(Sample.merged(try Sample.usage(), Sample.peer("p", try Sample.usage())).grok.model == nil,
+        try require(Sample.merged(try Sample.usage(), Sample.peer("p", try Sample.usage())).grokStat.activeModel == nil,
                     "两边都没有模型名时不该凭空出现")
     }
 }
@@ -324,7 +324,7 @@ private enum PeerChecks {
             let zero: [String: Any] = ["hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0, "thoughts": 0,
                                        "reason": 0, "cost": 0, "sessions": 0, "models": [], "tasks": 0,
                                        "completed": 0, "failed": 0, "tokens": 0]
-            var ranges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, zero) })
+            var ranges = Dictionary(uniqueKeysWithValues: TimeSpan.allCases.map { ($0.rawValue, zero) })
             for tool in ["codex", "gemini", "grok", "hermes", "openclaw", "opencode"] { object[tool] = ["ranges": ranges] }
             var today = zero; today["in"] = claudeTodayIn; ranges["today"] = today
             object["claude"] = ["ranges": ranges, "session_name": "", "session_total": 0]
@@ -344,14 +344,14 @@ private enum PeerChecks {
         let first = manager.loadPeers()
         try require(first.issues.isEmpty && first.peers.map(\.deviceId) == ["peer"],
                     "本机快照（大小写不同）没被跳过，或读错了：\(first.peers.map(\.deviceId)) \(first.issues.map(\.summary))")
-        try require(first.peers[0].rangeBounds[RangeKey.today.rawValue] == SyncManager.currentRangeBounds()[.today],
+        try require(first.peers[0].rangeBounds[TimeSpan.today.rawValue] == SyncManager.currentRangeBounds()[.today],
                     "没有边界的老快照没按写入时刻推算区间")
         let merged = SyncManager.merge(local: try Sample.usage(), peers: first.peers)
-        try require(merged.claude.ranges.today.in == 5, "老快照的今日没合并")
+        try require(merged.claudeStat.periods.today.inputTokens == 5, "老快照的今日没合并")
 
         try write("peer", claudeTodayIn: 12345, bounds: true)
         let second = manager.loadPeers()
-        try require(second.peers.first?.usage.claude.ranges.today.in == 12345, "文件改了却还在用缓存")
+        try require(second.peers.first?.usage.claudeStat.periods.today.inputTokens == 12345, "文件改了却还在用缓存")
         try FileManager.default.removeItem(at: dir.appendingPathComponent("peer.json"))
         try require(manager.loadPeers().peers.isEmpty, "删掉的对端文件还在")
         let missing = loader(dir.appendingPathComponent("nope"), device: "x").loadPeers()

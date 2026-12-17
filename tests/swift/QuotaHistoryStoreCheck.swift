@@ -1,8 +1,7 @@
 import Foundation
 
 /// 额度快照的存取（QuotaHistoryStore）和额度轨迹的计算（QuotaHistoryProjection，docs/app-spec/stats.md 第 2 节）。
-@main
-struct QuotaHistoryStoreCheck {
+@main enum QuotaHistoryStoreCheck {
     private struct Failure: Error, CustomStringConvertible { let description: String }
 
     private static func check(_ ok: @autoclosure () -> Bool, _ what: String) throws {
@@ -12,8 +11,10 @@ struct QuotaHistoryStoreCheck {
     /// 2027-01-15 08:00 UTC，整分钟。
     private static let t0 = 1_800_000_000
 
-    static func main() throws {
-        L10n.forcedLanguage = .zh
+    static func main() throws { try runChecks() }
+
+    private static func runChecks() throws {
+        Lingo.forcedLanguage = Optional.some(.zh)
         try storeMergesMinutesAndTracksModelDeltas()
         try storeThrottlesDiskWrites()
         try projectionShapesTheChart()
@@ -22,7 +23,7 @@ struct QuotaHistoryStoreCheck {
         try recoveriesAreDetected()
         try dailyConsumptionByCalendarDay()
         try antigravityPoolsStaySeparate()
-        print("quota history store checks passed")
+        print("quota history store checks passed", terminator: "\n")
     }
 
     // MARK: - 存取
@@ -36,7 +37,7 @@ struct QuotaHistoryStoreCheck {
 
     /// 记一次读数并等后台写盘结束。第一次写盘不等节流、马上在后台开始；紧接着的下一次记录若正撞上
     /// 后台写盘拿着文件锁，会被拒掉（QuotaHistoryStore.record 的已知窗口），不测节流的地方都先等它写完。
-    private static func record(_ store: QuotaHistoryStore, _ capture: QuotaCapture, at date: Date) {
+    private static func record(_ store: QuotaTrailStore, _ capture: QuotaCapture, at date: Date) {
         store.record(capture, at: date)
         store.flushNow()
     }
@@ -44,66 +45,66 @@ struct QuotaHistoryStoreCheck {
     private static func storeMergesMinutesAndTracksModelDeltas() throws {
         let (dir, file) = scratchFile("merge")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file)
+        let ledger = QuotaTrailStore(fileURL: file)
 
-        record(store, QuotaCapture(claudeFiveHourRemaining: 75, claudeWeekRemaining: 55, claudeFableWeekRemaining: 12,
+        record(ledger, QuotaCapture(claudeFiveHourRemaining: 75, claudeWeekRemaining: 55, claudeFableWeekRemaining: 12,
                                   codexWeekRemaining: 40, claudeModelTotals: ["claude-opus": 1_000],
                                   codexModelTotals: ["gpt-5": 50]), at: at(0))
-        try check(store.points.count == 1, "第一次读数就是一个点")
-        try check(store.points[0].claudeUse.isEmpty, "第一次只当基线，不算活动")
+        try check(ledger.points.count == 1, "第一次读数就是一个点")
+        try check(ledger.points[0].claudeUse.isEmpty, "第一次只当基线，不算活动")
 
-        record(store, QuotaCapture(claudeFiveHourRemaining: 74, claudeWeekRemaining: 54.5, claudeFableWeekRemaining: 11.5,
+        record(ledger, QuotaCapture(claudeFiveHourRemaining: 74, claudeWeekRemaining: 54.5, claudeFableWeekRemaining: 11.5,
                                   codexWeekRemaining: 39.5, claudeModelTotals: ["claude-opus": 1_040],
                                   codexModelTotals: ["gpt-5": 70]), at: at(20))
-        try check(store.points.count == 1, "同一分钟合并成一个点")
-        try check(store.points[0].claudeFiveHourLeft == 74 && store.points[0].claudeFableLeft == 11.5,
+        try check(ledger.points.count == 1, "同一分钟合并成一个点")
+        try check(ledger.points[0].claudeFiveHourLeft == 74 && ledger.points[0].claudeFableLeft == 11.5,
                   "同一分钟取最后的读数")
-        try check(store.points[0].claudeUse == [QuotaModelActivity(model: "claude-opus", tokenDelta: 40)],
+        try check(ledger.points[0].claudeUse == [QuotaModelActivity(model: "claude-opus", tokenDelta: 40)],
                   "同一分钟的模型增量也记下")
 
-        record(store, QuotaCapture(claudeFiveHourRemaining: 73, claudeWeekRemaining: 54, claudeFableWeekRemaining: 11,
+        record(ledger, QuotaCapture(claudeFiveHourRemaining: 73, claudeWeekRemaining: 54, claudeFableWeekRemaining: 11,
                                   codexWeekRemaining: 39,
                                   claudeModelTotals: ["claude-opus": 1_100, "claude-sonnet": 8],
                                   codexModelTotals: ["gpt-5": 90]), at: at(70))
-        try check(store.points.count == 2, "下一分钟新增一个点")
-        try check(store.points[1].claudeUse.map(\.model) == ["claude-opus", "claude-sonnet"],
+        try check(ledger.points.count == 2, "下一分钟新增一个点")
+        try check(ledger.points[1].claudeUse.map(\.model) == ["claude-opus", "claude-sonnet"],
                   "新出现的模型和继续增长的模型都算活动")
 
-        record(store, QuotaCapture(claudeFiveHourRemaining: 72, claudeWeekRemaining: 53, codexWeekRemaining: 38),
+        record(ledger, QuotaCapture(claudeFiveHourRemaining: 72, claudeWeekRemaining: 53, codexWeekRemaining: 38),
                      at: at(130))
-        record(store, QuotaCapture(claudeFiveHourRemaining: 71, claudeWeekRemaining: 52, codexWeekRemaining: 37,
+        record(ledger, QuotaCapture(claudeFiveHourRemaining: 71, claudeWeekRemaining: 52, codexWeekRemaining: 37,
                                   claudeModelTotals: ["claude-opus": 1_125, "claude-sonnet": 8],
                                   codexModelTotals: ["gpt-5": 95]), at: at(190))
-        try check(store.points.last?.claudeUse == [QuotaModelActivity(model: "claude-opus", tokenDelta: 25)],
+        try check(ledger.points.last?.claudeUse == [QuotaModelActivity(model: "claude-opus", tokenDelta: 25)],
                   "一次扫描为空不能把基线清零")
 
-        store.flushNow()
-        let reloaded = QuotaHistoryStore(fileURL: file)
-        try check(reloaded.points == store.points && store.points.count >= 2, "重新读出来和内存里一样")
+        ledger.flushNow()
+        let reopened = QuotaTrailStore(fileURL: file)
+        try check(reopened.points == ledger.points && ledger.points.count >= 2, "重新读出来和内存里一样")
 
-        record(reloaded, QuotaCapture(claudeFiveHourRemaining: 100, claudeWeekRemaining: 100,
+        record(reopened, QuotaCapture(claudeFiveHourRemaining: 100, claudeWeekRemaining: 100,
                                      claudeFableWeekRemaining: 100, codexWeekRemaining: 100), at: at(8 * 86_400))
-        try check(reloaded.points.count == 1, "超过保留期（7 天）的点被清掉")
+        try check(reopened.points.count == 1, "超过保留期（7 天）的点被清掉")
     }
 
     private static func storeThrottlesDiskWrites() throws {
         let (dir, file) = scratchFile("throttle")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file, writeInterval: 3_600)
+        let store = QuotaTrailStore(fileURL: file, writeInterval: 3_600)
         store.record(QuotaCapture(codexWeekRemaining: 80), at: at(0))
         store.flushNow()   // 第一次写盘不等节流；等它写完，之后的写盘都在一小时之后，不会和下面的记录抢锁
-        try check(QuotaHistoryStore(fileURL: file).points.count == 1, "第一个点马上落盘")
+        try check(QuotaTrailStore(fileURL: file).points.count == 1, "第一个点马上落盘")
         for minute in 1..<4 {
             store.record(QuotaCapture(codexWeekRemaining: Double(80 - minute)), at: at(minute * 60))
             try check(store.points.count == minute + 1, "内存马上更新")
         }
-        try check(QuotaHistoryStore(fileURL: file).points.count == 1, "节流期内的新点先只在内存里")
+        try check(QuotaTrailStore(fileURL: file).points.count == 1, "节流期内的新点先只在内存里")
         store.flushNow()
-        try check(QuotaHistoryStore(fileURL: file).points.count == 4, "立即落盘写下所有待写的点")
+        try check(QuotaTrailStore(fileURL: file).points.count == 4, "立即落盘写下所有待写的点")
         store.record(QuotaCapture(codexWeekRemaining: 60), at: at(900))
-        try check(QuotaHistoryStore(fileURL: file).points.count == 4, "刚落过盘，新点照样等节流")
+        try check(QuotaTrailStore(fileURL: file).points.count == 4, "刚落过盘，新点照样等节流")
         store.flushNow()
-        try check(QuotaHistoryStore(fileURL: file).points.count == 5, "落盘后才写进文件")
+        try check(QuotaTrailStore(fileURL: file).points.count == 5, "落盘后才写进文件")
     }
 
     // MARK: - 轨迹
@@ -119,13 +120,13 @@ struct QuotaHistoryStoreCheck {
         try check(QuotaHistoryTool.claude.rawValue == "Claude Code", "Claude 用完整产品名")
         let opus = { QuotaModelActivity(model: "Claude Opus", tokenDelta: $0) }
         let fable = { QuotaModelActivity(model: "Claude Fable", tokenDelta: $0) }
-        let points = [
+        let samples = [
             claudePoint(0, 90, 70, 30), claudePoint(60, 90, 70, 30), claudePoint(120, 90, 70, 30),
             claudePoint(180, 88, 69, 29.5, [opus(500), fable(50)]),
             claudePoint(240, 88, 69, 29.5, [fable(120), opus(400)]),   // 同一批模型，只是顺序不同
             claudePoint(300, 88, 69, 29.5),
         ]
-        let p = QuotaHistoryProjection(points: points, tool: .claude)
+        let p = QuotaHistoryProjection(points: samples, tool: .claude)
         try check(p.windowNames == ["5 小时", "周 · 全部", "周 · Fable"], "Claude 三个窗口")
         try check(p.latestValues["5 小时"] == 88 && p.latestValues["周 · Fable"] == 29.5, "每个窗口的最新值")
         try check(p.latestDatumIDs.count == 3, "每条线一个最新点")
@@ -156,7 +157,7 @@ struct QuotaHistoryStoreCheck {
     private static func grokHasOneNeutralWindow() throws {
         let (dir, file) = scratchFile("grok")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file)
+        let store = QuotaTrailStore(fileURL: file)
         record(store, QuotaCapture(grokRemaining: 64.5), at: at(0))
         record(store, QuotaCapture(grokRemaining: 63), at: at(61))
         try check(store.points.map(\.grokLeft) == [64.5, 63], "只有 Grok 读数也按分钟记")
@@ -174,7 +175,7 @@ struct QuotaHistoryStoreCheck {
         {"version":1,"points":[{"timestamp":1800000000,"claudeFiveHourRemaining":66,"claudeActivity":[],"codexActivity":[]}],
          "lastClaudeModelTotals":{},"lastCodexModelTotals":{},"hasClaudeBaseline":false,"hasCodexBaseline":false}
         """.utf8).write(to: file)
-        let legacy = QuotaHistoryStore(fileURL: file)
+        let legacy = QuotaTrailStore(fileURL: file)
         try check(legacy.points.count == 1 && legacy.points[0].grokLeft == nil, "支持 Grok 之前的历史文件照常能读")
     }
 
@@ -182,13 +183,13 @@ struct QuotaHistoryStoreCheck {
     private static func claudePointsRememberTheirAccount() throws {
         let (dir, file) = scratchFile("accounts")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file)
+        let store = QuotaTrailStore(fileURL: file)
         for (offset, week, org) in [(0, 80.0, "org-x"), (61, 77.0, "org-x"), (122, 30.0, "org-y"), (183, 76.0, "org-x")] {
             record(store, QuotaCapture(claudeWeekRemaining: week, claudeOrg: org), at: at(offset))
         }
         try check(store.points.map(\.claudeOrg) == ["org-x", "org-x", "org-y", "org-x"], "每个点记着账号")
         store.flushNow()
-        let reloaded = QuotaHistoryStore(fileURL: file)
+        let reloaded = QuotaTrailStore(fileURL: file)
         try check(reloaded.points.map(\.claudeOrg) == ["org-x", "org-x", "org-y", "org-x"], "账号标记能存能读")
         let onlyX = reloaded.points.filter { $0.claudeOrg == "org-x" }
         try check(QuotaHistoryProjection(points: onlyX, tool: .claude).dropEvents.map(\.drop).sorted() == [1, 3],
@@ -235,11 +236,11 @@ struct QuotaHistoryStoreCheck {
 
         let (dir, file) = scratchFile("reset")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = QuotaHistoryStore(fileURL: file)
+        let store = QuotaTrailStore(fileURL: file)
         record(store, QuotaCapture(codexWeekRemaining: 0), at: at(0))
         record(store, QuotaCapture(codexWeekRemaining: 100), at: at(60))
         store.flushNow()
-        try check(QuotaHistoryStore(fileURL: file).points.map(\.codexWeekLeft) == [0, 100],
+        try check(QuotaTrailStore(fileURL: file).points.map(\.codexWeekLeft) == [0, 100],
                   "0 是真读数，存取后不能当成缺失")
     }
 
@@ -256,7 +257,7 @@ struct QuotaHistoryStoreCheck {
         func daily(_ points: [QuotaHistoryPoint], tolerance: TimeInterval = 2 * 3_600) -> [QuotaDailyConsumption] {
             QuotaHistoryProjection.dailyConsumption(from: points, tool: .codex, calendar: utc, edgeTolerance: tolerance)
         }
-        let points = [
+        let samples = [
             // 第 1 天 00:30 ~ 23:30：70 → 64，用掉 6
             reading(h / 2, 70), reading(9 * h, 68), reading(23 * h + h / 2, 64),
             // 第 2 天：-4，回满到 95（+35），-7，小回升 +1 不算也不抵扣，-3
@@ -265,7 +266,7 @@ struct QuotaHistoryStoreCheck {
             // 第 3 天只在中午有读数：夜里到中午的 3 个点说不清掉在哪天
             reading(60 * h, 83),
         ]
-        let rows = daily(points.reversed())   // 乱序进来也按时间算
+        let rows = daily(samples.reversed())   // 乱序进来也按时间算
         try check(rows.count == 3, "每个自然日一行")
         try check(rows.map(\.day) == [2, 1, 0].map { Date(timeIntervalSince1970: TimeInterval(midnight + $0 * 86_400)) },
                   "新的日子在前")
@@ -273,7 +274,7 @@ struct QuotaHistoryStoreCheck {
         try check(rows[1].spent == 4 + 7 + 3 && rows[1].refills == 1 && rows[1].isComplete,
                   "第 2 天：下降相加、回升不抵扣，只有升 35 那次算回满")
         try check(rows[0].spent == 3 && !rows[0].isComplete, "跨夜下降落在中午：标「约」")
-        try check(daily(points, tolerance: 400 * 86_400).allSatisfy(\.isComplete), "看账号时容差放宽，空档不标「约」")
+        try check(daily(samples, tolerance: 400 * 86_400).allSatisfy(\.isComplete), "看账号时容差放宽，空档不标「约」")
 
         let quiet = daily([reading(h / 2, 50), reading(17 * h, 46), reading(33 * h, 46), reading(41 * h, 41)])
         try check(quiet.count == 2 && quiet.allSatisfy(\.isComplete), "夜里额度没动，空档不算说不准")
@@ -297,7 +298,7 @@ struct QuotaHistoryStoreCheck {
         {"version":1,"points":[{"timestamp":1800000000,"claudeWeekRemaining":74,"claudeActivity":[],"codexActivity":[],"antigravityRemaining":{"antigravity-gemini-5h":0}}],
          "lastClaudeModelTotals":{},"lastCodexModelTotals":{},"hasClaudeBaseline":false,"hasCodexBaseline":false}
         """.utf8).write(to: file)
-        let store = QuotaHistoryStore(fileURL: file)
+        let store = QuotaTrailStore(fileURL: file)
         try check(store.points.count == 1, "带着旧模型组的历史文件能读")
 
         let gemini = AntigravityHistoryWindow.geminiWeek, thirdParty = AntigravityHistoryWindow.thirdPartyWeek
@@ -339,7 +340,7 @@ struct QuotaHistoryStoreCheck {
         try check(perDay.first { $0.lane == gemini.title }?.spent == 4, "回升不抵扣已用的额度")
 
         store.flushNow()   // 写盘有节流，重新读之前先落盘
-        try check(QuotaHistoryStore(fileURL: file).points == store.points, "Antigravity 和旧历史一起存取")
+        try check(QuotaTrailStore(fileURL: file).points == store.points, "Antigravity 和旧历史一起存取")
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
         try check(saved?["version"] as? Int == 1, "兼容扩展，不改文件版本号")
     }

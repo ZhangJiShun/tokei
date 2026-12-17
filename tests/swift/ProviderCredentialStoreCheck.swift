@@ -13,18 +13,19 @@ private func switchEnv(_ provider: ProviderSecret, on: Bool) {
     setenv("TOKEI_\(provider.rawValue.uppercased())_QUOTA", on ? "1" : "0", 1)
 }
 
-@main
-struct ProviderCredentialStoreCheck {
-    static func main() throws {
-        ProviderCredentialStore.purgeTestItems()
-        defer {
-            ProviderCredentialStore.purgeTestItems()
-            ProviderCredentialStore.destroyTestKeychain()
+@main struct ProviderCredentialStoreCheck {
+    static func main() throws -> Void {
+        func purge() { ProviderCredentialStore.purgeTestItems() }
+        func tearDown() {
+            purge()
+            ProviderCredentialStore.self.destroyTestKeychain()
         }
+        purge()
+        defer { tearDown() }
         for name in ["SUB2API", "ZAI", "MINIMAX", "ZED"] { setenv("TOKEI_\(name)_QUOTA", "0", 1) }
 
         let original = "tokei-provider-test-" + UUID().uuidString
-        for provider in [ProviderSecret.sub2api, .zai, .minimax] {
+        for provider in [ProviderSecret.sub2api, ProviderSecret.zai, ProviderSecret.minimax] {
             try lifecycle(provider, original: original)
         }
         try openCodeGoNeedsExplicitConsent()
@@ -53,8 +54,9 @@ struct ProviderCredentialStoreCheck {
 
     /// Go 额度查询只认应用配置里明确写的 true；环境变量打开也不行，且从不导出覆盖项。
     private static func openCodeGoNeedsExplicitConsent() throws {
-        setenv("TOKEI_OPENCODE_GO_QUOTA", "1", 1)
-        let config = ProviderCredentialStore.providerConfigURL
+        let goSwitch = "TOKEI_OPENCODE_GO_QUOTA"
+        setenv(goSwitch, "1", 1)
+        let configFile = ProviderCredentialStore.providerConfigURL
         let configs: [String: Bool] = [
             "{}": false,
             #"{"opencode_go_quota_enabled":false}"#: false,
@@ -62,7 +64,7 @@ struct ProviderCredentialStoreCheck {
             #"{"opencode_go_quota_enabled":true}"#: true,
         ]
         for (text, allowed) in configs {
-            try Data(text.utf8).write(to: config, options: .atomic)
+            try Data(text.utf8).write(to: configFile, options: .atomic)
             try require(ProviderCredentialStore.openCodeGoQuotaEnabled == allowed, "Go 授权判断：\(text)")
             try require(ProviderCredentialStore.environmentOverrides().isEmpty, "Go 不应导出覆盖项")
         }

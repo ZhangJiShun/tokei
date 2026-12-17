@@ -2,17 +2,17 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
-struct PanelView: View {
+struct PanelRoot: View {
     let store: Store
     /// 面板视图树观察闸门而不是直接观察 Store：面板收起时 Store 的变化不会重算整棵树（见 StoreGate）。
     @ObservedObject var gate: StoreGate
     @ObservedObject var trimModel: PanelTrimModel
-    @ObservedObject var layout: PanelLayoutContext
+    @ObservedObject var layout: PanelSizingContext
     var scrollable: Bool
     /// 背景色、设置页「有数据」名单的缓存：没有变化的输入就不重新构造三十多张工具卡。
     @State var derivedCache = DerivedCache()
 
-    init(store: Store, layout: PanelLayoutContext = PanelLayoutContext(), scrollable: Bool = true) {
+    init(store: Store, layout: PanelSizingContext = PanelSizingContext(), scrollable: Bool = true) {
         self.store = store
         self._gate = ObservedObject(wrappedValue: store.gate)
         self._trimModel = ObservedObject(wrappedValue: store.panelTrimModel)
@@ -39,7 +39,7 @@ struct PanelView: View {
             activeIDs = nil
         }
     }
-    @State var sel: RangeKey = .today
+    @State var sel: TimeSpan = .today
     @State var codexResetCardsOpen = false
     /// 各工具卡片的「按模型列表」展开状态（按工具 ID 存放，取代原先 27 个分散布尔状态）。
     @State var openModelSections: Set<String> = []
@@ -60,9 +60,9 @@ struct PanelView: View {
     /// 离屏截图用：`--settings-open a,b` 让这几个折叠行一开始就展开。
     static var initialSettingsOpen: Set<String> = []
     /// 设置页当前打开的子页（nil = 目录）。
-    @State var settingsPage: SettingsPage? = PanelView.initialSettingsPage
+    @State var settingsPage: SettingsPage? = PanelRoot.initialSettingsPage
     /// 总览列表里展开了详情的工具。
-    @State var expandedTools: Set<String> = PanelView.initialExpandedTools
+    @State var expandedTools: Set<String> = PanelRoot.initialExpandedTools
     @State var notificationTool: String?
     /// 总览表盘当前看哪个工具（记住上次的选择；失效时退回第一个有额度的工具）。
     @AppStorage("overviewDialTool") var dialToolID = ""
@@ -109,7 +109,7 @@ struct PanelView: View {
     static var initialMode: PanelMode = .cards
     /// 离屏截图（--reset-feed）注入了公告数据的产品：强制显示它们的「额外重置」胶囊、角标和卡片块。
     static var resetPreviewSources: Set<ResetSource> = []
-    @State var mode: PanelMode = PanelView.initialMode
+    @State var mode: PanelMode = PanelRoot.initialMode
     /// 正在后面悄悄搭的下一页（见 `go(to:)`）：搭好、提交完，下一轮才正式换成 `mode`。
     @State var incoming: PanelMode?
     /// 留着不拆的主页面（2026-12-04 方案 4「页面常驻」，见 `keepablePageKeys`）：切走只是藏到后面，切回来不用重搭，
@@ -122,12 +122,12 @@ struct PanelView: View {
     /// 「统计」标签里上次看的是额度页还是用量（数据页）：点底部「统计」回到这一半。
     @State var lastStatsMode: PanelMode = .quotaHistory
     /// 「资讯」页顶部「热点 | 日报」停在哪一边（面板开着期间记住，切走再回来不变）。
-    @State var newsSection: NewsSection = PanelView.initialNewsSection
+    @State var newsSection: NewsSection = PanelRoot.initialNewsSection
     /// 日报翻天时自增，通知外部滚动区回到顶部。
     @State var newsScrollTopTick = 0
     /// 离屏截图（--news-section daily）从日报那一边开始。
     static var initialNewsSection: NewsSection = .hot
-    @State var trailProjects: [TrailProject]?
+    @State var trailProjects: [TrailEntry]?
     /// 静置回收会卸载子页面视图树；这几份轻量选择留在 PanelView，重开时沿用上次的统计区间与跨度。
     @State var dashboardSelection = DashboardSelectionState()
     @State var quotaSelection = QuotaHistorySelectionState()
@@ -137,7 +137,7 @@ struct PanelView: View {
         /// 额度页、数据页同属底部「统计」标签。
         var isStats: Bool { self == .quotaHistory || self == .dashboard }
         /// 页面的身份：统计的额度、用量是同一页里的两半（页内切换），算一页。
-        var pageKey: String { isStats ? PanelView.statsTabID : rawValue }
+        var pageKey: String { isStats ? PanelRoot.statsTabID : rawValue }
     }
     /// 常驻页名单。记着搭它们时的皮肤：换皮肤整棵内容树重建（`contentIdentity`），旧名单跟着作废，不会一口气把几页全重搭。
     struct KeptPages: Equatable {
@@ -249,8 +249,8 @@ struct PanelView: View {
     @State var copyFeedback = false
     @State var copiedToolID: String?
 
-    var toolVisibility: UsageToolVisibility {
-        UsageToolVisibility(
+    var toolVisibility: ToolVisibilitySet {
+        let flags = ToolVisibilitySet(
             claude: showClaude, codex: showCodex, gemini: showGemini, cursor: showCursor,
             zed: showZed, sub2api: showSub2API, zai: showZai, grok: showGrok, grokBot: showGrokBot,
             doubaoWork: showDoubaoWork, qoder: showQoder, qoderwork: showQoderWork,
@@ -261,6 +261,7 @@ struct PanelView: View {
             qwencode: showQwenCode, kimicode: showKimiCode, musecode: showMuseCode,
             cmdcode: showCmdCode, copilot: showCopilot, devin: showDevin, minimax: showMiniMax
         )
+        return flags
     }
 
     var hasMultipleDevices: Bool { store.syncEnabled && !store.peers.isEmpty }
@@ -280,6 +281,7 @@ struct PanelView: View {
 
     var body: some View {
         let canvasWidth = pageWidth(for: mode)
+        let fixedCanvas: CGSize? = scrollable ? layout.contentSize : nil
         Group {
             if scrollable {
                 // 标题栏与底部标签栏固定，只有中间的内容区滚动。
@@ -340,11 +342,7 @@ struct PanelView: View {
                 .frame(width: canvasWidth, alignment: .top)
             }
         }
-        .frame(
-            width: scrollable ? layout.contentSize.width : nil,
-            height: scrollable ? layout.contentSize.height : nil,
-            alignment: .top
-        )
+        .frame(width: fixedCanvas?.width, height: fixedCanvas?.height, alignment: .top)
         .modifier(BrightnessLayer(open: $brightnessOpen, panelVisible: store.popoverVisible,
                                   store: store, awakeMinutes: toolsAwakeMinutes))
         .modifier(ResetOverviewLayer(open: $resetOverviewOpen, sources: resetSources,
@@ -356,11 +354,11 @@ struct PanelView: View {
         .environment(\.cardShareCapture, store.cardCaptureMode)
         .environment(\.tokeiPanelVisible, RenderMode.offscreen ? true : gate.isOpen)
         .tint(Theme.accent)
-        // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
-        .onChange(of: mode) { next in
-            if next.isStats { lastStatsMode = next }
+        // 页面宽度不同时，要让 App 按新页面把弹窗重新摆一遍（issue #105）。
+        .onChange(of: mode) { newMode in
+            if newMode.isStats { lastStatsMode = newMode }
             if usesFloatingTabBar { tabFold.interacted() }
-            layout.pageDidChange(next.rawValue, width: pageWidth(for: next))
+            layout.pageDidChange(newMode.rawValue, width: pageWidth(for: newMode))
         }
         .onChange(of: store.quotaNavigationTool) { tool in
             guard let tool else { return }
@@ -439,7 +437,7 @@ struct PanelView: View {
         init(_ make: @escaping () -> [ToolCardItem]) { self.make = make }
     }
 
-    func cachedToolCards(for usage: Usage) -> [ToolCardItem] {
+    func cachedToolCards(for usage: UsageSnapshot) -> [ToolCardItem] {
         let key = derivedInputsKey()
         if derivedCache.cardsKey != key {
             derivedCache.cards = toolCards(for: usage).map { $0.metadataOnly() }
@@ -692,9 +690,9 @@ struct PanelView: View {
     @ViewBuilder
     func pageScroll(for m: PanelMode) -> some View {
         if m == .projects {
-            ScrollView(.vertical, showsIndicators: true) {
-                ProjectTrailView(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            ScrollView {
+                ProjectTrailPage(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
+                    .fillWidth(.topLeading)
                     .padding(.horizontal, Theme.outerPad)
                     .padding(.vertical, 4)
                     .padding(.bottom, floatingTabBarInset)
@@ -916,7 +914,7 @@ struct PanelView: View {
             // 统计页的两半各在自己的滚动区里（看过的另一半在后面常驻，见 `pageScroll(for:)`），这里只画传进来的这一半。
             if m == .quotaHistory {
                 QuotaHistoryView(history: store.quotaHistory,
-                                 accounts: store.usage?.claude.accounts ?? [],
+                                 accounts: store.usage?.claudeStat.accountRows ?? [],
                                  selection: quotaSelection,
                                  onLoad: store.loadQuotaDetail)
                     .equatable()
@@ -928,7 +926,7 @@ struct PanelView: View {
                     openSettings(.aiTools, row: row)
                 }
             } else if m == .projects {
-                ProjectTrailView(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
+                ProjectTrailPage(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
             } else if m == .news {
                 // 资讯页切走只是藏到后面（常驻）：只在它正显示着时才算面板可见——联网刷新、「看过」记录都跟着停。
                 NewsPageView(store: NewsStore.shared, section: newsSection,
@@ -939,8 +937,8 @@ struct PanelView: View {
                 toolsContent
             } else if m == .settings {
                 settingsContent
-            } else if let u = store.usage {
-                overviewContent(u)
+            } else if let snapshot = store.usage {
+                overviewContent(snapshot)
             } else {
                 loadingPlaceholder
             }
@@ -965,16 +963,21 @@ struct PanelView: View {
 
     // MARK: - 品牌头部
 
+    /// 左上角的品牌标志：点一下回到总览（已经在总览就不动）。
+    private var brandHomeButton: some View {
+        Button {
+            let current = incoming ?? mode
+            if current != .cards { go(to: .cards) }
+        } label: {
+            PanelBrandLabel().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .iconTip(L("主页"))
+    }
+
     var header: some View {
         HStack(spacing: 8) {
-            Button {
-                if (incoming ?? mode) != .cards { go(to: .cards) }
-            } label: {
-                PanelBrandLabel()
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .iconTip(L("主页"))
+            brandHomeButton
             updatePill
             if store.syncFailStreak >= 3 {
                 // 点了直接进「多设备同步」子页看详情。
@@ -1041,21 +1044,21 @@ struct PanelView: View {
     }
 
     /// 把当前范围里 Grok Bot 的用量挑出来：所选范围没东西时，退到最近一个有东西的范围。
-    private func grokBotShown(_ u: Usage) -> (key: RangeKey, range: QoderRange, usage: TokenUsageRange) {
-        func slice(_ key: RangeKey) -> (key: RangeKey, range: QoderRange, usage: TokenUsageRange) {
-            (key, u.grokBot.ranges.get(key), u.grokBot.quota.usage?.ranges.get(key) ?? TokenUsageRange())
+    private func grokBotShown(_ u: UsageSnapshot) -> (key: TimeSpan, range: QoderSpan, usage: TokenUsageSpan) {
+        func slice(_ key: TimeSpan) -> (key: TimeSpan, range: QoderSpan, usage: TokenUsageSpan) {
+            (key, u.grokBotStat.periods.get(key), u.grokBotStat.quotaSnapshot.usageStats?.periods.get(key) ?? TokenUsageSpan())
         }
-        func hasAny(_ s: (key: RangeKey, range: QoderRange, usage: TokenUsageRange)) -> Bool {
+        func hasAny(_ s: (key: TimeSpan, range: QoderSpan, usage: TokenUsageSpan)) -> Bool {
             let r = s.range
-            return r.sessions > 0 || r.calls > 0 || r.turns > 0 || s.usage.totalTokens > 0 || s.usage.requests > 0
+            return r.sessionCount > 0 || r.callCount > 0 || r.turnCount > 0 || s.usage.totalTokens > 0 || s.usage.requestCount > 0
         }
         let own = slice(sel)
         if hasAny(own) { return own }
-        let fallbacks: [RangeKey] = [.today, .yesterday, .week, .lastWeek, .month, .year, .all]
+        let fallbacks: [TimeSpan] = [.today, .yesterday, .week, .priorWeek, .month, .year, .all]
         return fallbacks.filter { $0 != sel }.map(slice).first(where: hasAny) ?? own
     }
 
-    func toolCards(for u: Usage) -> [ToolCardItem] {
+    func toolCards(for u: UsageSnapshot) -> [ToolCardItem] {
         let range = sel
         func card(_ id: String, _ name: String, _ visible: Bool, active: Bool, tint: Color,
                   compact: Bool = false, _ content: @autoclosure @escaping () -> AnyView) -> ToolCardItem {
@@ -1063,142 +1066,143 @@ struct PanelView: View {
                          presentation: compact ? .compactStatus : .standard, content: content())
         }
         // 只有「会话数 > 0 就算在用」的那一类工具，共用同一块详情。
-        func plain(_ id: String, _ name: String, _ visible: Bool, _ r: TokenUsageRange, tint: Color,
+        func plain(_ id: String, _ name: String, _ visible: Bool, _ r: TokenUsageSpan, tint: Color,
                    title: String? = nil, showsCost: Bool = true, showsCredits: Bool = false,
                    inclusiveIO: Bool = false, reasonInOutput: Bool = false,
                    active: Bool? = nil) -> ToolCardItem {
-            card(id, name, visible, active: active ?? (r.sessions > 0), tint: tint,
+            card(id, name, visible, active: active ?? (r.sessionCount > 0), tint: tint,
                  AnyView(tokenUsageBlock(title: title ?? name, r, tint: tint,
                                          modelsOpen: modelListOpen(id), inclusiveIO: inclusiveIO,
                                          showsCost: showsCost, showsCredits: showsCredits,
                                          reasonIncludedInOutput: reasonInOutput, toolID: id)))
         }
-        let claudeR = u.claude.ranges.get(range)
-        let codexR = u.codex.ranges.get(range)
-        let geminiR = u.gemini.ranges.get(range)
-        let grokR = u.grok.ranges.get(range)
+        let claudeR = u.claudeStat.periods.get(range)
+        let codexR = u.codexStat.periods.get(range)
+        let geminiR = u.geminiStat.periods.get(range)
+        let grokR = u.grokStat.periods.get(range)
         let bot = grokBotShown(u)
-        let botFetch = u.grokBot.quota.usage_fetch
-        let botRecent = bot.key == .today && bot.usage.totalTokens == 0 && bot.usage.requests == 0
-            && botFetch?.status != "complete" && botFetch?.latest_day != nil
-            && (botFetch?.latest_usage?.totalTokens ?? 0) > 0
-        let botEmpty = bot.range.sessions == 0 && bot.range.calls == 0 && bot.range.turns == 0
-            && bot.usage.totalTokens == 0 && bot.usage.requests == 0
-        let qoderR = u.qoder.ranges.get(range)
-        let qoderWorkR = u.qoderwork.ranges.get(range)
-        let qoderCliR = u.qodercli.ranges.get(range)
-        let qoderCnR = u.qodercliCN.ranges.get(range)
-        let openCodeR = u.opencode.ranges.get(range)
-        let openCodeGo = (openCodeGoQuotaEnabled || RenderMode.isOfflineShot) ? u.opencode.quota : nil
-        let cursorUse = u.cursor.usage?.ranges.get(range) ?? TokenUsageRange()
-        let zaiUse = u.zai.usage?.ranges.get(range) ?? TokenUsageRange()
-        let clawR = u.openclaw.ranges.get(range)
-        let codeBuddyR = u.codebuddy.ranges.get(range)
-        let kimiR = u.kimicode.ranges.get(range)
-        let copilotR = u.copilot.ranges.get(range)
-        let devinR = u.devin.ranges.get(range)
-        let miniMaxR = u.minimax.ranges.get(range)
-        let qw = u.qwenwork
+        let botFetch = u.grokBotStat.quotaSnapshot.grokUsageFetch
+        let botRecent = bot.key == .today && bot.usage.totalTokens == 0 && bot.usage.requestCount == 0
+            && botFetch?.snapshotState != "complete" && botFetch?.latestDay != nil
+            && (botFetch?.latestUsage?.totalTokens ?? 0) > 0
+        let botEmpty = bot.range.sessionCount == 0 && bot.range.callCount == 0 && bot.range.turnCount == 0
+            && bot.usage.totalTokens == 0 && bot.usage.requestCount == 0
+        let qoderR = u.qoderStat.periods.get(range)
+        let qoderWorkR = u.qoderworkStat.periods.get(range)
+        let qoderCliR = u.qodercliStat.periods.get(range)
+        let qoderCnR = u.qodercliCNStat.periods.get(range)
+        let openCodeR = u.opencodeStat.periods.get(range)
+        let openCodeGo = (openCodeGoQuotaEnabled || RenderMode.isOfflineShot) ? u.opencodeStat.quotaSnapshot : nil
+        let cursorUse = u.cursorStat.usageStats?.periods.get(range) ?? TokenUsageSpan()
+        let zaiUse = u.zaiStat.usageStats?.periods.get(range) ?? TokenUsageSpan()
+        let clawR = u.openclawStat.periods.get(range)
+        let codeBuddyR = u.codebuddyStat.periods.get(range)
+        let kimiR = u.kimicodeStat.periods.get(range)
+        let copilotR = u.copilotStat.periods.get(range)
+        let devinR = u.devinStat.periods.get(range)
+        let miniMaxR = u.minimaxStat.periods.get(range)
+        let qw = u.qwenworkStat
 
-        return [
+        let entries: [ToolCardItem] = [
             card("claude", "Claude", showClaude,
-                 active: claudeR.sessions > 0 || u.claude.q5 != nil || u.claude.q7 != nil || u.claude.qf != nil,
-                 tint: Theme.claude, AnyView(claudeBlock(u.claude, claudeR))),
+                 active: claudeR.sessionCount > 0 || u.claudeStat.fiveHourPct != nil || u.claudeStat.weekPct != nil || u.claudeStat.fableWeekPct != nil,
+                 tint: Theme.claude, AnyView(claudeBlock(u.claudeStat, claudeR))),
             card("codex", "Codex", showCodex,
-                 active: codexR.hasUsage || u.codex.reserveRanges?.get(range).hasUsage == true || u.codex.hasQuotaData,
-                 tint: Theme.codex, AnyView(codexBlock(u.codex, codexR))),
+                 active: codexR.hasUsage || u.codexStat.reservePeriods?.get(range).hasUsage == true || u.codexStat.hasQuotaData,
+                 tint: Theme.codex, AnyView(codexBlock(u.codexStat, codexR))),
             card("gemini", "Gemini", showGemini, active: geminiR.hasUsage, tint: Theme.gemini,
-                 AnyView(geminiBlock(geminiR, quota: u.antigravity))),
+                 AnyView(geminiBlock(geminiR, quota: u.antigravityStat))),
             card("cursor", "Cursor", showCursor,
-                 active: cursorUse.totalTokens > 0 || cursorUse.requests > 0, tint: Theme.cursor,
+                 active: cursorUse.totalTokens > 0 || cursorUse.requestCount > 0, tint: Theme.cursor,
                  compact: cursorUse.totalTokens == 0,
                  AnyView(providerQuotaBlock(
-                    "Cursor", quota: u.cursor, usage: cursorUse,
+                    "Cursor", quota: u.cursorStat, usage: cursorUse,
                     modelsOpen: modelListOpen("cursor"), tint: Theme.cursor, toolID: "cursor",
                     setupHint: L("请确认 Cursor.app 已登录；Tokei 会复用其本地登录态读取额度。")))),
             card("zed", "Zed", showZed, active: showZed, tint: Theme.zed, compact: true,
                  AnyView(providerQuotaBlock(
-                    "Zed", quota: u.zed, tint: Theme.zed,
+                    "Zed", quota: u.zedStat, tint: Theme.zed,
                     setupHint: L("先在 Zed 里登录 GitHub，再授权 Tokei 读取它的登录信息。"),
                     settingsRow: "ai-zed"))),
             card("sub2api", "Sub2API", showSub2API, active: showSub2API, tint: Theme.sub2api, compact: true,
                  AnyView(providerQuotaBlock(
-                    "Sub2API", quota: u.sub2api, tint: Theme.sub2api,
+                    "Sub2API", quota: u.sub2apiStat, tint: Theme.sub2api,
                     setupHint: L("保存 Base URL 与 Group API Key 后显示额度。"),
                     settingsRow: "ai-sub2api"))),
-            card("zai", "z.ai / GLM", showZai, active: u.zai.available || zaiUse.totalTokens > 0,
+            card("zai", "z.ai / GLM", showZai, active: u.zaiStat.isAvailable || zaiUse.totalTokens > 0,
                  tint: Theme.zai, compact: zaiUse.totalTokens == 0,
                  AnyView(providerQuotaBlock(
-                    "z.ai / GLM", quota: u.zai, usage: zaiUse,
+                    "z.ai / GLM", quota: u.zaiStat, usage: zaiUse,
                     modelsOpen: modelListOpen("zai"), tint: Theme.zai, toolID: "zai",
                     setupHint: L("选择区域并保存 API Key 后显示额度。"),
                     settingsRow: "ai-zai"))),
             card("grok", "Grok", showGrok,
-                 active: grokR.sessions > 0 || grokR.usage_calls > 0 || u.grok.pct != nil,
-                 tint: Theme.grok, AnyView(grokBlock(u.grok, grokR))),
+                 active: grokR.sessionCount > 0 || grokR.usageCallCount > 0 || u.grokStat.usedPctNow != nil,
+                 tint: Theme.grok, AnyView(grokBlock(u.grokStat, grokR))),
             card("grok-bot", "Grok Bot", showGrokBot,
-                 active: bot.range.sessions > 0 || bot.range.calls > 0 || bot.usage.totalTokens > 0
-                    || bot.usage.requests > 0 || botRecent || u.grokBot.quota.available,
+                 active: bot.range.sessionCount > 0 || bot.range.callCount > 0 || bot.usage.totalTokens > 0
+                    || bot.usage.requestCount > 0 || botRecent || u.grokBotStat.quotaSnapshot.isAvailable,
                  tint: Theme.grokBot,
-                 compact: botEmpty && !botRecent && u.grokBot.quota.available,
-                 AnyView(grokBotBlock(u.grokBot, bot.range, bot.usage, displayedRange: bot.key))),
-            card("doubaowork", "Doubao Work", showDoubaoWork, active: u.doubaoWork.hasActivity,
-                 tint: Theme.doubaoWork, AnyView(doubaoWorkBlock(u.doubaoWork.ranges.get(range)))),
+                 compact: botEmpty && !botRecent && u.grokBotStat.quotaSnapshot.isAvailable,
+                 AnyView(grokBotBlock(u.grokBotStat, bot.range, bot.usage, displayedRange: bot.key))),
+            card("doubaowork", "Doubao Work", showDoubaoWork, active: u.doubaoWorkStat.hasAnyActivity,
+                 tint: Theme.doubaoWork, AnyView(doubaoWorkBlock(u.doubaoWorkStat.periods.get(range)))),
             card("qoder", "Qoder Desktop", showQoder,
-                 active: qoderR.calls > 0 || qoderR.in + qoderR.cached + qoderR.out > 0,
-                 tint: Theme.qoder, AnyView(qoderIdeBlock(u.qoder, qoderR))),
+                 active: qoderR.callCount > 0 || qoderR.inputTokens + qoderR.cachedTokens + qoderR.outputTokens > 0,
+                 tint: Theme.qoder, AnyView(qoderIdeBlock(u.qoderStat, qoderR))),
             card("qoderwork", "QoderWork", showQoderWork,
-                 active: qoderWorkR.calls > 0 || qoderWorkR.totalTokens > 0,
-                 tint: Theme.qoderwork, AnyView(qoderworkBlock(u.qoderwork, qoderWorkR))),
+                 active: qoderWorkR.callCount > 0 || qoderWorkR.totalTokens > 0,
+                 tint: Theme.qoderwork, AnyView(qoderworkBlock(u.qoderworkStat, qoderWorkR))),
             card("qodercli", "Qoder CLI", showQoderCli,
-                 active: qoderCliR.calls > 0 || qoderCliR.totalTokens > 0, tint: Theme.qodercli,
-                 AnyView(qodercliBlock(u.qodercli, qoderCliR, name: "Qoder CLI", toolID: "qodercli",
+                 active: qoderCliR.callCount > 0 || qoderCliR.totalTokens > 0, tint: Theme.qodercli,
+                 AnyView(qodercliBlock(u.qodercliStat, qoderCliR, name: "Qoder CLI", toolID: "qodercli",
                                        tint: Theme.qodercli, modelsOpen: modelListOpen("qodercli")))),
             card("qodercli_cn", "Qoder CN", showQoderCliCN,
-                 active: qoderCnR.calls > 0 || qoderCnR.totalTokens > 0, tint: Theme.qodercliCN,
-                 AnyView(qodercliBlock(u.qodercliCN, qoderCnR, name: "Qoder CN", toolID: "qodercli_cn",
+                 active: qoderCnR.callCount > 0 || qoderCnR.totalTokens > 0, tint: Theme.qodercliCN,
+                 AnyView(qodercliBlock(u.qodercliCNStat, qoderCnR, name: "Qoder CN", toolID: "qodercli_cn",
                                        tint: Theme.qodercliCN, modelsOpen: modelListOpen("qodercli_cn")))),
-            card("hermes", "Hermes", showHermes, active: u.hermes.ranges.get(range).sessions > 0,
+            card("hermes", "Hermes", showHermes, active: u.hermesStat.periods.get(range).sessionCount > 0,
                  tint: Theme.hermes,
-                 AnyView(hermesBlock(u.hermes.ranges.get(range), modelsOpen: modelListOpen("hermes")))),
-            plain("zcode", "ZCode", showZcode, u.zcode.ranges.get(range), tint: Theme.zcode),
-            plain("mimocode", "MiMoCode", showMimoCode, u.mimocode.ranges.get(range), tint: Theme.mimocode),
+                 AnyView(hermesBlock(u.hermesStat.periods.get(range), modelsOpen: modelListOpen("hermes")))),
+            plain("zcode", "ZCode", showZcode, u.zcodeStat.periods.get(range), tint: Theme.zcode),
+            plain("mimocode", "MiMoCode", showMimoCode, u.mimocodeStat.periods.get(range), tint: Theme.mimocode),
             card("openclaw", "OpenClaw", showOpenClaw,
-                 active: clawR.tasks > 0 || clawR.in + clawR.out + clawR.cr + clawR.cw + clawR.reason > 0,
+                 active: clawR.taskCount > 0 || clawR.inputTokens + clawR.outputTokens + clawR.cacheReadTokens + clawR.cacheWriteTokens + clawR.reasoningTokens > 0,
                  tint: Theme.openclaw, AnyView(openclawBlock(clawR, modelsOpen: modelListOpen("openclaw")))),
-            plain("pi", "Pi", showPi, u.pi.ranges.get(range), tint: Theme.pi, title: "Pi Coding Agent"),
-            plain("prime_agent", "Prime Agent", showPrimeAgent, u.prime_agent.ranges.get(range),
+            plain("pi", "Pi", showPi, u.piStat.periods.get(range), tint: Theme.pi, title: "Pi Coding Agent"),
+            plain("prime_agent", "Prime Agent", showPrimeAgent, u.primeAgentStat.periods.get(range),
                   tint: Theme.primeAgent),
-            plain("workbuddy", "WorkBuddy", showWorkBuddy, u.workbuddy.ranges.get(range),
+            plain("workbuddy", "WorkBuddy", showWorkBuddy, u.workbuddyStat.periods.get(range),
                   tint: Theme.workbuddy, showsCredits: true),
-            plain("workbuddy-ai", "WorkBuddy Intl.", showWorkBuddyAI, u.workbuddyAI.ranges.get(range),
+            plain("workbuddy-ai", "WorkBuddy Intl.", showWorkBuddyAI, u.workbuddyAIStat.periods.get(range),
                   tint: Theme.workbuddyAI, showsCredits: true),
             plain("codebuddy", "CodeBuddy", showCodeBuddy, codeBuddyR, tint: Theme.codebuddy,
                   showsCost: false, showsCredits: true,
-                  active: codeBuddyR.sessions > 0 || codeBuddyR.totalTokens > 0 || codeBuddyR.credits > 0),
+                  active: codeBuddyR.sessionCount > 0 || codeBuddyR.totalTokens > 0 || codeBuddyR.creditPoints > 0),
             plain("deepseek_harness", "DeepSeek Harness", showDeepSeekHarness,
-                  u.deepseekHarness.ranges.get(range), tint: Theme.deepseekHarness, inclusiveIO: true),
-            card("opencode", "OpenCode", showOpenCode, active: openCodeR.sessions > 0 || openCodeGo != nil,
+                  u.deepseekHarnessStat.periods.get(range), tint: Theme.deepseekHarness, inclusiveIO: true),
+            card("opencode", "OpenCode", showOpenCode, active: openCodeR.sessionCount > 0 || openCodeGo != nil,
                  tint: Theme.opencode, AnyView(openCodeBlock(openCodeR, quota: openCodeGo))),
-            plain("qwencode", "Qwen Code", showQwenCode, u.qwencode.ranges.get(range), tint: Theme.qwencode),
+            plain("qwencode", "Qwen Code", showQwenCode, u.qwencodeStat.periods.get(range), tint: Theme.qwencode),
             card("qwenwork", L("千问办公"), showQwenWork,
-                 active: qwenWorkQuotaEnabled || qw.available || qw.remaining != nil
-                    || !qw.segments.isEmpty || qw.shared != nil,
+                 active: qwenWorkQuotaEnabled || qw.isAvailable || qw.remainingPoints != nil
+                    || !qw.segmentRows.isEmpty || qw.sharedPool != nil,
                  tint: Theme.qwenwork, AnyView(qwenWorkBlock(qw))),
-            card("devin", "Devin", showDevin, active: devinR.sessions > 0 || u.devin.quota.available,
-                 tint: Theme.devin, AnyView(devinBlock(devinR, quota: u.devin.quota))),
+            card("devin", "Devin", showDevin, active: devinR.sessionCount > 0 || u.devinStat.quotaSnapshot.isAvailable,
+                 tint: Theme.devin, AnyView(devinBlock(devinR, quota: u.devinStat.quotaSnapshot))),
             card("minimax", "MiniMax Code", showMiniMax,
-                 active: miniMaxR.sessions > 0 || u.minimax.quota.available,
-                 tint: Theme.minimax, AnyView(miniMaxBlock(miniMaxR, quota: u.minimax.quota))),
+                 active: miniMaxR.sessionCount > 0 || u.minimaxStat.quotaSnapshot.isAvailable,
+                 tint: Theme.minimax, AnyView(miniMaxBlock(miniMaxR, quota: u.minimaxStat.quotaSnapshot))),
             card("kimicode", "Kimi Code", showKimiCode,
-                 active: kimiR.sessions > 0 || u.kimicode.hasQuota || u.kimicode.hasStaleQuota,
-                 tint: Theme.kimicode, AnyView(kimiCodeBlock(u.kimicode, kimiR))),
-            plain("musecode", "Muse Code", showMuseCode, u.musecode.ranges.get(range),
+                 active: kimiR.sessionCount > 0 || u.kimicodeStat.hasQuota || u.kimicodeStat.hasStaleQuota,
+                 tint: Theme.kimicode, AnyView(kimiCodeBlock(u.kimicodeStat, kimiR))),
+            plain("musecode", "Muse Code", showMuseCode, u.musecodeStat.periods.get(range),
                   tint: Theme.musecode, reasonInOutput: true),
-            plain("cmdcode", "Command Code", showCmdCode, u.cmdcode.ranges.get(range), tint: Theme.cmdcode),
-            card("copilot", "GitHub Copilot", showCopilot, active: copilotR.sessions > 0 || copilotR.credits > 0,
+            plain("cmdcode", "Command Code", showCmdCode, u.cmdcodeStat.periods.get(range), tint: Theme.cmdcode),
+            card("copilot", "GitHub Copilot", showCopilot, active: copilotR.sessionCount > 0 || copilotR.creditPoints > 0,
                  tint: Theme.copilot, AnyView(copilotOutputBlock(copilotR))),
         ]
+        return entries
     }
 
     // MARK: - 总览（表盘 + 头卡 + 工具列表）
@@ -1211,19 +1215,19 @@ struct PanelView: View {
     }
 
     /// 表盘可切换的工具：显示着、且有可读的额度窗口。
-    private func dialTools(for u: Usage, cards: [ToolCardItem]) -> [QuotaDialTool] {
+    private func dialTools(for u: UsageSnapshot, cards: [ToolCardItem]) -> [QuotaDialTool] {
         cards.flatMap { card -> [QuotaDialTool] in
             guard card.visible || card.id == notificationTool else { return [] }
             if card.id == "doubaowork" { return [] }   // 豆包额度有窗口读数，但不进表盘（悬停卡片和菜单栏用）
             // 桌面版登录了两个以上 Claude 账号：每个账号一块表盘，角标数字区分。
-            if card.id == "claude", let accounts = u.claude.accounts, accounts.count >= 2 {
+            if card.id == "claude", let accounts = u.claudeStat.accountRows, accounts.count >= 2 {
                 return accounts.liveFirst.compactMap { a -> QuotaDialTool? in
-                    if claudeHideSignedOut && !a.live { return nil }
-                    guard let q = QuotaDialBuilder.windows(forToolID: "claude#\(a.number)", usage: u) else { return nil }
-                    return QuotaDialTool(id: "claude#\(a.number)", name: "Claude Code",
+                    if claudeHideSignedOut && !a.isSignedIn { return nil }
+                    guard let q = QuotaDialBuilder.windows(forToolID: "claude#\(a.accountBadge)", usage: u) else { return nil }
+                    return QuotaDialTool(id: "claude#\(a.accountBadge)", name: "Claude Code",
                                          shortName: card.name, tint: card.tint,
                                          windows: q.windows, plan: nil, updated: q.updated,
-                                         accountNumber: a.number, accountLive: a.live)
+                                         accountNumber: a.accountBadge, accountLive: a.isSignedIn)
                 }
             }
             guard let q = QuotaDialBuilder.windows(forToolID: card.id, usage: u) else { return [] }
@@ -1235,11 +1239,11 @@ struct PanelView: View {
 
     /// 总览页不再是一摞卡片：表盘（额度）→ 头卡（合计）→ 工具列表（点开看原来的详情）。
     @ViewBuilder
-    func overviewContent(_ u: Usage) -> some View {
+    func overviewContent(_ u: UsageSnapshot) -> some View {
         let cards = cachedToolCards(for: u)
         let fullCards = LazyToolCards { self.toolCards(for: u) }
         let tools = dialTools(for: u, cards: cards)
-        let lines = UsageSummaryBuilder.toolLines(usage: u, range: sel, visibility: toolVisibility)
+        let lines = UsageDigestBuilder.toolLines(usage: u, range: sel, visibility: toolVisibility)
             .filter { $0.id != "codex_reserve" }   // Reserve 的用量并在 Codex 详情里，不单算一行
         let lineByID = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let shown = cards.filter { ($0.visible && $0.active) || $0.id == notificationTool }
@@ -1293,7 +1297,7 @@ struct PanelView: View {
             // 分段控件、数字滚动、占比条伸缩都是原来那一套，只是挪到了这里。
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    SegmentedTabs(sel: $sel)
+                    PillTabs(sel: $sel)
                     if hasMultipleDevices { deviceScopePicker }
                 }
                 .padding(Self.hubInset)
@@ -1336,8 +1340,8 @@ struct PanelView: View {
     }
 
     /// 全部工具合计：总量、成本、按工具的占比条（前 4 名 + 其他）。账号级用量不并入。
-    func overviewHero(lines: [UsageSummaryBuilder.Line], cards: [ToolCardItem], embedded: Bool = false) -> some View {
-        let t = UsageSummaryBuilder.totals(for: lines)
+    func overviewHero(lines: [UsageDigestBuilder.Line], cards: [ToolCardItem], embedded: Bool = false) -> some View {
+        let t = UsageDigestBuilder.totals(for: lines)
         let tint = Dictionary(cards.map { ($0.id, $0.tint) }, uniquingKeysWith: { a, _ in a })
         let name = Dictionary(cards.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let ranked = lines.filter { ($0.tokens ?? 0) > 0 }.sorted { ($0.tokens ?? 0) > ($1.tokens ?? 0) }
@@ -1356,7 +1360,7 @@ struct PanelView: View {
         return OverviewHero(
             title: title,
             summary: L("%@ 个工具 · %@ 个会话", t.tools, t.sessions),
-            total: Fmt.human(t.tokens),
+            total: Fmt.compactCount(t.tokens),
             cost: (t.cost > 0 || t.cost_cny > 0) ? nativeMoney(t.cost, t.cost_cny) : nil,
             segments: segments,
             embedded: embedded)
@@ -1406,7 +1410,7 @@ struct PanelView: View {
     @State var zedAuthorizing = false
     @State var zedAuthorizationResult = ""
     /// 设置页里当前展开的折叠行（键是各行自己起的名字）。
-    @State var settingsOpen: Set<String> = PanelView.initialSettingsOpen
+    @State var settingsOpen: Set<String> = PanelRoot.initialSettingsOpen
     /// 深链跳到设置某一行时闪一下的那一行（settingsDisclosureRow 的 key）；闪完清空。
     @State var settingsFlashKey: String?
     @AppStorage("syncDir") var syncDir = ""
@@ -1421,7 +1425,7 @@ struct PanelView: View {
     @AppStorage(KeyboardLock.blockMouseKey) var keyboardLockBlockMouse = true
     @AppStorage(KeyboardLock.holdKey) var keyboardLockHold = true
     @AppStorage(MenuBarDensity.defaultsKey) var menuBarDensity = MenuBarDensity.full.rawValue
-    @AppStorage(PanelFontSize.defaultsKey) var panelFontSize = PanelFontSize.small.rawValue
+    @AppStorage(TextScaleChoice.defaultsKey) var panelFontSize = TextScaleChoice.small.rawValue
 
     /// 防休眠时长（小工具页和「快捷」弹层共用）；记住上次的选择，重开 App 不回到「无限期」。
     @AppStorage("keepAwakeMinutes") var toolsAwakeMinutes = 0
@@ -1529,7 +1533,7 @@ struct CycleSpendRow: View {
     let tool: String
     let account: String?
     let reset: Int?
-    @ObservedObject private var cycleDetail = QuotaDetailRepository.shared
+    @ObservedObject private var cycleDetail = QuotaDetailSource.shared
 
     var body: some View {
         if let cycle = cycleDetail.payload?.currentCycle(for: tool, account: account, endingAt: reset),
@@ -1539,9 +1543,8 @@ struct CycleSpendRow: View {
                     .ink(11, Theme.tSecondary)
                     .lineLimit(1)
                     .fixedSize()
-                Text(L("自 %@", Fmt.day(cycle.start)))
-                    .font(.num(Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                Text(L("自 %@", Fmt.dayStamp(cycle.start)))
+                    .numeral(9.5, color: Theme.tTertiary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text("≈ \(cost)")
@@ -1549,13 +1552,12 @@ struct CycleSpendRow: View {
                     .foregroundStyle(Theme.tPrimary)
                     .fixedSize()
                 if cycle.tokensKnown {
-                    Text("· \(cycle.approx ? "≈" : "")\(Fmt.human(cycle.tokens))")
-                        .font(.num(Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                    Text("· \(cycle.approx ? "≈" : "")\(Fmt.compactCount(cycle.tokens))")
+                        .numeral(9.5, color: Theme.tTertiary)
                         .fixedSize()
                 }
             }
-            .help(Fmt.reset(cycle.start) + " → " + L("上次额度重置到现在，所有设备合计，按 API 价折算"))
+            .help(Fmt.resetStamp(cycle.start) + " → " + L("上次额度重置到现在，所有设备合计，按 API 价折算"))
         }
     }
 }

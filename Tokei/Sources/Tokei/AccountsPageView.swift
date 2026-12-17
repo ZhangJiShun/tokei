@@ -29,24 +29,24 @@ struct AccountsPageView: View {
             .padding(.horizontal, 4)
             .staggerIn(0)
 
-            if let claude = usage?.claude {
+            if let claude = usage?.claudeStat {
                 ClaudeAccountsCard(claude: claude, sync: sync, onChange: { store.refresh() }).staggerIn(1)
                     .id(SubscriptionCatalog.cardScrollID(tool: "claude"))
             }
-            if let codex = usage?.codex, CodexAccountCard.hasContent(codex) {
+            if let codex = usage?.codexStat, CodexAccountCard.hasContent(codex) {
                 CodexAccountCard(codex: codex).staggerIn(2)
                     .id(SubscriptionCatalog.cardScrollID(tool: "codex"))
             }
-            if let agy = usage?.antigravity, AntigravityAccountCard.isVisible(agy) {
+            if let agy = usage?.antigravityStat, AntigravityAccountCard.isVisible(agy) {
                 AntigravityAccountCard(quota: agy).staggerIn(3)
                     .id(SubscriptionCatalog.cardScrollID(tool: "antigravity"))
             }
-            if let bot = usage?.grokBot.quota,
+            if let bot = usage?.grokBotStat.quotaSnapshot,
                GrokBotAccountCard.isVisible(bot, queryEnabled: grokBotQuotaEnabled) {
                 GrokBotAccountCard(quota: bot, queryEnabled: grokBotQuotaEnabled).staggerIn(4)
                     .id(SubscriptionCatalog.cardScrollID(tool: "grok-bot"))
             }
-            if let grok = usage?.grok, GrokAccountCard.isVisible(grok, liveEnabled: grokLiveQuotaEnabled) {
+            if let grok = usage?.grokStat, GrokAccountCard.isVisible(grok, liveEnabled: grokLiveQuotaEnabled) {
                 GrokAccountCard(grok: grok, liveEnabled: grokLiveQuotaEnabled,
                                 onOpenSettings: { onOpenSettings("ai-grok") }).staggerIn(5)
                     .id(SubscriptionCatalog.cardScrollID(tool: "grok"))

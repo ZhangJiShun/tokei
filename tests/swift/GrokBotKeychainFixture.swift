@@ -56,7 +56,7 @@ private func preflightWindowObservation() {
     app.finishLaunching()
     let probe = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 180, height: 80),
                          styleMask: [.titled], backing: .buffered, defer: false)
-    probe.title = "Tokei isolated CI check"
+    probe.windowHeading = "Tokei isolated CI check"
     probe.isReleasedWhenClosed = false
     probe.orderFrontRegardless()
     RunLoop.current.run(until: Date().addingTimeInterval(0.2))
@@ -156,7 +156,7 @@ private func runKeychainCommand(_ command: String, arguments: [String]) throws {
     case "acl":
         try dumpACL(of: keychain, service: arguments[2])
     default:
-        exit(64)
+        Darwin.exit(64)
     }
 }
 

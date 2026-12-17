@@ -406,12 +406,12 @@ private struct ToolListRow: View {
                         Spacer(minLength: 6)
                         if let tokens = item.tokens {
                             // 数字永远一行、按本来宽度摆（2026-12-01 角标曾把「252.5万」挤成两行）。
-                            Text(Fmt.human(tokens))
+                            Text(Fmt.compactCount(tokens))
                                 .font(.num(Theme.fontSize(15), .semibold))
                                 .foregroundStyle(Theme.tPrimary)
                                 .lineLimit(1)
                                 .fixedSize()
-                                .numberTransition(Fmt.human(tokens))
+                                .numberTransition(Fmt.compactCount(tokens))
                             if let cost = item.cost {
                                 // 美元 + 人民币一行放不下时（大字号、名字长），人民币叠到第二行，和总卡片一样；
                                 // 先前金额被当成可缩到 48 宽，溢出后盖住左边的用量数字（「1.3亿」压在「$10.43」上）。

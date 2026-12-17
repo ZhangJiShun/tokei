@@ -15,7 +15,7 @@ final class PanelWindow: NSPanel {
     override func cancelOperation(_ sender: Any?) { onEscape?() }
 
     init() {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: PanelPlacement.provisionalSize.width, height: 600),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: PanelAnchoring.provisionalSize.width, height: 600),
                    styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: true)
         isOpaque = false
@@ -206,7 +206,7 @@ final class PanelController: NSObject {
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let anchor = button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) }
             ?? NSRect(x: visible.midX, y: visible.maxY, width: 0, height: 0)
-        let frame = PanelPlacement.frame(size: size, anchorFrame: anchor, visibleFrame: visible)
+        let frame = PanelAnchoring.frame(size: size, anchorFrame: anchor, visibleFrame: visible)
         window.setFrame(frame, display: true, animate: false)
     }
 

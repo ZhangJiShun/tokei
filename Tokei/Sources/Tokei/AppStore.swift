@@ -29,14 +29,14 @@ final class RefreshTimestampModel: ObservableObject {
 }
 
 final class Store: ObservableObject {
-    @Published var usage: Usage? { didSet { usageRevision &+= 1 } }
+    @Published var usage: UsageSnapshot? { didSet { usageRevision &+= 1 } }
     /// `usage` 每被赋值一次加一：面板拿它当缓存键（背景色等），不用逐字段比较整份用量。
     private(set) var usageRevision = 0
     /// 面板视图树的隐藏闸门：面板收起后不再把 Store 的变化转发给视图树，见 `StoreGate`。
     lazy var gate = StoreGate(source: objectWillChange)
     let panelTrimModel = PanelTrimModel()
-    @Published var localUsage: Usage? { didSet { recordResetEvidence(localUsage) } }
-    @Published var allDevicesUsage: Usage?
+    @Published var localUsage: UsageSnapshot? { didSet { recordResetEvidence(localUsage) } }
+    @Published var allDevicesUsage: UsageSnapshot?
     let refreshTimestamp = RefreshTimestampModel()
     var lastUpdated: String {
         get { refreshTimestamp.lastUpdated }
@@ -93,7 +93,7 @@ final class Store: ObservableObject {
     var onHidePanel: (() -> Void)?
     var onStatusNeedsRefresh: (() -> Void)?
     var onDynamicSettingsChanged: (() -> Void)?
-    var onLocalUsageObserved: ((Usage) -> Void)?
+    var onLocalUsageObserved: ((UsageSnapshot) -> Void)?
     var onQuotaAlertActiveTools: (() -> Set<String>)?
     var onRefreshSettled: (() -> Void)?
 
@@ -120,12 +120,12 @@ final class Store: ObservableObject {
     }
 
     lazy var syncManager = SyncManager()
-    let quotaHistory: QuotaHistoryStore
+    let quotaHistory: QuotaTrailStore
     private let offline: Bool
-    let keepAwake = KeepAwake()
+    let keepAwake = AwakeHold()
     let keyboardLock = KeyboardLock()
     let wipeScreen = WipeScreen()
-    let sitReminder = SitReminder()
+    let sitReminder = SeatBreakReminder()
     var autoSyncTimer: Timer?
     private var autoSyncStartupWorkItem: DispatchWorkItem?
     private var autoSyncPaused = false
@@ -150,7 +150,7 @@ final class Store: ObservableObject {
         isRefreshing = refreshInFlight
     }
 
-    private static func fingerprint(_ usage: Usage) -> String {
+    private static func fingerprint(_ usage: UsageSnapshot) -> String {
         autoreleasepool {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
@@ -183,7 +183,7 @@ final class Store: ObservableObject {
 
     init(offline: Bool = false) {
         self.offline = offline
-        quotaHistory = offline ? QuotaHistoryStore(
+        quotaHistory = offline ? QuotaTrailStore(
             fileURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("tokei-shot-\(UUID().uuidString)/quota_history.json")
         ) : .shared
@@ -206,29 +206,29 @@ final class Store: ObservableObject {
 
     /// 本机读到的周额度交给额外重置提醒做佐证（周额度提前回满 = 发生了额外重置，见 `ResetLocalEvidence`）。
     /// 只看本机读数；离屏截图和只读 fixture 不记。
-    private func recordResetEvidence(_ usage: Usage?) {
+    private func recordResetEvidence(_ usage: UsageSnapshot?) {
         guard let usage, !offline, !RenderMode.offscreen else { return }
         let now = Int(Date().timeIntervalSince1970)
-        let codex = usage.codex
-        if codex.pw_stale != true, let used = codex.pw, let reset = codex.rw {
+        let codex = usage.codexStat
+        if codex.weekIsStale != true, let used = codex.weekPercent, let reset = codex.weekResetTime {
             ResetLocalEvidence.shared.observe(ResetSource.codex.slug, .init(key: "codex", used: used, reset: reset,
-                                                            at: codex.q_updated ?? now))
+                                                            at: codex.quotaUpdatedAt ?? now))
         }
-        let claude = usage.claude
-        if let live = claude.accounts?.first(where: \.live) {
-            if live.q7_stale != true, let used = live.q7, let reset = live.q7_reset {
-                ResetLocalEvidence.shared.observe(ResetSource.claude.slug, .init(key: "claude|" + live.org, used: used, reset: reset,
-                                                                 at: live.q_updated ?? now))
+        let claude = usage.claudeStat
+        if let live = claude.accountRows?.first(where: \.isSignedIn) {
+            if live.weekStale != true, let used = live.weekPct, let reset = live.weekResetAt {
+                ResetLocalEvidence.shared.observe(ResetSource.claude.slug, .init(key: "claude|" + live.orgKey, used: used, reset: reset,
+                                                                 at: live.quotaUpdatedAt ?? now))
             }
-        } else if claude.q7_stale != true, let used = claude.q7, let reset = claude.q7_reset {
+        } else if claude.weekStale != true, let used = claude.weekPct, let reset = claude.weekResetAt {
             ResetLocalEvidence.shared.observe(ResetSource.claude.slug, .init(key: "claude", used: used, reset: reset,
-                                                             at: claude.q_updated ?? now))
+                                                             at: claude.quotaUpdatedAt ?? now))
         }
     }
 
     func primeCachedUsage() {
         guard !offline else { return }
-        guard usage == nil, let local = DataLoader.loadCachedUsage() else { return }
+        guard usage == nil, let local = UsageFeedLoader.loadCachedUsage() else { return }
         localUsage = local
         var allDevices = local
         if syncEnabled {
@@ -268,7 +268,7 @@ final class Store: ObservableObject {
     /// 而且 QuotaDetailRepository 自己有 refreshing 门闩挡重入，不需要外面再挡一层。
     func loadQuotaDetail() {
         guard !offline else { return }
-        QuotaDetailRepository.shared.load(force: true)
+        QuotaDetailSource.shared.load(force: true)
     }
 
     private func performRefresh() {
@@ -276,10 +276,10 @@ final class Store: ObservableObject {
         let startedAt = lastRefreshStartedAt
         // 还没有任何数据（首次建索引）或上一轮超时了：给足时间；平时卡住就早点放弃这一轮。
         let timeout = (usage == nil || lastRefreshTimedOut)
-            ? DataLoader.fullScanTimeout : DataLoader.routineScanTimeout
+            ? UsageFeedLoader.fullScanTimeout : UsageFeedLoader.routineScanTimeout
         let forceQuota = forceQuotaPending
         forceQuotaPending = false
-        DataLoader.load(timeout: timeout, forceQuotaRefresh: forceQuota) { [weak self] u in
+        UsageFeedLoader.load(timeout: timeout, forceQuotaRefresh: forceQuota) { [weak self] u in
             guard let self = self else { return }
             self.lastRefreshTimedOut = u == nil && Date().timeIntervalSince(startedAt) >= timeout - 1
             guard let loaded = u else {
@@ -309,14 +309,14 @@ final class Store: ObservableObject {
             self.retryCount = 0
             self.assign(\.loadError, nil)
             self.onLocalUsageObserved?(local)
-            WakeOrchestrator.shared.observeCodex(local.codex)
+            WakeOrchestrator.shared.observeCodex(local.codexStat)
             self.quotaAlerts.observe(local, activeTools: self.onQuotaAlertActiveTools?() ?? [])
             SubscriptionReminderNotifier.observe(local)
             self.mergePeersAndPublish(local: local, isFullRefresh: true)
         }
     }
 
-    private func mergePeersAndPublish(local: Usage, isFullRefresh: Bool) {
+    private func mergePeersAndPublish(local: UsageSnapshot, isFullRefresh: Bool) {
         if mergeInFlight {
             if isFullRefresh {
                 pendingFullMergeLocal = local
@@ -411,7 +411,7 @@ final class Store: ObservableObject {
         // 预热就一直轮空。重入由 QuotaDetailRepository 自己的门闩挡，且 60 秒内周期未变直接复用内存结果。
         guard quotaDetailPrewarmPending, popoverVisible else { return }
         quotaDetailPrewarmPending = false
-        QuotaDetailRepository.shared.load(force: false)
+        QuotaDetailSource.shared.load(force: false)
     }
 
     private func finishRefresh() {
@@ -434,7 +434,7 @@ final class Store: ObservableObject {
         panelTrimModel.isTrimmed = true
         panelTrimModel.token &+= 1
         DashboardRepository.shared.clearMemoryCache()
-        QuotaDetailRepository.shared.clearMemoryCache()
+        QuotaDetailSource.shared.clearMemoryCache()
     }
 
     func restoreFromIdleTrim() {
@@ -449,7 +449,7 @@ final class Store: ObservableObject {
     private var pendingPeerReloadAfterRefresh = false
     /// 串行化完整刷新与仅重读 peers 的合并发布，防止并发交错或旧结果覆盖新结果。
     private var mergeInFlight = false
-    private var pendingFullMergeLocal: Usage?
+    private var pendingFullMergeLocal: UsageSnapshot?
     private var pendingPeerReloadDuringMerge = false
     /// 同步成功后直接复用本机刷新结果的最长有效期（秒）；过期或上次失败时走完整刷新。
     static let syncLocalReuseTTL: TimeInterval = 60
@@ -463,51 +463,51 @@ final class Store: ObservableObject {
     /// Codex 额度和模型 token 统计只用本机；Claude 额度本机读不到时，由其他设备合并进来，
     /// 所以三个 Claude 额度取合并后的值（没开同步或没有 peer 时，两者相同）。
     /// 这次记下的 Claude 额度是哪个账号的：只有两个以上账号、且额度读数来自本机当前登录的那个账号时才标。
-    private static func liveClaudeOrg(_ usage: Usage, source: Usage) -> String? {
-        guard let live = usage.claude.accounts?.first(where: { $0.live }),
-              live.q_updated == source.claude.q_updated else { return nil }
-        return live.org
+    private static func liveClaudeOrg(_ usage: UsageSnapshot, source: UsageSnapshot) -> String? {
+        guard let live = usage.claudeStat.accountRows?.first(where: { $0.isSignedIn }),
+              live.quotaUpdatedAt == source.claudeStat.quotaUpdatedAt else { return nil }
+        return live.orgKey
     }
 
-    private func recordQuotaHistory(_ usage: Usage, claudeQuotaSource: Usage) {
-        let claudeRange = usage.claude.ranges.get(.today)
-        let codexRange = usage.codex.ranges.get(.today)
-        let claudeModels = claudeRange.models.reduce(into: [String: Int]()) { totals, model in
-            guard model.name != "合成" else { return } // l10n-ignore
-            totals[model.name, default: 0] += model.in + model.out + model.cr + model.cw
+    private func recordQuotaHistory(_ usage: UsageSnapshot, claudeQuotaSource: UsageSnapshot) {
+        let claudeRange = usage.claudeStat.periods.get(.today)
+        let codexRange = usage.codexStat.periods.get(.today)
+        let claudeModels = claudeRange.modelRows.reduce(into: [String: Int]()) { totals, model in
+            guard model.modelName != "合成" else { return } // l10n-ignore
+            totals[model.modelName, default: 0] += model.inputTokens + model.outputTokens + model.cacheReadTokens + model.cacheWriteTokens
         }
-        let codexModels = codexRange.models.reduce(into: [String: Int]()) { totals, model in
-            totals[model.name, default: 0] +=
-                model.in + model.out + model.cr + model.cw
+        let codexModels = codexRange.modelRows.reduce(into: [String: Int]()) { totals, model in
+            totals[model.modelName, default: 0] +=
+                model.inputTokens + model.outputTokens + model.cacheReadTokens + model.cacheWriteTokens
         }
         let now = Date()
         let nowEpoch = now.timeIntervalSince1970
-        let agyWindows = usage.antigravity.remainingByWindow(at: now).filter { key, _ in
+        let agyWindows = usage.antigravityStat.remainingByWindow(at: now).filter { key, _ in
             guard key.hasPrefix("antigravity-") && key.hasSuffix("-weekly") else { return false }
-            let winUpdated = usage.antigravity.windows.first(where: { $0.id == key })?.updated
-                ?? usage.antigravity.updated.map(Double.init)
+            let winUpdated = usage.antigravityStat.quotaWindows.first(where: { $0.id == key })?.updatedEpoch
+                ?? usage.antigravityStat.updatedEpoch.map(Double.init)
             guard let winUpdated else { return false }
             return nowEpoch - winUpdated <= 600
         }
         quotaHistory.record(QuotaCapture(
-            claudeFiveHourRemaining: claudeQuotaSource.claude.q5_stale == true
-                ? nil : claudeQuotaSource.claude.q5.map { 100 - $0 },
-            claudeWeekRemaining: claudeQuotaSource.claude.q7_stale == true
-                ? nil : claudeQuotaSource.claude.q7.map { 100 - $0 },
-            claudeFableWeekRemaining: claudeQuotaSource.claude.qf_stale == true
-                ? nil : claudeQuotaSource.claude.qf.map { 100 - $0 },
-            codexWeekRemaining: usage.codex.pw_stale == true
-                ? nil : usage.codex.pw.map { 100 - $0 },
-            grokRemaining: usage.grok.stale == true
-                ? nil : usage.grok.pct.map { 100 - $0 },
+            claudeFiveHourRemaining: claudeQuotaSource.claudeStat.fiveHourStale == true
+                ? nil : claudeQuotaSource.claudeStat.fiveHourPct.map { 100 - $0 },
+            claudeWeekRemaining: claudeQuotaSource.claudeStat.weekStale == true
+                ? nil : claudeQuotaSource.claudeStat.weekPct.map { 100 - $0 },
+            claudeFableWeekRemaining: claudeQuotaSource.claudeStat.fableWeekStale == true
+                ? nil : claudeQuotaSource.claudeStat.fableWeekPct.map { 100 - $0 },
+            codexWeekRemaining: usage.codexStat.weekIsStale == true
+                ? nil : usage.codexStat.weekPercent.map { 100 - $0 },
+            grokRemaining: usage.grokStat.staleFlag == true
+                ? nil : usage.grokStat.usedPctNow.map { 100 - $0 },
             claudeOrg: Self.liveClaudeOrg(usage, source: claudeQuotaSource),
             claudeModelTotals: claudeModels,
             codexModelTotals: codexModels,
             antigravityRemaining: agyWindows,
-            antigravityUpdated: usage.antigravity.updated,
-            claudeUpdated: claudeQuotaSource.claude.q_updated,
-            codexUpdated: usage.codex.q_updated,
-            grokUpdated: usage.grok.q_updated
+            antigravityUpdated: usage.antigravityStat.updatedEpoch,
+            claudeUpdated: claudeQuotaSource.claudeStat.quotaUpdatedAt,
+            codexUpdated: usage.codexStat.quotaUpdatedAt,
+            grokUpdated: usage.grokStat.quotaUpdatedAt
         ))
     }
 
@@ -528,13 +528,13 @@ final class Store: ObservableObject {
         let deviceID = SyncManager.normalizedDeviceID(cfg.device_id)
         let syncDir = SyncManager.resolvedSyncDir(cfg)
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let snapshotCommand = DataLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)
+            let snapshotCommand = UsageFeedLoader.syncSnapshotCommand(deviceID: deviceID, syncDir: syncDir)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.syncManager.synchronize(snapshotCommand: snapshotCommand) { [weak self] result in
                     guard let self else { return }
                     self.syncing = false
-                    self.syncDetail = L10n.syncOutput(result.output)
+                    self.syncDetail = Lingo.syncOutput(result.output)
                     if result.succeeded {
                         self.syncSucceeded = true
                         self.syncFailStreak = 0
@@ -557,7 +557,7 @@ final class Store: ObservableObject {
     }
 
     static func shouldReuseLocalUsageAfterSync(
-        localUsage: Usage?,
+        localUsage: UsageSnapshot?,
         lastLocalSuccessAt: Date?,
         lastRefreshFailed: Bool,
         now: Date = Date(),

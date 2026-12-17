@@ -182,7 +182,7 @@ final class ClaudeWakeProvider: WakeProvider {
             qf: reading.modelWeekUsed, qfReset: reading.modelWeekReset,
             at: now
         )
-        DataLoader.invalidateClaudeQuotaScanReuse()
+        UsageFeedLoader.invalidateClaudeQuotaScanReuse()
         return true
     }
 

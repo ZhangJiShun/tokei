@@ -127,34 +127,34 @@ class CollectorContractTests(unittest.TestCase):
     def test_dataloader_timeout_exceeds_collector_lock_wait(self):
         text = DATALOADER_SWIFT.read_text(encoding="utf-8")
         match = re.search(r"static let routineScanTimeout:\s*TimeInterval\s*=\s*([0-9]+(?:\.[0-9]+)?)", text)
-        self.assertIsNotNone(match, "DataLoader.routineScanTimeout constant missing")
+        self.assertIsNotNone(match, "UsageFeedLoader.routineScanTimeout constant missing")
         routine_timeout = float(match.group(1))
         self.assertGreater(
             routine_timeout,
             float(ledger_module.LOCK_WAIT_SECONDS),
-            "DataLoader.routineScanTimeout must strictly exceed collector ledger LOCK_WAIT_SECONDS",
+            "UsageFeedLoader.routineScanTimeout must strictly exceed collector ledger LOCK_WAIT_SECONDS",
         )
         self.assertGreater(
             routine_timeout,
             float(quota_sources.TOTAL_TIMEOUT),
-            "DataLoader.routineScanTimeout must strictly exceed collector quotas TOTAL_TIMEOUT",
+            "UsageFeedLoader.routineScanTimeout must strictly exceed collector quotas TOTAL_TIMEOUT",
         )
         self.assertGreater(
             routine_timeout,
             float(ledger_module.LOCK_WAIT_SECONDS) + float(quota_sources.TOTAL_TIMEOUT),
-            "DataLoader.routineScanTimeout must strictly exceed lock wait + provider quota total timeout",
+            "UsageFeedLoader.routineScanTimeout must strictly exceed lock wait + provider quota total timeout",
         )
 
     def test_dataloader_logs_collector_errors_before_stripping(self):
         text = DATALOADER_SWIFT.read_text(encoding="utf-8")
         fn_start = text.find("static func runScript(")
-        self.assertNotEqual(fn_start, -1, "DataLoader.runScript missing")
+        self.assertNotEqual(fn_start, -1, "UsageFeedLoader.runScript missing")
         body = text[fn_start:]
         log_pos = body.find('raw["_errors"]')
         strip_pos = body.find('for key in raw.keys where key.hasPrefix("_")')
-        self.assertNotEqual(log_pos, -1, "DataLoader.runScript must inspect collector _errors")
-        self.assertNotEqual(strip_pos, -1, "DataLoader.runScript must strip internal _-prefixed keys")
-        self.assertLess(log_pos, strip_pos, "DataLoader.runScript must log _errors before stripping _ keys")
+        self.assertNotEqual(log_pos, -1, "UsageFeedLoader.runScript must inspect collector _errors")
+        self.assertNotEqual(strip_pos, -1, "UsageFeedLoader.runScript must strip internal _-prefixed keys")
+        self.assertLess(log_pos, strip_pos, "UsageFeedLoader.runScript must log _errors before stripping _ keys")
 
     def test_atomic_write_json_sets_private_permissions(self):
         for name, writer in (("quotas.common", quota_common.write_json), ("pricing_update", pricing_update.write_json)):

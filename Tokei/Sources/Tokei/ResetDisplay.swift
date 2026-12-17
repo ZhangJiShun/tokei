@@ -97,7 +97,7 @@ struct ResetDisplay {
                         ink: .secondary, track: nil,
                         meta: failed ? L("AIHOT 恢复后自动补上，不影响额度数据") : nil,
                         reason: nil, note: nil, banner: banner,
-                        footer: [L("AIHOT 整理 · 非官方"), Fmt.localTimeZoneCaption()].compactMap { $0 }.joined(separator: " · "),
+                        footer: [L("AIHOT 整理 · 非官方"), Fmt.zoneNote()].compactMap { $0 }.joined(separator: " · "),
                         subline: nil, next: nil)
         }
         let feed = snapshot.feed
@@ -255,7 +255,7 @@ struct ResetDisplay {
         return [checked.map { L("检查 %@", ResetText.time($0)) },
                 stale ? L("超过 40 分钟未更新") : nil,
                 L("AIHOT 整理 · 非官方"),
-                Fmt.localTimeZoneCaption()].compactMap { $0 }.joined(separator: " · ")
+                Fmt.zoneNote()].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// 同一天只写时刻，跨天写「MM-dd HH:mm」。

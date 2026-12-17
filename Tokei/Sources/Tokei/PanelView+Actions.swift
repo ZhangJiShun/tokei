@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import TokeiUpdateSecurity
 
-extension PanelView {
+extension PanelRoot {
     /// 把面板此刻显示的这一页复制成图（页面内容直接取自面板，见 `PageShareImage`）。
     func copyPageImage() {
         guard let host = store.snapshotHost, !store.captureMode, !copyFeedback else { return }
@@ -21,7 +21,7 @@ extension PanelView {
         let context = PageShareImage.Context(
             tint: backdropTint,
             label: pageLabel,
-            footer: [L("Tokei · 知度"), UsageSummaryBuilder.formatUpdatedLine(store.lastUpdated)]
+            footer: [L("Tokei · 知度"), UsageDigestBuilder.formatUpdatedLine(store.lastUpdated)]
                 .compactMap { $0 }.joined(separator: " · "))
         // 先把对勾画出来，再截图：截图（逐屏 3 倍重绘页面）要占住主线程几百毫秒，
         // 原来是截完才换对勾，点下去像没反应、要等一两秒（2026-11-25 用户反馈）。
@@ -39,13 +39,13 @@ extension PanelView {
     }
 
     /// 复制单张工具卡：从面板上原样截下这张卡（见 `PageShareImage.copyCard`），和「复制本页图」同一套画法。
-    func copySingleToolImage(id: String, range: RangeKey? = nil) {
+    func copySingleToolImage(id: String, range: TimeSpan? = nil) {
         // 只拦这张卡自己正显示对勾的那 1.6 秒；换一张卡可以马上再复制。
         guard let host = store.snapshotHost, !store.captureMode, copiedToolID != id else { return }
         let context = PageShareImage.Context(
             tint: backdropTint,
             label: (range ?? sel).label,
-            footer: [L("Tokei · 知度"), UsageSummaryBuilder.formatUpdatedLine(store.lastUpdated)]
+            footer: [L("Tokei · 知度"), UsageDigestBuilder.formatUpdatedLine(store.lastUpdated)]
                 .compactMap { $0 }.joined(separator: " · "))
         // 和整页图一样先把对勾画出来再截，点下去立刻有反应；失败换回相机。
         copyFeedback = false
@@ -383,7 +383,7 @@ extension PanelView {
         priceUpdating = true
         priceResult = msg
         DispatchQueue.global(qos: .utility).async {
-            let result = DataLoader.runScriptRaw(args: [flag], timeout: 60)
+            let result = UsageFeedLoader.runScriptRaw(args: [flag], timeout: 60)
             let output = result.stdout
             let data = Data(output.utf8)
             DispatchQueue.main.async {
@@ -398,7 +398,7 @@ extension PanelView {
                     priceResult = count > 0 ? L("补全 %@ 个模型", count) : L("所有模型已匹配 ✓")
                 } else {
                     // 采集器用中文一行一句汇报，逐行翻译成界面语言。
-                    priceResult = L10n.dataLines(output)
+                    priceResult = Lingo.dataLines(output)
                 }
                 store.refresh()
             }
@@ -426,7 +426,7 @@ extension PanelView {
         debugOutput = "running..."
         debugExpanded = false
         DispatchQueue.global(qos: .utility).async {
-            let result = DataLoader.runScriptRaw(args: ["--json", "--no-sync-snapshot"], timeout: 8)
+            let result = UsageFeedLoader.runScriptRaw(args: ["--json", "--no-sync-snapshot"], timeout: 8)
             let report = Self.formatDiagnostics(result)
             DispatchQueue.main.async {
                 debugRunning = false
@@ -435,9 +435,9 @@ extension PanelView {
         }
     }
 
-    static func formatDiagnostics(_ result: DataLoader.ScriptResult) -> String {
+    static func formatDiagnostics(_ result: UsageFeedLoader.ScriptResult) -> String {
         let fm = FileManager.default
-        let script = DataLoader.scriptPath
+        let script = UsageFeedLoader.scriptPath
         let exists = fm.fileExists(atPath: script)
         let size = ((try? fm.attributesOfItem(atPath: script)[.size] as? NSNumber)?.intValue) ?? 0
         var lines = [

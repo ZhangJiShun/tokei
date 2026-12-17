@@ -31,29 +31,29 @@ enum DashboardScope {
     }
 
     /// 打开了同步、选了「所有设备」、也真有别的设备时，按所有设备合起来的用量；否则 nil（只看本机）。
-    static func allDevicesUsage(_ store: Store) -> Usage? {
+    static func allDevicesUsage(_ store: Store) -> UsageSnapshot? {
         guard store.syncEnabled, store.showAllDevices, !store.peers.isEmpty else { return nil }
         return store.allDevicesUsage ?? store.usage
     }
 
     /// 账号级数据（Grok Bot）从哪份用量里取：所有设备的，否则本机的，再否则当前的。
-    static func providerUsage(_ store: Store) -> Usage? {
+    static func providerUsage(_ store: Store) -> UsageSnapshot? {
         allDevicesUsage(store) ?? store.localUsage ?? store.usage
     }
 
     /// Grok Bot 的模型按账号算，以同步过来的额度明细为准；没有明细时用采集脚本给的。
-    static func grokBotModels(_ range: RangeKey, usage: Usage?, base: [ModelCost]) -> [ModelCost] {
-        guard let models = usage?.grokBot.quota.usage?.ranges.get(range).models else {
+    static func grokBotModels(_ range: TimeSpan, usage: UsageSnapshot?, base: [ModelCost]) -> [ModelCost] {
+        guard let models = usage?.grokBotStat.quotaSnapshot.usageStats?.periods.get(range).modelRows else {
             return base.filter { $0.tool == "grok_bot" }
         }
         return models.map { model in
-            let tokens = model.tokens ?? (model.in + model.out + model.cr + model.cw + model.reason)
-            let outputK = Double(model.out) / 1_000
-            return ModelCost(name: model.name, cost: model.cost, tool: "grok_bot",
-                             input: model.in, out: model.out, cr: model.cr, cw: model.cw, reason: model.reason,
+            let tokens = model.tokensReported ?? (model.inputTokens + model.outputTokens + model.cacheReadTokens + model.cacheWriteTokens + model.reasoningTokens)
+            let outputK = Double(model.outputTokens) / 1_000
+            return ModelCost(name: model.modelName, cost: model.costUSD, tool: "grok_bot",
+                             input: model.inputTokens, out: model.outputTokens, cr: model.cacheReadTokens, cw: model.cacheWriteTokens, reason: model.reasoningTokens,
                              tokens: tokens,
-                             cost_per_k: outputK > 0 ? model.cost / outputK : 0,
-                             out_ratio: tokens > 0 ? Double(model.out) / Double(tokens) * 100 : 0)
+                             cost_per_k: outputK > 0 ? model.costUSD / outputK : 0,
+                             out_ratio: tokens > 0 ? Double(model.outputTokens) / Double(tokens) * 100 : 0)
         }
     }
 
@@ -97,13 +97,13 @@ enum DashboardScope {
     }
 
     /// 回顾卡片的头部数字：总 token、总花费、人民币部分、用得最多的模型，按这份用量重算。
-    static func headline(_ usage: Usage, period: WrappedPeriod, base: WrappedData?) -> WrappedData {
+    static func headline(_ usage: UsageSnapshot, period: WrappedPeriod, base: WrappedData?) -> WrappedData {
         let range = DashboardAggregator.rangeKey(for: period)
         let top = DashboardAggregator.usageModels(from: usage, period: period).max { ($0.tokens ?? 0) < ($1.tokens ?? 0) }
         var data = base ?? WrappedData()
         data.total_tokens = DashboardAggregator.usageTotalTokens(usage, range)
         data.total_cost = DashboardAggregator.usageTotalCost(usage, range)
-        data.cost_cny = (usage.deepseekHarness.ranges.get(range).cost_cny ?? 0) + (usage.opencode.ranges.get(range).cost_cny ?? 0)
+        data.cost_cny = (usage.deepseekHarnessStat.periods.get(range).costYuan ?? 0) + (usage.opencodeStat.periods.get(range).costYuan ?? 0)
         data.top_model = WrappedModel(name: top?.name ?? "-", tokens: top?.tokens ?? 0)
         data.period = period.rawValue
         if data.first_day.isEmpty { data.first_day = DashboardAggregator.firstDay(for: period) }
@@ -111,7 +111,7 @@ enum DashboardScope {
     }
 
     /// 所有设备合起来的回顾：头部数字按合并用量算；时段、星期、项目、活跃天、连续天、巅峰日按各设备加起来。
-    static func mergedWrapped(_ usage: Usage, period: WrappedPeriod, daily: [DailyCost],
+    static func mergedWrapped(_ usage: UsageSnapshot, period: WrappedPeriod, daily: [DailyCost],
                               base: WrappedData?, peers: [PeerDevice]) -> WrappedData {
         let others = peers.compactMap { peer -> WrappedData? in
             guard let dashboard = peer.dashboard, boundsMatch(peer.rangeBounds, period: period) else { return nil }

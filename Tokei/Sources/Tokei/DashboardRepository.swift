@@ -87,7 +87,7 @@ final class DashboardRepository: ObservableObject {
         inFlight[key] = generation
 
         DispatchQueue.global(qos: .utility).async {
-            let result = DataLoader.runScriptRaw(
+            let result = UsageFeedLoader.runScriptRaw(
                 args: ["--dashboard", "--period", key],
                 timeout: 30
             )
