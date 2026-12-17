@@ -34,52 +34,6 @@ class _SameInode:
         return getattr(self._info, name)
 
 
-def patch_old(old, case):
-    import http.client
-    import io
-    import urllib.error
-    import urllib.request
-
-    _apply_modes(case)
-    real_lstat, real_fstat = os.lstat, os.fstat
-    os.lstat = lambda path, *a, **k: _SameInode(real_lstat(path, *a, **k))
-    os.fstat = lambda fd: _SameInode(real_fstat(fd))
-
-    class Connection:
-        def __init__(self, host, port=None, timeout=None):
-            self.base = f"http://{host}:{port}"
-            self.response = None
-
-        def request(self, method, path, body=None, headers=None):
-            request = urllib.request.Request(self.base + path, data=body, headers=dict(headers or {}),
-                                             method=method)
-            try:
-                answer = urllib.request.OpenerDirector.open(None, request)
-                self.response = Response(answer.status, dict(answer.headers), answer.read())
-            except urllib.error.HTTPError as error:
-                self.response = Response(error.code, dict(error.headers or {}), error.read())
-
-        def getresponse(self):
-            return self.response
-
-        def close(self):
-            pass
-
-    class Response:
-        def __init__(self, status, headers, data):
-            self.status = status
-            self._headers = headers
-            self._data = io.BytesIO(data)
-
-        def read(self, amount=None):
-            return self._data.read(amount)
-
-        def getheader(self, name, default=None):
-            return next((value for key, value in self._headers.items() if key.lower() == name.lower()), default)
-
-    http.client.HTTPConnection = Connection
-
-
 def patch_new(ctx, case):
     from collector.quotas import qwenwork
 

@@ -7,28 +7,3 @@
 """
 
 
-def patch_old(old, case):
-    import urllib.request
-
-    replay_open = urllib.request.OpenerDirector.open
-
-    def open_(self, fullurl, data=None, timeout=None):
-        response = replay_open(self, fullurl, data, timeout)
-        url = fullurl if isinstance(fullurl, str) else fullurl.full_url
-        response.geturl = lambda: url
-        return response
-
-    urllib.request.OpenerDirector.open = open_
-
-    def tokei_kimi_quota():
-        live = old.fetch_kimi_live_limits()
-        if not live:
-            return {}
-        limits, plan, updated = live
-        cache = old._load_json(old.KIMI_QUOTA_CACHE, {})
-        binding = (cache.get("auth_key")
-                   if cache.get("limits") == limits and cache.get("fetched_at") == updated else None)
-        values = old._kimi_quota_values(limits, updated_at=updated)
-        return dict(values, q_updated=int(updated) if updated else None, plan=plan, _identity=binding)
-
-    old.tokei_kimi_quota = tokei_kimi_quota

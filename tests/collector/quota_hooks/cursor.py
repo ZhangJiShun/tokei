@@ -21,45 +21,6 @@ def _tidy(value):
     return re.sub(r"grok_bot_helper\.json\.\d+\.tmp", "grok_bot_helper.json.PID.tmp", text)
 
 
-def _raise_like(message):
-    """“类型名: 信息” → 抛出同名异常（回放框架记下的就是同一个字符串）。"""
-    name, _, text = message.partition(": ")
-    raise type(name, (Exception,), {})(text)
-
-
-def patch_old(old, case):
-    import subprocess
-
-    enabled = old._provider_quota_enabled
-    old._provider_quota_enabled = lambda name: enabled(name) if name in ("cursor", "grok_bot") else False
-    old.scan_grok_quota = lambda: {}
-
-    replay_popen = subprocess.Popen
-
-    def popen(args, *pargs, **kwargs):
-        return replay_popen([_tidy(part) for part in args], *pargs, **kwargs)
-
-    subprocess.Popen = popen
-
-    def run_bundle():
-        errors, state = {}, {}
-        result = old.scan_provider_quotas(errors, cursor_state=state)
-        state.pop("request_session", None)
-        return {"cursor": result["cursor"], "grok_bot": result["grok_bot"], "errors": errors, "state": state}
-
-    def single(name):
-        def call():
-            outcome = run_bundle()
-            if f"{name}_quota" in outcome["errors"]:
-                _raise_like(outcome["errors"][f"{name}_quota"])
-            return outcome[name]
-        return call
-
-    old.tokei_cursor_bundle = run_bundle
-    old.tokei_cursor = single("cursor")
-    old.tokei_grok_bot = single("grok_bot")
-
-
 def _recordings(ctx):
     for cell in type(ctx).run.__closure__ or ():
         if hasattr(cell.cell_contents, "command_log"):

@@ -79,20 +79,6 @@ def _log_kill(run, pgid):
         pass
 
 
-def patch_old(old, case):
-    def run(argv, timeout):
-        result = subprocess.run(argv, capture_output=True, timeout=timeout)   # 回放替换过的 run
-        return result.returncode, result.stdout, result.stderr
-
-    old._antigravity_pid_alive = lambda pid: int(pid) in (case.get("alive_pids") or [])
-    old._antigravity_group_alive = lambda pgid: int(pgid) in (case.get("alive_groups") or [])
-    old.os.getpgid = lambda pid: _getpgid(case, pid)          # 旧脚本在子进程里跑，改了不用还原
-    old.os.path.realpath = _realpath_tilde
-    old._antigravity_kill_group = lambda pgid, grace=None, proc=None: _log_kill(run, pgid)
-    old._antigravity_spawn = lambda argv, timeout, cwd, env, on_start=None, max_bytes=None: _spawn(
-        case, run, argv, timeout, on_start)
-
-
 class _FakeSystem:
     def __init__(self, ctx, case):
         self.ctx, self.case = ctx, case

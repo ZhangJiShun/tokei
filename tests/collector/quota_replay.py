@@ -84,7 +84,7 @@ def prepare_home(case, work):
 
 
 # 开发机的环境变量一律不带进来（只留这几个无害的）：否则本机导出的真实密钥、GROK_HOME、XDG_* 之类
-# 会改变样本走的路径，--write-golden 还可能把真实密钥随请求头写进 expected.json。
+# 会改变样本走的路径。
 _PASSTHROUGH_ENV = ("LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
 _SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 

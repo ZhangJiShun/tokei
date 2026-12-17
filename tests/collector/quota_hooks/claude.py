@@ -10,10 +10,6 @@ def _stdlib_decompress(data):
         return None
 
 
-def patch_old(old, case):
-    old._zstd_decompress = _stdlib_decompress
-
-
 def patch_new(ctx, case):
     from collector.quotas import claude
     original = claude.decompress

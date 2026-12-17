@@ -16,18 +16,6 @@ def _chmod(home, case):
             os.chmod(path, 0o600)
 
 
-def patch_old(old, case):
-    _chmod(os.environ["HOME"], case)
-    if case.get("no_curl"):
-        original = old._first_existing_file
-
-        def without_curl(paths):
-            paths = list(paths)
-            return None if tuple(paths) == CURL_PATHS else original(paths)
-
-        old._first_existing_file = without_curl
-
-
 def patch_new(ctx, case):
     _chmod(ctx.env["HOME"], case)
     if not case.get("no_curl"):
