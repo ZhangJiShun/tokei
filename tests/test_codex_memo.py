@@ -1,140 +1,105 @@
-"""Codex 文件派生部分的整工具结果复用：命中时不重扫、不读扫描缓存分片；输入变了必须重算；
-联网读额度、读 config.toml 的尾部每轮照做，不受复用影响。"""
+"""Codex 文件派生部分的整工具结果复用：命中时不重扫；输入变了必须重算；联网读额度不受复用影响。"""
 import json
 import os
-import tempfile
 import unittest
-from datetime import datetime, timezone
-from pathlib import Path
+import urllib.request
 from unittest import mock
 
-from test_codex_limits import USAGE
+from codex_support import CodexTestCase, line, session_meta, token_count, turn_context
+from collector.core import ledger as ledger_module
+from collector.core.pricing import PriceBook
+from collector.tools import codex
+
+LIMITS = {"limit_id": "codex", "plan_type": "plus",
+          "primary": {"used_percent": 12.0, "window_minutes": 300, "resets_at": 4102444800}}
+STAMP = "2026-12-15T02:00:00Z"
+FIRST = "rollout-2026-12-15T10-00-00-aaaa.jsonl"
 
 
-def rollout(path, totals):
-    stamp = datetime.now(timezone.utc).isoformat()
-    lines = [json.dumps({"timestamp": stamp, "type": "session_meta",
-                         "payload": {"id": path.stem, "cwd": "/tmp/p", "model_provider": "openai"}}),
-             json.dumps({"timestamp": stamp, "type": "turn_context", "payload": {"model": "gpt-5.4"}})]
+def counts(totals):
+    """按每次新增的 token 数，生成累计递增的 token_count 记录。"""
     running = 0
     for count in totals:
         running += count
-        lines.append(json.dumps({"timestamp": stamp, "type": "event_msg", "payload": {
-            "type": "token_count",
-            "info": {"total_token_usage": {"input_tokens": running, "cached_input_tokens": 0,
-                                           "output_tokens": 1, "reasoning_output_tokens": 0},
-                     "last_token_usage": {"input_tokens": count, "cached_input_tokens": 0,
-                                          "output_tokens": 1, "reasoning_output_tokens": 0}},
-            "rate_limits": {"limit_id": "codex", "plan_type": "plus",
-                            "primary": {"used_percent": 12.0, "window_minutes": 300,
-                                        "resets_at": 4102444800}}}}))
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        yield token_count(STAMP, (running, 0, 1, 0), (count, 0, 1, 0), rate_limits=LIMITS)
 
 
-class CodexMemoTests(unittest.TestCase):
+class CodexMemoTests(CodexTestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
-        self.sessions = root / "sessions" / "2026" / "11" / "09"
-        self.sessions.mkdir(parents=True)
-        self.rollout = self.sessions / "rollout-2026-11-09T10-00-00-aaaa.jsonl"
-        rollout(self.rollout, [100, 50])
-        (root / "cache").mkdir()
-        self.live = mock.Mock(return_value=None)
-        self.patches = [
-            mock.patch.object(USAGE, "CODEX_DIR", str(root / "sessions")),
-            mock.patch.object(USAGE, "CODEX_ARCHIVED_DIR", str(root / "archived")),
-            mock.patch.object(USAGE, "_LEDGER_FILE", str(root / "ledger.json")),
-            mock.patch.object(USAGE, "_SCAN_CACHE_FILE", str(root / "cache" / "scan_cache.json")),
-            mock.patch.object(USAGE, "fetch_codex_live_limits", self.live),
-            mock.patch.dict(USAGE._LEDGER_CACHE, data={"v": 1, "tools": {}}, dirty=False, urgent=False),
-            mock.patch.dict(USAGE._SCAN_MEMO, active=True, entries=None, pending={}),
-            mock.patch.dict(os.environ, {"TOKEI_NO_SCAN_MEMO": "0", "TOKEI_CODEX_DIR": "",
-                                         "TOKEI_CODEX_ARCHIVED_DIR": ""}),
-        ]
-        for patch in self.patches:
-            patch.start()
-        self.bounds = USAGE.range_bounds()
+        super().setUp()
+        os.environ.pop("TOKEI_NO_SCAN_MEMO", None)   # 基类为工具测试关掉了，这里要开
+        self.addCleanup(ledger_module.deactivate)
+        self.rollout(FIRST, [100, 50])
 
-    def tearDown(self):
-        for patch in reversed(self.patches):
-            patch.stop()
-        self.tmp.cleanup()
-
-    def run_once(self):
-        """和 compute 一样：读缓存 → 扫描 → 保存 → 落 memo。"""
-        USAGE._SCAN_MEMO["entries"] = None
-        cache = USAGE._load_scan_cache()
-        result = USAGE.scan_codex(self.bounds, cache)
-        USAGE._save_scan_cache(cache)
-        USAGE.ledger_flush()
-        USAGE._scan_memo_flush()
-        return result, cache
+    def rollout(self, name, totals):
+        return self.put(name, session_meta(name), turn_context(STAMP, "gpt-5.4"), *counts(totals))
 
     def settle(self):
-        for _ in range(5):
-            result, cache = self.run_once()
+        for _ in range(3):
+            result = self.scan()
         return result
 
-    def forbid_core(self):
-        return mock.patch.object(USAGE, "_scan_codex_core",
-                                 side_effect=AssertionError("命中复用时不该重新扫描"))
+    def forbid_scan(self):
+        return mock.patch.object(codex, "_scan", side_effect=AssertionError("命中复用时不该重新扫描"))
 
     def test_settled_run_is_served_from_memo_without_reading_the_cache(self):
         first = self.settle()
         self.assertEqual(first["ranges"]["all"]["in"], 150)
-        with self.forbid_core():
-            again, cache = self.run_once()
-        self.assertEqual(again, first)
-        self.assertIs(dict.get(cache, "codex"), USAGE._LAZY_SHARD, "命中时不该把 Codex 缓存读进来")
+        with self.forbid_scan():
+            self.assertEqual(self.scan(), first)
 
     def test_hit_equals_a_fresh_uncached_scan(self):
         self.settle()
-        with self.forbid_core():
-            hit, _ = self.run_once()
+        with self.forbid_scan():
+            hit = self.scan()
         with mock.patch.dict(os.environ, {"TOKEI_NO_SCAN_MEMO": "1"}):
-            fresh, _ = self.run_once()
+            fresh = self.scan()
         self.assertEqual(hit, fresh)
 
     def test_new_rollout_content_invalidates(self):
         self.settle()
-        rollout(self.rollout, [100, 50, 25])
-        result, _ = self.run_once()
-        self.assertEqual(result["ranges"]["all"]["in"], 175)
+        self.rollout(FIRST, [100, 50, 25])
+        self.assertEqual(self.scan()["ranges"]["all"]["in"], 175)
 
     def test_new_and_deleted_rollouts_invalidate(self):
         self.settle()
-        other = self.sessions / "rollout-2026-11-09T11-00-00-bbbb.jsonl"
-        rollout(other, [10])
+        other = self.rollout("rollout-2026-12-15T11-00-00-bbbb.jsonl", [10])
         self.assertEqual(self.settle()["ranges"]["all"]["in"], 160)
-        other.unlink()
-        # 账本保留已消失文件的历史，但会话数应只剩一个
-        self.assertEqual(len(self.run_once()[0]["ranges"]["all"]["sessions"]), 1)
+        os.unlink(other)
+        # 没有账本时历史不保留：删掉的文件不再计入，会话数只剩一个
+        result = self.scan()
+        self.assertEqual(result["ranges"]["all"]["in"], 150)
+        self.assertEqual(result["ranges"]["all"]["sessions"], 1)
 
-    def test_changed_scan_cache_on_disk_invalidates(self):
-        self.settle()
-        for shard in Path(USAGE._scan_shard_dir()).glob("codex*.json"):
-            shard.unlink()
-        cache = USAGE._load_scan_cache()
-        self.assertIsNone(USAGE._codex_memo_parts(self.bounds, cache),
-                          "缓存里没有 Codex 这一片：不能凭旧结果复用")
+    def test_missing_or_broken_memo_file_means_a_fresh_scan(self):
+        # 旧版测的是“扫描缓存分片被删就不能凭旧结果复用”；新采集器的复用结果是单独一个文件，
+        # 它丢了或坏了都要照常重扫，并且重新存好
+        first = self.settle()
+        memo_dir = os.path.join(self.cache, "memo")
+        for name in os.listdir(memo_dir):
+            with open(os.path.join(memo_dir, name), "w", encoding="utf-8") as handle:
+                handle.write("{坏")
+        with mock.patch.object(codex, "_scan", wraps=codex._scan) as scanned:
+            self.assertEqual(self.scan(), first)
+        scanned.assert_called_once()
+        with self.forbid_scan():
+            self.assertEqual(self.scan(), first)
 
-    def test_tail_runs_every_round_even_on_a_hit(self):
+    def test_a_hit_never_touches_the_network_and_custom_provider_is_decided_elsewhere(self):
+        # 旧版把联网读额度、config.toml 的第三方 provider 判断挂在扫描尾部，每轮照做；
+        # 新采集器里这两件事在 quotas/codex，不经过扫描，所以复用命中时扫描本身不应联网
         self.settle()
-        calls = self.live.call_count
-        with self.forbid_core():
-            self.run_once()
-            self.assertEqual(self.live.call_count, calls + 1, "联网读额度每轮照做")
-            with mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=True):
-                result, _ = self.run_once()
-        self.assertIsNone(result["limits"], "config.toml 改成第三方 provider 后额度要立刻藏起来")
+        with self.forbid_scan(), mock.patch.object(urllib.request, "urlopen",
+                                                   side_effect=AssertionError("扫描不该联网")):
+            self.assertEqual(self.scan()["ranges"]["all"]["in"], 150)
 
     def test_pending_price_change_bypasses_the_memo(self):
         self.settle()
-        USAGE._SCAN_MEMO["entries"] = None
-        cache = USAGE._load_scan_cache()
-        cache["_pricing_changed"] = True
-        self.assertIsNone(USAGE._codex_memo_parts(self.bounds, cache))
+        changed = PriceBook(catalog={}, overrides={"openai/gpt-5.4": {"in": 9, "out": 9, "cache_read": 1,
+                                                                      "cache_write": 0}}, official={})
+        with mock.patch.object(codex, "_scan", wraps=codex._scan) as scanned:
+            codex.scan(changed, self.ranges, cache_dir=self.cache)
+        scanned.assert_called_once()
 
 
 if __name__ == "__main__":
