@@ -236,11 +236,13 @@ def read_log(path, previous):
     except OSError:
         return {"timings": kept_timings} if kept_timings else None
     identity = f"{st.st_dev}:{st.st_ino}"
+    signature = f"{st.st_mtime_ns}:{st.st_size}"
     try:
         with open(path, "rb") as handle:
             end = _complete_offset(handle, st.st_size)
             resume = (previous.get("file") == identity and isinstance(previous.get("end"), int)
-                      and previous["end"] < end   # 只有变长才续读，同长度改写要整份重读
+                      and (previous["end"] < end
+                           or (previous["end"] == end and previous.get("sig") == signature))   # 同长度但改过时间：整份重读
                       and previous.get("guard") == _guard(handle, previous["end"]))
             records = list(previous.get("records") or []) if resume else []
             pending = {k: [list(p) for p in v] for k, v in (previous.get("pending") or {}).items()} if resume else {}
@@ -270,7 +272,7 @@ def read_log(path, previous):
     unique = {}
     for timing in timings:
         unique[(timing["sid"], timing["pid"], timing["time"])] = timing
-    return {"file": identity, "end": end, "guard": guard, "records": records,
+    return {"file": identity, "sig": signature, "end": end, "guard": guard, "records": records,
             "timings": list(unique.values()),
             # 太久没收尾的轮次不会再有结果了
             "pending": {k: v for k, v in pending.items() if v and v[-1][0] >= _now() - perf.MAX_SECONDS}}
