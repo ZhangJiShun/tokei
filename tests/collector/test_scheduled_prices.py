@@ -63,6 +63,16 @@ class ScheduledPrices(unittest.TestCase):
         after = PriceBook(catalog=CATALOG, overrides={}, official={}, today="2027-01-01")
         self.assertNotEqual(memo.price_fingerprint(before), memo.price_fingerprint(after))
 
+    def test_tool_cache_fingerprint_follows_long_prompt_tiers(self):
+        """OpenCode、Pi、OpenClaw 等单文件缓存存的是算好的成本：长上下文加价表一变，指纹也要变，老会话才会重算。"""
+        from unittest import mock
+        from collector.tools import _shared
+        book = PriceBook(catalog=CATALOG, overrides={}, official={}, today="2026-12-31")
+        before = _shared.price_fingerprint(book)
+        for table in ("GROK_LONG_PROMPT_TIERS", "CLAUDE_LONG_PROMPT_TIERS"):
+            with self.subTest(table=table), mock.patch.dict(getattr(price_data, table), {"x-ai/new-model": (1, 9.0)}):
+                self.assertNotEqual(_shared.price_fingerprint(book), before)
+
 
 if __name__ == "__main__":
     unittest.main()

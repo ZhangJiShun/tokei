@@ -91,7 +91,8 @@ def _checked(connection):
 
 def price_fingerprint(book):
     """价格表内容的指纹。缓存里存了按价格算好的成本时拼进签名：价格一变就重算，热缓存与冷启动一致。"""
-    payload = json.dumps([price_data.BASE_PRICES, book.catalog, book.overrides, book.aliases, book.official],
+    payload = json.dumps([price_data.BASE_PRICES, book.catalog, book.overrides, book.aliases, book.official,
+                          price_data.GROK_LONG_PROMPT_TIERS, price_data.CLAUDE_LONG_PROMPT_TIERS],
                          sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
