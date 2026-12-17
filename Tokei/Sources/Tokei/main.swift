@@ -80,21 +80,20 @@ if let tools = launchList(after: "--expand") {
 
 // 额度明细的只读样例文件只给总览 / 额度页的离屏截图用，进不了正常启动。
 let offlineShot = RenderMode.isOfflineShot
-QuotaDetailRepository.fixtureMode = offlineShot
+QuotaDetailRepository.fixtureMode = offlineShot  // 只有离屏截图才读样例
 if launchArguments.contains("--quota-detail-json") {
     let pageAllowsFixture = PanelView.initialMode == .cards || PanelView.initialMode == .quotaHistory
     guard offlineShot, launchArguments.contains("--shot"), pageAllowsFixture,
           let file = launchArgument(after: "--quota-detail-json"), !file.hasPrefix("--") else {
-        fputs("Tokei --quota-detail-json requires --usage <file> --shot <file> and cards/quota mode\n", stderr)
-        exit(64)
+        fputs("Tokei --quota-detail-json needs --usage <file> and --shot <file>, in cards or quota mode\n", stderr)
+        exit(EX_USAGE)
     }
     let fixture = URL(fileURLWithPath: file)
-    do {
-        // 先确认能解析，坏文件当场报错，不留到画面里才发现。
-        _ = try JSONDecoder().decode(QuotaDetailPayload.self, from: Data(contentsOf: fixture))
-    } catch {
-        fputs("Tokei --quota-detail-json: \(error)\n", stderr)
-        exit(65)
+    // 先试着解析一遍：文件有问题就在这里直接报错退出，别拖到出图时才暴露。
+    let probe = Result { try JSONDecoder().decode(QuotaDetailPayload.self, from: Data(contentsOf: fixture)) }
+    if case .failure(let reason) = probe {
+        fputs("Tokei --quota-detail-json: \(reason)\n", stderr)
+        exit(EX_DATAERR)
     }
     QuotaDetailRepository.fixtureURL = fixture
 }
@@ -121,7 +120,7 @@ if launchArguments.contains("--scroll-perf") { ScrollPerf.run() }
 // MARK: - 3. 菜单栏 App
 
 let app = NSApplication.shared
-let delegate = AppDelegate()
+let delegate: AppDelegate = AppDelegate()
+_ = app.setActivationPolicy(.accessory)
 app.delegate = delegate
-app.setActivationPolicy(.accessory)
-app.run()
+NSApp.run()

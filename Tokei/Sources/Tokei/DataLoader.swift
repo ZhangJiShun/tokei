@@ -39,11 +39,9 @@ final class DataLoader {
     private static let lastUsageURL = TokeiPaths.lastUsageFile
 
     private static func mirrorCollectorToUserDir(_ resourceDir: String) {
-        CollectorScriptInstaller.sync(
-            resourceDir: resourceDir,
-            userDir: TokeiPaths.tokeiDir(),
-            bundledRelease: Updater.releaseTag
-        )
+        let mirrorTarget = TokeiPaths.tokeiDir()
+        let release = Updater.releaseTag
+        CollectorScriptInstaller.sync(resourceDir: resourceDir, userDir: mirrorTarget, bundledRelease: release)
     }
 
     // MARK: - 读取与解析
@@ -406,21 +404,25 @@ private final class CollectorPipeOutput {
 extension DataLoader {
     /// 缓存目录里的一个文件（只记扫描要用的信息）。
     fileprivate struct CacheFile {
-        let path: String
-        let modified: TimeInterval
-        let size: Int
+        let location: String
+        let mtime: TimeInterval
+        let byteCount: Int
 
-        var url: URL { URL(fileURLWithPath: path) }
+        var url: URL { URL(fileURLWithPath: location) }
 
         /// 路径 + 修改时间 + 大小：同一秒内的多个文件靠它区分是否已见过。
-        var fingerprint: String { "\(path)|\(modified.bitPattern)|\(size)" }
+        var fingerprint: String { "\(location)|\(mtime.bitPattern)|\(byteCount)" }
     }
 
     /// 上一次选中的那份读数来自哪个缓存文件。
     fileprivate struct ScanPick: Codable, Equatable {
-        var path: String
-        var modified: TimeInterval
-        var size: Int
+        var location: String
+        var mtime: TimeInterval
+        var byteCount: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case location = "path", mtime = "modified", byteCount = "size"
+        }
     }
 
     /// 解析出的一份额度读数：5 小时、7 天、Fable 周三个窗口，加读取时间和所属账号。
@@ -431,26 +433,26 @@ extension DataLoader {
         var sevenDayReset: Int?
         var fable: Double?
         var fableReset: Int?
-        var updated: Int
+        var readAt: Int
         /// 这条读数属于哪个账号（请求地址里的组织 ID）；旧状态文件里没有。
         var org: String?
 
         private enum CodingKeys: String, CodingKey {
             case fiveHour = "q5", fiveHourReset = "q5Reset", sevenDay = "q7", sevenDayReset = "q7Reset"
-            case fable = "qf", fableReset = "qfReset", updated, org
+            case fable = "qf", fableReset = "qfReset", readAt = "updated", org
         }
     }
 
     /// 扫描的持久化状态。版本不一致就整个丢掉从头来过。
     fileprivate struct ScanState: Codable, Equatable {
-        var version = 3
+        var version: Int = 3
         var pick: ScanPick?
         var reading: UsageReading?
         /// 上次扫到的最新修改时间；比它新的文件才需要重新看。
         var watermark: TimeInterval = -1
         /// 与水位线同一时刻的文件指纹，避免同一秒内新写的文件被漏掉。
         var boundary: [String] = []
-        var lastFullScan = 0
+        var lastFullScan: Int = 0
 
         private enum CodingKeys: String, CodingKey {
             case version, pick = "candidate", reading = "snapshot"
@@ -459,16 +461,16 @@ extension DataLoader {
     }
 
     // 读数过期、全量重扫的时间口径（秒）
-    private static let claudeQuotaStaleTTL = 30 * 60
-    private static let claudeQuotaFullScanInterval = 6 * 60 * 60
-    private static let claudeQuotaRetryScanInterval = 5 * 60
-    private static let claudeCacheFileLimit = 16 * 1024 * 1024
-    /// 修改时间晚于「现在 + 5 分钟」的缓存文件不可信（实机见过 2037 年的残留）：
-    /// 记成水位线后真正的新文件永远比它旧，增量扫描就此失效。这类文件当作还不存在，
-    /// 不解析也不参与水位线；与采集器的 _CLAUDE_QUOTA_FUTURE_SKEW 同一口径。
-    private static let claudeQuotaFutureSkew: TimeInterval = 5 * 60
-    private static let claudeQuotaScanLock = NSLock()
-    private static let zstdMagic = Data([0x28, 0xb5, 0x2f, 0xfd])
+    private static let claudeQuotaStaleTTL = 1_800
+    private static let claudeQuotaFullScanInterval = 21_600
+    private static let claudeQuotaRetryScanInterval = 300
+    private static let claudeCacheFileLimit = 16_777_216
+    /// 缓存文件的修改时间超过「现在加 5 分钟」就视为时钟错乱（真机上出现过落在 2037 年的文件）。
+    /// 若把它记成水位线，之后真正的新文件都比它旧，增量扫描就再也看不到新内容了。
+    /// 所以这类文件按不存在处理，既不解析也不影响水位线；口径与采集器的 _CLAUDE_QUOTA_FUTURE_SKEW 一致。
+    private static let claudeQuotaFutureSkew = TimeInterval(300)
+    private static let claudeQuotaScanLock: NSLock = NSLock()
+    private static let zstdMagic = Data([UInt8]([0x28, 0xb5, 0x2f, 0xfd]))
 
     private static var claudeQuotaStateURL: URL { TokeiPaths.claudeQuotaSwiftCacheFile }
 
@@ -481,13 +483,11 @@ extension DataLoader {
     /// 用 opendir/readdir 直接拿名字，只对 `_0` 结尾的条目调 fstatat（不建 NSURL）。目录的修改时间只反映
     /// 增删、不反映文件被原地改写，而下游靠文件修改时间和大小判断新旧，所以不能按目录修改时间复用结果。
     private static func claudeCacheRecords() -> [CacheFile] {
-        let root: URL
-        if let override = ProcessInfo.processInfo.environment["TOKEI_CLAUDE_CACHE_DIR"], !override.isEmpty {
-            root = URL(fileURLWithPath: NSString(string: override).expandingTildeInPath)
-        } else {
-            root = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/Claude/Cache/Cache_Data")
-        }
+        let desktopCacheSubpath = "Library/Application Support/Claude/Cache/Cache_Data"
+        let customDir = ProcessInfo.processInfo.environment["TOKEI_CLAUDE_CACHE_DIR"] ?? ""
+        let root = customDir.isEmpty
+            ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(desktopCacheSubpath)
+            : URL(fileURLWithPath: NSString(string: customDir).expandingTildeInPath)
         guard let handle = opendir(root.path) else { return [] }
         defer { closedir(handle) }
         let handleFD = dirfd(handle)
@@ -506,40 +506,40 @@ extension DataLoader {
                 $0.withMemoryRebound(to: CChar.self, capacity: length + 1) { String(cString: $0) }
             }
             var fullPath = resolvedRoot + "/" + name
-            var info = stat()
-            guard fstatat(handleFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
-            if (info.st_mode & S_IFMT) == S_IFLNK {
+            var attrs = stat()
+            guard fstatat(handleFD, name, &attrs, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            if attrs.st_mode & S_IFMT == S_IFLNK {
                 fullPath = URL(fileURLWithPath: fullPath).resolvingSymlinksInPath().path
-                guard stat(fullPath, &info) == 0 else { continue }
+                guard stat(fullPath, &attrs) == 0 else { continue }
             }
-            guard (info.st_mode & S_IFMT) == S_IFREG else { continue }
-            let seconds = Double(info.st_mtimespec.tv_sec) - 978_307_200 + Double(info.st_mtimespec.tv_nsec) * 1.0e-9
-            let modifiedAt = Date(timeIntervalSinceReferenceDate: seconds)
-            found.append(CacheFile(path: fullPath, modified: modifiedAt.timeIntervalSince1970,
-                                   size: Int(info.st_size)))
+            guard attrs.st_mode & S_IFMT == S_IFREG else { continue }
+            let seconds = Double(attrs.st_mtimespec.tv_sec) - 978_307_200 + Double(attrs.st_mtimespec.tv_nsec) * 1.0e-9
+            let stamp = Date(timeIntervalSinceReferenceDate: seconds).timeIntervalSince1970
+            found.append(CacheFile(location: fullPath, mtime: stamp, byteCount: Int(attrs.st_size)))
         }
-        return found.sorted { a, b in
-            a.modified == b.modified ? a.path > b.path : a.modified > b.modified
+        return found.sorted { lhs, rhs in
+            lhs.mtime == rhs.mtime ? lhs.location > rhs.location : lhs.mtime > rhs.mtime
         }
     }
 
     private static func loadClaudeQuotaState() -> ScanState {
         // 版本号跟采集器的状态文件格式走；不一致就从头来过
         guard let bytes = try? Data(contentsOf: claudeQuotaStateURL),
-              let state = try? JSONDecoder().decode(ScanState.self, from: bytes),
-              state.version == 3 else { return ScanState() }
-        return state
+              let stored = try? JSONDecoder().decode(ScanState.self, from: bytes),
+              stored.version == 3 else { return ScanState() }
+        return stored
     }
 
     private static func saveClaudeQuotaState(_ state: ScanState) {
         let target = claudeQuotaStateURL
-        do {
+        let outcome = Result<Void, Error> {
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             try JSONEncoder().encode(state).write(to: target, options: .atomic)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
-        } catch {
-            fputs("Tokei Claude quota cache write failed: \(error)\n", stderr)
+        }
+        if case .failure(let problem) = outcome {
+            fputs("Tokei Claude quota cache write failed: \(problem)\n", stderr)
         }
     }
 
@@ -548,7 +548,7 @@ extension DataLoader {
     /// `accepting` 先看一眼未解压的原文，不合格就不去解压（缓存目录里绝大多数文件都不相关）。
     private static func readCompressedBody(_ file: CacheFile,
                                            accepting: (Data) -> Bool = { _ in true }) -> (raw: Data, body: Data)? {
-        guard file.size > 0, file.size <= claudeCacheFileLimit,
+        guard file.byteCount > 0, file.byteCount <= claudeCacheFileLimit,
               let raw = try? Data(contentsOf: file.url, options: .mappedIfSafe),
               accepting(raw),
               let frameStart = raw.range(of: zstdMagic)?.lowerBound,
@@ -564,12 +564,13 @@ extension DataLoader {
 
         func section(_ name: String) -> [String: Any] { json[name] as? [String: Any] ?? [:] }
         // Fable 的周额度放在 limits 数组里：类型是 weekly_scoped，且作用范围的模型显示名是 Fable
-        let fableEntry = (json["limits"] as? [[String: Any]] ?? []).first { entry in
+        let limitEntries = json["limits"] as? [[String: Any]] ?? []
+        let fableEntry = limitEntries.first(where: { entry in
             guard entry["kind"] as? String == "weekly_scoped",
                   let model = (entry["scope"] as? [String: Any])?["model"] as? [String: Any],
                   let label = model["display_name"] as? String else { return false }
             return label.caseInsensitiveCompare("Fable") == .orderedSame
-        } ?? [:]
+        }) ?? [:]
         let fiveHour = section("five_hour"), sevenDay = section("seven_day")
 
         let fiveValue = doubleValue(fiveHour["utilization"])
@@ -580,7 +581,7 @@ extension DataLoader {
             fiveHour: fiveValue, fiveHourReset: isoToEpoch(fiveHour["resets_at"] as? String),
             sevenDay: sevenValue, sevenDayReset: isoToEpoch(sevenDay["resets_at"] as? String),
             fable: fableValue, fableReset: isoToEpoch(fableEntry["resets_at"] as? String),
-            updated: Int(file.modified),
+            readAt: Int(file.mtime),
             org: ClaudeAccounts.organizationID(in: raw)
         )
     }
@@ -590,7 +591,7 @@ extension DataLoader {
         return ClaudeAccountObservation(
             org: org, q5: reading.fiveHour, q5Reset: reading.fiveHourReset,
             q7: reading.sevenDay, q7Reset: reading.sevenDayReset,
-            qf: reading.fable, qfReset: reading.fableReset, updated: reading.updated)
+            qf: reading.fable, qfReset: reading.fableReset, updated: reading.readAt)
     }
 
     private static func parseClaudeSubscription(_ file: CacheFile)
@@ -598,7 +599,7 @@ extension DataLoader {
         guard let (raw, body) = readCompressedBody(file, accepting: { ClaudeAccounts.subscriptionOrganizationID(in: $0) != nil }),
               let org = ClaudeAccounts.subscriptionOrganizationID(in: raw),
               let details = ClaudeSubscriptionLogic.parseDetailsJSON(body) else { return nil }
-        return (org, details, Int(file.modified))
+        return (org, details, Int(file.mtime))
     }
 
     /// 每个账号只留修改时间最新的那条订阅详情，并登记到账号记录里。
@@ -623,14 +624,14 @@ extension DataLoader {
     private static func noteClaudeActiveAccount(files: [CacheFile]) {
         let alreadySeen = ClaudeAccounts.load().activeSeen
         var run: (org: String, latest: Int, earliest: Int)?
-        let fresh = files.prefix(while: { Int($0.modified) > alreadySeen }).prefix(claudeActiveScanLimit)
+        let fresh = files.prefix(while: { Int($0.mtime) > alreadySeen }).prefix(claudeActiveScanLimit)
         for file in fresh {
-            guard file.size > 0, file.size <= claudeCacheFileLimit,
+            guard file.byteCount > 0, file.byteCount <= claudeCacheFileLimit,
                   let reader = try? FileHandle(forReadingFrom: file.url) else { continue }
             let head = (try? reader.read(upToCount: 4096)) ?? nil
             try? reader.close()
             guard let head, let org = ClaudeAccounts.requestOrganizationID(in: head) else { continue }
-            let stamp = Int(file.modified)
+            let stamp = Int(file.mtime)
             guard run != nil else {
                 run = (org, stamp, stamp)
                 continue
@@ -674,12 +675,12 @@ extension DataLoader {
 
     /// 把一份读数转成界面和同步层用的字典（q5/q7/qf、各自的重置时刻和过期标记）。
     private static func claudeQuotaDictionary(_ reading: UsageReading, now: Int) -> [String: Any] {
-        var result: [String: Any] = ["q_updated": reading.updated]
+        var result: [String: Any] = ["q_updated": reading.readAt]
         if let org = reading.org, !org.isEmpty {
             result["_identity"] = SHA256.hash(data: Data(org.utf8)).map { String(format: "%02x", $0) }.joined()
         }
         // 读数来源太旧（或时钟跑到未来）时，三个窗口一起算过期；各自的窗口过了重置时刻也算过期
-        let age = now - reading.updated
+        let age = now - reading.readAt
         let sourceIsStale = age > claudeQuotaStaleTTL || age < -300
         let windows: [(key: String, value: Double?, reset: Int?)] = [
             ("q5", reading.fiveHour, reading.fiveHourReset),
@@ -698,9 +699,9 @@ extension DataLoader {
     // 缓存目录两万多个文件，扫一遍要几百毫秒；一次刷新要用两遍，面板开着时 10 秒刷新一次。
     // 而这份额度要等 Claude 桌面版自己刷新才会变（几分钟一次），所以 60 秒内直接复用上次的结果；
     // 当 FSEvents 监听在运行、且没收到任何 `*_0` 写入事件时，进一步跳过目录遍历，只重算随时间变化的过期标记和命令行兜底。
-    private static let claudeQuotaScanReuse: TimeInterval = 60
+    private static let claudeQuotaScanReuse = TimeInterval(60)
     private static let claudeWatcherRescanInterval = 600
-    private static var lastClaudeQuotaScan: (at: Date, result: [String: Any]?)?
+    private static var lastClaudeQuotaScan: (when: Date, result: [String: Any]?)?
     /// 单独一把小锁：要作废复用的一方（主线程）不能去等正在进行的扫描（那把锁一拿就是几百毫秒）。
     private static let claudeQuotaReuseLock = NSLock()
     private static var claudeQuotaReuseInvalidated = false
@@ -734,8 +735,10 @@ extension DataLoader {
 
     /// 取当前 Claude 额度读数：能复用就复用，否则扫一遍缓存。结果里已合并命令行读数。
     static func scanClaudeQuota(now: Date = Date()) -> [String: Any]? {
-        claudeQuotaScanLock.lock()
-        defer { claudeQuotaScanLock.unlock() }
+        claudeQuotaScanLock.withLock { scanClaudeQuotaSerialized(now: now) }
+    }
+
+    private static func scanClaudeQuotaSerialized(now: Date) -> [String: Any]? {
         claudeQuotaReuseLock.lock()
         let invalidated = claudeQuotaReuseInvalidated
         claudeQuotaReuseInvalidated = false
@@ -743,8 +746,8 @@ extension DataLoader {
         let writeGeneration = claudeCacheWriteGeneration
         claudeQuotaReuseLock.unlock()
         if !invalidated, let last = lastClaudeQuotaScan {
-            let age = now.timeIntervalSince(last.at)
-            if age >= 0 && age < claudeQuotaScanReuse { return last.result }
+            let age = now.timeIntervalSince(last.when)
+            if (0..<claudeQuotaScanReuse).contains(age) { return last.result }
         }
         let usesCustomDir = !(ProcessInfo.processInfo.environment["TOKEI_CLAUDE_CACHE_DIR"] ?? "").isEmpty
         let nowEpoch = Int(now.timeIntervalSince1970)
@@ -758,9 +761,9 @@ extension DataLoader {
             lastClaudeQuotaScan = (now, merged)
             return merged
         }
-        let result = scanClaudeQuotaNow(now: now, capturedWriteGen: writeGeneration)
-        lastClaudeQuotaScan = (now, result)
-        return result
+        let scanned = scanClaudeQuotaNow(now: now, capturedWriteGen: writeGeneration)
+        lastClaudeQuotaScan = (now, scanned)
+        return scanned
     }
 
     /// 真正扫一遍：先试变化过的文件；没有再试上次选中的文件；仍没有、且到了时间或选中的文件失效，才全量找。
@@ -768,16 +771,16 @@ extension DataLoader {
         autoreleasepool {
             let nowEpoch = Int(now.timeIntervalSince1970)
             let horizon = now.timeIntervalSince1970 + claudeQuotaFutureSkew
-            let records = claudeCacheRecords().filter { $0.modified <= horizon }
+            let records = claudeCacheRecords().filter { $0.mtime <= horizon }
             var byPath: [String: CacheFile] = [:]
-            for file in records { byPath[file.path] = file }
+            for file in records { byPath[file.location] = file }
             let original = loadClaudeQuotaState()
             var state = original
             let firstEverScan = state.watermark < 0
             let sameInstantSeen = Set(state.boundary)
             let changed = records.filter {
-                $0.modified > state.watermark
-                    || ($0.modified == state.watermark && !sameInstantSeen.contains($0.fingerprint))
+                $0.mtime > state.watermark
+                    || ($0.mtime == state.watermark && !sameInstantSeen.contains($0.fingerprint))
             }
             noteClaudeActiveAccount(files: records)
             if !changed.isEmpty { noteClaudeSubscriptions(in: Array(changed.prefix(200))) }
@@ -785,7 +788,7 @@ extension DataLoader {
             var inspected = Set<String>()
             var selected: (CacheFile, UsageReading)?
             func inspect(_ file: CacheFile) -> (CacheFile, UsageReading)? {
-                inspected.insert(file.path)
+                inspected.insert(file.location)
                 guard let reading = parseClaudeQuota(file) else { return nil }
                 return (file, reading)
             }
@@ -800,9 +803,9 @@ extension DataLoader {
             // 没从新文件里读到：看上次选中的文件还在不在、有没有被改过。
             var pickInvalid = false
             if selected == nil, let pick = state.pick {
-                if let file = byPath[pick.path] {
-                    if file.modified != pick.modified || file.size != pick.size {
-                        if !inspected.contains(file.path) { selected = inspect(file) }
+                if let file = byPath[pick.location] {
+                    if file.mtime != pick.mtime || file.byteCount != pick.byteCount {
+                        if !inspected.contains(file.location) { selected = inspect(file) }
                         pickInvalid = selected == nil
                     }
                 } else {
@@ -823,10 +826,9 @@ extension DataLoader {
     /// 客户端缓存里没有新读数时，改用自动唤醒读取器写进账号记录的命令行读数（本函数自己不联网）；
     /// 两边都有就取更新的那份。
     private static func combineClaudeQuotaWithCLI(desktopQuota: [String: Any]?, nowEpoch: Int) -> [String: Any]? {
-        guard !hasFreshClaudeCoreQuota(desktopQuota),
-              let cli = ClaudeAccounts.freshestCLISnapshot(from: ClaudeAccounts.load(), now: nowEpoch) else {
-            return desktopQuota
-        }
+        let desktopIsFresh = hasFreshClaudeCoreQuota(desktopQuota)
+        let cliSnapshot = desktopIsFresh ? nil : ClaudeAccounts.freshestCLISnapshot(from: ClaudeAccounts.load(), now: nowEpoch)
+        guard let cli = cliSnapshot else { return desktopQuota }
         guard let desktopQuota else { return cli }
         let desktopTime = intValue(desktopQuota["q_updated"]) ?? 0
         let cliTime = intValue(cli["q_updated"]) ?? 0
@@ -834,57 +836,59 @@ extension DataLoader {
     }
 
     /// 5 小时和 7 天两个核心窗口都有读数、且都没过期，才算新鲜。
-    private static func hasFreshClaudeCoreQuota(_ quota: [String: Any]?) -> Bool {
-        guard let quota else { return false }
+    private static func hasFreshClaudeCoreQuota(_ quota: QuotaDictionary?) -> Bool {
+        guard let current = quota else { return false }
         return ["q5", "q7"].allSatisfy { key in
-            doubleValue(quota[key]) != nil && quota[key + "_stale"] as? Bool != true
+            doubleValue(current[key]) != nil && current[key + "_stale"] as? Bool != true
         }
     }
 
     /// 扫描收尾：必要时全量找一遍，更新并保存状态，登记账号，产出字典。
+    private typealias QuotaDictionary = [String: Any]
+
     private static func finishClaudeQuotaScan(
         files: [CacheFile],
         original: ScanState,
         state: inout ScanState,
         selected: inout (CacheFile, UsageReading)?,
-        inspected: inout Set<String>,
+        inspected tried: inout Set<String>,
         pickInvalid: Bool,
         firstEverScan: Bool,
-        nowEpoch: Int
-    ) -> [String: Any]? {
-        if firstEverScan { state.lastFullScan = nowEpoch }
+        nowEpoch epoch: Int
+    ) -> QuotaDictionary? {
+        if firstEverScan { state.lastFullScan = epoch }
         let rescanEvery = state.reading == nil ? claudeQuotaRetryScanInterval : claudeQuotaFullScanInterval
-        let dueForFullScan = pickInvalid || nowEpoch - state.lastFullScan >= rescanEvery
+        let dueForFullScan = pickInvalid || epoch - state.lastFullScan >= rescanEvery
         if selected == nil && dueForFullScan {
-            for file in files where !inspected.contains(file.path) {
-                inspected.insert(file.path)
+            for file in files where !tried.contains(file.location) {
+                tried.insert(file.location)
                 if let reading = parseClaudeQuota(file) {
                     selected = (file, reading)
                     break
                 }
             }
-            state.lastFullScan = nowEpoch
+            state.lastFullScan = epoch
         }
 
         if let (file, reading) = selected {
-            state.pick = ScanPick(path: file.path, modified: file.modified, size: file.size)
+            state.pick = ScanPick(location: file.location, mtime: file.mtime, byteCount: file.byteCount)
             state.reading = reading
         } else if pickInvalid {
             state.pick = nil
         }
 
         if let newest = files.first {
-            state.watermark = newest.modified
-            state.boundary = files.prefix { $0.modified == newest.modified }.map(\.fingerprint)
+            state.watermark = newest.mtime
+            state.boundary = files.prefix { $0.mtime == newest.mtime }.map(\.fingerprint)
         } else {
             state.watermark = 0
             state.boundary = []
         }
-        if state != original { saveClaudeQuotaState(state) }
+        if !(state == original) { saveClaudeQuotaState(state) }
         guard let reading = state.reading else { return nil }
         if let observation = accountObservation(reading) { ClaudeAccounts.observe([observation]) }
-        discoverClaudeAccounts(files: files, now: nowEpoch)
-        return claudeQuotaDictionary(reading, now: nowEpoch)
+        discoverClaudeAccounts(files: files, now: epoch)
+        return claudeQuotaDictionary(reading, now: epoch)
     }
 
     /// 解析 ISO 8601 时间（先试带毫秒的写法，再试不带毫秒的）。
@@ -932,24 +936,25 @@ extension DataLoader {
     }
 
     /// 解开由多个 zstd 帧首尾相接组成的数据；任何一帧有问题、或总大小超过上限就返回 nil。
-    private static func zstdDecompressFrames(_ src: Data) -> Data? {
-        if src.isEmpty { return Data() }
+    private static func zstdDecompressFrames(_ blob: Data) -> Data? {
+        if blob.isEmpty { return Data() }
         var joined = Data()
         var cursor = 0
-        let ok = src.withUnsafeBytes { bytes -> Bool in
+        let ok = blob.withUnsafeBytes { bytes -> Bool in
             guard let base = bytes.baseAddress else { return false }
-            while cursor < src.count {
+            while cursor < blob.count {
                 let frame = base.advanced(by: cursor)
-                let left = src.count - cursor
+                let left = blob.count - cursor
                 let frameLength = ZSTD_findFrameCompressedSize(frame, left)
                 guard ZSTD_isError(frameLength) == 0, frameLength > 0, frameLength <= left else { return false }
                 let declared = ZSTD_getFrameContentSize(frame, frameLength)
                 let room: Int
-                if declared == ZSTD_CONTENTSIZE_ERROR {
+                switch declared {
+                case ZSTD_CONTENTSIZE_ERROR:
                     return false
-                } else if declared == ZSTD_CONTENTSIZE_UNKNOWN {
+                case ZSTD_CONTENTSIZE_UNKNOWN:
                     room = min(max(frameLength * 64, 64 * 1024), 64 * 1024 * 1024)
-                } else {
+                default:
                     guard declared <= UInt64(deepSeekMaxDecompressedSize) else { return false }
                     room = max(Int(declared), 1)
                 }
@@ -960,7 +965,7 @@ extension DataLoader {
                 joined.append(contentsOf: decoded.prefix(produced))
                 cursor += frameLength
             }
-            return cursor == src.count
+            return cursor == blob.count
         }
         return ok ? joined : nil
     }
@@ -972,86 +977,84 @@ extension DataLoader {
 
     /// DeepSeek Harness 把会话存成 `.jsonl.zstd`，采集器读不了压缩文件，所以这里把新增或改过的解压到
     /// 私有缓存目录，再清掉源文件已不存在的副本。返回缓存目录（没装 Harness 时也返回，但什么都不做）。
-    @discardableResult
-    private static func prepareDeepSeekHarnessSessions() -> URL {
-        deepSeekPreparationLock.lock()
-        defer { deepSeekPreparationLock.unlock() }
+    @discardableResult private static func prepareDeepSeekHarnessSessions() -> URL {
+        deepSeekPreparationLock.withLock { prepareDeepSeekWhileLocked() }
+    }
 
-        let fm = FileManager.default
-        let sourceRoot: URL
-        if let override = ProcessInfo.processInfo.environment["TOKEI_DSH_DIR"], !override.isEmpty {
-            sourceRoot = URL(fileURLWithPath: NSString(string: override).expandingTildeInPath, isDirectory: true)
-                .standardizedFileURL
-        } else {
-            sourceRoot = fm.homeDirectoryForCurrentUser
-                .appendingPathComponent(".dsh/sessions", isDirectory: true).standardizedFileURL
-        }
+    private static func prepareDeepSeekWhileLocked() -> URL {
+        let disk = FileManager.default
+        let customRoot = ProcessInfo.processInfo.environment["TOKEI_DSH_DIR"] ?? ""
+        let sourceRoot = (customRoot.isEmpty
+            ? disk.homeDirectoryForCurrentUser.appendingPathComponent(".dsh/sessions", isDirectory: true)
+            : URL(fileURLWithPath: NSString(string: customRoot).expandingTildeInPath, isDirectory: true)
+        ).standardizedFileURL
         let outputRoot = deepSeekCacheURL
         // 没装 DeepSeek Harness（或目录暂时不在，比如外置盘没挂载）：什么都不做，
         // 不建空缓存目录，也不动已有副本；采集器自己会判断目录是否存在。
         var isFolder: ObjCBool = false
-        guard fm.fileExists(atPath: sourceRoot.path, isDirectory: &isFolder), isFolder.boolValue else {
+        guard disk.fileExists(atPath: sourceRoot.path, isDirectory: &isFolder), isFolder.boolValue else {
             return outputRoot
         }
         let now = Date()
-        let rootMtime = (try? fm.attributesOfItem(atPath: sourceRoot.path))?[.modificationDate] as? Date
+        let rootMtime = (try? disk.attributesOfItem(atPath: sourceRoot.path))?[.modificationDate] as? Date
         // 同一目录 10 秒内且根目录没变，就不重新核对。
         if let last = lastDeepSeekCheck, last.path == sourceRoot.path, last.rootMtime == rootMtime,
            now.timeIntervalSince(last.checkedAt) < 10 {
             return outputRoot
         }
         lastDeepSeekCheck = (sourceRoot.path, now, rootMtime)
-        try? fm.createDirectory(at: outputRoot, withIntermediateDirectories: true,
-                                attributes: [.posixPermissions: 0o700])
-        let manifestURL = outputRoot.appendingPathComponent("manifest.json")
-        let previous = (try? Data(contentsOf: manifestURL)).flatMap {
-            try? JSONDecoder().decode([String: DeepSeekSourceSignature].self, from: $0)
-        } ?? [:]
+        let ownerOnlyDir: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try? disk.createDirectory(at: outputRoot, withIntermediateDirectories: true, attributes: ownerOnlyDir)
+        let manifestURL = outputRoot.appendingPathComponent("manifest.json", isDirectory: false)
+        var previous: [String: DeepSeekSourceSignature] = [:]
+        if let saved = try? Data(contentsOf: manifestURL),
+           let known = try? JSONDecoder().decode([String: DeepSeekSourceSignature].self, from: saved) {
+            previous = known
+        }
 
         let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
-        guard let walker = fm.enumerator(at: sourceRoot, includingPropertiesForKeys: Array(resourceKeys),
+        guard let walker = disk.enumerator(at: sourceRoot, includingPropertiesForKeys: Array(resourceKeys),
                                          options: [.skipsHiddenFiles]) else { return outputRoot }
         /// 把源文件的相对路径变成缓存里副本的位置（去掉 `.zstd`），不在缓存目录内就不要。
         func copyLocation(for relative: String) -> URL? {
             let target = outputRoot.appendingPathComponent(String(relative.dropLast(".zstd".count))).standardizedFileURL
             return target.path.hasPrefix(outputRoot.path + "/") ? target : nil
         }
-        let sourcePrefix = sourceRoot.path.hasSuffix("/") ? sourceRoot.path : sourceRoot.path + "/"
+        let rootPath = sourceRoot.path
+        let sourcePrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         var current: [String: DeepSeekSourceSignature] = [:]
         for case let file as URL in walker {
             guard file.path.hasSuffix(".jsonl.zstd"),
                   file.standardizedFileURL.path.hasPrefix(sourcePrefix),
                   let values = try? file.resourceValues(forKeys: resourceKeys),
-                  values.isRegularFile == true,
-                  let modified = values.contentModificationDate,
-                  let size = values.fileSize else { continue }
+                  values.isRegularFile ?? false,
+                  let changedAt = values.contentModificationDate,
+                  let bytes = values.fileSize else { continue }
             let relative = String(file.standardizedFileURL.path.dropFirst(sourcePrefix.count))
             guard let copy = copyLocation(for: relative) else { continue }
-            let signature = DeepSeekSourceSignature(modified: modified.timeIntervalSince1970, size: size)
-            if previous[relative] == signature, fm.fileExists(atPath: copy.path) {
+            let signature = DeepSeekSourceSignature(modified: changedAt.timeIntervalSince1970, size: bytes)
+            if previous[relative] == signature, disk.fileExists(atPath: copy.path) {
                 current[relative] = signature
                 continue
             }
             guard let packed = try? Data(contentsOf: file, options: .mappedIfSafe),
                   let unpacked = zstdDecompressFrames(packed) else { continue }
-            do {
-                try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                       attributes: [.posixPermissions: 0o700])
+            let written = Result<Void, Error> {
+                try disk.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                         attributes: ownerOnlyDir)
                 try unpacked.write(to: copy, options: .atomic)
-                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
-                current[relative] = signature
-            } catch {
-                continue
+                try disk.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
             }
+            if case .success = written { current[relative] = signature }
         }
 
         // 源文件没了的，副本也删掉。
         for relative in previous.keys where current[relative] == nil {
-            if let copy = copyLocation(for: relative) { try? fm.removeItem(at: copy) }
+            if let copy = copyLocation(for: relative) { try? disk.removeItem(at: copy) }
         }
         if current != previous, let encoded = try? JSONEncoder().encode(current) {
             try? encoded.write(to: manifestURL, options: .atomic)
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifestURL.path)
+            try? disk.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifestURL.path)
         }
         // 每天最多整理一次缓存目录里的多余文件。
         if lastDeepSeekSweep.map({ now.timeIntervalSince($0) >= 24 * 3600 }) ?? true {
@@ -1059,6 +1062,6 @@ extension DataLoader {
             let kept = Set(current.keys.map { String($0.dropLast(".zstd".count)) })
             DeepSeekCacheSweep.run(root: outputRoot, keep: kept, now: now)
         }
-        return outputRoot
+        return deepSeekCacheURL
     }
 }

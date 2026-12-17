@@ -107,8 +107,8 @@ class PanelPlacementTests(TestCase):
         for hardcoded, why in (("preferredHeight", "高度不得写死"), ("preferredWidth", "宽度不得写死")):
             self.assertNotIn(hardcoded, placement, why)
         # 封顶要按屏幕比例而不是绝对值，否则换块屏幕不是顶满就是浪费
-        self.has_all(placement, "heightRatio", "visibleHeight * heightRatio")
-        self.assertIn("let height = maximumHeight(", placement, "高度直接取屏幕上限")
+        self.has_all(placement, "heightRatio", "available * heightRatio")
+        self.assertIn("let top = maximumHeight(", placement, "高度直接取屏幕上限")
         # 不能回到按页面内容量面板的做法：短页面会把下次打开的面板压矮
         for banned in ("fitting contentSize", "measuredPanelSize", "sizeThatFits"):
             self.assertNotIn(banned, placement + delegate,
