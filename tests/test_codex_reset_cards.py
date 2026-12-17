@@ -10,9 +10,8 @@ import unittest
 import urllib.error
 
 import codex_support as cs
-from codex_support import FakeCtx, TOKEN_AUTH
+from codex_support import FakeCtx, QuotaTestCase, TOKEN_AUTH
 from collector.quotas import codex as quota
-from test_codex_limits import QuotaTestCase
 
 NOW = 1_785_000_000
 URL = "rate-limit-reset-credits"

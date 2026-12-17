@@ -19,35 +19,11 @@ from pathlib import Path
 from unittest import mock
 
 import codex_support as cs
-from codex_support import CodexTestCase, FakeCtx, TOKEN_AUTH
+from codex_support import CodexTestCase, FakeCtx, QuotaTestCase, TOKEN_AUTH
 from collector.core import paths
 from collector.quotas import codex as quota
 from collector.quotas import common
 from collector.quotas.context import Context
-
-
-class QuotaTestCase(CodexTestCase):
-    """临时 HOME 下的 ~/.codex 与 ~/.tokei。"""
-
-    def codex_file(self, name, payload=None, text=None):
-        path = os.path.join(self.home, ".codex", name)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(text if text is not None else json.dumps(payload))
-        return path
-
-    def state(self, name):
-        return os.path.join(paths.user_dir(), name)
-
-    def write_state(self, name, payload):
-        os.makedirs(paths.user_dir(), exist_ok=True)
-        cs.write_json(self.state(name), payload)
-
-    def read_state(self, name):
-        return cs.read_json(self.state(name))
-
-    def cred(self, account_id="test-account"):
-        return quota.credentials({"tokens": {"access_token": "test-token", "account_id": account_id}})
 
 
 class QuotaValuesTests(unittest.TestCase):

@@ -1,25 +1,13 @@
-import atexit
+"""Codex 账号信息：登录令牌里的邮箱和订阅到期日；到期日缺失或过时时向账户接口问一次，查不到就退避。"""
 import base64
-import importlib.util
 import json
-import os
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
-SCRIPT = Path(__file__).resolve().parents[1] / "usage.30s.py"
+from codex_support import FakeCtx, QuotaTestCase
+from collector.quotas import codex as quota
 
-_SANDBOX_HOME = tempfile.mkdtemp(prefix="tokei-test-home-")
-os.environ["HOME"] = _SANDBOX_HOME
-os.environ["USERPROFILE"] = _SANDBOX_HOME
-os.environ.setdefault("TOKEI_AUTO_PRICING", "0")
-atexit.register(shutil.rmtree, _SANDBOX_HOME, True)
-
-SPEC = importlib.util.spec_from_file_location("tokei_usage_codex_account", SCRIPT)
-USAGE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(USAGE)
+CHECK_URL = "accounts/check"
 
 
 def _jwt(claims):
@@ -28,109 +16,98 @@ def _jwt(claims):
     return f"{b64({'alg': 'none'})}.{b64(claims)}.sig"
 
 
-class CodexAccountInfoTests(unittest.TestCase):
+def _token(email="me@example.com", until=None):
+    claims = {"email": email}
+    if until:
+        claims["https://api.openai.com/auth"] = {"chatgpt_subscription_active_until": until}
+    return {"tokens": {"access_token": "t", "account_id": "acc-1", "id_token": _jwt(claims)}}
+
+
+class CodexAccountInfoTests(QuotaTestCase):
+    def info(self, auth, third_party=False, local_only=False, ctx=None):
+        if auth is not None:
+            self.codex_file("auth.json", auth)
+        return quota.account_info(ctx or FakeCtx(), third_party, local_only)
+
     def test_reads_email_and_subscription_end(self):
-        auth = {"tokens": {"id_token": _jwt({
-            "email": "me@example.com",
-            "https://api.openai.com/auth": {
-                "chatgpt_subscription_active_until": "2026-11-05T05:11:28+00:00"},
-        })}}
-        with mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False):
-            info = USAGE._codex_account_info(auth)
+        info = self.info(_token(until="2026-11-05T05:11:28+00:00"))
         self.assertEqual(info["email"], "me@example.com")
         self.assertEqual(info["subscription_until"], 1793855488)
 
     def test_missing_or_garbled_token_gives_none(self):
-        with mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False):
-            self.assertIsNone(USAGE._codex_account_info({}))
-            self.assertIsNone(USAGE._codex_account_info({"tokens": {"id_token": "x"}}))
-            self.assertIsNone(USAGE._codex_account_info("not a dict"))
+        self.assertIsNone(self.info(None))   # 没有 auth.json
+        self.assertIsNone(self.info({}))
+        self.assertIsNone(self.info({"tokens": {"id_token": "x"}}))
+        self.assertIsNone(self.info("not a dict"))
 
     def test_custom_provider_hides_official_account(self):
-        auth = {"tokens": {"id_token": _jwt({"email": "me@example.com"})}}
-        with mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=True):
-            self.assertIsNone(USAGE._codex_account_info(auth))
+        self.assertIsNone(self.info(_token(), third_party=True))
 
     def test_email_without_subscription_still_reported(self):
         auth = {"tokens": {"id_token": _jwt({"email": "a@b.co"})}}
-        with mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False):
-            info = USAGE._codex_account_info(auth)
-        self.assertEqual(info, {"email": "a@b.co", "subscription_until": None})
+        self.assertEqual(self.info(auth), {"email": "a@b.co", "subscription_until": None})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-class CodexSubscriptionLookupTests(unittest.TestCase):
+class CodexSubscriptionLookupTests(QuotaTestCase):
     AUTH = {"tokens": {"access_token": "tok-123", "account_id": "acc-1"}}
+    PAYLOAD = {"accounts": {"default": {"entitlement": {"expires_at": "2099-01-01T00:00:00+00:00"}}}}
+    FUTURE = 4070908800   # 2099-01-01
 
-    def setUp(self):
-        self.cache = Path(_SANDBOX_HOME) / "sub_cache.json"
-        if self.cache.exists():
-            self.cache.unlink()
-        patcher = mock.patch.object(USAGE, "_CODEX_SUBSCRIPTION_CACHE", str(self.cache))
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.addCleanup(os.environ.pop, "TOKEI_CODEX_SUBSCRIPTION_LOOKUP", None)
-
-    def _response(self, payload):
-        res = mock.MagicMock()
-        res.__enter__.return_value = res
-        res.geturl.return_value = "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27"
-        res.read.return_value = json.dumps(payload).encode()
-        return res
+    def asked(self, ctx):
+        return [url for url, _headers in ctx.calls if CHECK_URL in url]
 
     def test_payload_picks_matching_then_default_account(self):
         payload = {"accounts": {
             "acc-1": {"entitlement": {"expires_at": "2026-12-05T11:11:28+00:00"}},
             "default": {"entitlement": {"expires_at": "2027-01-01T00:00:00+00:00"}}}}
-        self.assertEqual(USAGE._codex_subscription_from_payload(payload, "acc-1"), 1796469088)
-        self.assertEqual(USAGE._codex_subscription_from_payload(payload, "other"),
-                         USAGE._iso_to_epoch("2027-01-01T00:00:00+00:00"))
-        self.assertIsNone(USAGE._codex_subscription_from_payload({}, "x"))
+        self.assertEqual(quota.subscription_from_payload(payload, "acc-1"), 1796469088)
+        self.assertEqual(quota.subscription_from_payload(payload, "other"), 1798761600)
+        self.assertIsNone(quota.subscription_from_payload({}, "x"))
 
     def test_lookup_caches_future_date_and_skips_network(self):
-        payload = {"accounts": {"default": {"entitlement": {"expires_at": "2099-01-01T00:00:00+00:00"}}}}
-        with mock.patch("urllib.request.urlopen", return_value=self._response(payload)) as op:
-            first = USAGE._codex_subscription_lookup(self.AUTH)
-            second = USAGE._codex_subscription_lookup(self.AUTH)
-        self.assertEqual(first, USAGE._iso_to_epoch("2099-01-01T00:00:00+00:00"))
+        ctx = FakeCtx()
+        ctx.route(CHECK_URL, self.PAYLOAD)
+        first = quota.lookup_subscription(ctx, self.AUTH, False)
+        second = quota.lookup_subscription(ctx, self.AUTH, False)
+        self.assertEqual(first, self.FUTURE)
         self.assertEqual(second, first)
-        self.assertEqual(op.call_count, 1)
+        self.assertEqual(len(self.asked(ctx)), 1)
 
     def test_failure_backs_off_for_thirty_minutes(self):
-        with mock.patch("urllib.request.urlopen", side_effect=OSError("down")) as op:
-            self.assertIsNone(USAGE._codex_subscription_lookup(self.AUTH))
-            self.assertIsNone(USAGE._codex_subscription_lookup(self.AUTH))
-        self.assertEqual(op.call_count, 1)
+        ctx = FakeCtx()     # 没有路由：联网失败
+        self.assertIsNone(quota.lookup_subscription(ctx, self.AUTH, False))
+        self.assertIsNone(quota.lookup_subscription(ctx, self.AUTH, False))
+        self.assertEqual(len(self.asked(ctx)), 1)
+        ctx.now_value += quota.SUBSCRIPTION_RETRY + 1
+        quota.lookup_subscription(ctx, self.AUTH, False)
+        self.assertEqual(len(self.asked(ctx)), 2)
 
     def test_switch_off_never_touches_network(self):
-        os.environ["TOKEI_CODEX_SUBSCRIPTION_LOOKUP"] = "0"
-        with mock.patch("urllib.request.urlopen") as op:
-            self.assertIsNone(USAGE._codex_subscription_lookup(self.AUTH))
-        op.assert_not_called()
+        ctx = FakeCtx(env={"TOKEI_CODEX_SUBSCRIPTION_LOOKUP": "0"})
+        ctx.route(CHECK_URL, self.PAYLOAD)
+        self.assertIsNone(quota.lookup_subscription(ctx, self.AUTH, False))
+        self.assertEqual(ctx.calls, [])
 
     def test_account_info_uses_lookup_only_when_token_date_is_past(self):
-        past = {"tokens": {"access_token": "t", "id_token": _jwt({
-            "email": "me@example.com",
-            "https://api.openai.com/auth": {"chatgpt_subscription_active_until": "2020-01-01T00:00:00+00:00"}})}}
-        future = {"tokens": {"access_token": "t", "id_token": _jwt({
-            "email": "me@example.com",
-            "https://api.openai.com/auth": {"chatgpt_subscription_active_until": "2099-01-01T00:00:00+00:00"}})}}
-        with mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False), \
-                mock.patch.object(USAGE, "_codex_subscription_lookup", return_value=4102444800) as lk:
-            self.assertEqual(USAGE._codex_account_info(past)["subscription_until"], 4102444800)
-            self.assertEqual(lk.call_count, 1)
-            USAGE._codex_account_info(future)
-            self.assertEqual(lk.call_count, 1)
+        ctx = FakeCtx()
+        with mock.patch.object(quota, "lookup_subscription", return_value=4102444800) as lookup:
+            self.assertEqual(self.info(_token(until="2020-01-01T00:00:00+00:00"), ctx)["subscription_until"],
+                             4102444800)
+            self.assertEqual(lookup.call_count, 1)
+            self.info(_token(until="2099-01-01T00:00:00+00:00"), ctx)
+            self.assertEqual(lookup.call_count, 1)
 
     def test_local_only_never_touches_network(self):
-        past = {"tokens": {"access_token": "t", "id_token": _jwt({
-            "email": "me@example.com",
-            "https://api.openai.com/auth": {"chatgpt_subscription_active_until": "2020-01-01T00:00:00+00:00"}})}}
-        with mock.patch.object(USAGE, "_codex_is_custom_provider", return_value=False), \
-                mock.patch("urllib.request.urlopen") as op:
-            info = USAGE._codex_account_info(past, local_only=True)
-        op.assert_not_called()
+        ctx = FakeCtx()
+        ctx.route(CHECK_URL, self.PAYLOAD)
+        info = self.info(_token(until="2020-01-01T00:00:00+00:00"), ctx, local_only=True)
+        self.assertEqual(self.asked(ctx), [])
         self.assertEqual(info["email"], "me@example.com")
+
+    def info(self, auth, ctx, local_only=False):
+        self.codex_file("auth.json", auth)
+        return quota.account_info(ctx, False, local_only)
+
+
+if __name__ == "__main__":
+    unittest.main()

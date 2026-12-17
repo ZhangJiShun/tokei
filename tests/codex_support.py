@@ -144,6 +144,33 @@ class FakeCtx:
 TOKEN_AUTH = {"tokens": {"access_token": "test-token", "account_id": "test-account"}}
 
 
+class QuotaTestCase(CodexTestCase):
+    """临时 HOME 下的 ~/.codex 与 ~/.tokei。"""
+
+    def codex_file(self, name, payload=None, text=None):
+        path = os.path.join(self.home, ".codex", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text if text is not None else json.dumps(payload))
+        return path
+
+    def state(self, name):
+        from collector.core import paths
+        return os.path.join(paths.user_dir(), name)
+
+    def write_state(self, name, payload):
+        from collector.core import paths
+        os.makedirs(paths.user_dir(), exist_ok=True)
+        write_json(self.state(name), payload)
+
+    def read_state(self, name):
+        return read_json(self.state(name))
+
+    def cred(self, account_id="test-account"):
+        from collector.quotas import codex as quota
+        return quota.credentials({"tokens": {"access_token": "test-token", "account_id": account_id}})
+
+
 # ---------------------------------------------------------------- Claude 日志构造
 
 from datetime import date, datetime, timedelta  # noqa: E402
