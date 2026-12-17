@@ -3,55 +3,40 @@
 照新采集器 collector/quotas/codex.py 的行为写；联网用 codex_support.FakeCtx（固定时间、按网址应答）。
 """
 
-import builtins
-import http.server
-import json
-import os
-import threading
-import unittest
-from datetime import datetime
-from unittest import mock
-
+import builtins, http.server, json, os, threading, unittest
+import datetime as dt
+import unittest.mock as mock
 import codex_support as cs
 from codex_support import CodexTestCase, FakeCtx, QuotaTestCase, TOKEN_AUTH
 from collector.core import paths
 from collector.quotas import codex as quota
 from collector.quotas import common
 from collector.quotas.context import Context
-
-
 class QuotaValuesTests(unittest.TestCase):
-    def test_legacy_primary_5h_secondary_week(self):
+    def test_old_layout_primary_is_the_5h_window_and_secondary_the_week(self):
         limits = {"primary": {"used_percent": 25.0, "window_minutes": 300, "resets_at": 200},
                   "secondary": {"used_percent": 40.0, "window_minutes": 10080, "resets_at": 300}}
         self.assertEqual(quota.windows(limits, 100),
                          {"p5": 25.0, "pw": 40.0, "r5": 200, "rw": 300, "p5_stale": False, "pw_stale": False})
-
-    def test_week_only_primary(self):
+    def test_a_lone_weekly_primary_leaves_the_5h_blank(self):
         limits = {"primary": {"used_percent": 1.0, "window_minutes": 10080, "resets_at": 300}, "secondary": None}
         self.assertEqual(quota.windows(limits, 100),
                          {"p5": None, "pw": 1.0, "r5": None, "rw": 300, "p5_stale": False, "pw_stale": False})
-
-    def test_expired_window_without_usage_is_reset(self):
+    def test_an_elapsed_window_with_no_usage_reads_as_zero_after_the_reset(self):
         limits = {"primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99}}
         self.assertEqual(quota.windows(limits, 100, consumed={"pw": 0}),
                          {"p5": None, "pw": 0.0, "r5": None, "rw": None, "p5_stale": False, "pw_stale": False})
-
-    def test_expired_window_with_usage_is_stale(self):
+    def test_an_elapsed_window_that_still_shows_usage_is_marked_stale(self):
         limits = {"primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99}}
         self.assertEqual(quota.windows(limits, 100, consumed={"pw": 12345}),
                          {"p5": None, "pw": 90.0, "r5": None, "rw": 99, "p5_stale": False, "pw_stale": True})
-
-    def test_expired_window_without_consumption_data_is_stale(self):
+    def test_an_elapsed_window_without_consumption_data_is_marked_stale(self):
         limits = {"primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": 99}}
         self.assertEqual(quota.windows(limits, 100, consumed=None),
                          {"p5": None, "pw": 90.0, "r5": None, "rw": 99, "p5_stale": False, "pw_stale": True})
-
-
 class LiveQuotaTests(QuotaTestCase):
     PAYLOAD = {"rate_limit": {"primary_window": {"used_percent": 25, "limit_window_seconds": 604800, "reset_at": 200}}}
-
-    def test_live_quota_rejects_cross_origin_redirect(self):
+    def test_live_quota_refuses_a_redirect_to_another_host(self):
         """服务器把请求转去别的主机：Context.request 不跟随跳转，凭据不会被带过去。"""
         seen = []
 
@@ -86,7 +71,7 @@ class LiveQuotaTests(QuotaTestCase):
         headers = ctx.calls[0][1]
         self.assertEqual(headers["Authorization"], "Bearer test-token")
         self.assertEqual(headers["ChatGPT-Account-Id"], "test-account")
-        self.assertEqual(limits["primary"]["used_percent"], 25.0)
+        self.assertEqual(25.0, limits["primary"]["used_percent"])
         self.assertEqual(fetched, 1_000.0)
 
     def seed(self, now, limits, **extra):
@@ -94,8 +79,7 @@ class LiveQuotaTests(QuotaTestCase):
         self.write_state(quota.LIVE_CACHE, {"fetched_at": now - 3600, "limits": limits, "plan": "pro",
                                             "account_key": cred["account"], **extra})
         return cred
-
-    def test_recent_failure_uses_active_official_cache(self):
+    def test_after_a_recent_failure_the_still_active_official_reading_is_reused(self):
         now = 1_785_000_000.0
         limits = {"primary": {"used_percent": 69.0, "window_minutes": 10080, "resets_at": int(now + 3 * 86400)}}
         cred = self.seed(now, limits, last_failure_at=now)
@@ -103,21 +87,18 @@ class LiveQuotaTests(QuotaTestCase):
         cached, plan, fetched = quota.fetch_live(ctx, cred, now)
         self.assertEqual(ctx.calls, [])
         self.assertEqual((cached["primary"]["used_percent"], plan, fetched), (69.0, "pro", now - 3600))
-
-    def test_recent_failure_rejects_cache_after_window_reset(self):
+    def test_after_a_recent_failure_a_reading_from_before_the_reset_is_dropped(self):
         now = 1_785_000_000.0
         limits = {"primary": {"used_percent": 69.0, "window_minutes": 10080, "resets_at": int(now - 1)}}
         cred = self.seed(now, limits, last_failure_at=now)
         self.assertIsNone(quota.fetch_live(FakeCtx(now=now), cred, now))
-
-    def test_official_cache_is_scoped_to_codex_account(self):
+    def test_the_official_reading_cache_belongs_to_one_codex_account(self):
         now = 1_785_000_000.0
         limits = {"primary": {"used_percent": 69.0, "window_minutes": 10080, "resets_at": int(now + 3600)}}
         self.seed(now, limits, last_failure_at=now)
         other = self.cred(account_id="current-account")   # 缓存属于 test-account
         self.assertIsNone(quota.fetch_live(FakeCtx(now=now), other, now))
-
-    def test_newer_local_snapshot_wins_over_stale_official_cache(self):
+    def test_a_newer_local_snapshot_beats_an_older_official_reading(self):
         now = 1_785_000_000.0
         official = {"limit_id": "codex", "plan_type": "pro",
                     "primary": {"used_percent": 10.0, "window_minutes": 300, "resets_at": int(now + 3600)}}
@@ -125,7 +106,7 @@ class LiveQuotaTests(QuotaTestCase):
         self.seed(now, official, fetched_at=now - 1000, auth_key=self.cred()["auth"])
         local = {"limit_id": "codex", "plan_type": "pro",
                  "primary": {"used_percent": 77.0, "window_minutes": 300, "resets_at": int(now + 3600)}}
-        iso = lambda t: datetime.fromtimestamp(t).astimezone().isoformat()
+        iso = lambda t: dt.datetime.fromtimestamp(t).astimezone().isoformat()
         for log_time, expect in ((now - 1001, 10.0), (now - 999, 77.0)):
             ctx = FakeCtx(now=now)
             ctx.tools = {"codex": {"_quota_inputs": {"limits": {"codex": [iso(log_time), local]}, "days": {}}}}
@@ -139,8 +120,7 @@ class LiveQuotaTests(QuotaTestCase):
         self.write_state(quota.LIVE_CACHE, {"fetched_at": now - 600, "limits": limits, "plan": "plus",
                                             "account_key": cred["account"], "auth_key": cred["auth"]})
         return cred
-
-    def test_exhausted_limits_sleeps_until_reset(self):
+    def test_exhausted_limits_stay_quiet_until_the_reset(self):
         """额度用尽且离重置仍有时长：缓存超过 5 分钟也不发网络请求。"""
         now = 1_785_000_000.0
         cred = self.exhausted_cache(now)
@@ -148,9 +128,8 @@ class LiveQuotaTests(QuotaTestCase):
         limits, plan, fetched = quota.fetch_live(ctx, cred, now)
         self.assertEqual(ctx.calls, [])
         self.assertEqual((limits["primary"]["used_percent"], plan, fetched), (100.0, "plus", now - 600))
-
-    def test_exhausted_limits_recheck_hourly(self):
-        """耗尽时放慢到每小时复查，不是一直睡到重置：提前重置、升级套餐要能看到。"""
+    def test_exhausted_limits_are_rechecked_every_hour(self):
+        """耗尽之后放慢成每小时复查一次、而不是一觉睡到重置：这样提前重置或升级套餐也能及时看见。"""
         now = 1_785_000_000.0
         limits = {"primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": int(now + 86400)}}
         self.write_state(quota.LIVE_CACHE, {"fetched_at": now, "limits": limits})
@@ -158,17 +137,15 @@ class LiveQuotaTests(QuotaTestCase):
         recheck = quota.EXHAUSTED_RECHECK
         self.assertIsNotNone(quota._cached_live(path, quota.LIVE_TTL, now + recheck - 60, None))
         self.assertIsNone(quota._cached_live(path, quota.LIVE_TTL, now + recheck + 60, None))
-
-    def test_exhausted_limits_do_not_hide_another_windows_reset(self):
-        """周额度耗尽时，5h 窗口过了重置时刻照样要刷新。"""
+    def test_an_exhausted_window_cannot_hide_the_reset_of_another_one(self):
+        """周额度用尽时，5h 窗口只要过了自己的重置时刻，照样要刷新。"""
         now = 1_785_000_000.0
         limits = {"primary": {"used_percent": 60.0, "resets_at": int(now - 1)},
                   "secondary": {"used_percent": 100.0, "resets_at": int(now + 86400)}}
         self.assertIsNone(quota.exhausted_until(limits, now))
-        limits["primary"]["resets_at"] = int(now + 60)
+        limits["primary"].update(resets_at=int(now + 60))
         self.assertEqual(quota.exhausted_until(limits, now), int(now + 86400))
-
-    def test_exhausted_limits_refreshes_once_reset_reached(self):
+    def test_exhausted_limits_refresh_as_soon_as_the_reset_time_arrives(self):
         now = 1_785_000_000.0
         cred = self.cred()
         old = {"primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": int(now - 1)}}
@@ -180,9 +157,8 @@ class LiveQuotaTests(QuotaTestCase):
             "plan_type": "plus"})
         limits, _plan, _fetched = quota.fetch_live(ctx, cred, now)
         self.assertEqual(len(ctx.calls), 1)
-        self.assertEqual(limits["primary"]["used_percent"], 0.0)
-
-    def test_exhausted_limits_with_positive_credits_does_not_sleep(self):
+        self.assertEqual(0.0, limits["primary"]["used_percent"])
+    def test_exhausted_limits_with_credits_left_keep_the_normal_refresh_rhythm(self):
         """有正余额 Credits 可供调用，不视为彻底耗尽：照常 5 分钟刷新。"""
         now = 1_785_000_000.0
         cred = self.cred()
@@ -196,56 +172,41 @@ class LiveQuotaTests(QuotaTestCase):
             "credits": {"has_credits": True, "balance": "24.0"}, "plan_type": "plus"})
         quota.fetch_live(ctx, cred, now)
         self.assertEqual(len(ctx.calls), 1)
-
-
-def _epoch(year, month, day, hour=0, minute=0):
-    return int(datetime(year, month, day, hour, minute).timestamp())
-
-
+def epoch_of(year, month, day, hour=0, minute=0):
+    return int(dt.datetime(year, month, day, hour, minute).timestamp())
 class UsedSinceTests(unittest.TestCase):
-    def days(self):
+    def days(self) -> dict:
         boundary, later = [0] * 24, [0] * 24
         boundary[3], boundary[9], later[1] = 40, 80, 230
         return {"2026-08-09": {"in": 500, "out": 50, "hours": [0] * 24},
                 "2026-08-10": {"in": 100, "out": 20, "hours": boundary},
                 "2026-08-11": {"in": 200, "out": 30, "hours": later}}
-
-    def test_boundary_day_is_sliced_from_the_reset_hour(self):
-        self.assertEqual(quota.used_since(self.days(), _epoch(2026, 8, 10, 6)), 310)
-
-    def test_reset_at_midnight_keeps_the_whole_boundary_day(self):
-        self.assertEqual(quota.used_since(self.days(), _epoch(2026, 8, 10)), 350)
-
-    def test_reset_in_the_future_reports_no_usage(self):
-        self.assertEqual(quota.used_since(self.days(), _epoch(2026, 8, 12)), 0)
-
-    def test_boundary_day_without_hours_counts_the_whole_day(self):
-        days = self.days()
-        days["2026-08-10"].pop("hours")
-        self.assertEqual(quota.used_since(days, _epoch(2026, 8, 10, 6)), 350)
-
-    def test_missing_reset_time_is_unknown_not_zero(self):
+    def test_the_day_of_the_reset_counts_only_from_the_reset_hour(self):
+        self.assertEqual(quota.used_since(self.days(), epoch_of(2026, 8, 10, 6)), 310)
+    def test_a_reset_at_midnight_counts_the_whole_day(self):
+        self.assertEqual(quota.used_since(self.days(), epoch_of(2026, 8, 10)), 350)
+    def test_a_reset_still_ahead_reports_no_usage(self):
+        self.assertEqual(quota.used_since(self.days(), epoch_of(2026, 8, 12)), 0)
+    def test_without_hour_buckets_the_reset_day_counts_in_full(self):
+        ledger_days = self.days()
+        del ledger_days["2026-08-10"]["hours"]
+        self.assertEqual(quota.used_since(ledger_days, epoch_of(2026, 8, 10, 6)), 350)
+    def test_an_unknown_reset_time_is_unknown_and_not_zero(self):
         self.assertIsNone(quota.used_since(self.days(), None))
-
-
 class ScanFreshnessTests(QuotaTestCase):
     RESET_HOUR = (2024, 1, 8, 2)
-
     def setUp(self):
         super().setUp()
-        self.reset = _epoch(*self.RESET_HOUR)
+        self.reset = epoch_of(*self.RESET_HOUR)
         limits = {"limit_id": "codex", "plan_type": "pro",
                   "primary": {"used_percent": 90.0, "window_minutes": 10080, "resets_at": self.reset},
                   "secondary": None}
-
         def stamp(hour, minute):
-            return datetime(2024, 1, 8, hour, minute).astimezone().isoformat()
-
+            return dt.datetime(2024, 1, 8, hour, minute).astimezone().isoformat()
         self.put("rollout-freshness.jsonl", cs.session_meta("freshness"),
                  cs.token_count(stamp(0, 30), (100, 80, 10, 4), (100, 80, 10, 4), rate_limits=limits),
                  cs.token_count(stamp(5, 0), (150, 120, 15, 6), (50, 40, 5, 2)))
         self.inputs = self.scan()
-
     def quota_at(self, now):
         ctx = FakeCtx(now=now, local_only=True)
         ctx.tools = {"codex": self.inputs}
@@ -253,7 +214,7 @@ class ScanFreshnessTests(QuotaTestCase):
 
     def test_scan_reports_reading_time_and_usage_since_reset(self):
         value = self.quota_at(self.reset - 60)
-        self.assertEqual(value["q_updated"], _epoch(2024, 1, 8, 0, 30))
+        self.assertEqual(value["q_updated"], epoch_of(2024, 1, 8, 0, 30))
         days = self.inputs["_quota_inputs"]["days"]["main"]
         # 重置点在 02:00，只有 05:00 那笔（50 输入 + 5 输出）算在窗口翻篇之后
         self.assertEqual(quota.used_since(days, self.reset), 55)
@@ -275,45 +236,36 @@ class ScanFreshnessTests(QuotaTestCase):
         both = quota.windows(limits, now, updated=now - 3601)
         self.assertEqual((both["p5_stale"], both["pw_stale"]), (True, True))
 
-
 class CustomProviderTests(QuotaTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.codex_file("auth.json", TOKEN_AUTH)
 
     def config(self, text):
         self.codex_file("config.toml", text=text)
-
-    def test_is_custom_provider_with_explicit_custom(self):
+    def test_a_provider_named_custom_is_third_party(self):
         self.config('model_provider = "custom"\nmodel = "deepseek-v4-flash"\n')
         self.assertTrue(quota.uses_third_party_provider())
-
-    def test_is_not_custom_provider_with_openai(self):
+    def test_the_openai_provider_is_not_third_party(self):
         self.config('model_provider = "openai"\nmodel = "gpt-5.5"\n')
         self.assertFalse(quota.uses_third_party_provider())
-
-    def test_is_not_custom_provider_without_config(self):
+    def test_no_config_file_means_not_third_party(self):
         self.assertFalse(quota.uses_third_party_provider())
-
-    def test_declared_but_unused_provider_block_stays_official(self):
+    def test_a_provider_block_that_is_not_selected_stays_official(self):
         # 只准备了 provider 段、没把 model_provider 指过去的人还在用官方额度，误判会把额度卡整块藏掉
         self.config('[model_providers.packycode]\nbase_url = "https://x"\n')
         self.assertFalse(quota.uses_third_party_provider())
-
-    def test_custom_provider_detected_without_tomllib(self):
+    def test_third_party_detection_still_works_when_tomllib_is_missing(self):
         # macOS 自带 Python 3.9 没有 tomllib：惰性导入失败时只认顶层 model_provider 一行
         self.config('model_provider = "packycode"\n[model_providers.packycode]\nbase_url = "https://x"\n')
-        real_import = builtins.__import__
-
-        def no_tomllib(name, *args, **kwargs):
-            if name == "tomllib":
-                raise ImportError("no tomllib on 3.9")
-            return real_import(name, *args, **kwargs)
-
-        with mock.patch.object(builtins, "__import__", side_effect=no_tomllib):
+        genuine = builtins.__import__
+        def refuse_tomllib(name, *args, **kwargs):
+            if name != "tomllib":
+                return genuine(name, *args, **kwargs)
+            raise ImportError("no tomllib on 3.9")
+        with mock.patch.object(builtins, "__import__", side_effect=refuse_tomllib):
             self.assertTrue(quota.uses_third_party_provider())
-
-    def test_live_quota_skipped_for_custom_provider(self):
+    def test_live_quota_is_skipped_for_a_third_party_provider(self):
         self.config('model_provider = "custom"\n')
         self.write_state(quota.LIVE_CACHE, {"fetched_at": 1_785_000_000,
                                             "limits": {"primary": {"used_percent": 80.0}}, "plan": "pro"})
@@ -322,11 +274,10 @@ class CustomProviderTests(QuotaTestCase):
         self.assertEqual([url for url, _ in ctx.calls if "wham/usage" in url], [], "第三方 provider 不问官方额度接口")
         self.assertIsNone(value["p5"])
         self.assertFalse(os.path.exists(self.state(quota.LIVE_CACHE)), "旧的官方读数要清掉")
-
-    def test_reset_cards_survive_for_custom_provider(self):
+    def test_reset_cards_remain_for_a_third_party_provider(self):
         # 重置卡挂在 OpenAI 账号上，临时切到第三方中转不会让卡消失
         self.config('model_provider = "custom"\n')
-        now = 1_785_000_000
+        now = 1_785_000_000  # 固定的当前时刻
         cred = self.cred()
         self.write_state(quota.CARDS_CACHE, {"account_key": cred["account"], "auth_key": cred["auth"],
                                              "next_attempt_at": now + 3600,
@@ -366,8 +317,3 @@ class CustomProviderTests(QuotaTestCase):
         self.assertEqual(parser.pending, [], "新一轮开始，待配对队列清空")
         self.assertIsNotNone(parser.trigger)
         self.assertEqual(parser.events, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
-

@@ -1,18 +1,10 @@
 """豆包 Work 用量（新采集器 collector/tools/doubaowork.py）：Chromium IndexedDB 的二进制解析与会话扫描。
 
 只用合成的 Chromium 样本，不含真实账号 ID、提示词和缓存。"""
-import json
-import os
-import shutil
-import struct
-import subprocess
-import sys
-import tempfile
-import unittest
+import json, os, shutil, struct, subprocess, sys, tempfile, unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/collector")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -32,8 +24,6 @@ def today_start():
 
 def fixed_now():
     return datetime(2026, 12, 15, 12, 0).astimezone().timestamp()
-
-
 def vint(number):
     result = bytearray()
     while number > 127:
@@ -41,12 +31,8 @@ def vint(number):
         number >>= 7
     result.append(number)
     return bytes(result)
-
-
 def sized(data):
     return vint(len(data)) + data
-
-
 def v8(value):
     if value is None:
         return b"0"
@@ -63,12 +49,8 @@ def v8(value):
     if isinstance(value, dict):
         return b"o" + b"".join(v8(k) + v8(v) for k, v in value.items()) + b"{" + vint(len(value))
     raise TypeError(type(value))
-
-
 def blink(value):
     return b"\xff\x15\xfe" + b"\0" * 12 + b"\xff\x0f" + v8(value)
-
-
 def snappy_literal(data):
     n = len(data) - 1
     if n < 60:
@@ -77,13 +59,9 @@ def snappy_literal(data):
         width = (n.bit_length() + 7) // 8
         tag = bytes([(59 + width) << 2]) + n.to_bytes(width, "little")
     return vint(len(data)) + tag + data
-
-
 def stored(value, compressed=False):
     payload = blink(value)
     return b"\x01" + (b"\xff\x11\x02" + snappy_literal(payload) if compressed else payload)
-
-
 def log(records):
     data = bytearray()
     for record in records:
@@ -99,8 +77,6 @@ def log(records):
             data.extend(chunk)
             first = False
     return bytes(data)
-
-
 def batch(rows, sequence=100):
     data = struct.pack("<QI", sequence, len(rows))
     for key, value in rows:
@@ -108,8 +84,6 @@ def batch(rows, sequence=100):
         if value is not None:
             data += sized(value)
     return data
-
-
 def block(entries):
     data, previous = bytearray(), b""
     for key, value in entries:
@@ -119,8 +93,6 @@ def block(entries):
         data.extend(vint(shared) + vint(len(key) - shared) + vint(len(value)) + key[shared:] + value)
         previous = key
     return bytes(data) + struct.pack("<II", 0, 1)
-
-
 def table(rows, compressed=True):
     entries = [(key + struct.pack("<Q", (seq << 8) | int(value is not None)), value or b"")
                for key, seq, value in rows]
@@ -134,12 +106,8 @@ def table(rows, compressed=True):
     payload += index + b"\0" + struct.pack("<I", doubaowork.masked_crc(index, b"\0"))
     handles = b"\0\0" + vint(index_offset) + vint(len(index))
     return payload + handles.ljust(40, b"\0") + struct.pack("<Q", 0xDB4775248B80FB57)
-
-
 KEY = b"\x00\x04\x02\x01\x01\x01\x00c"  # db=4, store=2, data index=1
 BLOB_KEY = KEY[:3] + b"\x03" + KEY[4:]
-
-
 def conversation(identity="task-a", created=None, updated=None, agent=True):
     created = created if created is not None else today_start()
     return {
@@ -148,12 +116,8 @@ def conversation(identity="task-a", created=None, updated=None, agent=True):
         "extra": json.dumps({"agent_mode_last_used": "1", "model_item_key": "9"} if agent else {}),
         "name": "private-title-never-persist", "message": "private-prompt-never-persist",
     }
-
-
 def cached(rows, uid="synthetic-account-a"):
     return {"uid": uid, "schema": "synthetic-cache-schema", "data": {"conversations": rows, "hasMore": False}}
-
-
 def database(root, rows, tables=(), obsolete=(), tail=b""):
     root.mkdir(parents=True, exist_ok=True)
     edit = b"\x01" + sized(b"idb_cmp1") + b"\x02" + vint(7) + b"\x03" + vint(8) + b"\x04" + vint(100)
@@ -167,8 +131,6 @@ def database(root, rows, tables=(), obsolete=(), tail=b""):
     (root / "CURRENT").write_text("MANIFEST-000001\n")
     (root / "MANIFEST-000001").write_bytes(log([edit]))
     (root / "000007.log").write_bytes(log([batch(rows)]) + tail)
-
-
 class DoubaoCase(CollectorTestCase):
     """固定时钟在样本的“今天”中午：晚于“现在 + 5 分钟”的会话时间会被当成坏值。"""
 
@@ -183,7 +145,6 @@ class DoubaoBinaryTests(DoubaoCase):
     def test_crc_uses_castagnoli_known_vector(self):
         expected = (((0xE3069283 >> 15) | (0xE3069283 << 17)) + 0xA282EAD8) & 0xFFFFFFFF
         self.assertEqual(doubaowork.masked_crc(b"123456789"), expected)
-
     def test_snappy_overlapping_copy_and_all_copy_widths(self):
         self.assertEqual(doubaowork.snappy_decompress(b"\x0c\x08abc\x22\x03\x00"), b"abc" * 4)
         self.assertEqual(doubaowork.snappy_decompress(b"\x08\x00a\x0d\x01"), b"a" * 8)
@@ -191,7 +152,6 @@ class DoubaoBinaryTests(DoubaoCase):
         for invalid in (b"\x05\x00a", b"\x05\x12\x00\x00", vint(doubaowork.MAX_VALUE + 1)):
             with self.assertRaises(ValueError):
                 doubaowork.snappy_decompress(invalid)
-
     def test_wal_fragmentation_checksums_and_incomplete_tail(self):
         payload = b"x" * 70000
         encoded = log([payload, b"end"])
@@ -202,7 +162,6 @@ class DoubaoBinaryTests(DoubaoCase):
             list(doubaowork.log_records(bytes(broken)))
         with self.assertRaises(ValueError):
             doubaowork.batch_records(batch([(KEY, b"a")]) + b"bad")
-
     def test_sst_prefix_compression_tombstones_and_checksums(self):
         rows = [(KEY, 9, b"old"), (KEY, 10, None), (KEY + b"next", 11, b"new")]
         for compressed in (True, False):
@@ -212,7 +171,6 @@ class DoubaoBinaryTests(DoubaoCase):
             broken = bytearray(data); broken[8] ^= 1
             with self.assertRaises(ValueError):
                 list(doubaowork.table_records(bytes(broken)))
-
     def test_v8_plain_compressed_unicode_sparse_arrays_and_references(self):
         value = cached([conversation()]); value["中文"] = "豆包😀"
         for compressed in (True, False):
@@ -230,7 +188,6 @@ class DoubaoBinaryTests(DoubaoCase):
             doubaowork.decode_value(header + b"^\x02")
         with self.assertRaises(ValueError):
             doubaowork.decode_value(header + b"B\x01\x00")
-
     def test_manifest_ignores_obsolete_tables_and_honors_current_deletion(self):
         root = Path(self.work) / "db"
         old = table([(KEY, 1, stored(cached([conversation("deleted")])))])
@@ -242,7 +199,6 @@ class DoubaoBinaryTests(DoubaoCase):
         # Even a higher sequence in an unreferenced file must be ignored.
         (root / "000099.ldb").write_bytes(table([(KEY, 999, stored(cached([conversation()])))]))
         self.assertEqual(doubaowork.read_database(str(root), doubaowork.db_plan(str(root))[0], set()), [])
-
     def test_manifest_parse_result_is_cached_by_signature(self):
         root = Path(self.work) / "db"
         live = table([(KEY, 2, stored(cached([conversation("current")])))])
@@ -280,15 +236,12 @@ class DoubaoBinaryTests(DoubaoCase):
         self.assertEqual(len(doubaowork.read_database(str(root), files, set())), 1)
         database(root, [(KEY, wrapper), (BLOB_KEY, None)])
         self.assertEqual(doubaowork.read_database(str(root), doubaowork.db_plan(str(root))[0], set()), [])
-
     def test_current_cannot_traverse_out_of_database(self):
         root = Path(self.work) / "db"
         root.mkdir()
         (root / "CURRENT").write_text("../MANIFEST-000001")
         with self.assertRaises(ValueError):
             doubaowork.db_plan(str(root))
-
-
 class DoubaoScannerTests(DoubaoCase):
     def setUp(self):
         super().setUp()
@@ -298,10 +251,8 @@ class DoubaoScannerTests(DoubaoCase):
         self.addCleanup(patcher.stop)
         self.ledger_path = os.path.join(self.work, "ledger.json")
         self.addCleanup(ledger_module.deactivate)
-
     def scan(self):
         return doubaowork.scan(self.book, self.ranges, cache_dir=self.cache)
-
     def test_only_new_agent_conversations_count_not_chat_messages_or_update_date(self):
         yesterday = datetime(2026, 12, 14).astimezone()
         rows = [conversation(created=yesterday.timestamp(), updated=fixed_now()), conversation("ordinary", agent=False)]
@@ -317,7 +268,6 @@ class DoubaoScannerTests(DoubaoCase):
         serialized = json.dumps(result) + Path(self.cache, "doubaowork.json").read_text()
         for private in ("private-title-never-persist", "private-prompt-never-persist", "synthetic-account-a", "task-a", "model_item_key"):
             self.assertNotIn(private, serialized)
-
     def test_distinct_accounts_count_once_each_and_warm_scan_does_not_reparse(self):
         database(self.root, [(KEY, stored(cached([conversation()]))),
                              (KEY + b"other", stored(cached([conversation()], uid="synthetic-account-b")))])
@@ -336,7 +286,6 @@ class DoubaoScannerTests(DoubaoCase):
             ledger_module.deactivate()
         self.assertIsNone(book.flush())
         return result
-
     def test_cache_cleanup_and_collector_restart_keep_deduplicated_history(self):
         database(self.root, [(KEY, stored(cached([conversation()])))])
         first = self.run_with_ledger()
@@ -357,7 +306,6 @@ class DoubaoScannerTests(DoubaoCase):
         self.assertNotIn("private-prompt", ledger_text)
         day = json.loads(ledger_text)["tools"]["doubaowork"].popitem()[1]
         self.assertEqual(ledger_module.token_sum(day, "doubaowork"), 0)
-
     def test_new_session_same_day_increases_history_and_bad_rotation_keeps_last_good(self):
         database(self.root, [(KEY, stored(cached([conversation()])))])
         self.assertEqual(self.scan()["ranges"]["today"]["sessions"], 1)
@@ -366,7 +314,6 @@ class DoubaoScannerTests(DoubaoCase):
         self.assertEqual(second["ranges"]["today"]["sessions"], 2)
         (self.root / "MANIFEST-000001").write_bytes(b"corrupt manifest")
         self.assertEqual(self.scan(), second)
-
     def test_missing_invalid_and_future_timestamps_are_never_assigned_mtime(self):
         rows = []
         for i, timestamp in enumerate((None, "not-a-date", True, "nan", "1", str(int(fixed_now()) + 3600))):
@@ -375,7 +322,6 @@ class DoubaoScannerTests(DoubaoCase):
         result = self.scan()
         self.assertEqual(result["ranges"]["all"]["sessions"], 0)
         self.assertNotIn("updated", result)
-
     def test_profile_discovery_and_duplicate_chat_launcher_caches(self):
         chat = self.root / "Default" / "IndexedDB" / "chrome_doubaowork-chat_0.indexeddb.leveldb"
         launcher = self.root / "Profile 1" / "IndexedDB" / "chrome_doubaowork-launcher_0.indexeddb.leveldb"
@@ -383,7 +329,6 @@ class DoubaoScannerTests(DoubaoCase):
             database(root, [(KEY, stored(cached([conversation()])))])
         self.assertEqual(len(doubaowork.databases()), 2)
         self.assertEqual(self.scan()["ranges"]["today"]["sessions"], 1)
-
     def test_missing_blob_in_another_store_does_not_hide_valid_conversations(self):
         other = KEY[:2] + b"\x03" + KEY[3:]
         reference_key = other[:3] + b"\x03" + other[4:]
@@ -399,7 +344,6 @@ class DoubaoScannerTests(DoubaoCase):
         self.assertEqual(self.scan()["ranges"]["all"]["sessions"], 2)
         with mock.patch.object(doubaowork, "read_database", side_effect=AssertionError("warm parse")):
             self.assertEqual(self.scan()["ranges"]["all"]["sessions"], 2)
-
     def test_shipping_json_entry_point_in_isolated_home(self):
         database(self.root, [(KEY, stored(cached([conversation()])))])
         env = {key: value for key, value in os.environ.items()
@@ -418,7 +362,3 @@ class DoubaoScannerTests(DoubaoCase):
             self.assertEqual(payload["doubaowork"]["ranges"]["all"]["sessions"], 1)
             self.assertNotIn("doubaowork", payload.get("_errors", {}))
             self.assertEqual(set(payload["doubaowork"]["ranges"]["all"]), {"sessions", "session_ids"})
-
-
-if __name__ == "__main__":
-    unittest.main()

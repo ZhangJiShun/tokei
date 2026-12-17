@@ -2,10 +2,7 @@
 
 照新采集器 collector/tools/claude.py：scan 读 ~/.claude/projects 下的日志。
 """
-import hashlib
-import json
-import os
-import unittest
+import hashlib, json, os, unittest
 from datetime import timedelta
 from unittest import mock
 
@@ -27,38 +24,30 @@ class ClaudeDedupTests(ClaudeTestCase):
     def setUp(self):
         super().setUp()
         type(self).WHEN = self.now
-
-    def test_content_blocks_count_once_and_largest_snapshot_wins(self):
-        path = self.write("project/session.jsonl", [
-            assistant("msg-1", 100, 10, event_id="event-thinking"),
-            assistant("msg-1", 100, 10, event_id="event-text"),
-            assistant("msg-1", 140, 20, event_id="event-tool")])
+    def test_streamed_blocks_of_one_message_collapse_to_the_biggest_snapshot(self):
+        blocks = [("event-thinking", 100, 10), ("event-text", 100, 10), ("event-tool", 140, 20)]
+        path = self.write("project/session.jsonl", [assistant("msg-1", i, o, event_id=e) for e, i, o in blocks])
         usage = self.scan()
         self.assertEqual((usage["in"], usage["out"], usage["sessions"]), (140, 20, 1))
-        events = self.cache_entry(path)["events"]
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["eid"], hashlib.sha256(b"event-tool").hexdigest()[:24])
-
-    def test_distinct_request_ids_remain_distinct(self):
-        self.write("project/session.jsonl", [assistant("msg-shared", 100, request_id="request-1"),
-                                             assistant("msg-shared", 80, request_id="request-2")])
+        kept = self.cache_entry(path)["events"]
+        self.assertEqual([e["eid"] for e in kept], [hashlib.sha256(b"event-tool").hexdigest()[:24]])
+    def test_same_message_id_with_different_request_ids_is_two_calls(self):
+        pair = [assistant("msg-shared", 100, request_id="request-1"), assistant("msg-shared", 80, request_id="request-2")]
+        self.write("project/session.jsonl", pair)
         self.assertEqual(self.scan()["in"], 180)
-
-    def test_parent_entry_replaces_sidechain_replay_across_files(self):
+    def test_main_log_entry_supersedes_the_sidechain_copy_in_another_file(self):
         self.write("project/sidechain.jsonl", [assistant("msg-parent", 500, request_id="side", sidechain=True)])
         parent = self.write("project/parent.jsonl", [assistant("msg-parent", 120, request_id="parent")])
         result = self.scan_all()
-        self.assertEqual(result["ranges"]["all"]["in"], 120)
-        usage_days = result["project_usage_days"]["2026-12-15"]
-        self.assertEqual([p for row in usage_days.values() for p in row["sessions"]], [parent])
+        counted = result["ranges"]["all"]
+        self.assertEqual(counted["in"], 120)
+        owners = [path for row in result["project_usage_days"]["2026-12-15"].values() for path in row["sessions"]]
+        self.assertEqual(owners, [parent])
         self.assertTrue(self.cache_entry(parent)["proj"].endswith("claude-project"))
-
-    def test_uuid_dedupes_records_without_message_id(self):
-        self.write("project/session.jsonl", [assistant(None, 60, event_id="same-event"),
-                                             assistant(None, 60, event_id="same-event")])
+    def test_event_id_alone_dedupes_records_that_have_no_message_id(self):
+        twin = assistant(None, 60, event_id="same-event")
+        self.write("project/session.jsonl", [twin, twin])
         self.assertEqual(self.scan()["in"], 60)
-
-
 class ClaudeLedgerAttributionTests(ClaudeTestCase):
     """跨轮扫描时，去重把同一调用改归到另一个文件，账本不能两边都留。"""
 
@@ -96,36 +85,29 @@ class ClaudeLedgerAttributionTests(ClaudeTestCase):
 
 
 class ClaudeIncrementalParseTests(ClaudeTestCase):
-    """活跃的长会话只从上次的切点（最后一条用户消息）往后重新解析。"""
-
-    def turn(self, index):
+    """长会话续写时，只从上次记下的切点（最后一条用户提问）往后解析。"""
+    def exchange(self, index):
         return [claude_user(f"00000000-0000-4000-8000-{index:012d}", self.now, f"q{index}"),
                 claude_assistant(f"msg-{index}", self.now, model=SONNET, inp=100 + index, out=20,
                                  request_id=f"req-{index}", event_id=f"a-{index}")]
-
-    def test_appended_turns_match_a_full_parse_without_rereading_the_old_ones(self):
-        path = self.write("project/session.jsonl", [r for i in range(5) for r in self.turn(i)])
+    def test_appended_turns_equal_a_full_parse_and_skip_the_old_lines(self):
+        path = self.write("project/session.jsonl", [r for i in range(5) for r in self.exchange(i)])
         self.scan()
-        self.write("project/session.jsonl", [r for i in range(5, 7) for r in self.turn(i)], append=True)
+        self.write("project/session.jsonl", [r for i in range(5, 7) for r in self.exchange(i)], append=True)
         parsed, real = [], claude._assistant_usage
         with mock.patch.object(claude, "_assistant_usage",
                                side_effect=lambda line: parsed.append(line) or real(line)):
             incremental = self.scan()
         os.unlink(os.path.join(self.cache, "claude.json"))
         full = self.scan()
-        self.assertEqual(len(parsed), 3, "只重读切点（第 5 轮的提问）之后的回复")
+        self.assertEqual(len(parsed), 3, "只该重读切点（第 5 轮提问）之后的 3 行")
         self.assertEqual(incremental["in"], full["in"])
         self.assertEqual(incremental["in"], sum(100 + i for i in range(7)))
         self.assertTrue(os.path.exists(path))
-
-    def test_a_rewritten_file_is_parsed_from_the_start(self):
-        self.write("project/session.jsonl", [r for i in range(3) for r in self.turn(i)])
+    def test_rewritten_log_is_reparsed_from_the_first_line(self):
+        self.write("project/session.jsonl", [r for i in range(3) for r in self.exchange(i)])
         self.scan()
         # 同样的行数，但内容整个换了：切点指纹对不上，必须从头解析
-        rewritten = [r for i in range(3) for r in self.turn(i + 10)] + [claude_user("tail-user", self.now, "tail")]
+        rewritten = [r for i in range(3) for r in self.exchange(i + 10)] + [claude_user("tail-user", self.now, "tail")]
         self.write("project/session.jsonl", rewritten)
         self.assertEqual(self.scan()["in"], sum(110 + i for i in range(3)))
-
-
-if __name__ == "__main__":
-    unittest.main()

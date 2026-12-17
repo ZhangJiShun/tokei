@@ -1,13 +1,8 @@
 """Antigravity 额度周期：用量归属、保留、预测。只用虚构数据，直接测新采集器的 collector/commands。"""
-import json
-import os
-import sys
-import tempfile
-import unittest
+import json, os, sys, tempfile, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from collector.commands import quota_cycles, quota_detail  # noqa: E402
@@ -40,8 +35,6 @@ class FakeEvents:
         if self.cost is not None:
             return self.cost
         return gemini.event_cost(book, model, inp, out, cached, thoughts)
-
-
 class AntigravityQuotaCycleTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -55,17 +48,14 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         self.book = PriceBook(catalog={}, overrides={}, official={})
         self.anchor_file = home / ".tokei" / "quota_cycles.json"
         self.usage_file = home / ".tokei" / "antigravity_quota_usage.json"
-
     def event(self, identity, amount=100, model="gemini-flash-worker-agy", offset=-60):
         stamp = datetime.fromtimestamp(self.now + offset, timezone.utc).isoformat()
         return {"id": identity, "ts": stamp, "model": model,
                 "in": amount, "out": 20, "cached": amount // 2, "thoughts": 5}
-
     def cache(self, events, signature="one"):
         entry = {"sid": "ag-session", "rank": 3, "sig": signature, "updated": "2027-01-15",
                  "mtime": 1, "events": events}
         return {"/synthetic/conversations/session.db": entry}
-
     def payload(self, argon=False):
         windows = [
             {"id": "antigravity-gemini-weekly", "used_pct": 10, "reset": self.now + 6 * 86400 + 23 * 3600},
@@ -77,18 +67,15 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
             windows.append({"id": "antigravity-gemini-argon-weekly", "used_pct": 30,
                             "reset": self.now + 6 * 86400 + 23 * 3600})
         return {"antigravity": {"available": True, "stale": False, "windows": windows}}
-
     def all_cycles(self, payload, entries, cost=None):
         config = {"sync_dir": os.path.join(self.tmp.name, "no-peers")}
         result = quota_detail.build_quota_detail(payload, {}, FakeEvents(entries, cost), self.book, config, self.now)
         return [cycle for cycle in result["cycles"] if cycle["tool"] == "antigravity"]
-
     def cycles(self, payload, entries, cost=None):
         return {cycle["window_id"]: cycle for cycle in self.all_cycles(payload, entries, cost) if cycle["current"]}
 
     def anchors(self):
         return json.loads(self.anchor_file.read_text(encoding="utf-8"))["anchors"]
-
     def test_gemini_cli_and_duplicate_db_copies_are_excluded(self):
         entries = self.cache([self.event("ag"), self.event("claude", 200, "claude-sonnet-4-6")])
         entry = next(iter(entries.values()))
@@ -105,7 +92,6 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         self.assertNotIn("antigravity-gemini-5h", cycles)
         self.assertNotIn("antigravity-3p-5h", cycles)
         self.assertTrue(all(cycle["window"] == "week" for cycle in cycles.values()))
-
     def test_explicit_argon_pool_is_not_double_counted_as_shared_gemini(self):
         entries = self.cache([self.event("worker"), self.event("argon", 200, "gemini-pro-orchestrator-g1-pro")])
         cycles = self.cycles(self.payload(argon=True), entries)
@@ -113,7 +99,6 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         self.assertEqual(cycles["antigravity-gemini-argon-weekly"]["tokens"], 225)
         self.assertEqual(sum(cycles[key]["tokens"] for key in (
             "antigravity-gemini-weekly", "antigravity-gemini-argon-weekly")), 350)
-
     def test_deleted_logs_retain_usage_and_current_prices_are_reapplied(self):
         entries = self.cache([self.event("one")])
         first = self.cycles(self.payload(), entries)
@@ -123,13 +108,11 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         saved = json.loads(self.usage_file.read_text(encoding="utf-8"))
         self.assertEqual(len(saved["events"]), 1)
         self.assertNotIn("/synthetic", json.dumps(saved), "retain metrics, not source paths or conversation text")
-
     def test_cycle_boundaries_and_now_are_exact(self):
         entries = self.cache([self.event("before", offset=-3601), self.event("start", offset=-3600),
                               self.event("now", offset=0), self.event("future", offset=1)])
         cycles = self.cycles(self.payload(), entries)
         self.assertEqual(cycles[WEEKLY]["tokens"], 250)
-
     def test_stale_unknown_and_expired_readings_do_not_become_live_forecasts(self):
         entries = self.cache([self.event("one")])
         payload = self.payload()
@@ -147,14 +130,12 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         for window in payload["antigravity"]["windows"]:
             window["usage_known"] = False
         self.assertEqual(quota_detail.antigravity_readings(payload, self.now), {})
-
     def test_unassigned_models_keep_approximate_forecasts_for_known_usage(self):
         entries = self.cache([self.event("known"), self.event("unknown", model="unassigned")])
         cycles = self.cycles(self.payload(), entries)
         self.assertEqual(cycles[WEEKLY]["tokens"], 125)
         self.assertTrue(cycles[WEEKLY]["projection_available"])
         self.assertTrue(cycles[WEEKLY]["approx"])
-
     def test_zero_token_unknown_record_does_not_disable_other_pools(self):
         empty = self.event("zero", 0, "unknown")
         empty.update(out=0, thoughts=0)
@@ -162,14 +143,12 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         self.assertEqual(cycles[WEEKLY]["tokens"], 125)
         self.assertTrue(cycles[WEEKLY]["projection_available"])
         self.assertFalse(cycles[WEEKLY]["approx"])
-
     def test_small_positive_weekly_usage_is_ready_for_direct_projection(self):
         payload = self.payload()
         payload["antigravity"]["windows"][0]["used_pct"] = .5
         cycles = self.cycles(payload, self.cache([self.event("known")]))
         self.assertEqual(cycles[WEEKLY]["used_pct"], .5)
         self.assertTrue(cycles[WEEKLY]["projection_available"])
-
     def test_live_reset_restores_whole_week_after_a_temporary_later_zero(self):
         payload = self.payload()
         window = payload["antigravity"]["windows"][0]
@@ -186,19 +165,16 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
 
         def gemini_cycles():
             return [c for c in self.all_cycles(payload, self.cache(events)) if c["window_id"] == key]
-
         active, = gemini_cycles()
         self.assertEqual((active["start"], active["end"]), (reset - 7 * 86400, reset))
         self.assertEqual((active["tokens"], active["used_pct"]), (250, 7.037526))
         self.assertTrue(active["current"] and active["projection_available"])
         self.assertEqual([row["reset"] for row in self.anchors()[key]], [reset])
-
         self.now = reset + 120
         window.update(reset=reset + 7 * 86400, used_pct=0)
         new, old = gemini_cycles()
         self.assertEqual((new["start"], new["used_pct"], new["tokens"]), (reset, 0, 0))
         self.assertEqual((old["end"], old["tokens"], old["current"]), (reset, 250, False))
-
     def test_low_usage_live_window_with_confirmed_history_projects_immediately(self):
         payload = self.payload()
         window = payload["antigravity"]["windows"][0]
@@ -215,7 +191,6 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         cycle = self.cycles(payload, self.cache([self.event("new")]))[window["id"]]
         self.assertEqual((cycle["end"], cycle["used_pct"]), (reset, 0.5))
         self.assertTrue(cycle["projection_available"])
-
     def test_recent_cached_reading_is_labelled_and_never_overrides_a_new_window(self):
         payload = self.payload()
         quota = payload["antigravity"]
@@ -242,7 +217,6 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         self.assertEqual(current["end"], old_reset + 600)
         self.assertIsNone(current["used_pct"])
         self.assertIsNone(current.get("cached_reading_at"))
-
     def test_reusing_one_sample_does_not_extend_its_observation(self):
         payload = self.payload()
         quota = payload["antigravity"]
@@ -254,7 +228,6 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         self.cycles(payload, self.cache([]))
         anchor, = self.anchors()[key]
         self.assertEqual((anchor["first_seen"], anchor["last_seen"]), (quota["updated"], quota["updated"]))
-
     def test_delayed_snapshot_cannot_replace_a_newer_event_but_can_backfill_missing_ids(self):
         latest = self.cache([self.event("same", 200)], "latest")
         next(iter(latest.values()))["mtime"] = 2
@@ -262,7 +235,6 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         older = self.cache([self.event("same", 100), self.event("backfill", 300)], "older")
         rows = quota_detail.remember_antigravity_usage(older, self.now)
         self.assertEqual(sorted(row[2] for row in rows.values()), [200, 300])
-
     def test_newer_source_corrections_can_reduce_an_event_without_double_counting(self):
         original = self.cache([self.event("same", 200)], "original")
         quota_detail.remember_antigravity_usage(original, self.now)
@@ -271,7 +243,6 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         rows = quota_detail.remember_antigravity_usage(corrected, self.now)
         self.assertEqual(len(rows), 1)
         self.assertEqual(next(iter(rows.values()))[2], 100)
-
     def test_zero_used_future_phantom_anchor_is_pruned_when_earlier_window_still_consumes(self):
         real_reset = self.now + 2 * 86400
         phantom_reset = self.now + 7 * 86400
@@ -304,7 +275,3 @@ class AntigravityQuotaCycleTests(unittest.TestCase):
         }
         quota_cycles.record_anchor(anchors, WEEKLY, real_reset, 40.0, self.now, window="week")
         self.assertEqual([row["reset"] for row in anchors[WEEKLY]], [real_reset, later_reset])
-
-
-if __name__ == "__main__":
-    unittest.main()

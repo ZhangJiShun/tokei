@@ -1,14 +1,9 @@
 """MiniMax 采集与额度（新采集器 collector.tools.minimax / collector.quotas.minimax）。"""
 
-import json
-import os
-import sqlite3
-import sys
-import unittest
+import json, os, sqlite3, sys, unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
-
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
     if _path not in sys.path:
@@ -22,14 +17,10 @@ from collector.quotas import minimax as minimax_quota  # noqa: E402
 from collector.quotas.context import Context  # noqa: E402
 from collector.tools import minimax  # noqa: E402
 from rewrite_support import CollectorTestCase  # noqa: E402
-
-
 def log_line(session_id, turn_id, model):
     record = {"session_id": session_id, "turn_id": turn_id, "provider": "minimax",
               "model": model, "response_status": 200}
     return f"[16:20:26.013] INFO: [] llm_response_identifiers {json.dumps(record)}\n"
-
-
 def price(inp, out):
     return {"in": inp, "out": out, "cache_read": inp / 5, "cache_write": inp * 1.25}
 
@@ -42,7 +33,6 @@ def minimax_book():
 
 class MiniMaxHome:
     """一份最小的 ~/.minimax/v2：sqlite/runtime-state.sqlite + observability/logs。"""
-
     def __init__(self, root):
         self.root = Path(root)
         (self.root / "sqlite").mkdir(parents=True)
@@ -63,14 +53,12 @@ class MiniMaxHome:
             project_workspace_dir TEXT, is_default_workspace INTEGER)""")
         connection.commit()
         connection.close()
-
     def session(self, session_id, workdir, is_default=0):
         connection = sqlite3.connect(self.db)
         connection.execute("INSERT INTO local_runtime_sessions VALUES (?, '{}', 0, ?, ?, ?)",
                            (session_id, workdir, workdir, is_default))
         connection.commit()
         connection.close()
-
     def usage(self, session_id, turn_id, *, ts, inp=100, out=10, cr=0, cw=0, reasoning=0, model=None, total=None):
         raw = {"input": inp, "output": out, "cacheRead": cr, "cacheWrite": cw,
                "totalTokens": total if total is not None else inp + out + cr + cw}
@@ -82,16 +70,11 @@ class MiniMaxHome:
             (session_id, turn_id, model, ts, inp, out, reasoning, cr, cw, json.dumps(raw)))
         connection.commit()
         connection.close()
-
     def log(self, name, text):
         with open(self.logs / name, "a", encoding="utf-8") as handle:
             handle.write(text)
-
-
 def epoch_ms(year=2026, month=9, day=28, hour=16):
     return int(datetime(year, month, day, hour).timestamp() * 1000)
-
-
 def fresh_state(pending=None, runs=None, through=0):
     return {"logs": {}, "pending": dict(pending or {}), "runs": list(runs or []), "through": through}
 
@@ -114,7 +97,6 @@ class MiniMaxLogTests(CollectorTestCase):
         self.assertEqual(minimax.learn_turn_models(str(home.logs), offsets, pending, now=2), 1,
                          "只读新增的部分，不重复认识 t1")
         self.assertEqual(pending["t2"], ["MiniMax-M3", 2])
-
     def test_a_rotated_file_is_forgotten_and_a_rewritten_one_is_read_again(self):
         home = MiniMaxHome(self.path("v2"))
         home.log("runtime-2026092816.log", log_line("s1", "t1", "MiniMax-M3"))
@@ -149,7 +131,6 @@ class MiniMaxDatabaseTests(CollectorTestCase):
         self.assertGreater(day["cost"], 0, "按 MiniMax-M3 的价格折算")
         self.assertEqual(state["pending"], {}, "对上号的轮次不再挂起")
         self.assertEqual((state["runs"], state["through"]), ([[1, "MiniMax-M3"]], 1))
-
     def test_models_survive_log_rotation_through_the_row_runs(self):
         """日志按小时轮转被删掉之后，已经对上的模型不能跟着丢。"""
         self.home_dir.usage("s1", "t1", ts=epoch_ms())
@@ -163,7 +144,6 @@ class MiniMaxDatabaseTests(CollectorTestCase):
         self.assertEqual(models["minimax/minimax-m2.7"]["in"], 200)
         self.assertEqual(state["runs"], [[1, "MiniMax-M3"], [2, "MiniMax-M2.7"]], "按行号区间压缩")
         self.assertEqual(state["through"], 3)
-
     def test_a_session_fallback_is_shown_but_never_stored_as_evidence(self):
         self.home_dir.usage("s1", "t1", ts=epoch_ms())
         self.home_dir.usage("s1", "t2", ts=epoch_ms())
@@ -171,14 +151,12 @@ class MiniMaxDatabaseTests(CollectorTestCase):
         days = self.read(state)
         self.assertEqual(days["2026-09-28"]["models"]["minimax/minimax-m3"]["in"], 200)
         self.assertEqual(state["runs"], [[1, "MiniMax-M3"], [2, None]])
-
     def test_a_rebuilt_database_discards_the_old_row_runs(self):
         self.home_dir.usage("s1", "t1", ts=epoch_ms())
         state = fresh_state(runs=[[1, "MiniMax-M3"], [5, "MiniMax-M2.7"]], through=9)
         days = self.read(state)
         self.assertEqual(list(days["2026-09-28"]["models"]), ["minimax"])
         self.assertEqual((state["runs"], state["through"]), ([[1, None]], 1))
-
     def test_only_user_workspaces_count_as_projects(self):
         scratch = os.path.join(self.home, ".minimax", "sessions", "s1", "workspace")
         self.home_dir.session("s1", scratch, is_default=1)
@@ -190,22 +168,18 @@ class MiniMaxDatabaseTests(CollectorTestCase):
         self.assertEqual(list(day.get("projects", {})), ["/work/tokei"])
         self.assertEqual(day["projects"]["/work/tokei"]["sessions"], ["s3"])
         self.assertEqual(day["sessions"], ["s1", "s2", "s3"], "会话照常计数")
-
     def test_reasoning_counts_only_when_the_raw_total_says_it_is_separate(self):
         self.home_dir.usage("s1", "t1", ts=epoch_ms(), inp=100, out=10, reasoning=5)
         self.home_dir.usage("s1", "t2", ts=epoch_ms(), inp=100, out=10, reasoning=5, total=115)
         day = self.read(fresh_state())["2026-09-28"]
         self.assertEqual(day["reason"], 5)
         self.assertEqual(total(day), 225)
-
     def test_a_store_without_the_usage_table_is_empty(self):
         empty = self.path("empty.sqlite")
         sqlite3.connect(empty).close()
         state = fresh_state()
         self.assertEqual(minimax.read_database(empty, state, self.book), {})
         self.assertEqual((state["runs"], state["through"]), ([], 0))
-
-
 class MiniMaxScanTests(CollectorTestCase):
     def setUp(self):
         super().setUp()
@@ -213,13 +187,10 @@ class MiniMaxScanTests(CollectorTestCase):
 
     def scan(self):
         return minimax.scan(self.book, self.ranges, cache_dir=self.cache)
-
     def cached(self):
         return ToolCache(minimax.TOOL, minimax.RULES_VERSION, self.cache, valid_entry=minimax.valid_entry).load()
-
     def today_models(self, result):
         return [row["model_id"] for row in result["ranges"]["today"]["models"]]
-
     def test_a_log_that_lands_after_the_row_still_fills_in_the_model(self):
         home = MiniMaxHome(self.path("v2"))
         os.environ["TOKEI_MINIMAX_DB"] = str(home.db)
@@ -232,7 +203,6 @@ class MiniMaxScanTests(CollectorTestCase):
         self.assertEqual(self.today_models(result), ["minimax/minimax-m3"])
         self.assertEqual(entry["pending"], {}, "对上的 turn 已固化进 runs，不再暂存")
         self.assertEqual(entry["runs"], [[1, "MiniMax-M3"]])
-
     def test_an_entry_without_a_reading_keeps_the_evidence_gathered_from_rotated_logs(self):
         home = MiniMaxHome(self.path("v2"))
         os.environ["TOKEI_MINIMAX_DB"] = str(home.db)
@@ -243,13 +213,11 @@ class MiniMaxScanTests(CollectorTestCase):
                                               "through": 1, "days": None})
         cache.save()
         self.assertEqual(self.today_models(self.scan()), ["minimax/minimax-m3"])
-
     def test_no_database_reports_empty_ranges(self):
         os.environ["TOKEI_MINIMAX_DB"] = self.path("missing.sqlite")
         result = self.scan()
         self.assertEqual(total(result["ranges"]["all"]), 0)
         self.assertEqual(result["days"], {})
-
     def test_minimax_joins_the_project_dimension(self):
         home = MiniMaxHome(self.path("v2"))
         os.environ["TOKEI_MINIMAX_DB"] = str(home.db)
@@ -257,7 +225,6 @@ class MiniMaxScanTests(CollectorTestCase):
         home.usage("s1", "t1", ts=epoch_ms(2026, 12, 15, 9))
         usage = self.scan()["project_usage_days"]
         self.assertEqual(list(usage["2026-12-15"]), ["/work/tokei"])
-
     def test_model_names_keep_the_brand_casing_and_resolve_to_a_price(self):
         self.assertEqual(display_name("minimax/minimax-m3"), "MiniMax M3")
         self.assertEqual(display_name("MiniMax-M2.7-highspeed"), "MiniMax M2.7 Highspeed")
@@ -275,11 +242,9 @@ class MiniMaxQuotaTests(CollectorTestCase):
 
     def ctx(self, **env):
         return Context(env=dict(env))
-
     def windows(self, payload):
         quota = minimax_quota.normalize(payload, self.NOW, "cn")
         return {window["id"]: window for window in quota["windows"]}
-
     def enabled(self, **env):
         return self.ctx(TOKEI_MINIMAX_QUOTA="1", **env)
 
@@ -293,7 +258,6 @@ class MiniMaxQuotaTests(CollectorTestCase):
         self.assertEqual(windows["minimax-5h"]["reset"], 1_790_003_600)
         self.assertEqual(windows["minimax-5h"]["window_minutes"], 300)
         self.assertEqual(windows["minimax-weekly"]["used_pct"], 5)
-
     def test_used_over_boosted_total_percent_strings(self):
         windows = self.windows({"model_remains": [{
             "model_name": "general",
@@ -301,7 +265,6 @@ class MiniMaxQuotaTests(CollectorTestCase):
             "current_weekly_used_percent": "10", "current_weekly_total_percent": ""}]})
         self.assertEqual(windows["minimax-5h"]["used_pct"], 50, "加赠后总额 150%")
         self.assertEqual(windows["minimax-weekly"]["used_pct"], 10)
-
     def test_usage_count_is_the_remaining_count(self):
         """官方字段名叫 usage_count，桌面端的解析证明它其实是「剩余」次数。"""
         windows = self.windows({"model_remains": [{
@@ -311,7 +274,6 @@ class MiniMaxQuotaTests(CollectorTestCase):
         self.assertEqual(windows["minimax-5h"]["used_pct"], 20)
         self.assertEqual(windows["minimax-5h"]["detail"], "300/1,500 次")
         self.assertEqual(windows["minimax-5h"]["reset"], 1_790_003_600)
-
     def test_unlimited_windows_and_the_video_pool(self):
         windows = self.windows({"model_remains": [
             {"model_name": "video-01", "current_interval_total_count": 10, "current_interval_usage_count": 4},
@@ -319,19 +281,15 @@ class MiniMaxQuotaTests(CollectorTestCase):
         self.assertEqual(windows["minimax-5h"]["used_pct"], 0)
         self.assertEqual(windows["minimax-5h"]["detail"], "不限量")
         self.assertEqual(windows["minimax-video"]["used_pct"], 60)
-
     def test_an_empty_answer_is_not_available(self):
         self.assertFalse(minimax_quota.normalize({"model_remains": []}, self.NOW, "cn")["available"])
-
     def test_the_query_is_opt_in_and_needs_a_key(self):
         with mock.patch.object(minimax_quota.common, "json_request") as request:
             self.assertEqual(minimax_quota.fetch(self.ctx(TOKEI_MINIMAX_API_KEY="sk-cp-test")), {})   # 没打开
             self.assertEqual(minimax_quota.fetch(self.enabled()), {})                                  # 没有 Key
         request.assert_not_called()
-
     def test_a_key_from_the_other_region_falls_through_to_it(self):
         calls = []
-
         def respond(ctx, url, headers=None, timeout=None, **_):
             calls.append(url)
             self.assertEqual(headers, {"Authorization": "Bearer sk-cp-test"})
@@ -339,7 +297,6 @@ class MiniMaxQuotaTests(CollectorTestCase):
                 return {"base_resp": {"status_code": 1004, "status_msg": "cookie is missing"}}
             return {"model_remains": [{"model_name": "general", "current_interval_remaining_percent": 40}],
                     "base_resp": {"status_code": 0}}
-
         ctx = self.enabled(TOKEI_MINIMAX_API_KEY="sk-cp-test")
         with mock.patch.object(minimax_quota.common, "json_request", side_effect=respond):
             quota = minimax_quota.fetch(ctx)
@@ -348,18 +305,15 @@ class MiniMaxQuotaTests(CollectorTestCase):
             self.assertEqual(len(calls), 2)
             self.assertEqual(minimax_quota.fetch(ctx), quota, "TTL 内走缓存")
             self.assertEqual(len(calls), 2)
-
     def test_a_missing_endpoint_falls_back_to_the_documented_one(self):
         def respond(ctx, url, headers=None, timeout=None, **_):
             if "openplatform" in url:
                 raise RuntimeError("HTTP 404")
             return {"model_remains": [{"model_name": "general", "current_interval_remaining_percent": 90}]}
-
         ctx = self.enabled(TOKEI_MINIMAX_API_KEY="sk-cp-test", TOKEI_MINIMAX_REGION="cn")
         with mock.patch.object(minimax_quota.common, "json_request", side_effect=respond):
             quota = minimax_quota.fetch(ctx)
         self.assertEqual(quota["windows"][0]["used_pct"], 10)
-
     def test_a_rejected_key_is_not_retried_on_every_refresh(self):
         rejected = {"base_resp": {"status_code": 1004, "status_msg": "unauthorized"}}
         ctx = self.enabled(TOKEI_MINIMAX_API_KEY="sk-cp-wrong")
@@ -369,7 +323,6 @@ class MiniMaxQuotaTests(CollectorTestCase):
             self.assertEqual(request.call_count, 2, "两个区域各试一次")
             self.assertEqual(minimax_quota.fetch(ctx), {})
             self.assertEqual(request.call_count, 2, "失败同样按 TTL 节流")
-
     def test_quota_never_rides_along_in_sync_snapshots(self):
         payload = {"minimax": {"ranges": {"today": {"in": 1}}, "quota": {"available": True}},
                    "devin": {"ranges": {}, "quota": {"account": "someone@example.com"}}}
@@ -377,7 +330,3 @@ class MiniMaxQuotaTests(CollectorTestCase):
         self.assertEqual(snapshot["minimax"], {"ranges": {"today": {"in": 1}}})
         self.assertEqual(snapshot["devin"], {"ranges": {}})
         self.assertIn("quota", payload["devin"], "只改快照，不改本机数据")
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,17 +1,10 @@
 """Cross-platform checks for time-range sorting and token accounting pitfalls."""
-import copy
-import json
+import copy, json
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
-import unittest
-
+import shutil, subprocess, tempfile, unittest
 from _swift_harness import ROOT, SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift
 
 FIXTURE = ROOT / "tests/fixtures/usage_card_sorting.json"
-
-
 def normalized_fixture():
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     usage = fixture["usage"]
@@ -19,7 +12,6 @@ def normalized_fixture():
                  reason=0, thoughts=0, cost=0, credits=0, requests=0,
                  sessions=0, tasks=0, completed=0, failed=0, models=[])
     keys = ("today", "yesterday", "week", "last_week", "month", "year")
-
     def fill(stat):
         for name in ("ranges", "reserve_ranges"):
             if name in stat:
@@ -29,15 +21,12 @@ def normalized_fixture():
         for name in ("usage", "quota"):
             if name in stat:
                 fill(stat[name])
-
     for provider in ("claude", "codex", "gemini", "grok", "hermes", "openclaw", "opencode"):
         usage.setdefault(provider, {"ranges": {}})
     usage["claude"].update(session_name="", session_total=0)
     for stat in usage.values():
         fill(stat)
     return fixture
-
-
 class UsageCardSortingTests(unittest.TestCase):
     @skip_unless_macos_swift("Swift app is macOS-only")
     def test_native_card_ordering(self):
@@ -54,7 +43,6 @@ class UsageCardSortingTests(unittest.TestCase):
                 args=(str(fixture),),
             )
             self.assertIn("usage card ordering checks passed", result.stdout)
-
     def test_windows_card_ordering(self):
         node = shutil.which("node")
         compiler = ROOT / "windows/node_modules/typescript/bin/tsc"
@@ -87,7 +75,3 @@ console.log('usage card ordering checks passed');
             ], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("usage card ordering checks passed", result.stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()

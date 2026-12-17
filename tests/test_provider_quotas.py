@@ -3,21 +3,12 @@
 时间固定、联网和跑命令都由假的 Context 应答；状态文件、凭据库都放进临时 HOME，
 不读真实的 ~/.tokei，不碰钥匙串，不联真实网络（回环地址上的本地小服务除外）。
 """
-import base64
-import json
-import os
-import sqlite3
-import sys
-import tempfile
-import threading
-import time
-import unittest
+import base64, json, os, sqlite3, sys, tempfile, threading, time, unittest
 from contextlib import closing
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from collector import quotas, sync  # noqa: E402
@@ -27,16 +18,11 @@ from collector.quotas import (antigravity, antigravity_probe, common, cursor, op
 from collector.quotas.context import Completed, Context, Response  # noqa: E402
 
 NOW = 1_800_000_000
-
-
 def _jwt(payload):
     def encode(value):
         raw = json.dumps(value, separators=(",", ":")).encode("utf-8")
         return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
     return f"{encode({'alg': 'none'})}.{encode(payload)}.signature"
-
-
 class FakeContext(Context):
     """时间固定（self.t）；请求和命令都记下来，按 respond / run_result 应答，不碰真实网络和进程。"""
 
@@ -86,7 +72,6 @@ class FakeSystem:
 
     def realpath(self, path):
         return path
-
     def kill_group(self, pgid, proc=None):
         raise AssertionError("tests must not kill a process group")
 
@@ -125,7 +110,6 @@ class ProviderSwitchTests(QuotaTestCase):
         self.assertTrue(common.provider_enabled(ctx, "cursor"))
         with mock.patch.dict(os.environ, {"TOKEI_CURSOR_QUOTA": "0"}):
             self.assertFalse(common.provider_enabled(ctx, "cursor"))
-
     def test_opencode_go_credentials_require_opt_in(self):
         ctx = FakeContext()
         with mock.patch.dict(os.environ, {"OPENCODE_GO_API_KEY": "fixture-key"}):
@@ -173,7 +157,6 @@ class OpenCodeGoTests(QuotaTestCase):
             db.executemany("INSERT INTO credential VALUES (?, ?, ?, ?, ?, ?)", rows)
             db.commit()
         return path
-
     def test_opencode_go_reuses_running_service_for_the_active_official_workspace(self):
         password, workspace = "local-service-fixture", "workspace-fixture"
         info = {"version": "2.4.3", "pid": 1234}
@@ -182,20 +165,16 @@ class OpenCodeGoTests(QuotaTestCase):
                   for name, used in (("rolling", 0), ("weekly", 31.5), ("monthly", 100))}
         paths = ("/api/info", "/api/experimental/usage/limits")
         ctx = FakeContext()
-
         def respond(request):
             if request["url"].endswith(paths[0]):
                 return 200, info
             return 200, {"data": {"workspace": {"id": workspace}, "go": meters,
                                   "budgets": [{"name": "budget-fixture"}]}}
-
         ctx.respond = respond
         expected_auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
-
         def calls():
             return [(request["url"].split("127.0.0.1:48080")[1], request["headers"]["Authorization"])
                     for request in ctx.requests]
-
         with mock.patch.dict(os.environ, {
                 "TOKEI_OPENCODE_GO_QUOTA": "1", "XDG_DATA_HOME": str(self.root / "data"),
                 "XDG_STATE_HOME": str(self.root / "state"),
@@ -203,11 +182,9 @@ class OpenCodeGoTests(QuotaTestCase):
             registration = self.root / "state" / "opencode" / "service.json"
             registration.parent.mkdir(parents=True)
             service = {**info, "id": "service-fixture", "password": password, "url": "http://localhost:48080"}
-
             def write_registration():
                 registration.write_text(json.dumps(service), encoding="utf-8")
                 registration.chmod(0o600)
-
             credential = {"type": "oauth", "access": "oauth-fixture",
                           "metadata": {"orgID": workspace, "server": "https://opencode.ai/console"}}
             self.database([("account-fixture", "opencode", json.dumps(credential), 1, 1, 1)])
@@ -252,7 +229,6 @@ class OpenCodeGoTests(QuotaTestCase):
         # 已退役的环境变量里的 Key 不会被拿去查官方接口
         self.assertFalse([r for r in ctx.requests if "opencode.ai" in r["url"]])
         self.assertEqual(ctx.commands, [])
-
     def test_opencode_go_uses_the_active_local_go_key_or_opencode_environment(self):
         data = self.root / "custom"
         data.mkdir()
@@ -281,7 +257,6 @@ class OpenCodeGoTests(QuotaTestCase):
                 self.assertFalse(opencode_go.api_key(os.environ))
                 with mock.patch.dict(os.environ, {"OPENCODE_GO_API_KEY": "opencode-fixture"}):
                     self.assertEqual(opencode_go.api_key(os.environ), "opencode-fixture")
-
     def test_opencode_go_uses_official_used_percent_and_reset(self):
         payload = {"usage": {
             "monthly": {"percent": 0, "resetsAt": "2026-12-01T00:00:00.000Z"},
@@ -304,7 +279,6 @@ class OpenCodeGoTests(QuotaTestCase):
         payload["usage"]["weekly"]["resetsAt"] = "not a timestamp"
         self.assertEqual(len(opencode_go.normalize(payload, 123)["windows"]), 1)
         self.assertFalse(opencode_go.normalize({"usage": []}, 123)["available"])
-
     def test_opencode_go_locked_database_does_not_read_older_credentials(self):
         ctx = FakeContext()
         env = {"TOKEI_OPENCODE_GO_QUOTA": "1", "OPENCODE_API_KEY": "different-fixture",
@@ -316,7 +290,6 @@ class OpenCodeGoTests(QuotaTestCase):
                 self.assertEqual(opencode_go.fetch(ctx)["status"], "unavailable")
         self.assertEqual(ctx.requests, [])
         self.assertEqual(ctx.commands, [])
-
     def test_opencode_go_caches_by_key_and_handles_rejections_without_leaking_credentials(self):
         now = int(datetime(2026, 11, 21, 14, tzinfo=__import__("datetime").timezone.utc).timestamp())
         meters = {"usage": {"rolling": {"percent": 37, "resetsAt": "2026-11-21T14:02:00Z"}}}
@@ -333,7 +306,6 @@ class OpenCodeGoTests(QuotaTestCase):
             request.assert_called_once_with(ctx, "private-fixture-a")
             self.assertEqual(opencode_go.fetch(ctx), quota)
             self.assertEqual(request.call_count, 1)
-
             # 窗口已重置：即使还在正常有效期内也要重新查
             ctx.t += 120
             request.side_effect = TimeoutError("opaque-error-body private-fixture-a")
@@ -341,7 +313,6 @@ class OpenCodeGoTests(QuotaTestCase):
             self.assertTrue(stale["stale"])
             self.assertEqual(opencode_go.fetch(ctx), stale)
             self.assertEqual(request.call_count, 2)
-
             os.environ["OPENCODE_GO_API_KEY"] = "private-fixture-b"
             self.assertEqual(opencode_go.fetch(ctx)["status"], "unavailable")
             request.side_effect = None
@@ -361,7 +332,6 @@ class OpenCodeGoTests(QuotaTestCase):
         cache = self.cache_file.read_text(encoding="utf-8")
         self.assertNotIn("private-fixture", cache)
         self.assertNotIn("opaque-error-body", cache)
-
     def test_opencode_go_curl_passes_only_network_settings_and_pipes_the_key(self):
         key = "private-fixture"
         network = {"HTTPS_PROXY": "http://proxy.fixture:8080", "NO_PROXY": "localhost",
@@ -406,10 +376,8 @@ class HttpAndCacheTests(QuotaTestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return server
-
     def test_provider_http_does_not_follow_redirects_with_credentials(self):
         leaked = []
-
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path == "/start":
@@ -422,10 +390,8 @@ class HttpAndCacheTests(QuotaTestCase):
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"{}")
-
             def log_message(self, _format, *_args):
                 pass
-
         server = self.serve(Handler)
         url = f"http://127.0.0.1:{server.server_port}/start"
         with self.assertRaises(RuntimeError):
@@ -433,7 +399,6 @@ class HttpAndCacheTests(QuotaTestCase):
         self.assertEqual(common.json_request(Context(), url, headers={"Authorization": "Bearer secret"},
                                              with_status=True), (302, {}))
         self.assertEqual(leaked, [])
-
     def test_antigravity_csrf_bypasses_environment_and_system_proxies(self):
         import urllib.request
         token = "fixture-only-csrf"
@@ -640,7 +605,6 @@ class CursorTests(QuotaTestCase):
             connection.commit()
         with mock.patch.dict(os.environ, {"TOKEI_CURSOR_AUTH_DB": str(db_path)}):
             session = cursor.session(FakeContext())
-
         self.assertEqual(session["account"], "cursor@example.com")
         self.assertIn("WorkosCursorSessionToken=cursor-user%3A%3A", session["cookie"])
         summary = {
@@ -654,7 +618,6 @@ class CursorTests(QuotaTestCase):
             },
         }
         quota = cursor.normalize(summary, NOW, sess=session)
-
         self.assertTrue(quota["available"])
         self.assertEqual(quota["plan"], "Cursor Pro")
         self.assertEqual([row["id"] for row in quota["windows"]], ["cursor-auto", "cursor-api"])
@@ -663,29 +626,24 @@ class CursorTests(QuotaTestCase):
         self.assertEqual(quota["details"][0]["value"], "$3.88 / $20.00")
         self.assertEqual(quota["details"][1]["value"], "$4.50 / $10.00")
         self.assertIsNone(quota["windows"][1]["detail"])
-
     def test_cursor_total_spend_uses_percent_when_plan_used_is_allotment(self):
         quota = cursor.normalize({
             "membershipType": "pro_plus",
             "individualUsage": {"plan": {"used": 7000, "limit": 7000, "totalPercentUsed": 8.365737,
                                          "autoPercentUsed": 7.173333, "apiPercentUsed": 24.0}},
         }, NOW)
-
         self.assertEqual([row["id"] for row in quota["windows"]], ["cursor-auto", "cursor-api"])
         self.assertIsNone(quota["windows"][1]["detail"])
         self.assertEqual(quota["details"][0]["value"], "$16.80 / $70.00")
         self.assertEqual([row["used_pct"] for row in quota["windows"]], [7.173333, 24.0])
-
     def test_cursor_legacy_request_quota_overrides_token_percent(self):
         summary = {"membershipType": "pro",
                    "individualUsage": {"plan": {"used": 500, "limit": 1000, "totalPercentUsed": 50}}}
         legacy = {"gpt-4": {"numRequestsTotal": 240, "maxRequestUsage": 500}}
         quota = cursor.normalize(summary, NOW, request_usage=legacy)
-
         self.assertEqual(len(quota["windows"]), 1)
         self.assertEqual(quota["windows"][0]["used_pct"], 48.0)
         self.assertEqual(quota["windows"][0]["detail"], "240 / 500 requests")
-
     def test_cursor_fetch_uses_cookie_and_normalized_legacy_user_id(self):
         session = {
             "cookie": "WorkosCursorSessionToken=cursor-user%3A%3Atoken",
@@ -712,14 +670,11 @@ class CursorTests(QuotaTestCase):
             self.assertEqual(request["method"], "POST")
             self.assertEqual(request["headers"]["Origin"], "https://cursor.com")
             return 200, {"hasNonZeroIncludedLimit": False}
-
         ctx.respond = respond
         quota = cursor.fetch_quota(ctx, session)
-
         self.assertEqual(quota["windows"][0]["used_pct"], 24.0)
         self.assertEqual(len(ctx.requests), 5)
         self.assertEqual(quota["usage"]["ranges"]["today"]["tokens"], 0)
-
     def test_cursor_usage_events_map_tokens_cost_and_models(self):
         ctx = FakeContext(int(datetime(2026, 12, 15, 12, 0).timestamp()))
         stamp = int(ctx.now() * 1000)
@@ -731,9 +686,7 @@ class CursorTests(QuotaTestCase):
              "tokenUsage": {"inputTokens": 40, "outputTokens": 5, "cacheReadTokens": 0,
                             "cacheWriteTokens": 0, "totalCents": "2.5"}},
         ]
-
         today = cursor.usage_from_events(ctx, events)["ranges"]["today"]
-
         self.assertEqual(today["tokens"], 205)
         self.assertEqual(today["in"], 140)
         self.assertEqual(today["out"], 25)
@@ -743,7 +696,6 @@ class CursorTests(QuotaTestCase):
         self.assertAlmostEqual(today["cost"], 0.15)
         self.assertEqual(today["models"][0]["name"], "GPT-5.6 Sol")
         self.assertEqual(today["models"][0]["tokens"], 205)
-
 
 class ZedTests(QuotaTestCase):
     def test_zed_maps_limited_and_unlimited_prediction_plans(self):
@@ -757,17 +709,14 @@ class ZedTests(QuotaTestCase):
             },
         }
         quota = zed.normalize(payload, NOW)
-
         self.assertEqual(quota["plan"], "Zed Pro")
         self.assertEqual(quota["account"], "octocat")
         self.assertEqual(quota["windows"][0]["used_pct"], 24.0)
         self.assertEqual(quota["windows"][0]["detail"], "12 / 50 predictions")
-
         payload["plan"]["usage"]["edit_predictions"]["limit"] = "unlimited"
         unlimited = zed.normalize(payload, NOW)
         self.assertEqual(unlimited["windows"][0]["used_pct"], 0.0)
         self.assertEqual(unlimited["windows"][0]["detail"], "Unlimited")
-
     def test_zed_lists_plans_for_each_organization(self):
         payload = {
             "user": {"github_login": "octocat", "name": "Octo Cat"},
@@ -781,7 +730,6 @@ class ZedTests(QuotaTestCase):
                      "usage": {"edit_predictions": {"used": 2, "limit": {"limited": 10}}}},
         }
         quota = zed.normalize(payload, NOW)
-
         self.assertEqual(quota["plan"], "Zed Student + Zed VIP")
         self.assertEqual(quota["details"], [
             {"label": "账号", "value": "Octo Cat"},
@@ -789,7 +737,6 @@ class ZedTests(QuotaTestCase):
             {"label": "Zed VIP", "value": "Zed VIP"},
         ])
         self.assertEqual(quota["windows"][0]["used_pct"], 20.0)
-
     def test_zed_settings_reject_cross_origin_credentials(self):
         trusted = zed.connection({"credentials_url": "zed-preview-key", "server_url": "https://zed.dev"})
         self.assertEqual(trusted["service"], "zed-preview-key")
@@ -797,7 +744,6 @@ class ZedTests(QuotaTestCase):
         self.assertIsNone(zed.connection({"credentials_url": "https://zed.dev",
                                           "server_url": "https://attacker.example.com"}))
         self.assertIsNone(zed.connection({"server_url": "http://localhost:3000"}))
-
     def test_zed_fetch_sends_native_authorization_header(self):
         payload = {
             "user": {"id": 42, "github_login": "octocat", "name": None},
@@ -821,7 +767,6 @@ class ZedTests(QuotaTestCase):
         self.assertEqual(request["headers"]["User-Agent"], "Tokei/1.0")
         self.assertEqual(quota["windows"][0]["used_pct"], 10.0)
 
-
 class Sub2ApiAndZaiTests(QuotaTestCase):
     def test_sub2api_validates_url_and_maps_subscription_windows(self):
         self.assertEqual(sub2api.usage_url("https://api.example.com", "Asia/Taipei"),
@@ -840,13 +785,11 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
             },
             "usage": {"today": {"requests": 4, "total_tokens": 1200, "actual_cost": 1.25}},
         }, NOW)
-
         self.assertEqual(quota["plan"], "Claude Team")
         self.assertEqual([row["used_pct"] for row in quota["windows"][:3]], [20.0, 25.0, 30.0])
         self.assertEqual(quota["details"][0]["value"], "$42.50")
         self.assertEqual(quota["details"][2]["value"], "1,200")
         self.assertEqual(quota["details"][2]["secondary"], "$1.25")
-
     def test_sub2api_fetch_sends_bearer_key_to_normalized_usage_url(self):
         ctx = FakeContext()
         ctx.respond = lambda request: (200, {"isValid": True, "balance": 5})
@@ -859,7 +802,6 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertEqual(request["headers"]["Authorization"], "Bearer group-key")
         self.assertEqual(request["timeout"], 15)
         self.assertEqual(quota["details"][0]["value"], "$5.00")
-
     def test_zai_maps_session_weekly_and_mcp_limits(self):
         payload = {"code": 200, "success": True, "data": {"planName": "Pro", "limits": [
             {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 25, "nextResetTime": 1_785_816_000_000},
@@ -869,14 +811,12 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
              "usageDetails": [{"modelCode": "search-prime", "usage": 210}]},
         ]}}
         quota = zai.normalize(payload, NOW, region="global")
-
         self.assertEqual(quota["plan"], "Pro")
         self.assertEqual([row["used_pct"] for row in quota["windows"]], [25.0, 9.0, 22.4])
         self.assertEqual(quota["windows"][0]["window_minutes"], 300)
         self.assertEqual(quota["windows"][1]["window_minutes"], 10080)
         self.assertEqual(quota["windows"][2]["title"], "MCP")
         self.assertEqual(quota["details"][-1]["value"], "210")
-
     def test_zai_team_url_replaces_existing_type_parameter(self):
         # 旧脚本的接口地址可以带查询参数，团队范围要把已有的 type 换成 2；
         # 新采集器的地址由官方域名拼出来、不带查询参数，团队范围固定加 type=2，个人范围不带。
@@ -888,10 +828,8 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
         self.assertTrue(usage_url.startswith("https://api.z.ai/api/monitor/usage/model-usage?"))
         self.assertIn("type=3", usage_url)
         self.assertNotIn("type=", zai.model_usage_url("https://api.z.ai", "personal", datetime(2026, 12, 15, 12, 0)))
-
     def test_zai_team_fetch_sends_scope_headers_and_type(self):
         ctx = FakeContext()
-
         def respond(request):
             url = request["url"]
             self.assertEqual(request["headers"]["Authorization"], "Bearer zai-key")
@@ -909,11 +847,9 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
                                           "Z_AI_REGION": "global", "Z_AI_USAGE_SCOPE": "team",
                                           "Z_AI_ORGANIZATION": "org", "Z_AI_PROJECT": "project"}):
             quota = zai.fetch(ctx)
-
         self.assertEqual(quota["windows"][0]["used_pct"], 25.0)
         self.assertEqual(len(ctx.requests), 2)
         self.assertEqual(quota["usage"]["ranges"]["month"]["tokens"], 0)
-
     def test_zai_model_usage_maps_daily_ranges_and_models(self):
         today = datetime(2026, 12, 15, 8, 0)
         yesterday = today - timedelta(days=1)
@@ -922,9 +858,7 @@ class Sub2ApiAndZaiTests(QuotaTestCase):
             "modelDataList": [{"modelName": "glm-5.3", "tokensUsage": [100, 50]},
                               {"modelName": "glm-4.7", "tokensUsage": [20, None]}],
         }}
-
         usage = zai.model_usage(payload, Ranges(datetime(2026, 12, 15, 12, 0)))
-
         self.assertEqual(usage["ranges"]["today"]["tokens"], 120)
         self.assertEqual(usage["ranges"]["yesterday"]["tokens"], 50)
         self.assertEqual(usage["ranges"]["all"]["tokens"], 170)
@@ -964,7 +898,6 @@ class AntigravityTests(QuotaTestCase):
 
     def rows(self, groups):
         return antigravity.summary_quota({"groups": groups}, NOW)["windows"]
-
     def test_antigravity_parses_process_and_quota_summary(self):
         output = ("123 /Applications/Antigravity.app/Contents/Resources/language_server_macos_arm "
                   "--csrf_token language-token --app_data_dir antigravity "
@@ -974,7 +907,6 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(processes[0]["csrf_token"], "language-token")
         self.assertEqual(processes[0]["extension_port"], 64123)
         self.assertEqual(processes[0]["mode"], "ide")
-
         quota = antigravity.summary_quota({"response": {"groups": [
             {"displayName": "Gemini Models", "buckets": [
                 {"bucketId": "gemini-weekly", "displayName": "Weekly Limit",
@@ -985,7 +917,6 @@ class AntigravityTests(QuotaTestCase):
                 {"bucketId": "3p-weekly", "displayName": "Weekly Limit", "remaining": {"remainingFraction": 0.64}},
                 {"bucketId": "3p-5h", "displayName": "Five Hour Limit", "remaining": {"remainingFraction": 0.73}}]},
         ]}}, NOW)
-
         self.assertEqual([row["title"] for row in quota["windows"]],
                          ["Gemini 5h", "Gemini 周", "Claude/GPT 5h", "Claude/GPT 周"])
         self.assertEqual([row["used_pct"] for row in quota["windows"]], [9.0, 18.0, 27.0, 36.0])
@@ -993,7 +924,6 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(quota["windows"][1]["window_minutes"], 10080)
         self.assertEqual([row["cadence"] for row in quota["windows"]], ["5h", "week", "5h", "week"])
         self.assertEqual([row["group"] for row in quota["windows"]], ["gemini", "gemini", "3p", "3p"])
-
     def test_antigravity_flat_quota_summary_matches_live_response(self):
         quota = antigravity.summary_quota({"response": {"groups": [
             {"displayName": "Gemini Models", "buckets": [
@@ -1005,13 +935,11 @@ class AntigravityTests(QuotaTestCase):
                 {"bucketId": "3p-weekly", "remainingFraction": 1},
                 {"bucketId": "3p-5h", "remainingFraction": 1}]},
         ]}}, NOW)
-
         rows = quota["windows"]
         self.assertEqual([row["used_pct"] for row in rows], [1.01, 0.78433, 0.0, 0.0])
         self.assertTrue(all(row["usage_known"] for row in rows))
         self.assertTrue(all(row["detail"] is None for row in rows))
         self.assertIsNotNone(rows[1]["reset"])
-
     def test_antigravity_remaining_distinguishes_zero_full_and_unknown(self):
         for fields, used in [
             ({"remainingFraction": 0}, 100.0),
@@ -1030,7 +958,6 @@ class AntigravityTests(QuotaTestCase):
                 self.assertEqual(row["used_pct"], used)
                 self.assertEqual(row["usage_known"], used is not None)
                 self.assertEqual(row["detail"], "暂时无法读取" if used is None else None)
-
     def test_antigravity_refreshes_quota_cached_by_old_parser(self):
         # 缓存指纹里带着解析版本：旧版本存下的“读不出”缓存不会被新版本拿来用，要重新问一次。
         summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
@@ -1046,7 +973,6 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(len(ctx.requests), 2)
         self.assertEqual(antigravity.fetch(ctx), quota)
         self.assertEqual(len(ctx.requests), 2)
-
     def test_antigravity_only_keeps_four_official_shared_windows(self):
         rows = self.rows([
             {"displayName": "Gemini Models", "buckets": [
@@ -1059,7 +985,6 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual([row["title"] for row in rows], ["Gemini 5h", "Gemini 周", "Claude/GPT 5h", "Claude/GPT 周"])
         self.assertEqual([row["used_pct"] for row in rows], [10.0, 0.0, None, None])
         self.assertFalse(rows[2]["usage_known"])
-
     def test_antigravity_argon_weekly_is_separate_from_shared_gemini(self):
         rows = self.rows([
             {"displayName": "Gemini 4 Argon", "buckets": [
@@ -1078,7 +1003,6 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(rows[-1]["window_minutes"], 10080)
         self.assertEqual((rows[-1]["cadence"], rows[-1]["group"]), ("week", "gemini"))
         self.assertIsNotNone(rows[-1]["reset"])
-
     def test_antigravity_argon_exhaustion_does_not_slow_other_model_queries(self):
         quota = antigravity.summary_quota({"groups": [
             {"displayName": "Gemini Models", "buckets": [
@@ -1091,7 +1015,6 @@ class AntigravityTests(QuotaTestCase):
         common.save_quota("antigravity", "argon-fixture", quota, NOW - 500)
         self.assertIsNone(common.cached_quota("antigravity", "argon-fixture", 60, NOW))
         self.assertIsNone(common.latest_cached_quota("antigravity", 60, NOW))
-
     def test_antigravity_argon_preserves_unknown_full_and_disabled_states(self):
         for fields, expected in [
             ({"remainingFraction": 1}, 0.0),
@@ -1113,7 +1036,6 @@ class AntigravityTests(QuotaTestCase):
                 {"bucketId": "gemini-argon-wtu-weekly", "disabled": True, "remainingFraction": 0}]},
         ])
         self.assertEqual(len(rows), 4)
-
     def test_antigravity_argon_refreshes_cached_four_window_summary(self):
         summary = {"groups": [{"displayName": "Gemini 4 Argon", "buckets": [
             {"bucketId": "gemini-argon-wtu-weekly", "window": "weekly", "remainingFraction": 1}]}]}
@@ -1125,7 +1047,6 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(quota["windows"][-1]["id"], "antigravity-gemini-argon-weekly")
         self.assertEqual(quota["windows"][-1]["used_pct"], 0.0)
         self.assertEqual(len(ctx.requests), 2)
-
     def test_antigravity_summary_failure_keeps_stale_groups_not_model_rows(self):
         summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
             {"bucketId": "gemini-weekly", "remainingFraction": 1, "resetTime": NOW + 5 * 86400},
@@ -1155,7 +1076,6 @@ class AntigravityTests(QuotaTestCase):
         with self.assertRaises(TimeoutError):
             antigravity.fetch(ctx)
         self.assertTrue(ctx.requests)
-
     def test_antigravity_user_status_only_supplies_account_identity(self):
         identity = antigravity.identity({"userStatus": {
             "email": "test@example.com", "userTier": {"name": "Google AI Pro"},
@@ -1163,26 +1083,19 @@ class AntigravityTests(QuotaTestCase):
                 {"label": "Gemini Pro", "quotaInfo": {"remainingFraction": 1}}]},
         }})
         self.assertEqual(identity, {"plan": "Google AI Pro", "account": "test@example.com"})
-
     def test_antigravity_scan_skips_ps_after_an_empty_result(self):
         ctx = FakeContext()
         ctx.run_result = lambda argv: Completed(0, b"")
-
         def scans():
             return len([c for c in ctx.commands if c["argv"][0] == "/bin/ps"])
-
         self.assertEqual(antigravity.running_processes(ctx, 1000, None), [])
         self.assertEqual(scans(), 1)
-
         self.assertEqual(antigravity.running_processes(ctx, 1080, None), [])
         self.assertEqual(scans(), 1)
-
         antigravity.running_processes(ctx, 1000 + antigravity.SCAN_MISS_TTL, None)
         self.assertEqual(scans(), 2)
-
         antigravity.running_processes(ctx, 500, None)
         self.assertEqual(scans(), 3)
-
     def test_antigravity_scan_cache_never_hides_a_running_process(self):
         ctx = FakeContext()
         output = PS_IDE.format(pid=321, token="language-token")
@@ -1190,11 +1103,9 @@ class AntigravityTests(QuotaTestCase):
         scan_cache = self.state / antigravity.SCAN_FILE
         self.state.mkdir(parents=True, exist_ok=True)
         scan_cache.write_text(json.dumps({"empty_at": 900}), encoding="utf-8")
-
         processes = antigravity.running_processes(ctx, 2000, None)
         self.assertEqual([item["pid"] for item in processes], [321])
         self.assertFalse(scan_cache.exists())
-
         antigravity.running_processes(ctx, 2001, None)
         self.assertEqual(len(ctx.commands), 2)
         self.assertEqual(ctx.commands[-1]["argv"], ["/bin/ps", "-ax", "-o", "pid=,command="])
@@ -1211,7 +1122,6 @@ class AntigravityTests(QuotaTestCase):
         self.assertEqual(request["headers"]["X-Codeium-Csrf-Token"], "csrf-token")
         self.assertEqual(request["headers"]["Connect-Protocol-Version"], "1")
         self.assertTrue(request["insecure"])
-
     def test_antigravity_endpoints_dual_protocol_and_csrf(self):
         ctx = FakeContext()
         process = {"pid": 999, "csrf_token": "token-xyz", "ls_port": 63041, "ports": [63040, 63041]}
@@ -1224,7 +1134,6 @@ class AntigravityTests(QuotaTestCase):
         endpoints = antigravity.endpoints(ctx, {"pid": 999, "csrf_token": "", "ports": [63040]}, 1.0)
         self.assertIn(("http", 63040, "", False), endpoints)
         self.assertIn(("https", 63040, "", False), endpoints)
-
     def test_antigravity_daemon_file_supplies_token_and_ports(self):
         daemon = self.root / ".gemini" / "antigravity" / "daemon"
         daemon.mkdir(parents=True)
@@ -1236,13 +1145,11 @@ class AntigravityTests(QuotaTestCase):
             entries = antigravity.daemon_credentials(ctx)
             processes = antigravity._add_daemons(ctx, [], entries, None)
             endpoints = antigravity.endpoints(ctx, processes[0], 1.0)
-
         self.assertEqual(entries[0]["token"], "daemon-token")
         self.assertEqual(processes[0]["pid"], 4321)
         self.assertEqual(processes[0]["csrf_token"], "daemon-token")
         self.assertIn(("https", 63041, "daemon-token", True), endpoints)
         self.assertIn(("http", 63042, "daemon-token", True), endpoints)
-
     def test_antigravity_daemon_file_with_dead_pid_is_ignored(self):
         daemon = self.root / ".gemini" / "antigravity" / "daemon"
         daemon.mkdir(parents=True)
@@ -1251,21 +1158,17 @@ class AntigravityTests(QuotaTestCase):
         ctx = FakeContext()   # FakeSystem：谁都不活着
         entries = antigravity.daemon_credentials(ctx)
         processes = antigravity._add_daemons(ctx, [], entries, None)
-
         self.assertEqual(entries, [])
         self.assertEqual(processes, [])
-
     def test_antigravity_endpoints_ignore_dead_ls_port(self):
         ctx = FakeContext()
         process = {"pid": 9, "csrf_token": "token", "ls_port": 54570, "ports": [51213], "daemon_ports": []}
         endpoints = antigravity.endpoints(ctx, process, 1.0)
         self.assertEqual({port for _scheme, port, _csrf, _required in endpoints}, {51213})
         self.assertIn(("https", 51213, "token", True), endpoints)
-
         # 旧版从环境变量里拿的 LS 地址（ls_port）不再使用：没有监听表就没有端点。
         unknown = {"pid": 9, "csrf_token": "token", "ls_port": 54570, "ports": []}
         self.assertEqual(antigravity.endpoints(ctx, unknown, 1.0), [])
-
     def test_antigravity_fetch_surfaces_csrf_rejection_without_writing_tokens(self):
         ctx = self.agy_ctx(process=PS_IDE.format(pid=777, token="bad-token"))
         answers = iter([OSError("SSL record layer failure"), (401, {})])
@@ -1278,7 +1181,6 @@ class AntigravityTests(QuotaTestCase):
         for path in written:
             self.assertNotIn("bad-token", path.read_text(encoding="utf-8", errors="replace"))
         self.assertIn("HTTP 401", str(raised.exception))
-
     def test_antigravity_fetch_fallback_on_http_or_ssl_error(self):
         summary = {"groups": [{"displayName": "Gemini Models", "buckets": [
             {"bucketId": "gemini-5h", "remainingFraction": 0.8}]}]}
@@ -1297,7 +1199,3 @@ class AntigravityTests(QuotaTestCase):
         rows = antigravity.parse_processes("7 /x/agy -p /usage --output-format json\n8 /x/agy -p hello\n")
         self.assertEqual([row["probe"] for row in rows], [True, False])
         self.assertEqual(antigravity_probe.PROBE_ARGS, ("-p", "/usage", "--output-format", "json"))
-
-
-if __name__ == "__main__":
-    unittest.main()

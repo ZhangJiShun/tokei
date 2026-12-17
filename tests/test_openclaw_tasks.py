@@ -1,15 +1,10 @@
 """OpenClaw 采集（新采集器 collector.tools.openclaw）：任务库、代理库、旧版 JSONL、zstd 正文、缓存与账本。"""
 
-import json
-import os
-import sqlite3
-import sys
-import unittest
+import json, os, sqlite3, sys, unittest
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
-
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
     if _path not in sys.path:
@@ -22,7 +17,6 @@ from collector.core.cache import ToolCache  # noqa: E402
 from collector.core.pricing import PriceBook  # noqa: E402
 from collector.tools import openclaw  # noqa: E402
 from rewrite_support import CollectorTestCase  # noqa: E402
-
 try:
     import zstandard as _zstandard
 except ImportError:
@@ -31,14 +25,12 @@ try:
     from compression import zstd as _stdlib_zstd
 except ImportError:
     _stdlib_zstd = None
-
 NOW = datetime(2026, 12, 15, 9, 0).astimezone()
 TODAY = NOW.date().isoformat()
 
 
 def millis(moment):
     return int(moment.timestamp() * 1000)
-
 
 def usage_event(event_id, timestamp, usage, role="assistant", model=None, response_model=None):
     message = {"role": role, "usage": usage}
@@ -64,7 +56,6 @@ class OpenClawBase(CollectorTestCase):
 
     def cached(self):
         return ToolCache(openclaw.TOOL, openclaw.RULES_VERSION, self.cache, valid_entry=openclaw.valid_entry).load()
-
     def create_database(self, path, created_ms, statuses, with_tasks=True):
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path)) as connection:
@@ -75,7 +66,6 @@ class OpenClawBase(CollectorTestCase):
             else:
                 connection.execute("CREATE TABLE metadata (key TEXT, value TEXT)")
             connection.commit()
-
     def add_agent_registry(self, state_db, paths):
         state_db.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(state_db)) as connection:
@@ -128,17 +118,13 @@ class OpenClawBase(CollectorTestCase):
             if fts_event is not None:
                 connection.execute("INSERT INTO session_transcript_fts VALUES (?)", (json.dumps(fts_event),))
             connection.commit()
-
     def write_jsonl(self, path, session_id, events):
         path.parent.mkdir(parents=True, exist_ok=True)
         rows = [{"type": "session", "id": session_id, "timestamp": NOW.isoformat()}] + events
         path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-
-
 class OpenClawTaskTests(OpenClawBase):
     def sqlite_entries(self):
         return [entry for entry in self.cached().files.values() if entry.get("kind") == "sqlite"]
-
     def test_prefers_new_database_and_accepts_current_statuses(self):
         root = Path(self.work) / "db # % folder"
         os.environ["OPENCLAW_STATE_DIR"] = str(root)
@@ -148,14 +134,12 @@ class OpenClawTaskTests(OpenClawBase):
         today = self.scan()["ranges"]["today"]
         self.assertEqual(openclaw.task_database(openclaw.database_candidates(str(root))), str(state_db))
         self.assertEqual((today["tasks"], today["completed"], today["failed"]), (5, 3, 2))
-
     def test_falls_back_when_new_database_is_missing_or_has_no_task_table(self):
         self.create_database(self.state_db, millis(NOW), [], with_tasks=False)
         self.create_database(self.legacy_db, millis(NOW), ["completed", "failed"])
         today = self.scan()["ranges"]["today"]
         self.assertEqual(openclaw.task_database(openclaw.database_candidates(str(self.root))), str(self.legacy_db))
         self.assertEqual((today["tasks"], today["completed"], today["failed"]), (2, 1, 1))
-
     def test_falls_back_when_new_task_table_has_an_incompatible_schema(self):
         self.state_db.parent.mkdir(parents=True)
         with closing(sqlite3.connect(self.state_db)) as connection:
@@ -165,7 +149,6 @@ class OpenClawTaskTests(OpenClawBase):
         result = self.scan()
         self.assertEqual(openclaw.task_database(openclaw.database_candidates(str(self.root))), str(self.legacy_db))
         self.assertEqual(result["ranges"]["today"]["completed"], 1)
-
     def test_does_not_reuse_legacy_counts_when_new_database_read_fails(self):
         self.create_database(self.legacy_db, millis(NOW), ["completed"])
         self.assertEqual(self.scan()["ranges"]["today"]["tasks"], 1)
@@ -174,7 +157,6 @@ class OpenClawTaskTests(OpenClawBase):
             result = self.scan()
         # 新库读失败：不拿旧库留下的数顶上
         self.assertEqual(result["ranges"]["today"]["tasks"], 0)
-
     def test_discovers_relative_agent_database_and_reads_only_transcript_usage(self):
         created_ms = millis(NOW - timedelta(days=1))
         usage = {"input": 0, "output": 0, "cacheRead": 40, "cacheWrite": 3, "reasoningTokens": 7,
@@ -205,7 +187,6 @@ class OpenClawTaskTests(OpenClawBase):
         self.assertIn(self.book.identity("vendor/example-session-model"), result["days"][TODAY]["models"])
         # 登记了两次的同一个库只读一份
         self.assertEqual(len(self.sqlite_entries()), 1)
-
     def test_response_model_precedes_message_model_and_unknown_stays_unknown(self):
         self.create_database(self.state_db, millis(NOW), [], with_tasks=False)
         self.add_agent_registry(self.state_db, [os.path.relpath(self.agent_db, self.root)])
@@ -219,7 +200,6 @@ class OpenClawTaskTests(OpenClawBase):
         self.assertIn(self.book.identity("vendor/example-response-model"), models)
         self.assertNotIn(self.book.identity("vendor/example-message-model"), models)
         self.assertIn("unknown", models)
-
     def test_relative_agent_path_uses_openclaw_root_when_registry_is_overridden(self):
         registry = Path(self.work) / "registry-copy.sqlite"
         os.environ["TOKEI_OPENCLAW_DB"] = str(registry)
@@ -228,7 +208,6 @@ class OpenClawTaskTests(OpenClawBase):
         event = usage_event("event-custom-root", NOW, {"input": 9, "output": 0, "totalTokens": 9, "cost": {"total": 0}})
         self.create_agent_database(self.agent_db, [("session-custom-root", event, millis(NOW))])
         self.assertEqual(self.scan()["ranges"]["today"]["in"], 9)
-
     def test_reasoning_tokens_are_output_subset_for_totals_hours_and_cost(self):
         book = PriceBook(catalog={"models": {"vendor/example-priced": {
             "in": 1.0, "out": 2.0, "cache_read": 3.0, "cache_write": 4.0}}}, overrides={}, official={})
@@ -252,7 +231,6 @@ class OpenClawTaskTests(OpenClawBase):
         self.assertEqual(report["models"][0]["tokens"], 30)
         self.assertEqual(review["total_tokens"], 30)
         self.assertEqual(review["top_model"]["tokens"], 30)
-
     def test_openclaw_state_dir_controls_defaults_and_relative_registry_paths(self):
         fixture = Path(self.work)
         home = Path(self.home)
@@ -287,7 +265,6 @@ class OpenClawTaskTests(OpenClawBase):
                     self.assertEqual(openclaw.database_candidates(openclaw.state_dir()),
                                      [str(state_root / "state" / "openclaw.sqlite"),
                                       str(state_root / "tasks" / "runs.sqlite")])
-
     def test_openclaw_card_treats_reasoning_as_output_detail(self):
         root = Path(__file__).resolve().parents[1]
         panel = "\n".join(p.read_text(encoding="utf-8")
@@ -297,7 +274,6 @@ class OpenClawTaskTests(OpenClawBase):
         self.assertIn("r.in + r.out + r.cr + r.cw", block)
         self.assertNotIn("CostHeadline(value: Fmt.human(r.in + r.out + r.cr + r.cw + r.reason)", block)
         self.assertIn("reasonIncludedInOutput: true", block)
-
     def test_sqlite_and_jsonl_choose_one_copy_per_session(self):
         self.create_database(self.state_db, millis(NOW), [], with_tasks=False)
         self.add_agent_registry(self.state_db, [os.path.relpath(self.agent_db, self.root)])
@@ -315,7 +291,6 @@ class OpenClawTaskTests(OpenClawBase):
         today = self.scan()["ranges"]["today"]
         self.assertEqual(today["in"], 17)
         self.assertEqual(today["sessions"], 2)
-
     def test_agent_wal_change_invalidates_cached_usage(self):
         self.create_database(self.state_db, millis(NOW), [], with_tasks=False)
         self.add_agent_registry(self.state_db, [os.path.relpath(self.agent_db, self.root)])
@@ -337,7 +312,6 @@ class OpenClawTaskTests(OpenClawBase):
         self.assertEqual(initial["ranges"]["today"]["in"], 3)
         self.assertEqual(refreshed["ranges"]["today"]["in"], 7)
         self.assertIn("-wal", self.sqlite_entries()[0]["sig"])
-
     def test_legacy_jsonl_remains_supported_without_registry(self):
         event = usage_event("legacy-event", NOW, {"input": 2, "output": 3, "cacheRead": 4, "cacheWrite": 5,
                                                   "reasoningTokens": 6, "totalTokens": 20, "cost": {"total": 0.2}},
@@ -347,7 +321,6 @@ class OpenClawTaskTests(OpenClawBase):
         self.assertEqual((today["in"], today["out"], today["cr"], today["cw"], today["reason"]), (2, 3, 4, 5, 6))
         self.assertEqual(today["sessions"], 1)
         self.assertAlmostEqual(today["cost"], 0.2)
-
     def test_new_openclaw_ledger_version_can_replace_old_duplicate_high_water(self):
         old = {"in": 100, "out": 20, "cr": 0, "cw": 0, "reason": 0, "cost": 1.0, "models": {}, "hours": [0] * 24}
         new = {"in": 10, "out": 2, "cr": 0, "cw": 0, "reason": 1, "cost": 0.1, "models": {}, "hours": [0] * 24,
@@ -371,7 +344,6 @@ class OpenClawZstdTests(OpenClawBase):
                  "totalTokens": 150, "cost": {"total": 0.75}}
         usage.update(fields)
         return usage_event(event_id, NOW, usage)
-
     def test_reads_zstd_stored_transcript_events(self):
         """event_json 为 NULL 时正文在 event_zstd，用量事件不能被丢弃。"""
         usage = {"input": 120, "output": 30, "cacheRead": 40, "cacheWrite": 0, "reasoningTokens": 7,
@@ -382,7 +354,6 @@ class OpenClawZstdTests(OpenClawBase):
         self.assertEqual((today["in"], today["out"], today["cr"], today["cw"], today["reason"]), (120, 30, 40, 0, 7))
         self.assertAlmostEqual(today["cost"], 0.75)
         self.assertEqual(today["sessions"], 1)
-
     def test_mixed_json_and_zstd_events_are_deduplicated(self):
         """两种存储并存时按事件 id 去重，不会把同一事件算两次。"""
         small = {"input": 100, "output": 10, "cacheRead": 0, "cacheWrite": 0, "reasoningTokens": 0,
@@ -396,14 +367,12 @@ class OpenClawZstdTests(OpenClawBase):
         today = self.scan()["ranges"]["today"]
         # evt-json(100) 只计一次（重复行被 id 去重），加 evt-zstd(500)
         self.assertEqual((today["in"], today["out"]), (600, 60))
-
     def test_zstd_events_skipped_when_dependency_missing(self):
         """没有解码器时安全降级：不报错，只是读不到压缩事件。"""
         self.zstd_fixture([("session-zstd", self.plain_usage("zstd-usage"), millis(NOW - timedelta(days=1)))])
         with mock.patch.object(openclaw, "_zstd_module", return_value=None):
             today = self.scan()["ranges"]["today"]
         self.assertEqual((today["in"], today["out"]), (0, 0))
-
     def test_parser_version_bump_rescans_stale_cached_sessions(self):
         """上一版口径写下的缓存（版本号落后）必须被重扫，才能补回压缩事件。"""
         self.zstd_fixture([("session-zstd", self.plain_usage("zstd-usage"), millis(NOW - timedelta(days=1)))])
@@ -415,7 +384,6 @@ class OpenClawZstdTests(OpenClawBase):
         self.assertEqual((today["in"], today["out"]), (120, 30))
         self.assertNotEqual(ToolCache(openclaw.TOOL, openclaw.RULES_VERSION, self.cache,
                                       valid_entry=openclaw.valid_entry).load().files[key]["sig"], "stale-signature")
-
     def test_decoder_recovery_rescans_unchanged_database(self):
         """进程里新装上解码器后，没变过的库也要重读，把之前跳过的压缩事件补回来。"""
         if _stdlib_zstd is None:
@@ -442,7 +410,3 @@ class OpenClawDecoderTests(unittest.TestCase):
         """只接受 zstd 魔数开头的 BLOB，其余一律返回 None。"""
         for blob in (b"not-zstd", b"", None, "a string"):
             self.assertIsNone(openclaw.inflate(blob))
-
-
-if __name__ == "__main__":
-    unittest.main()

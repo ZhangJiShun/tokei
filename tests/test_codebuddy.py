@@ -1,12 +1,8 @@
 """CodeBuddy 采集（新采集器 collector.tools.workbuddy.scan_codebuddy）：原始用量与点数、同一次生成去重、统计页点数与美元分开、账本留存。"""
 
-import json
-import os
-import sys
-import unittest
+import json, os, sys, unittest
 from datetime import date
 from pathlib import Path
-
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
     if _path not in sys.path:
@@ -21,8 +17,6 @@ from rewrite_support import CollectorTestCase  # noqa: E402
 
 def total(usage):
     return usage["in"] + usage["out"] + usage["cr"] + usage["cw"] + usage.get("reason", 0)
-
-
 def codebuddy_item(item_id, message_id, timestamp, input_tokens, output_tokens,
                    cached=0, credits=0.0, session_id="session-1",
                    model_id="fictional-codebuddy-model"):
@@ -61,8 +55,6 @@ def codebuddy_item(item_id, message_id, timestamp, input_tokens, output_tokens,
             },
         },
     }
-
-
 class CodeBuddyUsageTests(CollectorTestCase):
     def setUp(self):
         super().setUp()
@@ -89,7 +81,6 @@ class CodeBuddyUsageTests(CollectorTestCase):
         self.assertEqual(total(record), 120)
         self.write("project/main.jsonl", item)
         self.assertEqual(self.scan()["ranges"]["all"]["cost"], 0)   # 没有精确价的型号美元记 0
-
     def test_scan_dedupes_same_generation_and_keeps_codebuddy_credits(self):
         timestamp = "2026-09-17T12:00:00+08:00"
         first = codebuddy_item("entry-1", "generation-1", timestamp, 100, 20, cached=40, credits=1.25)
@@ -104,7 +95,6 @@ class CodeBuddyUsageTests(CollectorTestCase):
         from collector.core.cache import ToolCache
         saved = ToolCache("codebuddy", workbuddy.RULES_VERSION, self.cache, valid_entry=workbuddy.valid_entry).load()
         self.assertEqual(len(saved.files), 2)
-
     def test_dashboard_keeps_codebuddy_credits_separate_from_usd_cost(self):
         self.write("project/main.jsonl", codebuddy_item("entry-1", "generation-1", "2026-09-17T12:00:00+08:00",
                                                        100, 20, cached=40, credits=1.25))
@@ -117,14 +107,12 @@ class CodeBuddyUsageTests(CollectorTestCase):
         self.assertAlmostEqual(row["cb_credits"], 1.25)
         model = next(item for item in dashboard["models"] if item["tool"] == "codebuddy")
         self.assertAlmostEqual(model["credits"], 1.25)
-
     def test_credit_only_event_is_preserved(self):
         item = codebuddy_item("credit-only", "generation-credit", "2026-09-17T12:00:00+08:00", 0, 0, credits=0.75)
         record = workbuddy.usage_of(item, model_id_first=True)
         self.assertIsNotNone(record)
         self.assertEqual(total(record), 0)
         self.assertAlmostEqual(record["credits"], 0.75)
-
     def test_same_generation_across_cloned_sessions_is_counted_once(self):
         first = codebuddy_item("entry-1", "generation-cloned", "2026-09-17T12:00:00+08:00", 100, 20, cached=40,
                                credits=1.25, session_id="session-a")
@@ -136,7 +124,6 @@ class CodeBuddyUsageTests(CollectorTestCase):
         self.assertEqual(total(usage), 120)
         self.assertAlmostEqual(usage["credits"], 1.25)
         self.assertEqual(usage["sessions"], 1)
-
     def test_ledger_retains_tokens_and_credits_after_root_removal(self):
         path = self.write("project/session.jsonl", codebuddy_item("entry-1", "generation-1",
                                                                  "2026-09-17T12:00:00+08:00", 100, 20, cached=40,
@@ -169,13 +156,8 @@ class CodeBuddyUsageTests(CollectorTestCase):
         from collector.core.cache import ToolCache
         left = ToolCache("codebuddy", workbuddy.RULES_VERSION, self.cache, valid_entry=workbuddy.valid_entry).load()
         self.assertEqual(left.files, {})
-
     def test_card_remains_active_for_ledger_only_tokens(self):
         source = (Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei" / "PanelView.swift").read_text()
         start = source.index('plain("codebuddy"')
         end = source.index('plain("deepseek_harness"', start)
         self.assertIn("codeBuddyR.totalTokens > 0", source[start:end])
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -5,17 +5,9 @@ collector/grok_bot_import.py、collector/core/provider_days.py。全部用临时
 不碰钥匙串、不联网、不读真实 ~/.tokei。
 """
 
-import csv
-import io
-import json
-import os
-import subprocess
-import sys
-import time
-import unittest
+import csv, io, json, os, subprocess, sys, time, unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
-
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "collector"))
 
 from collector import grok_bot_import  # noqa: E402
@@ -30,13 +22,10 @@ from rewrite_support import CollectorTestCase  # noqa: E402
 
 ACCOUNT = "b" * 64
 ROOT_NAME = "sand-client-persistence"
-
-
 class FixedContext(Context):
     def __init__(self, env, moment):
         super().__init__(env=env)
         self.moment = moment
-
     def now(self):
         return self.moment
 
@@ -133,7 +122,6 @@ class GrokBotTests(GrokBotCase):
 
         result = grok_bot_tool.scan(self.book, self.ranges, cache_dir=self.cache)
         again = grok_bot_tool.scan(self.book, self.ranges, cache_dir=self.cache)
-
         today = result["ranges"]["today"]
         self.assertEqual((today["sessions"], today["turns"], today["calls"], today["tools"], today["duration"]),
                          (1, 2, 2, 1, 4))
@@ -157,24 +145,20 @@ class GrokBotTests(GrokBotCase):
             "hasNonZeroIncludedLimit": True, "usagePercent": 12.5,
             "currentPeriodStart": int(start.timestamp()), "nextResetTimestampUtc": int(reset.timestamp()),
             "grokPlanLabel": "X Premium+"}, 1_800_000_000)
-
         self.assertTrue(quota["available"])
         self.assertEqual(quota["plan"], "X Premium+")
         self.assertEqual(quota["windows"][0]["used_pct"], 12.5)
         self.assertEqual(quota["windows"][0]["window_minutes"], 7 * 24 * 60)
         self.assertIsNone(quota["account"])
-
     def test_missing_included_allowance_does_not_report_fake_quota(self):
         self.assertEqual(grok_bot.normalize_sand({"hasNonZeroIncludedLimit": False, "usagePercent": 0},
                                                  self.now.timestamp()), {})
-
     def test_bridge_usage_adds_official_tokens_models_and_cost(self):
         event = {"timestamp": str(int(self.now.timestamp() * 1000)), "model": "grok-code-fast-1",
                  "clientType": "sand",
                  "tokenUsage": {"inputTokens": 100, "outputTokens": 20, "cacheReadTokens": 300,
                                 "cacheWriteTokens": 10, "totalCents": 1.5}}
         data = grok_bot.from_payload(self.ctx(), self.sand_payload([event, dict(event)]))
-
         today = data["usage"]["ranges"]["today"]
         self.assertTrue(data["available"])
         self.assertEqual(today["tokens"], 430)
@@ -182,15 +166,12 @@ class GrokBotTests(GrokBotCase):
         self.assertEqual(today["cost"], 0.015)
         self.assertEqual(today["models"][0]["name"], "Grok Code Fast 1")
         self.assertEqual(data["usage"]["ranges"]["all"]["coverage"], "本年")
-
     def test_bridge_usage_is_kept_when_quota_is_unavailable(self):
         payload = {"quotaFetched": False, "usageFetched": True,
                    "usageEventsDisplay": [self.event(10, 5, model="grok-code-fast-1")]}
         data = grok_bot.from_payload(self.ctx(), payload)
-
         self.assertFalse(data["available"])
         self.assertEqual(data["usage"]["ranges"]["today"]["tokens"], 15)
-
     def test_usage_only_reply_preserves_current_quota_for_the_same_authorization(self):
         now = int(self.now.timestamp())
         old = grok_bot.normalize_sand({"usagePercent": 53, "nextResetTimestampUtc": now + 3600}, now - 60,
@@ -210,7 +191,6 @@ class GrokBotTests(GrokBotCase):
         common.save_quota(grok_bot.PROVIDER, "account-one", old, now)
         no_limit = {**payload, "quotaFetched": True, "sandUsage": {"hasNonZeroIncludedLimit": False}}
         self.assertFalse(grok_bot._use_result(ctx, no_limit, "account-one").get("available"))
-
     def test_provider_scan_uses_native_grok_bot_without_cursor_login(self):
         native = {"available": True, "windows": [], "source": "grok-bot-api"}
         ctx = self.ctx(TOKEI_CURSOR_QUOTA="0")
@@ -221,7 +201,6 @@ class GrokBotTests(GrokBotCase):
         native_quota.assert_called_once_with(ctx)
         session.assert_not_called()
         fetch_cursor.assert_not_called()
-
     def test_native_grok_bot_login_is_preferred_and_cached(self):
         reset = self.now + timedelta(days=7)
         payload = {"hasNonZeroIncludedLimit": True, "usagePercent": 37.5,
@@ -232,14 +211,12 @@ class GrokBotTests(GrokBotCase):
                 mock.patch.object(cursor, "session") as session:
             first = grok_bot.native_quota(ctx)
             second = grok_bot.native_quota(ctx)
-
         self.assertEqual(first["windows"][0]["used_pct"], 37.5)
         self.assertEqual(first["source"], "grok-bot-api")
         self.assertEqual(second, first)
         poll.assert_called_once_with(ctx, self.marker())
         start.assert_not_called()
         session.assert_not_called()
-
     def test_active_account_id_comes_from_plaintext_account_index(self):
         account_id = "b" * 64
         with open(self.secrets, "w", encoding="utf-8") as handle:
@@ -267,23 +244,19 @@ class GrokBotTests(GrokBotCase):
         common.save_quota(grok_bot.PROVIDER, "old-marker", cached, self.now.timestamp())
         os.remove(self.marker_file)
         quota = grok_bot.native_quota(self.ctx())
-
         self.assertTrue(quota["stale"])
         self.assertEqual(quota["source"], "cache")
         self.assertEqual(quota["usage"]["ranges"]["today"]["tokens"], 120)
-
     def test_historical_usage_has_no_quota_expiry(self):
         cached = grok_bot.from_payload(
             self.ctx(), self.sand_payload([self.event(100, 20)], updated=int(self.now.timestamp()) - 2 * 3600))
         common.save_quota(grok_bot.PROVIDER, "old-marker", cached, self.now.timestamp() - 400 * 24 * 3600)
         os.remove(self.marker_file)
         quota = grok_bot.native_quota(self.ctx())
-
         self.assertFalse(quota["available"])
         self.assertEqual(quota["windows"], [])
         self.assertTrue(quota["stale"])
         self.assertEqual(quota["usage"]["ranges"]["today"]["tokens"], 120)
-
     def test_missing_authorization_marker_never_launches_a_helper(self):
         os.remove(self.marker_file)
         ctx = self.ctx()
@@ -294,7 +267,6 @@ class GrokBotTests(GrokBotCase):
                 self.assertEqual(grok_bot.native_quota(ctx), {})
         for guard in (poll, start, spawn, session, ctx.run):
             guard.assert_not_called()
-
     def test_missing_account_does_not_probe_other_keychain_credentials(self):
         self.write_secrets(None)
         ctx = self.ctx()
@@ -319,7 +291,6 @@ class GrokBotTests(GrokBotCase):
             self.assertIsNone(helper.helper_path(ctx))
         for guard in (poll, spawn, session, ctx.run):
             guard.assert_not_called()
-
     def test_confirmed_empty_native_quota_does_not_fall_back_to_cursor(self):
         payload = {"hasNonZeroIncludedLimit": False, "usagePercent": 0}
         ctx = self.ctx()
@@ -347,14 +318,10 @@ class GrokBotTests(GrokBotCase):
         # 超过 1 小时就不再兜底
         common.save_quota(grok_bot.PROVIDER, cursor_marker, cached, self.now.timestamp() - 2 * 3600)
         self.assertEqual(grok_bot.native_quota(self.ctx()), {})
-
-
 class GrokBotBackgroundHelperTests(GrokBotCase):
     """助手拉全年用量可能要一分多钟：放到后台跑，不拖住刷新，也不因超时丢结果。"""
-
     PAYLOAD = {"quotaFetched": True, "usageFetched": False,
                "sandUsage": {"hasNonZeroIncludedLimit": True, "usagePercent": 42}}
-
     def helper_script(self, delay=0.0, exit_code=0):
         script = os.path.join(self.work, "helper.sh")
         counter = os.path.join(self.work, "runs")
@@ -370,7 +337,6 @@ class GrokBotBackgroundHelperTests(GrokBotCase):
     def runs(self, counter):
         with open(counter, encoding="utf-8") as handle:
             return handle.read().count("run")
-
     def test_a_slow_helper_finishes_in_the_background_and_is_picked_up_next_round(self):
         script, counter = self.helper_script(delay=1.0)
         ctx = self.ctx(TOKEI_GROK_BOT_HELPER=script)
@@ -382,7 +348,6 @@ class GrokBotBackgroundHelperTests(GrokBotCase):
         self.assertEqual(first, {}, "当轮没跑完：先用上一次的结果（这里没有）")
         self.assertEqual(second["windows"][0]["used_pct"], 42, "下一轮取到后台跑完的结果")
         self.assertEqual(self.runs(counter), 1, "在跑的时候不重复启动")
-
     def test_a_fast_helper_is_still_answered_in_the_same_round(self):
         script, _ = self.helper_script(delay=0)
         ctx = self.ctx(TOKEI_GROK_BOT_HELPER=script)
@@ -390,7 +355,6 @@ class GrokBotBackgroundHelperTests(GrokBotCase):
         with mock.patch.object(helper, "WAIT", 5):
             quota = grok_bot.native_quota(ctx)
         self.assertEqual(quota["windows"][0]["used_pct"], 42)
-
     def test_a_failing_helper_is_backed_off(self):
         script, counter = self.helper_script(delay=0, exit_code=2)
         ctx = self.ctx(TOKEI_GROK_BOT_HELPER=script)
@@ -399,44 +363,35 @@ class GrokBotBackgroundHelperTests(GrokBotCase):
             results = [grok_bot.native_quota(ctx), grok_bot.native_quota(ctx)]
         self.assertEqual(results, [{}, {}])
         self.assertEqual(self.runs(counter), 1, "失败后五分钟内不再启动")
-
-
 class GrokBotIncrementalEventsTests(GrokBotCase):
     """用量事件按天存档，平时只拉最近两天，不再每次从年初全量拉。"""
-
     def ms(self, day, hour=12):
         return int(datetime(day.year, day.month, day.day, hour).timestamp() * 1000)
-
     def day_event(self, day, tokens, hour=12, **extra):
         event = {"timestamp": str(self.ms(day, hour)), "model": "grok-bot-default",
                  "tokenUsage": {"inputTokens": tokens, "outputTokens": 0}}
         event.update(extra)
         return event
-
     def payload(self, start_day, events, **extra):
         return {"quotaFetched": True, "usageFetched": True, "usageStartDate": str(self.ms(start_day, 0)),
                 "usageEventsDisplay": events, "totalUsageEventsCount": len(events),
                 "sandUsage": {"hasNonZeroIncludedLimit": True, "usagePercent": 10}, **extra}
-
     def merge(self, payload):
         return helper.merge_events(self.ctx(), payload)
 
     def quota(self, payload):
         return grok_bot.from_payload(self.ctx(), self.merge(payload))
-
     def test_a_full_fetch_then_a_two_day_fetch_keep_the_whole_year(self):
         jan1 = self.today.replace(month=1, day=1)
         days = sorted({jan1, self.today - timedelta(days=2), self.today})
         full = self.merge(self.payload(jan1, [self.day_event(day, 100) for day in days]))
         self.assertEqual(len(full["usageEventsDisplay"]), len(days))
-
         since = helper.events_since(self.ctx())
         self.assertEqual(since, self.ms(self.today - timedelta(days=1), 0), "从最后一天的前一天零点起补拉")
         fresh = self.merge(self.payload(self.today - timedelta(days=1), [
             self.day_event(self.today, 100), self.day_event(self.today, 50, hour=13)]))
         tokens = sum(e["tokenUsage"]["inputTokens"] for e in fresh["usageEventsDisplay"])
         self.assertEqual(tokens, 100 * (len(days) - 1) + 150, "窗口里的今天整天替换，更早的留着")
-
     def test_quota_only_payload_still_shows_stored_usage(self):
         self.merge(self.payload(self.today, [self.day_event(self.today, 70)]))
         merged = self.merge({"quotaFetched": True, "usageFetched": False,
@@ -445,7 +400,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
         quota = grok_bot.from_payload(self.ctx(), merged)
         self.assertTrue(quota["available"])
         self.assertEqual(quota["usage_fetch"], {"status": "unavailable", "latest_day": self.today.isoformat()})
-
     def test_dashboard_export_restores_missing_days_without_adding_duplicate_tokens(self):
         directory = self.work
         export = os.path.join(directory, "usage.csv")
@@ -465,7 +419,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
             writer.writerow(bill)
             writer.writerow(["bill-2", past_time, *bill[2:]])
             writer.writerow(["bill-3", event_time, "grok-build", *bill[3:]])
-
         ctx = self.ctx()
         out = io.StringIO()
         for _ in range(2):   # 重复导入不会重复计数
@@ -503,7 +456,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
             content = handle.read()
         for private_value in ("bill-1", "fixture-principal", "fixture@example.invalid"):
             self.assertNotIn(private_value, content)
-
     def test_partial_success_preserves_days_and_adds_new_rows_without_double_counting(self):
         previous = self.today - timedelta(days=1)
         common_event = self.day_event(self.today, 100, 8)
@@ -515,10 +467,8 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
         unknown_model = self.day_event(self.today, 30, 10)
         del unknown_model["model"]
         partial = self.payload(previous, [common_event, unknown_model], totalUsageEventsCount=4)
-
         self.merge(partial)
         quota = self.quota(partial)
-
         self.assertTrue(quota["available"])
         self.assertFalse(quota["stale"])
         with open(old_file, "rb") as handle:
@@ -535,7 +485,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
         quota = self.quota(complete)
         self.assertEqual(quota["usage"]["ranges"]["today"]["tokens"], 190)
         self.assertEqual(quota["usage_fetch"]["status"], "complete")
-
     def test_partial_reply_cannot_overwrite_full_totals_saved_by_an_older_scan(self):
         previous = self.today - timedelta(days=1)
         full = self.payload(previous, [self.day_event(previous, 100), self.day_event(previous, 50, 13)])
@@ -551,7 +500,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
         day = result["grok_bot"]["quota"]["usage"]["ranges"]["yesterday"]
         self.assertEqual((day["tokens"], day["requests"]), (150, 2))
         self.assertEqual(result["grok_bot"]["quota"]["usage_fetch"]["status"], "partial")
-
         # 昨天的存档里仍只有一条事件：今天的完整回复不能把昨天已存的合计压低
         complete = self.payload(self.today, [self.day_event(self.today, 20)])
         result = {"errors": {}, "grok_bot": {"quota": self.quota(complete)}}
@@ -559,7 +507,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
         usage = result["grok_bot"]["quota"]["usage"]["ranges"]
         self.assertEqual(usage["today"]["tokens"], 20)
         self.assertEqual(usage["yesterday"]["tokens"], 150)
-
     def test_fresh_quota_distinguishes_complete_empty_from_missing_detail(self):
         for reported, expected in ((0, "complete"), (287, "partial")):
             with self.subTest(reported=reported):
@@ -570,7 +517,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
                 self.assertEqual(quota["usage_fetch"]["status"], expected)
                 self.assertEqual(quota["usage_fetch"]["received_events"], 0)
                 self.assertEqual(quota["usage_fetch"]["reported_events"], reported)
-
     def test_initial_backfill_accepts_the_reported_seventeen_megabyte_result(self):
         path, state = helper.files()
         payload = self.payload(self.today, [self.day_event(self.today, 123)])
@@ -582,7 +528,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
         self.assertEqual(helper.take_result(self.ctx(), "fixture"), payload)
         self.assertFalse(os.path.exists(path))
         self.assertTrue(common.load_json(state, {})["done"])
-
     def test_oversize_backfill_retries_recent_usage_for_the_same_authorization(self):
         path, state = helper.files()
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -604,7 +549,6 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
             self.assertEqual(launch.call_args.args[0][-2], str(expected))
             self.assertEqual(helper.start(ctx, "other-account"), (True, True))
             self.assertEqual(launch.call_args.args[0][-2], "")
-
     def test_last_years_files_are_removed(self):
         directory = helper.events_dir()
         os.makedirs(directory)
@@ -667,7 +611,3 @@ class GrokBotIncrementalEventsTests(GrokBotCase):
                 mock.patch.object(helper, "_sleep"):
             got = helper.poll(self.ctx(), "m-race")
         self.assertEqual(got, expected)
-
-
-if __name__ == "__main__":
-    unittest.main()

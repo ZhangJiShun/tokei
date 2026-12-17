@@ -1,26 +1,16 @@
 """端到端冒烟：在干净的临时 HOME 里以子进程跑新采集器的每个入口。
-
 这是 Windows 版的底线检查（CI 在 windows-latest 上跑同一份）：采集器能启动、能写账本和
 缓存（文件锁）、stdout 按 UTF-8 输出中文、读得了带中文的 config.json 和同步快照，
 Windows 风格的工作目录（C:\\…）也能归到项目上。macOS / Linux 上跑同样有效。
 默认跑源码（python3 -m collector）；TOKEI_SMOKE_COLLECTOR 指向打包好的 .pyz 时改跑它。
 """
-
-import json
-import os
-import subprocess
-import sys
-import tempfile
-import unittest
+import json, os, subprocess, sys, tempfile, unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-
 ROOT = Path(__file__).resolve().parents[1]
 PACKED = os.environ.get("TOKEI_SMOKE_COLLECTOR")
 COMMAND = [sys.executable, str(Path(PACKED).resolve())] if PACKED else [sys.executable, "-m", "collector"]
 PROJECT = "C:\\Users\\dev\\演示项目"
-
-
 def _ago(now, minutes):
     """now 往前 minutes 分钟，但不早于今天零点：零点刚过时跑测试，记录也要落在「今天」。
     钳到零点后按秒错开，保持原来的先后顺序。"""
@@ -46,18 +36,14 @@ def _claude_records(now):
             },
         })
     return records
-
-
 def _codex_lines(now):
     def event(minutes, kind, payload):
         return json.dumps({"timestamp": _ago(now, minutes).isoformat(),
                            "type": kind, "payload": payload}, ensure_ascii=False)
-
     def usage(total):
         inp, cached, out, reasoning = total
         return {"input_tokens": inp, "cached_input_tokens": cached,
                 "output_tokens": out, "reasoning_output_tokens": reasoning}
-
     return [
         event(20, "session_meta", {"id": "smoke-session", "cwd": PROJECT, "originator": "codex_cli_rs"}),
         event(19, "turn_context", {"model": "gpt-6-sol", "cwd": PROJECT}),
@@ -68,8 +54,6 @@ def _codex_lines(now):
             "total_token_usage": usage((9000, 7000, 900, 150)),
             "last_token_usage": usage((4000, 3000, 300, 50))}}),
     ]
-
-
 class CrossPlatformSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -77,12 +61,10 @@ class CrossPlatformSmokeTests(unittest.TestCase):
         home = Path(cls._tmp.name)
         cls.home = home
         now = datetime.now().astimezone()
-
         claude = home / ".claude" / "projects" / "C--Users-dev-demo" / "smoke.jsonl"
         claude.parent.mkdir(parents=True)
         claude.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in _claude_records(now)) + "\n",
                           encoding="utf-8")
-
         day = now.strftime("%Y/%m/%d").split("/")
         codex = home / ".codex" / "sessions" / day[0] / day[1] / day[2] / "rollout-smoke.jsonl"
         codex.parent.mkdir(parents=True)
@@ -92,7 +74,6 @@ class CrossPlatformSmokeTests(unittest.TestCase):
             codex.with_suffix(".jsonl.zst").write_bytes(compressed)
         else:
             codex.write_text(rollout, encoding="utf-8")
-
         cls.sync_dir = home / "sync"
         cls.sync_dir.mkdir()
         tokei = home / ".tokei"
@@ -102,7 +83,6 @@ class CrossPlatformSmokeTests(unittest.TestCase):
             "auto_sync": False, "note": "中文配置",
             "auto_pricing_enabled": False,
         }, ensure_ascii=False), encoding="utf-8")
-
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("TOKEI_", "CODEX_", "CLAUDE_", "GROK_"))}
         env.update({
@@ -116,18 +96,15 @@ class CrossPlatformSmokeTests(unittest.TestCase):
         env.pop("PYTHONIOENCODING", None)
         env.pop("PYTHONUTF8", None)
         cls.env = env
-
     @classmethod
     def tearDownClass(cls):
         cls._tmp.cleanup()
-
     def run_script(self, *args):
         result = subprocess.run([*COMMAND, *args], env=self.env, cwd=str(ROOT),
                                 capture_output=True, timeout=180)
         stderr = result.stderr.decode("utf-8", errors="replace")
         self.assertEqual(result.returncode, 0, f"{args} failed:\n{stderr[-3000:]}")
         return result.stdout.decode("utf-8")
-
     def test_json_counts_tokens_writes_sync_snapshot_and_survives_a_second_run(self):
         for attempt in range(2):  # 第二轮走缓存、账本合并与文件锁
             payload = json.loads(self.run_script("--json"))
@@ -140,21 +117,14 @@ class CrossPlatformSmokeTests(unittest.TestCase):
             codex = payload["codex"]["ranges"]["today"]
             self.assertEqual((codex["in"], codex["cached"], codex["out"]), (2000, 7000, 900))
             self.assertEqual([m["name"] for m in codex["models"]], ["GPT-6 Sol"])
-
         snapshot = self.sync_dir / "smoke-pc.json"
         self.assertTrue(snapshot.is_file(), "同步快照没写出来")
         json.loads(snapshot.read_text(encoding="utf-8"))
         self.assertTrue((self.home / ".tokei" / "ledger.json").is_file(), "账本没落盘")
-
     def test_projects_keep_windows_style_working_directories(self):
         projects = self.run_script("--projects")
         self.assertIn("演示项目", projects, "C:\\ 开头的工作目录被当成非绝对路径过滤掉了")
-
     def test_every_other_entry_point_runs(self):
         for args in (("--dashboard",), ("--daily-costs",), ("--wrapped",), ("--quota-detail",)):
             with self.subTest(args=args):
                 json.loads(self.run_script(*args))
-
-
-if __name__ == "__main__":
-    unittest.main()
