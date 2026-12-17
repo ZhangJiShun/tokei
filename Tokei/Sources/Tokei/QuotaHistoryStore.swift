@@ -114,10 +114,11 @@ final class QuotaHistoryStore: ObservableObject {
     private let writeInterval: TimeInterval
     private var terminateObserver: NSObjectProtocol?
 
+    /// 历史文件的「指纹」（文件编号:大小:修改时间），用来判断磁盘上的内容有没有被别处改过。
     private func signature() -> String? {
-        guard let values = try? FileManager.default.attributesOfItem(atPath: fileURL.path) else { return nil }
-        let modified = (values[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        return "\(values[.systemFileNumber] ?? 0):\(values[.size] ?? 0):\(modified)"
+        guard let info = try? FileManager.default.attributesOfItem(atPath: fileURL.path) else { return nil }
+        let touched = (info[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(info[.systemFileNumber] ?? 0):\(info[.size] ?? 0):\(touched)"
     }
 
     /// 环境变量 TOKEI_QUOTA_HISTORY_FILE 可改指到别的文件（离屏截图用假数据验证，不碰真数据）。
@@ -282,6 +283,7 @@ final class QuotaHistoryStore: ObservableObject {
         let today = Int(Calendar.current.startOfDay(for: date).timeIntervalSince1970)
         var dirty = false
 
+        // 先丢掉超出保留期的老点位
         let alive = points.filter { $0.timestamp >= minute - retentionSeconds }
         if alive != points {
             points = alive
@@ -297,11 +299,12 @@ final class QuotaHistoryStore: ObservableObject {
         (state.lastCodexModelTotals, state.hasCodexBaseline, state.codexBaselineDay) =
             (codexRoll.totals, codexRoll.seeded, codexRoll.since)
 
-        // 额度读数的「更新时间」没变，说明还是上一次那份数据：这一分钟不记，免得画出一段假的平线。
+        // 额度读数自带「更新时间」。和上次记下的一样，说明还是那份旧数据：这一分钟不记，免得画出一段假的平线。
+        // 读到了新数据，就把它的更新时间记下来。
+        func isRepeat(_ stamp: Int?, _ last: Int?) -> Bool { stamp != nil && stamp == last }
+
         var claudeNew: (five: Double?, week: Double?, fable: Double?) = (nil, nil, nil)
-        let claudeRepeated = capture.claudeUpdated != nil && capture.claudeUpdated == state.lastClaudeUpdated
-            && capture.claudeOrg == state.lastClaudeOrg
-        if !claudeRepeated {
+        if !(isRepeat(capture.claudeUpdated, state.lastClaudeUpdated) && capture.claudeOrg == state.lastClaudeOrg) {
             claudeNew = (normalized(capture.claudeFiveHourRemaining), normalized(capture.claudeWeekRemaining),
                          normalized(capture.claudeFableWeekRemaining))
             if let stamp = capture.claudeUpdated, claudeNew.five != nil || claudeNew.week != nil || claudeNew.fable != nil {
@@ -312,27 +315,27 @@ final class QuotaHistoryStore: ObservableObject {
         }
 
         var codexNew: Double?
-        if !(capture.codexUpdated != nil && capture.codexUpdated == state.lastCodexUpdated) {
+        if !isRepeat(capture.codexUpdated, state.lastCodexUpdated) {
             codexNew = normalized(capture.codexWeekRemaining)
-            if codexNew != nil, let stamp = capture.codexUpdated {
+            if let stamp = capture.codexUpdated, codexNew != nil {
                 state.lastCodexUpdated = stamp
                 dirty = true
             }
         }
 
         var grokNew: Double?
-        if !(capture.grokUpdated != nil && capture.grokUpdated == state.lastGrokUpdated) {
+        if !isRepeat(capture.grokUpdated, state.lastGrokUpdated) {
             grokNew = normalized(capture.grokRemaining)
-            if grokNew != nil, let stamp = capture.grokUpdated {
+            if let stamp = capture.grokUpdated, grokNew != nil {
                 state.lastGrokUpdated = stamp
                 dirty = true
             }
         }
 
         var agyNew: [String: Double]?
-        if !(capture.antigravityUpdated != nil && capture.antigravityUpdated == state.lastAntigravityUpdated) {
+        if !isRepeat(capture.antigravityUpdated, state.lastAntigravityUpdated) {
             agyNew = normalizedWindows(capture.antigravityRemaining)
-            if agyNew != nil, let stamp = capture.antigravityUpdated {
+            if let stamp = capture.antigravityUpdated, agyNew != nil {
                 state.lastAntigravityUpdated = stamp
                 dirty = true
             }
@@ -350,10 +353,9 @@ final class QuotaHistoryStore: ObservableObject {
             claudeOrg: capture.claudeOrg,
             antigravityRemaining: agyNew
         )
-        let worthKeeping = [claudeNew.five, claudeNew.week, claudeNew.fable, codexNew, grokNew].contains { $0 != nil }
-            || agyNew != nil || !fresh.claudeActivity.isEmpty || !fresh.codexActivity.isEmpty
-
-        if worthKeeping {
+        let hasReading = [claudeNew.five, claudeNew.week, claudeNew.fable, codexNew, grokNew].contains { $0 != nil }
+        let hasActivity = !fresh.claudeActivity.isEmpty || !fresh.codexActivity.isEmpty
+        if hasReading || agyNew != nil || hasActivity {
             if let last = points.indices.last, points[last].timestamp == minute {
                 let combined = merge(points[last], with: fresh)
                 if combined != points[last] {
@@ -378,17 +380,14 @@ final class QuotaHistoryStore: ObservableObject {
     }
 
     private static func loadState(from fileURL: URL) throws -> QuotaHistoryState {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            return QuotaHistoryState()
-        }
-            let data = try LedgerBackupService.read(fileURL)
-            let decoded = try JSONDecoder().decode(QuotaHistoryState.self, from: data)
-            guard decoded.version == 1 else {
-                throw LedgerBackupError.unsupported
-            }
-            _ = try LedgerBackupService.validate(["ledger.json": Data("{\"v\":1,\"tools\":{}}".utf8),
-                                                  "quota_history.json": data])
-            return decoded
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return QuotaHistoryState() }
+        let bytes = try LedgerBackupService.read(fileURL)
+        let decoded = try JSONDecoder().decode(QuotaHistoryState.self, from: bytes)
+        guard decoded.version == 1 else { throw LedgerBackupError.unsupported }
+        // 和备份服务的校验口径保持一致：整包过一遍，坏的不收
+        _ = try LedgerBackupService.validate(["ledger.json": Data("{\"v\":1,\"tools\":{}}".utf8),
+                                              "quota_history.json": bytes])
+        return decoded
     }
 
     /// 只登记「待写」快照（值拷贝）；真正的编码和落盘在后台队列，最多每 writeInterval 秒一次。
@@ -401,29 +400,32 @@ final class QuotaHistoryStore: ObservableObject {
         scheduleFlush(after: wait)
     }
 
+    /// 剩余百分比夹在 0...100 之间；不是有限数就当没有读到。
     private func normalized(_ value: Double?) -> Double? {
         guard let value, value.isFinite else { return nil }
-        return min(100, max(0, value))
+        return min(max(value, 0), 100)
     }
 
+    /// 按窗口 ID 记的剩余百分比：名字为空、数值越界的丢掉，一个都不剩就当没有。
     private func normalizedWindows(_ windows: [String: Double]) -> [String: Double]? {
-        let valid = windows.filter { !$0.key.isEmpty && $0.value.isFinite && (0...100).contains($0.value) }
-        return valid.isEmpty ? nil : valid
+        let kept = windows.filter { !$0.key.isEmpty && (0.0...100.0).contains($0.value) }
+        return kept.isEmpty ? nil : kept
     }
 
-    private func activity(
-        current: [String: Int],
-        previous: [String: Int],
-        hasBaseline: Bool
-    ) -> [QuotaModelActivity] {
+    /// 这一分钟比上一次多用了多少 token：逐模型相减，只留增加的，用得多的排前面。
+    private func activity(current: [String: Int], previous: [String: Int],
+                          hasBaseline: Bool) -> [QuotaModelActivity] {
         guard hasBaseline else { return [] }
-        return current.compactMap { model, total in
-            let delta = total - (previous[model] ?? 0)
-            guard delta > 0 else { return nil }
-            return QuotaModelActivity(model: model, tokenDelta: delta)
-        }.sorted {
-            if $0.tokenDelta == $1.tokenDelta { return $0.model < $1.model }
-            return $0.tokenDelta > $1.tokenDelta
+        let grown = current.compactMap { model, total -> QuotaModelActivity? in
+            let added = total - previous[model, default: 0]
+            return added > 0 ? QuotaModelActivity(model: model, tokenDelta: added) : nil
+        }
+        return Self.heaviestFirst(grown)
+    }
+
+    private static func heaviestFirst(_ items: [QuotaModelActivity]) -> [QuotaModelActivity] {
+        items.sorted { lhs, rhs in
+            lhs.tokenDelta != rhs.tokenDelta ? lhs.tokenDelta > rhs.tokenDelta : lhs.model < rhs.model
         }
     }
 
@@ -455,18 +457,10 @@ final class QuotaHistoryStore: ObservableObject {
         return merged
     }
 
-    private func mergeActivity(
-        _ existing: [QuotaModelActivity],
-        _ incoming: [QuotaModelActivity]
-    ) -> [QuotaModelActivity] {
-        var totals = Dictionary(uniqueKeysWithValues: existing.map { ($0.model, $0.tokenDelta) })
-        for activity in incoming {
-            totals[activity.model, default: 0] += activity.tokenDelta
-        }
-        return totals.map { QuotaModelActivity(model: $0.key, tokenDelta: $0.value) }
-            .sorted {
-                if $0.tokenDelta == $1.tokenDelta { return $0.model < $1.model }
-                return $0.tokenDelta > $1.tokenDelta
-            }
+    private func mergeActivity(_ existing: [QuotaModelActivity],
+                               _ incoming: [QuotaModelActivity]) -> [QuotaModelActivity] {
+        var sums: [String: Int] = [:]
+        for item in existing + incoming { sums[item.model, default: 0] += item.tokenDelta }
+        return Self.heaviestFirst(sums.map { QuotaModelActivity(model: $0.key, tokenDelta: $0.value) })
     }
 }
