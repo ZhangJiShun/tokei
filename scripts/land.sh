@@ -10,7 +10,7 @@
 #   3 上游残留检查  4 swift build  5 全量并行测试  6 git merge --ff-only
 #   7 推到私有备份 private  8 scripts/dev-install.sh  9 确认 Tokei 起来且 last_usage.json 刷新
 # 第 3、4、5 步在「待合并分支的代码」上跑（临时检出到缓存目录，跑完清掉）；因为是快进合并，
-# 通过后并进主线的就是同一份代码。公开仓只走 scripts/publish-public.sh，这里不碰。
+# 通过后并进主线的就是同一个提交（脚本合并的是锁定的提交，不是分支名）。公开仓只走 scripts/publish-public.sh，这里不碰。
 #
 # 环境变量: TOKEI_LAND_WAIT 第 9 步最长等待秒数，默认 180
 set -euo pipefail
@@ -41,7 +41,10 @@ TMP_WT=""
 cleanup() {
     if [ -n "$TMP_WT" ] && [ -d "$TMP_WT" ]; then
         git -C "$MAIN" worktree remove --force "$TMP_WT" >/dev/null 2>&1 || true
+        [ ! -d "$TMP_WT" ] || rm -rf "$TMP_WT"
+        git -C "$MAIN" worktree prune >/dev/null 2>&1 || true
     fi
+    TMP_WT=""
 }
 trap cleanup EXIT
 NOTE="主线没有被改动。"
@@ -59,22 +62,29 @@ echo "==> 主检出: ${MAIN}　待合并分支: $BRANCH"
 STEP="准备阶段"
 git -C "$MAIN" rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null \
     || fail "本地没有分支 ${BRANCH}。"
+[ "$BRANCH" != "$MAIN_BRANCH" ] || fail "待合并分支不能是 ${MAIN_BRANCH} 本身；只想重装请直接运行 scripts/dev-install.sh。"
 TIP="$(git -C "$MAIN" rev-parse "refs/heads/$BRANCH")"
 
 STEP="第 1 步：检查主检出工作区"
 echo "==> 1/9 检查工作区"
-DIRTY=""
-while IFS= read -r line; do
-    path="${line:3}"
-    case "$line" in
-        "?? "*) case "$path" in .claude/*|docs/plans/*) continue ;; esac ;;
-    esac
-    DIRTY="${DIRTY}     ${line}"$'\n'
-done < <(git -C "$MAIN" status --porcelain --untracked-files=all)
-if [ -n "$DIRTY" ]; then
-    printf '%s' "$DIRTY" >&2
-    fail "主检出有别的改动（上面列出）。先提交或让它的主人处理，再重新运行。"
-fi
+check_clean() {
+    local out line path
+    out="$(git -C "$MAIN" status --porcelain --untracked-files=all)"
+    DIRTY=""
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        path="${line:3}"
+        case "$line" in
+            "?? "*) case "$path" in .claude/*|docs/plans/*) continue ;; esac ;;
+        esac
+        DIRTY="${DIRTY}     ${line}"$'\n'
+    done <<< "$out"
+    if [ -n "$DIRTY" ]; then
+        printf '%s' "$DIRTY" >&2
+        fail "主检出有别的改动（上面列出）。先提交或让它的主人处理，再重新运行。"
+    fi
+}
+check_clean
 
 STEP="第 2 步：检查主检出分支"
 echo "==> 2/9 检查当前分支"
@@ -82,6 +92,11 @@ CUR="$(git -C "$MAIN" rev-parse --abbrev-ref HEAD)"
 [ "$CUR" = "$MAIN_BRANCH" ] || fail "主检出现在在 ${CUR}，不是 ${MAIN_BRANCH}。先切回 ${MAIN_BRANCH}。"
 git -C "$MAIN" merge-base --is-ancestor HEAD "$TIP" \
     || fail "$BRANCH 不是 ${MAIN_BRANCH} 的直接后续，没法快进合并。先把 ${MAIN_BRANCH} 合进 $BRANCH 再来。"
+
+git -C "$MAIN" fetch -q private "$MAIN_BRANCH" \
+    || fail "拉取 private/${MAIN_BRANCH} 失败（多半是网络），没法确认私有备份没有本地缺的提交。"
+git -C "$MAIN" merge-base --is-ancestor FETCH_HEAD "$TIP" \
+    || fail "private/${MAIN_BRANCH} 上有本地没有的提交，合并后推送和装机都会被拒。先把它合进来再运行。"
 
 # 在待合并分支的代码上做检查：临时检出（分离头），不动主检出的工作区。
 TMP_WT="$(mktemp -d "${TMPDIR:-/tmp}/tokei-land.XXXXXX")"
@@ -103,6 +118,8 @@ echo "==> 5/9 全量并行测试"
 (cd "$TMP_WT" && python3 scripts/test-parallel.py) \
     || fail "测试没全过，失败模块的报错在上面。"
 
+cleanup  # 装机脚本会检查其他工作目录是否有未提交改动，临时检出别留到那时
+
 if [ "$DRY" -eq 1 ]; then
     echo ""
     echo "==> 演习通过：检查、编译、测试都没问题。真正合并请去掉 --dry-run。（没有合并、推送或装机）"
@@ -111,28 +128,31 @@ fi
 
 STEP="第 6 步：快进合并"
 echo "==> 6/9 git merge --ff-only $BRANCH"
-git -C "$MAIN" merge --ff-only "refs/heads/$BRANCH" \
+check_clean   # 测试期间主检出可能又被改动，合并前再查一次
+git -C "$MAIN" merge --ff-only "$TIP" \
     || fail "快进合并失败。"
 
 # 合并之后的失败：主线已经包含新代码，要说清楚。
-NOTE="注意：${MAIN_BRANCH} 已经包含 ${BRANCH}；要撤销请用 git revert，不要改写历史。"
+NOTE="注意：${MAIN_BRANCH} 已经包含 ${BRANCH}（${TIP:0:7}）；要撤销请用 git revert，不要改写历史。"
 STEP="第 7 步：推私有备份"
 echo "==> 7/9 推到 private"
 git -C "$MAIN" push -q private "$MAIN_BRANCH" \
-    || fail "推 private 失败（多半是网络）。代码已在本地主线，网络好了手动推：git push private ${MAIN_BRANCH}。"
+    || fail "推 private 失败（可能是网络或私有仓有新提交）。代码已在本地主线，网络好了手动推：git push private ${MAIN_BRANCH}。"
 
 STEP="第 8 步：装机"
 echo "==> 8/9 装机"
-STARTED="$(date +%s)"
 "$MAIN/scripts/dev-install.sh" \
     || fail "装机失败。代码已合并并备份；旧版本在 ~/.tokei-dev-backups，可 scripts/dev-install.sh --rollback 回退。"
 
 STEP="第 9 步：确认 Tokei 跑起来"
 echo "==> 9/9 确认 Tokei 在运行、last_usage.json 已刷新（最多等 ${WAIT} 秒）"
+STARTED="$(date +%s)"   # 装机完成之后才开始计时，刷新必须发生在这之后
 DEADLINE=$((STARTED + WAIT))
 UP=0
 FRESH=0
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+    UP=0
+    FRESH=0
     pgrep -f "$INSTALLED_BIN" >/dev/null 2>&1 && UP=1
     if [ -f "$USAGE_JSON" ] && [ "$(stat -f %m "$USAGE_JSON")" -ge "$STARTED" ]; then FRESH=1; fi
     [ "$UP" -eq 1 ] && [ "$FRESH" -eq 1 ] && break

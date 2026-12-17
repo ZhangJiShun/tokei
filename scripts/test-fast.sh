@@ -15,7 +15,7 @@ case "${1:-}" in
     --all) MODE="all" ;;
     --swift) MODE="swift" ;;
     --all-parallel) MODE="all-parallel" ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
     *) echo "未知参数: $1（支持 --all / --all-parallel / --swift / --help）" >&2; exit 1 ;;
 esac
 

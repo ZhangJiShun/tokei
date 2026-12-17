@@ -38,5 +38,58 @@ class LandScriptTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
 
+class LandScriptBehaviorTests(unittest.TestCase):
+    """在临时仓库里真跑 land.sh 的前几步：这些失败路径必须停下、不动主线。"""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / "repo"
+        (self.repo / "scripts").mkdir(parents=True)
+        (self.repo / "scripts" / "land.sh").write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+        self.git("init", "-q", "-b", "glass-redesign")
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
+        self.git("branch", "feature")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+
+    def land(self, *args):
+        return subprocess.run(["bash", str(self.repo / "scripts" / "land.sh"), *args],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def head(self):
+        return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+
+    def test_unknown_branch_stops(self):
+        proc = self.land("--dry-run", "nope")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("本地没有分支", proc.stderr)
+
+    def test_dirty_main_checkout_stops_but_known_untracked_dirs_are_allowed(self):
+        (self.repo / ".claude").mkdir()
+        (self.repo / ".claude" / "x").write_text("x")
+        (self.repo / "stray.txt").write_text("x")
+        proc = self.land("--dry-run", "feature")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("stray.txt", proc.stderr)
+        self.assertNotIn(".claude", proc.stderr)
+        self.assertIn("第 1 步", proc.stderr)
+
+    def test_wrong_current_branch_stops(self):
+        self.git("branch", "other")
+        self.git("checkout", "-q", "feature")
+        proc = self.land("--dry-run", "other")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("第 2 步", proc.stderr)
+
+    def test_merging_the_mainline_into_itself_is_refused(self):
+        proc = self.land("--dry-run", "glass-redesign")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("本身", proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

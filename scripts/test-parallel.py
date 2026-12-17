@@ -28,11 +28,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE_DIR = Path.home() / "Library" / "Caches" / "tokei-test-parallel"
+CACHE_DIR = Path(os.environ.get("TOKEI_TEST_PARALLEL_CACHE") or Path.home() / "Library" / "Caches" / "tokei-test-parallel")
 
 # 会和别的测试互相干扰、必须单独串行跑的模块 → 原因。
-# 并行时遇到干扰就往这里加，并写清原因（见 tests/test_parallel_runner.py 的守卫）。
+# 并行时遇到干扰就往这里加，并写清原因（tests/test_parallel_runner.py 会检查名单里的模块都还存在）。
 SERIAL_MODULES = {}
+MODULE_TIMEOUT = 900  # 单个模块最长秒数，防止某个测试卡死拖住整条流水线
 
 CHILD = r"""
 import sys, unittest
@@ -86,14 +87,22 @@ def run_module(name, ids, tests_dir, mod_dir, scratch):
     home.mkdir(parents=True)
     env = dict(os.environ, TMPDIR=str(tmp), TOKEI_HOME=str(home), PYTHONDONTWRITEBYTECODE="1")
     started = time.monotonic()
-    proc = subprocess.run(
-        [sys.executable, "-c", CHILD, str(tests_dir), mod_dir, *ids],
-        cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", CHILD, str(tests_dir), mod_dir, *ids],
+            cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            timeout=MODULE_TIMEOUT,
+        )
+        code, output = proc.returncode, proc.stderr + proc.stdout
+    except subprocess.TimeoutExpired as exc:
+        code = 124
+        partial = (exc.stderr or b"") + (exc.stdout or b"")
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", "replace")
+        output = f"模块 {name} 超过 {MODULE_TIMEOUT} 秒没跑完，已强制结束（可能有测试卡住）。\n" + partial
     elapsed = time.monotonic() - started
     shutil.rmtree(sandbox, ignore_errors=True)
-    return {"name": name, "code": proc.returncode, "seconds": elapsed,
-            "output": proc.stderr + proc.stdout, "count": len(ids)}
+    return {"name": name, "code": code, "seconds": elapsed, "output": output, "count": len(ids)}
 
 
 def main():
@@ -104,6 +113,7 @@ def main():
     args = parser.parse_args()
 
     tests_dir = Path(args.tests_dir).resolve()
+    sys.path.insert(0, str(ROOT))  # 与 python3 -m unittest 一致：当前目录（仓库根）在导入路径最前
     modules, mod_dirs = collect(tests_dir)
     total = sum(len(v) for v in modules.values())
     if args.list:
