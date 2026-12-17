@@ -8,34 +8,28 @@ import SwiftUI
 enum QuotaHistorySpan: Int, CaseIterable, Identifiable {
     case hour = 1, sixHours = 6, day = 24, week = 168, month = 720, year = 8760
 
-    var id: Int { rawValue }
+    var id: Int { self.rawValue }
 
-    var label: String {
-        switch self {
-        case .hour: "1h"
-        case .sixHours: "6h"
-        case .day: "24h"
-        case .week: L("1周")
-        case .month: L("1月")
-        case .year: L("1年")
-        }
+    /// 切换按钮上显示的文字。
+    var label: String { buttonText }
+
+    private var buttonText: String {
+        if let plain = [QuotaHistorySpan.hour: "1h", .sixHours: "6h", .day: "24h"][self] { return plain }
+        return self == .week ? L("1周") : (self == .month ? L("1月") : L("1年"))
     }
 
-    /// 横轴每隔几小时一个刻度。
-    var axisStride: Int {
-        switch self {
-        case .hour: 1
-        case .sixHours: 2
-        case .day: 6
-        case .week, .month, .year: 24
-        }
+    /// 横轴相邻两个刻度相隔的小时数。
+    var axisStride: Int { hoursPerTick }
+
+    private var hoursPerTick: Int {
+        [QuotaHistorySpan.hour: 1, .sixHours: 2, .day: 6][self] ?? 24
     }
 
     /// 一周以上的跨度每个刻度都是 00:00，改标日期。
     var axisShowsDate: Bool { self == .week || self == .month || self == .year }
 
     /// 额度快照只留 7 天，1月 / 1年没有曲线可画，改画账本里的每日 token。
-    var showsDailyTokens: Bool { self == .month || self == .year }
+    var showsDailyTokens: Bool { [.month, .year].contains(self) }
 
     var days: Int { max(rawValue / 24, 1) }
 }
@@ -65,12 +59,13 @@ struct QuotaHistoryView: View, Equatable {
         lhs.history === rhs.history && lhs.accounts == rhs.accounts && lhs.selection === rhs.selection
     }
 
-    @ObservedObject var history: QuotaHistoryStore
+    @ObservedObject
+    var history: QuotaHistoryStore
     /// 桌面版登录了两个以上 Claude 账号时的账号列表；周期卡、轨迹按它拆开。
     var accounts: [ClaudeAccountReport] = []
     @ObservedObject private var selection: QuotaHistorySelectionState
-    let onLoad: () -> Void
-    @ObservedObject private var detail = QuotaDetailRepository.shared
+    let onLoad: () -> ()
+    @ObservedObject private var detail: QuotaDetailRepository = .shared
     /// 上次因为页面显示出来而去拉明细的时间。
     @State private var loadRequestedAt = Date.distantPast
     @State private var frameCache = FrameCache()
@@ -96,7 +91,7 @@ struct QuotaHistoryView: View, Equatable {
                                        span: $selection.span, accountScoped: effectiveAccount != nil,
                                        pools: antigravityPools.map(\.title)).staggerIn(2)
             }
-            footnote.staggerIn(3)
+            footnoteBlock.staggerIn(3)
         }
         // 页面真正显示出来才拉明细（会跑一次采集脚本），最多 30 秒一次：来回切页不必每次都跑，明细最多旧 30 秒。
         .onPageShown {
@@ -231,7 +226,7 @@ struct QuotaHistoryView: View, Equatable {
 
     // MARK: - 脚注
 
-    private var footnote: some View {
+    private var footnoteBlock: some View {
         let text: String
         if selection.span.showsDailyTokens {
             text = L("长跨度画的是每日真实 token 消耗，已合并所有设备的账本（CLI 清理旧日志也不缩水）；额度百分比快照只保留 7 天，画不了这么长。")
@@ -265,18 +260,24 @@ struct QuotaCycleSection: View {
 
     /// 过去的周期默认列几个，更早的折起来。
     private static let shownPastCycles = 8
+    private static let stackGap: CGFloat = 10
+    private static let cardInnerGap: CGFloat = 12
+    private static let tightGap: CGFloat = 2
+    private static let rowsGap: CGFloat = 6
+    private var hasPayload: Bool { detail.payload != nil }
 
     private var cycles: [QuotaCycle] { detail.payload?.cycles ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Self.stackGap) {
             header
-            if detail.payload == nil {
+            if !hasPayload {
                 // 周额度还在读：先占住位置，读到后骨架淡出、卡片浮现。
                 SkeletonBlock(height: 124, radius: Theme.cardRadius).transition(.opacity)
                 SkeletonBlock(height: 124, radius: Theme.cardRadius).transition(.opacity)
             } else if shownKeys.isEmpty {
-                Card(tint: Theme.codex) {
+                let fallbackTint = Theme.codex
+                Card(tint: fallbackTint) {
                     HStack {
                         Spacer()
                         Text(L("所有订阅的额度重置时间都拿不到，定位不了周期"))
@@ -301,7 +302,7 @@ struct QuotaCycleSection: View {
                 }
             }
         }
-        .animation(Motion.page, value: detail.payload == nil)
+        .animation(Motion.page, value: !hasPayload)
     }
 
     // MARK: - 哪些卡
@@ -356,12 +357,12 @@ struct QuotaCycleSection: View {
 
     private var header: some View {
         let keys = allKeys
+        let heading = L("一个额度周期用了多少")
         return VStack(alignment: .leading, spacing: 9) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("一个额度周期用了多少"))
+            VStack(alignment: .leading, spacing: Self.tightGap) {
+                Text(heading)
                     .ink(14, Theme.tPrimary, weight: .bold)
-                Text(subtitle)
-                    .ink(9.5, Theme.tTertiary)
+                captionText(subtitle)
             }
             if keys.count > 1 {
                 ChoiceSegmented(options: [(id: String?.none, label: L("全部"))] + keys.map { (id: String?.some($0), label: name($0)) },
@@ -373,22 +374,21 @@ struct QuotaCycleSection: View {
     }
 
     private var subtitle: String {
-        var text = L("从上次额度重置算到下次重置")
+        var line = L("从上次额度重置算到下次重置")
         if let devices = detail.payload?.devices, devices.count > 1, selection.cycleTool != "antigravity" {
-            text += L(" · %@ 台设备已合并", devices.count)
+            line.append(L(" · %@ 台设备已合并", devices.count))
         }
-        // 首屏是上次落盘的缓存，刷新完会变：标出来，免得当成实时值。
-        if detail.refreshing && detail.payload != nil { text += L(" · 更新中") }
-        return text
+        // 首屏用的是上次存下的缓存，刷新后会变，所以加个标记，别被当成实时数据。
+        if detail.refreshing && hasPayload { line.append(L(" · 更新中")) }
+        return line
     }
 
     // MARK: - 卡
 
-    @ViewBuilder
-    private func cards(for key: String) -> some View {
+    @ViewBuilder private func cards(for key: String) -> some View {
         if key == "antigravity" {
             let pools = Set(cycles.filter { $0.toolID == "antigravity" }.compactMap(\.windowID))
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Self.stackGap) {
                 ForEach(AntigravityHistoryWindow.allCases.filter { pools.contains($0.rawValue) }) { pool in
                     card(key, pool: pool)
                 }
@@ -406,7 +406,7 @@ struct QuotaCycleSection: View {
         let historyName = pool.map { "Antigravity · \(L($0.title))" } ?? name(key)
         if let cycle = current(key, pool: pool?.rawValue) {
             Card(tint: tint) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Self.cardInnerGap) {
                     currentCycle(cycle)
                     if !history.isEmpty {
                         Divider().overlay(tint.opacity(0.18))
@@ -437,12 +437,12 @@ struct QuotaCycleSection: View {
     }
 
     /// 拿不到额度读数的工具怎么找回来；没有专门说法的用通用一句，新工具不用改这里。
-    private func recoveryHint(for tool: String) -> String {
-        switch tool {
+    private func recoveryHint(for toolKey: String) -> String {
+        switch toolKey {
         case "claude": L("Claude Code 还没有周额度卡片：可打开 Claude Desktop 的 Usage 页面，") + L("或在「账号」页完成命令行登录。")
         case "grok": L("Grok 还没有额度卡片：登录一次 grok.com 让 Tokei 抓到额度读数。")
         case "codex": L("Codex 还没有周额度卡片：跑一次 codex 让它刷新额度读数。")
-        default: L("%@ 还没有周额度卡片：用一次它，让 Tokei 读到额度。", name(tool))
+        default: L("%@ 还没有周额度卡片：用一次它，让 Tokei 读到额度。", name(toolKey))
         }
     }
 
@@ -466,7 +466,7 @@ struct QuotaCycleSection: View {
                             .foregroundStyle(signedIn.isSignedIn ? Theme.okGreen : Theme.warnOrange)
                     }
                 }
-                Spacer()
+                Spacer(minLength: nil)
                 let countdown = Fmt.countdown(cycle.end)
                 Text(L("%@ 后重置", countdown))
                     .ink(9.5, Theme.tTertiary)
@@ -495,8 +495,7 @@ struct QuotaCycleSection: View {
                     Text(" · " + L("上次读到 · %@", Fmt.reset(readAt)))
                 }
             }
-            .font(.num(Theme.fontSize(9.5)))
-            .foregroundStyle(Theme.tTertiary)
+            .digitInk(9.5, Theme.tTertiary)
             if let signedIn {
                 if !signedIn.isSignedIn {
                     Text(L("未登录：额度读数停在 %@，重置倒计时照常走；登录这个账号后自动更新。",
@@ -514,13 +513,12 @@ struct QuotaCycleSection: View {
             let devices = cycle.perDevice
             if devices.count > 1 {
                 Text(devices.map { "\(L10n.data($0.name)) \(Fmt.human($0.tokens))" }.joined(separator: "  ·  "))
-                    .font(.num(Theme.fontSize(9)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .digitInk(9, Theme.tTertiary)
                     .shrinksToFit(0.7)
             }
             if cycle.usageScope == "local" {
-                Text(L("Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。"))
-                    .ink(9, Theme.tTertiary)
+                let scopeNote = L("Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。")
+                Text(scopeNote).ink(9, Theme.tTertiary)
             }
         }
     }
@@ -538,8 +536,7 @@ struct QuotaCycleSection: View {
                 .swapTransition(tokens)
             if let cost = cycle.costLabel {
                 Text("≈ \(cost)")
-                    .font(.num(Theme.fontSize(11), .semibold))
-                    .foregroundStyle(Theme.tSecondary)
+                    .digitInk(11, Theme.tSecondary, weight: .semibold)
                     .swapTransition(cost)
                     .help(L("按 API 价估算；缺少完整明细时，周期首尾按 token 占比分摊"))
             }
@@ -552,14 +549,12 @@ struct QuotaCycleSection: View {
             Text(L("用满额度约"))
                 .ink(9.5, Theme.tTertiary)
             Text(Fmt.human(projected))
-                .font(.num(Theme.fontSize(22), .medium))
-                .foregroundStyle(Theme.tSecondary)
+                .digitInk(22, Theme.tSecondary, weight: .medium)
                 .shrinksToFit(0.6)
                 .swapTransition(Fmt.human(projected))
             if let cost {
                 Text(String(format: "≈ $%.0f", cost))
-                    .font(.num(Theme.fontSize(10)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .digitInk(10, Theme.tTertiary)
                     .swapTransition(cost)
             }
         }
@@ -567,6 +562,16 @@ struct QuotaCycleSection: View {
     }
 
     // MARK: - 过去的周期
+
+    private func foldToggleLabel(expanded: Bool, folded: Int, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            DisclosureChevron(open: expanded, size: 8.5, color: tint.opacity(0.9))
+            Text(expanded ? L("收起更早周期") : L("查看更早的 %@ 个周期", folded))
+            Spacer(minLength: 0)
+        }
+        .ink(9.5, tint.opacity(0.9), weight: .semibold)
+        .contentShape(Rectangle())
+    }
 
     private func pastCycles(_ key: String, _ all: [QuotaCycle], compactTitle: Bool,
                             expandKey: String, name historyName: String) -> some View {
@@ -578,7 +583,7 @@ struct QuotaCycleSection: View {
         let peak = max(rows.map(\.tokens).max() ?? 1, 1)
         let expanded = selection.expandedCycleHistory.contains(expandKey)
         let folded = max(0, rows.count - Self.shownPastCycles)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Self.rowsGap) {
             Text(compactTitle ? L("过去几个周期") : L("%@ 过去几个周期", historyName))
                 .ink(11, Theme.tSecondary, weight: .semibold)
             if rows.contains(where: { !$0.isMonthly && $0.durationDays < 6.5 }) {
@@ -595,20 +600,11 @@ struct QuotaCycleSection: View {
                 }
             }
             if folded > 0 {
-                Button {
-                    Disclosure.toggle(expandKey, in: $selection.expandedCycleHistory)
-                } label: {
-                    HStack(spacing: 5) {
-                        DisclosureChevron(open: expanded, size: 8.5, color: tint.opacity(0.9))
-                        Text(expanded ? L("收起更早周期") : L("查看更早的 %@ 个周期", folded))
-                        Spacer(minLength: 0)
-                    }
-                    .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
-                    .foregroundStyle(tint.opacity(0.9))
-                    .contentShape(Rectangle())
+                Button(action: { Disclosure.toggle(expandKey, in: $selection.expandedCycleHistory) }) {
+                    foldToggleLabel(expanded: expanded, folded: folded, tint: tint)
                 }
-                .buttonStyle(.plain)
-                .padding(.top, 2)
+                .padding(EdgeInsets(top: 2, leading: 0, bottom: 0, trailing: 0))
+                .buttonStyle(PlainButtonStyle())
             }
             if fragments > 0 {
                 Text(L("已隐藏 %@ 个不足 1 天的碎片周期", "\(fragments)"))
@@ -627,12 +623,10 @@ private struct PastCycleRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text("\(Fmt.day(cycle.start)) → \(Fmt.day(cycle.end))")
-                .font(.num(Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .digitInk(9.5, Theme.tTertiary)
                 .frame(width: 92, alignment: .leading)
             Text(L("%@天", String(format: "%.1f", cycle.durationDays)))
-                .font(.num(Theme.fontSize(9.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .digitInk(9.5, Theme.tTertiary)
                 .frame(width: 38, alignment: .trailing)
             GeometryReader { geometry in
                 Capsule()
@@ -643,13 +637,11 @@ private struct PastCycleRow: View {
             // token 在上、金额在下：一行放不下五列，叠起来不挤掉条的宽度。
             VStack(alignment: .trailing, spacing: 1) {
                 Text(cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—")
-                    .font(.system(size: Theme.fontSize(11), weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.tSecondary)
+                    .roundedInk(11, Theme.tSecondary, weight: .semibold)
                     .shrinksToFit(0.8)
                 if let cost = cycle.costLabel {
                     Text("≈ \(cost)")
-                        .font(.num(Theme.fontSize(9)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .digitInk(9, Theme.tTertiary)
                         .shrinksToFit(0.7)
                         .help(L("这个周期约花了 %@", cost))
                 }
@@ -660,8 +652,7 @@ private struct PastCycleRow: View {
                 Text(L("用到%@%%", "100")).hidden()
                 Text(cycle.usedPct.map { L("用到%@%%", String(format: "%.0f", $0)) } ?? "—")
             }
-            .font(.num(Theme.fontSize(9)))
-            .foregroundStyle(Theme.tTertiary)
+            .digitInk(9, Theme.tTertiary)
             .lineLimit(1)
             .fixedSize()
             .frame(minWidth: 52, alignment: .trailing)
@@ -686,8 +677,7 @@ private struct UsedRing: View {
                 .ringTransition(fraction)
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(String(format: "%.0f", used))
-                    .font(.num(Theme.fontSize(17), .light))
-                    .foregroundStyle(Theme.tPrimary)
+                    .digitInk(17, Theme.tPrimary, weight: .light)
                     .swapTransition(used)
                 Text("%")
                     .ink(8.5, Theme.tSecondary)
@@ -710,6 +700,9 @@ struct QuotaTrajectorySection: View {
     /// Antigravity 要列「每天用了多少额度」的模型组。
     let pools: [String]
 
+    private static let blockGap: CGFloat = 8
+    private static let statGap: CGFloat = 3
+
     var body: some View {
         Card(tint: tool.tint) {
             VStack(alignment: .leading, spacing: 12) {
@@ -718,7 +711,7 @@ struct QuotaTrajectorySection: View {
                     recoveryNotice(recovery)
                 }
                 if frame.projection.lineData.isEmpty {
-                    emptyState
+                    emptyNotice
                 } else {
                     QuotaHistoryChart(frameKey: frame.key, projection: frame.projection,
                                       start: frame.start, end: frame.now, span: span,
@@ -744,31 +737,25 @@ struct QuotaTrajectorySection: View {
     private var summary: some View {
         let projection = frame.projection
         return FlowRow(spacing: 18) {
-            ForEach(projection.windowNames, id: \.self) { window in
-                let value = projection.latestValues[window]
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(window == "5 小时" ? L("5h 剩余") : L("%@ 剩余", L(window))) // l10n-ignore
-                        .ink(9.5, Theme.tTertiary)
+            ForEach(projection.windowNames, id: \.self) { lane in
+                let reading = projection.latestValues[lane]
+                VStack(alignment: .leading, spacing: Self.statGap) {
+                    captionText(lane == "5 小时" ? L("5h 剩余") : L("%@ 剩余", L(lane))) // l10n-ignore
                         .lineLimit(1)
-                    Text(value.map { String(format: "%.1f%%", $0) } ?? "—")
-                        .font(.system(size: Theme.fontSize(15), weight: .bold, design: .rounded))
-                        .foregroundStyle(value.map { $0 <= 15 ? Color.red : color(window) } ?? Theme.tTertiary)
+                    Text(reading.map { String(format: "%.1f%%", $0) } ?? "—")
+                        .roundedInk(15, reading.map { $0 <= 15 ? Color.red : color(lane) } ?? Theme.tTertiary)
                 }
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L("采样点"))
-                    .ink(9.5, Theme.tTertiary)
-                Text("\(projection.points.count)")
-                    .font(.system(size: Theme.fontSize(15), weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.tPrimary)
+            VStack(alignment: .leading, spacing: Self.statGap) {
+                captionText(L("采样点"))
+                Text(String(projection.points.count))
+                    .roundedInk(15, Theme.tPrimary)
             }
             if let biggest = projection.dropEvents.max(by: { $0.drop < $1.drop }) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(L("最大区间下降"))
-                        .ink(9.5, Theme.tTertiary)
+                VStack(alignment: .leading, spacing: Self.statGap) {
+                    captionText(L("最大区间下降"))
                     Text(String(format: "-%.1f%% / %dmin", biggest.drop, biggest.minutes))
-                        .font(.num(Theme.fontSize(12), .semibold))
-                        .foregroundStyle(color(biggest.lane))
+                        .digitInk(12, color(biggest.lane), weight: .semibold)
                 }
             }
         }
@@ -783,8 +770,7 @@ struct QuotaTrajectorySection: View {
                 Text(event.isFullRecovery ? L("最近回满") : L("最近回升"))
                     .ink(10.5, Theme.tPrimary, weight: .semibold)
                 Text("\(Fmt.mdhmFormatter.string(from: event.time)) · \(L(event.lane)) · \(String(format: "%.0f%% → %.0f%%", event.before, event.left))")
-                    .font(.num(Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tSecondary)
+                    .digitInk(9.5, Theme.tSecondary)
             }
             Spacer(minLength: 4)
             if event.time < frame.start {
@@ -798,21 +784,12 @@ struct QuotaTrajectorySection: View {
         .background(tool.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "chart.xyaxis.line")
-                .font(.system(size: Theme.fontSize(24)))
-                .foregroundStyle(tool.tint.opacity(0.8))
-            Text(L("正在开始记录额度轨迹"))
-                .ink(12, Theme.tSecondary, weight: .semibold)
-            Text(accountScoped
-                 ? L("曲线只在这个账号登录时记录；换号之前的记录没有账号标记，画不进来。")
-                 : L("Tokei 每 30 秒刷新，曲线按分钟聚合。保持应用运行后，这里会逐步出现数据。"))
-                .ink(10, Theme.tTertiary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 210)
+    private var emptyNotice: some View {
+        let explanation = accountScoped
+            ? L("曲线只在这个账号登录时记录；换号之前的记录没有账号标记，画不进来。")
+            : L("Tokei 每 30 秒刷新，曲线按分钟聚合。保持应用运行后，这里会逐步出现数据。")
+        return ChartEmptyNotice(symbol: "chart.xyaxis.line", tint: tool.tint,
+                                title: L("正在开始记录额度轨迹"), detail: explanation)
     }
 
     // MARK: - 每天用了多少额度
@@ -836,14 +813,12 @@ struct QuotaTrajectorySection: View {
                     Text(L("每天用了多少额度"))
                         .ink(12, Theme.tPrimary, weight: .bold)
                     Text(L(window))
-                        .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
-                        .foregroundStyle(color(window))
+                        .ink(9.5, color(window), weight: .semibold)
                 }
                 ForEach(rows) { day in
                     HStack(spacing: 8) {
                         Text(Calendar.current.isDateInToday(day.day) ? L("今天") : Fmt.mdFormatter.string(from: day.day))
-                            .font(.num(Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tTertiary)
+                            .digitInk(9.5, Theme.tTertiary)
                             .frame(width: 40, alignment: .leading)
                         GeometryReader { proxy in
                             Capsule()
@@ -853,8 +828,7 @@ struct QuotaTrajectorySection: View {
                         .frame(width: 96, height: 7)
                         let amount = String(format: "%.1f%%", day.spent)
                         Text(day.isComplete ? amount : L("约 %@", amount))
-                            .font(.num(Theme.fontSize(10.5), .semibold))
-                            .foregroundStyle(Theme.tPrimary)
+                            .digitInk(10.5, Theme.tPrimary, weight: .semibold)
                             .frame(width: 64, alignment: .trailing)
                         if day.refills > 0 {
                             Text(L("回升 ×%@", day.refills))
@@ -873,60 +847,64 @@ struct QuotaTrajectorySection: View {
     private var changes: some View {
         let events = frame.projection.changeEvents
         let withDate = span.axisShowsDate
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(L("最近额度变化"))
-                .ink(12, Theme.tPrimary, weight: .bold)
+        return VStack(alignment: .leading, spacing: Self.blockGap) {
+            sectionTitle(L("最近额度变化"))
             if events.isEmpty {
-                Text(L("当前时间范围内还没有检测到明显额度变化"))
-                    .ink(10, Theme.tTertiary)
+                hintText(L("当前时间范围内还没有检测到明显额度变化"))
             } else {
                 ForEach(Array(events.prefix(8))) { event in
-                    HStack(spacing: 8) {
-                        Text((withDate ? Fmt.mdhmFormatter : Fmt.hmFormatter).string(from: event.time))
-                            .font(.num(Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tTertiary)
-                            .frame(width: withDate ? 78 : 40, alignment: .leading)
-                        // 列宽按这个工具最长的窗口名留，译文折行时各行也对齐。
-                        ZStack(alignment: .leading) {
-                            ForEach(tool.windowNames, id: \.self) { Text(L($0)).hidden() }
-                            Text(L(event.lane))
-                                .foregroundStyle(color(event.lane))
-                        }
-                        .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .frame(minWidth: 62, alignment: .leading)
-                        Text(String(format: "%+.1f%%", event.change))
-                            .font(.num(Theme.fontSize(10.5), .semibold))
-                            .foregroundStyle(event.isRecovery ? color(event.lane) : Theme.tPrimary)
-                            .frame(width: 62, alignment: .trailing)
-                        Text(event.isRecovery ? (event.isFullRecovery ? L("回满") : L("回升")) : L("%@ 分钟", event.minutes))
-                            .ink(9.5, Theme.tTertiary)
+                    HStack(spacing: Self.blockGap) {
+                        timeColumn(
+                            (withDate ? Fmt.mdhmFormatter : Fmt.hmFormatter).string(from: event.time),
+                            width: withDate ? 78 : 40)
+                        laneColumn(event.lane)
+                        changeFigure(event)
+                        captionText(event.isRecovery ? (event.isFullRecovery ? L("回满") : L("回升")) : L("%@ 分钟", event.minutes))
                         ModelActivityText(activity: event.usage)
-                        Spacer()
+                        Spacer(minLength: nil)
                     }
                 }
             }
         }
     }
 
+    /// 窗口名一列：列宽按这个工具最长的窗口名留，译文折行时各行也对齐。
+    private func laneColumn(_ lane: String) -> some View {
+        ZStack(alignment: .leading) {
+            ForEach(tool.windowNames, id: \.self) { Text(L($0)).hidden() }
+            Text(L(lane)).foregroundStyle(color(lane))
+        }
+        .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
+        .lineLimit(1)
+        .fixedSize()
+        .frame(minWidth: 62, alignment: .leading)
+    }
+
+    private func changeFigure(_ event: QuotaChangeEvent) -> some View {
+        let ink = event.isRecovery ? color(event.lane) : Theme.tPrimary
+        return Text(String(format: "%+.1f%%", event.change))
+            .digitInk(10.5, ink, weight: .semibold)
+            .frame(width: 62, alignment: .trailing)
+    }
+
+    private func timeColumn(_ text: String, width: CGFloat) -> some View {
+        Text(text)
+            .digitInk(9.5, Theme.tTertiary)
+            .frame(width: width, alignment: .leading)
+    }
+
     private var activityList: some View {
         let events = frame.projection.activityEvents
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(L("模型活动标记"))
-                .ink(12, Theme.tPrimary, weight: .bold)
+        return VStack(alignment: .leading, spacing: Self.blockGap) {
+            sectionTitle(L("模型活动标记"))
             if events.isEmpty {
-                Text(L("尚未检测到该工具的模型 token 增量"))
-                    .ink(10, Theme.tTertiary)
+                hintText(L("尚未检测到该工具的模型 token 增量"))
             } else {
                 ForEach(Array(events.prefix(8))) { event in
-                    HStack(spacing: 8) {
-                        Text(Fmt.hmFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(event.stamp))))
-                            .font(.num(Theme.fontSize(9.5)))
-                            .foregroundStyle(Theme.tTertiary)
-                            .frame(width: 40, alignment: .leading)
+                    HStack(spacing: Self.blockGap) {
+                        timeColumn(Fmt.hmFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(event.stamp))), width: 40)
                         ModelActivityText(activity: event.usage)
-                        Spacer()
+                        Spacer(minLength: nil)
                     }
                 }
             }
@@ -939,33 +917,32 @@ private struct ModelActivityText: View {
     let activity: [QuotaModelActivity]
 
     var body: some View {
-        Text(activity.map { "\($0.model) +\(Fmt.human($0.tokenDelta))" }.joined(separator: " · "))
-            .font(.num(Theme.fontSize(9.5)))
-            .foregroundStyle(Theme.tSecondary)
-            .lineLimit(1)
+        let joined = activity.map { "\($0.model) +\(Fmt.human($0.tokenDelta))" }.joined(separator: " · ")
+        return Text(joined)
+            .digitInk(9.5, Theme.tSecondary)
+            .shrinksToFit(1)
     }
 }
 
 /// 每条额度线的颜色：Claude 三条各有专色，其余工具的窗口用工具色。
 enum QuotaSeriesColor {
     static func of(_ window: String, tool: QuotaHistoryTool) -> Color {
-        switch (tool, window) {
-        case (.claude, "5 小时"): // l10n-ignore
-            Color(light: Color(red: 0.92, green: 0.36, blue: 0.20), dark: Color(red: 1.00, green: 0.43, blue: 0.28))
-        case (.claude, "周 · 全部"): // l10n-ignore
-            Color(light: Color(red: 0.52, green: 0.38, blue: 0.92), dark: Color(red: 0.66, green: 0.55, blue: 1.00))
-        case (.claude, "周 · Fable"): // l10n-ignore
-            // 浅色玻璃上亮黄发虚，浅色下用深一点的琥珀。
-            Color(light: Color(red: 0.80, green: 0.50, blue: 0.00), dark: Color(red: 1.00, green: 0.72, blue: 0.16))
-        case (.codex, "周"): // l10n-ignore
-            Theme.codex
-        case (.grok, "额度"): // l10n-ignore
-            Theme.grok
-        case (.antigravity, "Claude/GPT 周"): // l10n-ignore
-            Theme.claude
-        default:
-            tool.tint
+        if tool == .claude {
+            if window == "5 小时" { // l10n-ignore
+                return Color(light: Color(red: 0.92, green: 0.36, blue: 0.20), dark: Color(red: 1.00, green: 0.43, blue: 0.28))
+            }
+            if window == "周 · 全部" { // l10n-ignore
+                return Color(light: Color(red: 0.52, green: 0.38, blue: 0.92), dark: Color(red: 0.66, green: 0.55, blue: 1.00))
+            }
+            if window == "周 · Fable" { // l10n-ignore
+                // 浅色玻璃上亮黄发虚，浅色下换成深一点的琥珀。
+                return Color(light: Color(red: 0.80, green: 0.50, blue: 0.00), dark: Color(red: 1.00, green: 0.72, blue: 0.16))
+            }
         }
+        if tool == .codex && window == "周" { return Theme.codex } // l10n-ignore
+        if tool == .grok && window == "额度" { return Theme.grok } // l10n-ignore
+        if tool == .antigravity && window == "Claude/GPT 周" { return Theme.claude } // l10n-ignore
+        return tool.tint
     }
 }
 
@@ -986,9 +963,13 @@ private struct QuotaHistoryChart: View, Equatable {
 
     private func color(_ window: String) -> Color { colors[window] ?? Theme.claude }
 
-    var body: some View {
+    var body: some View { lineChart }
+
+    private static let plotHeight: CGFloat = 235
+
+    private var lineChart: some View {
         let recoveries = Set(projection.recoveryEvents.map(\.id))
-        Chart {
+        return Chart {
             ForEach(projection.lineData) { datum in
                 LineMark(x: .value(L("时间"), datum.time),
                          y: .value(L("剩余额度"), datum.left),
@@ -1014,8 +995,7 @@ private struct QuotaHistoryChart: View, Equatable {
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .annotation(position: .top, alignment: .center) {
                         Text(recovery.isFullRecovery ? L("回满") : L("回升"))
-                            .font(.system(size: Theme.fontSize(9), weight: .semibold))
-                            .foregroundStyle(tint)
+                            .ink(9, tint, weight: .semibold)
                     }
             }
         }
@@ -1024,30 +1004,30 @@ private struct QuotaHistoryChart: View, Equatable {
         // 图例写译名，颜色按窗口标识取，两边同一顺序。
         .chartForegroundStyleScale(domain: projection.windowNames.map { L($0) },
                                    range: projection.windowNames.map(color))
-        .chartLegend(position: .top, alignment: .trailing, spacing: 10)
-        .chartXAxis {
+        .topTrailingLegend()
+        .chartXAxis(content: {
             AxisMarks(values: .stride(by: .hour, count: span.axisStride)) { _ in
                 AxisGridLine().foregroundStyle(Theme.gridLine)
                 AxisTick().foregroundStyle(Color.primary.opacity(0.2))
                 AxisValueLabel(format: span.axisShowsDate
                                ? .dateTime.month(.twoDigits).day(.twoDigits)
                                : .dateTime.hour().minute())
-                    .font(.num(Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .foregroundStyle(axisLabelColor)
+                    .font(axisLabelFont)
             }
-        }
-        .chartYAxis {
+        })
+        .chartYAxis(content: {
             AxisMarks(position: .leading, values: [0, 25, 50, 75, 100]) { value in
                 AxisGridLine().foregroundStyle(Theme.gridLine)
-                AxisValueLabel {
+                AxisValueLabel(content: {
                     if let percent = value.as(Int.self) { Text("\(percent)%") }
-                }
-                .font(.num(Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+                })
+                .foregroundStyle(axisLabelColor)
+                .font(axisLabelFont)
             }
-        }
-        .frame(height: 235)
-        .chartOverlay { proxy in
+        })
+        .frame(height: Self.plotHeight)
+        .chartOverlay(content: { proxy in
             ChartHoverLayer(proxy: proxy) { location, plot in
                 if let location, plot.contains(location),
                    let date: Date = proxy.value(atX: location.x - plot.minX),
@@ -1062,7 +1042,7 @@ private struct QuotaHistoryChart: View, Equatable {
                     bubble(hover.sample, x: hover.x, plot: plot)
                 }
             }
-        }
+        })
     }
 
     /// 竖线 + 这一刻各窗口的剩余；气泡跟着竖线走，碰到左右边就停住。
@@ -1076,8 +1056,7 @@ private struct QuotaHistoryChart: View, Equatable {
                 .position(x: x, y: plot.midY)
             VStack(alignment: .leading, spacing: 3) {
                 Text(Fmt.hmFormatter.string(from: sample.time))
-                    .font(.num(Theme.fontSize(9.5), .semibold))
-                    .foregroundStyle(Theme.tPrimary)
+                    .digitInk(9.5, Theme.tPrimary, weight: .semibold)
                 ForEach(sample.rows) { row in
                     HStack(spacing: 4) {
                         Circle().fill(color(row.lane)).frame(width: 5, height: 5)
@@ -1086,14 +1065,13 @@ private struct QuotaHistoryChart: View, Equatable {
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text(String(format: "%.1f%%", row.left))
-                            .font(.num(Theme.fontSize(9.5), .semibold))
-                            .foregroundStyle(Theme.tPrimary)
+                            .digitInk(9.5, Theme.tPrimary, weight: .semibold)
                     }
                 }
                 if !sample.usage.isEmpty {
                     Text(sample.usage.map { "\($0.model) +\(Fmt.human($0.tokenDelta))" }.joined(separator: " · "))
-                        .font(.num(Theme.fontSize(8.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .foregroundStyle(axisLabelColor)
+                    .font(axisLabelFont)
                         .lineLimit(1)
                 }
             }
@@ -1160,15 +1138,7 @@ struct QuotaUsageTrendCard: View {
                 }
                 TrendStat(title: L("合计"), tokens: sums.reduce(0) { $0 + $1.tokens }, tint: Theme.tPrimary, credits: nil)
                 if points.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "chart.bar.xaxis")
-                            .font(.system(size: Theme.fontSize(24)))
-                            .foregroundStyle(Theme.codex.opacity(0.8))
-                        Text(L("账本里还没有这个区间的用量"))
-                            .ink(12, Theme.tSecondary, weight: .semibold)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 210)
+                    ChartEmptyNotice(symbol: "chart.bar.xaxis", tint: Theme.codex, title: L("账本里还没有这个区间的用量"))
                 } else {
                     QuotaDailyChart(points: points, tools: tools)
                 }
@@ -1186,20 +1156,17 @@ private struct TrendStat: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .ink(9.5, Theme.tTertiary)
+            captionText(title)
             Text(Fmt.human(tokens))
-                .font(.system(size: Theme.fontSize(19), weight: .bold, design: .rounded))
-                .foregroundStyle(tint)
+                .roundedInk(19, tint, weight: .bold)
                 .shrinksToFit(0.6)
             Text(Fmt.grouped(tokens))
-                .font(.num(Theme.fontSize(9)))
-                .foregroundStyle(Theme.tTertiary)
+                .digitInk(9, Theme.tTertiary)
                 .shrinksToFit(0.6)
             if let credits, credits > 0 {
                 Text(L("%@ 积分", Fmt.credits(credits)))
-                    .font(.num(Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .foregroundStyle(axisLabelColor)
+                    .font(axisLabelFont)
                     .lineLimit(1)
             }
         }
@@ -1228,34 +1195,38 @@ private struct QuotaDailyChart: View {
         }
     }
 
-    var body: some View {
+    var body: some View { barChart }
+
+    private static let plotHeight: CGFloat = 235
+
+    private var barChart: some View {
         Chart(bars) { bar in
             BarMark(x: .value(L("日期"), bar.day, unit: .day), y: .value("Token", bar.tokens))
                 .foregroundStyle(by: .value(L("工具"), bar.tool))
         }
         .chartForegroundStyleScale(domain: tools.map(\.displayName), range: tools.map(\.panelTint))
-        .chartLegend(position: .top, alignment: .trailing, spacing: 10)
-        .chartXAxis {
+        .topTrailingLegend()
+        .chartXAxis(content: {
             // 大约 8 个刻度。
             AxisMarks(values: .stride(by: .day, count: max(points.count / 8, 1))) { _ in
                 AxisGridLine().foregroundStyle(Theme.gridLine)
                 AxisValueLabel(format: .dateTime.month(.twoDigits).day(.twoDigits))
-                    .font(.num(Theme.fontSize(8.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .foregroundStyle(axisLabelColor)
+                    .font(axisLabelFont)
             }
-        }
-        .chartYAxis {
+        })
+        .chartYAxis(content: {
             AxisMarks(position: .leading) { value in
                 AxisGridLine().foregroundStyle(Theme.gridLine)
-                AxisValueLabel {
+                AxisValueLabel(content: {
                     if let tokens = value.as(Int.self) { Text(Fmt.human(tokens)) }
-                }
-                .font(.num(Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+                })
+                .foregroundStyle(axisLabelColor)
+                .font(axisLabelFont)
             }
-        }
-        .frame(height: 235)
-        .chartOverlay { proxy in
+        })
+        .frame(height: Self.plotHeight)
+        .chartOverlay(content: { proxy in
             ChartHoverLayer(proxy: proxy) { location, plot in
                 if let location, plot.contains(location), let date: Date = proxy.value(atX: location.x - plot.minX) {
                     let key = Fmt.ymdFormatter.string(from: date)
@@ -1268,14 +1239,13 @@ private struct QuotaDailyChart: View {
                     bubble(hovered).offset(x: plot.minX + 6, y: plot.minY + 4).allowsHitTesting(false)
                 }
             }
-        }
+        })
     }
 
     private func bubble(_ point: QuotaDailyPoint) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(point.day)
-                .font(.num(Theme.fontSize(9.5), .semibold))
-                .foregroundStyle(Theme.tPrimary)
+                .digitInk(9.5, Theme.tPrimary, weight: .semibold)
             ForEach(tools, id: \.id) { tool in
                 let credits = tool.metric == .credits ? point.credits(for: tool.id) : 0
                 HStack(spacing: 4) {
@@ -1284,14 +1254,12 @@ private struct QuotaDailyChart: View {
                         .ink(9, Theme.tSecondary)
                     Spacer(minLength: 4)
                     Text(Fmt.human(point.tokens(for: tool.id)) + (credits > 0 ? " · " + L("%@ 积分", Fmt.credits(credits)) : ""))
-                        .font(.num(Theme.fontSize(9.5), .semibold))
-                        .foregroundStyle(Theme.tPrimary)
+                        .digitInk(9.5, Theme.tPrimary, weight: .semibold)
                         .shrinksToFit(0.8)
                 }
             }
             Text(L("合计 %@", Fmt.grouped(tools.reduce(0) { $0 + point.tokens(for: $1.id) })))
-                .font(.num(Theme.fontSize(8.5)))
-                .foregroundStyle(Theme.tTertiary)
+                .digitInk(8.5, Theme.tTertiary)
         }
         .chartBubble(width: 200)
     }
@@ -1304,8 +1272,67 @@ private extension View {
         fixedSize(horizontal: false, vertical: true)
     }
 
+    /// 图表图例放在上方靠右。
+    func topTrailingLegend() -> some View {
+        chartLegend(position: .top, alignment: .trailing, spacing: 10)
+    }
+
+    /// 数字字体（等宽数字）加文字颜色。
+    func digitInk(_ size: CGFloat, _ color: Color, weight: Font.Weight = .regular) -> some View {
+        font(.num(Theme.fontSize(size), weight)).foregroundStyle(color)
+    }
+
+    /// 圆体粗字加文字颜色，用于概览大数字。
+    func roundedInk(_ size: CGFloat, _ color: Color, weight: Font.Weight = .bold) -> some View {
+        font(.system(size: Theme.fontSize(size), weight: weight, design: .rounded)).foregroundStyle(color)
+    }
+
     /// 只占一行，放不下时最多缩到原大小的 `floor` 倍。
     func shrinksToFit(_ floor: CGFloat) -> some View {
         lineLimit(1).minimumScaleFactor(floor)
     }
 }
+
+/// 小标题：说明下面这块是什么。
+private func sectionTitle(_ text: String) -> some View {
+    Text(text).ink(12, Theme.tPrimary, weight: .bold)
+}
+
+/// 次要说明文字（字号 10）。
+private func hintText(_ text: String) -> some View {
+    Text(text).ink(10, Theme.tTertiary)
+}
+
+/// 小字注解（字号 9.5）。
+private func captionText(_ text: String) -> some View {
+    Text(text).ink(9.5, Theme.tTertiary)
+}
+
+/// 图表没数据时的占位：图标、标题和一句说明。
+private struct ChartEmptyNotice: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: Theme.fontSize(24)))
+                .foregroundStyle(tint.opacity(0.8))
+            Text(title)
+                .ink(12, Theme.tSecondary, weight: .semibold)
+            if let detail {
+                Text(detail)
+                    .ink(10, Theme.tTertiary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 210)
+    }
+}
+
+/// 坐标轴刻度文字的字体。
+private var axisLabelColor: Color { Theme.tTertiary }
+private var axisLabelFont: Font { .num(Theme.fontSize(8.5)) }
