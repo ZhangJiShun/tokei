@@ -28,8 +28,8 @@ class PanelFontScaleTests(unittest.TestCase):
         self.assertIn("panel typography checks passed", result.stdout)
 
     def test_no_raw_fixed_font_sizes_outside_the_allowlist(self):
-        source_dir = ROOT / "Tokei/Sources/Tokei"
         violations = []
+        source_dir = ROOT.joinpath("Tokei", "Sources", "Tokei")
         raw_font = re.compile(r"\.font\(\.system\(size:\s*\d")
         checked = [p for p in sorted(source_dir.glob("*.swift")) if p.name not in NON_PANEL_FIXED_FONT_FILES]
         for path in checked:
