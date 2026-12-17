@@ -4,11 +4,14 @@ import Foundation
 // 重置时间的匹配容差、只读仓库不采集也不写盘。参数 1 是假缓存文件路径，参数 2 为 no-fixture 时只跑离屏隔离。
 
 /// 假的采集入口：数一数有没有人去调它。
-enum DataLoader {
-    static var calls = 0
-    static func runScriptRaw(args: [String], timeout: Double) -> (stdout: String, exitCode: Int32, timedOut: Bool) {
-        calls += 1
-        return ("", 1, false)
+enum DataLoader {}
+
+extension DataLoader {
+    typealias RawRun = (stdout: String, exitCode: Int32, timedOut: Bool)
+    static var calls: Int = 0
+    static func runScriptRaw(args: [String], timeout: Double) -> RawRun {
+        calls = calls + 1
+        return (stdout: "", exitCode: 1, timedOut: false)
     }
 }
 
@@ -24,8 +27,10 @@ private func cycle(adding extra: String = "") throws -> QuotaCycle {
 }
 
 @main
-struct QuotaDetailCheck {
-    static func main() throws {
+enum QuotaDetailCheck {
+    static func main() throws { try runChecks() }
+
+    private static func runChecks() throws {
         try decodingCompatibility()
         try costDisplayAndProjection()
         try antigravityProjection()
@@ -142,18 +147,20 @@ struct QuotaDetailCheck {
         try need(reopened.payload?.cycles.first?.usedPct == nil, "缓存里旧的历史峰值不能当作当前读数展示")
         try need(reopened.payload?.cycles.first?.tokens == 100, "恢复缓存要保留已记录的用量")
 
-        QuotaDetailRepository.fixtureMode = true
-        if CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "no-fixture" {
-            QuotaDetailRepository.fixtureURL = nil
+        let repoType = QuotaDetailRepository.self
+        repoType.fixtureMode = true
+        let extraArgs = CommandLine.arguments
+        if extraArgs.count > 2, extraArgs[2] == "no-fixture" {
+            repoType.fixtureURL = nil
             let shared = QuotaDetailRepository.shared
             shared.load()
             shared.load(force: true)
             try need(shared.payload == nil && DataLoader.calls == 0 && !shared.refreshing, "离屏时共享仓库不能读本机缓存，也不能采集")
             try need(try Data(contentsOf: file) == untouched, "没有假数据时绝不写盘")
-            print("quota detail checks passed: no-fixture offline isolation")
+            print("quota detail checks passed: no-fixture offline isolation", terminator: "\n")
             return
         }
-        QuotaDetailRepository.fixtureURL = file
+        repoType.fixtureURL = file
         let shared = QuotaDetailRepository.shared
         try need(shared.payload != nil, "共享仓库应载入假数据")
         shared.load()
@@ -163,6 +170,6 @@ struct QuotaDetailCheck {
         let missing = QuotaDetailRepository(fileURL: file.appendingPathComponent("missing"), readOnly: true)
         missing.load(force: true)
         try need(missing.payload == nil && DataLoader.calls == 0, "没有假数据时不回退到真实路径")
-        print("quota detail checks passed: optional scalar compatibility, malformed costs, finite display, 120-second live reset matching, read-only repository")
+        print("quota detail checks passed: optional scalar compatibility, malformed costs, finite display, 120-second live reset matching, read-only repository", terminator: "\n")
     }
 }

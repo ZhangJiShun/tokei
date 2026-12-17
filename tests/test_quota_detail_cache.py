@@ -138,7 +138,7 @@ class DetailBuildTests(ClaudeTestCase):
         self.assertRegex(history, r'\.onPageShown \{[\s\S]{0,160}onLoad\(\)')
         self.assertNotIn(".onAppear { detail.load() }", history)
         for needle in ("private var forcedReloadPending = false",
-                       "forcedReloadPending = forcedReloadPending || force",
+                       "forcedReloadPending = forcedReloadPending || reload",
                        "if self.forcedReloadPending"):
             self.assertIn(needle, repository)
 
