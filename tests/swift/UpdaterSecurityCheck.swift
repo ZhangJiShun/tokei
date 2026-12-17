@@ -41,9 +41,8 @@ private func latest(tag: String = "v2.0.5", extra: [String: Any] = [:], asset: [
     return json
 }
 
-@main
-private enum UpdaterSecurityCheck {
-    static func main() throws {
+@main private enum UpdaterSecurityCheck {
+    static func main() throws -> Void {
         try versions()
         try repositories()
         try hosts()
@@ -222,7 +221,7 @@ private enum UpdaterSecurityCheck {
 
     private static func quoting() throws {
         let marker = FileManager.default.temporaryDirectory.appendingPathComponent("tokei-quote-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: marker) }
+        defer { try? FileManager.default.removeItem(atPath: marker.path) }
         let samples = [
             "/tmp/a'b $(/usr/bin/touch \(marker.path)) `echo injected` $HOME\nnext",
             // 单引号后面跟组合符号：在 Swift 里和引号算同一个字符，转义时不能漏掉。

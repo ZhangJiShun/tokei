@@ -44,9 +44,8 @@ private struct Sandbox {
 private let pyz = "tokei-collector.pyz"
 private let marker = "collector.version"
 
-@main
-struct CollectorScriptInstallerCheck {
-    static func main() throws {
+@main struct CollectorScriptInstallerCheck {
+    static func main() throws -> Void {
         let box = try Sandbox()
         defer { box.cleanUp() }
         try box.put("bundled collector", pyz, in: box.resources)
