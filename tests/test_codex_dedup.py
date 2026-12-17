@@ -31,15 +31,15 @@ E1 = event("2026-07-10T00:00:00+00:00", "2026-07-10", (100, 80, 5, 2), (100, 80,
 E2 = event("2026-07-10T00:01:00+00:00", "2026-07-10", (150, 120, 8, 3), (50, 40, 3, 1))
 
 
-class DedupedDaysTests(unittest.TestCase):
+class DaysAfterDedupTests(unittest.TestCase):
     def test_file_days_sums_each_model_row_from_increments(self):
         days = codex.file_days([E1, E2], _book())
         usage = days["2026-07-10"]["models"]["gpt-5.4"]
         self.assertEqual((usage["in"], usage["out"], usage["cr"], usage["reason"]), (30, 8, 120, 3))
-        self.assertEqual(usage["credits"], 0.0)
+        self.assertEqual(usage.get("credits"), 0.0)
         self.assertEqual(days["2026-07-10"]["in"], 150)
 
-    def test_replayed_parent_snapshot_is_counted_once(self):
+    def test_child_replay_of_parent_snapshot_counts_only_once(self):
         replay = event("2026-07-10T01:00:00+00:00", "2026-07-10", (100, 80, 5, 2), (100, 80, 5, 2))
         child_inc = event("2026-07-10T01:01:00+00:00", "2026-07-10", (150, 120, 8, 3), (50, 40, 3, 1))
         days = days_of({"/p": entry("parent", [E1]),
@@ -52,13 +52,13 @@ class DedupedDaysTests(unittest.TestCase):
         self.assertEqual(days["/p"]["2026-07-10"]["_hours"][False][ph], 105)
         self.assertEqual(days["/c"]["2026-07-10"]["_hours"][False][ch], 53)
 
-    def test_matching_snapshots_in_independent_sessions_are_kept(self):
+    def test_identical_snapshots_in_unrelated_sessions_both_stay(self):
         other = event("2026-07-10T01:00:00+00:00", "2026-07-10", (100, 80, 5, 2), (100, 80, 5, 2))
         days = days_of({"/a": entry("a", [E1]), "/b": entry("b", [other])})
         self.assertEqual(days["/a"]["2026-07-10"]["in"], 100)
         self.assertEqual(days["/b"]["2026-07-10"]["in"], 100)
 
-    def test_long_replay_without_parent_metadata_uses_indexed_prefix(self):
+    def test_long_replay_lacking_parent_metadata_matches_by_indexed_prefix(self):
         c1 = event("2026-07-10T01:00:00+00:00", "2026-07-10", (100, 80, 5, 2), (100, 80, 5, 2))
         c2 = event("2026-07-10T01:01:00+00:00", "2026-07-10", (150, 120, 8, 3), (50, 40, 3, 1))
         c3 = event("2026-07-10T01:02:00+00:00", "2026-07-10", (175, 140, 10, 4), (25, 20, 2, 1))
@@ -66,7 +66,7 @@ class DedupedDaysTests(unittest.TestCase):
         self.assertEqual(days["/p"]["2026-07-10"]["in"], 150)
         self.assertEqual(days["/c"]["2026-07-10"]["in"], 25)
 
-    def test_events_without_cumulative_total_are_kept(self):
+    def test_events_missing_a_running_total_are_retained(self):
         a = event("2026-07-10T00:00:00+00:00", "2026-07-10", (None,) * 4, (25, 20, 2, 1))
         b = event("2026-07-10T00:01:00+00:00", "2026-07-10", (None,) * 4, (25, 20, 2, 1))
         days = days_of({"/a": entry("a", [a]), "/b": entry("b", [b])})
@@ -74,21 +74,21 @@ class DedupedDaysTests(unittest.TestCase):
         self.assertEqual(days["/b"]["2026-07-10"]["in"], 25)
 
 
-class SessionMetaAndPagesTests(CodexTestCase):
-    def test_session_meta_prefers_own_id_over_parent_session_id(self):
+class SessionHeaderAndPageTests(CodexTestCase):
+    def test_session_meta_uses_own_id_not_the_parents(self):
         path = self.put("rollout-child.jsonl", cs.session_meta("child", "parent"))
         sid, parent, _ = codex.session_meta(path)
         self.assertEqual((sid, parent), ("child", "parent"))
 
-    def test_session_meta_reads_legacy_nested_parent_id(self):
+    def test_session_meta_finds_the_old_nested_parent_id(self):
         meta = {"timestamp": "2024-01-08T00:00:00Z", "type": "session_meta",
                 "payload": {"id": "child", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "parent"}}}}}
         path = self.put("rollout-child.jsonl", cs.line(meta))
         sid, parent, _ = codex.session_meta(path)
         self.assertEqual((sid, parent), ("child", "parent"))
 
-    def test_session_meta_reads_the_page_a_continuation_follows(self):
-        base = {"thread_id": "session-A", "end_ordinal_exclusive": 20467}
+    def test_session_meta_exposes_the_page_a_continuation_follows(self):
+        base = {"end_ordinal_exclusive": 20467, "thread_id": "session-A"}
         path = self.put("rollout-page.jsonl", cs.session_meta("session-A", history_base=base))
         self.assertEqual(codex.session_meta(path)[2], base)
 
@@ -97,36 +97,36 @@ class SessionMetaAndPagesTests(CodexTestCase):
         events = [event(ts, "2026-09-20", (None,) * 4, (1, 0, 0, 0)) for _ in range(count)]
         return entry("session-A", events, page=base, rids=rids, size=count * 10)
 
-    def test_continuation_pages_without_ids_are_both_kept(self):
+    def test_id_less_continuation_pages_are_both_retained(self):
         """旧式续页没有响应 ID。它事件更少，不能被当成前一页的副本整个丢掉。"""
         entries = {"page-a": self.paged(2366),
                    "page-b": self.paged(1379, {"thread_id": "session-A", "end_ordinal_exclusive": 20467},
                                         ts="2026-09-20T02:00:00+00:00")}
         self.assertEqual(sorted(codex.canonical_copies(entries)), ["page-a", "page-b"])
 
-    def test_mirrors_of_one_continuation_page_count_once(self):
-        base = {"thread_id": "session-A", "end_ordinal_exclusive": 20467}
+    def test_copies_of_a_continuation_page_collapse_to_one(self):
+        base = {"end_ordinal_exclusive": 20467, "thread_id": "session-A"}
         entries = {"sessions/page-a": self.paged(2366), "sessions/page-b": self.paged(1300, base),
                    "archived/page-b": self.paged(1379, dict(base))}
         self.assertEqual(sorted(codex.canonical_copies(entries)), ["archived/page-b", "sessions/page-a"])
 
-    def test_two_copies_of_a_first_page_still_count_once(self):
+    def test_duplicate_first_pages_collapse_to_one(self):
         entries = {"sessions/a": self.paged(10), "archived/a": self.paged(12)}
         self.assertEqual(list(codex.canonical_copies(entries)), ["archived/a"])
 
-    def test_parse_file_records_the_page_header_in_the_cache_entry(self):
+    def test_parse_file_stores_the_page_header_in_its_cache_entry(self):
         base = {"thread_id": "session-A", "end_ordinal_exclusive": 2}
         path = self.put("rollout-b.jsonl", cs.session_meta("session-A", history_base=base))
         parsed = codex.parse_file(path, os.stat(path), None)
         self.assertEqual(parsed["page"], base)
         self.assertEqual(parsed["sid"], "session-A")
 
-    def test_canonical_choice_never_touches_the_disk(self):
+    def test_picking_canonical_copies_reads_no_files(self):
         entries = {"/nowhere/a": entry("s", [E1] * 3), "/nowhere/b": entry("s", [E1] * 2, rids=["x"])}
         with mock.patch("builtins.open", side_effect=AssertionError("no file read needed")):
             self.assertEqual(len(codex.canonical_copies(entries)), 2)
 
-    def test_scan_counts_both_pages_of_a_paginated_session(self):
+    def test_scan_adds_up_every_page_of_a_paginated_session(self):
         """前页累计 300（100 + 200），续页再加 50，合计 350。"""
         base = {"thread_id": "session-A", "end_ordinal_exclusive": 2}
         self.put("rollout-page-a.jsonl", cs.session_meta("session-A"),
@@ -137,12 +137,12 @@ class SessionMetaAndPagesTests(CodexTestCase):
                  cs.turn_context("2024-01-08T00:03:00Z", "gpt-5.5"),
                  cs.token_count("2024-01-08T00:04:00Z", (350, 0, 0, 0), (50, 0, 0, 0)))
         usage = self.total()
-        self.assertEqual(usage["in"], 350)
+        self.assertEqual(usage["in"], 300 + 50)
         self.assertEqual(usage["sessions"], 1, "两页是同一次会话")
 
 
 class ScanDedupTests(CodexTestCase):
-    def test_scan_attributes_each_increment_to_the_active_model(self):
+    def test_scan_credits_each_increment_to_the_model_in_force(self):
         self.put("rollout-models.jsonl", cs.session_meta("models"),
                  cs.turn_context("2024-01-08T00:00:00Z", "gpt-5.4"),
                  cs.token_count("2024-01-08T00:01:00Z", (100, 80, 10, 4), (100, 80, 10, 4)),
@@ -173,7 +173,7 @@ class ScanDedupTests(CodexTestCase):
             self.assertEqual((row["in"], row["cr"], row["out"], row["reason"]), (20, 80, 10, 4))
         self.assertEqual((first["in"], first["out"], first["cached"], first["reason"]), (60, 30, 240, 12))
 
-    def test_scan_ignores_runtime_quota_label_for_model_attribution(self):
+    def test_scan_does_not_use_the_runtime_quota_label_as_a_model(self):
         # rate_limits.limit_name 是额度/路由名，不是用户选的模型，不能凭空造出一个模型桶
         self.put("rollout-runtime-label.jsonl", cs.session_meta("runtime-label"),
                  cs.turn_context("2024-01-08T00:00:00Z", "gpt-5.5"),
@@ -183,7 +183,7 @@ class ScanDedupTests(CodexTestCase):
         self.assertEqual(sorted(rows), ["openai/gpt-5.5"])
         self.assertEqual((rows["openai/gpt-5.5"]["in"], rows["openai/gpt-5.5"]["cr"]), (20, 80))
 
-    def test_scan_mixes_legacy_and_ordinal_records_with_model_attribution(self):
+    def test_scan_handles_legacy_and_ordinal_rows_with_models(self):
         self.put("rollout-mixed-formats.jsonl", cs.session_meta("mixed-formats"),
                  cs.turn_context("2024-01-08T00:00:00Z", "gpt-5.4"),
                  cs.token_count("2024-01-08T00:01:00Z", (100, 80, 10, 4), (100, 80, 10, 4), ordinal=1),
@@ -196,7 +196,7 @@ class ScanDedupTests(CodexTestCase):
         self.assertEqual([rows["gpt-5.4"][k] for k in ("in", "cr", "out", "reason")], [20, 80, 10, 4])
         self.assertEqual([rows["openai/gpt-5.5"][k] for k in ("in", "cr", "out", "reason")], [10, 40, 5, 2])
 
-    def test_records_without_timestamp_do_not_poison_dedup_or_model(self):
+    def test_rows_lacking_a_timestamp_leave_dedup_and_model_untouched(self):
         no_ts_model = cs.line({"ordinal": 1, "type": "turn_context",
                                "payload": {"model": "gpt-5.5", "cwd": "/tmp/project"}})
         no_ts_token = json.loads(cs.token_count("2024-01-08T00:01:00Z", (100, 80, 5, 2), (100, 80, 5, 2), ordinal=2))
@@ -208,7 +208,7 @@ class ScanDedupTests(CodexTestCase):
         self.assertEqual((usage["in"], usage["cached"], usage["out"], usage["reason"]), (20, 80, 5, 2))
         self.assertEqual(set(self.rows(usage)), {"gpt-5.4"})
 
-    def test_scan_keeps_child_increment_and_drops_replayed_history(self):
+    def test_scan_keeps_child_increments_but_not_replayed_history(self):
         inherited, total, last = (100, 80, 5, 2), (150, 120, 8, 3), (50, 40, 3, 1)
         self.put("rollout-parent.jsonl", cs.session_meta("parent"),
                  cs.token_count("2024-01-08T00:00:00Z", inherited, inherited))
@@ -220,7 +220,7 @@ class ScanDedupTests(CodexTestCase):
                          (150, 120, 8, 3))
         self.assertEqual(usage["sessions"], 2)
 
-    def test_scan_keeps_independent_sessions_with_same_snapshot(self):
+    def test_scan_retains_unrelated_sessions_sharing_a_snapshot(self):
         same = (100, 80, 5, 2)
         self.put("rollout-first.jsonl", cs.session_meta("first"), cs.token_count("2024-01-08T00:00:00Z", same, same))
         self.put("rollout-second.jsonl", cs.session_meta("second"), cs.token_count("2024-01-08T01:00:00Z", same, same))
@@ -229,7 +229,7 @@ class ScanDedupTests(CodexTestCase):
                          (200, 160, 10, 4))
         self.assertEqual(usage["sessions"], 2)
 
-    def test_scan_includes_active_and_archived_sessions(self):
+    def test_scan_covers_live_and_archived_sessions(self):
         a, b = (100, 80, 5, 2), (50, 40, 3, 1)
         self.put("2024/01/08/rollout-active.jsonl", cs.session_meta("active"), cs.token_count("2024-01-08T00:01:00Z", a, a))
         self.put("rollout-archived.jsonl", cs.session_meta("archived"), cs.token_count("2024-01-08T01:01:00Z", b, b),
@@ -239,7 +239,7 @@ class ScanDedupTests(CodexTestCase):
                          (150, 120, 8, 3))
         self.assertEqual(usage["sessions"], 2)
 
-    def test_cross_directory_copy_uses_more_complete_session_once(self):
+    def test_copy_across_folders_resolves_to_the_fuller_session(self):
         first = cs.token_count("2024-01-08T00:01:00Z", (100, 80, 5, 2), (100, 80, 5, 2))
         second = cs.token_count("2024-01-08T00:02:00Z", (150, 120, 8, 3), (50, 40, 3, 1))
         self.put("rollout-shared-active.jsonl", cs.session_meta("shared"), first)
@@ -249,7 +249,7 @@ class ScanDedupTests(CodexTestCase):
                          (150, 120, 8, 3))
         self.assertEqual(usage["sessions"], 1)
 
-    def test_moving_session_to_archive_preserves_total_without_duplicates(self):
+    def test_archiving_a_session_keeps_the_total_unchanged(self):
         active = self.put("rollout-moved.jsonl", cs.session_meta("moved"),
                           cs.token_count("2024-01-08T00:01:00Z", (100, 80, 5, 2), (100, 80, 5, 2)))
         before = self.total()
@@ -375,7 +375,7 @@ class TokenLineTests(unittest.TestCase):
                                        "model": "gpt-6-astra"}}) + "\n").encode()
         self.assertEqual(self.parse(raw).model, "gpt-6-astra")
 
-    def test_accepts_reordered_top_level_fields_and_ignores_nested_type_decoys(self):
+    def test_reordered_top_level_fields_parse_and_nested_type_decoys_are_ignored(self):
         model = (json.dumps({"payload": {"model": "gpt-5.5"}, "ordinal": 4, "metadata": {"type": "event_msg"},
                              "type": "turn_context", "timestamp": "2026-07-13T01:02:02Z"},
                             separators=(",", ":")) + "\n").encode()
@@ -390,7 +390,7 @@ class TokenLineTests(unittest.TestCase):
         self.assertEqual(parser.model, "gpt-5.5")
         self.assertEqual([e[codex.USAGE] for e in parser.events], [[7, 0, 0, 0]])
 
-    def test_accepts_mixed_legacy_and_ordinal_token_and_model_records(self):
+    def test_mixed_legacy_and_ordinal_token_and_model_rows_parse(self):
         def ctx(ts, model, **extra):
             return (json.dumps({"timestamp": ts, "type": "turn_context", "payload": {"model": model}, **extra}) + "\n").encode()
         parser = codex.FileParser("s")
@@ -407,7 +407,7 @@ class TokenLineTests(unittest.TestCase):
         parser = self.parse(unrelated, self.token("2026-07-13T01:02:03Z"))
         self.assertEqual(len(parser.events), 1)
 
-    def test_accepts_compact_json(self):
+    def test_compact_json_lines_parse(self):
         parser = self.parse(self.token("2026-07-13T01:02:03Z", compact=True))
         self.assertEqual([e[codex.USAGE] for e in parser.events], [[10, 0, 5, 0]])
 
