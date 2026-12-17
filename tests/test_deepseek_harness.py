@@ -93,8 +93,8 @@ class DeepSeekHarnessTests(HarnessBase):
     def test_card_labels_input_and_output_as_the_harness_inclusive_totals(self):
         source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(
             (pathlib.Path(__file__).resolve().parents[1] / "Tokei" / "Sources" / "Tokei").glob("PanelView*.swift")))
-        for fragment in ("inclusiveIO: true", 'L("输入"), Fmt.human(r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens)',
-                         'L("输出"), Fmt.human(r.outputTokens + r.reasoningTokens)',
+        for fragment in ("inclusiveIO: true", 'L("输入"), Fmt.compactCount(r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens)',
+                         'L("输出"), Fmt.compactCount(r.outputTokens + r.reasoningTokens)',
                          'componentsAreSubtotals ? L("其中缓存读") : L("缓存读")',
                          'componentsAreSubtotals ? L("其中推理") : L("推理")'):
             self.assertIn(fragment, source)

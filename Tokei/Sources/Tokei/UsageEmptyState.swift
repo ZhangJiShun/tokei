@@ -16,7 +16,7 @@ enum CardEmptyReason {
         guard selected == .today, tokens(.today) == 0 else { return .idle(lastUsed: nil) }
         let fallbacks: [TimeSpan] = [.yesterday, .week, .month]
         let hit = fallbacks.first { tokens($0) > 0 }
-        return .idle(lastUsed: hit.map { "\($0.label) \(Fmt.human(tokens($0)))" })
+        return .idle(lastUsed: hit.map { "\($0.label) \(Fmt.compactCount(tokens($0)))" })
     }
 }
 

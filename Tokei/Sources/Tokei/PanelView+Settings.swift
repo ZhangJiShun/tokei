@@ -515,7 +515,7 @@ extension PanelView {
         guard let quota = store.usage?.doubaoWorkStat.quotaSnapshot else { return nil }
         switch quota.snapshotState {
         case "login_required":
-            let last = quota.updatedEpoch.map { L("登录已过期 · 上次读到额度 %@", Fmt.reset($0)) } ?? L("登录已过期")
+            let last = quota.updatedEpoch.map { L("登录已过期 · 上次读到额度 %@", Fmt.resetStamp($0)) } ?? L("登录已过期")
             return ("● " + last, true)
         case "connected" where quota.isRecent():
             return ("● " + L("已连接 · 更新于 %@", Fmt.localTime(quota.updatedEpoch ?? 0)), false)
@@ -919,7 +919,7 @@ extension PanelView {
                         Text(p.deviceId)
                             .font(.system(size: Theme.fontSize(10), weight: .medium)).foregroundStyle(Theme.tPrimary)
                         Spacer()
-                        Text(Fmt.reset(Int(p.lastSync.timeIntervalSince1970)))
+                        Text(Fmt.resetStamp(Int(p.lastSync.timeIntervalSince1970)))
                             .font(.num(Theme.fontSize(9))).foregroundStyle(Theme.tTertiary)
                     }
                 }

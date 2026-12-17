@@ -29,7 +29,7 @@ struct UsageEmptyStateCheck {
         // 今日为空时，按 昨日 → 本周 → 本月 的顺序找一个有量的区间作旁证。
         let witnessCases: [(table: [TimeSpan: Int], expected: String?, why: String)] = [
             ([.yesterday: 12_300_000], "昨日 1230.0万", "昨日第一"),
-            ([.yesterday: 104_000_000], "昨日 1.0亿", "亿级写法跟 Fmt.human"),
+            ([.yesterday: 104_000_000], "昨日 1.0亿", "亿级写法跟 Fmt.compactCount"),
             ([.week: 2_000, .month: 9_000], "本周 2000", "本周先于本月"),
             ([:], nil, "没有旁证就不编"),
             ([.today: 5, .week: 100, .month: 100], nil, "今日有量时不给旁证"),

@@ -128,7 +128,7 @@ struct WrappedView: View {
         let stack = VStack(alignment: .leading, spacing: 5) {
             headlineTitleRow
             headlineSpanRow
-            headlineTotalRow(Fmt.human(data.total_tokens))
+            headlineTotalRow(Fmt.compactCount(data.total_tokens))
             if data.total_cost > 0 {
                 let fact = funFact
                 Text("💡 " + fact).ink(9.5, Theme.tSecondary).swapTransition(fact)
@@ -145,7 +145,7 @@ struct WrappedView: View {
         let cost = data.total_cost
         if funSeed == 0 { return L("这些花费 ≈ %@ 杯咖啡 ☕", Int((cost / 4).rounded()).formatted()) }
         if funSeed == 1 { return L("这些花费 ≈ %@ 顿火锅 🍲", Int((cost / 40).rounded()).formatted()) }
-        return L("这些 token ≈ 码了 %@ 字 ✍️", Fmt.human(Int(Double(data.total_tokens) * 0.6)))
+        return L("这些 token ≈ 码了 %@ 字 ✍️", Fmt.compactCount(Int(Double(data.total_tokens) * 0.6)))
     }
 
     // MARK: - 数字格
@@ -179,7 +179,7 @@ struct WrappedView: View {
             SectionTitle(L("巅峰日"))
             VStack(spacing: 5) {
                 ForEach(Array(peaks.enumerated()), id: \.element.date) { rank, p in
-                    PeakDayRow(rank: rank, date: peakDate(p.date), tokens: Fmt.human(p.tokens),
+                    PeakDayRow(rank: rank, date: peakDate(p.date), tokens: Fmt.compactCount(p.tokens),
                                projects: readableProjects(p.projects))
                 }
             }

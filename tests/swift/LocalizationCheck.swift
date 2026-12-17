@@ -49,8 +49,8 @@ struct LocalizationCheck {
             (999_900_000_000, "9999.0亿"), (2_104_300_000_000, "2.1万亿"),
         ]
         for (value, text) in expectations {
-            expect(Fmt.human(value) == text, "\(value) 应写成 \(text)，实际 \(Fmt.human(value))")
+            expect(Fmt.compactCount(value) == text, "\(value) 应写成 \(text)，实际 \(Fmt.compactCount(value))")
         }
-        expect(Fmt.weekdayLabels == ["一", "二", "三", "四", "五", "六", "日"], "星期标签")
+        expect(Fmt.weekdayInitials == ["一", "二", "三", "四", "五", "六", "日"], "星期标签")
     }
 }

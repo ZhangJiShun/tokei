@@ -467,7 +467,7 @@ struct QuotaCycleSection: View {
                     }
                 }
                 Spacer(minLength: nil)
-                let countdown = Fmt.countdown(cycle.end)
+                let countdown = Fmt.timeLeft(cycle.end)
                 Text(L("%@ 后重置", countdown))
                     .ink(9.5, Theme.tTertiary)
                     .swapTransition(countdown)
@@ -484,7 +484,7 @@ struct QuotaCycleSection: View {
             HStack(spacing: 0) {
                 let lead = cycle.tokensKnown ? " · " : ""
                 if cycle.tokensKnown {
-                    Text(Fmt.human(cycle.tokens) + " tokens").swapTransition(cycle.tokens)
+                    Text(Fmt.compactCount(cycle.tokens) + " tokens").swapTransition(cycle.tokens)
                 }
                 if let used = cycle.usedPct {
                     Text(lead + L("已用 %@%%", String(format: "%.0f", used))).swapTransition(used)
@@ -492,14 +492,14 @@ struct QuotaCycleSection: View {
                     Text(lead + L("暂未获取到额度数据"))
                 }
                 if let readAt = cycle.cachedReadingAt {
-                    Text(" · " + L("上次读到 · %@", Fmt.reset(readAt)))
+                    Text(" · " + L("上次读到 · %@", Fmt.resetStamp(readAt)))
                 }
             }
             .digitInk(9.5, Theme.tTertiary)
             if let signedIn {
                 if !signedIn.isSignedIn {
                     Text(L("未登录：额度读数停在 %@，重置倒计时照常走；登录这个账号后自动更新。",
-                           signedIn.quotaUpdatedAt.map { Fmt.reset($0) } ?? "—"))
+                           signedIn.quotaUpdatedAt.map { Fmt.resetStamp($0) } ?? "—"))
                         .font(.system(size: Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.warnOrange)
                         .wrapsLines()
@@ -512,7 +512,7 @@ struct QuotaCycleSection: View {
             }
             let devices = cycle.perDevice
             if devices.count > 1 {
-                Text(devices.map { "\(L10n.data($0.name)) \(Fmt.human($0.tokens))" }.joined(separator: "  ·  "))
+                Text(devices.map { "\(L10n.data($0.name)) \(Fmt.compactCount($0.tokens))" }.joined(separator: "  ·  "))
                     .digitInk(9, Theme.tTertiary)
                     .shrinksToFit(0.7)
             }
@@ -525,7 +525,7 @@ struct QuotaCycleSection: View {
 
     /// 这个周期已经用了多少 token（估算的带「≈」，分不到账号时写「—」）和约合多少钱。
     private func spentColumn(_ cycle: QuotaCycle) -> some View {
-        let tokens = cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—"
+        let tokens = cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.compactCount(cycle.tokens) : "—"
         return VStack(alignment: .leading, spacing: 2) {
             Text(L("这个周期已经用了"))
                 .ink(9.5, Theme.tTertiary)
@@ -548,10 +548,10 @@ struct QuotaCycleSection: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(L("用满额度约"))
                 .ink(9.5, Theme.tTertiary)
-            Text(Fmt.human(projected))
+            Text(Fmt.compactCount(projected))
                 .digitInk(22, Theme.tSecondary, weight: .medium)
                 .shrinksToFit(0.6)
-                .swapTransition(Fmt.human(projected))
+                .swapTransition(Fmt.compactCount(projected))
             if let cost {
                 Text(String(format: "≈ $%.0f", cost))
                     .digitInk(10, Theme.tTertiary)
@@ -622,7 +622,7 @@ private struct PastCycleRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("\(Fmt.day(cycle.start)) → \(Fmt.day(cycle.end))")
+            Text("\(Fmt.dayStamp(cycle.start)) → \(Fmt.dayStamp(cycle.end))")
                 .digitInk(9.5, Theme.tTertiary)
                 .frame(width: 92, alignment: .leading)
             Text(L("%@天", String(format: "%.1f", cycle.durationDays)))
@@ -636,7 +636,7 @@ private struct PastCycleRow: View {
             .frame(height: 7)
             // token 在上、金额在下：一行放不下五列，叠起来不挤掉条的宽度。
             VStack(alignment: .trailing, spacing: 1) {
-                Text(cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.human(cycle.tokens) : "—")
+                Text(cycle.tokensKnown ? (cycle.approx ? "≈" : "") + Fmt.compactCount(cycle.tokens) : "—")
                     .roundedInk(11, Theme.tSecondary, weight: .semibold)
                     .shrinksToFit(0.8)
                 if let cost = cycle.costLabel {
@@ -917,7 +917,7 @@ private struct ModelActivityText: View {
     let activity: [QuotaModelActivity]
 
     var body: some View {
-        let joined = activity.map { "\($0.model) +\(Fmt.human($0.tokenDelta))" }.joined(separator: " · ")
+        let joined = activity.map { "\($0.model) +\(Fmt.compactCount($0.tokenDelta))" }.joined(separator: " · ")
         return Text(joined)
             .digitInk(9.5, Theme.tSecondary)
             .shrinksToFit(1)
@@ -1069,7 +1069,7 @@ private struct QuotaHistoryChart: View, Equatable {
                     }
                 }
                 if !sample.usage.isEmpty {
-                    Text(sample.usage.map { "\($0.model) +\(Fmt.human($0.tokenDelta))" }.joined(separator: " · "))
+                    Text(sample.usage.map { "\($0.model) +\(Fmt.compactCount($0.tokenDelta))" }.joined(separator: " · "))
                         .foregroundStyle(axisLabelColor)
                     .font(axisLabelFont)
                         .lineLimit(1)
@@ -1157,10 +1157,10 @@ private struct TrendStat: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             captionText(title)
-            Text(Fmt.human(tokens))
+            Text(Fmt.compactCount(tokens))
                 .roundedInk(19, tint, weight: .bold)
                 .shrinksToFit(0.6)
-            Text(Fmt.grouped(tokens))
+            Text(Fmt.withCommas(tokens))
                 .digitInk(9, Theme.tTertiary)
                 .shrinksToFit(0.6)
             if let credits, credits > 0 {
@@ -1219,7 +1219,7 @@ private struct QuotaDailyChart: View {
             AxisMarks(position: .leading) { value in
                 AxisGridLine().foregroundStyle(Theme.gridLine)
                 AxisValueLabel(content: {
-                    if let tokens = value.as(Int.self) { Text(Fmt.human(tokens)) }
+                    if let tokens = value.as(Int.self) { Text(Fmt.compactCount(tokens)) }
                 })
                 .foregroundStyle(axisLabelColor)
                 .font(axisLabelFont)
@@ -1253,12 +1253,12 @@ private struct QuotaDailyChart: View {
                     Text(tool.displayName)
                         .ink(9, Theme.tSecondary)
                     Spacer(minLength: 4)
-                    Text(Fmt.human(point.tokens(for: tool.id)) + (credits > 0 ? " · " + L("%@ 积分", Fmt.credits(credits)) : ""))
+                    Text(Fmt.compactCount(point.tokens(for: tool.id)) + (credits > 0 ? " · " + L("%@ 积分", Fmt.credits(credits)) : ""))
                         .digitInk(9.5, Theme.tPrimary, weight: .semibold)
                         .shrinksToFit(0.8)
                 }
             }
-            Text(L("合计 %@", Fmt.grouped(tools.reduce(0) { $0 + point.tokens(for: $1.id) })))
+            Text(L("合计 %@", Fmt.withCommas(tools.reduce(0) { $0 + point.tokens(for: $1.id) })))
                 .digitInk(8.5, Theme.tTertiary)
         }
         .chartBubble(width: 200)

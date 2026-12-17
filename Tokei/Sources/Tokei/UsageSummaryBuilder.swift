@@ -97,7 +97,7 @@ enum UsageSummaryBuilder {
     private static func totalRows(_ t: Totals) -> [String] {
         var headline: [String] = []
         if t.cost > 0 || t.cost_cny > 0 { headline.append(nativeMoney(t.cost, t.cost_cny)) }
-        if t.tokens > 0 { headline.append("\(Fmt.human(t.tokens)) tok") }
+        if t.tokens > 0 { headline.append("\(Fmt.compactCount(t.tokens)) tok") }
         if t.sessions > 0 { headline.append(L("%@ 会话", t.sessions)) }
         if t.tools > 0 { headline.append(L("%@ 工具", t.tools)) }
 
@@ -105,7 +105,7 @@ enum UsageSummaryBuilder {
             (t.input, "输入 %@"), (t.output, "输出 %@"), (t.cacheRead, "缓存读 %@"), // l10n-ignore
             (t.cacheWrite, "缓存写 %@"), (t.reason, "推理 %@"), // l10n-ignore
         ]
-        var detail = breakdown.filter { $0.0 > 0 }.map { L($0.1, Fmt.human($0.0)) }
+        var detail = breakdown.filter { $0.0 > 0 }.map { L($0.1, Fmt.compactCount($0.0)) }
         if t.calls > 0 { detail.append(L("调用 %@", t.calls)) }
 
         var rows: [String] = []
@@ -116,12 +116,12 @@ enum UsageSummaryBuilder {
 
     private static func describe(_ line: Line) -> String {
         if let label = line.activityLabel {
-            let parts = ["\(Fmt.human(line.sessions ?? 0)) \(label)"] + [line.sourceCaption].compactMap { $0 }
+            let parts = ["\(Fmt.compactCount(line.sessions ?? 0)) \(label)"] + [line.sourceCaption].compactMap { $0 }
             return "\(line.name)  " + parts.joined(separator: " · ")
         }
         var parts: [String] = []
         if (line.cost ?? 0) > 0 || (line.cost_cny ?? 0) > 0 { parts.append(nativeMoney(line.cost ?? 0, line.cost_cny)) }
-        if let tokens = line.tokens, tokens > 0 { parts.append("\(Fmt.human(tokens)) tok") }
+        if let tokens = line.tokens, tokens > 0 { parts.append("\(Fmt.compactCount(tokens)) tok") }
         if let sessions = line.sessions, sessions > 0 { parts.append(L("%@ 会话", sessions)) }
         if let calls = line.calls, calls > 0 { parts.append(L("%@ 次调用", calls)) }
         if let extra = line.extra, !extra.isEmpty { parts.append(extra) }

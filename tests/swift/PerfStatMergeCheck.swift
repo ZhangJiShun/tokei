@@ -58,7 +58,7 @@ struct PerfStatMergeCheck {
         let m = SpeedReading.merged(guessed, peer)
         try require(m?.estimatedSampleCount == 2, "整体估算标记")
         try require(m?.model(named: "Grok 4.7")?.estimatedSampleCount == 2, "模型估算标记")
-        try require(Fmt.tps(guessed.outputSpeed, estimated: true) == "≈ 100 tok/s", "估算速度带近似号")
+        try require(Fmt.speedText(guessed.outputSpeed, estimated: true) == "≈ 100 tok/s", "估算速度带近似号")
     }
 
     private static func evenSampleMedian() throws {

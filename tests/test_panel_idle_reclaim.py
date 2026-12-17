@@ -355,7 +355,7 @@ struct TrimCheck {
 import Foundation
 
 enum RenderMode { static var offscreen = false }
-enum Fmt { static func human(_ n: Int) -> String { "\\(n)" } }
+enum Fmt { static func compactCount(_ n: Int) -> String { "\\(n)" } }
 
 enum DataLoader {
     struct ScriptResult {

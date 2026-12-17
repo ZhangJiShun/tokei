@@ -295,8 +295,8 @@ struct QuotaDialSection: View {
                 } else if let updated = tool.updated {
                     // 窗口已重置时不是「更新」而是「读于」：这是最后一次读到的时间。
                     let stamp = tool.windows.contains(where: { $0.stale || $0.resetPassed(now: Date()) })
-                        ? L("读于 %@", Fmt.reset(updated))
-                        : L("更新 %@", Fmt.reset(updated))
+                        ? L("读于 %@", Fmt.resetStamp(updated))
+                        : L("更新 %@", Fmt.resetStamp(updated))
                     Text(stamp + (tool.plan.map { " · \($0)" } ?? ""))
                         .font(.num(Theme.fontSize(10.5)))
                         .foregroundStyle(Theme.tSecondary)

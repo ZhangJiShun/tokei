@@ -29,7 +29,7 @@ def chain_after(text: str, anchor: str, lines: int = 8) -> str:
 def layout_problems(overview: str, reset_views: str, panel: str) -> list[str]:
     problems = []
     row = struct_body(overview, "ToolListRow")
-    for anchor in ("Text(Fmt.human(tokens))", "Text(text)"):
+    for anchor in ("Text(Fmt.compactCount(tokens))", "Text(text)"):
         if ".fixedSize()" not in chain_after(row, anchor, 7):
             problems.append(f"ToolListRow 的 {anchor} 要 .lineLimit(1).fixedSize()，数字不能被角标挤到换行")
     if "ViewThatFits(in: .horizontal)" not in chain_after(row, "if let cost = item.cost", 8):

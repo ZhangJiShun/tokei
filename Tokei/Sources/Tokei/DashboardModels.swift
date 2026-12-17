@@ -118,16 +118,16 @@ struct DashboardPayload: Codable {
 struct WrappedAchievement: Codable, Identifiable {
     var icon: String; var title: String; var desc: String
     var tint: String = "coral"
-    /// 带「亿」的描述另附原始数和模板：数字一律由 Fmt.human 重写（和回顾大数字同一个四舍五入），见 displayDesc。
+    /// 带「亿」的描述另附原始数和模板：数字一律由 Fmt.compactCount 重写（和回顾大数字同一个四舍五入），见 displayDesc。
     var tokens: Int? = nil
     var tokens_template: String? = nil
     var id: String { title }
 
     var displayDesc: String {
         // 采集器自己拼的是「217 亿 token」（取整、带空格），回顾大数字是「217.4亿」：
-        // 有原始数和模板时，各语言都用 Fmt.human 重写，保证两处数字一致。
+        // 有原始数和模板时，各语言都用 Fmt.compactCount 重写，保证两处数字一致。
         if let tokens, let template = tokens_template {
-            return L(template, Fmt.human(tokens))
+            return L(template, Fmt.compactCount(tokens))
         }
         // 老缓存里没有原始数时退回采集器的句子，至少去掉数字和单位之间的空格。
         return L10n.data(desc).replacingOccurrences(

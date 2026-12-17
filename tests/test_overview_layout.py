@@ -54,8 +54,8 @@ class OverviewLayoutTests(unittest.TestCase):
         wrapped = read("WrappedView.swift") + "\n" + read("DashboardModels.swift")
         self.assertIn("peakDate(d.busiest.date)", wrapped, "峰值日和巅峰日同一种日期写法")
         self.assertIn("readableProjects(p.projects)", wrapped, "巅峰日不展示原始会话 ID")
-        self.assertIn("if let tokens, let template = tokens_template {\n            return L(template, Fmt.human(tokens))", wrapped,
-                      "成就里的数字和回顾大数字走同一个 Fmt.human，四舍五入一致")
+        self.assertIn("if let tokens, let template = tokens_template {\n            return L(template, Fmt.compactCount(tokens))", wrapped,
+                      "成就里的数字和回顾大数字走同一个 Fmt.compactCount，四舍五入一致")
         self.assertIn('(\\\\d) (亿|万)', wrapped, "没有原始数的老缓存：至少去掉数字和单位之间的空格")
         self.assertIn('L("复制本页图")', panel, "相机按钮的提示要说清复制什么")
         # 工具行展开后，相机在详情顶部右侧，行头不为它让位（否则点开时金额会被挤左）

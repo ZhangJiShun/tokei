@@ -75,7 +75,7 @@ struct ActivityHeatmap: View {
         return HStack(alignment: .top, spacing: 4) {
             VStack(spacing: 2) {
                 ForEach(0..<7, id: \.self) { row in
-                    Text(Fmt.weekdayLabels[row])
+                    Text(Fmt.weekdayInitials[row])
                         .ink(8, Theme.tTertiary, weight: .medium)
                         .frame(width: 14, height: 20)
                 }
@@ -143,7 +143,7 @@ struct ActivityHeatmap: View {
         return HStack(alignment: .top, spacing: 4) {
             VStack(spacing: gap) {
                 ForEach(0..<7, id: \.self) { row in
-                    Text(Fmt.weekdayLabels[row])
+                    Text(Fmt.weekdayInitials[row])
                         .font(.system(size: range == 2 ? 8 : 10, weight: .medium))
                         .foregroundStyle(Theme.tTertiary)
                         .frame(width: 16, height: side)
@@ -319,7 +319,7 @@ private struct HeatDetailCard: View {
                     .font(.system(size: Theme.fontSize(11), weight: .medium))
                     .foregroundStyle(line.tint)
             }
-            Text("\(Fmt.human(line.tokens)) tok")
+            Text("\(Fmt.compactCount(line.tokens)) tok")
                 .font(.num(Theme.fontSize(11)))
                 .foregroundStyle(Theme.tTertiary)
             spendText(line.spend)

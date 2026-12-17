@@ -1360,7 +1360,7 @@ struct PanelView: View {
         return OverviewHero(
             title: title,
             summary: L("%@ 个工具 · %@ 个会话", t.tools, t.sessions),
-            total: Fmt.human(t.tokens),
+            total: Fmt.compactCount(t.tokens),
             cost: (t.cost > 0 || t.cost_cny > 0) ? nativeMoney(t.cost, t.cost_cny) : nil,
             segments: segments,
             embedded: embedded)
@@ -1543,7 +1543,7 @@ struct CycleSpendRow: View {
                     .ink(11, Theme.tSecondary)
                     .lineLimit(1)
                     .fixedSize()
-                Text(L("自 %@", Fmt.day(cycle.start)))
+                Text(L("自 %@", Fmt.dayStamp(cycle.start)))
                     .numeral(9.5, color: Theme.tTertiary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -1552,12 +1552,12 @@ struct CycleSpendRow: View {
                     .foregroundStyle(Theme.tPrimary)
                     .fixedSize()
                 if cycle.tokensKnown {
-                    Text("· \(cycle.approx ? "≈" : "")\(Fmt.human(cycle.tokens))")
+                    Text("· \(cycle.approx ? "≈" : "")\(Fmt.compactCount(cycle.tokens))")
                         .numeral(9.5, color: Theme.tTertiary)
                         .fixedSize()
                 }
             }
-            .help(Fmt.reset(cycle.start) + " → " + L("上次额度重置到现在，所有设备合计，按 API 价折算"))
+            .help(Fmt.resetStamp(cycle.start) + " → " + L("上次额度重置到现在，所有设备合计，按 API 价折算"))
         }
     }
 }

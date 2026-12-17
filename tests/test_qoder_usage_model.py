@@ -32,7 +32,7 @@ class QoderModelTests(TestCase):
         cli_at = source.index("func qodercliBlock", work_at)
         blocks = {"work": source[work_at:cli_at], "cli": source[cli_at:source.index("// MARK:", cli_at + 20)]}
         for name in ("work", "cli"):
-            self.assertIn("Fmt.human(r.totalTokens)", blocks[name])
+            self.assertIn("Fmt.compactCount(r.totalTokens)", blocks[name])
         for label in ('"缓存读"', '"缓存写"', '"Credits"'):
             self.assertIn(label, blocks["cli"])
     def test_copied_summary_and_sync_merge_use_the_cli_exact_tokens(self):

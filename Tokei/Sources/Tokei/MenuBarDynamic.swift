@@ -29,7 +29,7 @@ enum MenuBarDynamic {
         // 没有额度上限的工具（WorkBuddy）：只画图标，数字写今日积分。
         if tool.metric == .credits {
             let credits = usage.map { todayCredits(of: tool, in: $0) }
-            let text = credits.map { Fmt.human(Int($0.rounded())) }
+            let text = credits.map { Fmt.compactCount(Int($0.rounded())) }
             let group = MiniPanelContent.Group(
                 toolID: tool.id, name: tool.displayName, status: .inUse,
                 big: creditsBig(tool: tool, usage: usage, creditsText: text))
@@ -55,7 +55,7 @@ enum MenuBarDynamic {
         if tool.metric == .optionalQuota,
            usage.flatMap({ QuotaDialBuilder.windows(forToolID: tool.usageID, usage: $0) }) == nil {
             let sessions = usage.map { $0.doubaoWorkStat.periods.get(.today).sessionCount }
-            let text = sessions.map { Fmt.human($0) }
+            let text = sessions.map { Fmt.compactCount($0) }
             let group = MiniPanelContent.Group(
                 toolID: tool.id, name: tool.displayName, status: .inUse,
                 big: text.map { .init(value: $0, label: L("今日新建会话"), note: doubaoQuotaNote(usage?.doubaoWorkStat.quotaSnapshot)) })
@@ -103,7 +103,7 @@ enum MenuBarDynamic {
               let available = balance.isAvailable else { return nil }
         let login = quota.snapshotState == "login_required"
         let fresh = quota.isRecent(now: now)
-        let amount = Fmt.human(Int(available.rounded()))
+        let amount = Fmt.compactCount(Int(available.rounded()))
         let barFraction = login ? nil : balance.remainingPercent.map { $0 / 100 }
         let menuText = login ? "—" : amount
         let presentation = presentation(
@@ -117,22 +117,22 @@ enum MenuBarDynamic {
             let tone: MiniPanelContent.Tone = pct <= 15 ? .crit : (pct <= 30 ? .warn : .ok)
             return .init(id: "pkg\(index)", title: item.displayName, remaining: pct,
                          state: fresh ? .fresh : .stale, resetIn: nil, pace: nil, shown: false, tone: tone,
-                         valueText: item.remainingPoints.map { Fmt.grouped(Int($0.rounded())) } ?? "—",
+                         valueText: item.remainingPoints.map { Fmt.withCommas(Int($0.rounded())) } ?? "—",
                          trailingText: packageExpiry(item, now: now))
         }
-        let sessions = L("今日新建会话 %@", Fmt.human(usage.doubaoWorkStat.periods.get(.today).sessionCount))
+        let sessions = L("今日新建会话 %@", Fmt.compactCount(usage.doubaoWorkStat.periods.get(.today).sessionCount))
         var after = [sessions]
         if !login, let rest = balance.restRemaining(after: shown.count) {
-            after.insert(L("其余额度 %@", Fmt.grouped(Int(rest.rounded()))), at: 0)
+            after.insert(L("其余额度 %@", Fmt.withCommas(Int(rest.rounded()))), at: 0)
         }
         let big = MiniPanelContent.Big(
             value: amount,
-            label: login ? L("%@ 的读数", Fmt.day(quota.updatedEpoch)) : L("可用额度"),
+            label: login ? L("%@ 的读数", Fmt.dayStamp(quota.updatedEpoch)) : L("可用额度"),
             note: login ? L("登录已过期，打开面板重新登录") : (fresh ? nil : L("读数已过期")),
             warning: login)
         let group = MiniPanelContent.Group(toolID: tool.id, name: tool.displayName, status: .inUse,
                                            rows: rows, big: big, after: after.joined(separator: " · "))
-        var lines = [L("可用额度 %@", Fmt.grouped(Int(available.rounded())))]
+        var lines = [L("可用额度 %@", Fmt.withCommas(Int(available.rounded())))]
         if login { lines.append(L("登录已过期，打开面板重新登录")) }
         return Result(
             presentation: presentation,
@@ -152,7 +152,7 @@ enum MenuBarDynamic {
         }
         let days = Int((Double(seconds) / 86_400).rounded(.up))
         if days <= 10 { return refresh ? L("%@ 天后重置", String(days)) : L("%@ 天后到期", String(days)) }
-        return refresh ? L("%@ 重置", Fmt.day(end)) : L("%@ 到期", Fmt.day(end))
+        return refresh ? L("%@ 重置", Fmt.dayStamp(end)) : L("%@ 到期", Fmt.dayStamp(end))
     }
 
     /// 豆包额度读不到时，大块下面那行小字：没连接 / 登录过期 / 暂时读不到，各说各的。
@@ -195,8 +195,8 @@ enum MenuBarDynamic {
         }
         var notes: [String] = []
         if let creditsText { notes.append(L("%@ 积分", creditsText)) }
-        if tokens.requests > 0 { notes.append(L("%@ 次请求", Fmt.human(tokens.requests))) }
-        return .init(value: Fmt.human(tokens.total), label: L("今日 token"),
+        if tokens.requests > 0 { notes.append(L("%@ 次请求", Fmt.compactCount(tokens.requests))) }
+        return .init(value: Fmt.compactCount(tokens.total), label: L("今日 token"),
                      parts: tokens.parts.total > 0 ? tokens.parts : nil,
                      footnote: notes.isEmpty ? nil : notes.joined(separator: " · "))
     }
@@ -283,12 +283,12 @@ enum MenuBarDynamic {
                 } else if other.metric == .optionalQuota, let q = usage.doubaoWorkStat.quotaSnapshot, q.quotaWindows.isEmpty,
                           let available = q.balance?.isAvailable {
                     row.text = q.snapshotState == "login_required"
-                        ? L("登录已过期") : L("可用 %@", Fmt.human(Int(available.rounded())))
+                        ? L("登录已过期") : L("可用 %@", Fmt.compactCount(Int(available.rounded())))
                 } else if other.metric == .optionalQuota {
-                    row.text = L("今日新建会话 %@", Fmt.human(usage.doubaoWorkStat.periods.get(.today).sessionCount))
+                    row.text = L("今日新建会话 %@", Fmt.compactCount(usage.doubaoWorkStat.periods.get(.today).sessionCount))
                 }
             case .credits:
-                row.text = L("今日 %@ 积分", Fmt.human(Int(todayCredits(of: other, in: usage).rounded())))
+                row.text = L("今日 %@ 积分", Fmt.compactCount(Int(todayCredits(of: other, in: usage).rounded())))
             }
             return row
         }

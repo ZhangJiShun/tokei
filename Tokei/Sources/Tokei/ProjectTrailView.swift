@@ -434,7 +434,7 @@ struct ProjectTrailView: View {
     /// 第三行：最近活跃 · 会话数 · 花费 · 最常用模型。
     private func statsLine(_ p: TrailProject) -> some View {
         HStack(spacing: 6) {
-            Text(Fmt.relativeDate(p.lastActive)).ink(9, Theme.tTertiary)
+            Text(Fmt.agoText(p.lastActive)).ink(9, Theme.tTertiary)
             statDot
             Text(L("%@ 个会话", "\(p.sessions)")).ink(9, Theme.tTertiary)
             statDot

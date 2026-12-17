@@ -564,7 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let total = UsageMetrics.totalVisibleTodayTokens(in: u, defaults: ud)
                     // 没有任何额度读数时退回今日总量；连总量都是 0 就只留标。
                     if total > 0 {
-                        metrics.append(.init(kind: .total, value: Fmt.human(total)))
+                        metrics.append(.init(kind: .total, value: Fmt.compactCount(total)))
                     }
                 }
             }

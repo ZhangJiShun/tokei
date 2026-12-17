@@ -1564,7 +1564,7 @@ struct DoubaoPointsBalance: Codable, Equatable {
     /// 各类汇总写成一句，如「套餐 7,200 · 赠送 7,243」；没有认得的类别为 nil。
     var summaryText: String? {
         let pieces = summaries.compactMap { entry -> String? in
-            Self.categoryName(entry.category).map { "\($0) \(Fmt.grouped(Int(entry.remainingPoints.rounded())))" }
+            Self.categoryName(entry.category).map { "\($0) \(Fmt.withCommas(Int(entry.remainingPoints.rounded())))" }
         }
         return pieces.isEmpty ? nil : pieces.joined(separator: " · ")
     }
@@ -1630,7 +1630,7 @@ struct DoubaoQuotaSnapshot: Codable {
     var oneLiner: String? {
         guard isRecent() else { return nil }
         if packageOnly, let points = balance?.isAvailable {
-            return L("可用额度 %@", Fmt.grouped(Int(points.rounded())))
+            return L("可用额度 %@", Fmt.withCommas(Int(points.rounded())))
         }
         let active = quotaWindows.filter { !$0.resetHasPassed() }.sorted { $0.windowCode < $1.windowCode }
         if active.isEmpty { return nil }
@@ -1914,7 +1914,7 @@ enum Fmt {
     ]
 
     /// token、次数的统一写法：中文用「万 / 亿 / 万亿」（345.6万、2.3亿），其他语言用 K / M / B / T。
-    static func human(_ n: Int) -> String {
+    static func compactCount(_ n: Int) -> String {
         let x = Double(n)
         let tier = (L10n.isChinese ? chineseTiers : westernTiers).first { x >= $0.threshold }
         guard let tier else { return String(format: "%.0f", x) }
@@ -1933,7 +1933,7 @@ enum Fmt {
     }()
 
     /// 千分位精确写法：234,567,890。
-    static func grouped(_ n: Int) -> String {
+    static func withCommas(_ n: Int) -> String {
         guardLock.lock()
         defer { guardLock.unlock() }
         return commaFormatter.string(from: NSNumber(value: n)) ?? String(n)
@@ -1966,7 +1966,7 @@ enum Fmt {
     private static func date(_ epoch: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(epoch)) }
 
     /// 重置时刻写成 `MM-dd HH:mm`；没有就写「?」。
-    static func reset(_ epoch: Int?) -> String {
+    static func resetStamp(_ epoch: Int?) -> String {
         guard let epoch else { return "?" }
         return mdhmFormatter.string(from: date(epoch))
     }
@@ -1975,24 +1975,24 @@ enum Fmt {
     static func resetOrTodayTime(_ epoch: Int?) -> String {
         guard let epoch else { return "?" }
         let moment = date(epoch)
-        return Calendar.current.isDateInToday(moment) ? hmFormatter.string(from: moment) : reset(epoch)
+        return Calendar.current.isDateInToday(moment) ? hmFormatter.string(from: moment) : resetStamp(epoch)
     }
 
-    static func day(_ epoch: Int?) -> String {
+    static func dayStamp(_ epoch: Int?) -> String {
         guard let epoch else { return "?" }
         return mdFormatter.string(from: date(epoch))
     }
 
     /// 按系统时区写时刻（Codex 重置卡到期时间等），和额度行的重置时间一致。
-    static func localTime(_ epoch: Int) -> String { reset(epoch) }
+    static func localTime(_ epoch: Int) -> String { resetStamp(epoch) }
 
     /// 重置卡到期列表上的时区说明，如「本地 · GMT+8」。
-    static func localTimeZoneCaption() -> String {
-        let zone = TimeZone.current
-        let locale = Locale(identifier: AppLanguage.current.rawValue)
-        let label = [NSTimeZone.NameStyle.shortStandard, .generic]
-            .lazy.compactMap { zone.localizedName(for: $0, locale: locale) }.first ?? zone.identifier
-        return L("本地 · %@", label)
+    static func zoneNote() -> String {
+        let tz = TimeZone.current
+        let loc = Locale(identifier: AppLanguage.current.rawValue)
+        let styles: [NSTimeZone.NameStyle] = [.shortStandard, .generic]
+        let name = styles.lazy.compactMap { tz.localizedName(for: $0, locale: loc) }.first ?? tz.identifier
+        return L("本地 · %@", name)
     }
 
     /// 「还有多久 / 多久后用尽」的唯一写法：一天以上 `5d18h`（按小时四舍五入，不会写出 1d24h），
@@ -2023,7 +2023,7 @@ enum Fmt {
     }
 
     /// 离重置还有多久；没有时刻写「—」，已经过了写「即将重置」。
-    static func countdown(_ epoch: Int?) -> String {
+    static func timeLeft(_ epoch: Int?) -> String {
         guard let epoch else { return "—" }
         return spanUntil(epoch, now: Date()) ?? L("即将重置")
     }
@@ -2034,7 +2034,7 @@ enum Fmt {
     }
 
     /// 输出速度：98 tok/s、6.2 tok/s；估算出来的前面加「≈」。
-    static func tps(_ value: Double, estimated: Bool = false) -> String {
+    static func speedText(_ value: Double, estimated: Bool = false) -> String {
         (estimated ? "≈ " : "") + trimmed(value, suffix: " tok/s")
     }
 
@@ -2042,7 +2042,7 @@ enum Fmt {
     static func seconds(_ value: Double) -> String { trimmed(value, suffix: "s") }
 
     /// 毫秒时长：1h5m、3m7s、12s。
-    static func duration(_ ms: Int) -> String {
+    static func durationText(_ ms: Int) -> String {
         let total = ms / 1000
         switch total {
         case 3600...: return "\(total / 3600)h\(total % 3600 / 60)m"
@@ -2051,10 +2051,10 @@ enum Fmt {
         }
     }
 
-    static func price(_ x: Double) -> String { String(format: "%g", x) }
+    static func priceText(_ x: Double) -> String { String(format: "%g", x) }
 
     /// 周一到周日的短标签：中文「一…日」，其他语言取系统缩写（Mon / lun. / 月 / 월）。
-    static var weekdayLabels: [String] {
+    static var weekdayInitials: [String] {
         if L10n.isChinese { return ["一", "二", "三", "四", "五", "六", "日"] } // l10n-ignore
         let probe = DateFormatter()
         probe.locale = Locale(identifier: AppLanguage.current.rawValue)
@@ -2065,7 +2065,7 @@ enum Fmt {
     }
 
     /// `yyyy-MM-dd` 写成离今天多远：今天 / 昨天 / N天前 / N周前 / N月前；解不开就原样返回。
-    static func relativeDate(_ iso: String) -> String {
+    static func agoText(_ iso: String) -> String {
         guard let then = ymdFormatter.date(from: iso) else { return iso }
         let cal = Calendar.current
         let ago = cal.dateComponents([.day], from: cal.startOfDay(for: then), to: cal.startOfDay(for: Date())).day ?? 0

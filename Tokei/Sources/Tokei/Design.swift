@@ -438,7 +438,7 @@ struct StatBar: View {
     let tint: Color
 
     var body: some View {
-        let humanTokens = Fmt.human(tokenCount)
+        let humanTokens = Fmt.compactCount(tokenCount)
         VStack(alignment: .leading, spacing: 5) {
             labelRow(humanTokens)
             barTrack

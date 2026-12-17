@@ -273,7 +273,7 @@ class OpenClawTaskTests(OpenClawBase):
         start = panel.index("func openclawBlock(")   # 卡片的构建函数
         block = panel[start:panel.index("// MARK:", start)]
         self.assertIn("r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens", block)   # 合计不含推理
-        self.assertNotIn("CostHeadline(value: Fmt.human(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens)", block)
+        self.assertNotIn("CostHeadline(value: Fmt.compactCount(r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens)", block)
         self.assertIn("reasonIncludedInOutput: true", block)   # 推理算作输出的明细
     def test_a_session_in_both_sqlite_and_jsonl_is_taken_from_one_copy_only(self):
         self.make_database(self.state_db, millis(NOW), [], with_tasks=False)
