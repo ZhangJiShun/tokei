@@ -42,8 +42,8 @@ enum ProviderCredentialStore {
     }()
 
     static func purgeTestItems() {
-        for provider in [ProviderSecret.sub2api, .zai, .minimax] {
-            let query = Quiet.query(itemQuery(provider))
+        let all: [ProviderSecret] = [.sub2api, .zai, .minimax]
+        all.map { Quiet.query(itemQuery($0)) }.forEach { query in
             _ = Quiet.run { SecItemDelete(query as CFDictionary) }
         }
     }
@@ -80,25 +80,25 @@ enum ProviderCredentialStore {
     // MARK: 自己保存的密钥
 
     static func token(for provider: ProviderSecret) -> String? {
-        var query = Quiet.query(itemQuery(provider))
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var found: AnyObject?
-        guard Quiet.run({ SecItemCopyMatching(query as CFDictionary, &found) }) == errSecSuccess,
-              let data = found as? Data,
-              let stored = String(data: data, encoding: .utf8),
-              stored != clearedMarker else { return nil }
-        let token = stored.trimmingCharacters(in: .whitespacesAndNewlines)
-        return token.isEmpty ? nil : token
+        var lookup = Quiet.query(itemQuery(provider))
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        lookup[kSecReturnData as String] = true
+        var result: AnyObject?
+        let status = Quiet.run { SecItemCopyMatching(lookup as CFDictionary, &result) }
+        guard status == errSecSuccess,
+              let raw = (result as? Data).flatMap({ String(data: $0, encoding: .utf8) }),
+              raw != clearedMarker else { return nil }
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     /// 保存密钥；传空白等于清除（写「已清除」标记）。返回是否写成功。
     @discardableResult
     static func setToken(_ token: String, for provider: ProviderSecret) -> Bool {
         defer { invalidateOverridesCache() }
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stored = trimmed.isEmpty ? clearedMarker : trimmed
-        return save(Data(stored.utf8), for: provider) == errSecSuccess
+        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = cleaned.isEmpty ? clearedMarker : cleaned
+        return save(Data(payload.utf8), for: provider) == errSecSuccess
     }
 
     /// 先改已有条目，没有再新建；新建的条目只在本机、开机解锁后可读，不随钥匙串同步。
@@ -207,18 +207,15 @@ enum ProviderCredentialStore {
     /// 某个来源的额度查询开没开。环境变量 `TOKEI_<来源>_QUOTA=1/0` 优先（OpenCode Go 不认），
     /// 其次是 App 配置里的 `<来源>_quota_enabled`，都没有就是关。
     private static func providerQuotaEnabled(_ provider: String) -> Bool {
-        let isOpenCodeGo = provider == openCodeGoProvider
-        if !isOpenCodeGo {
-            switch ProcessInfo.processInfo.environment["TOKEI_\(provider.uppercased())_QUOTA"] {
-            case "1": return true
-            case "0": return false
-            default: break
-            }
+        let strict = provider == openCodeGoProvider
+        if !strict, let override = ProcessInfo.processInfo.environment["TOKEI_\(provider.uppercased())_QUOTA"] {
+            if override == "1" { return true }
+            if override == "0" { return false }
         }
         guard let data = try? Data(contentsOf: providerConfigURL),
               let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
         let setting = config["\(provider)_quota_enabled"]
-        guard isOpenCodeGo else { return setting as? Bool ?? false }
+        if !strict { return setting as? Bool ?? false }
         // OpenCode Go 要用户明确同意：只认 JSON 里真正的 true（数字 1 也能桥接成 Bool，不算）
         guard let flag = setting as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return false }
         return flag.boolValue
@@ -273,14 +270,12 @@ enum ProviderCredentialStore {
             query = Quiet.query(query)
             status = Quiet.run { SecItemCopyMatching(query as CFDictionary, &found) }
         }
-        guard status == errSecSuccess,
-              let item = found as? [String: Any],
-              let userID = item[kSecAttrAccount as String] as? String,
+        guard status == errSecSuccess, let item = found as? [String: Any] else { return nil }
+        guard let userID = item[kSecAttrAccount as String] as? String,
               !userID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let data = item[kSecValueData as String] as? Data,
-              let accessToken = String(data: data, encoding: .utf8),
-              !accessToken.isEmpty else { return nil }
-        return (userID, accessToken)
+              let secret = (item[kSecValueData as String] as? Data).flatMap({ String(data: $0, encoding: .utf8) }),
+              !secret.isEmpty else { return nil }
+        return (userID, secret)
     }
 
     // MARK: 不弹框的钥匙串访问
