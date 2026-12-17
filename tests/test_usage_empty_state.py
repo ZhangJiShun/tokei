@@ -104,5 +104,5 @@ class RefreshSchedulingTests(unittest.TestCase):
         return float(match.group(1))
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

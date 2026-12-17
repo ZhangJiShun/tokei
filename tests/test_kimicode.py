@@ -242,5 +242,5 @@ class KimiCodeScanTests(CollectorTestCase):
         self.assertEqual(review["projects"][0]["tokens"], 230)
 
 
-if __name__ == "__main__":
+if __name__ in ("__main__",):
     sys.exit(unittest.main().result.wasSuccessful() is False)

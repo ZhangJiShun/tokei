@@ -418,5 +418,5 @@ class TokenLineTests(unittest.TestCase):
         self.assertEqual(parser.events[0][codex.MODEL], "gpt-5.4")
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

@@ -179,5 +179,5 @@ class WorkBuddyScanTests(CollectorTestCase):
         self.assertAlmostEqual(overseas["cost"], (100 * 0.14 + 50 * 0.035 + 15 * 0.58) / 1_000_000, places=6)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

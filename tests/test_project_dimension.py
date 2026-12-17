@@ -120,5 +120,5 @@ class CodexProjectTests(CodexTestCase):
         self.assertEqual(codex.session_cwd(relative), "", "只认绝对路径")
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

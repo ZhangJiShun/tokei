@@ -146,5 +146,5 @@ class ClaudeModelNameTests(unittest.TestCase):
                 self.assertEqual(book.price(model), book.price(expected))
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

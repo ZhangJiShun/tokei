@@ -301,5 +301,5 @@ class QwenSummaryTests(unittest.TestCase):
             self.assertEqual(total()[0], 180)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

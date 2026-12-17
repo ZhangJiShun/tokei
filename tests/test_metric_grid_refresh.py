@@ -51,5 +51,5 @@ class MetricGridRefreshTests(unittest.TestCase):
             self.assertIn("native rendered updates: 40, failures: 0", result.stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

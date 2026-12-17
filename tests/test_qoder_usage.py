@@ -153,5 +153,5 @@ class QoderUsageTests(CollectorTestCase):
         self.assertFalse(any(f"{os.sep}transcript{os.sep}" in path for path in self.cached_paths("qodercli")))
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

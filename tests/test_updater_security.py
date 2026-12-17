@@ -116,5 +116,5 @@ class UpdaterSecurityTests(unittest.TestCase):
         self.assertIn("Updater.shared.checkForUpdate()\n            self.scheduleUpdateCheck()", main)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

@@ -119,5 +119,5 @@ class AntigravityDaemonRegressionTests(unittest.TestCase):
         self.assertFalse(system.pid_alive(child.pid))
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

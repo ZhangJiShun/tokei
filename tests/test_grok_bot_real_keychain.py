@@ -7,8 +7,7 @@
 - 助手被锁住、不被信任、或把标记删掉时，原授权标记和助手可执行文件逐字节不变，临时副本不残留；
 - 授权标记不在时从不启动助手；助手被暂停（blocked）时不启动；
 - 采集器自己的代码里没有任何直接读钥匙串的调用。
-验证不到的（Swift 助手在真实钥匙串访问控制下的行为）见 tests/swift 和 Tokei/Sources/GrokBotBridge。
-"""
+验证不到的（Swift 助手在真实钥匙串访问控制下的行为）见 tests/swift 和 Tokei/Sources/GrokBotBridge。"""
 import hashlib
 import json
 import os
@@ -89,10 +88,10 @@ class GrokBotKeychainContractTests(CollectorTestCase):
         os.chmod(script, 0o700)
         return script
 
-    @staticmethod
-    def fingerprint(path):
+    def digest_of(self, path):
         with open(path, "rb") as handle:
-            return {"sha256": hashlib.sha256(handle.read()).hexdigest(), "mtime_ns": os.stat(path).st_mtime_ns}
+            sha = hashlib.sha256(handle.read()).hexdigest()
+        return {"sha256": sha, "mtime_ns": os.stat(path).st_mtime_ns}
 
     def snapshots(self):
         try:
@@ -107,7 +106,7 @@ class GrokBotKeychainContractTests(CollectorTestCase):
 
     def read(self, name, helper_path, expected_success=True):
         """像后台采集那样启动一次助手并取结果，随后核对原授权标记和助手文件没变。"""
-        before_marker, before_helper = self.fingerprint(self.marker), self.fingerprint(helper_path)
+        before_marker, before_helper = self.digest_of(self.marker), self.digest_of(helper_path)
         for path in (self.status_file, self.seen_marker, helper.files()[0]):
             if os.path.exists(path):
                 os.remove(path)
@@ -126,13 +125,13 @@ class GrokBotKeychainContractTests(CollectorTestCase):
         with open(self.seen_marker, encoding="utf-8") as handle:
             given = handle.read().strip()
         self.assertNotEqual(given, self.marker, "助手拿到的应是授权标记的副本，不是原件")
-        self.assertEqual(self.fingerprint(self.marker), before_marker)
-        self.assertEqual(self.fingerprint(helper_path), before_helper)
+        self.assertEqual(self.digest_of(self.marker), before_marker)
+        self.assertEqual(self.digest_of(helper_path), before_helper)
         self.assertEqual(self.snapshots(), [])
         return status
 
     def test_upgrade_preserves_authorization_and_background_reads_never_prompt(self):
-        original = self.fingerprint(self.marker)
+        original = self.digest_of(self.marker)
         self.read("authorized-before-upgrade", self.trusted)
         self.set_keychain("locked")
         self.assertEqual(self.read("locked-keychain", self.trusted, expected_success=False), NOT_ALLOWED)
@@ -151,7 +150,7 @@ class GrokBotKeychainContractTests(CollectorTestCase):
             self.assertEqual(helper.start(self.ctx(self.trusted), "missing-consent"), (False, False))
         no_launch.assert_not_called()
         os.rename(saved, self.marker)
-        self.assertEqual(self.fingerprint(self.marker), original)
+        self.assertEqual(self.digest_of(self.marker), original)
         self.read("grant-restored-without-reauthorization", self.trusted)
 
         # 助手被暂停（blocked）时一次也不启动
@@ -163,7 +162,7 @@ class GrokBotKeychainContractTests(CollectorTestCase):
         # 连续刷新（每次都是新的进程，像应用重启后那样）：授权标记始终不变
         for iteration in range(3):
             self.read(f"upgrade-refresh-{iteration}", self.trusted)
-        self.assertEqual(self.fingerprint(self.marker), original)
+        self.assertEqual(self.digest_of(self.marker), original)
 
     def test_collector_never_touches_the_keychain_itself(self):
         # 读钥匙串只由助手做；采集器的额度模块里不能有任何直接访问钥匙串的写法
@@ -186,5 +185,5 @@ class GrokBotKeychainContractTests(CollectorTestCase):
         ctx.run.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())

@@ -32,5 +32,5 @@ class GrokBotHelperManagerTests(unittest.TestCase):
         self.assertIn("GrokBotHelperManager.resolvedHelperURL()", loader)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ in ("__main__",):
+    raise SystemExit(unittest.main())
