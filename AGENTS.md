@@ -4,10 +4,11 @@
 
 ## 命令
 - 快速回归：`scripts/test-fast.sh`（Swift：`scripts/test-fast.sh --swift`）
-- 全量测试：`python3 -m unittest discover -s tests`
+- 全量测试：`python3 -m unittest discover -s tests`（并行版约 1 分钟：`scripts/test-fast.sh --all-parallel`）
 - 编译：`swift build --package-path Tokei`（发布版 `-c release`）
 - 离屏截图：`Tokei --shot out.png --mode cards|quota|dashboard|news|projects|tools|settings --scheme light|dark`
 - 本地装机 / 回退：`scripts/dev-install.sh` / `scripts/dev-install.sh --rollback`
+- 合并并装机（检查→编译→并行全量→快进合并→推 private→装机→确认运行）：`scripts/land.sh [--dry-run] <分支>`；别两个会话同时跑
 
 ## 红线
 - 日常开发在 `glass-redesign`（备份到 `private`），`main` 不动；公开仓 `origin` 只走 `scripts/publish-public.sh`，不直接 `git push origin`。
