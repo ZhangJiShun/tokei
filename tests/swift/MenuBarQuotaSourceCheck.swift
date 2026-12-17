@@ -141,7 +141,7 @@ struct MenuBarQuotaSourceCheck {
 
             // 账号没有这个窗口 → 整项不出现。
             var noFable = usage
-            noFable.claude.qf = nil
+            noFable.claudeStat.fableWeekPct = nil
             try require(MenuBarQuotaSource.metrics(in: noFable).map(\.kind.displayName)
                         == ["Claude 5h", "Claude 周", "Codex 5h", "Codex 周", "Kimi 5h", "Kimi 订阅", "Grok",
                             "Antigravity 5h", "Antigravity 周", "Antigravity Claude/GPT 5h",
@@ -150,7 +150,7 @@ struct MenuBarQuotaSourceCheck {
 
             // 数据过期：照常显示上次读到的数（标记过期，状态栏变淡），不再整项消失。
             var expired = usage
-            expired.codex.p5_stale = true
+            expired.codexStat.fiveHourIsStale = true
             func codex5h(_ u: Usage) -> MenuBarMetric? {
                 MenuBarQuotaSource.metrics(in: u).first { $0.kind.displayName == "Codex 5h" }
             }
@@ -158,14 +158,14 @@ struct MenuBarQuotaSourceCheck {
             try require(kept?.value == "12" && kept?.stale == true && kept?.remaining == 12, "过期窗口应保留上次读数并标记过期")
 
             // 窗口已重置：上一个窗口的数不能冒充，写「—」。
-            expired.codex.r5 = Int(Date().timeIntervalSince1970) - 60
+            expired.codexStat.fiveHourResetTime = Int(Date().timeIntervalSince1970) - 60
             let afterReset = codex5h(expired)
             try require(afterReset?.value == "—" && afterReset?.remaining == nil && afterReset?.stale == true,
                         "读数之后已重置的窗口应显示破折号")
 
             // Antigravity 单个窗口过期，只影响该窗口自己的过期标记。
             var oneStale = usage
-            oneStale.antigravity.windows[1].stale = true
+            oneStale.antigravityStat.quotaWindows[1].staleFlag = true
             let agy = MenuBarQuotaSource.metrics(in: oneStale)
             func flag(_ s: MenuBarQuotaSource) -> Bool? { agy.first { $0.kind == .quota(s) }?.stale }
             try require(flag(.antigravityGemini5h) == false && flag(.antigravityGeminiWeek) == true,
@@ -174,7 +174,7 @@ struct MenuBarQuotaSourceCheck {
             var argon = usage
             try require(MenuBarQuotaSource.settingsSources(in: argon).contains(.antigravityArgonWeek),
                         "账号还有 Argon 窗口时，设置里要保留它的独立开关")
-            argon.antigravity.windows.removeAll { $0.id == MenuBarQuotaSource.antigravityArgonWeek.windowID }
+            argon.antigravityStat.quotaWindows.removeAll { $0.id == MenuBarQuotaSource.antigravityArgonWeek.windowID }
             try require(!MenuBarQuotaSource.settingsSources(in: argon).contains(.antigravityArgonWeek),
                         "账号没有 Argon 窗口时，不应显示它的独立开关")
         }
@@ -187,7 +187,7 @@ struct MenuBarQuotaSourceCheck {
             // 过期的窗口照常占位。设置页的提示和预览走这个谓词，必须和 metrics(in:) 完全一致，
             // 否则又会宣布状态栏没画出来的组合。
             var staleFable = usage
-            staleFable.claude.qf_stale = true
+            staleFable.claudeStat.fableWeekStale = true
             try require(MenuBarQuotaSource.claudeFable.isRenderable(in: staleFable), "过期窗口应继续占位")
             let drawn = MenuBarQuotaSource.metrics(in: staleFable)
             for source in MenuBarQuotaSource.allCases {
@@ -197,7 +197,7 @@ struct MenuBarQuotaSourceCheck {
 
             // 真实的 Pro 账号：服务端只下发 7 天窗口，没有 5h；设置页照样列出开关，状态栏跳过它。
             var weeklyOnly = usage
-            weeklyOnly.codex.p5 = nil
+            weeklyOnly.codexStat.fiveHourPercent = nil
             try require(!MenuBarQuotaSource.codex5h.isRenderable(in: weeklyOnly), "服务端没发 5h 窗口时不能画 codex5h")
             try require(MenuBarQuotaSource.codexWeek.isRenderable(in: weeklyOnly), "缺 5h 窗口不能连累周窗口")
         }

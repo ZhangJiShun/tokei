@@ -22,54 +22,54 @@ enum SyncUsageMerge {
         }
 
         // token 与会话：逐区间相加
-        add(\.claude.ranges)
-        add(\.codex.ranges)
-        add(\.gemini.ranges)
-        add(\.grok.ranges)
-        add(\.grokBot.ranges)
-        add(\.doubaoWork.ranges)
-        add(\.qoderwork.ranges)
-        add(\.qoder.ranges)
-        add(\.qodercli.ranges)
-        add(\.qodercliCN.ranges)
-        add(\.hermes.ranges)
-        add(\.openclaw.ranges)
-        add(\.opencode.ranges) // 只并会话用量；OpenCode Go 额度属于本机账号
+        add(\.claudeStat.periods)
+        add(\.codexStat.periods)
+        add(\.geminiStat.periods)
+        add(\.grokStat.periods)
+        add(\.grokBotStat.periods)
+        add(\.doubaoWorkStat.periods)
+        add(\.qoderworkStat.periods)
+        add(\.qoderStat.periods)
+        add(\.qodercliStat.periods)
+        add(\.qodercliCNStat.periods)
+        add(\.hermesStat.periods)
+        add(\.openclawStat.periods)
+        add(\.opencodeStat.periods) // 只并会话用量；OpenCode Go 额度属于本机账号
         for path: WritableKeyPath<Usage, TokenUsageRanges> in [
-            \.zcode.ranges, \.mimocode.ranges, \.pi.ranges, \.prime_agent.ranges,
-            \.workbuddy.ranges, \.workbuddyAI.ranges, \.codebuddy.ranges, \.deepseekHarness.ranges,
-            \.qwencode.ranges, \.kimicode.ranges, \.musecode.ranges, \.cmdcode.ranges,
-            \.copilot.ranges, \.devin.ranges, \.minimax.ranges,
+            \.zcodeStat.periods, \.mimocodeStat.periods, \.piStat.periods, \.primeAgentStat.periods,
+            \.workbuddyStat.periods, \.workbuddyAIStat.periods, \.codebuddyStat.periods, \.deepseekHarnessStat.periods,
+            \.qwencodeStat.periods, \.kimicodeStat.periods, \.musecodeStat.periods, \.cmdcodeStat.periods,
+            \.copilotStat.periods, \.devinStat.periods, \.minimaxStat.periods,
         ] {
             add(path)
         }
-        if let peerReserve = theirs.codex.reserveRanges {
-            var reserve = total.codex.reserveRanges ?? .zeroed
+        if let peerReserve = theirs.codexStat.reservePeriods {
+            var reserve = total.codexStat.reservePeriods ?? .zeroed
             reserve.absorb(peerReserve, pairs)
-            total.codex.reserveRanges = reserve
+            total.codexStat.reservePeriods = reserve
         }
 
         for path: WritableKeyPath<Usage, String?> in [
-            \.grok.model, \.qoderwork.model, \.qoder.model, \.qodercli.model, \.qodercliCN.model,
+            \.grokStat.activeModel, \.qoderworkStat.activeModel, \.qoderStat.activeModel, \.qodercliStat.activeModel, \.qodercliCNStat.activeModel,
         ] {
             unionNames(path)
         }
 
-        if let stamp = theirs.doubaoWork.updated, stamp > (total.doubaoWork.updated ?? 0) {
-            total.doubaoWork.updated = stamp
-            total.doubaoWork.source = theirs.doubaoWork.source
+        if let stamp = theirs.doubaoWorkStat.updatedEpoch, stamp > (total.doubaoWorkStat.updatedEpoch ?? 0) {
+            total.doubaoWorkStat.updatedEpoch = stamp
+            total.doubaoWorkStat.dataSource = theirs.doubaoWorkStat.dataSource
         }
 
         // 额度：整组择优
-        let theirClaude = ClaudeQuotaGroup.recomputingStaleness(theirs.claude, now: now)
-        if ClaudeQuotaGroup.prefers(theirClaude, over: total.claude) {
-            ClaudeQuotaGroup.copy(from: theirClaude, to: &total.claude)
+        let theirClaude = ClaudeQuotaGroup.recomputingStaleness(theirs.claudeStat, now: now)
+        if ClaudeQuotaGroup.prefers(theirClaude, over: total.claudeStat) {
+            ClaudeQuotaGroup.copy(from: theirClaude, to: &total.claudeStat)
         }
-        if ProviderQuotaChoice.prefers(theirs.grokBot.quota, over: total.grokBot.quota, now: now) {
-            total.grokBot.quota = theirs.grokBot.quota
+        if ProviderQuotaChoice.prefers(theirs.grokBotStat.quotaSnapshot, over: total.grokBotStat.quotaSnapshot, now: now) {
+            total.grokBotStat.quotaSnapshot = theirs.grokBotStat.quotaSnapshot
         }
-        if ProviderQuotaChoice.prefers(theirs.antigravity, over: total.antigravity, now: now) {
-            total.antigravity = theirs.antigravity
+        if ProviderQuotaChoice.prefers(theirs.antigravityStat, over: total.antigravityStat, now: now) {
+            total.antigravityStat = theirs.antigravityStat
         }
     }
 }
@@ -79,11 +79,11 @@ enum SyncUsageMerge {
 /// Claude 额度：q5 / q7 / qf 及其 reset、stale，加 q_updated，10 个字段是一组，只能整组来自同一个来源。
 enum ClaudeQuotaGroup {
     static func hasReading(_ c: ClaudeStat) -> Bool {
-        c.q5 != nil || c.q7 != nil || c.qf != nil
+        c.fiveHourPct != nil || c.weekPct != nil || c.fableWeekPct != nil
     }
 
     static func anyStale(_ c: ClaudeStat) -> Bool {
-        [c.q5_stale, c.q7_stale, c.qf_stale].contains(true)
+        [c.fiveHourStale, c.weekStale, c.fableWeekStale].contains(true)
     }
 
     /// 快照里的过期标记是写入时算的，快照可能已放了几小时，所以按「现在」重算：
@@ -91,12 +91,12 @@ enum ClaudeQuotaGroup {
     static func recomputingStaleness(_ c: ClaudeStat, now: Date) -> ClaudeStat {
         let seconds = Int(now.timeIntervalSince1970)
         func stale(_ value: Double?, _ reset: Int?) -> Bool {
-            value != nil && QuotaPolicy.isWindowStale(updated: c.q_updated, reset: reset, now: seconds)
+            value != nil && QuotaPolicy.isWindowStale(updated: c.quotaUpdatedAt, reset: reset, now: seconds)
         }
         var out = c
-        out.q5_stale = stale(c.q5, c.q5_reset)
-        out.q7_stale = stale(c.q7, c.q7_reset)
-        out.qf_stale = stale(c.qf, c.qf_reset)
+        out.fiveHourStale = stale(c.fiveHourPct, c.fiveHourResetAt)
+        out.weekStale = stale(c.weekPct, c.weekResetAt)
+        out.fableWeekStale = stale(c.fableWeekPct, c.fableWeekResetAt)
         return out
     }
 
@@ -104,29 +104,29 @@ enum ClaudeQuotaGroup {
     static func prefers(_ candidate: ClaudeStat, over current: ClaudeStat) -> Bool {
         guard hasReading(candidate) else { return false }
         guard hasReading(current) else { return true }
-        let theirs = candidate.q_updated ?? 0, ours = current.q_updated ?? 0
+        let theirs = candidate.quotaUpdatedAt ?? 0, ours = current.quotaUpdatedAt ?? 0
         if theirs != ours { return theirs > ours }
         return anyStale(current) && !anyStale(candidate)
     }
 
     static func copy(from source: ClaudeStat, to target: inout ClaudeStat) {
-        (target.q5, target.q5_reset, target.q5_stale) = (source.q5, source.q5_reset, source.q5_stale)
-        (target.q7, target.q7_reset, target.q7_stale) = (source.q7, source.q7_reset, source.q7_stale)
-        (target.qf, target.qf_reset, target.qf_stale) = (source.qf, source.qf_reset, source.qf_stale)
-        target.q_updated = source.q_updated
+        (target.fiveHourPct, target.fiveHourResetAt, target.fiveHourStale) = (source.fiveHourPct, source.fiveHourResetAt, source.fiveHourStale)
+        (target.weekPct, target.weekResetAt, target.weekStale) = (source.weekPct, source.weekResetAt, source.weekStale)
+        (target.fableWeekPct, target.fableWeekResetAt, target.fableWeekStale) = (source.fableWeekPct, source.fableWeekResetAt, source.fableWeekStale)
+        target.quotaUpdatedAt = source.quotaUpdatedAt
     }
 }
 
 /// Grok Bot、Antigravity 这类统一格式的额度。
 enum ProviderQuotaChoice {
     static func hasData(_ q: ProviderQuotaStat) -> Bool {
-        q.available || q.usage != nil || !q.windows.isEmpty || !q.details.isEmpty
+        q.isAvailable || q.usageStats != nil || !q.quotaWindows.isEmpty || !q.detailRows.isEmpty
     }
 
     /// 有一个窗口读数已知、有百分比、还没到 reset 的额度，才算「当前有额度」。
     static func hasLiveReading(_ q: ProviderQuotaStat, now: Int) -> Bool {
-        q.available && q.windows.contains { window in
-            window.usage_known && window.used_pct != nil && (window.reset.map { $0 > now } ?? true)
+        q.isAvailable && q.quotaWindows.contains { window in
+            window.usageKnown && window.usedShare != nil && (window.resetEpoch.map { $0 > now } ?? true)
         }
     }
 
@@ -137,9 +137,9 @@ enum ProviderQuotaChoice {
         let theirLive = hasLiveReading(candidate, now: seconds)
         // 更新的快照可能只带了活动统计、没有额度读数：有当前读数的一方优先。
         if theirLive != hasLiveReading(current, now: seconds) { return theirLive }
-        let theirs = candidate.updated ?? 0, ours = current.updated ?? 0
+        let theirs = candidate.updatedEpoch ?? 0, ours = current.updatedEpoch ?? 0
         if theirs != ours { return theirs > ours }
-        return current.stale && !candidate.stale
+        return current.staleFlag && !candidate.staleFlag
     }
 }
 
@@ -189,7 +189,7 @@ extension PeriodTable: SyncPeriodTable {}
 extension CodexRanges {
     static var zeroed: CodexRanges {
         let zero = CodexRange()
-        return CodexRanges(today: zero, yesterday: zero, week: zero, last_week: zero,
+        return CodexRanges(today: zero, yesterday: zero, week: zero, previousWeek: zero,
                            month: zero, year: zero, all: zero)
     }
 }
@@ -218,115 +218,115 @@ private func weighted(_ a: Double, _ wa: Int, _ b: Double, _ wb: Int) -> Double 
 
 extension ClaudeRange: SyncAbsorbing {
     mutating func absorb(_ o: ClaudeRange) {
-        self.in += o.in; out += o.out; cr += o.cr; cw += o.cw
-        cost += o.cost; sessions += o.sessions
-        hit = cachePercent(cr, of: self.in, cw)
-        models = ModelRows.merge(models, o.models)
-        perf = PerfStat.merged(perf, o.perf)
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens
+        costUSD += o.costUSD; sessionCount += o.sessionCount
+        cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
+        modelRows = ModelRows.merge(modelRows, o.modelRows)
+        speed = PerfStat.merged(speed, o.speed)
     }
 }
 
 extension CodexRange: SyncAbsorbing {
     mutating func absorb(_ o: CodexRange) {
-        self.in += o.in; out += o.out; cached += o.cached; reason += o.reason
-        cost += o.cost; sessions += o.sessions
-        hit = cachePercent(cached, of: self.in)
-        models = ModelRows.merge(models, o.models)
-        perf = PerfStat.merged(perf, o.perf)
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cachedTokens += o.cachedTokens; reasoningTokens += o.reasoningTokens
+        costUSD += o.costUSD; sessionCount += o.sessionCount
+        cacheHitRate = cachePercent(cachedTokens, of: self.inputTokens)
+        modelRows = ModelRows.merge(modelRows, o.modelRows)
+        speed = PerfStat.merged(speed, o.speed)
     }
 }
 
 extension GeminiRange: SyncAbsorbing {
     mutating func absorb(_ o: GeminiRange) {
-        self.in += o.in; out += o.out; cached += o.cached; thoughts += o.thoughts
-        cost += o.cost; sessions += o.sessions
-        hit = cachePercent(cached, of: self.in)
-        models = ModelRows.merge(models, o.models)
-        perf = PerfStat.merged(perf, o.perf)
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cachedTokens += o.cachedTokens; thoughtTokens += o.thoughtTokens
+        costUSD += o.costUSD; sessionCount += o.sessionCount
+        cacheHitRate = cachePercent(cachedTokens, of: self.inputTokens)
+        modelRows = ModelRows.merge(modelRows, o.modelRows)
+        speed = PerfStat.merged(speed, o.speed)
     }
 }
 
 extension GrokRange: SyncAbsorbing {
     mutating func absorb(_ o: GrokRange) {
         // 延迟按各自的轮次（没有就按会话）加权，权重取合并前的值。
-        let myWeight = max(turns ?? 0, sessions), theirWeight = max(o.turns ?? 0, o.sessions)
-        self.in += o.in; out += o.out; cr += o.cr; cw += o.cw; reason += o.reason
-        cost += o.cost
-        usage_available = usage_available || o.usage_available
-        usage_calls += o.usage_calls; usage_sessions += o.usage_sessions
+        let myWeight = max(turnCount ?? 0, sessionCount), theirWeight = max(o.turnCount ?? 0, o.sessionCount)
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens; reasoningTokens += o.reasoningTokens
+        costUSD += o.costUSD
+        hasUsageDetail = hasUsageDetail || o.hasUsageDetail
+        usageCallCount += o.usageCallCount; usageSessionCount += o.usageSessionCount
         // 有真实用量时总量按分项重算；只有估算值时直接相加。
-        tokens = usage_available ? self.in + out + cr + cw + reason : tokens + o.tokens
-        hit = cachePercent(cr, of: self.in, cw)
-        models = ModelRows.merge(models, o.models)
-        sessions += o.sessions
-        turns = sumOptional(turns, o.turns)
-        tools = sumOptional(tools, o.tools)
-        duration = sumOptional(duration, o.duration)
-        ctx_used = sumOptional(ctx_used, o.ctx_used)
-        ctx_window = sumOptional(ctx_window, o.ctx_window)
-        errors = sumOptional(errors, o.errors)
-        cancellations = sumOptional(cancellations, o.cancellations)
-        ttft = weighted(ttft, myWeight, o.ttft, theirWeight)
-        response = weighted(response, myWeight, o.response, theirWeight)
-        let window = ctx_window ?? 0
-        ctx = window > 0 ? Double(ctx_used ?? 0) / Double(window) * 100 : 0
-        perf = PerfStat.merged(perf, o.perf)
+        tokensReported = hasUsageDetail ? self.inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens + reasoningTokens : tokensReported + o.tokensReported
+        cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
+        modelRows = ModelRows.merge(modelRows, o.modelRows)
+        sessionCount += o.sessionCount
+        turnCount = sumOptional(turnCount, o.turnCount)
+        toolCallCount = sumOptional(toolCallCount, o.toolCallCount)
+        durationMs = sumOptional(durationMs, o.durationMs)
+        contextUsedTokens = sumOptional(contextUsedTokens, o.contextUsedTokens)
+        contextWindowTokens = sumOptional(contextWindowTokens, o.contextWindowTokens)
+        errorCount = sumOptional(errorCount, o.errorCount)
+        cancelCount = sumOptional(cancelCount, o.cancelCount)
+        firstTokenLatency = weighted(firstTokenLatency, myWeight, o.firstTokenLatency, theirWeight)
+        responseLatency = weighted(responseLatency, myWeight, o.responseLatency, theirWeight)
+        let window = contextWindowTokens ?? 0
+        contextFill = window > 0 ? Double(contextUsedTokens ?? 0) / Double(window) * 100 : 0
+        speed = PerfStat.merged(speed, o.speed)
     }
 }
 
 extension QoderRange: SyncAbsorbing {
     mutating func absorb(_ o: QoderRange) {
-        ctx = weighted(ctx, sessions, o.ctx, o.sessions)
-        self.in += o.in; out += o.out; cr += o.cr; cw += o.cw
-        credits += o.credits; usage_calls += o.usage_calls
-        usage_available = usage_available || o.usage_available
-        sessions += o.sessions; calls += o.calls; sub_agents += o.sub_agents
-        turns += o.turns; duration += o.duration; tools += o.tools; est += o.est
-        hit = cachePercent(cr, of: self.in, cw)
-        models = ModelRows.merge(models, o.models)
-        perf = PerfStat.merged(perf, o.perf)
+        contextFill = weighted(contextFill, sessionCount, o.contextFill, o.sessionCount)
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens
+        creditPoints += o.creditPoints; usageCallCount += o.usageCallCount
+        hasUsageDetail = hasUsageDetail || o.hasUsageDetail
+        sessionCount += o.sessionCount; callCount += o.callCount; subAgentCount += o.subAgentCount
+        turnCount += o.turnCount; durationMs += o.durationMs; toolCallCount += o.toolCallCount; estimatedCount += o.estimatedCount
+        cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
+        modelRows = ModelRows.merge(modelRows, o.modelRows)
+        speed = PerfStat.merged(speed, o.speed)
     }
 }
 
 extension QoderIdeRange: SyncAbsorbing {
     mutating func absorb(_ o: QoderIdeRange) {
-        ctx = weighted(ctx, sessions, o.ctx, o.sessions)
-        self.in += o.in; out += o.out; cached += o.cached
-        sessions += o.sessions; sub_agents += o.sub_agents; calls += o.calls
-        messages += o.messages; duration += o.duration
+        contextFill = weighted(contextFill, sessionCount, o.contextFill, o.sessionCount)
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cachedTokens += o.cachedTokens
+        sessionCount += o.sessionCount; subAgentCount += o.subAgentCount; callCount += o.callCount
+        messageCount += o.messageCount; durationMs += o.durationMs
     }
 }
 
 extension HermesRange: SyncAbsorbing {
     mutating func absorb(_ o: HermesRange) {
-        self.in += o.in; out += o.out; cr += o.cr; cw += o.cw; reason += o.reason
-        cost += o.cost; sessions += o.sessions
-        hit = cachePercent(cr, of: self.in, cw)
-        models = ModelRows.merge(models, o.models)
-        perf = PerfStat.merged(perf, o.perf)
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens; reasoningTokens += o.reasoningTokens
+        costUSD += o.costUSD; sessionCount += o.sessionCount
+        cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
+        modelRows = ModelRows.merge(modelRows, o.modelRows)
+        speed = PerfStat.merged(speed, o.speed)
     }
 }
 
 extension OpenClawRange: SyncAbsorbing {
     mutating func absorb(_ o: OpenClawRange) {
-        tasks += o.tasks; completed += o.completed; failed += o.failed
-        self.in += o.in; out += o.out; cr += o.cr; cw += o.cw; reason += o.reason
-        cost += o.cost; sessions += o.sessions
-        hit = cachePercent(cr, of: self.in, cw)
-        models = ModelRows.merge(models, o.models)
-        perf = PerfStat.merged(perf, o.perf)
+        taskCount += o.taskCount; completedCount += o.completedCount; failedCount += o.failedCount
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens; reasoningTokens += o.reasoningTokens
+        costUSD += o.costUSD; sessionCount += o.sessionCount
+        cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
+        modelRows = ModelRows.merge(modelRows, o.modelRows)
+        speed = PerfStat.merged(speed, o.speed)
     }
 }
 
 extension TokenUsageRange: SyncAbsorbing {
     /// 注意：`tokens`、`requests` 不相加（沿用现有行为，见规格第 5.1 节）。
     mutating func absorb(_ o: TokenUsageRange) {
-        self.in += o.in; out += o.out; cr += o.cr; cw += o.cw; reason += o.reason
-        cost += o.cost; credits += o.credits; sessions += o.sessions
-        cost_cny = (cost_cny ?? 0) + (o.cost_cny ?? 0)
-        hit = cachePercent(cr, of: self.in, cw)
-        models = ModelRows.merge(models, o.models)
-        perf = PerfStat.merged(perf, o.perf)
+        self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens; reasoningTokens += o.reasoningTokens
+        costUSD += o.costUSD; creditPoints += o.creditPoints; sessionCount += o.sessionCount
+        costYuan = (costYuan ?? 0) + (o.costYuan ?? 0)
+        cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
+        modelRows = ModelRows.merge(modelRows, o.modelRows)
+        speed = PerfStat.merged(speed, o.speed)
     }
 }
 
@@ -341,36 +341,36 @@ extension DoubaoWorkRange: SyncAbsorbing {
 /// 各区间的模型明细：同一模型的行相加，新模型追加，最后按费用从高到低排。
 enum ModelRows {
     static func merge(_ mine: [ClaudeModelStat], _ theirs: [ClaudeModelStat]) -> [ClaudeModelStat] {
-        combine(mine, theirs, sameModel: { $0.name == $1.name }) { row, o in
-            row.in += o.in; row.out += o.out; row.cr += o.cr; row.cw += o.cw; row.cost += o.cost
+        combine(mine, theirs, sameModel: { $0.modelName == $1.modelName }) { row, o in
+            row.inputTokens += o.inputTokens; row.outputTokens += o.outputTokens; row.cacheReadTokens += o.cacheReadTokens; row.cacheWriteTokens += o.cacheWriteTokens; row.costUSD += o.costUSD
             // 联网搜索 / 抓取次数是新字段，老快照没有：有值的一边才计入。
-            if let n = o.web_searches { row.web_searches = (row.web_searches ?? 0) + n }
-            if let n = o.web_fetches { row.web_fetches = (row.web_fetches ?? 0) + n }
+            if let n = o.webSearchCount { row.webSearchCount = (row.webSearchCount ?? 0) + n }
+            if let n = o.webFetchCount { row.webFetchCount = (row.webFetchCount ?? 0) + n }
         }
     }
 
     static func merge(_ mine: [GeminiModelStat], _ theirs: [GeminiModelStat]) -> [GeminiModelStat] {
-        combine(mine, theirs, sameModel: { $0.name == $1.name }) { row, o in
-            row.in += o.in; row.out += o.out; row.cached += o.cached
-            row.thoughts += o.thoughts; row.cost += o.cost
+        combine(mine, theirs, sameModel: { $0.modelName == $1.modelName }) { row, o in
+            row.inputTokens += o.inputTokens; row.outputTokens += o.outputTokens; row.cachedTokens += o.cachedTokens
+            row.thoughtTokens += o.thoughtTokens; row.costUSD += o.costUSD
         }
     }
 
     static func merge(_ mine: [TokenModelStat], _ theirs: [TokenModelStat]) -> [TokenModelStat] {
         // 有 model_id 的按 id 对齐；没有的只和同样没有 id、名字相同的行对齐。
         let sameModel: (TokenModelStat, TokenModelStat) -> Bool = { row, o in
-            o.modelId.map { row.modelId == $0 } ?? (row.modelId == nil && row.name == o.name)
+            o.modelKey.map { row.modelKey == $0 } ?? (row.modelKey == nil && row.modelName == o.modelName)
         }
         return combine(mine, theirs, sameModel: sameModel) { row, o in
-            row.in += o.in; row.out += o.out; row.cr += o.cr; row.cw += o.cw; row.reason += o.reason
-            row.cost += o.cost; row.credits += o.credits
-            row.cost_cny = (row.cost_cny ?? 0) + (o.cost_cny ?? 0)
+            row.inputTokens += o.inputTokens; row.outputTokens += o.outputTokens; row.cacheReadTokens += o.cacheReadTokens; row.cacheWriteTokens += o.cacheWriteTokens; row.reasoningTokens += o.reasoningTokens
+            row.costUSD += o.costUSD; row.creditPoints += o.creditPoints
+            row.costYuan = (row.costYuan ?? 0) + (o.costYuan ?? 0)
             // 本机这行没带单价（旧版采集器）而对端带了：整组用对端的，免得合并后单价消失。
-            if row.pin == 0, row.pout == 0, o.pin > 0 || o.pout > 0 {
-                (row.pin, row.pout, row.pcr, row.pref) = (o.pin, o.pout, o.pcr, o.pref)
+            if row.inputPrice == 0, row.outputPrice == 0, o.inputPrice > 0 || o.outputPrice > 0 {
+                (row.inputPrice, row.outputPrice, row.cacheReadPrice, row.priceBasis) = (o.inputPrice, o.outputPrice, o.cacheReadPrice, o.priceBasis)
             }
             let unknown = "未知" // l10n-ignore
-            if row.name == unknown, o.name != unknown { row.name = o.name }
+            if row.modelName == unknown, o.modelName != unknown { row.modelName = o.modelName }
         }
     }
 
@@ -385,13 +385,13 @@ enum ModelRows {
                 rows.append(incoming)
             }
         }
-        rows.sort { $0.cost > $1.cost }
+        rows.sort { $0.costUSD > $1.costUSD }
         return rows
     }
 }
 
 /// 有费用、可按费用排序的模型行。
-protocol CostRanked { var cost: Double { get } }
+protocol CostRanked { var costUSD: Double { get } }
 extension ClaudeModelStat: CostRanked {}
 extension GeminiModelStat: CostRanked {}
 extension TokenModelStat: CostRanked {}

@@ -10,7 +10,7 @@ class DevinModelSwiftTests(TestCase):
         text = (ROOT / "Tokei/Sources/Tokei/Model.swift").read_text(encoding="utf-8")
         begin = text.index("struct DevinStat")
         stat_body = text[begin:text.index("struct Usage", begin)]
-        for key in ("forKey: .ranges", "forKey: .quota"):
+        for key in ("forKey: .periods", "forKey: .quotaSnapshot"):
             self.assertIn(key, stat_body)
         # 缺哪一半就解码成空，不拿另一半顶上
         self.assertNotIn("quota.ranges", stat_body)

@@ -54,11 +54,11 @@ enum MenuBarDynamic {
         // 读不到才退回「今日新建会话」，并按连接状态说清原因。
         if tool.metric == .optionalQuota,
            usage.flatMap({ QuotaDialBuilder.windows(forToolID: tool.usageID, usage: $0) }) == nil {
-            let sessions = usage.map { $0.doubaoWork.ranges.get(.today).sessions }
+            let sessions = usage.map { $0.doubaoWorkStat.periods.get(.today).sessionCount }
             let text = sessions.map { Fmt.human($0) }
             let group = MiniPanelContent.Group(
                 toolID: tool.id, name: tool.displayName, status: .inUse,
-                big: text.map { .init(value: $0, label: L("今日新建会话"), note: doubaoQuotaNote(usage?.doubaoWork.quota)) })
+                big: text.map { .init(value: $0, label: L("今日新建会话"), note: doubaoQuotaNote(usage?.doubaoWorkStat.quotaSnapshot)) })
             return Result(
                 presentation: presentation(tool: tool, remaining: nil, stale: false, hasUsage: usage != nil,
                                            extraTools: others.count, keepAwake: keepAwake, valueText: text),
@@ -99,9 +99,9 @@ enum MenuBarDynamic {
     static func packageResult(tool: ActivityTool, usage: Usage, others: [ActivityTool],
                               otherNotes: [MiniPanelContent.Footnote], otherAlso: [MiniPanelContent.Also],
                               now: Date, keepAwake: Bool) -> Result? {
-        guard let quota = usage.doubaoWork.quota, quota.windows.isEmpty, let balance = quota.balance,
-              let available = balance.available else { return nil }
-        let login = quota.status == "login_required"
+        guard let quota = usage.doubaoWorkStat.quotaSnapshot, quota.quotaWindows.isEmpty, let balance = quota.balance,
+              let available = balance.isAvailable else { return nil }
+        let login = quota.snapshotState == "login_required"
         let fresh = quota.isFresh(now: now)
         let amount = Fmt.human(Int(available.rounded()))
         let barFraction = login ? nil : balance.remainingPercent.map { $0 / 100 }
@@ -117,17 +117,17 @@ enum MenuBarDynamic {
             let tone: MiniPanelContent.Tone = pct <= 15 ? .crit : (pct <= 30 ? .warn : .ok)
             return .init(id: "pkg\(index)", title: item.displayName, remaining: pct,
                          state: fresh ? .fresh : .stale, resetIn: nil, pace: nil, shown: false, tone: tone,
-                         valueText: item.remaining.map { Fmt.grouped(Int($0.rounded())) } ?? "—",
+                         valueText: item.remainingPoints.map { Fmt.grouped(Int($0.rounded())) } ?? "—",
                          trailingText: packageExpiry(item, now: now))
         }
-        let sessions = L("今日新建会话 %@", Fmt.human(usage.doubaoWork.ranges.get(.today).sessions))
+        let sessions = L("今日新建会话 %@", Fmt.human(usage.doubaoWorkStat.periods.get(.today).sessionCount))
         var after = [sessions]
         if !login, let rest = balance.restRemaining(after: shown.count) {
             after.insert(L("其余额度 %@", Fmt.grouped(Int(rest.rounded()))), at: 0)
         }
         let big = MiniPanelContent.Big(
             value: amount,
-            label: login ? L("%@ 的读数", Fmt.day(quota.updated)) : L("可用额度"),
+            label: login ? L("%@ 的读数", Fmt.day(quota.updatedEpoch)) : L("可用额度"),
             note: login ? L("登录已过期，打开面板重新登录") : (fresh ? nil : L("读数已过期")),
             warning: login)
         let group = MiniPanelContent.Group(toolID: tool.id, name: tool.displayName, status: .inUse,
@@ -157,7 +157,7 @@ enum MenuBarDynamic {
 
     /// 豆包额度读不到时，大块下面那行小字：没连接 / 登录过期 / 暂时读不到，各说各的。
     static func doubaoQuotaNote(_ quota: DoubaoWorkQuota?) -> String {
-        switch quota?.status {
+        switch quota?.snapshotState {
         case "login_required": return L("豆包登录已过期，请在设置「AI 工具」里重新连接")
         case "unavailable": return L("额度暂时读不到，会自动重试")
         default: return L("在设置「AI 工具」里连接额度后，可显示剩余 %")
@@ -172,16 +172,16 @@ enum MenuBarDynamic {
         for id in tool.usageIDs {
             let range: TokenUsageRange
             switch ToolRegistry.canonicalID(id) {
-            case "workbuddy": range = usage.workbuddy.ranges.get(.today)
-            case "workbuddy-ai": range = usage.workbuddyAI.ranges.get(.today)
+            case "workbuddy": range = usage.workbuddyStat.periods.get(.today)
+            case "workbuddy-ai": range = usage.workbuddyAIStat.periods.get(.today)
             default: continue
             }
             total += range.totalTokens
-            requests += range.requests
-            parts.input += range.in
-            parts.output += range.out + range.reason
-            parts.cacheRead += range.cr
-            parts.cacheWrite += range.cw
+            requests += range.requestCount
+            parts.input += range.inputTokens
+            parts.output += range.outputTokens + range.reasoningTokens
+            parts.cacheRead += range.cacheReadTokens
+            parts.cacheWrite += range.cacheWriteTokens
         }
         return (total, parts, requests)
     }
@@ -204,8 +204,8 @@ enum MenuBarDynamic {
     static func todayCredits(of tool: ActivityTool, in usage: Usage) -> Double {
         tool.usageIDs.reduce(0) { sum, id in
             switch ToolRegistry.canonicalID(id) {
-            case "workbuddy": return sum + usage.workbuddy.ranges.get(.today).credits
-            case "workbuddy-ai": return sum + usage.workbuddyAI.ranges.get(.today).credits
+            case "workbuddy": return sum + usage.workbuddyStat.periods.get(.today).creditPoints
+            case "workbuddy-ai": return sum + usage.workbuddyAIStat.periods.get(.today).creditPoints
             default: return sum
             }
         }
@@ -245,20 +245,20 @@ enum MenuBarDynamic {
 
     static func accountGroup(tool: ActivityTool, usage: Usage, shownID: String?,
                                      status: MiniPanelContent.Status, now: Date) -> MiniPanelContent.Group? {
-        guard tool == .claude, let accounts = usage.claude.accounts, accounts.count >= 2,
-              let live = accounts.first(where: \.live),
-              let built = QuotaDialBuilder.windows(forToolID: "claude#\(live.number)", usage: usage) else { return nil }
+        guard tool == .claude, let accounts = usage.claudeStat.accountRows, accounts.count >= 2,
+              let live = accounts.first(where: \.isSignedIn),
+              let built = QuotaDialBuilder.windows(forToolID: "claude#\(live.accountBadge)", usage: usage) else { return nil }
         var group = panelGroup(tool: tool, status: status, windows: built.windows.map(panelWindow),
-                               shownID: shownID, updated: built.updated, account: live.number, now: now)
-        group.otherAccounts = accounts.filter { $0.number != live.number }.sorted { $0.number < $1.number }.map { a in
-            let parts = (QuotaDialBuilder.windows(forToolID: "claude#\(a.number)", usage: usage)?.windows ?? [])
+                               shownID: shownID, updated: built.updated, account: live.accountBadge, now: now)
+        group.otherAccounts = accounts.filter { $0.accountBadge != live.accountBadge }.sorted { $0.accountBadge < $1.accountBadge }.map { a in
+            let parts = (QuotaDialBuilder.windows(forToolID: "claude#\(a.accountBadge)", usage: usage)?.windows ?? [])
                 .filter { $0.id == "5h" || $0.id == "week" }
                 .map { w -> String in
                     let label = w.id == "5h" ? "5h" : L("周")
                     let val = w.resetPassed(now: now) ? "—" : "\(MenuBarPercent.int(w.remaining))%"
                     return "\(label) \(val)"
                 }
-            return .init(number: a.number, text: ([L("未登录")] + parts).joined(separator: " · "))
+            return .init(number: a.accountBadge, text: ([L("未登录")] + parts).joined(separator: " · "))
         }
         return group
     }
@@ -280,12 +280,12 @@ enum MenuBarDynamic {
                         row.remaining = w.remaining
                         row.stale = w.stale
                     }
-                } else if other.metric == .optionalQuota, let q = usage.doubaoWork.quota, q.windows.isEmpty,
-                          let available = q.balance?.available {
-                    row.text = q.status == "login_required"
+                } else if other.metric == .optionalQuota, let q = usage.doubaoWorkStat.quotaSnapshot, q.quotaWindows.isEmpty,
+                          let available = q.balance?.isAvailable {
+                    row.text = q.snapshotState == "login_required"
                         ? L("登录已过期") : L("可用 %@", Fmt.human(Int(available.rounded())))
                 } else if other.metric == .optionalQuota {
-                    row.text = L("今日新建会话 %@", Fmt.human(usage.doubaoWork.ranges.get(.today).sessions))
+                    row.text = L("今日新建会话 %@", Fmt.human(usage.doubaoWorkStat.periods.get(.today).sessionCount))
                 }
             case .credits:
                 row.text = L("今日 %@ 积分", Fmt.human(Int(todayCredits(of: other, in: usage).rounded())))

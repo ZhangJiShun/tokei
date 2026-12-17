@@ -209,20 +209,20 @@ final class Store: ObservableObject {
     private func recordResetEvidence(_ usage: Usage?) {
         guard let usage, !offline, !RenderMode.offscreen else { return }
         let now = Int(Date().timeIntervalSince1970)
-        let codex = usage.codex
-        if codex.pw_stale != true, let used = codex.pw, let reset = codex.rw {
+        let codex = usage.codexStat
+        if codex.weekIsStale != true, let used = codex.weekPercent, let reset = codex.weekResetTime {
             ResetLocalEvidence.shared.observe(ResetSource.codex.slug, .init(key: "codex", used: used, reset: reset,
-                                                            at: codex.q_updated ?? now))
+                                                            at: codex.quotaUpdatedAt ?? now))
         }
-        let claude = usage.claude
-        if let live = claude.accounts?.first(where: \.live) {
-            if live.q7_stale != true, let used = live.q7, let reset = live.q7_reset {
-                ResetLocalEvidence.shared.observe(ResetSource.claude.slug, .init(key: "claude|" + live.org, used: used, reset: reset,
-                                                                 at: live.q_updated ?? now))
+        let claude = usage.claudeStat
+        if let live = claude.accountRows?.first(where: \.isSignedIn) {
+            if live.weekStale != true, let used = live.weekPct, let reset = live.weekResetAt {
+                ResetLocalEvidence.shared.observe(ResetSource.claude.slug, .init(key: "claude|" + live.orgKey, used: used, reset: reset,
+                                                                 at: live.quotaUpdatedAt ?? now))
             }
-        } else if claude.q7_stale != true, let used = claude.q7, let reset = claude.q7_reset {
+        } else if claude.weekStale != true, let used = claude.weekPct, let reset = claude.weekResetAt {
             ResetLocalEvidence.shared.observe(ResetSource.claude.slug, .init(key: "claude", used: used, reset: reset,
-                                                             at: claude.q_updated ?? now))
+                                                             at: claude.quotaUpdatedAt ?? now))
         }
     }
 
@@ -309,7 +309,7 @@ final class Store: ObservableObject {
             self.retryCount = 0
             self.assign(\.loadError, nil)
             self.onLocalUsageObserved?(local)
-            WakeOrchestrator.shared.observeCodex(local.codex)
+            WakeOrchestrator.shared.observeCodex(local.codexStat)
             self.quotaAlerts.observe(local, activeTools: self.onQuotaAlertActiveTools?() ?? [])
             SubscriptionReminderNotifier.observe(local)
             self.mergePeersAndPublish(local: local, isFullRefresh: true)
@@ -464,50 +464,50 @@ final class Store: ObservableObject {
     /// 所以三个 Claude 额度取合并后的值（没开同步或没有 peer 时，两者相同）。
     /// 这次记下的 Claude 额度是哪个账号的：只有两个以上账号、且额度读数来自本机当前登录的那个账号时才标。
     private static func liveClaudeOrg(_ usage: Usage, source: Usage) -> String? {
-        guard let live = usage.claude.accounts?.first(where: { $0.live }),
-              live.q_updated == source.claude.q_updated else { return nil }
-        return live.org
+        guard let live = usage.claudeStat.accountRows?.first(where: { $0.isSignedIn }),
+              live.quotaUpdatedAt == source.claudeStat.quotaUpdatedAt else { return nil }
+        return live.orgKey
     }
 
     private func recordQuotaHistory(_ usage: Usage, claudeQuotaSource: Usage) {
-        let claudeRange = usage.claude.ranges.get(.today)
-        let codexRange = usage.codex.ranges.get(.today)
-        let claudeModels = claudeRange.models.reduce(into: [String: Int]()) { totals, model in
-            guard model.name != "合成" else { return } // l10n-ignore
-            totals[model.name, default: 0] += model.in + model.out + model.cr + model.cw
+        let claudeRange = usage.claudeStat.periods.get(.today)
+        let codexRange = usage.codexStat.periods.get(.today)
+        let claudeModels = claudeRange.modelRows.reduce(into: [String: Int]()) { totals, model in
+            guard model.modelName != "合成" else { return } // l10n-ignore
+            totals[model.modelName, default: 0] += model.inputTokens + model.outputTokens + model.cacheReadTokens + model.cacheWriteTokens
         }
-        let codexModels = codexRange.models.reduce(into: [String: Int]()) { totals, model in
-            totals[model.name, default: 0] +=
-                model.in + model.out + model.cr + model.cw
+        let codexModels = codexRange.modelRows.reduce(into: [String: Int]()) { totals, model in
+            totals[model.modelName, default: 0] +=
+                model.inputTokens + model.outputTokens + model.cacheReadTokens + model.cacheWriteTokens
         }
         let now = Date()
         let nowEpoch = now.timeIntervalSince1970
-        let agyWindows = usage.antigravity.remainingByWindow(at: now).filter { key, _ in
+        let agyWindows = usage.antigravityStat.remainingByWindow(at: now).filter { key, _ in
             guard key.hasPrefix("antigravity-") && key.hasSuffix("-weekly") else { return false }
-            let winUpdated = usage.antigravity.windows.first(where: { $0.id == key })?.updated
-                ?? usage.antigravity.updated.map(Double.init)
+            let winUpdated = usage.antigravityStat.quotaWindows.first(where: { $0.id == key })?.updatedEpoch
+                ?? usage.antigravityStat.updatedEpoch.map(Double.init)
             guard let winUpdated else { return false }
             return nowEpoch - winUpdated <= 600
         }
         quotaHistory.record(QuotaCapture(
-            claudeFiveHourRemaining: claudeQuotaSource.claude.q5_stale == true
-                ? nil : claudeQuotaSource.claude.q5.map { 100 - $0 },
-            claudeWeekRemaining: claudeQuotaSource.claude.q7_stale == true
-                ? nil : claudeQuotaSource.claude.q7.map { 100 - $0 },
-            claudeFableWeekRemaining: claudeQuotaSource.claude.qf_stale == true
-                ? nil : claudeQuotaSource.claude.qf.map { 100 - $0 },
-            codexWeekRemaining: usage.codex.pw_stale == true
-                ? nil : usage.codex.pw.map { 100 - $0 },
-            grokRemaining: usage.grok.stale == true
-                ? nil : usage.grok.pct.map { 100 - $0 },
+            claudeFiveHourRemaining: claudeQuotaSource.claudeStat.fiveHourStale == true
+                ? nil : claudeQuotaSource.claudeStat.fiveHourPct.map { 100 - $0 },
+            claudeWeekRemaining: claudeQuotaSource.claudeStat.weekStale == true
+                ? nil : claudeQuotaSource.claudeStat.weekPct.map { 100 - $0 },
+            claudeFableWeekRemaining: claudeQuotaSource.claudeStat.fableWeekStale == true
+                ? nil : claudeQuotaSource.claudeStat.fableWeekPct.map { 100 - $0 },
+            codexWeekRemaining: usage.codexStat.weekIsStale == true
+                ? nil : usage.codexStat.weekPercent.map { 100 - $0 },
+            grokRemaining: usage.grokStat.staleFlag == true
+                ? nil : usage.grokStat.usedPctNow.map { 100 - $0 },
             claudeOrg: Self.liveClaudeOrg(usage, source: claudeQuotaSource),
             claudeModelTotals: claudeModels,
             codexModelTotals: codexModels,
             antigravityRemaining: agyWindows,
-            antigravityUpdated: usage.antigravity.updated,
-            claudeUpdated: claudeQuotaSource.claude.q_updated,
-            codexUpdated: usage.codex.q_updated,
-            grokUpdated: usage.grok.q_updated
+            antigravityUpdated: usage.antigravityStat.updatedEpoch,
+            claudeUpdated: claudeQuotaSource.claudeStat.quotaUpdatedAt,
+            codexUpdated: usage.codexStat.quotaUpdatedAt,
+            grokUpdated: usage.grokStat.quotaUpdatedAt
         ))
     }
 

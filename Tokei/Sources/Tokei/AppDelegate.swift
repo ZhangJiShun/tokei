@@ -427,25 +427,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         for sample in usage.alertSamples { note(sample.reset) }
-        for account in usage.claude.accounts ?? [] {
-            note(account.q5_reset)
-            note(account.q7_reset)
-            note(account.qf_reset)
+        for account in usage.claudeStat.accountRows ?? [] {
+            note(account.fiveHourResetAt)
+            note(account.weekResetAt)
+            note(account.fableWeekResetAt)
         }
-        note(usage.codex.reserveQuota?.resetsAt)
-        if let doubao = usage.doubaoWork.quota {
-            for win in doubao.windows { note(win.reset) }
+        note(usage.codexStat.reserveLimit?.resetsAt)
+        if let doubao = usage.doubaoWorkStat.quotaSnapshot {
+            for win in doubao.quotaWindows { note(win.resetEpoch) }
             for item in doubao.balance?.items ?? [] where item.time_type == 1 { note(item.end) }
         }
         let providers: [ProviderQuotaStat] = [
-            usage.cursor, usage.zed, usage.sub2api, usage.zai,
-            usage.grokBot.quota, usage.devin.quota, usage.minimax.quota,
+            usage.cursorStat, usage.zedStat, usage.sub2apiStat, usage.zaiStat,
+            usage.grokBotStat.quotaSnapshot, usage.devinStat.quotaSnapshot, usage.minimaxStat.quotaSnapshot,
         ]
-        for provider in providers where provider.available {
-            for win in provider.windows { note(win.reset) }
+        for provider in providers where provider.isAvailable {
+            for win in provider.quotaWindows { note(win.resetEpoch) }
         }
-        if let opencode = usage.opencode.quota, opencode.available {
-            for win in opencode.windows { note(win.reset) }
+        if let opencode = usage.opencodeStat.quotaSnapshot, opencode.isAvailable {
+            for win in opencode.quotaWindows { note(win.resetEpoch) }
         }
         return earliest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }

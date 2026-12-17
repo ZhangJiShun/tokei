@@ -12,12 +12,12 @@ import UserNotifications
 enum AccountVisibility {
     /// 有任何可显示的东西才出 Codex 卡（没装 Codex 的人不用看到一张空卡）。
     static func codex(_ c: CodexStat) -> Bool {
-        c.p5 != nil || c.pw != nil || c.account != nil || c.plan != nil || c.auth_expired == true
+        c.fiveHourPercent != nil || c.weekPercent != nil || c.accountLabel != nil || c.planName != nil || c.loginExpired == true
     }
     /// 读到过额度、或有账号信息才出 Antigravity 卡。
-    static func antigravity(_ q: ProviderQuotaStat) -> Bool { q.available || q.account != nil || q.plan != nil }
-    static func grokBot(_ q: ProviderQuotaStat, queryEnabled: Bool) -> Bool { q.available || queryEnabled }
-    static func grok(_ g: GrokStat, liveEnabled: Bool) -> Bool { g.pct != nil || liveEnabled }
+    static func antigravity(_ q: ProviderQuotaStat) -> Bool { q.isAvailable || q.accountLabel != nil || q.planName != nil }
+    static func grokBot(_ q: ProviderQuotaStat, queryEnabled: Bool) -> Bool { q.isAvailable || queryEnabled }
+    static func grok(_ g: GrokStat, liveEnabled: Bool) -> Bool { g.usedPctNow != nil || liveEnabled }
 }
 
 // MARK: - 订阅清单
@@ -29,62 +29,62 @@ enum SubscriptionCatalog {
     /// 账号卡自己也用下面同一组 `xxxEntry` 拿自己那一份，卡片和铃铛里的总表永远一致。
     static func baseEntries(_ usage: Usage, defaults: UserDefaults = .standard) -> [SubscriptionEntry] {
         var list: [SubscriptionEntry] = []
-        let claude = usage.claude
-        for a in (claude.accounts ?? []).sorted(by: { $0.number < $1.number }) {
+        let claude = usage.claudeStat
+        for a in (claude.accountRows ?? []).sorted(by: { $0.accountBadge < $1.accountBadge }) {
             list.append(claudeEntry(a))
         }
         // 桌面版只登录过一个账号、没拆分时：有到期日才列出（没有组织号，改不了日期）。
-        if claude.accounts == nil, let until = claude.subscription_until, until > 0 {
+        if claude.accountRows == nil, let until = claude.subscriptionEndsAt, until > 0 {
             list.append(SubscriptionEntry(
                 id: "claude", tool: claudeTool, toolName: "Claude", until: until,
-                source: SubscriptionDateSource(rawValue: claude.subscription_source ?? "") ?? .official,
-                cycle: .from(billingInterval: claude.billing_interval),
-                quotaFresh: (claude.q5 != nil && claude.q5_stale != true) || (claude.q7 != nil && claude.q7_stale != true)))
+                source: SubscriptionDateSource(rawValue: claude.subscriptionOrigin ?? "") ?? .official,
+                cycle: .from(billingInterval: claude.billingCycle),
+                quotaFresh: (claude.fiveHourPct != nil && claude.fiveHourStale != true) || (claude.weekPct != nil && claude.weekStale != true)))
         }
-        if AccountVisibility.codex(usage.codex) { list.append(codexEntry(usage.codex)) }
-        if AccountVisibility.antigravity(usage.antigravity) { list.append(antigravityEntry(usage.antigravity)) }
-        let bot = usage.grokBot.quota
+        if AccountVisibility.codex(usage.codexStat) { list.append(codexEntry(usage.codexStat)) }
+        if AccountVisibility.antigravity(usage.antigravityStat) { list.append(antigravityEntry(usage.antigravityStat)) }
+        let bot = usage.grokBotStat.quotaSnapshot
         if AccountVisibility.grokBot(bot, queryEnabled: defaults.bool(forKey: "grokBotQuotaEnabled")) {
             list.append(grokBotEntry(bot))
         }
-        if AccountVisibility.grok(usage.grok, liveEnabled: defaults.bool(forKey: "grokLiveQuotaEnabled")) {
-            list.append(grokEntry(usage.grok))
+        if AccountVisibility.grok(usage.grokStat, liveEnabled: defaults.bool(forKey: "grokLiveQuotaEnabled")) {
+            list.append(grokEntry(usage.grokStat))
         }
         return list
     }
 
     static func claudeEntry(_ a: ClaudeAccountStat) -> SubscriptionEntry {
         SubscriptionEntry(
-            id: "claude:\(a.org.lowercased())", tool: claudeTool, toolName: "Claude",
-            account: a.email ?? L("账号 %@", "\(a.number)"), plan: a.plan?.uppercased(),
-            until: a.subscription_until.flatMap { $0 > 0 ? $0 : nil },
-            source: SubscriptionDateSource(rawValue: a.subscription_source ?? "") ?? .official,
-            cycle: .from(billingInterval: a.billing_interval),
-            quotaFresh: (a.q5 != nil && a.q5_stale != true) || (a.q7 != nil && a.q7_stale != true))
+            id: "claude:\(a.orgKey.lowercased())", tool: claudeTool, toolName: "Claude",
+            account: a.accountEmail ?? L("账号 %@", "\(a.accountBadge)"), plan: a.planName?.uppercased(),
+            until: a.subscriptionEndsAt.flatMap { $0 > 0 ? $0 : nil },
+            source: SubscriptionDateSource(rawValue: a.subscriptionOrigin ?? "") ?? .official,
+            cycle: .from(billingInterval: a.billingCycle),
+            quotaFresh: (a.fiveHourPct != nil && a.fiveHourStale != true) || (a.weekPct != nil && a.weekStale != true))
     }
 
     static func codexEntry(_ codex: CodexStat) -> SubscriptionEntry {
-        let email = codex.account?.email
+        let email = codex.accountLabel?.accountEmail
         return SubscriptionEntry(
             id: "codex:\(email?.lowercased() ?? "")", tool: "codex", toolName: "Codex",
-            account: email, plan: codex.plan?.uppercased(),
-            until: codex.account?.subscription_until.flatMap { $0 > 0 ? $0 : nil }, source: .official,
-            quotaFresh: (codex.p5 != nil && codex.p5_stale != true) || (codex.pw != nil && codex.pw_stale != true))
+            account: email, plan: codex.planName?.uppercased(),
+            until: codex.accountLabel?.subscriptionEndsAt.flatMap { $0 > 0 ? $0 : nil }, source: .official,
+            quotaFresh: (codex.fiveHourPercent != nil && codex.fiveHourIsStale != true) || (codex.weekPercent != nil && codex.weekIsStale != true))
     }
 
     static func antigravityEntry(_ q: ProviderQuotaStat) -> SubscriptionEntry {
         // 只有一个账号的工具按工具记：账号名晚一点才读到时，手填的日期不会丢。
         SubscriptionEntry(id: "antigravity", tool: "antigravity",
-                          toolName: "Antigravity", account: q.account, plan: q.plan)
+                          toolName: "Antigravity", account: q.accountLabel, plan: q.planName)
     }
 
     static func grokBotEntry(_ q: ProviderQuotaStat) -> SubscriptionEntry {
         SubscriptionEntry(id: "grok-bot", tool: "grok-bot",
-                          toolName: "Grok Bot", account: q.account, plan: q.plan)
+                          toolName: "Grok Bot", account: q.accountLabel, plan: q.planName)
     }
 
     static func grokEntry(_ g: GrokStat) -> SubscriptionEntry {
-        SubscriptionEntry(id: "grok", tool: "grok", toolName: "Grok", plan: g.plan)
+        SubscriptionEntry(id: "grok", tool: "grok", toolName: "Grok", plan: g.planName)
     }
 
     /// Claude 账号的组织号（`claude:<org>`）；不是 Claude 账号返回 nil。

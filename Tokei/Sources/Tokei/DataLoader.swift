@@ -111,7 +111,7 @@ final class DataLoader {
             }
             guard let cleaned = try? JSONSerialization.data(withJSONObject: root),
                   var usage = try? Usage.decode(from: cleaned) else { continue }
-            if url != lastUsageURL { usage.opencode.quota = nil }
+            if url != lastUsageURL { usage.opencodeStat.quotaSnapshot = nil }
             return usage
         }
         return nil

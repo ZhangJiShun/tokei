@@ -390,13 +390,13 @@ class AppSideMergeTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         model_src = (repo / "Tokei/Sources/Tokei/Model.swift").read_text(encoding="utf-8")
         sync_src = sync_source_text()
-        pattern = r"struct (\w+)Range: Codable \{(?:(?!\nstruct ).)*?var perf: PerfStat\?"
+        pattern = r"struct (\w+)Range: Codable \{(?:(?!\nstruct ).)*?var speed: PerfStat\?"
         carriers = {m.group(1) for m in re.finditer(pattern, model_src, re.S)}
         self.assertTrue({"Claude", "Codex", "Hermes", "TokenUsage"} <= carriers)
         for kind in carriers:
             block = re.search(r"extension " + kind + r"Range: SyncAbsorbing \{.*?\n\}\n", sync_src, re.S)
             self.assertIsNotNone(block, kind)
-            self.assertIn("perf = PerfStat.merged(perf, o.perf)", block.group(0), kind)
+            self.assertIn("speed = PerfStat.merged(speed, o.speed)", block.group(0), kind)
 
 
 class UsageDecodeThreadTests(unittest.TestCase):

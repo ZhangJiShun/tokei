@@ -176,116 +176,116 @@ enum DashboardAggregator {
         let key = rangeKey(for: period)
         var out: [ModelCost] = []
 
-        let claude = usage.claude.ranges.get(key)
-        for model in claude.models where model.total > 0 || model.cost > 0 {
-            out.append(modelCost(name: model.name, cost: model.cost, tool: "claude",
-                                 input: model.in, out: model.out, cr: model.cr, cw: model.cw,
-                                 tokens: model.total))
+        let claude = usage.claudeStat.periods.get(key)
+        for model in claude.modelRows where model.totalPoints > 0 || model.costUSD > 0 {
+            out.append(modelCost(name: model.modelName, cost: model.costUSD, tool: "claude",
+                                 input: model.inputTokens, out: model.outputTokens, cr: model.cacheReadTokens, cw: model.cacheWriteTokens,
+                                 tokens: model.totalPoints))
         }
 
-        let codex = usage.codex.ranges.get(key)
-        let codexTokens = codex.in + codex.cached + codex.out
-        if !codex.models.isEmpty {
-            for model in codex.models {
-                let tokens = model.in + model.cr + model.cw + model.out
-                if tokens > 0 || model.cost > 0 {
-                    out.append(modelCost(name: "\(model.name) (Codex)", cost: model.cost, tool: "codex",
-                                         input: model.in, out: model.out, cr: model.cr, cw: model.cw,
-                                         reason: model.reason, tokens: tokens))
+        let codex = usage.codexStat.periods.get(key)
+        let codexTokens = codex.inputTokens + codex.cachedTokens + codex.outputTokens
+        if !codex.modelRows.isEmpty {
+            for model in codex.modelRows {
+                let tokens = model.inputTokens + model.cacheReadTokens + model.cacheWriteTokens + model.outputTokens
+                if tokens > 0 || model.costUSD > 0 {
+                    out.append(modelCost(name: "\(model.modelName) (Codex)", cost: model.costUSD, tool: "codex",
+                                         input: model.inputTokens, out: model.outputTokens, cr: model.cacheReadTokens, cw: model.cacheWriteTokens,
+                                         reason: model.reasoningTokens, tokens: tokens))
                 }
             }
-        } else if codexTokens > 0 || codex.cost > 0 {
-            out.append(modelCost(name: "GPT-5.5 (Codex)", cost: codex.cost, tool: "codex",
-                                 input: codex.in + codex.cached, out: codex.out,
-                                 reason: codex.reason, tokens: codexTokens))
+        } else if codexTokens > 0 || codex.costUSD > 0 {
+            out.append(modelCost(name: "GPT-5.5 (Codex)", cost: codex.costUSD, tool: "codex",
+                                 input: codex.inputTokens + codex.cachedTokens, out: codex.outputTokens,
+                                 reason: codex.reasoningTokens, tokens: codexTokens))
         }
 
-        if let reserve = usage.codex.reserveRanges?.get(key) {
-            let reserveTokens = reserve.in + reserve.cached + reserve.out
-            if !reserve.models.isEmpty {
-                for model in reserve.models {
-                    let tokens = model.in + model.cr + model.cw + model.out
-                    if tokens > 0 || model.cost > 0 {
-                        out.append(modelCost(name: "\(model.name) (Codex Reserve)", cost: model.cost, tool: "codex_reserve",
-                                             input: model.in, out: model.out, cr: model.cr, cw: model.cw,
-                                             reason: model.reason, tokens: tokens))
+        if let reserve = usage.codexStat.reservePeriods?.get(key) {
+            let reserveTokens = reserve.inputTokens + reserve.cachedTokens + reserve.outputTokens
+            if !reserve.modelRows.isEmpty {
+                for model in reserve.modelRows {
+                    let tokens = model.inputTokens + model.cacheReadTokens + model.cacheWriteTokens + model.outputTokens
+                    if tokens > 0 || model.costUSD > 0 {
+                        out.append(modelCost(name: "\(model.modelName) (Codex Reserve)", cost: model.costUSD, tool: "codex_reserve",
+                                             input: model.inputTokens, out: model.outputTokens, cr: model.cacheReadTokens, cw: model.cacheWriteTokens,
+                                             reason: model.reasoningTokens, tokens: tokens))
                     }
                 }
-            } else if reserveTokens > 0 || reserve.cost > 0 {
-                out.append(modelCost(name: "Luna Reserve (Codex Reserve)", cost: reserve.cost, tool: "codex_reserve",
-                                     input: reserve.in + reserve.cached, out: reserve.out,
-                                     reason: reserve.reason, tokens: reserveTokens))
+            } else if reserveTokens > 0 || reserve.costUSD > 0 {
+                out.append(modelCost(name: "Luna Reserve (Codex Reserve)", cost: reserve.costUSD, tool: "codex_reserve",
+                                     input: reserve.inputTokens + reserve.cachedTokens, out: reserve.outputTokens,
+                                     reason: reserve.reasoningTokens, tokens: reserveTokens))
             }
         }
 
-        let gemini = usage.gemini.ranges.get(key)
-        for model in gemini.models {
-            let tokens = model.in + model.out + model.cached + model.thoughts
-            if tokens > 0 || model.cost > 0 {
-                out.append(modelCost(name: model.name, cost: model.cost, tool: "gemini",
-                                     input: model.in + model.cached, out: model.out,
-                                     reason: model.thoughts, tokens: tokens))
+        let gemini = usage.geminiStat.periods.get(key)
+        for model in gemini.modelRows {
+            let tokens = model.inputTokens + model.outputTokens + model.cachedTokens + model.thoughtTokens
+            if tokens > 0 || model.costUSD > 0 {
+                out.append(modelCost(name: model.modelName, cost: model.costUSD, tool: "gemini",
+                                     input: model.inputTokens + model.cachedTokens, out: model.outputTokens,
+                                     reason: model.thoughtTokens, tokens: tokens))
             }
         }
 
-        let grok = usage.grok.ranges.get(key)
-        if !grok.models.isEmpty {
-            appendTokenModels(grok.models, tool: "grok", suffix: "Grok Build", to: &out)
-        } else if grok.usage_available && grok.tokens > 0 {
-            out.append(modelCost(name: usage.grok.model ?? "Grok Build", cost: 0,
-                                 tool: "grok", tokens: grok.tokens))
+        let grok = usage.grokStat.periods.get(key)
+        if !grok.modelRows.isEmpty {
+            appendTokenModels(grok.modelRows, tool: "grok", suffix: "Grok Build", to: &out)
+        } else if grok.hasUsageDetail && grok.tokensReported > 0 {
+            out.append(modelCost(name: usage.grokStat.activeModel ?? "Grok Build", cost: 0,
+                                 tool: "grok", tokens: grok.tokensReported))
         }
 
-        let qoderwork = usage.qoderwork.ranges.get(key)
-        let qoderworkTokens = qoderwork.in + qoderwork.out
+        let qoderwork = usage.qoderworkStat.periods.get(key)
+        let qoderworkTokens = qoderwork.inputTokens + qoderwork.outputTokens
         if qoderworkTokens > 0 {
-            let model = usage.qoderwork.model ?? "QoderWork"
+            let model = usage.qoderworkStat.activeModel ?? "QoderWork"
             out.append(modelCost(name: "\(model) (QoderWork)", cost: 0, tool: "qoderwork",
-                                 input: qoderwork.in, out: qoderwork.out, tokens: qoderworkTokens))
+                                 input: qoderwork.inputTokens, out: qoderwork.outputTokens, tokens: qoderworkTokens))
         }
 
-        let qoder = usage.qoder.ranges.get(key)
-        let qoderTokens = qoder.in + qoder.cached + qoder.out
+        let qoder = usage.qoderStat.periods.get(key)
+        let qoderTokens = qoder.inputTokens + qoder.cachedTokens + qoder.outputTokens
         if qoderTokens > 0 {
-            out.append(modelCost(name: usage.qoder.model ?? "Qoder Desktop", cost: 0, tool: "qoder",
-                                 input: qoder.in + qoder.cached, out: qoder.out, tokens: qoderTokens))
+            out.append(modelCost(name: usage.qoderStat.activeModel ?? "Qoder Desktop", cost: 0, tool: "qoder",
+                                 input: qoder.inputTokens + qoder.cachedTokens, out: qoder.outputTokens, tokens: qoderTokens))
         }
 
-        for (tool, name, stat) in [("qodercli", "Qoder CLI", usage.qodercli),
-                                   ("qodercli_cn", "Qoder CN", usage.qodercliCN)] {
-            let r = stat.ranges.get(key)
-            if !r.models.isEmpty {
-                appendTokenModels(r.models, tool: tool, suffix: name, to: &out)
+        for (tool, name, stat) in [("qodercli", "Qoder CLI", usage.qodercliStat),
+                                   ("qodercli_cn", "Qoder CN", usage.qodercliCNStat)] {
+            let r = stat.periods.get(key)
+            if !r.modelRows.isEmpty {
+                appendTokenModels(r.modelRows, tool: tool, suffix: name, to: &out)
             } else if r.totalTokens > 0 {
-                out.append(modelCost(name: stat.model ?? name, cost: 0,
-                                     tool: tool, input: r.in, out: r.out,
-                                     cr: r.cr, cw: r.cw,
+                out.append(modelCost(name: stat.activeModel ?? name, cost: 0,
+                                     tool: tool, input: r.inputTokens, out: r.outputTokens,
+                                     cr: r.cacheReadTokens, cw: r.cacheWriteTokens,
                                      tokens: r.totalTokens))
             }
         }
 
-        appendTokenModels(usage.hermes.ranges.get(key).models, tool: "hermes", suffix: "Hermes", to: &out)
-        appendTokenModels(usage.zcode.ranges.get(key).models, tool: "zcode", suffix: "ZCode", to: &out)
-        appendTokenModels(usage.mimocode.ranges.get(key).models, tool: "mimocode", suffix: "MiMoCode", to: &out)
-        appendTokenModels(usage.openclaw.ranges.get(key).models, tool: "openclaw", suffix: "OpenClaw", to: &out)
-        appendTokenModels(usage.pi.ranges.get(key).models, tool: "pi", suffix: "Pi", to: &out)
-        appendTokenModels(usage.prime_agent.ranges.get(key).models, tool: "prime_agent", suffix: "Prime Agent", to: &out)
-        appendTokenModels(usage.workbuddy.ranges.get(key).models, tool: "workbuddy", suffix: "WorkBuddy", to: &out)
-        appendTokenModels(usage.workbuddyAI.ranges.get(key).models, tool: "workbuddy_ai",
+        appendTokenModels(usage.hermesStat.periods.get(key).modelRows, tool: "hermes", suffix: "Hermes", to: &out)
+        appendTokenModels(usage.zcodeStat.periods.get(key).modelRows, tool: "zcode", suffix: "ZCode", to: &out)
+        appendTokenModels(usage.mimocodeStat.periods.get(key).modelRows, tool: "mimocode", suffix: "MiMoCode", to: &out)
+        appendTokenModels(usage.openclawStat.periods.get(key).modelRows, tool: "openclaw", suffix: "OpenClaw", to: &out)
+        appendTokenModels(usage.piStat.periods.get(key).modelRows, tool: "pi", suffix: "Pi", to: &out)
+        appendTokenModels(usage.primeAgentStat.periods.get(key).modelRows, tool: "prime_agent", suffix: "Prime Agent", to: &out)
+        appendTokenModels(usage.workbuddyStat.periods.get(key).modelRows, tool: "workbuddy", suffix: "WorkBuddy", to: &out)
+        appendTokenModels(usage.workbuddyAIStat.periods.get(key).modelRows, tool: "workbuddy_ai",
                           suffix: "WorkBuddy Intl.", to: &out)
-        appendTokenModels(usage.codebuddy.ranges.get(key).models, tool: "codebuddy",
+        appendTokenModels(usage.codebuddyStat.periods.get(key).modelRows, tool: "codebuddy",
                           suffix: "CodeBuddy", to: &out)
-        appendTokenModels(usage.deepseekHarness.ranges.get(key).models, tool: "deepseek_harness",
+        appendTokenModels(usage.deepseekHarnessStat.periods.get(key).modelRows, tool: "deepseek_harness",
                           suffix: "DeepSeek Harness", to: &out)
-        appendTokenModels(usage.opencode.ranges.get(key).models, tool: "opencode", suffix: "OpenCode", to: &out)
-        appendTokenModels(usage.qwencode.ranges.get(key).models, tool: "qwencode", suffix: "Qwen Code", to: &out)
-        appendTokenModels(usage.kimicode.ranges.get(key).models, tool: "kimicode", suffix: "Kimi Code", to: &out)
-        appendTokenModels(usage.musecode.ranges.get(key).models, tool: "musecode", suffix: "Muse Code",
+        appendTokenModels(usage.opencodeStat.periods.get(key).modelRows, tool: "opencode", suffix: "OpenCode", to: &out)
+        appendTokenModels(usage.qwencodeStat.periods.get(key).modelRows, tool: "qwencode", suffix: "Qwen Code", to: &out)
+        appendTokenModels(usage.kimicodeStat.periods.get(key).modelRows, tool: "kimicode", suffix: "Kimi Code", to: &out)
+        appendTokenModels(usage.musecodeStat.periods.get(key).modelRows, tool: "musecode", suffix: "Muse Code",
                           reasonIncludedInOutput: true, to: &out)
-        appendTokenModels(usage.cmdcode.ranges.get(key).models, tool: "cmdcode", suffix: "Command Code", to: &out)
-        appendTokenModels(usage.copilot.ranges.get(key).models, tool: "copilot", suffix: "GitHub Copilot", to: &out)
-        appendTokenModels(usage.devin.ranges.get(key).models, tool: "devin", suffix: "Devin", to: &out)
-        appendTokenModels(usage.minimax.ranges.get(key).models, tool: "minimax",
+        appendTokenModels(usage.cmdcodeStat.periods.get(key).modelRows, tool: "cmdcode", suffix: "Command Code", to: &out)
+        appendTokenModels(usage.copilotStat.periods.get(key).modelRows, tool: "copilot", suffix: "GitHub Copilot", to: &out)
+        appendTokenModels(usage.devinStat.periods.get(key).modelRows, tool: "devin", suffix: "Devin", to: &out)
+        appendTokenModels(usage.minimaxStat.periods.get(key).modelRows, tool: "minimax",
                           suffix: "MiniMax Code", to: &out)
 
         return out.sorted {
@@ -299,10 +299,10 @@ enum DashboardAggregator {
                                   to out: inout [ModelCost]) {
         for model in models {
             let tokens = tokenModelTotal(model, reasonIncludedInOutput: reasonIncludedInOutput)
-            if tokens > 0 || model.cost > 0 {
-                out.append(modelCost(name: "\(model.name) (\(suffix))", cost: model.cost, tool: tool,
-                                     input: model.in, out: model.out, cr: model.cr, cw: model.cw,
-                                     reason: model.reason, tokens: tokens, cost_cny: model.cost_cny))
+            if tokens > 0 || model.costUSD > 0 {
+                out.append(modelCost(name: "\(model.modelName) (\(suffix))", cost: model.costUSD, tool: tool,
+                                     input: model.inputTokens, out: model.outputTokens, cr: model.cacheReadTokens, cw: model.cacheWriteTokens,
+                                     reason: model.reasoningTokens, tokens: tokens, cost_cny: model.costYuan))
             }
         }
     }
@@ -335,7 +335,7 @@ enum DashboardAggregator {
         _ m: TokenModelStat,
         reasonIncludedInOutput: Bool = false
     ) -> Int {
-        m.in + m.out + m.cr + m.cw + (reasonIncludedInOutput ? 0 : m.reason)
+        m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens + (reasonIncludedInOutput ? 0 : m.reasoningTokens)
     }
 
 }

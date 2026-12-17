@@ -163,7 +163,7 @@ class MuseCodeScanTests(CollectorTestCase):
         block = panel[begin:panel.index('plain("cmdcode"', begin)]
         self.assertIn("reasonInOutput: true", block)
         self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)", dashboard)
-        self.assertIn("tokenUsageTotal(usage.musecode.ranges.get(range), reasonIncludedInOutput: true)", metrics)
+        self.assertIn("tokenUsageTotal(usage.musecodeStat.periods.get(range), reasonIncludedInOutput: true)", metrics)
         # 复制用量文字时 Muse 的推理也已含在输出里（行为见 tests/swift/UsageSummaryBuilderCheck.swift）
         self.assertIn('plain(\\.musecode, "musecode", "Muse Code", TokenPolicy(reasonInsideOutput: true))', builder)
 if __name__ == '__main__':

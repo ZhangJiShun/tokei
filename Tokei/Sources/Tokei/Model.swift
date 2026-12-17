@@ -40,15 +40,19 @@ struct PeriodTable<Period: Codable>: Codable {
     var today: Period
     var yesterday: Period
     var week: Period
-    var last_week: Period
+    var previousWeek: Period
     var month: Period
     var year: Period
     var all: Period?
 
-    init(today: Period, yesterday: Period, week: Period, last_week: Period,
+    private enum CodingKeys: String, CodingKey {
+        case today, yesterday, week, previousWeek = "last_week", month, year, all
+    }
+
+    init(today: Period, yesterday: Period, week: Period, previousWeek: Period,
          month: Period, year: Period, all: Period? = nil) {
         (self.today, self.yesterday, self.week) = (today, yesterday, week)
-        (self.last_week, self.month, self.year, self.all) = (last_week, month, year, all)
+        (self.previousWeek, self.month, self.year, self.all) = (previousWeek, month, year, all)
     }
 
     /// 工具的区间类型声明了「宽容」时，缺了或坏了的范围各自当空的；否则任何一个常用范围坏了都整体报错。
@@ -56,7 +60,7 @@ struct PeriodTable<Period: Codable>: Codable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         if let tolerant = Period.self as? any TolerantPeriod.Type, let blank = tolerant.blank as? Period {
             self.init(today: box.lenient(forKey: .today, default: blank), yesterday: box.lenient(forKey: .yesterday, default: blank),
-                      week: box.lenient(forKey: .week, default: blank), last_week: box.lenient(forKey: .last_week, default: blank),
+                      week: box.lenient(forKey: .week, default: blank), previousWeek: box.lenient(forKey: .previousWeek, default: blank),
                       month: box.lenient(forKey: .month, default: blank), year: box.lenient(forKey: .year, default: blank),
                       all: box.lenient(forKey: .all))
             return
@@ -64,7 +68,7 @@ struct PeriodTable<Period: Codable>: Codable {
         self.init(today: try box.decode(Period.self, forKey: .today),
                   yesterday: try box.decode(Period.self, forKey: .yesterday),
                   week: try box.decode(Period.self, forKey: .week),
-                  last_week: try box.decode(Period.self, forKey: .last_week),
+                  previousWeek: try box.decode(Period.self, forKey: .previousWeek),
                   month: try box.decode(Period.self, forKey: .month),
                   year: try box.decode(Period.self, forKey: .year),
                   all: try box.decodeIfPresent(Period.self, forKey: .all))
@@ -76,7 +80,7 @@ struct PeriodTable<Period: Codable>: Codable {
         case .today: \.today
         case .yesterday: \.yesterday
         case .week: \.week
-        case .lastWeek: \.last_week
+        case .lastWeek: \.previousWeek
         case .month: \.month
         case .year: \.year
         case .all: nil
@@ -102,7 +106,7 @@ extension PeriodTable where Period: BlankPeriod {
     /// 六个范围都是空的，没有「全部」。
     init() {
         let blank = Period.blank
-        self.init(today: blank, yesterday: blank, week: blank, last_week: blank, month: blank, year: blank)
+        self.init(today: blank, yesterday: blank, week: blank, previousWeek: blank, month: blank, year: blank)
     }
 
     static var empty: PeriodTable { PeriodTable() }
@@ -151,41 +155,48 @@ extension KeyedDecodingContainer {
 /// o / g / th 是算出它们的原料（输出 token 数、生成秒数、首字延迟直方图），多台设备合并时要据此重算。
 /// 做成不可变的引用类型：Usage 里有一百多处 perf，值类型会把本来就很大的 Usage 再撑大。
 final class PerfStat: Codable, Equatable {
-    let tps: Double
-    let ttft: Double?
-    let n: Int
-    let o: Int?
-    let g: Double?
-    let tn: Int?
-    let th: [String: Int]?
-    let models: [String: PerfModelStat]?
-    let en: Int?
-    let estimated: Int?
+    let outputSpeed: Double
+    let firstTokenLatency: Double?
+    let timedRequests: Int
+    let outputTokenSum: Int?
+    let generationSeconds: Double?
+    let ttftSampleCount: Int?
+    let ttftHistogram: [String: Int]?
+    let byModel: [String: PerfModelStat]?
+    let waitIncludedCount: Int?
+    let estimatedSampleCount: Int?
 
-    init(tps: Double, ttft: Double?, n: Int, o: Int? = nil, g: Double? = nil, tn: Int? = nil,
-         th: [String: Int]? = nil, models: [String: PerfModelStat]? = nil, en: Int? = nil,
-         estimated: Int? = nil) {
-        self.tps = tps; self.ttft = ttft; self.n = n
-        self.o = o; self.g = g; self.tn = tn; self.th = th
-        self.models = models; self.en = en; self.estimated = estimated
+    private enum CodingKeys: String, CodingKey {
+        case outputSpeed = "tps", firstTokenLatency = "ttft", timedRequests = "n"
+        case outputTokenSum = "o", generationSeconds = "g", ttftSampleCount = "tn"
+        case ttftHistogram = "th", byModel = "models", waitIncludedCount = "en"
+        case estimatedSampleCount = "estimated"
+    }
+
+    init(outputSpeed: Double, firstTokenLatency: Double?, timedRequests: Int, outputTokenSum: Int? = nil, generationSeconds: Double? = nil, ttftSampleCount: Int? = nil,
+         ttftHistogram: [String: Int]? = nil, byModel: [String: PerfModelStat]? = nil, waitIncludedCount: Int? = nil,
+         estimatedSampleCount: Int? = nil) {
+        self.outputSpeed = outputSpeed; self.firstTokenLatency = firstTokenLatency; self.timedRequests = timedRequests
+        self.outputTokenSum = outputTokenSum; self.generationSeconds = generationSeconds; self.ttftSampleCount = ttftSampleCount; self.ttftHistogram = ttftHistogram
+        self.byModel = byModel; self.waitIncludedCount = waitIncludedCount; self.estimatedSampleCount = estimatedSampleCount
     }
 
     /// 不分模型的总体读数。
     var overall: PerfModelStat {
-        PerfModelStat(tps: tps, ttft: ttft, n: n, o: o, g: g, tn: tn, th: th, en: en, estimated: estimated)
+        PerfModelStat(outputSpeed: outputSpeed, firstTokenLatency: firstTokenLatency, timedRequests: timedRequests, outputTokenSum: outputTokenSum, generationSeconds: generationSeconds, ttftSampleCount: ttftSampleCount, ttftHistogram: ttftHistogram, waitIncludedCount: waitIncludedCount, estimatedSampleCount: estimatedSampleCount)
     }
 
     static func == (lhs: PerfStat, rhs: PerfStat) -> Bool {
-        lhs.overall == rhs.overall && lhs.models == rhs.models
+        lhs.overall == rhs.overall && lhs.byModel == rhs.byModel
     }
 
     /// 按模型行的显示名找速度。两边的名字出自同一套归并规则，但大小写、标点可能不一样
     /// （GLM-5.3 / glm 5.3），精确找不到时只比字母和数字。
     func model(named name: String) -> PerfModelStat? {
-        guard let models else { return nil }
-        if let exact = models[name] { return exact }
+        guard let byModel else { return nil }
+        if let exact = byModel[name] { return exact }
         let target = Self.matchKey(name)
-        return models.first(where: { Self.matchKey($0.key) == target })?.value
+        return byModel.first(where: { Self.matchKey($0.key) == target })?.value
     }
 
     static func matchKey(_ name: String) -> String {
@@ -195,24 +206,30 @@ final class PerfStat: Codable, Equatable {
     /// 两台设备的读数合并：总体和每个模型各自重算（见 `PerfModelStat.merged`），模型取并集。
     static func merged(_ lhs: PerfStat?, _ rhs: PerfStat?) -> PerfStat? {
         guard let lhs, let rhs else { return lhs ?? rhs }
-        let combined = (lhs.models ?? [:]).merging(rhs.models ?? [:]) { mine, theirs in mine.merged(with: theirs) }
+        let combined = (lhs.byModel ?? [:]).merging(rhs.byModel ?? [:]) { mine, theirs in mine.merged(with: theirs) }
         let total = lhs.overall.merged(with: rhs.overall)
-        return PerfStat(tps: total.tps, ttft: total.ttft, n: total.n, o: total.o, g: total.g, tn: total.tn,
-                        th: total.th, models: combined.isEmpty ? nil : combined, en: total.en,
-                        estimated: total.estimated)
+        return PerfStat(outputSpeed: total.outputSpeed, firstTokenLatency: total.firstTokenLatency, timedRequests: total.timedRequests, outputTokenSum: total.outputTokenSum, generationSeconds: total.generationSeconds, ttftSampleCount: total.ttftSampleCount,
+                        ttftHistogram: total.ttftHistogram, byModel: combined.isEmpty ? nil : combined, waitIncludedCount: total.waitIncludedCount,
+                        estimatedSampleCount: total.estimatedSampleCount)
     }
 }
 
 struct PerfModelStat: Codable, Equatable {
-    var tps: Double
-    var ttft: Double?
-    var n: Int
-    var o: Int? = nil
-    var g: Double? = nil
-    var tn: Int? = nil
-    var th: [String: Int]? = nil
-    var en: Int? = nil
-    var estimated: Int? = nil
+    var outputSpeed: Double
+    var firstTokenLatency: Double?
+    var timedRequests: Int
+    var outputTokenSum: Int? = nil
+    var generationSeconds: Double? = nil
+    var ttftSampleCount: Int? = nil
+    var ttftHistogram: [String: Int]? = nil
+    var waitIncludedCount: Int? = nil
+    var estimatedSampleCount: Int? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case outputSpeed = "tps", firstTokenLatency = "ttft", timedRequests = "n"
+        case outputTokenSum = "o", generationSeconds = "g", ttftSampleCount = "tn"
+        case ttftHistogram = "th", waitIncludedCount = "en", estimatedSampleCount = "estimated"
+    }
 
     /// 四舍五入到 1/scale（scale = 10 是一位小数，100 是两位）。
     private static func rounded(_ value: Double, to scale: Double) -> Double {
@@ -227,35 +244,35 @@ struct PerfModelStat: Codable, Equatable {
 
     /// 两台设备的读数合并成一份。
     func merged(with other: PerfModelStat) -> PerfModelStat {
-        let totalRequests = n + other.n
-        var result = PerfModelStat(tps: 0, ttft: nil, n: totalRequests)
-        result.en = Self.sum(en, other.en)
-        result.estimated = Self.sum(estimated, other.estimated)
+        let totalRequests = timedRequests + other.timedRequests
+        var result = PerfModelStat(outputSpeed: 0, firstTokenLatency: nil, timedRequests: totalRequests)
+        result.waitIncludedCount = Self.sum(waitIncludedCount, other.waitIncludedCount)
+        result.estimatedSampleCount = Self.sum(estimatedSampleCount, other.estimatedSampleCount)
 
         // 速度：两边都带原料就用「输出合计 ÷ 秒数合计」；旧数据没有原料，只能按请求数加权平均。
-        if let o, let g, let otherO = other.o, let otherG = other.g, g + otherG > 0 {
-            result.o = o + otherO
-            result.g = g + otherG
-            result.tps = Self.rounded(Double(o + otherO) / (g + otherG), to: 10)
+        if let outputTokenSum, let generationSeconds, let otherO = other.outputTokenSum, let otherG = other.generationSeconds, generationSeconds + otherG > 0 {
+            result.outputTokenSum = outputTokenSum + otherO
+            result.generationSeconds = generationSeconds + otherG
+            result.outputSpeed = Self.rounded(Double(outputTokenSum + otherO) / (generationSeconds + otherG), to: 10)
         } else if totalRequests > 0 {
-            let weightedSum = tps * Double(n) + other.tps * Double(other.n)
-            result.tps = Self.rounded(weightedSum / Double(totalRequests), to: 10)
+            let weightedSum = outputSpeed * Double(timedRequests) + other.outputSpeed * Double(other.timedRequests)
+            result.outputSpeed = Self.rounded(weightedSum / Double(totalRequests), to: 10)
         }
 
         // 首字延迟：两边都有直方图就合并后重取中位数；否则用各自的样本数给两个中位数加权。
-        if let th, let otherHist = other.th {
-            let histogram = th.merging(otherHist, uniquingKeysWith: +)
-            result.th = histogram
-            result.tn = histogram.values.reduce(0, +)
-            result.ttft = Self.median(histogram)
+        if let ttftHistogram, let otherHist = other.ttftHistogram {
+            let histogram = ttftHistogram.merging(otherHist, uniquingKeysWith: +)
+            result.ttftHistogram = histogram
+            result.ttftSampleCount = histogram.values.reduce(0, +)
+            result.firstTokenLatency = Self.median(histogram)
         } else {
-            let mine = tn ?? (ttft == nil ? 0 : n)
-            let theirs = other.tn ?? (other.ttft == nil ? 0 : other.n)
+            let mine = ttftSampleCount ?? (firstTokenLatency == nil ? 0 : timedRequests)
+            let theirs = other.ttftSampleCount ?? (other.firstTokenLatency == nil ? 0 : other.timedRequests)
             let samples = mine + theirs
             if samples > 0 {
-                result.tn = samples
-                let weightedSum = (ttft ?? 0) * Double(mine) + (other.ttft ?? 0) * Double(theirs)
-                result.ttft = Self.rounded(weightedSum / Double(samples), to: 100)
+                result.ttftSampleCount = samples
+                let weightedSum = (firstTokenLatency ?? 0) * Double(mine) + (other.firstTokenLatency ?? 0) * Double(theirs)
+                result.firstTokenLatency = Self.rounded(weightedSum / Double(samples), to: 100)
             }
         }
         return result
@@ -294,97 +311,133 @@ struct PerfModelStat: Codable, Equatable {
 // MARK: - Claude
 
 struct ClaudeModelStat: Codable, Identifiable {
-    var name: String
-    var `in`: Int
-    var out: Int
-    var cr: Int
-    var cw: Int
-    var cost: Double
+    var modelName: String
+    var inputTokens: Int
+    var outputTokens: Int
+    var cacheReadTokens: Int
+    var cacheWriteTokens: Int
+    var costUSD: Double
     /// 单价，美元 / 百万 token：输入、输出、缓存读（老数据没有缓存读单价）。
-    var pin: Double
-    var pout: Double
-    var pcr: Double?
-    var web_searches: Int? = nil
-    var web_fetches: Int? = nil
+    var inputPrice: Double
+    var outputPrice: Double
+    var cacheReadPrice: Double?
+    var webSearchCount: Int? = nil
+    var webFetchCount: Int? = nil
 
-    var id: String { name }
-    var total: Int { `in` + out + cr + cw }
+    private enum CodingKeys: String, CodingKey {
+        case modelName = "name", inputTokens = "in", outputTokens = "out", cacheReadTokens = "cr"
+        case cacheWriteTokens = "cw", costUSD = "cost", inputPrice = "pin", outputPrice = "pout"
+        case cacheReadPrice = "pcr", webSearchCount = "web_searches"
+        case webFetchCount = "web_fetches"
+    }
+
+    var id: String { modelName }
+    var totalPoints: Int { inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens }
 }
 
 struct ClaudeRange: Codable {
-    var hit: Double
-    var `in`: Int
-    var out: Int
-    var cr: Int
-    var cw: Int
-    var cost: Double
-    var models: [ClaudeModelStat] = []
-    var sessions: Int = 0
-    var perf: PerfStat? = nil
+    var cacheHitRate: Double
+    var inputTokens: Int
+    var outputTokens: Int
+    var cacheReadTokens: Int
+    var cacheWriteTokens: Int
+    var costUSD: Double
+    var modelRows: [ClaudeModelStat] = []
+    var sessionCount: Int = 0
+    var speed: PerfStat? = nil
 
-    var tokens: Int { `in` + out + cr + cw }
+    private enum CodingKeys: String, CodingKey {
+        case cacheHitRate = "hit", inputTokens = "in", outputTokens = "out"
+        case cacheReadTokens = "cr", cacheWriteTokens = "cw", costUSD = "cost"
+        case modelRows = "models", sessionCount = "sessions", speed = "perf"
+    }
+
+    var tokensReported: Int { inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens }
 }
 
 struct ClaudeStat: Codable {
-    var ranges: ClaudeRanges
-    var session_name: String
-    var session_total: Int
+    var periods: ClaudeRanges
+    var latestSessionName: String
+    var latestSessionTokens: Int
     // 额度：5 小时、7 天、Fable 周额度，各自的重置时刻和「读数过期」标记
-    var q5: Double?
-    var q5_reset: Int?
-    var q7: Double?
-    var q7_reset: Int?
-    var qf: Double?
-    var qf_reset: Int?
-    var q_updated: Int?
-    var q5_stale: Bool?
-    var q7_stale: Bool?
-    var qf_stale: Bool?
+    var fiveHourPct: Double?
+    var fiveHourResetAt: Int?
+    var weekPct: Double?
+    var weekResetAt: Int?
+    var fableWeekPct: Double?
+    var fableWeekResetAt: Int?
+    var quotaUpdatedAt: Int?
+    var fiveHourStale: Bool?
+    var weekStale: Bool?
+    var fableWeekStale: Bool?
     /// 订阅到期与计费信息：网页信用卡订阅读自桌面缓存，Apple 内购由用户在账号管理里确认。
-    var subscription_until: Int?
-    var subscription_source: String?
-    var billing_type: String?
-    var billing_interval: String?
-    var subscription_created_at: Int?
-    var subscription_details_url: String?
+    var subscriptionEndsAt: Int?
+    var subscriptionOrigin: String?
+    var billingKind: String?
+    var billingCycle: String?
+    var subscriptionStartedAt: Int?
+    var subscriptionPageURL: String?
     /// 桌面版轮流登录过多个账号时按账号拆开的额度；上面的 q5/q7… 是最近读到的那个账号。
-    var accounts: [ClaudeAccountStat]?
+    var accountRows: [ClaudeAccountStat]?
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", latestSessionName = "session_name"
+        case latestSessionTokens = "session_total", fiveHourPct = "q5"
+        case fiveHourResetAt = "q5_reset", weekPct = "q7", weekResetAt = "q7_reset"
+        case fableWeekPct = "qf", fableWeekResetAt = "qf_reset", quotaUpdatedAt = "q_updated"
+        case fiveHourStale = "q5_stale", weekStale = "q7_stale", fableWeekStale = "qf_stale"
+        case subscriptionEndsAt = "subscription_until", subscriptionOrigin = "subscription_source"
+        case billingKind = "billing_type", billingCycle = "billing_interval"
+        case subscriptionStartedAt = "subscription_created_at"
+        case subscriptionPageURL = "subscription_details_url", accountRows = "accounts"
+    }
 }
 
 /// 一个 Claude 账号（组织）的额度。`number` 是界面上的角标数字（①②…）。
 struct ClaudeAccountStat: Codable, Equatable, Identifiable {
-    var org: String
-    var number: Int
-    var live: Bool
-    var q5: Double?
-    var q5_reset: Int?
-    var q7: Double?
-    var q7_reset: Int?
-    var qf: Double?
-    var qf_reset: Int?
-    var q_updated: Int?
-    var q5_stale: Bool?
-    var q7_stale: Bool?
-    var qf_stale: Bool?
+    var orgKey: String
+    var accountBadge: Int
+    var isSignedIn: Bool
+    var fiveHourPct: Double?
+    var fiveHourResetAt: Int?
+    var weekPct: Double?
+    var weekResetAt: Int?
+    var fableWeekPct: Double?
+    var fableWeekResetAt: Int?
+    var quotaUpdatedAt: Int?
+    var fiveHourStale: Bool?
+    var weekStale: Bool?
+    var fableWeekStale: Bool?
     /// 设置里手填的账号名（邮箱）和套餐，日志里没有。
-    var email: String?
-    var plan: String?
-    var subscription_until: Int?
-    var subscription_source: String?
-    var billing_type: String?
-    var billing_interval: String?
-    var subscription_created_at: Int?
-    var subscription_details_url: String?
+    var accountEmail: String?
+    var planName: String?
+    var subscriptionEndsAt: Int?
+    var subscriptionOrigin: String?
+    var billingKind: String?
+    var billingCycle: String?
+    var subscriptionStartedAt: Int?
+    var subscriptionPageURL: String?
 
-    var id: String { org }
+    private enum CodingKeys: String, CodingKey {
+        case orgKey = "org", accountBadge = "number", isSignedIn = "live", fiveHourPct = "q5"
+        case fiveHourResetAt = "q5_reset", weekPct = "q7", weekResetAt = "q7_reset"
+        case fableWeekPct = "qf", fableWeekResetAt = "qf_reset", quotaUpdatedAt = "q_updated"
+        case fiveHourStale = "q5_stale", weekStale = "q7_stale", fableWeekStale = "qf_stale"
+        case accountEmail = "email", planName = "plan", subscriptionEndsAt = "subscription_until"
+        case subscriptionOrigin = "subscription_source", billingKind = "billing_type"
+        case billingCycle = "billing_interval", subscriptionStartedAt = "subscription_created_at"
+        case subscriptionPageURL = "subscription_details_url"
+    }
+
+    var id: String { orgKey }
 }
 
 extension Array where Element == ClaudeAccountStat {
     /// 正在登录的排最前，其余按编号：界面上账号的先后都按这个来。
     var liveFirst: [ClaudeAccountStat] {
         sorted { a, b in
-            if a.live != b.live { return a.live }
-            return a.number < b.number
+            if a.isSignedIn != b.isSignedIn { return a.isSignedIn }
+            return a.accountBadge < b.accountBadge
         }
     }
 }
@@ -392,498 +445,628 @@ extension Array where Element == ClaudeAccountStat {
 // MARK: - Codex
 
 struct CodexRange: Codable {
-    var hit: Double
-    var `in`: Int
-    var cached: Int
-    var out: Int
-    var reason: Int
-    var cost: Double
-    var sessions: Int = 0
-    var models: [TokenModelStat] = []
-    var perf: PerfStat? = nil
+    var cacheHitRate: Double
+    var inputTokens: Int
+    var cachedTokens: Int
+    var outputTokens: Int
+    var reasoningTokens: Int
+    var costUSD: Double
+    var sessionCount: Int = 0
+    var modelRows: [TokenModelStat] = []
+    var speed: PerfStat? = nil
 
-    var tokens: Int { `in` + cached + out }
+    private enum CodingKeys: String, CodingKey {
+        case cacheHitRate = "hit", inputTokens = "in", cachedTokens = "cached"
+        case outputTokens = "out", reasoningTokens = "reason", costUSD = "cost"
+        case sessionCount = "sessions", modelRows = "models", speed = "perf"
+    }
+
+    var tokensReported: Int { inputTokens + cachedTokens + outputTokens }
     /// 账本在原始会话删掉后还会留着 token，所以会话为 0 也可能有用量。
-    var hasUsage: Bool { sessions > 0 || [`in`, cached, out, reason].contains { $0 > 0 } }
+    var hasUsage: Bool { sessionCount > 0 || [inputTokens, cachedTokens, outputTokens, reasoningTokens].contains { $0 > 0 } }
 
-    init(hit: Double = 0, `in` input: Int = 0, cached: Int = 0, out: Int = 0,
-         reason: Int = 0, cost: Double = 0, sessions: Int = 0, models: [TokenModelStat] = []) {
-        self.hit = hit
-        self.in = input
-        self.cached = cached
-        self.out = out
-        self.reason = reason
-        self.cost = cost
-        self.sessions = sessions
-        self.models = models
+    init(cacheHitRate: Double = 0, inputTokens: Int = 0, cachedTokens: Int = 0, outputTokens: Int = 0,
+         reasoningTokens: Int = 0, costUSD: Double = 0, sessionCount: Int = 0, modelRows: [TokenModelStat] = []) {
+        self.cacheHitRate = cacheHitRate
+        self.inputTokens = inputTokens
+        self.cachedTokens = cachedTokens
+        self.outputTokens = outputTokens
+        self.reasoningTokens = reasoningTokens
+        self.costUSD = costUSD
+        self.sessionCount = sessionCount
+        self.modelRows = modelRows
     }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(hit: try box.value(.hit, default: 0), in: try box.value(.in, default: 0),
-                  cached: try box.value(.cached, default: 0), out: try box.value(.out, default: 0),
-                  reason: try box.value(.reason, default: 0), cost: try box.value(.cost, default: 0),
-                  sessions: try box.value(.sessions, default: 0), models: try box.value(.models, default: []))
-        perf = box.lenient(forKey: .perf)
+        self.init(cacheHitRate: try box.value(.cacheHitRate, default: 0), inputTokens: try box.value(.inputTokens, default: 0),
+                  cachedTokens: try box.value(.cachedTokens, default: 0), outputTokens: try box.value(.outputTokens, default: 0),
+                  reasoningTokens: try box.value(.reasoningTokens, default: 0), costUSD: try box.value(.costUSD, default: 0),
+                  sessionCount: try box.value(.sessionCount, default: 0), modelRows: try box.value(.modelRows, default: []))
+        speed = box.lenient(forKey: .speed)
     }
 }
 
 struct CodexStat: Codable {
-    var ranges: CodexRanges
+    var periods: CodexRanges
     /// Luna Reserve 的用量与额度（单独一行，不并进 Codex）。
-    var reserveRanges: CodexRanges?
-    var reserveQuota: CodexReserveQuota?
-    var p5: Double?
-    var pw: Double?
-    var r5: Int?
-    var rw: Int?
-    var q_updated: Int?
-    var p5_stale: Bool?
-    var pw_stale: Bool?
-    var plan: String?
+    var reservePeriods: CodexRanges?
+    var reserveLimit: CodexReserveQuota?
+    var fiveHourPercent: Double?
+    var weekPercent: Double?
+    var fiveHourResetTime: Int?
+    var weekResetTime: Int?
+    var quotaUpdatedAt: Int?
+    var fiveHourIsStale: Bool?
+    var weekIsStale: Bool?
+    var planName: String?
     /// 本机登录令牌里的邮箱和订阅到期时间，只给「账号」页显示。
-    var account: CodexAccountInfo?
-    var reset_cards: CodexResetCards?
+    var accountLabel: CodexAccountInfo?
+    var resetCards: CodexResetCards?
     /// 实时额度查询被拒（HTTP 401/403，登录失效）：提前提示重登，不必等自动唤醒失败。
-    var auth_expired: Bool?
+    var loginExpired: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case reserveRanges = "reserve_ranges"
-        case reserveQuota = "reserve_quota"
-        case ranges, p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, account, reset_cards, auth_expired
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", reservePeriods = "reserve_ranges", reserveLimit = "reserve_quota"
+        case fiveHourPercent = "p5", weekPercent = "pw", fiveHourResetTime = "r5", weekResetTime = "rw"
+        case quotaUpdatedAt = "q_updated", fiveHourIsStale = "p5_stale", weekIsStale = "pw_stale"
+        case planName = "plan", accountLabel = "account", resetCards = "reset_cards"
+        case loginExpired = "auth_expired"
     }
 
+
     var hasQuotaData: Bool {
-        p5 != nil || pw != nil || reserveQuota != nil || (reset_cards?.count ?? 0) > 0
+        fiveHourPercent != nil || weekPercent != nil || reserveLimit != nil || (resetCards?.count ?? 0) > 0
     }
 }
 
 struct CodexAccountInfo: Codable, Equatable {
-    var email: String?
-    var subscription_until: Int?
+    var accountEmail: String?
+    var subscriptionEndsAt: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case accountEmail = "email", subscriptionEndsAt = "subscription_until"
+    }
 }
 
 struct CodexResetCards: Codable {
     var count: Int
-    var expires: [Int]
-    var updated: Int?
+    var expiryTimes: [Int]
+    var updatedEpoch: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case count, expiryTimes = "expires", updatedEpoch = "updated"
+    }
 }
 
 struct CodexReserveQuota: Codable {
     var usedPercent: Double?
     var resetsAt: Int?
     var windowMinutes: Int?
-    var plan: String?
-    var updated: Int?
-    var stale: Bool?
+    var planName: String?
+    var updatedEpoch: Int?
+    var staleFlag: Bool?
 
-    enum CodingKeys: String, CodingKey {
-        case usedPercent = "used_percent", resetsAt = "resets_at", windowMinutes = "window_minutes"
-        case plan, updated, stale
+    private enum CodingKeys: String, CodingKey {
+        case usedPercent = "used_percent", resetsAt = "resets_at"
+        case windowMinutes = "window_minutes", planName = "plan", updatedEpoch = "updated"
+        case staleFlag = "stale"
     }
+
 }
 
 // MARK: - Gemini
 
 struct GeminiModelStat: Codable, Identifiable {
-    var name: String
-    var `in`: Int
-    var out: Int
-    var cached: Int
-    var thoughts: Int
-    var cost: Double
+    var modelName: String
+    var inputTokens: Int
+    var outputTokens: Int
+    var cachedTokens: Int
+    var thoughtTokens: Int
+    var costUSD: Double
     /// 单价，美元 / 百万 token：输入、输出、缓存读（老数据没有缓存读单价）。
-    var pin: Double
-    var pout: Double
-    var pcr: Double?
+    var inputPrice: Double
+    var outputPrice: Double
+    var cacheReadPrice: Double?
 
-    var id: String { name }
+    private enum CodingKeys: String, CodingKey {
+        case modelName = "name", inputTokens = "in", outputTokens = "out", cachedTokens = "cached"
+        case thoughtTokens = "thoughts", costUSD = "cost", inputPrice = "pin"
+        case outputPrice = "pout", cacheReadPrice = "pcr"
+    }
+
+    var id: String { modelName }
 }
 
 struct GeminiRange: Codable {
-    var hit: Double
-    var `in`: Int
-    var out: Int
-    var cached: Int
-    var thoughts: Int
-    var cost: Double
-    var models: [GeminiModelStat] = []
-    var sessions: Int = 0
-    var perf: PerfStat? = nil
+    var cacheHitRate: Double
+    var inputTokens: Int
+    var outputTokens: Int
+    var cachedTokens: Int
+    var thoughtTokens: Int
+    var costUSD: Double
+    var modelRows: [GeminiModelStat] = []
+    var sessionCount: Int = 0
+    var speed: PerfStat? = nil
 
-    var totalTokens: Int { `in` + out + cached + thoughts }
-    var hasUsage: Bool { sessions > 0 || totalTokens > 0 }
+    private enum CodingKeys: String, CodingKey {
+        case cacheHitRate = "hit", inputTokens = "in", outputTokens = "out"
+        case cachedTokens = "cached", thoughtTokens = "thoughts", costUSD = "cost"
+        case modelRows = "models", sessionCount = "sessions", speed = "perf"
+    }
+
+    var totalTokens: Int { inputTokens + outputTokens + cachedTokens + thoughtTokens }
+    var hasUsage: Bool { sessionCount > 0 || totalTokens > 0 }
 }
 
 struct GeminiStat: Codable {
-    var ranges: GeminiRanges
+    var periods: GeminiRanges
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges"
+    }
 }
 
 // MARK: - Grok
 
 struct GrokRange: Codable {
-    var tokens: Int
-    var hit: Double = 0
-    var `in`: Int = 0
-    var out: Int = 0
-    var cr: Int = 0
-    var cw: Int = 0
-    var reason: Int = 0
-    var cost: Double = 0
-    var models: [TokenModelStat] = []
+    var tokensReported: Int
+    var cacheHitRate: Double = 0
+    var inputTokens: Int = 0
+    var outputTokens: Int = 0
+    var cacheReadTokens: Int = 0
+    var cacheWriteTokens: Int = 0
+    var reasoningTokens: Int = 0
+    var costUSD: Double = 0
+    var modelRows: [TokenModelStat] = []
     /// 日志里有逐项用量（输入 / 输出 / 缓存）时为真，否则只有 `tokens`。
-    var usage_available: Bool = false
-    var usage_calls: Int = 0
-    var usage_sessions: Int = 0
-    var sessions: Int = 0
+    var hasUsageDetail: Bool = false
+    var usageCallCount: Int = 0
+    var usageSessionCount: Int = 0
+    var sessionCount: Int = 0
     // 会话细节，旧版日志没有
-    var turns: Int?
-    var tools: Int?
-    var duration: Int?
-    var ctx_used: Int?
-    var ctx_window: Int?
-    var ctx: Double?
-    var errors: Int?
-    var cancellations: Int?
-    var ttft: Int?
-    var response: Int?
-    var perf: PerfStat? = nil
+    var turnCount: Int?
+    var toolCallCount: Int?
+    var durationMs: Int?
+    var contextUsedTokens: Int?
+    var contextWindowTokens: Int?
+    var contextFill: Double?
+    var errorCount: Int?
+    var cancelCount: Int?
+    var firstTokenLatency: Int?
+    var responseLatency: Int?
+    var speed: PerfStat? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case tokensReported = "tokens", cacheHitRate = "hit", inputTokens = "in"
+        case outputTokens = "out", cacheReadTokens = "cr", cacheWriteTokens = "cw"
+        case reasoningTokens = "reason", costUSD = "cost", modelRows = "models"
+        case hasUsageDetail = "usage_available", usageCallCount = "usage_calls"
+        case usageSessionCount = "usage_sessions", sessionCount = "sessions", turnCount = "turns"
+        case toolCallCount = "tools", durationMs = "duration", contextUsedTokens = "ctx_used"
+        case contextWindowTokens = "ctx_window", contextFill = "ctx", errorCount = "errors"
+        case cancelCount = "cancellations", firstTokenLatency = "ttft"
+        case responseLatency = "response", speed = "perf"
+    }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        tokens = try box.value(.tokens, default: 0)
-        hit = try box.value(.hit, default: 0)
-        self.in = try box.value(.in, default: 0)
-        out = try box.value(.out, default: 0)
-        cr = try box.value(.cr, default: 0)
-        cw = try box.value(.cw, default: 0)
-        reason = try box.value(.reason, default: 0)
-        cost = try box.value(.cost, default: 0)
-        models = try box.value(.models, default: [])
-        usage_available = try box.value(.usage_available, default: false)
-        usage_calls = try box.value(.usage_calls, default: 0)
-        usage_sessions = try box.value(.usage_sessions, default: 0)
-        sessions = try box.value(.sessions, default: 0)
-        turns = try box.decodeIfPresent(Int.self, forKey: .turns)
-        tools = try box.decodeIfPresent(Int.self, forKey: .tools)
-        duration = try box.decodeIfPresent(Int.self, forKey: .duration)
-        ctx_used = try box.decodeIfPresent(Int.self, forKey: .ctx_used)
-        ctx_window = try box.decodeIfPresent(Int.self, forKey: .ctx_window)
-        ctx = try box.decodeIfPresent(Double.self, forKey: .ctx)
-        errors = try box.decodeIfPresent(Int.self, forKey: .errors)
-        cancellations = try box.decodeIfPresent(Int.self, forKey: .cancellations)
-        ttft = try box.decodeIfPresent(Int.self, forKey: .ttft)
-        response = try box.decodeIfPresent(Int.self, forKey: .response)
-        perf = box.lenient(forKey: .perf)
+        tokensReported = try box.value(.tokensReported, default: 0)
+        cacheHitRate = try box.value(.cacheHitRate, default: 0)
+        self.inputTokens = try box.value(.inputTokens, default: 0)
+        outputTokens = try box.value(.outputTokens, default: 0)
+        cacheReadTokens = try box.value(.cacheReadTokens, default: 0)
+        cacheWriteTokens = try box.value(.cacheWriteTokens, default: 0)
+        reasoningTokens = try box.value(.reasoningTokens, default: 0)
+        costUSD = try box.value(.costUSD, default: 0)
+        modelRows = try box.value(.modelRows, default: [])
+        hasUsageDetail = try box.value(.hasUsageDetail, default: false)
+        usageCallCount = try box.value(.usageCallCount, default: 0)
+        usageSessionCount = try box.value(.usageSessionCount, default: 0)
+        sessionCount = try box.value(.sessionCount, default: 0)
+        turnCount = try box.decodeIfPresent(Int.self, forKey: .turnCount)
+        toolCallCount = try box.decodeIfPresent(Int.self, forKey: .toolCallCount)
+        durationMs = try box.decodeIfPresent(Int.self, forKey: .durationMs)
+        contextUsedTokens = try box.decodeIfPresent(Int.self, forKey: .contextUsedTokens)
+        contextWindowTokens = try box.decodeIfPresent(Int.self, forKey: .contextWindowTokens)
+        contextFill = try box.decodeIfPresent(Double.self, forKey: .contextFill)
+        errorCount = try box.decodeIfPresent(Int.self, forKey: .errorCount)
+        cancelCount = try box.decodeIfPresent(Int.self, forKey: .cancelCount)
+        firstTokenLatency = try box.decodeIfPresent(Int.self, forKey: .firstTokenLatency)
+        responseLatency = try box.decodeIfPresent(Int.self, forKey: .responseLatency)
+        speed = box.lenient(forKey: .speed)
     }
 }
 
 struct GrokProductUsage: Codable, Identifiable {
     var name: String
-    var pct: Double?
+    var usedPctNow: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, usedPctNow = "pct"
+    }
 
     var id: String { name }
 }
 
 struct GrokStat: Codable {
-    var ranges: GrokRanges
-    var model: String?
+    var periods: GrokRanges
+    var activeModel: String?
     /// 本周期已用百分比（0–100）与周期重置时刻（epoch 秒）。
-    var pct: Double?
-    var reset: Int?
+    var usedPctNow: Double?
+    var resetEpoch: Int?
     /// 套餐名，如 SuperGrok。
-    var plan: String?
+    var planName: String?
     /// 分产品的已用百分比（GrokBuild / Api 等）。
-    var products: [GrokProductUsage] = []
+    var productRows: [GrokProductUsage] = []
     /// week / month。
-    var window: String?
+    var cycleKind: String?
     /// 读数来自哪里：log / live / cache。
-    var source: String?
-    var q_updated: Int?
-    var stale: Bool?
+    var dataSource: String?
+    var quotaUpdatedAt: Int?
+    var staleFlag: Bool?
     /// 实时查询开着但 Grok 登录已过期：没发请求，显示的是本地日志里的额度。
-    var auth_expired: Bool?
+    var loginExpired: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", activeModel = "model", usedPctNow = "pct", resetEpoch = "reset"
+        case planName = "plan", productRows = "products", cycleKind = "window"
+        case dataSource = "source", quotaUpdatedAt = "q_updated", staleFlag = "stale"
+        case loginExpired = "auth_expired"
+    }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         // 先后与旧版一致：几个字段同时坏时，报出来的是同一个错
-        ranges = try box.decode(GrokRanges.self, forKey: .ranges)
-        model = try box.decodeIfPresent(String.self, forKey: .model)
-        pct = try box.decodeIfPresent(Double.self, forKey: .pct)
-        reset = try box.decodeIfPresent(Int.self, forKey: .reset)
-        plan = try box.decodeIfPresent(String.self, forKey: .plan)
-        products = try box.value(.products, default: [])
-        window = try box.decodeIfPresent(String.self, forKey: .window)
-        source = try box.decodeIfPresent(String.self, forKey: .source)
-        q_updated = try box.decodeIfPresent(Int.self, forKey: .q_updated)
-        stale = try box.decodeIfPresent(Bool.self, forKey: .stale)
-        auth_expired = try box.decodeIfPresent(Bool.self, forKey: .auth_expired)
+        periods = try box.decode(GrokRanges.self, forKey: .periods)
+        activeModel = try box.decodeIfPresent(String.self, forKey: .activeModel)
+        usedPctNow = try box.decodeIfPresent(Double.self, forKey: .usedPctNow)
+        resetEpoch = try box.decodeIfPresent(Int.self, forKey: .resetEpoch)
+        planName = try box.decodeIfPresent(String.self, forKey: .planName)
+        productRows = try box.value(.productRows, default: [])
+        cycleKind = try box.decodeIfPresent(String.self, forKey: .cycleKind)
+        dataSource = try box.decodeIfPresent(String.self, forKey: .dataSource)
+        quotaUpdatedAt = try box.decodeIfPresent(Int.self, forKey: .quotaUpdatedAt)
+        staleFlag = try box.decodeIfPresent(Bool.self, forKey: .staleFlag)
+        loginExpired = try box.decodeIfPresent(Bool.self, forKey: .loginExpired)
     }
 }
 
 // MARK: - Qoder 系（CLI、QoderWork、国内版、Grok Bot 本机统计）
 
 struct QoderRange: Codable {
-    var `in`: Int = 0
-    var out: Int = 0
-    var cr: Int = 0
-    var cw: Int = 0
-    var credits: Double = 0
-    var usage_calls: Int = 0
-    var usage_available: Bool = false
-    var hit: Double = 0
-    var models: [TokenModelStat] = []
-    var sessions: Int = 0
-    var calls: Int = 0
-    var sub_agents: Int = 0
-    var turns: Int = 0
-    var duration: Int = 0
-    var ctx: Double = 0
-    var tools: Int = 0
-    var est: Int = 0
-    var perf: PerfStat? = nil
+    var inputTokens: Int = 0
+    var outputTokens: Int = 0
+    var cacheReadTokens: Int = 0
+    var cacheWriteTokens: Int = 0
+    var creditPoints: Double = 0
+    var usageCallCount: Int = 0
+    var hasUsageDetail: Bool = false
+    var cacheHitRate: Double = 0
+    var modelRows: [TokenModelStat] = []
+    var sessionCount: Int = 0
+    var callCount: Int = 0
+    var subAgentCount: Int = 0
+    var turnCount: Int = 0
+    var durationMs: Int = 0
+    var contextFill: Double = 0
+    var toolCallCount: Int = 0
+    var estimatedCount: Int = 0
+    var speed: PerfStat? = nil
 
-    var totalTokens: Int { `in` + out + cr + cw }
+    private enum CodingKeys: String, CodingKey {
+        case inputTokens = "in", outputTokens = "out", cacheReadTokens = "cr"
+        case cacheWriteTokens = "cw", creditPoints = "credits", usageCallCount = "usage_calls"
+        case hasUsageDetail = "usage_available", cacheHitRate = "hit", modelRows = "models"
+        case sessionCount = "sessions", callCount = "calls", subAgentCount = "sub_agents"
+        case turnCount = "turns", durationMs = "duration", contextFill = "ctx"
+        case toolCallCount = "tools", estimatedCount = "est", speed = "perf"
+    }
 
-    init(`in` input: Int = 0, out: Int = 0, cr: Int = 0, cw: Int = 0,
-         credits: Double = 0, usage_calls: Int = 0, usage_available: Bool = false,
-         hit: Double = 0, models: [TokenModelStat] = [],
-         sessions: Int = 0, calls: Int = 0, sub_agents: Int = 0,
-         turns: Int = 0, duration: Int = 0, ctx: Double = 0,
-         tools: Int = 0, est: Int = 0) {
-        (self.in, self.out, self.cr, self.cw) = (input, out, cr, cw)
-        (self.credits, self.usage_calls, self.usage_available, self.hit) = (credits, usage_calls, usage_available, hit)
-        self.models = models
-        (self.sessions, self.calls, self.sub_agents, self.turns) = (sessions, calls, sub_agents, turns)
-        (self.duration, self.ctx, self.tools, self.est) = (duration, ctx, tools, est)
+    var totalTokens: Int { inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens }
+
+    init(inputTokens: Int = 0, outputTokens: Int = 0, cacheReadTokens: Int = 0, cacheWriteTokens: Int = 0,
+         creditPoints: Double = 0, usageCallCount: Int = 0, hasUsageDetail: Bool = false,
+         cacheHitRate: Double = 0, modelRows: [TokenModelStat] = [],
+         sessionCount: Int = 0, callCount: Int = 0, subAgentCount: Int = 0,
+         turnCount: Int = 0, durationMs: Int = 0, contextFill: Double = 0,
+         toolCallCount: Int = 0, estimatedCount: Int = 0) {
+        (self.inputTokens, self.outputTokens, self.cacheReadTokens, self.cacheWriteTokens) = (inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens)
+        (self.creditPoints, self.usageCallCount, self.hasUsageDetail, self.cacheHitRate) = (creditPoints, usageCallCount, hasUsageDetail, cacheHitRate)
+        self.modelRows = modelRows
+        (self.sessionCount, self.callCount, self.subAgentCount, self.turnCount) = (sessionCount, callCount, subAgentCount, turnCount)
+        (self.durationMs, self.contextFill, self.toolCallCount, self.estimatedCount) = (durationMs, contextFill, toolCallCount, estimatedCount)
     }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(in: try box.value(.in, default: 0), out: try box.value(.out, default: 0),
-                  cr: try box.value(.cr, default: 0), cw: try box.value(.cw, default: 0),
-                  credits: try box.value(.credits, default: 0),
-                  usage_calls: try box.value(.usage_calls, default: 0),
-                  usage_available: try box.value(.usage_available, default: false),
-                  hit: try box.value(.hit, default: 0), models: try box.value(.models, default: []),
-                  sessions: try box.value(.sessions, default: 0), calls: try box.value(.calls, default: 0),
-                  sub_agents: try box.value(.sub_agents, default: 0), turns: try box.value(.turns, default: 0),
-                  duration: try box.value(.duration, default: 0), ctx: try box.value(.ctx, default: 0),
-                  tools: try box.value(.tools, default: 0), est: try box.value(.est, default: 0))
-        perf = box.lenient(forKey: .perf)
+        self.init(inputTokens: try box.value(.inputTokens, default: 0), outputTokens: try box.value(.outputTokens, default: 0),
+                  cacheReadTokens: try box.value(.cacheReadTokens, default: 0), cacheWriteTokens: try box.value(.cacheWriteTokens, default: 0),
+                  creditPoints: try box.value(.creditPoints, default: 0),
+                  usageCallCount: try box.value(.usageCallCount, default: 0),
+                  hasUsageDetail: try box.value(.hasUsageDetail, default: false),
+                  cacheHitRate: try box.value(.cacheHitRate, default: 0), modelRows: try box.value(.modelRows, default: []),
+                  sessionCount: try box.value(.sessionCount, default: 0), callCount: try box.value(.callCount, default: 0),
+                  subAgentCount: try box.value(.subAgentCount, default: 0), turnCount: try box.value(.turnCount, default: 0),
+                  durationMs: try box.value(.durationMs, default: 0), contextFill: try box.value(.contextFill, default: 0),
+                  toolCallCount: try box.value(.toolCallCount, default: 0), estimatedCount: try box.value(.estimatedCount, default: 0))
+        speed = box.lenient(forKey: .speed)
     }
 }
 
 struct QoderStat: Codable {
-    var ranges: QoderRanges
-    var model: String?
+    var periods: QoderRanges
+    var activeModel: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", activeModel = "model"
+    }
 }
 
 /// Qoder 桌面版：只有输入 / 输出 / 缓存与会话计数，没有成本和速度。
 struct QoderIdeRange: Codable {
-    var `in`: Int
-    var out: Int
-    var cached: Int = 0
-    var sessions: Int = 0
-    var sub_agents: Int = 0
-    var calls: Int = 0
-    var messages: Int = 0
-    var ctx: Double = 0
-    var duration: Int = 0
+    var inputTokens: Int
+    var outputTokens: Int
+    var cachedTokens: Int = 0
+    var sessionCount: Int = 0
+    var subAgentCount: Int = 0
+    var callCount: Int = 0
+    var messageCount: Int = 0
+    var contextFill: Double = 0
+    var durationMs: Int = 0
 
-    init(`in` input: Int = 0, out: Int = 0, cached: Int = 0, sessions: Int = 0,
-         sub_agents: Int = 0, calls: Int = 0, messages: Int = 0,
-         ctx: Double = 0, duration: Int = 0) {
-        (self.in, self.out, self.cached) = (input, out, cached)
-        (self.sessions, self.sub_agents, self.calls, self.messages) = (sessions, sub_agents, calls, messages)
-        (self.ctx, self.duration) = (ctx, duration)
+    private enum CodingKeys: String, CodingKey {
+        case inputTokens = "in", outputTokens = "out", cachedTokens = "cached"
+        case sessionCount = "sessions", subAgentCount = "sub_agents", callCount = "calls"
+        case messageCount = "messages", contextFill = "ctx", durationMs = "duration"
+    }
+
+    init(inputTokens: Int = 0, outputTokens: Int = 0, cachedTokens: Int = 0, sessionCount: Int = 0,
+         subAgentCount: Int = 0, callCount: Int = 0, messageCount: Int = 0,
+         contextFill: Double = 0, durationMs: Int = 0) {
+        (self.inputTokens, self.outputTokens, self.cachedTokens) = (inputTokens, outputTokens, cachedTokens)
+        (self.sessionCount, self.subAgentCount, self.callCount, self.messageCount) = (sessionCount, subAgentCount, callCount, messageCount)
+        (self.contextFill, self.durationMs) = (contextFill, durationMs)
     }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(in: try box.value(.in, default: 0), out: try box.value(.out, default: 0),
-                  cached: try box.value(.cached, default: 0), sessions: try box.value(.sessions, default: 0),
-                  sub_agents: try box.value(.sub_agents, default: 0), calls: try box.value(.calls, default: 0),
-                  messages: try box.value(.messages, default: 0), ctx: try box.value(.ctx, default: 0),
-                  duration: try box.value(.duration, default: 0))
+        self.init(inputTokens: try box.value(.inputTokens, default: 0), outputTokens: try box.value(.outputTokens, default: 0),
+                  cachedTokens: try box.value(.cachedTokens, default: 0), sessionCount: try box.value(.sessionCount, default: 0),
+                  subAgentCount: try box.value(.subAgentCount, default: 0), callCount: try box.value(.callCount, default: 0),
+                  messageCount: try box.value(.messageCount, default: 0), contextFill: try box.value(.contextFill, default: 0),
+                  durationMs: try box.value(.durationMs, default: 0))
     }
 }
 
 struct QoderIdeStat: Codable {
-    var ranges: QoderIdeRanges
-    var model: String?
+    var periods: QoderIdeRanges
+    var activeModel: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", activeModel = "model"
+    }
 }
 
 // MARK: - 通用 token 类工具（Hermes、OpenClaw 及其余按模型记账的工具）
 
 /// 一个模型一行。身份是 `model_id`，老数据没有就用显示名。
 struct TokenModelStat: Codable, Identifiable {
-    var modelId: String?
-    var name: String
-    var tokens: Int?
-    var `in`: Int
-    var out: Int
-    var cr: Int = 0
-    var cw: Int = 0
-    var reason: Int = 0
-    var cost_cny: Double? = nil
-    var cost: Double
-    var credits: Double = 0
-    var pin: Double = 0
-    var pout: Double = 0
-    var pcr: Double = 0
+    var modelKey: String?
+    var modelName: String
+    var tokensReported: Int?
+    var inputTokens: Int
+    var outputTokens: Int
+    var cacheReadTokens: Int = 0
+    var cacheWriteTokens: Int = 0
+    var reasoningTokens: Int = 0
+    var costYuan: Double? = nil
+    var costUSD: Double
+    var creditPoints: Double = 0
+    var inputPrice: Double = 0
+    var outputPrice: Double = 0
+    var cacheReadPrice: Double = 0
     /// 这个模型没有公开价、按别的模型估算成本时，参照的那个模型名。
-    var pref: String? = nil
-
-    var id: String { modelId ?? name }
+    var priceBasis: String? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case modelId = "model_id"
-        case name, tokens, `in`, out, cr, cw, reason, cost_cny, cost, credits, pin, pout, pcr, pref
+        case modelKey = "model_id", modelName = "name", tokensReported = "tokens"
+        case inputTokens = "in", outputTokens = "out", cacheReadTokens = "cr"
+        case cacheWriteTokens = "cw", reasoningTokens = "reason", costYuan = "cost_cny"
+        case costUSD = "cost", creditPoints = "credits", inputPrice = "pin", outputPrice = "pout"
+        case cacheReadPrice = "pcr", priceBasis = "pref"
     }
+
+    var id: String { modelKey ?? modelName }
+
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        modelId = try box.decodeIfPresent(String.self, forKey: .modelId)
-        name = try box.decode(String.self, forKey: .name)
-        tokens = try box.decodeIfPresent(Int.self, forKey: .tokens)
-        self.in = try box.value(.in, default: 0)
-        out = try box.value(.out, default: 0)
-        cr = try box.value(.cr, default: 0)
-        cw = try box.value(.cw, default: 0)
-        reason = try box.value(.reason, default: 0)
-        cost = try box.value(.cost, default: 0)
-        credits = try box.value(.credits, default: 0)
-        cost_cny = try box.decodeIfPresent(Double.self, forKey: .cost_cny)
-        pin = try box.value(.pin, default: 0)
-        pout = try box.value(.pout, default: 0)
-        pcr = try box.value(.pcr, default: 0)
-        pref = try box.decodeIfPresent(String.self, forKey: .pref)
+        modelKey = try box.decodeIfPresent(String.self, forKey: .modelKey)
+        modelName = try box.decode(String.self, forKey: .modelName)
+        tokensReported = try box.decodeIfPresent(Int.self, forKey: .tokensReported)
+        self.inputTokens = try box.value(.inputTokens, default: 0)
+        outputTokens = try box.value(.outputTokens, default: 0)
+        cacheReadTokens = try box.value(.cacheReadTokens, default: 0)
+        cacheWriteTokens = try box.value(.cacheWriteTokens, default: 0)
+        reasoningTokens = try box.value(.reasoningTokens, default: 0)
+        costUSD = try box.value(.costUSD, default: 0)
+        creditPoints = try box.value(.creditPoints, default: 0)
+        costYuan = try box.decodeIfPresent(Double.self, forKey: .costYuan)
+        inputPrice = try box.value(.inputPrice, default: 0)
+        outputPrice = try box.value(.outputPrice, default: 0)
+        cacheReadPrice = try box.value(.cacheReadPrice, default: 0)
+        priceBasis = try box.decodeIfPresent(String.self, forKey: .priceBasis)
     }
 }
 
 struct HermesRange: Codable {
-    var hit: Double
-    var `in`: Int
-    var out: Int
-    var cr: Int
-    var cw: Int
-    var reason: Int
-    var cost: Double
-    var sessions: Int = 0
-    var models: [TokenModelStat] = []
-    var perf: PerfStat? = nil
+    var cacheHitRate: Double
+    var inputTokens: Int
+    var outputTokens: Int
+    var cacheReadTokens: Int
+    var cacheWriteTokens: Int
+    var reasoningTokens: Int
+    var costUSD: Double
+    var sessionCount: Int = 0
+    var modelRows: [TokenModelStat] = []
+    var speed: PerfStat? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case cacheHitRate = "hit", inputTokens = "in", outputTokens = "out"
+        case cacheReadTokens = "cr", cacheWriteTokens = "cw", reasoningTokens = "reason"
+        case costUSD = "cost", sessionCount = "sessions", modelRows = "models", speed = "perf"
+    }
 }
 
-struct HermesStat: Codable { var ranges: HermesRanges }
+struct HermesStat: Codable {
+    var periods: HermesRanges
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges"
+    }
+}
 
 struct OpenClawRange: Codable {
-    var tasks: Int
-    var completed: Int
-    var failed: Int
-    var hit: Double
-    var `in`: Int
-    var out: Int
-    var cr: Int
-    var cw: Int
-    var reason: Int = 0
-    var cost: Double
-    var sessions: Int
-    var models: [TokenModelStat]
-    var perf: PerfStat? = nil
+    var taskCount: Int
+    var completedCount: Int
+    var failedCount: Int
+    var cacheHitRate: Double
+    var inputTokens: Int
+    var outputTokens: Int
+    var cacheReadTokens: Int
+    var cacheWriteTokens: Int
+    var reasoningTokens: Int = 0
+    var costUSD: Double
+    var sessionCount: Int
+    var modelRows: [TokenModelStat]
+    var speed: PerfStat? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case taskCount = "tasks", completedCount = "completed", failedCount = "failed"
+        case cacheHitRate = "hit", inputTokens = "in", outputTokens = "out"
+        case cacheReadTokens = "cr", cacheWriteTokens = "cw", reasoningTokens = "reason"
+        case costUSD = "cost", sessionCount = "sessions", modelRows = "models", speed = "perf"
+    }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         // 任务三项是 OpenClaw 自己的计数，必须有；token 部分缺了按 0
-        tasks = try box.decode(Int.self, forKey: .tasks)
-        completed = try box.decode(Int.self, forKey: .completed)
-        failed = try box.decode(Int.self, forKey: .failed)
-        hit = try box.value(.hit, default: 0)
-        self.in = try box.value(.in, default: 0)
-        out = try box.value(.out, default: 0)
-        cr = try box.value(.cr, default: 0)
-        cw = try box.value(.cw, default: 0)
-        reason = try box.value(.reason, default: 0)
-        cost = try box.value(.cost, default: 0)
-        sessions = try box.value(.sessions, default: 0)
-        models = try box.value(.models, default: [])
-        perf = box.lenient(forKey: .perf)
+        taskCount = try box.decode(Int.self, forKey: .taskCount)
+        completedCount = try box.decode(Int.self, forKey: .completedCount)
+        failedCount = try box.decode(Int.self, forKey: .failedCount)
+        cacheHitRate = try box.value(.cacheHitRate, default: 0)
+        self.inputTokens = try box.value(.inputTokens, default: 0)
+        outputTokens = try box.value(.outputTokens, default: 0)
+        cacheReadTokens = try box.value(.cacheReadTokens, default: 0)
+        cacheWriteTokens = try box.value(.cacheWriteTokens, default: 0)
+        reasoningTokens = try box.value(.reasoningTokens, default: 0)
+        costUSD = try box.value(.costUSD, default: 0)
+        sessionCount = try box.value(.sessionCount, default: 0)
+        modelRows = try box.value(.modelRows, default: [])
+        speed = box.lenient(forKey: .speed)
     }
 }
 
-struct OpenClawStat: Codable { var ranges: OpenClawRanges }
+struct OpenClawStat: Codable {
+    var periods: OpenClawRanges
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges"
+    }
+}
 
 struct TokenUsageRange: Codable {
-    var tokens: Int
-    var hit: Double
-    var `in`: Int
-    var out: Int
-    var cr: Int
-    var cw: Int
-    var reason: Int
-    var cost_cny: Double? = nil
-    var cost: Double
-    var credits: Double
-    var requests: Int
-    var sessions: Int = 0
-    var models: [TokenModelStat] = []
-    var coverage: String?
-    var perf: PerfStat? = nil
+    var tokensReported: Int
+    var cacheHitRate: Double
+    var inputTokens: Int
+    var outputTokens: Int
+    var cacheReadTokens: Int
+    var cacheWriteTokens: Int
+    var reasoningTokens: Int
+    var costYuan: Double? = nil
+    var costUSD: Double
+    var creditPoints: Double
+    var requestCount: Int
+    var sessionCount: Int = 0
+    var modelRows: [TokenModelStat] = []
+    var coverageNote: String?
+    var speed: PerfStat? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case tokensReported = "tokens", cacheHitRate = "hit", inputTokens = "in"
+        case outputTokens = "out", cacheReadTokens = "cr", cacheWriteTokens = "cw"
+        case reasoningTokens = "reason", costYuan = "cost_cny", costUSD = "cost"
+        case creditPoints = "credits", requestCount = "requests", sessionCount = "sessions"
+        case modelRows = "models", coverageNote = "coverage", speed = "perf"
+    }
 
     /// 五项明细之和。
-    private var componentSum: Int { `in` + out + cr + cw + reason }
+    private var componentSum: Int { inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens + reasoningTokens }
     /// 采集器给了总数就用总数，否则把明细加起来。
-    var totalTokens: Int { tokens > 0 ? tokens : componentSum }
+    var totalTokens: Int { tokensReported > 0 ? tokensReported : componentSum }
     var hasComponents: Bool { componentSum > 0 }
 
-    init(tokens: Int = 0, hit: Double = 0, `in` input: Int = 0, out: Int = 0,
-         cr: Int = 0, cw: Int = 0, reason: Int = 0, cost: Double = 0,
-         credits: Double = 0, requests: Int = 0, sessions: Int = 0, models: [TokenModelStat] = [],
-         coverage: String? = nil) {
-        (self.tokens, self.hit) = (tokens, hit)
-        (self.in, self.out, self.cr, self.cw, self.reason) = (input, out, cr, cw, reason)
-        (self.cost, self.credits, self.requests, self.sessions) = (cost, credits, requests, sessions)
-        self.models = models
-        self.coverage = coverage
+    init(tokensReported: Int = 0, cacheHitRate: Double = 0, inputTokens: Int = 0, outputTokens: Int = 0,
+         cacheReadTokens: Int = 0, cacheWriteTokens: Int = 0, reasoningTokens: Int = 0, costUSD: Double = 0,
+         creditPoints: Double = 0, requestCount: Int = 0, sessionCount: Int = 0, modelRows: [TokenModelStat] = [],
+         coverageNote: String? = nil) {
+        (self.tokensReported, self.cacheHitRate) = (tokensReported, cacheHitRate)
+        (self.inputTokens, self.outputTokens, self.cacheReadTokens, self.cacheWriteTokens, self.reasoningTokens) = (inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens)
+        (self.costUSD, self.creditPoints, self.requestCount, self.sessionCount) = (costUSD, creditPoints, requestCount, sessionCount)
+        self.modelRows = modelRows
+        self.coverageNote = coverageNote
     }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        tokens = try box.value(.tokens, default: 0)
-        hit = try box.value(.hit, default: 0)
-        self.in = try box.value(.in, default: 0)
-        out = try box.value(.out, default: 0)
-        cr = try box.value(.cr, default: 0)
-        cw = try box.value(.cw, default: 0)
-        reason = try box.value(.reason, default: 0)
-        cost = try box.value(.cost, default: 0)
-        credits = try box.value(.credits, default: 0)
-        cost_cny = try box.decodeIfPresent(Double.self, forKey: .cost_cny)
-        requests = try box.value(.requests, default: 0)
-        sessions = try box.value(.sessions, default: 0)
-        models = try box.value(.models, default: [])
-        coverage = try box.decodeIfPresent(String.self, forKey: .coverage)
-        perf = box.lenient(forKey: .perf)
+        tokensReported = try box.value(.tokensReported, default: 0)
+        cacheHitRate = try box.value(.cacheHitRate, default: 0)
+        self.inputTokens = try box.value(.inputTokens, default: 0)
+        outputTokens = try box.value(.outputTokens, default: 0)
+        cacheReadTokens = try box.value(.cacheReadTokens, default: 0)
+        cacheWriteTokens = try box.value(.cacheWriteTokens, default: 0)
+        reasoningTokens = try box.value(.reasoningTokens, default: 0)
+        costUSD = try box.value(.costUSD, default: 0)
+        creditPoints = try box.value(.creditPoints, default: 0)
+        costYuan = try box.decodeIfPresent(Double.self, forKey: .costYuan)
+        requestCount = try box.value(.requestCount, default: 0)
+        sessionCount = try box.value(.sessionCount, default: 0)
+        modelRows = try box.value(.modelRows, default: [])
+        coverageNote = try box.decodeIfPresent(String.self, forKey: .coverageNote)
+        speed = box.lenient(forKey: .speed)
     }
 }
 
-struct TokenUsageStat: Codable { var ranges: TokenUsageRanges }
+struct TokenUsageStat: Codable {
+    var periods: TokenUsageRanges
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges"
+    }
+}
 
 /// Kimi Code：本地 token 统计 + 官方额度（5 小时滚动窗口 + 订阅周期）。
 /// 接口没给订阅周期的长度，所以只转述它给的重置时刻，不替它给周期起名。
 struct KimiCodeStat: Codable {
-    var ranges: TokenUsageRanges
-    var p5: Double? = nil
-    var pw: Double? = nil
-    var r5: Int? = nil
-    var rw: Int? = nil
-    var q_updated: Int? = nil
-    var p5_stale: Bool? = nil
-    var pw_stale: Bool? = nil
-    var plan: String? = nil
+    var periods: TokenUsageRanges
+    var fiveHourPercent: Double? = nil
+    var weekPercent: Double? = nil
+    var fiveHourResetTime: Int? = nil
+    var weekResetTime: Int? = nil
+    var quotaUpdatedAt: Int? = nil
+    var fiveHourIsStale: Bool? = nil
+    var weekIsStale: Bool? = nil
+    var planName: String? = nil
 
-    var hasQuota: Bool { p5 != nil || pw != nil }
-    var hasStaleQuota: Bool { p5_stale == true || pw_stale == true }
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", fiveHourPercent = "p5", weekPercent = "pw", fiveHourResetTime = "r5"
+        case weekResetTime = "rw", quotaUpdatedAt = "q_updated", fiveHourIsStale = "p5_stale"
+        case weekIsStale = "pw_stale", planName = "plan"
+    }
+
+    var hasQuota: Bool { fiveHourPercent != nil || weekPercent != nil }
+    var hasStaleQuota: Bool { fiveHourIsStale == true || weekIsStale == true }
 }
 
 // MARK: - QwenWork 额度
@@ -891,79 +1074,98 @@ struct KimiCodeStat: Codable {
 /// QwenWork 桌面端报的一个额度分段。`total == 0` 不代表用完：有的套餐只给剩余点数。
 struct QwenWorkQuotaSegment: Codable, Identifiable {
     var id = ""
-    var kind = ""
-    var total: Double?
-    var used: Double?
-    var remaining: Double?
-    var percentage_used: Double?
-    var unit: String?
-    var renews_at: Int?
-    var expires_at: Int?
+    var segmentKind = ""
+    var totalPoints: Double?
+    var usedPoints: Double?
+    var remainingPoints: Double?
+    var usedPercentage: Double?
+    var unitName: String?
+    var renewalEpoch: Int?
+    var expiryEpoch: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, segmentKind = "kind", totalPoints = "total", usedPoints = "used"
+        case remainingPoints = "remaining", usedPercentage = "percentage_used", unitName = "unit"
+        case renewalEpoch = "renews_at", expiryEpoch = "expires_at"
+    }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         id = try box.value(.id, default: "")
-        kind = try box.value(.kind, default: "")
-        total = box.lenient(forKey: .total)
-        used = box.lenient(forKey: .used)
-        remaining = box.lenient(forKey: .remaining)
-        percentage_used = box.lenient(forKey: .percentage_used)
-        unit = box.lenient(forKey: .unit)
-        renews_at = box.lenient(forKey: .renews_at)
-        expires_at = box.lenient(forKey: .expires_at)
+        segmentKind = try box.value(.segmentKind, default: "")
+        totalPoints = box.lenient(forKey: .totalPoints)
+        usedPoints = box.lenient(forKey: .usedPoints)
+        remainingPoints = box.lenient(forKey: .remainingPoints)
+        usedPercentage = box.lenient(forKey: .usedPercentage)
+        unitName = box.lenient(forKey: .unitName)
+        renewalEpoch = box.lenient(forKey: .renewalEpoch)
+        expiryEpoch = box.lenient(forKey: .expiryEpoch)
     }
 }
 
 /// 团队 / 共享包：单独显示，永远不加进个人余额。
 struct QwenWorkSharedQuota: Codable {
-    var total: Double?
-    var used: Double?
-    var remaining: Double?
-    var percentage_used: Double?
-    var unit: String?
-    var expires_at: Int?
+    var totalPoints: Double?
+    var usedPoints: Double?
+    var remainingPoints: Double?
+    var usedPercentage: Double?
+    var unitName: String?
+    var expiryEpoch: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case totalPoints = "total", usedPoints = "used", remainingPoints = "remaining"
+        case usedPercentage = "percentage_used", unitName = "unit", expiryEpoch = "expires_at"
+    }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        total = box.lenient(forKey: .total)
-        used = box.lenient(forKey: .used)
-        remaining = box.lenient(forKey: .remaining)
-        percentage_used = box.lenient(forKey: .percentage_used)
-        unit = box.lenient(forKey: .unit)
-        expires_at = box.lenient(forKey: .expires_at)
+        totalPoints = box.lenient(forKey: .totalPoints)
+        usedPoints = box.lenient(forKey: .usedPoints)
+        remainingPoints = box.lenient(forKey: .remainingPoints)
+        usedPercentage = box.lenient(forKey: .usedPercentage)
+        unitName = box.lenient(forKey: .unitName)
+        expiryEpoch = box.lenient(forKey: .expiryEpoch)
     }
 }
 
 struct QwenWorkQuota: Codable {
-    var available = false
-    var remaining: Double?
-    var remaining_pct: Double?
-    var exceeded = false
-    var is_team = false
-    var expires_at: Int?
-    var plan_expiration: Int?
-    var segments: [QwenWorkQuotaSegment] = []
-    var shared: QwenWorkSharedQuota?
-    var source: String?
-    var updated: Int?
-    var stale = false
+    var isAvailable = false
+    var remainingPoints: Double?
+    var remainingPercentage: Double?
+    var isExceeded = false
+    var isTeam = false
+    var expiryEpoch: Int?
+    var planExpiresAt: Int?
+    var segmentRows: [QwenWorkQuotaSegment] = []
+    var sharedPool: QwenWorkSharedQuota?
+    var dataSource: String?
+    var updatedEpoch: Int?
+    var staleFlag = false
+
+    private enum CodingKeys: String, CodingKey {
+        case isAvailable = "available", remainingPoints = "remaining"
+        case remainingPercentage = "remaining_pct", isExceeded = "exceeded", isTeam = "is_team"
+        case expiryEpoch = "expires_at", planExpiresAt = "plan_expiration"
+        case segmentRows = "segments", sharedPool = "shared", dataSource = "source"
+        case updatedEpoch = "updated", staleFlag = "stale"
+    }
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        available = box.lenient(forKey: .available, default: false)
-        exceeded = box.lenient(forKey: .exceeded, default: false)
-        is_team = box.lenient(forKey: .is_team, default: false)
-        stale = box.lenient(forKey: .stale, default: false)
-        segments = box.lenient(forKey: .segments, default: [])
-        remaining = box.lenient(forKey: .remaining)
-        remaining_pct = box.lenient(forKey: .remaining_pct)
-        expires_at = box.lenient(forKey: .expires_at)
-        plan_expiration = box.lenient(forKey: .plan_expiration)
-        shared = box.lenient(forKey: .shared)
-        source = box.lenient(forKey: .source)
-        updated = box.lenient(forKey: .updated)
+        isAvailable = box.lenient(forKey: .isAvailable, default: false)
+        isExceeded = box.lenient(forKey: .isExceeded, default: false)
+        isTeam = box.lenient(forKey: .isTeam, default: false)
+        staleFlag = box.lenient(forKey: .staleFlag, default: false)
+        segmentRows = box.lenient(forKey: .segmentRows, default: [])
+        remainingPoints = box.lenient(forKey: .remainingPoints)
+        remainingPercentage = box.lenient(forKey: .remainingPercentage)
+        expiryEpoch = box.lenient(forKey: .expiryEpoch)
+        planExpiresAt = box.lenient(forKey: .planExpiresAt)
+        sharedPool = box.lenient(forKey: .sharedPool)
+        dataSource = box.lenient(forKey: .dataSource)
+        updatedEpoch = box.lenient(forKey: .updatedEpoch)
     }
 }
 
@@ -971,106 +1173,130 @@ struct QwenWorkQuota: Codable {
 
 struct ProviderQuotaWindow: Codable, Identifiable {
     var id = ""
-    var title = ""
-    var used_pct: Double?
-    var reset: Int?
-    var window_minutes: Int?
-    var detail: String?
-    var usage_known = true
-    var cadence: String?
-    var group: String?
-    var scope: String?
-    var updated: Double?
-    var stale: Bool?
+    var windowHeading = ""
+    var usedShare: Double?
+    var resetEpoch: Int?
+    var windowLengthMin: Int?
+    var detailText: String?
+    var usageKnown = true
+    var refreshCadence: String?
+    var groupName: String?
+    var scopeName: String?
+    var updatedEpoch: Double?
+    var staleFlag: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, windowHeading = "title", usedShare = "used_pct", resetEpoch = "reset"
+        case windowLengthMin = "window_minutes", detailText = "detail", usageKnown = "usage_known"
+        case refreshCadence = "cadence", groupName = "group", scopeName = "scope"
+        case updatedEpoch = "updated", staleFlag = "stale"
+    }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         id = try box.value(.id, default: "")
-        title = try box.value(.title, default: id)
-        usage_known = box.lenient(forKey: .usage_known, default: true)
-        used_pct = box.lenient(forKey: .used_pct)
-        reset = box.lenient(forKey: .reset)
-        window_minutes = box.lenient(forKey: .window_minutes)
-        detail = box.lenient(forKey: .detail)
-        cadence = box.lenient(forKey: .cadence)
-        group = box.lenient(forKey: .group)
-        scope = box.lenient(forKey: .scope)
-        updated = box.lenient(forKey: .updated)
-        stale = box.lenient(forKey: .stale)
+        windowHeading = try box.value(.windowHeading, default: id)
+        usageKnown = box.lenient(forKey: .usageKnown, default: true)
+        usedShare = box.lenient(forKey: .usedShare)
+        resetEpoch = box.lenient(forKey: .resetEpoch)
+        windowLengthMin = box.lenient(forKey: .windowLengthMin)
+        detailText = box.lenient(forKey: .detailText)
+        refreshCadence = box.lenient(forKey: .refreshCadence)
+        groupName = box.lenient(forKey: .groupName)
+        scopeName = box.lenient(forKey: .scopeName)
+        updatedEpoch = box.lenient(forKey: .updatedEpoch)
+        staleFlag = box.lenient(forKey: .staleFlag)
     }
 }
 
 struct ProviderQuotaDetail: Codable {
-    var label = ""
-    var value = ""
-    var secondary: String?
+    var rowCaption = ""
+    var valueText = ""
+    var secondaryText: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case rowCaption = "label", valueText = "value", secondaryText = "secondary"
+    }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        label = try box.value(.label, default: "")
-        value = try box.value(.value, default: "")
-        secondary = box.lenient(forKey: .secondary)
+        rowCaption = try box.value(.rowCaption, default: "")
+        valueText = try box.value(.valueText, default: "")
+        secondaryText = box.lenient(forKey: .secondaryText)
     }
 }
 
 /// Grok Bot 账号用量的拉取进度：收到多少事件、最新到哪天、从哪天起完整。
 struct GrokBotUsageFetch: Codable {
-    let status: String
-    let reported_events: Int?
-    let received_events: Int?
-    let latest_day: String?
-    let latest_usage: TokenUsageRange?
-    let complete_from_day: String?
+    let snapshotState: String
+    let reportedEvents: Int?
+    let receivedEvents: Int?
+    let latestDay: String?
+    let latestUsage: TokenUsageRange?
+    let completeFromDay: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case snapshotState = "status", reportedEvents = "reported_events"
+        case receivedEvents = "received_events", latestDay = "latest_day"
+        case latestUsage = "latest_usage", completeFromDay = "complete_from_day"
+    }
 }
 
 struct ProviderQuotaStat: Codable {
-    var available = false
-    var status: String?
-    var plan: String?
-    var account: String?
-    var windows: [ProviderQuotaWindow] = []
-    var details: [ProviderQuotaDetail] = []
-    var usage: TokenUsageStat? = nil
-    var usage_fetch: GrokBotUsageFetch?
-    var source: String?
-    var updated: Int?
-    var stale = false
+    var isAvailable = false
+    var snapshotState: String?
+    var planName: String?
+    var accountLabel: String?
+    var quotaWindows: [ProviderQuotaWindow] = []
+    var detailRows: [ProviderQuotaDetail] = []
+    var usageStats: TokenUsageStat? = nil
+    var grokUsageFetch: GrokBotUsageFetch?
+    var dataSource: String?
+    var updatedEpoch: Int?
+    var staleFlag = false
+
+    private enum CodingKeys: String, CodingKey {
+        case isAvailable = "available", snapshotState = "status", planName = "plan"
+        case accountLabel = "account", quotaWindows = "windows", detailRows = "details"
+        case usageStats = "usage", grokUsageFetch = "usage_fetch", dataSource = "source"
+        case updatedEpoch = "updated", staleFlag = "stale"
+    }
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        available = box.lenient(forKey: .available, default: false)
-        stale = box.lenient(forKey: .stale, default: false)
-        windows = box.lenient(forKey: .windows, default: [])
-        details = box.lenient(forKey: .details, default: [])
-        status = box.lenient(forKey: .status)
-        plan = box.lenient(forKey: .plan)
-        account = box.lenient(forKey: .account)
-        usage = box.lenient(forKey: .usage)
-        usage_fetch = box.lenient(forKey: .usage_fetch)
-        source = box.lenient(forKey: .source)
-        updated = box.lenient(forKey: .updated)
+        isAvailable = box.lenient(forKey: .isAvailable, default: false)
+        staleFlag = box.lenient(forKey: .staleFlag, default: false)
+        quotaWindows = box.lenient(forKey: .quotaWindows, default: [])
+        detailRows = box.lenient(forKey: .detailRows, default: [])
+        snapshotState = box.lenient(forKey: .snapshotState)
+        planName = box.lenient(forKey: .planName)
+        accountLabel = box.lenient(forKey: .accountLabel)
+        usageStats = box.lenient(forKey: .usageStats)
+        grokUsageFetch = box.lenient(forKey: .grokUsageFetch)
+        dataSource = box.lenient(forKey: .dataSource)
+        updatedEpoch = box.lenient(forKey: .updatedEpoch)
     }
 
     func windowIsStale(_ window: ProviderQuotaWindow) -> Bool {
-        stale || window.stale == true
+        staleFlag || window.staleFlag == true
     }
 
     func windowUpdated(_ window: ProviderQuotaWindow) -> Int? {
-        if let own = window.updated { return Int(own) }
-        return updated
+        if let own = window.updatedEpoch { return Int(own) }
+        return updatedEpoch
     }
 
     /// 能记进额度历史的读数（窗口 id → 剩余百分比）：只收当前有效、用量已知的。
     func remainingByWindow(at date: Date = Date()) -> [String: Double] {
-        guard available, !stale else { return [:] }
+        guard isAvailable, !staleFlag else { return [:] }
         let now = Int(date.timeIntervalSince1970)
         var result: [String: Double] = [:]
-        for window in windows {
-            let usable = !window.id.isEmpty && window.usage_known && !windowIsStale(window)
-            guard usable, let used = window.used_pct, used.isFinite, (0...100).contains(used) else { continue }
-            if let reset = window.reset, reset <= now { continue }
+        for window in quotaWindows {
+            let usable = !window.id.isEmpty && window.usageKnown && !windowIsStale(window)
+            guard usable, let used = window.usedShare, used.isFinite, (0...100).contains(used) else { continue }
+            if let reset = window.resetEpoch, reset <= now { continue }
             result[window.id] = 100 - used
         }
         return result
@@ -1078,38 +1304,46 @@ struct ProviderQuotaStat: Codable {
 }
 
 struct OpenCodeStat: Codable {
-    var ranges: TokenUsageRanges
-    var quota: ProviderQuotaStat?
+    var periods: TokenUsageRanges
+    var quotaSnapshot: ProviderQuotaStat?
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", quotaSnapshot = "quota"
+    }
 
     /// 只用来看 quota 对象里有没有这两个键。
     private enum QuotaProbe: String, CodingKey { case available, status }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = try box.decode(TokenUsageRanges.self, forKey: .ranges)
+        periods = try box.decode(TokenUsageRanges.self, forKey: .periods)
         // 空的 quota 表示没开额度查询；查询失败也会写出 available / status，照常解
-        guard let probe = try? box.nestedContainer(keyedBy: QuotaProbe.self, forKey: .quota),
+        guard let probe = try? box.nestedContainer(keyedBy: QuotaProbe.self, forKey: .quotaSnapshot),
               probe.contains(.available) || probe.contains(.status) else { return }
-        quota = try box.decode(ProviderQuotaStat.self, forKey: .quota)
+        quotaSnapshot = try box.decode(ProviderQuotaStat.self, forKey: .quotaSnapshot)
     }
 }
 
 /// Grok Bot：本机统计（Qoder 同形的区间）+ 账号额度。
 struct GrokBotStat: Codable {
-    var ranges: QoderRanges
-    var quota: ProviderQuotaStat
+    var periods: QoderRanges
+    var quotaSnapshot: ProviderQuotaStat
 
-    static var empty: GrokBotStat { GrokBotStat(ranges: .empty, quota: ProviderQuotaStat()) }
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", quotaSnapshot = "quota"
+    }
 
-    init(ranges: QoderRanges, quota: ProviderQuotaStat) {
-        self.ranges = ranges
-        self.quota = quota
+    static var empty: GrokBotStat { GrokBotStat(periods: .empty, quotaSnapshot: ProviderQuotaStat()) }
+
+    init(periods: QoderRanges, quotaSnapshot: ProviderQuotaStat) {
+        self.periods = periods
+        self.quotaSnapshot = quotaSnapshot
     }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(ranges: box.lenient(forKey: .ranges, default: .empty),
-                  quota: box.lenient(forKey: .quota, default: ProviderQuotaStat()))
+        self.init(periods: box.lenient(forKey: .periods, default: .empty),
+                  quotaSnapshot: box.lenient(forKey: .quotaSnapshot, default: ProviderQuotaStat()))
     }
 }
 
@@ -1117,18 +1351,22 @@ struct GrokBotStat: Codable {
 
 /// 只有缓存下来的 Agent 会话数；没有 token、模型、成本和耗时。
 struct DoubaoWorkRange: Codable, Equatable {
-    var sessions: Int = 0
+    var sessionCount: Int = 0
     /// 会话 ID（64 位十六进制）。nil = 老快照没带 ID，不知道是哪些会话。
-    var session_ids: [String]?
+    var sessionIDs: [String]?
 
-    init(sessions: Int = 0, session_ids: [String]? = nil) {
-        self.sessions = max(0, sessions)
-        self.session_ids = session_ids.flatMap(Self.normalizedIDs)
+    private enum CodingKeys: String, CodingKey {
+        case sessionCount = "sessions", sessionIDs = "session_ids"
+    }
+
+    init(sessionCount: Int = 0, sessionIDs: [String]? = nil) {
+        self.sessionCount = max(0, sessionCount)
+        self.sessionIDs = sessionIDs.flatMap(Self.normalizedIDs)
     }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(sessions: box.lenient(forKey: .sessions, default: 0), session_ids: box.lenient(forKey: .session_ids))
+        self.init(sessionCount: box.lenient(forKey: .sessionCount, default: 0), sessionIDs: box.lenient(forKey: .sessionIDs))
     }
 
     /// 每个 ID 都是 64 位十六进制才收（转小写、去重、排序）；有一个不合格就整列作废。
@@ -1140,27 +1378,33 @@ struct DoubaoWorkRange: Codable, Equatable {
 
     /// ID 列表正好对得上会话数时返回集合；对不上（个数不符、没有 ID）返回 nil。
     private var knownIDs: Set<String>? {
-        if sessions == 0, session_ids?.isEmpty ?? true { return [] }
-        guard let ids = session_ids, ids.count == sessions else { return nil }
+        if sessionCount == 0, sessionIDs?.isEmpty ?? true { return [] }
+        guard let ids = sessionIDs, ids.count == sessionCount else { return nil }
         return Set(ids)
     }
 
     /// 两台设备的会话合并。云端缓存会互相重叠，所以两边 ID 都完整才能取并集，否则只能取较大的那个数。
     func merged(with other: DoubaoWorkRange) -> DoubaoWorkRange {
         guard let ours = knownIDs, let theirs = other.knownIDs else {
-            return DoubaoWorkRange(sessions: max(sessions, other.sessions))
+            return DoubaoWorkRange(sessionCount: max(sessionCount, other.sessionCount))
         }
         let combined = ours.union(theirs)
-        return DoubaoWorkRange(sessions: combined.count, session_ids: Array(combined))
+        return DoubaoWorkRange(sessionCount: combined.count, sessionIDs: Array(combined))
     }
 }
 
 struct DoubaoWorkQuotaWindow: Codable, Equatable {
-    let window_type: Int
-    let used_percent: Double
-    let start_time_ms: Int64
-    let end_time_ms: Int64
-    let less_than_one_percent: Bool
+    let windowCode: Int
+    let usedPercentRaw: Double
+    let startMs: Int64
+    let endMs: Int64
+    let underOnePercent: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case windowCode = "window_type", usedPercentRaw = "used_percent"
+        case startMs = "start_time_ms", endMs = "end_time_ms"
+        case underOnePercent = "less_than_one_percent"
+    }
 
     /// 公元 3000 年，比它还晚的时刻一定是坏数据。
     static let latestMillis: Int64 = 32_503_680_000_000
@@ -1168,22 +1412,22 @@ struct DoubaoWorkQuotaWindow: Codable, Equatable {
     /// 类型只认 1（当前时段）和 2（周）；百分比有限且在 0…100；时间不能为负、不能晚于 `latestMillis`，
     /// 有结束时间时不能早于开始时间。
     var isValid: Bool {
-        let knownType = (1...2).contains(window_type)
-        let percentOK = used_percent.isFinite && (0...100).contains(used_percent)
-        let timesOK = start_time_ms >= 0 && (0...Self.latestMillis).contains(end_time_ms)
-        let ordered = end_time_ms == 0 || end_time_ms >= start_time_ms
+        let knownType = (1...2).contains(windowCode)
+        let percentOK = usedPercentRaw.isFinite && (0...100).contains(usedPercentRaw)
+        let timesOK = startMs >= 0 && (0...Self.latestMillis).contains(endMs)
+        let ordered = endMs == 0 || endMs >= startMs
         return knownType && percentOK && timesOK && ordered
     }
 
-    var remaining: Double { 100 - used_percent }
+    var remainingPoints: Double { 100 - usedPercentRaw }
     /// 和 Claude、Codex 同一套叫法：当前时段 = 5h，另一个 = 周（`QuotaDialBuilder` 的窗口 id 同此）。
-    var windowID: String { window_type == 1 ? "5h" : "week" }
-    var label: String { window_type == 1 ? "5h" : L("周") }
-    var reset: Int? { end_time_ms > 0 ? Int(end_time_ms / 1000) : nil }
+    var windowID: String { windowCode == 1 ? "5h" : "week" }
+    var rowCaption: String { windowCode == 1 ? "5h" : L("周") }
+    var resetEpoch: Int? { endMs > 0 ? Int(endMs / 1000) : nil }
 
     func hasReset(now: Date = Date()) -> Bool {
-        guard let reset else { return false }
-        return reset <= Int(now.timeIntervalSince1970)
+        guard let resetEpoch else { return false }
+        return resetEpoch <= Int(now.timeIntervalSince1970)
     }
 }
 
@@ -1193,41 +1437,50 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
     struct Summary: Codable, Equatable {
         /// 1 = 套餐，2 = 创作额度包，3 = 赠送（官网 `QuotaBalanceCategory`）。
         let category: Int
-        let remaining: Double
+        let remainingPoints: Double
+
+        private enum CodingKeys: String, CodingKey {
+            case category, remainingPoints = "remaining"
+        }
     }
 
     struct Item: Codable, Equatable {
         let name: String
         let category: Int
-        let used: Double?
-        let total: Double?
-        let used_percent: Double?
-        let end_time_ms: Int64
+        let usedPoints: Double?
+        let totalPoints: Double?
+        let usedPercentRaw: Double?
+        let endMs: Int64
         /// 1 = 到点重置，2 = 到点作废（官网 `QuotaBalanceTimeType`）。
         let time_type: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case name, category, usedPoints = "used", totalPoints = "total"
+            case usedPercentRaw = "used_percent", endMs = "end_time_ms", time_type
+        }
 
         /// 名字不超过 40 个字；点数缺着可以，写了就得是非负有限数；百分比在 0…100；到期时间在合理范围内。
         var isValid: Bool {
             func sane(_ points: Double?) -> Bool { points.map { $0.isFinite && $0 >= 0 } ?? true }
-            let percentSane = used_percent.map { $0.isFinite && (0...100).contains($0) } ?? true
-            let expirySane = (0...DoubaoWorkQuotaWindow.latestMillis).contains(end_time_ms)
-            return name.count <= 40 && expirySane && sane(used) && sane(total) && percentSane
+            let percentSane = usedPercentRaw.map { $0.isFinite && (0...100).contains($0) } ?? true
+            let expirySane = (0...DoubaoWorkQuotaWindow.latestMillis).contains(endMs)
+            return name.count <= 40 && expirySane && sane(usedPoints) && sane(totalPoints) && percentSane
         }
 
         /// 到期（或重置）时刻，epoch 秒；没写时间为 nil。
-        var end: Int? { end_time_ms > 0 ? Int(end_time_ms / 1000) : nil }
+        var end: Int? { endMs > 0 ? Int(endMs / 1000) : nil }
 
         /// 剩余点数：给了已用就是「总量 − 已用」，只给了百分比就按总量折算；没有总量算不出。
-        var remaining: Double? {
-            guard let total else { return nil }
-            if let used { return max(0, total - used) }
-            return used_percent.map { total * (100 - $0) / 100 }
+        var remainingPoints: Double? {
+            guard let totalPoints else { return nil }
+            if let usedPoints { return max(0, totalPoints - usedPoints) }
+            return usedPercentRaw.map { totalPoints * (100 - $0) / 100 }
         }
 
         /// 剩余比例 0…100（画条用）：能算出点数就按点数，否则退回「100 − 已用百分比」。
         var remainingPercent: Double? {
-            if let total, total > 0, let points = remaining { return min(100, max(0, points / total * 100)) }
-            return used_percent.map { 100 - $0 }
+            if let totalPoints, totalPoints > 0, let points = remainingPoints { return min(100, max(0, points / totalPoints * 100)) }
+            return usedPercentRaw.map { 100 - $0 }
         }
 
         var displayName: String {
@@ -1235,17 +1488,21 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
         }
     }
 
-    let total: Double?
+    let totalPoints: Double?
     let summaries: [Summary]
     let items: [Item]
     let has_more: Bool
 
+    private enum CodingKeys: String, CodingKey {
+        case totalPoints = "total", summaries, items, has_more
+    }
+
     /// 总数和各类汇总都是非负有限数，汇总最多 8 类、额度包最多 20 个；总数和额度包至少得有一样。
     var isValid: Bool {
-        let totalSane = total.map { $0.isFinite && $0 >= 0 } ?? true
-        let summariesSane = summaries.count <= 8 && summaries.allSatisfy { $0.remaining.isFinite && $0.remaining >= 0 }
+        let totalSane = totalPoints.map { $0.isFinite && $0 >= 0 } ?? true
+        let summariesSane = summaries.count <= 8 && summaries.allSatisfy { $0.remainingPoints.isFinite && $0.remainingPoints >= 0 }
         let itemsSane = items.count <= 20 && items.allSatisfy(\.isValid)
-        let hasContent = total != nil || !items.isEmpty
+        let hasContent = totalPoints != nil || !items.isEmpty
         return totalSane && summariesSane && itemsSane && hasContent
     }
 
@@ -1254,18 +1511,18 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
     }
 
     /// 可用点数合计：官网给了总数就用它，否则把各包剩余加起来；都没有为 nil。
-    var available: Double? {
-        if let total { return total }
-        let perPackage = items.compactMap(\.remaining)
+    var isAvailable: Double? {
+        if let totalPoints { return totalPoints }
+        let perPackage = items.compactMap(\.remainingPoints)
         return perPackage.isEmpty ? nil : perPackage.reduce(0, +)
     }
 
     /// 剩余 / 已发放（0…100），菜单栏细条的长度。已发放 = 可用 + 各包已用。
     var remainingPercent: Double? {
-        guard let available else { return nil }
-        let issued = available + items.compactMap(\.used).reduce(0, +)
+        guard let isAvailable else { return nil }
+        let issued = isAvailable + items.compactMap(\.usedPoints).reduce(0, +)
         if issued <= 0 { return nil }
-        return min(100, max(0, available / issued * 100))
+        return min(100, max(0, isAvailable / issued * 100))
     }
 
     /// 先到期的在前；没有到期时间的排最后；到期时刻相同的保持原来的先后。
@@ -1283,10 +1540,10 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
 
     /// 界面只列前 `limit` 个包时，没列出的那些合计还剩多少点；没有隐藏的包、或不足 1 点时为 nil。
     func restRemaining(after limit: Int) -> Double? {
-        guard let available else { return nil }
+        guard let isAvailable else { return nil }
         let ordered = itemsByExpiry
-        let shown = ordered.prefix(limit).compactMap(\.remaining).reduce(0, +)
-        let leftover = available - shown
+        let shown = ordered.prefix(limit).compactMap(\.remainingPoints).reduce(0, +)
+        let leftover = isAvailable - shown
         let somethingHidden = ordered.count > limit || has_more
         return somethingHidden && leftover >= 1 ? leftover : nil
     }
@@ -1294,7 +1551,7 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
     /// 各类汇总写成一句，如「套餐 7,200 · 赠送 7,243」；没有认得的类别为 nil。
     var summaryText: String? {
         let pieces = summaries.compactMap { entry -> String? in
-            Self.categoryName(entry.category).map { "\($0) \(Fmt.grouped(Int(entry.remaining.rounded())))" }
+            Self.categoryName(entry.category).map { "\($0) \(Fmt.grouped(Int(entry.remainingPoints.rounded())))" }
         }
         return pieces.isEmpty ? nil : pieces.joined(separator: " · ")
     }
@@ -1302,30 +1559,35 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
 
 struct DoubaoWorkQuota: Codable {
     var version = 1
-    var status: String
-    var updated: Int?
-    var windows: [DoubaoWorkQuotaWindow]
+    var snapshotState: String
+    var updatedEpoch: Int?
+    var quotaWindows: [DoubaoWorkQuotaWindow]
     var balance: DoubaoWorkQuotaBalance?
+
+    private enum CodingKeys: String, CodingKey {
+        case version, snapshotState = "status", updatedEpoch = "updated", quotaWindows = "windows"
+        case balance
+    }
 
     private static let knownStatuses: Set<String> = ["connected", "login_required", "unavailable"]
 
-    init(status: String, updated: Int? = nil, windows: [DoubaoWorkQuotaWindow] = [],
+    init(snapshotState: String, updatedEpoch: Int? = nil, quotaWindows: [DoubaoWorkQuotaWindow] = [],
          balance: DoubaoWorkQuotaBalance? = nil) {
-        self.status = status
-        self.updated = updated
-        self.windows = windows
+        self.snapshotState = snapshotState
+        self.updatedEpoch = updatedEpoch
+        self.quotaWindows = quotaWindows
         self.balance = balance
     }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         version = try box.decode(Int.self, forKey: .version)
-        status = try box.decode(String.self, forKey: .status)
-        updated = try box.decodeIfPresent(Int.self, forKey: .updated)
-        windows = try box.value(.windows, default: [])
+        snapshotState = try box.decode(String.self, forKey: .snapshotState)
+        updatedEpoch = try box.decodeIfPresent(Int.self, forKey: .updatedEpoch)
+        quotaWindows = try box.value(.quotaWindows, default: [])
         balance = try box.decodeIfPresent(DoubaoWorkQuotaBalance.self, forKey: .balance)
         if !isWellFormed {
-            throw DecodingError.dataCorruptedError(forKey: .windows, in: box,
+            throw DecodingError.dataCorruptedError(forKey: .quotaWindows, in: box,
                                                    debugDescription: "Invalid Doubao quota snapshot")
         }
     }
@@ -1333,63 +1595,68 @@ struct DoubaoWorkQuota: Codable {
     /// 快照是否自洽：版本和状态认得、窗口最多两个且类型不重复、额度包合法，
     /// 并且「已连接」时确实读到了东西（有窗口或额度包，且有更新时间）。
     private var isWellFormed: Bool {
-        guard version == 1, Self.knownStatuses.contains(status) else { return false }
-        let kinds = Set(windows.map(\.window_type))
-        guard windows.count <= 2, kinds.count == windows.count, windows.allSatisfy(\.isValid) else { return false }
+        guard version == 1, Self.knownStatuses.contains(snapshotState) else { return false }
+        let kinds = Set(quotaWindows.map(\.windowCode))
+        guard quotaWindows.count <= 2, kinds.count == quotaWindows.count, quotaWindows.allSatisfy(\.isValid) else { return false }
         if let balance, !balance.isValid { return false }
-        guard status == "connected" else { return true }
-        return (!windows.isEmpty || balance != nil) && (updated ?? 0) > 0
+        guard snapshotState == "connected" else { return true }
+        return (!quotaWindows.isEmpty || balance != nil) && (updatedEpoch ?? 0) > 0
     }
 
     /// 只有额度包、没有窗口：界面按点数显示。
-    var packageOnly: Bool { windows.isEmpty && balance?.available != nil }
+    var packageOnly: Bool { quotaWindows.isEmpty && balance?.isAvailable != nil }
 
     /// 已连接，且读数在现在之前半小时到之后五分钟之间。
     func isFresh(now: Date = Date()) -> Bool {
-        guard status == "connected", let updated else { return false }
-        let secondsOld = Int(now.timeIntervalSince1970) - updated
+        guard snapshotState == "connected", let updatedEpoch else { return false }
+        let secondsOld = Int(now.timeIntervalSince1970) - updatedEpoch
         return (-300...1800).contains(secondsOld)
     }
 
     /// 菜单栏和卡片上的一句话：只有额度包时写可用点数，否则逐个写还没重置的窗口。
     var summary: String? {
         guard isFresh() else { return nil }
-        if packageOnly, let points = balance?.available {
+        if packageOnly, let points = balance?.isAvailable {
             return L("可用额度 %@", Fmt.grouped(Int(points.rounded())))
         }
-        let active = windows.filter { !$0.hasReset() }.sorted { $0.window_type < $1.window_type }
+        let active = quotaWindows.filter { !$0.hasReset() }.sorted { $0.windowCode < $1.windowCode }
         if active.isEmpty { return nil }
         let pieces = active.map { window -> String in
-            let reading = window.less_than_one_percent
+            let reading = window.underOnePercent
                 ? L("已用 <1%")
-                : "\(L("剩余")) \(String(format: "%g%%", window.remaining))"
-            return "\(window.label) \(reading)"
+                : "\(L("剩余")) \(String(format: "%g%%", window.remainingPoints))"
+            return "\(window.rowCaption) \(reading)"
         }
         return pieces.joined(separator: " · ")
     }
 }
 
 struct DoubaoWorkStat: Codable {
-    var ranges = DoubaoWorkRanges()
-    var source: String?
-    var updated: Int?
-    var quota: DoubaoWorkQuota?
+    var periods = DoubaoWorkRanges()
+    var dataSource: String?
+    var updatedEpoch: Int?
+    var quotaSnapshot: DoubaoWorkQuota?
+
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", dataSource = "source", updatedEpoch = "updated"
+        case quotaSnapshot = "quota"
+    }
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = box.lenient(forKey: .ranges, default: DoubaoWorkRanges())
-        source = box.lenient(forKey: .source)
-        updated = box.lenient(forKey: .updated)
-        quota = box.lenient(forKey: .quota)
+        periods = box.lenient(forKey: .periods, default: DoubaoWorkRanges())
+        dataSource = box.lenient(forKey: .dataSource)
+        updatedEpoch = box.lenient(forKey: .updatedEpoch)
+        quotaSnapshot = box.lenient(forKey: .quotaSnapshot)
     }
 
-    private var hasAccountQuota: Bool { quota?.windows.isEmpty == false || quota?.balance != nil }
+    private var hasAccountQuota: Bool { quotaSnapshot?.quotaWindows.isEmpty == false || quotaSnapshot?.balance != nil }
 
     /// 是否有活动按当前快照判断；选中的那个范围本来就可能是 0。
     var hasActivity: Bool {
-        hasAccountQuota || RangeKey.allCases.contains { ranges.get($0).sessions > 0 }
+        hasAccountQuota || RangeKey.allCases.contains { periods.get($0).sessionCount > 0 }
     }
 
     static func activityLabel(for range: RangeKey) -> String {
@@ -1408,20 +1675,24 @@ struct DoubaoWorkStat: Codable {
 /// Devin 的两半互不相干：`ranges` 来自 CLI 自己的会话库，`quota` 来自桌面端启动时写的套餐缓存。
 /// 哪一半缺了就是空的，不拿另一半顶。
 struct DevinStat: Codable {
-    var ranges: TokenUsageRanges
-    var quota: ProviderQuotaStat
+    var periods: TokenUsageRanges
+    var quotaSnapshot: ProviderQuotaStat
 
-    static var empty: DevinStat { DevinStat(ranges: .empty, quota: ProviderQuotaStat()) }
+    private enum CodingKeys: String, CodingKey {
+        case periods = "ranges", quotaSnapshot = "quota"
+    }
 
-    init(ranges: TokenUsageRanges, quota: ProviderQuotaStat) {
-        self.ranges = ranges
-        self.quota = quota
+    static var empty: DevinStat { DevinStat(periods: .empty, quotaSnapshot: ProviderQuotaStat()) }
+
+    init(periods: TokenUsageRanges, quotaSnapshot: ProviderQuotaStat) {
+        self.periods = periods
+        self.quotaSnapshot = quotaSnapshot
     }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(ranges: box.lenient(forKey: .ranges, default: .empty),
-                  quota: box.lenient(forKey: .quota, default: ProviderQuotaStat()))
+        self.init(periods: box.lenient(forKey: .periods, default: .empty),
+                  quotaSnapshot: box.lenient(forKey: .quotaSnapshot, default: ProviderQuotaStat()))
     }
 }
 
@@ -1477,102 +1748,105 @@ extension Boxed: Encodable where Value: Encodable {
 
 struct Usage: Codable {
     /// 各额度来源的账户指纹（换号检测用）。
-    var quotaIdentity: [String: String] = [:]
-    @Boxed var claude: ClaudeStat
-    @Boxed var codex: CodexStat
-    @Boxed var gemini: GeminiStat
-    @Boxed var grok: GrokStat
-    @Boxed var grokBot: GrokBotStat
-    @Boxed var doubaoWork: DoubaoWorkStat
-    @Boxed var qoderwork: QoderStat
-    @Boxed var qoder: QoderIdeStat
-    @Boxed var qodercli: QoderStat
+    var accountFingerprints: [String: String] = [:]
+    @Boxed var claudeStat: ClaudeStat
+    @Boxed var codexStat: CodexStat
+    @Boxed var geminiStat: GeminiStat
+    @Boxed var grokStat: GrokStat
+    @Boxed var grokBotStat: GrokBotStat
+    @Boxed var doubaoWorkStat: DoubaoWorkStat
+    @Boxed var qoderworkStat: QoderStat
+    @Boxed var qoderStat: QoderIdeStat
+    @Boxed var qodercliStat: QoderStat
     /// Qoder 国内版（~/.qoder-cn），和 Qoder CLI 同格式、单独统计。
-    @Boxed var qodercliCN: QoderStat
-    @Boxed var hermes: HermesStat
-    @Boxed var zcode: TokenUsageStat
-    @Boxed var mimocode: TokenUsageStat
-    @Boxed var openclaw: OpenClawStat
-    @Boxed var pi: TokenUsageStat
-    @Boxed var prime_agent: TokenUsageStat
-    @Boxed var workbuddy: TokenUsageStat
-    @Boxed var workbuddyAI: TokenUsageStat
-    @Boxed var codebuddy: TokenUsageStat
-    @Boxed var deepseekHarness: TokenUsageStat
-    @Boxed var opencode: OpenCodeStat
-    @Boxed var qwencode: TokenUsageStat
-    @Boxed var qwenwork: QwenWorkQuota
-    @Boxed var kimicode: KimiCodeStat
-    @Boxed var musecode: TokenUsageStat
-    @Boxed var cmdcode: TokenUsageStat
-    @Boxed var copilot: TokenUsageStat
-    @Boxed var devin: DevinStat
-    @Boxed var minimax: MiniMaxStat
-    @Boxed var antigravity: ProviderQuotaStat
-    @Boxed var cursor: ProviderQuotaStat
-    @Boxed var zed: ProviderQuotaStat
-    @Boxed var sub2api: ProviderQuotaStat
-    @Boxed var zai: ProviderQuotaStat
+    @Boxed var qodercliCNStat: QoderStat
+    @Boxed var hermesStat: HermesStat
+    @Boxed var zcodeStat: TokenUsageStat
+    @Boxed var mimocodeStat: TokenUsageStat
+    @Boxed var openclawStat: OpenClawStat
+    @Boxed var piStat: TokenUsageStat
+    @Boxed var primeAgentStat: TokenUsageStat
+    @Boxed var workbuddyStat: TokenUsageStat
+    @Boxed var workbuddyAIStat: TokenUsageStat
+    @Boxed var codebuddyStat: TokenUsageStat
+    @Boxed var deepseekHarnessStat: TokenUsageStat
+    @Boxed var opencodeStat: OpenCodeStat
+    @Boxed var qwencodeStat: TokenUsageStat
+    @Boxed var qwenworkStat: QwenWorkQuota
+    @Boxed var kimicodeStat: KimiCodeStat
+    @Boxed var musecodeStat: TokenUsageStat
+    @Boxed var cmdcodeStat: TokenUsageStat
+    @Boxed var copilotStat: TokenUsageStat
+    @Boxed var devinStat: DevinStat
+    @Boxed var minimaxStat: MiniMaxStat
+    @Boxed var antigravityStat: ProviderQuotaStat
+    @Boxed var cursorStat: ProviderQuotaStat
+    @Boxed var zedStat: ProviderQuotaStat
+    @Boxed var sub2apiStat: ProviderQuotaStat
+    @Boxed var zaiStat: ProviderQuotaStat
 
-    enum CodingKeys: String, CodingKey {
-        case quotaIdentity = "quota_identity"
-        case grokBot = "grok_bot"
-        case doubaoWork = "doubaowork"
-        case qodercliCN = "qodercli_cn"
-        case workbuddyAI = "workbuddy_ai"
-        case deepseekHarness = "deepseek_harness"
-        case claude, codex, gemini, grok, hermes, openclaw, opencode
-        case qoder, qoderwork, qodercli, zcode, mimocode, pi, prime_agent, workbuddy, codebuddy
-        case qwencode, qwenwork, kimicode, musecode, cmdcode, copilot, devin, minimax
-        case antigravity, cursor, zed, sub2api, zai
+    private enum CodingKeys: String, CodingKey {
+        case accountFingerprints = "quota_identity", claudeStat = "claude", codexStat = "codex"
+        case geminiStat = "gemini", grokStat = "grok", grokBotStat = "grok_bot"
+        case doubaoWorkStat = "doubaowork", qoderworkStat = "qoderwork", qoderStat = "qoder"
+        case qodercliStat = "qodercli", qodercliCNStat = "qodercli_cn", hermesStat = "hermes"
+        case zcodeStat = "zcode", mimocodeStat = "mimocode", openclawStat = "openclaw"
+        case piStat = "pi", primeAgentStat = "prime_agent", workbuddyStat = "workbuddy"
+        case workbuddyAIStat = "workbuddy_ai", codebuddyStat = "codebuddy"
+        case deepseekHarnessStat = "deepseek_harness", opencodeStat = "opencode"
+        case qwencodeStat = "qwencode", qwenworkStat = "qwenwork", kimicodeStat = "kimicode"
+        case musecodeStat = "musecode", cmdcodeStat = "cmdcode", copilotStat = "copilot"
+        case devinStat = "devin", minimaxStat = "minimax", antigravityStat = "antigravity"
+        case cursorStat = "cursor", zedStat = "zed", sub2apiStat = "sub2api", zaiStat = "zai"
     }
+
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        quotaIdentity = box.lenient(forKey: .quotaIdentity, default: [:])
+        accountFingerprints = box.lenient(forKey: .accountFingerprints, default: [:])
 
         // 会报错的字段按旧版先后解码：几个字段同时坏时，报出来的是同一个错。
         // 主力工具缺了说明数据不完整，整份不收；后来加的工具旧快照里没有就是空的，写坏了照样报错。
         func tokens(_ key: CodingKeys) throws -> TokenUsageStat {
-            try box.value(key, default: TokenUsageStat(ranges: .empty))
+            try box.value(key, default: TokenUsageStat(periods: .empty))
         }
-        claude = try box.decode(ClaudeStat.self, forKey: .claude)
-        codex = try box.decode(CodexStat.self, forKey: .codex)
-        gemini = try box.decode(GeminiStat.self, forKey: .gemini)
-        grok = try box.decode(GrokStat.self, forKey: .grok)
-        grokBot = try box.value(.grokBot, default: .empty)
-        hermes = try box.decode(HermesStat.self, forKey: .hermes)
-        zcode = try tokens(.zcode)
-        mimocode = try tokens(.mimocode)
-        openclaw = try box.decode(OpenClawStat.self, forKey: .openclaw)
-        pi = try tokens(.pi)
-        prime_agent = try tokens(.prime_agent)
-        workbuddy = try tokens(.workbuddy)
-        workbuddyAI = try tokens(.workbuddyAI)
-        codebuddy = try tokens(.codebuddy)
-        deepseekHarness = try tokens(.deepseekHarness)
-        opencode = try box.decode(OpenCodeStat.self, forKey: .opencode)
-        qwencode = try tokens(.qwencode)
-        kimicode = try box.value(.kimicode, default: KimiCodeStat(ranges: .empty))
-        musecode = try tokens(.musecode)
-        cmdcode = try tokens(.cmdcode)
-        copilot = try tokens(.copilot)
-        antigravity = try box.value(.antigravity, default: ProviderQuotaStat())
-        cursor = try box.value(.cursor, default: ProviderQuotaStat())
-        zed = try box.value(.zed, default: ProviderQuotaStat())
-        sub2api = try box.value(.sub2api, default: ProviderQuotaStat())
-        zai = try box.value(.zai, default: ProviderQuotaStat())
+        claudeStat = try box.decode(ClaudeStat.self, forKey: .claudeStat)
+        codexStat = try box.decode(CodexStat.self, forKey: .codexStat)
+        geminiStat = try box.decode(GeminiStat.self, forKey: .geminiStat)
+        grokStat = try box.decode(GrokStat.self, forKey: .grokStat)
+        grokBotStat = try box.value(.grokBotStat, default: .empty)
+        hermesStat = try box.decode(HermesStat.self, forKey: .hermesStat)
+        zcodeStat = try tokens(.zcodeStat)
+        mimocodeStat = try tokens(.mimocodeStat)
+        openclawStat = try box.decode(OpenClawStat.self, forKey: .openclawStat)
+        piStat = try tokens(.piStat)
+        primeAgentStat = try tokens(.primeAgentStat)
+        workbuddyStat = try tokens(.workbuddyStat)
+        workbuddyAIStat = try tokens(.workbuddyAIStat)
+        codebuddyStat = try tokens(.codebuddyStat)
+        deepseekHarnessStat = try tokens(.deepseekHarnessStat)
+        opencodeStat = try box.decode(OpenCodeStat.self, forKey: .opencodeStat)
+        qwencodeStat = try tokens(.qwencodeStat)
+        kimicodeStat = try box.value(.kimicodeStat, default: KimiCodeStat(periods: .empty))
+        musecodeStat = try tokens(.musecodeStat)
+        cmdcodeStat = try tokens(.cmdcodeStat)
+        copilotStat = try tokens(.copilotStat)
+        antigravityStat = try box.value(.antigravityStat, default: ProviderQuotaStat())
+        cursorStat = try box.value(.cursorStat, default: ProviderQuotaStat())
+        zedStat = try box.value(.zedStat, default: ProviderQuotaStat())
+        sub2apiStat = try box.value(.sub2apiStat, default: ProviderQuotaStat())
+        zaiStat = try box.value(.zaiStat, default: ProviderQuotaStat())
 
         // 这几项读不出来就当空的，不连累整份数据；QoderWork 只读自己的键，不拿 Qoder 兜底
-        let noQoder = QoderStat(ranges: .empty, model: nil)
-        doubaoWork = box.lenient(forKey: .doubaoWork, default: DoubaoWorkStat())
-        qoderwork = box.lenient(forKey: .qoderwork, default: noQoder)
-        qoder = box.lenient(forKey: .qoder, default: QoderIdeStat(ranges: .empty, model: nil))
-        qodercli = box.lenient(forKey: .qodercli, default: noQoder)
-        qodercliCN = box.lenient(forKey: .qodercliCN, default: noQoder)
-        qwenwork = box.lenient(forKey: .qwenwork, default: QwenWorkQuota())
-        devin = box.lenient(forKey: .devin, default: .empty)
-        minimax = box.lenient(forKey: .minimax, default: .empty)
+        let noQoder = QoderStat(periods: .empty, activeModel: nil)
+        doubaoWorkStat = box.lenient(forKey: .doubaoWorkStat, default: DoubaoWorkStat())
+        qoderworkStat = box.lenient(forKey: .qoderworkStat, default: noQoder)
+        qoderStat = box.lenient(forKey: .qoderStat, default: QoderIdeStat(periods: .empty, activeModel: nil))
+        qodercliStat = box.lenient(forKey: .qodercliStat, default: noQoder)
+        qodercliCNStat = box.lenient(forKey: .qodercliCNStat, default: noQoder)
+        qwenworkStat = box.lenient(forKey: .qwenworkStat, default: QwenWorkQuota())
+        devinStat = box.lenient(forKey: .devinStat, default: .empty)
+        minimaxStat = box.lenient(forKey: .minimaxStat, default: .empty)
     }
 }
 

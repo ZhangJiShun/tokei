@@ -46,8 +46,8 @@ struct UsageCardOrderingCheck {
         }
 
         // 只有账本里的 Codex 用量（没有实时会话信息）也要算作有用量
-        let ledgerOnly = usage.codex.ranges.get(.today)
-        if ledgerOnly.sessions != 0 || !ledgerOnly.hasUsage || CodexRange().hasUsage {
+        let ledgerOnly = usage.codexStat.periods.get(.today)
+        if ledgerOnly.sessionCount != 0 || !ledgerOnly.hasUsage || CodexRange().hasUsage {
             fail("Codex 账本里的 token 在没有实时会话信息时也必须可见")
         }
         print("usage card ordering checks passed (\(scenario.cases.count) totals, \(scenario.orders.count) orders)")

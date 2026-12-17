@@ -52,7 +52,7 @@ struct UsageSummaryBuilderCheck {
         let miniMax = UsageSummaryBuilder.line(forToolID: "minimax", usage: usage, range: .today, visibility: .allVisible)
         try check(miniMax?.name == "MiniMax Code" && miniMax?.tokens == 99_000 && miniMax?.sessions == 4,
                   "按 id 取 MiniMax 一行")
-        try check(usage.minimax.quota.available, "MiniMax 的额度和用量能一起解码")
+        try check(usage.minimaxStat.quotaSnapshot.isAvailable, "MiniMax 的额度和用量能一起解码")
 
         let gemini = UsageSummaryBuilder.line(forToolID: "gemini", usage: usage, range: .today, visibility: .allVisible)
         try check(gemini?.tokens == 90 + 15 + 30 + 6 && gemini?.reason == 6, "Gemini 把 thoughts 当推理算进总数")
@@ -62,7 +62,7 @@ struct UsageSummaryBuilderCheck {
         try check(!UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: quiet)
             .contains { $0.id == "gemini" }, "关掉的工具不出现")
 
-        try check(usage.openclaw.ranges.today.reason == 0, "旧版 OpenClaw 数据没有 reason 时按 0 解码")
+        try check(usage.openclawStat.periods.today.reasoningTokens == 0, "旧版 OpenClaw 数据没有 reason 时按 0 解码")
         let openClaw = UsageSummaryBuilder.line(forToolID: "openclaw", usage: usage, range: .year, visibility: .allVisible)
         try check(openClaw?.tokens == 9 && openClaw?.reason == 9, "OpenClaw 的推理 token 进总数")
 
@@ -99,9 +99,9 @@ struct UsageSummaryBuilderCheck {
         try check(week.contains("Tokei 用量 · 本周") && week.contains("$5.50"), "本周用本周的数：\(week)")
 
         var mixed = usage
-        mixed.deepseekHarness.ranges.today.cost = 0.42
-        mixed.deepseekHarness.ranges.today.cost_cny = 3.10
-        mixed.deepseekHarness.ranges.today.in = 80
+        mixed.deepseekHarnessStat.periods.today.costUSD = 0.42
+        mixed.deepseekHarnessStat.periods.today.costYuan = 3.10
+        mixed.deepseekHarnessStat.periods.today.inputTokens = 80
         try check(UsageSummaryBuilder.text(usage: mixed, range: .today, visibility: .allVisible).contains("¥3.10"),
                   "人民币成本照原币写出来")
         let mixedTotals = UsageSummaryBuilder.totals(
@@ -127,12 +127,12 @@ struct UsageSummaryBuilderCheck {
 
     private static func checkAccountLevelTools(_ usage: Usage) throws {
         var ranges = TokenUsageRanges.empty
-        ranges.today = TokenUsageRange(tokens: 64_000, hit: 20.0, in: 40_000, out: 12_000, cr: 12_000, cw: 0,
-                                       reason: 0, cost: 1.10, requests: 30)
+        ranges.today = TokenUsageRange(tokensReported: 64_000, cacheHitRate: 20.0, inputTokens: 40_000, outputTokens: 12_000, cacheReadTokens: 12_000, cacheWriteTokens: 0,
+                                       reasoningTokens: 0, costUSD: 1.10, requestCount: 30)
         var withAccounts = usage
-        withAccounts.cursor.available = true
-        withAccounts.cursor.usage = TokenUsageStat(ranges: ranges)
-        withAccounts.zai.usage = TokenUsageStat(ranges: ranges)
+        withAccounts.cursorStat.isAvailable = true
+        withAccounts.cursorStat.usageStats = TokenUsageStat(periods: ranges)
+        withAccounts.zaiStat.usageStats = TokenUsageStat(periods: ranges)
 
         let cursor = UsageSummaryBuilder.line(forToolID: "cursor", usage: withAccounts, range: .today,
                                               visibility: .allVisible)
@@ -154,10 +154,10 @@ struct UsageSummaryBuilderCheck {
 
     private static func checkSpecialTools(_ usage: Usage) throws {
         var ranges = TokenUsageRanges.empty
-        ranges.today = TokenUsageRange(in: 70, out: 18, cr: 40, cw: 5, reason: 4, cost: 0.9, credits: 3,
-                                       sessions: 2, coverage: "output_only")
+        ranges.today = TokenUsageRange(inputTokens: 70, outputTokens: 18, cacheReadTokens: 40, cacheWriteTokens: 5, reasoningTokens: 4, costUSD: 0.9, creditPoints: 3,
+                                       sessionCount: 2, coverageNote: "output_only")
         var withCopilot = usage
-        withCopilot.copilot = TokenUsageStat(ranges: ranges)
+        withCopilot.copilotStat = TokenUsageStat(periods: ranges)
         let copilot = UsageSummaryBuilder.line(forToolID: "copilot", usage: withCopilot, range: .today,
                                                visibility: .allVisible)
         try check(copilot?.tokens == 18 + 4, "Copilot 只算输出和推理")
@@ -175,9 +175,9 @@ struct UsageSummaryBuilderCheck {
 
         // Muse Code 的推理已经算在输出里，合计不能再加一遍；推理格照写。
         var museRanges = TokenUsageRanges.empty
-        museRanges.today = TokenUsageRange(in: 50, out: 30, cr: 10, cw: 2, reason: 8, cost: 0.2, sessions: 1)
+        museRanges.today = TokenUsageRange(inputTokens: 50, outputTokens: 30, cacheReadTokens: 10, cacheWriteTokens: 2, reasoningTokens: 8, costUSD: 0.2, sessionCount: 1)
         var withMuse = usage
-        withMuse.musecode = TokenUsageStat(ranges: museRanges)
+        withMuse.musecodeStat = TokenUsageStat(periods: museRanges)
         let muse = UsageSummaryBuilder.line(forToolID: "musecode", usage: withMuse, range: .today,
                                             visibility: .allVisible)
         try check(muse?.tokens == 50 + 30 + 10 + 2, "Muse Code 合计不重复加推理：\(muse?.tokens ?? -1)")
@@ -185,10 +185,10 @@ struct UsageSummaryBuilderCheck {
 
         // Qoder CLI / CN 用 CLI 给的精确 token（输入 + 输出 + 缓存读 + 缓存写），各格照写。
         var cliRanges = QoderRanges.empty
-        cliRanges.today = QoderRange(in: 40, out: 12, cr: 300, cw: 6, sessions: 2)
+        cliRanges.today = QoderRange(inputTokens: 40, outputTokens: 12, cacheReadTokens: 300, cacheWriteTokens: 6, sessionCount: 2)
         var withCli = usage
-        withCli.qodercli.ranges = cliRanges
-        withCli.qodercliCN.ranges = cliRanges
+        withCli.qodercliStat.periods = cliRanges
+        withCli.qodercliCNStat.periods = cliRanges
         for (id, name) in [("qodercli", "Qoder CLI"), ("qodercli_cn", "Qoder CN")] {
             let cli = UsageSummaryBuilder.line(forToolID: id, usage: withCli, range: .today, visibility: .allVisible)
             try check(cli?.name == name && cli?.tokens == 40 + 12 + 300 + 6, "\(name) 合计用精确 token")
@@ -197,9 +197,9 @@ struct UsageSummaryBuilderCheck {
         }
 
         var botRanges = QoderRanges.empty
-        botRanges.last_week = QoderRange(sessions: 0, calls: 27, turns: 27)
+        botRanges.previousWeek = QoderRange(sessionCount: 0, callCount: 27, turnCount: 27)
         var withBot = usage
-        withBot.grokBot.ranges = botRanges
+        withBot.grokBotStat.periods = botRanges
         let bot = UsageSummaryBuilder.line(forToolID: "grok-bot", usage: withBot, range: .lastWeek,
                                            visibility: .allVisible)
         try check(bot?.name == "Grok Bot" && bot?.calls == 27, "Grok Bot 没有账号用量时用本机调用数")
@@ -213,12 +213,12 @@ struct UsageSummaryBuilderCheck {
         try check(nativeMoney(0.004) == "<$0.01", "不足一分不能写成 $0.00")
         try check(nativeMoney(0) == "$0.00", "零就是零")
         let money = try JSONDecoder().decode(TokenUsageRange.self, from: Data(#"{"cost":0.42,"cost_cny":3.1}"#.utf8))
-        try check(money.cost == 0.42 && money.cost_cny == 3.1, "两种币种都能解码")
+        try check(money.costUSD == 0.42 && money.costYuan == 3.1, "两种币种都能解码")
 
         let stale = try JSONDecoder().decode(CodexReserveQuota.self, from: Data(#"{"used_percent":61,"stale":true}"#.utf8))
-        try check(stale.usedPercent == 61 && stale.stale == true, "Reserve 额度的过期标记能解码")
+        try check(stale.usedPercent == 61 && stale.staleFlag == true, "Reserve 额度的过期标记能解码")
         let legacy = try JSONDecoder().decode(CodexReserveQuota.self, from: Data(#"{"used_percent":61}"#.utf8))
-        try check(legacy.stale == nil, "旧数据没有过期标记照样能解码")
+        try check(legacy.staleFlag == nil, "旧数据没有过期标记照样能解码")
 
         // 主题色按展示名取；漏登记的工具会掉进默认灰。
         let gray = NSColor(Theme.tTertiary)

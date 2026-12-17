@@ -292,7 +292,7 @@ struct ReminderPopover: View {
 
     private func edit(_ e: SubscriptionEntry) {
         if let org = SubscriptionCatalog.claudeOrg(e),
-           let account = usage?.claude.accounts?.first(where: { $0.org.lowercased() == org }) {
+           let account = usage?.claudeStat.accountRows?.first(where: { $0.orgKey.lowercased() == org }) {
             ClaudeAccountProfileEditor.present(for: account) { onDataChanged() }
         } else {
             SubscriptionDateEditor.present(for: e)

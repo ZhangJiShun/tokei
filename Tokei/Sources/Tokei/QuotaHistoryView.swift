@@ -127,7 +127,7 @@ struct QuotaHistoryView: View, Equatable {
             if !daily {
                 ChoiceSegmented(options: trajectoryOptions, selection: trajectoryBinding, badge: { choice in
                     guard case let .claudeAccount(org) = choice else { return nil }
-                    return accounts.first { $0.org == org }?.number
+                    return accounts.first { $0.orgKey == org }?.accountBadge
                 })
             }
             ChoiceSegmented(options: spanOptions, selection: $selection.span)
@@ -144,7 +144,7 @@ struct QuotaHistoryView: View, Equatable {
     private var trajectoryOptions: [(id: Trajectory, label: String)] {
         QuotaHistoryTool.allCases.flatMap { tool -> [(id: Trajectory, label: String)] in
             guard tool == .claude, accounts.count >= 2 else { return [(id: .tool(tool), label: tool.rawValue)] }
-            return accounts.liveFirst.map { (id: .claudeAccount($0.org), label: "Claude") }
+            return accounts.liveFirst.map { (id: .claudeAccount($0.orgKey), label: "Claude") }
         }
     }
 
@@ -166,8 +166,8 @@ struct QuotaHistoryView: View, Equatable {
     /// 轨迹在看哪个 Claude 账号：选过的，否则当前登录的，再否则编号最小的；不是 Claude 或只有一个账号时为 nil。
     private var effectiveAccount: String? {
         guard selection.tool == .claude, accounts.count >= 2 else { return nil }
-        if let chosen = selection.account, accounts.contains(where: { $0.org == chosen }) { return chosen }
-        return (accounts.first(where: \.live) ?? accounts.min { $0.number < $1.number })?.org
+        if let chosen = selection.account, accounts.contains(where: { $0.orgKey == chosen }) { return chosen }
+        return (accounts.first(where: \.isSignedIn) ?? accounts.min { $0.accountBadge < $1.accountBadge })?.orgKey
     }
 
     /// 轨迹里有读数的 Antigravity 模型组；一个都没有时用 Gemini、Claude/GPT 两组占位。
@@ -309,7 +309,7 @@ struct QuotaCycleSection: View {
     /// 周期属于哪块卡。普通周期就是工具 id；Claude 多账号按账号编号（claude#1），编号对不上用组织 ID 前 8 位。
     private func cardKey(_ cycle: QuotaCycle) -> String {
         guard let org = cycle.account else { return cycle.toolID }
-        if let account = accounts.first(where: { $0.org == org }) { return "\(cycle.toolID)#\(account.number)" }
+        if let account = accounts.first(where: { $0.orgKey == org }) { return "\(cycle.toolID)#\(account.accountBadge)" }
         return "\(cycle.toolID)@\(org.prefix(8))"
     }
 
@@ -318,7 +318,7 @@ struct QuotaCycleSection: View {
     }
 
     private func account(_ key: String) -> ClaudeAccountStat? {
-        accountNumber(key).flatMap { number in accounts.first { $0.number == number } }
+        accountNumber(key).flatMap { number in accounts.first { $0.accountBadge == number } }
     }
 
     /// 卡片键去掉账号后缀就是工具 id。
@@ -333,7 +333,7 @@ struct QuotaCycleSection: View {
             guard id == "claude" else { return present.contains(id) ? [id] : [] }
             return present
                 .filter { $0 == "claude" || $0.hasPrefix("claude#") || $0.hasPrefix("claude@") }
-                .sorted { (account($0)?.live == true ? 0 : 1, $0) < (account($1)?.live == true ? 0 : 1, $1) }
+                .sorted { (account($0)?.isSignedIn == true ? 0 : 1, $0) < (account($1)?.isSignedIn == true ? 0 : 1, $1) }
         }
     }
 
@@ -461,9 +461,9 @@ struct QuotaCycleSection: View {
                 if let number = accountNumber(key) {
                     AccountBadge(number: number, tint: tint(cycle.toolID))
                     if let signedIn {
-                        Text(signedIn.live ? L("当前登录") : L("未登录"))
+                        Text(signedIn.isSignedIn ? L("当前登录") : L("未登录"))
                             .font(.system(size: Theme.fontSize(10), weight: .medium))
-                            .foregroundStyle(signedIn.live ? Theme.okGreen : Theme.warnOrange)
+                            .foregroundStyle(signedIn.isSignedIn ? Theme.okGreen : Theme.warnOrange)
                     }
                 }
                 Spacer()
@@ -498,9 +498,9 @@ struct QuotaCycleSection: View {
             .font(.num(Theme.fontSize(9.5)))
             .foregroundStyle(Theme.tTertiary)
             if let signedIn {
-                if !signedIn.live {
+                if !signedIn.isSignedIn {
                     Text(L("未登录：额度读数停在 %@，重置倒计时照常走；登录这个账号后自动更新。",
-                           signedIn.q_updated.map { Fmt.reset($0) } ?? "—"))
+                           signedIn.quotaUpdatedAt.map { Fmt.reset($0) } ?? "—"))
                         .font(.system(size: Theme.fontSize(9.5)))
                         .foregroundStyle(Theme.warnOrange)
                         .wrapsLines()

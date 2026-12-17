@@ -20,12 +20,12 @@ class DoubaoWorkSwiftTests(TestCase):
         for retired in ("当前时段额度", "7 天额度"):
             self.assertNotIn(retired, model)
         expectations = {
-            "模型里的窗口名": (model, 'window_type == 1 ? "5h" : L("周")', True),
+            "模型里的窗口名": (model, 'windowCode == 1 ? "5h" : L("周")', True),
             "通用窗口读数认识豆包": (dial, 'case "doubaowork":', True),
             "过期读数保留并标过期": (dial, "stale: !q.isFresh()", True),
             "悬停和菜单栏没有自拼窗口": (dynamic, 'id: "doubao\\(', False),
             "菜单栏用统一的额度说明": (dynamic, "doubaoQuotaNote", True),
-            "总览详情的窗口标题": (panel, 'window.window_type == 1 ? L("5h 剩余") : L("周 剩余")', True),
+            "总览详情的窗口标题": (panel, 'window.windowCode == 1 ? L("5h 剩余") : L("周 剩余")', True),
         }
         for label, (text, needle, present) in expectations.items():
             with self.subTest(label):

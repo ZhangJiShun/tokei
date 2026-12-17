@@ -138,13 +138,13 @@ enum PeerReloadCheck {{
         let r1 = mgr.loadPeers()
         precondition(r1.peers.count == 1 && r1.issues.isEmpty, "loadPeers r1 failed: \\(r1.issues)")
         let m1 = SyncManager.merge(local: local, peers: r1.peers)
-        precondition(m1.claude.ranges.today.in == 150, "merge m1 failed: \\(m1.claude.ranges.today.in)")
+        precondition(m1.claudeStat.periods.today.inputTokens == 150, "merge m1 failed: \\(m1.claudeStat.periods.today.inputTokens)")
 
         try writePeer(input: 250, ts: now + 10)
         let r2 = mgr.loadPeers()
         precondition(r2.peers.count == 1 && r2.issues.isEmpty, "loadPeers r2 failed: \\(r2.issues)")
         let m2 = SyncManager.merge(local: local, peers: r2.peers)
-        precondition(m2.claude.ranges.today.in == 350, "merge m2 failed: \\(m2.claude.ranges.today.in)")
+        precondition(m2.claudeStat.periods.today.inputTokens == 350, "merge m2 failed: \\(m2.claudeStat.periods.today.inputTokens)")
         print("peer-reload-ok")
     }}
 }}
@@ -354,8 +354,8 @@ final class SyncManager {
     static func resolvedSyncDir(_ cfg: SyncConfig) -> String { cfg.sync_dir }
     static func merge(local: Usage, peers: [PeerDevice]) -> Usage {
         var merged = local
-        let peerIn = peers.reduce(0) { $0 + $1.usage.claude.ranges.today.in }
-        merged.claude.ranges.today.in += peerIn
+        let peerIn = peers.reduce(0) { $0 + $1.usage.claudeStat.periods.today.inputTokens }
+        merged.claudeStat.periods.today.inputTokens += peerIn
         return merged
     }
 
@@ -474,7 +474,7 @@ enum StoreTimingBehaviorCheck {
                 DispatchQueue.main.async { cb(try! makeUsage(claudeTodayIn: 100)) }
             }
             store.refresh()
-            pumpMainUntil { !store.isRefreshRunning && store.usage?.claude.ranges.today.in == 110 }
+            pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 110 }
             precondition(QuotaHistoryStore.shared.count == 1, "Initial full refresh should record 1 history point")
 
             var pendingLoadCallback: ((Usage?) -> Void)?
@@ -502,10 +502,10 @@ enum StoreTimingBehaviorCheck {
 
             // 现在让完整刷新返回新值 200，最终应为 200 + 50 = 250，且仅记录 2 次历史
             pendingLoadCallback?(try makeUsage(claudeTodayIn: 200))
-            pumpMainUntil { !store.isRefreshRunning && store.usage?.claude.ranges.today.in == 250 }
+            pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 250 }
             pumpMain(for: 0.08)
-            precondition(store.localUsage?.claude.ranges.today.in == 200)
-            precondition(store.usage?.claude.ranges.today.in == 250)
+            precondition(store.localUsage?.claudeStat.periods.today.inputTokens == 200)
+            precondition(store.usage?.claudeStat.periods.today.inputTokens == 250)
             precondition(QuotaHistoryStore.shared.count == 2, "Expected 2 history captures, got \\(QuotaHistoryStore.shared.count)")
             print("case1-ok")
         }
@@ -523,7 +523,7 @@ enum StoreTimingBehaviorCheck {
                 DispatchQueue.main.async { cb(try! makeUsage(claudeTodayIn: 100)) }
             }
             store.refresh()
-            pumpMainUntil { !store.isRefreshRunning && store.usage?.claude.ranges.today.in == 110 }
+            pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 110 }
             let initialSuccessAt = store.lastLocalSuccessAt
 
             // 阻塞 peer-only reload 的 loadPeers
@@ -558,7 +558,7 @@ enum StoreTimingBehaviorCheck {
             // lastLocalSuccessAt 在新结果发布前绝对不能提前更新！
             pumpMain(for: 0.08)
             precondition(
-                store.localUsage?.claude.ranges.today.in == 100,
+                store.localUsage?.claudeStat.periods.today.inputTokens == 100,
                 "While peer-only merge holds the stage, localUsage should still be 100"
             )
             precondition(
@@ -572,11 +572,11 @@ enum StoreTimingBehaviorCheck {
 
             // 放行第一次 peer-only merge，随后排队的完整刷新 300 应串行执行并成为最终结果
             releasePeer.signal()
-            pumpMainUntil { !store.isRefreshRunning && store.localUsage?.claude.ranges.today.in == 300 }
+            pumpMainUntil { !store.isRefreshRunning && store.localUsage?.claudeStat.periods.today.inputTokens == 300 }
             pumpMain(for: 0.08)
             precondition(store.syncManager.maxConcurrentLoadPeers == 1, "Merges must remain strictly serialized")
-            precondition(store.localUsage?.claude.ranges.today.in == 300, "New local 300 must not be overwritten by old 100")
-            precondition(store.usage?.claude.ranges.today.in == 360, "Expected 300 + 60 = 360, got \\(store.usage?.claude.ranges.today.in ?? -1)")
+            precondition(store.localUsage?.claudeStat.periods.today.inputTokens == 300, "New local 300 must not be overwritten by old 100")
+            precondition(store.usage?.claudeStat.periods.today.inputTokens == 360, "Expected 300 + 60 = 360, got \\(store.usage?.claudeStat.periods.today.inputTokens ?? -1)")
             precondition(store.lastLocalSuccessAt != initialSuccessAt, "lastLocalSuccessAt should advance once 300 publishes")
             precondition(QuotaHistoryStore.shared.count == 2, "Peer-only reload must not record extra history; expected 2, got \\(QuotaHistoryStore.shared.count)")
             print("case2-ok")
@@ -594,7 +594,7 @@ enum StoreTimingBehaviorCheck {
                 DispatchQueue.main.async { cb(try! makeUsage(claudeTodayIn: 100)) }
             }
             store.refresh()
-            pumpMainUntil { !store.isRefreshRunning && store.usage?.claude.ranges.today.in == 110 }
+            pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 110 }
             let historyAfterInitial = QuotaHistoryStore.shared.count
 
             var loadAttempt = 0
@@ -624,12 +624,12 @@ enum StoreTimingBehaviorCheck {
 
             // 第一轮失败 -> 触发 force 跟进 -> 第二轮也失败
             firstCb?(nil)
-            pumpMainUntil { loadAttempt == 2 && !store.isRefreshRunning && store.usage?.claude.ranges.today.in == 190 }
+            pumpMainUntil { loadAttempt == 2 && !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 190 }
             pumpMain(for: 0.08)
 
             precondition(forceFlags == [false, true], "Expected follow-up refresh to pass forceQuotaRefresh=true, got \\(forceFlags)")
             precondition(store.lastRefreshFailed == true)
-            precondition(store.usage?.claude.ranges.today.in == 190, "Peer update 90 lost after failed refresh + force follow-up! Got \\(store.usage?.claude.ranges.today.in ?? -1)")
+            precondition(store.usage?.claudeStat.periods.today.inputTokens == 190, "Peer update 90 lost after failed refresh + force follow-up! Got \\(store.usage?.claudeStat.periods.today.inputTokens ?? -1)")
             precondition(QuotaHistoryStore.shared.count == historyAfterInitial, "Failed refresh + peer reload must not re-record stale history")
             print("case3-ok")
         }
@@ -646,7 +646,7 @@ enum StoreTimingBehaviorCheck {
                 DispatchQueue.main.async { cb(try! makeUsage(claudeTodayIn: 100)) }
             }
             store.refresh()
-            pumpMainUntil { !store.isRefreshRunning && store.usage?.claude.ranges.today.in == 115 }
+            pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 115 }
             let baseSuccessAt = store.lastLocalSuccessAt
             precondition(QuotaHistoryStore.shared.count == 1)
 
@@ -655,11 +655,11 @@ enum StoreTimingBehaviorCheck {
             }
             peerVal = 45
             store.doSync()
-            pumpMainUntil { store.usage?.claude.ranges.today.in == 145 }
+            pumpMainUntil { store.usage?.claudeStat.periods.today.inputTokens == 145 }
 
             peerVal = 75
             store.doSync()
-            pumpMainUntil { store.usage?.claude.ranges.today.in == 175 }
+            pumpMainUntil { store.usage?.claudeStat.periods.today.inputTokens == 175 }
             pumpMain(for: 0.05)
 
             precondition(store.lastLocalSuccessAt == baseSuccessAt, "Peer-only reload must not modify lastLocalSuccessAt")

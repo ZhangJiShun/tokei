@@ -173,136 +173,136 @@ enum UsageSummaryBuilder {
     }
 
     private static let catalog: [Entry] = [
-        one(\.claude) { u, k in claudeLine(u.claude.ranges.get(k)) },
+        one(\.claude) { u, k in claudeLine(u.claudeStat.periods.get(k)) },
         Entry(shown: \.codex) { u, k in codexLines(u, k) },
-        one(\.gemini) { u, k in geminiLine(u.gemini.ranges.get(k)) },
-        one(\.cursor) { u, k in u.cursor.usage.map { accountLine(id: "cursor", name: "Cursor", $0.ranges.get(k)) } },
-        one(\.zai) { u, k in u.zai.usage.map { accountLine(id: "zai", name: "z.ai", $0.ranges.get(k)) } },
-        one(\.grok) { u, k in grokLine(u.grok.ranges.get(k)) },
+        one(\.gemini) { u, k in geminiLine(u.geminiStat.periods.get(k)) },
+        one(\.cursor) { u, k in u.cursorStat.usageStats.map { accountLine(id: "cursor", name: "Cursor", $0.periods.get(k)) } },
+        one(\.zai) { u, k in u.zaiStat.usageStats.map { accountLine(id: "zai", name: "z.ai", $0.periods.get(k)) } },
+        one(\.grok) { u, k in grokLine(u.grokStat.periods.get(k)) },
         one(\.grokBot) { u, k in grokBotLine(u, k) },
-        one(\.doubaoWork) { u, k in doubaoWorkLine(u.doubaoWork, k) },
-        one(\.qoder) { u, k in qoderDesktopLine(u.qoder.ranges.get(k)) },
-        one(\.qoderwork) { u, k in qoderWorkLine(u.qoderwork.ranges.get(k)) },
-        one(\.qodercli) { u, k in qoderCliLine(id: "qodercli", name: "Qoder CLI", u.qodercli.ranges.get(k)) },
-        one(\.qodercliCN) { u, k in qoderCliLine(id: "qodercli_cn", name: "Qoder CN", u.qodercliCN.ranges.get(k)) },
-        one(\.hermes) { u, k in hermesLine(u.hermes.ranges.get(k)) },
-        plain(\.zcode, "zcode", "ZCode") { $0.zcode.ranges },
-        plain(\.mimocode, "mimocode", "MiMoCode") { $0.mimocode.ranges },
-        one(\.openclaw) { u, k in openClawLine(u.openclaw.ranges.get(k)) },
-        plain(\.pi, "pi", "Pi") { $0.pi.ranges },
-        plain(\.primeAgent, "prime_agent", "Prime Agent") { $0.prime_agent.ranges },
-        plain(\.workbuddy, "workbuddy", "WorkBuddy") { $0.workbuddy.ranges },
-        plain(\.workbuddyAI, "workbuddy-ai", "WorkBuddy Intl.") { $0.workbuddyAI.ranges },
-        plain(\.codebuddy, "codebuddy", "CodeBuddy", TokenPolicy(cost: false, credits: true)) { $0.codebuddy.ranges },
-        plain(\.deepseekHarness, "deepseek_harness", "DeepSeek Harness") { $0.deepseekHarness.ranges },
-        plain(\.opencode, "opencode", "OpenCode") { $0.opencode.ranges },
-        plain(\.qwencode, "qwencode", "Qwen Code") { $0.qwencode.ranges },
+        one(\.doubaoWork) { u, k in doubaoWorkLine(u.doubaoWorkStat, k) },
+        one(\.qoder) { u, k in qoderDesktopLine(u.qoderStat.periods.get(k)) },
+        one(\.qoderwork) { u, k in qoderWorkLine(u.qoderworkStat.periods.get(k)) },
+        one(\.qodercli) { u, k in qoderCliLine(id: "qodercli", name: "Qoder CLI", u.qodercliStat.periods.get(k)) },
+        one(\.qodercliCN) { u, k in qoderCliLine(id: "qodercli_cn", name: "Qoder CN", u.qodercliCNStat.periods.get(k)) },
+        one(\.hermes) { u, k in hermesLine(u.hermesStat.periods.get(k)) },
+        plain(\.zcode, "zcode", "ZCode") { $0.zcodeStat.periods },
+        plain(\.mimocode, "mimocode", "MiMoCode") { $0.mimocodeStat.periods },
+        one(\.openclaw) { u, k in openClawLine(u.openclawStat.periods.get(k)) },
+        plain(\.pi, "pi", "Pi") { $0.piStat.periods },
+        plain(\.primeAgent, "prime_agent", "Prime Agent") { $0.primeAgentStat.periods },
+        plain(\.workbuddy, "workbuddy", "WorkBuddy") { $0.workbuddyStat.periods },
+        plain(\.workbuddyAI, "workbuddy-ai", "WorkBuddy Intl.") { $0.workbuddyAIStat.periods },
+        plain(\.codebuddy, "codebuddy", "CodeBuddy", TokenPolicy(cost: false, credits: true)) { $0.codebuddyStat.periods },
+        plain(\.deepseekHarness, "deepseek_harness", "DeepSeek Harness") { $0.deepseekHarnessStat.periods },
+        plain(\.opencode, "opencode", "OpenCode") { $0.opencodeStat.periods },
+        plain(\.qwencode, "qwencode", "Qwen Code") { $0.qwencodeStat.periods },
         // 卡片刻意不显示 Kimi 的成本，汇总和分享图里也不能凭空冒出一个数。
-        plain(\.kimicode, "kimicode", "Kimi Code", TokenPolicy(cost: false)) { $0.kimicode.ranges },
-        plain(\.musecode, "musecode", "Muse Code", TokenPolicy(reasonInsideOutput: true)) { $0.musecode.ranges },
-        plain(\.cmdcode, "cmdcode", "Command Code") { $0.cmdcode.ranges },
-        one(\.copilot) { u, k in copilotLine(u.copilot.ranges.get(k)) },
-        plain(\.devin, "devin", "Devin") { $0.devin.ranges },
-        plain(\.minimax, "minimax", "MiniMax Code") { $0.minimax.ranges },
+        plain(\.kimicode, "kimicode", "Kimi Code", TokenPolicy(cost: false)) { $0.kimicodeStat.periods },
+        plain(\.musecode, "musecode", "Muse Code", TokenPolicy(reasonInsideOutput: true)) { $0.musecodeStat.periods },
+        plain(\.cmdcode, "cmdcode", "Command Code") { $0.cmdcodeStat.periods },
+        one(\.copilot) { u, k in copilotLine(u.copilotStat.periods.get(k)) },
+        plain(\.devin, "devin", "Devin") { $0.devinStat.periods },
+        plain(\.minimax, "minimax", "MiniMax Code") { $0.minimaxStat.periods },
     ]
 
     private static func positive(_ value: Int) -> Int? { value > 0 ? value : nil }
     private static func positive(_ value: Double) -> Double? { value > 0 ? value : nil }
 
     private static func claudeLine(_ r: ClaudeRange) -> Line {
-        Line(id: "claude", name: "Claude Code", cost: r.cost, tokens: r.in + r.out + r.cr + r.cw,
-             sessions: r.sessions, input: r.in, output: r.out, cacheRead: r.cr, cacheWrite: r.cw,
-             hit: positive(r.hit))
+        Line(id: "claude", name: "Claude Code", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens,
+             sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens,
+             hit: positive(r.cacheHitRate))
     }
 
     /// Codex 后面紧跟 Luna Reserve（采集器有 reserve 数据时）。
     private static func codexLines(_ usage: Usage, _ range: RangeKey) -> [Line] {
         func make(_ id: String, _ name: String, _ r: CodexRange) -> Line {
-            Line(id: id, name: name, cost: r.cost, tokens: r.tokens, sessions: r.sessions,
-                 input: r.in, output: r.out, cacheRead: r.cached,
-                 reason: positive(r.reason), hit: positive(r.hit))
+            Line(id: id, name: name, cost: r.costUSD, tokens: r.tokensReported, sessions: r.sessionCount,
+                 input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens,
+                 reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
         }
-        var lines = [make("codex", "Codex", usage.codex.ranges.get(range))]
-        if let reserve = usage.codex.reserveRanges?.get(range) {
+        var lines = [make("codex", "Codex", usage.codexStat.periods.get(range))]
+        if let reserve = usage.codexStat.reservePeriods?.get(range) {
             lines.append(make("codex_reserve", "Luna Reserve", reserve))
         }
         return lines
     }
 
     private static func geminiLine(_ r: GeminiRange) -> Line {
-        Line(id: "gemini", name: "Gemini", cost: r.cost, tokens: r.in + r.cached + r.out + r.thoughts,
-             sessions: r.sessions, input: r.in, output: r.out, cacheRead: r.cached,
-             reason: positive(r.thoughts), hit: positive(r.hit))
+        Line(id: "gemini", name: "Gemini", cost: r.costUSD, tokens: r.inputTokens + r.cachedTokens + r.outputTokens + r.thoughtTokens,
+             sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens,
+             reason: positive(r.thoughtTokens), hit: positive(r.cacheHitRate))
     }
 
     /// Cursor、z.ai 这类账号级数据：每一项都是有才写。
     private static func accountLine(id: String, name: String, _ r: TokenUsageRange) -> Line {
-        Line(id: id, name: name, cost_cny: (r.cost_cny ?? 0) > 0 ? r.cost_cny : nil, cost: positive(r.cost),
-             tokens: positive(r.totalTokens), sessions: positive(r.sessions), calls: positive(r.requests),
-             input: r.hasComponents ? r.in : nil, output: r.hasComponents ? r.out : nil,
-             cacheRead: positive(r.cr), cacheWrite: positive(r.cw), reason: positive(r.reason),
-             hit: positive(r.hit))
+        Line(id: id, name: name, cost_cny: (r.costYuan ?? 0) > 0 ? r.costYuan : nil, cost: positive(r.costUSD),
+             tokens: positive(r.totalTokens), sessions: positive(r.sessionCount), calls: positive(r.requestCount),
+             input: r.hasComponents ? r.inputTokens : nil, output: r.hasComponents ? r.outputTokens : nil,
+             cacheRead: positive(r.cacheReadTokens), cacheWrite: positive(r.cacheWriteTokens), reason: positive(r.reasoningTokens),
+             hit: positive(r.cacheHitRate))
     }
 
     private static func grokLine(_ r: GrokRange) -> Line {
-        let itemized = r.usage_available
-        return Line(id: "grok", name: "Grok", cost: positive(r.cost),
-                    tokens: itemized ? r.in + r.out + r.cr + r.reason : r.tokens,
-                    sessions: max(r.sessions, r.usage_sessions), calls: positive(r.usage_calls),
-                    input: itemized ? r.in : nil, output: itemized ? r.out : nil, cacheRead: itemized ? r.cr : nil,
-                    reason: itemized ? positive(r.reason) : nil, hit: itemized ? positive(r.hit) : nil)
+        let itemized = r.hasUsageDetail
+        return Line(id: "grok", name: "Grok", cost: positive(r.costUSD),
+                    tokens: itemized ? r.inputTokens + r.outputTokens + r.cacheReadTokens + r.reasoningTokens : r.tokensReported,
+                    sessions: max(r.sessionCount, r.usageSessionCount), calls: positive(r.usageCallCount),
+                    input: itemized ? r.inputTokens : nil, output: itemized ? r.outputTokens : nil, cacheRead: itemized ? r.cacheReadTokens : nil,
+                    reason: itemized ? positive(r.reasoningTokens) : nil, hit: itemized ? positive(r.cacheHitRate) : nil)
     }
 
     /// Grok Bot：token、成本来自账号用量；会话、调用先看本机记录，没有再用账号的。
     private static func grokBotLine(_ usage: Usage, _ range: RangeKey) -> Line {
-        let local = usage.grokBot.ranges.get(range)
-        let account = usage.grokBot.quota.usage?.ranges.get(range) ?? TokenUsageRange()
+        let local = usage.grokBotStat.periods.get(range)
+        let account = usage.grokBotStat.quotaSnapshot.usageStats?.periods.get(range) ?? TokenUsageRange()
         return Line(id: "grok-bot", name: "Grok Bot",
-                    cost_cny: (account.cost_cny ?? 0) > 0 ? account.cost_cny : nil, cost: positive(account.cost),
+                    cost_cny: (account.costYuan ?? 0) > 0 ? account.costYuan : nil, cost: positive(account.costUSD),
                     tokens: positive(account.totalTokens),
-                    sessions: positive(local.sessions) ?? positive(account.sessions),
-                    calls: positive(account.requests) ?? positive(local.calls) ?? positive(local.turns),
-                    input: account.hasComponents ? account.in : nil, output: account.hasComponents ? account.out : nil,
-                    cacheRead: positive(account.cr), cacheWrite: positive(account.cw),
-                    reason: positive(account.reason), hit: positive(account.hit),
-                    extra: local.turns > 0 ? L("%@ 条消息", local.turns) : nil)
+                    sessions: positive(local.sessionCount) ?? positive(account.sessionCount),
+                    calls: positive(account.requestCount) ?? positive(local.callCount) ?? positive(local.turnCount),
+                    input: account.hasComponents ? account.inputTokens : nil, output: account.hasComponents ? account.outputTokens : nil,
+                    cacheRead: positive(account.cacheReadTokens), cacheWrite: positive(account.cacheWriteTokens),
+                    reason: positive(account.reasoningTokens), hit: positive(account.cacheHitRate),
+                    extra: local.turnCount > 0 ? L("%@ 条消息", local.turnCount) : nil)
     }
 
     /// Doubao Work 没有 token，只看活动：有活动才出现。
     private static func doubaoWorkLine(_ stat: DoubaoWorkStat, _ range: RangeKey) -> Line? {
         guard stat.hasActivity else { return nil }
-        return Line(id: "doubaowork", name: "Doubao Work", sessions: stat.ranges.get(range).sessions,
-                    extra: stat.quota?.summary, activityLabel: DoubaoWorkStat.activityLabel(for: range),
+        return Line(id: "doubaowork", name: "Doubao Work", sessions: stat.periods.get(range).sessionCount,
+                    extra: stat.quotaSnapshot?.summary, activityLabel: DoubaoWorkStat.activityLabel(for: range),
                     sourceCaption: stat.displaySourceCaption)
     }
 
     private static func qoderDesktopLine(_ r: QoderIdeRange) -> Line {
         // 「命中率」那一格放的是上下文占用 ctx。
-        Line(id: "qoder", name: "Qoder Desktop", tokens: r.in + r.cached + r.out, sessions: r.sessions,
-             calls: r.calls, input: r.in, output: r.out, cacheRead: r.cached, hit: positive(r.ctx))
+        Line(id: "qoder", name: "Qoder Desktop", tokens: r.inputTokens + r.cachedTokens + r.outputTokens, sessions: r.sessionCount,
+             calls: r.callCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens, hit: positive(r.contextFill))
     }
 
     private static func qoderWorkLine(_ r: QoderRange) -> Line {
-        Line(id: "qoderwork", name: "QoderWork", tokens: r.in + r.out, sessions: r.sessions, calls: r.calls,
-             input: r.in, output: r.out)
+        Line(id: "qoderwork", name: "QoderWork", tokens: r.inputTokens + r.outputTokens, sessions: r.sessionCount, calls: r.callCount,
+             input: r.inputTokens, output: r.outputTokens)
     }
 
     private static func qoderCliLine(id: String, name: String, _ r: QoderRange) -> Line {
-        Line(id: id, name: name, tokens: r.totalTokens, sessions: r.sessions, calls: r.calls,
-             input: r.in, output: r.out, cacheRead: r.cr, cacheWrite: r.cw, hit: positive(r.hit),
-             extra: r.credits > 0 ? "\(Fmt.credits(r.credits)) Credits" : nil)
+        Line(id: id, name: name, tokens: r.totalTokens, sessions: r.sessionCount, calls: r.callCount,
+             input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens, hit: positive(r.cacheHitRate),
+             extra: r.creditPoints > 0 ? "\(Fmt.credits(r.creditPoints)) Credits" : nil)
     }
 
     private static func hermesLine(_ r: HermesRange) -> Line {
-        Line(id: "hermes", name: "Hermes", cost: r.cost, tokens: r.in + r.out + r.cr + r.cw + r.reason,
-             sessions: r.sessions, input: r.in, output: r.out, cacheRead: r.cr, cacheWrite: r.cw,
-             reason: positive(r.reason), hit: positive(r.hit))
+        Line(id: "hermes", name: "Hermes", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens,
+             sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens,
+             reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
     }
 
     private static func openClawLine(_ r: OpenClawRange) -> Line {
-        Line(id: "openclaw", name: "OpenClaw", cost: r.cost, tokens: r.in + r.out + r.cr + r.cw + r.reason,
-             sessions: r.sessions, calls: positive(r.tasks), input: r.in, output: r.out,
-             cacheRead: r.cr, cacheWrite: r.cw, reason: positive(r.reason), hit: positive(r.hit))
+        Line(id: "openclaw", name: "OpenClaw", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens,
+             sessions: r.sessionCount, calls: positive(r.taskCount), input: r.inputTokens, output: r.outputTokens,
+             cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens, reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
     }
 
     /// 普通 token 类工具的取舍：成本带不带、积分写不写、推理是不是已经算在输出里。
@@ -314,21 +314,21 @@ enum UsageSummaryBuilder {
     }
 
     private static func tokenLine(id: String, name: String, _ r: TokenUsageRange, _ policy: TokenPolicy) -> Line {
-        let total = r.in + r.out + r.cr + r.cw + (policy.reasonInsideOutput ? 0 : r.reason)
+        let total = r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + (policy.reasonInsideOutput ? 0 : r.reasoningTokens)
         return Line(id: id, name: name,
-                    cost_cny: policy.cost ? r.cost_cny : nil, cost: policy.cost ? r.cost : nil,
-                    tokens: total, sessions: r.sessions,
-                    input: r.in, output: r.out, cacheRead: r.cr, cacheWrite: r.cw,
-                    reason: positive(r.reason), hit: positive(r.hit),
-                    extra: policy.credits && r.credits > 0 ? "\(Fmt.credits(r.credits)) Credits" : nil)
+                    cost_cny: policy.cost ? r.costYuan : nil, cost: policy.cost ? r.costUSD : nil,
+                    tokens: total, sessions: r.sessionCount,
+                    input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens,
+                    reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate),
+                    extra: policy.credits && r.creditPoints > 0 ? "\(Fmt.credits(r.creditPoints)) Credits" : nil)
     }
 
     /// Copilot 只知道输出：输入、缓存、成本、命中率都不写，标「仅输出」；什么都没有时整行不出现。
     private static func copilotLine(_ r: TokenUsageRange) -> Line? {
-        let total = r.out + r.reason
-        guard total != 0 || r.sessions != 0 || r.credits != 0 else { return nil }
-        let premium = r.credits > 0 ? " · \(Fmt.credits(r.credits)) Premium Requests" : ""
-        return Line(id: "copilot", name: "GitHub Copilot", tokens: total, sessions: r.sessions,
-                    output: r.out, reason: positive(r.reason), extra: L("仅输出") + premium)
+        let total = r.outputTokens + r.reasoningTokens
+        guard total != 0 || r.sessionCount != 0 || r.creditPoints != 0 else { return nil }
+        let premium = r.creditPoints > 0 ? " · \(Fmt.credits(r.creditPoints)) Premium Requests" : ""
+        return Line(id: "copilot", name: "GitHub Copilot", tokens: total, sessions: r.sessionCount,
+                    output: r.outputTokens, reason: positive(r.reasoningTokens), extra: L("仅输出") + premium)
     }
 }

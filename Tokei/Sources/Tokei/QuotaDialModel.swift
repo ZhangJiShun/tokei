@@ -68,80 +68,80 @@ enum QuotaDialBuilder {
         var updated: Int?
         // 「claude#2」= Claude 的第 2 个账号（桌面版登录了多个账号时才有）。
         if id.hasPrefix("claude#"), let number = Int(id.dropFirst(7)),
-           let a = u.claude.accounts?.first(where: { $0.number == number }) {
-            w = claudeWindows(q5: a.q5, q5Reset: a.q5_reset, q5Stale: a.q5_stale,
-                              q7: a.q7, q7Reset: a.q7_reset, q7Stale: a.q7_stale,
-                              qf: a.qf, qfReset: a.qf_reset, qfStale: a.qf_stale)
-            return w.isEmpty ? nil : (w, nil, a.q_updated)
+           let a = u.claudeStat.accountRows?.first(where: { $0.accountBadge == number }) {
+            w = claudeWindows(q5: a.fiveHourPct, q5Reset: a.fiveHourResetAt, q5Stale: a.fiveHourStale,
+                              q7: a.weekPct, q7Reset: a.weekResetAt, q7Stale: a.weekStale,
+                              qf: a.fableWeekPct, qfReset: a.fableWeekResetAt, qfStale: a.fableWeekStale)
+            return w.isEmpty ? nil : (w, nil, a.quotaUpdatedAt)
         }
         switch id {
         case "claude":
-            let c = u.claude
-            w = claudeWindows(q5: c.q5, q5Reset: c.q5_reset, q5Stale: c.q5_stale,
-                              q7: c.q7, q7Reset: c.q7_reset, q7Stale: c.q7_stale,
-                              qf: c.qf, qfReset: c.qf_reset, qfStale: c.qf_stale)
-            updated = c.q_updated
+            let c = u.claudeStat
+            w = claudeWindows(q5: c.fiveHourPct, q5Reset: c.fiveHourResetAt, q5Stale: c.fiveHourStale,
+                              q7: c.weekPct, q7Reset: c.weekResetAt, q7Stale: c.weekStale,
+                              qf: c.fableWeekPct, qfReset: c.fableWeekResetAt, qfStale: c.fableWeekStale)
+            updated = c.quotaUpdatedAt
         case "codex":
-            let x = u.codex
-            if let p = x.p5 {
-                w.append(.init(id: "5h", title: "5h", remaining: 100 - p, reset: x.r5,
-                               windowMinutes: 300, stale: x.p5_stale == true))
+            let x = u.codexStat
+            if let p = x.fiveHourPercent {
+                w.append(.init(id: "5h", title: "5h", remaining: 100 - p, reset: x.fiveHourResetTime,
+                               windowMinutes: 300, stale: x.fiveHourIsStale == true))
             }
-            if let p = x.pw {
-                w.append(.init(id: "week", title: L("周"), remaining: 100 - p, reset: x.rw,
-                               windowMinutes: 10080, stale: x.pw_stale == true))
+            if let p = x.weekPercent {
+                w.append(.init(id: "week", title: L("周"), remaining: 100 - p, reset: x.weekResetTime,
+                               windowMinutes: 10080, stale: x.weekIsStale == true))
             }
-            plan = x.plan
-            updated = x.q_updated
+            plan = x.planName
+            updated = x.quotaUpdatedAt
         case "kimicode":
-            let x = u.kimicode
-            if let p = x.p5 {
-                w.append(.init(id: "5h", title: "5h", remaining: 100 - p, reset: x.r5,
-                               windowMinutes: 300, stale: x.p5_stale == true))
+            let x = u.kimicodeStat
+            if let p = x.fiveHourPercent {
+                w.append(.init(id: "5h", title: "5h", remaining: 100 - p, reset: x.fiveHourResetTime,
+                               windowMinutes: 300, stale: x.fiveHourIsStale == true))
             }
-            if let p = x.pw {
+            if let p = x.weekPercent {
                 // 接口没说订阅周期是周还是月，所以只有倒计时，没有刻度和配速。
-                w.append(.init(id: "sub", title: L("订阅"), remaining: 100 - p, reset: x.rw,
-                               windowMinutes: nil, stale: x.pw_stale == true))
+                w.append(.init(id: "sub", title: L("订阅"), remaining: 100 - p, reset: x.weekResetTime,
+                               windowMinutes: nil, stale: x.weekIsStale == true))
             }
-            plan = x.plan?.replacingOccurrences(of: "LEVEL_", with: "")
-            updated = x.q_updated
+            plan = x.planName?.replacingOccurrences(of: "LEVEL_", with: "")
+            updated = x.quotaUpdatedAt
         case "grok":
-            let g = u.grok
-            if let p = g.pct {
-                let weekly = g.window == "week"
-                w.append(.init(id: "cycle", title: weekly ? L("周") : L("月"), remaining: 100 - p, reset: g.reset,
-                               windowMinutes: weekly ? 10080 : nil, stale: g.stale == true))
+            let g = u.grokStat
+            if let p = g.usedPctNow {
+                let weekly = g.cycleKind == "week"
+                w.append(.init(id: "cycle", title: weekly ? L("周") : L("月"), remaining: 100 - p, reset: g.resetEpoch,
+                               windowMinutes: weekly ? 10080 : nil, stale: g.staleFlag == true))
             }
-            plan = g.plan
-            updated = g.q_updated
+            plan = g.planName
+            updated = g.quotaUpdatedAt
         case "doubaowork":
             // 豆包额度要连接账号才有；读数过期或瞬断（仍保留旧窗口）时标成过期保留展示，不从菜单栏/悬停卡抹掉。
             // 只有额度包（按点数计、没有窗口）时不进窗口路径：菜单栏和悬停卡片另走点数显示（MenuBarDynamic.packageResult）。
-            guard let q = u.doubaoWork.quota, !q.windows.isEmpty,
-                  q.status == "connected" || q.status == "unavailable" else { return nil }
-            w = q.windows.sorted { $0.window_type < $1.window_type }.map { x in
+            guard let q = u.doubaoWorkStat.quotaSnapshot, !q.quotaWindows.isEmpty,
+                  q.snapshotState == "connected" || q.snapshotState == "unavailable" else { return nil }
+            w = q.quotaWindows.sorted { $0.windowCode < $1.windowCode }.map { x in
                 let spanMinutes: Double? = {
-                    if x.start_time_ms > 0, x.end_time_ms > x.start_time_ms {
-                        return max(1, Double(x.end_time_ms - x.start_time_ms) / 60_000)
+                    if x.startMs > 0, x.endMs > x.startMs {
+                        return max(1, Double(x.endMs - x.startMs) / 60_000)
                     }
-                    return x.window_type == 1 ? 300 : nil
+                    return x.windowCode == 1 ? 300 : nil
                 }()
-                return .init(id: x.windowID, title: x.label, remaining: x.remaining, reset: x.reset,
+                return .init(id: x.windowID, title: x.rowCaption, remaining: x.remainingPoints, reset: x.resetEpoch,
                              windowMinutes: spanMinutes, stale: !q.isFresh())
             }
-            updated = q.updated
-        case "gemini": return provider(u.antigravity)
-        case "cursor": return provider(u.cursor)
-        case "zed": return provider(u.zed)
-        case "sub2api": return provider(u.sub2api)
-        case "zai": return provider(u.zai)
-        case "grok-bot": return provider(u.grokBot.quota)
-        case "devin": return provider(u.devin.quota)
-        case "minimax": return provider(u.minimax.quota)
+            updated = q.updatedEpoch
+        case "gemini": return provider(u.antigravityStat)
+        case "cursor": return provider(u.cursorStat)
+        case "zed": return provider(u.zedStat)
+        case "sub2api": return provider(u.sub2apiStat)
+        case "zai": return provider(u.zaiStat)
+        case "grok-bot": return provider(u.grokBotStat.quotaSnapshot)
+        case "devin": return provider(u.devinStat.quotaSnapshot)
+        case "minimax": return provider(u.minimaxStat.quotaSnapshot)
         case "opencode":
             guard UserDefaults.standard.bool(forKey: "openCodeGoQuotaEnabled") || RenderMode.isOfflineShot,
-                  let q = u.opencode.quota, q.available else { return nil }
+                  let q = u.opencodeStat.quotaSnapshot, q.isAvailable else { return nil }
             return provider(q)
         default: return nil
         }
@@ -181,14 +181,14 @@ enum QuotaDialBuilder {
     }
 
     private static func provider(_ q: ProviderQuotaStat) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
-        let w: [QuotaDialWindow] = q.windows.compactMap { x in
-            guard x.usage_known, let used = x.used_pct else { return nil }
-            return QuotaDialWindow(id: x.id, title: L10n.data(x.title),
-                                   remaining: max(0, min(100, 100 - used)), reset: x.reset,
-                                   windowMinutes: x.window_minutes.map(Double.init), stale: q.windowIsStale(x),
+        let w: [QuotaDialWindow] = q.quotaWindows.compactMap { x in
+            guard x.usageKnown, let used = x.usedShare else { return nil }
+            return QuotaDialWindow(id: x.id, title: L10n.data(x.windowHeading),
+                                   remaining: max(0, min(100, 100 - used)), reset: x.resetEpoch,
+                                   windowMinutes: x.windowLengthMin.map(Double.init), stale: q.windowIsStale(x),
                                    timeBased: x.id == "zed-cycle", updated: q.windowUpdated(x))
         }
-        return w.isEmpty ? nil : (orderedForDial(w), q.plan, q.updated)
+        return w.isEmpty ? nil : (orderedForDial(w), q.planName, q.updatedEpoch)
     }
 
     /// Antigravity 的采集顺序是「周在前」；表盘外环和中央倒计时要和别的工具一致（5h 在前，周在后），

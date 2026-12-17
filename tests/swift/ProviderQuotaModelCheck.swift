@@ -40,10 +40,10 @@ struct ProviderQuotaModelCheck {
     /// 从标准输入读一份完整 Usage：没启用的几个第三方额度都应解码成「不可用」。
     private static func disabledProvidersDecode() throws {
         let usage = try JSONDecoder().decode(Usage.self, from: FileHandle.standardInput.readDataToEndOfFile())
-        try must(!usage.cursor.available, "未启用的 Cursor 应解码为不可用")
-        try must(!usage.zed.available, "未启用的 Zed 应解码为不可用")
-        try must(!usage.sub2api.available, "未启用的 Sub2API 应解码为不可用")
-        try must(!usage.zai.available, "未启用的 z.ai 应解码为不可用")
+        try must(!usage.cursorStat.isAvailable, "未启用的 Cursor 应解码为不可用")
+        try must(!usage.zedStat.isAvailable, "未启用的 Zed 应解码为不可用")
+        try must(!usage.sub2apiStat.isAvailable, "未启用的 Sub2API 应解码为不可用")
+        try must(!usage.zaiStat.isAvailable, "未启用的 z.ai 应解码为不可用")
     }
 
     private static func fullQuota() throws {
@@ -57,21 +57,21 @@ struct ProviderQuotaModelCheck {
          "source": "fixture", "updated": 1787702400, "stale": false}
         """
         let quota = try decode(ProviderQuotaStat.self, json)
-        try must(quota.available && quota.plan == "Pro", "可用状态与套餐")
-        try must(quota.windows.first?.used_pct == 35.5, "窗口已用百分比")
-        try must(quota.windows.first?.window_minutes == 10080, "窗口时长")
-        try must(quota.details.first?.secondary == "USD", "明细的次要文字")
-        let used = quota.usage?.ranges
+        try must(quota.isAvailable && quota.planName == "Pro", "可用状态与套餐")
+        try must(quota.quotaWindows.first?.usedShare == 35.5, "窗口已用百分比")
+        try must(quota.quotaWindows.first?.windowLengthMin == 10080, "窗口时长")
+        try must(quota.detailRows.first?.secondaryText == "USD", "明细的次要文字")
+        let used = quota.usageStats?.periods
         try must(used?.today.totalTokens == 205, "用量 token 合计")
-        try must(used?.today.requests == 2, "用量请求数")
-        try must(used?.today.models.first?.tokens == 205, "按模型的 token")
-        try must(used?.year.coverage == "近30天", "区间覆盖范围说明")
+        try must(used?.today.requestCount == 2, "用量请求数")
+        try must(used?.today.modelRows.first?.tokensReported == 205, "按模型的 token")
+        try must(used?.year.coverageNote == "近30天", "区间覆盖范围说明")
     }
 
     private static func emptyQuota() throws {
         let blank = try decode(ProviderQuotaStat.self, "{}")
-        try must(!blank.available, "空对象应为不可用")
-        try must(blank.windows.isEmpty && blank.details.isEmpty, "空对象没有窗口和明细")
+        try must(!blank.isAvailable, "空对象应为不可用")
+        try must(blank.quotaWindows.isEmpty && blank.detailRows.isEmpty, "空对象没有窗口和明细")
     }
 
     private static func grokBot() throws {
@@ -81,9 +81,9 @@ struct ProviderQuotaModelCheck {
                    "windows": [{"id": "grok-bot-period", "title": "本周期额度", "used_pct": 12.5}]}}
         """
         let stat = try decode(GrokBotStat.self, json)
-        try must(stat.ranges.today.calls == 2, "Grok Bot 回复次数")
-        try must(stat.ranges.today.tools == 1, "Grok Bot 工具调用数")
-        try must(stat.quota.windows.first?.used_pct == 12.5, "Grok Bot 额度")
+        try must(stat.periods.today.callCount == 2, "Grok Bot 回复次数")
+        try must(stat.periods.today.toolCallCount == 1, "Grok Bot 工具调用数")
+        try must(stat.quotaSnapshot.quotaWindows.first?.usedShare == 12.5, "Grok Bot 额度")
     }
 
     private static func geminiRanges() throws {
@@ -108,10 +108,10 @@ struct ProviderQuotaModelCheck {
         let noon = Date(timeIntervalSince1970: 2000)
         try must(quota.remainingByWindow(at: noon) == ["full": 100, "empty": 0], "只记已知且未过期的读数；真实的 0 和 100 要保留")
         var copy = quota
-        copy.stale = true
+        copy.staleFlag = true
         try must(copy.remainingByWindow(at: noon).isEmpty, "过期的额度不能当成新采样")
-        copy.stale = false
-        copy.available = false
+        copy.staleFlag = false
+        copy.isAvailable = false
         try must(copy.remainingByWindow(at: noon).isEmpty, "不可用的额度要跳过")
     }
 
@@ -122,8 +122,8 @@ struct ProviderQuotaModelCheck {
           {"id":"antigravity-gemini-weekly","used_pct":0,"reset":9000,"updated":1000,"stale":true}]}
         """
         let quota = try decode(ProviderQuotaStat.self, json)
-        let (fresh, old) = (quota.windows[0], quota.windows[1])
-        try must(quota.windows.count == 2 && old.stale == true, "单个窗口的过期字段要能解码")
+        let (fresh, old) = (quota.quotaWindows[0], quota.quotaWindows[1])
+        try must(quota.quotaWindows.count == 2 && old.staleFlag == true, "单个窗口的过期字段要能解码")
         try must(!quota.windowIsStale(fresh), "新鲜窗口保持新鲜")
         try must(quota.windowIsStale(old), "过期窗口要报告过期")
         try must(quota.windowUpdated(old) == 1000, "窗口更新时间优先取窗口自己的")

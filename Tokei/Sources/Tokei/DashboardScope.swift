@@ -43,17 +43,17 @@ enum DashboardScope {
 
     /// Grok Bot 的模型按账号算，以同步过来的额度明细为准；没有明细时用采集脚本给的。
     static func grokBotModels(_ range: RangeKey, usage: Usage?, base: [ModelCost]) -> [ModelCost] {
-        guard let models = usage?.grokBot.quota.usage?.ranges.get(range).models else {
+        guard let models = usage?.grokBotStat.quotaSnapshot.usageStats?.periods.get(range).modelRows else {
             return base.filter { $0.tool == "grok_bot" }
         }
         return models.map { model in
-            let tokens = model.tokens ?? (model.in + model.out + model.cr + model.cw + model.reason)
-            let outputK = Double(model.out) / 1_000
-            return ModelCost(name: model.name, cost: model.cost, tool: "grok_bot",
-                             input: model.in, out: model.out, cr: model.cr, cw: model.cw, reason: model.reason,
+            let tokens = model.tokensReported ?? (model.inputTokens + model.outputTokens + model.cacheReadTokens + model.cacheWriteTokens + model.reasoningTokens)
+            let outputK = Double(model.outputTokens) / 1_000
+            return ModelCost(name: model.modelName, cost: model.costUSD, tool: "grok_bot",
+                             input: model.inputTokens, out: model.outputTokens, cr: model.cacheReadTokens, cw: model.cacheWriteTokens, reason: model.reasoningTokens,
                              tokens: tokens,
-                             cost_per_k: outputK > 0 ? model.cost / outputK : 0,
-                             out_ratio: tokens > 0 ? Double(model.out) / Double(tokens) * 100 : 0)
+                             cost_per_k: outputK > 0 ? model.costUSD / outputK : 0,
+                             out_ratio: tokens > 0 ? Double(model.outputTokens) / Double(tokens) * 100 : 0)
         }
     }
 
@@ -103,7 +103,7 @@ enum DashboardScope {
         var data = base ?? WrappedData()
         data.total_tokens = DashboardAggregator.usageTotalTokens(usage, range)
         data.total_cost = DashboardAggregator.usageTotalCost(usage, range)
-        data.cost_cny = (usage.deepseekHarness.ranges.get(range).cost_cny ?? 0) + (usage.opencode.ranges.get(range).cost_cny ?? 0)
+        data.cost_cny = (usage.deepseekHarnessStat.periods.get(range).costYuan ?? 0) + (usage.opencodeStat.periods.get(range).costYuan ?? 0)
         data.top_model = WrappedModel(name: top?.name ?? "-", tokens: top?.tokens ?? 0)
         data.period = period.rawValue
         if data.first_day.isEmpty { data.first_day = DashboardAggregator.firstDay(for: period) }

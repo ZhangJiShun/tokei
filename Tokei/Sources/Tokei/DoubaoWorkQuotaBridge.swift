@@ -38,7 +38,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
 
     /// 已开启、没在休眠/锁屏，且登录没失效：此时才该排定时刷新。
     private var shouldPoll: Bool {
-        isRunning && !isSuspended && cachedQuota?.status != "login_required"
+        isRunning && !isSuspended && cachedQuota?.snapshotState != "login_required"
     }
 
     /// 「连接」窗口正开着（可见或最小化）：登录要用页面，别卸。
@@ -55,7 +55,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
 
     /// 读数距今的秒数；没有读数返回 nil。
     private var cachedAge: Int? {
-        cachedQuota?.updated.map { Int(Date().timeIntervalSince1970) - $0 }
+        cachedQuota?.updatedEpoch.map { Int(Date().timeIntervalSince1970) - $0 }
     }
 
     func setPanelVisible(_ visible: Bool) {
@@ -163,12 +163,12 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         if cachedQuota == nil, let data = try? Data(contentsOf: cacheFileURL), data.count <= 65_536 {
             cachedQuota = try? JSONDecoder().decode(DoubaoWorkQuota.self, from: data)
         }
-        if cachedQuota?.status == "login_required" {
+        if cachedQuota?.snapshotState == "login_required" {
             return
         }
         let interval = pollInterval
-        if cachedQuota?.status == "connected",
-           let updated = cachedQuota?.updated {
+        if cachedQuota?.snapshotState == "connected",
+           let updated = cachedQuota?.updatedEpoch {
             let age = Int(Date().timeIntervalSince1970) - updated
             if age >= 0 && Double(age) < interval {
                 // 冷启动时本地快照仍在有效期内：延后到剩余有效期再碰 WebKit，不无故拉起 Networking XPC。
@@ -271,8 +271,8 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     /// 把当前读数的状态改成 `status`（没有读数就新建一份只带状态的）并存盘，提示用户去登录。
     private func settle(as status: String) {
         deadlineWork?.cancel()
-        var current = cachedQuota ?? DoubaoWorkQuota(status: status)
-        current.status = status
+        var current = cachedQuota ?? DoubaoWorkQuota(snapshotState: status)
+        current.snapshotState = status
         cachedQuota = current
         save(current)
         statusText?.stringValue = L("尚未读取到额度，请确认登录后点击“读取额度”")
@@ -384,13 +384,13 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         guard isRunning, var quota = acceptedQuota(from: message) else { return }
-        if quota.status == "login_required" {
+        if quota.snapshotState == "login_required" {
             gotReply = true
             markLoginRequired()
             return
         }
-        guard quota.status == "connected" else { return }
-        quota.updated = Int(Date().timeIntervalSince1970)
+        guard quota.snapshotState == "connected" else { return }
+        quota.updatedEpoch = Int(Date().timeIntervalSince1970)
         gotReply = true
         deadlineWork?.cancel()
         cachedQuota = quota

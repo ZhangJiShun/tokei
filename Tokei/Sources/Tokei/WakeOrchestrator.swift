@@ -282,11 +282,11 @@ final class WakeOrchestrator: ObservableObject {
     /// 采集器每轮读到 Codex 额度后喂入（含 `auth_expired` 信号）。
     func observeCodex(_ codex: CodexStat) {
         let snapshot = WakeExternalQuota(
-            reset5h: codex.p5_stale == true ? nil : codex.r5,
-            weekUsed: codex.pw_stale == true ? nil : codex.pw,
-            weekReset: codex.rw,
-            readAt: codex.q_updated,
-            authExpired: codex.auth_expired == true
+            reset5h: codex.fiveHourIsStale == true ? nil : codex.fiveHourResetTime,
+            weekUsed: codex.weekIsStale == true ? nil : codex.weekPercent,
+            weekReset: codex.weekResetTime,
+            readAt: codex.quotaUpdatedAt,
+            authExpired: codex.loginExpired == true
         )
         queue.async { [weak self] in
             guard let self, let provider = self.providers["codex"] else { return }

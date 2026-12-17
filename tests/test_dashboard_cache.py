@@ -267,16 +267,16 @@ class SwiftSourceRuleTests(unittest.TestCase):
         self.assertAllIn(["Theme.toolColor(for: model.tool, fallback: Theme.claude)",
                           "grokBotModelsForCurrentScope(usage:"], dashboard)
         self.assertIn('id: "grok-bot", aliases: ["grok_bot"', _source("TokeiCore/ToolRegistry.swift"))
-        self.assertIn("total.grokBot.quota = theirs.grokBot.quota", sync_source_text())
+        self.assertIn("total.grokBotStat.quotaSnapshot = theirs.grokBotStat.quotaSnapshot", sync_source_text())
 
     def test_merged_devices_keep_qoderwork_input_and_output(self):
         # 所有设备合并时 QoderWork 只有输入 / 输出两项，不能丢。
-        self.assertIn("var `in`: Int = 0", _source("Tokei/Model.swift"))
-        self.assertIn("add(\\.qoderwork.ranges)", sync_source_text())
-        self.assertIn("self.in += o.in; out += o.out", sync_source_text())
+        self.assertIn("var inputTokens: Int = 0", _source("Tokei/Model.swift"))
+        self.assertIn("add(\\.qoderworkStat.periods)", sync_source_text())
+        self.assertIn("self.inputTokens += o.inputTokens; outputTokens += o.outputTokens", sync_source_text())
         self.assertIn("UsageMetrics.totalTokens(in: usage, range: key)",
                       _source("Tokei/DashboardView.swift", "Tokei/DashboardAggregator.swift"))
-        self.assertAllIn(['case "qoderwork":', "return r.in + r.out"], _source("Tokei/UsageMetrics.swift"))
+        self.assertAllIn(['case "qoderwork":', "return r.inputTokens + r.outputTokens"], _source("Tokei/UsageMetrics.swift"))
 
     def test_usage_updates_reload_dashboard_only_while_visible(self):
         # 面板收起或用量页藏在后面时，用量更新只记 scopeStale，不重算、不强制跑采集；重新可见时补上。

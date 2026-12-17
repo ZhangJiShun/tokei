@@ -195,44 +195,44 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     /// 该窗口在 usage.json 里的已用百分比与过期标记；value 为 nil 表示这个账号没有这个窗口。
     func reading(in usage: Usage) -> (value: Double?, stale: Bool?) {
         switch self {
-        case .claude5h: return (usage.claude.q5, usage.claude.q5_stale)
-        case .claudeWeek: return (usage.claude.q7, usage.claude.q7_stale)
-        case .claudeFable: return (usage.claude.qf, usage.claude.qf_stale)
-        case .codex5h: return (usage.codex.p5, usage.codex.p5_stale)
-        case .codexWeek: return (usage.codex.pw, usage.codex.pw_stale)
-        case .kimi5h: return (usage.kimicode.p5, usage.kimicode.p5_stale)
-        case .kimiSubscription: return (usage.kimicode.pw, usage.kimicode.pw_stale)
-        case .grok: return (usage.grok.pct, usage.grok.stale)
+        case .claude5h: return (usage.claudeStat.fiveHourPct, usage.claudeStat.fiveHourStale)
+        case .claudeWeek: return (usage.claudeStat.weekPct, usage.claudeStat.weekStale)
+        case .claudeFable: return (usage.claudeStat.fableWeekPct, usage.claudeStat.fableWeekStale)
+        case .codex5h: return (usage.codexStat.fiveHourPercent, usage.codexStat.fiveHourIsStale)
+        case .codexWeek: return (usage.codexStat.weekPercent, usage.codexStat.weekIsStale)
+        case .kimi5h: return (usage.kimicodeStat.fiveHourPercent, usage.kimicodeStat.fiveHourIsStale)
+        case .kimiSubscription: return (usage.kimicodeStat.weekPercent, usage.kimicodeStat.weekIsStale)
+        case .grok: return (usage.grokStat.usedPctNow, usage.grokStat.staleFlag)
         case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
              .antigravityClaudeGPTWeek, .antigravityArgonWeek:
-            guard usage.antigravity.available,
-                  let w = usage.antigravity.windows.first(where: { $0.id == windowID }),
-                  w.usage_known, let used = w.used_pct else { return (nil, nil) }
-            return (used, usage.antigravity.windowIsStale(w))
+            guard usage.antigravityStat.isAvailable,
+                  let w = usage.antigravityStat.quotaWindows.first(where: { $0.id == windowID }),
+                  w.usageKnown, let used = w.usedShare else { return (nil, nil) }
+            return (used, usage.antigravityStat.windowIsStale(w))
         }
     }
 
     /// 该窗口的重置时刻（unix 秒）。
     func reset(in usage: Usage) -> Int? {
         switch self {
-        case .claude5h: return usage.claude.q5_reset
-        case .claudeWeek: return usage.claude.q7_reset
-        case .claudeFable: return usage.claude.qf_reset
-        case .codex5h: return usage.codex.r5
-        case .codexWeek: return usage.codex.rw
-        case .kimi5h: return usage.kimicode.r5
-        case .kimiSubscription: return usage.kimicode.rw
-        case .grok: return usage.grok.reset
+        case .claude5h: return usage.claudeStat.fiveHourResetAt
+        case .claudeWeek: return usage.claudeStat.weekResetAt
+        case .claudeFable: return usage.claudeStat.fableWeekResetAt
+        case .codex5h: return usage.codexStat.fiveHourResetTime
+        case .codexWeek: return usage.codexStat.weekResetTime
+        case .kimi5h: return usage.kimicodeStat.fiveHourResetTime
+        case .kimiSubscription: return usage.kimicodeStat.weekResetTime
+        case .grok: return usage.grokStat.resetEpoch
         case .antigravityGemini5h, .antigravityGeminiWeek, .antigravityClaudeGPT5h,
              .antigravityClaudeGPTWeek, .antigravityArgonWeek:
-            return usage.antigravity.windows.first(where: { $0.id == windowID })?.reset
+            return usage.antigravityStat.quotaWindows.first(where: { $0.id == windowID })?.resetEpoch
         }
     }
 
     /// 历史开关照旧保留，但本地账号不再下发独立的 Argon 窗口时不在设置里展示它。
     static func settingsSources(in usage: Usage?) -> [Self] {
-        let quota = usage?.antigravity
-        let hasArgon = quota?.available == true && quota?.windows.contains {
+        let quota = usage?.antigravityStat
+        let hasArgon = quota?.isAvailable == true && quota?.quotaWindows.contains {
             $0.id == antigravityArgonWeek.windowID
         } == true
         return allCases.filter { $0 != .antigravityArgonWeek || hasArgon }
