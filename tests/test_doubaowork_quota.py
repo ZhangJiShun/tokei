@@ -13,11 +13,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from collector.tools import doubaowork
 from rewrite_support import CollectorTestCase
 
-NOW = 1800000000
+NOW = 1_800_000_000
 
 
-class DoubaoWorkQuotaTests(CollectorTestCase):
-    def setUp(self):
+def window(kind, pct, start, end):
+    return {"window_type": kind, "used_percent": pct, "start_time_ms": start, "end_time_ms": end,
+            "less_than_one_percent": False}
+
+
+class DoubaoQuotaProjectionTests(CollectorTestCase):
+    def setUp(self) -> None:
         super().setUp()
         # 状态目录指到临时目录，开关写在 config.json 里
         self.state = Path(self.work) / "state"
@@ -27,74 +32,74 @@ class DoubaoWorkQuotaTests(CollectorTestCase):
         self.addCleanup(patcher.stop)
         self.path = self.state / "doubaowork_quota_cache.json"
         self.set_flag(True)
-        self.raw = {"version": 1, "status": "connected", "updated": 1800000000, "windows": [
-            {"window_type": 1, "used_percent": 0, "start_time_ms": 0, "end_time_ms": 0,
-             "less_than_one_percent": False},
-            {"window_type": 2, "used_percent": 20, "start_time_ms": 1799900000000,
-             "end_time_ms": 1800504800000, "less_than_one_percent": False}]}
+        self.raw = {"version": 1, "status": "connected", "updated": NOW,
+                    "windows": [window(1, 0, 0, 0), window(2, 20, 1_799_900_000_000, 1_800_504_800_000)]}
 
     def set_flag(self, flag):
         with open(self.state / "config.json", "w") as handle:
             json.dump({"doubaowork_quota_enabled": flag}, handle)
 
-    def read(self, value=None):
-        self.path.write_text(json.dumps(self.raw if value is None else value))
+    def read(self, value=None):  # 写入缓存文件再读投影
+        document = self.raw if value is None else value
+        self.path.write_text(json.dumps(document))
         return doubaowork.quota(now=NOW)
 
-    def test_off_by_default_and_explicit_boolean_only(self):
+    def variant(self, window_index, **changes):
+        """复制一份缓存，把指定窗口的某些字段改掉。"""
+        clone = copy.deepcopy(self.raw)
+        clone["windows"][window_index].update(changes)
+        return clone
+
+    def test_disabled_unless_flag_is_exactly_true(self):
         self.path.write_text(json.dumps(self.raw))
         # 没有 config.json、或值不是严格的 True：不读额度缓存
         (self.state / "config.json").unlink()
-        with mock.patch.object(doubaowork, "read_limited", side_effect=AssertionError("disabled must not read cache")):
+        tripwire = AssertionError("disabled must not read cache")
+        with mock.patch.object(doubaowork, "read_limited", side_effect=tripwire):
             self.assertIsNone(doubaowork.quota())
-            for flag in [None, False, 1, "true"]:
+            for flag in (None, False, 1, "true"):
                 self.set_flag(flag)
                 self.assertIsNone(doubaowork.quota())
 
-    def test_exact_zero_full_and_under_one_percent(self):
-        for amount in [0, 20, 100, 0.25]:
-            self.raw["windows"][0]["used_percent"] = amount
-            self.assertEqual(self.read()["windows"][0]["used_percent"], amount)
-        self.raw["windows"][0]["less_than_one_percent"] = True
-        self.assertTrue(self.read()["windows"][0]["less_than_one_percent"])
+    def test_zero_full_and_sub_one_percent_values_pass_through(self):
+        for amount in (0, 20, 100, 0.25):
+            shown = self.read(self.variant(0, used_percent=amount))["windows"][0]["used_percent"]
+            self.assertEqual(shown, amount)
+        flagged = self.read(self.variant(0, less_than_one_percent=True))
+        self.assertIs(flagged["windows"][0]["less_than_one_percent"], True)
 
-    def test_only_projected_fields_reach_snapshot(self):
-        self.raw["token"] = "synthetic-secret"
-        self.raw["windows"][0]["account_id"] = "synthetic-account"
-        clean = self.read()
-        self.assertEqual(set(clean), {"version", "status", "updated", "windows"})
-        self.assertNotIn("synthetic", json.dumps(clean))
-        self.assertNotIn("tokens", clean)
+    def test_unlisted_fields_never_reach_the_snapshot(self):
+        dirty = self.variant(0, account_id="synthetic-account")
+        dirty["token"] = "synthetic-secret"
+        clean = self.read(dirty)
+        self.assertEqual(sorted(clean), ["status", "updated", "version", "windows"])
+        self.assertNotIn("synthetic", json.dumps(clean, sort_keys=True))
+        self.assertFalse("tokens" in clean)
 
-    def test_invalid_percent_time_and_duplicate_windows_are_unknown(self):
-        cases = [("used_percent", -1), ("used_percent", 101), ("used_percent", True),
-                 ("used_percent", "20"), ("used_percent", float("nan")),
-                 ("end_time_ms", -1), ("start_time_ms", True),
-                 ("less_than_one_percent", 1), ("window_type", 3)]
-        for field, value in cases:
-            raw = copy.deepcopy(self.raw)
-            raw["windows"][0][field] = value
-            with self.subTest(field=field, value=value):
-                self.assertIsNone(self.read(raw))
-        raw = copy.deepcopy(self.raw)
-        raw["windows"][1]["window_type"] = 1
-        self.assertIsNone(self.read(raw))
+    def test_bad_percent_time_or_duplicate_windows_read_as_unknown(self):
+        bad_values = {"used_percent": [-1, 101, True, "20", float("nan")], "end_time_ms": [-1],
+                      "start_time_ms": [True], "less_than_one_percent": [1], "window_type": [3]}
+        for field, choices in bad_values.items():
+            for value in choices:
+                with self.subTest(field=field, value=value):
+                    self.assertIsNone(self.read(self.variant(0, **{field: value})))
+        self.assertIsNone(self.read(self.variant(1, window_type=1)))
 
-    def test_stale_cache_retains_original_timestamp_for_stale_ui(self):
-        self.raw["updated"] -= 3600
-        self.assertEqual(self.read()["updated"], self.raw["updated"])
-        self.raw["status"] = "unavailable"
-        self.assertEqual(self.read()["status"], "unavailable")
-        self.raw["updated"] = 1800000301
-        self.assertIsNone(self.read())
+    def test_old_cache_keeps_its_timestamp_so_the_ui_can_mark_it_stale(self):
+        self.raw["updated"] = NOW - 3600
+        self.assertEqual(self.read()["updated"], NOW - 3600)
+        self.raw.update(status="unavailable")
+        self.assertEqual(self.read().get("status"), "unavailable")
+        self.raw["updated"] = NOW + 301  # 来自未来太远：不可信
+        self.assertEqual(self.read(), None)
 
-    def test_missing_truncated_and_oversized_cache_are_unknown(self):
+    def test_absent_truncated_or_oversized_cache_reads_as_unknown(self):
         self.assertIsNone(doubaowork.quota())
-        for data in [b"{", b"x" * 65537, b"null", b"[]"]:
-            self.path.write_bytes(data)
+        for blob in (b"{", b"x" * 65537, b"null", b"[]"):
+            self.path.write_bytes(blob)
             self.assertIsNone(doubaowork.quota())
 
-    def balance_raw(self):
+    def balance_raw(self):  # 只有套餐余额、没有窗口的缓存
         return {"version": 1, "status": "connected", "updated": 1800000000, "windows": [], "balance": {
             "total": 14443, "summaries": [{"category": 1, "remaining": 7200}, {"category": 3, "remaining": 7243}],
             "items": [{"name": "小豆体验套餐", "category": 1, "used": 0, "total": 7200, "used_percent": 0,
@@ -103,15 +108,14 @@ class DoubaoWorkQuotaTests(CollectorTestCase):
                        "end_time_ms": 1796874780000, "time_type": 2}],
             "has_more": True}}
 
-    def test_quota_packages_without_windows_are_connected(self):
+    def test_balance_only_cache_counts_as_connected(self):
         clean = self.read(self.balance_raw())
-        self.assertEqual(clean["status"], "connected")
-        self.assertEqual(clean["windows"], [])
-        self.assertEqual(clean["balance"]["total"], 14443)
-        self.assertEqual(clean["balance"]["items"][1]["used"], 57)
-        self.assertTrue(clean["balance"]["has_more"])
+        balance = clean["balance"]
+        self.assertEqual((clean["status"], clean["windows"]), ("connected", []))
+        self.assertEqual((balance["total"], balance["items"][1]["used"]), (14443, 57))
+        self.assertIs(balance["has_more"], True)
 
-    def test_quota_package_extra_fields_are_dropped_and_bad_rows_reject(self):
+    def test_balance_extras_are_stripped_and_malformed_rows_rejected(self):
         raw = self.balance_raw()
         raw["balance"]["items"][0]["account_id"] = "synthetic-account"
         raw["balance"]["token"] = "synthetic-secret"
@@ -126,13 +130,13 @@ class DoubaoWorkQuotaTests(CollectorTestCase):
         raw["balance"] = {"total": None, "items": []}
         self.assertIsNone(self.read(raw))
 
-    def test_quota_reaches_collector_without_local_conversations(self):
-        self.path.write_text(json.dumps(self.raw))
+    def test_scan_reports_quota_even_without_local_chats(self):
+        self.path.write_text(json.dumps(self.raw), encoding="utf-8")
         with mock.patch.object(doubaowork.time, "time", return_value=NOW):
             result = doubaowork.scan(self.book, self.ranges, cache_dir=self.cache)
-        self.assertEqual(result["ranges"]["today"]["sessions"], 0)
-        self.assertEqual(result["quota"]["windows"][1]["used_percent"], 20)
-        self.assertNotIn("tokens", result)
+        self.assertEqual(result["ranges"]["today"].get("sessions"), 0)
+        self.assertEqual(result["quota"]["windows"][1]["used_percent"], self.raw["windows"][1]["used_percent"])
+        self.assertTrue("tokens" not in result)
 
 
 if __name__ in ("__main__",):
