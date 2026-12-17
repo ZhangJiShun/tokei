@@ -121,6 +121,6 @@ if launchArguments.contains("--scroll-perf") { ScrollPerf.run() }
 
 let app = NSApplication.shared
 let delegate: AppDelegate = AppDelegate()
-_ = app.setActivationPolicy(.accessory)
 app.delegate = delegate
+_ = app.setActivationPolicy(.accessory)
 NSApp.run()
