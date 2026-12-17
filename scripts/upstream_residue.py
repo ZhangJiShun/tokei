@@ -3,6 +3,8 @@
 
 判断办法：对每个受版本管理的文本文件做 `git blame`，某一行最后改动它的提交如果属于上游历史
 （即 UPSTREAM_TIP 能走到的提交），这一行就算上游残留。二进制文件看最后一次改动它的提交。
+没有内容的行不算（谁写都一样）：空行、只有括号和标点的行、单纯的 import 行、shebang、
+独占一行的语言关键字（else、fi、done、return、pass 等）。规则见 is_trivial()。
 
 用法：
   python3 scripts/upstream_residue.py              按文件列出残留行数（多的在前）
@@ -14,6 +16,7 @@
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +29,21 @@ BASELINE = ROOT / "scripts" / "upstream_residue_baseline.json"
 # 第三方开源代码（自带许可证，不是上游作者写的），不计入。
 THIRD_PARTY = ("Tokei/Sources/CZstd/",)  # Meta 的 zstd 解压库，BSD 许可
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".icns", ".ico", ".pdf", ".ttf", ".otf",
-                   ".woff", ".woff2", ".mp4", ".mov", ".dmg", ".zip", ".zst", ".zstd", ".sqlite", ".db"}
+                   ".woff", ".woff2", ".mp4", ".mov", ".mp3", ".m4a", ".wav", ".aiff", ".dmg", ".zip", ".zst", ".zstd", ".sqlite", ".db"}
+
+
+_PUNCT_ONLY = re.compile(r"^[\s{}()\[\];,]*$")
+_IMPORT = re.compile(r"^(@testable\s+)?import\s+[\w.]+$"
+                     r"|^from\s+[\w.]+\s+import\s+[\w.]+(\s*,\s*[\w.]+)*$"
+                     r"|^#!\S+(\s+\S+)?$")
+_KEYWORDS = {"} else {", "else {", "else:", "else", "fi", "done", "esac", "then", "do", "return",
+             "pass", "break", "continue", "default:", "try:", "finally:", "end"}
+
+
+def is_trivial(line):
+    """这一行没有作者内容：空行、纯括号标点、单纯 import、shebang、独占一行的关键字。"""
+    text = line.strip()
+    return bool(_PUNCT_ONLY.match(text) or _IMPORT.match(text) or text in _KEYWORDS)
 
 
 def git(*args):
@@ -52,11 +69,18 @@ def residue_of(path, upstream):
     if out.returncode != 0:
         return 0
     count = 0
+    current = None
     for line in out.stdout.splitlines():
+        if line.startswith("\t"):
+            # 内容行（前面一个制表符），归属于紧挨着的头部行记下的提交
+            if current in upstream and not is_trivial(line[1:]):
+                count += 1
+            current = None
+            continue
         # 每行内容前的头部以 40 位提交号开头：<sha> <原行号> <现行号> [<本组行数>]
         head = line.split(" ", 1)[0]
-        if len(head) == 40 and not line.startswith("\t") and line.count(" ") >= 2 and head in upstream:
-            count += 1
+        if len(head) == 40 and line.count(" ") >= 2:
+            current = head
     return count
 
 
