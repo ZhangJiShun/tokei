@@ -4,17 +4,14 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
-from unittest import mock
 
 from _swift_harness import (
     ROOT, SRC, SYNC_SOURCES, run_swift_check, skip_unless_macos_swift, swift_compile_env, swiftc_path,
     sync_source_text,
 )
 
-try:
-    from .test_codex_limits import USAGE
-except ImportError:
-    from test_codex_limits import USAGE
+import codex_support  # noqa: F401  先把 tests/collector 放进导入路径
+from collector import sync
 
 
 class SyncReuseTests(unittest.TestCase):
@@ -70,14 +67,22 @@ class SyncReuseTests(unittest.TestCase):
         today = date.today().isoformat()
         with tempfile.TemporaryDirectory() as tmp:
             ledger = {"tools": {"codex": {today: {"in": 100, "out": 20, "cost": 0.5}}}}
-            config = {"sync_dir": tmp, "device_id": "mac-a"}
-            with mock.patch.object(USAGE, "compute", return_value={}), \
-                 mock.patch.object(USAGE, "_pricing_metadata", return_value={}), \
-                 mock.patch.object(USAGE, "_load_quota_anchors", return_value={}), \
-                 mock.patch.object(USAGE, "_load_tokei_config", return_value=config), \
-                 mock.patch.object(USAGE, "_load_scan_cache", return_value={}), \
-                 mock.patch.object(USAGE, "_load_ledger", return_value=ledger):
-                self.assertEqual(USAGE.write_sync_snapshot(), 0)
+
+            class Sources(sync.Sources):
+                """账本、统计页、周期锚点换成固定值，只让快照拼装与落盘是真的。"""
+
+                def ledger(self):
+                    return ledger
+
+                def anchors(self):
+                    return None
+
+                def dashboard(self):
+                    return None
+
+            sync.override_config("mac-a", tmp)
+            self.addCleanup(sync.override_config)
+            self.assertEqual(sync.write_sync({}, Sources()), 0)
             snap = json.loads((Path(tmp) / "mac-a.json").read_text(encoding="utf-8"))
             self.assertEqual(snap["_ledger"], ledger)
 
