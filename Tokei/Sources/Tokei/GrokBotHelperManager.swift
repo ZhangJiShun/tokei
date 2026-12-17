@@ -76,7 +76,7 @@ internal enum GrokBotHelperManager {
         if let json = try? JSONSerialization.data(withJSONObject: report) {
             FileHandle.standardOutput.write(json)
         }
-        return true
+        return Bool(true)
     }
 
     static var isBackgroundAccessBlocked: Bool { withState { $0.blocked } }
