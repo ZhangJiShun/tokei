@@ -156,7 +156,7 @@ private func runKeychainCommand(_ command: String, arguments: [String]) throws {
     case "acl":
         try dumpACL(of: keychain, service: arguments[2])
     default:
-        exit(64)
+        Darwin.exit(64)
     }
 }
 

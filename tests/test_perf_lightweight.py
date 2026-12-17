@@ -86,7 +86,7 @@ class PerfLightweightTests(unittest.TestCase):
 
         cred = (SRC / "ProviderCredentialStore.swift").read_text(encoding="utf-8")
         self.assertIn("overridesCacheTTL", cred)
-        set_token = _extract_swift_func(cred, "static func setToken(_ token: String, for provider: ProviderSecret) -> Bool")
+        set_token = _extract_swift_func(cred, "static func setToken(_ token: String, for secret: ProviderSecret) -> Bool")
         self.assertIn("defer { invalidateOverridesCache() }", set_token)
 
         store = (SRC / "AppStore.swift").read_text(encoding="utf-8")

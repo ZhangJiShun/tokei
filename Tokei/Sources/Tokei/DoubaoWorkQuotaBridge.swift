@@ -2,13 +2,12 @@ import AppKit
 import WebKit
 
 /// 豆包网页的登录态完全归 Tokei 自己（独立的 WebKit 会话），不读取任何其他应用的凭据。
-@MainActor
-final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
-    static let shared = DoubaoWorkQuotaBridge()
-    static let changed = Notification.Name("TokeiDoubaoWorkQuotaChanged")
-    static let defaultsKey = "doubaoWorkQuotaEnabled"
+@MainActor final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
+    static let shared: DoubaoWorkQuotaBridge = DoubaoWorkQuotaBridge()
+    static let changed: Notification.Name = Notification.Name(rawValue: "TokeiDoubaoWorkQuotaChanged")
+    static let defaultsKey: String = "doubaoWorkQuotaEnabled"
     private static let quotaPageURL = URL(string:
-        "https://www.doubao.com/member/quota-management?platform=desktop&is_work=1&is_setting_iframe=1&locale=zh")!
+        "https://www.doubao.com/member/quota-management" + "?platform=desktop&is_work=1&is_setting_iframe=1&locale=zh")!
     private let messageNonce = UUID().uuidString
     private var isRunning = false
     private var pollTimer: Timer?
@@ -17,8 +16,8 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     private var suspendReasons: Set<String> = []
     private var isSuspended: Bool { !suspendReasons.isEmpty }
     private var resumeWork: DispatchWorkItem?
-    private var webView: WKWebView?
-    private var window: NSWindow?
+    private var webView: Optional<WKWebView> = nil
+    private var window: Optional<NSWindow> = nil
     private var statusText: NSTextField?
     private var gotReply = false
     private var cachedQuota: DoubaoQuotaSnapshot?
@@ -155,7 +154,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         resumeWork = nil
         if !turnOn {
             deadlineWork?.cancel()
-            window?.orderOut(nil)
+            self.window?.orderOut(nil)
             unloadWebView(force: true)
             return
         }
@@ -177,18 +176,19 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
             }
         }
         scheduleTimer(after: interval)
-        refresh()
+        self.refresh()
     }
 
-    func connect() {
+    func connect() -> Void {
         suspendReasons.removeAll()
-        UserDefaults.standard.set(true, forKey: Self.defaultsKey)
-        guard SyncManager.setDoubaoWorkQuotaEnabled(true), makeWebView() else { return }
+        UserDefaults.standard.set(true, forKey: DoubaoWorkQuotaBridge.defaultsKey)
+        guard SyncManager.setDoubaoWorkQuotaEnabled(true) else { return }
+        guard makeWebView() else { return }
         if !isRunning { configure(enabled: true) }
         if window == nil, let webView { window = makeConnectWindow(hosting: webView) }
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        if webView?.url == nil { loadQuotaPage() }
+        self.window?.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        if self.webView?.url == nil { self.loadQuotaPage() }
     }
 
     /// 「连接豆包工作额度」窗口：顶部说明 + 状态 + 「读取额度」按钮，下面整块是登录页。
@@ -238,11 +238,11 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         return panel
     }
 
-    @objc private func manualRefresh() { loadQuotaPage() }
+    @objc private func manualRefresh() { self.loadQuotaPage() }
 
     /// 后台静默刷新：先看 Tokei 自己保存的豆包登录项还在不在。不在就直接标「登录已过期」并停掉定时器，
     /// 不再每 5 分钟打开一次页面空等 45 秒（2026-11 的实际情况：登录 11-06 过期，界面却一直写「等下一次读数」）。
-    private func refresh() {
+    private func refresh() -> Void {
         guard isRunning, !isSuspended, !loginWindowOpen else { return }
         WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
             MainActor.assumeIsolated {
@@ -332,11 +332,11 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         return root.appendingPathComponent("doubaowork-quota.js")
     }
 
-    private func makeWebView() -> Bool {
-        if webView != nil { return true }
+    private func makeWebView() -> Swift.Bool {
+        guard webView == nil else { return true }
         guard let url = quotaScriptURL(), let script = try? String(contentsOf: url, encoding: .utf8) else {
-            unavailable()
-            return false
+            self.unavailable()
+            return Bool(false)
         }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -345,28 +345,29 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         // 页面脚本里的占位串换成本次启动的随机口令：只有带对口令的消息才会被接受
         config.userContentController.addUserScript(WKUserScript(
             source: script.replacingOccurrences(of: "__TOKEI_DOUBAO_NONCE__", with: messageNonce),
-            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            injectionTime: WKUserScriptInjectionTime.atDocumentStart, forMainFrameOnly: true))
         let page = WKWebView(frame: NSRect(x: 0, y: 0, width: 780, height: 650), configuration: config)
         page.navigationDelegate = self
         webView = page
-        return true
+        return Bool(true)
     }
 
-    private func loadQuotaPage() {
+    private func loadQuotaPage() -> Void {
         guard isRunning, let webView else { return }
         deadlineWork?.cancel()
         gotReply = false
         statusText?.stringValue = L("正在读取官方额度…")
-        webView.load(URLRequest(url: Self.quotaPageURL, cachePolicy: .reloadIgnoringLocalCacheData,
-                               timeoutInterval: 30))
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.isRunning, !self.gotReply else { return }
-                self.unavailable()
+        let request = URLRequest(url: Self.quotaPageURL, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 30)
+        webView.load(request)
+        let timeoutJob = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { () -> Void in
+                guard let owner = self, owner.isRunning, !owner.gotReply else { return }
+                owner.unavailable()
             }
         }
-        deadlineWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 45, execute: work)
+        deadlineWork = timeoutJob
+        DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 45, execute: timeoutJob)
     }
 
     /// 只信任豆包自己的主页面、https、带着本次随机口令的消息；数据超过 64KB 或解不开就丢掉。
@@ -381,9 +382,9 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         return try? JSONDecoder().decode(DoubaoQuotaSnapshot.self, from: data)
     }
 
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) {
-        guard isRunning, var quota = acceptedQuota(from: message) else { return }
+    func userContentController(_ controller: WKUserContentController,
+                               didReceive payload: WKScriptMessage) {
+        guard isRunning, var quota = acceptedQuota(from: payload) else { return }
         if quota.snapshotState == "login_required" {
             gotReply = true
             markLoginRequired()
@@ -394,13 +395,13 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         gotReply = true
         deadlineWork?.cancel()
         cachedQuota = quota
-        save(quota)
+        self.save(quota)
         scheduleTimer(after: pollInterval)
         statusText?.stringValue = L("已连接，后续每 5 分钟静默刷新")
         unloadWebViewSoon()
     }
 
-    private func unavailable() {
+    private func unavailable() -> Void {
         guard isRunning else { return }
         settle(as: "unavailable")
     }
@@ -408,14 +409,15 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     private func save(_ quota: DoubaoQuotaSnapshot) {
         guard let encoded = try? JSONEncoder().encode(quota) else { return }
         let file = cacheFileURL
-        do {
+        func persist() throws {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try encoded.write(to: file, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-            NotificationCenter.default.post(name: Self.changed, object: nil)
-        } catch {
+            NotificationCenter.default.post(name: DoubaoWorkQuotaBridge.changed, object: nil)
+        }
+        do { try persist() } catch {
             // 本地写失败也不能弹出任何登录或授权窗口，静默放过
         }
     }
@@ -429,18 +431,19 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         treatAsFailure(error)
     }
 
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
-                 withError error: Error) {
-        treatAsFailure(error)
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation _: WKNavigation!,
+                 withError failure: Error) {
+        treatAsFailure(failure)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         unavailable()
     }
 
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let scheme = navigationAction.request.url?.scheme?.lowercased()
-        decisionHandler(scheme == "https" || scheme == "about" ? .allow : .cancel)
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Swift.Void) {
+        let scheme = action.request.url?.scheme?.lowercased() ?? ""
+        let permitted: Set<String> = ["https", "about"]
+        decisionHandler(permitted.contains(scheme) ? .allow : .cancel)
     }
 }

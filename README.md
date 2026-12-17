@@ -102,7 +102,7 @@ git clone "<你的私有仓库>" ~/.tokei/sync
 # 下载失败就停在这里，不写配置、不装定时任务
 if curl -fsSL https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz -o ~/.tokei/tokei-collector.pyz; then
 printf '{"sync_dir":"~/.tokei/sync","device_id":"%s","auto_sync":true,"sync_interval":30}\n' "$(hostname -s)" > ~/.tokei/config.json
-cat > ~/.tokei/tokei-sync.sh <<'SH'
+cat > ~/.tokei/tokei-sync.sh <<'TOKEI_SYNC_SCRIPT_EOF'
 #! /usr/bin/env bash
 # 只提交本机的快照文件；同步仓库里出现任何别的改动就停下，不上传也不覆盖。
 set -o errexit -o nounset -o pipefail
@@ -141,8 +141,8 @@ do
     sleep "$attempt"
 done
 echo "Tokei sync: 推送重试 3 次仍然失败" >&2
-exit 1
-SH
+exit "1"
+TOKEI_SYNC_SCRIPT_EOF
 chmod 755 ~/.tokei/tokei-sync.sh
 # 登记定时任务：每 30 分钟采集并同步一次，输出追加到 ~/.tokei/sync.log
 { crontab -l 2>/dev/null | grep -v 'tokei-sync.sh' || true; echo '*/30 * * * * ~/.tokei/tokei-sync.sh >> ~/.tokei/sync.log 2>&1'; } | crontab -

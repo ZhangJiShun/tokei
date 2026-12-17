@@ -21,9 +21,9 @@ class LocalLeanPackagingTests(unittest.TestCase):
 
     def test_local_build_strips_symbols_before_codesign(self):
         """仅本地开发装机在签名前对合并产物 strip -S -x，不在自定义目录写/删额外副本。"""
-        merge_pos = self.package_sh.index('merge_arches TokeiGrokBotHelper "$APP/Contents/Helpers/TokeiGrokBotHelper"')
+        merge_pos = self.package_sh.index('fuse_arch_slices TokeiGrokBotHelper "$APP/Contents/Helpers/TokeiGrokBotHelper"')
         local_start = self.package_sh.index('if [ "$LOCAL_BUILD" = true ]; then', merge_pos)
-        codesign_pos = self.package_sh.index('codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP"')
+        codesign_pos = self.package_sh.index('codesign "${sign_args[@]}" "$APP"')
         block = self.package_sh[local_start:codesign_pos]
         local_end = block.index("\nfi")
         local_block = block[:local_end]
