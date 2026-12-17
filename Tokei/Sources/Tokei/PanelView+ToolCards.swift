@@ -680,7 +680,7 @@ extension PanelRoot {
             cardHead("Doubao Work", tint: Theme.doubaoWork, toolID: r.sessionCount > 0 ? "doubaowork" : nil)
             // 额度（登录提示、额度包、5h / 周剩余、连接按钮）不进单张卡片图，会话数留着。
             if let login = stat?.quotaSnapshot, login.snapshotState == "login_required",
-               login.balance?.isAvailable != nil || !login.quotaWindows.isEmpty {
+               login.balance?.availablePoints != nil || !login.quotaWindows.isEmpty {
                 doubaoLoginNotice(updated: login.updatedEpoch).cardShareExcluded()
                 doubaoSessionsRow(r)
                 Text(L("Tokei 里单独保存的豆包官网登录已失效，和豆包 App 本身的登录无关。"))
@@ -798,10 +798,10 @@ extension PanelRoot {
         let shown = Array(balance.itemsByExpiry.prefix(2))
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(balance.isAvailable.map { Fmt.withCommas(Int($0.rounded())) } ?? "—")
+                Text(balance.availablePoints.map { Fmt.withCommas(Int($0.rounded())) } ?? "—")
                     .font(.num(Theme.fontSize(22), .semibold))
                     .foregroundStyle(fresh ? Theme.tPrimary : Theme.tSecondary)
-                    .numberTransition(balance.isAvailable.map { Fmt.withCommas(Int($0.rounded())) } ?? "—")
+                    .numberTransition(balance.availablePoints.map { Fmt.withCommas(Int($0.rounded())) } ?? "—")
                 Text(L("可用额度"))
                     .ink(10, Theme.tSecondary)
                 Spacer(minLength: 6)

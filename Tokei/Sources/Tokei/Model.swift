@@ -1524,7 +1524,7 @@ struct DoubaoPointsBalance: Codable, Equatable {
     }
 
     /// 可用点数合计：官网给了总数就用它，否则把各包剩余加起来；都没有为 nil。
-    var isAvailable: Double? {
+    var availablePoints: Double? {
         if let totalPoints { return totalPoints }
         let perPackage = items.compactMap(\.remainingPoints)
         return perPackage.isEmpty ? nil : perPackage.reduce(0, +)
@@ -1532,10 +1532,10 @@ struct DoubaoPointsBalance: Codable, Equatable {
 
     /// 剩余 / 已发放（0…100），菜单栏细条的长度。已发放 = 可用 + 各包已用。
     var remainingPercent: Double? {
-        guard let isAvailable else { return nil }
-        let issued = isAvailable + items.compactMap(\.usedPoints).reduce(0, +)
+        guard let availablePoints else { return nil }
+        let issued = availablePoints + items.compactMap(\.usedPoints).reduce(0, +)
         if issued <= 0 { return nil }
-        return min(100, max(0, isAvailable / issued * 100))
+        return min(100, max(0, availablePoints / issued * 100))
     }
 
     /// 先到期的在前；没有到期时间的排最后；到期时刻相同的保持原来的先后。
@@ -1553,10 +1553,10 @@ struct DoubaoPointsBalance: Codable, Equatable {
 
     /// 界面只列前 `limit` 个包时，没列出的那些合计还剩多少点；没有隐藏的包、或不足 1 点时为 nil。
     func restRemaining(after limit: Int) -> Double? {
-        guard let isAvailable else { return nil }
+        guard let availablePoints else { return nil }
         let ordered = itemsByExpiry
         let shown = ordered.prefix(limit).compactMap(\.remainingPoints).reduce(0, +)
-        let leftover = isAvailable - shown
+        let leftover = availablePoints - shown
         let somethingHidden = ordered.count > limit || has_more
         return somethingHidden && leftover >= 1 ? leftover : nil
     }
@@ -1617,7 +1617,7 @@ struct DoubaoQuotaSnapshot: Codable {
     }
 
     /// 只有额度包、没有窗口：界面按点数显示。
-    var packageOnly: Bool { quotaWindows.isEmpty && balance?.isAvailable != nil }
+    var packageOnly: Bool { quotaWindows.isEmpty && balance?.availablePoints != nil }
 
     /// 已连接，且读数在现在之前半小时到之后五分钟之间。
     func isRecent(now: Date = Date()) -> Bool {
@@ -1629,7 +1629,7 @@ struct DoubaoQuotaSnapshot: Codable {
     /// 菜单栏和卡片上的一句话：只有额度包时写可用点数，否则逐个写还没重置的窗口。
     var oneLiner: String? {
         guard isRecent() else { return nil }
-        if packageOnly, let points = balance?.isAvailable {
+        if packageOnly, let points = balance?.availablePoints {
             return L("可用额度 %@", Fmt.withCommas(Int(points.rounded())))
         }
         let active = quotaWindows.filter { !$0.resetHasPassed() }.sorted { $0.windowCode < $1.windowCode }

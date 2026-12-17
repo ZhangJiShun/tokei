@@ -228,7 +228,7 @@ enum LoginItemBackends {
         let lost = wanted && service.status == .notRegistered
         if !lost {
             self.refresh()
-            return lost
+            return false
         }
         do { try service.register(); self.errorMessage = nil } catch let failure {
             self.errorMessage = failure.localizedDescription

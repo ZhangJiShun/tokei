@@ -332,7 +332,7 @@ import WebKit
         return root.appendingPathComponent("doubaowork-quota.js")
     }
 
-    private func makeWebView() -> Swift.Bool {
+    private func makeWebView() -> Bool {
         guard webView == nil else { return true }
         guard let url = quotaScriptURL(), let script = try? String(contentsOf: url, encoding: .utf8) else {
             self.unavailable()
@@ -349,7 +349,7 @@ import WebKit
         let page = WKWebView(frame: NSRect(x: 0, y: 0, width: 780, height: 650), configuration: config)
         page.navigationDelegate = self
         webView = page
-        return Bool(true)
+        return true
     }
 
     private func loadQuotaPage() -> Void {

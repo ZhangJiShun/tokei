@@ -260,7 +260,7 @@ final class QuotaDetailSource: ObservableObject {
             if inFlightGeneration != memoryGeneration { reloadAfterTrimPending = true }
             return
         }
-        refreshing = !refreshing
+        refreshing = true
         let generation = memoryGeneration
         inFlightGeneration = generation
         DispatchQueue.global(qos: .utility).async { self.fetch(generation: generation) }

@@ -31,7 +31,7 @@ public enum GrokBotQuotaBridge: Swift.Sendable {
 
     // MARK: - 命令行入口
 
-    public static func runIfRequested() -> Swift.Bool {
+    public static func runIfRequested() -> Bool {
         let arguments = CommandLine.arguments
         if arguments.contains("--grok-bot-helper-version") {
             print(helperVersion)

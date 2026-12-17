@@ -100,7 +100,7 @@ enum MenuBarDynamic {
                               otherNotes: [MiniPanelContent.Footnote], otherAlso: [MiniPanelContent.Also],
                               now: Date, keepAwake: Bool) -> Result? {
         guard let quota = usage.doubaoWorkStat.quotaSnapshot, quota.quotaWindows.isEmpty, let balance = quota.balance,
-              let available = balance.isAvailable else { return nil }
+              let available = balance.availablePoints else { return nil }
         let login = quota.snapshotState == "login_required"
         let fresh = quota.isRecent(now: now)
         let amount = Fmt.compactCount(Int(available.rounded()))
@@ -281,7 +281,7 @@ enum MenuBarDynamic {
                         row.stale = w.stale
                     }
                 } else if other.metric == .optionalQuota, let q = usage.doubaoWorkStat.quotaSnapshot, q.quotaWindows.isEmpty,
-                          let available = q.balance?.isAvailable {
+                          let available = q.balance?.availablePoints {
                     row.text = q.snapshotState == "login_required"
                         ? L("登录已过期") : L("可用 %@", Fmt.compactCount(Int(available.rounded())))
                 } else if other.metric == .optionalQuota {

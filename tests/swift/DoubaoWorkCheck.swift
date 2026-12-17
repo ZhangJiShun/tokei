@@ -216,7 +216,7 @@ struct DoubaoWorkCheck {
         let parsed = try usage(doubao: stat)
         guard let balance = parsed.doubaoWorkStat.quotaSnapshot?.balance else { throw Broken(why: "额度包应能解码") }
         try ensure(parsed.doubaoWorkStat.quotaSnapshot?.packageOnly == true, "只有额度包、没有窗口的快照")
-        try ensure(balance.isAvailable == 14443, "可用点数取官方给的总数")
+        try ensure(balance.availablePoints == 14443, "可用点数取官方给的总数")
         try ensure(balance.itemsByExpiry.first?.name == "活动赠送额度", "按到期先后排序")
         try ensure(balance.itemsByExpiry.first?.remainingPoints == 143, "剩余 = 总量 − 已用")
         try ensure(balance.restRemaining(after: 2) == 7100, "其余合计 = 总量 − 已列出的")

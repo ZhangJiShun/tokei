@@ -36,7 +36,7 @@ internal enum GrokBotHelperManager {
     // MARK: - 解析
 
     internal static func resolvedHelperURL(
-        macOSMajorVersion: Int = ProcessInfo().operatingSystemVersion.majorVersion,
+        macOSMajorVersion: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
         blockedHelperDigests: Set<String> = GrokBotHelperManager.unsafeLegacyHelperDigests
     ) -> Optional<URL> {
         withState { state in
@@ -76,7 +76,7 @@ internal enum GrokBotHelperManager {
         if let json = try? JSONSerialization.data(withJSONObject: report) {
             FileHandle.standardOutput.write(json)
         }
-        return Bool(true)
+        return true
     }
 
     static var isBackgroundAccessBlocked: Bool { withState { $0.blocked } }
