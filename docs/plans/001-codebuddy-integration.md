@@ -12,7 +12,7 @@ CodeBuddy Code 会把每一次模型调用写在本机的 `~/.codebuddy/projects
 
 - 新增独立的 `codebuddy` 工具，默认读 `~/.codebuddy/projects`，目录可以用环境变量改。
 - 记录格式和 WorkBuddy 几乎一致，所以直接复用 WorkBuddy 的解析、按文件缓存、按日入账和项目归属。
-- 每条记录里，`message.usage` 和 `providerData.rawUsage` 两处都有输入、输出、缓存读写和 `credit`，两处要对得上，同一次调用只算一次。
+- 每条记录里，`message.usage` 和 `providerData.rawUsage` 两处都有输入、输出、缓存读写和 `credit`，同一次调用只算一次。
 - 主会话和 `subagents` 子目录都读。
 - 采集器的 JSON 输出、账本、日报、项目排行，以及 App 里的数据模型、同步和界面，都给 CodeBuddy 留独立字段。回顾页继续用全局统一的 Token 和估算成本口径；点数在卡片、复制摘要、日报里单独显示。
 - 测试用脱敏后的合成样本；真实对话、私有模型别名、凭据、本机绝对路径一律不进仓库。

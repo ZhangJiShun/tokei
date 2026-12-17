@@ -3,9 +3,9 @@
 # 示例：curl -sL <地址>/install.sh | bash -s -- --repo <仓库地址> --name <设备名>
 set -o errexit
 COLLECTOR_URL="https://github.com/ZhangJiShun/tokei/releases/latest/download/tokei-collector.pyz"
-home_dir="$HOME/.tokei"
-sync_dir="$home_dir/sync"
-sync_script="$home_dir/sync.sh"
+TOKEI_DIR="$HOME/.tokei"
+sync_dir="$TOKEI_DIR/sync"
+sync_script="$TOKEI_DIR/sync.sh"
 repo_url=""
 device_name=""
 minutes=30
@@ -52,7 +52,7 @@ fetch_sync_repo() {
 # 采集器会退回内置价格。
 copy_price_file() {
     local file="$1"
-    local target="$home_dir/$file"
+    local target="$TOKEI_DIR/$file"
     local script_dir
     script_dir=$(dirname "$0")
     [ -f "$target" ] && { echo "[✓] $file 本机已有，保留"; return 0; }
@@ -70,41 +70,13 @@ copy_price_file() {
 }
 install_collector() {
     echo "[·] 正在下载采集器..."
-    curl -fsSL "$COLLECTOR_URL" -o "$home_dir/tokei-collector.pyz"
+    curl -fsSL "$COLLECTOR_URL" -o "$TOKEI_DIR/tokei-collector.pyz"
     echo "[✓] 采集器已下载: tokei-collector.pyz"
     copy_price_file pricing.json
     copy_price_file pricing_overrides.json
 }
-# 只检查有没有 zstd 解码能力，不改系统 Python、不装任何包。
-# 不加 -I，因为 zstandard 可能装在用户目录里；改为先把当前目录从搜索路径里剔除再导入。
-zstd_available() {
-    python3 - >/dev/null 2>&1 <<'PROBE'
-import sys
-sys.path[:] = [p for p in sys.path if p not in ("", ".")]
-import importlib
-for name in ("compression.zstd", "zstandard"):
-    try:
-        importlib.import_module(name)
-        break
-    except ImportError:
-        continue
-else:
-    raise SystemExit(1)
-PROBE
-}
-report_zstd() {
-    if zstd_available; then
-        echo "[✓] zstd 解码已可用"
-        return 0
-    fi
-    echo "[!] 本机没有 zstd 解码器，OpenClaw 的压缩事件暂时跳过"
-    echo "    可以改用 Python 3.14 以上，或者手动建一个独立环境："
-    echo "    python3 -m venv \"$home_dir/venv\""
-    echo "    \"$home_dir/venv/bin/python\" -m pip install zstandard"
-    echo "    装好后用这个解释器运行采集器，并把同步脚本里的 python3 换成它。"
-}
 write_config() {
-    python3 -I - "$sync_dir" "$device_name" "$minutes" > "$home_dir/config.json" <<'CONFIG_PY'
+    python3 -I - "$sync_dir" "$device_name" "$minutes" > "$TOKEI_DIR/config.json" <<'CONFIG_PY'
 import json, sys
 
 sync_dir, device_id, minutes = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -112,7 +84,7 @@ config = dict(sync_dir=sync_dir, device_id=device_id, auto_sync=True, sync_inter
 json.dump(config, sys.stdout, ensure_ascii=False, indent=2)
 sys.stdout.write("\n")
 CONFIG_PY
-    echo "[✓] 配置已写入 $home_dir/config.json"
+    echo "[✓] 配置已写入 $TOKEI_DIR/config.json"
 }
 write_sync_script() {
     cat > "$sync_script" <<'SYNCEOF'
@@ -171,27 +143,56 @@ first_sync() {
         echo "[!] 首次同步失败，请检查 Git 权限"
     fi
 }
-main() {
-    read_options "$@"
-    printf '%s\n' \
-        "=== 安装 Tokei 采集器 ===" \
-        "  同步仓库: $repo_url" \
-        "  设备名:   $device_name" \
-        "  同步间隔: ${minutes} 分钟" \
-        ""
-    mkdir -p "$home_dir"
-    fetch_sync_repo
-    install_collector
-    report_zstd
-    write_config
-    write_sync_script
-    register_cron
-    printf '%s\n' \
-        "" \
-        "=== 安装完成 ===" \
-        "  手动同步: bash $sync_script" \
-        "  查看快照: cat $sync_dir/$device_name.json | python3 -m json.tool | head -5" \
-        ""
-    first_sync
+read_options "$@"
+printf '%s\n' \
+    "=== 安装 Tokei 采集器 ===" \
+    "  同步仓库: $repo_url" \
+    "  设备名:   $device_name" \
+    "  同步间隔: ${minutes} 分钟" \
+    ""
+mkdir -p "$TOKEI_DIR"
+fetch_sync_repo
+install_collector
+
+# 4. 检查 zstd 解码能力
+# 只检查有没有 zstd 解码能力，不改系统 Python、不装任何包。
+# 不加 -I，因为 zstandard 可能装在用户目录里；改为先把当前目录从搜索路径里剔除再导入。
+zstd_available() {
+    python3 - >/dev/null 2>&1 <<'PROBE'
+import sys
+sys.path[:] = [p for p in sys.path if p not in ("", ".")]
+import importlib
+for name in ("compression.zstd", "zstandard"):
+    try:
+        importlib.import_module(name)
+        break
+    except ImportError:
+        continue
+else:
+    raise SystemExit(1)
+PROBE
 }
-main "$@"
+report_zstd() {
+    if zstd_available; then
+        echo "[✓] zstd 解码已可用"
+        return 0
+    fi
+    echo "[!] 本机没有 zstd 解码器，OpenClaw 的压缩事件暂时跳过"
+    echo "    可以改用 Python 3.14 以上，或者手动建一个独立环境："
+    echo "    python3 -m venv \"$TOKEI_DIR/venv\""
+    echo "    \"$TOKEI_DIR/venv/bin/python\" -m pip install zstandard"
+    echo "    装好后用这个解释器运行采集器，并把同步脚本里的 python3 换成它。"
+}
+report_zstd
+
+# 5. 写配置、同步脚本、定时任务，并立刻同步一次
+write_config
+write_sync_script
+register_cron
+printf '%s\n' \
+    "" \
+    "=== 安装完成 ===" \
+    "  手动同步: bash $sync_script" \
+    "  查看快照: cat $sync_dir/$device_name.json | python3 -m json.tool | head -5" \
+    ""
+first_sync
