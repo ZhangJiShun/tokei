@@ -35,6 +35,7 @@ protocol BlankPeriod {
 protocol TolerantPeriod: BlankPeriod, Decodable {}
 
 /// 一个工具在各时间范围上的数据。六个常用范围必有；「全部」老数据可能没有，取的时候拿本年顶上。
+/// 属性名就是采集器 JSON 的键（last_week 带下划线），全 App 都按这个名字取。
 struct PeriodTable<Period: Codable>: Codable {
     var today: Period
     var yesterday: Period
@@ -46,50 +47,54 @@ struct PeriodTable<Period: Codable>: Codable {
 
     init(today: Period, yesterday: Period, week: Period, last_week: Period,
          month: Period, year: Period, all: Period? = nil) {
-        self.today = today
-        self.yesterday = yesterday
-        self.week = week
-        self.last_week = last_week
-        self.month = month
-        self.year = year
-        self.all = all
+        (self.today, self.yesterday, self.week) = (today, yesterday, week)
+        (self.last_week, self.month, self.year, self.all) = (last_week, month, year, all)
     }
 
+    /// 工具的区间类型声明了「宽容」时，缺了或坏了的范围各自当空的；否则任何一个常用范围坏了都整体报错。
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
         if let tolerant = Period.self as? any TolerantPeriod.Type, let blank = tolerant.blank as? Period {
-            func slot(_ key: CodingKeys) -> Period { c.tolerant(forKey: key, or: blank) }
-            self.init(today: slot(.today), yesterday: slot(.yesterday), week: slot(.week),
-                      last_week: slot(.last_week), month: slot(.month), year: slot(.year),
-                      all: c.tolerant(forKey: .all))
-        } else {
-            func slot(_ key: CodingKeys) throws -> Period { try c.decode(Period.self, forKey: key) }
-            self.init(today: try slot(.today), yesterday: try slot(.yesterday), week: try slot(.week),
-                      last_week: try slot(.last_week), month: try slot(.month), year: try slot(.year),
-                      all: try c.decodeIfPresent(Period.self, forKey: .all))
+            self.init(today: box.lenient(.today, default: blank), yesterday: box.lenient(.yesterday, default: blank),
+                      week: box.lenient(.week, default: blank), last_week: box.lenient(.last_week, default: blank),
+                      month: box.lenient(.month, default: blank), year: box.lenient(.year, default: blank),
+                      all: box.lenient(.all))
+            return
         }
+        self.init(today: try box.decode(Period.self, forKey: .today),
+                  yesterday: try box.decode(Period.self, forKey: .yesterday),
+                  week: try box.decode(Period.self, forKey: .week),
+                  last_week: try box.decode(Period.self, forKey: .last_week),
+                  month: try box.decode(Period.self, forKey: .month),
+                  year: try box.decode(Period.self, forKey: .year),
+                  all: try box.decodeIfPresent(Period.self, forKey: .all))
     }
 
-    private static func fixedSlot(_ key: RangeKey) -> WritableKeyPath<PeriodTable, Period>? {
+    /// 范围对应的存放位置；「全部」不在固定六项里，返回 nil。
+    private static func location(of key: RangeKey) -> WritableKeyPath<PeriodTable, Period>? {
         switch key {
-        case .today: return \.today
-        case .yesterday: return \.yesterday
-        case .week: return \.week
-        case .lastWeek: return \.last_week
-        case .month: return \.month
-        case .year: return \.year
-        case .all: return nil
+        case .today: \.today
+        case .yesterday: \.yesterday
+        case .week: \.week
+        case .lastWeek: \.last_week
+        case .month: \.month
+        case .year: \.year
+        case .all: nil
         }
     }
 
+    /// 取某个范围；「全部」没有数据时拿本年顶上。
     func get(_ key: RangeKey) -> Period {
-        guard let slot = Self.fixedSlot(key) else { return all ?? year }
-        return self[keyPath: slot]
+        if let path = Self.location(of: key) { return self[keyPath: path] }
+        return all ?? year
     }
 
     mutating func set(_ key: RangeKey, _ value: Period) {
-        guard let slot = Self.fixedSlot(key) else { all = value; return }
-        self[keyPath: slot] = value
+        if let path = Self.location(of: key) {
+            self[keyPath: path] = value
+        } else {
+            all = value
+        }
     }
 }
 
@@ -122,19 +127,21 @@ extension DoubaoWorkRange: TolerantPeriod { static var blank: DoubaoWorkRange { 
 // MARK: - 解码小工具
 
 extension KeyedDecodingContainer {
-    /// 可以缺：缺了或为 null 用 `fallback`；写了但类型不对照样报错。
-    func field<T: Decodable>(forKey key: Key, or fallback: @autoclosure () -> T) throws -> T {
-        try decodeIfPresent(T.self, forKey: key) ?? fallback()
+    /// 缺了或为 null 就用 `fallback`；写了但类型不对照样抛错（用在「必须长对」的字段上）。
+    func value<T: Decodable>(_ key: Key, default fallback: @autoclosure () -> T) throws -> T {
+        if let present = try decodeIfPresent(T.self, forKey: key) { return present }
+        return fallback()
     }
 
-    /// 能读就读：缺了、为 null、类型不对都当没有，不影响别的字段。
-    func tolerant<T: Decodable>(forKey key: Key) -> T? {
-        (try? decodeIfPresent(T.self, forKey: key)) ?? nil
+    /// 能读就读：缺了、为 null、类型不对都当没有，不影响同一对象里的其他字段。
+    func lenient<T: Decodable>(_ key: Key) -> T? {
+        guard let attempt = try? decodeIfPresent(T.self, forKey: key) else { return nil }
+        return attempt
     }
 
     /// 同上，读不出来时用 `fallback`。
-    func tolerant<T: Decodable>(forKey key: Key, or fallback: @autoclosure () -> T) -> T {
-        tolerant(forKey: key) ?? fallback()
+    func lenient<T: Decodable>(_ key: Key, default fallback: @autoclosure () -> T) -> T {
+        lenient(key) ?? fallback()
     }
 }
 
@@ -218,64 +225,69 @@ struct PerfModelStat: Codable, Equatable {
         return (a ?? 0) + (b ?? 0)
     }
 
+    /// 两台设备的读数合并成一份。
     func merged(with other: PerfModelStat) -> PerfModelStat {
-        let requests = n + other.n
-        var out = PerfModelStat(tps: 0, ttft: nil, n: requests)
-        out.en = Self.sum(en, other.en)
-        out.estimated = Self.sum(estimated, other.estimated)
+        let totalRequests = n + other.n
+        var result = PerfModelStat(tps: 0, ttft: nil, n: totalRequests)
+        result.en = Self.sum(en, other.en)
+        result.estimated = Self.sum(estimated, other.estimated)
 
-        // 速度：两边都有原料就用「输出合计 ÷ 秒数合计」；旧数据没有原料，只能按请求数加权
-        if let o, let g, let o2 = other.o, let g2 = other.g, g + g2 > 0 {
-            out.o = o + o2
-            out.g = g + g2
-            out.tps = Self.rounded(Double(o + o2) / (g + g2), to: 10)
-        } else if requests > 0 {
-            let weighted = tps * Double(n) + other.tps * Double(other.n)
-            out.tps = Self.rounded(weighted / Double(requests), to: 10)
+        // 速度：两边都带原料就用「输出合计 ÷ 秒数合计」；旧数据没有原料，只能按请求数加权平均。
+        if let o, let g, let otherO = other.o, let otherG = other.g, g + otherG > 0 {
+            result.o = o + otherO
+            result.g = g + otherG
+            result.tps = Self.rounded(Double(o + otherO) / (g + otherG), to: 10)
+        } else if totalRequests > 0 {
+            let weightedSum = tps * Double(n) + other.tps * Double(other.n)
+            result.tps = Self.rounded(weightedSum / Double(totalRequests), to: 10)
         }
 
-        // 首字延迟：两边都有直方图就合并后重取中位数；否则按各自的样本数加权两个中位数
-        if let th, let th2 = other.th {
-            let merged = th.merging(th2, uniquingKeysWith: +)
-            out.th = merged
-            out.tn = merged.values.reduce(0, +)
-            out.ttft = Self.median(merged)
+        // 首字延迟：两边都有直方图就合并后重取中位数；否则用各自的样本数给两个中位数加权。
+        if let th, let otherHist = other.th {
+            let histogram = th.merging(otherHist, uniquingKeysWith: +)
+            result.th = histogram
+            result.tn = histogram.values.reduce(0, +)
+            result.ttft = Self.median(histogram)
         } else {
-            let samples = tn ?? (ttft == nil ? 0 : n)
-            let otherSamples = other.tn ?? (other.ttft == nil ? 0 : other.n)
-            let all = samples + otherSamples
-            if all > 0 {
-                out.tn = all
-                let weighted = (ttft ?? 0) * Double(samples) + (other.ttft ?? 0) * Double(otherSamples)
-                out.ttft = Self.rounded(weighted / Double(all), to: 100)
+            let mine = tn ?? (ttft == nil ? 0 : n)
+            let theirs = other.tn ?? (other.ttft == nil ? 0 : other.n)
+            let samples = mine + theirs
+            if samples > 0 {
+                result.tn = samples
+                let weightedSum = (ttft ?? 0) * Double(mine) + (other.ttft ?? 0) * Double(theirs)
+                result.ttft = Self.rounded(weightedSum / Double(samples), to: 100)
             }
         }
-        return out
+        return result
     }
 
     /// 直方图的中位数。分桶与采集器相同：第 0 桶是 [0, 0.05)，第 k 桶是 [0.05×1.05^(k-1), 0.05×1.05^k)，桶内线性插值。
-    static func median(_ hist: [String: Int]) -> Double? {
-        let ordered: [(index: Int, count: Int)] = hist
-            .compactMap { key, count in Int(key).flatMap { count > 0 ? ($0, count) : nil } }
-            .sorted { $0.0 < $1.0 }
-        let total = ordered.reduce(0) { $0 + $1.count }
-        guard total > 0 else { return nil }
+    static func median(_ histogram: [String: Int]) -> Double? {
+        var buckets: [(index: Int, count: Int)] = []
+        for (key, count) in histogram where count > 0 {
+            if let index = Int(key) { buckets.append((index, count)) }
+        }
+        buckets.sort { $0.index < $1.index }
+        let population = buckets.reduce(0) { $0 + $1.count }
+        if population == 0 { return nil }
 
-        /// 按名次（从 1 起）取样本值：落进哪个桶，就在桶内按名次比例插值。
-        func value(atRank rank: Int) -> Double {
-            var before = 0
-            for bucket in ordered {
-                if before + bucket.count >= rank {
-                    let lower = bucket.index <= 0 ? 0 : 0.05 * pow(1.05, Double(bucket.index - 1))
-                    let upper = 0.05 * pow(1.05, Double(max(bucket.index, 0)))
-                    return lower + (upper - lower) * ((Double(rank - before) - 0.5) / Double(bucket.count))
+        /// 按名次（从 1 起）取样本值：先找名次落在哪个桶，再在桶内按名次比例插值。
+        func sample(atRank rank: Int) -> Double {
+            var passed = 0
+            for bucket in buckets {
+                if passed + bucket.count >= rank {
+                    let lowEdge = bucket.index <= 0 ? 0 : 0.05 * pow(1.05, Double(bucket.index - 1))
+                    let highEdge = 0.05 * pow(1.05, Double(max(bucket.index, 0)))
+                    let fraction = (Double(rank - passed) - 0.5) / Double(bucket.count)
+                    return lowEdge + (highEdge - lowEdge) * fraction
                 }
-                before += bucket.count
+                passed += bucket.count
             }
             return 0
         }
-        let mid = (value(atRank: (total + 1) / 2) + value(atRank: (total + 2) / 2)) / 2
-        return rounded(mid, to: 100)
+        // 偶数个样本取中间两个的平均。
+        let middle = (sample(atRank: (population + 1) / 2) + sample(atRank: (population + 2) / 2)) / 2
+        return rounded(middle, to: 100)
     }
 }
 
@@ -407,12 +419,12 @@ struct CodexRange: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(hit: try c.field(forKey: .hit, or: 0), in: try c.field(forKey: .in, or: 0),
-                  cached: try c.field(forKey: .cached, or: 0), out: try c.field(forKey: .out, or: 0),
-                  reason: try c.field(forKey: .reason, or: 0), cost: try c.field(forKey: .cost, or: 0),
-                  sessions: try c.field(forKey: .sessions, or: 0), models: try c.field(forKey: .models, or: []))
-        perf = c.tolerant(forKey: .perf)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(hit: try box.value(.hit, default: 0), in: try box.value(.in, default: 0),
+                  cached: try box.value(.cached, default: 0), out: try box.value(.out, default: 0),
+                  reason: try box.value(.reason, default: 0), cost: try box.value(.cost, default: 0),
+                  sessions: try box.value(.sessions, default: 0), models: try box.value(.models, default: []))
+        perf = box.lenient(.perf)
     }
 }
 
@@ -538,31 +550,31 @@ struct GrokRange: Codable {
     var perf: PerfStat? = nil
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        tokens = try c.field(forKey: .tokens, or: 0)
-        hit = try c.field(forKey: .hit, or: 0)
-        self.in = try c.field(forKey: .in, or: 0)
-        out = try c.field(forKey: .out, or: 0)
-        cr = try c.field(forKey: .cr, or: 0)
-        cw = try c.field(forKey: .cw, or: 0)
-        reason = try c.field(forKey: .reason, or: 0)
-        cost = try c.field(forKey: .cost, or: 0)
-        models = try c.field(forKey: .models, or: [])
-        usage_available = try c.field(forKey: .usage_available, or: false)
-        usage_calls = try c.field(forKey: .usage_calls, or: 0)
-        usage_sessions = try c.field(forKey: .usage_sessions, or: 0)
-        sessions = try c.field(forKey: .sessions, or: 0)
-        turns = try c.decodeIfPresent(Int.self, forKey: .turns)
-        tools = try c.decodeIfPresent(Int.self, forKey: .tools)
-        duration = try c.decodeIfPresent(Int.self, forKey: .duration)
-        ctx_used = try c.decodeIfPresent(Int.self, forKey: .ctx_used)
-        ctx_window = try c.decodeIfPresent(Int.self, forKey: .ctx_window)
-        ctx = try c.decodeIfPresent(Double.self, forKey: .ctx)
-        errors = try c.decodeIfPresent(Int.self, forKey: .errors)
-        cancellations = try c.decodeIfPresent(Int.self, forKey: .cancellations)
-        ttft = try c.decodeIfPresent(Int.self, forKey: .ttft)
-        response = try c.decodeIfPresent(Int.self, forKey: .response)
-        perf = c.tolerant(forKey: .perf)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        tokens = try box.value(.tokens, default: 0)
+        hit = try box.value(.hit, default: 0)
+        self.in = try box.value(.in, default: 0)
+        out = try box.value(.out, default: 0)
+        cr = try box.value(.cr, default: 0)
+        cw = try box.value(.cw, default: 0)
+        reason = try box.value(.reason, default: 0)
+        cost = try box.value(.cost, default: 0)
+        models = try box.value(.models, default: [])
+        usage_available = try box.value(.usage_available, default: false)
+        usage_calls = try box.value(.usage_calls, default: 0)
+        usage_sessions = try box.value(.usage_sessions, default: 0)
+        sessions = try box.value(.sessions, default: 0)
+        turns = try box.decodeIfPresent(Int.self, forKey: .turns)
+        tools = try box.decodeIfPresent(Int.self, forKey: .tools)
+        duration = try box.decodeIfPresent(Int.self, forKey: .duration)
+        ctx_used = try box.decodeIfPresent(Int.self, forKey: .ctx_used)
+        ctx_window = try box.decodeIfPresent(Int.self, forKey: .ctx_window)
+        ctx = try box.decodeIfPresent(Double.self, forKey: .ctx)
+        errors = try box.decodeIfPresent(Int.self, forKey: .errors)
+        cancellations = try box.decodeIfPresent(Int.self, forKey: .cancellations)
+        ttft = try box.decodeIfPresent(Int.self, forKey: .ttft)
+        response = try box.decodeIfPresent(Int.self, forKey: .response)
+        perf = box.lenient(.perf)
     }
 }
 
@@ -593,19 +605,19 @@ struct GrokStat: Codable {
     var auth_expired: Bool?
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
         // 先后与旧版一致：几个字段同时坏时，报出来的是同一个错
-        ranges = try c.decode(GrokRanges.self, forKey: .ranges)
-        model = try c.decodeIfPresent(String.self, forKey: .model)
-        pct = try c.decodeIfPresent(Double.self, forKey: .pct)
-        reset = try c.decodeIfPresent(Int.self, forKey: .reset)
-        plan = try c.decodeIfPresent(String.self, forKey: .plan)
-        products = try c.field(forKey: .products, or: [])
-        window = try c.decodeIfPresent(String.self, forKey: .window)
-        source = try c.decodeIfPresent(String.self, forKey: .source)
-        q_updated = try c.decodeIfPresent(Int.self, forKey: .q_updated)
-        stale = try c.decodeIfPresent(Bool.self, forKey: .stale)
-        auth_expired = try c.decodeIfPresent(Bool.self, forKey: .auth_expired)
+        ranges = try box.decode(GrokRanges.self, forKey: .ranges)
+        model = try box.decodeIfPresent(String.self, forKey: .model)
+        pct = try box.decodeIfPresent(Double.self, forKey: .pct)
+        reset = try box.decodeIfPresent(Int.self, forKey: .reset)
+        plan = try box.decodeIfPresent(String.self, forKey: .plan)
+        products = try box.value(.products, default: [])
+        window = try box.decodeIfPresent(String.self, forKey: .window)
+        source = try box.decodeIfPresent(String.self, forKey: .source)
+        q_updated = try box.decodeIfPresent(Int.self, forKey: .q_updated)
+        stale = try box.decodeIfPresent(Bool.self, forKey: .stale)
+        auth_expired = try box.decodeIfPresent(Bool.self, forKey: .auth_expired)
     }
 }
 
@@ -647,18 +659,18 @@ struct QoderRange: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(in: try c.field(forKey: .in, or: 0), out: try c.field(forKey: .out, or: 0),
-                  cr: try c.field(forKey: .cr, or: 0), cw: try c.field(forKey: .cw, or: 0),
-                  credits: try c.field(forKey: .credits, or: 0),
-                  usage_calls: try c.field(forKey: .usage_calls, or: 0),
-                  usage_available: try c.field(forKey: .usage_available, or: false),
-                  hit: try c.field(forKey: .hit, or: 0), models: try c.field(forKey: .models, or: []),
-                  sessions: try c.field(forKey: .sessions, or: 0), calls: try c.field(forKey: .calls, or: 0),
-                  sub_agents: try c.field(forKey: .sub_agents, or: 0), turns: try c.field(forKey: .turns, or: 0),
-                  duration: try c.field(forKey: .duration, or: 0), ctx: try c.field(forKey: .ctx, or: 0),
-                  tools: try c.field(forKey: .tools, or: 0), est: try c.field(forKey: .est, or: 0))
-        perf = c.tolerant(forKey: .perf)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(in: try box.value(.in, default: 0), out: try box.value(.out, default: 0),
+                  cr: try box.value(.cr, default: 0), cw: try box.value(.cw, default: 0),
+                  credits: try box.value(.credits, default: 0),
+                  usage_calls: try box.value(.usage_calls, default: 0),
+                  usage_available: try box.value(.usage_available, default: false),
+                  hit: try box.value(.hit, default: 0), models: try box.value(.models, default: []),
+                  sessions: try box.value(.sessions, default: 0), calls: try box.value(.calls, default: 0),
+                  sub_agents: try box.value(.sub_agents, default: 0), turns: try box.value(.turns, default: 0),
+                  duration: try box.value(.duration, default: 0), ctx: try box.value(.ctx, default: 0),
+                  tools: try box.value(.tools, default: 0), est: try box.value(.est, default: 0))
+        perf = box.lenient(.perf)
     }
 }
 
@@ -688,12 +700,12 @@ struct QoderIdeRange: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(in: try c.field(forKey: .in, or: 0), out: try c.field(forKey: .out, or: 0),
-                  cached: try c.field(forKey: .cached, or: 0), sessions: try c.field(forKey: .sessions, or: 0),
-                  sub_agents: try c.field(forKey: .sub_agents, or: 0), calls: try c.field(forKey: .calls, or: 0),
-                  messages: try c.field(forKey: .messages, or: 0), ctx: try c.field(forKey: .ctx, or: 0),
-                  duration: try c.field(forKey: .duration, or: 0))
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(in: try box.value(.in, default: 0), out: try box.value(.out, default: 0),
+                  cached: try box.value(.cached, default: 0), sessions: try box.value(.sessions, default: 0),
+                  sub_agents: try box.value(.sub_agents, default: 0), calls: try box.value(.calls, default: 0),
+                  messages: try box.value(.messages, default: 0), ctx: try box.value(.ctx, default: 0),
+                  duration: try box.value(.duration, default: 0))
     }
 }
 
@@ -731,22 +743,22 @@ struct TokenModelStat: Codable, Identifiable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        modelId = try c.decodeIfPresent(String.self, forKey: .modelId)
-        name = try c.decode(String.self, forKey: .name)
-        tokens = try c.decodeIfPresent(Int.self, forKey: .tokens)
-        self.in = try c.field(forKey: .in, or: 0)
-        out = try c.field(forKey: .out, or: 0)
-        cr = try c.field(forKey: .cr, or: 0)
-        cw = try c.field(forKey: .cw, or: 0)
-        reason = try c.field(forKey: .reason, or: 0)
-        cost = try c.field(forKey: .cost, or: 0)
-        credits = try c.field(forKey: .credits, or: 0)
-        cost_cny = try c.decodeIfPresent(Double.self, forKey: .cost_cny)
-        pin = try c.field(forKey: .pin, or: 0)
-        pout = try c.field(forKey: .pout, or: 0)
-        pcr = try c.field(forKey: .pcr, or: 0)
-        pref = try c.decodeIfPresent(String.self, forKey: .pref)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        modelId = try box.decodeIfPresent(String.self, forKey: .modelId)
+        name = try box.decode(String.self, forKey: .name)
+        tokens = try box.decodeIfPresent(Int.self, forKey: .tokens)
+        self.in = try box.value(.in, default: 0)
+        out = try box.value(.out, default: 0)
+        cr = try box.value(.cr, default: 0)
+        cw = try box.value(.cw, default: 0)
+        reason = try box.value(.reason, default: 0)
+        cost = try box.value(.cost, default: 0)
+        credits = try box.value(.credits, default: 0)
+        cost_cny = try box.decodeIfPresent(Double.self, forKey: .cost_cny)
+        pin = try box.value(.pin, default: 0)
+        pout = try box.value(.pout, default: 0)
+        pcr = try box.value(.pcr, default: 0)
+        pref = try box.decodeIfPresent(String.self, forKey: .pref)
     }
 }
 
@@ -781,21 +793,21 @@ struct OpenClawRange: Codable {
     var perf: PerfStat? = nil
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
         // 任务三项是 OpenClaw 自己的计数，必须有；token 部分缺了按 0
-        tasks = try c.decode(Int.self, forKey: .tasks)
-        completed = try c.decode(Int.self, forKey: .completed)
-        failed = try c.decode(Int.self, forKey: .failed)
-        hit = try c.field(forKey: .hit, or: 0)
-        self.in = try c.field(forKey: .in, or: 0)
-        out = try c.field(forKey: .out, or: 0)
-        cr = try c.field(forKey: .cr, or: 0)
-        cw = try c.field(forKey: .cw, or: 0)
-        reason = try c.field(forKey: .reason, or: 0)
-        cost = try c.field(forKey: .cost, or: 0)
-        sessions = try c.field(forKey: .sessions, or: 0)
-        models = try c.field(forKey: .models, or: [])
-        perf = c.tolerant(forKey: .perf)
+        tasks = try box.decode(Int.self, forKey: .tasks)
+        completed = try box.decode(Int.self, forKey: .completed)
+        failed = try box.decode(Int.self, forKey: .failed)
+        hit = try box.value(.hit, default: 0)
+        self.in = try box.value(.in, default: 0)
+        out = try box.value(.out, default: 0)
+        cr = try box.value(.cr, default: 0)
+        cw = try box.value(.cw, default: 0)
+        reason = try box.value(.reason, default: 0)
+        cost = try box.value(.cost, default: 0)
+        sessions = try box.value(.sessions, default: 0)
+        models = try box.value(.models, default: [])
+        perf = box.lenient(.perf)
     }
 }
 
@@ -836,22 +848,22 @@ struct TokenUsageRange: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        tokens = try c.field(forKey: .tokens, or: 0)
-        hit = try c.field(forKey: .hit, or: 0)
-        self.in = try c.field(forKey: .in, or: 0)
-        out = try c.field(forKey: .out, or: 0)
-        cr = try c.field(forKey: .cr, or: 0)
-        cw = try c.field(forKey: .cw, or: 0)
-        reason = try c.field(forKey: .reason, or: 0)
-        cost = try c.field(forKey: .cost, or: 0)
-        credits = try c.field(forKey: .credits, or: 0)
-        cost_cny = try c.decodeIfPresent(Double.self, forKey: .cost_cny)
-        requests = try c.field(forKey: .requests, or: 0)
-        sessions = try c.field(forKey: .sessions, or: 0)
-        models = try c.field(forKey: .models, or: [])
-        coverage = try c.decodeIfPresent(String.self, forKey: .coverage)
-        perf = c.tolerant(forKey: .perf)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        tokens = try box.value(.tokens, default: 0)
+        hit = try box.value(.hit, default: 0)
+        self.in = try box.value(.in, default: 0)
+        out = try box.value(.out, default: 0)
+        cr = try box.value(.cr, default: 0)
+        cw = try box.value(.cw, default: 0)
+        reason = try box.value(.reason, default: 0)
+        cost = try box.value(.cost, default: 0)
+        credits = try box.value(.credits, default: 0)
+        cost_cny = try box.decodeIfPresent(Double.self, forKey: .cost_cny)
+        requests = try box.value(.requests, default: 0)
+        sessions = try box.value(.sessions, default: 0)
+        models = try box.value(.models, default: [])
+        coverage = try box.decodeIfPresent(String.self, forKey: .coverage)
+        perf = box.lenient(.perf)
     }
 }
 
@@ -889,16 +901,16 @@ struct QwenWorkQuotaSegment: Codable, Identifiable {
     var expires_at: Int?
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.field(forKey: .id, or: "")
-        kind = try c.field(forKey: .kind, or: "")
-        total = c.tolerant(forKey: .total)
-        used = c.tolerant(forKey: .used)
-        remaining = c.tolerant(forKey: .remaining)
-        percentage_used = c.tolerant(forKey: .percentage_used)
-        unit = c.tolerant(forKey: .unit)
-        renews_at = c.tolerant(forKey: .renews_at)
-        expires_at = c.tolerant(forKey: .expires_at)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        id = try box.value(.id, default: "")
+        kind = try box.value(.kind, default: "")
+        total = box.lenient(.total)
+        used = box.lenient(.used)
+        remaining = box.lenient(.remaining)
+        percentage_used = box.lenient(.percentage_used)
+        unit = box.lenient(.unit)
+        renews_at = box.lenient(.renews_at)
+        expires_at = box.lenient(.expires_at)
     }
 }
 
@@ -912,13 +924,13 @@ struct QwenWorkSharedQuota: Codable {
     var expires_at: Int?
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        total = c.tolerant(forKey: .total)
-        used = c.tolerant(forKey: .used)
-        remaining = c.tolerant(forKey: .remaining)
-        percentage_used = c.tolerant(forKey: .percentage_used)
-        unit = c.tolerant(forKey: .unit)
-        expires_at = c.tolerant(forKey: .expires_at)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        total = box.lenient(.total)
+        used = box.lenient(.used)
+        remaining = box.lenient(.remaining)
+        percentage_used = box.lenient(.percentage_used)
+        unit = box.lenient(.unit)
+        expires_at = box.lenient(.expires_at)
     }
 }
 
@@ -939,19 +951,19 @@ struct QwenWorkQuota: Codable {
     init() {}
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        available = c.tolerant(forKey: .available, or: false)
-        exceeded = c.tolerant(forKey: .exceeded, or: false)
-        is_team = c.tolerant(forKey: .is_team, or: false)
-        stale = c.tolerant(forKey: .stale, or: false)
-        segments = c.tolerant(forKey: .segments, or: [])
-        remaining = c.tolerant(forKey: .remaining)
-        remaining_pct = c.tolerant(forKey: .remaining_pct)
-        expires_at = c.tolerant(forKey: .expires_at)
-        plan_expiration = c.tolerant(forKey: .plan_expiration)
-        shared = c.tolerant(forKey: .shared)
-        source = c.tolerant(forKey: .source)
-        updated = c.tolerant(forKey: .updated)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        available = box.lenient(.available, default: false)
+        exceeded = box.lenient(.exceeded, default: false)
+        is_team = box.lenient(.is_team, default: false)
+        stale = box.lenient(.stale, default: false)
+        segments = box.lenient(.segments, default: [])
+        remaining = box.lenient(.remaining)
+        remaining_pct = box.lenient(.remaining_pct)
+        expires_at = box.lenient(.expires_at)
+        plan_expiration = box.lenient(.plan_expiration)
+        shared = box.lenient(.shared)
+        source = box.lenient(.source)
+        updated = box.lenient(.updated)
     }
 }
 
@@ -972,19 +984,19 @@ struct ProviderQuotaWindow: Codable, Identifiable {
     var stale: Bool?
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.field(forKey: .id, or: "")
-        title = try c.field(forKey: .title, or: id)
-        usage_known = c.tolerant(forKey: .usage_known, or: true)
-        used_pct = c.tolerant(forKey: .used_pct)
-        reset = c.tolerant(forKey: .reset)
-        window_minutes = c.tolerant(forKey: .window_minutes)
-        detail = c.tolerant(forKey: .detail)
-        cadence = c.tolerant(forKey: .cadence)
-        group = c.tolerant(forKey: .group)
-        scope = c.tolerant(forKey: .scope)
-        updated = c.tolerant(forKey: .updated)
-        stale = c.tolerant(forKey: .stale)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        id = try box.value(.id, default: "")
+        title = try box.value(.title, default: id)
+        usage_known = box.lenient(.usage_known, default: true)
+        used_pct = box.lenient(.used_pct)
+        reset = box.lenient(.reset)
+        window_minutes = box.lenient(.window_minutes)
+        detail = box.lenient(.detail)
+        cadence = box.lenient(.cadence)
+        group = box.lenient(.group)
+        scope = box.lenient(.scope)
+        updated = box.lenient(.updated)
+        stale = box.lenient(.stale)
     }
 }
 
@@ -994,10 +1006,10 @@ struct ProviderQuotaDetail: Codable {
     var secondary: String?
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        label = try c.field(forKey: .label, or: "")
-        value = try c.field(forKey: .value, or: "")
-        secondary = c.tolerant(forKey: .secondary)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        label = try box.value(.label, default: "")
+        value = try box.value(.value, default: "")
+        secondary = box.lenient(.secondary)
     }
 }
 
@@ -1027,18 +1039,18 @@ struct ProviderQuotaStat: Codable {
     init() {}
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        available = c.tolerant(forKey: .available, or: false)
-        stale = c.tolerant(forKey: .stale, or: false)
-        windows = c.tolerant(forKey: .windows, or: [])
-        details = c.tolerant(forKey: .details, or: [])
-        status = c.tolerant(forKey: .status)
-        plan = c.tolerant(forKey: .plan)
-        account = c.tolerant(forKey: .account)
-        usage = c.tolerant(forKey: .usage)
-        usage_fetch = c.tolerant(forKey: .usage_fetch)
-        source = c.tolerant(forKey: .source)
-        updated = c.tolerant(forKey: .updated)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        available = box.lenient(.available, default: false)
+        stale = box.lenient(.stale, default: false)
+        windows = box.lenient(.windows, default: [])
+        details = box.lenient(.details, default: [])
+        status = box.lenient(.status)
+        plan = box.lenient(.plan)
+        account = box.lenient(.account)
+        usage = box.lenient(.usage)
+        usage_fetch = box.lenient(.usage_fetch)
+        source = box.lenient(.source)
+        updated = box.lenient(.updated)
     }
 
     func windowIsStale(_ window: ProviderQuotaWindow) -> Bool {
@@ -1054,13 +1066,14 @@ struct ProviderQuotaStat: Codable {
     func remainingByWindow(at date: Date = Date()) -> [String: Double] {
         guard available, !stale else { return [:] }
         let now = Int(date.timeIntervalSince1970)
-        var remaining: [String: Double] = [:]
-        for window in windows where !window.id.isEmpty && window.usage_known && !windowIsStale(window) {
-            guard let used = window.used_pct, used.isFinite, used >= 0, used <= 100 else { continue }
+        var result: [String: Double] = [:]
+        for window in windows {
+            let usable = !window.id.isEmpty && window.usage_known && !windowIsStale(window)
+            guard usable, let used = window.used_pct, used.isFinite, (0...100).contains(used) else { continue }
             if let reset = window.reset, reset <= now { continue }
-            remaining[window.id] = 100 - used
+            result[window.id] = 100 - used
         }
-        return remaining
+        return result
     }
 }
 
@@ -1072,12 +1085,12 @@ struct OpenCodeStat: Codable {
     private enum QuotaProbe: String, CodingKey { case available, status }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = try c.decode(TokenUsageRanges.self, forKey: .ranges)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        ranges = try box.decode(TokenUsageRanges.self, forKey: .ranges)
         // 空的 quota 表示没开额度查询；查询失败也会写出 available / status，照常解
-        guard let probe = try? c.nestedContainer(keyedBy: QuotaProbe.self, forKey: .quota),
+        guard let probe = try? box.nestedContainer(keyedBy: QuotaProbe.self, forKey: .quota),
               probe.contains(.available) || probe.contains(.status) else { return }
-        quota = try c.decode(ProviderQuotaStat.self, forKey: .quota)
+        quota = try box.decode(ProviderQuotaStat.self, forKey: .quota)
     }
 }
 
@@ -1094,9 +1107,9 @@ struct GrokBotStat: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(ranges: c.tolerant(forKey: .ranges, or: .empty),
-                  quota: c.tolerant(forKey: .quota, or: ProviderQuotaStat()))
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(ranges: box.lenient(.ranges, default: .empty),
+                  quota: box.lenient(.quota, default: ProviderQuotaStat()))
     }
 }
 
@@ -1114,31 +1127,31 @@ struct DoubaoWorkRange: Codable, Equatable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(sessions: c.tolerant(forKey: .sessions, or: 0), session_ids: c.tolerant(forKey: .session_ids))
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(sessions: box.lenient(.sessions, default: 0), session_ids: box.lenient(.session_ids))
     }
 
-    /// 全部合格才保留（转小写、去重、排序）；有一个不是 64 位十六进制就整列作废。
+    /// 每个 ID 都是 64 位十六进制才收（转小写、去重、排序）；有一个不合格就整列作废。
     private static func normalizedIDs(_ ids: [String]) -> [String]? {
-        let hexDigits = Set("0123456789abcdefABCDEF".utf8)
-        let valid = ids.allSatisfy { $0.utf8.count == 64 && $0.utf8.allSatisfy(hexDigits.contains) }
-        return valid ? Set(ids.map { $0.lowercased() }).sorted() : nil
+        let hex = Set("0123456789abcdefABCDEF".utf8)
+        guard ids.allSatisfy({ $0.utf8.count == 64 && $0.utf8.allSatisfy(hex.contains) }) else { return nil }
+        return Set(ids.map { $0.lowercased() }).sorted()
     }
 
-    /// ID 列表能完整代表这些会话时返回集合；对不上（个数不符、没有 ID）返回 nil。
+    /// ID 列表正好对得上会话数时返回集合；对不上（个数不符、没有 ID）返回 nil。
     private var knownIDs: Set<String>? {
         if sessions == 0, session_ids?.isEmpty ?? true { return [] }
-        guard let session_ids, session_ids.count == sessions else { return nil }
-        return Set(session_ids)
+        guard let ids = session_ids, ids.count == sessions else { return nil }
+        return Set(ids)
     }
 
+    /// 两台设备的会话合并。云端缓存会互相重叠，所以两边 ID 都完整才能取并集，否则只能取较大的那个数。
     func merged(with other: DoubaoWorkRange) -> DoubaoWorkRange {
-        // 云端缓存会互相重叠：两边 ID 都完整才能取并集，否则只能取较大的那个数
-        guard let mine = knownIDs, let theirs = other.knownIDs else {
+        guard let ours = knownIDs, let theirs = other.knownIDs else {
             return DoubaoWorkRange(sessions: max(sessions, other.sessions))
         }
-        let union = mine.union(theirs)
-        return DoubaoWorkRange(sessions: union.count, session_ids: Array(union))
+        let combined = ours.union(theirs)
+        return DoubaoWorkRange(sessions: combined.count, session_ids: Array(combined))
     }
 }
 
@@ -1152,11 +1165,14 @@ struct DoubaoWorkQuotaWindow: Codable, Equatable {
     /// 公元 3000 年，比它还晚的时刻一定是坏数据。
     static let latestMillis: Int64 = 32_503_680_000_000
 
+    /// 类型只认 1（当前时段）和 2（周）；百分比有限且在 0…100；时间不能为负、不能晚于 `latestMillis`，
+    /// 有结束时间时不能早于开始时间。
     var isValid: Bool {
-        guard window_type == 1 || window_type == 2 else { return false }
-        guard used_percent.isFinite, used_percent >= 0, used_percent <= 100 else { return false }
-        guard start_time_ms >= 0, end_time_ms >= 0, end_time_ms <= Self.latestMillis else { return false }
-        return end_time_ms == 0 || end_time_ms >= start_time_ms
+        let knownType = (1...2).contains(window_type)
+        let percentOK = used_percent.isFinite && (0...100).contains(used_percent)
+        let timesOK = start_time_ms >= 0 && (0...Self.latestMillis).contains(end_time_ms)
+        let ordered = end_time_ms == 0 || end_time_ms >= start_time_ms
+        return knownType && percentOK && timesOK && ordered
     }
 
     var remaining: Double { 100 - used_percent }
@@ -1190,26 +1206,27 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
         /// 1 = 到点重置，2 = 到点作废（官网 `QuotaBalanceTimeType`）。
         let time_type: Int
 
+        /// 名字不超过 40 个字；点数缺着可以，写了就得是非负有限数；百分比在 0…100；到期时间在合理范围内。
         var isValid: Bool {
-            func nonNegative(_ value: Double?) -> Bool { value.map { $0.isFinite && $0 >= 0 } ?? true }
-            let percentOK = used_percent.map { $0.isFinite && $0 >= 0 && $0 <= 100 } ?? true
-            return name.count <= 40 && end_time_ms >= 0 && end_time_ms <= DoubaoWorkQuotaWindow.latestMillis
-                && nonNegative(used) && nonNegative(total) && percentOK
+            func sane(_ points: Double?) -> Bool { points.map { $0.isFinite && $0 >= 0 } ?? true }
+            let percentSane = used_percent.map { $0.isFinite && (0...100).contains($0) } ?? true
+            let expirySane = (0...DoubaoWorkQuotaWindow.latestMillis).contains(end_time_ms)
+            return name.count <= 40 && expirySane && sane(used) && sane(total) && percentSane
         }
 
+        /// 到期（或重置）时刻，epoch 秒；没写时间为 nil。
         var end: Int? { end_time_ms > 0 ? Int(end_time_ms / 1000) : nil }
 
-        /// 剩余点数：有已用就「总量 − 已用」，只有百分比就按总量折算；没有总量算不出。
+        /// 剩余点数：给了已用就是「总量 − 已用」，只给了百分比就按总量折算；没有总量算不出。
         var remaining: Double? {
             guard let total else { return nil }
             if let used { return max(0, total - used) }
-            guard let used_percent else { return nil }
-            return total * (100 - used_percent) / 100
+            return used_percent.map { total * (100 - $0) / 100 }
         }
 
-        /// 剩余比例 0…100（画条用）。
+        /// 剩余比例 0…100（画条用）：能算出点数就按点数，否则退回「100 − 已用百分比」。
         var remainingPercent: Double? {
-            if let total, total > 0, let remaining { return min(100, max(0, remaining / total * 100)) }
+            if let total, total > 0, let points = remaining { return min(100, max(0, points / total * 100)) }
             return used_percent.map { 100 - $0 }
         }
 
@@ -1223,61 +1240,63 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
     let items: [Item]
     let has_more: Bool
 
+    /// 总数和各类汇总都是非负有限数，汇总最多 8 类、额度包最多 20 个；总数和额度包至少得有一样。
     var isValid: Bool {
-        let totalOK = total.map { $0.isFinite && $0 >= 0 } ?? true
-        let summariesOK = summaries.count <= 8 && summaries.allSatisfy { $0.remaining.isFinite && $0.remaining >= 0 }
-        let itemsOK = items.count <= 20 && items.allSatisfy(\.isValid)
-        return totalOK && summariesOK && itemsOK && (total != nil || !items.isEmpty)
+        let totalSane = total.map { $0.isFinite && $0 >= 0 } ?? true
+        let summariesSane = summaries.count <= 8 && summaries.allSatisfy { $0.remaining.isFinite && $0.remaining >= 0 }
+        let itemsSane = items.count <= 20 && items.allSatisfy(\.isValid)
+        let hasContent = total != nil || !items.isEmpty
+        return totalSane && summariesSane && itemsSane && hasContent
     }
 
     static func categoryName(_ category: Int) -> String? {
         [1: L("套餐"), 2: L("创作包"), 3: L("赠送")][category]
     }
 
-    /// 可用点数合计：官网给了就用官网的，否则把各包剩余加起来。
+    /// 可用点数合计：官网给了总数就用它，否则把各包剩余加起来；都没有为 nil。
     var available: Double? {
         if let total { return total }
-        let parts = items.compactMap(\.remaining)
-        return parts.isEmpty ? nil : parts.reduce(0, +)
+        let perPackage = items.compactMap(\.remaining)
+        return perPackage.isEmpty ? nil : perPackage.reduce(0, +)
     }
 
     /// 剩余 / 已发放（0…100），菜单栏细条的长度。已发放 = 可用 + 各包已用。
     var remainingPercent: Double? {
         guard let available else { return nil }
-        let granted = available + items.compactMap(\.used).reduce(0, +)
-        guard granted > 0 else { return nil }
-        return min(100, max(0, available / granted * 100))
+        let issued = available + items.compactMap(\.used).reduce(0, +)
+        if issued <= 0 { return nil }
+        return min(100, max(0, available / issued * 100))
     }
 
-    /// 先到期的在前；没有到期时间的放最后；同一时刻保持原顺序。
+    /// 先到期的在前；没有到期时间的排最后；到期时刻相同的保持原来的先后。
     var itemsByExpiry: [Item] {
-        let order = items.indices.sorted { i, j in
-            switch (items[i].end, items[j].end) {
+        let positions = items.indices.sorted { left, right in
+            switch (items[left].end, items[right].end) {
             case let (a?, b?) where a != b: return a < b
-            case (.some, nil): return true
-            case (nil, .some): return false
-            default: return i < j
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return left < right
             }
         }
-        return order.map { items[$0] }
+        return positions.map { items[$0] }
     }
 
-    /// 只列前 `limit` 包时，剩下的合计点数；算不出来或没有剩下的为 nil。
+    /// 界面只列前 `limit` 个包时，没列出的那些合计还剩多少点；没有隐藏的包、或不足 1 点时为 nil。
     func restRemaining(after limit: Int) -> Double? {
         guard let available else { return nil }
-        let sorted = itemsByExpiry
-        let rest = available - sorted.prefix(limit).compactMap(\.remaining).reduce(0, +)
-        let hasHidden = sorted.count > limit || has_more
-        return hasHidden && rest >= 1 ? rest : nil
+        let ordered = itemsByExpiry
+        let shown = ordered.prefix(limit).compactMap(\.remaining).reduce(0, +)
+        let leftover = available - shown
+        let somethingHidden = ordered.count > limit || has_more
+        return somethingHidden && leftover >= 1 ? leftover : nil
     }
 
-    /// 「套餐 7,200 · 赠送 7,243」。
+    /// 各类汇总写成一句，如「套餐 7,200 · 赠送 7,243」；没有认得的类别为 nil。
     var summaryText: String? {
-        let parts = summaries.compactMap { line -> String? in
-            guard let name = Self.categoryName(line.category) else { return nil }
-            return "\(name) \(Fmt.grouped(Int(line.remaining.rounded())))"
+        let pieces = summaries.compactMap { entry -> String? in
+            Self.categoryName(entry.category).map { "\($0) \(Fmt.grouped(Int(entry.remaining.rounded())))" }
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return pieces.isEmpty ? nil : pieces.joined(separator: " · ")
     }
 }
 
@@ -1299,25 +1318,27 @@ struct DoubaoWorkQuota: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        version = try c.decode(Int.self, forKey: .version)
-        status = try c.decode(String.self, forKey: .status)
-        updated = try c.decodeIfPresent(Int.self, forKey: .updated)
-        windows = try c.field(forKey: .windows, or: [])
-        balance = try c.decodeIfPresent(DoubaoWorkQuotaBalance.self, forKey: .balance)
-        guard isWellFormed else {
-            throw DecodingError.dataCorruptedError(forKey: .windows, in: c,
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        version = try box.decode(Int.self, forKey: .version)
+        status = try box.decode(String.self, forKey: .status)
+        updated = try box.decodeIfPresent(Int.self, forKey: .updated)
+        windows = try box.value(.windows, default: [])
+        balance = try box.decodeIfPresent(DoubaoWorkQuotaBalance.self, forKey: .balance)
+        if !isWellFormed {
+            throw DecodingError.dataCorruptedError(forKey: .windows, in: box,
                                                    debugDescription: "Invalid Doubao quota snapshot")
         }
     }
 
+    /// 快照是否自洽：版本和状态认得、窗口最多两个且类型不重复、额度包合法，
+    /// 并且「已连接」时确实读到了东西（有窗口或额度包，且有更新时间）。
     private var isWellFormed: Bool {
         guard version == 1, Self.knownStatuses.contains(status) else { return false }
-        guard windows.count <= 2, windows.allSatisfy(\.isValid),
-              Set(windows.map(\.window_type)).count == windows.count else { return false }
-        guard balance?.isValid ?? true else { return false }
-        // 已连接就必须真的读到了东西
-        return status != "connected" || ((!windows.isEmpty || balance != nil) && (updated ?? 0) > 0)
+        let kinds = Set(windows.map(\.window_type))
+        guard windows.count <= 2, kinds.count == windows.count, windows.allSatisfy(\.isValid) else { return false }
+        if let balance, !balance.isValid { return false }
+        guard status == "connected" else { return true }
+        return (!windows.isEmpty || balance != nil) && (updated ?? 0) > 0
     }
 
     /// 只有额度包、没有窗口：界面按点数显示。
@@ -1326,23 +1347,25 @@ struct DoubaoWorkQuota: Codable {
     /// 已连接，且读数在现在之前半小时到之后五分钟之间。
     func isFresh(now: Date = Date()) -> Bool {
         guard status == "connected", let updated else { return false }
-        let age = Int(now.timeIntervalSince1970) - updated
-        return age >= -300 && age <= 1800
+        let secondsOld = Int(now.timeIntervalSince1970) - updated
+        return (-300...1800).contains(secondsOld)
     }
 
+    /// 菜单栏和卡片上的一句话：只有额度包时写可用点数，否则逐个写还没重置的窗口。
     var summary: String? {
         guard isFresh() else { return nil }
-        if packageOnly, let available = balance?.available {
-            return L("可用额度 %@", Fmt.grouped(Int(available.rounded())))
+        if packageOnly, let points = balance?.available {
+            return L("可用额度 %@", Fmt.grouped(Int(points.rounded())))
         }
-        let live = windows.filter { !$0.hasReset() }.sorted { $0.window_type < $1.window_type }
-        guard !live.isEmpty else { return nil }
-        return live.map { window -> String in
+        let active = windows.filter { !$0.hasReset() }.sorted { $0.window_type < $1.window_type }
+        if active.isEmpty { return nil }
+        let pieces = active.map { window -> String in
             let reading = window.less_than_one_percent
                 ? L("已用 <1%")
                 : "\(L("剩余")) \(String(format: "%g%%", window.remaining))"
             return "\(window.label) \(reading)"
-        }.joined(separator: " · ")
+        }
+        return pieces.joined(separator: " · ")
     }
 }
 
@@ -1355,11 +1378,11 @@ struct DoubaoWorkStat: Codable {
     init() {}
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = c.tolerant(forKey: .ranges, or: DoubaoWorkRanges())
-        source = c.tolerant(forKey: .source)
-        updated = c.tolerant(forKey: .updated)
-        quota = c.tolerant(forKey: .quota)
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        ranges = box.lenient(.ranges, default: DoubaoWorkRanges())
+        source = box.lenient(.source)
+        updated = box.lenient(.updated)
+        quota = box.lenient(.quota)
     }
 
     private var hasAccountQuota: Bool { quota?.windows.isEmpty == false || quota?.balance != nil }
@@ -1396,9 +1419,9 @@ struct DevinStat: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(ranges: c.tolerant(forKey: .ranges, or: .empty),
-                  quota: c.tolerant(forKey: .quota, or: ProviderQuotaStat()))
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(ranges: box.lenient(.ranges, default: .empty),
+                  quota: box.lenient(.quota, default: ProviderQuotaStat()))
     }
 }
 
@@ -1412,39 +1435,43 @@ typealias MiniMaxStat = DevinStat
 /// 改哪个字段才复制哪个，对外仍是值语义。
 @propertyWrapper
 struct Boxed<Value> {
-    private final class Cell {
-        var value: Value
-        init(_ value: Value) { self.value = value }
+    private final class Storage {
+        var content: Value
+        init(_ content: Value) { self.content = content }
     }
 
-    private var cell: Cell
+    private var storage: Storage
 
     init(wrappedValue: Value) {
-        cell = Cell(wrappedValue)
+        storage = Storage(wrappedValue)
     }
 
     var wrappedValue: Value {
-        get { cell.value }
+        get { storage.content }
         set {
-            guard isKnownUniquelyReferenced(&cell) else { cell = Cell(newValue); return }
-            cell.value = newValue
+            // 独占时原地改，被别处共享时换一份新的，别的副本不受影响。
+            if isKnownUniquelyReferenced(&storage) {
+                storage.content = newValue
+            } else {
+                storage = Storage(newValue)
+            }
         }
         _modify {
-            if !isKnownUniquelyReferenced(&cell) { cell = Cell(cell.value) }
-            yield &cell.value
+            if !isKnownUniquelyReferenced(&storage) { storage = Storage(storage.content) }
+            yield &storage.content
         }
     }
 }
 
 extension Boxed: Decodable where Value: Decodable {
     init(from decoder: Decoder) throws {
-        cell = Cell(try Value(from: decoder))
+        storage = Storage(try Value(from: decoder))
     }
 }
 
 extension Boxed: Encodable where Value: Encodable {
     func encode(to encoder: Encoder) throws {
-        try cell.value.encode(to: encoder)
+        try storage.content.encode(to: encoder)
     }
 }
 
@@ -1501,51 +1528,51 @@ struct Usage: Codable {
     }
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        quotaIdentity = c.tolerant(forKey: .quotaIdentity, or: [:])
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        quotaIdentity = box.lenient(.quotaIdentity, default: [:])
 
         // 会报错的字段按旧版先后解码：几个字段同时坏时，报出来的是同一个错。
         // 主力工具缺了说明数据不完整，整份不收；后来加的工具旧快照里没有就是空的，写坏了照样报错。
         func tokens(_ key: CodingKeys) throws -> TokenUsageStat {
-            try c.field(forKey: key, or: TokenUsageStat(ranges: .empty))
+            try box.value(key, default: TokenUsageStat(ranges: .empty))
         }
-        claude = try c.decode(ClaudeStat.self, forKey: .claude)
-        codex = try c.decode(CodexStat.self, forKey: .codex)
-        gemini = try c.decode(GeminiStat.self, forKey: .gemini)
-        grok = try c.decode(GrokStat.self, forKey: .grok)
-        grokBot = try c.field(forKey: .grokBot, or: .empty)
-        hermes = try c.decode(HermesStat.self, forKey: .hermes)
+        claude = try box.decode(ClaudeStat.self, forKey: .claude)
+        codex = try box.decode(CodexStat.self, forKey: .codex)
+        gemini = try box.decode(GeminiStat.self, forKey: .gemini)
+        grok = try box.decode(GrokStat.self, forKey: .grok)
+        grokBot = try box.value(.grokBot, default: .empty)
+        hermes = try box.decode(HermesStat.self, forKey: .hermes)
         zcode = try tokens(.zcode)
         mimocode = try tokens(.mimocode)
-        openclaw = try c.decode(OpenClawStat.self, forKey: .openclaw)
+        openclaw = try box.decode(OpenClawStat.self, forKey: .openclaw)
         pi = try tokens(.pi)
         prime_agent = try tokens(.prime_agent)
         workbuddy = try tokens(.workbuddy)
         workbuddyAI = try tokens(.workbuddyAI)
         codebuddy = try tokens(.codebuddy)
         deepseekHarness = try tokens(.deepseekHarness)
-        opencode = try c.decode(OpenCodeStat.self, forKey: .opencode)
+        opencode = try box.decode(OpenCodeStat.self, forKey: .opencode)
         qwencode = try tokens(.qwencode)
-        kimicode = try c.field(forKey: .kimicode, or: KimiCodeStat(ranges: .empty))
+        kimicode = try box.value(.kimicode, default: KimiCodeStat(ranges: .empty))
         musecode = try tokens(.musecode)
         cmdcode = try tokens(.cmdcode)
         copilot = try tokens(.copilot)
-        antigravity = try c.field(forKey: .antigravity, or: ProviderQuotaStat())
-        cursor = try c.field(forKey: .cursor, or: ProviderQuotaStat())
-        zed = try c.field(forKey: .zed, or: ProviderQuotaStat())
-        sub2api = try c.field(forKey: .sub2api, or: ProviderQuotaStat())
-        zai = try c.field(forKey: .zai, or: ProviderQuotaStat())
+        antigravity = try box.value(.antigravity, default: ProviderQuotaStat())
+        cursor = try box.value(.cursor, default: ProviderQuotaStat())
+        zed = try box.value(.zed, default: ProviderQuotaStat())
+        sub2api = try box.value(.sub2api, default: ProviderQuotaStat())
+        zai = try box.value(.zai, default: ProviderQuotaStat())
 
         // 这几项读不出来就当空的，不连累整份数据；QoderWork 只读自己的键，不拿 Qoder 兜底
         let noQoder = QoderStat(ranges: .empty, model: nil)
-        doubaoWork = c.tolerant(forKey: .doubaoWork, or: DoubaoWorkStat())
-        qoderwork = c.tolerant(forKey: .qoderwork, or: noQoder)
-        qoder = c.tolerant(forKey: .qoder, or: QoderIdeStat(ranges: .empty, model: nil))
-        qodercli = c.tolerant(forKey: .qodercli, or: noQoder)
-        qodercliCN = c.tolerant(forKey: .qodercliCN, or: noQoder)
-        qwenwork = c.tolerant(forKey: .qwenwork, or: QwenWorkQuota())
-        devin = c.tolerant(forKey: .devin, or: .empty)
-        minimax = c.tolerant(forKey: .minimax, or: .empty)
+        doubaoWork = box.lenient(.doubaoWork, default: DoubaoWorkStat())
+        qoderwork = box.lenient(.qoderwork, default: noQoder)
+        qoder = box.lenient(.qoder, default: QoderIdeStat(ranges: .empty, model: nil))
+        qodercli = box.lenient(.qodercli, default: noQoder)
+        qodercliCN = box.lenient(.qodercliCN, default: noQoder)
+        qwenwork = box.lenient(.qwenwork, default: QwenWorkQuota())
+        devin = box.lenient(.devin, default: .empty)
+        minimax = box.lenient(.minimax, default: .empty)
     }
 }
 
@@ -1764,16 +1791,17 @@ enum Fmt {
     }
 }
 
-/// 金额拆成「主」「次」两段，各币种按原币显示、不换汇不混加：
+/// 金额拆成「主」「次」两段，各币种按原币显示、不换汇、不混加：
 /// 有美元（或两样都没有）时主段是美元、次段是「+ ¥x」；只有人民币时主段是人民币、次段为 nil。
 func nativeMoneyParts(_ usd: Double, _ cny: Double? = nil) -> (primary: String, secondary: String?) {
     // 不到 1 分写「<$0.01」：写 $0.00 会像是没算钱，其实是算了、只是很少
-    func text(_ sign: String, _ amount: Double) -> String {
-        (0..<0.005).contains(amount) && amount > 0 ? "<\(sign)0.01" : sign + String(format: "%.2f", amount)
+    func write(_ symbol: String, _ amount: Double) -> String {
+        if amount > 0 && amount < 0.005 { return "<\(symbol)0.01" }
+        return symbol + String(format: "%.2f", amount)
     }
     let yuan = cny ?? 0
-    if usd <= 0 && yuan > 0 { return (text("¥", yuan), nil) }
-    return (text("$", usd), yuan > 0 ? "+ " + text("¥", yuan) : nil)
+    if usd <= 0 && yuan > 0 { return (write("¥", yuan), nil) }
+    return (write("$", usd), yuan > 0 ? "+ " + write("¥", yuan) : nil)
 }
 
 func nativeMoney(_ usd: Double, _ cny: Double? = nil) -> String {
