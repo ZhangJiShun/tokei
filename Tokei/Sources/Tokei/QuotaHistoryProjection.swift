@@ -367,7 +367,7 @@ struct QuotaHistoryProjection {
         return [series[0]] + middle.map { series[$0] } + [series[series.count - 1]]
     }
 
-    /// 一条线上「这一分钟在用的模型和上一分钟不一样」的点；没有活动的分钟不参与比较，也不重置上一分钟。
+    /// 一条线上「这一分钟在用的模型和上一分钟不一样」的点；没有活动的分钟不算切换，但会把「上一分钟」清空。
     private static func modelSwitches(_ series: [QuotaChartDatum]) -> [QuotaChartDatum] {
         var lastKey: String?
         return series.filter { datum in

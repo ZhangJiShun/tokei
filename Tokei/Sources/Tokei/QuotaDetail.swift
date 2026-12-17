@@ -83,7 +83,7 @@ struct QuotaCycle: Codable, Identifiable {
     /// 按已记录的用量外推「用满整个额度」大约是多少 token。
     var projectedTotal: Int? {
         guard let used = projectionUsage, tokens > 0 else { return nil }
-        let estimate = Double(tokens) * 100 / used
+        let estimate = Double(tokens) / used * 100
         guard estimate.isFinite, estimate < Double(Int.max) else { return nil }
         return Int(estimate)
     }
@@ -91,7 +91,7 @@ struct QuotaCycle: Codable, Identifiable {
     /// 同样的比例外推用满时的 API 折算成本。
     var projectedCost: Double? {
         guard let used = projectionUsage, let cost, cost.isFinite, cost > 0 else { return nil }
-        let estimate = cost * 100 / used
+        let estimate = cost / used * 100
         return estimate.isFinite ? estimate : nil
     }
 

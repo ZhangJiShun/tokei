@@ -174,9 +174,12 @@ final class DataLoader {
 
     /// 读缓存文件里 zstd 压缩的那一段并解开；文件过大、过小或不是压缩内容都返回 nil。
     /// `raw` 同时交给调用方，用来在压缩数据之前的请求头里找组织 ID 等线索。
-    private static func readCompressedBody(_ record: ClaudeCacheRecord) -> (raw: Data, body: Data)? {
+    /// `accepting` 先看一眼未解压的原文，不合格就不花力气解压（缓存目录里绝大多数文件都不相关）。
+    private static func readCompressedBody(_ record: ClaudeCacheRecord,
+                                           accepting: (Data) -> Bool = { _ in true }) -> (raw: Data, body: Data)? {
         guard record.size > 0, record.size <= claudeCacheFileLimit,
               let raw = try? Data(contentsOf: record.url, options: .mappedIfSafe),
+              accepting(raw),
               let start = raw.range(of: zstdMagic)?.lowerBound,
               let body = zstdDecompress(Data(raw[start...])) else { return nil }
         return (raw, body)
@@ -224,7 +227,7 @@ final class DataLoader {
     }
 
     private static func parseClaudeSubscription(_ record: ClaudeCacheRecord) -> (org: String, details: ClaudeSubscriptionDetails, updated: Int)? {
-        guard let (raw, body) = readCompressedBody(record),
+        guard let (raw, body) = readCompressedBody(record, accepting: { ClaudeAccounts.subscriptionOrganizationID(in: $0) != nil }),
               let org = ClaudeAccounts.subscriptionOrganizationID(in: raw),
               let details = ClaudeSubscriptionLogic.parseDetailsJSON(body) else { return nil }
         return (org, details, Int(record.modified))
