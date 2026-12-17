@@ -1,19 +1,14 @@
-"""输出速度与首字延迟（新采集器 collector.core.perf 及各工具）：按请求计时，按「天 × 模型」汇总。"""
-import json
-import os
-import sqlite3
-import sys
-import unittest
-import uuid
+"""输出速度与首字延迟（collector.core.perf 及各工具）：逐请求计时，再按"天 × 模型"汇总。"""
+import json, os, re, sqlite3, sys, unittest, uuid
+import unittest.mock as mock
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from unittest import mock
-
-_HERE = os.path.dirname(os.path.abspath(__file__))
-for _path in (os.path.join(_HERE, "collector"), os.path.dirname(_HERE)):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
+from datetime import datetime, timezone, timedelta
+import pathlib
+Path = pathlib.Path
+HERE = os.path.dirname(os.path.abspath(__file__))
+for entry in (os.path.join(HERE, "collector"), os.path.dirname(HERE)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
 
 from collector.core import ledger, perf  # noqa: E402
 from collector.core.models import display_name  # noqa: E402
@@ -21,423 +16,397 @@ from collector.tools import claude, codex, deepseek_harness, hermes, opencode, p
 from rewrite_support import CollectorTestCase  # noqa: E402
 from _swift_harness import SRC, SWIFT_TESTS_DIR, run_swift_check, skip_unless_macos_swift, sync_source_text  # noqa: E402
 
-
-def summarize(stats):
+OPUS = "claude-opus-5-5"
+def digest(stats):
     return perf.summary(stats, display_name)
+def jsonl(record):
+    return json.dumps(record, separators=",:")
 
 
-class PerfHelperTests(unittest.TestCase):
-    def test_samples_are_filtered_and_summed_by_model(self):
-        stats = {}
-        self.assertTrue(perf.add_sample(stats, "m", 500, 10, 1.0))
-        self.assertFalse(perf.add_sample(stats, "m", 5, 10), "输出太少的请求不计")
-        self.assertFalse(perf.add_sample(stats, "m", 5000, 0.5), "比 3000 tok/s 还快说明时间戳不可信")
-        self.assertFalse(perf.add_sample(stats, "m", 500, 0), "没有时长不计")
-        self.assertEqual((stats["m"]["o"], stats["m"]["g"], stats["m"]["n"]), (500, 10.0, 1))
+def morning_ms():
+    return int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp() * 1000)
 
-    def test_summary_is_token_weighted_and_ttft_is_a_median(self):
-        stats = {}
-        perf.add_sample(stats, "claude-opus-5-5", 100, 1, 2.4)
-        perf.add_sample(stats, "claude-opus-5-5", 900, 29)   # 一个拿不到首字时间的慢请求
-        summary = summarize(stats)
-        self.assertEqual(summary["tps"], round(1000 / 30, 1), "按总 token / 总时长，不是平均每个请求的速度")
-        self.assertEqual(round(summary["ttft"], 1), 2.4, "一个样本也显示，细分桶插值不出显示精度")
-        for seconds in (1.0, 1.1, 60.0, 90.0):
-            perf.add_sample(stats, "claude-opus-5-5", 100, 1, seconds)
-        summary = summarize(stats)
-        self.assertEqual(round(summary["ttft"], 1), 2.4, "排队几十秒的长尾不把典型值拉高")
-        self.assertEqual((summary["n"], summary["tn"], summary["o"]), (6, 5, 1400))
-        self.assertEqual(sum(summary["th"].values()), 5, "直方图一起给 App，合并多台设备时重算中位数")
-        self.assertIn("Opus 5.5", summary["models"], "按显示名汇总，和卡片上的模型行对得上")
 
-    def test_every_ttft_lands_in_a_bucket_within_five_percent(self):
-        for seconds in (0.0, 0.03, 0.05, 0.51, 3.0, 37.5, 120.0):
-            low, high = perf.bucket_bounds(perf.bucket_of(seconds))
-            self.assertTrue(low <= seconds < high or seconds == high, seconds)
-            self.assertTrue(high - low <= max(0.05, high * 0.05 / 1.05) + 1e-9, seconds)
+class SampleMathTests(unittest.TestCase):
+    def test_samples_are_filtered_then_summed_per_model(self):
+        bag = {}
+        self.assertTrue(perf.add_sample(bag, "m", 500, 10, 1.0))
+        rejected = [(5, 10, "输出太少的请求不计"),
+                    (5000, 0.5, "比 3000 tok/s 还快说明时间戳不可信"),
+                    (500, 0, "没有时长不计")]
+        for out, secs, why in rejected:
+            self.assertFalse(perf.add_sample(bag, "m", out, secs), why)
+        self.assertEqual([bag["m"][k] for k in ("o", "g", "n")], [500, 10.0, 1])
 
-    def test_ttft_median_uses_both_middle_samples_for_even_counts(self):
-        for values, expected in [([1, 9], 5), ([1, 1, 9, 9], 5), ([1, 2, 9], 2), ([2, 2, 2, 2], 2)]:
-            with self.subTest(values=values):
-                stats = {}
-                for value in values:
-                    perf.add_sample(stats, "fixture", 100, 1, value)
-                summary = summarize(stats)
-                self.assertAlmostEqual(summary["ttft"], expected, delta=expected * 0.03)
-                self.assertEqual(summary["tps"], 100, "TTFT aggregation must not change output throughput")
+    def test_summary_weights_by_tokens_and_ttft_takes_the_median(self):
+        bag = {}
+        perf.add_sample(bag, OPUS, 100, 1, 2.4)
+        perf.add_sample(bag, OPUS, 900, 29)  # 慢请求，拿不到首字时间
+        first = digest(bag)
+        self.assertEqual(first["tps"], round(1000 / 30, 1), "按总 token / 总时长，不是各请求速度的平均")
+        self.assertEqual(round(first["ttft"], 1), 2.4, "只有一个样本也要显示，细分桶不会让它失真")
+        for secs in (1.0, 1.1, 60.0, 90.0):
+            perf.add_sample(bag, OPUS, 100, 1, secs)
+        later = digest(bag)
+        self.assertEqual(round(later["ttft"], 1), 2.4, "排队几十秒的长尾不该拉高典型值")
+        self.assertEqual([later[k] for k in ("n", "tn", "o")], [6, 5, 1400])
+        self.assertEqual(sum(later["th"].values()), 5, "直方图一并交给 App，多设备合并时重算中位数")
+        self.assertIn("Opus 5.5", later["models"], "按显示名汇总，才对得上卡片上的模型行")
+
+    def test_each_ttft_falls_in_a_bucket_no_wider_than_five_percent(self):
+        for secs in (0.0, 0.03, 0.05, 0.51, 3.0, 37.5, 120.0):
+            lo, hi = perf.bucket_bounds(perf.bucket_of(secs))
+            self.assertTrue(lo <= secs < hi or secs == hi, secs)
+            self.assertLessEqual(hi - lo, max(0.05, hi * 0.05 / 1.05) + 1e-9, secs)
+
+    def test_even_sample_counts_average_the_two_middle_values(self):
+        cases = {(1, 9): 5, (1, 1, 9, 9): 5, (1, 2, 9): 2, (2, 2, 2, 2): 2}
+        for values, want in cases.items():
+            with self.subTest(samples=values):
+                bag = {}
+                for v in values:
+                    perf.add_sample(bag, "fixture", 100, 1, v)
+                got = digest(bag)
+                self.assertAlmostEqual(got["ttft"], want, delta=want * 0.03)
+                self.assertEqual(got["tps"], 100, "首字统计不得影响输出速度")
         self.assertIsNone(perf._median({}))
+    def test_old_coarse_buckets_never_inflate_the_request_count(self):
+        coarse = {"m": {"o": 400, "g": 4.0, "n": 2, "t": {"9": 2}}}  # 旧的 2.0–2.5 秒粗桶
+        self.assertTrue(2.2 <= digest(coarse)["ttft"] <= 2.4, "粗桶按中点 2.25 秒折进细桶")
+        both = {"m": {"o": 400, "g": 4.0, "n": 2, "t": {"9": 2}, "th": {"40": 2}}}
+        self.assertEqual(digest(both)["tn"], 2, "新旧计数并存时只认新的")
 
-    def test_legacy_bucket_counts_never_exceed_the_request_count(self):
-        legacy = {"m": {"o": 400, "g": 4.0, "n": 2, "t": {"9": 2}}}   # 旧的 2.0–2.5 秒粗桶
-        self.assertTrue(2.2 <= summarize(legacy)["ttft"] <= 2.4, "按粗桶中点 2.25 秒折进细分桶")
-        stale = {"m": {"o": 400, "g": 4.0, "n": 2, "t": {"9": 2}, "th": {"40": 2}}}
-        self.assertEqual(summarize(stale)["tn"], 2, "新旧两份计数叠在一起时只认新的")
+    def test_ledger_leftover_has_no_speed_buckets_when_no_requests_remain(self):
+        archived = {"in": 10, "perf": {"m": {"o": 100, "g": 1.0, "n": 1, "t": {"9": 1}}}}
+        current = {"in": 10, "perf": {"m": {"o": 100, "g": 1.0, "n": 1, "th": {"40": 1}}}}
+        out = ledger.merge_sources(archived, {"session": current}, "tool")
+        self.assertEqual(out["perf"]["m"]["n"], 1)
+        self.assertNotIn("t", out["perf"]["m"], "旧记录扣掉现有日志后没有剩余请求，旧分桶不该保留")
 
-    def test_ledger_remainder_drops_speed_stats_without_requests(self):
-        kept = {"in": 10, "perf": {"m": {"o": 100, "g": 1.0, "n": 1, "t": {"9": 1}}}}
-        live = {"in": 10, "perf": {"m": {"o": 100, "g": 1.0, "n": 1, "th": {"40": 1}}}}
-        merged = ledger.merge_sources(kept, {"session": live}, "tool")
-        self.assertEqual(merged["perf"]["m"]["n"], 1)
-        self.assertNotIn("t", merged["perf"]["m"], "旧记录减去现有日志后没有剩下请求，旧分桶不该留下")
-
-    def test_merging_two_sources_adds_everything_up(self):
-        a, b = {}, {}
-        perf.add_sample(a, "m", 100, 2, 0.5)
-        perf.add_sample(b, "m", 300, 4, 3.0)
-        merged = perf.merge(perf.merge({}, a), b)
-        self.assertEqual((merged["m"]["o"], merged["m"]["g"], merged["m"]["n"]), (400, 6.0, 2))
-        self.assertEqual(sum(merged["m"]["th"].values()), 2)
-
-
-def _line(record):
-    return json.dumps(record, separators=(",", ":"))
+    def test_two_sources_merge_by_addition(self):
+        left, right = {}, {}
+        perf.add_sample(left, "m", 100, 2, 0.5)
+        perf.add_sample(right, "m", 300, 4, 3.0)
+        total = perf.merge(perf.merge({}, left), right)
+        self.assertEqual([total["m"][k] for k in ("o", "g", "n")], [400, 6.0, 2])
+        self.assertEqual(sum(total["m"]["th"].values()), 2)
 
 
-class CodexPerfTests(CollectorTestCase):
-    T0 = datetime(2024, 1, 8, 1, 0, tzinfo=timezone.utc)
+class CodexTimingTests(CollectorTestCase):
+    ORIGIN = datetime(2024, 1, 8, 1, 0, tzinfo=timezone.utc)
 
-    def iso(self, seconds):
-        return (self.T0 + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    def stamp(self, secs):
+        return (self.ORIGIN + timedelta(seconds=secs)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
-    def ms(self, seconds):
-        return int((self.T0 + timedelta(seconds=seconds)).timestamp() * 1000)
+    def epoch_ms(self, secs):
+        return int((self.ORIGIN + timedelta(seconds=secs)).timestamp() * 1000)
 
-    def request(self, start, total_out, ordinal=None):
-        """一个请求：工具结果写入 → 2 秒后开始思考 → 跑一个命令 → 第 12 秒用量落盘，输出 500。"""
-        head = {"timestamp": self.iso(start)}
-        if ordinal is not None:
-            head["ordinal"] = ordinal
-        trigger = dict(head, type="response_item",
-                       payload={"type": "function_call_output", "call_id": "c", "output": "ok"})
-        command = {"timestamp": self.iso(start + 1), "type": "event_msg", "payload": {
-            "type": "item_completed", "thread_id": "t", "turn_id": "u",
-            "item": {"type": "CommandExecution", "id": "x"},
-            "started_at_ms": self.ms(start + 1), "completed_at_ms": self.ms(start + 1)}}
-        reasoning = {"timestamp": self.iso(start + 6), "type": "event_msg", "payload": {
-            "type": "item_completed", "thread_id": "t", "turn_id": "u",
-            "item": {"type": "Reasoning", "id": "r", "content": ["想" * 3000]},
-            "started_at_ms": self.ms(start + 2), "completed_at_ms": self.ms(start + 6)}}
-        tokens = {"timestamp": self.iso(start + 12), "type": "event_msg", "payload": {
-            "type": "token_count", "info": {
-                "total_token_usage": {"input_tokens": 1000 * total_out, "cached_input_tokens": 0,
-                                      "output_tokens": 500 * total_out, "reasoning_output_tokens": 0},
-                "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 0,
-                                     "output_tokens": 500, "reasoning_output_tokens": 0}}}}
-        return [_line(trigger), _line(command), _line(reasoning), _line(tokens)]
+    def one_request(self, t, turn_total, ordinal=None):
+        """工具结果落盘 → 1 秒后跑命令 → 第 2~6 秒思考 → 第 12 秒用量落盘（输出 500）。"""
+        item_done = lambda secs, item, begin, end: {
+            "timestamp": self.stamp(secs), "type": "event_msg",
+            "payload": {"type": "item_completed", "thread_id": "t", "turn_id": "u", "item": item,
+                        "started_at_ms": self.epoch_ms(begin), "completed_at_ms": self.epoch_ms(end)}}
+        opener = {"timestamp": self.stamp(t)}
+        if isinstance(ordinal, int):
+            opener["ordinal"] = ordinal
+        opener.update(type="response_item",
+                      payload={"type": "function_call_output", "call_id": "c", "output": "ok"})
+        run = item_done(t + 1, {"type": "CommandExecution", "id": "x"}, t + 1, t + 1)
+        think = item_done(t + 6, {"type": "Reasoning", "id": "r", "content": ["想" * 3000]}, t + 2, t + 6)
+        counts = lambda out: {"input_tokens": 1000 if out == 500 else 1000 * turn_total, "cached_input_tokens": 0,
+                              "output_tokens": out, "reasoning_output_tokens": 0}
+        usage = {"timestamp": self.stamp(t + 12), "type": "event_msg", "payload": {
+            "type": "token_count", "info": {"total_token_usage": {**counts(500 * turn_total), "input_tokens": 1000 * turn_total},
+                                            "last_token_usage": counts(500)}}}
+        return [jsonl(x) for x in (opener, run, think, usage)]
 
-    def rollout(self, count):
-        lines = [_line({"timestamp": self.iso(0), "type": "session_meta",
-                        "payload": {"id": "s", "session_id": "s", "cwd": "/tmp/p"}}),
-                 _line({"timestamp": self.iso(0), "type": "turn_context",
-                        "payload": {"model": "gpt-6-sol", "cwd": "/tmp/p"}})]
-        for i in range(count):
-            lines += self.request(20 * i + 1, i + 1, ordinal=i if i % 2 else None)
-        return lines
-
-    def scan(self):
+    def whole_rollout(self, n):
+        head = [{"timestamp": self.stamp(0), "type": "session_meta",
+                 "payload": {"id": "s", "session_id": "s", "cwd": "/tmp/p"}},
+                {"timestamp": self.stamp(0), "type": "turn_context",
+                 "payload": {"model": "gpt-6-sol", "cwd": "/tmp/p"}}]
+        rows = [jsonl(x) for x in head]
+        for i in range(n):
+            rows.extend(self.one_request(20 * i + 1, i + 1, ordinal=i if i % 2 else None))
+        return rows[:]
+    def run_scan(self):
         return codex.scan(self.book, self.ranges, cache_dir=self.cache)
+    def target(self):
+        return Path(self.codex_sessions(), "2024", "01", "08", "rollout-a.jsonl")
 
-    def rollout_path(self):
-        return Path(self.codex_sessions()) / "2024" / "01" / "08" / "rollout-a.jsonl"
+    def test_ttft_measures_trigger_to_first_reasoning_item(self):
+        dest = self.target()
+        dest.parent.mkdir(parents=True)
+        dest.write_text("\n".join(self.whole_rollout(6)) + "\n", encoding="utf-8")
+        got = self.run_scan()["ranges"]["all"]["perf"]
+        self.assertEqual(got["n"], 6)
+        self.assertEqual(got["tps"], 50.0, "500 token ÷ 从首字到落盘的 10 秒")
+        self.assertEqual(round(got["ttft"], 1), 2.0, "首字算到第一段思考，工具执行时间不计")
 
-    def test_ttft_runs_from_the_trigger_to_the_first_reasoning_item(self):
-        path = self.rollout_path()
-        path.parent.mkdir(parents=True)
-        path.write_text("\n".join(self.rollout(6)) + "\n", encoding="utf-8")
-        summary = self.scan()["ranges"]["all"]["perf"]
-        self.assertEqual(summary["n"], 6)
-        self.assertEqual(summary["tps"], 50.0, "500 token / 从首字到落盘的 10 秒")
-        self.assertEqual(round(summary["ttft"], 1), 2.0, "首字算到第一段思考，工具执行不算")
-
-    def test_an_incremental_read_keeps_the_timing_state(self):
-        lines = self.rollout(6)
-        path = self.rollout_path()
-        path.parent.mkdir(parents=True)
-        cut = 2 + 4 * 3 + 2           # 第 4 个请求刚写完工具结果和命令
-        path.write_text("\n".join(lines[:cut]) + "\n", encoding="utf-8")
-        self.scan()
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        summary = self.scan()["ranges"]["all"]["perf"]
-        self.assertEqual((summary["n"], summary["tps"]), (6, 50.0))
+    def test_resumed_incremental_read_carries_timing_state(self):
+        rows = self.whole_rollout(6)
+        dest = self.target()
+        dest.parent.mkdir(parents=True)
+        boundary = 2 + 4 * 3 + 2  # 第 4 个请求刚写完工具结果和命令
+        dest.write_text("\n".join(rows[:boundary]) + "\n", encoding="utf-8")
+        self.run_scan()
+        dest.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        got = self.run_scan()["ranges"]["all"]["perf"]
+        self.assertEqual([got["n"], got["tps"]], [6, 50.0])
 
 
-class ClaudePerfTests(CollectorTestCase):
-    def records(self, requests, think=True):
-        base = datetime(2026, 12, 15, 9, 0).astimezone()
-        rows = []
-        for i in range(requests):
-            start = base + timedelta(minutes=i)
-            user_id, think_id, text_id = (str(uuid.uuid4()) for _ in range(3))
-            rows.append({"type": "user", "message": {"role": "user", "content": "继续"},
-                         "uuid": user_id, "timestamp": start.isoformat()})
-            message = {"id": f"msg-{i}", "model": "claude-opus-5-5",
-                       "usage": {"input_tokens": 10, "output_tokens": 400}}
-            first = {"type": "assistant", "parentUuid": user_id, "requestId": f"req-{i}",
-                     "message": dict(message, content=[{"type": "thinking"}]),
-                     "uuid": think_id, "timestamp": (start + timedelta(seconds=2)).isoformat()}
-            if think:
-                first["thinkingDurationMs"] = 1500
-            rows.append(first)
-            rows.append({"type": "assistant", "parentUuid": think_id, "requestId": f"req-{i}",
-                         "message": dict(message, content=[{"type": "text"}]),
-                         "uuid": text_id, "timestamp": (start + timedelta(seconds=6)).isoformat()})
-        return rows
+class ClaudeTimingTests(CollectorTestCase):
+    def conversation(self, count, with_thinking=True):
+        t0 = datetime(2026, 12, 15, 9, 0).astimezone()
+        out = []
+        for i in range(count):
+            at = t0 + timedelta(minutes=i)
+            ask, mid, end = (str(uuid.uuid4()) for _ in range(3))
+            out.append({"type": "user", "message": {"role": "user", "content": "继续"},
+                        "uuid": ask, "timestamp": at.isoformat()})
+            base = {"id": "msg-%d" % i, "model": OPUS, "usage": {"input_tokens": 10, "output_tokens": 400}}
+            thinking = {"type": "assistant", "parentUuid": ask, "requestId": "req-%d" % i,
+                        "message": {**base, "content": [{"type": "thinking"}]},
+                        "uuid": mid, "timestamp": (at + timedelta(seconds=2)).isoformat()}
+            if with_thinking:
+                thinking["thinkingDurationMs"] = 1500
+            reply = {"type": "assistant", "parentUuid": mid, "requestId": "req-%d" % i,
+                     "message": {**base, "content": [{"type": "text"}]},
+                     "uuid": end, "timestamp": (at + timedelta(seconds=6)).isoformat()}
+            out += [thinking, reply]
+        return out
 
-    def scan(self, rows):
-        path = Path(self.claude_root()) / "project" / "session.jsonl"
-        path.parent.mkdir(parents=True)
-        path.write_text("\n".join(_line(row) for row in rows) + "\n", encoding="utf-8")
+    def scan_rows(self, rows):
+        dest = Path(self.claude_root(), "project", "session.jsonl")
+        dest.parent.mkdir(parents=True)
+        dest.write_text("\n".join(jsonl(r) for r in rows) + "\n", encoding="utf-8")
         return claude.scan(self.book, self.ranges, cache_dir=self.cache)
+    def test_thinking_duration_splits_first_token_from_generation(self):
+        got = self.scan_rows(self.conversation(5))["ranges"]["all"]["perf"]
+        # 思考行在第 2 秒落盘、思考了 1.5 秒 → 首字在第 0.5 秒；第 6 秒结束 → 生成用时 5.5 秒
+        self.assertEqual(got["n"], 5)
+        self.assertEqual(got["tps"], round(400 / 5.5, 1))
+        self.assertEqual(round(got["ttft"], 1), 0.5)
 
-    def test_thinking_duration_gives_first_token_and_generation_time(self):
-        summary = self.scan(self.records(5))["ranges"]["all"]["perf"]
-        # 思考段 2 秒写入、思考了 1.5 秒 → 第 0.5 秒出首字；第 6 秒结束 → 生成 5.5 秒
-        self.assertEqual(summary["n"], 5)
-        self.assertEqual(summary["tps"], round(400 / 5.5, 1))
-        self.assertEqual(round(summary["ttft"], 1), 0.5)
+    def test_missing_thinking_time_falls_back_to_end_to_end(self):
+        got = self.scan_rows(self.conversation(5, with_thinking=False))["ranges"]["all"]["perf"]
+        self.assertEqual(got["tps"], round(400 / 6, 1), "从用户消息一直算到最后一段输出")
+        self.assertIsNone(got["ttft"])
 
-    def test_without_thinking_timing_speed_is_end_to_end(self):
-        summary = self.scan(self.records(5, think=False))["ranges"]["all"]["perf"]
-        self.assertEqual(summary["tps"], round(400 / 6, 1), "从用户消息算到最后一段输出")
-        self.assertIsNone(summary["ttft"])
-
-    def test_request_start_skips_attachments_written_with_the_reply(self):
-        start = datetime(2026, 12, 15, 9, 0).astimezone()
-        at = lambda seconds: (start + timedelta(seconds=seconds)).isoformat()  # noqa: E731
-        user_id, reminder_id, todo_id = (str(uuid.uuid4()) for _ in range(3))
-        message = {"id": "msg-1", "model": "claude-opus-5-5", "usage": {"input_tokens": 10, "output_tokens": 400}}
-        # 真实日志的键序：parentUuid 打头，附件行的 type 紧挨着 uuid
-        rows = [
-            {"parentUuid": None, "isSidechain": False, "type": "user",
-             "message": {"role": "user", "content": "继续"}, "uuid": user_id, "timestamp": at(0)},
-            {"parentUuid": user_id, "isSidechain": False, "attachment": {"type": "todo_reminder"},
-             "type": "attachment", "uuid": reminder_id, "timestamp": at(2)},
-            {"parentUuid": reminder_id, "isSidechain": False, "attachment": {"type": "skill_listing"},
-             "type": "attachment", "uuid": todo_id, "timestamp": at(2)},
-            {"parentUuid": todo_id, "isSidechain": False, "type": "assistant", "requestId": "req-1",
-             "message": dict(message, content=[{"type": "thinking"}]),
-             "uuid": str(uuid.uuid4()), "timestamp": at(2), "thinkingDurationMs": 1500},
-            {"parentUuid": None, "isSidechain": False, "type": "assistant", "requestId": "req-1",
-             "message": dict(message, content=[{"type": "text"}]),
-             "uuid": str(uuid.uuid4()), "timestamp": at(6)},
-        ]
-        summary = self.scan(rows)["ranges"]["all"]["perf"]
-        self.assertEqual(summary["tn"], 1, "附件和回复同时写入，不能拿它当请求起点")
-        self.assertEqual(round(summary["ttft"], 1), 0.5, "从用户消息算起")
+    def test_attachments_logged_with_the_reply_do_not_start_the_request(self):
+        t0 = datetime(2026, 12, 15, 9, 0).astimezone()
+        iso = lambda secs: (t0 + timedelta(seconds=secs)).isoformat()  # noqa: E731
+        ask, note, listing = (str(uuid.uuid4()) for _ in range(3))
+        base = {"id": "msg-1", "model": OPUS, "usage": {"input_tokens": 10, "output_tokens": 400}}
+        # 键序照真实日志：parentUuid 在最前，附件行的 type 紧挨 uuid
+        rows = (
+            {"isSidechain": False, "parentUuid": None, "type": "user",
+             "message": {"role": "user", "content": "继续"}, "uuid": ask, "timestamp": iso(0)},
+            {"parentUuid": ask, "isSidechain": False, "attachment": {"type": "todo_reminder"},
+             "type": "attachment", "uuid": note, "timestamp": iso(2)},
+            {"parentUuid": note, "isSidechain": False, "attachment": {"type": "skill_listing"},
+             "type": "attachment", "uuid": listing, "timestamp": iso(2)},
+            {"parentUuid": listing, "isSidechain": False, "type": "assistant", "requestId": "req-1",
+             "message": {**base, "content": [{"type": "thinking"}]},
+             "uuid": str(uuid.uuid4()), "timestamp": iso(2), "thinkingDurationMs": 1500},
+            {"isSidechain": False, "parentUuid": None, "type": "assistant", "requestId": "req-1",
+             "message": {**base, "content": [{"type": "text"}]},
+             "uuid": str(uuid.uuid4()), "timestamp": iso(6)},
+        )
+        got = self.scan_rows(rows)["ranges"]["all"]["perf"]
+        self.assertEqual(got["tn"], 1, "附件与回复同时落盘，不能当请求起点")
+        self.assertEqual(round(got["ttft"], 1), 0.5, "应从用户消息算起")
 
 
-class DurationFieldPerfTests(CollectorTestCase):
-    """日志自带耗时字段的工具：只能算端到端（含首字等待）。"""
+class LoggedDurationTests(CollectorTestCase):
+    """日志里直接带耗时的工具：只能算端到端，里面含首字等待。"""
 
-    def test_zcode_uses_the_call_start_and_end(self):
-        now_ms = int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp() * 1000)
-        db = os.path.join(self.work, "db.sqlite")
-        with closing(sqlite3.connect(db)) as connection:
-            connection.execute("""CREATE TABLE model_usage (
-                id TEXT PRIMARY KEY, session_id TEXT, model_id TEXT,
-                input_tokens INTEGER, output_tokens INTEGER, reasoning_tokens INTEGER,
-                cache_creation_input_tokens INTEGER, cache_read_input_tokens INTEGER,
-                started_at INTEGER, completed_at INTEGER)""")
-            connection.execute("INSERT INTO model_usage VALUES (?,?,?,?,?,?,?,?,?,?)",
-                               ("r1", "s", "GLM-5.2", 100, 400, 100, 0, 0, now_ms - 4000, now_ms))
-            connection.commit()
-        days = zcode.read_database(db, self.book)
-        summary = summarize(next(iter(days.values()))["perf"])
-        self.assertEqual(summary["tps"], 100.0, "输出 400（已含推理）/ 4 秒")
+    def test_zcode_times_each_call_from_start_to_end(self):
+        end_ms = morning_ms()
+        path = os.path.join(self.work, "db.sqlite")
+        with closing(sqlite3.connect(path)) as conn:
+            columns = ["id TEXT PRIMARY KEY", "session_id TEXT", "model_id TEXT", "input_tokens INTEGER",
+                       "output_tokens INTEGER", "reasoning_tokens INTEGER",
+                       "cache_creation_input_tokens INTEGER", "cache_read_input_tokens INTEGER",
+                       "started_at INTEGER", "completed_at INTEGER"]
+            conn.execute("CREATE TABLE model_usage (%s)" % ", ".join(columns))
+            conn.execute("INSERT INTO model_usage VALUES (?,?,?,?,?,?,?,?,?,?)",
+                         ("r1", "s", "GLM-5.2", 100, 400, 100, 0, 0, end_ms - 4000, end_ms))
+            conn.commit()
+        by_day = zcode.read_database(path, self.book)
+        got = digest(next(iter(by_day.values()))["perf"])
+        self.assertEqual(got["tps"], 100.0, "输出 400（已含推理）÷ 4 秒")
 
-    def test_qwen_requests_produce_no_speed_samples(self):
-        # 旧脚本给逐次记录附了 apiDurationMs 计时，却在合并同小时条目时丢掉，实际从未产生速度样本；
-        # 新采集器照此不输出速度（docs/collector-spec/qwencode.md），要补上属于口径变更，需单独决定
-        from test_qwencode import request_record
-        record = request_record("r1", "s1", 1000, output=300, thoughts=100)
-        record["apiDurationMs"] = 2000
-        entry = qwencode.request_entry(record, self.book)
-        self.assertNotIn("gen", entry)
-        self.assertNotIn("perf", entry)
+    def test_qwen_never_yields_speed_samples(self):
+        # 旧脚本给逐次记录带了 apiDurationMs，但按小时合并时丢掉，实际从没产出过速度样本；
+        # 新采集器沿用这一口径（docs/collector-spec/qwencode.md），要补上得另行决定
+        from test_qwencode import request_record as make_request
+        raw = make_request("r1", "s1", 1000, output=300, thoughts=100)
+        raw["apiDurationMs"] = 2000
+        built = qwencode.request_entry(raw, self.book)
+        for key in ("gen", "perf"):
+            self.assertNotIn(key, built)
 
-    def test_muse_uses_the_model_call_duration(self):
+    def test_muse_takes_model_call_duration(self):
         from test_musecode import MuseCodeScanTests
-        case = MuseCodeScanTests()
-        case.setUp()
-        self.addCleanup(case.doCleanups)
-        case.create_session()
-        summary = case.scan()["ranges"]["all"]["perf"]
-        # 两次调用各 1 秒：(500+50) + (200+10) 个 token
-        self.assertEqual((summary["n"], summary["tps"]), (2, 380.0))
+        helper = MuseCodeScanTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        helper.create_session()
+        got = helper.scan()["ranges"]["all"]["perf"]
+        # 两次调用各 1 秒，共 (500+50)+(200+10)=760 个 token
+        self.assertEqual([got["n"], got["tps"]], [2, 380.0])
 
 
-class QoderCliPerfTests(CollectorTestCase):
-    def test_a_reply_runs_from_the_user_row_to_its_last_line(self):
-        from test_qoder_usage import QoderUsageTests
-        case = QoderUsageTests()
-        case.setUp()
-        self.addCleanup(case.doCleanups)
-        start = datetime(2026, 12, 15, 9, 0).astimezone()
-        rows = [{"type": "user", "timestamp": start.isoformat(), "message": {"role": "user", "content": "看看这个"}}]
-        first = case.assistant((start + timedelta(seconds=2)).isoformat(), "m1", "r1", input_tokens=100, output_tokens=400)
-        last = case.assistant((start + timedelta(seconds=4)).isoformat(), "m1", "r1", input_tokens=100, output_tokens=400)
-        root = case.path("projects")
-        case.write_jsonl(os.path.join(root, "project", "session.jsonl"), rows + [first, last])
-        summary = case.scan_cli(root)["ranges"]["all"]["perf"]
-        self.assertEqual((summary["n"], summary["tps"]), (1, 100.0), "400 token / 用户消息到最后一行的 4 秒")
+class QoderTimingTests(CollectorTestCase):
+    def test_reply_spans_user_row_through_its_last_line(self):
+        import test_qoder_usage
+        helper = test_qoder_usage.QoderUsageTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        t0 = datetime(2026, 12, 15, 9, 0).astimezone()
+        user_row = {"type": "user", "timestamp": t0.isoformat(), "message": {"role": "user", "content": "看看这个"}}
+        reply = lambda secs: helper.assistant((t0 + timedelta(seconds=secs)).isoformat(), "m1", "r1",
+                                              input_tokens=100, output_tokens=400)
+        projects = helper.path("projects")
+        helper.write_jsonl(os.path.join(projects, "project", "session.jsonl"), [user_row, reply(2), reply(4)])
+        got = helper.scan_cli(projects)["ranges"]["all"]["perf"]
+        self.assertEqual([got["n"], got["tps"]], [1, 100.0], "400 token ÷ 用户消息到最后一行的 4 秒")
 
 
-class DeepSeekHarnessPerfTests(CollectorTestCase):
-    def scan(self, events):
-        path = Path(self.home) / ".tokei" / "cache" / "dsh-sessions" / "project" / "session.jsonl"
-        path.parent.mkdir(parents=True)
-        path.write_text("\n".join(json.dumps(item) for item in events) + "\n", encoding="utf-8")
+class DeepSeekTimingTests(CollectorTestCase):
+    def scan_events(self, events):
+        dest = Path(self.home, ".tokei", "cache", "dsh-sessions", "project", "session.jsonl")
+        dest.parent.mkdir(parents=True)
+        dest.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
         return deepseek_harness.scan(self.book, self.ranges, cache_dir=self.cache)["ranges"]["all"]["perf"]
+    def one_step(self, t0, retry_at=None):
+        def ev(kind, offset, **data):
+            return {"type": kind, "time": t0 + offset, "data": {"turn": 1, "step": 1, **data}}
+        usage = {"reasoningTokens": 300, "inputTokens": 100, "outputTokens": 500}
+        seq = [ev("step/start", 0),
+               ev("assistant/chunk", 800, chunk={"type": "block-start", "index": 0}),
+               ev("assistant/chunk", 900, chunk={"type": "block-start", "index": 1})]
+        if retry_at is not None:  # 重试：新的首块从重试时刻重新计
+            seq += [ev("llm/retry-started", retry_at),
+                    ev("assistant/chunk", retry_at + 1_000, chunk={"type": "block-start", "index": 0})]
+        finish = (retry_at or 0) + 6_000
+        provider = {"source": {"provider": "deepseek-official", "model": "deepseek-v4-pro"}}
+        return seq + [ev("assistant/chunk", finish, chunk={"type": "usage", "usage": usage}),
+                      ev("assistant/chunk", finish, chunk={"type": "finish"}),
+                      ev("assistant/message", finish + 20, usage=usage, message=provider)]
 
-    def step(self, start, retry_at=None):
-        def event(kind, at, **data):
-            return {"type": kind, "time": start + at, "data": {"turn": 1, "step": 1, **data}}
-        usage = {"inputTokens": 100, "outputTokens": 500, "reasoningTokens": 300}
-        events = [event("step/start", 0),
-                  event("assistant/chunk", 800, chunk={"type": "block-start", "index": 0}),
-                  event("assistant/chunk", 900, chunk={"type": "block-start", "index": 1})]
-        if retry_at is not None:
-            events.append(event("llm/retry-started", retry_at))
-            events.append(event("assistant/chunk", retry_at + 1_000, chunk={"type": "block-start", "index": 0}))
-        end = (retry_at or 0) + 6_000
-        return events + [
-            event("assistant/chunk", end, chunk={"type": "usage", "usage": usage}),
-            event("assistant/chunk", end, chunk={"type": "finish"}),
-            event("assistant/message", end + 20, usage=usage,
-                  message={"source": {"provider": "deepseek-official", "model": "deepseek-v4-pro"}}),
-        ]
+    def test_first_block_and_finish_set_ttft_and_generation_time(self):
+        got = self.scan_events(self.one_step(morning_ms()))
+        self.assertEqual([got["n"], got["tps"]], [1, 96.2], "含推理的 500 token ÷ 首块到 finish 的 5.2 秒")
+        self.assertEqual(round(got["ttft"], 1), 0.8, "从 step 开始到第一个内容块")
+        self.assertEqual(next(iter(got["models"].values()))["n"], 1)
 
-    def start(self):
-        return int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp() * 1000)
-
-    def test_first_block_and_finish_give_ttft_and_generation_time(self):
-        summary = self.scan(self.step(self.start()))
-        self.assertEqual((summary["n"], summary["tps"]), (1, 96.2), "含推理的 500 token / 首块到 finish 的 5.2 秒")
-        self.assertEqual(round(summary["ttft"], 1), 0.8, "step 开始到第一个内容块")
-        self.assertEqual(next(iter(summary["models"].values()))["n"], 1)
-
-    def test_a_retry_restarts_the_clock(self):
-        summary = self.scan(self.step(self.start(), retry_at=10_000))
-        self.assertEqual(summary["tps"], 100.0, "重试后首块到 finish 是 5 秒")
-        self.assertEqual(round(summary["ttft"], 1), 1.0, "TTFT 从重试开始算")
+    def test_retry_resets_the_clock(self):
+        got = self.scan_events(self.one_step(morning_ms(), retry_at=10_000))
+        self.assertEqual(got["tps"], 100.0, "重试后首块到 finish 是 5 秒")
+        self.assertEqual(round(got["ttft"], 1), 1.0, "首字延迟从重试开始算")
 
 
-class LogAndDatabasePerfTests(CollectorTestCase):
-    def test_hermes_reads_api_call_latency_from_agent_log(self):
-        logs = Path(self.home) / ".hermes" / "logs"
-        logs.mkdir(parents=True)
-        (logs / "agent.log").write_text(
+class LogAndDatabaseTimingTests(CollectorTestCase):
+    def test_hermes_latency_comes_from_agent_log_api_calls(self):
+        folder = Path(self.home, ".hermes", "logs")
+        folder.mkdir(parents=True)
+        log = folder / "agent.log"
+        log.write_text(
             "2026-06-04 18:03:59,497 INFO [s] agent.conversation_loop: API call #1: "
             "model=grok-4.3 provider=xai-oauth in=17277 out=326 total=17603 latency=5.0s\n"
             "2026-06-04 18:04:10,000 INFO [s] agent.conversation_loop: API call #2: "
             "model=grok-4.3 provider=xai-oauth in=17300 out=5 total=17305 latency=1.0s\n", encoding="utf-8")
         hermes.scan(self.book, self.ranges, cache_dir=self.cache)
-        days = hermes.read_log(str(logs / "agent.log"))
+        parsed = hermes.read_log(str(log))
         with mock.patch.object(hermes, "read_log", side_effect=AssertionError("reparsed")):
             hermes.scan(self.book, self.ranges, cache_dir=self.cache)
-        summary = summarize(days["2026-06-04"])
-        self.assertEqual((summary["n"], summary["tps"]), (1, 65.2), "太短的回复不算样本")
-
-    def test_pi_stream_seconds_runs_from_request_to_persist(self):
+        got = digest(parsed["2026-06-04"])
+        self.assertEqual([got["n"], got["tps"]], [1, 65.2], "太短的回复不算样本")
+    def test_pi_stream_time_is_request_to_persist(self):
         self.assertEqual(pi.stream_seconds("2026-06-04T10:00:05.500Z", 1780567200000), 5.5)
         self.assertIsNone(pi.stream_seconds("2026-06-04T10:00:00.100Z", 1780567200000))
         self.assertIsNone(pi.stream_seconds(None, 1780567200000))
+    def test_opencode_each_step_restarts_after_the_last_one_ended(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE message (id TEXT, data TEXT)")
+        conn.execute("CREATE TABLE part (message_id TEXT, time_created INTEGER, data TEXT)")
+        conn.execute("INSERT INTO message VALUES ('m1', ?)",
+                     (json.dumps({"role": "assistant", "time": {"created": 1000}}),))
+        started = {"type": "step-start"}
+        spoke = lambda kind, ms: {"type": kind, "time": {"start": ms}}
+        finished = lambda out, thought: {"type": "step-finish", "tokens": {"output": out, "reasoning": thought}}
+        timeline = [(1000, started), (3000, spoke("reasoning", 3000)), (3500, spoke("text", 3500)),
+                    (7000, finished(300, 100)), (9000, started), (9500, spoke("text", 9500)),
+                    (11500, finished(200, 0))]
+        conn.executemany("INSERT INTO part VALUES ('m1', ?, ?)", [(ms, json.dumps(d)) for ms, d in timeline])
+        steps = opencode.step_timing(conn, {"message", "part"})
+        self.assertEqual(steps["m1"], [(4.0, 2.0, 400), (2.0, 2.5, 200)])
 
-    def test_opencode_steps_restart_after_the_previous_step(self):
-        connection = sqlite3.connect(":memory:")
-        self.addCleanup(connection.close)
-        connection.execute("CREATE TABLE message (id TEXT, data TEXT)")
-        connection.execute("CREATE TABLE part (message_id TEXT, time_created INTEGER, data TEXT)")
-        connection.execute("INSERT INTO message VALUES ('m1', ?)",
-                           (json.dumps({"role": "assistant", "time": {"created": 1000}}),))
-        parts = [
-            (1000, {"type": "step-start"}),
-            (3000, {"type": "reasoning", "time": {"start": 3000}}),
-            (3500, {"type": "text", "time": {"start": 3500}}),
-            (7000, {"type": "step-finish", "tokens": {"output": 300, "reasoning": 100}}),
-            (9000, {"type": "step-start"}),
-            (9500, {"type": "text", "time": {"start": 9500}}),
-            (11500, {"type": "step-finish", "tokens": {"output": 200, "reasoning": 0}}),
-        ]
-        connection.executemany("INSERT INTO part VALUES ('m1', ?, ?)", [(at, json.dumps(data)) for at, data in parts])
-        timing = opencode.step_timing(connection, {"message", "part"})
-        self.assertEqual(timing["m1"], [(4.0, 2.0, 400), (2.0, 2.5, 200)])
-
-    def test_opencode_v2_uses_the_stream_end_without_counting_migrated_steps_twice(self):
-        start = int(datetime(2026, 12, 15, 9, 0).astimezone().timestamp() * 1000)
-        v2 = {
-            "model": {"id": "gpt-5.5", "providerID": "openai"},
-            "tokens": {"output": 300, "reasoning": 100},
-            "time": {"created": start, "firstToken": start + 1200, "streamed": start + 5200,
-                     "completed": start + 95200},
-        }
-        partial = {**v2, "time": {"created": start, "firstToken": start + 1200}}
-        failed = {**v2, "error": {"type": "provider"}}
-        legacy = {"role": "assistant", "modelID": "gpt-5.5", "time": {"created": start}, "tokens": {"output": 999}}
-        legacy_parts = [
-            (start, {"type": "step-start"}),
-            (start + 1300, {"type": "text", "time": {"start": start + 1300}}),
-            (start + 3300, {"type": "step-finish", "tokens": {"output": 999}}),
-        ]
+    def test_opencode_v2_stream_end_wins_and_migrated_steps_count_once(self):
+        t0 = morning_ms()
+        v2 = {"model": {"id": "gpt-5.5", "providerID": "openai"},
+              "tokens": {"output": 300, "reasoning": 100},
+              "time": {"created": t0, "firstToken": t0 + 1200, "streamed": t0 + 5200, "completed": t0 + 95200}}
+        unfinished = {**v2, "time": {"created": t0, "firstToken": t0 + 1200}}
+        errored = {**v2, "error": {"type": "provider"}}
+        migrated = {"role": "assistant", "modelID": "gpt-5.5", "time": {"created": t0}, "tokens": {"output": 999}}
+        migrated_parts = [(t0, {"type": "step-start"}),
+                          (t0 + 1300, {"type": "text", "time": {"start": t0 + 1300}}),
+                          (t0 + 3300, {"type": "step-finish", "tokens": {"output": 999}})]
         path = os.path.join(self.work, "opencode.db")
-        with closing(sqlite3.connect(path)) as connection, connection:
-            connection.executescript("""
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.executescript("""
                 CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, data TEXT);
                 CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
                 CREATE TABLE part (message_id TEXT, time_created INTEGER, data TEXT);
             """)
-            connection.executemany(
-                "INSERT INTO session_message VALUES (?, 's', 'assistant', ?, ?)",
-                [(name, start, json.dumps(record)) for name, record in
-                 (("m", v2), ("partial", partial), ("failed", failed))])
-            connection.execute("INSERT INTO message VALUES ('m', 's', ?, ?)", (start, json.dumps(legacy)))
-            connection.executemany("INSERT INTO part VALUES ('m', ?, ?)",
-                                   [(at, json.dumps(data)) for at, data in legacy_parts])
-        days, ids = opencode.read_database(path, self.book)
-        self.assertEqual(sorted(ids), ["failed", "m", "partial"])
-        day = next(iter(days.values()))
-        self.assertEqual(day["out"], 900)
-        summary = summarize(day["perf"])
-        self.assertEqual((summary["n"], summary["o"], summary["g"], summary["tps"]), (1, 400, 4.0, 100.0))
-        self.assertEqual(round(summary["ttft"], 1), 1.2)
-        self.assertEqual(next(iter(summary["models"].values()))["n"], 1)
+            conn.executemany("INSERT INTO session_message VALUES (?, 's', 'assistant', ?, ?)",
+                             [(k, t0, json.dumps(v)) for k, v in
+                              (("m", v2), ("partial", unfinished), ("failed", errored))])
+            conn.execute("INSERT INTO message VALUES ('m', 's', ?, ?)", (t0, json.dumps(migrated)))
+            conn.executemany("INSERT INTO part VALUES ('m', ?, ?)", [(ms, json.dumps(d)) for ms, d in migrated_parts])
+        by_day, seen = opencode.read_database(path, self.book)
+        self.assertEqual(sorted(seen), ["failed", "m", "partial"])
+        day = next(iter(by_day.values()))
+        self.assertEqual(day["out"], 3 * 300)  # 三条 v2 记录各 300 输出，迁移来的旧步骤 999 不重复算
+        got = digest(day["perf"])
+        self.assertEqual([got[k] for k in ("n", "o", "g", "tps")], [1, 400, 4.0, 100.0])
+        self.assertEqual(round(got["ttft"], 1), 1.2)
+        self.assertEqual(next(iter(got["models"].values()))["n"], 1)
 
 
-class PerfStatMergeSwiftTests(unittest.TestCase):
+class AppSideMergeTests(unittest.TestCase):
     @skip_unless_macos_swift()
-    def test_devices_merge_by_recomputing_the_averages(self):
-        result = run_swift_check(
-            [
-                SRC / "Model.swift",
-                SRC / "L10n.swift",
-                SWIFT_TESTS_DIR / "PerfStatMergeCheck.swift",
-            ]
-        )
-        self.assertIn("perf stat merge checks passed", result.stdout)
+    def test_swift_merges_devices_by_recomputing_averages(self):
+        sources = [SRC / "Model.swift", SRC / "L10n.swift", SWIFT_TESTS_DIR / "PerfStatMergeCheck.swift"]
+        outcome = run_swift_check(sources)
+        self.assertIn("perf stat merge checks passed", outcome.stdout)
 
-    def test_every_range_with_perf_merges_it_across_devices(self):
-        import re
-        root = Path(__file__).resolve().parents[1]
-        model = (root / "Tokei/Sources/Tokei/Model.swift").read_text(encoding="utf-8")
-        sync = sync_source_text()
-        with_perf = {match.group(1) for match in re.finditer(
-            r"struct (\w+)Range: Codable \{(?:(?!\nstruct ).)*?var perf: PerfStat\?", model, re.S)}
-        self.assertTrue({"Claude", "Codex", "Hermes", "TokenUsage"} <= with_perf)
-        for name in with_perf:
-            body = re.search(r"extension " + name + r"Range: SyncAbsorbing \{.*?\n\}\n", sync, re.S)
-            self.assertIsNotNone(body, name)
-            self.assertIn("perf = PerfStat.merged(perf, o.perf)", body.group(0), name)
+    def test_every_range_type_with_perf_merges_it_across_devices(self):
+        repo = Path(__file__).resolve().parents[1]
+        model_src = (repo / "Tokei/Sources/Tokei/Model.swift").read_text(encoding="utf-8")
+        sync_src = sync_source_text()
+        pattern = r"struct (\w+)Range: Codable \{(?:(?!\nstruct ).)*?var perf: PerfStat\?"
+        carriers = {m.group(1) for m in re.finditer(pattern, model_src, re.S)}
+        self.assertTrue({"Claude", "Codex", "Hermes", "TokenUsage"} <= carriers)
+        for kind in carriers:
+            block = re.search(r"extension " + kind + r"Range: SyncAbsorbing \{.*?\n\}\n", sync_src, re.S)
+            self.assertIsNotNone(block, kind)
+            self.assertIn("perf = PerfStat.merged(perf, o.perf)", block.group(0), kind)
 
 
-class UsageDecodeStackTests(unittest.TestCase):
-    def test_app_decodes_usage_only_on_the_big_stack_thread(self):
-        # Usage 的解码栈帧会超过 GCD 工作线程 512 KB 的栈：在后台队列里直接解码会崩溃
-        root = Path(__file__).resolve().parents[1] / "Tokei/Sources/Tokei"
-        offenders = [path.name for path in root.glob("*.swift")
-                     if path.name != "Model.swift"
-                     and "decode(Usage.self" in path.read_text(encoding="utf-8")]
-        self.assertEqual(offenders, [], "请改用 Usage.decode(from:)")
+class UsageDecodeThreadTests(unittest.TestCase):
+    def test_usage_is_only_decoded_on_the_large_stack_thread(self):
+        # Usage 的解码栈帧超过 GCD 工作线程的 512 KB 栈：放在后台队列里直接解码会崩
+        sources = Path(__file__).resolve().parents[1] / "Tokei/Sources/Tokei"
+        bad = sorted(f.name for f in sources.glob("*.swift")
+                     if f.name != "Model.swift" and "decode(Usage.self" in f.read_text(encoding="utf-8"))
+        self.assertEqual(bad, [], "请改用 Usage.decode(from:)")
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

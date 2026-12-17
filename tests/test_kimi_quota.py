@@ -1,152 +1,123 @@
-"""Kimi Code 官方额度（新采集器 collector/quotas/kimi.py）：解析、缓存、以及“宁可说不知道也不谎报”的降级行为。"""
-import hashlib
-import json
-import os
-import shutil
-import sys
-import tempfile
-import unittest
-from datetime import datetime, timedelta, timezone
-from unittest import mock
-
+"""Kimi Code 官方额度（collector/quotas/kimi.py）：解析、缓存复用，以及拿不准时宁可不报的降级方式。"""
+import hashlib, json, os, shutil, sys, tempfile, unittest
+import unittest.mock as mock
+from datetime import datetime as DateTime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from collector import sync
 from collector.quotas import kimi
 from collector.quotas.context import Context, Response
 
-NOW = 1765760400.0   # 固定时刻，所有时间都从它推算
+NOW = 1765760400.0  # 所有时间都以这一刻为基准
+LEGACY_URL = "https://api.kimi.com/coding/v1/usages"
 
 
-def iso(dt):
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
+def iso(moment):
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
 
 
-def base_time():
-    return datetime.fromtimestamp(NOW, timezone.utc)
+def moment_zero():
+    return DateTime.fromtimestamp(NOW, timezone.utc)
 
 
-# 取自真实响应（api.kimi.com/coding/v1/usages）：数字一律是字符串，
-# 5h 窗口在 limits[] 里按 TIME_UNIT_MINUTE/300 描述，顶层 usage 不带 window。
-def sample(now=None, five_used="2", sub_used="90"):
-    now = now or base_time()
-    return {
-        "user": {"userId": "u-1", "membership": {"level": "LEVEL_INTERMEDIATE"}},
-        "usage": {
-            "limit": "100", "used": sub_used,
-            "remaining": str(100 - int(sub_used)),
-            "resetTime": iso(now + timedelta(days=1)),
-        },
-        "limits": [{
-            "window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
-            "detail": {
-                "limit": "100", "used": five_used,
-                "remaining": str(100 - int(five_used)),
-                "resetTime": iso(now + timedelta(hours=5)),
-            },
-        }],
-    }
+def digest_of(token):
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
-def current_sample(now=None):
-    now = now or base_time()
-    return {
-        "user": {"userId": "u-2", "membership": {"level": "LEVEL_ADVANCED"}},
-        "usages": {
-            "limit_5h": {
-                "used_ratio": 0.25,
-                "reset_time": iso(now + timedelta(hours=5)),
-            },
-            "limit_month_total": {
-                "used_ratio": 0.75,
-                "reset_time": iso(now + timedelta(days=30)),
-            },
-        },
-    }
+def legacy_payload(now=None, five_used="2", sub_used="90"):
+    """真实接口的老形态：数值全是字符串，5 小时窗口藏在 limits[]（300 分钟），顶层 usage 没有 window。"""
+    now = now or moment_zero()
+    pool = lambda used, reset: {"limit": "100", "used": used,
+                                "remaining": str(100 - int(used)), "resetTime": iso(reset)}
+    member = {"userId": "u-1", "membership": {"level": "LEVEL_INTERMEDIATE"}}
+    five_hours = {"window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                  "detail": pool(five_used, now + timedelta(hours=5))}
+    return dict(user=member, usage=pool(sub_used, now + timedelta(days=1)), limits=[five_hours])
 
 
-class KimiQuotaParseTests(unittest.TestCase):
-    def test_parses_string_numbers_from_real_payload(self):
-        limits = kimi.limits_from_response(sample())
-        self.assertAlmostEqual(limits["five_hour"]["used_percent"], 2.0)
-        self.assertAlmostEqual(limits["subscription"]["used_percent"], 90.0)
-        self.assertEqual(limits["plan"], "LEVEL_INTERMEDIATE")
-        self.assertEqual(limits["user_id"], "u-1")
-
-    def test_five_hour_window_accepts_both_time_units(self):
-        self.assertEqual(kimi._window_minutes(
-            {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"}), 300)
-        self.assertEqual(kimi._window_minutes(
-            {"duration": 5, "timeUnit": "TIME_UNIT_HOUR"}), 300)
-        self.assertIsNone(kimi._window_minutes(
-            {"duration": 5, "timeUnit": "TIME_UNIT_UNSPECIFIED"}))
-
-    def test_used_is_derived_when_only_remaining_is_given(self):
-        slot = kimi._count_slot({"limit": "100", "remaining": "40"})
-        self.assertAlmostEqual(slot["used_percent"], 60.0)
-
-    def test_zero_limit_is_not_a_percentage(self):
-        self.assertIsNone(kimi._count_slot({"limit": "0", "used": "0"}))
-
-    def test_payload_without_any_quota_returns_none(self):
-        self.assertIsNone(kimi.limits_from_response({"user": {}, "limits": []}))
-
-    def test_parses_current_ratio_pools(self):
-        limits = kimi.limits_from_response(current_sample())
-        self.assertAlmostEqual(limits["five_hour"]["used_percent"], 25.0)
-        self.assertAlmostEqual(limits["subscription"]["used_percent"], 75.0)
-        self.assertEqual(limits["plan"], "LEVEL_ADVANCED")
-        self.assertEqual(limits["user_id"], "u-2")
-
-    def test_parses_limit_month_alias(self):
-        data = current_sample()
-        data["usages"]["limit_month"] = data["usages"].pop("limit_month_total")
-        limits = kimi.limits_from_response(data)
-        self.assertAlmostEqual(limits["subscription"]["used_percent"], 75.0)
-
-    def test_non_five_hour_windows_are_ignored(self):
-        data = sample()
-        data["limits"][0]["window"] = {"duration": 1, "timeUnit": "TIME_UNIT_HOUR"}
-        limits = kimi.limits_from_response(data)
-        self.assertIsNone(limits["five_hour"])
-        self.assertIsNotNone(limits["subscription"])
+def ratio_payload(now=None):
+    now = now or moment_zero()
+    pools = {"limit_5h": (0.25, now + timedelta(hours=5)),
+             "limit_month_total": (0.75, now + timedelta(days=30))}
+    member = {"userId": "u-2", "membership": {"level": "LEVEL_ADVANCED"}}
+    usages = {name: {"used_ratio": ratio, "reset_time": iso(reset)} for name, (ratio, reset) in pools.items()}
+    return dict(user=member, usages=usages)
 
 
-class KimiQuotaStaleTests(unittest.TestCase):
-    def test_fresh_reading_is_not_stale(self):
-        now = int(NOW)
-        limits = kimi.limits_from_response(sample())
-        values = kimi.quota_values(limits, now, now)
-        self.assertFalse(values["p5_stale"])
-        self.assertFalse(values["pw_stale"])
-        self.assertAlmostEqual(values["p5"], 2.0)
+class ParsingTests(unittest.TestCase):
+    def test_legacy_string_numbers_are_understood(self):
+        parsed = kimi.limits_from_response(legacy_payload())
+        self.assertAlmostEqual(parsed["five_hour"]["used_percent"], 2.0)
+        self.assertAlmostEqual(parsed["subscription"]["used_percent"], 90.0)
+        self.assertEqual((parsed["plan"], parsed["user_id"]), ("LEVEL_INTERMEDIATE", "u-1"))
 
-    def test_window_rollover_marks_stale_instead_of_reporting_full(self):
-        """窗口翻篇后不能显示“已回满”：Kimi 额度按次计，本机无从反推真实消耗。"""
-        limits = {"five_hour": {"used_percent": 80.0, "resets_at": 1000},
-                  "subscription": {"used_percent": 90.0, "resets_at": 5000}}
-        values = kimi.quota_values(limits, 1900, 2000)
-        self.assertTrue(values["p5_stale"])
-        self.assertFalse(values["pw_stale"])
-        self.assertAlmostEqual(values["p5"], 80.0)
+    def test_both_time_units_describe_a_five_hour_window(self):
+        pairs = [({"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"}, 300),
+                 ({"duration": 5, "timeUnit": "TIME_UNIT_HOUR"}, 300),
+                 ({"duration": 5, "timeUnit": "TIME_UNIT_UNSPECIFIED"}, None)]
+        for window, minutes in pairs:
+            self.assertEqual(kimi._window_minutes(window), minutes)
 
-    def test_old_reading_marks_stale_even_inside_window(self):
-        now = 100000
-        old = now - kimi.STALE_AFTER - 1
-        limits = {"five_hour": {"used_percent": 10.0, "resets_at": now + 3600},
-                  "subscription": {"used_percent": 20.0, "resets_at": now + 86400}}
-        values = kimi.quota_values(limits, old, now)
-        self.assertTrue(values["p5_stale"])
-        self.assertTrue(values["pw_stale"])
+    def test_remaining_alone_is_enough_to_derive_usage(self):
+        self.assertAlmostEqual(kimi._count_slot({"limit": "100", "remaining": "40"})["used_percent"], 60.0)
 
-    def test_missing_quota_is_not_stale(self):
-        values = kimi.quota_values(None, 1, 1000)
-        self.assertFalse(values["p5_stale"])
-        self.assertIsNone(values["p5"])
+    def test_a_zero_limit_yields_no_percentage(self):
+        zero_pool = {"limit": "0", "used": "0"}
+        self.assertIsNone(kimi._count_slot(zero_pool))
+
+    def test_empty_payload_means_no_quota(self):
+        hollow = {"user": {}, "limits": []}
+        self.assertIsNone(kimi.limits_from_response(hollow))
+
+    def test_ratio_pools_in_the_current_format(self):
+        parsed = kimi.limits_from_response(ratio_payload())
+        self.assertEqual([parsed["five_hour"]["used_percent"], parsed["subscription"]["used_percent"]],
+                         [25.0, 75.0])
+        self.assertEqual((parsed["plan"], parsed["user_id"]), ("LEVEL_ADVANCED", "u-2"))
+
+    def test_month_pool_alias_is_accepted(self):
+        body = ratio_payload()
+        body["usages"]["limit_month"] = body["usages"].pop("limit_month_total")
+        self.assertAlmostEqual(kimi.limits_from_response(body)["subscription"]["used_percent"], 75.0)
+
+    def test_windows_other_than_five_hours_do_not_count_as_the_five_hour_pool(self):
+        body = legacy_payload()
+        body["limits"][0]["window"] = {"duration": 1, "timeUnit": "TIME_UNIT_HOUR"}
+        parsed = kimi.limits_from_response(body)
+        self.assertIsNone(parsed["five_hour"])
+        self.assertIsNotNone(parsed["subscription"])
 
 
-class FakeContext(Context):
-    """时间固定；请求按 handler 应答并记下来，绝不联网。"""
+class StalenessTests(unittest.TestCase):
+    def test_current_reading_is_marked_fresh(self):
+        parsed = kimi.limits_from_response(legacy_payload())
+        out = kimi.quota_values(parsed, int(NOW), int(NOW))
+        self.assertEqual((out["p5_stale"], out["pw_stale"]), (False, False))
+        self.assertAlmostEqual(out["p5"], 2.0)
+
+    def test_rolled_over_window_is_stale_not_reset_to_full(self):
+        """窗口已经翻篇时不能显示成"回满"：Kimi 按次计额，本机没法推算真实消耗。"""
+        parsed = dict(five_hour={"used_percent": 80.0, "resets_at": 1000},
+                      subscription={"used_percent": 90.0, "resets_at": 5000})
+        out = kimi.quota_values(parsed, 1900, 2000)
+        self.assertEqual((out["p5_stale"], out["pw_stale"]), (True, False))
+        self.assertAlmostEqual(out["p5"], 80.0)
+
+    def test_an_aged_reading_is_stale_even_before_the_window_ends(self):
+        clock = 100000
+        taken = clock - kimi.STALE_AFTER - 1
+        parsed = dict(five_hour={"used_percent": 10.0, "resets_at": clock + 3600},
+                      subscription={"used_percent": 20.0, "resets_at": clock + 86400})
+        out = kimi.quota_values(parsed, taken, clock)
+        self.assertEqual((out["p5_stale"], out["pw_stale"]), (True, True))
+
+    def test_nothing_to_report_is_not_called_stale(self):
+        out = kimi.quota_values(None, 1, 1000)
+        self.assertFalse(out["p5_stale"])
+        self.assertIsNone(out["p5"])
+
+
+class StubContext(Context):
+    """时间钉死；每个请求都先记账，再交给 handler 回答，不碰真实网络。"""
 
     def __init__(self, env, handler=None):
         super().__init__(env=env)
@@ -164,255 +135,219 @@ class FakeContext(Context):
         return self.handler(url)
 
 
-def ok(data):
-    payload = json.dumps(data).encode()
-    return lambda url: Response(200, {}, payload)
+def answer_with(data):
+    raw = json.dumps(data).encode()
+    return lambda url: Response(200, {}, raw)
 
 
-class KimiQuotaFetchTests(unittest.TestCase):
-    def setUp(self):
-        self.home = tempfile.mkdtemp(prefix="kimi-quota-")
+class FetchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.home = tempfile.mkdtemp(prefix="kimi-q-")
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.kimi_dir = os.path.join(self.home, "kimi")
-        self.cache = os.path.join(self.home, "kimi_quota_cache.json")
-        self.creds_dir = os.path.join(self.kimi_dir, "credentials")
         self.current_token = None
-        os.makedirs(self.creds_dir, exist_ok=True)
-        patcher = mock.patch.dict(os.environ, {"HOME": self.home, "TOKEI_HOME": self.home})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.kimi_dir = os.path.join(self.home, "kimi")
+        self.cache = os.path.join(self.home, "kimi_quota_cache.json")  # 与采集器同名的缓存文件
+        self.creds_dir = os.path.join(self.kimi_dir, "credentials")
+        os.makedirs(self.creds_dir)
+        env = mock.patch.dict(os.environ, {"HOME": self.home, "TOKEI_HOME": self.home})
+        env.start()
+        self.addCleanup(env.stop)
 
-    def ctx(self, handler=None, **env):
-        return FakeContext(dict({"TOKEI_KIMI_DIR": self.kimi_dir}, **env), handler)
+    def context(self, handler=None, **env):
+        return StubContext({"TOKEI_KIMI_DIR": self.kimi_dir, **env}, handler)
 
-    def write_creds(self, expires_in_seconds, token=None):
-        self.current_token = token or "tok-" + str(expires_in_seconds)
-        path = os.path.join(self.creds_dir, "kimi-code.json")
-        with open(path, "w") as fh:
-            json.dump({
-                "access_token": self.current_token,
-                "refresh_token": "refresh-should-never-be-used",
-                "expires_at": int(NOW) + expires_in_seconds,
-            }, fh)
+    def login(self, expires_in, token=None):
+        self.current_token = token or "tok-%s" % expires_in
+        record = {"access_token": self.current_token,
+                  "refresh_token": "refresh-should-never-be-used",
+                  "expires_at": int(NOW) + expires_in}
+        with open(os.path.join(self.creds_dir, "kimi-code.json"), "w") as out:
+            json.dump(record, out)
 
-    def write_cache(self, age_seconds, used=42.0, token=None, last_failure_at=None):
-        token = token or self.current_token
-        payload = {
-            "fetched_at": NOW - age_seconds,
-            "limits": {
-                "five_hour": {"used_percent": used, "resets_at": int(NOW) + 3600},
-                "subscription": {"used_percent": 90.0, "resets_at": int(NOW) + 86400},
-            },
-            "plan": "LEVEL_INTERMEDIATE",
-            "user_id": "u-1",
-        }
-        if token:
-            payload["auth_key"] = hashlib.sha256(token.encode()).hexdigest()
-        if last_failure_at is not None:
-            payload["last_failure_at"] = last_failure_at
-        with open(self.cache, "w") as fh:
-            json.dump(payload, fh)
+    def read_cache(self):
+        with open(self.cache) as src:
+            return json.load(src)
 
-    def test_expired_token_never_hits_the_network(self):
-        """CLI 的登录态很短命。过期后发请求必然 401，更重要的是不能代刷 refresh_token。"""
-        self.write_creds(expires_in_seconds=-60)
-        self.write_cache(age_seconds=kimi.TTL + 10)
-        ctx = self.ctx()
-        result = kimi._limits(ctx, NOW)
+    def store_cache(self, age, used=42.0, token=None, last_failure_at=None):
+        owner = token or self.current_token
+        doc = {
+            "fetched_at": NOW - age,
+            "limits": {"five_hour": {"used_percent": used, "resets_at": int(NOW) + 3600},
+                       "subscription": {"used_percent": 90.0, "resets_at": int(NOW) + 86400}},
+            "user_id": "u-1", "plan": "LEVEL_INTERMEDIATE"}
+        if owner:
+            doc["auth_key"] = digest_of(owner)
+        if last_failure_at:
+            doc["last_failure_at"] = last_failure_at
+        with open(self.cache, "w") as out:
+            json.dump(doc, out)
+
+    def test_lapsed_login_stays_offline(self):
+        """CLI 的登录很短命：过期后请求一定 401，更要紧的是绝不能替用户刷新 refresh_token。"""
+        self.login(-60)
+        self.store_cache(kimi.TTL + 10)
+        ctx = self.context()
+        got = kimi._limits(ctx, NOW)
         self.assertEqual(ctx.requests, [])
-        self.assertIsNotNone(result)
-        self.assertAlmostEqual(result[0]["five_hour"]["used_percent"], 42.0)
+        self.assertAlmostEqual(got[0]["five_hour"]["used_percent"], 42.0)
 
-    def test_refresh_token_is_never_read(self):
-        self.write_creds(expires_in_seconds=-60)
-        auth = kimi._credentials(self.ctx(), NOW)
-        self.assertTrue(auth["expired"])
-        self.assertNotIn("refresh_token", auth)
-        self.assertNotIn("refresh-should-never-be-used", json.dumps(auth))
+    def test_refresh_token_stays_unread(self):
+        self.login(-60)
+        auth = kimi._credentials(self.context(), NOW)
+        self.assertIs(auth["expired"], True)
+        self.assertFalse("refresh_token" in auth)
+        self.assertNotIn("refresh-should-never-be-used", str(auth))
 
-    def test_fresh_matching_cache_short_circuits_network(self):
-        self.write_creds(expires_in_seconds=1800)
-        self.write_cache(age_seconds=1)
-        ctx = self.ctx()
+    def test_recent_cache_for_same_login_avoids_network(self):
+        self.login(1800)
+        self.store_cache(1)
+        ctx = self.context()
         limits, plan, _ = kimi._limits(ctx, NOW)
-        self.assertEqual(ctx.requests, [])
-        self.assertEqual(plan, "LEVEL_INTERMEDIATE")
-        self.assertAlmostEqual(limits["five_hour"]["used_percent"], 42.0)
+        self.assertFalse(ctx.requests)
+        self.assertEqual((plan, round(limits["five_hour"]["used_percent"], 3)), ("LEVEL_INTERMEDIATE", 42.0))
 
-    def test_exhausted_limits_sleeps_until_reset(self):
-        """当 5h 窗口或订阅额度已满（used_percent >= 100），在重置之前不发网络请求。"""
-        self.write_creds(expires_in_seconds=7200)
-        # 缓存时间超过 300s TTL，但 5h 额度已用满且 resets_at 在 1 小时后
-        self.write_cache(age_seconds=kimi.TTL + 500, used=100.0)
-        ctx = self.ctx()
+    def test_full_quota_waits_for_reset_before_asking_again(self):
+        """5 小时额度或订阅额度用满（>=100%）时，重置之前不再发请求。"""
+        self.login(7200)
+        # 缓存已超过 TTL，但额度已满且一小时后才重置
+        self.store_cache(kimi.TTL + 500, used=100.0)
+        ctx = self.context()
         limits, plan, _ = kimi._limits(ctx, NOW)
-        self.assertEqual(ctx.requests, [])
-        self.assertEqual(plan, "LEVEL_INTERMEDIATE")
-        self.assertAlmostEqual(limits["five_hour"]["used_percent"], 100.0)
+        self.assertFalse(ctx.requests)
+        self.assertEqual((plan, limits["five_hour"]["used_percent"]), ("LEVEL_INTERMEDIATE", 100.0))
 
-    def test_exhausted_limits_recheck_hourly(self):
-        """耗尽时放慢到每小时复查，超过复查间隔照样视为过期。"""
-        self.write_creds(expires_in_seconds=7200)
-        self.write_cache(age_seconds=3000, used=100.0)
-        auth_key = hashlib.sha256(self.current_token.encode()).hexdigest()
-        self.assertIsNotNone(kimi._saved(auth_key, kimi.TTL, NOW))
-        self.assertIsNone(kimi._saved(auth_key, kimi.TTL, NOW + 700))
+    def test_full_quota_is_rechecked_once_an_hour(self):
+        """用满后放慢到每小时复查一次，超过这个间隔照常视为过期。"""
+        self.login(7200)
+        self.store_cache(3000, used=100.0)
+        key = digest_of(self.current_token)
+        self.assertIsNotNone(kimi._saved(key, kimi.TTL, NOW))
+        self.assertIsNone(kimi._saved(key, kimi.TTL, NOW + 700))
 
-    def test_exhausted_limits_refreshes_after_reset(self):
-        """重置时间过后，缓存不再因用尽而休眠，立即发请求刷新。"""
-        self.write_creds(expires_in_seconds=7200)
+    def test_full_quota_is_refetched_once_reset_time_passed(self):
+        """过了重置时间，缓存就不再因"用满"而休眠，要立刻重新请求。"""
+        self.login(7200)
         now = int(NOW)
-        payload = {
-            "fetched_at": now - (kimi.TTL + 500),
-            "limits": {
-                "five_hour": {"used_percent": 100.0, "resets_at": now - 10},
-                "subscription": {"used_percent": 100.0, "resets_at": now - 10},
-            },
-            "plan": "LEVEL_INTERMEDIATE",
-            "auth_key": hashlib.sha256(self.current_token.encode()).hexdigest(),
-        }
-        with open(self.cache, "w") as fh:
-            json.dump(payload, fh)
-        ctx = self.ctx(ok(current_sample()))
-        limits, plan, _ = kimi._limits(ctx, NOW)
+        spent = {"used_percent": 100.0, "resets_at": now - 10}
+        with open(self.cache, "w") as out:
+            json.dump({"fetched_at": now - (kimi.TTL + 500),
+                       "limits": {"five_hour": dict(spent), "subscription": dict(spent)},
+                       "plan": "LEVEL_INTERMEDIATE",
+                       "auth_key": digest_of(self.current_token)}, out)
+        ctx = self.context(answer_with(ratio_payload()))
+        limits, _plan, _ = kimi._limits(ctx, NOW)
         self.assertEqual(len(ctx.requests), 1)
-        self.assertAlmostEqual(limits["five_hour"]["used_percent"], 25.0)
-
-    def test_account_switch_never_returns_or_relabels_previous_cache(self):
-        self.write_creds(expires_in_seconds=1800, token="token-a")
-        self.write_cache(age_seconds=1, used=73.0)
-        self.write_creds(expires_in_seconds=1800, token="token-b")
-
-        def offline(url):
+        self.assertEqual(limits["five_hour"]["used_percent"], 25.0)  # 取到的是新读数
+    def test_switching_login_discards_the_other_accounts_cache(self):
+        self.login(1800, token="token-a")
+        self.store_cache(1, used=73.0)
+        self.login(1800, token="token-b")
+        def unreachable(url):
             raise OSError("offline")
 
-        ctx = self.ctx(offline)
-        result = kimi._limits(ctx, NOW)
-
+        ctx = self.context(unreachable)
+        got = kimi._limits(ctx, NOW)
         self.assertEqual(len(ctx.requests), 1)
-        self.assertIsNone(result)
-        with open(self.cache) as fh:
-            saved = json.load(fh)
-        self.assertNotIn("limits", saved)
-        self.assertEqual(saved["auth_key"], hashlib.sha256(b"token-b").hexdigest())
-        serialized = json.dumps(saved)
-        self.assertNotIn("token-a", serialized)
-        self.assertNotIn("token-b", serialized)
+        self.assertIsNone(got)
+        stored = self.read_cache()
+        self.assertNotIn("limits", stored)
+        self.assertEqual(stored["auth_key"], digest_of("token-b"))
+        text = json.dumps(stored)
+        for secret in ("token-a", "token-b"):
+            self.assertNotIn(secret, text)
 
-    def test_expired_token_cannot_fall_back_to_another_accounts_cache(self):
-        self.write_creds(expires_in_seconds=1800, token="token-a")
-        self.write_cache(age_seconds=kimi.TTL + 10, used=73.0)
-        self.write_creds(expires_in_seconds=-60, token="token-b")
-        ctx = self.ctx()
-        result = kimi._limits(ctx, NOW)
+    def test_lapsed_login_cannot_borrow_another_accounts_cache(self):
+        self.login(1800, token="token-a")
+        self.store_cache(kimi.TTL + 10, used=73.0)
+        self.login(-60, token="token-b")
+        ctx = self.context()
+        got = kimi._limits(ctx, NOW)
         self.assertEqual(ctx.requests, [])
-        self.assertIsNone(result)
+        self.assertIsNone(got)
 
-    def test_another_accounts_backoff_does_not_suppress_live_fetch(self):
-        self.write_creds(expires_in_seconds=1800, token="token-a")
-        self.write_cache(age_seconds=kimi.TTL + 10, token="token-a", last_failure_at=NOW)
-        self.write_creds(expires_in_seconds=1800, token="token-b")
-        ctx = self.ctx(ok(current_sample()))
-        limits, _, _ = kimi._limits(ctx, NOW)
+    def test_backoff_of_a_different_account_does_not_block_fetching(self):
+        self.login(1800, token="token-a")
+        self.store_cache(kimi.TTL + 10, token="token-a", last_failure_at=NOW)
+        self.login(1800, token="token-b")
+        ctx = self.context(answer_with(ratio_payload()))
+        limits, _plan, _ = kimi._limits(ctx, NOW)
         self.assertEqual(len(ctx.requests), 1)
-        self.assertAlmostEqual(limits["five_hour"]["used_percent"], 25.0)
+        self.assertEqual(limits["five_hour"]["used_percent"], 25.0)
 
-    def test_live_fetch_writes_cache(self):
-        self.write_creds(expires_in_seconds=1800)
-        ctx = self.ctx(ok(sample()))
-        limits, plan, fetched = kimi._limits(ctx, NOW)
-        self.assertAlmostEqual(limits["subscription"]["used_percent"], 90.0)
-        self.assertEqual(plan, "LEVEL_INTERMEDIATE")
-        with open(self.cache) as fh:
-            saved = json.load(fh)
-        self.assertEqual(saved["user_id"], "u-1")
-        self.assertEqual(saved["source"], "live")
-        self.assertEqual(saved["auth_key"], hashlib.sha256(self.current_token.encode()).hexdigest())
-        self.assertNotIn(self.current_token, json.dumps(saved))
-        # 令牌只放在请求头里发给官方地址
-        self.assertEqual(ctx.requests[0]["url"], "https://api.kimi.com/coding/v1/usages")
-        self.assertEqual(ctx.requests[0]["headers"]["Authorization"], "Bearer " + self.current_token)
+    def test_successful_fetch_is_cached_without_the_token(self):
+        self.login(1800)
+        ctx = self.context(answer_with(legacy_payload()))
+        limits, plan, _fetched = kimi._limits(ctx, NOW)
+        self.assertEqual((plan, limits["subscription"]["used_percent"]), ("LEVEL_INTERMEDIATE", 90.0))
+        stored = self.read_cache()
+        self.assertEqual((stored["user_id"], stored["source"]), ("u-1", "live"))
+        self.assertEqual(stored["auth_key"], digest_of(self.current_token))
+        self.assertNotIn(self.current_token, json.dumps(stored))
+        # 令牌只出现在发往官方地址的请求头里
+        sent = ctx.requests[0]
+        self.assertEqual(sent["url"], LEGACY_URL)
+        self.assertEqual(sent["headers"]["Authorization"], "Bearer " + self.current_token)
 
-    def test_configured_base_url_controls_usage_endpoint_and_redirect_host(self):
-        self.write_creds(expires_in_seconds=1800)
-        expected = "https://api.kimi.ai/coding/v1/usages"
-        ctx = self.ctx(ok(current_sample()), KIMI_CODE_BASE_URL="https://api.kimi.ai/coding/v1/")
-        limits, _, _ = kimi._limits(ctx, NOW)
-        self.assertEqual(ctx.requests[0]["url"], expected)
-        self.assertAlmostEqual(limits["five_hour"]["used_percent"], 25.0)
-        # 地址只认干净的 https，且换主机后令牌只会发给这个主机
-        self.assertEqual(kimi.usage_target("https://api.kimi.ai/coding/v1/"),
-                         (expected, "api.kimi.ai", None))
-        self.assertIsNone(kimi.usage_target("http://api.kimi.ai/coding/v1"))
-        self.assertIsNone(kimi.usage_target("https://user:pw@api.kimi.ai/coding/v1"))
+    def test_base_url_override_moves_endpoint_and_trusted_host(self):
+        self.login(1800)
+        target = "https://api.kimi.ai/coding/v1/usages"
+        ctx = self.context(answer_with(ratio_payload()), KIMI_CODE_BASE_URL="https://api.kimi.ai/coding/v1/")
+        limits, _plan, _ = kimi._limits(ctx, NOW)
+        self.assertEqual(ctx.requests[0]["url"], target)
+        self.assertEqual(limits["five_hour"]["used_percent"], 25.0)
+        # 只接受干净的 https 地址，换主机后令牌也只发给这个新主机
+        self.assertEqual(kimi.usage_target("https://api.kimi.ai/coding/v1/"), (target, "api.kimi.ai", None))
+        for bad in ("http://api.kimi.ai/coding/v1", "https://user:pw@api.kimi.ai/coding/v1"):
+            self.assertIsNone(kimi.usage_target(bad))
 
-    def test_malformed_configured_base_url_is_rejected_without_network(self):
-        self.write_creds(expires_in_seconds=1800)
-        ctx = self.ctx(KIMI_CODE_BASE_URL="https://api.kimi.ai:not-a-port/coding/v1")
+    def test_broken_base_url_is_refused_before_any_request(self):
+        self.login(1800)
+        ctx = self.context(KIMI_CODE_BASE_URL="https://api.kimi.ai:not-a-port/coding/v1")
         self.assertEqual(kimi.fetch(ctx), {})
-        self.assertEqual(ctx.requests, [])
+        self.assertFalse(ctx.requests)
 
-    def test_redirect_off_host_is_rejected(self):
-        """新采集器的联网层从不跟随跳转：跳到别的主机的应答按失败算，令牌不会被带过去。"""
-        self.write_creds(expires_in_seconds=1800)
-        ctx = self.ctx(lambda url: Response(
-            302, {"Location": "https://evil.example.com/usages"}, json.dumps(sample()).encode()))
+    def test_cross_host_redirect_counts_as_failure(self):
+        """联网层从不跟随跳转：被引到别的主机的应答算失败，令牌不会跟着过去。"""
+        self.login(1800)
+        redirect = lambda url: Response(302, {"Location": "https://evil.example.com/usages"},
+                                        json.dumps(legacy_payload()).encode())
+        ctx = self.context(redirect)
         self.assertEqual(kimi.fetch(ctx), {})
-        self.assertEqual([r["url"] for r in ctx.requests], ["https://api.kimi.com/coding/v1/usages"])
-        # Context.request 用的跳转处理器确实拒绝一切跳转
+        self.assertEqual([r["url"] for r in ctx.requests], [LEGACY_URL])
+        # Context.request 使用的处理器本身会拒绝任何跳转
         from collector.quotas import context
-        self.assertIsNone(context._NoRedirect().redirect_request(
-            mock.Mock(), None, 302, "Found", {}, "https://evil.example.com/usages"))
+        verdict = context._NoRedirect().redirect_request(
+            mock.Mock(), None, 302, "Found", {}, "https://evil.example.com/usages")
+        self.assertIsNone(verdict, "跳转必须被拒")
+    def test_failed_request_serves_cache_and_records_the_failure(self):
+        self.login(1800)
+        self.store_cache(kimi.TTL + 10)
 
-    def test_network_failure_falls_back_to_cache_and_backs_off(self):
-        self.write_creds(expires_in_seconds=1800)
-        self.write_cache(age_seconds=kimi.TTL + 10)
-
-        def boom(url):
+        def explode(url):
             raise OSError("boom")
 
-        result = kimi._limits(self.ctx(boom), NOW)
-        self.assertIsNotNone(result)
-        with open(self.cache) as fh:
-            self.assertIn("last_failure_at", json.load(fh))
-
-    def test_disabled_by_env(self):
-        self.write_creds(expires_in_seconds=1800)
-        ctx = self.ctx(ok(sample()), TOKEI_KIMI_LIVE_QUOTA="0")
+        self.assertIsNotNone(kimi._limits(self.context(explode), NOW))
+        self.assertIn("last_failure_at", self.read_cache().keys())
+    def test_env_switch_turns_the_live_lookup_off(self):
+        self.login(1800)
+        ctx = self.context(answer_with(legacy_payload()), TOKEI_KIMI_LIVE_QUOTA="0")
         self.assertEqual(kimi.fetch(ctx), {})
-        self.assertEqual(ctx.requests, [])
-
-    def test_no_credentials_returns_none(self):
-        ctx = self.ctx()
+        self.assertEqual(len(ctx.requests), 0)
+    def test_missing_login_gives_nothing(self):
+        ctx = self.context()
         self.assertIsNone(kimi._limits(ctx, NOW))
         self.assertEqual(kimi.fetch(ctx), {})
-        self.assertEqual(ctx.requests, [])
+        self.assertEqual(ctx.requests, list())
 
 
-class KimiQuotaSyncTests(unittest.TestCase):
-    def test_sync_snapshot_keeps_usage_but_strips_account_quota(self):
-        payload = {
-            "kimicode": {
-                "ranges": {"today": {"in": 12}},
-                "p5": 25.0,
-                "pw": 75.0,
-                "r5": 100,
-                "rw": 200,
-                "q_updated": 300,
-                "p5_stale": False,
-                "pw_stale": False,
-                "plan": "LEVEL_ADVANCED",
-            },
-            "claude": {"ranges": {}},
-        }
-
-        snapshot = sync.safe_payload(payload)
-
-        self.assertEqual(snapshot["kimicode"], {
-            "ranges": {"today": {"in": 12}},
-        })
-        self.assertEqual(payload["kimicode"]["plan"], "LEVEL_ADVANCED")
-
-
-if __name__ == "__main__":
-    unittest.main()
+class SyncRedactionTests(unittest.TestCase):
+    def test_snapshot_retains_usage_and_drops_account_quota(self):
+        quota_keys = {"p5": 25.0, "pw": 75.0, "r5": 100, "rw": 200, "q_updated": 300,
+                      "p5_stale": False, "pw_stale": False, "plan": "LEVEL_ADVANCED"}
+        usage = {"today": {"in": 12}}
+        source = {"kimicode": {"ranges": usage, **quota_keys}, "claude": {"ranges": {}}}
+        shipped = sync.safe_payload(source)
+        self.assertEqual(shipped["kimicode"], {"ranges": usage})
+        self.assertEqual(source["kimicode"]["plan"], "LEVEL_ADVANCED")
+if __name__ == '__main__':
+    raise SystemExit(unittest.main())
