@@ -173,7 +173,7 @@ struct QuotaHistoryView: View, Equatable {
     /// 轨迹里有读数的 Antigravity 模型组；一个都没有时用 Gemini、Claude/GPT 两组占位。
     private var antigravityPools: [AntigravityHistoryWindow] {
         let seen = AntigravityHistoryWindow.allCases.filter { pool in
-            history.points.contains { $0.antigravityRemaining?[pool.rawValue] != nil }
+            history.points.contains { $0.antigravityLeft?[pool.rawValue] != nil }
         }
         return seen.isEmpty ? [.geminiWeek, .thirdPartyWeek] : seen
     }
@@ -219,7 +219,7 @@ struct QuotaHistoryView: View, Equatable {
     private func forViewedAccount(_ points: [QuotaHistoryPoint], timeline: [ClaudeAccountSwitch]?) -> [QuotaHistoryPoint] {
         guard let org = effectiveAccount else { return points }
         let switches = timeline ?? ClaudeAccounts.load().timeline
-        return points.filter { ($0.claudeOrg ?? ClaudeAccounts.org(at: $0.timestamp, in: switches)) == org }
+        return points.filter { ($0.claudeOrg ?? ClaudeAccounts.org(at: $0.stamp, in: switches)) == org }
     }
 
     /// 长跨度用的每日账本：按日期截断（账本只存有用量的日子，按条数取会跨出区间）。
@@ -771,9 +771,9 @@ struct QuotaTrajectorySection: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(L("最大区间下降"))
                         .ink(9.5, Theme.tTertiary)
-                    Text(String(format: "-%.1f%% / %dmin", biggest.drop, biggest.durationMinutes))
+                    Text(String(format: "-%.1f%% / %dmin", biggest.drop, biggest.minutes))
                         .font(.num(Theme.fontSize(12), .semibold))
-                        .foregroundStyle(color(biggest.window))
+                        .foregroundStyle(color(biggest.lane))
                 }
             }
         }
@@ -783,16 +783,16 @@ struct QuotaTrajectorySection: View {
     private func recoveryNotice(_ event: QuotaChangeEvent) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.up.circle.fill")
-                .foregroundStyle(color(event.window))
+                .foregroundStyle(color(event.lane))
             VStack(alignment: .leading, spacing: 3) {
                 Text(event.isFullRecovery ? L("最近回满") : L("最近回升"))
                     .ink(10.5, Theme.tPrimary, weight: .semibold)
-                Text("\(Fmt.mdhmFormatter.string(from: event.timestamp)) · \(L(event.window)) · \(String(format: "%.0f%% → %.0f%%", event.previousRemaining, event.remaining))")
+                Text("\(Fmt.mdhmFormatter.string(from: event.time)) · \(L(event.lane)) · \(String(format: "%.0f%% → %.0f%%", event.before, event.left))")
                     .font(.num(Theme.fontSize(9.5)))
                     .foregroundStyle(Theme.tSecondary)
             }
             Spacer(minLength: 4)
-            if event.timestamp < frame.start {
+            if event.time < frame.start {
                 Button(L("查看曲线")) { span = .week }
                     .font(.system(size: Theme.fontSize(10), weight: .semibold))
                     .buttonStyle(.plain)
@@ -833,9 +833,9 @@ struct QuotaTrajectorySection: View {
 
     @ViewBuilder
     private func dailyConsumption(_ window: String) -> some View {
-        let rows = Array(frame.daily.filter { $0.window == window }.prefix(7))
+        let rows = Array(frame.daily.filter { $0.lane == window }.prefix(7))
         if !rows.isEmpty {
-            let longest = max(rows.map(\.consumed).max() ?? 0, 0.1)
+            let longest = max(rows.map(\.spent).max() ?? 0, 0.1)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(L("每天用了多少额度"))
@@ -846,17 +846,17 @@ struct QuotaTrajectorySection: View {
                 }
                 ForEach(rows) { day in
                     HStack(spacing: 8) {
-                        Text(Calendar.current.isDateInToday(day.dayStart) ? L("今天") : Fmt.mdFormatter.string(from: day.dayStart))
+                        Text(Calendar.current.isDateInToday(day.day) ? L("今天") : Fmt.mdFormatter.string(from: day.day))
                             .font(.num(Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tTertiary)
                             .frame(width: 40, alignment: .leading)
                         GeometryReader { proxy in
                             Capsule()
-                                .fill(color(day.window).opacity(day.isComplete ? 0.85 : 0.4))
-                                .frame(width: max(2, proxy.size.width * CGFloat(day.consumed / longest)))
+                                .fill(color(day.lane).opacity(day.isComplete ? 0.85 : 0.4))
+                                .frame(width: max(2, proxy.size.width * CGFloat(day.spent / longest)))
                         }
                         .frame(width: 96, height: 7)
-                        let amount = String(format: "%.1f%%", day.consumed)
+                        let amount = String(format: "%.1f%%", day.spent)
                         Text(day.isComplete ? amount : L("约 %@", amount))
                             .font(.num(Theme.fontSize(10.5), .semibold))
                             .foregroundStyle(Theme.tPrimary)
@@ -887,15 +887,15 @@ struct QuotaTrajectorySection: View {
             } else {
                 ForEach(Array(events.prefix(8))) { event in
                     HStack(spacing: 8) {
-                        Text((withDate ? Fmt.mdhmFormatter : Fmt.hmFormatter).string(from: event.timestamp))
+                        Text((withDate ? Fmt.mdhmFormatter : Fmt.hmFormatter).string(from: event.time))
                             .font(.num(Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tTertiary)
                             .frame(width: withDate ? 78 : 40, alignment: .leading)
                         // 列宽按这个工具最长的窗口名留，译文折行时各行也对齐。
                         ZStack(alignment: .leading) {
                             ForEach(tool.windowNames, id: \.self) { Text(L($0)).hidden() }
-                            Text(L(event.window))
-                                .foregroundStyle(color(event.window))
+                            Text(L(event.lane))
+                                .foregroundStyle(color(event.lane))
                         }
                         .font(.system(size: Theme.fontSize(9.5), weight: .semibold))
                         .lineLimit(1)
@@ -903,11 +903,11 @@ struct QuotaTrajectorySection: View {
                         .frame(minWidth: 62, alignment: .leading)
                         Text(String(format: "%+.1f%%", event.change))
                             .font(.num(Theme.fontSize(10.5), .semibold))
-                            .foregroundStyle(event.isRecovery ? color(event.window) : Theme.tPrimary)
+                            .foregroundStyle(event.isRecovery ? color(event.lane) : Theme.tPrimary)
                             .frame(width: 62, alignment: .trailing)
-                        Text(event.isRecovery ? (event.isFullRecovery ? L("回满") : L("回升")) : L("%@ 分钟", event.durationMinutes))
+                        Text(event.isRecovery ? (event.isFullRecovery ? L("回满") : L("回升")) : L("%@ 分钟", event.minutes))
                             .ink(9.5, Theme.tTertiary)
-                        ModelActivityText(activity: event.activity)
+                        ModelActivityText(activity: event.usage)
                         Spacer()
                     }
                 }
@@ -926,11 +926,11 @@ struct QuotaTrajectorySection: View {
             } else {
                 ForEach(Array(events.prefix(8))) { event in
                     HStack(spacing: 8) {
-                        Text(Fmt.hmFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(event.timestamp))))
+                        Text(Fmt.hmFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(event.stamp))))
                             .font(.num(Theme.fontSize(9.5)))
                             .foregroundStyle(Theme.tTertiary)
                             .frame(width: 40, alignment: .leading)
-                        ModelActivityText(activity: event.activity)
+                        ModelActivityText(activity: event.usage)
                         Spacer()
                     }
                 }
@@ -995,26 +995,26 @@ private struct QuotaHistoryChart: View, Equatable {
         let recoveries = Set(projection.recoveryEvents.map(\.id))
         Chart {
             ForEach(projection.lineData) { datum in
-                LineMark(x: .value(L("时间"), datum.timestamp),
-                         y: .value(L("剩余额度"), datum.remaining),
-                         series: .value(L("额度窗口"), L(datum.window)))
-                    .foregroundStyle(by: .value(L("额度窗口"), L(datum.window)))
+                LineMark(x: .value(L("时间"), datum.time),
+                         y: .value(L("剩余额度"), datum.left),
+                         series: .value(L("额度窗口"), L(datum.lane)))
+                    .foregroundStyle(by: .value(L("额度窗口"), L(datum.lane)))
                     .interpolationMethod(.stepEnd)
                     .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
             }
             ForEach(projection.markerData) { datum in
                 let newest = projection.latestDatumIDs.contains(datum.id)
                 let recovery = recoveries.contains(datum.id)
-                PointMark(x: .value(L("活动时间"), datum.timestamp),
-                          y: .value(L("活动额度"), datum.remaining))
-                    .foregroundStyle(by: .value(L("额度窗口"), L(datum.window)))
+                PointMark(x: .value(L("活动时间"), datum.time),
+                          y: .value(L("活动额度"), datum.left))
+                    .foregroundStyle(by: .value(L("额度窗口"), L(datum.lane)))
                     .symbol(recovery ? .diamond : .circle)
                     .symbolSize(recovery ? 64 : (newest ? 16 : 8))
                     .opacity(recovery || newest ? 1 : 0.62)
             }
             if let recovery = projection.recoveryEvents.first {
-                let tint = colors[recovery.window] ?? Theme.codex
-                RuleMark(x: .value(L("时间"), recovery.timestamp))
+                let tint = colors[recovery.lane] ?? Theme.codex
+                RuleMark(x: .value(L("时间"), recovery.time))
                     .foregroundStyle(tint.opacity(0.5))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .annotation(position: .top, alignment: .center) {
@@ -1057,7 +1057,7 @@ private struct QuotaHistoryChart: View, Equatable {
                 if let location, plot.contains(location),
                    let date: Date = proxy.value(atX: location.x - plot.minX),
                    let sample = projection.nearestHoverSample(to: date),
-                   let x = proxy.position(forX: sample.timestamp) {
+                   let x = proxy.position(forX: sample.time) {
                     hover = (sample: sample, x: x + plot.minX)
                 } else {
                     hover = nil
@@ -1080,23 +1080,23 @@ private struct QuotaHistoryChart: View, Equatable {
                 .frame(width: 1, height: plot.height)
                 .position(x: x, y: plot.midY)
             VStack(alignment: .leading, spacing: 3) {
-                Text(Fmt.hmFormatter.string(from: sample.timestamp))
+                Text(Fmt.hmFormatter.string(from: sample.time))
                     .font(.num(Theme.fontSize(9.5), .semibold))
                     .foregroundStyle(Theme.tPrimary)
                 ForEach(sample.rows) { row in
                     HStack(spacing: 4) {
-                        Circle().fill(color(row.window)).frame(width: 5, height: 5)
-                        Text(L(row.window))
+                        Circle().fill(color(row.lane)).frame(width: 5, height: 5)
+                        Text(L(row.lane))
                             .ink(9, Theme.tSecondary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(String(format: "%.1f%%", row.remaining))
+                        Text(String(format: "%.1f%%", row.left))
                             .font(.num(Theme.fontSize(9.5), .semibold))
                             .foregroundStyle(Theme.tPrimary)
                     }
                 }
-                if !sample.activity.isEmpty {
-                    Text(sample.activity.map { "\($0.model) +\(Fmt.human($0.tokenDelta))" }.joined(separator: " · "))
+                if !sample.usage.isEmpty {
+                    Text(sample.usage.map { "\($0.model) +\(Fmt.human($0.tokenDelta))" }.joined(separator: " · "))
                         .font(.num(Theme.fontSize(8.5)))
                         .foregroundStyle(Theme.tTertiary)
                         .lineLimit(1)

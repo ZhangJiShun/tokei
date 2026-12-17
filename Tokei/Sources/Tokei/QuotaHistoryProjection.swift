@@ -2,7 +2,7 @@ import Foundation
 
 // 额度轨迹的纯计算：从分钟快照里取出每条线、事件、悬停样本和每日消耗。口径见 docs/app-spec/stats.md 第 2 节。
 
-/// Antigravity 的额度按模型组分开记，每组一条线。原始值是快照里存的模型组 id。
+/// Antigravity 的额度按模型组分开记，每组画一条线；原始值是快照里存的模型组 id。
 enum AntigravityHistoryWindow: String, CaseIterable, Identifiable {
     case geminiWeek = "antigravity-gemini-weekly"
     case thirdPartyWeek = "antigravity-3p-weekly"
@@ -10,7 +10,7 @@ enum AntigravityHistoryWindow: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// 窗口在数据里的标识（显示时再过 L()）。
+    /// 数据里用的窗口名（给人看时再过 L()）。
     var title: String {
         switch self {
         case .geminiWeek: "Gemini 周" // l10n-ignore
@@ -20,12 +20,12 @@ enum AntigravityHistoryWindow: String, CaseIterable, Identifiable {
     }
 
     init?(title: String) {
-        guard let match = Self.allCases.first(where: { $0.title == title }) else { return nil }
-        self = match
+        guard let found = Self.allCases.first(where: { $0.title == title }) else { return nil }
+        self = found
     }
 }
 
-/// 有额度轨迹的工具。原始值就是选项上显示的名字。
+/// 有额度轨迹的工具；原始值就是切换条上显示的名字。
 enum QuotaHistoryTool: String, CaseIterable, Identifiable {
     case claude = "Claude Code"
     case codex = "Codex"
@@ -34,249 +34,247 @@ enum QuotaHistoryTool: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// 这个工具的额度窗口：数据里的标识，历史记录按它存，显示时再过 L()。
+    /// 这个工具有哪几个额度窗口。这里是数据里的名字，历史按它存；显示时再过 L()。
     var windowNames: [String] {
         switch self {
         case .claude: ["5 小时", "周 · 全部", "周 · Fable"] // l10n-ignore
         case .codex: ["周"] // l10n-ignore
-        // Grok 的周期有周有月，又没有逐模型 token 增量：只有一个叫「额度」的窗口，也没有活动标记。
+        // Grok 的周期有周有月，也没有逐模型 token 增量：只设一个叫「额度」的窗口，不带用量标记。
         case .grok: ["额度"] // l10n-ignore
         case .antigravity: AntigravityHistoryWindow.allCases.map(\.title)
         }
     }
 
-    /// 某个快照里这个窗口还剩多少（0~100）；没读到就是 nil。
-    func remaining(_ window: String, at point: QuotaHistoryPoint) -> Double? {
-        let index = windowNames.firstIndex(of: window)
+    /// 某个快照里指定窗口还剩多少（0~100）；没读到、或读数不合法时为空。
+    func left(_ window: String, at point: QuotaHistoryPoint) -> Double? {
+        let slot = windowNames.firstIndex(of: window)
         switch self {
         case .claude:
-            switch index {
-            case 0: return point.claudeFiveHourRemaining
-            case 1: return point.claudeWeekRemaining
-            case 2: return point.claudeFableWeekRemaining
-            default: return nil
-            }
+            guard let slot else { return nil }
+            return [point.claudeFiveHourLeft, point.claudeWeekLeft, point.claudeFableLeft][slot]
         case .codex:
-            return index == 0 ? point.codexWeekRemaining : nil
+            return slot == 0 ? point.codexWeekLeft : nil
         case .grok:
-            return index == 0 ? point.grokRemaining : nil
+            return slot == 0 ? point.grokLeft : nil
         case .antigravity:
-            // 读数不是有限数、或不在 0~100 里，都当没读到
             guard let group = AntigravityHistoryWindow(title: window),
-                  let value = point.antigravityRemaining?[group.rawValue],
-                  (0.0...100.0).contains(value) else { return nil }
-            return value
+                  let reading = point.antigravityLeft?[group.rawValue],
+                  reading >= 0, reading <= 100 else { return nil }
+            return reading
         }
     }
 
-    /// 这一分钟里本机会话的模型 token 增量（只有 Claude、Codex 有）。
-    func activity(at point: QuotaHistoryPoint) -> [QuotaModelActivity] {
+    /// 这一分钟本机各模型新增的 token（只有 Claude、Codex 记了）。
+    func usage(at point: QuotaHistoryPoint) -> [QuotaModelActivity] {
         switch self {
-        case .claude: point.claudeActivity
-        case .codex: point.codexActivity
-        case .grok, .antigravity: []
+        case .claude: return point.claudeUse
+        case .codex: return point.codexUse
+        case .grok, .antigravity: return []
         }
     }
 
-    /// 某个窗口相关的模型活动：Fable 周额度只看 Fable 模型，其余窗口看全部。
-    func activity(_ window: String, at point: QuotaHistoryPoint) -> [QuotaModelActivity] {
-        let all = activity(at: point)
-        guard self == .claude, window == windowNames[2] else { return all }
-        return all.filter { $0.model.localizedCaseInsensitiveContains("fable") }
+    /// 与某个窗口有关的模型用量：Fable 周额度只看 Fable 系列模型，其余窗口看全部。
+    func usage(_ window: String, at point: QuotaHistoryPoint) -> [QuotaModelActivity] {
+        let everything = usage(at: point)
+        if self == .claude, window == windowNames[2] {
+            return everything.filter { $0.model.localizedCaseInsensitiveContains("fable") }
+        }
+        return everything
     }
 }
 
-/// 曲线上的一个点。
+/// 曲线上的一个点：某个窗口在某一分钟的剩余百分比。
 struct QuotaChartDatum: Identifiable {
-    var timestamp: Date
-    var remaining: Double
-    var window: String
-    var activity: [QuotaModelActivity]
+    let time: Date
+    let left: Double
+    let lane: String
+    let usage: [QuotaModelActivity]
 
-    var id: String { "\(Int(timestamp.timeIntervalSince1970)):\(window)" }
+    var id: String { "\(Int(time.timeIntervalSince1970)):\(lane)" }
 }
 
-/// 同一窗口相邻两次读数之间的一次明显变化。
+/// 同一窗口相邻两次读数之间一次明显的变化（用掉了一截，或回升）。
 struct QuotaChangeEvent: Identifiable {
-    var timestamp: Date
-    var durationMinutes: Int
-    var window: String
-    var previousRemaining: Double
-    var remaining: Double
-    var activity: [QuotaModelActivity]
+    let time: Date
+    /// 与上一次读数相隔多少分钟（至少 1）。
+    let minutes: Int
+    let lane: String
+    let before: Double
+    let left: Double
+    let usage: [QuotaModelActivity]
 
-    var id: String { "\(Int(timestamp.timeIntervalSince1970)):\(window)" }
-    var change: Double { remaining - previousRemaining }
-    var drop: Double { previousRemaining - remaining }
+    var id: String { "\(Int(time.timeIntervalSince1970)):\(lane)" }
+    var change: Double { left - before }
+    var drop: Double { before - left }
     var isRecovery: Bool { change > 0 }
-    var isFullRecovery: Bool { isRecovery && remaining == 100 }
+    var isFullRecovery: Bool { isRecovery && left == 100 }
 }
 
+/// 某一分钟里本机用过哪些模型（时间轴上的活动标记）。
 struct QuotaActivityEvent: Identifiable {
-    var timestamp: Int
-    var activity: [QuotaModelActivity]
+    let stamp: Int
+    let usage: [QuotaModelActivity]
 
-    var id: Int { timestamp }
+    var id: Int { stamp }
 }
 
 struct QuotaHoverRow: Identifiable {
-    var window: String
-    var remaining: Double
+    let lane: String
+    let left: Double
 
-    var id: String { window }
+    var id: String { lane }
 }
 
-/// 鼠标停在某一分钟时显示的内容。
+/// 鼠标停在某一分钟上时要显示的内容。
 struct QuotaHoverSample: Identifiable {
-    var timestamp: Date
-    var rows: [QuotaHoverRow]
-    var activity: [QuotaModelActivity]
+    let time: Date
+    let rows: [QuotaHoverRow]
+    let usage: [QuotaModelActivity]
 
-    var id: Int { Int(timestamp.timeIntervalSince1970) / 60 }
+    var id: Int { Int(time.timeIntervalSince1970) / 60 }
 }
 
-/// 某个本地自然日里，一个额度窗口被用掉了多少个百分点。
+/// 某个本地自然日里，一个窗口被用掉了多少个百分点。
 struct QuotaDailyConsumption: Identifiable {
-    var dayStart: Date
-    var window: String
+    let day: Date
+    let lane: String
     /// 当天所有下降之和；回升不抵扣。
-    var consumed: Double
-    /// 当天回升够多（默认 ≥10 个点）的次数。
-    var refills: Int
-    /// false = 说不准归属（界面标「约」）。
-    var isComplete: Bool
+    let spent: Double
+    /// 当天出现「大幅回升」的次数。
+    let refills: Int
+    /// 为 false 表示说不准归属，界面上标「约」。
+    let isComplete: Bool
 
-    var id: String { "\(Int(dayStart.timeIntervalSince1970)):\(window)" }
+    var id: String { "\(Int(day.timeIntervalSince1970)):\(lane)" }
 }
 
-/// 一次把图表要的东西都算好（每次刷新页面算一遍，随快照数线性增长）。
+/// 图表需要的东西一次算好（页面每次刷新算一遍，耗时随快照数线性增长）。
 struct QuotaHistoryProjection {
-    var points: [QuotaHistoryPoint]
-    var windowNames: [String]
+    let points: [QuotaHistoryPoint]
+    let windowNames: [String]
     /// 去掉平台中间点后的折线点，按窗口依次排。
-    var lineData: [QuotaChartDatum]
-    /// 要画圆点的位置：每条线的最新点、回升点、换了一批模型的活动点。
-    var markerData: [QuotaChartDatum]
-    var latestValues: [String: Double]
-    var latestDatumIDs: Set<String>
-    /// 新的在前。
-    var changeEvents: [QuotaChangeEvent]
-    var dropEvents: [QuotaChangeEvent]
-    var recoveryEvents: [QuotaChangeEvent]
-    /// 新的在前。
-    var activityEvents: [QuotaActivityEvent]
+    let lineData: [QuotaChartDatum]
+    /// 要画圆点的位置：每条线的最新点、回升点、换了一批模型的点。
+    let markerData: [QuotaChartDatum]
+    let latestValues: [String: Double]
+    let latestDatumIDs: Set<String>
+    /// 以下三组都是新的在前。
+    let changeEvents: [QuotaChangeEvent]
+    let dropEvents: [QuotaChangeEvent]
+    let recoveryEvents: [QuotaChangeEvent]
+    let activityEvents: [QuotaActivityEvent]
     /// 旧的在前，每个有读数的分钟一条。
-    var hoverSamples: [QuotaHoverSample]
+    let hoverSamples: [QuotaHoverSample]
 
-    /// 回升：一次升够 10 个点，或者升到正好 100（哪怕只升一点点）。
+    /// 回升：一次升够 10 个点，或升到正好 100（哪怕只升了一点点）。
     static func isRecovery(from previous: Double, to current: Double) -> Bool {
         let rise = current - previous
         return rise >= 10 || (current == 100 && rise >= 0.05)
     }
 
-    /// 比 0.05 个点还小的下降当成读数抖动，不算变化。
-    private static let dropNoise = 0.05
+    /// 小于 0.05 个点的下降当成读数抖动，不算变化。
+    private static let jitterFloor = 0.05
 
-    /// selectedWindows：只算这几个窗口（Antigravity 只画有读数的模型组）；nil = 全部窗口。
+    /// 上一次读数（用来和这次比）。
+    private struct LastReading {
+        let stamp: Int
+        let left: Double
+    }
+
+    /// `selectedWindows` 非空时只算这几个窗口（Antigravity 只画有读数的模型组）；nil 表示全部。
     init(points: [QuotaHistoryPoint], tool: QuotaHistoryTool, selectedWindows: [String]? = nil) {
-        let windows = tool.windowNames.filter { selectedWindows?.contains($0) ?? true }
-        let order = Dictionary(uniqueKeysWithValues: windows.enumerated().map { ($1, $0) })
-        // Antigravity 的快照里别的模型组也会有读数：只留和所选模型组有关的。
-        let kept = tool == .antigravity
-            ? points.filter { point in windows.contains { tool.remaining($0, at: point) != nil } }
+        let lanes = tool.windowNames.filter { selectedWindows?.contains($0) ?? true }
+        let laneOrder = Dictionary(uniqueKeysWithValues: lanes.enumerated().map { ($1, $0) })
+        // Antigravity 的快照里别的模型组也会有读数，这里只留与所选模型组有关的点。
+        let relevant = tool == .antigravity
+            ? points.filter { point in lanes.contains { tool.left($0, at: point) != nil } }
             : points
 
-        var series = [[QuotaChartDatum]](repeating: [], count: windows.count)
-        var previous = [(timestamp: Int, remaining: Double)?](repeating: nil, count: windows.count)
+        var lines = Array(repeating: [QuotaChartDatum](), count: lanes.count)
+        var lastSeen = Array<LastReading?>(repeating: nil, count: lanes.count)
         var changes: [QuotaChangeEvent] = []
-        var recoveryMarks: [QuotaChartDatum] = []
-        var activityEvents: [QuotaActivityEvent] = []
-        var hover: [QuotaHoverSample] = []
-        hover.reserveCapacity(kept.count)
+        var recoveries: [QuotaChartDatum] = []
+        var activity: [QuotaActivityEvent] = []
+        var hovers: [QuotaHoverSample] = []
+        hovers.reserveCapacity(relevant.count)
 
-        for point in kept {
-            let minuteActivity = tool.activity(at: point)
-            if !minuteActivity.isEmpty {
-                activityEvents.append(QuotaActivityEvent(timestamp: point.timestamp, activity: minuteActivity))
-            }
-            let when = Date(timeIntervalSince1970: TimeInterval(point.timestamp))
+        for point in relevant {
+            let used = tool.usage(at: point)
+            if !used.isEmpty { activity.append(QuotaActivityEvent(stamp: point.stamp, usage: used)) }
+            let moment = Date(timeIntervalSince1970: TimeInterval(point.stamp))
             var rows: [QuotaHoverRow] = []
-            for (slot, window) in windows.enumerated() {
-                guard let value = tool.remaining(window, at: point) else { continue }
-                let datum = QuotaChartDatum(timestamp: when, remaining: value, window: window,
-                                            activity: tool.activity(window, at: point))
-                series[slot].append(datum)
-                rows.append(QuotaHoverRow(window: window, remaining: value))
-                if let last = previous[slot] {
-                    let recovered = Self.isRecovery(from: last.remaining, to: value)
-                    if recovered || value - last.remaining <= -Self.dropNoise {
-                        changes.append(QuotaChangeEvent(
-                            timestamp: when, durationMinutes: max(1, (point.timestamp - last.timestamp) / 60),
-                            window: window, previousRemaining: last.remaining, remaining: value,
-                            activity: datum.activity))
-                        if recovered { recoveryMarks.append(datum) }
+            for (slot, lane) in lanes.enumerated() {
+                guard let value = tool.left(lane, at: point) else { continue }
+                let datum = QuotaChartDatum(time: moment, left: value, lane: lane,
+                                            usage: tool.usage(lane, at: point))
+                lines[slot].append(datum)
+                rows.append(QuotaHoverRow(lane: lane, left: value))
+                if let prior = lastSeen[slot] {
+                    let rose = Self.isRecovery(from: prior.left, to: value)
+                    if rose || value - prior.left <= -Self.jitterFloor {
+                        let gap = (point.stamp - prior.stamp) / 60
+                        changes.append(QuotaChangeEvent(time: moment, minutes: max(1, gap), lane: lane,
+                                                        before: prior.left, left: value, usage: datum.usage))
+                        if rose { recoveries.append(datum) }
                     }
                 }
-                previous[slot] = (point.timestamp, value)
+                lastSeen[slot] = LastReading(stamp: point.stamp, left: value)
             }
-            if !rows.isEmpty {
-                hover.append(QuotaHoverSample(timestamp: when, rows: rows, activity: minuteActivity))
-            }
+            if !rows.isEmpty { hovers.append(QuotaHoverSample(time: moment, rows: rows, usage: used)) }
         }
 
-        let latest = series.compactMap(\.last)
-        var marks: [String: QuotaChartDatum] = [:]
-        for datum in latest + recoveryMarks + series.flatMap(Self.modelSwitches) { marks[datum.id] = datum }
+        let newest = lines.compactMap(\.last)
+        var marked: [String: QuotaChartDatum] = [:]
+        for datum in newest + recoveries + lines.flatMap(Self.modelSwitches) { marked[datum.id] = datum }
+        let sortedChanges = Self.newestFirst(changes, order: laneOrder)
 
-        self.points = kept
-        windowNames = windows
-        lineData = series.flatMap(Self.droppingPlateaus)
-        markerData = marks.values.sorted {
-            $0.timestamp != $1.timestamp ? $0.timestamp < $1.timestamp
-                : (order[$0.window] ?? .max) < (order[$1.window] ?? .max)
+        self.points = relevant
+        self.windowNames = lanes
+        self.lineData = lines.flatMap(Self.droppingPlateaus)
+        self.markerData = marked.values.sorted { a, b in
+            a.time == b.time ? (laneOrder[a.lane] ?? .max) < (laneOrder[b.lane] ?? .max) : a.time < b.time
         }
-        latestValues = Dictionary(uniqueKeysWithValues: latest.map { ($0.window, $0.remaining) })
-        latestDatumIDs = Set(latest.map(\.id))
-        changeEvents = Self.newestFirst(changes, order: order)
-        dropEvents = changeEvents.filter { !$0.isRecovery }
-        recoveryEvents = changeEvents.filter(\.isRecovery)
-        self.activityEvents = activityEvents.reversed()
-        hoverSamples = hover
+        self.latestValues = Dictionary(uniqueKeysWithValues: newest.map { ($0.lane, $0.left) })
+        self.latestDatumIDs = Set(newest.map(\.id))
+        self.changeEvents = sortedChanges
+        self.dropEvents = sortedChanges.filter { !$0.isRecovery }
+        self.recoveryEvents = sortedChanges.filter(\.isRecovery)
+        self.activityEvents = Array(activity.reversed())
+        self.hoverSamples = hovers
     }
 
     /// 新的在前；同一分钟里按窗口顺序。
     private static func newestFirst(_ events: [QuotaChangeEvent], order: [String: Int]) -> [QuotaChangeEvent] {
-        events.sorted {
-            $0.timestamp != $1.timestamp ? $0.timestamp > $1.timestamp
-                : (order[$0.window] ?? .max) < (order[$1.window] ?? .max)
+        events.sorted { a, b in
+            a.time == b.time ? (order[a.lane] ?? .max) < (order[b.lane] ?? .max) : a.time > b.time
         }
     }
 
-    /// 本机留着的全部快照里最近的一次回升（不跟着图表的时间范围走），只描述读数、不推断原因。
+    /// 本机留着的全部快照里最近的一次回升（不跟图表的时间范围走），只描述读数、不推断原因。
     static func latestRecovery(from points: [QuotaHistoryPoint], tool: QuotaHistoryTool,
                                selectedWindows: [String]? = nil) -> QuotaChangeEvent? {
-        let windows = tool.windowNames.filter { selectedWindows?.contains($0) ?? true }
-        var previous: [String: (timestamp: Int, remaining: Double)] = [:]
-        var latest: QuotaChangeEvent?
+        let lanes = tool.windowNames.filter { selectedWindows?.contains($0) ?? true }
+        var seen: [String: LastReading] = [:]
+        var result: QuotaChangeEvent?
         for point in points {
-            for window in windows {
-                guard let value = tool.remaining(window, at: point) else { continue }
-                defer { previous[window] = (point.timestamp, value) }
-                guard let before = previous[window], isRecovery(from: before.remaining, to: value) else { continue }
-                latest = QuotaChangeEvent(
-                    timestamp: Date(timeIntervalSince1970: TimeInterval(point.timestamp)),
-                    durationMinutes: max(1, (point.timestamp - before.timestamp) / 60),
-                    window: window, previousRemaining: before.remaining, remaining: value,
-                    activity: tool.activity(window, at: point))
+            for lane in lanes {
+                guard let value = tool.left(lane, at: point) else { continue }
+                let prior = seen[lane]
+                seen[lane] = LastReading(stamp: point.stamp, left: value)
+                guard let prior, isRecovery(from: prior.left, to: value) else { continue }
+                result = QuotaChangeEvent(
+                    time: Date(timeIntervalSince1970: TimeInterval(point.stamp)),
+                    minutes: max(1, (point.stamp - prior.stamp) / 60), lane: lane,
+                    before: prior.left, left: value, usage: tool.usage(lane, at: point))
             }
         }
-        return latest
+        return result
     }
 
-    /// 按本地自然日算每个窗口用掉了多少（只用本机已有的快照）。新的日子在前，同一天按窗口顺序。
+    /// 按本地自然日算每个窗口用掉多少（只用本机已有的快照）。新的日子在前，同一天按窗口顺序。
     ///
-    /// 相邻两次读数下降了就记为消耗，记在后一次那天；上升不抵扣（周额度是滚动窗口，旧用量过期会慢慢回升），
-    /// 一次升够 `refillThreshold` 记一次回满。只有真说不清归属才标「约」：下降跨过零点、并且落点离那天的
+    /// 相邻两次读数下降就记为消耗，记在后一次所在的那天；上升不抵扣（周额度是滚动窗口，旧用量过期会慢慢回升），
+    /// 升幅够 `refillThreshold` 则记一次回满。只有真说不清归属才标「约」：下降跨过零点、并且落点离那天的
     /// 开头 / 结尾超过 `edgeTolerance`；以及最早那天开头就缺采样（更早没有记录）。
     static func dailyConsumption(
         from points: [QuotaHistoryPoint],
@@ -285,98 +283,106 @@ struct QuotaHistoryProjection {
         refillThreshold: Double = 10,
         edgeTolerance: TimeInterval = 2 * 3600
     ) -> [QuotaDailyConsumption] {
-        struct Tally {
-            var consumed = 0.0
+        /// 一个窗口在一天里的累计。
+        struct DayTally {
+            var spent = 0.0
             var refills = 0
-            var firstSeen = Int.max
-            var unsure = false
+            var firstStamp = Int.max
+            var uncertain = false
         }
-        func midnight(_ timestamp: Int) -> Date {
-            calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        func dayStart(of stamp: Int) -> Date {
+            calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(stamp)))
         }
-        let windows = tool.windowNames
-        var tallies = [[Date: Tally]](repeating: [:], count: windows.count)
-        var last = [(timestamp: Int, remaining: Double)?](repeating: nil, count: windows.count)
+        let lanes = tool.windowNames
+        var perLane = Array(repeating: [Date: DayTally](), count: lanes.count)
+        var lastSeen = Array<LastReading?>(repeating: nil, count: lanes.count)
 
-        for point in points.sorted(by: { $0.timestamp < $1.timestamp }) {
-            let day = midnight(point.timestamp)
-            for (slot, window) in windows.enumerated() {
-                guard let value = tool.remaining(window, at: point) else { continue }
-                var tally = tallies[slot][day] ?? Tally()
-                tally.firstSeen = min(tally.firstSeen, point.timestamp)
-                if let before = last[slot] {
-                    if value < before.remaining {
-                        tally.consumed += before.remaining - value
-                        let beforeDay = midnight(before.timestamp)
-                        if beforeDay != day {
-                            if TimeInterval(point.timestamp) - day.timeIntervalSince1970 > edgeTolerance {
-                                tally.unsure = true
+        for point in points.sorted(by: { $0.stamp < $1.stamp }) {
+            let today = dayStart(of: point.stamp)
+            for (slot, lane) in lanes.enumerated() {
+                guard let value = tool.left(lane, at: point) else { continue }
+                var tally = perLane[slot][today] ?? DayTally()
+                tally.firstStamp = min(tally.firstStamp, point.stamp)
+                if let prior = lastSeen[slot] {
+                    if value < prior.left {
+                        tally.spent += prior.left - value
+                        let priorDay = dayStart(of: prior.stamp)
+                        if priorDay != today {
+                            // 下降跨了零点：两头离边界太远就说不清算哪天的。
+                            if TimeInterval(point.stamp) - today.timeIntervalSince1970 > edgeTolerance {
+                                tally.uncertain = true
                             }
-                            let beforeDayEnd = calendar.date(byAdding: .day, value: 1, to: beforeDay) ?? beforeDay
-                            if beforeDayEnd.timeIntervalSince1970 - TimeInterval(before.timestamp) > edgeTolerance {
-                                tallies[slot][beforeDay]?.unsure = true
+                            let priorDayEnd = calendar.date(byAdding: .day, value: 1, to: priorDay) ?? priorDay
+                            if priorDayEnd.timeIntervalSince1970 - TimeInterval(prior.stamp) > edgeTolerance {
+                                perLane[slot][priorDay]?.uncertain = true
                             }
                         }
-                    } else if value - before.remaining >= refillThreshold {
+                    } else if value - prior.left >= refillThreshold {
                         tally.refills += 1
                     }
                 }
-                tallies[slot][day] = tally
-                last[slot] = (point.timestamp, value)
+                perLane[slot][today] = tally
+                lastSeen[slot] = LastReading(stamp: point.stamp, left: value)
             }
         }
 
-        var rows: [(slot: Int, row: QuotaDailyConsumption)] = []
-        for (slot, byDay) in tallies.enumerated() {
-            let oldest = byDay.keys.min()
-            for (day, tally) in byDay {
-                let startsLate = day == oldest
-                    && TimeInterval(tally.firstSeen) - day.timeIntervalSince1970 > edgeTolerance
-                rows.append((slot, QuotaDailyConsumption(dayStart: day, window: windows[slot],
-                                                         consumed: tally.consumed, refills: tally.refills,
-                                                         isComplete: !tally.unsure && !startsLate)))
+        var collected: [(slot: Int, entry: QuotaDailyConsumption)] = []
+        for (slot, days) in perLane.enumerated() {
+            let earliest = days.keys.min()
+            for (day, tally) in days {
+                // 最早那天开头就缺采样，当天的数也不完整。
+                let missesStart = day == earliest
+                    && TimeInterval(tally.firstStamp) - day.timeIntervalSince1970 > edgeTolerance
+                collected.append((slot, QuotaDailyConsumption(
+                    day: day, lane: lanes[slot], spent: tally.spent, refills: tally.refills,
+                    isComplete: !tally.uncertain && !missesStart)))
             }
         }
-        return rows.sorted { $0.row.dayStart != $1.row.dayStart ? $0.row.dayStart > $1.row.dayStart : $0.slot < $1.slot }
-            .map(\.row)
+        collected.sort { a, b in
+            a.entry.day == b.entry.day ? a.slot < b.slot : a.entry.day > b.entry.day
+        }
+        return collected.map(\.entry)
     }
 
-    /// 离 `date` 最近的那一分钟；左右一样近时取早的。
+    /// 离 `date` 最近的那一分钟；左右一样近取早的。
     func nearestHoverSample(to date: Date) -> QuotaHoverSample? {
-        guard let first = hoverSamples.first, let last = hoverSamples.last else { return nil }
+        guard let earliest = hoverSamples.first, let latest = hoverSamples.last else { return nil }
         // 二分找第一个不早于 date 的样本
-        var lo = 0, hi = hoverSamples.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if hoverSamples[mid].timestamp < date { lo = mid + 1 } else { hi = mid }
+        var low = 0, high = hoverSamples.count
+        while low < high {
+            let middle = (low + high) / 2
+            if hoverSamples[middle].time < date { low = middle + 1 } else { high = middle }
         }
-        guard lo > 0 else { return first }
-        guard lo < hoverSamples.count else { return last }
-        let before = hoverSamples[lo - 1], after = hoverSamples[lo]
-        let gapBefore = date.timeIntervalSince(before.timestamp)
-        let gapAfter = after.timestamp.timeIntervalSince(date)
-        return gapBefore <= gapAfter ? before : after
+        if low == 0 { return earliest }
+        if low == hoverSamples.count { return latest }
+        let earlier = hoverSamples[low - 1], later = hoverSamples[low]
+        let toEarlier = date.timeIntervalSince(earlier.time)
+        let toLater = later.time.timeIntervalSince(date)
+        return toEarlier <= toLater ? earlier : later
     }
 
-    /// 阶梯线只要每次变值的两侧：平台中间的点去掉，首尾保留，画出来一模一样。
-    private static func droppingPlateaus(_ series: [QuotaChartDatum]) -> [QuotaChartDatum] {
-        guard series.count > 2 else { return series }
-        let middle = (1..<(series.count - 1)).filter {
-            series[$0].remaining != series[$0 - 1].remaining || series[$0].remaining != series[$0 + 1].remaining
+    /// 阶梯线只要每次变值的两侧：平台中间的点去掉，首尾保留，画出来完全一样。
+    private static func droppingPlateaus(_ line: [QuotaChartDatum]) -> [QuotaChartDatum] {
+        guard line.count > 2 else { return line }
+        var kept = [line[0]]
+        for index in 1..<(line.count - 1) {
+            let value = line[index].left
+            if value != line[index - 1].left || value != line[index + 1].left { kept.append(line[index]) }
         }
-        return [series[0]] + middle.map { series[$0] } + [series[series.count - 1]]
+        kept.append(line[line.count - 1])
+        return kept
     }
 
-    /// 一条线上「这一分钟在用的模型和上一分钟不一样」的点；没有活动的分钟不算切换，但会把「上一分钟」清空。
-    private static func modelSwitches(_ series: [QuotaChartDatum]) -> [QuotaChartDatum] {
-        var lastKey: String?
-        return series.filter { datum in
-            let names = datum.activity
+    /// 一条线上「这一分钟用的模型和上一分钟不一样」的点；没有用量的分钟不算切换，但会清空「上一分钟」。
+    private static func modelSwitches(_ line: [QuotaChartDatum]) -> [QuotaChartDatum] {
+        var previousSignature: String?
+        return line.filter { datum in
+            let models = datum.usage
                 .map { $0.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                 .filter { !$0.isEmpty }
-            let key = names.isEmpty ? nil : names.sorted().joined(separator: "\u{1F}")
-            defer { lastKey = key }
-            return key != nil && key != lastKey
+            let signature: String? = models.isEmpty ? nil : models.sorted().joined(separator: "\u{1F}")
+            defer { previousSignature = signature }
+            return signature != nil && signature != previousSignature
         }
     }
 }
