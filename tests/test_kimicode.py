@@ -41,22 +41,22 @@ class KimiCodeScanTests(CollectorTestCase):
         os.environ["TOKEI_KIMI_DIR"] = self.root
 
     def create_session(self):
-        project = "/tmp/kimi-project"
+        project = "/tmp/kimi-legacy-workdir"
         digest = hashlib.md5(project.encode()).hexdigest()
         session_dir = os.path.join(self.root, "sessions", digest, "session-1")
         os.makedirs(session_dir)
         timestamp = NOW.timestamp()
         lines = [
-            {"type": "metadata", "protocol_version": "1"},
+            {"type": "metadata", "protocol_version": "1.0"},
             status(timestamp, "message-1", {"input_other": 100, "output": 20, "input_cache_read": 30,
                                             "input_cache_creation": 5}),
             # 同一个 Agent 范围里相同的消息 ID 是重放
-            status(timestamp, "message-1", {"input_other": 999, "output": 999}),
+            status(timestamp, "message-1", {"output": 999, "input_other": 999}),
             # 子代理可以合法地拿到同一个供应商消息 ID
             subagent(timestamp, "agent-1", "message-1", {"input_other": 40, "output": 8, "input_cache_read": 10,
                                                          "input_cache_creation": 2}),
-            {"timestamp": timestamp, "message": {"type": "StatusUpdate", "payload": {
-                "token_usage": {"input_other": 10, "output": 5}}}},
+            {"timestamp": timestamp,
+             "message": {"type": "StatusUpdate", "payload": {"token_usage": {"output": 5, "input_other": 10}}}},
         ]
         wire = os.path.join(session_dir, "wire.jsonl")
         with open(wire, "w", encoding="utf-8") as handle:
@@ -97,7 +97,7 @@ class KimiCodeScanTests(CollectorTestCase):
     def cached(self):
         return ToolCache(kimicode.TOOL, kimicode.RULES_VERSION, self.cache, valid_entry=kimicode.valid_entry).load()
 
-    def test_wire_usage_includes_scoped_subagents_and_splits_cache(self):
+    def test_legacy_wire_counts_subagent_scope_and_separates_cache(self):
         _, project = self.create_session()
         result = self.scan()
         with patch.object(kimicode, "read_wire", side_effect=AssertionError("unchanged wire was rescanned")):
@@ -110,26 +110,26 @@ class KimiCodeScanTests(CollectorTestCase):
         self.assertEqual(result["days"]["2026-12-15"]["projects"], [project])
         self.assertEqual(result["days"]["2026-12-15"]["hours"][9], 230)
 
-    def test_missing_source_clears_stale_cache(self):
+    def test_deleted_sources_drop_cached_entries(self):
         self.create_session()
         self.scan()
         shutil.rmtree(self.root)
         self.assertEqual(self.scan()["ranges"]["all"]["in"], 0)
         self.assertEqual(self.cached().files, {})
 
-    def test_protocol_1_5_scans_all_agents_and_counts_shared_session_once(self):
+    def test_modern_protocol_reads_every_agent_wire_with_one_session(self):
         wires, project = self.create_modern_session()
         result = self.scan()
-        usage = result["ranges"]["all"]
-        self.assertEqual((usage["in"], usage["out"], usage["cr"], usage["cw"]), (150, 33, 40, 7))
-        self.assertEqual(total(usage), 230)
+        allr = result["ranges"]["all"]
+        self.assertEqual([allr[k] for k in ("in", "out", "cr", "cw")], [150, 33, 40, 7])
+        self.assertEqual(total(allr), 230)
         self.assertEqual(result["days"]["2026-12-15"]["sessions"], ["session-modern"])
-        self.assertEqual(usage["sessions"], 1)
-        row = {item["model_id"]: item for item in usage["models"]}["moonshot/kimi-k3"]
+        self.assertEqual(allr["sessions"], 1)
+        row = {item["model_id"]: item for item in allr["models"]}["moonshot/kimi-k3"]
         self.assertEqual((row["in"], row["out"], row["cr"], row["cw"]), (150, 33, 40, 7))
         files = self.cached().files
         self.assertEqual(len(files), 2)
-        for wire in wires:
+        for wire in sorted(wires):
             self.assertEqual(files[wire]["sid"], "session-modern")
         self.assertEqual(result["days"]["2026-12-15"]["projects"], [project])
         self.assertEqual(result["days"]["2026-12-15"]["hours"][9], 230)
@@ -140,9 +140,9 @@ class KimiCodeScanTests(CollectorTestCase):
         with open(os.path.join(session_dir, "wire.jsonl"), "w", encoding="utf-8") as handle:
             handle.write(text)
 
-    def _agent_records(self, wires):
+    def _usage_records(self, wires):
         found = []
-        for wire in wires:
+        for wire in list(wires):
             with open(wire, encoding="utf-8") as handle:
                 parsed = [json.loads(line) for line in handle.read().splitlines()]
             found.extend(item for item in parsed if item.get("type") == "usage.record")
@@ -154,30 +154,30 @@ class KimiCodeScanTests(CollectorTestCase):
     def test_root_wire_mirroring_agent_records_is_counted_once(self):
         wires, _ = self.create_modern_session()
         session_dir = self.session_dir(wires)
-        self._write_root_wire(session_dir, self._agent_records(wires))
+        self._write_root_wire(session_dir, self._usage_records(wires))
         result = self.scan()
         # 根 wire 进了缓存，但每条记录都被 agent wire 抵扣掉，总量不变
         self.assertIn(os.path.join(session_dir, "wire.jsonl"), self.cached().files)
         self.assertEqual(total(result["ranges"]["all"]), 230)
 
-    def test_root_wire_with_own_records_is_not_discarded(self):
+    def test_root_wire_keeps_records_of_its_own(self):
         wires, _ = self.create_modern_session()
-        mirrored = self._agent_records(wires)
+        mirrored = self._usage_records(wires)
         unique = dict(mirrored[0], usage={"inputOther": 700, "output": 77})
         self._write_root_wire(self.session_dir(wires), [*mirrored, unique])
         # 镜像那几条抵扣掉，根 wire 独有的 777 仍要计入
         self.assertEqual(total(self.scan()["ranges"]["all"]), 230 + 777)
 
-    def test_root_wire_rescanned_when_agent_wires_change(self):
+    def test_agent_wire_change_triggers_root_rescan(self):
         wires, _ = self.create_modern_session()
-        self._write_root_wire(self.session_dir(wires), self._agent_records(wires))
+        self._write_root_wire(self.session_dir(wires), self._usage_records(wires))
         self.assertEqual(total(self.scan()["ranges"]["all"]), 230)
         # agent wire 被清空后，根 wire 的镜像记录就是唯一来源，必须重算
         with open(wires[0], "w", encoding="utf-8") as handle:
             handle.write(json.dumps({"type": "metadata", "protocol_version": "1.5"}) + "\n")
         self.assertEqual(total(self.scan()["ranges"]["all"]), 230)
 
-    def test_ledger_preserves_usage_sessions_and_projects_after_wire_cleanup(self):
+    def test_ledger_outlives_deleted_wires(self):
         _, project = self.create_modern_session()
         self.addCleanup(ledger.deactivate)
         ledger_path = os.path.join(self.work, "ledger.json")
@@ -206,7 +206,7 @@ class KimiCodeScanTests(CollectorTestCase):
         self.assertEqual(second["sessions"], 1)
         self.assertEqual(self.cached().files, {})
 
-    def test_parser_upgrade_rescans_unchanged_modern_wires(self):
+    def test_new_parser_version_rereads_modern_wires(self):
         wires, _ = self.create_modern_session()
         # 上一版口径写下的缓存（版本号不同）整份作废，未变的 wire 也要重读
         old = ToolCache(kimicode.TOOL, kimicode.RULES_VERSION - 1, self.cache, valid_entry=kimicode.valid_entry).load()
@@ -215,10 +215,10 @@ class KimiCodeScanTests(CollectorTestCase):
         old.save()
         with patch.object(kimicode, "read_wire", wraps=kimicode.read_wire) as parser:
             result = self.scan()
-        self.assertEqual(parser.call_count, len(wires))
+        self.assertEqual(parser.call_count, len(tuple(wires)))
         self.assertEqual(total(result["ranges"]["all"]), 230)
 
-    def test_tokei_override_precedes_current_and_legacy_homes(self):
+    def test_env_override_wins_over_default_homes(self):
         wires, _ = self.create_modern_session()
         other = self.path("other")
         os.environ["KIMI_CODE_HOME"] = other
@@ -227,7 +227,7 @@ class KimiCodeScanTests(CollectorTestCase):
         found = sorted(path for agents, main in kimicode.wire_groups() for path in agents + ([main] if main else []))
         self.assertEqual(found, sorted(wires))
 
-    def test_daily_and_wrapped_include_kimi_tokens_hours_and_project(self):
+    def test_daily_and_wrapped_report_kimi_usage(self):
         self.create_session()
         result = self.scan()
         self.assertEqual(total(result["ranges"]["all"]), 230)
@@ -238,9 +238,9 @@ class KimiCodeScanTests(CollectorTestCase):
         self.assertEqual(report["daily"][0]["kimicode"], 0)
         self.assertEqual(review["total_tokens"], 230)
         self.assertEqual(review["hours"][NOW.hour], 230)
-        self.assertEqual(review["projects"][0]["name"], "kimi-project")
+        self.assertEqual(review["projects"][0]["name"], "kimi-legacy-workdir")
         self.assertEqual(review["projects"][0]["tokens"], 230)
 
 
 if __name__ == "__main__":
-    raise SystemExit(unittest.main())
+    sys.exit(unittest.main().result.wasSuccessful() is False)
