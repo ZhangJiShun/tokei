@@ -62,8 +62,10 @@
 - Grok Bot：并进历史、不删旧的；这次某天的合计比已存的少（旧采集器换掉过事件文件）就不覆盖，
   除非这次是完整查询且那天不早于 `complete_from_day`。合并后的天再算出输出里的 `usage` 和 `usage_fetch.latest_*`。
 - 只在命令行正式运行（带账本）且查了对应额度来源时更新；写失败记 `errors.provider_days`。
-- 不做：Windows 下按账号分的缓存键（新采集器只有 macOS）；`grok_bot_exports/` 里手动导入的账单合并
-  （`--import-grok-bot-usage` 本批不做）。
+- 手动导入的账单：`grok_bot_exports/<账号标记>.json` 在读出时并入逐日表（`grok_bot_import.days_with_exports`），
+  同一天导出的 token 合计更大才采用导出的，只补缺口、不叠加，也不写回 `provider-days.json`。
+  两处用到：上面算输出里的 `usage` 和 `usage_fetch.latest_*` 时，以及统计命令读逐日表时（`commands/inputs.gather`）。
+- 不做：Windows 下按账号分的缓存键（新采集器只有 macOS）。
 
 Gemini、Grok 的逐日表旧脚本也塞进缓存（`_gemini_dashboard_days`、`_grok_dashboard_days`）给统计页读：新采集器的统计页命令直接
 用 `--with-days` 的逐日表，不需要这两份副本，所以不另存。
