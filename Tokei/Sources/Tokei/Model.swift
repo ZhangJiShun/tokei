@@ -55,10 +55,10 @@ struct PeriodTable<Period: Codable>: Codable {
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         if let tolerant = Period.self as? any TolerantPeriod.Type, let blank = tolerant.blank as? Period {
-            self.init(today: box.lenient(.today, default: blank), yesterday: box.lenient(.yesterday, default: blank),
-                      week: box.lenient(.week, default: blank), last_week: box.lenient(.last_week, default: blank),
-                      month: box.lenient(.month, default: blank), year: box.lenient(.year, default: blank),
-                      all: box.lenient(.all))
+            self.init(today: box.lenient(forKey: .today, default: blank), yesterday: box.lenient(forKey: .yesterday, default: blank),
+                      week: box.lenient(forKey: .week, default: blank), last_week: box.lenient(forKey: .last_week, default: blank),
+                      month: box.lenient(forKey: .month, default: blank), year: box.lenient(forKey: .year, default: blank),
+                      all: box.lenient(forKey: .all))
             return
         }
         self.init(today: try box.decode(Period.self, forKey: .today),
@@ -134,14 +134,14 @@ extension KeyedDecodingContainer {
     }
 
     /// 能读就读：缺了、为 null、类型不对都当没有，不影响同一对象里的其他字段。
-    func lenient<T: Decodable>(_ key: Key) -> T? {
+    func lenient<T: Decodable>(forKey key: Key) -> T? {
         guard let attempt = try? decodeIfPresent(T.self, forKey: key) else { return nil }
         return attempt
     }
 
     /// 同上，读不出来时用 `fallback`。
-    func lenient<T: Decodable>(_ key: Key, default fallback: @autoclosure () -> T) -> T {
-        lenient(key) ?? fallback()
+    func lenient<T: Decodable>(forKey key: Key, default fallback: @autoclosure () -> T) -> T {
+        lenient(forKey: key) ?? fallback()
     }
 }
 
@@ -424,7 +424,7 @@ struct CodexRange: Codable {
                   cached: try box.value(.cached, default: 0), out: try box.value(.out, default: 0),
                   reason: try box.value(.reason, default: 0), cost: try box.value(.cost, default: 0),
                   sessions: try box.value(.sessions, default: 0), models: try box.value(.models, default: []))
-        perf = box.lenient(.perf)
+        perf = box.lenient(forKey: .perf)
     }
 }
 
@@ -574,7 +574,7 @@ struct GrokRange: Codable {
         cancellations = try box.decodeIfPresent(Int.self, forKey: .cancellations)
         ttft = try box.decodeIfPresent(Int.self, forKey: .ttft)
         response = try box.decodeIfPresent(Int.self, forKey: .response)
-        perf = box.lenient(.perf)
+        perf = box.lenient(forKey: .perf)
     }
 }
 
@@ -670,7 +670,7 @@ struct QoderRange: Codable {
                   sub_agents: try box.value(.sub_agents, default: 0), turns: try box.value(.turns, default: 0),
                   duration: try box.value(.duration, default: 0), ctx: try box.value(.ctx, default: 0),
                   tools: try box.value(.tools, default: 0), est: try box.value(.est, default: 0))
-        perf = box.lenient(.perf)
+        perf = box.lenient(forKey: .perf)
     }
 }
 
@@ -807,7 +807,7 @@ struct OpenClawRange: Codable {
         cost = try box.value(.cost, default: 0)
         sessions = try box.value(.sessions, default: 0)
         models = try box.value(.models, default: [])
-        perf = box.lenient(.perf)
+        perf = box.lenient(forKey: .perf)
     }
 }
 
@@ -863,7 +863,7 @@ struct TokenUsageRange: Codable {
         sessions = try box.value(.sessions, default: 0)
         models = try box.value(.models, default: [])
         coverage = try box.decodeIfPresent(String.self, forKey: .coverage)
-        perf = box.lenient(.perf)
+        perf = box.lenient(forKey: .perf)
     }
 }
 
@@ -904,13 +904,13 @@ struct QwenWorkQuotaSegment: Codable, Identifiable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         id = try box.value(.id, default: "")
         kind = try box.value(.kind, default: "")
-        total = box.lenient(.total)
-        used = box.lenient(.used)
-        remaining = box.lenient(.remaining)
-        percentage_used = box.lenient(.percentage_used)
-        unit = box.lenient(.unit)
-        renews_at = box.lenient(.renews_at)
-        expires_at = box.lenient(.expires_at)
+        total = box.lenient(forKey: .total)
+        used = box.lenient(forKey: .used)
+        remaining = box.lenient(forKey: .remaining)
+        percentage_used = box.lenient(forKey: .percentage_used)
+        unit = box.lenient(forKey: .unit)
+        renews_at = box.lenient(forKey: .renews_at)
+        expires_at = box.lenient(forKey: .expires_at)
     }
 }
 
@@ -925,12 +925,12 @@ struct QwenWorkSharedQuota: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        total = box.lenient(.total)
-        used = box.lenient(.used)
-        remaining = box.lenient(.remaining)
-        percentage_used = box.lenient(.percentage_used)
-        unit = box.lenient(.unit)
-        expires_at = box.lenient(.expires_at)
+        total = box.lenient(forKey: .total)
+        used = box.lenient(forKey: .used)
+        remaining = box.lenient(forKey: .remaining)
+        percentage_used = box.lenient(forKey: .percentage_used)
+        unit = box.lenient(forKey: .unit)
+        expires_at = box.lenient(forKey: .expires_at)
     }
 }
 
@@ -952,18 +952,18 @@ struct QwenWorkQuota: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        available = box.lenient(.available, default: false)
-        exceeded = box.lenient(.exceeded, default: false)
-        is_team = box.lenient(.is_team, default: false)
-        stale = box.lenient(.stale, default: false)
-        segments = box.lenient(.segments, default: [])
-        remaining = box.lenient(.remaining)
-        remaining_pct = box.lenient(.remaining_pct)
-        expires_at = box.lenient(.expires_at)
-        plan_expiration = box.lenient(.plan_expiration)
-        shared = box.lenient(.shared)
-        source = box.lenient(.source)
-        updated = box.lenient(.updated)
+        available = box.lenient(forKey: .available, default: false)
+        exceeded = box.lenient(forKey: .exceeded, default: false)
+        is_team = box.lenient(forKey: .is_team, default: false)
+        stale = box.lenient(forKey: .stale, default: false)
+        segments = box.lenient(forKey: .segments, default: [])
+        remaining = box.lenient(forKey: .remaining)
+        remaining_pct = box.lenient(forKey: .remaining_pct)
+        expires_at = box.lenient(forKey: .expires_at)
+        plan_expiration = box.lenient(forKey: .plan_expiration)
+        shared = box.lenient(forKey: .shared)
+        source = box.lenient(forKey: .source)
+        updated = box.lenient(forKey: .updated)
     }
 }
 
@@ -987,16 +987,16 @@ struct ProviderQuotaWindow: Codable, Identifiable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         id = try box.value(.id, default: "")
         title = try box.value(.title, default: id)
-        usage_known = box.lenient(.usage_known, default: true)
-        used_pct = box.lenient(.used_pct)
-        reset = box.lenient(.reset)
-        window_minutes = box.lenient(.window_minutes)
-        detail = box.lenient(.detail)
-        cadence = box.lenient(.cadence)
-        group = box.lenient(.group)
-        scope = box.lenient(.scope)
-        updated = box.lenient(.updated)
-        stale = box.lenient(.stale)
+        usage_known = box.lenient(forKey: .usage_known, default: true)
+        used_pct = box.lenient(forKey: .used_pct)
+        reset = box.lenient(forKey: .reset)
+        window_minutes = box.lenient(forKey: .window_minutes)
+        detail = box.lenient(forKey: .detail)
+        cadence = box.lenient(forKey: .cadence)
+        group = box.lenient(forKey: .group)
+        scope = box.lenient(forKey: .scope)
+        updated = box.lenient(forKey: .updated)
+        stale = box.lenient(forKey: .stale)
     }
 }
 
@@ -1009,7 +1009,7 @@ struct ProviderQuotaDetail: Codable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         label = try box.value(.label, default: "")
         value = try box.value(.value, default: "")
-        secondary = box.lenient(.secondary)
+        secondary = box.lenient(forKey: .secondary)
     }
 }
 
@@ -1040,17 +1040,17 @@ struct ProviderQuotaStat: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        available = box.lenient(.available, default: false)
-        stale = box.lenient(.stale, default: false)
-        windows = box.lenient(.windows, default: [])
-        details = box.lenient(.details, default: [])
-        status = box.lenient(.status)
-        plan = box.lenient(.plan)
-        account = box.lenient(.account)
-        usage = box.lenient(.usage)
-        usage_fetch = box.lenient(.usage_fetch)
-        source = box.lenient(.source)
-        updated = box.lenient(.updated)
+        available = box.lenient(forKey: .available, default: false)
+        stale = box.lenient(forKey: .stale, default: false)
+        windows = box.lenient(forKey: .windows, default: [])
+        details = box.lenient(forKey: .details, default: [])
+        status = box.lenient(forKey: .status)
+        plan = box.lenient(forKey: .plan)
+        account = box.lenient(forKey: .account)
+        usage = box.lenient(forKey: .usage)
+        usage_fetch = box.lenient(forKey: .usage_fetch)
+        source = box.lenient(forKey: .source)
+        updated = box.lenient(forKey: .updated)
     }
 
     func windowIsStale(_ window: ProviderQuotaWindow) -> Bool {
@@ -1108,8 +1108,8 @@ struct GrokBotStat: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(ranges: box.lenient(.ranges, default: .empty),
-                  quota: box.lenient(.quota, default: ProviderQuotaStat()))
+        self.init(ranges: box.lenient(forKey: .ranges, default: .empty),
+                  quota: box.lenient(forKey: .quota, default: ProviderQuotaStat()))
     }
 }
 
@@ -1128,7 +1128,7 @@ struct DoubaoWorkRange: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(sessions: box.lenient(.sessions, default: 0), session_ids: box.lenient(.session_ids))
+        self.init(sessions: box.lenient(forKey: .sessions, default: 0), session_ids: box.lenient(forKey: .session_ids))
     }
 
     /// 每个 ID 都是 64 位十六进制才收（转小写、去重、排序）；有一个不合格就整列作废。
@@ -1379,10 +1379,10 @@ struct DoubaoWorkStat: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = box.lenient(.ranges, default: DoubaoWorkRanges())
-        source = box.lenient(.source)
-        updated = box.lenient(.updated)
-        quota = box.lenient(.quota)
+        ranges = box.lenient(forKey: .ranges, default: DoubaoWorkRanges())
+        source = box.lenient(forKey: .source)
+        updated = box.lenient(forKey: .updated)
+        quota = box.lenient(forKey: .quota)
     }
 
     private var hasAccountQuota: Bool { quota?.windows.isEmpty == false || quota?.balance != nil }
@@ -1420,8 +1420,8 @@ struct DevinStat: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(ranges: box.lenient(.ranges, default: .empty),
-                  quota: box.lenient(.quota, default: ProviderQuotaStat()))
+        self.init(ranges: box.lenient(forKey: .ranges, default: .empty),
+                  quota: box.lenient(forKey: .quota, default: ProviderQuotaStat()))
     }
 }
 
@@ -1529,7 +1529,7 @@ struct Usage: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        quotaIdentity = box.lenient(.quotaIdentity, default: [:])
+        quotaIdentity = box.lenient(forKey: .quotaIdentity, default: [:])
 
         // 会报错的字段按旧版先后解码：几个字段同时坏时，报出来的是同一个错。
         // 主力工具缺了说明数据不完整，整份不收；后来加的工具旧快照里没有就是空的，写坏了照样报错。
@@ -1565,14 +1565,14 @@ struct Usage: Codable {
 
         // 这几项读不出来就当空的，不连累整份数据；QoderWork 只读自己的键，不拿 Qoder 兜底
         let noQoder = QoderStat(ranges: .empty, model: nil)
-        doubaoWork = box.lenient(.doubaoWork, default: DoubaoWorkStat())
-        qoderwork = box.lenient(.qoderwork, default: noQoder)
-        qoder = box.lenient(.qoder, default: QoderIdeStat(ranges: .empty, model: nil))
-        qodercli = box.lenient(.qodercli, default: noQoder)
-        qodercliCN = box.lenient(.qodercliCN, default: noQoder)
-        qwenwork = box.lenient(.qwenwork, default: QwenWorkQuota())
-        devin = box.lenient(.devin, default: .empty)
-        minimax = box.lenient(.minimax, default: .empty)
+        doubaoWork = box.lenient(forKey: .doubaoWork, default: DoubaoWorkStat())
+        qoderwork = box.lenient(forKey: .qoderwork, default: noQoder)
+        qoder = box.lenient(forKey: .qoder, default: QoderIdeStat(ranges: .empty, model: nil))
+        qodercli = box.lenient(forKey: .qodercli, default: noQoder)
+        qodercliCN = box.lenient(forKey: .qodercliCN, default: noQoder)
+        qwenwork = box.lenient(forKey: .qwenwork, default: QwenWorkQuota())
+        devin = box.lenient(forKey: .devin, default: .empty)
+        minimax = box.lenient(forKey: .minimax, default: .empty)
     }
 }
 
