@@ -120,16 +120,19 @@ final class SitReminder: ObservableObject {
 
     func testPing() { ping(L("测试提醒：久坐提醒已就绪 ✅")) }
 
-    /// 包里随附的提示音数量（sit/tip_0 … tip_5）。
-    private static let tipCount = 6
+    /// 提醒时响一声柔和的木琴（sit/chime.m4a，代码合成，来历见同目录 README）；包里没有就用系统提示音。
+    private static func playChime() {
+        if let file = Bundle.main.url(forResource: "chime", withExtension: "m4a", subdirectory: "sit"),
+           let chime = NSSound(contentsOf: file, byReference: true) {
+            chime.play()
+        } else {
+            NSSound.beep()
+        }
+    }
 
     private func ping(_ body: String) {
         DispatchQueue.main.async {
-            NSSound(named: "Blow")?.play()
-            let pick = Int.random(in: 0..<Self.tipCount)
-            if let file = Bundle.main.url(forResource: "tip_\(pick)", withExtension: "mp3", subdirectory: "sit") {
-                NSSound(contentsOf: file, byReference: true)?.play()
-            }
+            Self.playChime()
             ReminderHUD.show(title: L("久坐提醒"), body: body)
         }
     }
