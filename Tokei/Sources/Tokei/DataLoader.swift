@@ -48,11 +48,11 @@ final class DataLoader {
 
     // MARK: - 读取与解析
 
-    static func loadSync() -> Usage? { runScript() }
+    static func loadSync() -> UsageSnapshot? { runScript() }
 
     /// 后台跑一轮完整采集，完成后回主线程。
     static func load(timeout: TimeInterval = fullScanTimeout, forceQuotaRefresh: Bool = false,
-                     _ completion: @escaping (Usage?) -> Void) {
+                     _ completion: @escaping (UsageSnapshot?) -> Void) {
         let env = forceQuotaRefresh ? ["TOKEI_FORCE_QUOTA_REFRESH": "1"] : [:]
         DispatchQueue.global(qos: .utility).async {
             let usage = runScript(timeout: timeout, extraEnv: env)
@@ -63,7 +63,7 @@ final class DataLoader {
     /// 跑采集器并把输出解析成 `Usage`；失败时返回 nil（界面继续显示旧数据）。
     static func runScript(args: [String] = ["--json", "--no-sync-snapshot"],
                           timeout: TimeInterval = fullScanTimeout,
-                          extraEnv: [String: String] = [:]) -> Usage? {
+                          extraEnv: [String: String] = [:]) -> UsageSnapshot? {
         let run = runScriptRaw(args: args, timeout: timeout, extraEnv: extraEnv)
         if run.timedOut || run.exitCode != 0 {
             fputs("Tokei script failed: exit=\(run.exitCode) timeout=\(run.timedOut)\n\(run.stderr)\n", stderr)
@@ -87,7 +87,7 @@ final class DataLoader {
                     ClaudeAccounts.attach(to: &raw)
                 }
                 let cleaned = try JSONSerialization.data(withJSONObject: raw)
-                let usage = try Usage.decode(from: cleaned)
+                let usage = try UsageSnapshot.decode(from: cleaned)
                 persistCachedUsage(cleaned)
                 return usage
             }
@@ -98,7 +98,7 @@ final class DataLoader {
     }
 
     /// 启动时先用上次落盘的结果（或同步目录里本机设备的快照）顶上，不用等第一轮采集。
-    static func loadCachedUsage() -> Usage? {
+    static func loadCachedUsage() -> UsageSnapshot? {
         var sources = [lastUsageURL]
         if let sync = syncSnapshotURLForThisDevice() { sources.append(sync) }
         for url in sources {
@@ -110,7 +110,7 @@ final class DataLoader {
                 root["claude"] = claude
             }
             guard let cleaned = try? JSONSerialization.data(withJSONObject: root),
-                  var usage = try? Usage.decode(from: cleaned) else { continue }
+                  var usage = try? UsageSnapshot.decode(from: cleaned) else { continue }
             if url != lastUsageURL { usage.opencodeStat.quotaSnapshot = nil }
             return usage
         }

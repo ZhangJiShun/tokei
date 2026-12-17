@@ -3,7 +3,7 @@ import Foundation
 /// 把其他设备的用量并进本机，得到「全部设备」。规则见 docs/app-spec/sync.md 第 5 节：
 /// token 类按对齐后的区间逐项相加；额度属于账号，只能整组择优、不能相加。
 enum SyncUsageMerge {
-    static func combine(local: Usage, peers: [PeerDevice], now: Date) -> Usage {
+    static func combine(local: UsageSnapshot, peers: [PeerDevice], now: Date) -> UsageSnapshot {
         var total = local
         for peer in peers {
             absorb(peer, into: &total, now: now)
@@ -11,13 +11,13 @@ enum SyncUsageMerge {
         return total
     }
 
-    private static func absorb(_ peer: PeerDevice, into total: inout Usage, now: Date) {
+    private static func absorb(_ peer: PeerDevice, into total: inout UsageSnapshot, now: Date) {
         let pairs = SyncPeriods.pairings(peerBounds: peer.rangeBounds, now: now)
         let theirs = peer.usage
-        func add<Table: SyncPeriodTable>(_ path: WritableKeyPath<Usage, Table>) where Table.Period: SyncAbsorbing {
+        func add<Table: SyncPeriodTable>(_ path: WritableKeyPath<UsageSnapshot, Table>) where Table.Period: SyncAbsorbing {
             total[keyPath: path].absorb(theirs[keyPath: path], pairs)
         }
-        func unionNames(_ path: WritableKeyPath<Usage, String?>) {
+        func unionNames(_ path: WritableKeyPath<UsageSnapshot, String?>) {
             total[keyPath: path] = ModelNameList.union(total[keyPath: path], theirs[keyPath: path])
         }
 
@@ -35,7 +35,7 @@ enum SyncUsageMerge {
         add(\.hermesStat.periods)
         add(\.openclawStat.periods)
         add(\.opencodeStat.periods) // 只并会话用量；OpenCode Go 额度属于本机账号
-        for path: WritableKeyPath<Usage, TokenUsageRanges> in [
+        for path: WritableKeyPath<UsageSnapshot, TokenUsageSpans> in [
             \.zcodeStat.periods, \.mimocodeStat.periods, \.piStat.periods, \.primeAgentStat.periods,
             \.workbuddyStat.periods, \.workbuddyAIStat.periods, \.codebuddyStat.periods, \.deepseekHarnessStat.periods,
             \.qwencodeStat.periods, \.kimicodeStat.periods, \.musecodeStat.periods, \.cmdcodeStat.periods,
@@ -49,7 +49,7 @@ enum SyncUsageMerge {
             total.codexStat.reservePeriods = reserve
         }
 
-        for path: WritableKeyPath<Usage, String?> in [
+        for path: WritableKeyPath<UsageSnapshot, String?> in [
             \.grokStat.activeModel, \.qoderworkStat.activeModel, \.qoderStat.activeModel, \.qodercliStat.activeModel, \.qodercliCNStat.activeModel,
         ] {
             unionNames(path)
@@ -78,17 +78,17 @@ enum SyncUsageMerge {
 
 /// Claude 额度：q5 / q7 / qf 及其 reset、stale，加 q_updated，10 个字段是一组，只能整组来自同一个来源。
 enum ClaudeQuotaGroup {
-    static func hasReading(_ c: ClaudeStat) -> Bool {
+    static func hasReading(_ c: ClaudeReport) -> Bool {
         c.fiveHourPct != nil || c.weekPct != nil || c.fableWeekPct != nil
     }
 
-    static func anyStale(_ c: ClaudeStat) -> Bool {
+    static func anyStale(_ c: ClaudeReport) -> Bool {
         [c.fiveHourStale, c.weekStale, c.fableWeekStale].contains(true)
     }
 
     /// 快照里的过期标记是写入时算的，快照可能已放了几小时，所以按「现在」重算：
     /// 有值的窗口，数据超过 TTL、时间戳缺失或超前、或 reset 已过，都算过期；没值的窗口不算过期。
-    static func recomputingStaleness(_ c: ClaudeStat, now: Date) -> ClaudeStat {
+    static func recomputingStaleness(_ c: ClaudeReport, now: Date) -> ClaudeReport {
         let seconds = Int(now.timeIntervalSince1970)
         func stale(_ value: Double?, _ reset: Int?) -> Bool {
             value != nil && QuotaPolicy.isWindowStale(updated: c.quotaUpdatedAt, reset: reset, now: seconds)
@@ -101,7 +101,7 @@ enum ClaudeQuotaGroup {
     }
 
     /// 候选有读数、且比现有的新（或一样新但现有的过期而候选没过期）才换。
-    static func prefers(_ candidate: ClaudeStat, over current: ClaudeStat) -> Bool {
+    static func prefers(_ candidate: ClaudeReport, over current: ClaudeReport) -> Bool {
         guard hasReading(candidate) else { return false }
         guard hasReading(current) else { return true }
         let theirs = candidate.quotaUpdatedAt ?? 0, ours = current.quotaUpdatedAt ?? 0
@@ -109,7 +109,7 @@ enum ClaudeQuotaGroup {
         return anyStale(current) && !anyStale(candidate)
     }
 
-    static func copy(from source: ClaudeStat, to target: inout ClaudeStat) {
+    static func copy(from source: ClaudeReport, to target: inout ClaudeReport) {
         (target.fiveHourPct, target.fiveHourResetAt, target.fiveHourStale) = (source.fiveHourPct, source.fiveHourResetAt, source.fiveHourStale)
         (target.weekPct, target.weekResetAt, target.weekStale) = (source.weekPct, source.weekResetAt, source.weekStale)
         (target.fableWeekPct, target.fableWeekResetAt, target.fableWeekStale) = (source.fableWeekPct, source.fableWeekResetAt, source.fableWeekStale)
@@ -119,18 +119,18 @@ enum ClaudeQuotaGroup {
 
 /// Grok Bot、Antigravity 这类统一格式的额度。
 enum ProviderQuotaChoice {
-    static func hasData(_ q: ProviderQuotaStat) -> Bool {
+    static func hasData(_ q: ProviderQuotaReport) -> Bool {
         q.isAvailable || q.usageStats != nil || !q.quotaWindows.isEmpty || !q.detailRows.isEmpty
     }
 
     /// 有一个窗口读数已知、有百分比、还没到 reset 的额度，才算「当前有额度」。
-    static func hasLiveReading(_ q: ProviderQuotaStat, now: Int) -> Bool {
+    static func hasLiveReading(_ q: ProviderQuotaReport, now: Int) -> Bool {
         q.isAvailable && q.quotaWindows.contains { window in
             window.usageKnown && window.usedShare != nil && (window.resetEpoch.map { $0 > now } ?? true)
         }
     }
 
-    static func prefers(_ candidate: ProviderQuotaStat, over current: ProviderQuotaStat, now: Date) -> Bool {
+    static func prefers(_ candidate: ProviderQuotaReport, over current: ProviderQuotaReport, now: Date) -> Bool {
         guard hasData(candidate) else { return false }
         guard hasData(current) else { return true }
         let seconds = Int(now.timeIntervalSince1970)
@@ -164,8 +164,8 @@ enum ModelNameList {
 /// 按 RangeKey 存取各区间的表（各工具的 XxxRanges，即 `PeriodTable`）。
 protocol SyncPeriodTable {
     associatedtype Period
-    func get(_ k: RangeKey) -> Period
-    mutating func set(_ k: RangeKey, _ v: Period)
+    func get(_ k: TimeSpan) -> Period
+    mutating func set(_ k: TimeSpan, _ v: Period)
 }
 
 /// 能把另一台设备同一区间的数并进来的区间。
@@ -184,12 +184,12 @@ extension SyncPeriodTable where Period: SyncAbsorbing {
     }
 }
 
-extension PeriodTable: SyncPeriodTable {}
+extension SpanTable: SyncPeriodTable {}
 
-extension CodexRanges {
-    static var zeroed: CodexRanges {
-        let zero = CodexRange()
-        return CodexRanges(today: zero, yesterday: zero, week: zero, previousWeek: zero,
+extension CodexSpans {
+    static var zeroed: CodexSpans {
+        let zero = CodexSpan()
+        return CodexSpans(today: zero, yesterday: zero, week: zero, previousWeek: zero,
                            month: zero, year: zero, all: zero)
     }
 }
@@ -216,38 +216,38 @@ private func weighted(_ a: Double, _ wa: Int, _ b: Double, _ wb: Int) -> Double 
     return weight > 0 ? (a * Double(wa) + b * Double(wb)) / Double(weight) : 0
 }
 
-extension ClaudeRange: SyncAbsorbing {
-    mutating func absorb(_ o: ClaudeRange) {
+extension ClaudeSpan: SyncAbsorbing {
+    mutating func absorb(_ o: ClaudeSpan) {
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens
         costUSD += o.costUSD; sessionCount += o.sessionCount
         cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
         modelRows = ModelRows.merge(modelRows, o.modelRows)
-        speed = PerfStat.merged(speed, o.speed)
+        speed = SpeedReading.merged(speed, o.speed)
     }
 }
 
-extension CodexRange: SyncAbsorbing {
-    mutating func absorb(_ o: CodexRange) {
+extension CodexSpan: SyncAbsorbing {
+    mutating func absorb(_ o: CodexSpan) {
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cachedTokens += o.cachedTokens; reasoningTokens += o.reasoningTokens
         costUSD += o.costUSD; sessionCount += o.sessionCount
         cacheHitRate = cachePercent(cachedTokens, of: self.inputTokens)
         modelRows = ModelRows.merge(modelRows, o.modelRows)
-        speed = PerfStat.merged(speed, o.speed)
+        speed = SpeedReading.merged(speed, o.speed)
     }
 }
 
-extension GeminiRange: SyncAbsorbing {
-    mutating func absorb(_ o: GeminiRange) {
+extension GeminiSpan: SyncAbsorbing {
+    mutating func absorb(_ o: GeminiSpan) {
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cachedTokens += o.cachedTokens; thoughtTokens += o.thoughtTokens
         costUSD += o.costUSD; sessionCount += o.sessionCount
         cacheHitRate = cachePercent(cachedTokens, of: self.inputTokens)
         modelRows = ModelRows.merge(modelRows, o.modelRows)
-        speed = PerfStat.merged(speed, o.speed)
+        speed = SpeedReading.merged(speed, o.speed)
     }
 }
 
-extension GrokRange: SyncAbsorbing {
-    mutating func absorb(_ o: GrokRange) {
+extension GrokSpan: SyncAbsorbing {
+    mutating func absorb(_ o: GrokSpan) {
         // 延迟按各自的轮次（没有就按会话）加权，权重取合并前的值。
         let myWeight = max(turnCount ?? 0, sessionCount), theirWeight = max(o.turnCount ?? 0, o.sessionCount)
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens; reasoningTokens += o.reasoningTokens
@@ -270,12 +270,12 @@ extension GrokRange: SyncAbsorbing {
         responseLatency = weighted(responseLatency, myWeight, o.responseLatency, theirWeight)
         let window = contextWindowTokens ?? 0
         contextFill = window > 0 ? Double(contextUsedTokens ?? 0) / Double(window) * 100 : 0
-        speed = PerfStat.merged(speed, o.speed)
+        speed = SpeedReading.merged(speed, o.speed)
     }
 }
 
-extension QoderRange: SyncAbsorbing {
-    mutating func absorb(_ o: QoderRange) {
+extension QoderSpan: SyncAbsorbing {
+    mutating func absorb(_ o: QoderSpan) {
         contextFill = weighted(contextFill, sessionCount, o.contextFill, o.sessionCount)
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens
         creditPoints += o.creditPoints; usageCallCount += o.usageCallCount
@@ -284,12 +284,12 @@ extension QoderRange: SyncAbsorbing {
         turnCount += o.turnCount; durationMs += o.durationMs; toolCallCount += o.toolCallCount; estimatedCount += o.estimatedCount
         cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
         modelRows = ModelRows.merge(modelRows, o.modelRows)
-        speed = PerfStat.merged(speed, o.speed)
+        speed = SpeedReading.merged(speed, o.speed)
     }
 }
 
-extension QoderIdeRange: SyncAbsorbing {
-    mutating func absorb(_ o: QoderIdeRange) {
+extension QoderIdeSpan: SyncAbsorbing {
+    mutating func absorb(_ o: QoderIdeSpan) {
         contextFill = weighted(contextFill, sessionCount, o.contextFill, o.sessionCount)
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cachedTokens += o.cachedTokens
         sessionCount += o.sessionCount; subAgentCount += o.subAgentCount; callCount += o.callCount
@@ -297,41 +297,41 @@ extension QoderIdeRange: SyncAbsorbing {
     }
 }
 
-extension HermesRange: SyncAbsorbing {
-    mutating func absorb(_ o: HermesRange) {
+extension HermesSpan: SyncAbsorbing {
+    mutating func absorb(_ o: HermesSpan) {
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens; reasoningTokens += o.reasoningTokens
         costUSD += o.costUSD; sessionCount += o.sessionCount
         cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
         modelRows = ModelRows.merge(modelRows, o.modelRows)
-        speed = PerfStat.merged(speed, o.speed)
+        speed = SpeedReading.merged(speed, o.speed)
     }
 }
 
-extension OpenClawRange: SyncAbsorbing {
-    mutating func absorb(_ o: OpenClawRange) {
+extension OpenClawSpan: SyncAbsorbing {
+    mutating func absorb(_ o: OpenClawSpan) {
         taskCount += o.taskCount; completedCount += o.completedCount; failedCount += o.failedCount
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens; reasoningTokens += o.reasoningTokens
         costUSD += o.costUSD; sessionCount += o.sessionCount
         cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
         modelRows = ModelRows.merge(modelRows, o.modelRows)
-        speed = PerfStat.merged(speed, o.speed)
+        speed = SpeedReading.merged(speed, o.speed)
     }
 }
 
-extension TokenUsageRange: SyncAbsorbing {
+extension TokenUsageSpan: SyncAbsorbing {
     /// 注意：`tokens`、`requests` 不相加（沿用现有行为，见规格第 5.1 节）。
-    mutating func absorb(_ o: TokenUsageRange) {
+    mutating func absorb(_ o: TokenUsageSpan) {
         self.inputTokens += o.inputTokens; outputTokens += o.outputTokens; cacheReadTokens += o.cacheReadTokens; cacheWriteTokens += o.cacheWriteTokens; reasoningTokens += o.reasoningTokens
         costUSD += o.costUSD; creditPoints += o.creditPoints; sessionCount += o.sessionCount
         costYuan = (costYuan ?? 0) + (o.costYuan ?? 0)
         cacheHitRate = cachePercent(cacheReadTokens, of: self.inputTokens, cacheWriteTokens)
         modelRows = ModelRows.merge(modelRows, o.modelRows)
-        speed = PerfStat.merged(speed, o.speed)
+        speed = SpeedReading.merged(speed, o.speed)
     }
 }
 
-extension DoubaoWorkRange: SyncAbsorbing {
-    mutating func absorb(_ o: DoubaoWorkRange) {
+extension DoubaoWorkSpan: SyncAbsorbing {
+    mutating func absorb(_ o: DoubaoWorkSpan) {
         self = merged(with: o)
     }
 }
@@ -340,7 +340,7 @@ extension DoubaoWorkRange: SyncAbsorbing {
 
 /// 各区间的模型明细：同一模型的行相加，新模型追加，最后按费用从高到低排。
 enum ModelRows {
-    static func merge(_ mine: [ClaudeModelStat], _ theirs: [ClaudeModelStat]) -> [ClaudeModelStat] {
+    static func merge(_ mine: [ClaudeModelRow], _ theirs: [ClaudeModelRow]) -> [ClaudeModelRow] {
         combine(mine, theirs, sameModel: { $0.modelName == $1.modelName }) { row, o in
             row.inputTokens += o.inputTokens; row.outputTokens += o.outputTokens; row.cacheReadTokens += o.cacheReadTokens; row.cacheWriteTokens += o.cacheWriteTokens; row.costUSD += o.costUSD
             // 联网搜索 / 抓取次数是新字段，老快照没有：有值的一边才计入。
@@ -349,16 +349,16 @@ enum ModelRows {
         }
     }
 
-    static func merge(_ mine: [GeminiModelStat], _ theirs: [GeminiModelStat]) -> [GeminiModelStat] {
+    static func merge(_ mine: [GeminiModelRow], _ theirs: [GeminiModelRow]) -> [GeminiModelRow] {
         combine(mine, theirs, sameModel: { $0.modelName == $1.modelName }) { row, o in
             row.inputTokens += o.inputTokens; row.outputTokens += o.outputTokens; row.cachedTokens += o.cachedTokens
             row.thoughtTokens += o.thoughtTokens; row.costUSD += o.costUSD
         }
     }
 
-    static func merge(_ mine: [TokenModelStat], _ theirs: [TokenModelStat]) -> [TokenModelStat] {
+    static func merge(_ mine: [TokenModelRow], _ theirs: [TokenModelRow]) -> [TokenModelRow] {
         // 有 model_id 的按 id 对齐；没有的只和同样没有 id、名字相同的行对齐。
-        let sameModel: (TokenModelStat, TokenModelStat) -> Bool = { row, o in
+        let sameModel: (TokenModelRow, TokenModelRow) -> Bool = { row, o in
             o.modelKey.map { row.modelKey == $0 } ?? (row.modelKey == nil && row.modelName == o.modelName)
         }
         return combine(mine, theirs, sameModel: sameModel) { row, o in
@@ -392,6 +392,6 @@ enum ModelRows {
 
 /// 有费用、可按费用排序的模型行。
 protocol CostRanked { var costUSD: Double { get } }
-extension ClaudeModelStat: CostRanked {}
-extension GeminiModelStat: CostRanked {}
-extension TokenModelStat: CostRanked {}
+extension ClaudeModelRow: CostRanked {}
+extension GeminiModelRow: CostRanked {}
+extension TokenModelRow: CostRanked {}

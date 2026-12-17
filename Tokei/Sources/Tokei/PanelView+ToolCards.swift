@@ -5,7 +5,7 @@ import TokeiUpdateSecurity
 extension PanelView {
     // MARK: - Claude 卡片
     @ViewBuilder
-    func claudeBlock(_ c: ClaudeStat, _ r: ClaudeRange) -> some View {
+    func claudeBlock(_ c: ClaudeReport, _ r: ClaudeSpan) -> some View {
         let quotaState = SubscriptionQuotaState.resolve([
             (value: c.fiveHourPct, stale: c.fiveHourStale),
             (value: c.weekPct, stale: c.weekStale),
@@ -80,7 +80,7 @@ extension PanelView {
 
     // MARK: - Codex 卡片
     @ViewBuilder
-    func codexBlock(_ x: CodexStat, _ r: CodexRange) -> some View {
+    func codexBlock(_ x: CodexReport, _ r: CodexSpan) -> some View {
         let reserve = x.reservePeriods?.get(sel)
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Codex", tint: Theme.codex, sessions: r.sessionCount,
@@ -180,7 +180,7 @@ extension PanelView {
     // 额度来自官方 usages 接口,登录态由 Kimi Code CLI 自己刷新(有效期很短),
     // 因此这里必须能表达"读数已过期",而不是把上一次的百分比一直显示下去。
     @ViewBuilder
-    func kimiCodeBlock(_ x: KimiCodeStat, _ r: TokenUsageRange) -> some View {
+    func kimiCodeBlock(_ x: KimiCodeReport, _ r: TokenUsageSpan) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Kimi Code", tint: Theme.kimicode, sessions: r.sessionCount, toolID: r.sessionCount > 0 ? "kimicode" : nil)
             if r.sessionCount > 0 {
@@ -251,7 +251,7 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func codexResetCardsRow(_ cards: CodexResetCards) -> some View {
+    func codexResetCardsRow(_ cards: CodexResetCardSet) -> some View {
         let now = Date()
         let nowEpoch = Int(now.timeIntervalSince1970)
         let expirations = cards.expiryTimes.filter { $0 > nowEpoch }.sorted()
@@ -325,7 +325,7 @@ extension PanelView {
     // 明细只有按模型展开,没有顶层总量/成本大字:Reserve 只有 gpt-reserve 一个模型,
     // 顶层再摆一遍和按模型里完全重复。无用量时整个分区不显示(额度行常驻在上方)。
     @ViewBuilder
-    func codexReserveBlock(_ r: CodexRange) -> some View {
+    func codexReserveBlock(_ r: CodexSpan) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             tokenModelDisclosure(r.modelRows, open: modelListOpen("codex_reserve"), tint: Theme.codex,
                                  reasonIncludedInOutput: true)
@@ -335,8 +335,8 @@ extension PanelView {
     // MARK: - Gemini / Antigravity 卡片
     @ViewBuilder
     func geminiBlock(
-        _ r: GeminiRange,
-        quota: ProviderQuotaStat
+        _ r: GeminiSpan,
+        quota: ProviderQuotaReport
     ) -> some View {
         let usageLabel = sel.label
         RevealVStack(alignment: .leading, spacing: 11) {
@@ -385,7 +385,7 @@ extension PanelView {
 
     /// Devin 的两个来源互不相干，卡片上也分开呈现：上半是 CLI 会话库里的
     /// 本地 token，下半是桌面端启动时写下的套餐额度。任何一半有数据就画那一半。
-    func devinBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat) -> some View {
+    func devinBlock(_ r: TokenUsageSpan, quota: ProviderQuotaReport) -> some View {
         let setupHint = L("请打开一次 Devin 桌面端并登录，它会把套餐额度写入本地；")
             + L("Token 统计来自 Devin CLI 的会话库。")
         let quotaHint: String?
@@ -402,7 +402,7 @@ extension PanelView {
     /// OpenCode：没开 Go 额度查询时和普通 token 卡一样；开了就在 token 下面接 Go / Go Plus 额度，
     /// 查不到时写明原因（没登录、密钥无效、没有订阅）。
     @ViewBuilder
-    func openCodeBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat?) -> some View {
+    func openCodeBlock(_ r: TokenUsageSpan, quota: ProviderQuotaReport?) -> some View {
         if let quota {
             tokenAndQuotaBlock(
                 title: "OpenCode", toolID: "opencode", tint: Theme.opencode, r,
@@ -418,7 +418,7 @@ extension PanelView {
         }
     }
 
-    private func openCodeQuotaForDisplay(_ quota: ProviderQuotaStat) -> ProviderQuotaStat {
+    private func openCodeQuotaForDisplay(_ quota: ProviderQuotaReport) -> ProviderQuotaReport {
         var display = quota
         display.quotaWindows = quota.quotaWindows.map { window in
             var displayWindow = window
@@ -444,7 +444,7 @@ extension PanelView {
 
     /// MiniMax Code：token 来自桌面端的本地库，额度要用户在设置里填 Token Plan Key
     /// 才会联网查询；没填就只画 token，不催。
-    func miniMaxBlock(_ r: TokenUsageRange, quota: ProviderQuotaStat) -> some View {
+    func miniMaxBlock(_ r: TokenUsageSpan, quota: ProviderQuotaReport) -> some View {
         tokenAndQuotaBlock(
             title: "MiniMax Code", toolID: "minimax", tint: Theme.minimax, r, quota: quota,
             modelsOpen: modelListOpen("minimax"),
@@ -454,8 +454,8 @@ extension PanelView {
     }
 
     func tokenAndQuotaBlock(
-        title: String, toolID: String, tint: Color, _ r: TokenUsageRange,
-        quota: ProviderQuotaStat, modelsOpen: Binding<Bool>, emptyHint: String,
+        title: String, toolID: String, tint: Color, _ r: TokenUsageSpan,
+        quota: ProviderQuotaReport, modelsOpen: Binding<Bool>, emptyHint: String,
         quotaHint: String? = nil, settingsRow: String? = nil,
         expiresAtReset: Bool = false
     ) -> some View {
@@ -490,16 +490,16 @@ extension PanelView {
     @ViewBuilder
     func providerQuotaBlock(
         _ title: String,
-        quota: ProviderQuotaStat,
-        usage: TokenUsageRange? = nil,
+        quota: ProviderQuotaReport,
+        usage: TokenUsageSpan? = nil,
         modelsOpen: Binding<Bool>? = nil,
         tint: Color,
         toolID: String? = nil,
-        range: RangeKey? = nil,
+        range: TimeSpan? = nil,
         setupHint: String,
         settingsRow: String? = nil
     ) -> some View {
-        let rangeData = usage ?? TokenUsageRange()
+        let rangeData = usage ?? TokenUsageSpan()
         let hasUsage = rangeData.totalTokens > 0 || rangeData.requestCount > 0
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain(title, tint: tint, toolID: hasUsage ? toolID : nil, range: range)
@@ -519,7 +519,7 @@ extension PanelView {
     }
 
     func providerTokenUsageContent(
-        _ r: TokenUsageRange,
+        _ r: TokenUsageSpan,
         modelsOpen: Binding<Bool>?,
         tint: Color,
         periodLabel: String? = nil
@@ -567,7 +567,7 @@ extension PanelView {
 
     @ViewBuilder
     func providerQuotaContent(
-        _ quota: ProviderQuotaStat, tint: Color, expiresAtReset: Bool = false
+        _ quota: ProviderQuotaReport, tint: Color, expiresAtReset: Bool = false
     ) -> some View {
         if quota.planName != nil || quota.accountLabel != nil {
             HStack(spacing: 6) {
@@ -664,7 +664,7 @@ extension PanelView {
             .background(Capsule().fill(tint.opacity(0.16)))
     }
 
-    func providerQuotaDetailValue(_ detail: ProviderQuotaDetail) -> String {
+    func providerQuotaDetailValue(_ detail: ProviderQuotaNote) -> String {
         // 采集器给的标签是中文原文（显示时才翻译），按原文认。
         if detail.rowCaption.contains("到期"), let epoch = Int(detail.valueText) { // l10n-ignore
             return Fmt.reset(epoch)
@@ -673,7 +673,7 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func doubaoWorkBlock(_ r: DoubaoWorkRange) -> some View {
+    func doubaoWorkBlock(_ r: DoubaoWorkSpan) -> some View {
         let stat = store.usage?.doubaoWorkStat
         let quota = stat?.quotaSnapshot.flatMap { $0.quotaWindows.isEmpty ? nil : $0 }
         RevealVStack(alignment: .leading, spacing: 11) {
@@ -742,8 +742,8 @@ extension PanelView {
                 }
             } else {
                 CostHeadline(value: Fmt.human(r.sessionCount),
-                             caption: DoubaoWorkStat.activityLabel(for: sel), tint: Theme.doubaoWork)
-                Text(stat?.displaySourceCaption ?? DoubaoWorkStat.sourceCaption)
+                             caption: DoubaoWorkReport.activityLabel(for: sel), tint: Theme.doubaoWork)
+                Text(stat?.displaySourceCaption ?? DoubaoWorkReport.sourceCaption)
                     .ink(8.5, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let status = stat?.quotaSnapshot?.snapshotState, status != "connected" {
@@ -760,9 +760,9 @@ extension PanelView {
     }
 
     /// 今日新建会话（豆包卡里各种状态共用的一行）。
-    func doubaoSessionsRow(_ r: DoubaoWorkRange) -> some View {
+    func doubaoSessionsRow(_ r: DoubaoWorkSpan) -> some View {
         HStack {
-            Text(DoubaoWorkStat.activityLabel(for: sel))
+            Text(DoubaoWorkReport.activityLabel(for: sel))
             Spacer()
             Text(Fmt.human(r.sessionCount)).font(.num(Theme.fontSize(10.5)))
         }
@@ -794,7 +794,7 @@ extension PanelView {
 
     /// 额度包：顶部可用合计与构成，下面先到期的两包各一条（条长 = 剩余），其余合成一行。
     @ViewBuilder
-    func doubaoPackages(_ balance: DoubaoWorkQuotaBalance, fresh: Bool, updated: Int?) -> some View {
+    func doubaoPackages(_ balance: DoubaoPointsBalance, fresh: Bool, updated: Int?) -> some View {
         let shown = Array(balance.itemsByExpiry.prefix(2))
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -859,7 +859,7 @@ extension PanelView {
     }
 
     /// 「/ 7,200 · 12-24 11:40 到期」：总量和到期（或重置）时间。
-    func doubaoPackageCaption(_ item: DoubaoWorkQuotaBalance.Item) -> String {
+    func doubaoPackageCaption(_ item: DoubaoPointsBalance.Item) -> String {
         var parts: [String] = []
         if let total = item.totalPoints { parts.append("/ " + Fmt.grouped(Int(total.rounded()))) }
         if let end = item.end {
@@ -886,16 +886,16 @@ extension PanelView {
     // MARK: - Grok Bot 卡片
     @ViewBuilder
     func grokBotBlock(
-        _ stat: GrokBotStat,
-        _ r: QoderRange,
-        _ usage: TokenUsageRange,
-        displayedRange: RangeKey
+        _ stat: GrokBotReport,
+        _ r: QoderSpan,
+        _ usage: TokenUsageSpan,
+        displayedRange: TimeSpan
     ) -> some View {
         let hasActivity = r.sessionCount > 0 || r.callCount > 0 || r.turnCount > 0
         let hasSelectedUsage = usage.totalTokens > 0 || usage.requestCount > 0
         let usageStatus = stat.quotaSnapshot.grokUsageFetch?.snapshotState
         let quotaUpdated = stat.quotaSnapshot.isAvailable && !stat.quotaSnapshot.staleFlag && stat.quotaSnapshot.dataSource == "grok-bot-api"
-        let recentUsage: TokenUsageRange? = {
+        let recentUsage: TokenUsageSpan? = {
             guard displayedRange == .today, !hasSelectedUsage, usageStatus != "complete",
                   let fetch = stat.quotaSnapshot.grokUsageFetch, fetch.latestDay != nil,
                   let latest = fetch.latestUsage, latest.totalTokens > 0 else { return nil }
@@ -981,7 +981,7 @@ extension PanelView {
         }
     }
 
-    func grokBotActivityCaption(_ quota: ProviderQuotaStat) -> String {
+    func grokBotActivityCaption(_ quota: ProviderQuotaReport) -> String {
         if !quota.isAvailable && !grokBotQuotaEnabled {
             return L("本地活动 · 授权后显示官方 Token、模型和成本")
         }
@@ -996,7 +996,7 @@ extension PanelView {
 
     // MARK: - Grok 卡片
     @ViewBuilder
-    func grokBlock(_ g: GrokStat, _ r: GrokRange) -> some View {
+    func grokBlock(_ g: GrokReport, _ r: GrokSpan) -> some View {
         let hasUsage = r.sessionCount > 0 || r.usageCallCount > 0
         let periodEnded = SubscriptionQuotaPresentation.hasResetSinceReading(
             stale: true, reset: g.resetEpoch)
@@ -1127,7 +1127,7 @@ extension PanelView {
     }
 
     /// 实时开关开着但登录过期时，明说现在看的是本地值，以及怎么恢复。
-    func grokAuthExpiredNotice(_ g: GrokStat) -> some View {
+    func grokAuthExpiredNotice(_ g: GrokReport) -> some View {
         quotaStateNotice(
             title: L("Grok 登录已过期"),
             detail: L("实时额度暂停查询，先显示本地日志里的额度。运行一次 grok 续期后自动恢复。"),
@@ -1138,7 +1138,7 @@ extension PanelView {
         )
     }
 
-    func grokQuotaStatus(_ stat: GrokStat) -> some View {
+    func grokQuotaStatus(_ stat: GrokReport) -> some View {
         let sourceLabel = grokQuotaSourceLabel(stat.dataSource)
         let updated = stat.quotaUpdatedAt.map { Fmt.reset($0) } ?? L("更新时间未知")
         return HStack(spacing: 5) {
@@ -1207,7 +1207,7 @@ extension PanelView {
 
     // MARK: - 千问办公额度卡片
     @ViewBuilder
-    func qwenWorkBlock(_ quota: QwenWorkQuota) -> some View {
+    func qwenWorkBlock(_ quota: QwenWorkQuotaReport) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain(L("千问办公"), tint: Theme.qwenwork)
 
@@ -1273,7 +1273,7 @@ extension PanelView {
         }
     }
 
-    func qwenWorkSegmentRow(_ segment: QwenWorkQuotaSegment) -> some View {
+    func qwenWorkSegmentRow(_ segment: QwenWorkQuotaPart) -> some View {
         let remainingPct = ((segment.totalPoints ?? 0) > 0)
             ? segment.usedPercentage.map { max(0, min(100, 100 - $0)) }
             : nil
@@ -1315,7 +1315,7 @@ extension PanelView {
         .padding(.vertical, 1)
     }
 
-    func qwenWorkSharedBlock(_ shared: QwenWorkSharedQuota) -> some View {
+    func qwenWorkSharedBlock(_ shared: QwenWorkPoolQuota) -> some View {
         let remainingPct = ((shared.totalPoints ?? 0) > 0)
             ? shared.usedPercentage.map { max(0, min(100, 100 - $0)) }
             : nil
@@ -1363,7 +1363,7 @@ extension PanelView {
         .foregroundStyle(Theme.tTertiary)
     }
 
-    func qwenWorkQuotaStatus(_ quota: QwenWorkQuota) -> some View {
+    func qwenWorkQuotaStatus(_ quota: QwenWorkQuotaReport) -> some View {
         let sourceLabel: String
         switch quota.dataSource {
         case "mcp", "local_mcp": sourceLabel = L("本机 QwenWork 接口")
@@ -1382,7 +1382,7 @@ extension PanelView {
         .help(L("Tokei 仅通过千问办公桌面端的本机 QwenWork 接口读取额度，不读取或保存登录凭据。"))
     }
 
-    static func qwenWorkSegmentLabel(_ segment: QwenWorkQuotaSegment) -> String {
+    static func qwenWorkSegmentLabel(_ segment: QwenWorkQuotaPart) -> String {
         let key = segment.id.isEmpty ? segment.segmentKind : segment.id
         switch key.lowercased().replacingOccurrences(of: "-", with: "_") {
         case "plan", "plan_credits": return L("套餐积分")
@@ -1399,7 +1399,7 @@ extension PanelView {
 
     // MARK: - Qoder IDE 卡片
     @ViewBuilder
-    func qoderIdeBlock(_ q: QoderIdeStat, _ r: QoderIdeRange) -> some View {
+    func qoderIdeBlock(_ q: QoderIdeReport, _ r: QoderIdeSpan) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain("Qoder Desktop", tint: Theme.qoder, toolID: "qoder")
             let total = r.inputTokens + r.cachedTokens + r.outputTokens
@@ -1446,7 +1446,7 @@ extension PanelView {
 
     // MARK: - QoderWork 卡片
     @ViewBuilder
-    func qoderworkBlock(_ q: QoderStat, _ r: QoderRange) -> some View {
+    func qoderworkBlock(_ q: QoderReport, _ r: QoderSpan) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHeadPlain("QoderWork", tint: Theme.qoderwork, toolID: "qoderwork")
             if r.callCount > 0 || r.totalTokens > 0 {
@@ -1484,7 +1484,7 @@ extension PanelView {
     // MARK: - Qoder CLI / Qoder CN 卡片
     /// 国际版与国内版（~/.qoder-cn）transcript 同格式，共用一张卡片的排法。
     @ViewBuilder
-    func qodercliBlock(_ q: QoderStat, _ r: QoderRange, name: String, toolID: String,
+    func qodercliBlock(_ q: QoderReport, _ r: QoderSpan, name: String, toolID: String,
                        tint: Color, modelsOpen: Binding<Bool>) -> some View {
         let exactTokens = r.hasUsageDetail && r.totalTokens > 0
         RevealVStack(alignment: .leading, spacing: 11) {
@@ -1532,7 +1532,7 @@ extension PanelView {
 
     // MARK: - Hermes 卡片
     @ViewBuilder
-    func hermesBlock(_ r: HermesRange, modelsOpen: Binding<Bool>) -> some View {
+    func hermesBlock(_ r: HermesSpan, modelsOpen: Binding<Bool>) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("Hermes", tint: Theme.hermes, sessions: r.sessionCount, toolID: "hermes")
             if r.sessionCount > 0 {
@@ -1558,7 +1558,7 @@ extension PanelView {
 
     // MARK: - OpenClaw 卡片
     @ViewBuilder
-    func openclawBlock(_ r: OpenClawRange, modelsOpen: Binding<Bool>) -> some View {
+    func openclawBlock(_ r: OpenClawSpan, modelsOpen: Binding<Bool>) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("OpenClaw", tint: Theme.openclaw, sessions: r.sessionCount, toolID: "openclaw")
             if r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens > 0 {
@@ -1612,7 +1612,7 @@ extension PanelView {
 
     // MARK: - Token usage cards
     @ViewBuilder
-    func copilotOutputBlock(_ r: TokenUsageRange) -> some View {
+    func copilotOutputBlock(_ r: TokenUsageSpan) -> some View {
         RevealVStack(alignment: .leading, spacing: 11) {
             cardHead("GitHub Copilot", tint: Theme.copilot, sessions: r.sessionCount, toolID: "copilot")
             if r.sessionCount > 0 || r.outputTokens + r.reasoningTokens > 0 || r.creditPoints > 0 {
@@ -1631,7 +1631,7 @@ extension PanelView {
         }
     }
 
-    func tokenUsageBlock(title: String, _ r: TokenUsageRange, tint: Color,
+    func tokenUsageBlock(title: String, _ r: TokenUsageSpan, tint: Color,
                          modelsOpen: Binding<Bool>, inclusiveIO: Bool = false,
                          showsCost: Bool = true, showsCredits: Bool = false,
                          reasonIncludedInOutput: Bool = false,
@@ -1661,7 +1661,7 @@ extension PanelView {
     }
 
     /// 有 token、却既没有公开价也没有 Credits 的模型。这些不估美元（不按别的模型猜价）。
-    func unpricedModels(_ models: [TokenModelStat]) -> [TokenModelStat] {
+    func unpricedModels(_ models: [TokenModelRow]) -> [TokenModelRow] {
         models.filter {
             $0.inputTokens + $0.outputTokens + $0.cacheReadTokens + $0.cacheWriteTokens + $0.reasoningTokens > 0 && $0.costUSD == 0
                 && ($0.costYuan ?? 0) == 0 && $0.creditPoints == 0
@@ -1669,7 +1669,7 @@ extension PanelView {
     }
 
     /// 「≈成本」的值。用到的模型全都没有公开价时写「—」：$0.00 看着像算出来的结果。
-    func estimatedCostLabel(_ r: TokenUsageRange) -> String {
+    func estimatedCostLabel(_ r: TokenUsageSpan) -> String {
         let used = r.modelRows.filter { $0.inputTokens + $0.outputTokens + $0.cacheReadTokens + $0.cacheWriteTokens + $0.reasoningTokens > 0 }
         if r.costUSD == 0 && (r.costYuan ?? 0) == 0 && !used.isEmpty
             && unpricedModels(used).count == used.count {
@@ -1680,7 +1680,7 @@ extension PanelView {
 
     /// 写明哪些模型没算进「≈成本」，免得把部分成本当成全部花费。
     @ViewBuilder
-    func unpricedModelsNote(_ models: [TokenModelStat]) -> some View {
+    func unpricedModelsNote(_ models: [TokenModelRow]) -> some View {
         let unpriced = unpricedModels(models)
         if !unpriced.isEmpty {
             Text(L("≈成本未计入没有公开价的模型：%@",
@@ -1690,7 +1690,7 @@ extension PanelView {
         }
     }
 
-    func tokenUsageMetrics(_ r: TokenUsageRange, inclusiveIO: Bool = false) -> [Metric] {
+    func tokenUsageMetrics(_ r: TokenUsageSpan, inclusiveIO: Bool = false) -> [Metric] {
         if inclusiveIO {
             var items: [Metric] = [
                 .init("arrow.down", L("输入"), Fmt.human(r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens)),
@@ -1753,7 +1753,7 @@ extension PanelView {
         .ink(10, Theme.tTertiary)
     }
 
-    func recentUsageHint(_ tokens: (RangeKey) -> Int) -> String? {
+    func recentUsageHint(_ tokens: (TimeSpan) -> Int) -> String? {
         guard case .idle(let recent) = CardEmptyReason.decide(
             selected: sel, refreshing: false, tokens: tokens
         ) else { return nil }
@@ -1816,7 +1816,7 @@ extension PanelView {
 
     /// 输出速度、首字时间两格，只在有样本时出现。速度 = 输出 token 总数 ÷ 生成总时长，
     /// 拿不到首字时间的请求速度含等待（端到端）；首字时间有长尾，取中位数。
-    func perfMetrics(_ perf: PerfStat?, includeTTFT: Bool = true, speedHelp: String? = nil) -> [Metric] {
+    func perfMetrics(_ perf: SpeedReading?, includeTTFT: Bool = true, speedHelp: String? = nil) -> [Metric] {
         guard let perf, perf.timedRequests > 0 else { return [] }
         let includesWait = (perf.waitIncludedCount ?? 0) > 0
         var items: [Metric] = [.init("gauge.medium", includesWait ? L("输出速度（含等待）") : L("输出速度"),
@@ -1860,7 +1860,7 @@ extension PanelView {
         var tokCR: Int = 0
         var tokCW: Int = 0
         var tokReason: Int = 0
-        var perf: PerfModelStat? = nil
+        var perf: ModelSpeedReading? = nil
         var webSearches: Int = 0
         var webFetches: Int = 0
         var id: String { name }
@@ -1868,17 +1868,17 @@ extension PanelView {
         var costLabel: String { nativeMoney(cost) }
     }
 
-    func tokenModelTotal(_ m: TokenModelStat, reasonIncludedInOutput: Bool = false) -> Int {
+    func tokenModelTotal(_ m: TokenModelRow, reasonIncludedInOutput: Bool = false) -> Int {
         if let tokens = m.tokensReported, tokens > 0 { return tokens }
         return m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens + (reasonIncludedInOutput ? 0 : m.reasoningTokens)
     }
 
-    func tokenModelHit(_ m: TokenModelStat) -> Double {
+    func tokenModelHit(_ m: TokenModelRow) -> Double {
         let denom = m.cacheReadTokens + m.cacheWriteTokens + m.inputTokens
         return denom > 0 ? Double(m.cacheReadTokens) / Double(denom) * 100 : 0
     }
 
-    func cardHead(_ title: String, tint: Color, sessions: Int = 0, toolID: String? = nil, range: RangeKey? = nil) -> some View {
+    func cardHead(_ title: String, tint: Color, sessions: Int = 0, toolID: String? = nil, range: TimeSpan? = nil) -> some View {
         CardHeadRow(title: title, tint: tint, sessions: sessions,
                     copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint, range: range)) })
             // 嵌在列表里时这一行只放相机按钮：复制成图时整行拿掉，连它占的间距一起收。
@@ -1893,7 +1893,7 @@ extension PanelView {
     }
 
     // 无命中环的卡头(Grok 无缓存命中数据)。
-    func cardHeadPlain(_ title: String, tint: Color, toolID: String? = nil, range: RangeKey? = nil) -> some View {
+    func cardHeadPlain(_ title: String, tint: Color, toolID: String? = nil, range: TimeSpan? = nil) -> some View {
         CardHeadRow(title: title, tint: tint, sessions: 0,
                     copyButton: toolID.map { AnyView(cardCopyButton(toolID: $0, tint: tint, range: range)) })
             // 嵌在列表里时这一行只放相机按钮：复制成图时整行拿掉，连它占的间距一起收。
@@ -1901,7 +1901,7 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func cardCopyButton(toolID: String, tint: Color, range: RangeKey? = nil) -> some View {
+    func cardCopyButton(toolID: String, tint: Color, range: TimeSpan? = nil) -> some View {
         let done = copiedToolID == toolID
         ToolbarIconButton(icon: done ? "checkmark" : "camera", active: false,
                           size: 22, iconSize: 11, color: done ? tint : nil) {
@@ -1935,11 +1935,11 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func tokenModelDisclosure(_ models: [TokenModelStat], open: Binding<Bool>, tint: Color,
+    func tokenModelDisclosure(_ models: [TokenModelRow], open: Binding<Bool>, tint: Color,
                               reasonIncludedInOutput: Bool = false,
                               inclusiveIO: Bool = false,
                               periodLabel: String? = nil,
-                              perf: PerfStat? = nil) -> some View {
+                              perf: SpeedReading? = nil) -> some View {
         // 统一折叠组件（Disclosure.swift）：标题行与内容包在一起，内容区高度从 0 长开并裁切。
         // 和上一行之间的 11pt 间距放进内容区里，收起时不留空。
         VStack(alignment: .leading, spacing: 0) {
@@ -2144,7 +2144,7 @@ extension PanelView {
     func modelDetailRow(tokIn: Int, tokOut: Int, tokCR: Int, tokCW: Int, tokReason: Int = 0,
                          pin: Double, pout: Double, pcr: Double = 0, hit: Double = 0, tint: Color,
                          componentsAreSubtotals: Bool = false, priceRef: String? = nil,
-                         perf: PerfModelStat? = nil) -> some View {
+                         perf: ModelSpeedReading? = nil) -> some View {
         let tagFont = Font.num(Theme.fontSize(9), .medium)
         let labelFont = Font.system(size: Theme.fontSize(8.5))
         let bg = tint.opacity(0.08)
@@ -2287,7 +2287,7 @@ extension PanelView {
 
     /// 多账号的 Claude 额度：每个账号一块（角标 + 当前登录/未登录 + 各窗口）。
     @ViewBuilder
-    func claudeAccountQuotas(_ accounts: [ClaudeAccountStat]) -> some View {
+    func claudeAccountQuotas(_ accounts: [ClaudeAccountReport]) -> some View {
         let shown = accounts.liveFirst.filter { !claudeHideSignedOut || $0.isSignedIn }
         VStack(alignment: .leading, spacing: 12) {
             Text(L("额度 · 按账号"))
@@ -2335,7 +2335,7 @@ extension PanelView {
     }
 
     @ViewBuilder
-    func claudeQuotaStatus(_ stat: ClaudeStat) -> some View {
+    func claudeQuotaStatus(_ stat: ClaudeReport) -> some View {
         // 读数的来源是一起刷新的：只要还有一个窗口是新的，其余过期的只是窗口翻篇（行上写「已重置」）
         let hasFreshQuota = (stat.fiveHourPct != nil && stat.fiveHourStale != true) ||
             (stat.weekPct != nil && stat.weekStale != true) ||

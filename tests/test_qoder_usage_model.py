@@ -19,9 +19,9 @@ class QoderModelTests(TestCase):
         self.assertNotIn("forKey: .qoder)", decode)
     def test_each_qoder_card_reads_only_its_own_selected_range(self):
         source = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "Tokei/Sources/Tokei").glob("PanelView*.swift")))
-        cards_start = source.index("func toolCards(for u: Usage)")
+        cards_start = source.index("func toolCards(for u: UsageSnapshot)")
         # toolCards 之后紧跟的是总览页（表盘 + 头卡 + 工具列表）的构建函数。
-        cards_end = source.index("private func dialTools(for u: Usage", cards_start)
+        cards_end = source.index("private func dialTools(for u: UsageSnapshot", cards_start)
         cards = source[cards_start:cards_end]  # 工具卡片的构建函数
         self.assertIn("active: qoderR.callCount > 0 || qoderR.inputTokens + qoderR.cachedTokens + qoderR.outputTokens > 0", cards)
         self.assertIn("active: qoderWorkR.callCount > 0 || qoderWorkR.totalTokens > 0", cards)
@@ -47,8 +47,8 @@ class QoderModelTests(TestCase):
         sync = sync_source_text()
         self.assertIn("add(\\.qodercliStat.periods)", sync)
         self.assertIn("add(\\.qodercliCNStat.periods)", sync)
-        merge_start = sync.index("extension QoderRange: SyncAbsorbing")
-        merge_end = sync.index("extension QoderIdeRange: SyncAbsorbing", merge_start)
+        merge_start = sync.index("extension QoderSpan: SyncAbsorbing")
+        merge_end = sync.index("extension QoderIdeSpan: SyncAbsorbing", merge_start)
         merge = sync[merge_start:merge_end]  # QoderRange 的同步合并实现
         for statement in ("cacheReadTokens += o.cacheReadTokens", "cacheWriteTokens += o.cacheWriteTokens", "creditPoints += o.creditPoints"):
             self.assertIn(statement, merge)

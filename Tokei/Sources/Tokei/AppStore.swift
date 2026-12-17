@@ -29,14 +29,14 @@ final class RefreshTimestampModel: ObservableObject {
 }
 
 final class Store: ObservableObject {
-    @Published var usage: Usage? { didSet { usageRevision &+= 1 } }
+    @Published var usage: UsageSnapshot? { didSet { usageRevision &+= 1 } }
     /// `usage` 每被赋值一次加一：面板拿它当缓存键（背景色等），不用逐字段比较整份用量。
     private(set) var usageRevision = 0
     /// 面板视图树的隐藏闸门：面板收起后不再把 Store 的变化转发给视图树，见 `StoreGate`。
     lazy var gate = StoreGate(source: objectWillChange)
     let panelTrimModel = PanelTrimModel()
-    @Published var localUsage: Usage? { didSet { recordResetEvidence(localUsage) } }
-    @Published var allDevicesUsage: Usage?
+    @Published var localUsage: UsageSnapshot? { didSet { recordResetEvidence(localUsage) } }
+    @Published var allDevicesUsage: UsageSnapshot?
     let refreshTimestamp = RefreshTimestampModel()
     var lastUpdated: String {
         get { refreshTimestamp.lastUpdated }
@@ -93,7 +93,7 @@ final class Store: ObservableObject {
     var onHidePanel: (() -> Void)?
     var onStatusNeedsRefresh: (() -> Void)?
     var onDynamicSettingsChanged: (() -> Void)?
-    var onLocalUsageObserved: ((Usage) -> Void)?
+    var onLocalUsageObserved: ((UsageSnapshot) -> Void)?
     var onQuotaAlertActiveTools: (() -> Set<String>)?
     var onRefreshSettled: (() -> Void)?
 
@@ -150,7 +150,7 @@ final class Store: ObservableObject {
         isRefreshing = refreshInFlight
     }
 
-    private static func fingerprint(_ usage: Usage) -> String {
+    private static func fingerprint(_ usage: UsageSnapshot) -> String {
         autoreleasepool {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
@@ -206,7 +206,7 @@ final class Store: ObservableObject {
 
     /// 本机读到的周额度交给额外重置提醒做佐证（周额度提前回满 = 发生了额外重置，见 `ResetLocalEvidence`）。
     /// 只看本机读数；离屏截图和只读 fixture 不记。
-    private func recordResetEvidence(_ usage: Usage?) {
+    private func recordResetEvidence(_ usage: UsageSnapshot?) {
         guard let usage, !offline, !RenderMode.offscreen else { return }
         let now = Int(Date().timeIntervalSince1970)
         let codex = usage.codexStat
@@ -316,7 +316,7 @@ final class Store: ObservableObject {
         }
     }
 
-    private func mergePeersAndPublish(local: Usage, isFullRefresh: Bool) {
+    private func mergePeersAndPublish(local: UsageSnapshot, isFullRefresh: Bool) {
         if mergeInFlight {
             if isFullRefresh {
                 pendingFullMergeLocal = local
@@ -449,7 +449,7 @@ final class Store: ObservableObject {
     private var pendingPeerReloadAfterRefresh = false
     /// 串行化完整刷新与仅重读 peers 的合并发布，防止并发交错或旧结果覆盖新结果。
     private var mergeInFlight = false
-    private var pendingFullMergeLocal: Usage?
+    private var pendingFullMergeLocal: UsageSnapshot?
     private var pendingPeerReloadDuringMerge = false
     /// 同步成功后直接复用本机刷新结果的最长有效期（秒）；过期或上次失败时走完整刷新。
     static let syncLocalReuseTTL: TimeInterval = 60
@@ -463,13 +463,13 @@ final class Store: ObservableObject {
     /// Codex 额度和模型 token 统计只用本机；Claude 额度本机读不到时，由其他设备合并进来，
     /// 所以三个 Claude 额度取合并后的值（没开同步或没有 peer 时，两者相同）。
     /// 这次记下的 Claude 额度是哪个账号的：只有两个以上账号、且额度读数来自本机当前登录的那个账号时才标。
-    private static func liveClaudeOrg(_ usage: Usage, source: Usage) -> String? {
+    private static func liveClaudeOrg(_ usage: UsageSnapshot, source: UsageSnapshot) -> String? {
         guard let live = usage.claudeStat.accountRows?.first(where: { $0.isSignedIn }),
               live.quotaUpdatedAt == source.claudeStat.quotaUpdatedAt else { return nil }
         return live.orgKey
     }
 
-    private func recordQuotaHistory(_ usage: Usage, claudeQuotaSource: Usage) {
+    private func recordQuotaHistory(_ usage: UsageSnapshot, claudeQuotaSource: UsageSnapshot) {
         let claudeRange = usage.claudeStat.periods.get(.today)
         let codexRange = usage.codexStat.periods.get(.today)
         let claudeModels = claudeRange.modelRows.reduce(into: [String: Int]()) { totals, model in
@@ -557,7 +557,7 @@ final class Store: ObservableObject {
     }
 
     static func shouldReuseLocalUsageAfterSync(
-        localUsage: Usage?,
+        localUsage: UsageSnapshot?,
         lastLocalSuccessAt: Date?,
         lastRefreshFailed: Bool,
         now: Date = Date(),

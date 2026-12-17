@@ -14,9 +14,9 @@ enum UsageCardOrdering {
     }
     /// 工具 id → 当前范围里这张卡片的 token 数。口径和各自的卡片一致；
     /// 额度百分比、credits、上下文窗口大小都不是用量，不算。
-    private static let tokenCounters: [String: (Usage, RangeKey) -> Int] = {
+    private static let tokenCounters: [String: (UsageSnapshot, TimeSpan) -> Int] = {
         /// 输入 + 输出 + 缓存读写 + 推理，是大多数工具卡片的合计口径。
-        func everything(_ r: TokenUsageRange) -> Int { r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens }
+        func everything(_ r: TokenUsageSpan) -> Int { r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens }
         return [
             "claude": { $0.claudeStat.periods.get($1).tokensReported },
             "codex": { u, k in u.codexStat.periods.get(k).tokensReported + (u.codexStat.reservePeriods?.get(k).tokensReported ?? 0) },
@@ -70,7 +70,7 @@ enum UsageCardOrdering {
     }()
 
     /// 某张卡在这个范围里的 token；不认识的工具 id 算 0。
-    static func tokens(for id: String, usage: Usage, range: RangeKey) -> Int {
+    static func tokens(for id: String, usage: UsageSnapshot, range: TimeSpan) -> Int {
         guard let count = tokenCounters[id] else { return 0 }
         return count(usage, range)
     }

@@ -87,11 +87,11 @@ private enum Sample {
     static var seconds: Int { Int(now.timeIntervalSince1970) }
 
     /// Usage 必需的 7 个工具、各区间为零；Claude 今日输入可调。
-    static func usage(claudeTodayIn: Int = 0, _ edit: (inout ClaudeStat) -> Void = { _ in }) throws -> Usage {
+    static func usage(claudeTodayIn: Int = 0, _ edit: (inout ClaudeReport) -> Void = { _ in }) throws -> UsageSnapshot {
         let zero: [String: Any] = ["hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0,
                                    "thoughts": 0, "reason": 0, "cost": 0, "sessions": 0, "models": [],
                                    "tasks": 0, "completed": 0, "failed": 0, "tokens": 0]
-        var ranges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, zero) })
+        var ranges = Dictionary(uniqueKeysWithValues: TimeSpan.allCases.map { ($0.rawValue, zero) })
         var payload: [String: Any] = [:]
         for tool in ["codex", "gemini", "grok", "hermes", "openclaw", "opencode"] {
             payload[tool] = ["ranges": ranges]
@@ -100,18 +100,18 @@ private enum Sample {
         today["in"] = claudeTodayIn
         ranges["today"] = today
         payload["claude"] = ["ranges": ranges, "session_name": "", "session_total": 0]
-        var usage = try Usage.decode(from: JSONSerialization.data(withJSONObject: payload))
+        var usage = try UsageSnapshot.decode(from: JSONSerialization.data(withJSONObject: payload))
         edit(&usage.claudeStat)
         return usage
     }
 
-    static func peer(_ id: String, _ usage: Usage, writtenAt: Date = now) -> PeerDevice {
+    static func peer(_ id: String, _ usage: UsageSnapshot, writtenAt: Date = now) -> PeerDevice {
         let bounds = SyncManager.currentRangeBounds(now: writtenAt)
         return PeerDevice(deviceId: id, lastSync: writtenAt, usage: usage,
                           rangeBounds: Dictionary(uniqueKeysWithValues: bounds.map { ($0.key.rawValue, $0.value) }))
     }
 
-    static func merged(_ local: Usage, _ peers: PeerDevice...) -> Usage {
+    static func merged(_ local: UsageSnapshot, _ peers: PeerDevice...) -> UsageSnapshot {
         SyncManager.merge(local: local, peers: peers, now: now)
     }
 }
@@ -126,7 +126,7 @@ private enum MergeChecks {
                        "percentage_used": null, "unit": "credits"}],
          "source": "mcp", "updated": 1786650000, "stale": false}
         """#
-        let quota = try JSONDecoder().decode(QwenWorkQuota.self, from: Data(json.utf8))
+        let quota = try JSONDecoder().decode(QwenWorkQuotaReport.self, from: Data(json.utf8))
         try require(quota.isAvailable && quota.remainingPoints == 2100, "绝对余额没解成可用 2100")
         try require(quota.remainingPercentage == nil, "没有百分比却解出了百分比")
         try require(quota.segmentRows.count == 1 && quota.segmentRows[0].totalPoints == 0
@@ -166,7 +166,7 @@ private enum MergeChecks {
 
     static func claudeQuotaFreshness() throws {
         let none = try Sample.usage()
-        func adopt(_ edit: (inout ClaudeStat) -> Void) throws -> ClaudeStat {
+        func adopt(_ edit: (inout ClaudeReport) -> Void) throws -> ClaudeReport {
             Sample.merged(none, Sample.peer("cloud", try Sample.usage(edit))).claudeStat
         }
         // 写入时说没过期，但已是 31 分钟前：按现在算过期；没值的窗口不算过期
@@ -232,7 +232,7 @@ private enum MergeChecks {
     }
 
     static func claudeWebToolCounts() throws {
-        let row = try JSONDecoder().decode(ClaudeModelStat.self, from: Data(
+        let row = try JSONDecoder().decode(ClaudeModelRow.self, from: Data(
             #"{"name":"Haiku 5.5","in":10,"out":2,"cr":0,"cw":0,"cost":0.01,"pin":0.1,"pout":0.5}"#.utf8))
         try require(row.webSearchCount == nil && row.webFetchCount == nil, "老快照的模型行应解出空的次数")
         var searches = row; searches.webSearchCount = 2
@@ -257,17 +257,17 @@ private enum MergeChecks {
         try require(merged.claudeStat.periods.all?.inputTokens == 7, "「全部」没合并")
         // 对端没写某个区间的边界：这个区间不合并
         var partial = Sample.peer("partial", try Sample.usage(claudeTodayIn: 5))
-        partial.rangeBounds.removeValue(forKey: RangeKey.today.rawValue)
+        partial.rangeBounds.removeValue(forKey: TimeSpan.today.rawValue)
         try require(Sample.merged(try Sample.usage(), partial).claudeStat.periods.today.inputTokens == 0, "没有边界的区间被合并了")
     }
 
     static func providerQuotaChoice() throws {
-        func quota(updated: Int, live: Bool, stale: Bool = false) throws -> ProviderQuotaStat {
+        func quota(updated: Int, live: Bool, stale: Bool = false) throws -> ProviderQuotaReport {
             let window = live ? #"[{"id":"w","usage_known":true,"used_pct":30,"reset":\#(Sample.seconds + 600)}]"# : "[]"
             let json = #"{"available":true,"windows":\#(window),"updated":\#(updated),"stale":\#(stale)}"#
-            return try JSONDecoder().decode(ProviderQuotaStat.self, from: Data(json.utf8))
+            return try JSONDecoder().decode(ProviderQuotaReport.self, from: Data(json.utf8))
         }
-        func pick(_ mine: ProviderQuotaStat, _ theirs: ProviderQuotaStat) throws -> Int? {
+        func pick(_ mine: ProviderQuotaReport, _ theirs: ProviderQuotaReport) throws -> Int? {
             var local = try Sample.usage(); local.grokBotStat.quotaSnapshot = mine
             var remote = try Sample.usage(); remote.grokBotStat.quotaSnapshot = theirs
             return Sample.merged(local, Sample.peer("p", remote)).grokBotStat.quotaSnapshot.updatedEpoch
@@ -283,7 +283,7 @@ private enum MergeChecks {
                     "平手且本机过期时没换成不过期的对端")
         try require(Sample.merged(freshRemote, Sample.peer("p", staleLocal)).grokBotStat.quotaSnapshot.staleFlag == false,
                     "平手时过期的对端换掉了不过期的本机")
-        try require(try pick(quota(updated: 100, live: true), ProviderQuotaStat()) == 100, "没数据的对端换掉了本机")
+        try require(try pick(quota(updated: 100, live: true), ProviderQuotaReport()) == 100, "没数据的对端换掉了本机")
     }
 
     static func modelNameUnion() throws {
@@ -324,7 +324,7 @@ private enum PeerChecks {
             let zero: [String: Any] = ["hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0, "thoughts": 0,
                                        "reason": 0, "cost": 0, "sessions": 0, "models": [], "tasks": 0,
                                        "completed": 0, "failed": 0, "tokens": 0]
-            var ranges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, zero) })
+            var ranges = Dictionary(uniqueKeysWithValues: TimeSpan.allCases.map { ($0.rawValue, zero) })
             for tool in ["codex", "gemini", "grok", "hermes", "openclaw", "opencode"] { object[tool] = ["ranges": ranges] }
             var today = zero; today["in"] = claudeTodayIn; ranges["today"] = today
             object["claude"] = ["ranges": ranges, "session_name": "", "session_total": 0]
@@ -344,7 +344,7 @@ private enum PeerChecks {
         let first = manager.loadPeers()
         try require(first.issues.isEmpty && first.peers.map(\.deviceId) == ["peer"],
                     "本机快照（大小写不同）没被跳过，或读错了：\(first.peers.map(\.deviceId)) \(first.issues.map(\.summary))")
-        try require(first.peers[0].rangeBounds[RangeKey.today.rawValue] == SyncManager.currentRangeBounds()[.today],
+        try require(first.peers[0].rangeBounds[TimeSpan.today.rawValue] == SyncManager.currentRangeBounds()[.today],
                     "没有边界的老快照没按写入时刻推算区间")
         let merged = SyncManager.merge(local: try Sample.usage(), peers: first.peers)
         try require(merged.claudeStat.periods.today.inputTokens == 5, "老快照的今日没合并")

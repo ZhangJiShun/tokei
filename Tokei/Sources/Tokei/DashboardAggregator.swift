@@ -2,7 +2,7 @@ import Foundation
 
 /// Pure Foundation aggregation helpers for Dashboard daily costs, streaks, and per-model breakdowns.
 enum DashboardAggregator {
-    static func rangeKey(for period: WrappedPeriod) -> RangeKey {
+    static func rangeKey(for period: WrappedPeriod) -> TimeSpan {
         switch period {
         case .day: return .today
         case .week: return .week
@@ -172,7 +172,7 @@ enum DashboardAggregator {
         return (maxRun, current)
     }
 
-    static func usageModels(from usage: Usage, period: WrappedPeriod) -> [ModelCost] {
+    static func usageModels(from usage: UsageSnapshot, period: WrappedPeriod) -> [ModelCost] {
         let key = rangeKey(for: period)
         var out: [ModelCost] = []
 
@@ -294,7 +294,7 @@ enum DashboardAggregator {
         }
     }
 
-    static func appendTokenModels(_ models: [TokenModelStat], tool: String, suffix: String,
+    static func appendTokenModels(_ models: [TokenModelRow], tool: String, suffix: String,
                                   reasonIncludedInOutput: Bool = false,
                                   to out: inout [ModelCost]) {
         for model in models {
@@ -323,16 +323,16 @@ enum DashboardAggregator {
                          cost_per_k: costPerK, out_ratio: outRatio, cost_cny: cost_cny)
     }
 
-    static func usageTotalTokens(_ usage: Usage, _ key: RangeKey) -> Int {
+    static func usageTotalTokens(_ usage: UsageSnapshot, _ key: TimeSpan) -> Int {
         UsageMetrics.totalTokens(in: usage, range: key)
     }
 
-    static func usageTotalCost(_ usage: Usage, _ key: RangeKey) -> Double {
+    static func usageTotalCost(_ usage: UsageSnapshot, _ key: TimeSpan) -> Double {
         UsageMetrics.totalCost(in: usage, range: key)
     }
 
     static func tokenModelTotal(
-        _ m: TokenModelStat,
+        _ m: TokenModelRow,
         reasonIncludedInOutput: Bool = false
     ) -> Int {
         m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens + (reasonIncludedInOutput ? 0 : m.reasoningTokens)

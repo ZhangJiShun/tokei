@@ -280,7 +280,7 @@ final class WakeOrchestrator: ObservableObject {
     // MARK: - 外部联动事件
 
     /// 采集器每轮读到 Codex 额度后喂入（含 `auth_expired` 信号）。
-    func observeCodex(_ codex: CodexStat) {
+    func observeCodex(_ codex: CodexReport) {
         let snapshot = WakeExternalQuota(
             reset5h: codex.fiveHourIsStale == true ? nil : codex.fiveHourResetTime,
             weekUsed: codex.weekIsStale == true ? nil : codex.weekPercent,

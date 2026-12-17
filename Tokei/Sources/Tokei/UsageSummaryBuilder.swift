@@ -79,7 +79,7 @@ enum UsageSummaryBuilder {
 
     // MARK: - 复制出去的文字
 
-    static func text(usage: Usage, range: RangeKey, visibility: UsageToolVisibility,
+    static func text(usage: UsageSnapshot, range: TimeSpan, visibility: UsageToolVisibility,
                      updated: String? = nil) -> String {
         let lines = toolLines(usage: usage, range: range, visibility: visibility)
         var rows = [L("Tokei 用量 · %@", range.label)]
@@ -142,12 +142,12 @@ enum UsageSummaryBuilder {
 
     // MARK: - 每个工具一行
 
-    static func line(forToolID id: String, usage: Usage, range: RangeKey,
+    static func line(forToolID id: String, usage: UsageSnapshot, range: TimeSpan,
                      visibility: UsageToolVisibility) -> Line? {
         toolLines(usage: usage, range: range, visibility: visibility).first { $0.id == id }
     }
 
-    static func toolLines(usage: Usage, range: RangeKey, visibility: UsageToolVisibility) -> [Line] {
+    static func toolLines(usage: UsageSnapshot, range: TimeSpan, visibility: UsageToolVisibility) -> [Line] {
         catalog.flatMap { entry -> [Line] in
             guard visibility[keyPath: entry.shown] else { return [] }
             return entry.lines(usage, range).filter { !$0.isEmpty }
@@ -157,18 +157,18 @@ enum UsageSummaryBuilder {
     /// 一个工具在汇总里的位置、开关和取数方式。顺序就是输出顺序。
     private struct Entry {
         let shown: KeyPath<UsageToolVisibility, Bool>
-        let lines: (Usage, RangeKey) -> [Line]
+        let lines: (UsageSnapshot, TimeSpan) -> [Line]
     }
 
     private static func one(_ shown: KeyPath<UsageToolVisibility, Bool>,
-                            _ make: @escaping (Usage, RangeKey) -> Line?) -> Entry {
+                            _ make: @escaping (UsageSnapshot, TimeSpan) -> Line?) -> Entry {
         Entry(shown: shown) { usage, range in make(usage, range).map { [$0] } ?? [] }
     }
 
     /// 普通 token 类工具：只差 id、名字和取哪份数据。
     private static func plain(_ shown: KeyPath<UsageToolVisibility, Bool>, _ id: String, _ name: String,
                               _ policy: TokenPolicy = .standard,
-                              _ ranges: @escaping (Usage) -> TokenUsageRanges) -> Entry {
+                              _ ranges: @escaping (UsageSnapshot) -> TokenUsageSpans) -> Entry {
         one(shown) { usage, range in tokenLine(id: id, name: name, ranges(usage).get(range), policy) }
     }
 
@@ -209,15 +209,15 @@ enum UsageSummaryBuilder {
     private static func positive(_ value: Int) -> Int? { value > 0 ? value : nil }
     private static func positive(_ value: Double) -> Double? { value > 0 ? value : nil }
 
-    private static func claudeLine(_ r: ClaudeRange) -> Line {
+    private static func claudeLine(_ r: ClaudeSpan) -> Line {
         Line(id: "claude", name: "Claude Code", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens,
              sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens,
              hit: positive(r.cacheHitRate))
     }
 
     /// Codex 后面紧跟 Luna Reserve（采集器有 reserve 数据时）。
-    private static func codexLines(_ usage: Usage, _ range: RangeKey) -> [Line] {
-        func make(_ id: String, _ name: String, _ r: CodexRange) -> Line {
+    private static func codexLines(_ usage: UsageSnapshot, _ range: TimeSpan) -> [Line] {
+        func make(_ id: String, _ name: String, _ r: CodexSpan) -> Line {
             Line(id: id, name: name, cost: r.costUSD, tokens: r.tokensReported, sessions: r.sessionCount,
                  input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens,
                  reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
@@ -229,14 +229,14 @@ enum UsageSummaryBuilder {
         return lines
     }
 
-    private static func geminiLine(_ r: GeminiRange) -> Line {
+    private static func geminiLine(_ r: GeminiSpan) -> Line {
         Line(id: "gemini", name: "Gemini", cost: r.costUSD, tokens: r.inputTokens + r.cachedTokens + r.outputTokens + r.thoughtTokens,
              sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens,
              reason: positive(r.thoughtTokens), hit: positive(r.cacheHitRate))
     }
 
     /// Cursor、z.ai 这类账号级数据：每一项都是有才写。
-    private static func accountLine(id: String, name: String, _ r: TokenUsageRange) -> Line {
+    private static func accountLine(id: String, name: String, _ r: TokenUsageSpan) -> Line {
         Line(id: id, name: name, cost_cny: (r.costYuan ?? 0) > 0 ? r.costYuan : nil, cost: positive(r.costUSD),
              tokens: positive(r.totalTokens), sessions: positive(r.sessionCount), calls: positive(r.requestCount),
              input: r.hasComponents ? r.inputTokens : nil, output: r.hasComponents ? r.outputTokens : nil,
@@ -244,7 +244,7 @@ enum UsageSummaryBuilder {
              hit: positive(r.cacheHitRate))
     }
 
-    private static func grokLine(_ r: GrokRange) -> Line {
+    private static func grokLine(_ r: GrokSpan) -> Line {
         let itemized = r.hasUsageDetail
         return Line(id: "grok", name: "Grok", cost: positive(r.costUSD),
                     tokens: itemized ? r.inputTokens + r.outputTokens + r.cacheReadTokens + r.reasoningTokens : r.tokensReported,
@@ -254,9 +254,9 @@ enum UsageSummaryBuilder {
     }
 
     /// Grok Bot：token、成本来自账号用量；会话、调用先看本机记录，没有再用账号的。
-    private static func grokBotLine(_ usage: Usage, _ range: RangeKey) -> Line {
+    private static func grokBotLine(_ usage: UsageSnapshot, _ range: TimeSpan) -> Line {
         let local = usage.grokBotStat.periods.get(range)
-        let account = usage.grokBotStat.quotaSnapshot.usageStats?.periods.get(range) ?? TokenUsageRange()
+        let account = usage.grokBotStat.quotaSnapshot.usageStats?.periods.get(range) ?? TokenUsageSpan()
         return Line(id: "grok-bot", name: "Grok Bot",
                     cost_cny: (account.costYuan ?? 0) > 0 ? account.costYuan : nil, cost: positive(account.costUSD),
                     tokens: positive(account.totalTokens),
@@ -269,37 +269,37 @@ enum UsageSummaryBuilder {
     }
 
     /// Doubao Work 没有 token，只看活动：有活动才出现。
-    private static func doubaoWorkLine(_ stat: DoubaoWorkStat, _ range: RangeKey) -> Line? {
+    private static func doubaoWorkLine(_ stat: DoubaoWorkReport, _ range: TimeSpan) -> Line? {
         guard stat.hasActivity else { return nil }
         return Line(id: "doubaowork", name: "Doubao Work", sessions: stat.periods.get(range).sessionCount,
-                    extra: stat.quotaSnapshot?.summary, activityLabel: DoubaoWorkStat.activityLabel(for: range),
+                    extra: stat.quotaSnapshot?.summary, activityLabel: DoubaoWorkReport.activityLabel(for: range),
                     sourceCaption: stat.displaySourceCaption)
     }
 
-    private static func qoderDesktopLine(_ r: QoderIdeRange) -> Line {
+    private static func qoderDesktopLine(_ r: QoderIdeSpan) -> Line {
         // 「命中率」那一格放的是上下文占用 ctx。
         Line(id: "qoder", name: "Qoder Desktop", tokens: r.inputTokens + r.cachedTokens + r.outputTokens, sessions: r.sessionCount,
              calls: r.callCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens, hit: positive(r.contextFill))
     }
 
-    private static func qoderWorkLine(_ r: QoderRange) -> Line {
+    private static func qoderWorkLine(_ r: QoderSpan) -> Line {
         Line(id: "qoderwork", name: "QoderWork", tokens: r.inputTokens + r.outputTokens, sessions: r.sessionCount, calls: r.callCount,
              input: r.inputTokens, output: r.outputTokens)
     }
 
-    private static func qoderCliLine(id: String, name: String, _ r: QoderRange) -> Line {
+    private static func qoderCliLine(id: String, name: String, _ r: QoderSpan) -> Line {
         Line(id: id, name: name, tokens: r.totalTokens, sessions: r.sessionCount, calls: r.callCount,
              input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens, hit: positive(r.cacheHitRate),
              extra: r.creditPoints > 0 ? "\(Fmt.credits(r.creditPoints)) Credits" : nil)
     }
 
-    private static func hermesLine(_ r: HermesRange) -> Line {
+    private static func hermesLine(_ r: HermesSpan) -> Line {
         Line(id: "hermes", name: "Hermes", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens,
              sessions: r.sessionCount, input: r.inputTokens, output: r.outputTokens, cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens,
              reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
     }
 
-    private static func openClawLine(_ r: OpenClawRange) -> Line {
+    private static func openClawLine(_ r: OpenClawSpan) -> Line {
         Line(id: "openclaw", name: "OpenClaw", cost: r.costUSD, tokens: r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.reasoningTokens,
              sessions: r.sessionCount, calls: positive(r.taskCount), input: r.inputTokens, output: r.outputTokens,
              cacheRead: r.cacheReadTokens, cacheWrite: r.cacheWriteTokens, reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
@@ -313,7 +313,7 @@ enum UsageSummaryBuilder {
         static let standard = TokenPolicy()
     }
 
-    private static func tokenLine(id: String, name: String, _ r: TokenUsageRange, _ policy: TokenPolicy) -> Line {
+    private static func tokenLine(id: String, name: String, _ r: TokenUsageSpan, _ policy: TokenPolicy) -> Line {
         let total = r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + (policy.reasonInsideOutput ? 0 : r.reasoningTokens)
         return Line(id: id, name: name,
                     cost_cny: policy.cost ? r.costYuan : nil, cost: policy.cost ? r.costUSD : nil,
@@ -324,7 +324,7 @@ enum UsageSummaryBuilder {
     }
 
     /// Copilot 只知道输出：输入、缓存、成本、命中率都不写，标「仅输出」；什么都没有时整行不出现。
-    private static func copilotLine(_ r: TokenUsageRange) -> Line? {
+    private static func copilotLine(_ r: TokenUsageSpan) -> Line? {
         let total = r.outputTokens + r.reasoningTokens
         guard total != 0 || r.sessionCount != 0 || r.creditPoints != 0 else { return nil }
         let premium = r.creditPoints > 0 ? " · \(Fmt.credits(r.creditPoints)) Premium Requests" : ""

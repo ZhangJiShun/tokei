@@ -1,6 +1,6 @@
 # 用量数据模型：行为规格
 
-`Tokei/Sources/Tokei/Model.swift` 把采集器输出的 JSON（`~/.tokei/last_usage.json`、同步目录里各设备的快照）解成 `Usage`，并放着全 App 共用的数字、时间、金额写法（`Fmt`、`nativeMoney`）。
+`Tokei/Sources/Tokei/Model.swift` 把采集器输出的 JSON（`~/.tokei/last_usage.json`、同步目录里各设备的快照）解成 `UsageSnapshot`，并放着全 App 共用的数字、时间、金额写法（`Fmt`、`nativeMoney`）。
 
 这一层是**数据接口**：字段名、可缺性、默认值、坏数据怎么处理，必须和采集器、旧快照保持一致，旧文件要能照常解开。改字段先改本页，再改采集器和代码。
 
@@ -18,13 +18,13 @@
 | **宽** | 为空 | 当成没写（为空），不影响别的字段 |
 | **宽 x** | 取 x | 取 x |
 
-「失败」会一路往上传：哪一层用了「宽」接住，就到那一层为止；否则整份 `Usage` 解不开（同步快照这台设备不计入，本机数据保留上一份）。
+「失败」会一路往上传：哪一层用了「宽」接住，就到那一层为止；否则整份 `UsageSnapshot` 解不开（同步快照这台设备不计入，本机数据保留上一份）。
 
 编码（`JSONEncoder`）输出全部存储字段，空的可选字段不写。App 用排序键编码后的哈希判断「用量变没变」，所以编码结果也要稳定。
 
 ## 2. 时间范围与区间表
 
-`RangeKey`：`yesterday, today, week, last_week, month, year, all`（这个先后顺序就是 `allCases`）。界面可选的是 `displayCases`：今日、昨日、本周、上周、本月、本年。标签：今日 / 昨日 / 本周 / 上周 / 本月 / 本年 / 全部。
+`TimeSpan`：`yesterday, today, week, last_week, month, year, all`（这个先后顺序就是 `allCases`）。界面可选的是 `displayCases`：今日、昨日、本周、上周、本月、本年。标签：今日 / 昨日 / 本周 / 上周 / 本月 / 本年 / 全部。
 
 每个工具的 `ranges` 是一张区间表，键是上面七个名字：
 
@@ -34,44 +34,44 @@
 
 ## 3. 各工具的区间
 
-### Claude（`ClaudeRange`）
+### Claude（`ClaudeSpan`）
 `hit, in, out, cr, cw, cost, models, sessions` **必**；`perf` **可**。token 合计 = in+out+cr+cw。
-模型行（`ClaudeModelStat`）：`name, in, out, cr, cw, cost, pin, pout` **必**；`pcr, web_searches, web_fetches` **可**。
+模型行（`ClaudeModelRow`）：`name, in, out, cr, cw, cost, pin, pout` **必**；`pcr, web_searches, web_fetches` **可**。
 
-### Codex（`CodexRange`）
+### Codex（`CodexSpan`）
 `hit, in, cached, out, reason, cost, sessions` **默 0**，`models` **默 []**，`perf` **宽**。token 合计 = in+cached+out；「有用量」= 会话或任一计数 > 0（账本里会话删了 token 还在）。
 
-### Gemini（`GeminiRange`）
+### Gemini（`GeminiSpan`）
 `hit, in, out, cached, thoughts, cost, models, sessions` **必**；`perf` **可**。模型行 `name, in, out, cached, thoughts, cost, pin, pout` **必**，`pcr` **可**。
 
-### Grok（`GrokRange`）
+### Grok（`GrokSpan`）
 `tokens, hit, in, out, cr, cw, reason, cost, usage_calls, usage_sessions, sessions` **默 0**，`usage_available` **默 false**，`models` **默 []**，`perf` **宽**；`turns, tools, duration, ctx_used, ctx_window, ctx, errors, cancellations, ttft, response` **可**。
 
-### Qoder CLI / QoderWork / Grok Bot 本机（`QoderRange`）
+### Qoder CLI / QoderWork / Grok Bot 本机（`QoderSpan`）
 `in, out, cr, cw, credits, usage_calls, hit, sessions, calls, sub_agents, turns, duration, ctx, tools, est` **默 0**，`usage_available` **默 false**，`models` **默 []**，`perf` **宽**。
 
-### Qoder Desktop（`QoderIdeRange`）
+### Qoder Desktop（`QoderIdeSpan`）
 `in, out, cached, sessions, sub_agents, calls, messages, ctx, duration` 全部 **默 0**。
 
-### Hermes（`HermesRange`）
+### Hermes（`HermesSpan`）
 `hit, in, out, cr, cw, reason, cost, sessions, models` **必**；`perf` **可**。
 
-### OpenClaw（`OpenClawRange`）
+### OpenClaw（`OpenClawSpan`）
 `tasks, completed, failed` **必**；`hit, in, out, cr, cw, reason, cost, sessions` **默 0**，`models` **默 []**，`perf` **宽**。
 
-### 通用 token 类（`TokenUsageRange`）
+### 通用 token 类（`TokenUsageSpan`）
 `tokens, hit, in, out, cr, cw, reason, cost, credits, requests, sessions` **默 0**，`models` **默 []**；`cost_cny, coverage` **可**；`perf` **宽**。token 合计：`tokens` > 0 用它，否则 in+out+cr+cw+reason。
 
-### 通用模型行（`TokenModelStat`）
+### 通用模型行（`TokenModelRow`）
 `name` **必**；`model_id, tokens, cost_cny, pref` **可**；`in, out, cr, cw, reason, cost, credits, pin, pout, pcr` **默 0**。行的身份是 `model_id`，没有就用 `name`。
 
-### Doubao Work（`DoubaoWorkRange`）
+### Doubao Work（`DoubaoWorkSpan`）
 `sessions` **宽 0**（负数按 0），`session_ids` **宽**。会话 ID 必须全是 64 位十六进制才保留，转小写、去重、排序；有一个不合格就整列丢掉（nil = 不知道是哪些会话）。
 两台设备合并：两边 ID 列表都「完整」（个数等于会话数，或会话 0 且列表为空）时取并集；否则只能取较大的会话数（云端缓存会重叠，不能相加）。
 
-## 4. 速度（`PerfStat` / `PerfModelStat`）
+## 4. 速度（`SpeedReading` / `ModelSpeedReading`）
 
-字段：`tps, n` **必**；`ttft, o, g, tn, th, en, estimated` **可**；`PerfStat` 另有按模型的 `models` **可**。`PerfStat` 是不可变的引用类型（一百多处引用，值类型会把 `Usage` 撑大），相等 = 总体与按模型都相等。
+字段：`tps, n` **必**；`ttft, o, g, tn, th, en, estimated` **可**；`SpeedReading` 另有按模型的 `models` **可**。`SpeedReading` 是不可变的引用类型（一百多处引用，值类型会把 `UsageSnapshot` 撑大），相等 = 总体与按模型都相等。
 
 按模型名找速度：先精确匹配；找不到时只比小写字母和数字（`GLM-5.3` 与 `glm 5.3` 视为同一个）。
 
@@ -88,37 +88,37 @@
 
 | 类型 | 字段规则 |
 |---|---|
-| `ClaudeStat` | `ranges, session_name, session_total` **必**；`q5, q5_reset, q7, q7_reset, qf, qf_reset, q_updated, q5_stale, q7_stale, qf_stale, subscription_until, subscription_source, billing_type, billing_interval, subscription_created_at, subscription_details_url, accounts` **可** |
-| `ClaudeAccountStat` | `org, number, live` **必**；额度、订阅同上各项与 `email, plan` **可**。身份 = `org`。排序：正在登录的在前，其余按编号 |
-| `CodexStat` | `ranges` **必**；`reserve_ranges, reserve_quota, p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, account, reset_cards, auth_expired` **可**。「有额度数据」= p5、pw、reserve_quota 之一有值或重置卡张数 > 0 |
-| `CodexAccountInfo` | `email, subscription_until` **可** |
-| `CodexResetCards` | `count, expires` **必**，`updated` **可** |
-| `CodexReserveQuota` | `used_percent, resets_at, window_minutes, plan, updated, stale` **可** |
-| `GeminiStat`、`HermesStat`、`OpenClawStat`、`TokenUsageStat` | `ranges` **必** |
-| `GrokStat` | `ranges` **必**；`products` **默 []**；`model, pct, reset, plan, window, source, q_updated, stale, auth_expired` **可**。产品行：`name` **必**，`pct` **可** |
-| `QoderStat`、`QoderIdeStat` | `ranges` **必**，`model` **可** |
-| `KimiCodeStat` | `ranges` **必**；`p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan` **可**。有额度 = p5 或 pw 有值；有过期读数 = 任一 stale 为真 |
-| `OpenCodeStat` | `ranges` **必**。`quota` 是对象且含 `available` 或 `status` 键时按 `ProviderQuotaStat` 解（解不开则整个 OpenCode 失败）；空对象、缺失或不是对象 = 没开额度查询（nil） |
-| `GrokBotStat` | `ranges`（Qoder 区间）**宽 空表**，`quota` **宽 空额度** |
-| `DevinStat`（MiniMax 同形） | `ranges`（通用区间）**宽 空表**，`quota` **宽 空额度**；两半互不兜底 |
-| `DoubaoWorkStat` | `ranges` **宽 空表**，`source, updated, quota` **宽** |
+| `ClaudeReport` | `ranges, session_name, session_total` **必**；`q5, q5_reset, q7, q7_reset, qf, qf_reset, q_updated, q5_stale, q7_stale, qf_stale, subscription_until, subscription_source, billing_type, billing_interval, subscription_created_at, subscription_details_url, accounts` **可** |
+| `ClaudeAccountReport` | `org, number, live` **必**；额度、订阅同上各项与 `email, plan` **可**。身份 = `org`。排序：正在登录的在前，其余按编号 |
+| `CodexReport` | `ranges` **必**；`reserve_ranges, reserve_quota, p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan, account, reset_cards, auth_expired` **可**。「有额度数据」= p5、pw、reserve_quota 之一有值或重置卡张数 > 0 |
+| `CodexLoginInfo` | `email, subscription_until` **可** |
+| `CodexResetCardSet` | `count, expires` **必**，`updated` **可** |
+| `CodexReserveReading` | `used_percent, resets_at, window_minutes, plan, updated, stale` **可** |
+| `GeminiReport`、`HermesReport`、`OpenClawReport`、`TokenUsageReport` | `ranges` **必** |
+| `GrokReport` | `ranges` **必**；`products` **默 []**；`model, pct, reset, plan, window, source, q_updated, stale, auth_expired` **可**。产品行：`name` **必**，`pct` **可** |
+| `QoderReport`、`QoderIdeReport` | `ranges` **必**，`model` **可** |
+| `KimiCodeReport` | `ranges` **必**；`p5, pw, r5, rw, q_updated, p5_stale, pw_stale, plan` **可**。有额度 = p5 或 pw 有值；有过期读数 = 任一 stale 为真 |
+| `OpenCodeReport` | `ranges` **必**。`quota` 是对象且含 `available` 或 `status` 键时按 `ProviderQuotaReport` 解（解不开则整个 OpenCode 失败）；空对象、缺失或不是对象 = 没开额度查询（nil） |
+| `GrokBotReport` | `ranges`（Qoder 区间）**宽 空表**，`quota` **宽 空额度** |
+| `DevinReport`（MiniMax 同形） | `ranges`（通用区间）**宽 空表**，`quota` **宽 空额度**；两半互不兜底 |
+| `DoubaoWorkReport` | `ranges` **宽 空表**，`source, updated, quota` **宽** |
 
 ## 6. 额度类
 
-### 通用额度（`ProviderQuotaStat`，Antigravity、Cursor、Zed、sub2api、z.ai 及多个工具的 `quota`）
+### 通用额度（`ProviderQuotaReport`，Antigravity、Cursor、Zed、sub2api、z.ai 及多个工具的 `quota`）
 全部字段**宽**：`available` 默 false，`stale` 默 false，`windows`、`details` 默 []（数组里任何一项坏了，整列为空），`status, plan, account, usage, usage_fetch, source, updated` 为空。
 
-- 窗口（`ProviderQuotaWindow`）：`id` **默 ""**，`title` **默 id**（这两项类型不对会让整列窗口失效）；`used_pct, reset, window_minutes, detail, cadence, group, scope, updated, stale` **宽**；`usage_known` **宽 true**。
-- 明细（`ProviderQuotaDetail`）：`label, value` **默 ""**，`secondary` **宽**。
-- `usage_fetch`（`GrokBotUsageFetch`）：`status` **必**，`reported_events, received_events, latest_day, latest_usage, complete_from_day` **可**。
+- 窗口（`ProviderQuotaSlot`）：`id` **默 ""**，`title` **默 id**（这两项类型不对会让整列窗口失效）；`used_pct, reset, window_minutes, detail, cadence, group, scope, updated, stale` **宽**；`usage_known` **宽 true**。
+- 明细（`ProviderQuotaNote`）：`label, value` **默 ""**，`secondary` **宽**。
+- `usage_fetch`（`GrokBotFetchProgress`）：`status` **必**，`reported_events, received_events, latest_day, latest_usage, complete_from_day` **可**。
 - 窗口过期 = 整体过期或窗口自己标了过期；窗口更新时间 = 窗口自己的（取整）否则整体的。
 - 可记入额度历史的读数：整体可用且未过期；窗口 id 非空、用量已知、未过期、已用百分比是 0–100 的有限数、重置时间（若有）晚于现在。记为「剩余 = 100 − 已用」。
 
-### QwenWork（`QwenWorkQuota`）
+### QwenWork（`QwenWorkQuotaReport`）
 全部**宽**：`available, exceeded, is_team, stale` 默 false，`segments` 默 []，`remaining, remaining_pct, expires_at, plan_expiration, shared, source, updated` 为空。分段：`id, kind` **默 ""**，其余（`total, used, remaining, percentage_used, unit, renews_at, expires_at`）**宽**。共享包：`total, used, remaining, percentage_used, unit, expires_at` **宽**；共享包单独显示，不加进个人余额。总量为 0 不代表用完（有的套餐只给剩余点数）。
 
-### 豆包额度（`DoubaoWorkQuota`）
-`version, status` **必**，`updated, balance` **可**，`windows` **默 []**。解开后再校验，不合格整份额度失败（`DoubaoWorkStat` 里当没有额度）：`version` = 1；`status` ∈ connected / login_required / unavailable；窗口 ≤ 2 个、各自合格、类型不重复；额度包合格；已连接时必须有窗口或额度包，且 `updated` > 0。
+### 豆包额度（`DoubaoQuotaSnapshot`）
+`version, status` **必**，`updated, balance` **可**，`windows` **默 []**。解开后再校验，不合格整份额度失败（`DoubaoWorkReport` 里当没有额度）：`version` = 1；`status` ∈ connected / login_required / unavailable；窗口 ≤ 2 个、各自合格、类型不重复；额度包合格；已连接时必须有窗口或额度包，且 `updated` > 0。
 
 - 窗口（全部**必**：`window_type, used_percent, start_time_ms, end_time_ms, less_than_one_percent`）合格：类型 1 或 2；已用是 0–100 的有限数；起止毫秒 ≥ 0，止 ≤ 32503680000000，止为 0 或 ≥ 起。类型 1 = 「5h」，2 = 「周」（id `5h` / `week`）；剩余 = 100 − 已用；重置时刻 = 止（秒），止为 0 则没有；已到重置时刻就不再显示。
 - 额度包（`balance`）：`total` **可**，`summaries, items, has_more` **必**。合格：total 为空或非负有限数；汇总 ≤ 8 条、包 ≤ 20 个、各包合格、汇总剩余非负有限；total 与包至少有一样。汇总行 `category, remaining` **必**。包 `name, category, end_time_ms, time_type` **必**，`used, total, used_percent` **可**；合格：名字 ≤ 40 字、止时刻同窗口范围、用量与总量为空或非负有限、百分比为空或 0–100。
@@ -129,7 +129,7 @@
 - 读数新鲜 = 已连接且 `updated` 在现在之前 30 分钟到之后 5 分钟之间。摘要（只在新鲜时有）：只有额度包时「可用额度 18,900」；否则按类型排列未到重置的窗口，「5h 剩余 87.5% · 周 已用 <1%」（<1% 的写「已用 <1%」，剩余用 `%g`）。
 - 有活动 = 任一范围会话 > 0，或有额度窗口，或有额度包。来源说明：有额度时「账号额度来自豆包官网；会话数来自本机缓存，未提供 Token 用量」，否则「仅统计已缓存的 Agent 会话，未提供 Token 用量」。活动名：累计范围叫「累计会话」，其余「<范围> 新建会话」。
 
-## 7. `Usage`（整份）
+## 7. `UsageSnapshot`（整份）
 
 | 键 → 属性 | 规则 |
 |---|---|
@@ -147,7 +147,7 @@
 
 实现约束（性能，不是接口）：
 
-- 三十多个工具字段放在写时复制的堆存储里，`Usage` 本身只有一排引用；值语义不变。全部内联会超过 30 KB，复制和临时值会撑爆 512 KB 的后台线程栈。
+- 三十多个工具字段放在写时复制的堆存储里，`UsageSnapshot` 本身只有一排引用；值语义不变。全部内联会超过 30 KB，复制和临时值会撑爆 512 KB 的后台线程栈。
 - 解码只走 `Usage.decode(from:)`：在 16 MB 栈的专用线程上做，调用方等它结束。别处不能直接 `JSONDecoder().decode(Usage.self…)`（有守卫测试）。
 
 ## 8. 共用写法（`Fmt`）

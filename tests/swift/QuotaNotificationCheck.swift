@@ -30,7 +30,7 @@ enum RenderMode { static var offscreen = false }
             completion(failDelivery ? LedgerBackupError.unavailable : nil)
         }, clear: { clears += 1 }, attach: { _ in })
         let service = QuotaAlertCoordinator(defaults: defaults, client: client)
-        var usage = try JSONDecoder().decode(Usage.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
+        var usage = try JSONDecoder().decode(UsageSnapshot.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
         let now = Int(Date().timeIntervalSince1970)
         usage.claudeStat.fiveHourPct = 80; usage.claudeStat.quotaUpdatedAt = now - 1801; usage.claudeStat.fiveHourStale = false
         precondition(usage.quotasForPresentation(at: now).claudeStat.fiveHourStale == true)
@@ -45,15 +45,15 @@ enum RenderMode { static var offscreen = false }
         precondition(usage.quotasForPresentation(at: now).claudeStat.fiveHourStale == false)
         usage.claudeStat.quotaUpdatedAt = now - 7201
         precondition(usage.quotasForPresentation(at: now).claudeStat.fiveHourStale == true)
-        usage.antigravityStat = ProviderQuotaStat()
+        usage.antigravityStat = ProviderQuotaReport()
         usage.antigravityStat.isAvailable = true
         usage.antigravityStat.staleFlag = false
         usage.antigravityStat.updatedEpoch = now - 60
         usage.antigravityStat.quotaWindows = [
-            try JSONDecoder().decode(ProviderQuotaWindow.self, from: Data("""
+            try JSONDecoder().decode(ProviderQuotaSlot.self, from: Data("""
             {"id":"antigravity-gemini-5h","title":"Gemini 5h","used_pct":11,"reset":\(now + 3600),"updated":\(now - 60),"stale":false}
             """.utf8)),
-            try JSONDecoder().decode(ProviderQuotaWindow.self, from: Data("""
+            try JSONDecoder().decode(ProviderQuotaSlot.self, from: Data("""
             {"id":"antigravity-gemini-weekly","title":"Gemini 周","used_pct":0,"reset":\(now + 86400),"updated":\(now - 3600),"stale":false}
             """.utf8))
         ]

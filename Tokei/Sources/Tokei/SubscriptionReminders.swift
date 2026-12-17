@@ -11,13 +11,13 @@ import UserNotifications
 
 enum AccountVisibility {
     /// 有任何可显示的东西才出 Codex 卡（没装 Codex 的人不用看到一张空卡）。
-    static func codex(_ c: CodexStat) -> Bool {
+    static func codex(_ c: CodexReport) -> Bool {
         c.fiveHourPercent != nil || c.weekPercent != nil || c.accountLabel != nil || c.planName != nil || c.loginExpired == true
     }
     /// 读到过额度、或有账号信息才出 Antigravity 卡。
-    static func antigravity(_ q: ProviderQuotaStat) -> Bool { q.isAvailable || q.accountLabel != nil || q.planName != nil }
-    static func grokBot(_ q: ProviderQuotaStat, queryEnabled: Bool) -> Bool { q.isAvailable || queryEnabled }
-    static func grok(_ g: GrokStat, liveEnabled: Bool) -> Bool { g.usedPctNow != nil || liveEnabled }
+    static func antigravity(_ q: ProviderQuotaReport) -> Bool { q.isAvailable || q.accountLabel != nil || q.planName != nil }
+    static func grokBot(_ q: ProviderQuotaReport, queryEnabled: Bool) -> Bool { q.isAvailable || queryEnabled }
+    static func grok(_ g: GrokReport, liveEnabled: Bool) -> Bool { g.usedPctNow != nil || liveEnabled }
 }
 
 // MARK: - 订阅清单
@@ -27,7 +27,7 @@ enum SubscriptionCatalog {
 
     /// 账号页上每张账号卡报一份（Claude 每个账号一份）；只带官方读到的到期日，手填的由 `merged` 合进来。
     /// 账号卡自己也用下面同一组 `xxxEntry` 拿自己那一份，卡片和铃铛里的总表永远一致。
-    static func baseEntries(_ usage: Usage, defaults: UserDefaults = .standard) -> [SubscriptionEntry] {
+    static func baseEntries(_ usage: UsageSnapshot, defaults: UserDefaults = .standard) -> [SubscriptionEntry] {
         var list: [SubscriptionEntry] = []
         let claude = usage.claudeStat
         for a in (claude.accountRows ?? []).sorted(by: { $0.accountBadge < $1.accountBadge }) {
@@ -53,7 +53,7 @@ enum SubscriptionCatalog {
         return list
     }
 
-    static func claudeEntry(_ a: ClaudeAccountStat) -> SubscriptionEntry {
+    static func claudeEntry(_ a: ClaudeAccountReport) -> SubscriptionEntry {
         SubscriptionEntry(
             id: "claude:\(a.orgKey.lowercased())", tool: claudeTool, toolName: "Claude",
             account: a.accountEmail ?? L("账号 %@", "\(a.accountBadge)"), plan: a.planName?.uppercased(),
@@ -63,7 +63,7 @@ enum SubscriptionCatalog {
             quotaFresh: (a.fiveHourPct != nil && a.fiveHourStale != true) || (a.weekPct != nil && a.weekStale != true))
     }
 
-    static func codexEntry(_ codex: CodexStat) -> SubscriptionEntry {
+    static func codexEntry(_ codex: CodexReport) -> SubscriptionEntry {
         let email = codex.accountLabel?.accountEmail
         return SubscriptionEntry(
             id: "codex:\(email?.lowercased() ?? "")", tool: "codex", toolName: "Codex",
@@ -72,18 +72,18 @@ enum SubscriptionCatalog {
             quotaFresh: (codex.fiveHourPercent != nil && codex.fiveHourIsStale != true) || (codex.weekPercent != nil && codex.weekIsStale != true))
     }
 
-    static func antigravityEntry(_ q: ProviderQuotaStat) -> SubscriptionEntry {
+    static func antigravityEntry(_ q: ProviderQuotaReport) -> SubscriptionEntry {
         // 只有一个账号的工具按工具记：账号名晚一点才读到时，手填的日期不会丢。
         SubscriptionEntry(id: "antigravity", tool: "antigravity",
                           toolName: "Antigravity", account: q.accountLabel, plan: q.planName)
     }
 
-    static func grokBotEntry(_ q: ProviderQuotaStat) -> SubscriptionEntry {
+    static func grokBotEntry(_ q: ProviderQuotaReport) -> SubscriptionEntry {
         SubscriptionEntry(id: "grok-bot", tool: "grok-bot",
                           toolName: "Grok Bot", account: q.accountLabel, plan: q.planName)
     }
 
-    static func grokEntry(_ g: GrokStat) -> SubscriptionEntry {
+    static func grokEntry(_ g: GrokReport) -> SubscriptionEntry {
         SubscriptionEntry(id: "grok", tool: "grok", toolName: "Grok", plan: g.planName)
     }
 
@@ -117,16 +117,16 @@ final class SubscriptionReminderStore: ObservableObject {
     }
 
     /// 完整清单：官方的 + 手填的。
-    func entries(_ usage: Usage?) -> [SubscriptionEntry] {
+    func entries(_ usage: UsageSnapshot?) -> [SubscriptionEntry] {
         guard let usage else { return [] }
         return state.merged(SubscriptionCatalog.baseEntries(usage))
     }
 
-    func due(_ usage: Usage?, now: Int = Int(Date().timeIntervalSince1970)) -> [SubscriptionEntry] {
+    func due(_ usage: UsageSnapshot?, now: Int = Int(Date().timeIntervalSince1970)) -> [SubscriptionEntry] {
         SubscriptionReminderPolicy.due(entries(usage), acknowledged: state.acknowledged, now: now)
     }
 
-    func entry(_ id: String, in usage: Usage?) -> SubscriptionEntry? { entries(usage).first { $0.id == id } }
+    func entry(_ id: String, in usage: UsageSnapshot?) -> SubscriptionEntry? { entries(usage).first { $0.id == id } }
 
     func setManual(id: String, until: Int?, cycle: SubscriptionCycle) {
         mutate { s in
@@ -194,7 +194,7 @@ final class SubscriptionReminderStore: ObservableObject {
 enum SubscriptionReminderNotifier {
     static let userInfoKey = QuotaAlertCoordinator.subscriptionToolKey
     /// 每次读到新数据时调用（主线程）。同一账号同一个到期日只发一次。
-    static func observe(_ usage: Usage, store: SubscriptionReminderStore = .shared) {
+    static func observe(_ usage: UsageSnapshot, store: SubscriptionReminderStore = .shared) {
         guard !RenderMode.offscreen, Bundle.main.bundleURL.pathExtension == "app" else { return }
         let now = Int(Date().timeIntervalSince1970)
         let fresh = store.due(usage, now: now).filter {

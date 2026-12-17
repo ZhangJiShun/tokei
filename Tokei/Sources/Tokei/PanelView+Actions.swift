@@ -39,7 +39,7 @@ extension PanelView {
     }
 
     /// 复制单张工具卡：从面板上原样截下这张卡（见 `PageShareImage.copyCard`），和「复制本页图」同一套画法。
-    func copySingleToolImage(id: String, range: RangeKey? = nil) {
+    func copySingleToolImage(id: String, range: TimeSpan? = nil) {
         // 只拦这张卡自己正显示对勾的那 1.6 秒；换一张卡可以马上再复制。
         guard let host = store.snapshotHost, !store.captureMode, copiedToolID != id else { return }
         let context = PageShareImage.Context(

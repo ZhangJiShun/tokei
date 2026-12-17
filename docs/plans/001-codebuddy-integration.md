@@ -34,10 +34,10 @@ CodeBuddy Code 会把每一次模型调用写在本机的 `~/.codebuddy/projects
 
 ## 实施顺序
 
-1. 通用的按日、按模型用量，以及 App 里的 `TokenUsageRange`，加上可选的点数累加；老缓存和老的同步快照仍然能读。
+1. 通用的按日、按模型用量，以及 App 里的 `TokenUsageSpan`，加上可选的点数累加；老缓存和老的同步快照仍然能读。
 2. WorkBuddy 的记录解析补上可选的点数字段和解析版本号；新增 `scan_codebuddy()`，把 CodeBuddy 目录接进总计算流程。
 3. 账本对账、逐日成本、回顾、项目统计和诊断输出都补齐，保证 Token、成本、点数不重复累计。
-4. App 一侧补齐：`Usage`、`TokenModelStat`、`TokenUsageRange`、`SyncManager`、卡片、设置开关、日报、回顾、分享图、项目颜色与标签。
+4. App 一侧补齐：`UsageSnapshot`、`TokenModelRow`、`TokenUsageSpan`、`SyncManager`、卡片、设置开关、日报、回顾、分享图、项目颜色与标签。
 5. 加合成数据的测试：下划线、驼峰、原始用量三种写法对得上，缓存拆分正确，点数不丢，重复的消息编号只算一次，主会话和子代理都算，未知价格不冒充美元。
 6. 跑 Python 测试、Swift 同步检查和编译，再对本机的 CodeBuddy 目录做一次只读扫描，确认没有读取凭据、没有保存对话，提交的改动里也没有真实的本机数据。
 

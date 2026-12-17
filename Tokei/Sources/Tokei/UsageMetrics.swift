@@ -3,24 +3,24 @@ import Foundation
 /// Single Source of Truth for per-tool token & cost calculation rules across
 /// Status Bar fallback, Dashboard totals, and Usage summaries.
 enum UsageMetrics {
-    static func tokenUsageTotal(_ r: TokenUsageRange, reasonIncludedInOutput: Bool = false) -> Int {
+    static func tokenUsageTotal(_ r: TokenUsageSpan, reasonIncludedInOutput: Bool = false) -> Int {
         r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens + (reasonIncludedInOutput ? 0 : r.reasoningTokens)
     }
 
-    static func copilotKnownOutputTotal(_ r: TokenUsageRange) -> Int {
+    static func copilotKnownOutputTotal(_ r: TokenUsageSpan) -> Int {
         r.outputTokens + r.reasoningTokens
     }
 
     /// Canonical token total for a single tool in a given `RangeKey`.
     /// Eliminates formula drift across `AppDelegate`, `DashboardView`, `UsageCardOrdering`, and `UsageSummaryBuilder`.
-    static func tokens(for toolKey: String, in usage: Usage, range: RangeKey) -> Int {
+    static func tokens(for toolKey: String, in usage: UsageSnapshot, range: TimeSpan) -> Int {
         switch ToolRegistry.canonicalID(toolKey) {
         case "claude":
             let r = usage.claudeStat.periods.get(range)
             return r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens
         case "codex":
             let r = usage.codexStat.periods.get(range)
-            let reserve = usage.codexStat.reservePeriods?.get(range) ?? CodexRange()
+            let reserve = usage.codexStat.reservePeriods?.get(range) ?? CodexSpan()
             return r.tokensReported + reserve.tokensReported
         case "gemini":
             let r = usage.geminiStat.periods.get(range)
@@ -94,12 +94,12 @@ enum UsageMetrics {
     ]
 
     /// Total tokens across all tracked local usage tools for a given `RangeKey` (Dashboard total).
-    static func totalTokens(in usage: Usage, range: RangeKey) -> Int {
+    static func totalTokens(in usage: UsageSnapshot, range: TimeSpan) -> Int {
         trackedUsageToolIDs.reduce(0) { $0 + tokens(for: $1, in: usage, range: range) }
     }
 
     /// Total visible today tokens for menu-bar idle fallback (respecting each tool's `show*` preference).
-    static func totalVisibleTodayTokens(in usage: Usage, defaults: UserDefaults = .standard) -> Int {
+    static func totalVisibleTodayTokens(in usage: UsageSnapshot, defaults: UserDefaults = .standard) -> Int {
         var total = 0
         for id in trackedUsageToolIDs + ["grok-bot"] {
             guard AppPreferences.isToolVisible(id, in: defaults) else { continue }
@@ -109,7 +109,7 @@ enum UsageMetrics {
     }
 
     /// Total USD cost across all cost-bearing local usage tools for a given `RangeKey`.
-    static func totalCost(in usage: Usage, range: RangeKey) -> Double {
+    static func totalCost(in usage: UsageSnapshot, range: TimeSpan) -> Double {
         usage.claudeStat.periods.get(range).costUSD
             + usage.codexStat.periods.get(range).costUSD
             + (usage.codexStat.reservePeriods?.get(range).costUSD ?? 0)

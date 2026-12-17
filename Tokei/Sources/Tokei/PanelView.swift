@@ -39,7 +39,7 @@ struct PanelView: View {
             activeIDs = nil
         }
     }
-    @State var sel: RangeKey = .today
+    @State var sel: TimeSpan = .today
     @State var codexResetCardsOpen = false
     /// 各工具卡片的「按模型列表」展开状态（按工具 ID 存放，取代原先 27 个分散布尔状态）。
     @State var openModelSections: Set<String> = []
@@ -439,7 +439,7 @@ struct PanelView: View {
         init(_ make: @escaping () -> [ToolCardItem]) { self.make = make }
     }
 
-    func cachedToolCards(for usage: Usage) -> [ToolCardItem] {
+    func cachedToolCards(for usage: UsageSnapshot) -> [ToolCardItem] {
         let key = derivedInputsKey()
         if derivedCache.cardsKey != key {
             derivedCache.cards = toolCards(for: usage).map { $0.metadataOnly() }
@@ -1041,21 +1041,21 @@ struct PanelView: View {
     }
 
     /// 把当前范围里 Grok Bot 的用量挑出来：所选范围没东西时，退到最近一个有东西的范围。
-    private func grokBotShown(_ u: Usage) -> (key: RangeKey, range: QoderRange, usage: TokenUsageRange) {
-        func slice(_ key: RangeKey) -> (key: RangeKey, range: QoderRange, usage: TokenUsageRange) {
-            (key, u.grokBotStat.periods.get(key), u.grokBotStat.quotaSnapshot.usageStats?.periods.get(key) ?? TokenUsageRange())
+    private func grokBotShown(_ u: UsageSnapshot) -> (key: TimeSpan, range: QoderSpan, usage: TokenUsageSpan) {
+        func slice(_ key: TimeSpan) -> (key: TimeSpan, range: QoderSpan, usage: TokenUsageSpan) {
+            (key, u.grokBotStat.periods.get(key), u.grokBotStat.quotaSnapshot.usageStats?.periods.get(key) ?? TokenUsageSpan())
         }
-        func hasAny(_ s: (key: RangeKey, range: QoderRange, usage: TokenUsageRange)) -> Bool {
+        func hasAny(_ s: (key: TimeSpan, range: QoderSpan, usage: TokenUsageSpan)) -> Bool {
             let r = s.range
             return r.sessionCount > 0 || r.callCount > 0 || r.turnCount > 0 || s.usage.totalTokens > 0 || s.usage.requestCount > 0
         }
         let own = slice(sel)
         if hasAny(own) { return own }
-        let fallbacks: [RangeKey] = [.today, .yesterday, .week, .lastWeek, .month, .year, .all]
+        let fallbacks: [TimeSpan] = [.today, .yesterday, .week, .lastWeek, .month, .year, .all]
         return fallbacks.filter { $0 != sel }.map(slice).first(where: hasAny) ?? own
     }
 
-    func toolCards(for u: Usage) -> [ToolCardItem] {
+    func toolCards(for u: UsageSnapshot) -> [ToolCardItem] {
         let range = sel
         func card(_ id: String, _ name: String, _ visible: Bool, active: Bool, tint: Color,
                   compact: Bool = false, _ content: @autoclosure @escaping () -> AnyView) -> ToolCardItem {
@@ -1063,7 +1063,7 @@ struct PanelView: View {
                          presentation: compact ? .compactStatus : .standard, content: content())
         }
         // 只有「会话数 > 0 就算在用」的那一类工具，共用同一块详情。
-        func plain(_ id: String, _ name: String, _ visible: Bool, _ r: TokenUsageRange, tint: Color,
+        func plain(_ id: String, _ name: String, _ visible: Bool, _ r: TokenUsageSpan, tint: Color,
                    title: String? = nil, showsCost: Bool = true, showsCredits: Bool = false,
                    inclusiveIO: Bool = false, reasonInOutput: Bool = false,
                    active: Bool? = nil) -> ToolCardItem {
@@ -1090,8 +1090,8 @@ struct PanelView: View {
         let qoderCnR = u.qodercliCNStat.periods.get(range)
         let openCodeR = u.opencodeStat.periods.get(range)
         let openCodeGo = (openCodeGoQuotaEnabled || RenderMode.isOfflineShot) ? u.opencodeStat.quotaSnapshot : nil
-        let cursorUse = u.cursorStat.usageStats?.periods.get(range) ?? TokenUsageRange()
-        let zaiUse = u.zaiStat.usageStats?.periods.get(range) ?? TokenUsageRange()
+        let cursorUse = u.cursorStat.usageStats?.periods.get(range) ?? TokenUsageSpan()
+        let zaiUse = u.zaiStat.usageStats?.periods.get(range) ?? TokenUsageSpan()
         let clawR = u.openclawStat.periods.get(range)
         let codeBuddyR = u.codebuddyStat.periods.get(range)
         let kimiR = u.kimicodeStat.periods.get(range)
@@ -1211,7 +1211,7 @@ struct PanelView: View {
     }
 
     /// 表盘可切换的工具：显示着、且有可读的额度窗口。
-    private func dialTools(for u: Usage, cards: [ToolCardItem]) -> [QuotaDialTool] {
+    private func dialTools(for u: UsageSnapshot, cards: [ToolCardItem]) -> [QuotaDialTool] {
         cards.flatMap { card -> [QuotaDialTool] in
             guard card.visible || card.id == notificationTool else { return [] }
             if card.id == "doubaowork" { return [] }   // 豆包额度有窗口读数，但不进表盘（悬停卡片和菜单栏用）
@@ -1235,7 +1235,7 @@ struct PanelView: View {
 
     /// 总览页不再是一摞卡片：表盘（额度）→ 头卡（合计）→ 工具列表（点开看原来的详情）。
     @ViewBuilder
-    func overviewContent(_ u: Usage) -> some View {
+    func overviewContent(_ u: UsageSnapshot) -> some View {
         let cards = cachedToolCards(for: u)
         let fullCards = LazyToolCards { self.toolCards(for: u) }
         let tools = dialTools(for: u, cards: cards)

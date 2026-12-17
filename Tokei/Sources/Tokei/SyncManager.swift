@@ -71,11 +71,11 @@ final class SyncManager {
         return peerLoader.load(directory: Self.resolvedSyncDir(current), ownDeviceID: own)
     }
 
-    static func merge(local: Usage, peers: [PeerDevice], now: Date = Date()) -> Usage {
+    static func merge(local: UsageSnapshot, peers: [PeerDevice], now: Date = Date()) -> UsageSnapshot {
         SyncUsageMerge.combine(local: local, peers: peers, now: now)
     }
 
-    static func currentRangeBounds(now: Date = Date()) -> [RangeKey: RangeBoundary] {
+    static func currentRangeBounds(now: Date = Date()) -> [TimeSpan: RangeBoundary] {
         SyncPeriods.boundaries(at: now)
     }
 

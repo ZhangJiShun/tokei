@@ -37,7 +37,7 @@ struct GitSyncResult {
 struct PeerDevice: Identifiable {
     var deviceId: String
     var lastSync: Date
-    var usage: Usage
+    var usage: UsageSnapshot
     var dashboard: PeerDashboardSnapshot? = nil
     /// 键是 RangeKey.rawValue，值是那台设备写快照时各区间的日期边界。
     var rangeBounds: [String: RangeBoundary]

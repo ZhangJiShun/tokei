@@ -193,7 +193,7 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     }
 
     /// 该窗口在 usage.json 里的已用百分比与过期标记；value 为 nil 表示这个账号没有这个窗口。
-    func reading(in usage: Usage) -> (value: Double?, stale: Bool?) {
+    func reading(in usage: UsageSnapshot) -> (value: Double?, stale: Bool?) {
         switch self {
         case .claude5h: return (usage.claudeStat.fiveHourPct, usage.claudeStat.fiveHourStale)
         case .claudeWeek: return (usage.claudeStat.weekPct, usage.claudeStat.weekStale)
@@ -213,7 +213,7 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     }
 
     /// 该窗口的重置时刻（unix 秒）。
-    func reset(in usage: Usage) -> Int? {
+    func reset(in usage: UsageSnapshot) -> Int? {
         switch self {
         case .claude5h: return usage.claudeStat.fiveHourResetAt
         case .claudeWeek: return usage.claudeStat.weekResetAt
@@ -230,7 +230,7 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     }
 
     /// 历史开关照旧保留，但本地账号不再下发独立的 Argon 窗口时不在设置里展示它。
-    static func settingsSources(in usage: Usage?) -> [Self] {
+    static func settingsSources(in usage: UsageSnapshot?) -> [Self] {
         let quota = usage?.antigravityStat
         let hasArgon = quota?.isAvailable == true && quota?.quotaWindows.contains {
             $0.id == antigravityArgonWeek.windowID
@@ -241,13 +241,13 @@ enum MenuBarQuotaSource: String, CaseIterable, Identifiable {
     /// 状态栏真会画出来那一刻：账号有这个窗口就有。读数过期也照常占位（和卡片一样保留
     /// 最后一次读数），不再整项消失——应用退出一晚、工具久没用，读数自然会过期。
     /// 设置页的提示语和预览必须用同一个判断，否则会描述一个状态栏没画的组合。
-    func isRenderable(in usage: Usage) -> Bool {
+    func isRenderable(in usage: UsageSnapshot) -> Bool {
         reading(in: usage).value != nil
     }
 
     /// 勾选中的窗口，按 `allCases` 顺序排好。模型里存的是已用百分比，这里换成剩余。
     /// 过期的读数照常显示（变淡）；窗口已经重置的不拿上一个窗口的数冒充，写「—」。
-    static func metrics(in usage: Usage) -> [MenuBarMetric] {
+    static func metrics(in usage: UsageSnapshot) -> [MenuBarMetric] {
         allCases.compactMap { source in
             let reading = source.reading(in: usage)
             guard source.isEnabled, let used = reading.value else { return nil }

@@ -42,10 +42,10 @@ extension QuotaAlertSample {
     }
 }
 
-extension Usage {
+extension UsageSnapshot {
     /// Refreshing local logs does not make an old account quota current.
     /// Feed the same freshness rule to the existing stale display and history.
-    func quotasForPresentation(at now: Int = Int(Date().timeIntervalSince1970)) -> Usage {
+    func quotasForPresentation(at now: Int = Int(Date().timeIntervalSince1970)) -> UsageSnapshot {
         var value = self
         func expired(_ used: Double?, _ updated: Int?, _ reset: Int?, _ stale: Bool?,
                      maxAge: Int = QuotaPolicy.standardStaleTTL) -> Bool? {
@@ -240,7 +240,7 @@ final class QuotaAlertCoordinator: NSObject, ObservableObject, UNUserNotificatio
 
     func resetBaselines() { permissionGeneration += 1; policy.resetBaselines(); inFlight = [] }
 
-    func observe(_ usage: Usage, activeTools: Set<String>, now: Date = Date()) {
+    func observe(_ usage: UsageSnapshot, activeTools: Set<String>, now: Date = Date()) {
         guard !RenderMode.offscreen, settings.enabled else { return }
         latestSamples = Dictionary(uniqueKeysWithValues: usage.alertSamples.map { ($0.id, $0) })
         latestActiveTools = activeTools

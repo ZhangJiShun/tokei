@@ -27,7 +27,7 @@ struct UsageSummaryBuilderCheck {
 
     // MARK: - 每个工具一行
 
-    private static func checkLines(_ usage: Usage) throws {
+    private static func checkLines(_ usage: UsageSnapshot) throws {
         var quiet = UsageToolVisibility.allVisible
         quiet.gemini = false
         quiet.codebuddy = false
@@ -75,7 +75,7 @@ struct UsageSummaryBuilderCheck {
 
     // MARK: - 复制出去的文字
 
-    private static func checkText(_ usage: Usage) throws {
+    private static func checkText(_ usage: UsageSnapshot) throws {
         let today = UsageSummaryBuilder.text(usage: usage, range: .today, visibility: .allVisible, updated: "09:15")
         for piece in ["Tokei 用量 · 今日", "Claude Code", "$2.40", "Codex", "$0.80", "Luna Reserve", "$0.15",
                       "Gemini", "$0.05", "CodeBuddy", "2.5 Credits", "Devin", "合计", "$3.40", "更新于 09:15"] {
@@ -109,7 +109,7 @@ struct UsageSummaryBuilderCheck {
         try check(mixedTotals.cost_cny == 3.10, "人民币单独合计")
     }
 
-    private static func checkUpdatedStamp(_ usage: Usage) throws {
+    private static func checkUpdatedStamp(_ usage: UsageSnapshot) throws {
         let stamped = UsageSummaryBuilder.text(usage: usage, range: .today, visibility: .allVisible,
                                                updated: "更新 08:07:06")
         try check(stamped.contains("更新于 08:07:06") && !stamped.contains("更新于 更新"), "店里的「更新 …」要换成「更新于 …」")
@@ -125,14 +125,14 @@ struct UsageSummaryBuilderCheck {
 
     // MARK: - 账号级工具不进合计
 
-    private static func checkAccountLevelTools(_ usage: Usage) throws {
-        var ranges = TokenUsageRanges.empty
-        ranges.today = TokenUsageRange(tokensReported: 64_000, cacheHitRate: 20.0, inputTokens: 40_000, outputTokens: 12_000, cacheReadTokens: 12_000, cacheWriteTokens: 0,
+    private static func checkAccountLevelTools(_ usage: UsageSnapshot) throws {
+        var ranges = TokenUsageSpans.empty
+        ranges.today = TokenUsageSpan(tokensReported: 64_000, cacheHitRate: 20.0, inputTokens: 40_000, outputTokens: 12_000, cacheReadTokens: 12_000, cacheWriteTokens: 0,
                                        reasoningTokens: 0, costUSD: 1.10, requestCount: 30)
         var withAccounts = usage
         withAccounts.cursorStat.isAvailable = true
-        withAccounts.cursorStat.usageStats = TokenUsageStat(periods: ranges)
-        withAccounts.zaiStat.usageStats = TokenUsageStat(periods: ranges)
+        withAccounts.cursorStat.usageStats = TokenUsageReport(periods: ranges)
+        withAccounts.zaiStat.usageStats = TokenUsageReport(periods: ranges)
 
         let cursor = UsageSummaryBuilder.line(forToolID: "cursor", usage: withAccounts, range: .today,
                                               visibility: .allVisible)
@@ -152,12 +152,12 @@ struct UsageSummaryBuilderCheck {
 
     // MARK: - Copilot、Grok Bot
 
-    private static func checkSpecialTools(_ usage: Usage) throws {
-        var ranges = TokenUsageRanges.empty
-        ranges.today = TokenUsageRange(inputTokens: 70, outputTokens: 18, cacheReadTokens: 40, cacheWriteTokens: 5, reasoningTokens: 4, costUSD: 0.9, creditPoints: 3,
+    private static func checkSpecialTools(_ usage: UsageSnapshot) throws {
+        var ranges = TokenUsageSpans.empty
+        ranges.today = TokenUsageSpan(inputTokens: 70, outputTokens: 18, cacheReadTokens: 40, cacheWriteTokens: 5, reasoningTokens: 4, costUSD: 0.9, creditPoints: 3,
                                        sessionCount: 2, coverageNote: "output_only")
         var withCopilot = usage
-        withCopilot.copilotStat = TokenUsageStat(periods: ranges)
+        withCopilot.copilotStat = TokenUsageReport(periods: ranges)
         let copilot = UsageSummaryBuilder.line(forToolID: "copilot", usage: withCopilot, range: .today,
                                                visibility: .allVisible)
         try check(copilot?.tokens == 18 + 4, "Copilot 只算输出和推理")
@@ -174,18 +174,18 @@ struct UsageSummaryBuilderCheck {
                                            visibility: .allVisible) == nil, "Copilot 全是 0 时整行不出现")
 
         // Muse Code 的推理已经算在输出里，合计不能再加一遍；推理格照写。
-        var museRanges = TokenUsageRanges.empty
-        museRanges.today = TokenUsageRange(inputTokens: 50, outputTokens: 30, cacheReadTokens: 10, cacheWriteTokens: 2, reasoningTokens: 8, costUSD: 0.2, sessionCount: 1)
+        var museRanges = TokenUsageSpans.empty
+        museRanges.today = TokenUsageSpan(inputTokens: 50, outputTokens: 30, cacheReadTokens: 10, cacheWriteTokens: 2, reasoningTokens: 8, costUSD: 0.2, sessionCount: 1)
         var withMuse = usage
-        withMuse.musecodeStat = TokenUsageStat(periods: museRanges)
+        withMuse.musecodeStat = TokenUsageReport(periods: museRanges)
         let muse = UsageSummaryBuilder.line(forToolID: "musecode", usage: withMuse, range: .today,
                                             visibility: .allVisible)
         try check(muse?.tokens == 50 + 30 + 10 + 2, "Muse Code 合计不重复加推理：\(muse?.tokens ?? -1)")
         try check(muse?.reason == 8 && muse?.cost == 0.2, "Muse Code 推理、成本照写")
 
         // Qoder CLI / CN 用 CLI 给的精确 token（输入 + 输出 + 缓存读 + 缓存写），各格照写。
-        var cliRanges = QoderRanges.empty
-        cliRanges.today = QoderRange(inputTokens: 40, outputTokens: 12, cacheReadTokens: 300, cacheWriteTokens: 6, sessionCount: 2)
+        var cliRanges = QoderSpans.empty
+        cliRanges.today = QoderSpan(inputTokens: 40, outputTokens: 12, cacheReadTokens: 300, cacheWriteTokens: 6, sessionCount: 2)
         var withCli = usage
         withCli.qodercliStat.periods = cliRanges
         withCli.qodercliCNStat.periods = cliRanges
@@ -196,8 +196,8 @@ struct UsageSummaryBuilderCheck {
                       "\(name) 输入、输出、缓存读写照写")
         }
 
-        var botRanges = QoderRanges.empty
-        botRanges.previousWeek = QoderRange(sessionCount: 0, callCount: 27, turnCount: 27)
+        var botRanges = QoderSpans.empty
+        botRanges.previousWeek = QoderSpan(sessionCount: 0, callCount: 27, turnCount: 27)
         var withBot = usage
         withBot.grokBotStat.periods = botRanges
         let bot = UsageSummaryBuilder.line(forToolID: "grok-bot", usage: withBot, range: .lastWeek,
@@ -212,12 +212,12 @@ struct UsageSummaryBuilderCheck {
         try check(nativeMoney(0.42, 3.10) == "$0.42 + ¥3.10", "美元、人民币分开写")
         try check(nativeMoney(0.004) == "<$0.01", "不足一分不能写成 $0.00")
         try check(nativeMoney(0) == "$0.00", "零就是零")
-        let money = try JSONDecoder().decode(TokenUsageRange.self, from: Data(#"{"cost":0.42,"cost_cny":3.1}"#.utf8))
+        let money = try JSONDecoder().decode(TokenUsageSpan.self, from: Data(#"{"cost":0.42,"cost_cny":3.1}"#.utf8))
         try check(money.costUSD == 0.42 && money.costYuan == 3.1, "两种币种都能解码")
 
-        let stale = try JSONDecoder().decode(CodexReserveQuota.self, from: Data(#"{"used_percent":61,"stale":true}"#.utf8))
+        let stale = try JSONDecoder().decode(CodexReserveReading.self, from: Data(#"{"used_percent":61,"stale":true}"#.utf8))
         try check(stale.usedPercent == 61 && stale.staleFlag == true, "Reserve 额度的过期标记能解码")
-        let legacy = try JSONDecoder().decode(CodexReserveQuota.self, from: Data(#"{"used_percent":61}"#.utf8))
+        let legacy = try JSONDecoder().decode(CodexReserveReading.self, from: Data(#"{"used_percent":61}"#.utf8))
         try check(legacy.staleFlag == nil, "旧数据没有过期标记照样能解码")
 
         // 主题色按展示名取；漏登记的工具会掉进默认灰。
@@ -238,7 +238,7 @@ struct UsageSummaryBuilderCheck {
     /// 今天：Claude、Codex（含 Reserve）、Gemini、CodeBuddy、Devin、MiniMax 有用量；本周只有 Claude；
     /// 今年只有 OpenClaw 的推理 token；OpenCode、Grok 全是 0。
     private enum Sample {
-        static func usage() throws -> Usage {
+        static func usage() throws -> UsageSnapshot {
             let json: [String: Any] = [
                 "claude": ["ranges": ranges(
                     today: ["hit": 35, "in": 2_000, "out": 300, "cr": 400, "cw": 100, "cost": 2.40, "sessions": 3],
@@ -265,7 +265,7 @@ struct UsageSummaryBuilderCheck {
                 "opencode": ["ranges": ranges()],
             ]
             let data = try JSONSerialization.data(withJSONObject: json)
-            do { return try JSONDecoder().decode(Usage.self, from: data) } catch {
+            do { return try JSONDecoder().decode(UsageSnapshot.self, from: data) } catch {
                 throw Failure(description: "样本解码失败：\(error)")
             }
         }

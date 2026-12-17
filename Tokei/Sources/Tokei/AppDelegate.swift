@@ -437,7 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for win in doubao.quotaWindows { note(win.resetEpoch) }
             for item in doubao.balance?.items ?? [] where item.time_type == 1 { note(item.end) }
         }
-        let providers: [ProviderQuotaStat] = [
+        let providers: [ProviderQuotaReport] = [
             usage.cursorStat, usage.zedStat, usage.sub2apiStat, usage.zaiStat,
             usage.grokBotStat.quotaSnapshot, usage.devinStat.quotaSnapshot, usage.minimaxStat.quotaSnapshot,
         ]
@@ -760,7 +760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 兜底信号：完整扫描后，某工具今日 token 数比上次多了，也算「在用」。
     /// 只看本机数据——多设备合并后别的机器的用量不该触发这台机器的菜单栏。
     /// 菜单栏动态显示关着也记：打开面板时表盘要停在正在用的工具上。
-    func observeToolTotals(_ usage: Usage) {
+    func observeToolTotals(_ usage: UsageSnapshot) {
         let lines = UsageSummaryBuilder.toolLines(usage: usage, range: .today, visibility: .allVisible)
         let now = Date()
         for tool in ActivityTool.allCases where tool.usesTokenFallback {

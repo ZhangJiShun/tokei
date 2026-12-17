@@ -8,12 +8,12 @@ private struct CardDivider: View {
 // MARK: - Codex
 
 struct CodexAccountCard: View {
-    var codex: CodexStat
+    var codex: CodexReport
     var now: Int = Int(Date().timeIntervalSince1970)
     @AppStorage("accountsCodexWakeExpanded") private var wakeExpanded = AccountsShot.expand
 
     /// 有任何可显示的东西才出这张卡（没装 Codex 的人不用看到一张空卡）。
-    static func hasContent(_ c: CodexStat) -> Bool { AccountVisibility.codex(c) }
+    static func hasContent(_ c: CodexReport) -> Bool { AccountVisibility.codex(c) }
 
     private var windows: [AccountWindow] {
         [AccountWindow(id: "5h", title: "5h", remaining: remainingPercent(codex.fiveHourPercent), reset: codex.fiveHourResetTime, tier: 0,
@@ -168,7 +168,7 @@ private struct SubscriptionStrip: View {
 // MARK: - Claude（多账号：卡头分段控件；自动唤醒与会话同步跟着所选账号走）
 
 struct ClaudeAccountsCard: View {
-    var claude: ClaudeStat
+    var claude: ClaudeReport
     @ObservedObject var sync: AccountSync
     @ObservedObject private var orchestrator = WakeOrchestrator.shared
     /// 对调编号、改了邮箱 / 套餐之后让面板重读一次。
@@ -232,7 +232,7 @@ struct ClaudeAccountsCard: View {
         return list
     }
 
-    private func accountBody(_ a: ClaudeAccountStat) -> some View {
+    private func accountBody(_ a: ClaudeAccountReport) -> some View {
         let _ = orchestrator.revision
         let list = windows(q5: a.fiveHourPct, r5: a.fiveHourResetAt, s5: a.fiveHourStale == true,
                            q7: a.weekPct, r7: a.weekResetAt, s7: a.weekStale == true,
@@ -279,7 +279,7 @@ struct ClaudeAccountsCard: View {
         }
     }
 
-    private func wakeItems(for accounts: [ClaudeAccountStat]) -> [WakeDisplayItem] {
+    private func wakeItems(for accounts: [ClaudeAccountReport]) -> [WakeDisplayItem] {
         let allTargets = orchestrator.targets(for: "claude")
         var ordered: [WakeDisplayItem] = []
         var usedIds = Set<WakeTargetID>()
@@ -309,7 +309,7 @@ struct ClaudeAccountsCard: View {
     /// 方案 C：「自动唤醒」「换号与同步」各收成一行摘要，点开是对齐两边的分组（苹果分组列表的写法：组 + 组下说明）。
     /// 换号 / 同步 / 录入进行中、完成或失败时自动展开，进度不会被收起来。
     @ViewBuilder
-    private func sharedRows(_ accounts: [ClaudeAccountStat], shown: Int?) -> some View {
+    private func sharedRows(_ accounts: [ClaudeAccountReport], shown: Int?) -> some View {
         let wakeItems = wakeItems(for: accounts)
         let targetStat = accounts.first { $0.accountBadge == shown && !$0.isSignedIn } ?? accounts.first { !$0.isSignedIn }
         let target = targetStat.map { ClaudeSwitchTarget(number: $0.accountBadge, org: $0.orgKey, email: $0.accountEmail) }
@@ -404,7 +404,7 @@ struct ClaudeAccountsCard: View {
 /// Claude 卡「账号管理」展开后的内容：每个账号一行（编号、登录状态、邮箱 / 套餐，可编辑），两个账号时可对调编号，
 /// 加上「总览里隐藏未登录的账号」。存储和副作用与原来设置页的「Claude 账号」完全一样。
 struct ClaudeAccountManageGroup: View {
-    var accounts: [ClaudeAccountStat]
+    var accounts: [ClaudeAccountReport]
     var onChange: () -> Void
     @AppStorage("claudeHideSignedOut") private var hideSignedOut = false
 
@@ -463,7 +463,7 @@ struct ClaudeAccountManageGroup: View {
     }
 
     /// 账号行的第二行：填了邮箱 / 套餐就显示它们（有到期日顺带拼短日期），没填显示组织 ID 前 8 位。
-    static func profileLine(_ a: ClaudeAccountStat) -> String {
+    static func profileLine(_ a: ClaudeAccountReport) -> String {
         var parts = [a.accountEmail, a.planName?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
         if let until = a.subscriptionEndsAt, until > 0 {
             let f = DateFormatter()
@@ -477,11 +477,11 @@ struct ClaudeAccountManageGroup: View {
 // MARK: - Grok
 
 struct GrokAccountCard: View {
-    var grok: GrokStat
+    var grok: GrokReport
     var liveEnabled: Bool
     var onOpenSettings: () -> Void
 
-    static func isVisible(_ g: GrokStat, liveEnabled: Bool) -> Bool { AccountVisibility.grok(g, liveEnabled: liveEnabled) }
+    static func isVisible(_ g: GrokReport, liveEnabled: Bool) -> Bool { AccountVisibility.grok(g, liveEnabled: liveEnabled) }
 
     var body: some View {
         let state = GrokQuotaCardState.resolve(
@@ -545,10 +545,10 @@ struct GrokAccountCard: View {
 // MARK: - Grok Bot
 
 struct GrokBotAccountCard: View {
-    var quota: ProviderQuotaStat
+    var quota: ProviderQuotaReport
     var queryEnabled: Bool
 
-    static func isVisible(_ q: ProviderQuotaStat, queryEnabled: Bool) -> Bool {
+    static func isVisible(_ q: ProviderQuotaReport, queryEnabled: Bool) -> Bool {
         AccountVisibility.grokBot(q, queryEnabled: queryEnabled)
     }
 
@@ -584,11 +584,11 @@ struct GrokBotAccountCard: View {
 
 /// 两组模型（Gemini；Claude · GPT）各有 5h 与周两个窗口：分两小组，组内 5h 在左、周在右。
 struct AntigravityAccountCard: View {
-    var quota: ProviderQuotaStat
+    var quota: ProviderQuotaReport
     @AppStorage("accountsAntigravityWakeExpanded") private var wakeExpanded = AccountsShot.expand
 
     /// 读到过额度、或有账号信息才出这张卡（没装 Antigravity 的人不用看到空卡）。
-    static func isVisible(_ q: ProviderQuotaStat) -> Bool { AccountVisibility.antigravity(q) }
+    static func isVisible(_ q: ProviderQuotaReport) -> Bool { AccountVisibility.antigravity(q) }
 
     private struct Group: Identifiable {
         var id: String
@@ -687,7 +687,7 @@ private final class ClaudeProfileEditorActionTarget: NSObject {
 
 enum ClaudeAccountProfileEditor {
     /// 弹一个小窗口编辑邮箱、套餐和可选订阅到期日（网页信用卡订阅会自动读官方日期；Apple 内购可按开通日预填后微调）。
-    static func present(for account: ClaudeAccountStat, onSaved: () -> Void) {
+    static func present(for account: ClaudeAccountReport, onSaved: () -> Void) {
         let now = Int(Date().timeIntervalSince1970)
         let entry = ClaudeAccounts.load().accounts[account.orgKey.lowercased()]
         let officialUntil = entry?.subscriptionUntil

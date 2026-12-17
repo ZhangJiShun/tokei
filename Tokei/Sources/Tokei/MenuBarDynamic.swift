@@ -18,7 +18,7 @@ enum MenuBarDynamic {
 
     /// - Parameter events: `ToolActivityTracker.ordered` 的结果：第一项是要显示的工具，其余是同时在用的；
     ///   为空就返回 nil（该显示空闲样式）。
-    static func result(usage: Usage?, events: [ToolActivityEvent], settings: DynamicMenuBarSettings,
+    static func result(usage: UsageSnapshot?, events: [ToolActivityEvent], settings: DynamicMenuBarSettings,
                        now: Date, keepAwake: Bool) -> Result? {
         guard settings.enabled, let current = events.first else { return nil }
         let tool = current.tool
@@ -96,7 +96,7 @@ enum MenuBarDynamic {
     }
 
     /// 豆包额度包：可用点数 + 先到期的两包。登录过期时数字写「—」、图标加橙点，卡片保留上次读数并提示重新登录。
-    static func packageResult(tool: ActivityTool, usage: Usage, others: [ActivityTool],
+    static func packageResult(tool: ActivityTool, usage: UsageSnapshot, others: [ActivityTool],
                               otherNotes: [MiniPanelContent.Footnote], otherAlso: [MiniPanelContent.Also],
                               now: Date, keepAwake: Bool) -> Result? {
         guard let quota = usage.doubaoWorkStat.quotaSnapshot, quota.quotaWindows.isEmpty, let balance = quota.balance,
@@ -141,7 +141,7 @@ enum MenuBarDynamic {
     }
 
     /// 额度包的到期 / 重置写法：10 天内写「N 天后到期」，更远写「12-24 到期」。
-    static func packageExpiry(_ item: DoubaoWorkQuotaBalance.Item, now: Date) -> String? {
+    static func packageExpiry(_ item: DoubaoPointsBalance.Item, now: Date) -> String? {
         guard let end = item.end else { return nil }
         let refresh = item.time_type == 1
         let seconds = end - Int(now.timeIntervalSince1970)
@@ -156,7 +156,7 @@ enum MenuBarDynamic {
     }
 
     /// 豆包额度读不到时，大块下面那行小字：没连接 / 登录过期 / 暂时读不到，各说各的。
-    static func doubaoQuotaNote(_ quota: DoubaoWorkQuota?) -> String {
+    static func doubaoQuotaNote(_ quota: DoubaoQuotaSnapshot?) -> String {
         switch quota?.snapshotState {
         case "login_required": return L("豆包登录已过期，请在设置「AI 工具」里重新连接")
         case "unavailable": return L("额度暂时读不到，会自动重试")
@@ -166,11 +166,11 @@ enum MenuBarDynamic {
 
     /// 今日积分（国际版等多个统计来源按和算）。新增「按积分计」的工具，在这里加它的统计来源。
     /// 今日 token 合计与分项（只有按积分计费的工具用，如 WorkBuddy）：把几个数据来源加起来。
-    static func todayTokens(of tool: ActivityTool, in usage: Usage) -> (total: Int, parts: MiniPanelContent.TokenParts, requests: Int) {
+    static func todayTokens(of tool: ActivityTool, in usage: UsageSnapshot) -> (total: Int, parts: MiniPanelContent.TokenParts, requests: Int) {
         var total = 0, requests = 0
         var parts = MiniPanelContent.TokenParts(input: 0, output: 0, cacheRead: 0, cacheWrite: 0)
         for id in tool.usageIDs {
-            let range: TokenUsageRange
+            let range: TokenUsageSpan
             switch ToolRegistry.canonicalID(id) {
             case "workbuddy": range = usage.workbuddyStat.periods.get(.today)
             case "workbuddy-ai": range = usage.workbuddyAIStat.periods.get(.today)
@@ -187,7 +187,7 @@ enum MenuBarDynamic {
     }
 
     /// 积分制工具的大块：有今日 token 就以 token 为主角（带构成条），积分和请求数退到小字；没有 token 时仍是积分大数字。
-    static func creditsBig(tool: ActivityTool, usage: Usage?, creditsText: String?) -> MiniPanelContent.Big? {
+    static func creditsBig(tool: ActivityTool, usage: UsageSnapshot?, creditsText: String?) -> MiniPanelContent.Big? {
         guard let usage else { return nil }
         let tokens = todayTokens(of: tool, in: usage)
         guard tokens.total > 0 else {
@@ -201,7 +201,7 @@ enum MenuBarDynamic {
                      footnote: notes.isEmpty ? nil : notes.joined(separator: " · "))
     }
 
-    static func todayCredits(of tool: ActivityTool, in usage: Usage) -> Double {
+    static func todayCredits(of tool: ActivityTool, in usage: UsageSnapshot) -> Double {
         tool.usageIDs.reduce(0) { sum, id in
             switch ToolRegistry.canonicalID(id) {
             case "workbuddy": return sum + usage.workbuddyStat.periods.get(.today).creditPoints
@@ -229,7 +229,7 @@ enum MenuBarDynamic {
     }
 
     /// 有额度窗口的工具的迷你面板。Claude 多账号时讲「当前登录」的账号（带角标），其余账号压成一行摘要。
-    static func quotaPanel(tool: ActivityTool, usage: Usage, windows: [QuotaDialWindow], updated: Int?,
+    static func quotaPanel(tool: ActivityTool, usage: UsageSnapshot, windows: [QuotaDialWindow], updated: Int?,
                            shownID: String?, status: MiniPanelContent.Status,
                            also: [MiniPanelContent.Also] = [], now: Date) -> MiniPanelContent {
         var group = accountGroup(tool: tool, usage: usage, shownID: shownID, status: status, now: now)
@@ -243,7 +243,7 @@ enum MenuBarDynamic {
                                 also: also)
     }
 
-    static func accountGroup(tool: ActivityTool, usage: Usage, shownID: String?,
+    static func accountGroup(tool: ActivityTool, usage: UsageSnapshot, shownID: String?,
                                      status: MiniPanelContent.Status, now: Date) -> MiniPanelContent.Group? {
         guard tool == .claude, let accounts = usage.claudeStat.accountRows, accounts.count >= 2,
               let live = accounts.first(where: \.isSignedIn),
@@ -265,7 +265,7 @@ enum MenuBarDynamic {
 
     /// 「同时在用」的配角行：每个工具一行。有额度的取它在菜单栏会显示的那个窗口（读数过期变淡，窗口已重置不画条）；
     /// 没有额度的（WorkBuddy 的积分、没连额度的豆包）写一小段文字。
-    static func othersAlso(_ others: [ActivityTool], usage: Usage?, settings: DynamicMenuBarSettings,
+    static func othersAlso(_ others: [ActivityTool], usage: UsageSnapshot?, settings: DynamicMenuBarSettings,
                            now: Date) -> [MiniPanelContent.Also] {
         others.map { other in
             var row = MiniPanelContent.Also(toolID: other.id, name: other.shortName)
@@ -295,7 +295,7 @@ enum MenuBarDynamic {
     }
 
     /// 文字版「同时在用：Codex（剩余 41%）」（系统提示后备、读屏）：剩余取那个工具在菜单栏上会显示的窗口，读数过期就不写。
-    static func othersFootnotes(_ others: [ActivityTool], usage: Usage?,
+    static func othersFootnotes(_ others: [ActivityTool], usage: UsageSnapshot?,
                                 settings: DynamicMenuBarSettings) -> [MiniPanelContent.Footnote] {
         others.map { other in
             var text = L("同时在用：%@", other.displayName)

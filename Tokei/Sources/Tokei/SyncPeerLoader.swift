@@ -96,11 +96,11 @@ final class SyncPeerLoader {
         guard let written = object["_ts"] as? Int else { return failed(.timestamp, L("缺少 _ts")) }
         let writtenAt = Date(timeIntervalSince1970: TimeInterval(written))
 
-        let usage: Usage
+        let usage: UsageSnapshot
         do {
             // 以下划线开头的是快照元数据，不属于用量结构。
             let usageFields = object.filter { !$0.key.hasPrefix("_") }
-            usage = try Usage.decode(from: JSONSerialization.data(withJSONObject: usageFields))
+            usage = try UsageSnapshot.decode(from: JSONSerialization.data(withJSONObject: usageFields))
         } catch {
             return failed(.usage, error.localizedDescription)
         }

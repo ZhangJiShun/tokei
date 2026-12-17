@@ -5,11 +5,11 @@ import Foundation
 
 // MARK: - 时间范围
 
-enum RangeKey: String, CaseIterable, Identifiable {
+enum TimeSpan: String, CaseIterable, Identifiable {
     case yesterday, today, week, lastWeek = "last_week", month, year, all
 
     /// 界面上能选的范围（不含「全部」）。
-    static let displayCases: [RangeKey] = [.today, .yesterday, .week, .lastWeek, .month, .year]
+    static let displayCases: [TimeSpan] = [.today, .yesterday, .week, .lastWeek, .month, .year]
 
     var id: String { rawValue }
 
@@ -27,16 +27,16 @@ enum RangeKey: String, CaseIterable, Identifiable {
 }
 
 /// 能给出「一个范围都没有数据」的区间值。
-protocol BlankPeriod {
+protocol EmptyablePeriod {
     static var blank: Self { get }
 }
 
 /// 区间表解码时宽容的区间：哪个范围缺了、坏了都当空的，不连累整个工具。
-protocol TolerantPeriod: BlankPeriod, Decodable {}
+protocol ForgivingPeriod: EmptyablePeriod, Decodable {}
 
 /// 一个工具在各时间范围上的数据。六个常用范围必有；「全部」老数据可能没有，取的时候拿本年顶上。
 /// 属性名就是采集器 JSON 的键（last_week 带下划线），全 App 都按这个名字取。
-struct PeriodTable<Period: Codable>: Codable {
+struct SpanTable<Period: Codable>: Codable {
     var today: Period
     var yesterday: Period
     var week: Period
@@ -58,7 +58,7 @@ struct PeriodTable<Period: Codable>: Codable {
     /// 工具的区间类型声明了「宽容」时，缺了或坏了的范围各自当空的；否则任何一个常用范围坏了都整体报错。
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        if let tolerant = Period.self as? any TolerantPeriod.Type, let blank = tolerant.blank as? Period {
+        if let tolerant = Period.self as? any ForgivingPeriod.Type, let blank = tolerant.blank as? Period {
             self.init(today: box.lenient(forKey: .today, default: blank), yesterday: box.lenient(forKey: .yesterday, default: blank),
                       week: box.lenient(forKey: .week, default: blank), previousWeek: box.lenient(forKey: .previousWeek, default: blank),
                       month: box.lenient(forKey: .month, default: blank), year: box.lenient(forKey: .year, default: blank),
@@ -75,7 +75,7 @@ struct PeriodTable<Period: Codable>: Codable {
     }
 
     /// 范围对应的存放位置；「全部」不在固定六项里，返回 nil。
-    private static func location(of key: RangeKey) -> WritableKeyPath<PeriodTable, Period>? {
+    private static func location(of key: TimeSpan) -> WritableKeyPath<SpanTable, Period>? {
         switch key {
         case .today: \.today
         case .yesterday: \.yesterday
@@ -88,12 +88,12 @@ struct PeriodTable<Period: Codable>: Codable {
     }
 
     /// 取某个范围；「全部」没有数据时拿本年顶上。
-    func get(_ key: RangeKey) -> Period {
+    func get(_ key: TimeSpan) -> Period {
         if let path = Self.location(of: key) { return self[keyPath: path] }
         return all ?? year
     }
 
-    mutating func set(_ key: RangeKey, _ value: Period) {
+    mutating func set(_ key: TimeSpan, _ value: Period) {
         if let path = Self.location(of: key) {
             self[keyPath: path] = value
         } else {
@@ -102,31 +102,31 @@ struct PeriodTable<Period: Codable>: Codable {
     }
 }
 
-extension PeriodTable where Period: BlankPeriod {
+extension SpanTable where Period: EmptyablePeriod {
     /// 六个范围都是空的，没有「全部」。
     init() {
         let blank = Period.blank
         self.init(today: blank, yesterday: blank, week: blank, previousWeek: blank, month: blank, year: blank)
     }
 
-    static var empty: PeriodTable { PeriodTable() }
+    static var empty: SpanTable { SpanTable() }
 }
 
-typealias ClaudeRanges = PeriodTable<ClaudeRange>
-typealias CodexRanges = PeriodTable<CodexRange>
-typealias GeminiRanges = PeriodTable<GeminiRange>
-typealias GrokRanges = PeriodTable<GrokRange>
-typealias QoderRanges = PeriodTable<QoderRange>
-typealias QoderIdeRanges = PeriodTable<QoderIdeRange>
-typealias HermesRanges = PeriodTable<HermesRange>
-typealias OpenClawRanges = PeriodTable<OpenClawRange>
-typealias TokenUsageRanges = PeriodTable<TokenUsageRange>
-typealias DoubaoWorkRanges = PeriodTable<DoubaoWorkRange>
+typealias ClaudeSpans = SpanTable<ClaudeSpan>
+typealias CodexSpans = SpanTable<CodexSpan>
+typealias GeminiSpans = SpanTable<GeminiSpan>
+typealias GrokSpans = SpanTable<GrokSpan>
+typealias QoderSpans = SpanTable<QoderSpan>
+typealias QoderIdeSpans = SpanTable<QoderIdeSpan>
+typealias HermesSpans = SpanTable<HermesSpan>
+typealias OpenClawSpans = SpanTable<OpenClawSpan>
+typealias TokenUsageSpans = SpanTable<TokenUsageSpan>
+typealias DoubaoWorkSpans = SpanTable<DoubaoWorkSpan>
 
-extension QoderRange: BlankPeriod { static var blank: QoderRange { QoderRange() } }
-extension QoderIdeRange: BlankPeriod { static var blank: QoderIdeRange { QoderIdeRange() } }
-extension TokenUsageRange: BlankPeriod { static var blank: TokenUsageRange { TokenUsageRange() } }
-extension DoubaoWorkRange: TolerantPeriod { static var blank: DoubaoWorkRange { DoubaoWorkRange() } }
+extension QoderSpan: EmptyablePeriod { static var blank: QoderSpan { QoderSpan() } }
+extension QoderIdeSpan: EmptyablePeriod { static var blank: QoderIdeSpan { QoderIdeSpan() } }
+extension TokenUsageSpan: EmptyablePeriod { static var blank: TokenUsageSpan { TokenUsageSpan() } }
+extension DoubaoWorkSpan: ForgivingPeriod { static var blank: DoubaoWorkSpan { DoubaoWorkSpan() } }
 
 // MARK: - 解码小工具
 
@@ -154,7 +154,7 @@ extension KeyedDecodingContainer {
 /// 平均输出速度（token/秒）和首字延迟中位数（秒）；没有计时样本时整个字段缺省。
 /// o / g / th 是算出它们的原料（输出 token 数、生成秒数、首字延迟直方图），多台设备合并时要据此重算。
 /// 做成不可变的引用类型：Usage 里有一百多处 perf，值类型会把本来就很大的 Usage 再撑大。
-final class PerfStat: Codable, Equatable {
+final class SpeedReading: Codable, Equatable {
     let outputSpeed: Double
     let firstTokenLatency: Double?
     let timedRequests: Int
@@ -162,7 +162,7 @@ final class PerfStat: Codable, Equatable {
     let generationSeconds: Double?
     let ttftSampleCount: Int?
     let ttftHistogram: [String: Int]?
-    let byModel: [String: PerfModelStat]?
+    let byModel: [String: ModelSpeedReading]?
     let waitIncludedCount: Int?
     let estimatedSampleCount: Int?
 
@@ -174,7 +174,7 @@ final class PerfStat: Codable, Equatable {
     }
 
     init(outputSpeed: Double, firstTokenLatency: Double?, timedRequests: Int, outputTokenSum: Int? = nil, generationSeconds: Double? = nil, ttftSampleCount: Int? = nil,
-         ttftHistogram: [String: Int]? = nil, byModel: [String: PerfModelStat]? = nil, waitIncludedCount: Int? = nil,
+         ttftHistogram: [String: Int]? = nil, byModel: [String: ModelSpeedReading]? = nil, waitIncludedCount: Int? = nil,
          estimatedSampleCount: Int? = nil) {
         self.outputSpeed = outputSpeed; self.firstTokenLatency = firstTokenLatency; self.timedRequests = timedRequests
         self.outputTokenSum = outputTokenSum; self.generationSeconds = generationSeconds; self.ttftSampleCount = ttftSampleCount; self.ttftHistogram = ttftHistogram
@@ -182,17 +182,17 @@ final class PerfStat: Codable, Equatable {
     }
 
     /// 不分模型的总体读数。
-    var overall: PerfModelStat {
-        PerfModelStat(outputSpeed: outputSpeed, firstTokenLatency: firstTokenLatency, timedRequests: timedRequests, outputTokenSum: outputTokenSum, generationSeconds: generationSeconds, ttftSampleCount: ttftSampleCount, ttftHistogram: ttftHistogram, waitIncludedCount: waitIncludedCount, estimatedSampleCount: estimatedSampleCount)
+    var overall: ModelSpeedReading {
+        ModelSpeedReading(outputSpeed: outputSpeed, firstTokenLatency: firstTokenLatency, timedRequests: timedRequests, outputTokenSum: outputTokenSum, generationSeconds: generationSeconds, ttftSampleCount: ttftSampleCount, ttftHistogram: ttftHistogram, waitIncludedCount: waitIncludedCount, estimatedSampleCount: estimatedSampleCount)
     }
 
-    static func == (lhs: PerfStat, rhs: PerfStat) -> Bool {
+    static func == (lhs: SpeedReading, rhs: SpeedReading) -> Bool {
         lhs.overall == rhs.overall && lhs.byModel == rhs.byModel
     }
 
     /// 按模型行的显示名找速度。两边的名字出自同一套归并规则，但大小写、标点可能不一样
     /// （GLM-5.3 / glm 5.3），精确找不到时只比字母和数字。
-    func model(named name: String) -> PerfModelStat? {
+    func model(named name: String) -> ModelSpeedReading? {
         guard let byModel else { return nil }
         if let exact = byModel[name] { return exact }
         let target = Self.matchKey(name)
@@ -204,17 +204,17 @@ final class PerfStat: Codable, Equatable {
     }
 
     /// 两台设备的读数合并：总体和每个模型各自重算（见 `PerfModelStat.merged`），模型取并集。
-    static func merged(_ lhs: PerfStat?, _ rhs: PerfStat?) -> PerfStat? {
+    static func merged(_ lhs: SpeedReading?, _ rhs: SpeedReading?) -> SpeedReading? {
         guard let lhs, let rhs else { return lhs ?? rhs }
         let combined = (lhs.byModel ?? [:]).merging(rhs.byModel ?? [:]) { mine, theirs in mine.merged(with: theirs) }
         let total = lhs.overall.merged(with: rhs.overall)
-        return PerfStat(outputSpeed: total.outputSpeed, firstTokenLatency: total.firstTokenLatency, timedRequests: total.timedRequests, outputTokenSum: total.outputTokenSum, generationSeconds: total.generationSeconds, ttftSampleCount: total.ttftSampleCount,
+        return SpeedReading(outputSpeed: total.outputSpeed, firstTokenLatency: total.firstTokenLatency, timedRequests: total.timedRequests, outputTokenSum: total.outputTokenSum, generationSeconds: total.generationSeconds, ttftSampleCount: total.ttftSampleCount,
                         ttftHistogram: total.ttftHistogram, byModel: combined.isEmpty ? nil : combined, waitIncludedCount: total.waitIncludedCount,
                         estimatedSampleCount: total.estimatedSampleCount)
     }
 }
 
-struct PerfModelStat: Codable, Equatable {
+struct ModelSpeedReading: Codable, Equatable {
     var outputSpeed: Double
     var firstTokenLatency: Double?
     var timedRequests: Int
@@ -243,9 +243,9 @@ struct PerfModelStat: Codable, Equatable {
     }
 
     /// 两台设备的读数合并成一份。
-    func merged(with other: PerfModelStat) -> PerfModelStat {
+    func merged(with other: ModelSpeedReading) -> ModelSpeedReading {
         let totalRequests = timedRequests + other.timedRequests
-        var result = PerfModelStat(outputSpeed: 0, firstTokenLatency: nil, timedRequests: totalRequests)
+        var result = ModelSpeedReading(outputSpeed: 0, firstTokenLatency: nil, timedRequests: totalRequests)
         result.waitIncludedCount = Self.sum(waitIncludedCount, other.waitIncludedCount)
         result.estimatedSampleCount = Self.sum(estimatedSampleCount, other.estimatedSampleCount)
 
@@ -310,7 +310,7 @@ struct PerfModelStat: Codable, Equatable {
 
 // MARK: - Claude
 
-struct ClaudeModelStat: Codable, Identifiable {
+struct ClaudeModelRow: Codable, Identifiable {
     var modelName: String
     var inputTokens: Int
     var outputTokens: Int
@@ -335,16 +335,16 @@ struct ClaudeModelStat: Codable, Identifiable {
     var totalPoints: Int { inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens }
 }
 
-struct ClaudeRange: Codable {
+struct ClaudeSpan: Codable {
     var cacheHitRate: Double
     var inputTokens: Int
     var outputTokens: Int
     var cacheReadTokens: Int
     var cacheWriteTokens: Int
     var costUSD: Double
-    var modelRows: [ClaudeModelStat] = []
+    var modelRows: [ClaudeModelRow] = []
     var sessionCount: Int = 0
-    var speed: PerfStat? = nil
+    var speed: SpeedReading? = nil
 
     private enum CodingKeys: String, CodingKey {
         case cacheHitRate = "hit", inputTokens = "in", outputTokens = "out"
@@ -355,8 +355,8 @@ struct ClaudeRange: Codable {
     var tokensReported: Int { inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens }
 }
 
-struct ClaudeStat: Codable {
-    var periods: ClaudeRanges
+struct ClaudeReport: Codable {
+    var periods: ClaudeSpans
     var latestSessionName: String
     var latestSessionTokens: Int
     // 额度：5 小时、7 天、Fable 周额度，各自的重置时刻和「读数过期」标记
@@ -378,7 +378,7 @@ struct ClaudeStat: Codable {
     var subscriptionStartedAt: Int?
     var subscriptionPageURL: String?
     /// 桌面版轮流登录过多个账号时按账号拆开的额度；上面的 q5/q7… 是最近读到的那个账号。
-    var accountRows: [ClaudeAccountStat]?
+    var accountRows: [ClaudeAccountReport]?
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges", latestSessionName = "session_name"
@@ -394,7 +394,7 @@ struct ClaudeStat: Codable {
 }
 
 /// 一个 Claude 账号（组织）的额度。`number` 是界面上的角标数字（①②…）。
-struct ClaudeAccountStat: Codable, Equatable, Identifiable {
+struct ClaudeAccountReport: Codable, Equatable, Identifiable {
     var orgKey: String
     var accountBadge: Int
     var isSignedIn: Bool
@@ -432,9 +432,9 @@ struct ClaudeAccountStat: Codable, Equatable, Identifiable {
     var id: String { orgKey }
 }
 
-extension Array where Element == ClaudeAccountStat {
+extension Array where Element == ClaudeAccountReport {
     /// 正在登录的排最前，其余按编号：界面上账号的先后都按这个来。
-    var liveFirst: [ClaudeAccountStat] {
+    var liveFirst: [ClaudeAccountReport] {
         sorted { a, b in
             if a.isSignedIn != b.isSignedIn { return a.isSignedIn }
             return a.accountBadge < b.accountBadge
@@ -444,7 +444,7 @@ extension Array where Element == ClaudeAccountStat {
 
 // MARK: - Codex
 
-struct CodexRange: Codable {
+struct CodexSpan: Codable {
     var cacheHitRate: Double
     var inputTokens: Int
     var cachedTokens: Int
@@ -452,8 +452,8 @@ struct CodexRange: Codable {
     var reasoningTokens: Int
     var costUSD: Double
     var sessionCount: Int = 0
-    var modelRows: [TokenModelStat] = []
-    var speed: PerfStat? = nil
+    var modelRows: [TokenModelRow] = []
+    var speed: SpeedReading? = nil
 
     private enum CodingKeys: String, CodingKey {
         case cacheHitRate = "hit", inputTokens = "in", cachedTokens = "cached"
@@ -466,7 +466,7 @@ struct CodexRange: Codable {
     var hasUsage: Bool { sessionCount > 0 || [inputTokens, cachedTokens, outputTokens, reasoningTokens].contains { $0 > 0 } }
 
     init(cacheHitRate: Double = 0, inputTokens: Int = 0, cachedTokens: Int = 0, outputTokens: Int = 0,
-         reasoningTokens: Int = 0, costUSD: Double = 0, sessionCount: Int = 0, modelRows: [TokenModelStat] = []) {
+         reasoningTokens: Int = 0, costUSD: Double = 0, sessionCount: Int = 0, modelRows: [TokenModelRow] = []) {
         self.cacheHitRate = cacheHitRate
         self.inputTokens = inputTokens
         self.cachedTokens = cachedTokens
@@ -487,11 +487,11 @@ struct CodexRange: Codable {
     }
 }
 
-struct CodexStat: Codable {
-    var periods: CodexRanges
+struct CodexReport: Codable {
+    var periods: CodexSpans
     /// Luna Reserve 的用量与额度（单独一行，不并进 Codex）。
-    var reservePeriods: CodexRanges?
-    var reserveLimit: CodexReserveQuota?
+    var reservePeriods: CodexSpans?
+    var reserveLimit: CodexReserveReading?
     var fiveHourPercent: Double?
     var weekPercent: Double?
     var fiveHourResetTime: Int?
@@ -501,8 +501,8 @@ struct CodexStat: Codable {
     var weekIsStale: Bool?
     var planName: String?
     /// 本机登录令牌里的邮箱和订阅到期时间，只给「账号」页显示。
-    var accountLabel: CodexAccountInfo?
-    var resetCards: CodexResetCards?
+    var accountLabel: CodexLoginInfo?
+    var resetCards: CodexResetCardSet?
     /// 实时额度查询被拒（HTTP 401/403，登录失效）：提前提示重登，不必等自动唤醒失败。
     var loginExpired: Bool?
 
@@ -520,7 +520,7 @@ struct CodexStat: Codable {
     }
 }
 
-struct CodexAccountInfo: Codable, Equatable {
+struct CodexLoginInfo: Codable, Equatable {
     var accountEmail: String?
     var subscriptionEndsAt: Int?
 
@@ -529,7 +529,7 @@ struct CodexAccountInfo: Codable, Equatable {
     }
 }
 
-struct CodexResetCards: Codable {
+struct CodexResetCardSet: Codable {
     var count: Int
     var expiryTimes: [Int]
     var updatedEpoch: Int?
@@ -539,7 +539,7 @@ struct CodexResetCards: Codable {
     }
 }
 
-struct CodexReserveQuota: Codable {
+struct CodexReserveReading: Codable {
     var usedPercent: Double?
     var resetsAt: Int?
     var windowMinutes: Int?
@@ -557,7 +557,7 @@ struct CodexReserveQuota: Codable {
 
 // MARK: - Gemini
 
-struct GeminiModelStat: Codable, Identifiable {
+struct GeminiModelRow: Codable, Identifiable {
     var modelName: String
     var inputTokens: Int
     var outputTokens: Int
@@ -578,16 +578,16 @@ struct GeminiModelStat: Codable, Identifiable {
     var id: String { modelName }
 }
 
-struct GeminiRange: Codable {
+struct GeminiSpan: Codable {
     var cacheHitRate: Double
     var inputTokens: Int
     var outputTokens: Int
     var cachedTokens: Int
     var thoughtTokens: Int
     var costUSD: Double
-    var modelRows: [GeminiModelStat] = []
+    var modelRows: [GeminiModelRow] = []
     var sessionCount: Int = 0
-    var speed: PerfStat? = nil
+    var speed: SpeedReading? = nil
 
     private enum CodingKeys: String, CodingKey {
         case cacheHitRate = "hit", inputTokens = "in", outputTokens = "out"
@@ -599,8 +599,8 @@ struct GeminiRange: Codable {
     var hasUsage: Bool { sessionCount > 0 || totalTokens > 0 }
 }
 
-struct GeminiStat: Codable {
-    var periods: GeminiRanges
+struct GeminiReport: Codable {
+    var periods: GeminiSpans
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges"
@@ -609,7 +609,7 @@ struct GeminiStat: Codable {
 
 // MARK: - Grok
 
-struct GrokRange: Codable {
+struct GrokSpan: Codable {
     var tokensReported: Int
     var cacheHitRate: Double = 0
     var inputTokens: Int = 0
@@ -618,7 +618,7 @@ struct GrokRange: Codable {
     var cacheWriteTokens: Int = 0
     var reasoningTokens: Int = 0
     var costUSD: Double = 0
-    var modelRows: [TokenModelStat] = []
+    var modelRows: [TokenModelRow] = []
     /// 日志里有逐项用量（输入 / 输出 / 缓存）时为真，否则只有 `tokens`。
     var hasUsageDetail: Bool = false
     var usageCallCount: Int = 0
@@ -635,7 +635,7 @@ struct GrokRange: Codable {
     var cancelCount: Int?
     var firstTokenLatency: Int?
     var responseLatency: Int?
-    var speed: PerfStat? = nil
+    var speed: SpeedReading? = nil
 
     private enum CodingKeys: String, CodingKey {
         case tokensReported = "tokens", cacheHitRate = "hit", inputTokens = "in"
@@ -678,7 +678,7 @@ struct GrokRange: Codable {
     }
 }
 
-struct GrokProductUsage: Codable, Identifiable {
+struct GrokProductShare: Codable, Identifiable {
     var name: String
     var usedPctNow: Double?
 
@@ -689,8 +689,8 @@ struct GrokProductUsage: Codable, Identifiable {
     var id: String { name }
 }
 
-struct GrokStat: Codable {
-    var periods: GrokRanges
+struct GrokReport: Codable {
+    var periods: GrokSpans
     var activeModel: String?
     /// 本周期已用百分比（0–100）与周期重置时刻（epoch 秒）。
     var usedPctNow: Double?
@@ -698,7 +698,7 @@ struct GrokStat: Codable {
     /// 套餐名，如 SuperGrok。
     var planName: String?
     /// 分产品的已用百分比（GrokBuild / Api 等）。
-    var productRows: [GrokProductUsage] = []
+    var productRows: [GrokProductShare] = []
     /// week / month。
     var cycleKind: String?
     /// 读数来自哪里：log / live / cache。
@@ -718,7 +718,7 @@ struct GrokStat: Codable {
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         // 先后与旧版一致：几个字段同时坏时，报出来的是同一个错
-        periods = try box.decode(GrokRanges.self, forKey: .periods)
+        periods = try box.decode(GrokSpans.self, forKey: .periods)
         activeModel = try box.decodeIfPresent(String.self, forKey: .activeModel)
         usedPctNow = try box.decodeIfPresent(Double.self, forKey: .usedPctNow)
         resetEpoch = try box.decodeIfPresent(Int.self, forKey: .resetEpoch)
@@ -734,7 +734,7 @@ struct GrokStat: Codable {
 
 // MARK: - Qoder 系（CLI、QoderWork、国内版、Grok Bot 本机统计）
 
-struct QoderRange: Codable {
+struct QoderSpan: Codable {
     var inputTokens: Int = 0
     var outputTokens: Int = 0
     var cacheReadTokens: Int = 0
@@ -743,7 +743,7 @@ struct QoderRange: Codable {
     var usageCallCount: Int = 0
     var hasUsageDetail: Bool = false
     var cacheHitRate: Double = 0
-    var modelRows: [TokenModelStat] = []
+    var modelRows: [TokenModelRow] = []
     var sessionCount: Int = 0
     var callCount: Int = 0
     var subAgentCount: Int = 0
@@ -752,7 +752,7 @@ struct QoderRange: Codable {
     var contextFill: Double = 0
     var toolCallCount: Int = 0
     var estimatedCount: Int = 0
-    var speed: PerfStat? = nil
+    var speed: SpeedReading? = nil
 
     private enum CodingKeys: String, CodingKey {
         case inputTokens = "in", outputTokens = "out", cacheReadTokens = "cr"
@@ -767,7 +767,7 @@ struct QoderRange: Codable {
 
     init(inputTokens: Int = 0, outputTokens: Int = 0, cacheReadTokens: Int = 0, cacheWriteTokens: Int = 0,
          creditPoints: Double = 0, usageCallCount: Int = 0, hasUsageDetail: Bool = false,
-         cacheHitRate: Double = 0, modelRows: [TokenModelStat] = [],
+         cacheHitRate: Double = 0, modelRows: [TokenModelRow] = [],
          sessionCount: Int = 0, callCount: Int = 0, subAgentCount: Int = 0,
          turnCount: Int = 0, durationMs: Int = 0, contextFill: Double = 0,
          toolCallCount: Int = 0, estimatedCount: Int = 0) {
@@ -794,8 +794,8 @@ struct QoderRange: Codable {
     }
 }
 
-struct QoderStat: Codable {
-    var periods: QoderRanges
+struct QoderReport: Codable {
+    var periods: QoderSpans
     var activeModel: String?
 
     private enum CodingKeys: String, CodingKey {
@@ -804,7 +804,7 @@ struct QoderStat: Codable {
 }
 
 /// Qoder 桌面版：只有输入 / 输出 / 缓存与会话计数，没有成本和速度。
-struct QoderIdeRange: Codable {
+struct QoderIdeSpan: Codable {
     var inputTokens: Int
     var outputTokens: Int
     var cachedTokens: Int = 0
@@ -839,8 +839,8 @@ struct QoderIdeRange: Codable {
     }
 }
 
-struct QoderIdeStat: Codable {
-    var periods: QoderIdeRanges
+struct QoderIdeReport: Codable {
+    var periods: QoderIdeSpans
     var activeModel: String?
 
     private enum CodingKeys: String, CodingKey {
@@ -851,7 +851,7 @@ struct QoderIdeStat: Codable {
 // MARK: - 通用 token 类工具（Hermes、OpenClaw 及其余按模型记账的工具）
 
 /// 一个模型一行。身份是 `model_id`，老数据没有就用显示名。
-struct TokenModelStat: Codable, Identifiable {
+struct TokenModelRow: Codable, Identifiable {
     var modelKey: String?
     var modelName: String
     var tokensReported: Int?
@@ -900,7 +900,7 @@ struct TokenModelStat: Codable, Identifiable {
     }
 }
 
-struct HermesRange: Codable {
+struct HermesSpan: Codable {
     var cacheHitRate: Double
     var inputTokens: Int
     var outputTokens: Int
@@ -909,8 +909,8 @@ struct HermesRange: Codable {
     var reasoningTokens: Int
     var costUSD: Double
     var sessionCount: Int = 0
-    var modelRows: [TokenModelStat] = []
-    var speed: PerfStat? = nil
+    var modelRows: [TokenModelRow] = []
+    var speed: SpeedReading? = nil
 
     private enum CodingKeys: String, CodingKey {
         case cacheHitRate = "hit", inputTokens = "in", outputTokens = "out"
@@ -919,15 +919,15 @@ struct HermesRange: Codable {
     }
 }
 
-struct HermesStat: Codable {
-    var periods: HermesRanges
+struct HermesReport: Codable {
+    var periods: HermesSpans
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges"
     }
 }
 
-struct OpenClawRange: Codable {
+struct OpenClawSpan: Codable {
     var taskCount: Int
     var completedCount: Int
     var failedCount: Int
@@ -939,8 +939,8 @@ struct OpenClawRange: Codable {
     var reasoningTokens: Int = 0
     var costUSD: Double
     var sessionCount: Int
-    var modelRows: [TokenModelStat]
-    var speed: PerfStat? = nil
+    var modelRows: [TokenModelRow]
+    var speed: SpeedReading? = nil
 
     private enum CodingKeys: String, CodingKey {
         case taskCount = "tasks", completedCount = "completed", failedCount = "failed"
@@ -968,15 +968,15 @@ struct OpenClawRange: Codable {
     }
 }
 
-struct OpenClawStat: Codable {
-    var periods: OpenClawRanges
+struct OpenClawReport: Codable {
+    var periods: OpenClawSpans
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges"
     }
 }
 
-struct TokenUsageRange: Codable {
+struct TokenUsageSpan: Codable {
     var tokensReported: Int
     var cacheHitRate: Double
     var inputTokens: Int
@@ -989,9 +989,9 @@ struct TokenUsageRange: Codable {
     var creditPoints: Double
     var requestCount: Int
     var sessionCount: Int = 0
-    var modelRows: [TokenModelStat] = []
+    var modelRows: [TokenModelRow] = []
     var coverageNote: String?
-    var speed: PerfStat? = nil
+    var speed: SpeedReading? = nil
 
     private enum CodingKeys: String, CodingKey {
         case tokensReported = "tokens", cacheHitRate = "hit", inputTokens = "in"
@@ -1009,7 +1009,7 @@ struct TokenUsageRange: Codable {
 
     init(tokensReported: Int = 0, cacheHitRate: Double = 0, inputTokens: Int = 0, outputTokens: Int = 0,
          cacheReadTokens: Int = 0, cacheWriteTokens: Int = 0, reasoningTokens: Int = 0, costUSD: Double = 0,
-         creditPoints: Double = 0, requestCount: Int = 0, sessionCount: Int = 0, modelRows: [TokenModelStat] = [],
+         creditPoints: Double = 0, requestCount: Int = 0, sessionCount: Int = 0, modelRows: [TokenModelRow] = [],
          coverageNote: String? = nil) {
         (self.tokensReported, self.cacheHitRate) = (tokensReported, cacheHitRate)
         (self.inputTokens, self.outputTokens, self.cacheReadTokens, self.cacheWriteTokens, self.reasoningTokens) = (inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens)
@@ -1038,8 +1038,8 @@ struct TokenUsageRange: Codable {
     }
 }
 
-struct TokenUsageStat: Codable {
-    var periods: TokenUsageRanges
+struct TokenUsageReport: Codable {
+    var periods: TokenUsageSpans
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges"
@@ -1048,8 +1048,8 @@ struct TokenUsageStat: Codable {
 
 /// Kimi Code：本地 token 统计 + 官方额度（5 小时滚动窗口 + 订阅周期）。
 /// 接口没给订阅周期的长度，所以只转述它给的重置时刻，不替它给周期起名。
-struct KimiCodeStat: Codable {
-    var periods: TokenUsageRanges
+struct KimiCodeReport: Codable {
+    var periods: TokenUsageSpans
     var fiveHourPercent: Double? = nil
     var weekPercent: Double? = nil
     var fiveHourResetTime: Int? = nil
@@ -1072,7 +1072,7 @@ struct KimiCodeStat: Codable {
 // MARK: - QwenWork 额度
 
 /// QwenWork 桌面端报的一个额度分段。`total == 0` 不代表用完：有的套餐只给剩余点数。
-struct QwenWorkQuotaSegment: Codable, Identifiable {
+struct QwenWorkQuotaPart: Codable, Identifiable {
     var id = ""
     var segmentKind = ""
     var totalPoints: Double?
@@ -1104,7 +1104,7 @@ struct QwenWorkQuotaSegment: Codable, Identifiable {
 }
 
 /// 团队 / 共享包：单独显示，永远不加进个人余额。
-struct QwenWorkSharedQuota: Codable {
+struct QwenWorkPoolQuota: Codable {
     var totalPoints: Double?
     var usedPoints: Double?
     var remainingPoints: Double?
@@ -1128,7 +1128,7 @@ struct QwenWorkSharedQuota: Codable {
     }
 }
 
-struct QwenWorkQuota: Codable {
+struct QwenWorkQuotaReport: Codable {
     var isAvailable = false
     var remainingPoints: Double?
     var remainingPercentage: Double?
@@ -1136,8 +1136,8 @@ struct QwenWorkQuota: Codable {
     var isTeam = false
     var expiryEpoch: Int?
     var planExpiresAt: Int?
-    var segmentRows: [QwenWorkQuotaSegment] = []
-    var sharedPool: QwenWorkSharedQuota?
+    var segmentRows: [QwenWorkQuotaPart] = []
+    var sharedPool: QwenWorkPoolQuota?
     var dataSource: String?
     var updatedEpoch: Int?
     var staleFlag = false
@@ -1171,7 +1171,7 @@ struct QwenWorkQuota: Codable {
 
 // MARK: - 通用额度（Antigravity、Cursor、Zed、sub2api、z.ai 以及各工具的 quota）
 
-struct ProviderQuotaWindow: Codable, Identifiable {
+struct ProviderQuotaSlot: Codable, Identifiable {
     var id = ""
     var windowHeading = ""
     var usedShare: Double?
@@ -1209,7 +1209,7 @@ struct ProviderQuotaWindow: Codable, Identifiable {
     }
 }
 
-struct ProviderQuotaDetail: Codable {
+struct ProviderQuotaNote: Codable {
     var rowCaption = ""
     var valueText = ""
     var secondaryText: String?
@@ -1227,12 +1227,12 @@ struct ProviderQuotaDetail: Codable {
 }
 
 /// Grok Bot 账号用量的拉取进度：收到多少事件、最新到哪天、从哪天起完整。
-struct GrokBotUsageFetch: Codable {
+struct GrokBotFetchProgress: Codable {
     let snapshotState: String
     let reportedEvents: Int?
     let receivedEvents: Int?
     let latestDay: String?
-    let latestUsage: TokenUsageRange?
+    let latestUsage: TokenUsageSpan?
     let completeFromDay: String?
 
     private enum CodingKeys: String, CodingKey {
@@ -1242,15 +1242,15 @@ struct GrokBotUsageFetch: Codable {
     }
 }
 
-struct ProviderQuotaStat: Codable {
+struct ProviderQuotaReport: Codable {
     var isAvailable = false
     var snapshotState: String?
     var planName: String?
     var accountLabel: String?
-    var quotaWindows: [ProviderQuotaWindow] = []
-    var detailRows: [ProviderQuotaDetail] = []
-    var usageStats: TokenUsageStat? = nil
-    var grokUsageFetch: GrokBotUsageFetch?
+    var quotaWindows: [ProviderQuotaSlot] = []
+    var detailRows: [ProviderQuotaNote] = []
+    var usageStats: TokenUsageReport? = nil
+    var grokUsageFetch: GrokBotFetchProgress?
     var dataSource: String?
     var updatedEpoch: Int?
     var staleFlag = false
@@ -1279,11 +1279,11 @@ struct ProviderQuotaStat: Codable {
         updatedEpoch = box.lenient(forKey: .updatedEpoch)
     }
 
-    func windowIsStale(_ window: ProviderQuotaWindow) -> Bool {
+    func windowIsStale(_ window: ProviderQuotaSlot) -> Bool {
         staleFlag || window.staleFlag == true
     }
 
-    func windowUpdated(_ window: ProviderQuotaWindow) -> Int? {
+    func windowUpdated(_ window: ProviderQuotaSlot) -> Int? {
         if let own = window.updatedEpoch { return Int(own) }
         return updatedEpoch
     }
@@ -1303,9 +1303,9 @@ struct ProviderQuotaStat: Codable {
     }
 }
 
-struct OpenCodeStat: Codable {
-    var periods: TokenUsageRanges
-    var quotaSnapshot: ProviderQuotaStat?
+struct OpenCodeReport: Codable {
+    var periods: TokenUsageSpans
+    var quotaSnapshot: ProviderQuotaReport?
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges", quotaSnapshot = "quota"
@@ -1316,26 +1316,26 @@ struct OpenCodeStat: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        periods = try box.decode(TokenUsageRanges.self, forKey: .periods)
+        periods = try box.decode(TokenUsageSpans.self, forKey: .periods)
         // 空的 quota 表示没开额度查询；查询失败也会写出 available / status，照常解
         guard let probe = try? box.nestedContainer(keyedBy: QuotaProbe.self, forKey: .quotaSnapshot),
               probe.contains(.available) || probe.contains(.status) else { return }
-        quotaSnapshot = try box.decode(ProviderQuotaStat.self, forKey: .quotaSnapshot)
+        quotaSnapshot = try box.decode(ProviderQuotaReport.self, forKey: .quotaSnapshot)
     }
 }
 
 /// Grok Bot：本机统计（Qoder 同形的区间）+ 账号额度。
-struct GrokBotStat: Codable {
-    var periods: QoderRanges
-    var quotaSnapshot: ProviderQuotaStat
+struct GrokBotReport: Codable {
+    var periods: QoderSpans
+    var quotaSnapshot: ProviderQuotaReport
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges", quotaSnapshot = "quota"
     }
 
-    static var empty: GrokBotStat { GrokBotStat(periods: .empty, quotaSnapshot: ProviderQuotaStat()) }
+    static var empty: GrokBotReport { GrokBotReport(periods: .empty, quotaSnapshot: ProviderQuotaReport()) }
 
-    init(periods: QoderRanges, quotaSnapshot: ProviderQuotaStat) {
+    init(periods: QoderSpans, quotaSnapshot: ProviderQuotaReport) {
         self.periods = periods
         self.quotaSnapshot = quotaSnapshot
     }
@@ -1343,14 +1343,14 @@ struct GrokBotStat: Codable {
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.init(periods: box.lenient(forKey: .periods, default: .empty),
-                  quotaSnapshot: box.lenient(forKey: .quotaSnapshot, default: ProviderQuotaStat()))
+                  quotaSnapshot: box.lenient(forKey: .quotaSnapshot, default: ProviderQuotaReport()))
     }
 }
 
 // MARK: - Doubao Work
 
 /// 只有缓存下来的 Agent 会话数；没有 token、模型、成本和耗时。
-struct DoubaoWorkRange: Codable, Equatable {
+struct DoubaoWorkSpan: Codable, Equatable {
     var sessionCount: Int = 0
     /// 会话 ID（64 位十六进制）。nil = 老快照没带 ID，不知道是哪些会话。
     var sessionIDs: [String]?
@@ -1384,16 +1384,16 @@ struct DoubaoWorkRange: Codable, Equatable {
     }
 
     /// 两台设备的会话合并。云端缓存会互相重叠，所以两边 ID 都完整才能取并集，否则只能取较大的那个数。
-    func merged(with other: DoubaoWorkRange) -> DoubaoWorkRange {
+    func merged(with other: DoubaoWorkSpan) -> DoubaoWorkSpan {
         guard let ours = knownIDs, let theirs = other.knownIDs else {
-            return DoubaoWorkRange(sessionCount: max(sessionCount, other.sessionCount))
+            return DoubaoWorkSpan(sessionCount: max(sessionCount, other.sessionCount))
         }
         let combined = ours.union(theirs)
-        return DoubaoWorkRange(sessionCount: combined.count, sessionIDs: Array(combined))
+        return DoubaoWorkSpan(sessionCount: combined.count, sessionIDs: Array(combined))
     }
 }
 
-struct DoubaoWorkQuotaWindow: Codable, Equatable {
+struct DoubaoQuotaSlot: Codable, Equatable {
     let windowCode: Int
     let usedPercentRaw: Double
     let startMs: Int64
@@ -1433,7 +1433,7 @@ struct DoubaoWorkQuotaWindow: Codable, Equatable {
 
 /// 豆包「免费体验 / 创作额度包 / 活动赠送」这类按点数计的额度包（官网 `quota_balance_overview`）。
 /// 没有「5 小时 / 每周」窗口，菜单栏和卡片写可用点数。
-struct DoubaoWorkQuotaBalance: Codable, Equatable {
+struct DoubaoPointsBalance: Codable, Equatable {
     struct Summary: Codable, Equatable {
         /// 1 = 套餐，2 = 创作额度包，3 = 赠送（官网 `QuotaBalanceCategory`）。
         let category: Int
@@ -1463,7 +1463,7 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
         var isValid: Bool {
             func sane(_ points: Double?) -> Bool { points.map { $0.isFinite && $0 >= 0 } ?? true }
             let percentSane = usedPercentRaw.map { $0.isFinite && (0...100).contains($0) } ?? true
-            let expirySane = (0...DoubaoWorkQuotaWindow.latestMillis).contains(endMs)
+            let expirySane = (0...DoubaoQuotaSlot.latestMillis).contains(endMs)
             return name.count <= 40 && expirySane && sane(usedPoints) && sane(totalPoints) && percentSane
         }
 
@@ -1484,7 +1484,7 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
         }
 
         var displayName: String {
-            name.isEmpty ? DoubaoWorkQuotaBalance.categoryName(category) ?? L("额度包") : name
+            name.isEmpty ? DoubaoPointsBalance.categoryName(category) ?? L("额度包") : name
         }
     }
 
@@ -1557,12 +1557,12 @@ struct DoubaoWorkQuotaBalance: Codable, Equatable {
     }
 }
 
-struct DoubaoWorkQuota: Codable {
+struct DoubaoQuotaSnapshot: Codable {
     var version = 1
     var snapshotState: String
     var updatedEpoch: Int?
-    var quotaWindows: [DoubaoWorkQuotaWindow]
-    var balance: DoubaoWorkQuotaBalance?
+    var quotaWindows: [DoubaoQuotaSlot]
+    var balance: DoubaoPointsBalance?
 
     private enum CodingKeys: String, CodingKey {
         case version, snapshotState = "status", updatedEpoch = "updated", quotaWindows = "windows"
@@ -1571,8 +1571,8 @@ struct DoubaoWorkQuota: Codable {
 
     private static let knownStatuses: Set<String> = ["connected", "login_required", "unavailable"]
 
-    init(snapshotState: String, updatedEpoch: Int? = nil, quotaWindows: [DoubaoWorkQuotaWindow] = [],
-         balance: DoubaoWorkQuotaBalance? = nil) {
+    init(snapshotState: String, updatedEpoch: Int? = nil, quotaWindows: [DoubaoQuotaSlot] = [],
+         balance: DoubaoPointsBalance? = nil) {
         self.snapshotState = snapshotState
         self.updatedEpoch = updatedEpoch
         self.quotaWindows = quotaWindows
@@ -1585,7 +1585,7 @@ struct DoubaoWorkQuota: Codable {
         snapshotState = try box.decode(String.self, forKey: .snapshotState)
         updatedEpoch = try box.decodeIfPresent(Int.self, forKey: .updatedEpoch)
         quotaWindows = try box.value(.quotaWindows, default: [])
-        balance = try box.decodeIfPresent(DoubaoWorkQuotaBalance.self, forKey: .balance)
+        balance = try box.decodeIfPresent(DoubaoPointsBalance.self, forKey: .balance)
         if !isWellFormed {
             throw DecodingError.dataCorruptedError(forKey: .quotaWindows, in: box,
                                                    debugDescription: "Invalid Doubao quota snapshot")
@@ -1631,11 +1631,11 @@ struct DoubaoWorkQuota: Codable {
     }
 }
 
-struct DoubaoWorkStat: Codable {
-    var periods = DoubaoWorkRanges()
+struct DoubaoWorkReport: Codable {
+    var periods = DoubaoWorkSpans()
     var dataSource: String?
     var updatedEpoch: Int?
-    var quotaSnapshot: DoubaoWorkQuota?
+    var quotaSnapshot: DoubaoQuotaSnapshot?
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges", dataSource = "source", updatedEpoch = "updated"
@@ -1646,7 +1646,7 @@ struct DoubaoWorkStat: Codable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        periods = box.lenient(forKey: .periods, default: DoubaoWorkRanges())
+        periods = box.lenient(forKey: .periods, default: DoubaoWorkSpans())
         dataSource = box.lenient(forKey: .dataSource)
         updatedEpoch = box.lenient(forKey: .updatedEpoch)
         quotaSnapshot = box.lenient(forKey: .quotaSnapshot)
@@ -1656,10 +1656,10 @@ struct DoubaoWorkStat: Codable {
 
     /// 是否有活动按当前快照判断；选中的那个范围本来就可能是 0。
     var hasActivity: Bool {
-        hasAccountQuota || RangeKey.allCases.contains { periods.get($0).sessionCount > 0 }
+        hasAccountQuota || TimeSpan.allCases.contains { periods.get($0).sessionCount > 0 }
     }
 
-    static func activityLabel(for range: RangeKey) -> String {
+    static func activityLabel(for range: TimeSpan) -> String {
         range == .all ? L("累计会话") : L("%@ 新建会话", range.label)
     }
 
@@ -1674,17 +1674,17 @@ struct DoubaoWorkStat: Codable {
 
 /// Devin 的两半互不相干：`ranges` 来自 CLI 自己的会话库，`quota` 来自桌面端启动时写的套餐缓存。
 /// 哪一半缺了就是空的，不拿另一半顶。
-struct DevinStat: Codable {
-    var periods: TokenUsageRanges
-    var quotaSnapshot: ProviderQuotaStat
+struct DevinReport: Codable {
+    var periods: TokenUsageSpans
+    var quotaSnapshot: ProviderQuotaReport
 
     private enum CodingKeys: String, CodingKey {
         case periods = "ranges", quotaSnapshot = "quota"
     }
 
-    static var empty: DevinStat { DevinStat(periods: .empty, quotaSnapshot: ProviderQuotaStat()) }
+    static var empty: DevinReport { DevinReport(periods: .empty, quotaSnapshot: ProviderQuotaReport()) }
 
-    init(periods: TokenUsageRanges, quotaSnapshot: ProviderQuotaStat) {
+    init(periods: TokenUsageSpans, quotaSnapshot: ProviderQuotaReport) {
         self.periods = periods
         self.quotaSnapshot = quotaSnapshot
     }
@@ -1692,12 +1692,12 @@ struct DevinStat: Codable {
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.init(periods: box.lenient(forKey: .periods, default: .empty),
-                  quotaSnapshot: box.lenient(forKey: .quotaSnapshot, default: ProviderQuotaStat()))
+                  quotaSnapshot: box.lenient(forKey: .quotaSnapshot, default: ProviderQuotaReport()))
     }
 }
 
 /// MiniMax Code 也是两个来源：桌面端本地运行时库的用量 + 用户自愿填 Token Plan Key 后联网查的额度。
-typealias MiniMaxStat = DevinStat
+typealias MiniMaxReport = DevinReport
 
 // MARK: - 整份用量
 
@@ -1705,7 +1705,7 @@ typealias MiniMaxStat = DevinStat
 /// 都要在栈上放一整份，后台线程 512 KB 的栈会被撑爆。放到堆上后 Usage 只剩一排引用，
 /// 改哪个字段才复制哪个，对外仍是值语义。
 @propertyWrapper
-struct Boxed<Value> {
+struct HeapBox<Value> {
     private final class Storage {
         var content: Value
         init(_ content: Value) { self.content = content }
@@ -1734,56 +1734,56 @@ struct Boxed<Value> {
     }
 }
 
-extension Boxed: Decodable where Value: Decodable {
+extension HeapBox: Decodable where Value: Decodable {
     init(from decoder: Decoder) throws {
         storage = Storage(try Value(from: decoder))
     }
 }
 
-extension Boxed: Encodable where Value: Encodable {
+extension HeapBox: Encodable where Value: Encodable {
     func encode(to encoder: Encoder) throws {
         try storage.content.encode(to: encoder)
     }
 }
 
-struct Usage: Codable {
+struct UsageSnapshot: Codable {
     /// 各额度来源的账户指纹（换号检测用）。
     var accountFingerprints: [String: String] = [:]
-    @Boxed var claudeStat: ClaudeStat
-    @Boxed var codexStat: CodexStat
-    @Boxed var geminiStat: GeminiStat
-    @Boxed var grokStat: GrokStat
-    @Boxed var grokBotStat: GrokBotStat
-    @Boxed var doubaoWorkStat: DoubaoWorkStat
-    @Boxed var qoderworkStat: QoderStat
-    @Boxed var qoderStat: QoderIdeStat
-    @Boxed var qodercliStat: QoderStat
+    @HeapBox var claudeStat: ClaudeReport
+    @HeapBox var codexStat: CodexReport
+    @HeapBox var geminiStat: GeminiReport
+    @HeapBox var grokStat: GrokReport
+    @HeapBox var grokBotStat: GrokBotReport
+    @HeapBox var doubaoWorkStat: DoubaoWorkReport
+    @HeapBox var qoderworkStat: QoderReport
+    @HeapBox var qoderStat: QoderIdeReport
+    @HeapBox var qodercliStat: QoderReport
     /// Qoder 国内版（~/.qoder-cn），和 Qoder CLI 同格式、单独统计。
-    @Boxed var qodercliCNStat: QoderStat
-    @Boxed var hermesStat: HermesStat
-    @Boxed var zcodeStat: TokenUsageStat
-    @Boxed var mimocodeStat: TokenUsageStat
-    @Boxed var openclawStat: OpenClawStat
-    @Boxed var piStat: TokenUsageStat
-    @Boxed var primeAgentStat: TokenUsageStat
-    @Boxed var workbuddyStat: TokenUsageStat
-    @Boxed var workbuddyAIStat: TokenUsageStat
-    @Boxed var codebuddyStat: TokenUsageStat
-    @Boxed var deepseekHarnessStat: TokenUsageStat
-    @Boxed var opencodeStat: OpenCodeStat
-    @Boxed var qwencodeStat: TokenUsageStat
-    @Boxed var qwenworkStat: QwenWorkQuota
-    @Boxed var kimicodeStat: KimiCodeStat
-    @Boxed var musecodeStat: TokenUsageStat
-    @Boxed var cmdcodeStat: TokenUsageStat
-    @Boxed var copilotStat: TokenUsageStat
-    @Boxed var devinStat: DevinStat
-    @Boxed var minimaxStat: MiniMaxStat
-    @Boxed var antigravityStat: ProviderQuotaStat
-    @Boxed var cursorStat: ProviderQuotaStat
-    @Boxed var zedStat: ProviderQuotaStat
-    @Boxed var sub2apiStat: ProviderQuotaStat
-    @Boxed var zaiStat: ProviderQuotaStat
+    @HeapBox var qodercliCNStat: QoderReport
+    @HeapBox var hermesStat: HermesReport
+    @HeapBox var zcodeStat: TokenUsageReport
+    @HeapBox var mimocodeStat: TokenUsageReport
+    @HeapBox var openclawStat: OpenClawReport
+    @HeapBox var piStat: TokenUsageReport
+    @HeapBox var primeAgentStat: TokenUsageReport
+    @HeapBox var workbuddyStat: TokenUsageReport
+    @HeapBox var workbuddyAIStat: TokenUsageReport
+    @HeapBox var codebuddyStat: TokenUsageReport
+    @HeapBox var deepseekHarnessStat: TokenUsageReport
+    @HeapBox var opencodeStat: OpenCodeReport
+    @HeapBox var qwencodeStat: TokenUsageReport
+    @HeapBox var qwenworkStat: QwenWorkQuotaReport
+    @HeapBox var kimicodeStat: KimiCodeReport
+    @HeapBox var musecodeStat: TokenUsageReport
+    @HeapBox var cmdcodeStat: TokenUsageReport
+    @HeapBox var copilotStat: TokenUsageReport
+    @HeapBox var devinStat: DevinReport
+    @HeapBox var minimaxStat: MiniMaxReport
+    @HeapBox var antigravityStat: ProviderQuotaReport
+    @HeapBox var cursorStat: ProviderQuotaReport
+    @HeapBox var zedStat: ProviderQuotaReport
+    @HeapBox var sub2apiStat: ProviderQuotaReport
+    @HeapBox var zaiStat: ProviderQuotaReport
 
     private enum CodingKeys: String, CodingKey {
         case accountFingerprints = "quota_identity", claudeStat = "claude", codexStat = "codex"
@@ -1807,58 +1807,58 @@ struct Usage: Codable {
 
         // 会报错的字段按旧版先后解码：几个字段同时坏时，报出来的是同一个错。
         // 主力工具缺了说明数据不完整，整份不收；后来加的工具旧快照里没有就是空的，写坏了照样报错。
-        func tokens(_ key: CodingKeys) throws -> TokenUsageStat {
-            try box.value(key, default: TokenUsageStat(periods: .empty))
+        func tokens(_ key: CodingKeys) throws -> TokenUsageReport {
+            try box.value(key, default: TokenUsageReport(periods: .empty))
         }
-        claudeStat = try box.decode(ClaudeStat.self, forKey: .claudeStat)
-        codexStat = try box.decode(CodexStat.self, forKey: .codexStat)
-        geminiStat = try box.decode(GeminiStat.self, forKey: .geminiStat)
-        grokStat = try box.decode(GrokStat.self, forKey: .grokStat)
+        claudeStat = try box.decode(ClaudeReport.self, forKey: .claudeStat)
+        codexStat = try box.decode(CodexReport.self, forKey: .codexStat)
+        geminiStat = try box.decode(GeminiReport.self, forKey: .geminiStat)
+        grokStat = try box.decode(GrokReport.self, forKey: .grokStat)
         grokBotStat = try box.value(.grokBotStat, default: .empty)
-        hermesStat = try box.decode(HermesStat.self, forKey: .hermesStat)
+        hermesStat = try box.decode(HermesReport.self, forKey: .hermesStat)
         zcodeStat = try tokens(.zcodeStat)
         mimocodeStat = try tokens(.mimocodeStat)
-        openclawStat = try box.decode(OpenClawStat.self, forKey: .openclawStat)
+        openclawStat = try box.decode(OpenClawReport.self, forKey: .openclawStat)
         piStat = try tokens(.piStat)
         primeAgentStat = try tokens(.primeAgentStat)
         workbuddyStat = try tokens(.workbuddyStat)
         workbuddyAIStat = try tokens(.workbuddyAIStat)
         codebuddyStat = try tokens(.codebuddyStat)
         deepseekHarnessStat = try tokens(.deepseekHarnessStat)
-        opencodeStat = try box.decode(OpenCodeStat.self, forKey: .opencodeStat)
+        opencodeStat = try box.decode(OpenCodeReport.self, forKey: .opencodeStat)
         qwencodeStat = try tokens(.qwencodeStat)
-        kimicodeStat = try box.value(.kimicodeStat, default: KimiCodeStat(periods: .empty))
+        kimicodeStat = try box.value(.kimicodeStat, default: KimiCodeReport(periods: .empty))
         musecodeStat = try tokens(.musecodeStat)
         cmdcodeStat = try tokens(.cmdcodeStat)
         copilotStat = try tokens(.copilotStat)
-        antigravityStat = try box.value(.antigravityStat, default: ProviderQuotaStat())
-        cursorStat = try box.value(.cursorStat, default: ProviderQuotaStat())
-        zedStat = try box.value(.zedStat, default: ProviderQuotaStat())
-        sub2apiStat = try box.value(.sub2apiStat, default: ProviderQuotaStat())
-        zaiStat = try box.value(.zaiStat, default: ProviderQuotaStat())
+        antigravityStat = try box.value(.antigravityStat, default: ProviderQuotaReport())
+        cursorStat = try box.value(.cursorStat, default: ProviderQuotaReport())
+        zedStat = try box.value(.zedStat, default: ProviderQuotaReport())
+        sub2apiStat = try box.value(.sub2apiStat, default: ProviderQuotaReport())
+        zaiStat = try box.value(.zaiStat, default: ProviderQuotaReport())
 
         // 这几项读不出来就当空的，不连累整份数据；QoderWork 只读自己的键，不拿 Qoder 兜底
-        let noQoder = QoderStat(periods: .empty, activeModel: nil)
-        doubaoWorkStat = box.lenient(forKey: .doubaoWorkStat, default: DoubaoWorkStat())
+        let noQoder = QoderReport(periods: .empty, activeModel: nil)
+        doubaoWorkStat = box.lenient(forKey: .doubaoWorkStat, default: DoubaoWorkReport())
         qoderworkStat = box.lenient(forKey: .qoderworkStat, default: noQoder)
-        qoderStat = box.lenient(forKey: .qoderStat, default: QoderIdeStat(periods: .empty, activeModel: nil))
+        qoderStat = box.lenient(forKey: .qoderStat, default: QoderIdeReport(periods: .empty, activeModel: nil))
         qodercliStat = box.lenient(forKey: .qodercliStat, default: noQoder)
         qodercliCNStat = box.lenient(forKey: .qodercliCNStat, default: noQoder)
-        qwenworkStat = box.lenient(forKey: .qwenworkStat, default: QwenWorkQuota())
+        qwenworkStat = box.lenient(forKey: .qwenworkStat, default: QwenWorkQuotaReport())
         devinStat = box.lenient(forKey: .devinStat, default: .empty)
         minimaxStat = box.lenient(forKey: .minimaxStat, default: .empty)
     }
 }
 
-extension Usage {
+extension UsageSnapshot {
     /// 解码 Usage 的唯一入口。编译器会把三十多个工具的解码展开在一个函数里，栈帧有上百 KB，
     /// 所以放到 16 MB 栈的专用线程上做，调用方只等结果。
-    static func decode(from data: Data) throws -> Usage {
-        final class Outcome: @unchecked Sendable { var value: Result<Usage, Error>? }
+    static func decode(from data: Data) throws -> UsageSnapshot {
+        final class Outcome: @unchecked Sendable { var value: Result<UsageSnapshot, Error>? }
         let outcome = Outcome()
         let finished = DispatchSemaphore(value: 0)
         let worker = Thread {
-            outcome.value = Result { try JSONDecoder().decode(Usage.self, from: data) }
+            outcome.value = Result { try JSONDecoder().decode(UsageSnapshot.self, from: data) }
             finished.signal()
         }
         worker.stackSize = 16 << 20

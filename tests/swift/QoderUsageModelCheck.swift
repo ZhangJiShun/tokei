@@ -18,7 +18,7 @@ struct QoderUsageModelCheck {
         L10n.forcedLanguage = .zh
 
         // 命令行版：四类 token 都有，est 字段不参与总数。
-        let cli = try parse(QoderRange.self, """
+        let cli = try parse(QoderSpan.self, """
         {"in":115,"out":35,"cr":60,"cw":15,"credits":5.2,"usage_calls":3,
          "usage_available":true,"sessions":1,"calls":4,"sub_agents":1,
          "turns":2,"tools":6,"est":99}
@@ -30,13 +30,13 @@ struct QoderUsageModelCheck {
         try require(abs(cli.creditPoints - 5.2) < 1e-6, "CLI 积分")
 
         // QoderWork：只有输入输出，不继承命令行版的缓存与积分。
-        let work = try parse(QoderRange.self, #"{"in":19,"out":11,"sessions":2,"calls":3}"#)
+        let work = try parse(QoderSpan.self, #"{"in":19,"out":11,"sessions":2,"calls":3}"#)
         try require(work.totalTokens == 30, "QoderWork 总数")
         try require(work.cacheReadTokens == 0 && work.cacheWriteTokens == 0, "QoderWork 无缓存")
         try require(work.creditPoints == 0, "QoderWork 无积分")
 
         // 桌面端：自己的字段名（cached），三项相加。
-        let ide = try parse(QoderIdeRange.self, #"{"in":90,"cached":10,"out":5,"calls":1}"#)
+        let ide = try parse(QoderIdeSpan.self, #"{"in":90,"cached":10,"out":5,"calls":1}"#)
         try require([ide.inputTokens, ide.cachedTokens, ide.outputTokens].reduce(0, +) == 105, "桌面端合计")
 
         print("qoder usage model checks passed")

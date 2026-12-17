@@ -14,19 +14,19 @@ private let idB = String(repeating: "b", count: 64)
 private let idC = String(repeating: "c", count: 64)
 
 /// 造一份 Usage：所有工具全是零，只有 doubaowork 按传入内容放（不传就是旧版没有这一项的快照）。
-private func usage(doubao: Any? = nil) throws -> Usage {
+private func usage(doubao: Any? = nil) throws -> UsageSnapshot {
     let zeros: [String: Any] = [
         "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0, "cached": 0, "reason": 0, "thoughts": 0,
         "tokens": 0, "cost": 0, "models": [], "sessions": 0, "tasks": 0, "completed": 0, "failed": 0,
     ]
-    let everyRange = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map { ($0.rawValue, zeros) })
+    let everyRange = Dictionary(uniqueKeysWithValues: TimeSpan.allCases.map { ($0.rawValue, zeros) })
     var root: [String: Any] = [:]
     for name in ["claude", "codex", "gemini", "grok", "hermes", "openclaw", "opencode"] {
         root[name] = ["ranges": everyRange]
     }
     root["claude"] = ["ranges": everyRange, "session_name": "", "session_total": 0]
     if let doubao { root["doubaowork"] = doubao }
-    return try Usage.decode(from: JSONSerialization.data(withJSONObject: root))
+    return try UsageSnapshot.decode(from: JSONSerialization.data(withJSONObject: root))
 }
 
 /// 豆包本地缓存的统计：今天（可选）、今年、累计都是同一批会话。
@@ -43,7 +43,7 @@ private func quotaReading(at epoch: Int) -> [String: Any] {
                   "end_time_ms": (epoch + 604_800) * 1000, "less_than_one_percent": false]]]
 }
 
-private func asPeer(_ u: Usage, at now: Date, named id: String = "peer") -> PeerDevice {
+private func asPeer(_ u: UsageSnapshot, at now: Date, named id: String = "peer") -> PeerDevice {
     let bounds = Dictionary(uniqueKeysWithValues: SyncManager.currentRangeBounds(now: now).map { ($0.key.rawValue, $0.value) })
     return PeerDevice(deviceId: id, lastSync: now, usage: u, rangeBounds: bounds)
 }
@@ -67,7 +67,7 @@ struct DoubaoWorkCheck {
 
     // MARK: 解码
 
-    private static func decoding(empty: Usage) throws {
+    private static func decoding(empty: UsageSnapshot) throws {
         try ensure(!empty.doubaoWorkStat.hasActivity, "旧快照没有这一项时应是空的")
         for junk: Any in [NSNull(), "malformed", ["ranges": NSNull()]] {
             try ensure(!(try usage(doubao: junk)).doubaoWorkStat.hasActivity, "可选数据损坏不能连累整个 Usage 解码")
@@ -82,29 +82,29 @@ struct DoubaoWorkCheck {
 
     // MARK: 会话编号并集
 
-    private static func sessionUnion() throws -> DoubaoWorkRange {
-        let left = DoubaoWorkRange(sessionCount: 2, sessionIDs: [idB, idA, idA])
-        let right = DoubaoWorkRange(sessionCount: 2, sessionIDs: [idB, idC])
+    private static func sessionUnion() throws -> DoubaoWorkSpan {
+        let left = DoubaoWorkSpan(sessionCount: 2, sessionIDs: [idB, idA, idA])
+        let right = DoubaoWorkSpan(sessionCount: 2, sessionIDs: [idB, idC])
         let both = left.merged(with: right)
         try ensure(both.sessionCount == 3 && both.sessionIDs == [idA, idB, idC], "编号有重叠时应取并集")
         try ensure(both.merged(with: left) == both, "重复合并结果不变")
         try ensure(left.merged(with: right) == right.merged(with: left), "合并与顺序无关")
-        try ensure(DoubaoWorkRange().merged(with: left) == left, "空的旧区间是单位元")
+        try ensure(DoubaoWorkSpan().merged(with: left) == left, "空的旧区间是单位元")
 
-        let countOnly = DoubaoWorkRange(sessionCount: 8)
+        let countOnly = DoubaoWorkSpan(sessionCount: 8)
         try ensure(countOnly.merged(with: left).sessionCount == 8, "缺编号时取较大值，绝不相加")
         try ensure(countOnly.merged(with: left).sessionIDs == nil, "退回计数时要保留「不确定」")
-        try ensure(DoubaoWorkRange(sessionCount: 4, sessionIDs: [idA]).merged(with: right).sessionCount == 4, "编号不全时取较大值")
-        let wrongType = try JSONDecoder().decode(DoubaoWorkRange.self, from: Data(#"{"sessions":6,"session_ids":[42]}"#.utf8))
+        try ensure(DoubaoWorkSpan(sessionCount: 4, sessionIDs: [idA]).merged(with: right).sessionCount == 4, "编号不全时取较大值")
+        let wrongType = try JSONDecoder().decode(DoubaoWorkSpan.self, from: Data(#"{"sessions":6,"session_ids":[42]}"#.utf8))
         try ensure(wrongType.merged(with: left).sessionCount == 6, "编号类型不对时退回计数")
-        let raw = DoubaoWorkRange(sessionCount: 5, sessionIDs: ["raw-conversation-id"])
+        let raw = DoubaoWorkSpan(sessionCount: 5, sessionIDs: ["raw-conversation-id"])
         try ensure(raw.sessionIDs == nil && raw.merged(with: right).sessionCount == 5, "不是摘要的编号不能当作完整")
         return both
     }
 
     // MARK: 额度读数
 
-    private static func quotaReadings(local: Usage, remote: Usage, now: Date) throws {
+    private static func quotaReadings(local: UsageSnapshot, remote: UsageSnapshot, now: Date) throws {
         let epoch = Int(now.timeIntervalSince1970)
         let reading = quotaReading(at: epoch)
         var stat = activity([idA, idB])
@@ -133,11 +133,11 @@ struct DoubaoWorkCheck {
 
     // MARK: 多设备同步
 
-    private static func deviceSync(empty: Usage, local: Usage, remote: Usage, now: Date,
-                                   union: DoubaoWorkRange) throws -> Usage {
+    private static func deviceSync(empty: UsageSnapshot, local: UsageSnapshot, remote: UsageSnapshot, now: Date,
+                                   union: DoubaoWorkSpan) throws -> UsageSnapshot {
         let peers = [asPeer(remote, at: now)]
         let merged = SyncManager.merge(local: local, peers: peers, now: now)
-        for key in [RangeKey.today, .year, .all] {
+        for key in [TimeSpan.today, .year, .all] {
             try ensure(merged.doubaoWorkStat.periods.get(key).sessionCount == 3, "同步后 \(key) 应去重")
         }
         try ensure(local.doubaoWorkStat.periods.today.sessionCount == 2, "合并全部设备不能改动本机快照")
@@ -157,7 +157,7 @@ struct DoubaoWorkCheck {
         try ensure(SyncManager.merge(local: local, peers: [asPeer(legacyPeer, at: now)], now: now)
                     .doubaoWorkStat.periods.today.sessionCount == 8, "对端是旧数据时按较大值合并")
 
-        let again2 = try Usage.decode(from: JSONEncoder().encode(merged))
+        let again2 = try UsageSnapshot.decode(from: JSONEncoder().encode(merged))
         try ensure(again2.doubaoWorkStat.periods.today == union, "编码再解码要保留并集后的编号")
         let keys = try (JSONSerialization.jsonObject(with: JSONEncoder().encode(merged.doubaoWorkStat)) as! [String: Any]).keys
         try ensure(Set(keys) == ["ranges", "source", "updated"], "活动统计不能编码出虚构的用量字段")
@@ -166,11 +166,11 @@ struct DoubaoWorkCheck {
 
     // MARK: 分享文字
 
-    private static func shareText(empty: Usage, merged: Usage) throws {
+    private static func shareText(empty: UsageSnapshot, merged: UsageSnapshot) throws {
         let zeroToday = try usage(doubao: activity([idA, idB], includeToday: false))
         try ensure(zeroToday.doubaoWorkStat.hasActivity && zeroToday.doubaoWorkStat.periods.today.sessionCount == 0,
                    "已有会话时，今天为零的卡片也要保持活跃")
-        func line(_ u: Usage, _ r: RangeKey, _ vis: UsageToolVisibility = .allVisible) -> UsageSummaryBuilder.Line? {
+        func line(_ u: UsageSnapshot, _ r: TimeSpan, _ vis: UsageToolVisibility = .allVisible) -> UsageSummaryBuilder.Line? {
             UsageSummaryBuilder.line(forToolID: "doubaowork", usage: u, range: r, visibility: vis)
         }
         let today = line(zeroToday, .today)!
@@ -178,7 +178,7 @@ struct DoubaoWorkCheck {
         let noMetrics = today.tokens == nil && today.cost == nil && today.cost_cny == nil && today.calls == nil
             && today.input == nil && today.output == nil && today.reason == nil && today.hit == nil
         try ensure(noMetrics, "活动类分享不能编出 token、成本、调用次数")
-        try ensure(today.sourceCaption == DoubaoWorkStat.sourceCaption, "分享要说明指标的局限")
+        try ensure(today.sourceCaption == DoubaoWorkReport.sourceCaption, "分享要说明指标的局限")
         let cumulative = line(zeroToday, .all)!
         try ensure(cumulative.sessions == 2 && cumulative.activityLabel == "累计会话", "「全部」用累计会话")
 

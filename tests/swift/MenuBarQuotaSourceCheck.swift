@@ -27,8 +27,8 @@ private func withCleanSwitches(setAll: Bool? = nil, _ body: () throws -> Void) r
     try body()
 }
 
-private func fixtureUsage() throws -> Usage {
-    do { return try JSONDecoder().decode(Usage.self, from: Data(fixtureJSON.utf8)) }
+private func fixtureUsage() throws -> UsageSnapshot {
+    do { return try JSONDecoder().decode(UsageSnapshot.self, from: Data(fixtureJSON.utf8)) }
     catch { throw Mismatch(text: "fixture decode failed: \(error)") }
 }
 
@@ -151,7 +151,7 @@ struct MenuBarQuotaSourceCheck {
             // 数据过期：照常显示上次读到的数（标记过期，状态栏变淡），不再整项消失。
             var expired = usage
             expired.codexStat.fiveHourIsStale = true
-            func codex5h(_ u: Usage) -> MenuBarMetric? {
+            func codex5h(_ u: UsageSnapshot) -> MenuBarMetric? {
                 MenuBarQuotaSource.metrics(in: u).first { $0.kind.displayName == "Codex 5h" }
             }
             let kept = codex5h(expired)

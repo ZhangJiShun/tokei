@@ -104,8 +104,8 @@
   - Codex / Gemini：缓存 ÷（缓存 + 输入）× 100；
   - Qoder 系列：缓存读 ÷（输入 + 缓存读 + 缓存写）× 100。
   分母为 0 时命中率为 0。
-- 速度统计 `perf` 用 `PerfStat.merged` 合并（每个带 `perf` 的区间都要合并）。
-- 通用 token 工具（`TokenUsageRange`）的 `tokens`、`requests` 两个字段**不相加**，保留本机的值（沿用现有行为）。
+- 速度统计 `perf` 用 `SpeedReading.merged` 合并（每个带 `perf` 的区间都要合并）。
+- 通用 token 工具（`TokenUsageSpan`）的 `tokens`、`requests` 两个字段**不相加**，保留本机的值（沿用现有行为）。
 - 模型列表按模型合并后按费用从高到低排序：
   - Claude 模型按名字对齐；`web_searches`、`web_fetches` 只要一边有值就相加（缺的一边当 0），两边都没有保持为空。
   - Gemini 模型按名字对齐，输入 / 输出 / 缓存 / 思考 / 费用相加。
@@ -121,7 +121,7 @@
   `usage_available` 取或；`ctx` 按会话数加权平均。
 - Qoder IDE（qoder）：相加输入、输出、缓存、会话、子代理、调用、消息、时长，`ctx` 按会话数加权平均（无命中率、无模型、无速度）。
 - OpenClaw：另外相加任务数、完成数、失败数。
-- 豆包办公（doubaowork）：区间用 `DoubaoWorkRange.merged(with:)`（会话 ID 完整时取并集，否则取较大的会话数）；
+- 豆包办公（doubaowork）：区间用 `DoubaoWorkSpan.merged(with:)`（会话 ID 完整时取并集，否则取较大的会话数）；
   对端 `updated` 更新时，采用对端的 `updated` 和 `source`。
 - Codex 的 Reserve 区间：对端有才合并；本机没有时先补一组全零区间再并入。
 
@@ -148,7 +148,7 @@ grok、qoderwork、qoder、qodercli、qodercli_cn 的 `model` 是逗号分隔的
 3. 都有值：比 `q_updated`（缺省当 0），对端更新就采用；相等时只在「本机任一窗口过期、对端都没过期」时采用。
 4. 采用就 10 个字段整组替换，不和本机字段混用。
 
-**Grok Bot 额度、Antigravity 额度**（`ProviderQuotaStat`）：
+**Grok Bot 额度、Antigravity 额度**（`ProviderQuotaReport`）：
 1. 「有数据」= available 或有 usage 或有窗口或有明细。对端没数据 → 不采用；本机没数据 → 采用。
 2. 「有当前额度」= available 且至少一个窗口 `usage_known`、有 `used_pct`、reset 未过（没有 reset 当作未过）。
    两边这一点不同时，谁有当前额度用谁。

@@ -103,7 +103,7 @@ enum PeerReloadCheck {{
         let empty: [String: Any] = ["hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0,
             "cached": 0, "thoughts": 0, "reason": 0, "cost": 0, "sessions": 0,
             "models": [], "tasks": 0, "completed": 0, "failed": 0]
-        let allRanges = Dictionary(uniqueKeysWithValues: RangeKey.allCases.map {{ ($0.rawValue, empty) }})
+        let allRanges = Dictionary(uniqueKeysWithValues: TimeSpan.allCases.map {{ ($0.rawValue, empty) }})
         func makeUsagePayload(claudeTodayIn: Int) -> [String: Any] {{
             var payload: [String: Any] = [:]
             for tool in ["claude", "codex", "gemini", "grok", "hermes", "openclaw", "opencode"] {{
@@ -119,7 +119,7 @@ enum PeerReloadCheck {{
 
         let mgr = SyncManager()
         mgr.config = SyncConfig(device_id: "local-a", sync_dir: "{sync_dir.as_posix()}", auto_sync: true, sync_interval: 30)
-        let local = try Usage.decode(from: JSONSerialization.data(withJSONObject: makeUsagePayload(claudeTodayIn: 100)))
+        let local = try UsageSnapshot.decode(from: JSONSerialization.data(withJSONObject: makeUsagePayload(claudeTodayIn: 100)))
 
         let now = Int(Date().timeIntervalSince1970)
         let bounds = SyncManager.currentRangeBounds().reduce(into: [String: [String: String?]]()) {{ out, item in
@@ -217,14 +217,14 @@ struct QuotaAlertSample {
     var windowName: String = ""
     var identity: String? = nil
 }
-extension Usage {
-    func quotasForPresentation(at now: Int = Int(Date().timeIntervalSince1970)) -> Usage { self }
+extension UsageSnapshot {
+    func quotasForPresentation(at now: Int = Int(Date().timeIntervalSince1970)) -> UsageSnapshot { self }
     var alertSamples: [QuotaAlertSample] { [] }
 }
 final class QuotaAlertCoordinator: ObservableObject {
     struct Settings { var enabled = false }
     var settings = Settings()
-    func observe(_ usage: Usage, activeTools: Set<String>) {}
+    func observe(_ usage: UsageSnapshot, activeTools: Set<String>) {}
 }
 enum PresentationFreshness {
     case unknown
@@ -246,7 +246,7 @@ final class WakeOrchestrator {
     static let shared = WakeOrchestrator()
     func observeCodex(_ codex: Any) {}
 }
-enum SubscriptionReminderNotifier { static func observe(_ usage: Usage) {} }
+enum SubscriptionReminderNotifier { static func observe(_ usage: UsageSnapshot) {} }
 final class DashboardRepository {
     enum Scope { case all }
     static let shared = DashboardRepository()
@@ -328,7 +328,7 @@ struct PeerDevice: Identifiable {
     var id: String { deviceId }
     var deviceId: String
     var lastSync: Date
-    var usage: Usage
+    var usage: UsageSnapshot
     var dashboard: PeerDashboardSnapshot?
     var rangeBounds: [String: RangeBoundary]
 }
@@ -352,7 +352,7 @@ final class SyncManager {
 
     static func normalizedDeviceID(_ raw: String) -> String { raw }
     static func resolvedSyncDir(_ cfg: SyncConfig) -> String { cfg.sync_dir }
-    static func merge(local: Usage, peers: [PeerDevice]) -> Usage {
+    static func merge(local: UsageSnapshot, peers: [PeerDevice]) -> UsageSnapshot {
         var merged = local
         let peerIn = peers.reduce(0) { $0 + $1.usage.claudeStat.periods.today.inputTokens }
         merged.claudeStat.periods.today.inputTokens += peerIn
@@ -387,9 +387,9 @@ final class SyncManager {
 enum DataLoader {
     static let fullScanTimeout: TimeInterval = 600
     static let routineScanTimeout: TimeInterval = 180
-    static var onLoad: ((TimeInterval, Bool, @escaping (Usage?) -> Void) -> Void)?
-    static func loadCachedUsage() -> Usage? { nil }
-    static func load(timeout: TimeInterval = fullScanTimeout, forceQuotaRefresh: Bool = false, _ completion: @escaping (Usage?) -> Void) {
+    static var onLoad: ((TimeInterval, Bool, @escaping (UsageSnapshot?) -> Void) -> Void)?
+    static func loadCachedUsage() -> UsageSnapshot? { nil }
+    static func load(timeout: TimeInterval = fullScanTimeout, forceQuotaRefresh: Bool = false, _ completion: @escaping (UsageSnapshot?) -> Void) {
         onLoad?(timeout, forceQuotaRefresh, completion)
     }
     static func syncSnapshotCommand(deviceID: String, syncDir: String) -> SyncCommand {
@@ -406,14 +406,14 @@ enum DataLoader {
 
 @main
 enum StoreTimingBehaviorCheck {
-    static func makeUsage(claudeTodayIn: Int) throws -> Usage {
+    static func makeUsage(claudeTodayIn: Int) throws -> UsageSnapshot {
         let empty: [String: Any] = [
             "hit": 0, "in": 0, "out": 0, "cr": 0, "cw": 0,
             "cached": 0, "thoughts": 0, "reason": 0, "cost": 0, "sessions": 0,
             "models": [], "tasks": 0, "completed": 0, "failed": 0
         ]
         var allRanges: [String: Any] = [:]
-        for key in RangeKey.allCases { allRanges[key.rawValue] = empty }
+        for key in TimeSpan.allCases { allRanges[key.rawValue] = empty }
         var payload: [String: Any] = [:]
         for tool in ["claude", "codex", "gemini", "grok", "hermes", "openclaw", "opencode"] {
             payload[tool] = ["ranges": allRanges, "session_name": "fixture", "session_total": 0]
@@ -424,7 +424,7 @@ enum StoreTimingBehaviorCheck {
         claudeRanges["today"] = todayRange
         payload["claude"] = ["ranges": claudeRanges, "session_name": "fixture", "session_total": 0]
         let data = try JSONSerialization.data(withJSONObject: payload)
-        return try Usage.decode(from: data)
+        return try UsageSnapshot.decode(from: data)
     }
 
     static func makePeer(id: String = "peer-b", claudeTodayIn: Int, ts: Date = Date()) throws -> PeerDevice {
@@ -477,7 +477,7 @@ enum StoreTimingBehaviorCheck {
             pumpMainUntil { !store.isRefreshRunning && store.usage?.claudeStat.periods.today.inputTokens == 110 }
             precondition(QuotaHistoryStore.shared.count == 1, "Initial full refresh should record 1 history point")
 
-            var pendingLoadCallback: ((Usage?) -> Void)?
+            var pendingLoadCallback: ((UsageSnapshot?) -> Void)?
             DataLoader.onLoad = { _, _, cb in pendingLoadCallback = cb }
             let callsBeforeSecondRefresh = store.syncManager.loadPeersCalls
 
@@ -599,7 +599,7 @@ enum StoreTimingBehaviorCheck {
 
             var loadAttempt = 0
             var forceFlags: [Bool] = []
-            var firstCb: ((Usage?) -> Void)?
+            var firstCb: ((UsageSnapshot?) -> Void)?
             DataLoader.onLoad = { _, force, cb in
                 loadAttempt += 1
                 forceFlags.append(force)

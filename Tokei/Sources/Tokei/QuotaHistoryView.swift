@@ -67,7 +67,7 @@ struct QuotaHistoryView: View, Equatable {
 
     @ObservedObject var history: QuotaHistoryStore
     /// 桌面版登录了两个以上 Claude 账号时的账号列表；周期卡、轨迹按它拆开。
-    var accounts: [ClaudeAccountStat] = []
+    var accounts: [ClaudeAccountReport] = []
     @ObservedObject private var selection: QuotaHistorySelectionState
     let onLoad: () -> Void
     @ObservedObject private var detail = QuotaDetailRepository.shared
@@ -76,7 +76,7 @@ struct QuotaHistoryView: View, Equatable {
     @State private var frameCache = FrameCache()
 
     init(history: QuotaHistoryStore,
-         accounts: [ClaudeAccountStat] = [],
+         accounts: [ClaudeAccountReport] = [],
          selection: QuotaHistorySelectionState = QuotaHistorySelectionState(),
          onLoad: @escaping () -> Void) {
         self.history = history
@@ -260,7 +260,7 @@ extension ActivityTool {
 /// 每个工具一块卡，当前周期和过去几个周期在同一张卡里；Antigravity 每个模型组一块，Claude 多账号每个账号一块。
 struct QuotaCycleSection: View {
     @ObservedObject var detail: QuotaDetailRepository
-    var accounts: [ClaudeAccountStat]
+    var accounts: [ClaudeAccountReport]
     @ObservedObject var selection: QuotaHistorySelectionState
 
     /// 过去的周期默认列几个，更早的折起来。
@@ -317,7 +317,7 @@ struct QuotaCycleSection: View {
         key.split(separator: "#", maxSplits: 1).dropFirst().first.flatMap { Int($0) }
     }
 
-    private func account(_ key: String) -> ClaudeAccountStat? {
+    private func account(_ key: String) -> ClaudeAccountReport? {
         accountNumber(key).flatMap { number in accounts.first { $0.accountBadge == number } }
     }
 

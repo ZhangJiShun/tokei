@@ -590,15 +590,15 @@ struct CostHeadline: View {
 // 自定义滑动分段控件(替代原生 segmented),选中态滑动高亮。曜石外观：
 // 透明槽 + 金色发丝边，选中项是淡金滑块 + 金色文字。
 struct SegmentedTabs: View {
-    @Binding var sel: RangeKey
+    @Binding var sel: TimeSpan
     // 高亮跟着 sel 走会等数据重载完才动,点下去像没反应。本地状态先动,再回同步。
-    @State private var highlighted: RangeKey
+    @State private var highlighted: TimeSpan
     /// 经典样式按下、外面还没换过来的那一项：字先加粗（高亮块同一帧滑过去，见下面 onTapGesture）。
-    @State private var pressed: RangeKey?
+    @State private var pressed: TimeSpan?
     @State private var pressSerial = 0
     @Namespace private var ns
 
-    init(sel: Binding<RangeKey>) {
+    init(sel: Binding<TimeSpan>) {
         _highlighted = State(initialValue: sel.wrappedValue)
         _sel = sel
     }
@@ -609,7 +609,7 @@ struct SegmentedTabs: View {
 
     /// 液态玻璃：可点、可拖的镜片（`LiquidTrack`）。
     private var liquidBody: some View {
-        let keys = RangeKey.displayCases
+        let keys = TimeSpan.displayCases
         return LiquidTrack(count: keys.count, selected: keys.firstIndex(of: highlighted) ?? 0, intensity: 0.5, cellUsesFX: false,
                            onSelect: { i in
                                let k = keys[i]
@@ -631,7 +631,7 @@ struct SegmentedTabs: View {
 
     private var classicBody: some View {
         HStack(spacing: 2) {
-            ForEach(RangeKey.displayCases) { k in
+            ForEach(TimeSpan.displayCases) { k in
                 let isCurrent = k == highlighted
                 Text(k.label)
                     .font(.system(size: Theme.fontSize(12), weight: k == (pressed ?? highlighted) ? .semibold : .regular))

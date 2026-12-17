@@ -159,7 +159,7 @@ Pi 取消息里的 `model` 字段，不做旧脚本的“实际服务模型”�
   `Grok Bot import: An active Grok Bot authorization is required`（标准错误，退出 1）。
 - 读 Dashboard 的 CSV 导出（`utf-8-sig`），必需列 `Billing Item ID、Event Time、Product、Charge Category、Principal ID、Usage、Model`，
   只认 `Product = grok-bot` 且 `Charge Category = usage` 的行；一份导出只能有一个 `Principal ID`；
-  按 `Billing Item ID` 去重；本地日期在 `[起始日, 今天]` 之内；`Usage` 是 JSON 对象，
+  按 `Billing Item ID` 去重；本地日期在 `[起始日, 今天]` 之内；`UsageSnapshot` 是 JSON 对象，
   字段 `prompt-text-tokens → in`、`completion-text-tokens → out`、`cached-prompt-text-tokens → cr`、
   `cache-write-text-tokens → cw`；token 总数为 0 的跳过；模型名空、过长（> 200）或不可打印记成 `unknown`。
 - 存到 `~/.tokei/grok_bot_exports/<账号标记>.json`，账号标记 = `sha256("grok-bot-billing-export-v1\0<账号 ID>")`；

@@ -11,10 +11,10 @@ enum CardEmptyReason {
     case idle(lastUsed: String?)
 
     /// `tokens` 给出某个区间的 token 总量。
-    static func decide(selected: RangeKey, refreshing: Bool, tokens: (RangeKey) -> Int) -> CardEmptyReason {
+    static func decide(selected: TimeSpan, refreshing: Bool, tokens: (TimeSpan) -> Int) -> CardEmptyReason {
         if refreshing { return .loading }
         guard selected == .today, tokens(.today) == 0 else { return .idle(lastUsed: nil) }
-        let fallbacks: [RangeKey] = [.yesterday, .week, .month]
+        let fallbacks: [TimeSpan] = [.yesterday, .week, .month]
         let hit = fallbacks.first { tokens($0) > 0 }
         return .idle(lastUsed: hit.map { "\($0.label) \(Fmt.human(tokens($0)))" })
     }

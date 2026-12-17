@@ -8,8 +8,8 @@ private func require(_ ok: Bool, _ label: String) throws {
     guard ok else { throw Mismatch(description: label) }
 }
 
-private func decodeStat(_ json: String) throws -> DevinStat {
-    try JSONDecoder().decode(DevinStat.self, from: Data(json.utf8))
+private func decodeStat(_ json: String) throws -> DevinReport {
+    try JSONDecoder().decode(DevinReport.self, from: Data(json.utf8))
 }
 
 /// 一个有数据的区间；其余区间用同样形状的空数据。

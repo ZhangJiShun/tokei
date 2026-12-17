@@ -62,7 +62,7 @@ struct QuotaDialTool: Identifiable, Equatable {
 
 /// 从 `Usage` 里取各工具的额度窗口。哪些工具显示、叫什么、什么颜色，由总览的卡片列表决定。
 enum QuotaDialBuilder {
-    static func windows(forToolID id: String, usage u: Usage) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
+    static func windows(forToolID id: String, usage u: UsageSnapshot) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
         var w: [QuotaDialWindow] = []
         var plan: String?
         var updated: Int?
@@ -180,7 +180,7 @@ enum QuotaDialBuilder {
         return tools.first
     }
 
-    private static func provider(_ q: ProviderQuotaStat) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
+    private static func provider(_ q: ProviderQuotaReport) -> (windows: [QuotaDialWindow], plan: String?, updated: Int?)? {
         let w: [QuotaDialWindow] = q.quotaWindows.compactMap { x in
             guard x.usageKnown, let used = x.usedShare else { return nil }
             return QuotaDialWindow(id: x.id, title: L10n.data(x.windowHeading),

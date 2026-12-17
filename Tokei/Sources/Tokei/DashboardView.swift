@@ -217,7 +217,7 @@ struct DashboardView: View, Equatable {
     }
 
     /// Grok Bot 按账号算：用同步过来的额度明细，不用本机采集脚本的那份。
-    private func grokBotModelsForCurrentScope(usage: Usage?) -> [ModelCost] {
+    private func grokBotModelsForCurrentScope(usage: UsageSnapshot?) -> [ModelCost] {
         DashboardScope.grokBotModels(DashboardAggregator.rangeKey(for: wrappedPeriod), usage: usage, base: base.models)
     }
 }

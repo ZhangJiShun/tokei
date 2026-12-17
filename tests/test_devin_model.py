@@ -8,8 +8,8 @@ class DevinModelSwiftTests(TestCase):
         self.assertIn("devin usage model checks passed", run_swift_check(files).stdout)
     def test_devin_model_never_fills_one_half_from_the_other(self):
         text = (ROOT / "Tokei/Sources/Tokei/Model.swift").read_text(encoding="utf-8")
-        begin = text.index("struct DevinStat")
-        stat_body = text[begin:text.index("struct Usage", begin)]
+        begin = text.index("struct DevinReport")
+        stat_body = text[begin:text.index("struct UsageSnapshot", begin)]
         for key in ("forKey: .periods", "forKey: .quotaSnapshot"):
             self.assertIn(key, stat_body)
         # 缺哪一半就解码成空，不拿另一半顶上

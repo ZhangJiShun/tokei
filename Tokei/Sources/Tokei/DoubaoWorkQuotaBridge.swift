@@ -21,7 +21,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     private var window: NSWindow?
     private var statusText: NSTextField?
     private var gotReply = false
-    private var cachedQuota: DoubaoWorkQuota?
+    private var cachedQuota: DoubaoQuotaSnapshot?
     private var panelShown = false
     private var lastActiveAt = Date.distantPast
     private static let fastInterval: TimeInterval = 300
@@ -161,7 +161,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         }
         installPowerObserversIfNeeded()
         if cachedQuota == nil, let data = try? Data(contentsOf: cacheFileURL), data.count <= 65_536 {
-            cachedQuota = try? JSONDecoder().decode(DoubaoWorkQuota.self, from: data)
+            cachedQuota = try? JSONDecoder().decode(DoubaoQuotaSnapshot.self, from: data)
         }
         if cachedQuota?.snapshotState == "login_required" {
             return
@@ -271,7 +271,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     /// 把当前读数的状态改成 `status`（没有读数就新建一份只带状态的）并存盘，提示用户去登录。
     private func settle(as status: String) {
         deadlineWork?.cancel()
-        var current = cachedQuota ?? DoubaoWorkQuota(snapshotState: status)
+        var current = cachedQuota ?? DoubaoQuotaSnapshot(snapshotState: status)
         current.snapshotState = status
         cachedQuota = current
         save(current)
@@ -370,7 +370,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
     }
 
     /// 只信任豆包自己的主页面、https、带着本次随机口令的消息；数据超过 64KB 或解不开就丢掉。
-    private func acceptedQuota(from message: WKScriptMessage) -> DoubaoWorkQuota? {
+    private func acceptedQuota(from message: WKScriptMessage) -> DoubaoQuotaSnapshot? {
         let origin = message.frameInfo.securityOrigin
         guard message.name == "tokeiDoubaoQuota", message.frameInfo.isMainFrame,
               origin.protocol == "https", ["www.doubao.com", "doubao.com"].contains(origin.host),
@@ -378,7 +378,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
               let value = body["snapshot"] as? [String: Any],
               let data = try? JSONSerialization.data(withJSONObject: value), data.count <= 65_536
         else { return nil }
-        return try? JSONDecoder().decode(DoubaoWorkQuota.self, from: data)
+        return try? JSONDecoder().decode(DoubaoQuotaSnapshot.self, from: data)
     }
 
     func userContentController(_ userContentController: WKUserContentController,
@@ -405,7 +405,7 @@ final class DoubaoWorkQuotaBridge: NSObject, WKScriptMessageHandler, WKNavigatio
         settle(as: "unavailable")
     }
 
-    private func save(_ quota: DoubaoWorkQuota) {
+    private func save(_ quota: DoubaoQuotaSnapshot) {
         guard let encoded = try? JSONEncoder().encode(quota) else { return }
         let file = cacheFileURL
         do {
