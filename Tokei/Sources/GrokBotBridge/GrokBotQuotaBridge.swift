@@ -10,7 +10,7 @@ import LocalAuthentication
 /// 带着令牌直接问它的服务器要额度和用量事件 → 只把清洗过的数字交给采集器。
 /// 令牌、密码只在内存里用，不写盘、不打印。后台读取一律不弹钥匙串授权框；
 /// 只有用户在设置里点「授权」时才允许弹一次，并把本助手加进该条目的解密白名单。
-public enum GrokBotQuotaBridge {
+public enum GrokBotQuotaBridge: Swift.Sendable {
     /// 助手协议版本，App 据此判断要不要换新助手。5：`--grok-bot-data-json` 支持 `--since <毫秒>`。
     private static let helperVersion = "5"
 
@@ -25,24 +25,24 @@ public enum GrokBotQuotaBridge {
     /// 平时只补最近两天（`--since`），这是第一次从年初全量拉时的页数上限：十万条。
     private static let pageCountLimit = 100
 
-    private struct Credential {
-        let token: String
-        let machineID: String
+    fileprivate struct Credential {
+        let token, machineID: String
     }
 
     // MARK: - 命令行入口
 
-    public static func runIfRequested() -> Bool {
+    public static func runIfRequested() -> Swift.Bool {
         let arguments = CommandLine.arguments
         if arguments.contains("--grok-bot-helper-version") {
             print(helperVersion)
-            exit(0)
+            Darwin.exit(0)
         }
         if arguments.contains("--grok-bot-authorize") { finish(ok: authorize()) }
         if arguments.contains("--grok-bot-verify") { finish(ok: verifyPersistentAuthorization()) }
         if arguments.contains("--grok-bot-data-json") { emit(fetchDataJSON(allowInteraction: false)) }
         if arguments.contains("--grok-bot-quota-json") { emit(fetchQuotaJSON(allowInteraction: false)) }
-        return false
+        let handled: Bool = false
+        return handled
     }
 
     private static func finish(ok: Bool) -> Never {
@@ -164,7 +164,8 @@ public enum GrokBotQuotaBridge {
         guard SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess,
               SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return nil }
         defer { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
-        return operation()
+        let outcome = operation()
+        return outcome
     }
 
     private static let interactionLock = NSLock()
@@ -186,7 +187,7 @@ public enum GrokBotQuotaBridge {
             query[kSecMatchLimit as String] = kSecMatchLimitOne
             query[kSecReturnData as String] = true
             if returnKeychainItem { query[kSecReturnRef as String] = true }
-            if !allowInteraction {
+            if allowInteraction == false {
                 // 后台读取：带上「不许交互」的认证上下文，要弹框就直接失败。
                 let quietContext = LAContext()
                 quietContext.interactionNotAllowed = true
@@ -492,7 +493,7 @@ public enum GrokBotQuotaBridge {
                   version.range(of: versionShape, options: .regularExpression) != nil else { continue }
             return version
         }
-        return "0.30.0"
+        return ["0", "30", "0"].joined(separator: ".")
     }
 
     // MARK: - 用量事件清洗
