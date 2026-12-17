@@ -37,15 +37,15 @@ struct QuotaDetailCheck {
 
     private static func decodingCompatibility() throws {
         let legacy = try cycle()
-        try need(legacy.window == nil && !legacy.isMonthly, "旧缓存的周期没有 window 字段，按周额度处理")
-        try need(legacy.cost == nil && legacy.costLabel == nil && legacy.projectedCost == nil, "旧缓存没有成本")
+        try need(legacy.windowKind == nil && !legacy.isMonthly, "旧缓存的周期没有 window 字段，按周额度处理")
+        try need(legacy.apiCost == nil && legacy.costLabel == nil && legacy.fullQuotaCost == nil, "旧缓存没有成本")
 
         let monthly = try cycle(adding: #","window":"month","cost":12.5"#)
         try need(monthly.isMonthly && monthly.costLabel == "$12.50", "月窗口应保留成本")
         let again = try JSONDecoder().decode(QuotaCycle.self, from: JSONEncoder().encode(monthly))
-        try need(again.window == "month", "月窗口经缓存编码再解码后仍在")
+        try need(again.windowKind == "month", "月窗口经缓存编码再解码后仍在")
 
-        try need(try cycle(adding: #","cost":null"#).cost == nil, "成本为 null 时兼容")
+        try need(try cycle(adding: #","cost":null"#).apiCost == nil, "成本为 null 时兼容")
         for bad in ["true", #""12.5""#, "1e400", "NaN", "Infinity"] {
             let data = Data((cycleOpen + #","cost":"# + bad + "}").utf8)
             try need((try? JSONDecoder().decode(QuotaCycle.self, from: data)) == nil, "应拒绝非法成本 \(bad)")
@@ -56,59 +56,59 @@ struct QuotaDetailCheck {
 
     private static func costDisplayAndProjection() throws {
         var priced = try cycle(adding: #","cost":12.5"#)
-        try need(priced.costLabel == "$12.50" && priced.projectedCost == 50, "数值成本与按 25% 外推")
-        priced.cost = 0
-        try need(priced.costLabel == "$0.00" && priced.projectedCost == nil, "成本为 0 照常显示，但不外推")
+        try need(priced.costLabel == "$12.50" && priced.fullQuotaCost == 50, "数值成本与按 25% 外推")
+        priced.apiCost = 0
+        try need(priced.costLabel == "$0.00" && priced.fullQuotaCost == nil, "成本为 0 照常显示，但不外推")
         for bad in [-1.0, Double.nan, Double.infinity] {
-            priced.cost = bad
-            try need(priced.costLabel == nil && priced.projectedCost == nil, "非法成本不显示")
+            priced.apiCost = bad
+            try need(priced.costLabel == nil && priced.fullQuotaCost == nil, "非法成本不显示")
         }
-        priced.cost = Double.greatestFiniteMagnitude
-        priced.used_pct = 3
-        try need(priced.projectedCost == nil, "外推溢出时不显示")
+        priced.apiCost = Double.greatestFiniteMagnitude
+        priced.usedPct = 3
+        try need(priced.fullQuotaCost == nil, "外推溢出时不显示")
 
         var other = try cycle()
-        other.used_pct = 2.99
-        other.cost = 12.5
-        try need(other.projectedTotal == nil && other.projectedCost == nil, "其他工具原有的 3% 门槛不变")
+        other.usedPct = 2.99
+        other.apiCost = 12.5
+        try need(other.fullQuotaTokens == nil && other.fullQuotaCost == nil, "其他工具原有的 3% 门槛不变")
     }
 
     // MARK: Antigravity 外推
 
     private static func antigravityProjection() throws {
         var agy = try cycle()
-        agy.tool = "antigravity"
-        agy.window = "week"
-        agy.window_id = "antigravity-gemini-weekly"
-        agy.window_title = "Gemini 周"
-        agy.usage_scope = "local"
-        agy.cost = 12.5
-        agy.projection_available = true
-        try need(agy.window == "week" && agy.projectedTotal == 400, "Antigravity 与其他工具用同一套周外推")
-        try need(agy.projectedCost == 50, "Antigravity 的价格外推用同一个额度分母")
+        agy.toolID = "antigravity"
+        agy.windowKind = "week"
+        agy.windowID = "antigravity-gemini-weekly"
+        agy.windowTitle = "Gemini 周"
+        agy.usageScope = "local"
+        agy.apiCost = 12.5
+        agy.projectionAvailable = true
+        try need(agy.windowKind == "week" && agy.fullQuotaTokens == 400, "Antigravity 与其他工具用同一套周外推")
+        try need(agy.fullQuotaCost == 50, "Antigravity 的价格外推用同一个额度分母")
 
         var remembered = agy
-        remembered.cached_reading_at = 980
+        remembered.cachedReadingAt = 980
         let loaded = try JSONDecoder().decode(QuotaCycle.self, from: JSONEncoder().encode(remembered))
-        try need(loaded.cached_reading_at == 980 && loaded.used_pct == 25 && loaded.projectedTotal == nil
-             && loaded.projectedCost == nil, "上次确认的额度保留时间戳，但不能驱动实时预测")
-        try need(loaded.window_id == agy.window_id && loaded.usage_scope == "local", "额度池身份和来源范围经缓存重载后仍在")
+        try need(loaded.cachedReadingAt == 980 && loaded.usedPct == 25 && loaded.fullQuotaTokens == nil
+             && loaded.fullQuotaCost == nil, "上次确认的额度保留时间戳，但不能驱动实时预测")
+        try need(loaded.windowID == agy.windowID && loaded.usageScope == "local", "额度池身份和来源范围经缓存重载后仍在")
 
-        agy.projection_available = false
-        try need(agy.projectedTotal == nil && agy.projectedCost == nil, "过期或不完整的读数不能产生预测")
-        agy.projection_available = true
-        agy.used_pct = 2.99
-        try need(agy.projectedTotal == 3344, "Antigravity 在不足 3% 时也立即外推")
-        try need(abs((agy.projectedCost ?? 0) - 418.0602) < 0.001, "早期成本用同一个观测比例")
-        agy.used_pct = 0.5
-        try need(agy.projectedTotal == 20000 && agy.projectedCost == 2500, "很小的正读数直接给出 token 和成本估算")
+        agy.projectionAvailable = false
+        try need(agy.fullQuotaTokens == nil && agy.fullQuotaCost == nil, "过期或不完整的读数不能产生预测")
+        agy.projectionAvailable = true
+        agy.usedPct = 2.99
+        try need(agy.fullQuotaTokens == 3344, "Antigravity 在不足 3% 时也立即外推")
+        try need(abs((agy.fullQuotaCost ?? 0) - 418.0602) < 0.001, "早期成本用同一个观测比例")
+        agy.usedPct = 0.5
+        try need(agy.fullQuotaTokens == 20000 && agy.fullQuotaCost == 2500, "很小的正读数直接给出 token 和成本估算")
         for bad in [0.0, -1.0, 101.0, Double.nan, Double.infinity] {
-            agy.used_pct = bad
-            try need(agy.projectedTotal == nil && agy.projectedCost == nil, "零或非法读数不能产生无限大的估算")
+            agy.usedPct = bad
+            try need(agy.fullQuotaTokens == nil && agy.fullQuotaCost == nil, "零或非法读数不能产生无限大的估算")
         }
-        agy.used_pct = 3
+        agy.usedPct = 3
         agy.tokens = Int.max
-        try need(agy.projectedTotal == nil, "token 极大时外推不能崩溃")
+        try need(agy.fullQuotaTokens == nil, "token 极大时外推不能崩溃")
     }
 
     // MARK: 重置时间匹配
@@ -139,7 +139,7 @@ struct QuotaDetailCheck {
 
         let reopened = QuotaDetailRepository(fileURL: file)
         reopened.rehydrateIfNeeded()
-        try need(reopened.payload?.cycles.first?.used_pct == nil, "缓存里旧的历史峰值不能当作当前读数展示")
+        try need(reopened.payload?.cycles.first?.usedPct == nil, "缓存里旧的历史峰值不能当作当前读数展示")
         try need(reopened.payload?.cycles.first?.tokens == 100, "恢复缓存要保留已记录的用量")
 
         QuotaDetailRepository.fixtureMode = true

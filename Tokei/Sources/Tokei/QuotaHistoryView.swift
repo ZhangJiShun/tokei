@@ -226,7 +226,7 @@ struct QuotaHistoryView: View, Equatable {
     private var trendPoints: [QuotaDailyPoint] {
         let first = Calendar.current.date(byAdding: .day, value: 1 - selection.span.days, to: Date()) ?? Date()
         let firstKey = Fmt.ymdFormatter.string(from: first)
-        return (detail.payload?.daily ?? []).filter { $0.d >= firstKey }
+        return (detail.payload?.daily ?? []).filter { $0.day >= firstKey }
     }
 
     // MARK: - 脚注
@@ -308,9 +308,9 @@ struct QuotaCycleSection: View {
 
     /// 周期属于哪块卡。普通周期就是工具 id；Claude 多账号按账号编号（claude#1），编号对不上用组织 ID 前 8 位。
     private func cardKey(_ cycle: QuotaCycle) -> String {
-        guard let org = cycle.account else { return cycle.tool }
-        if let account = accounts.first(where: { $0.org == org }) { return "\(cycle.tool)#\(account.number)" }
-        return "\(cycle.tool)@\(org.prefix(8))"
+        guard let org = cycle.account else { return cycle.toolID }
+        if let account = accounts.first(where: { $0.org == org }) { return "\(cycle.toolID)#\(account.number)" }
+        return "\(cycle.toolID)@\(org.prefix(8))"
     }
 
     private func accountNumber(_ key: String) -> Int? {
@@ -344,11 +344,11 @@ struct QuotaCycleSection: View {
     }
 
     private func current(_ key: String, pool: String?) -> QuotaCycle? {
-        cycles.first { cardKey($0) == key && $0.current && (pool == nil || $0.window_id == pool) }
+        cycles.first { cardKey($0) == key && $0.current && (pool == nil || $0.windowID == pool) }
     }
 
     private func past(_ key: String, pool: String?) -> [QuotaCycle] {
-        cycles.filter { cardKey($0) == key && !$0.current && (pool == nil || $0.window_id == pool) }
+        cycles.filter { cardKey($0) == key && !$0.current && (pool == nil || $0.windowID == pool) }
             .sorted { $0.start > $1.start }
     }
 
@@ -387,7 +387,7 @@ struct QuotaCycleSection: View {
     @ViewBuilder
     private func cards(for key: String) -> some View {
         if key == "antigravity" {
-            let pools = Set(cycles.filter { $0.tool == "antigravity" }.compactMap(\.window_id))
+            let pools = Set(cycles.filter { $0.toolID == "antigravity" }.compactMap(\.windowID))
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(AntigravityHistoryWindow.allCases.filter { pools.contains($0.rawValue) }) { pool in
                     card(key, pool: pool)
@@ -453,13 +453,13 @@ struct QuotaCycleSection: View {
         let signedIn = account(key)
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 8) {
-                let title = cycle.tool == "antigravity" ? "Antigravity · \(L10n.data(cycle.window_title ?? ""))"
-                    : L(cycle.isMonthly ? "%@ 月额度" : "%@ 周额度", name(cycle.tool))
+                let title = cycle.toolID == "antigravity" ? "Antigravity · \(L10n.data(cycle.windowTitle ?? ""))"
+                    : L(cycle.isMonthly ? "%@ 月额度" : "%@ 周额度", name(cycle.toolID))
                 Text(title)
                     .ink(12, Theme.tPrimary, weight: .semibold)
                     .swapTransition(title)
                 if let number = accountNumber(key) {
-                    AccountBadge(number: number, tint: tint(cycle.tool))
+                    AccountBadge(number: number, tint: tint(cycle.toolID))
                     if let signedIn {
                         Text(signedIn.live ? L("当前登录") : L("未登录"))
                             .font(.system(size: Theme.fontSize(10), weight: .medium))
@@ -473,12 +473,12 @@ struct QuotaCycleSection: View {
                     .swapTransition(countdown)
             }
             HStack(alignment: .center, spacing: 16) {
-                if let used = cycle.used_pct {
-                    UsedRing(used: used, tint: cycle.window_id == AntigravityHistoryWindow.thirdPartyWeek.rawValue
-                             ? Theme.claude : tint(cycle.tool))
+                if let used = cycle.usedPct {
+                    UsedRing(used: used, tint: cycle.windowID == AntigravityHistoryWindow.thirdPartyWeek.rawValue
+                             ? Theme.claude : tint(cycle.toolID))
                 }
                 spentColumn(cycle)
-                if let projected = cycle.projectedTotal { fullQuotaColumn(projected, cost: cycle.projectedCost) }
+                if let projected = cycle.fullQuotaTokens { fullQuotaColumn(projected, cost: cycle.fullQuotaCost) }
                 Spacer(minLength: 0)
             }
             HStack(spacing: 0) {
@@ -486,12 +486,12 @@ struct QuotaCycleSection: View {
                 if cycle.tokensKnown {
                     Text(Fmt.human(cycle.tokens) + " tokens").swapTransition(cycle.tokens)
                 }
-                if let used = cycle.used_pct {
+                if let used = cycle.usedPct {
                     Text(lead + L("已用 %@%%", String(format: "%.0f", used))).swapTransition(used)
                 } else {
                     Text(lead + L("暂未获取到额度数据"))
                 }
-                if let readAt = cycle.cached_reading_at {
+                if let readAt = cycle.cachedReadingAt {
                     Text(" · " + L("上次读到 · %@", Fmt.reset(readAt)))
                 }
             }
@@ -511,7 +511,7 @@ struct QuotaCycleSection: View {
                     .ink(9, Theme.tTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            let devices = cycle.deviceBreakdown
+            let devices = cycle.perDevice
             if devices.count > 1 {
                 Text(devices.map { "\(L10n.data($0.name)) \(Fmt.human($0.tokens))" }.joined(separator: "  ·  "))
                     .font(.num(Theme.fontSize(9)))
@@ -519,7 +519,7 @@ struct QuotaCycleSection: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
-            if cycle.usage_scope == "local" {
+            if cycle.usageScope == "local" {
                 Text(L("Antigravity 的 Token 和成本来自本机会话，额度为账号级读数。"))
                     .ink(9, Theme.tTertiary)
             }
@@ -663,7 +663,7 @@ private struct PastCycleRow: View {
             // 列宽按最宽的「用到100%」留（译文更长，写死会截成「…」）。
             ZStack(alignment: .trailing) {
                 Text(L("用到%@%%", "100")).hidden()
-                Text(cycle.used_pct.map { L("用到%@%%", String(format: "%.0f", $0)) } ?? "—")
+                Text(cycle.usedPct.map { L("用到%@%%", String(format: "%.0f", $0)) } ?? "—")
             }
             .font(.num(Theme.fontSize(9)))
             .foregroundStyle(Theme.tTertiary)
@@ -1230,7 +1230,7 @@ private struct QuotaDailyChart: View {
 
     private var bars: [Bar] {
         points.flatMap { point -> [Bar] in
-            guard let day = Fmt.ymdFormatter.date(from: point.d) else { return [] }
+            guard let day = Fmt.ymdFormatter.date(from: point.day) else { return [] }
             return tools.map { Bar(day: day, tool: $0.displayName, tokens: point.tokens(for: $0.id)) }
         }
     }
@@ -1266,7 +1266,7 @@ private struct QuotaDailyChart: View {
             ChartHoverLayer(proxy: proxy) { location, plot in
                 if let location, plot.contains(location), let date: Date = proxy.value(atX: location.x - plot.minX) {
                     let key = Fmt.ymdFormatter.string(from: date)
-                    hovered = points.first { $0.d == key }
+                    hovered = points.first { $0.day == key }
                 } else {
                     hovered = nil
                 }
@@ -1280,7 +1280,7 @@ private struct QuotaDailyChart: View {
 
     private func bubble(_ point: QuotaDailyPoint) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(point.d)
+            Text(point.day)
                 .font(.num(Theme.fontSize(9.5), .semibold))
                 .foregroundStyle(Theme.tPrimary)
             ForEach(tools, id: \.id) { tool in
