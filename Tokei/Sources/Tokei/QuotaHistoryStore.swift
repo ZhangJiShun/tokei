@@ -3,11 +3,13 @@ import Combine
 import Foundation
 
 /// 某一分钟里，某个模型比上一分钟多用的 token。
-struct QuotaModelActivity: Codable, Equatable, Identifiable {
+struct QuotaModelActivity: Codable, Equatable {
     let model: String
     let tokenDelta: Int
+}
 
-    var id: String { model }
+extension QuotaModelActivity: Identifiable {
+    var id: String { self.model }
 }
 
 /// 额度历史里的一个点：某一分钟各家额度的剩余百分比，加上这一分钟各模型的新增用量。
@@ -98,21 +100,21 @@ struct QuotaCapture {
 }
 
 /// 落盘的整体状态：历史点位，加上算「新增用量」和识别重复读数所需的上一次记录。
-private struct QuotaHistoryState: Codable {
-    var version = 1
-    var points: [QuotaHistoryPoint] = []
-    var lastClaudeModelTotals: [String: Int] = [:]
-    var lastCodexModelTotals: [String: Int] = [:]
-    var hasClaudeBaseline = false
-    var hasCodexBaseline = false
-    /// 基线属于哪一天（当天零点的 Unix 秒），跨天就重新起算。
-    var claudeBaselineDay: Int?
-    var codexBaselineDay: Int?
-    var lastClaudeUpdated: Int?
-    var lastClaudeOrg: String?
-    var lastCodexUpdated: Int?
-    var lastGrokUpdated: Int?
-    var lastAntigravityUpdated: Int?
+fileprivate struct QuotaHistoryState: Codable {
+    var version: Int = 1
+    var points = [QuotaHistoryPoint]()
+    var lastClaudeModelTotals = [String: Int]()
+    var lastCodexModelTotals = [String: Int]()
+    var hasClaudeBaseline: Bool = false
+    var hasCodexBaseline: Bool = false
+    /// 基线对应的日期（当天零点的 Unix 秒）；换了一天就从头算。
+    var claudeBaselineDay: Int? = nil
+    var codexBaselineDay: Int? = nil
+    var lastClaudeUpdated: Int? = nil
+    var lastClaudeOrg: String? = nil
+    var lastCodexUpdated: Int? = nil
+    var lastGrokUpdated: Int? = nil
+    var lastAntigravityUpdated: Int? = nil
 }
 
 /// 滚动基线的结果：这一分钟的新增用量，以及更新后的基线。
@@ -127,7 +129,7 @@ private struct BaselineStep {
 
 /// 一分钟额度历史的内存缓存 + 磁盘文件：去重、合并同一分钟、节流写盘、保留期裁剪。
 final class QuotaHistoryStore: ObservableObject {
-    static let shared = QuotaHistoryStore()
+    static let shared: QuotaHistoryStore = QuotaHistoryStore()
 
     @Published private(set) var points: [QuotaHistoryPoint] {
         didSet { revision &+= 1 }
@@ -135,10 +137,10 @@ final class QuotaHistoryStore: ObservableObject {
     /// 点位每变一次加一（含同一分钟的读数合并进最后一个点），给界面做缓存判断用。
     private(set) var revision = 0
 
-    private let fileURL: URL
-    private let retentionSeconds: Int
+    private let storageURL: URL
+    private let retentionWindow: Int
     private let writeInterval: TimeInterval
-    private var state: QuotaHistoryState
+    private var state = QuotaHistoryState()
     /// 上次读/写磁盘时文件的指纹；变了说明别的进程改过。
     private var diskSignature: String?
 
@@ -155,15 +157,12 @@ final class QuotaHistoryStore: ObservableObject {
     /// 环境变量 TOKEI_QUOTA_HISTORY_FILE 可改指到别的文件（离屏截图用假数据，不碰真数据）。
     private static var defaultFileURL: URL { TokeiPaths.quotaHistoryFile() }
 
-    init(
-        fileURL: URL = QuotaHistoryStore.defaultFileURL,
-        retentionHours: Int = 24 * 7,
-        writeInterval: TimeInterval = 300
-    ) {
-        self.fileURL = fileURL
+    init(fileURL: URL = QuotaHistoryStore.defaultFileURL, retentionHours: Int = 24 * 7,
+         writeInterval: TimeInterval = 300) {
+        self.storageURL = fileURL
         self.writeInterval = writeInterval
-        retentionSeconds = max(24, retentionHours) * 3600
-        let loaded = try? Self.loadState(from: fileURL)
+        retentionWindow = max(24, retentionHours) * 3600
+        let loaded = try? Self.loadState(from: storageURL)
         state = loaded ?? QuotaHistoryState()
         points = state.points.sorted { $0.stamp < $1.stamp }
         // 首次读失败时不记指纹，让 record() 之后继续重试并保护原文件。
@@ -180,8 +179,8 @@ final class QuotaHistoryStore: ObservableObject {
 
     // MARK: - 磁盘位置与保护
 
-    private var directory: URL { fileURL.deletingLastPathComponent() }
-    private var lockURL: URL { URL(fileURLWithPath: fileURL.path + ".lock") }
+    private var directory: URL { storageURL.deletingLastPathComponent() }
+    private var lockURL: URL { URL(fileURLWithPath: storageURL.path + ".lock") }
 
     /// 正在还原备份：这时不能再写，免得盖掉还原结果。
     private var restoreInProgress: Bool {
@@ -190,7 +189,7 @@ final class QuotaHistoryStore: ObservableObject {
 
     /// 历史文件的「指纹」（文件编号:大小:修改时间），用来判断磁盘内容有没有被别处改过。
     private func fileSignature() -> String? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path) else { return nil }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: storageURL.path) else { return nil }
         let modified = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         return "\(attrs[.systemFileNumber] ?? 0):\(attrs[.size] ?? 0):\(modified)"
     }
@@ -266,7 +265,7 @@ final class QuotaHistoryStore: ObservableObject {
             let superseded = pendingGeneration != generation
             pendingLock.unlock()
             if superseded { return }
-            try LedgerBackupService.write(try JSONEncoder().encode(snapshot), to: fileURL)
+            try LedgerBackupService.write(try JSONEncoder().encode(snapshot), to: storageURL)
             pendingLock.lock()
             if pendingGeneration == generation {
                 diskSignature = fileSignature()
@@ -282,7 +281,7 @@ final class QuotaHistoryStore: ObservableObject {
 
     // MARK: - 记录
 
-    func record(_ capture: QuotaCapture, at date: Date = Date()) {
+    func record(_ capture: QuotaCapture, at moment: Date = Date()) {
         if restoreInProgress { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -296,7 +295,7 @@ final class QuotaHistoryStore: ObservableObject {
                 let flushingNow = isFlushing
                 pendingLock.unlock()
                 if !flushingNow { throw error }
-                recordUnlocked(capture, at: date)
+                recordUnlocked(capture, at: moment)
                 return
             }
             defer { withExtendedLifetime(held) {} }
@@ -307,13 +306,13 @@ final class QuotaHistoryStore: ObservableObject {
             pendingLock.unlock()
             // 有没写盘的内存数据时内存比磁盘新，不能用磁盘上的旧内容覆盖。
             if !hasPendingWrite, onDisk == nil || onDisk != remembered {
-                state = try Self.loadState(from: fileURL)
+                state = try Self.loadState(from: storageURL)
                 points = state.points.sorted { $0.stamp < $1.stamp }
                 pendingLock.lock()
                 diskSignature = onDisk
                 pendingLock.unlock()
             }
-            recordUnlocked(capture, at: date)
+            recordUnlocked(capture, at: moment)
         } catch {
             // 读失败或锁不可用时保留原文件（包括损坏或不认识的版本），绝不退化成空状态再去写。
             fputs("Tokei quota history preserved: read or lock unavailable\n", stderr)
@@ -322,7 +321,7 @@ final class QuotaHistoryStore: ObservableObject {
 
     /// 别处改了历史文件（如还原备份）后，丢掉内存状态重新读。
     func reloadFromDisk() {
-        guard let reloaded = try? Self.loadState(from: fileURL) else { return }
+        guard let reloaded = try? Self.loadState(from: storageURL) else { return }
         state = reloaded
         points = state.points.sorted { $0.stamp < $1.stamp }
         pendingLock.lock()
@@ -354,13 +353,13 @@ final class QuotaHistoryStore: ObservableObject {
     /// 额度读数自带「更新时间」，和上次一样说明还是旧数据，这一分钟不记，免得画出一段假的平线。
     private func isStale(_ stamp: Int?, last: Int?) -> Bool { stamp != nil && stamp == last }
 
-    private func recordUnlocked(_ capture: QuotaCapture, at date: Date) {
-        let minute = Int(date.timeIntervalSince1970 / 60) * 60
-        let today = Int(Calendar.current.startOfDay(for: date).timeIntervalSince1970)
+    private func recordUnlocked(_ capture: QuotaCapture, at moment: Date) {
+        let minute = Int(moment.timeIntervalSince1970 / 60) * 60
+        let today = Int(Calendar.current.startOfDay(for: moment).timeIntervalSince1970)
         var dirty = false
 
         // 先丢掉超出保留期的老点位
-        let retained = points.filter { $0.stamp >= minute - retentionSeconds }
+        let retained = points.filter { $0.stamp >= minute - retentionWindow }
         if retained != points {
             points = retained
             dirty = true
@@ -440,7 +439,7 @@ final class QuotaHistoryStore: ObservableObject {
         }
 
         if dirty || claudeStep.changed || codexStep.changed {
-            state.points = points
+            state.points = self.points
             queueSave()
         }
     }
@@ -449,7 +448,8 @@ final class QuotaHistoryStore: ObservableObject {
 
     /// 剩余百分比夹在 0...100；不是有限数就当没读到。
     private func clampPercent(_ value: Double?) -> Double? {
-        guard let value, value.isFinite else { return nil }
+        guard let value else { return nil }
+        guard value.isFinite else { return nil }
         return min(max(value, 0), 100)
     }
 

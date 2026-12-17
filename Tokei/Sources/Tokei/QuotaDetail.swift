@@ -128,8 +128,11 @@ struct QuotaCycle: Identifiable, Codable {
     }
 
     /// 成本的展示文字，如 "$12.50"；没有成本或数值不合法时为空。
-    var costLabel: String? {
-        apiCost.flatMap { $0.isFinite && $0 >= 0 ? String(format: "$%.2f", $0) : nil }
+    var costLabel: String? { dollarText }
+
+    private var dollarText: String? {
+        guard let amount = apiCost, amount.isFinite, amount >= 0 else { return nil }
+        return String(format: "$%.2f", amount)
     }
 
     /// 各设备的 token，用量为 0 的不列，多的排前面。
@@ -140,9 +143,9 @@ struct QuotaCycle: Identifiable, Codable {
 }
 
 /// 采集器 `--quota-detail` 的整体输出，也是落盘缓存的格式。
-struct QuotaDetailPayload: Codable {
+struct QuotaDetailPayload {
     let daily: [QuotaDailyPoint]
-    var cycles: [QuotaCycle]
+    var cycles: Array<QuotaCycle>
     /// 参与统计的设备名，以及缺数据的设备名。
     let devices: [String]
     let missing: [String]
@@ -167,22 +170,24 @@ struct QuotaDetailPayload: Codable {
 /// 额度周期明细的内存 + 磁盘缓存，负责按需调采集脚本刷新。
 final class QuotaDetailRepository: ObservableObject {
     /// 离屏截图的合成数据入口（`--quota-detail-json`）：只读，不跑脚本也不写回。
-    static var fixtureURL: URL?
-    static var fixtureMode = false
-    static let shared: QuotaDetailRepository = {
+    static var fixtureURL: URL? = nil
+    static var fixtureMode: Bool = false
+    static let shared = makeShared()
+
+    private static func makeShared() -> QuotaDetailRepository {
         guard fixtureMode else { return QuotaDetailRepository() }
-        // 没给周期假数据时要显示空态，不能把本机缓存混进 --usage 截图，所以指向一个不存在的临时文件。
-        let nowhere = FileManager.default.temporaryDirectory
+        // 没提供周期假数据时界面要呈现空状态：本机缓存不能混进 --usage 截图，所以指向一个并不存在的临时文件。
+        let missingFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("tokei-shot-\(UUID().uuidString)/quota_detail.json")
-        return QuotaDetailRepository(fileURL: fixtureURL ?? nowhere, readOnly: true)
-    }()
+        return QuotaDetailRepository(fileURL: fixtureURL ?? missingFile, readOnly: true)
+    }
 
     /// 当前展示的数据；还没读到时为空。
-    @Published private(set) var payload: QuotaDetailPayload?
+    @Published private(set) var payload: QuotaDetailPayload? = nil
     /// 后台正在跑采集脚本。
     @Published private(set) var refreshing: Bool = false
 
-    private let readOnly: Bool
+    private let isReadOnly: Bool
     private let fileURL: URL
     /// 缓存多久内算新鲜（秒）。
     private let freshnessWindow: TimeInterval = 60
@@ -196,9 +201,9 @@ final class QuotaDetailRepository: ObservableObject {
     private var inFlightGeneration: Int?
 
     init(fileURL: URL = QuotaDetailRepository.defaultFileURL, readOnly: Bool = false) {
-        self.readOnly = readOnly
+        self.isReadOnly = readOnly
         self.fileURL = fileURL
-        if readOnly { payload = cachedPayloadFromDisk() }
+        if isReadOnly { payload = cachedPayloadFromDisk() }
     }
 
     /// 默认缓存位置（环境变量 TOKEI_QUOTA_DETAIL_FILE 可改指，截图验证时用假数据，不碰真数据）。
@@ -228,7 +233,7 @@ final class QuotaDetailRepository: ObservableObject {
     private func cachedPayloadFromDisk() -> QuotaDetailPayload? {
         guard let raw = try? Data(contentsOf: fileURL),
               var stored = try? JSONDecoder().decode(QuotaDetailPayload.self, from: raw) else { return nil }
-        if !readOnly {
+        if !isReadOnly {
             for index in stored.cycles.indices {
                 let item = stored.cycles[index]
                 if item.current && item.projectionAvailable == nil { stored.cycles[index].usedPct = nil }
@@ -244,18 +249,18 @@ final class QuotaDetailRepository: ObservableObject {
     }
 
     /// 读缓存并在需要时后台刷新；`force` 跳过新鲜度判断。
-    func load(force: Bool = false) {
+    func load(force reload: Bool = false) {
         if payload == nil { payload = cachedPayloadFromDisk() }
-        guard !readOnly else { return }
+        guard !isReadOnly else { return }
         let stamp = Self.cyclesFileModified()
-        if !force, memoryIsFresh(cyclesStamp: stamp) { return }
-        if refreshing {
-            // 已经在取：记下「取完再来一次」；若这次取数始于清缓存之前，结果会被丢弃，也得补一次。
-            forcedReloadPending = forcedReloadPending || force
+        if !reload, memoryIsFresh(cyclesStamp: stamp) { return }
+        guard !refreshing else {
+            // 正在取数：记下「取完再来一次」；这次取数若始于清缓存之前，结果会被丢弃，同样要补取。
+            forcedReloadPending = forcedReloadPending || reload
             if inFlightGeneration != memoryGeneration { reloadAfterTrimPending = true }
             return
         }
-        refreshing = true
+        refreshing = !refreshing
         let generation = memoryGeneration
         inFlightGeneration = generation
         DispatchQueue.global(qos: .utility).async { self.fetch(generation: generation) }
@@ -295,3 +300,5 @@ final class QuotaDetailRepository: ObservableObject {
         }
     }
 }
+
+extension QuotaDetailPayload: Codable {}
