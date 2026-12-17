@@ -35,6 +35,20 @@ class UpstreamIndependenceTests(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 
+    def test_lines_without_content_are_not_counted_as_upstream(self):
+        """空行、只有括号标点的行、单纯的 import、语言关键字独占一行：谁写都一样，不算作者的内容。"""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import upstream_residue
+        for line in ("", "   ", "}", "  })", "];", "} else {", "import SwiftUI", "@testable import Tokei",
+                     "import os.path", "from pathlib import Path", "from . import common",
+                     "#!/usr/bin/env python3", "fi", "done", "esac", "    return", "pass", "else:", "default:"):
+            with self.subTest(line=line):
+                self.assertTrue(upstream_residue.is_trivial(line))
+        for line in ("return total", "let x = 1", "import json, re  # 解析价格", "struct Card: View {",
+                     "if a {", "} else if b {", "def scan(path):", "from x import (a, b,", "print('hi')"):
+            with self.subTest(line=line):
+                self.assertFalse(upstream_residue.is_trivial(line))
+
     def test_upstream_readers_never_ship_in_the_app(self):
         package = (ROOT / "Tokei" / "package.sh").read_text(encoding="utf-8")
         for path in DEV_ONLY_UPSTREAM_READERS:
