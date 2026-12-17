@@ -41,11 +41,14 @@ class UpstreamIndependenceTests(unittest.TestCase):
         import upstream_residue
         for line in ("", "   ", "}", "  })", "];", "} else {", "import SwiftUI", "@testable import Tokei",
                      "import os.path", "from pathlib import Path", "from . import common",
-                     "#!/usr/bin/env python3", "fi", "done", "esac", "    return", "pass", "else:", "default:"):
+                     "#!/usr/bin/env python3", "fi", "done", "esac", "    return", "pass", "else:", "default:",
+                     "```", "```bash", "  ```sql", "---", "|---|---|", "| --- | :---: | ---: |",
+                     '<p align="center">', "</p>", "<details>", "</details>", "<br>", "<br/>"):
             with self.subTest(line=line):
                 self.assertTrue(upstream_residue.is_trivial(line))
         for line in ("return total", "let x = 1", "import json, re  # 解析价格", "struct Card: View {",
-                     "if a {", "} else if b {", "def scan(path):", "from x import (a, b,", "print('hi')"):
+                     "if a {", "} else if b {", "def scan(path):", "from x import (a, b,", "print('hi')",
+                     "```bash run.sh", "| 工具 | 金额 |", "<summary>展开</summary>", "<p>说明</p>", "--- 注释"):
             with self.subTest(line=line):
                 self.assertFalse(upstream_residue.is_trivial(line))
 

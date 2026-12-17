@@ -4,7 +4,8 @@
 判断办法：对每个受版本管理的文本文件做 `git blame`，某一行最后改动它的提交如果属于上游历史
 （即 UPSTREAM_TIP 能走到的提交），这一行就算上游残留。二进制文件看最后一次改动它的提交。
 没有内容的行不算（谁写都一样）：空行、只有括号和标点的行、单纯的 import 行、shebang、
-独占一行的语言关键字（else、fi、done、return、pass 等）。规则见 is_trivial()。
+独占一行的语言关键字（else、fi、done、return、pass 等）、Markdown 代码块框线 / 分隔线 /
+表格分隔行 / 只有标签的 HTML。规则见 is_trivial()。
 
 用法：
   python3 scripts/upstream_residue.py              按文件列出残留行数（多的在前）
@@ -36,6 +37,9 @@ _PUNCT_ONLY = re.compile(r"^[\s{}()\[\];,]*$")
 _IMPORT = re.compile(r"^(@testable\s+)?import\s+[\w.]+$"
                      r"|^from\s+[\w.]+\s+import\s+[\w.]+(\s*,\s*[\w.]+)*$"
                      r"|^#!\S+(\s+\S+)?$")
+# Markdown 纯排版：代码块上下框线（可带语言名）、分隔线、表格分隔行、只有标签没有文字的 HTML
+_MARKDOWN = re.compile(r"^```[\w+-]*$|^-{3,}$|^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{0,}:?\s*$"
+                       r"|^</?(p|details|div|br)(\s+[\w-]+=\"[^\"]*\")*\s*/?>$")
 _KEYWORDS = {"} else {", "else {", "else:", "else", "fi", "done", "esac", "then", "do", "return",
              "pass", "break", "continue", "default:", "try:", "finally:", "end"}
 
@@ -43,7 +47,7 @@ _KEYWORDS = {"} else {", "else {", "else:", "else", "fi", "done", "esac", "then"
 def is_trivial(line):
     """这一行没有作者内容：空行、纯括号标点、单纯 import、shebang、独占一行的关键字。"""
     text = line.strip()
-    return bool(_PUNCT_ONLY.match(text) or _IMPORT.match(text) or text in _KEYWORDS)
+    return bool(_PUNCT_ONLY.match(text) or _IMPORT.match(text) or _MARKDOWN.match(text) or text in _KEYWORDS)
 
 
 def git(*args):
