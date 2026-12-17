@@ -10,7 +10,7 @@ private func expect(_ ok: @autoclosure () -> Bool, _ why: String, line: UInt = #
 @main
 struct PanelTypographyCheck {
     static func main() {
-        L10n.forcedLanguage = .zh   // 断言写的是中文，不能随测试机的系统语言变
+        L10n.forcedLanguage = AppLanguage.zh   // 断言写的是中文，不能随测试机的系统语言变
         checkSizes()
         checkFloor()
         print("panel typography checks passed")

@@ -22,7 +22,7 @@ enum UsageSummaryBuilder {
     struct Line: Equatable, Identifiable {
         var id: String
         var name: String
-        var cost_cny: Double? = nil
+        var cost_cny: Double?
         var cost: Double? = nil
         /// 大字显示的 token 总数（和卡片同一口径）。
         var tokens: Int? = nil
@@ -37,8 +37,8 @@ enum UsageSummaryBuilder {
         var hit: Double? = nil
         var extra: String? = nil
         /// 只看活动的工具（没有 token）：会话数后面跟的说法，0 也算有效。
-        var activityLabel: String? = nil
-        var sourceCaption: String? = nil
+        var activityLabel: String?
+        var sourceCaption: String?
 
         /// 什么都没有的行不出现。注意人民币成本不算「有」——只有它的行同样不出现。
         var isEmpty: Bool {
@@ -50,7 +50,7 @@ enum UsageSummaryBuilder {
     }
 
     struct Totals: Equatable {
-        var cost_cny: Double = 0
+        var cost_cny = 0.0
         var cost: Double
         var tokens: Int
         var sessions: Int
@@ -81,13 +81,13 @@ enum UsageSummaryBuilder {
 
     static func text(usage: UsageSnapshot, range: TimeSpan, visibility: UsageToolVisibility,
                      updated: String? = nil) -> String {
-        let lines = toolLines(usage: usage, range: range, visibility: visibility)
+        let perTool = toolLines(usage: usage, range: range, visibility: visibility)
         var rows = [L("Tokei 用量 · %@", range.label)]
-        if lines.isEmpty {
+        if perTool.isEmpty {
             rows.append(L("（当前范围无可复制的用量）"))
         } else {
-            rows += lines.map(describe)
-            rows += totalRows(totals(for: lines))
+            rows += perTool.map(describe)
+            rows += totalRows(totals(for: perTool))
         }
         if let stamp = formatUpdatedLine(updated) { rows.append(stamp) }
         return rows.joined(separator: "\n")
@@ -222,11 +222,11 @@ enum UsageSummaryBuilder {
                  input: r.inputTokens, output: r.outputTokens, cacheRead: r.cachedTokens,
                  reason: positive(r.reasoningTokens), hit: positive(r.cacheHitRate))
         }
-        var lines = [make("codex", "Codex", usage.codexStat.periods.get(range))]
+        var result = [make("codex", "Codex", usage.codexStat.periods.get(range))]
         if let reserve = usage.codexStat.reservePeriods?.get(range) {
-            lines.append(make("codex_reserve", "Luna Reserve", reserve))
+            result.append(make("codex_reserve", "Luna Reserve", reserve))
         }
-        return lines
+        return result
     }
 
     private static func geminiLine(_ r: GeminiSpan) -> Line {

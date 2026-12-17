@@ -250,7 +250,7 @@ struct PanelView: View {
     @State var copiedToolID: String?
 
     var toolVisibility: UsageToolVisibility {
-        UsageToolVisibility(
+        let flags = UsageToolVisibility(
             claude: showClaude, codex: showCodex, gemini: showGemini, cursor: showCursor,
             zed: showZed, sub2api: showSub2API, zai: showZai, grok: showGrok, grokBot: showGrokBot,
             doubaoWork: showDoubaoWork, qoder: showQoder, qoderwork: showQoderWork,
@@ -261,6 +261,7 @@ struct PanelView: View {
             qwencode: showQwenCode, kimicode: showKimiCode, musecode: showMuseCode,
             cmdcode: showCmdCode, copilot: showCopilot, devin: showDevin, minimax: showMiniMax
         )
+        return flags
     }
 
     var hasMultipleDevices: Bool { store.syncEnabled && !store.peers.isEmpty }
@@ -280,6 +281,7 @@ struct PanelView: View {
 
     var body: some View {
         let canvasWidth = pageWidth(for: mode)
+        let fixedCanvas: CGSize? = scrollable ? layout.contentSize : nil
         Group {
             if scrollable {
                 // 标题栏与底部标签栏固定，只有中间的内容区滚动。
@@ -340,11 +342,7 @@ struct PanelView: View {
                 .frame(width: canvasWidth, alignment: .top)
             }
         }
-        .frame(
-            width: scrollable ? layout.contentSize.width : nil,
-            height: scrollable ? layout.contentSize.height : nil,
-            alignment: .top
-        )
+        .frame(width: fixedCanvas?.width, height: fixedCanvas?.height, alignment: .top)
         .modifier(BrightnessLayer(open: $brightnessOpen, panelVisible: store.popoverVisible,
                                   store: store, awakeMinutes: toolsAwakeMinutes))
         .modifier(ResetOverviewLayer(open: $resetOverviewOpen, sources: resetSources,
@@ -356,11 +354,11 @@ struct PanelView: View {
         .environment(\.cardShareCapture, store.cardCaptureMode)
         .environment(\.tokeiPanelVisible, RenderMode.offscreen ? true : gate.isOpen)
         .tint(Theme.accent)
-        // 换到宽度不同的页面时，由 App 按新页面重新摆放弹窗（issue #105）。
-        .onChange(of: mode) { next in
-            if next.isStats { lastStatsMode = next }
+        // 页面宽度不同时，要让 App 按新页面把弹窗重新摆一遍（issue #105）。
+        .onChange(of: mode) { newMode in
+            if newMode.isStats { lastStatsMode = newMode }
             if usesFloatingTabBar { tabFold.interacted() }
-            layout.pageDidChange(next.rawValue, width: pageWidth(for: next))
+            layout.pageDidChange(newMode.rawValue, width: pageWidth(for: newMode))
         }
         .onChange(of: store.quotaNavigationTool) { tool in
             guard let tool else { return }
@@ -692,9 +690,9 @@ struct PanelView: View {
     @ViewBuilder
     func pageScroll(for m: PanelMode) -> some View {
         if m == .projects {
-            ScrollView(.vertical, showsIndicators: true) {
+            ScrollView {
                 ProjectTrailView(cached: $trailProjects, trimModel: store.panelTrimModel, selection: projectSelection)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .fillWidth(.topLeading)
                     .padding(.horizontal, Theme.outerPad)
                     .padding(.vertical, 4)
                     .padding(.bottom, floatingTabBarInset)
@@ -939,8 +937,8 @@ struct PanelView: View {
                 toolsContent
             } else if m == .settings {
                 settingsContent
-            } else if let u = store.usage {
-                overviewContent(u)
+            } else if let snapshot = store.usage {
+                overviewContent(snapshot)
             } else {
                 loadingPlaceholder
             }
@@ -965,16 +963,21 @@ struct PanelView: View {
 
     // MARK: - 品牌头部
 
+    /// 左上角的品牌标志：点一下回到总览（已经在总览就不动）。
+    private var brandHomeButton: some View {
+        Button {
+            let current = incoming ?? mode
+            if current != .cards { go(to: .cards) }
+        } label: {
+            PanelBrandLabel().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .iconTip(L("主页"))
+    }
+
     var header: some View {
         HStack(spacing: 8) {
-            Button {
-                if (incoming ?? mode) != .cards { go(to: .cards) }
-            } label: {
-                PanelBrandLabel()
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .iconTip(L("主页"))
+            brandHomeButton
             updatePill
             if store.syncFailStreak >= 3 {
                 // 点了直接进「多设备同步」子页看详情。
@@ -1100,7 +1103,7 @@ struct PanelView: View {
         let miniMaxR = u.minimaxStat.periods.get(range)
         let qw = u.qwenworkStat
 
-        return [
+        let entries: [ToolCardItem] = [
             card("claude", "Claude", showClaude,
                  active: claudeR.sessionCount > 0 || u.claudeStat.fiveHourPct != nil || u.claudeStat.weekPct != nil || u.claudeStat.fableWeekPct != nil,
                  tint: Theme.claude, AnyView(claudeBlock(u.claudeStat, claudeR))),
@@ -1199,6 +1202,7 @@ struct PanelView: View {
             card("copilot", "GitHub Copilot", showCopilot, active: copilotR.sessionCount > 0 || copilotR.creditPoints > 0,
                  tint: Theme.copilot, AnyView(copilotOutputBlock(copilotR))),
         ]
+        return entries
     }
 
     // MARK: - 总览（表盘 + 头卡 + 工具列表）
@@ -1540,8 +1544,7 @@ struct CycleSpendRow: View {
                     .lineLimit(1)
                     .fixedSize()
                 Text(L("自 %@", Fmt.day(cycle.start)))
-                    .font(.num(Theme.fontSize(9.5)))
-                    .foregroundStyle(Theme.tTertiary)
+                    .numeral(9.5, color: Theme.tTertiary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text("≈ \(cost)")
@@ -1550,8 +1553,7 @@ struct CycleSpendRow: View {
                     .fixedSize()
                 if cycle.tokensKnown {
                     Text("· \(cycle.approx ? "≈" : "")\(Fmt.human(cycle.tokens))")
-                        .font(.num(Theme.fontSize(9.5)))
-                        .foregroundStyle(Theme.tTertiary)
+                        .numeral(9.5, color: Theme.tTertiary)
                         .fixedSize()
                 }
             }

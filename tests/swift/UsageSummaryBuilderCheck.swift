@@ -12,7 +12,7 @@ struct UsageSummaryBuilderCheck {
     }
 
     static func main() throws {
-        L10n.forcedLanguage = .zh          // 断言中文输出，不随测试机的系统语言变
+        L10n.forcedLanguage = AppLanguage.zh   // 断言中文输出，不随测试机的系统语言变
         _ = NSApplication.shared            // 取主题色要有 AppKit 实例
 
         let sample = try Sample.usage()

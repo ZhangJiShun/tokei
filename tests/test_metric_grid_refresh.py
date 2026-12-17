@@ -28,7 +28,8 @@ def assemble_harness():
     design, theme = read(SRC / "Design.swift"), read(SRC / "Theme.swift")
     identity_marker = "private enum MetricGridCell: Identifiable"
     pieces = {
-        "PRODUCTION_INK": block_from(theme, "extension View {\n    /// 一句话定字号"),
+        "PRODUCTION_INK": block_from(theme, "extension View {\n    /// 一句话定字号") + "\n"
+                          + block_from(design, "extension View {\n    /// 单行显示"),
         "PRODUCTION_REVEAL": "\n".join([
             block_from(design, "struct RevealGrow: Equatable"),
             block_from(design, "private struct RevealGrowKey: EnvironmentKey"),
@@ -41,7 +42,7 @@ def assemble_harness():
     }
     template = read(ROOT / "tests/swift/MetricGridRefreshCheck.swift.in")
     for key, code in pieces.items():
-        template = template.replace(f"/* {key} */", code)
+        template = template.replace(f"// inject:{key}", code)
     return template
 
 

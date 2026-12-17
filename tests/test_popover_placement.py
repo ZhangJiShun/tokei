@@ -32,7 +32,7 @@ class PanelPlacementTests(TestCase):
         self.assertEqual(2, delegate.count("panelController.reposition(size: "))
         self.assertEqual(2, delegate.count("refitPanelForPage()"), "一处定义，一处由换页回调调用")
         self.has_all(delegate, "panelLayout.onPageWidthChange")
-        self.has_all(views, "layout.pageDidChange(next.rawValue, width: pageWidth(for: next))")
+        self.has_all(views, "layout.pageDidChange(newMode.rawValue, width: pageWidth(for: newMode))")
     def test_panel_hangs_directly_under_the_menu_bar_with_no_arrow_or_gap(self):
         """顶边要直接贴着菜单栏：没有 NSPopover 的箭头，也没有那道缝。"""
         delegate, window, placement = (swift_text(n) for n in ("AppDelegate.swift", "PanelWindow.swift", "PanelPlacement.swift"))
@@ -98,7 +98,7 @@ class PanelPlacementTests(TestCase):
         self.has_all(window, "animationBehavior = .none", "setFrame(frame, display: true, animate: false)")
         # 内容过渡只发生在固定画布里：每页自己一个滚动视图、淡入淡出，窗口尺寸仍由 layout 决定
         self.assertIn("ForEach(pageSlots, id: \\.pageKey)", views, "每页一个滚动视图，按页面身份区分")
-        self.has_all(views, "Motion.pageTransition", "layout.pageDidChange(next.rawValue, width: pageWidth(for: next))")
+        self.has_all(views, "Motion.pageTransition", "layout.pageDidChange(newMode.rawValue, width: pageWidth(for: newMode))")
     def test_panel_height_comes_from_the_screen_limit_not_from_page_content(self):
         """面板高度只看屏幕，不看页面内容，也不写死数字。
         早先按「上次停留的那一页」的内容量高度：停在设置、数据这类短页面关掉，下次打开就矮一截，

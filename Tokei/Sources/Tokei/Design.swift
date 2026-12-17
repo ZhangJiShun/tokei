@@ -39,7 +39,10 @@ struct Tip: NSViewRepresentable {
 }
 
 extension View {
-    func tip(_ text: String) -> some View { overlay { if !RenderMode.offscreen && !OffscreenRender.suppressTips { Tip(caption: text) } } }
+    func tip(_ text: String) -> some View {
+        let tipsAllowed = !RenderMode.offscreen && !OffscreenRender.suppressTips
+        return overlay { if tipsAllowed { Tip(caption: text) } }
+    }
     /// 有内容才挂提示（nil 时什么都不加）。
     @ViewBuilder func optionalTip(_ text: String?) -> some View {
         if let text { tip(text) } else { self }
@@ -49,6 +52,22 @@ extension View {
     /// 同时有美元和人民币时，悬停说明「+」的含义。
     func moneyTip(_ usd: Double, _ cny: Double?) -> some View {
         optionalTip(usd > 0 && (cny ?? 0) > 0 ? L("美元与人民币各自计价，不折算") : nil)
+    }
+}
+
+// 排版小工具：把常成组出现的修饰符收成一句。
+extension View {
+    /// 单行显示；给了下限就允许字号按比例缩小，不给就保持原字号。
+    func oneLine(shrinkTo floor: CGFloat = 1) -> some View {
+        lineLimit(1).minimumScaleFactor(floor)
+    }
+    /// 数值字：等宽数字字体 + 主文字色。
+    func numeral(_ size: CGFloat, _ weight: Font.Weight = .regular, color: Color = Theme.tPrimary) -> some View {
+        font(.num(Theme.fontSize(size), weight)).foregroundStyle(color)
+    }
+    /// 横向撑满可用宽度，内容按给定对齐方式靠边。
+    func fillWidth(_ alignment: Alignment) -> some View {
+        frame(maxWidth: .infinity, alignment: alignment)
     }
 }
 
@@ -199,7 +218,8 @@ struct Card<Content: View>: View {
     @Environment(\.tokeiPanelVisible) private var panelVisible
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-        content()
+        let inner = content()
+        inner
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .padding(Theme.outerPad)
             .background {
@@ -350,7 +370,7 @@ extension EnvironmentValues {
     }
 }
 
-// 细进度条(配额用)。
+// 额度页用的细进度条：底下一条轨道，上面按百分比盖一段填充。
 struct MiniBar: View {
     /// 填充百分比，0 到 100。
     let percent: Double
@@ -408,7 +428,7 @@ struct MiniBar: View {
     }
 }
 
-// 排行条:细 Capsule + 中性轨道,对数刻度。模型/项目共用。
+// 模型、项目共用的排行条：中性轨道上盖一段胶囊，长度按用量取对数刻度。
 struct StatBar: View {
     let title: String
     let tokenCount: Int
@@ -420,34 +440,41 @@ struct StatBar: View {
     var body: some View {
         let humanTokens = Fmt.human(tokenCount)
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: Theme.fontSize(11.5), weight: .medium))
-                    .foregroundStyle(Theme.tPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text(humanTokens)
-                    .font(.num(Theme.fontSize(10.5)))
-                    .foregroundStyle(Theme.tSecondary)
-                    .numberTransition(humanTokens)
-                moneyText(usdCost, cnyCost)
-                    .font(.num(Theme.fontSize(11), .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                    .numberTransition(nativeMoney(usdCost, cnyCost))
-            }
-            GeometryReader { proxy in
-                // 对数刻度的近似：开平方，让小项目也看得见。
-                let share = scaleMax > 0 ? (Double(tokenCount) / scaleMax).squareRoot() : 0
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.trackFill)
-                    Capsule()
-                        .fill(tint)
-                        .frame(width: max(5, proxy.size.width * CGFloat(share)))
-                        .animation(Motion.ring, value: share)
-                }
-            }
-            .frame(height: 5)
+            labelRow(humanTokens)
+            barTrack
         }
+    }
+
+    private func labelRow(_ tokensText: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .ink(11.5, Theme.tPrimary, weight: .medium)
+                .oneLine()
+            Spacer(minLength: 8)
+            Text(tokensText)
+                .font(.num(Theme.fontSize(10.5)))
+                .foregroundStyle(Theme.tSecondary)
+                .numberTransition(tokensText)
+            moneyText(usdCost, cnyCost)
+                .numeral(11, .semibold)
+                .numberTransition(nativeMoney(usdCost, cnyCost))
+        }
+    }
+
+    private var barTrack: some View {
+        GeometryReader { proxy in
+            // 对数刻度的近似：开平方，让小项目也看得见。
+            let share = scaleMax > 0 ? (Double(tokenCount) / scaleMax).squareRoot() : 0
+            let barWidth = max(5, proxy.size.width * CGFloat(share))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.trackFill)
+                Capsule()
+                    .fill(tint)
+                    .frame(width: barWidth)
+                    .animation(Motion.ring, value: share)
+            }
+        }
+        .frame(height: 5)
     }
 }
 
@@ -459,18 +486,16 @@ struct MetricCell: View {
     let reading: String
     let tint: Color
     /// 有说明时悬停整格显示说明。
-    var help: String? = nil
+    var help: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(caption)
                 .ink(10.5, Theme.tSecondary)
-                .lineLimit(1)
+                .oneLine()
             Text(reading)
-                .font(.num(Theme.fontSize(14), .semibold))
-                .foregroundStyle(Theme.tPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .numeral(14, .semibold)
+                .oneLine(shrinkTo: 0.75)
                 .numberTransition(reading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -508,12 +533,12 @@ struct RingMetricCell: View {
         }
 
         var body: some View {
+            let sweep = max(0.001, min(1, drawn / 100))
+            let stroke = StrokeStyle(lineWidth: 3.2, lineCap: .round)
             ZStack {
                 Circle().stroke(Theme.trackFill, lineWidth: 3.2)
-                Circle()
-                    .trim(from: 0, to: max(0.001, min(1, drawn / 100)))
-                    .stroke(tint, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                Circle().trim(from: 0, to: sweep).stroke(tint, style: stroke)
+                    .rotationEffect(Angle(degrees: -90))
             }
             .frame(width: 24, height: 24)
             .onChange(of: GrowState(target: target, shown: shown, delay: delay)) { next in
@@ -529,20 +554,22 @@ struct RingMetricCell: View {
     }
 
     var body: some View {
+        let whole = Int(percent.rounded())
         HStack(spacing: 5) {
             Arc(target: percent, shown: grow?.shown ?? true, delay: grow?.delay ?? 0, tint: tint)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(caption)
-                    .ink(10.5, Theme.tSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                let whole = Int(percent.rounded())
-                Text("\(whole)%")
-                    .font(.num(Theme.fontSize(14), .semibold))
-                    .foregroundStyle(Theme.tPrimary)
-                    .numberTransition(whole)
-            }
+            textColumn(whole)
             Spacer(minLength: 0)
+        }
+    }
+
+    private func textColumn(_ whole: Int) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(caption)
+                .ink(10.5, Theme.tSecondary)
+                .oneLine(shrinkTo: 0.8)
+            Text("\(whole)%")
+                .numeral(14, .semibold)
+                .numberTransition(whole)
         }
     }
 }
@@ -552,38 +579,41 @@ struct CostHeadline: View {
     let value: String
     let caption: String
     let tint: Color
-    var cost: String? = nil
+    var cost: String?
     var costLabel: String = L("≈成本")
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            HStack(alignment: .lastTextBaseline, spacing: 7) {
-                Text(value)
-                    .font(.num(Theme.fontSize(30), .semibold))
-                    .tracking(-0.7)
-                    .foregroundStyle(Theme.tPrimary)
-                    .numberTransition(value)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(caption)
-                    .ink(11, Theme.tSecondary)
-                    .lineLimit(1)
-                    .layoutPriority(-1)
-            }
+            leading
             Spacer(minLength: 0)
-            if let cost {
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(costLabel)
-                        .ink(10.5, Theme.tSecondary)
-                        .lineLimit(1)
-                    Text(cost)
-                        .font(.num(Theme.fontSize(17), .semibold))
-                        .foregroundStyle(Theme.tPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
+            if let cost { trailing(cost) }
         }
+    }
+
+    private var leading: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 7) {
+            Text(value)
+                .numeral(30, .semibold)
+                .tracking(-0.7)
+                .numberTransition(value)
+                .oneLine(shrinkTo: 0.7)
+            Text(caption)
+                .ink(11, Theme.tSecondary)
+                .oneLine()
+                .layoutPriority(-1)
+        }
+    }
+
+    private func trailing(_ amount: String) -> some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Text(costLabel)
+                .ink(10.5, Theme.tSecondary)
+                .oneLine()
+            Text(amount)
+                .numeral(17, .semibold)
+                .oneLine(shrinkTo: 0.75)
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -591,16 +621,16 @@ struct CostHeadline: View {
 // 透明槽 + 金色发丝边，选中项是淡金滑块 + 金色文字。
 struct SegmentedTabs: View {
     @Binding var sel: TimeSpan
-    // 高亮跟着 sel 走会等数据重载完才动,点下去像没反应。本地状态先动,再回同步。
+    // 高亮若直接跟 sel，要等数据重载完才会动，点下去像没反应；所以先动本地状态，之后再和外部对齐。
     @State private var highlighted: TimeSpan
     /// 经典样式按下、外面还没换过来的那一项：字先加粗（高亮块同一帧滑过去，见下面 onTapGesture）。
     @State private var pressed: TimeSpan?
     @State private var pressSerial = 0
-    @Namespace private var ns
+    @Namespace private var slideSpace
 
     init(sel: Binding<TimeSpan>) {
-        _highlighted = State(initialValue: sel.wrappedValue)
         _sel = sel
+        _highlighted = State(initialValue: sel.wrappedValue)
     }
 
     var body: some View {
@@ -631,38 +661,7 @@ struct SegmentedTabs: View {
 
     private var classicBody: some View {
         HStack(spacing: 2) {
-            ForEach(TimeSpan.displayCases) { k in
-                let isCurrent = k == highlighted
-                Text(k.label)
-                    .font(.system(size: Theme.fontSize(12), weight: k == (pressed ?? highlighted) ? .semibold : .regular))
-                    .foregroundStyle(Theme.tPrimary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .background {
-                        if isCurrent {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Theme.segmentThumb)
-                                .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
-                                .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
-                                .matchedGeometryEffect(id: "seg", in: ns)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard k != (pressed ?? sel) else { return }
-                        // 统一顺序（见 `Motion.switchInOrder`）：时间范围的数据采集时已按 6 档算好，换档只是换个数，
-                        // 所以这一帧字加粗、高亮块同时用弹簧滑过去；画出来后换数据（数字滚动、环和条生长走统一的数值动画）。
-                        // 窗口是固定画布，内容怎么动都不会改变窗口的大小和位置（见 Motion.swift）。
-                        pressed = k
-                        pressSerial &+= 1
-                        let serial = pressSerial
-                        withAnimation(Motion.spring) { highlighted = k }
-                        Motion.switchInOrder(select: { withAnimation(Motion.value) { sel = k } }, settle: {
-                            guard serial == pressSerial else { return }
-                            pressed = nil
-                        })
-                    }
-            }
+            ForEach(TimeSpan.displayCases) { span in classicCell(span) }
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.controlFill))
@@ -671,6 +670,40 @@ struct SegmentedTabs: View {
             guard pressed == nil, highlighted != value else { return }
             highlighted = value
         }
+    }
+
+    private func classicCell(_ span: TimeSpan) -> some View {
+        let bold = span == (pressed ?? highlighted)
+        return Text(span.label)
+            .font(.system(size: Theme.fontSize(12), weight: bold ? .semibold : .regular))
+            .foregroundStyle(Theme.tPrimary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background { if span == highlighted { classicThumb } }
+            .contentShape(Rectangle())
+            .onTapGesture { press(span) }
+    }
+
+    private var classicThumb: some View {
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(Theme.segmentThumb)
+            .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+            .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+            .matchedGeometryEffect(id: "seg", in: slideSpace)
+    }
+
+    /// 统一顺序（见 `Motion.switchInOrder`）：时间范围的数据采集时已按 6 档算好，换档只是换个数，
+    /// 所以按下这一帧字加粗、高亮块用弹簧滑过去；画出来后再换数据（数字滚动、环和条生长走统一的数值动画）。
+    /// 窗口是固定画布，内容怎么动都不会改变窗口的大小和位置（见 Motion.swift）。
+    private func press(_ span: TimeSpan) {
+        guard span != (pressed ?? sel) else { return }
+        pressed = span
+        pressSerial &+= 1
+        let thisPress = pressSerial
+        withAnimation(Motion.spring) { highlighted = span }
+        Motion.switchInOrder(select: { withAnimation(Motion.value) { sel = span } }, settle: {
+            if thisPress == pressSerial { pressed = nil }
+        })
     }
 }
 
@@ -682,31 +715,32 @@ struct ToolbarIconButton: View {
     var active: Bool
     var size: CGFloat = 28
     var iconSize: CGFloat = 12
-    var color: Color? = nil
+    var color: Color?
     var spinning = false
     var action: () -> Void
     @State private var hover = false
+
     var body: some View {
         Button(action: action) {
             glyph
                 .frame(width: size, height: size)
-                .background {
-                    if Theme.liquid {
-                        if active {
-                            Circle().fill(Theme.accent.opacity(0.16))
-                        } else if hover {
-                            LiquidControlSurface(shape: Circle(), hover: true)
-                        }
-                    } else {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(active ? Theme.accent.opacity(0.15)
-                                         : (hover ? Theme.controlFill : Color.clear))
-                    }
-                }
+                .background { backdrop }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+    }
+
+    @ViewBuilder
+    private var backdrop: some View {
+        if !Theme.liquid {
+            let fill = active ? Theme.accent.opacity(0.15) : (hover ? Theme.controlFill : Color.clear)
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill)
+        } else if active {
+            Circle().fill(Theme.accent.opacity(0.16))
+        } else if hover {
+            LiquidControlSurface(shape: Circle(), hover: true)
+        }
     }
 
     private var tint: Color {

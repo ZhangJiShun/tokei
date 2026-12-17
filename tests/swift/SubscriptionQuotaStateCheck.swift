@@ -13,7 +13,7 @@ private typealias Reading = (value: Double?, stale: Bool?)
 @main
 struct SubscriptionQuotaStateCheck {
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        L10n.forcedLanguage = AppLanguage.zh
         try stateResolution()
         try resetDetection()
         try remainingText()
@@ -33,8 +33,8 @@ struct SubscriptionQuotaStateCheck {
     }
 
     private static func resetDetection() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
         let t = 1_800_000_000
+        let now = Date(timeIntervalSince1970: TimeInterval(t))
         func crossed(stale: Bool, reset: Int?) -> Bool {
             SubscriptionQuotaPresentation.hasResetSinceReading(stale: stale, reset: reset, now: now)
         }

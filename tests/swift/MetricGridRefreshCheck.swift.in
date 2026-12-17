@@ -3,11 +3,12 @@ import AppKit
 
 // 最小替身：只提供生产代码片段用到的主题、动效、本地化接口。
 enum Theme {
+    private static let softWhite = Color.white.opacity(0.8)
     static func fontSize(_ points: CGFloat) -> CGFloat { points * 1.6 }
-    static let tPrimary = Color.white
-    static let tTertiary = Color.white.opacity(0.8)
-    static let tSecondary = Color.white.opacity(0.8)
-    static let trackFill = Color.white.opacity(0.15)
+    static let tPrimary: Color = .white
+    static let tSecondary = softWhite
+    static let tTertiary = softWhite
+    static let trackFill = Color(white: 1, opacity: 0.15)
 }
 
 enum Motion {
@@ -23,27 +24,29 @@ extension Font {
 extension View { func numberTransition<T>(_ value: T) -> some View { self } }
 
 // 下面几段由测试从生产源码里原样截取后填入，这里不维护副本。
-/* PRODUCTION_INK */
+// inject:PRODUCTION_INK
 
-/* PRODUCTION_REVEAL */
-/* PRODUCTION_CELLS */
+// inject:PRODUCTION_REVEAL
+// inject:PRODUCTION_CELLS
 
 final class Clock: ObservableObject {
-    @Published var step = 0
+    @Published var step: Int = 0
 }
 
 /// 用一个步数驱动出 40 种指标组合：有无速度、首字时间、推理，以及四种整体形态。
 struct Probe: View {
     @ObservedObject var clock: Clock
-    /* PRODUCTION_METRIC */
-    /* PRODUCTION_IDENTITY */
-    /* PRODUCTION_GRID */
+    // inject:PRODUCTION_METRIC
+    // inject:PRODUCTION_IDENTITY
+    // inject:PRODUCTION_GRID
 
     var body: some View {
         let n = clock.step
         let phase = n % 5
-        let speed = ["52 tok/s", "45 tok/s", "27 tok/s", "", "73 tok/s"][phase]
-        let ttft = ["12s", "2.3s", "", "", "6s"][phase]
+        let speedByPhase = ["52 tok/s", "45 tok/s", "27 tok/s", "", "73 tok/s"]
+        let ttftByPhase = ["12s", "2.3s", "", "", "6s"]
+        let speed = speedByPhase[phase]
+        let ttft = ttftByPhase[phase]
 
         var metrics: [Metric] = [
             .init("arrow.down", "Input", "\(1000 + n)"),
@@ -54,14 +57,14 @@ struct Probe: View {
         if !speed.isEmpty {
             metrics.append(.init("gauge.medium", phase == 4 ? "Speed (incl. wait)" : "Speed", speed))
         }
-        if !ttft.isEmpty { metrics.append(.init("timer", "TTFT", ttft)) }
+        if ttft != "" { metrics.append(.init("timer", "TTFT", ttft)) }
 
         switch (n / 5) % 4 {
         case 1:
-            metrics.removeAll { ["Cached", "Input"].contains($0.label) }
+            metrics = metrics.filter { $0.label != "Cached" && $0.label != "Input" }
         case 2:
             metrics = [.init("bubble.left", "Messages", "\(n)"), .init("sparkles", "Responses", "\(n + 1)")]
-            if phase % 2 == 0 { metrics.append(.init("clock", "Active", "30s")) }
+            if phase.isMultiple(of: 2) { metrics.append(.init("clock", "Active", "30s")) }
         case 3:
             metrics.insert(.init("circle.hexagongrid.fill", "Credits", "\(n)"), at: 0)
         default:
@@ -108,7 +111,7 @@ func differingBytes(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Int {
 }
 
 let app = NSApplication.shared
-app.setActivationPolicy(.prohibited)
+_ = app.setActivationPolicy(.prohibited)
 
 let outputDir = URL(fileURLWithPath: CommandLine.arguments[1])
 try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)

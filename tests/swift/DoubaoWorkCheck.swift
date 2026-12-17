@@ -52,7 +52,7 @@ private func asPeer(_ u: UsageSnapshot, at now: Date, named id: String = "peer")
 struct DoubaoWorkCheck {
     @MainActor
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        L10n.forcedLanguage = AppLanguage.zh
         let empty = try usage()
         try decoding(empty: empty)
         let union = try sessionUnion()
@@ -105,7 +105,7 @@ struct DoubaoWorkCheck {
     // MARK: 额度读数
 
     private static func quotaReadings(local: UsageSnapshot, remote: UsageSnapshot, now: Date) throws {
-        let epoch = Int(now.timeIntervalSince1970)
+        let epoch = Int(now.timeIntervalSince1970.rounded(.down))
         let reading = quotaReading(at: epoch)
         var stat = activity([idA, idB])
         stat["quota"] = reading
@@ -136,13 +136,13 @@ struct DoubaoWorkCheck {
     private static func deviceSync(empty: UsageSnapshot, local: UsageSnapshot, remote: UsageSnapshot, now: Date,
                                    union: DoubaoWorkSpan) throws -> UsageSnapshot {
         let peers = [asPeer(remote, at: now)]
-        let merged = SyncManager.merge(local: local, peers: peers, now: now)
+        let combined = SyncManager.merge(local: local, peers: peers, now: now)
         for key in [TimeSpan.today, .year, .all] {
-            try ensure(merged.doubaoWorkStat.periods.get(key).sessionCount == 3, "同步后 \(key) 应去重")
+            try ensure(combined.doubaoWorkStat.periods.get(key).sessionCount == 3, "同步后 \(key) 应去重")
         }
         try ensure(local.doubaoWorkStat.periods.today.sessionCount == 2, "合并全部设备不能改动本机快照")
-        let again = SyncManager.merge(local: merged, peers: peers, now: now)
-        try ensure(again.doubaoWorkStat.periods.today == merged.doubaoWorkStat.periods.today, "重复喂同一份对端数据不能让计数虚高")
+        let again = SyncManager.merge(local: combined, peers: peers, now: now)
+        try ensure(again.doubaoWorkStat.periods.today == combined.doubaoWorkStat.periods.today, "重复喂同一份对端数据不能让计数虚高")
 
         let first = SyncManager.merge(local: empty, peers: [asPeer(local, at: now), asPeer(remote, at: now, named: "second")], now: now)
         try ensure(first.doubaoWorkStat.periods.today.sessionCount == 3, "本机为空时，两台对端的缓存应取并集")
@@ -157,11 +157,11 @@ struct DoubaoWorkCheck {
         try ensure(SyncManager.merge(local: local, peers: [asPeer(legacyPeer, at: now)], now: now)
                     .doubaoWorkStat.periods.today.sessionCount == 8, "对端是旧数据时按较大值合并")
 
-        let again2 = try UsageSnapshot.decode(from: JSONEncoder().encode(merged))
+        let again2 = try UsageSnapshot.decode(from: JSONEncoder().encode(combined))
         try ensure(again2.doubaoWorkStat.periods.today == union, "编码再解码要保留并集后的编号")
-        let keys = try (JSONSerialization.jsonObject(with: JSONEncoder().encode(merged.doubaoWorkStat)) as! [String: Any]).keys
+        let keys = try (JSONSerialization.jsonObject(with: JSONEncoder().encode(combined.doubaoWorkStat)) as! [String: Any]).keys
         try ensure(Set(keys) == ["ranges", "source", "updated"], "活动统计不能编码出虚构的用量字段")
-        return merged
+        return combined
     }
 
     // MARK: 分享文字
@@ -187,12 +187,12 @@ struct DoubaoWorkCheck {
         let withQuota = line(try usage(doubao: live), .today)!
         try ensure(withQuota.extra?.contains("80%") == true && withQuota.tokens == nil, "分享要带真实的额度百分比，且不编 token")
 
-        let text = UsageSummaryBuilder.text(usage: zeroToday, range: .today, visibility: .allVisible)
-        try ensure(text.contains("Doubao Work  0 今日 新建会话"), "纯文本要写出实际展示的指标")
-        try ensure(!text.contains("0 tok") && !text.contains("成本") && !text.contains("调用"), "纯文本不能编出用量")
-        var hidden = UsageToolVisibility.allVisible
-        hidden.doubaoWork = false
-        try ensure(line(zeroToday, .today, hidden) == nil, "隐藏的卡片不能出现在分享里")
+        let copied = UsageSummaryBuilder.text(usage: zeroToday, range: .today, visibility: .allVisible)
+        try ensure(copied.contains("Doubao Work  0 今日 新建会话"), "纯文本要写出实际展示的指标")
+        try ensure(!copied.contains("0 tok") && !copied.contains("成本") && !copied.contains("调用"), "纯文本不能编出用量")
+        var withoutDoubao = UsageToolVisibility.allVisible
+        withoutDoubao.doubaoWork = false
+        try ensure(line(zeroToday, .today, withoutDoubao) == nil, "隐藏的卡片不能出现在分享里")
         try ensure(line(empty, .today) == nil, "旧的空快照不能生成分享卡片")
         try ensure(UsageCardOrdering.tokens(for: "doubaowork", usage: merged, range: .today) == 0, "总量未知，排序时按 0")
         let totals = UsageSummaryBuilder.totals(for: [cumulative])

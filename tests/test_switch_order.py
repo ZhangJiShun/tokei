@@ -204,7 +204,7 @@ class SwitchOrderTests(unittest.TestCase):
         self.assertIn(".frame(width: side, height: side)", lens, "彩虹边渐变按对角线画成正方形再转，宽镜片两头不漏")
         # 七曜（经典样式）的两个切换条也走同一顺序
         tabs = body(read("Design.swift"), "struct SegmentedTabs", "// 标题栏图标按钮")
-        self.assertIn("Motion.switchInOrder(select: { withAnimation(Motion.value) { sel = k } }", tabs)
+        self.assertIn("Motion.switchInOrder(select: { withAnimation(Motion.value) { sel = span } }", tabs)
         bar = body(read("OverviewComponents.swift"), "struct PanelTabBar", "private struct TabBarItem")
         self.assertIn("Motion.switchInOrder(select: { onSelect(id) }", bar)
         self.assertIn("lit: tab.id == (pending ?? selected)", bar)
@@ -212,7 +212,7 @@ class SwitchOrderTests(unittest.TestCase):
     def test_review_round_two(self):
         """第 2 轮审查（2026-12-03）：连点只认最后一次、双击不重复通知、额度画面缓存认数据版本。"""
         tabs = body(read("Design.swift"), "struct SegmentedTabs", "// 标题栏图标按钮")
-        self.assertIn("guard serial == pressSerial else { return }", tabs, "连点时只有最后一次让高亮块滑")
+        self.assertIn("if thisPress == pressSerial { pressed = nil }", tabs, "连点时只有最后一次让高亮块滑")
         self.assertIn("guard pressed == nil, highlighted != value else { return }", tabs,
                       "连点 A→B→C 时 B 的换数据不算外部改动，高亮块不先跳到 B")
         bar = body(read("OverviewComponents.swift"), "struct PanelTabBar", "private struct TabBarItem")
@@ -356,7 +356,7 @@ class PlanFourTests(unittest.TestCase):
         self.assertIn("ready: { newsBuilt.contains($0) }", p, "资讯「热点 | 日报」")
         # 时间段 6 档数据采集时已算好：经典分段条高亮块按下当帧就滑（液态玻璃那种走 LiquidTrack 默认 ready）
         tabs = body(read("Design.swift"), "struct SegmentedTabs", "// 标题栏图标按钮")
-        self.assertRegex(tabs, r"withAnimation\(Motion\.spring\) \{ highlighted = k \}\s*Motion\.switchInOrder")
+        self.assertRegex(tabs, r"withAnimation\(Motion\.spring\) \{ highlighted = span \}\s*Motion\.switchInOrder")
 
     def test_main_pages_stay_alive_and_switch_instantly(self):
         p = panel()

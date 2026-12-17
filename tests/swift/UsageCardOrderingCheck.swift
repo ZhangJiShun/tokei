@@ -1,15 +1,13 @@
 import Foundation
 
 private struct TotalsCase: Decodable {
-    let id: String
-    let range: String
+    let id, range: String
     let tokens: Int
 }
 
 private struct SortCase: Decodable {
     let range: String
-    let ids: [String]
-    let expected: [String]
+    let ids, expected: [String]
 }
 
 private struct Scenario: Decodable {

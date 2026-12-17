@@ -20,7 +20,7 @@ private func resolveToday(refreshing: Bool, _ table: [TimeSpan: Int]) -> CardEmp
 @main
 struct UsageEmptyStateCheck {
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        L10n.forcedLanguage = AppLanguage.zh
 
         // 刷新中：不论数据如何，都先显示「正在刷新」。
         try require(resolveToday(refreshing: true, [:]) == .loading, "刷新中 + 全空")

@@ -22,7 +22,7 @@ private func sixRanges(_ overrides: [String: String] = [:], fill: String) -> Str
 struct ProviderQuotaModelCheck {
     static func main() throws {
         // 断言的是中文输出，不能随跑测试那台机器的系统语言变化。
-        L10n.forcedLanguage = .zh
+        L10n.forcedLanguage = AppLanguage.zh
         if CommandLine.arguments.contains("--usage-stdin") {
             try disabledProvidersDecode()
             print("provider quota usage decode passed")
@@ -98,7 +98,7 @@ struct ProviderQuotaModelCheck {
 
     private static func historySamples() throws {
         let json = """
-        {"available":true,"stale":false,"windows":[
+        {"stale":false,"available":true,"windows":[
           {"id":"full","used_pct":0,"reset":2001}, {"id":"empty","used_pct":100},
           {"id":"expired","used_pct":30,"reset":2000}, {"id":"unknown","used_pct":0,"usage_known":false},
           {"id":"missing"}, {"id":"invalid","used_pct":-1}, {"id":"invalid-high","used_pct":101},

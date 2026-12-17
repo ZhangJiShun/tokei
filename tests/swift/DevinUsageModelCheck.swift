@@ -21,7 +21,7 @@ private func rangeJSON(models: String = "[]", inTok: Int = 0, out: Int = 0, cr: 
 @main
 struct DevinUsageModelCheck {
     static func main() throws {
-        L10n.forcedLanguage = .zh
+        L10n.forcedLanguage = AppLanguage.zh
         try bothSources()
         try messagePoolPlan()
         try emptyObject()
