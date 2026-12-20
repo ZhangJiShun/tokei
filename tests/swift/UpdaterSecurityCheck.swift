@@ -312,6 +312,45 @@ private func latest(tag: String = "v2.0.5", extra: [String: Any] = [:], asset: [
                    "已装的仍是真目录，不是链接")
 
         try lockedBackup(root: root)
+        try renameMigration(root: root)
+    }
+
+    /// 过渡迁移：旧位置 `Tokei.app` 安装含 `TokenGlass.app` 的磁盘映像时，应原地换成 `TokenGlass.app`；
+    /// 若新包校验失败，不能留下半装的 `TokenGlass.app`，必须完整还原并重启旧 `Tokei.app`。
+    private static func renameMigration(root: URL) throws {
+        let fm = FileManager.default
+        let dir = root.appendingPathComponent("rename-migration", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let legacyApp = dir.appendingPathComponent("Tokei.app", isDirectory: true)
+        let migratedApp = dir.appendingPathComponent("TokenGlass.app", isDirectory: true)
+        try fm.createDirectory(at: legacyApp, withIntermediateDirectories: true)
+        try Data("legacy".utf8).write(to: legacyApp.appendingPathComponent("version.txt"))
+
+        let bad = try UpdateInstaller.createWorkspace(in: root)
+        try makeImage(volume: "TokenGlassBadTest", under: root.appendingPathComponent("dmg-rename-bad"), to: bad.dmgURL) { folder in
+            let app = folder.appendingPathComponent("TokenGlass.app")
+            try buildSignedApp(at: app, version: "bad-new", bundleName: "TokenGlass", executable: "TokenGlass")
+            try Data("tampered".utf8).write(to: app.appendingPathComponent("Contents/Resources/version.txt"))
+        }
+        let badResult = try runScript(in: bad, replacing: legacyApp)
+        try expect(badResult.status != 0, "改名升级时被篡改的 TokenGlass.app 必须拒绝")
+        try expect(badResult.opened == [legacyApp.path], "拒绝后重新打开原 Tokei.app")
+        try expect(!fm.fileExists(atPath: migratedApp.path), "拒绝后不应残留 TokenGlass.app")
+        try expect(try String(contentsOf: legacyApp.appendingPathComponent("version.txt"), encoding: .utf8) == "legacy",
+                   "拒绝后原 Tokei.app 完整保留")
+
+        let good = try UpdateInstaller.createWorkspace(in: root)
+        try makeImage(volume: "TokenGlassGoodTest", under: root.appendingPathComponent("dmg-rename-good"), to: good.dmgURL) { folder in
+            try buildSignedApp(at: folder.appendingPathComponent("TokenGlass.app"),
+                               version: "2.1.0", bundleName: "TokenGlass", executable: "TokenGlass")
+        }
+        let goodResult = try runScript(in: good, replacing: legacyApp)
+        try expect(goodResult.status == 0, "Tokei.app 平滑升级到 TokenGlass.app 成功")
+        try expect(goodResult.opened == [migratedApp.path], "升级后打开的是新路径 TokenGlass.app")
+        try expect(!fm.fileExists(atPath: legacyApp.path), "升级后旧 Tokei.app 已移除")
+        try expect(try version(of: migratedApp) == "2.1.0", "新 TokenGlass.app 内容已拷入")
+        try expect(!fm.fileExists(atPath: good.rootURL.path), "升级后清掉工作目录")
+        try expect(!fm.fileExists(atPath: good.backupURL(for: legacyApp).path), "升级后删掉旧版备份")
     }
 
     /// 新版已经打开、只剩删备份时删不掉（备份里有锁定的文件）：新版必须留着，不能因此回滚成删了一半的旧版。
@@ -383,7 +422,8 @@ private func latest(tag: String = "v2.0.5", extra: [String: Any] = [:], asset: [
         try expect(made == 0, "测试用磁盘映像能创建：\(volume)")
     }
 
-    private static func buildSignedApp(at app: URL, version: String) throws {
+    private static func buildSignedApp(at app: URL, version: String,
+                                       bundleName: String = "Tokei", executable: String = "Tokei") throws {
         let fm = FileManager.default
         let macOS = app.appendingPathComponent("Contents/MacOS", isDirectory: true)
         let resources = app.appendingPathComponent("Contents/Resources", isDirectory: true)
@@ -393,13 +433,13 @@ private func latest(tag: String = "v2.0.5", extra: [String: Any] = [:], asset: [
         let source = app.deletingLastPathComponent().appendingPathComponent("tokei-test-main-\(UUID().uuidString).c")
         defer { try? fm.removeItem(at: source) }
         try Data("#include <unistd.h>\nint main(void) { sleep(2); return 0; }\n".utf8).write(to: source)
-        let binary = macOS.appendingPathComponent("Tokei")
+        let binary = macOS.appendingPathComponent(executable)
         try expect(try run("/usr/bin/xcrun", ["clang", source.path, "-o", binary.path]) == 0, "测试用可执行文件能编译")
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
         try Data(version.utf8).write(to: resources.appendingPathComponent("version.txt"))
 
         let info: [String: Any] = [
-            "CFBundleName": "Tokei", "CFBundleIdentifier": testBundleID, "CFBundleExecutable": "Tokei",
+            "CFBundleName": bundleName, "CFBundleIdentifier": testBundleID, "CFBundleExecutable": executable,
             "CFBundlePackageType": "APPL", "CFBundleVersion": "1.0.0", "CFBundleShortVersionString": "1.0.0",
             "LSUIElement": true,
         ]

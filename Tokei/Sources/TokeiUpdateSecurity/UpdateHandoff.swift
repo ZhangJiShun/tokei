@@ -45,9 +45,10 @@ public enum UpdateInstaller {
     }
 
     /// 换包脚本。参数顺序见 `UpdateWorkspace.scriptArguments`。
-    /// 挂载（只读）→ 核对新包 → 旧版挪去备份 → 拷入新包 → 再核对 → 卸载 → 打开新版 → 删备份、删工作目录。
+    /// 挂载（只读）→ 识别新版（TokenGlass.app 或旧名 Tokei.app）并核对 → 旧版挪去备份 → 拷入新版 → 再核对 → 卸载 → 打开新版 → 删备份、删工作目录。
+    /// 若挂载点里是 TokenGlass.app 且当前正在替换 Tokei.app，则装到同目录的 TokenGlass.app（失败时还原旧 Tokei.app）。
     /// 打开新版之前任何一步失败都回滚；打开之后不再回滚（删备份失败也不动新版）。
-    /// 「核对」= 不是替身链接，包名 com.tokei.app、可执行文件 Tokei 存在且可执行，签名完整（--deep --strict）。
+    /// 「核对」= 不是替身链接，包名 com.tokei.app、可执行文件（TokenGlass 或 Tokei）存在且可执行，签名完整（--deep --strict）。
     public static let script = #"""
     #!/bin/bash
     set -u
@@ -59,17 +60,21 @@ public enum UpdateInstaller {
     backup=$5
     attached=no
     swapped=no
+    dest_app="$app"
 
-    looks_like_tokei() {
+    looks_like_app() {
         local bundle=$1
         local plist="$1/Contents/Info.plist"
-        local value
+        local value exec_name
         [ -d "$bundle" ] && [ ! -L "$bundle" ] && [ -f "$plist" ] || return 1
         value=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null) || return 1
         [ "$value" = "com.tokei.app" ] || return 1
-        value=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null) || return 1
-        [ "$value" = "Tokei" ] || return 1
-        [ -f "$bundle/Contents/MacOS/Tokei" ] && [ -x "$bundle/Contents/MacOS/Tokei" ] || return 1
+        exec_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null) || return 1
+        case "$exec_name" in
+            TokenGlass|Tokei) ;;
+            *) return 1 ;;
+        esac
+        [ -f "$bundle/Contents/MacOS/$exec_name" ] && [ -x "$bundle/Contents/MacOS/$exec_name" ] || return 1
         /usr/bin/codesign --verify --deep --strict "$bundle" >/dev/null 2>&1
     }
 
@@ -87,8 +92,8 @@ public enum UpdateInstaller {
     give_up() {
         # 半装的新版先挪进工作目录（随后一起删），挪不动才直接删；旧版挪回原处失败时备份原样留着，不丢。
         if [ "$swapped" = yes ] && [ -d "$backup" ]; then
-            if [ -e "$app" ] || [ -L "$app" ]; then
-                /bin/mv "$app" "$work/half-installed.app" >/dev/null 2>&1 || /bin/rm -rf "$app"
+            if [ -e "$dest_app" ] || [ -L "$dest_app" ]; then
+                /bin/mv "$dest_app" "$work/half-installed.app" >/dev/null 2>&1 || /bin/rm -rf "$dest_app"
             fi
             /bin/mv "$backup" "$app" >/dev/null 2>&1 || true
             swapped=no
@@ -106,17 +111,33 @@ public enum UpdateInstaller {
     /bin/mkdir -p "$mnt" || give_up
     /usr/bin/hdiutil attach "$dmg" -nobrowse -readonly -quiet -mountpoint "$mnt" || give_up
     attached=yes
-    looks_like_tokei "$mnt/Tokei.app" || give_up
+
+    if [ -e "$mnt/TokenGlass.app" ] || [ -L "$mnt/TokenGlass.app" ]; then
+        src_app="$mnt/TokenGlass.app"
+        if [ "$(/usr/bin/basename "$app")" = "Tokei.app" ]; then
+            dest_app="$(/usr/bin/dirname "$app")/TokenGlass.app"
+        fi
+    elif [ -e "$mnt/Tokei.app" ] || [ -L "$mnt/Tokei.app" ]; then
+        src_app="$mnt/Tokei.app"
+        dest_app="$app"
+    else
+        give_up
+    fi
+    looks_like_app "$src_app" || give_up
+
+    if [ "$dest_app" != "$app" ] && { [ -e "$dest_app" ] || [ -L "$dest_app" ]; }; then
+        give_up
+    fi
 
     if [ -e "$backup" ]; then /bin/rm -rf "$backup" || give_up; fi
     /bin/mv "$app" "$backup" || give_up
     swapped=yes
-    /bin/cp -R "$mnt/Tokei.app" "$app" || give_up
-    /usr/bin/xattr -cr "$app" >/dev/null 2>&1 || true
-    looks_like_tokei "$app" || give_up
+    /bin/cp -R "$src_app" "$dest_app" || give_up
+    /usr/bin/xattr -cr "$dest_app" >/dev/null 2>&1 || true
+    looks_like_app "$dest_app" || give_up
     detach_image || give_up
 
-    /usr/bin/open -n "$app" >/dev/null 2>&1 || give_up
+    /usr/bin/open -n "$dest_app" >/dev/null 2>&1 || give_up
     # 新版已经跑起来了：从这里起不再回滚。备份删不干净只是留点垃圾，不能为此删掉新版、换回半截旧版。
     swapped=no
     /bin/rm -rf "$backup" >/dev/null 2>&1 || true

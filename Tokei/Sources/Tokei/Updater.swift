@@ -35,11 +35,11 @@ final class Updater: ObservableObject {
     // MARK: 版本与仓库
 
     /// 本机版本。打包脚本和发布脚本从这一行读版本号，改格式要一起改。
-    static let releaseTag = "v2.0.1"
+    static let releaseTag = "v2.0.2"
     static var currentVersion: String { releaseTag }
 
     /// 去哪个 GitHub 仓库查新版本、下载安装包。安装包 Info.plist 里的 `TokeiUpdateRepo` 可以换掉它（不合格式就不认）。
-    static let defaultRepo = "ZhangJiShun/tokei"
+    static let defaultRepo = "ZhangJiShun/TokenGlass"
     static let updateRepo = UpdateSecurity.repository(
         Bundle.main.object(forInfoDictionaryKey: "TokeiUpdateRepo") as? String, fallback: defaultRepo)
 
